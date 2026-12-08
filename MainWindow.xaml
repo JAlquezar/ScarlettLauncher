@@ -31,6 +31,8 @@
                 <StackPanel Grid.Row="1" Margin="10,0">
                     <RadioButton x:Name="NavHome" Style="{StaticResource Nav}" GroupName="nav" IsChecked="True"
                                  Content="Inicio" Checked="OnNav" />
+                    <RadioButton x:Name="NavPorts" Style="{StaticResource Nav}" GroupName="nav"
+                                 Content="Ports" Checked="OnNav" />
                     <RadioButton x:Name="NavPlay" Style="{StaticResource Nav}" GroupName="nav"
                                  Content="Jugar" Checked="OnNav" />
                     <RadioButton x:Name="NavSettings" Style="{StaticResource Nav}" GroupName="nav"
@@ -111,7 +113,7 @@
 
                             <Border Style="{StaticResource Card}">
                                 <StackPanel>
-                                    <TextBlock Text="RUNNER · LARPCITY" Style="{StaticResource Small}" Foreground="#5C6675" />
+                                    <TextBlock x:Name="TxtRunnerCardHeader" Text="RUNNER · LARPCITY" Style="{StaticResource Small}" Foreground="#5C6675" />
                                     <TextBlock x:Name="TxtRunnerStatus" Text="No instalado" Style="{StaticResource H2}" Margin="0,6,0,2" />
                                     <TextBlock x:Name="TxtRunnerDetail" Style="{StaticResource Small}" Text="—" />
                                     <TextBlock x:Name="TxtRunnerUpdate" Style="{StaticResource Small}" Margin="0,6,0,0"
@@ -167,6 +169,99 @@
                                 </StackPanel>
                             </ScrollViewer>
                         </Border>
+                    </Grid>
+                </Grid>
+
+                <!-- PORTS -->
+                <Grid x:Name="PagePorts" Visibility="Collapsed">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                    </Grid.RowDefinitions>
+
+                    <StackPanel Grid.Row="0">
+                        <TextBlock Text="Ports y Runners" Style="{StaticResource H1}" />
+                        <TextBlock Style="{StaticResource Small}" Margin="0,6,0,0"
+                                   Text="Elige el port o capa de compatibilidad, instala o actualiza desde sus releases oficiales y consulta el radar en vivo de PortWatch VI." />
+                    </StackPanel>
+
+                    <StackPanel Grid.Row="1" Orientation="Horizontal" Margin="0,16,0,12">
+                        <RadioButton x:Name="TabPortsCatalog" Style="{StaticResource Nav}" GroupName="portsSub"
+                                     IsChecked="True" Content="Catálogo de Ports" Checked="OnPortsSubTab" />
+                        <RadioButton x:Name="TabPortsRadar" Style="{StaticResource Nav}" GroupName="portsSub"
+                                     Margin="8,2,0,2" Content="Radar PortWatch VI" Checked="OnPortsSubTab" />
+                    </StackPanel>
+
+                    <!-- Catalog Sub-view -->
+                    <Grid x:Name="PanelPortsCatalog" Grid.Row="2">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="*" />
+                        </Grid.RowDefinitions>
+
+                        <StackPanel Grid.Row="0" Orientation="Horizontal" Margin="0,0,0,12">
+                            <Button x:Name="BtnRefreshCatalog" Content="Actualizar catálogo y versiones" Style="{StaticResource Btn}"
+                                    Click="OnRefreshCatalog" />
+                            <Button x:Name="BtnToggleAddCustom" Content="+ Añadir port personalizado" Style="{StaticResource Btn}"
+                                    Margin="8,0,0,0" Click="OnToggleAddCustom" />
+                        </StackPanel>
+
+                        <Border x:Name="BorderAddCustomPort" Grid.Row="1" Style="{StaticResource Card}" Margin="0,0,0,12" Visibility="Collapsed">
+                            <StackPanel>
+                                <TextBlock Text="AÑADIR PORT DESDE GITHUB" Style="{StaticResource Small}" Foreground="#5C6675" />
+                                <Grid Margin="0,10,0,0">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="1*" />
+                                        <ColumnDefinition Width="1.2*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel Grid.Column="0" Margin="0,0,10,0">
+                                        <TextBlock Text="Nombre" Style="{StaticResource Small}" Margin="0,0,0,4" />
+                                        <TextBox x:Name="TxtCustomPortName" Style="{StaticResource Field}" />
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="1" Margin="0,0,10,0">
+                                        <TextBlock Text="Repositorio GitHub (owner/repo)" Style="{StaticResource Small}" Margin="0,0,0,4" />
+                                        <TextBox x:Name="TxtCustomPortRepo" Style="{StaticResource Field}" />
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Bottom">
+                                        <Button Content="Guardar port" Style="{StaticResource BtnAccent}" Click="OnSaveCustomPort" />
+                                        <Button Content="Cancelar" Style="{StaticResource Btn}" Margin="8,0,0,0" Click="OnToggleAddCustom" />
+                                    </StackPanel>
+                                </Grid>
+                            </StackPanel>
+                        </Border>
+
+                        <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto">
+                            <StackPanel x:Name="ListRunnerCards" Margin="0,0,4,0" />
+                        </ScrollViewer>
+                    </Grid>
+
+                    <!-- PortWatch Radar Sub-view -->
+                    <Grid x:Name="PanelPortsRadar" Grid.Row="2" Visibility="Collapsed">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="*" />
+                        </Grid.RowDefinitions>
+
+                        <DockPanel Grid.Row="0" Margin="0,0,0,12">
+                            <StackPanel Orientation="Horizontal" DockPanel.Dock="Left">
+                                <Button x:Name="BtnRefreshPortWatch" Content="Recargar PortWatch" Style="{StaticResource Btn}"
+                                        Click="OnRefreshPortWatch" />
+                                <TextBox x:Name="TxtPortWatchSearch" Style="{StaticResource Field}" Width="220" Margin="8,0,0,0"
+                                         ToolTip="Filtrar por nombre, repo o enfoque" TextChanged="OnPortWatchFilterChanged" />
+                                <CheckBox x:Name="ChkHideDmca" Content="Ocultar DMCA/retirados" IsChecked="True"
+                                          VerticalAlignment="Center" Margin="12,0,0,0"
+                                          Checked="OnPortWatchFilterChanged" Unchecked="OnPortWatchFilterChanged" />
+                            </StackPanel>
+                            <TextBlock x:Name="TxtPortWatchMeta" Style="{StaticResource Small}" HorizontalAlignment="Right"
+                                       VerticalAlignment="Center" Text="PortWatch VI: sin cargar" />
+                        </DockPanel>
+
+                        <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
+                            <StackPanel x:Name="ListPortWatchCards" Margin="0,0,4,0" />
+                        </ScrollViewer>
                     </Grid>
                 </Grid>
 

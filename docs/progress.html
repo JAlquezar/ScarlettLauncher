@@ -1,0 +1,325 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Scarlett Launcher — Progreso del Proyecto</title>
+  <style>
+    :root {
+      --bg: #0e1014;
+      --panel: #161a21;
+      --panel2: #1e242d;
+      --stroke: #2a313c;
+      --text: #e8ebf0;
+      --muted: #8a94a6;
+      --scarlet: #e23b4e;
+      --scarlet-dark: #3a1a22;
+      --ok: #3fbf7f;
+      --warn: #f0b429;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: radial-gradient(circle at top right, #23121a 0%, var(--bg) 42%);
+      color: var(--text);
+      font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+      line-height: 1.5;
+    }
+    .wrap { max-width: 1120px; margin: 0 auto; padding: 32px 22px 56px; }
+    .hero {
+      background: var(--panel);
+      border: 1px solid var(--stroke);
+      border-radius: 14px;
+      padding: 24px 26px;
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 20px;
+    }
+    .brand { display: flex; flex-direction: column; gap: 6px; }
+    .brand h1 { margin: 0; font-size: 28px; letter-spacing: -0.02em; }
+    .brand h1 span { color: var(--scarlet); }
+    .subtitle { color: var(--muted); font-size: 14px; margin: 0; }
+    .badges { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 10px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 600;
+      background: var(--panel2);
+      border: 1px solid var(--stroke);
+      color: var(--muted);
+    }
+    .pill.scarlet { background: var(--scarlet-dark); border-color: var(--scarlet); color: #fff; }
+    .pill.ok { color: var(--ok); border-color: rgba(63,191,127,0.4); }
+    .pill.warn { color: var(--warn); border-color: rgba(240,180,41,0.4); }
+
+    .progress-box { min-width: 280px; flex: 0 1 340px; }
+    .progress-head { display: flex; justify-content: space-between; font-size: 13px; margin-bottom: 8px; }
+    .progress-bar { height: 10px; background: #0b0d11; border-radius: 999px; overflow: hidden; border: 1px solid var(--stroke); }
+    .progress-fill { height: 100%; width: 60%; background: linear-gradient(90deg, #b8293b, var(--scarlet)); transition: width 0.3s ease; }
+
+    .toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      margin: 24px 0 16px;
+    }
+    .filters { display: flex; flex-wrap: wrap; gap: 8px; }
+    button {
+      cursor: pointer;
+      border: 1px solid var(--stroke);
+      background: var(--panel2);
+      color: var(--text);
+      padding: 8px 14px;
+      border-radius: 8px;
+      font-size: 13px;
+      font-family: inherit;
+    }
+    button:hover { background: #28303b; }
+    button.active { background: var(--scarlet-dark); border-color: var(--scarlet); color: #fff; font-weight: 600; }
+    button.accent { background: var(--scarlet); border-color: var(--scarlet); color: #fff; font-weight: 600; }
+    button.accent:hover { background: #f05063; }
+
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 16px; }
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--stroke);
+      border-radius: 12px;
+      padding: 18px 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .card.done { border-color: rgba(63,191,127,0.35); }
+    .card.next { border-color: rgba(240,180,41,0.45); }
+    .card-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; }
+    .card-title { margin: 0; font-size: 16px; font-weight: 600; }
+    .card-ver { font-size: 12px; color: var(--muted); }
+    ul.tasks { list-style: none; margin: 4px 0 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+    ul.tasks li { font-size: 13px; color: #cfd5df; display: flex; align-items: flex-start; gap: 8px; }
+    .mark { font-weight: 700; min-width: 14px; }
+    .mark.ok { color: var(--ok); }
+    .mark.todo { color: var(--muted); }
+
+    .live-strip {
+      margin-top: 22px;
+      background: var(--panel);
+      border: 1px solid var(--stroke);
+      border-radius: 12px;
+      padding: 16px 20px;
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 14px;
+    }
+    .live-stats { display: flex; flex-wrap: wrap; gap: 18px; font-size: 13px; color: var(--muted); }
+    .live-stats strong { color: var(--text); }
+    a { color: #ff7a89; text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    footer { margin-top: 28px; font-size: 12px; color: var(--muted); display: flex; justify-content: space-between; flex-wrap: wrap; gap: 10px; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <section class="hero">
+      <div class="brand">
+        <h1><span>SCARLETT</span> LAUNCHER</h1>
+        <p class="subtitle">Panel interno de progreso · .NET 8 WPF · Clean-Room · Sin dependencias NuGet</p>
+        <div class="badges">
+          <span class="pill scarlet">Actual: v0.3.0</span>
+          <span class="pill ok">Apache-2.0 + NOTICE.md</span>
+          <a class="pill" href="https://github.com/JAlquezar/ScarlettLauncher" target="_blank" rel="noreferrer">GitHub: JAlquezar/ScarlettLauncher</a>
+        </div>
+      </div>
+
+      <div class="progress-box">
+        <div class="progress-head">
+          <span>Progreso global del roadmap</span>
+          <strong id="pctLabel">60% (3 / 5 Tandas)</strong>
+        </div>
+        <div class="progress-bar"><div class="progress-fill" id="pctFill"></div></div>
+      </div>
+    </section>
+
+    <div class="toolbar">
+      <div class="filters">
+        <button class="active" data-filter="all">Todas (5)</button>
+        <button data-filter="done">Completadas (3)</button>
+        <button data-filter="next">Siguiente (1)</button>
+        <button data-filter="planned">Planificadas (1)</button>
+      </div>
+      <button class="accent" id="btnLive">Consultar en vivo (GitHub + PortWatch)</button>
+    </div>
+
+    <section class="grid" id="cards"></section>
+
+    <section class="live-strip">
+      <div class="live-stats">
+        <span>Última release GitHub: <strong id="liveRelease">Pulsa "Consultar en vivo"</strong></span>
+        <span>PortWatch VI: <strong id="livePortwatch">—</strong></span>
+        <span>Stack: <strong>C# / WPF / 0 NuGet</strong></span>
+      </div>
+      <span style="font-size:12px;color:var(--muted)" id="liveNote">Funciona 100% offline en local vía file://</span>
+    </section>
+
+    <footer>
+      <span>Actualizado automáticamente con cada tanda · Última revisión: v0.3.0 (2026-12-08)</span>
+      <span>Archivo local: <code>docs/progress.html</code></span>
+    </footer>
+  </div>
+
+  <script>
+    const PHASES = [
+      {
+        id: 1,
+        status: "done",
+        badge: "Completada",
+        version: "v0.1.0",
+        title: "Tanda 1 · Estabilización P0 y Base Legal",
+        tasks: [
+          { done: true, text: "Licencia Apache-2.0, NOTICE.md de trazabilidad clean-room y .gitignore" },
+          { done: true, text: "Detección de versión instalada (BUILD.txt) y aviso de update sin descarga automática" },
+          { done: true, text: "Precompilado guiado (LARP_PRELOAD=1) con barra y contador real de pipelines" },
+          { done: true, text: "Diagnóstico de crashes en español (DXGI, WaterTarget, 0xC0000005, crashes.log)" },
+          { done: true, text: "Validaciones previas al arranque + botón Reparar (FULL) + Mutex instancia única" }
+        ]
+      },
+      {
+        id: 2,
+        status: "done",
+        badge: "Completada",
+        version: "v0.2.0",
+        title: "Tanda 2 · CI/CD GitHub y Auto-Update Propio",
+        tasks: [
+          { done: true, text: "Workflows ci.yml y release.yml (publish win-x64 single-file + SHA256SUMS.txt)" },
+          { done: true, text: "Comprobación automática de nuevas versiones en JAlquezar/ScarlettLauncher" },
+          { done: true, text: "Verificación de tamaño y SHA-256 antes de tocar binarios locales" },
+          { done: true, text: "Reemplazo seguro con respaldos .update-old y rollback automático ante fallos" },
+          { done: true, text: "Reinicio coordinado con --wait-pid y limpieza al arrancar" }
+        ]
+      },
+      {
+        id: 3,
+        status: "done",
+        badge: "Completada",
+        version: "v0.3.0",
+        title: "Tanda 3 · Motor Multi-Port y Radar PortWatch VI",
+        tasks: [
+          { done: true, text: "Catálogo configurable catalog/runners.json (LarpCity NVIDIA/AMD, Scarlett Layer, XValkyrie)" },
+          { done: true, text: "Soporte de ports personalizados por GitHub (owner/repo) sin romper Larp\\" },
+          { done: true, text: "Pestaña Ports con catálogo instalable/actualizable y selector de port activo" },
+          { done: true, text: "Radar en vivo PortWatch VI (portwatch-vi.xyz + mirror GitHub, filtro DMCA y alta en 1 clic)" },
+          { done: true, text: "README.md traducido al inglés + dashboard local docs/progress.html" }
+        ]
+      },
+      {
+        id: 4,
+        status: "next",
+        badge: "Siguiente",
+        version: "v0.4.0",
+        title: "Tanda 4 · Gestor de Mods",
+        tasks: [
+          { done: false, text: "Catálogo curado de mods (VISE Script Extender + Menyoo DX12) con SHA-256" },
+          { done: false, text: "Detección automática de actualizaciones de mods instalados" },
+          { done: false, text: "Importación local de mods (.zip, .asi, .dll, scripts Luau)" },
+          { done: false, text: "Manifiesto mods-manifest.json para activar/desactivar/desinstalar sin romper archivos" }
+        ]
+      },
+      {
+        id: 5,
+        status: "planned",
+        badge: "Planificada",
+        version: "v0.5.0",
+        title: "Tanda 5 · Online / Co-Op y Ajustes Finos",
+        tasks: [
+          { done: false, text: "Pestaña Online / Co-Op para Menyoo (códigos de sala, LAN, ZeroTier/Tailscale, relay local 1-clic)" },
+          { done: false, text: "Interfaz enchufable IServerProvider preparada para futuros servidores dedicados" },
+          { done: false, text: "Editores de settings.ini, menu_style.ini y controls.ini respetando comentarios" },
+          { done: false, text: "Enumeración DXGI de monitores/HDR (LARP_HDR_MAX_NITS) y zip de logs de diagnóstico" }
+        ]
+      }
+    ];
+
+    const cardsEl = document.getElementById("cards");
+    let currentFilter = "all";
+
+    function renderCards() {
+      cardsEl.innerHTML = "";
+      const visible = PHASES.filter(p => currentFilter === "all" || p.status === currentFilter);
+      for (const phase of visible) {
+        const card = document.createElement("article");
+        card.className = `card ${phase.status}`;
+        const pillClass = phase.status === "done" ? "ok" : phase.status === "next" ? "warn" : "";
+        card.innerHTML = `
+          <div class="card-head">
+            <div>
+              <div class="card-ver">${phase.version}</div>
+              <h2 class="card-title">${phase.title}</h2>
+            </div>
+            <span class="pill ${pillClass}">${phase.badge}</span>
+          </div>
+          <ul class="tasks">
+            ${phase.tasks.map(t => `
+              <li>
+                <span class="mark ${t.done ? "ok" : "todo"}">${t.done ? "✓" : "○"}</span>
+                <span>${t.text}</span>
+              </li>
+            `).join("")}
+          </ul>
+        `;
+        cardsEl.appendChild(card);
+      }
+    }
+
+    document.querySelectorAll("[data-filter]").forEach(btn => {
+      btn.addEventListener("click", () => {
+        document.querySelectorAll("[data-filter]").forEach(b => b.classList.remove("active"));
+        btn.classList.add("active");
+        currentFilter = btn.dataset.filter;
+        renderCards();
+      });
+    });
+
+    document.getElementById("btnLive").addEventListener("click", async () => {
+      const relEl = document.getElementById("liveRelease");
+      const pwEl = document.getElementById("livePortwatch");
+      const noteEl = document.getElementById("liveNote");
+      relEl.textContent = "Consultando…";
+      pwEl.textContent = "Consultando…";
+
+      try {
+        const res = await fetch("https://api.github.com/repos/JAlquezar/ScarlettLauncher/releases/latest");
+        if (res.ok) {
+          const data = await res.json();
+          relEl.textContent = `${data.tag_name} (${(data.published_at || "").slice(0, 10)})`;
+        } else {
+          relEl.textContent = `HTTP ${res.status}`;
+        }
+      } catch {
+        relEl.textContent = "Sin conexión";
+      }
+
+      try {
+        let pwRes = await fetch("https://portwatch-vi.xyz/data/tracker.json");
+        if (!pwRes.ok) throw new Error();
+        const pw = await pwRes.json();
+        const active = (pw.efforts || []).filter(e => !e.stats?.missing).length;
+        pwEl.textContent = `${active} ports activos / ${(pw.efforts || []).length} totales`;
+        noteEl.textContent = `Actualizado en vivo (${new Date().toLocaleTimeString()})`;
+      } catch {
+        pwEl.textContent = "No accesible (CORS/offline)";
+      }
+    });
+
+    renderCards();
+  </script>
+</body>
+</html>

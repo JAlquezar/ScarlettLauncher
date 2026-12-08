@@ -9,25 +9,34 @@ public partial class MainWindow
 {
     private void RefreshStatus()
     {
+        RunnerProfile active = ActiveRunner;
+        TxtRunnerCardHeader.Text = $"RUNNER · {active.Name.ToUpperInvariant()}";
+
         bool gameOk = GameLocator.IsGameDir(_config.GameDir);
         TxtGameStatus.Text = gameOk ? "Detectado" : "Sin carpeta de juego";
         TxtGameDetail.Text = gameOk
             ? $"{_config.GameDir}  ·  {GameSize(_config.GameDir)}"
             : "Elige la carpeta que contiene game_scarlett_master.exe";
 
-        bool runnerOk = LarpInstaller.IsInstalled(_config);
+        bool runnerOk = LarpInstaller.IsInstalled(active, _config);
+        string installedVer = LarpInstaller.InstalledVersion(active, _config);
         TxtRunnerStatus.Text = runnerOk ? "Instalado" : "No instalado";
         TxtRunnerDetail.Text = runnerOk
-            ? $"{LarpInstaller.InstalledVersion(_config)}  ·  {_config.RunnerDir}"
-            : "Pulsa Instalar LarpCity para descargar el paquete oficial";
-        BtnInstall.Content = runnerOk ? "Actualizar runner" : "Instalar LarpCity";
-        TxtRunnerBadge.Text = runnerOk ? $"runner: {LarpInstaller.InstalledVersion(_config)}" : "runner: no instalado";
+            ? $"{installedVer}  ·  {LarpInstaller.RunnerRootDir(active, _config)}"
+            : $"Pulsa Instalar {active.Name} para descargar la release oficial";
+        BtnInstall.Content = runnerOk ? $"Actualizar {active.Name}" : $"Instalar {active.Name}";
+        TxtRunnerBadge.Text = runnerOk ? $"runner: {installedVer}" : $"runner ({active.Name}): no instalado";
 
-        PreflightReport preflight = PreflightValidator.Validate(_config);
-        PipelineCacheInfo cacheInfo = PipelinePreloader.InspectCache(_config);
+        PreflightReport preflight = PreflightValidator.Validate(_config, active);
+        PipelineCacheInfo cacheInfo = PipelinePreloader.InspectCache(_config, active);
         TxtCacheStatus.Text = cacheInfo.Summary;
 
-        BtnRepair.Visibility = runnerOk && preflight.HasRunnerErrors ? Visibility.Visible : Visibility.Collapsed;
+        BtnPreload.Visibility = active.IsLarpCompatible ? Visibility.Visible : Visibility.Collapsed;
+        BtnPreload2.Visibility = active.IsLarpCompatible ? Visibility.Visible : Visibility.Collapsed;
+        BtnRepair.Visibility = runnerOk && active.IsLarpCompatible && preflight.HasRunnerErrors
+            ? Visibility.Visible
+            : Visibility.Collapsed;
+
         if (!preflight.IsReadyToLaunch || preflight.HasWarnings)
         {
             BorderPreflightWarn.Visibility = Visibility.Visible;
@@ -44,20 +53,20 @@ public partial class MainWindow
         BtnPlayS.IsEnabled = canPlay;
         BtnPlayX2.IsEnabled = canPlay;
         BtnPlayS2.IsEnabled = canPlay;
-        BtnPreload.IsEnabled = canPlay;
-        BtnPreload2.IsEnabled = canPlay;
+        BtnPreload.IsEnabled = canPlay && active.IsLarpCompatible;
+        BtnPreload2.IsEnabled = canPlay && active.IsLarpCompatible;
         BtnStop.IsEnabled = running;
         BtnStop2.IsEnabled = running;
-        BtnInstall.IsEnabled = !_busy && !running;
-        BtnCheckUpdate.IsEnabled = !_busy && !running;
-        BtnRepair.IsEnabled = !_busy && !running;
+        BtnInstall.IsEnabled = !_busy && !running && active.HasGitHubRepo;
+        BtnCheckUpdate.IsEnabled = !_busy && !running && active.HasGitHubRepo;
+        BtnRepair.IsEnabled = !_busy && !running && active.HasGitHubRepo;
 
         if (!gameOk && !runnerOk)
             TxtPlayStatus.Text = "Faltan el juego y el runner";
         else if (!gameOk)
             TxtPlayStatus.Text = "Falta la carpeta del juego";
         else if (!runnerOk)
-            TxtPlayStatus.Text = "Falta instalar el runner";
+            TxtPlayStatus.Text = $"Falta instalar {active.Name}";
         else if (!preflight.IsReadyToLaunch)
             TxtPlayStatus.Text = "Faltan archivos críticos antes de arrancar";
         else if (running)
@@ -76,13 +85,19 @@ public partial class MainWindow
 
     private void UpdateRunnerBadgeText()
     {
+        RunnerProfile active = ActiveRunner;
+        if (_latestByRunnerId.TryGetValue(active.Id, out ReleaseInfo? cached))
+            _latestRelease = cached;
+        else
+            _latestRelease = null;
+
         if (_latestRelease is null)
         {
             TxtRunnerUpdate.Visibility = Visibility.Collapsed;
             return;
         }
 
-        if (!LarpInstaller.IsInstalled(_config))
+        if (!LarpInstaller.IsInstalled(active, _config))
         {
             TxtRunnerUpdate.Text = $"Última release disponible: {_latestRelease.Tag}";
             TxtRunnerUpdate.Foreground = FindBrush("Muted");
@@ -90,7 +105,7 @@ public partial class MainWindow
             return;
         }
 
-        string? installedTag = LarpInstaller.InstalledTag(_config);
+        string? installedTag = LarpInstaller.InstalledTag(active, _config);
         if (LarpInstaller.IsUpdateAvailable(installedTag, _latestRelease.Tag))
         {
             TxtRunnerUpdate.Text = $"Actualización disponible: {_latestRelease.Tag} (instalada: {installedTag ?? "desconocida"})";
@@ -121,19 +136,36 @@ public partial class MainWindow
         _updateCheckCts = new CancellationTokenSource();
         CancellationToken ct = _updateCheckCts.Token;
 
+        RunnerProfile active = ActiveRunner;
+        if (!active.HasGitHubRepo)
+            return;
+
         if (!silent)
         {
             BtnCheckUpdate.IsEnabled = false;
-            SetStatus("Comprobando actualizaciones del runner…");
+            SetStatus($"Comprobando actualizaciones de {active.Name}…");
         }
 
         try
         {
-            _latestRelease = await GitHubReleases.GetLatestAsync(_config.Channel, ct);
-            UpdateRunnerBadgeText();
-            AppendLog($"[scarlett] latest runner release ({_config.Channel}): {_latestRelease.Tag}");
-            if (!silent)
-                SetStatus($"Última release: {_latestRelease.Tag}");
+            ReleaseInfo? release = await LarpInstaller.CheckLatestReleaseAsync(active, ct);
+            if (release is not null)
+            {
+                _latestByRunnerId[active.Id] = release;
+                _latestRelease = release;
+                UpdateRunnerBadgeText();
+                RenderCatalogCards();
+                AppendLog($"[scarlett] latest release ({active.Name}): {release.Tag}");
+                if (!silent)
+                    SetStatus($"Última release de {active.Name}: {release.Tag}");
+            }
+            else if (!silent)
+            {
+                TxtRunnerUpdate.Text = "Sin releases publicadas todavía";
+                TxtRunnerUpdate.Foreground = FindBrush("Muted");
+                TxtRunnerUpdate.Visibility = Visibility.Visible;
+                SetStatus($"{active.Name} aún no tiene releases");
+            }
         }
         catch (OperationCanceledException)
         {
@@ -153,17 +185,17 @@ public partial class MainWindow
         finally
         {
             if (!silent)
-                BtnCheckUpdate.IsEnabled = !_busy && !_runner.IsRunning;
+                BtnCheckUpdate.IsEnabled = !_busy && !_runner.IsRunning && active.HasGitHubRepo;
         }
     }
 
     // ---------------------------------------------------------------- install / repair
 
-    private async void OnInstall(object sender, RoutedEventArgs e) => await RunInstallAsync(forceFull: false);
+    private async void OnInstall(object sender, RoutedEventArgs e) => await InstallSpecificRunnerAsync(ActiveRunner, forceFull: false);
 
-    private async void OnRepair(object sender, RoutedEventArgs e) => await RunInstallAsync(forceFull: true);
+    private async void OnRepair(object sender, RoutedEventArgs e) => await InstallSpecificRunnerAsync(ActiveRunner, forceFull: true);
 
-    private async Task RunInstallAsync(bool forceFull)
+    private async Task InstallSpecificRunnerAsync(RunnerProfile profile, bool forceFull)
     {
         if (_busy || _runner.IsRunning)
             return;
@@ -174,11 +206,12 @@ public partial class MainWindow
 
         _busy = true;
         RefreshStatus();
+        RenderCatalogCards();
         BtnCancel.Visibility = Visibility.Visible;
         BarInstall.Visibility = Visibility.Visible;
         BarInstall.Value = 0;
         _installCts = new CancellationTokenSource();
-        SetStatus(forceFull ? "Reparando runner (FULL)…" : "Instalando runner…");
+        SetStatus(forceFull ? $"Reparando {profile.Name} (FULL)…" : $"Instalando {profile.Name}…");
         NavPlay.IsChecked = true;
 
         var logProgress = new Progress<string>(AppendLog);
@@ -187,11 +220,16 @@ public partial class MainWindow
         try
         {
             ReleaseInfo release = await LarpInstaller.InstallAsync(
-                _config, logProgress, barProgress, _installCts.Token, forceFull);
-            _latestRelease = release;
-            WriteOptionsIni();
-            AppendLog($"[scarlett] installed {release.Tag}");
-            SetStatus($"Runner {release.Tag} instalado");
+                profile, _config, logProgress, barProgress, _installCts.Token, forceFull);
+            _latestByRunnerId[profile.Id] = release;
+            if (string.Equals(profile.Id, ActiveRunner.Id, StringComparison.OrdinalIgnoreCase))
+            {
+                _latestRelease = release;
+                WriteOptionsIni();
+            }
+
+            AppendLog($"[scarlett] installed {profile.Name} {release.Tag}");
+            SetStatus($"{profile.Name} {release.Tag} instalado");
         }
         catch (OperationCanceledException)
         {
@@ -212,6 +250,7 @@ public partial class MainWindow
             BtnCancel.Visibility = Visibility.Collapsed;
             BarInstall.Visibility = Visibility.Collapsed;
             RefreshStatus();
+            RenderCatalogCards();
         }
     }
 
@@ -234,7 +273,11 @@ public partial class MainWindow
         if (_runner.IsRunning || _busy)
             return;
 
-        PreflightReport preflight = PreflightValidator.Validate(_config);
+        RunnerProfile active = ActiveRunner;
+        if (!active.IsLarpCompatible)
+            preload = false;
+
+        PreflightReport preflight = PreflightValidator.Validate(_config, active);
         if (!preflight.IsReadyToLaunch)
         {
             RefreshStatus();
@@ -259,12 +302,12 @@ public partial class MainWindow
         PanelPreload.Visibility = preload ? Visibility.Visible : Visibility.Collapsed;
 
         NavPlay.IsChecked = true;
-        AppendLog($"[scarlett] starting {(preload ? "PRELOAD " : "")}{console} · frame_rate {_config.FrameRate} · stream budget {_config.StreamBudget}");
+        AppendLog($"[scarlett] starting {active.Name} {(preload ? "PRELOAD " : "")}{console} · frame_rate {_config.FrameRate}");
 
         try
         {
-            _runner.Start(_config, Path.Combine(_config.GameDir, GameLocator.ExeName), preload);
-            SetStatus(preload ? "Precompilando pipelines…" : "Jugando");
+            _runner.Start(_config, active, Path.Combine(_config.GameDir, GameLocator.ExeName), preload);
+            SetStatus(preload ? "Precompilando pipelines…" : $"Jugando ({active.Name})");
         }
         catch (Exception ex)
         {
@@ -291,7 +334,8 @@ public partial class MainWindow
 
     private void OnRunnerExited(RunnerExitInfo exit)
     {
-        DiagnosticResult diag = ErrorDiagnostics.Diagnose(exit, _recentLines, LarpInstaller.LarpDir(_config));
+        DiagnosticResult diag = ErrorDiagnostics.Diagnose(
+            exit, _recentLines, LarpInstaller.RunnerRootDir(ActiveRunner, _config));
 
         if (!exit.WasPreload && exit.ExitCode == 0 && !_pipelineTracker.IsDone)
             PanelPreload.Visibility = Visibility.Collapsed;

@@ -34,9 +34,15 @@ public static class PipelinePreloader
 {
     private const int WarmBlobThreshold = 1000;
 
-    public static PipelineCacheInfo InspectCache(AppConfig config)
+    public static PipelineCacheInfo InspectCache(AppConfig config) =>
+        InspectCache(config, RunnerCatalog.BuiltInRunners()[0]);
+
+    public static PipelineCacheInfo InspectCache(AppConfig config, RunnerProfile profile)
     {
-        string larpDir = LarpInstaller.LarpDir(config);
+        if (!profile.IsLarpCompatible)
+            return new PipelineCacheInfo(PipelineCacheState.Unknown, 0, false, $"Perfil activo: {profile.Name}");
+
+        string larpDir = LarpInstaller.RunnerRootDir(profile, config);
         if (!Directory.Exists(larpDir))
             return new PipelineCacheInfo(PipelineCacheState.Unknown, 0, false, "Caché: runner no instalado");
 

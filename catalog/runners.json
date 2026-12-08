@@ -1,0 +1,73 @@
+{
+  "schemaVersion": 1,
+  "runners": [
+    {
+      "id": "larpcity-nvidia",
+      "name": "LarpCity (NVIDIA)",
+      "description": "Capa de compatibilidad oficial LarpCity optimizada para GPUs NVIDIA RTX (DXR + DLSS).",
+      "gpuTag": "NVIDIA",
+      "repoOwner": "larpcity",
+      "repoName": "larp",
+      "tagFilter": "",
+      "includePrereleases": false,
+      "fullAssetPattern": "FULL",
+      "updateAssetPattern": "UPDATE",
+      "subfolder": "Larp",
+      "exeRelativePath": "bin\\larp.exe",
+      "launchKind": "larp",
+      "extraArgsTemplate": "",
+      "preserveDirs": [ "data", "mods", "cache" ]
+    },
+    {
+      "id": "larpcity-amd",
+      "name": "LarpCity (AMD Radeon)",
+      "description": "Builds oficiales [Test] de LarpCity con mitigaciones para compilador amdxc64 y RDNA.",
+      "gpuTag": "AMD",
+      "repoOwner": "larpcity",
+      "repoName": "larp",
+      "tagFilter": "-amd",
+      "includePrereleases": true,
+      "fullAssetPattern": "FULL",
+      "updateAssetPattern": "UPDATE",
+      "subfolder": "Larp",
+      "exeRelativePath": "bin\\larp.exe",
+      "launchKind": "larp",
+      "extraArgsTemplate": "",
+      "preserveDirs": [ "data", "mods", "cache" ]
+    },
+    {
+      "id": "scarlett-layer",
+      "name": "Scarlett Layer",
+      "description": "Capa de compatibilidad comunitaria en desarrollo activo (seguimiento en PortWatch VI).",
+      "gpuTag": "NVIDIA / AMD",
+      "repoOwner": "jadeowaowa",
+      "repoName": "scarlett-layer",
+      "tagFilter": "",
+      "includePrereleases": true,
+      "fullAssetPattern": "win64",
+      "updateAssetPattern": "",
+      "subfolder": "ScarlettLayer",
+      "exeRelativePath": "",
+      "launchKind": "generic",
+      "extraArgsTemplate": "\"{game_exe}\"",
+      "preserveDirs": [ "data", "mods", "cache" ]
+    },
+    {
+      "id": "xvalkyrie",
+      "name": "XValkyrie",
+      "description": "Runtime experimental portable para Windows x64 (seguimiento en PortWatch VI).",
+      "gpuTag": "NVIDIA / AMD",
+      "repoOwner": "sammwyy",
+      "repoName": "xvalkyrie",
+      "tagFilter": "",
+      "includePrereleases": true,
+      "fullAssetPattern": "Win-x86_64",
+      "updateAssetPattern": "",
+      "subfolder": "XValkyrie",
+      "exeRelativePath": "",
+      "launchKind": "generic",
+      "extraArgsTemplate": "\"{game_exe}\"",
+      "preserveDirs": [ "data", "mods", "cache" ]
+    }
+  ]
+}

@@ -1,5 +1,6 @@
 using System.IO;
 using System.Text.Json;
+using ScarlettLauncher.Services;
 
 namespace ScarlettLauncher;
 
@@ -16,6 +17,8 @@ public sealed class AppConfig
     public bool MfgUnlocker { get; set; }
     public string ExtraArgs { get; set; } = "";
     public string Channel { get; set; } = "nvidia";
+    public string ActiveRunnerId { get; set; } = "";
+    public List<RunnerProfile> CustomRunners { get; set; } = new();
     public bool AutoCheckLauncherUpdates { get; set; } = true;
 }
 
@@ -30,17 +33,24 @@ public static class ConfigStore
 
     public static AppConfig Load()
     {
+        AppConfig config = new();
         try
         {
             if (File.Exists(FilePath))
-                return JsonSerializer.Deserialize<AppConfig>(File.ReadAllText(FilePath)) ?? new AppConfig();
+                config = JsonSerializer.Deserialize<AppConfig>(File.ReadAllText(FilePath)) ?? new AppConfig();
         }
         catch
         {
             // A corrupt file must never stop the launcher; fall back to defaults.
         }
 
-        return new AppConfig();
+        if (string.IsNullOrWhiteSpace(config.ActiveRunnerId))
+            config.ActiveRunnerId = string.Equals(config.Channel, "amd", StringComparison.OrdinalIgnoreCase)
+                ? "larpcity-amd"
+                : "larpcity-nvidia";
+
+        config.CustomRunners ??= new List<RunnerProfile>();
+        return config;
     }
 
     public static void Save(AppConfig config)

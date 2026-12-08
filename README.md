@@ -1,111 +1,94 @@
 # Scarlett Launcher
 
-Launcher de escritorio para **LarpCity** (`larp`), la capa de compatibilidad que ejecuta el título de
-Xbox Series en Windows con los archivos que aporta el usuario. El launcher **no incluye, descarga ni
-distribuye el juego**: solo instala el runner de código abierto, lo actualiza y lo arranca con la
-configuración elegida.
+Desktop launcher for Windows that installs, updates, and launches open-source compatibility runners (starting with **LarpCity** and extensible via a configurable multi-port catalog). Scarlett Launcher **never includes, downloads, or distributes any game files**: it only locates the user's own installation and manages external compatibility runtimes, mods, and co-op tools.
 
-- Plataforma: Windows 10/11 x64
-- Stack: .NET 8 (`net8.0-windows`), WPF, sin dependencias NuGet
-- Licencia: **Apache-2.0** (con archivo [`NOTICE.md`](NOTICE.md) obligatorio para derivados/forks)
-- Versión: 0.2.0
+- **Platform:** Windows 10 / 11 x64
+- **Stack:** .NET 8 (`net8.0-windows`), WPF, zero external NuGet packages
+- **License:** **Apache-2.0** (see [`LICENSE`](LICENSE) and [`NOTICE.md`](NOTICE.md) for required attribution on forks and derivative works)
+- **Version:** `0.3.0`
 
 ---
 
-## 1. Qué hace
+## 1. Key Features
 
-| Página | Función |
+| Area | Capabilities |
 |---|---|
-| **Inicio** | Detecta la carpeta del juego (`game_scarlett_master.exe`), muestra el estado del runner y lanza Series X / Series S o detiene la sesión. |
-| **Jugar** | Consola de registro en vivo con el stdout/stderr de `larp.exe` (el mismo texto que queda en `Larp\logs\play.log`), botones de arranque y parada, y limpieza del log. |
-| **Ajustes** | Carpetas de juego y de runner, canal (NVIDIA/AMD), consola, límite de FPS, presupuesto de streaming, HDR10, MFG Unlocker, salto de intro y argumentos extra. |
+| **Home** | Auto-detects the game folder (`game_scarlett_master.exe`), validates critical files before launch, checks runner updates, offers guided pipeline precompilation (`LARP_PRELOAD=1`), and launches Series X / Series S or stops sessions cleanly. |
+| **Ports & Radar** | Curated multi-port catalog (`catalog/runners.json`, synced from GitHub with offline fallback), custom GitHub port support, and a live read-only **PortWatch VI** radar to inspect community projects and add active repositories in one click. |
+| **Play / Console** | Live stdout/stderr output stream from the active runner, real-time pipeline compilation progress bar, and actionable crash/exit-code diagnostics (`crashes.log` offset lookup & common GPU/VRAM fixes). |
+| **Settings** | Game & runner paths, runner channel, console profile, FPS cap (`30`/`40`/`60`), stream budget, HDR10, MFG Unlocker, intro skip, extra arguments, and launcher self-update controls. |
 
-Además:
+### Safety & Reliability
+- **Integrity-verified installs & updates:** Downloads official GitHub Releases, verifies SHA-256 (`digest`, `.sha256` sidecars, or `SHA256SUMS.txt`), and extracts with *zip-slip* protection while preserving `data/`, `mods/`, and `cache/`.
+- **Launcher self-updater:** Automated GitHub Actions release builds (`v*` tags) publish a single-file `.zip` + `SHA256SUMS.txt`. The launcher verifies SHA-256, swaps files via `.update-old` backups with automatic rollback on error, and restarts cleanly using `--wait-pid`.
+- **Single-instance guard:** Prevents accidental duplicate launcher instances via `Mutex`.
 
-- **Instalar / actualizar el runner** desde GitHub Releases (`larpcity/larp`): elige `FULL` en una
-  instalación nueva y `UPDATE` cuando ya hay una, comprueba actualizaciones frente a `BUILD.txt`,
-  verifica el **SHA-256** publicado en el campo `digest` de la release y extrae el zip con
-  protección contra *zip-slip*. Nunca sobrescribe `Larp\data`, `Larp\mods` ni `Larp\cache`
-  (partidas, mods y caché de shaders del jugador).
-- **Validaciones previas al arranque** y botón de reparación (`FULL`) si faltan archivos clave del runner.
-- **Precompilado guiado de pipelines** (`LARP_PRELOAD=1`) con progreso en vivo desde la salida de `larp.exe`.
-- **Diagnóstico de errores**: traduce códigos de salida y líneas conocidas de `play.log`/`crashes.log` a
-  pasos concretos en español, distinguiendo parada manual del usuario frente a crash.
-- **Auto-actualización del launcher**: comprueba releases en GitHub (`JAlquezar/ScarlettLauncher`),
-  verifica tamaño y **SHA-256** (`digest` o `SHA256SUMS.txt`), aplica el reemplazo con respaldo
-  `.update-old` y *rollback* ante error, y reinicia con `--wait-pid`.
-- **Instancia única** mediante `Mutex` para evitar ejecuciones simultáneas por accidente.
-- **Escribe `game-dir.txt`** (lo que hace `configure.cmd`) y **`options.ini`** respetando sus
-  comentarios.
-- **Persiste la configuración** en `%LOCALAPPDATA%\ScarlettLauncher\config.json`.
+---
 
-## 2. Cómo arranca el juego (el contrato que replica)
+## 2. LarpCity Launch Contract
 
-El paquete oficial arranca con `series-x.cmd` / `series-s.cmd` → `bin\launch.ps1`. Scarlett Launcher
-hace exactamente lo mismo, sin PowerShell de por medio:
+Official LarpCity packages launch via `series-x.cmd` / `series-s.cmd` -> `bin\launch.ps1`. Scarlett Launcher invokes `larp.exe` directly using `ProcessStartInfo.ArgumentList` (no fragile shell quoting):
 
-```
-Larp\bin\larp.exe run "<carpeta del juego>\game_scarlett_master.exe" --execute
+```text
+Larp\bin\larp.exe run "<game_dir>\game_scarlett_master.exe" --execute
                   [--console series-s] [--stream-budget <MB>] -- [-skipToIIS]
 ```
 
-| Elemento | Valor |
+| Setting | Behavior |
 |---|---|
-| Directorio de trabajo | `Larp\` (para que `bin\shader-replace`, `bin\dlss`, `bin\fsr` resuelvan) |
-| `LARP_CACHE_DIR` | `Larp\cache` |
-| `LARP_DATA_DIR` | `Larp\data` |
-| `LARP_FRAME_RATE` | 30 / 40 / 60 |
+| Working directory | `Larp\` (resolves `bin\shader-replace`, `bin\dlss`, `bin\fsr`) |
+| `LARP_CACHE_DIR` / `LARP_DATA_DIR` | `Larp\cache` / `Larp\data` |
+| `LARP_FRAME_RATE` | `30` / `40` / `60` |
 | `LARP_DLSS_PATH` / `LARP_FSR_PATH` | `Larp\bin\dlss` / `Larp\bin\fsr` |
 | `LARP_DS_TRIGGERS`, `LARP_PROMPTS`, `LARP_TRAINER` | `1`, `auto`, `1` |
-| `LARP_HDR`, `LARP_MFG_UNLOCKER` | solo si se marcan en Ajustes |
-| Variables `LARP_*` heredadas | se borran antes de arrancar (como hace `launch.ps1`) |
+| `LARP_HDR`, `LARP_MFG_UNLOCKER`, `LARP_PRELOAD` | Set only when enabled or precompiling |
+| Inherited `LARP_*` variables | Cleared before launch to prevent stale overrides |
 
-`options.ini` solo lo lee `launch.ps1`, no `larp.exe`; por eso el launcher lo traduce a variables y
-argumentos, y además lo reescribe para que el paquete siga siendo coherente si se abre a mano.
+`options.ini` is rewritten preserving comments so manual `.cmd` launches remain consistent, and `game-dir.txt` is kept up to date.
 
-## 3. Estructura del código
+---
 
-| Archivo | Responsabilidad |
+## 3. Code Structure
+
+| File / Folder | Responsibility |
 |---|---|
-| `MainWindow.xaml` / `.xaml.cs` | UI y orquestación (navegación, estado, instalación, arranque). |
-| `AppConfig.cs` | Modelo de configuración y persistencia JSON. |
-| `GitHubReleases.cs` | Cliente de la API de GitHub, elección de asset y descarga con progreso. |
-| `LarpInstaller.cs` | Verificación SHA-256, extracción segura y conservación de datos del jugador. |
-| `LarpRunner.cs` | `ProcessStartInfo` con lista de argumentos (sin comillas frágiles), entorno, lectura asíncrona y `Kill(entireProcessTree)`. |
-| `OptionsIni.cs` | Lector/escritor de `options.ini` y detección de la carpeta del juego. |
-| `DarkTitleBar.cs` | Barra de título oscura (`DwmSetWindowAttribute`). |
+| `MainWindow.xaml` / `.xaml.cs` | Shell, navigation, settings, and logging. |
+| `MainWindow.Runner.cs` | Runner installation/repair, preflight checks, launch, preload tracking, and diagnostics. |
+| `MainWindow.Ports.cs` | Multi-port catalog UI, custom port management, and PortWatch VI radar. |
+| `MainWindow.Update.cs` | Self-update UI and restart orchestration. |
+| `Services/RunnerCatalog.cs` & `catalog/runners.json` | Curated port profiles and custom GitHub port builder. |
+| `Services/PortWatchClient.cs` | Read-only PortWatch VI `tracker.json` client with GitHub raw mirror fallback. |
+| `Services/LauncherUpdater.cs` | SHA-256 self-updater, `.update-old` rollback, and `--wait-pid` handoff. |
+| `Services/PreflightValidator.cs` | Pre-launch checks for game and runner assets. |
+| `Services/PipelinePreloader.cs` | Cache inspection and live `LARP_PRELOAD` / pipeline progress parser. |
+| `Services/ErrorDiagnostics.cs` | Actionable diagnostics for exit codes and `crashes.log` offsets. |
+| `GitHubReleases.cs` / `LarpInstaller.cs` / `LarpRunner.cs` | GitHub API client, safe zip extraction, and process lifecycle. |
+| `AppConfig.cs` / `OptionsIni.cs` / `DarkTitleBar.cs` | JSON config persistence, INI editor, and dark title bar P/Invoke. |
+| `docs/progress.html` | Self-contained local progress dashboard for Chrome. |
 
-## 4. Compilar y ejecutar
+---
+
+## 4. Build & Run
 
 ```powershell
-cd ScarlettLauncher
-dotnet build -c Release -o ..\_build\ScarlettLauncher
-..\_build\ScarlettLauncher\ScarlettLauncher.exe
+dotnet build ScarlettLauncher.csproj -c Release -o ..\build\ScarlettLauncher
+..\build\ScarlettLauncher\ScarlettLauncher.exe
 ```
 
-Requisitos: .NET 8 SDK (o el runtime `Microsoft.WindowsDesktop.App 8.x` para el binario publicado).
+Requires the **.NET 8 SDK** (or the `Microsoft.WindowsDesktop.App 8.x` runtime on Windows x64). Self-contained single-file packages are built automatically by `.github/workflows/release.yml` on `v*` tags.
 
-## 5. Diferencias con Americas Launcher
+---
 
-| | Americas Launcher 2.5.1 | Scarlett Launcher 0.1.0 |
-|---|---|---|
-| Tamaño | ~28.400 líneas C#, 63 archivos, 2 paquetes NuGet | ~900 líneas C#, 7 archivos, 0 paquetes |
-| Runners | 8 (Darner, FoxHound, ReVIctory, CNF ×3, Leila, SandBar) + 3 personalizados | LarpCity (canal NVIDIA/AMD) |
-| Instalación | zip/GitHub por runner, `configure.cmd`, build con cargo | zip de release + SHA-256 + `game-dir.txt` |
-| Ajustes | editor completo de `settings.ini`/`menu_style.ini`/`controls.ini` con anotaciones | `options.ini`, consola, FPS, budget, HDR, MFG, args |
-| Extras | auto-update propio, Discord RPC, Portwatch, 13 idiomas, HDR/monitor por DXGI | — |
-| Enfoque | producto generalista | mínimo viable, fácil de auditar |
+## 5. Roadmap
 
-## 6. Hoja de ruta
+1. **Phase 1 (`v0.1.0` — Done):** P0 stabilization — runner update detection, `LARP_PRELOAD=1` progress tracking, crash diagnostics, preflight validation, single-instance guard, Apache-2.0 + `NOTICE.md`.
+2. **Phase 2 (`v0.2.0` — Done):** GitHub Actions CI & automated Releases (`.zip` + `SHA256SUMS.txt`) + self-updater with SHA-256 verification, rollback, and `--wait-pid`.
+3. **Phase 3 (`v0.3.0` — Done):** Configurable multi-port catalog (`catalog/runners.json`) + live **PortWatch VI** radar + English `README.md` + local progress dashboard.
+4. **Phase 4 (`v0.4.0` — Next):** Mod Manager (`VISE`, `Menyoo DX12`, local `.zip`/`.asi`/`.dll`/Luau import, manifest-backed enable/disable/update).
+5. **Phase 5 (`v0.5.0` — Planned):** Online / Co-Op tab (`Menyoo` P2P relay & room codes + extensible server provider interface) and fine-grained `settings.ini` / `menu_style.ini` / DXGI HDR monitor controls.
 
-1. **Tanda 1 (completada)**: detección de updates del runner, precompilado guiado (`LARP_PRELOAD=1`), diagnóstico de crashes, validaciones pre-arranque, instancia única, licencia Apache-2.0 + `NOTICE.md`.
-2. **Tanda 2 (completada)**: workflows de GitHub Actions (`ci.yml` y `release.yml` con `.zip` + `SHA256SUMS.txt`) y auto-actualización del launcher con SHA-256, rollback y `--wait-pid`.
-3. **Tanda 3**: catálogo multi-port configurable (`runners.json`) + radar de estado en vivo con PortWatch VI.
-4. **Tanda 4**: gestor de mods (catálogo `VISE` / `Menyoo DX12`, importación local, activar/desactivar con manifiesto).
-5. **Tanda 5**: pestaña Online / Co-Op (relay y salas para Menyoo + adaptador para servidores dedicados futuros) y editores de `settings.ini` / `menu_style.ini` / HDR por DXGI.
+---
 
-## 7. Aviso
+## 6. Legal Notice
 
-Proyecto independiente, sin relación con Rockstar Games, Take-Two, Microsoft ni con los autores de
-LarpCity, VIctory, CNF o Americas Launcher. Pensado **solo para copias del juego obtenidas
-legalmente**. El runner y este launcher no contienen código ni archivos del juego.
+Independent open-source project, not affiliated with or endorsed by Rockstar Games, Take-Two Interactive, Microsoft, LarpCity, PortWatch VI, or any third-party mod authors. Intended **strictly for legally obtained copies** of the title. All source code and visual assets in this repository are original clean-room implementations (see [`NOTICE.md`](NOTICE.md)).

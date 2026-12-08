@@ -39,9 +39,21 @@ public static class GitHubReleases
         Http.DefaultRequestHeaders.Accept.ParseAdd("application/vnd.github+json");
     }
 
-    public static async Task<ReleaseInfo?> GetLatestReleaseAsync(string owner, string repo, CancellationToken ct)
+    public static Task<ReleaseInfo?> GetLatestReleaseAsync(string owner, string repo, CancellationToken ct) =>
+        GetLatestReleaseAsync(owner, repo, tagFilter: null, includePrereleases: false, ct);
+
+    public static async Task<ReleaseInfo?> GetLatestReleaseAsync(
+        string owner,
+        string repo,
+        string? tagFilter,
+        bool includePrereleases,
+        CancellationToken ct)
     {
-        string url = $"https://api.github.com/repos/{owner}/{repo}/releases/latest";
+        bool useLatestEndpoint = string.IsNullOrWhiteSpace(tagFilter) && !includePrereleases;
+        string url = useLatestEndpoint
+            ? $"https://api.github.com/repos/{owner}/{repo}/releases/latest"
+            : $"https://api.github.com/repos/{owner}/{repo}/releases?per_page=30";
+
         using var response = await Http.GetAsync(url, ct);
         if (response.StatusCode == HttpStatusCode.NotFound)
             return null;
@@ -49,7 +61,23 @@ public static class GitHubReleases
         response.EnsureSuccessStatusCode();
         string json = await response.Content.ReadAsStringAsync(ct);
         using var doc = JsonDocument.Parse(json);
-        return Parse(doc.RootElement);
+
+        if (doc.RootElement.ValueKind != JsonValueKind.Array)
+            return Parse(doc.RootElement);
+
+        foreach (var item in doc.RootElement.EnumerateArray())
+        {
+            var candidate = Parse(item);
+            if (!includePrereleases && candidate.Prerelease)
+                continue;
+            if (!string.IsNullOrWhiteSpace(tagFilter)
+                && !candidate.Tag.Contains(tagFilter, StringComparison.OrdinalIgnoreCase))
+                continue;
+
+            return candidate;
+        }
+
+        return null;
     }
 
     public static async Task<string> DownloadTextAsync(string url, CancellationToken ct)
@@ -61,29 +89,16 @@ public static class GitHubReleases
 
     public static async Task<ReleaseInfo> GetLatestAsync(string channel, CancellationToken ct)
     {
-        string url = channel == "amd"
-            ? $"https://api.github.com/repos/{Owner}/{Repo}/releases?per_page=30"
-            : $"https://api.github.com/repos/{Owner}/{Repo}/releases/latest";
+        bool isAmd = string.Equals(channel, "amd", StringComparison.OrdinalIgnoreCase);
+        ReleaseInfo? release = await GetLatestReleaseAsync(
+            Owner,
+            Repo,
+            tagFilter: isAmd ? "-amd" : null,
+            includePrereleases: isAmd,
+            ct);
 
-        using var response = await Http.GetAsync(url, ct);
-        response.EnsureSuccessStatusCode();
-        string json = await response.Content.ReadAsStringAsync(ct);
-
-        using var doc = JsonDocument.Parse(json);
-        if (doc.RootElement.ValueKind == JsonValueKind.Array)
-        {
-            // AMD builds are published as [Test] pre-releases beside the stable one.
-            foreach (var item in doc.RootElement.EnumerateArray())
-            {
-                var candidate = Parse(item);
-                if (candidate.Tag.Contains("-amd", StringComparison.OrdinalIgnoreCase))
-                    return candidate;
-            }
-
-            throw new InvalidOperationException("No AMD release found in the last 30 releases.");
-        }
-
-        return Parse(doc.RootElement);
+        return release ?? throw new InvalidOperationException(
+            isAmd ? "No AMD release found in the last 30 releases." : "No release found for larpcity/larp.");
     }
 
     private static ReleaseInfo Parse(JsonElement root)

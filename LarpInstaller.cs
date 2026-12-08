@@ -1,44 +1,120 @@
 using System.Diagnostics.CodeAnalysis;
 using System.IO;
-using System.IO.Compression;
-using System.Security.Cryptography;
+using System.Text.Json;
 using System.Text.RegularExpressions;
+using ScarlettLauncher.Services;
 
 namespace ScarlettLauncher;
 
+internal sealed record InstalledRunnerMetadata(string Id, string Tag, string AssetName, DateTimeOffset InstalledAtUtc);
+
 /// <summary>
-/// Downloads and lays out the runner package. The package is a zip whose root is <c>Larp\</c>; it holds
-/// the compatibility layer and the redistributable DLLs it needs, never game content.
+/// Downloads, verifies, and lays out runner packages for any <see cref="RunnerProfile"/> while
+/// keeping full backwards compatibility with LarpCity's <c>Larp\</c> layout.
 /// </summary>
 public static class LarpInstaller
 {
+    private const string MetadataFileName = "installed-runner.json";
+
     public static string LarpDir(AppConfig config) => Path.Combine(config.RunnerDir, "Larp");
 
     public static string ExePath(AppConfig config) => Path.Combine(LarpDir(config), "bin", "larp.exe");
 
     public static bool IsInstalled(AppConfig config) => File.Exists(ExePath(config));
 
-    /// <summary>The first line of BUILD.txt, e.g. "LarpCity v1.2.4 - Windows NVIDIA (FULL)".</summary>
-    public static string InstalledVersion(AppConfig config)
+    public static string RunnerRootDir(RunnerProfile profile, AppConfig config)
     {
-        string build = Path.Combine(LarpDir(config), "BUILD.txt");
+        string sub = string.IsNullOrWhiteSpace(profile.Subfolder) ? "Larp" : profile.Subfolder;
+        return Path.Combine(config.RunnerDir, sub);
+    }
+
+    public static string ExePath(RunnerProfile profile, AppConfig config)
+    {
+        string root = RunnerRootDir(profile, config);
+        if (!string.IsNullOrWhiteSpace(profile.ExeRelativePath))
+            return Path.Combine(root, profile.ExeRelativePath);
+
+        if (!Directory.Exists(root))
+            return string.Empty;
+
         try
         {
-            if (File.Exists(build))
-                return File.ReadLines(build).FirstOrDefault() ?? "installed";
+            string binDir = Path.Combine(root, "bin");
+            if (Directory.Exists(binDir))
+            {
+                string? binExe = Directory.EnumerateFiles(binDir, "*.exe", SearchOption.TopDirectoryOnly).FirstOrDefault();
+                if (binExe is not null)
+                    return binExe;
+            }
+
+            return Directory.EnumerateFiles(root, "*.exe", SearchOption.TopDirectoryOnly).FirstOrDefault()
+                ?? Directory.EnumerateFiles(root, "*.exe", SearchOption.AllDirectories)
+                    .FirstOrDefault(p => !p.Contains("unins", StringComparison.OrdinalIgnoreCase))
+                ?? string.Empty;
         }
         catch
         {
-            // Fall through: the exe is there, the label is cosmetic.
+            return string.Empty;
         }
-
-        return IsInstalled(config) ? "installed" : "";
     }
 
-    /// <summary>Extracts the release tag token (e.g. "v1.2.4") from BUILD.txt.</summary>
-    public static string? InstalledTag(AppConfig config)
+    public static bool IsInstalled(RunnerProfile profile, AppConfig config)
     {
-        string versionLine = InstalledVersion(config);
+        string exe = ExePath(profile, config);
+        return !string.IsNullOrEmpty(exe) && File.Exists(exe);
+    }
+
+    public static string InstalledVersion(AppConfig config) =>
+        InstalledVersion(RunnerCatalog.BuiltInRunners()[0], config);
+
+    public static string InstalledVersion(RunnerProfile profile, AppConfig config)
+    {
+        string root = RunnerRootDir(profile, config);
+        if (profile.IsLarpCompatible)
+        {
+            string build = Path.Combine(root, "BUILD.txt");
+            try
+            {
+                if (File.Exists(build))
+                    return File.ReadLines(build).FirstOrDefault() ?? "installed";
+            }
+            catch
+            {
+                // Fall through to metadata or status label.
+            }
+        }
+
+        InstalledRunnerMetadata? meta = ReadMetadata(root);
+        if (meta is not null && !string.IsNullOrWhiteSpace(meta.Tag))
+            return $"{profile.Name} {meta.Tag}";
+
+        string fallbackBuild = Path.Combine(root, "BUILD.txt");
+        try
+        {
+            if (File.Exists(fallbackBuild))
+                return File.ReadLines(fallbackBuild).FirstOrDefault() ?? "installed";
+        }
+        catch
+        {
+            // Ignore unreadable BUILD.txt.
+        }
+
+        return IsInstalled(profile, config) ? "instalado" : "";
+    }
+
+    public static string? InstalledTag(AppConfig config) =>
+        InstalledTag(RunnerCatalog.BuiltInRunners()[0], config);
+
+    public static string? InstalledTag(RunnerProfile profile, AppConfig config)
+    {
+        InstalledRunnerMetadata? meta = ReadMetadata(RunnerRootDir(profile, config));
+        if (meta is not null && !string.IsNullOrWhiteSpace(meta.Tag)
+            && string.Equals(meta.Id, profile.Id, StringComparison.OrdinalIgnoreCase))
+        {
+            return meta.Tag;
+        }
+
+        string versionLine = InstalledVersion(profile, config);
         if (string.IsNullOrWhiteSpace(versionLine))
             return null;
 
@@ -46,10 +122,6 @@ public static class LarpInstaller
         return match.Success ? match.Value : null;
     }
 
-    /// <summary>
-    /// Compares the installed tag against the latest GitHub release tag without falsely flagging an
-    /// older release as an update when numeric versions can be parsed.
-    /// </summary>
     public static bool IsUpdateAvailable(string? installedTag, string? latestTag)
     {
         if (string.IsNullOrWhiteSpace(installedTag) || string.IsNullOrWhiteSpace(latestTag))
@@ -73,62 +145,64 @@ public static class LarpInstaller
         return true;
     }
 
-    private static bool TryParseVersionCore(string tag, [NotNullWhen(true)] out Version? version)
+    public static Task<ReleaseInfo?> CheckLatestReleaseAsync(RunnerProfile profile, CancellationToken ct)
     {
-        version = null;
-        Match m = Regex.Match(tag, @"^v?(\d+(?:\.\d+){1,3})");
-        return m.Success && Version.TryParse(m.Groups[1].Value, out version);
+        if (!profile.HasGitHubRepo)
+            return Task.FromResult<ReleaseInfo?>(null);
+
+        return GitHubReleases.GetLatestReleaseAsync(
+            profile.RepoOwner,
+            profile.RepoName,
+            string.IsNullOrWhiteSpace(profile.TagFilter) ? null : profile.TagFilter,
+            profile.IncludePrereleases,
+            ct);
     }
 
-    public static async Task<ReleaseInfo> InstallAsync(AppConfig config, IProgress<string> log,
+    public static Task<ReleaseInfo> InstallAsync(AppConfig config, IProgress<string> log,
+        IProgress<double> progress, CancellationToken ct, bool forceFull = false) =>
+        InstallAsync(RunnerCatalog.BuiltInRunners()[0], config, log, progress, ct, forceFull);
+
+    public static async Task<ReleaseInfo> InstallAsync(RunnerProfile profile, AppConfig config, IProgress<string> log,
         IProgress<double> progress, CancellationToken ct, bool forceFull = false)
     {
-        log.Report($"[scarlett] reading releases ({config.Channel})");
-        ReleaseInfo release = await GitHubReleases.GetLatestAsync(config.Channel, ct);
-        log.Report($"[scarlett] latest: {release.Tag} ({release.Published:yyyy-MM-dd})");
+        log.Report($"[scarlett] consultando releases de {profile.Name} ({profile.RepoSlug})");
+        ReleaseInfo release = await CheckLatestReleaseAsync(profile, ct)
+            ?? throw new InvalidOperationException($"No se encontraron releases en {profile.RepoSlug}.");
 
-        bool update = !forceFull && IsInstalled(config);
-        ReleaseAsset? asset = update ? release.UpdateZip : release.FullZip;
-        asset ??= release.FullZip ?? release.UpdateZip ?? release.Assets.FirstOrDefault(a => a.Name.EndsWith(".zip"));
+        log.Report($"[scarlett] última release: {release.Tag} ({release.Published:yyyy-MM-dd})");
 
-        if (asset is null)
-            throw new InvalidOperationException($"Release {release.Tag} has no zip asset.");
+        bool update = !forceFull && IsInstalled(profile, config);
+        ReleaseAsset asset = SelectAsset(profile, release, update)
+            ?? throw new InvalidOperationException($"La release {release.Tag} no contiene un archivo .zip compatible.");
 
         Directory.CreateDirectory(config.RunnerDir);
+        string rootDir = RunnerRootDir(profile, config);
         string temp = Path.Combine(Path.GetTempPath(), $"scarlett-{Guid.NewGuid():N}.zip");
 
         try
         {
-            log.Report($"[scarlett] downloading {asset.Name} ({asset.Size / 1048576.0:F1} MB)");
+            log.Report($"[scarlett] descargando {asset.Name} ({asset.Size / 1048576.0:F1} MB)");
             await GitHubReleases.DownloadAsync(asset, temp, progress, ct);
 
-            if (asset.Sha256 is { Length: 64 } expected)
-            {
-                string actual = await Sha256Async(temp, ct);
-                if (!actual.Equals(expected, StringComparison.OrdinalIgnoreCase))
-                    throw new InvalidDataException("Downloaded zip does not match the release SHA-256.");
+            await RunnerArchive.VerifyIntegrityAsync(asset, release.Assets, temp, log, ct);
 
-                log.Report("[scarlett] SHA-256 verified");
-            }
-            else
-            {
-                log.Report("[scarlett] no digest published; size checked only");
-            }
+            log.Report("[scarlett] extrayendo archivos");
+            RunnerArchive.ExtractForProfile(profile, config.RunnerDir, rootDir, temp, log);
 
-            log.Report("[scarlett] extracting");
-            Extract(temp, config.RunnerDir, log);
+            WriteMetadata(rootDir, new InstalledRunnerMetadata(profile.Id, release.Tag, asset.Name, DateTimeOffset.UtcNow));
 
-            if (Directory.Exists(config.GameDir))
-                File.WriteAllText(Path.Combine(LarpDir(config), "game-dir.txt"), config.GameDir);
+            if (profile.IsLarpCompatible && Directory.Exists(config.GameDir))
+                File.WriteAllText(Path.Combine(rootDir, "game-dir.txt"), config.GameDir);
 
-            log.Report($"[scarlett] {release.Tag} ready in {LarpDir(config)}");
+            log.Report($"[scarlett] {profile.Name} {release.Tag} listo en {rootDir}");
             return release;
         }
         finally
         {
             try
             {
-                File.Delete(temp);
+                if (File.Exists(temp))
+                    File.Delete(temp);
             }
             catch
             {
@@ -137,49 +211,64 @@ public static class LarpInstaller
         }
     }
 
-    private static void Extract(string zipPath, string destination, IProgress<string> log)
+    private static ReleaseAsset? SelectAsset(RunnerProfile profile, ReleaseInfo release, bool isUpdate)
     {
-        string root = Path.GetFullPath(destination);
-        using var archive = ZipFile.OpenRead(zipPath);
-        int files = 0, kept = 0;
+        var zips = release.Assets.Where(a => a.Name.EndsWith(".zip", StringComparison.OrdinalIgnoreCase)).ToList();
+        if (zips.Count == 0)
+            return null;
 
-        foreach (var entry in archive.Entries)
+        if (isUpdate && !string.IsNullOrWhiteSpace(profile.UpdateAssetPattern))
         {
-            string target = Path.GetFullPath(Path.Combine(root, entry.FullName));
-            if (!target.StartsWith(root, StringComparison.OrdinalIgnoreCase))
-                throw new InvalidDataException($"Zip entry escapes the runner folder: {entry.FullName}");
-
-            if (string.IsNullOrEmpty(entry.Name))
-            {
-                Directory.CreateDirectory(target);
-                continue;
-            }
-
-            // Saves, mods and the shader cache belong to the player: an update never overwrites them.
-            string relative = Path.GetRelativePath(root, target);
-            if (relative.StartsWith(Path.Combine("Larp", "data"), StringComparison.OrdinalIgnoreCase)
-                || relative.StartsWith(Path.Combine("Larp", "mods"), StringComparison.OrdinalIgnoreCase)
-                || relative.StartsWith(Path.Combine("Larp", "cache"), StringComparison.OrdinalIgnoreCase))
-            {
-                if (File.Exists(target))
-                {
-                    kept++;
-                    continue;
-                }
-            }
-
-            Directory.CreateDirectory(Path.GetDirectoryName(target)!);
-            entry.ExtractToFile(target, overwrite: true);
-            files++;
+            ReleaseAsset? upd = zips.FirstOrDefault(a =>
+                a.Name.Contains(profile.UpdateAssetPattern, StringComparison.OrdinalIgnoreCase));
+            if (upd is not null)
+                return upd;
         }
 
-        log.Report($"[scarlett] {files} files written, {kept} kept from the old install");
+        if (!string.IsNullOrWhiteSpace(profile.FullAssetPattern))
+        {
+            ReleaseAsset? full = zips.FirstOrDefault(a =>
+                a.Name.Contains(profile.FullAssetPattern, StringComparison.OrdinalIgnoreCase)
+                && (string.IsNullOrWhiteSpace(profile.UpdateAssetPattern)
+                    || !a.Name.Contains(profile.UpdateAssetPattern, StringComparison.OrdinalIgnoreCase)));
+            if (full is not null)
+                return full;
+        }
+
+        return zips.FirstOrDefault(a =>
+                a.Name.Contains("win", StringComparison.OrdinalIgnoreCase)
+                || a.Name.Contains("x64", StringComparison.OrdinalIgnoreCase)
+                || a.Name.Contains("x86_64", StringComparison.OrdinalIgnoreCase))
+            ?? zips[0];
     }
 
-    private static async Task<string> Sha256Async(string path, CancellationToken ct)
+    private static InstalledRunnerMetadata? ReadMetadata(string rootDir)
     {
-        await using var stream = File.OpenRead(path);
-        byte[] hash = await SHA256.HashDataAsync(stream, ct);
-        return Convert.ToHexString(hash);
+        string path = Path.Combine(rootDir, MetadataFileName);
+        if (!File.Exists(path))
+            return null;
+
+        try
+        {
+            return JsonSerializer.Deserialize<InstalledRunnerMetadata>(File.ReadAllText(path));
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private static void WriteMetadata(string rootDir, InstalledRunnerMetadata meta)
+    {
+        Directory.CreateDirectory(rootDir);
+        string path = Path.Combine(rootDir, MetadataFileName);
+        File.WriteAllText(path, JsonSerializer.Serialize(meta, new JsonSerializerOptions { WriteIndented = true }));
+    }
+
+    private static bool TryParseVersionCore(string tag, [NotNullWhen(true)] out Version? version)
+    {
+        version = null;
+        Match m = Regex.Match(tag, @"^v?(\d+(?:\.\d+){1,3})");
+        return m.Success && Version.TryParse(m.Groups[1].Value, out version);
     }
 }

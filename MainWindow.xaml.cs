@@ -57,7 +57,7 @@ public partial class MainWindow : Window
         RefreshStatus();
         AppendLog("[scarlett] ready");
         SetStatus("Listo");
-        _ = CheckRunnerUpdateAsync(silent: true);
+        _ = InitializeCatalogAsync();
         if (_config.AutoCheckLauncherUpdates)
             _ = CheckLauncherUpdateAsync(silent: true);
     }
@@ -138,6 +138,7 @@ public partial class MainWindow : Window
             return;
 
         PageHome.Visibility = NavHome.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+        PagePorts.Visibility = NavPorts.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
         PagePlay.Visibility = NavPlay.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
         PageSettings.Visibility = NavSettings.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
     }
@@ -218,6 +219,11 @@ public partial class MainWindow : Window
         _config.GameDir = TxtGameDir.Text.Trim().Trim('"');
         _config.RunnerDir = TxtRunnerDir.Text.Trim().Trim('"');
         _config.Channel = ComboTag(CmbChannel, "nvidia");
+        if (ActiveRunner.Id is "larpcity-nvidia" or "larpcity-amd")
+            _config.ActiveRunnerId = string.Equals(_config.Channel, "amd", StringComparison.OrdinalIgnoreCase)
+                ? "larpcity-amd"
+                : "larpcity-nvidia";
+
         _config.ConsoleMode = ComboTag(CmbConsole, "series-x");
         _config.FrameRate = int.TryParse(ComboTag(CmbFrameRate, "60"), out int rate) ? rate : 60;
         string budget = TxtStreamBudget.Text.Trim();
@@ -242,17 +248,21 @@ public partial class MainWindow : Window
         SetStatus("Ajustes guardados");
 
         if (!string.Equals(previousChannel, _config.Channel, StringComparison.OrdinalIgnoreCase))
+        {
+            RenderCatalogCards();
             _ = CheckRunnerUpdateAsync(silent: true);
+        }
     }
 
     private void WriteOptionsIni()
     {
-        if (!LarpInstaller.IsInstalled(_config))
+        RunnerProfile active = ActiveRunner;
+        if (!active.IsLarpCompatible || !LarpInstaller.IsInstalled(active, _config))
             return;
 
         try
         {
-            string path = Path.Combine(LarpInstaller.LarpDir(_config), "options.ini");
+            string path = Path.Combine(LarpInstaller.RunnerRootDir(active, _config), "options.ini");
             var ini = OptionsIni.Load(path);
             ini.Set("frame_rate", _config.FrameRate.ToString());
             ini.Set("stream_budget", _config.StreamBudget);
@@ -279,6 +289,7 @@ public partial class MainWindow : Window
         _installCts?.Cancel();
         _updateCheckCts?.Cancel();
         _launcherUpdateCts?.Cancel();
+        _portsCts?.Cancel();
         _config.GameDir = TxtGameDir.Text.Trim().Trim('"');
         _config.RunnerDir = TxtRunnerDir.Text.Trim().Trim('"');
         try
