@@ -1,9 +1,45 @@
 using System.Diagnostics;
+using System.IO;
 using System.Net.Http;
 using System.Net.Http.Json;
+using System.Security.Cryptography;
 using System.Text.Json;
 
 namespace ScarlettLauncher.Services;
+
+public sealed record RemoteServerMod(
+    string Id,
+    string Name,
+    string Version,
+    string FileName,
+    string DownloadUrl,
+    string Sha256,
+    long SizeBytes,
+    bool Required);
+
+public sealed record RemoteInventoryItem(string ItemId, string Name, int Quantity);
+
+public sealed record RemotePlayerStats(
+    long Money,
+    long Bank,
+    int Level,
+    int Xp,
+    int Health,
+    double PosX,
+    double PosY,
+    double PosZ,
+    RemoteInventoryItem[]? Inventory);
+
+public sealed record RemotePlayerProfile(
+    bool Ok,
+    string PlayerId,
+    string Username,
+    string AvatarColor,
+    string Bio,
+    DateTimeOffset FirstSeenUtc,
+    DateTimeOffset LastSeenUtc,
+    int ConnectionsCount,
+    RemotePlayerStats Stats);
 
 public sealed record RemoteServerInfo(
     string Id,
@@ -20,7 +56,12 @@ public sealed record RemoteServerInfo(
     bool HasPassword,
     string Visibility,
     string GameVersion,
-    long UptimeSeconds);
+    long UptimeSeconds,
+    string? TransportMode = null,
+    bool EnforceRequiredMods = false,
+    int RequiredModsCount = 0,
+    RemoteServerMod[]? RequiredMods = null,
+    int RegisteredPlayersCount = 0);
 
 public sealed record JoinServerResult(
     bool Ok,
@@ -28,20 +69,24 @@ public sealed record JoinServerResult(
     string RelayAddress,
     string RoomCode,
     string Motd,
-    string ServerName);
+    string ServerName,
+    string? SessionToken = null,
+    string? TransportMode = null,
+    RemoteServerMod[]? MissingMods = null,
+    RemotePlayerStats? Stats = null);
 
 /// <summary>
-/// HTTP client for ScarlettServer instances (FiveM-style info probe, password-protected join,
-/// and public Master Server Directory fetching).
+/// HTTP client for ScarlettServer instances (metadata, password auth, player profile/stats sync,
+/// required mod discovery/download, and Master Directory fetching).
 /// </summary>
 public static class ScarlettServerClient
 {
-    private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(4) };
+    private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(5) };
     private static readonly JsonSerializerOptions JsonOptions = new() { PropertyNameCaseInsensitive = true };
 
     static ScarlettServerClient()
     {
-        string ver = typeof(ScarlettServerClient).Assembly.GetName().Version?.ToString(3) ?? "0.7.0";
+        string ver = typeof(ScarlettServerClient).Assembly.GetName().Version?.ToString(3) ?? "0.8.0";
         Http.DefaultRequestHeaders.UserAgent.ParseAdd($"ScarlettLauncher/{ver}");
     }
 
@@ -76,10 +121,7 @@ public static class ScarlettServerClient
             string json = await res.Content.ReadAsStringAsync(ct);
             return JsonSerializer.Deserialize<RemoteServerInfo>(json, JsonOptions);
         }
-        catch (OperationCanceledException)
-        {
-            throw;
-        }
+        catch (OperationCanceledException) { throw; }
         catch (Exception ex)
         {
             Debug.WriteLine($"[scarlett] server info probe failed ({baseUrl}): {ex.Message}");
@@ -87,10 +129,80 @@ public static class ScarlettServerClient
         }
     }
 
+    public static async Task<RemotePlayerProfile?> GetPlayerProfileAsync(string address, string playerId, CancellationToken ct)
+    {
+        string baseUrl = NormalizeBaseUrl(address);
+        if (string.IsNullOrEmpty(baseUrl) || string.IsNullOrWhiteSpace(playerId))
+            return null;
+
+        try
+        {
+            using var res = await Http.GetAsync($"{baseUrl}/api/player/profile?playerId={Uri.EscapeDataString(playerId)}", ct);
+            if (!res.IsSuccessStatusCode)
+                return null;
+
+            string json = await res.Content.ReadAsStringAsync(ct);
+            return JsonSerializer.Deserialize<RemotePlayerProfile>(json, JsonOptions);
+        }
+        catch (OperationCanceledException) { throw; }
+        catch
+        {
+            return null;
+        }
+    }
+
+    public static async Task<(bool Enforce, RemoteServerMod[] Mods)> GetServerModsAsync(string address, CancellationToken ct)
+    {
+        string baseUrl = NormalizeBaseUrl(address);
+        if (string.IsNullOrEmpty(baseUrl))
+            return (false, Array.Empty<RemoteServerMod>());
+
+        using var res = await Http.GetAsync($"{baseUrl}/api/mods", ct);
+        res.EnsureSuccessStatusCode();
+        using JsonDocument doc = JsonDocument.Parse(await res.Content.ReadAsStringAsync(ct));
+        bool enforce = doc.RootElement.TryGetProperty("enforce", out var e) && e.GetBoolean();
+        RemoteServerMod[] mods = doc.RootElement.TryGetProperty("mods", out var m)
+            ? (JsonSerializer.Deserialize<RemoteServerMod[]>(m.GetRawText(), JsonOptions) ?? [])
+            : [];
+        return (enforce, mods);
+    }
+
+    public static async Task DownloadServerModAsync(string address, RemoteServerMod mod, string destFile, CancellationToken ct)
+    {
+        string url = !string.IsNullOrWhiteSpace(mod.DownloadUrl)
+            ? mod.DownloadUrl.Trim()
+            : $"{NormalizeBaseUrl(address)}/api/mods/download/{Uri.EscapeDataString(mod.FileName)}";
+
+        string? dir = Path.GetDirectoryName(destFile);
+        if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+
+        using var res = await Http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, ct);
+        res.EnsureSuccessStatusCode();
+
+        await using (FileStream fs = File.Create(destFile))
+        await using (Stream src = await res.Content.ReadAsStreamAsync(ct))
+        {
+            await src.CopyToAsync(fs, ct);
+        }
+
+        if (!string.IsNullOrWhiteSpace(mod.Sha256))
+        {
+            await using FileStream check = File.OpenRead(destFile);
+            string actual = Convert.ToHexString(await SHA256.HashDataAsync(check, ct)).ToLowerInvariant();
+            if (!actual.Equals(mod.Sha256.Trim(), StringComparison.OrdinalIgnoreCase))
+            {
+                check.Close();
+                File.Delete(destFile);
+                throw new InvalidDataException($"SHA-256 inválido para {mod.Name}: esperado {mod.Sha256}, recibido {actual}.");
+            }
+        }
+    }
+
     public static async Task<JoinServerResult> JoinServerAsync(
         string address,
-        string playerName,
+        UserProfile profile,
         string? password,
+        string[] installedModIds,
         CancellationToken ct)
     {
         string baseUrl = NormalizeBaseUrl(address);
@@ -99,8 +211,12 @@ public static class ScarlettServerClient
 
         var payload = new
         {
-            playerName = string.IsNullOrWhiteSpace(playerName) ? "Player" : playerName.Trim(),
+            playerId = profile.PlayerId,
+            playerName = string.IsNullOrWhiteSpace(profile.Nickname) ? "Player" : profile.Nickname.Trim(),
+            avatarColor = profile.AvatarColor,
+            bio = profile.Bio,
             password = password ?? string.Empty,
+            installedModIds,
         };
 
         try
@@ -113,10 +229,7 @@ public static class ScarlettServerClient
 
             return new JoinServerResult(res.IsSuccessStatusCode, $"HTTP {(int)res.StatusCode}", "", "", "", "");
         }
-        catch (OperationCanceledException)
-        {
-            throw;
-        }
+        catch (OperationCanceledException) { throw; }
         catch (Exception ex)
         {
             return new JoinServerResult(false, $"No se pudo conectar: {ex.Message}", "", "", "", "");

@@ -1,5 +1,8 @@
+using System.IO;
 using System.Text;
 using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Media;
 using ScarlettLauncher.Services;
 
 namespace ScarlettLauncher;
@@ -32,6 +35,12 @@ public partial class MainWindow
         TxtCoopRelayPort.Text = (_config.CoopRelayPort > 0 ? _config.CoopRelayPort : 27019).ToString();
         TxtMasterUrl.Text = _config.MasterServerUrl;
 
+        TxtProfileNick.Text = _config.Profile.Nickname;
+        TxtProfileBio.Text = _config.Profile.Bio;
+        TxtProfileId.Text = $"ID: {_config.Profile.PlayerId[..Math.Min(8, _config.Profile.PlayerId.Length)]}";
+        SelectCombo(CmbAvatarColor, _config.Profile.AvatarColor);
+        UpdateAvatarPreview();
+
         RefreshOnlineView();
 
         _onlineCts?.Cancel();
@@ -46,14 +55,8 @@ public partial class MainWindow
                 _masterServers = await ScarlettServerClient.FetchMasterDirectoryAsync(_config.MasterServerUrl, ct);
             RenderServerCards();
         }
-        catch (OperationCanceledException)
-        {
-            // Cancelled on close.
-        }
-        catch (Exception ex)
-        {
-            AppendLog($"[scarlett] server directory sync skipped: {ex.Message}");
-        }
+        catch (OperationCanceledException) { /* cancelled on close */ }
+        catch (Exception ex) { AppendLog($"[scarlett] server directory sync skipped: {ex.Message}"); }
     }
 
     private void RefreshOnlineView()
@@ -85,6 +88,59 @@ public partial class MainWindow
         PanelOnlineCoop.Visibility = coop ? Visibility.Visible : Visibility.Collapsed;
         PanelOnlineServers.Visibility = coop ? Visibility.Collapsed : Visibility.Visible;
         if (!coop) RenderServerCards();
+    }
+
+    private void OnAvatarColorChanged(object sender, SelectionChangedEventArgs e) => UpdateAvatarPreview();
+
+    private void UpdateAvatarPreview()
+    {
+        if (BorderAvatarPreview is null || TxtAvatarInitials is null)
+            return;
+
+        string hex = ComboTag(CmbAvatarColor, _config.Profile.AvatarColor);
+        try { BorderAvatarPreview.Background = new SolidColorBrush((Color)ColorConverter.ConvertFromString(hex)); }
+        catch { BorderAvatarPreview.Background = FindBrush("Scarlet"); }
+
+        string nick = (TxtProfileNick?.Text ?? _config.Profile.Nickname).Trim();
+        TxtAvatarInitials.Text = nick.Length >= 2 ? nick[..2].ToUpperInvariant() : (nick.Length == 1 ? nick.ToUpperInvariant() : "PL");
+    }
+
+    private void OnSaveProfile(object sender, RoutedEventArgs e)
+    {
+        string nick = TxtProfileNick.Text.Trim();
+        _config.Profile.Nickname = string.IsNullOrWhiteSpace(nick) ? "Player" : nick;
+        _config.Profile.Bio = TxtProfileBio.Text.Trim();
+        _config.Profile.AvatarColor = ComboTag(CmbAvatarColor, "#E23B4E");
+        _config.CoopNickname = _config.Profile.Nickname;
+        TxtCoopNick.Text = _config.CoopNickname;
+        ConfigStore.Save(_config);
+        UpdateAvatarPreview();
+        SetStatus(I18n.T("str.online.profile_saved"));
+    }
+
+    private FavoriteServerEntry? FindFavorite(ServerEndpoint? srv, string address) =>
+        _config.FavoriteServers.FirstOrDefault(f =>
+            (srv is not null && !string.IsNullOrWhiteSpace(srv.Id) && f.ServerId.Equals(srv.Id, StringComparison.OrdinalIgnoreCase))
+            || f.Address.Equals(address, StringComparison.OrdinalIgnoreCase));
+
+    private string[] InstalledModTokens()
+    {
+        var tokens = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (InstalledModRecord m in ModManager.LoadAllMods(ActiveRunner, _config).Where(x => x.Enabled))
+        {
+            if (!string.IsNullOrWhiteSpace(m.Id)) tokens.Add(m.Id);
+            if (!string.IsNullOrWhiteSpace(m.Name)) tokens.Add(m.Name);
+            foreach (string rel in m.Files)
+            {
+                string fname = Path.GetFileName(rel);
+                if (!string.IsNullOrWhiteSpace(fname))
+                {
+                    tokens.Add(fname);
+                    tokens.Add(Path.GetFileNameWithoutExtension(fname));
+                }
+            }
+        }
+        return tokens.ToArray();
     }
 
     private async void OnQuickInstallMenyoo(object sender, RoutedEventArgs e)
@@ -143,10 +199,7 @@ public partial class MainWindow
             SetStatus($"Relay Co-Op activo en puerto {port}");
             RefreshOnlineView();
         }
-        catch (Exception ex)
-        {
-            MessageBox.Show(this, ex.Message, "Scarlett Launcher", MessageBoxButton.OK, MessageBoxImage.Error);
-        }
+        catch (Exception ex) { MessageBox.Show(this, ex.Message, "Scarlett Launcher", MessageBoxButton.OK, MessageBoxImage.Error); }
     }
 
     private void OnStopRelay(object sender, RoutedEventArgs e)

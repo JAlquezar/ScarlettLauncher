@@ -180,6 +180,13 @@ public partial class MainWindow : Window
         }
     }
 
+    private void OnExploreServers(object sender, RoutedEventArgs e)
+    {
+        NavOnline.IsChecked = true;
+        if (TabOnlineServers is not null)
+            TabOnlineServers.IsChecked = true;
+    }
+
     // ---------------------------------------------------------------- folders
 
     private void OnDetect(object sender, RoutedEventArgs e)

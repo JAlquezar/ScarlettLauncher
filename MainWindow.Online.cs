@@ -29,14 +29,8 @@ public partial class MainWindow
             RenderServerCards();
             SetStatus(I18n.F("str.online.master_synced_fmt", _masterServers.Count));
         }
-        catch (Exception ex)
-        {
-            SetStatus($"{I18n.T("str.online.master_sync_error")}: {ex.Message}");
-        }
-        finally
-        {
-            BtnRefreshMaster.IsEnabled = true;
-        }
+        catch (Exception ex) { SetStatus($"{I18n.T("str.online.master_sync_error")}: {ex.Message}"); }
+        finally { BtnRefreshMaster.IsEnabled = true; }
     }
 
     private async void OnProbeServers(object sender, RoutedEventArgs e)
@@ -57,24 +51,15 @@ public partial class MainWindow
 
             foreach (ServerEndpoint srv in AllServers)
             {
-                try
-                {
-                    _probeResults[srv.Id] = await OnlineDirectory.ProbeAsync(srv, ct);
-                }
+                try { _probeResults[srv.Id] = await OnlineDirectory.ProbeAsync(srv, ct); }
                 catch (OperationCanceledException) { throw; }
-                catch (Exception ex)
-                {
-                    _probeResults[srv.Id] = new ServerProbeResult(srv.Id, false, null, ex.Message);
-                }
+                catch (Exception ex) { _probeResults[srv.Id] = new ServerProbeResult(srv.Id, false, null, ex.Message); }
             }
             RenderServerCards();
             SetStatus(I18n.T("str.online.probed_ok"));
         }
         catch (OperationCanceledException) { /* cancelled */ }
-        finally
-        {
-            BtnProbeServers.IsEnabled = true;
-        }
+        finally { BtnProbeServers.IsEnabled = true; }
     }
 
     private void OnServerFilterChanged(object sender, RoutedEventArgs e) => RenderServerCards();
@@ -89,7 +74,8 @@ public partial class MainWindow
         }
 
         string? pass = string.IsNullOrEmpty(PwdDirectPass.Password) ? null : PwdDirectPass.Password;
-        await ConnectToScarlettServerAsync(addr, pass, null);
+        bool remember = ChkDirectRememberPass.IsChecked == true;
+        await ConnectToScarlettServerAsync(addr, pass, null, remember);
     }
 
     private void OnToggleAddServer(object sender, RoutedEventArgs e)
@@ -131,68 +117,133 @@ public partial class MainWindow
         RenderServerCards();
     }
 
-    private async Task ConnectToScarlettServerAsync(string address, string? password, ServerEndpoint? endpoint)
+    private void ToggleFavorite(ServerEndpoint srv)
+    {
+        FavoriteServerEntry? existing = FindFavorite(srv, srv.Address);
+        if (existing is not null)
+        {
+            _config.FavoriteServers.Remove(existing);
+            SetStatus(I18n.F("str.online.fav_removed_fmt", srv.Name));
+        }
+        else
+        {
+            _config.FavoriteServers.Add(new FavoriteServerEntry
+            {
+                ServerId = srv.Id,
+                Address = srv.Address,
+                Name = srv.Name,
+            });
+            SetStatus(I18n.F("str.online.fav_added_fmt", srv.Name));
+        }
+        ConfigStore.Save(_config);
+        RenderServerCards();
+    }
+
+    private async Task ConnectToScarlettServerAsync(
+        string address,
+        string? password,
+        ServerEndpoint? endpoint,
+        bool rememberPassOverride = false)
     {
         BtnDirectConnect.IsEnabled = false;
         SetStatus(I18n.F("str.online.connecting_fmt", address));
         try
         {
+            FavoriteServerEntry? fav = FindFavorite(endpoint, address);
+            bool remember = rememberPassOverride;
+            if (string.IsNullOrEmpty(password) && fav is { RememberPassword: true } && !string.IsNullOrWhiteSpace(fav.EncryptedPassword))
+                password = CredentialVault.Unprotect(fav.EncryptedPassword);
+
             using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(8));
             RemoteServerInfo? info = await ScarlettServerClient.GetServerInfoAsync(address, cts.Token);
             bool requiresPass = info?.HasPassword ?? endpoint?.HasPassword ?? false;
             if (requiresPass && string.IsNullOrEmpty(password))
             {
-                password = PromptPassword(info?.Name ?? endpoint?.Name ?? address);
-                if (password is null)
+                (string? entered, bool rem) = PromptPassword(info?.Name ?? endpoint?.Name ?? address);
+                if (entered is null)
                 {
                     SetStatus(I18n.T("str.online.connect_cancelled"));
                     return;
                 }
+                password = entered;
+                remember = rem;
             }
 
-            string nick = string.IsNullOrWhiteSpace(_config.CoopNickname) ? "Player" : _config.CoopNickname;
-            JoinServerResult res = await ScarlettServerClient.JoinServerAsync(address, nick, password, cts.Token);
+            JoinServerResult res = await ScarlettServerClient.JoinServerAsync(address, _config.Profile, password, InstalledModTokens(), cts.Token);
             if (!res.Ok)
             {
+                if (res.MissingMods is { Length: > 0 })
+                {
+                    ServerEndpoint target = endpoint ?? new ServerEndpoint
+                    {
+                        Id = info?.Id ?? address,
+                        Name = info?.Name ?? address,
+                        Address = address,
+                        ProviderKind = "scarlett-server",
+                    };
+                    await ShowServerDetailsAsync(target);
+                }
                 MessageBox.Show(this, res.Message, "Scarlett Launcher", MessageBoxButton.OK, MessageBoxImage.Warning);
                 SetStatus(res.Message);
                 return;
             }
 
-            TxtCoopRelayAddr.Text = res.RelayAddress;
+            if (remember || fav is not null)
+            {
+                if (fav is null)
+                {
+                    fav = new FavoriteServerEntry { ServerId = info?.Id ?? endpoint?.Id ?? address, Address = address, Name = res.ServerName };
+                    _config.FavoriteServers.Add(fav);
+                }
+                if (remember && !string.IsNullOrEmpty(password))
+                {
+                    fav.EncryptedPassword = CredentialVault.Protect(password);
+                    fav.RememberPassword = true;
+                }
+                fav.LastJoinedUtc = DateTimeOffset.UtcNow;
+                if (res.Stats is not null)
+                {
+                    fav.LastMoney = res.Stats.Money;
+                    fav.LastBank = res.Stats.Bank;
+                    fav.LastLevel = res.Stats.Level;
+                }
+            }
+
             _config.CoopRelayAddress = res.RelayAddress;
+            TxtCoopRelayAddr.Text = res.RelayAddress;
             ConfigStore.Save(_config);
 
-            if (MenyooCoopHelper.IsMenyooInstalled(ActiveRunner, _config))
+            if (!string.Equals(res.TransportMode, "native-udp", StringComparison.OrdinalIgnoreCase)
+                && MenyooCoopHelper.IsMenyooInstalled(ActiveRunner, _config))
             {
-                string iniPath = MenyooCoopHelper.MenyooConfigPath(ActiveRunner, _config);
-                MenyooCoopHelper.SaveRelaySettings(iniPath, nick, res.RelayAddress);
+                MenyooCoopHelper.SaveRelaySettings(MenyooCoopHelper.MenyooConfigPath(ActiveRunner, _config), _config.Profile.Nickname, res.RelayAddress);
             }
 
             if (!string.IsNullOrWhiteSpace(res.RoomCode))
                 Clipboard.SetText(res.RoomCode);
 
+            string statsLine = res.Stats is not null
+                ? $"Nv.{res.Stats.Level} · ${res.Stats.Money:N0} (Banco ${res.Stats.Bank:N0})"
+                : "—";
             string summary = I18n.F("str.online.connected_body_fmt",
                 res.ServerName,
+                res.TransportMode ?? "native-udp",
                 res.RelayAddress,
                 string.IsNullOrWhiteSpace(res.RoomCode) ? "—" : res.RoomCode,
+                statsLine,
                 string.IsNullOrWhiteSpace(res.Motd) ? "—" : res.Motd);
             SetStatus(I18n.F("str.online.connected_status_fmt", res.ServerName));
+            RenderServerCards();
             MessageBox.Show(this, summary, res.ServerName, MessageBoxButton.OK, MessageBoxImage.Information);
         }
-        catch (Exception ex)
-        {
-            MessageBox.Show(this, ex.Message, "Scarlett Launcher", MessageBoxButton.OK, MessageBoxImage.Error);
-        }
-        finally
-        {
-            BtnDirectConnect.IsEnabled = true;
-        }
+        catch (Exception ex) { MessageBox.Show(this, ex.Message, "Scarlett Launcher", MessageBoxButton.OK, MessageBoxImage.Error); }
+        finally { BtnDirectConnect.IsEnabled = true; }
     }
 
-    private string? PromptPassword(string serverName)
+    private (string? Password, bool Remember) PromptPassword(string serverName)
     {
-        var box = new PasswordBox { Width = 280, Margin = new Thickness(0, 8, 0, 14) };
+        var box = new PasswordBox { Width = 280, Margin = new Thickness(0, 8, 0, 8) };
+        var chkRem = new CheckBox { Content = I18n.T("str.online.remember_pass"), IsChecked = true, Margin = new Thickness(0, 0, 0, 12) };
         var okBtn = new Button { Content = I18n.T("str.online.direct_connect"), Style = (Style)FindResource("BtnAccent"), IsDefault = true };
         var cancelBtn = new Button { Content = I18n.T("str.common.cancel"), Style = (Style)FindResource("Btn"), IsCancel = true, Margin = new Thickness(0, 0, 8, 0) };
 
@@ -203,6 +254,7 @@ public partial class MainWindow
         var root = new StackPanel { Margin = new Thickness(18) };
         root.Children.Add(new TextBlock { Text = I18n.F("str.online.password_prompt_fmt", serverName), Style = (Style)FindResource("H2") });
         root.Children.Add(box);
+        root.Children.Add(chkRem);
         root.Children.Add(btnRow);
 
         var dlg = new Window
@@ -218,7 +270,7 @@ public partial class MainWindow
         };
         okBtn.Click += (_, _) => dlg.DialogResult = true;
         box.Focus();
-        return dlg.ShowDialog() == true ? box.Password : null;
+        return dlg.ShowDialog() == true ? (box.Password, chkRem.IsChecked == true) : (null, false);
     }
 
     private void RenderServerCards()
@@ -228,9 +280,11 @@ public partial class MainWindow
 
         string query = (TxtServerSearch?.Text ?? string.Empty).Trim();
         bool hideLocked = ChkHideLockedServers?.IsChecked == true;
+        bool favOnly = RadFilterFavs?.IsChecked == true;
         IReadOnlyList<ServerEndpoint> all = AllServers;
         var filtered = all.Where(s =>
-            (!hideLocked || !s.HasPassword)
+            (!favOnly || FindFavorite(s, s.Address) is not null)
+            && (!hideLocked || !s.HasPassword)
             && (string.IsNullOrEmpty(query)
                 || s.Name.Contains(query, StringComparison.OrdinalIgnoreCase)
                 || s.Address.Contains(query, StringComparison.OrdinalIgnoreCase)
@@ -248,32 +302,34 @@ public partial class MainWindow
         {
             _probeResults.TryGetValue(srv.Id, out ServerProbeResult? probe);
             IServerProvider provider = OnlineDirectory.GetProvider(srv.ProviderKind);
+            FavoriteServerEntry? fav = FindFavorite(srv, srv.Address);
 
             var left = new StackPanel { Margin = new Thickness(0, 0, 14, 0) };
             var top = new WrapPanel();
             top.Children.Add(new TextBlock { Text = srv.Name, Style = (Style)FindResource("H2") });
             top.Children.Add(MakePill(provider.DisplayName, FindBrush("Panel2"), FindBrush("Muted")));
-            if (srv.HasPassword)
-                top.Children.Add(MakePill("🔒", FindBrush("Panel2"), FindBrush("Warn")));
-            if (srv.MaxPlayers > 0)
-                top.Children.Add(MakePill($"{srv.PlayersOnline}/{srv.MaxPlayers}", FindBrush("Panel2"), FindBrush("Ok")));
-            if (probe is not null)
-                top.Children.Add(MakePill(probe.StatusText, FindBrush("Panel2"), probe.Reachable ? FindBrush("Ok") : FindBrush("Err")));
+            if (fav is { RememberPassword: true }) top.Children.Add(MakePill("🔑", FindBrush("Panel2"), FindBrush("Ok")));
+            else if (srv.HasPassword) top.Children.Add(MakePill("🔒", FindBrush("Panel2"), FindBrush("Warn")));
+            if (srv.MaxPlayers > 0) top.Children.Add(MakePill($"{srv.PlayersOnline}/{srv.MaxPlayers}", FindBrush("Panel2"), FindBrush("Ok")));
+            if (probe is not null) top.Children.Add(MakePill(probe.StatusText, FindBrush("Panel2"), probe.Reachable ? FindBrush("Ok") : FindBrush("Err")));
             left.Children.Add(top);
 
             string subText = !string.IsNullOrWhiteSpace(srv.Motd) ? srv.Motd : srv.Description;
             if (!string.IsNullOrWhiteSpace(subText))
                 left.Children.Add(new TextBlock { Text = subText, Style = (Style)FindResource("Small"), Margin = new Thickness(0, 4, 0, 4) });
-
             left.Children.Add(new TextBlock { Text = $"{srv.Address}  ·  {srv.Region}", FontSize = 11, Foreground = FindBrush("Muted") });
 
             var actions = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            actions.Children.Add(MakeButton(fav is not null ? "★" : "☆", "Btn", true, (_, _) => ToggleFavorite(srv)));
+            if (srv.ProviderKind.Equals("scarlett-server", StringComparison.OrdinalIgnoreCase))
+                actions.Children.Add(MakeButton(I18n.T("str.online.details_btn"), "Btn", true, async (_, _) => await ShowServerDetailsAsync(srv), 6));
+
             actions.Children.Add(MakeButton(I18n.T("str.online.use_connect"), "BtnAccent", true, async (_, _) =>
             {
                 if (srv.ProviderKind.Equals("scarlett-server", StringComparison.OrdinalIgnoreCase))
                 {
                     string? pass = string.IsNullOrEmpty(PwdDirectPass.Password) ? null : PwdDirectPass.Password;
-                    await ConnectToScarlettServerAsync(srv.Address, pass, srv);
+                    await ConnectToScarlettServerAsync(srv.Address, pass, srv, ChkDirectRememberPass.IsChecked == true);
                     return;
                 }
                 if (srv.ProviderKind == "menyoo-relay")
@@ -283,7 +339,7 @@ public partial class MainWindow
                     OnSaveCoopSettings(this, new RoutedEventArgs());
                 }
                 MessageBox.Show(this, provider.BuildConnectGuide(srv), srv.Name, MessageBoxButton.OK, MessageBoxImage.Information);
-            }));
+            }, 6));
 
             if (srv.IsCustom)
             {
@@ -292,7 +348,7 @@ public partial class MainWindow
                     _config.SavedServers.RemoveAll(s => s.Id == srv.Id);
                     ConfigStore.Save(_config);
                     RenderServerCards();
-                }, 8));
+                }, 6));
             }
 
             ListServerCards.Children.Add(BuildCardFrame(left, actions, FindBrush("Stroke")));

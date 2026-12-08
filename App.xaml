@@ -6,9 +6,9 @@
         <SolidColorBrush x:Key="Bg" Color="#0E1014" />
         <SolidColorBrush x:Key="Panel" Color="#161A21" />
         <SolidColorBrush x:Key="Panel2" Color="#1E242D" />
-        <SolidColorBrush x:Key="CardBg" Color="#CC141820" />
-        <SolidColorBrush x:Key="CardHeroBg" Color="#D9191E29" />
-        <SolidColorBrush x:Key="SidebarBg" Color="#E80A0C10" />
+        <SolidColorBrush x:Key="CardBg" Color="#B012161F" />
+        <SolidColorBrush x:Key="CardHeroBg" Color="#BD161B26" />
+        <SolidColorBrush x:Key="SidebarBg" Color="#CC0B0D12" />
         <SolidColorBrush x:Key="Stroke" Color="#2A313C" />
         <SolidColorBrush x:Key="StrokeBright" Color="#394354" />
         <SolidColorBrush x:Key="Text" Color="#EDF0F5" />

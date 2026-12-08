@@ -5,7 +5,7 @@ Desktop launcher for Windows that installs, updates, and launches open-source co
 - **Platform:** Windows 10 / 11 x64
 - **Stack:** .NET 8 (`net8.0-windows`), WPF, zero external NuGet packages
 - **License:** **Apache-2.0** (see [`LICENSE`](LICENSE) and [`NOTICE.md`](NOTICE.md) for required attribution on forks and derivative works)
-- **Version:** `0.7.0`
+- **Version:** `0.8.0`
 
 ---
 
@@ -16,7 +16,7 @@ Desktop launcher for Windows that installs, updates, and launches open-source co
 | **Home** | Auto-detects the game folder (`game_scarlett_master.exe`), validates critical files before launch, checks runner updates, offers guided pipeline precompilation (`LARP_PRELOAD=1`), and launches Series X / Series S or stops sessions cleanly. |
 | **Ports & Radar** | Curated multi-port catalog (`catalog/runners.json`, synced from GitHub with offline fallback), custom GitHub port support, and a live read-only **PortWatch VI** radar to inspect community projects and add active repositories in one click. |
 | **Mods Manager** | Curated 1-click mod catalog (`VISE` Script Extender & `Menyoo DX12`) with SHA-256 verification, release update checks, local `.zip`/`.dll`/`.asi`/`.luau` import, manifest-backed enable/disable stashing, and Safe Mode (`LARP_NO_MODS=1`). |
-| **Online / Co-Op** | Built-in Menyoo P2P Co-Op configuration (`menyooConfig.ini`), 1-click local `menyoo-relay.exe` hosting, and a **FiveM-style Server Browser** (`ScarlettServerProvider`) with community Master Directory sync, Direct Connect by IP:Port, live server probing, and password-protected join. |
+| **Servers & Online** | Priority FiveM-style Server Browser with user profiles (`PlayerId`, avatar color, bio), favorites with Windows DPAPI encrypted passwords (`CredentialVault`), synced per-server player stats, 1-click required mod download/activation (`SHA-256` verified), and optional Co-Op P2P controls. |
 | **Play / Console** | Live stdout/stderr output stream from the active runner, real-time pipeline compilation progress bar, and actionable crash/exit-code diagnostics (`crashes.log` offset lookup & common GPU/VRAM fixes). |
 | **Settings & Diagnostics** | General & display overrides (`LARP_DISPLAY_MODE`, `LARP_RESOLUTION`, HDR peak nits / paper white, Win32 monitor detection), comment-preserving editors for `settings.ini` and `controls.ini`, `larp.exe zip-logs`, system summary export, and live **EN/ES + community JSON i18n**. |
 
@@ -102,6 +102,7 @@ Requires the **.NET 8 SDK** (or the `Microsoft.WindowsDesktop.App 8.x` runtime o
 5. **Phase 5 (`v0.5.0` — Done):** Online / Co-Op tab (`Menyoo` P2P relay & extensible `IServerProvider` server directory), comment-preserving `settings.ini` / `controls.ini` editors, display/HDR overrides (`LARP_DISPLAY_MODE`, `LARP_RESOLUTION`, `LARP_HDR_MAX_NITS`), and `zip-logs` diagnostics.
 6. **Phase 6 (`v0.6.0` — Done):** JSON-based i18n (`EN` / `ES` built in) with live switching, template export, and automatic discovery of community-contributed `locales/*.json` packs.
 7. **Phase 7 (`v0.7.0` — Done):** AAA visual overhaul (original AI-generated backdrop, glassmorphic hero cards, slim scrollbars, pill sub-tabs, live status pills) and FiveM-style Server Browser connecting cleanly to standalone `ScarlettServer` hosts & Master Directories.
+8. **Phase 8 (`v0.8.0` — Done):** Priority Server Browser + Player Profile & Favorites (DPAPI encrypted passwords), synced per-server player stats, server-required mods inspector & 1-click SHA-256 installer, visible AI backdrop + custom multi-size icons, and `ScarlettServer v0.2.0` (100% original native UDP relay, player DB, moderation/bans, and admin tools).
 
 ---
 

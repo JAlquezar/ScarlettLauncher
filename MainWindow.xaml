@@ -7,14 +7,14 @@
         FontFamily="Segoe UI" TextOptions.TextFormattingMode="Display">
 
     <Grid>
-        <!-- Original AI-generated twilight coastal backdrop + dark vignette -->
-        <Image Source="assets/backdrop.png" Stretch="UniformToFill" Opacity="0.28" IsHitTestVisible="False" />
+        <!-- Original AI-generated twilight coastal backdrop + balanced vignette -->
+        <Image Source="assets/backdrop.png" Stretch="UniformToFill" Opacity="0.78" IsHitTestVisible="False" />
         <Rectangle IsHitTestVisible="False">
             <Rectangle.Fill>
                 <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
-                    <GradientStop Color="#E60E1014" Offset="0" />
-                    <GradientStop Color="#BF0E1014" Offset="0.55" />
-                    <GradientStop Color="#EE0E1014" Offset="1" />
+                    <GradientStop Color="#8C0E1014" Offset="0" />
+                    <GradientStop Color="#1F0E1014" Offset="0.55" />
+                    <GradientStop Color="#4D0E1014" Offset="1" />
                 </LinearGradientBrush>
             </Rectangle.Fill>
         </Rectangle>
@@ -45,7 +45,7 @@
                     </StackPanel>
                     <Border Background="#26E23B4E" BorderBrush="#4DE23B4E" BorderThickness="1" CornerRadius="10"
                             Padding="8,2" HorizontalAlignment="Left" Margin="0,10,0,0">
-                        <TextBlock x:Name="TxtSidebarVersion" Text="v0.7.0" FontSize="11" FontWeight="SemiBold" Foreground="#FF8B98" />
+                        <TextBlock x:Name="TxtSidebarVersion" Text="v0.8.0" FontSize="11" FontWeight="SemiBold" Foreground="#FF8B98" />
                     </Border>
                 </StackPanel>
 
@@ -54,6 +54,12 @@
                         <StackPanel Orientation="Horizontal">
                             <TextBlock FontFamily="Segoe MDL2 Assets" Text="&#xE80F;" VerticalAlignment="Center" Margin="0,0,10,0" />
                             <TextBlock Text="{DynamicResource str.nav.home}" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </RadioButton>
+                    <RadioButton x:Name="NavOnline" Style="{StaticResource Nav}" GroupName="nav" Checked="OnNav">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock FontFamily="Segoe MDL2 Assets" Text="&#xE774;" VerticalAlignment="Center" Margin="0,0,10,0" />
+                            <TextBlock Text="{DynamicResource str.nav.online}" VerticalAlignment="Center" />
                         </StackPanel>
                     </RadioButton>
                     <RadioButton x:Name="NavPorts" Style="{StaticResource Nav}" GroupName="nav" Checked="OnNav">
@@ -66,12 +72,6 @@
                         <StackPanel Orientation="Horizontal">
                             <TextBlock FontFamily="Segoe MDL2 Assets" Text="&#xE74C;" VerticalAlignment="Center" Margin="0,0,10,0" />
                             <TextBlock Text="{DynamicResource str.nav.mods}" VerticalAlignment="Center" />
-                        </StackPanel>
-                    </RadioButton>
-                    <RadioButton x:Name="NavOnline" Style="{StaticResource Nav}" GroupName="nav" Checked="OnNav">
-                        <StackPanel Orientation="Horizontal">
-                            <TextBlock FontFamily="Segoe MDL2 Assets" Text="&#xE774;" VerticalAlignment="Center" Margin="0,0,10,0" />
-                            <TextBlock Text="{DynamicResource str.nav.online}" VerticalAlignment="Center" />
                         </StackPanel>
                     </RadioButton>
                     <RadioButton x:Name="NavPlay" Style="{StaticResource Nav}" GroupName="nav" Checked="OnNav">
@@ -154,6 +154,8 @@
                                         <Button x:Name="BtnStop" Grid.Column="1" Content="{DynamicResource str.home.stop}" Style="{StaticResource Btn}"
                                                 Margin="8,0,0,0" Padding="12,8" Click="OnStop" IsEnabled="False" />
                                     </Grid>
+                                    <Button x:Name="BtnExploreServers" Content="{DynamicResource str.home.explore_servers}" Style="{StaticResource Btn}"
+                                            Padding="12,8" Margin="0,8,0,0" Click="OnExploreServers" />
                                 </StackPanel>
                             </Grid>
                         </Border>
@@ -413,13 +415,13 @@
                     </StackPanel>
 
                     <StackPanel Grid.Row="1" Orientation="Horizontal" Margin="0,16,0,12">
-                        <RadioButton x:Name="TabOnlineCoop" Style="{StaticResource SubNav}" GroupName="onlineSub"
-                                     IsChecked="True" Content="{DynamicResource str.online.tab_coop}" Checked="OnOnlineSubTab" />
                         <RadioButton x:Name="TabOnlineServers" Style="{StaticResource SubNav}" GroupName="onlineSub"
-                                     Margin="8,0,0,0" Content="{DynamicResource str.online.tab_servers}" Checked="OnOnlineSubTab" />
+                                     IsChecked="True" Content="{DynamicResource str.online.tab_servers}" Checked="OnOnlineSubTab" />
+                        <RadioButton x:Name="TabOnlineCoop" Style="{StaticResource SubNav}" GroupName="onlineSub"
+                                     Margin="8,0,0,0" Content="{DynamicResource str.online.tab_coop}" Checked="OnOnlineSubTab" />
                     </StackPanel>
 
-                    <ScrollViewer x:Name="PanelOnlineCoop" Grid.Row="2" VerticalScrollBarVisibility="Auto">
+                    <ScrollViewer x:Name="PanelOnlineCoop" Grid.Row="2" Visibility="Collapsed" VerticalScrollBarVisibility="Auto">
                         <StackPanel MaxWidth="820" HorizontalAlignment="Left">
                             <Border Style="{StaticResource Card}" Margin="0,0,0,12">
                                 <DockPanel>
@@ -488,15 +490,55 @@
                         </StackPanel>
                     </ScrollViewer>
 
-                    <Grid x:Name="PanelOnlineServers" Grid.Row="2" Visibility="Collapsed">
+                    <Grid x:Name="PanelOnlineServers" Grid.Row="2" Visibility="Visible">
                         <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
                             <RowDefinition Height="Auto" />
                             <RowDefinition Height="Auto" />
                             <RowDefinition Height="Auto" />
                             <RowDefinition Height="*" />
                         </Grid.RowDefinitions>
 
+                        <!-- Player Profile Strip -->
                         <Border Grid.Row="0" Style="{StaticResource Card}" Padding="12" Margin="0,0,0,10">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="180" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="120" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <Border x:Name="BorderAvatarPreview" Width="38" Height="38" CornerRadius="19" Background="#E23B4E" Margin="0,0,12,0" VerticalAlignment="Center">
+                                    <TextBlock x:Name="TxtAvatarInitials" Text="PL" FontWeight="Bold" FontSize="14" HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="#FFFFFF" />
+                                </Border>
+                                <StackPanel Grid.Column="1" Margin="0,0,8,0">
+                                    <TextBlock Text="{DynamicResource str.online.profile_nick}" Style="{StaticResource Small}" Margin="0,0,0,3" />
+                                    <TextBox x:Name="TxtProfileNick" Style="{StaticResource Field}" />
+                                </StackPanel>
+                                <StackPanel Grid.Column="2" Margin="0,0,8,0">
+                                    <TextBlock Text="{DynamicResource str.online.profile_bio}" Style="{StaticResource Small}" Margin="0,0,0,3" />
+                                    <TextBox x:Name="TxtProfileBio" Style="{StaticResource Field}" />
+                                </StackPanel>
+                                <StackPanel Grid.Column="3" Margin="0,0,8,0">
+                                    <TextBlock Text="{DynamicResource str.online.profile_color}" Style="{StaticResource Small}" Margin="0,0,0,3" />
+                                    <ComboBox x:Name="CmbAvatarColor" SelectionChanged="OnAvatarColorChanged">
+                                        <ComboBoxItem Content="Scarlet" Tag="#E23B4E" IsSelected="True" />
+                                        <ComboBoxItem Content="Emerald" Tag="#3FBF7F" />
+                                        <ComboBoxItem Content="Cobalt" Tag="#3B82F6" />
+                                        <ComboBoxItem Content="Amber" Tag="#F0B429" />
+                                        <ComboBoxItem Content="Violet" Tag="#8B5CF6" />
+                                    </ComboBox>
+                                </StackPanel>
+                                <StackPanel Grid.Column="4" Orientation="Horizontal" VerticalAlignment="Bottom">
+                                    <TextBlock x:Name="TxtProfileId" FontSize="10.5" Foreground="{StaticResource Muted}" VerticalAlignment="Center" Margin="0,0,10,0" />
+                                    <Button x:Name="BtnSaveProfile" Content="{DynamicResource str.online.profile_save}" Style="{StaticResource BtnAccent}" Click="OnSaveProfile" />
+                                </StackPanel>
+                            </Grid>
+                        </Border>
+
+                        <!-- Master Directory + Direct Connect -->
+                        <Border Grid.Row="1" Style="{StaticResource Card}" Padding="12" Margin="0,0,0,10">
                             <StackPanel>
                                 <Grid>
                                     <Grid.ColumnDefinitions>
@@ -522,6 +564,7 @@
                                         <ColumnDefinition Width="1.2*" />
                                         <ColumnDefinition Width="0.9*" />
                                         <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
                                     <StackPanel Grid.Column="0" Margin="0,0,8,0">
                                         <TextBlock Text="{DynamicResource str.online.direct_ip_label}" Style="{StaticResource Small}" Margin="0,0,0,4" />
@@ -531,13 +574,15 @@
                                         <TextBlock Text="{DynamicResource str.online.direct_pass_label}" Style="{StaticResource Small}" Margin="0,0,0,4" />
                                         <PasswordBox x:Name="PwdDirectPass" />
                                     </StackPanel>
-                                    <Button x:Name="BtnDirectConnect" Grid.Column="2" Content="{DynamicResource str.online.direct_connect}"
+                                    <CheckBox x:Name="ChkDirectRememberPass" Grid.Column="2" Content="{DynamicResource str.online.remember_pass}"
+                                              VerticalAlignment="Bottom" Margin="0,0,10,8" />
+                                    <Button x:Name="BtnDirectConnect" Grid.Column="3" Content="{DynamicResource str.online.direct_connect}"
                                             Style="{StaticResource Btn}" VerticalAlignment="Bottom" Click="OnDirectConnect" />
                                 </Grid>
                             </StackPanel>
                         </Border>
 
-                        <Border x:Name="BorderAddServer" Grid.Row="1" Style="{StaticResource Card}" Margin="0,0,0,10" Visibility="Collapsed">
+                        <Border x:Name="BorderAddServer" Grid.Row="2" Style="{StaticResource Card}" Margin="0,0,0,10" Visibility="Collapsed">
                             <Grid>
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="1*" />
@@ -556,7 +601,7 @@
                                 <StackPanel Grid.Column="2" Margin="0,0,10,0">
                                     <TextBlock Text="{DynamicResource str.online.server_kind}" Style="{StaticResource Small}" Margin="0,0,0,4" />
                                     <ComboBox x:Name="CmbServerKind">
-                                        <ComboBoxItem Content="Scarlett Server (FiveM)" Tag="scarlett-server" IsSelected="True" />
+                                        <ComboBoxItem Content="Scarlett Server (Native UDP)" Tag="scarlett-server" IsSelected="True" />
                                         <ComboBoxItem Content="Menyoo Relay (UDP)" Tag="menyoo-relay" />
                                         <ComboBoxItem Content="Dedicated (TCP)" Tag="dedicated" />
                                     </ComboBox>
@@ -568,9 +613,13 @@
                             </Grid>
                         </Border>
 
-                        <DockPanel Grid.Row="2" Margin="0,0,0,8">
+                        <DockPanel Grid.Row="3" Margin="0,0,0,8">
                             <StackPanel Orientation="Horizontal" DockPanel.Dock="Left">
-                                <TextBox x:Name="TxtServerSearch" Style="{StaticResource Field}" Width="240"
+                                <RadioButton x:Name="RadFilterAll" Style="{StaticResource SubNav}" GroupName="srvFilter"
+                                             IsChecked="True" Content="{DynamicResource str.online.filter_all}" Checked="OnServerFilterChanged" />
+                                <RadioButton x:Name="RadFilterFavs" Style="{StaticResource SubNav}" GroupName="srvFilter"
+                                             Content="{DynamicResource str.online.filter_favs}" Checked="OnServerFilterChanged" />
+                                <TextBox x:Name="TxtServerSearch" Style="{StaticResource Field}" Width="210"
                                          ToolTip="{DynamicResource str.online.search_tip}" TextChanged="OnServerFilterChanged" />
                                 <CheckBox x:Name="ChkHideLockedServers" Content="{DynamicResource str.online.hide_locked}"
                                           VerticalAlignment="Center" Margin="12,0,0,0"
@@ -580,9 +629,46 @@
                                        VerticalAlignment="Center" Text="" />
                         </DockPanel>
 
-                        <ScrollViewer Grid.Row="3" VerticalScrollBarVisibility="Auto">
-                            <StackPanel x:Name="ListServerCards" Margin="0,0,4,0" />
-                        </ScrollViewer>
+                        <Grid Grid.Row="4">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+
+                            <ScrollViewer Grid.Column="0" VerticalScrollBarVisibility="Auto">
+                                <StackPanel x:Name="ListServerCards" Margin="0,0,4,0" />
+                            </ScrollViewer>
+
+                            <!-- Server Details + Required Mods + Player Stats Inspector -->
+                            <Border x:Name="PanelServerDetails" Grid.Column="1" Width="335" Style="{StaticResource Card}"
+                                    Margin="12,0,0,0" Visibility="Collapsed">
+                                <ScrollViewer VerticalScrollBarVisibility="Auto">
+                                    <StackPanel>
+                                        <DockPanel>
+                                            <Button Content="✕" Style="{StaticResource Btn}" DockPanel.Dock="Right" Padding="8,3" Click="OnCloseServerDetails" />
+                                            <TextBlock x:Name="TxtDetailTitle" Style="{StaticResource H2}" TextWrapping="Wrap" VerticalAlignment="Center" />
+                                        </DockPanel>
+                                        <TextBlock x:Name="TxtDetailMeta" Style="{StaticResource Small}" Margin="0,4,0,8" />
+                                        <TextBlock x:Name="TxtDetailMotd" Style="{StaticResource Small}" Margin="0,0,0,10" />
+
+                                        <Border Background="#181D27" BorderBrush="{StaticResource Stroke}" BorderThickness="1" CornerRadius="8" Padding="10" Margin="0,0,0,10">
+                                            <StackPanel>
+                                                <TextBlock Text="{DynamicResource str.online.detail_stats_hdr}" FontSize="11" Foreground="{StaticResource Muted}" />
+                                                <TextBlock x:Name="TxtDetailStats" FontSize="12.5" FontWeight="SemiBold" Margin="0,4,0,0" Text="—" />
+                                            </StackPanel>
+                                        </Border>
+
+                                        <TextBlock Text="{DynamicResource str.online.detail_mods_hdr}" FontSize="11" Foreground="{StaticResource Muted}" Margin="0,0,0,6" />
+                                        <StackPanel x:Name="ListDetailMods" Margin="0,0,0,10" />
+
+                                        <Button x:Name="BtnInstallDetailMods" Content="{DynamicResource str.online.install_req_mods}"
+                                                Style="{StaticResource Btn}" Margin="0,0,0,8" Visibility="Collapsed" Click="OnInstallDetailMods" />
+                                        <Button x:Name="BtnConnectDetail" Content="{DynamicResource str.online.use_connect}"
+                                                Style="{StaticResource BtnAccent}" Click="OnConnectDetailServer" />
+                                    </StackPanel>
+                                </ScrollViewer>
+                            </Border>
+                        </Grid>
                     </Grid>
                 </Grid>
 

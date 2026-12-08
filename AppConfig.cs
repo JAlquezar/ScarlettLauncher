@@ -4,6 +4,27 @@ using ScarlettLauncher.Services;
 
 namespace ScarlettLauncher;
 
+public sealed class UserProfile
+{
+    public string PlayerId { get; set; } = "";
+    public string Nickname { get; set; } = "";
+    public string Bio { get; set; } = "";
+    public string AvatarColor { get; set; } = "#E23B4E";
+}
+
+public sealed class FavoriteServerEntry
+{
+    public string ServerId { get; set; } = "";
+    public string Address { get; set; } = "";
+    public string Name { get; set; } = "";
+    public string EncryptedPassword { get; set; } = "";
+    public bool RememberPassword { get; set; }
+    public DateTimeOffset? LastJoinedUtc { get; set; }
+    public long LastMoney { get; set; }
+    public long LastBank { get; set; }
+    public int LastLevel { get; set; } = 1;
+}
+
 /// <summary>Persisted launcher state. Saved as JSON in %LOCALAPPDATA%\ScarlettLauncher\config.json.</summary>
 public sealed class AppConfig
 {
@@ -30,6 +51,8 @@ public sealed class AppConfig
     public string CoopRelayAddress { get; set; } = "127.0.0.1:27019";
     public int CoopRelayPort { get; set; } = 27019;
     public string MasterServerUrl { get; set; } = "";
+    public UserProfile Profile { get; set; } = new();
+    public List<FavoriteServerEntry> FavoriteServers { get; set; } = new();
     public List<ServerEndpoint> SavedServers { get; set; } = new();
 }
 
@@ -62,6 +85,15 @@ public static class ConfigStore
 
         config.CustomRunners ??= new List<RunnerProfile>();
         config.SavedServers ??= new List<ServerEndpoint>();
+        config.FavoriteServers ??= new List<FavoriteServerEntry>();
+        config.Profile ??= new UserProfile();
+
+        if (string.IsNullOrWhiteSpace(config.Profile.PlayerId))
+            config.Profile.PlayerId = Guid.NewGuid().ToString("N");
+        if (string.IsNullOrWhiteSpace(config.Profile.Nickname))
+            config.Profile.Nickname = string.IsNullOrWhiteSpace(config.CoopNickname) ? "Player" : config.CoopNickname;
+        if (string.IsNullOrWhiteSpace(config.Profile.AvatarColor))
+            config.Profile.AvatarColor = "#E23B4E";
         if (string.IsNullOrWhiteSpace(config.Language))
             config.Language = "auto";
         return config;
