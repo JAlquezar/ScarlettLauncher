@@ -29,6 +29,7 @@ public partial class MainWindow : Window
         _config = ConfigStore.Load();
         _runner.Line += line => Dispatcher.BeginInvoke(() => OnRunnerLine(line));
         _runner.Exited += info => Dispatcher.BeginInvoke(() => OnRunnerExited(info));
+        I18n.LanguageChanged += OnLanguageChanged;
         Loaded += (_, _) => Bootstrap();
         Closing += OnClosing;
     }
@@ -37,7 +38,7 @@ public partial class MainWindow : Window
 
     private void Bootstrap()
     {
-        TxtSidebarVersion.Text = $"v{typeof(MainWindow).Assembly.GetName().Version?.ToString(3) ?? "0.1.0"}";
+        TxtSidebarVersion.Text = $"v{typeof(MainWindow).Assembly.GetName().Version?.ToString(3) ?? "0.6.0"}";
 
         if (string.IsNullOrWhiteSpace(_config.RunnerDir))
             _config.RunnerDir = Path.Combine(
@@ -54,15 +55,32 @@ public partial class MainWindow : Window
         }
 
         FillSettings();
+        PopulateLanguageSelector();
         PopulateDisplayInfo();
         RefreshStatus();
         AppendLog("[scarlett] ready");
-        SetStatus("Listo");
+        SetStatus(I18n.T("str.status.ready"));
         _ = InitializeCatalogAsync();
         _ = InitializeModsAsync();
         _ = InitializeOnlineAsync();
         if (_config.AutoCheckLauncherUpdates)
             _ = CheckLauncherUpdateAsync(silent: true);
+    }
+
+    private void OnLanguageChanged()
+    {
+        if (!Dispatcher.CheckAccess())
+        {
+            Dispatcher.BeginInvoke(OnLanguageChanged);
+            return;
+        }
+
+        RefreshStatus();
+        RenderCatalogCards();
+        RenderModsViews();
+        RefreshOnlineView();
+        PopulateDisplayInfo();
+        SetStatus(I18n.T("str.status.ready"));
     }
 
     private void FillSettings()
@@ -309,6 +327,7 @@ public partial class MainWindow : Window
 
     private void OnClosing(object? sender, System.ComponentModel.CancelEventArgs e)
     {
+        I18n.LanguageChanged -= OnLanguageChanged;
         _installCts?.Cancel();
         _updateCheckCts?.Cancel();
         _launcherUpdateCts?.Cancel();

@@ -30,17 +30,17 @@
 
                 <StackPanel Grid.Row="1" Margin="10,0">
                     <RadioButton x:Name="NavHome" Style="{StaticResource Nav}" GroupName="nav" IsChecked="True"
-                                 Content="Inicio" Checked="OnNav" />
+                                 Content="{DynamicResource str.nav.home}" Checked="OnNav" />
                     <RadioButton x:Name="NavPorts" Style="{StaticResource Nav}" GroupName="nav"
-                                 Content="Ports" Checked="OnNav" />
+                                 Content="{DynamicResource str.nav.ports}" Checked="OnNav" />
                     <RadioButton x:Name="NavMods" Style="{StaticResource Nav}" GroupName="nav"
-                                 Content="Mods" Checked="OnNav" />
+                                 Content="{DynamicResource str.nav.mods}" Checked="OnNav" />
                     <RadioButton x:Name="NavOnline" Style="{StaticResource Nav}" GroupName="nav"
-                                 Content="Online / Co-Op" Checked="OnNav" />
+                                 Content="{DynamicResource str.nav.online}" Checked="OnNav" />
                     <RadioButton x:Name="NavPlay" Style="{StaticResource Nav}" GroupName="nav"
-                                 Content="Jugar" Checked="OnNav" />
+                                 Content="{DynamicResource str.nav.play}" Checked="OnNav" />
                     <RadioButton x:Name="NavSettings" Style="{StaticResource Nav}" GroupName="nav"
-                                 Content="Ajustes" Checked="OnNav" />
+                                 Content="{DynamicResource str.nav.settings}" Checked="OnNav" />
                 </StackPanel>
 
                 <StackPanel Grid.Row="3" Margin="20,0,20,18">
@@ -71,7 +71,7 @@
                     <StackPanel Grid.Row="0">
                         <TextBlock Text="Scarlett Launcher" Style="{StaticResource H1}" />
                         <TextBlock Style="{StaticResource Small}" Margin="0,6,0,0"
-                                   Text="El juego es tuyo; esto solo pone en marcha el runner. Instala o actualiza LarpCity, elige la consola y juega." />
+                                   Text="{DynamicResource str.home.subtitle}" />
 
                         <Border x:Name="BorderLauncherUpdate" Background="#221218" BorderBrush="{StaticResource Scarlet}"
                                 BorderThickness="1" CornerRadius="8" Padding="12" Margin="0,14,0,0" Visibility="Collapsed">
@@ -82,14 +82,14 @@
                                 </Grid.ColumnDefinitions>
                                 <StackPanel VerticalAlignment="Center" Margin="0,0,12,0">
                                     <TextBlock x:Name="TxtLauncherUpdateBanner" FontWeight="SemiBold" FontSize="13"
-                                               Text="Nueva versión de Scarlett Launcher disponible" TextWrapping="Wrap" />
+                                               Text="{DynamicResource str.home.update_banner}" TextWrapping="Wrap" />
                                     <ProgressBar x:Name="BarLauncherUpdate" Height="4" Margin="0,8,0,0" Minimum="0" Maximum="1"
                                                  Background="#0B0D11" Foreground="{StaticResource Scarlet}" Visibility="Collapsed" />
                                 </StackPanel>
                                 <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-                                    <Button x:Name="BtnUpdateNow" Content="Actualizar y reiniciar" Style="{StaticResource BtnAccent}"
+                                    <Button x:Name="BtnUpdateNow" Content="{DynamicResource str.home.update_btn}" Style="{StaticResource BtnAccent}"
                                             Padding="12,7" Click="OnApplyLauncherUpdate" />
-                                    <Button x:Name="BtnUpdateNotes" Content="Ver cambios" Style="{StaticResource Btn}"
+                                    <Button x:Name="BtnUpdateNotes" Content="{DynamicResource str.home.view_changes}" Style="{StaticResource Btn}"
                                             Padding="12,7" Margin="8,0,0,0" Click="OnOpenReleaseNotes" />
                                 </StackPanel>
                             </Grid>
@@ -105,12 +105,12 @@
                         <StackPanel Grid.Column="0" Margin="0,0,14,0">
                             <Border Style="{StaticResource Card}" Margin="0,0,0,14">
                                 <StackPanel>
-                                    <TextBlock Text="JUEGO" Style="{StaticResource Small}" Foreground="#5C6675" />
-                                    <TextBlock x:Name="TxtGameStatus" Text="Sin carpeta de juego" Style="{StaticResource H2}" Margin="0,6,0,2" />
+                                    <TextBlock Text="{DynamicResource str.home.game_section}" Style="{StaticResource Small}" Foreground="#5C6675" />
+                                    <TextBlock x:Name="TxtGameStatus" Text="{DynamicResource str.home.game_missing}" Style="{StaticResource H2}" Margin="0,6,0,2" />
                                     <TextBlock x:Name="TxtGameDetail" Style="{StaticResource Small}" Text="—" />
                                     <StackPanel Orientation="Horizontal" Margin="0,12,0,0">
-                                        <Button Content="Detectar" Style="{StaticResource Btn}" Click="OnDetect" />
-                                        <Button Content="Elegir carpeta" Style="{StaticResource Btn}" Margin="8,0,0,0" Click="OnBrowseGame" />
+                                        <Button Content="{DynamicResource str.home.detect}" Style="{StaticResource Btn}" Click="OnDetect" />
+                                        <Button Content="{DynamicResource str.home.browse_folder}" Style="{StaticResource Btn}" Margin="8,0,0,0" Click="OnBrowseGame" />
                                     </StackPanel>
                                 </StackPanel>
                             </Border>
@@ -118,20 +118,20 @@
                             <Border Style="{StaticResource Card}">
                                 <StackPanel>
                                     <TextBlock x:Name="TxtRunnerCardHeader" Text="RUNNER · LARPCITY" Style="{StaticResource Small}" Foreground="#5C6675" />
-                                    <TextBlock x:Name="TxtRunnerStatus" Text="No instalado" Style="{StaticResource H2}" Margin="0,6,0,2" />
+                                    <TextBlock x:Name="TxtRunnerStatus" Text="{DynamicResource str.home.runner_not_installed}" Style="{StaticResource H2}" Margin="0,6,0,2" />
                                     <TextBlock x:Name="TxtRunnerDetail" Style="{StaticResource Small}" Text="—" />
                                     <TextBlock x:Name="TxtRunnerUpdate" Style="{StaticResource Small}" Margin="0,6,0,0"
                                                Foreground="{StaticResource Warn}" Visibility="Collapsed" />
                                     <ProgressBar x:Name="BarInstall" Height="4" Margin="0,12,0,0" Minimum="0" Maximum="1"
                                                  Background="#0B0D11" Foreground="{StaticResource Scarlet}" Visibility="Collapsed" />
                                     <WrapPanel Margin="0,12,0,0">
-                                        <Button x:Name="BtnInstall" Content="Instalar LarpCity" Style="{StaticResource Btn}"
+                                        <Button x:Name="BtnInstall" Content="{DynamicResource str.ports.install}" Style="{StaticResource Btn}"
                                                 Margin="0,0,8,6" Click="OnInstall" />
-                                        <Button x:Name="BtnCheckUpdate" Content="Comprobar" Style="{StaticResource Btn}"
+                                        <Button x:Name="BtnCheckUpdate" Content="{DynamicResource str.home.check}" Style="{StaticResource Btn}"
                                                 Margin="0,0,8,6" Click="OnCheckUpdate" />
-                                        <Button x:Name="BtnRepair" Content="Reparar (FULL)" Style="{StaticResource Btn}"
+                                        <Button x:Name="BtnRepair" Content="{DynamicResource str.home.repair_full}" Style="{StaticResource Btn}"
                                                 Margin="0,0,8,6" Click="OnRepair" Visibility="Collapsed" />
-                                        <Button x:Name="BtnCancel" Content="Cancelar" Style="{StaticResource Btn}"
+                                        <Button x:Name="BtnCancel" Content="{DynamicResource str.common.cancel}" Style="{StaticResource Btn}"
                                                 Margin="0,0,8,6" Click="OnCancel" Visibility="Collapsed" />
                                     </WrapPanel>
                                 </StackPanel>
@@ -141,8 +141,8 @@
                         <Border Grid.Column="1" Style="{StaticResource Card}">
                             <ScrollViewer VerticalScrollBarVisibility="Auto">
                                 <StackPanel>
-                                    <TextBlock Text="JUGAR" Style="{StaticResource Small}" Foreground="#5C6675" />
-                                    <TextBlock x:Name="TxtPlayStatus" Text="Listo cuando el juego y el runner estén puestos" Style="{StaticResource H2}"
+                                    <TextBlock Text="{DynamicResource str.home.play_section}" Style="{StaticResource Small}" Foreground="#5C6675" />
+                                    <TextBlock x:Name="TxtPlayStatus" Text="{DynamicResource str.home.play_default}" Style="{StaticResource H2}"
                                                Margin="0,6,0,4" TextWrapping="Wrap" />
                                     <TextBlock x:Name="TxtCacheStatus" Style="{StaticResource Small}" Margin="0,0,0,10" Text="Caché: —" />
 
@@ -159,17 +159,17 @@
                                         </StackPanel>
                                     </Border>
 
-                                    <Button x:Name="BtnPlayX" Content="▶  Jugar · Xbox Series X" Style="{StaticResource BtnAccent}"
+                                    <Button x:Name="BtnPlayX" Content="{DynamicResource str.home.play_x}" Style="{StaticResource BtnAccent}"
                                             Padding="14,12" Click="OnPlayX" />
-                                    <Button x:Name="BtnPlayS" Content="▶  Jugar · Xbox Series S" Style="{StaticResource Btn}"
+                                    <Button x:Name="BtnPlayS" Content="{DynamicResource str.home.play_s}" Style="{StaticResource Btn}"
                                             Padding="14,12" Margin="0,8,0,0" Click="OnPlayS" />
-                                    <Button x:Name="BtnPreload" Content="Preparar juego (compilar pipelines)" Style="{StaticResource Btn}"
+                                    <Button x:Name="BtnPreload" Content="{DynamicResource str.home.preload}" Style="{StaticResource Btn}"
                                             Padding="12,9" Margin="0,8,0,0" Click="OnPreload" />
-                                    <Button x:Name="BtnStop" Content="Detener" Style="{StaticResource Btn}" Margin="0,8,0,0"
+                                    <Button x:Name="BtnStop" Content="{DynamicResource str.home.stop}" Style="{StaticResource Btn}" Margin="0,8,0,0"
                                             Click="OnStop" IsEnabled="False" />
                                     <Separator Margin="0,14,0,10" Background="{StaticResource Stroke}" />
-                                    <TextBlock Style="{StaticResource Small}" Text="Primer arranque: el runner compila ~60.000 pipelines. Usa 'Preparar juego' para precompilarlos con progreso antes de jugar; los siguientes arranques son mucho más rápidos." />
-                                    <Button Content="Abrir carpeta del runner" Style="{StaticResource Btn}" Margin="0,10,0,0" Click="OnOpenRunner" />
+                                    <TextBlock Style="{StaticResource Small}" Text="{DynamicResource str.home.first_launch_note}" />
+                                    <Button Content="{DynamicResource str.home.open_runner}" Style="{StaticResource Btn}" Margin="0,10,0,0" Click="OnOpenRunner" />
                                 </StackPanel>
                             </ScrollViewer>
                         </Border>
@@ -185,16 +185,16 @@
                     </Grid.RowDefinitions>
 
                     <StackPanel Grid.Row="0">
-                        <TextBlock Text="Ports y Runners" Style="{StaticResource H1}" />
+                        <TextBlock Text="{DynamicResource str.ports.title}" Style="{StaticResource H1}" />
                         <TextBlock Style="{StaticResource Small}" Margin="0,6,0,0"
-                                   Text="Elige el port o capa de compatibilidad, instala o actualiza desde sus releases oficiales y consulta el radar en vivo de PortWatch VI." />
+                                   Text="{DynamicResource str.ports.subtitle}" />
                     </StackPanel>
 
                     <StackPanel Grid.Row="1" Orientation="Horizontal" Margin="0,16,0,12">
                         <RadioButton x:Name="TabPortsCatalog" Style="{StaticResource Nav}" GroupName="portsSub"
-                                     IsChecked="True" Content="Catálogo de Ports" Checked="OnPortsSubTab" />
+                                     IsChecked="True" Content="{DynamicResource str.ports.tab_catalog}" Checked="OnPortsSubTab" />
                         <RadioButton x:Name="TabPortsRadar" Style="{StaticResource Nav}" GroupName="portsSub"
-                                     Margin="8,2,0,2" Content="Radar PortWatch VI" Checked="OnPortsSubTab" />
+                                     Margin="8,2,0,2" Content="{DynamicResource str.ports.tab_radar}" Checked="OnPortsSubTab" />
                     </StackPanel>
 
                     <!-- Catalog Sub-view -->
@@ -206,15 +206,15 @@
                         </Grid.RowDefinitions>
 
                         <StackPanel Grid.Row="0" Orientation="Horizontal" Margin="0,0,0,12">
-                            <Button x:Name="BtnRefreshCatalog" Content="Actualizar catálogo y versiones" Style="{StaticResource Btn}"
+                            <Button x:Name="BtnRefreshCatalog" Content="{DynamicResource str.ports.refresh_catalog}" Style="{StaticResource Btn}"
                                     Click="OnRefreshCatalog" />
-                            <Button x:Name="BtnToggleAddCustom" Content="+ Añadir port personalizado" Style="{StaticResource Btn}"
+                            <Button x:Name="BtnToggleAddCustom" Content="{DynamicResource str.ports.add_custom}" Style="{StaticResource Btn}"
                                     Margin="8,0,0,0" Click="OnToggleAddCustom" />
                         </StackPanel>
 
                         <Border x:Name="BorderAddCustomPort" Grid.Row="1" Style="{StaticResource Card}" Margin="0,0,0,12" Visibility="Collapsed">
                             <StackPanel>
-                                <TextBlock Text="AÑADIR PORT DESDE GITHUB" Style="{StaticResource Small}" Foreground="#5C6675" />
+                                <TextBlock Text="{DynamicResource str.ports.add_custom_header}" Style="{StaticResource Small}" Foreground="#5C6675" />
                                 <Grid Margin="0,10,0,0">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="1*" />
@@ -222,16 +222,16 @@
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
                                     <StackPanel Grid.Column="0" Margin="0,0,10,0">
-                                        <TextBlock Text="Nombre" Style="{StaticResource Small}" Margin="0,0,0,4" />
+                                        <TextBlock Text="{DynamicResource str.ports.name}" Style="{StaticResource Small}" Margin="0,0,0,4" />
                                         <TextBox x:Name="TxtCustomPortName" Style="{StaticResource Field}" />
                                     </StackPanel>
                                     <StackPanel Grid.Column="1" Margin="0,0,10,0">
-                                        <TextBlock Text="Repositorio GitHub (owner/repo)" Style="{StaticResource Small}" Margin="0,0,0,4" />
+                                        <TextBlock Text="{DynamicResource str.ports.repo}" Style="{StaticResource Small}" Margin="0,0,0,4" />
                                         <TextBox x:Name="TxtCustomPortRepo" Style="{StaticResource Field}" />
                                     </StackPanel>
                                     <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Bottom">
-                                        <Button Content="Guardar port" Style="{StaticResource BtnAccent}" Click="OnSaveCustomPort" />
-                                        <Button Content="Cancelar" Style="{StaticResource Btn}" Margin="8,0,0,0" Click="OnToggleAddCustom" />
+                                        <Button Content="{DynamicResource str.ports.save_port}" Style="{StaticResource BtnAccent}" Click="OnSaveCustomPort" />
+                                        <Button Content="{DynamicResource str.common.cancel}" Style="{StaticResource Btn}" Margin="8,0,0,0" Click="OnToggleAddCustom" />
                                     </StackPanel>
                                 </Grid>
                             </StackPanel>
@@ -251,16 +251,16 @@
 
                         <DockPanel Grid.Row="0" Margin="0,0,0,12">
                             <StackPanel Orientation="Horizontal" DockPanel.Dock="Left">
-                                <Button x:Name="BtnRefreshPortWatch" Content="Recargar PortWatch" Style="{StaticResource Btn}"
+                                <Button x:Name="BtnRefreshPortWatch" Content="{DynamicResource str.ports.reload_pw}" Style="{StaticResource Btn}"
                                         Click="OnRefreshPortWatch" />
                                 <TextBox x:Name="TxtPortWatchSearch" Style="{StaticResource Field}" Width="220" Margin="8,0,0,0"
-                                         ToolTip="Filtrar por nombre, repo o enfoque" TextChanged="OnPortWatchFilterChanged" />
-                                <CheckBox x:Name="ChkHideDmca" Content="Ocultar DMCA/retirados" IsChecked="True"
+                                         ToolTip="{DynamicResource str.ports.search_pw_tip}" TextChanged="OnPortWatchFilterChanged" />
+                                <CheckBox x:Name="ChkHideDmca" Content="{DynamicResource str.ports.hide_dmca}" IsChecked="True"
                                           VerticalAlignment="Center" Margin="12,0,0,0"
                                           Checked="OnPortWatchFilterChanged" Unchecked="OnPortWatchFilterChanged" />
                             </StackPanel>
                             <TextBlock x:Name="TxtPortWatchMeta" Style="{StaticResource Small}" HorizontalAlignment="Right"
-                                       VerticalAlignment="Center" Text="PortWatch VI: sin cargar" />
+                                       VerticalAlignment="Center" Text="{DynamicResource str.ports.pw_unloaded}" />
                         </DockPanel>
 
                         <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
@@ -279,27 +279,27 @@
                     </Grid.RowDefinitions>
 
                     <StackPanel Grid.Row="0">
-                        <TextBlock Text="Gestor de Mods" Style="{StaticResource H1}" />
+                        <TextBlock Text="{DynamicResource str.mods.title}" Style="{StaticResource H1}" />
                         <TextBlock x:Name="TxtModsTargetRunner" Style="{StaticResource Small}" Margin="0,6,0,0"
-                                   Text="Gestiona mods, script extenders y scripts para el port activo." />
+                                   Text="{DynamicResource str.mods.subtitle}" />
                     </StackPanel>
 
                     <StackPanel Grid.Row="1" Orientation="Horizontal" Margin="0,16,0,10">
                         <RadioButton x:Name="TabModsInstalled" Style="{StaticResource Nav}" GroupName="modsSub"
-                                     IsChecked="True" Content="Instalados" Checked="OnModsSubTab" />
+                                     IsChecked="True" Content="{DynamicResource str.mods.tab_installed}" Checked="OnModsSubTab" />
                         <RadioButton x:Name="TabModsCatalog" Style="{StaticResource Nav}" GroupName="modsSub"
-                                     Margin="8,2,0,2" Content="Catálogo (1 clic)" Checked="OnModsSubTab" />
+                                     Margin="8,2,0,2" Content="{DynamicResource str.mods.tab_catalog}" Checked="OnModsSubTab" />
                     </StackPanel>
 
                     <StackPanel Grid.Row="2" Margin="0,0,0,12">
                         <WrapPanel>
-                            <Button x:Name="BtnRefreshMods" Content="Comprobar updates" Style="{StaticResource Btn}"
+                            <Button x:Name="BtnRefreshMods" Content="{DynamicResource str.mods.check_updates}" Style="{StaticResource Btn}"
                                     Margin="0,0,8,6" Click="OnRefreshMods" />
-                            <Button x:Name="BtnImportMod" Content="+ Importar mod" Style="{StaticResource Btn}"
+                            <Button x:Name="BtnImportMod" Content="{DynamicResource str.mods.import}" Style="{StaticResource Btn}"
                                     Margin="0,0,8,6" Click="OnImportMod" />
-                            <Button x:Name="BtnOpenModsFolder" Content="Abrir carpeta mods\" Style="{StaticResource Btn}"
+                            <Button x:Name="BtnOpenModsFolder" Content="{DynamicResource str.mods.open_folder}" Style="{StaticResource Btn}"
                                     Margin="0,0,14,6" Click="OnOpenModsFolder" />
-                            <CheckBox x:Name="ChkSafeModeNoMods" Content="Modo seguro sin mods (LARP_NO_MODS=1)"
+                            <CheckBox x:Name="ChkSafeModeNoMods" Content="{DynamicResource str.mods.safe_mode}"
                                       VerticalAlignment="Center" Checked="OnSafeModeToggled" Unchecked="OnSafeModeToggled" />
                         </WrapPanel>
                         <ProgressBar x:Name="BarModInstall" Height="4" Margin="0,6,0,0" Minimum="0" Maximum="1"
@@ -309,7 +309,7 @@
                     <ScrollViewer x:Name="PanelModsInstalled" Grid.Row="3" VerticalScrollBarVisibility="Auto">
                         <StackPanel>
                             <TextBlock x:Name="TxtNoModsHint" Style="{StaticResource Small}" Margin="0,8,0,8" Visibility="Collapsed"
-                                       Text="No hay mods instalados para este port. Usa 'Catálogo (1 clic)' para instalar VISE o Menyoo DX12, o pulsa '+ Importar mod'." />
+                                       Text="{DynamicResource str.mods.empty}" />
                             <StackPanel x:Name="ListInstalledModCards" Margin="0,0,4,0" />
                         </StackPanel>
                     </ScrollViewer>
@@ -328,37 +328,37 @@
                     </Grid.RowDefinitions>
 
                     <StackPanel Grid.Row="0">
-                        <TextBlock Text="Online / Co-Op y Servidores" Style="{StaticResource H1}" />
+                        <TextBlock Text="{DynamicResource str.online.title}" Style="{StaticResource H1}" />
                         <TextBlock Style="{StaticResource Small}" Margin="0,6,0,0"
-                                   Text="Juega en Co-Op P2P con Menyoo DX12 (salas, LAN, ZeroTier/Tailscale o relay propio) y explora el directorio preparado para futuros servidores dedicados." />
+                                   Text="{DynamicResource str.online.subtitle}" />
                     </StackPanel>
 
                     <StackPanel Grid.Row="1" Orientation="Horizontal" Margin="0,16,0,12">
                         <RadioButton x:Name="TabOnlineCoop" Style="{StaticResource Nav}" GroupName="onlineSub"
-                                     IsChecked="True" Content="Co-Op (Menyoo P2P)" Checked="OnOnlineSubTab" />
+                                     IsChecked="True" Content="{DynamicResource str.online.tab_coop}" Checked="OnOnlineSubTab" />
                         <RadioButton x:Name="TabOnlineServers" Style="{StaticResource Nav}" GroupName="onlineSub"
-                                     Margin="8,2,0,2" Content="Directorio de Servidores" Checked="OnOnlineSubTab" />
+                                     Margin="8,2,0,2" Content="{DynamicResource str.online.tab_servers}" Checked="OnOnlineSubTab" />
                     </StackPanel>
 
                     <ScrollViewer x:Name="PanelOnlineCoop" Grid.Row="2" VerticalScrollBarVisibility="Auto">
                         <StackPanel MaxWidth="820" HorizontalAlignment="Left">
                             <Border Style="{StaticResource Card}" Margin="0,0,0,12">
                                 <DockPanel>
-                                    <Button x:Name="BtnQuickInstallMenyoo" DockPanel.Dock="Right" Content="Instalar Menyoo DX12"
+                                    <Button x:Name="BtnQuickInstallMenyoo" DockPanel.Dock="Right" Content="{DynamicResource str.online.install_menyoo}"
                                             Style="{StaticResource BtnAccent}" VerticalAlignment="Center" Visibility="Collapsed"
                                             Click="OnQuickInstallMenyoo" />
                                     <StackPanel Margin="0,0,14,0">
-                                        <TextBlock Text="ESTADO CO-OP · MENYOO DX12" Style="{StaticResource Small}" Foreground="#5C6675" />
-                                        <TextBlock x:Name="TxtCoopMenyooStatus" Text="Comprobando instalación…" Style="{StaticResource H2}" Margin="0,6,0,2" />
+                                        <TextBlock Text="{DynamicResource str.online.coop_header}" Style="{StaticResource Small}" Foreground="#5C6675" />
+                                        <TextBlock x:Name="TxtCoopMenyooStatus" Text="{DynamicResource str.online.coop_checking}" Style="{StaticResource H2}" Margin="0,6,0,2" />
                                         <TextBlock Style="{StaticResource Small}"
-                                                   Text="Menyoo abre el menú Online con F7 (o RB + D-Pad Abajo). El tráfico de red permanece apagado en modo offline." />
+                                                   Text="{DynamicResource str.online.coop_hint}" />
                                     </StackPanel>
                                 </DockPanel>
                             </Border>
 
                             <Border Style="{StaticResource Card}" Margin="0,0,0,12">
                                 <StackPanel>
-                                    <TextBlock Text="CONFIGURACIÓN Y RELAY LOCAL" Style="{StaticResource Small}" Foreground="#5C6675" />
+                                    <TextBlock Text="{DynamicResource str.online.relay_header}" Style="{StaticResource Small}" Foreground="#5C6675" />
                                     <Grid Margin="0,10,0,0">
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="1*" />
@@ -366,31 +366,31 @@
                                             <ColumnDefinition Width="110" />
                                         </Grid.ColumnDefinitions>
                                         <StackPanel Grid.Column="0" Margin="0,0,10,0">
-                                            <TextBlock Text="Apodo (player_name)" Style="{StaticResource Small}" Margin="0,0,0,4" />
+                                            <TextBlock Text="{DynamicResource str.online.nick}" Style="{StaticResource Small}" Margin="0,0,0,4" />
                                             <TextBox x:Name="TxtCoopNick" Style="{StaticResource Field}" />
                                         </StackPanel>
                                         <StackPanel Grid.Column="1" Margin="0,0,10,0">
-                                            <TextBlock Text="Relay destino (host:puerto)" Style="{StaticResource Small}" Margin="0,0,0,4" />
+                                            <TextBlock Text="{DynamicResource str.online.relay_addr}" Style="{StaticResource Small}" Margin="0,0,0,4" />
                                             <TextBox x:Name="TxtCoopRelayAddr" Style="{StaticResource Field}" />
                                         </StackPanel>
                                         <StackPanel Grid.Column="2">
-                                            <TextBlock Text="Puerto local" Style="{StaticResource Small}" Margin="0,0,0,4" />
+                                            <TextBlock Text="{DynamicResource str.online.local_port}" Style="{StaticResource Small}" Margin="0,0,0,4" />
                                             <TextBox x:Name="TxtCoopRelayPort" Style="{StaticResource Field}" />
                                         </StackPanel>
                                     </Grid>
 
                                     <WrapPanel Margin="0,12,0,0">
-                                        <Button x:Name="BtnSaveCoop" Content="Guardar config Co-Op" Style="{StaticResource BtnAccent}"
+                                        <Button x:Name="BtnSaveCoop" Content="{DynamicResource str.online.save_coop}" Style="{StaticResource BtnAccent}"
                                                 Margin="0,0,8,6" Click="OnSaveCoopSettings" />
-                                        <Button x:Name="BtnStartRelay" Content="▶  Iniciar Relay local" Style="{StaticResource Btn}"
+                                        <Button x:Name="BtnStartRelay" Content="{DynamicResource str.online.start_relay}" Style="{StaticResource Btn}"
                                                 Margin="0,0,8,6" Click="OnStartRelay" />
-                                        <Button x:Name="BtnStopRelay" Content="Detener Relay" Style="{StaticResource Btn}"
+                                        <Button x:Name="BtnStopRelay" Content="{DynamicResource str.online.stop_relay}" Style="{StaticResource Btn}"
                                                 Margin="0,0,8,6" IsEnabled="False" Click="OnStopRelay" />
-                                        <Button x:Name="BtnCopyRelayAddr" Content="Copiar dirección" Style="{StaticResource Btn}"
+                                        <Button x:Name="BtnCopyRelayAddr" Content="{DynamicResource str.online.copy_addr}" Style="{StaticResource Btn}"
                                                 Margin="0,0,8,6" Click="OnCopyRelayAddress" />
                                     </WrapPanel>
 
-                                    <TextBlock x:Name="TxtRelayStatus" Style="{StaticResource Small}" Margin="0,6,0,6" Text="Relay local detenido." />
+                                    <TextBlock x:Name="TxtRelayStatus" Style="{StaticResource Small}" Margin="0,6,0,6" Text="{DynamicResource str.online.relay_stopped}" />
                                     <Border Background="#07080A" BorderBrush="{StaticResource Stroke}" BorderThickness="1" CornerRadius="6" Height="120">
                                         <TextBox x:Name="RelayLogBox" Background="Transparent" BorderThickness="0" Foreground="#CBD3DE"
                                                  FontFamily="Consolas" FontSize="11.5" IsReadOnly="True" AcceptsReturn="True"
@@ -401,9 +401,9 @@
 
                             <Border Style="{StaticResource Card}">
                                 <StackPanel>
-                                    <TextBlock Text="GUÍA RÁPIDA DE CONEXIÓN" Style="{StaticResource Small}" Foreground="#5C6675" />
+                                    <TextBlock Text="{DynamicResource str.online.guide_header}" Style="{StaticResource Small}" Foreground="#5C6675" />
                                     <TextBlock Style="{StaticResource Small}" Margin="0,8,0,0"
-                                               Text="• Códigos de sala (6 caracteres): inicia el relay (o usa el de un amigo) y pulsa F7 -> Online -> Create Room / Join by Room Code.&#10;• LAN / ZeroTier / Tailscale: conecta a todos en la misma red virtual y usa tu IP local o virtual como host.&#10;• Puertos UDP necesarios para conexión directa por internet: 7788 (juego), 27016 (descubrimiento LAN) y 27019 (relay)." />
+                                               Text="{DynamicResource str.online.guide_body}" />
                                 </StackPanel>
                             </Border>
                         </StackPanel>
@@ -417,8 +417,8 @@
                         </Grid.RowDefinitions>
 
                         <StackPanel Grid.Row="0" Orientation="Horizontal" Margin="0,0,0,12">
-                            <Button x:Name="BtnProbeServers" Content="Comprobar estado" Style="{StaticResource Btn}" Click="OnProbeServers" />
-                            <Button x:Name="BtnToggleAddServer" Content="+ Añadir servidor / relay" Style="{StaticResource Btn}"
+                            <Button x:Name="BtnProbeServers" Content="{DynamicResource str.online.probe}" Style="{StaticResource Btn}" Click="OnProbeServers" />
+                            <Button x:Name="BtnToggleAddServer" Content="{DynamicResource str.online.add_server}" Style="{StaticResource Btn}"
                                     Margin="8,0,0,0" Click="OnToggleAddServer" />
                         </StackPanel>
 
@@ -431,23 +431,23 @@
                                     <ColumnDefinition Width="Auto" />
                                 </Grid.ColumnDefinitions>
                                 <StackPanel Grid.Column="0" Margin="0,0,10,0">
-                                    <TextBlock Text="Nombre" Style="{StaticResource Small}" Margin="0,0,0,4" />
+                                    <TextBlock Text="{DynamicResource str.ports.name}" Style="{StaticResource Small}" Margin="0,0,0,4" />
                                     <TextBox x:Name="TxtServerName" Style="{StaticResource Field}" />
                                 </StackPanel>
                                 <StackPanel Grid.Column="1" Margin="0,0,10,0">
-                                    <TextBlock Text="Dirección (ip:puerto)" Style="{StaticResource Small}" Margin="0,0,0,4" />
+                                    <TextBlock Text="{DynamicResource str.online.server_addr}" Style="{StaticResource Small}" Margin="0,0,0,4" />
                                     <TextBox x:Name="TxtServerAddr" Style="{StaticResource Field}" />
                                 </StackPanel>
                                 <StackPanel Grid.Column="2" Margin="0,0,10,0">
-                                    <TextBlock Text="Tipo" Style="{StaticResource Small}" Margin="0,0,0,4" />
+                                    <TextBlock Text="{DynamicResource str.online.server_kind}" Style="{StaticResource Small}" Margin="0,0,0,4" />
                                     <ComboBox x:Name="CmbServerKind">
                                         <ComboBoxItem Content="Menyoo Relay (UDP)" Tag="menyoo-relay" IsSelected="True" />
-                                        <ComboBoxItem Content="Dedicado (TCP)" Tag="dedicated" />
+                                        <ComboBoxItem Content="Dedicated (TCP)" Tag="dedicated" />
                                     </ComboBox>
                                 </StackPanel>
                                 <StackPanel Grid.Column="3" Orientation="Horizontal" VerticalAlignment="Bottom">
-                                    <Button Content="Guardar" Style="{StaticResource BtnAccent}" Click="OnSaveCustomServer" />
-                                    <Button Content="Cancelar" Style="{StaticResource Btn}" Margin="8,0,0,0" Click="OnToggleAddServer" />
+                                    <Button Content="{DynamicResource str.common.save}" Style="{StaticResource BtnAccent}" Click="OnSaveCustomServer" />
+                                    <Button Content="{DynamicResource str.common.cancel}" Style="{StaticResource Btn}" Margin="8,0,0,0" Click="OnToggleAddServer" />
                                 </StackPanel>
                             </Grid>
                         </Border>
@@ -468,17 +468,17 @@
                     </Grid.RowDefinitions>
 
                     <StackPanel Grid.Row="0">
-                        <TextBlock Text="Registro de la sesión" Style="{StaticResource H1}" />
+                        <TextBlock Text="{DynamicResource str.play.title}" Style="{StaticResource H1}" />
                         <TextBlock Style="{StaticResource Small}" Margin="0,6,0,0"
-                                   Text="La salida del runner (stdout y stderr) en vivo. Es el mismo texto que queda en Larp\logs\play.log." />
+                                   Text="{DynamicResource str.play.subtitle}" />
                     </StackPanel>
 
                     <StackPanel Grid.Row="1" Orientation="Horizontal" Margin="0,14,0,10">
                         <Button x:Name="BtnPlayX2" Content="▶  Series X" Style="{StaticResource BtnAccent}" Padding="14,8" Click="OnPlayX" />
                         <Button x:Name="BtnPlayS2" Content="▶  Series S" Style="{StaticResource Btn}" Margin="8,0,0,0" Click="OnPlayS" />
-                        <Button x:Name="BtnPreload2" Content="Precompilar" Style="{StaticResource Btn}" Margin="8,0,0,0" Click="OnPreload" />
-                        <Button x:Name="BtnStop2" Content="Detener" Style="{StaticResource Btn}" Margin="8,0,0,0" Click="OnStop" IsEnabled="False" />
-                        <Button Content="Limpiar" Style="{StaticResource Btn}" Margin="8,0,0,0" Click="OnClearLog" />
+                        <Button x:Name="BtnPreload2" Content="{DynamicResource str.play.preload_short}" Style="{StaticResource Btn}" Margin="8,0,0,0" Click="OnPreload" />
+                        <Button x:Name="BtnStop2" Content="{DynamicResource str.home.stop}" Style="{StaticResource Btn}" Margin="8,0,0,0" Click="OnStop" IsEnabled="False" />
+                        <Button Content="{DynamicResource str.play.clear}" Style="{StaticResource Btn}" Margin="8,0,0,0" Click="OnClearLog" />
                     </StackPanel>
 
                     <StackPanel Grid.Row="2">
@@ -517,50 +517,75 @@
                     </Grid.RowDefinitions>
 
                     <StackPanel Grid.Row="0">
-                        <TextBlock Text="Ajustes" Style="{StaticResource H1}" />
+                        <TextBlock Text="{DynamicResource str.settings.title}" Style="{StaticResource H1}" />
                         <TextBlock Style="{StaticResource Small}" Margin="0,6,0,0"
-                                   Text="Configura el launcher, las opciones gráficas (settings.ini), controles (controls.ini) y diagnóstico de logs." />
+                                   Text="{DynamicResource str.settings.subtitle}" />
                     </StackPanel>
 
                     <StackPanel Grid.Row="1" Orientation="Horizontal" Margin="0,14,0,10">
                         <RadioButton x:Name="TabSettingsGeneral" Style="{StaticResource Nav}" GroupName="settingsSub"
-                                     IsChecked="True" Content="General y Pantalla" Checked="OnSettingsSubTab" />
+                                     IsChecked="True" Content="{DynamicResource str.settings.tab_general}" Checked="OnSettingsSubTab" />
                         <RadioButton x:Name="TabSettingsGraphics" Style="{StaticResource Nav}" GroupName="settingsSub"
-                                     Margin="8,2,0,2" Content="Gráficos (settings.ini)" Checked="OnSettingsSubTab" />
+                                     Margin="8,2,0,2" Content="{DynamicResource str.settings.tab_graphics}" Checked="OnSettingsSubTab" />
                         <RadioButton x:Name="TabSettingsControls" Style="{StaticResource Nav}" GroupName="settingsSub"
-                                     Margin="8,2,0,2" Content="Controles y Diagnóstico" Checked="OnSettingsSubTab" />
+                                     Margin="8,2,0,2" Content="{DynamicResource str.settings.tab_controls}" Checked="OnSettingsSubTab" />
                     </StackPanel>
 
                     <ScrollViewer x:Name="PanelSettingsGeneral" Grid.Row="2" VerticalScrollBarVisibility="Auto">
                         <StackPanel MaxWidth="780" HorizontalAlignment="Left">
                             <Border Style="{StaticResource Card}" Margin="0,0,0,12">
                                 <StackPanel>
-                                    <TextBlock Text="CARPETAS" Style="{StaticResource Small}" Foreground="#5C6675" />
-                                    <TextBlock Text="Carpeta del juego (contiene game_scarlett_master.exe)" Style="{StaticResource Small}" Margin="0,10,0,4" />
+                                    <TextBlock Text="{DynamicResource str.settings.lang_section}" Style="{StaticResource Small}" Foreground="#5C6675" />
+                                    <Grid Margin="0,10,0,0">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="260" />
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Grid.Column="0" Margin="0,0,12,0">
+                                            <TextBlock Text="{DynamicResource str.settings.lang_label}" Style="{StaticResource Small}" Margin="0,0,0,4" />
+                                            <ComboBox x:Name="CmbUiLanguage" SelectionChanged="OnUiLanguageChanged" />
+                                        </StackPanel>
+                                        <WrapPanel Grid.Column="1" VerticalAlignment="Bottom">
+                                            <Button x:Name="BtnOpenLocalesDir" Content="{DynamicResource str.settings.open_locales}" Style="{StaticResource Btn}"
+                                                    Margin="0,0,8,0" Click="OnOpenLocalesDir" />
+                                            <Button x:Name="BtnExportLocaleTemplate" Content="{DynamicResource str.settings.export_locale}" Style="{StaticResource Btn}"
+                                                    Margin="0,0,8,0" Click="OnExportLocaleTemplate" />
+                                            <Button x:Name="BtnReloadLocales" Content="{DynamicResource str.settings.reload_locales}" Style="{StaticResource Btn}"
+                                                    Click="OnReloadLocales" />
+                                        </WrapPanel>
+                                    </Grid>
+                                    <TextBlock Text="{DynamicResource str.settings.lang_hint}" Style="{StaticResource Small}" Margin="0,8,0,0" />
+                                </StackPanel>
+                            </Border>
+
+                            <Border Style="{StaticResource Card}" Margin="0,0,0,12">
+                                <StackPanel>
+                                    <TextBlock Text="{DynamicResource str.settings.folders_section}" Style="{StaticResource Small}" Foreground="#5C6675" />
+                                    <TextBlock Text="{DynamicResource str.settings.game_dir}" Style="{StaticResource Small}" Margin="0,10,0,4" />
                                     <Grid>
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="*" />
                                             <ColumnDefinition Width="Auto" />
                                         </Grid.ColumnDefinitions>
                                         <TextBox x:Name="TxtGameDir" Style="{StaticResource Field}" />
-                                        <Button Grid.Column="1" Content="Examinar" Style="{StaticResource Btn}" Margin="8,0,0,0" Click="OnBrowseGame" />
+                                        <Button Grid.Column="1" Content="{DynamicResource str.common.browse}" Style="{StaticResource Btn}" Margin="8,0,0,0" Click="OnBrowseGame" />
                                     </Grid>
 
-                                    <TextBlock Text="Carpeta del runner (aquí se crea Larp\)" Style="{StaticResource Small}" Margin="0,12,0,4" />
+                                    <TextBlock Text="{DynamicResource str.settings.runner_dir}" Style="{StaticResource Small}" Margin="0,12,0,4" />
                                     <Grid>
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="*" />
                                             <ColumnDefinition Width="Auto" />
                                         </Grid.ColumnDefinitions>
                                         <TextBox x:Name="TxtRunnerDir" Style="{StaticResource Field}" />
-                                        <Button Grid.Column="1" Content="Examinar" Style="{StaticResource Btn}" Margin="8,0,0,0" Click="OnBrowseRunner" />
+                                        <Button Grid.Column="1" Content="{DynamicResource str.common.browse}" Style="{StaticResource Btn}" Margin="8,0,0,0" Click="OnBrowseRunner" />
                                     </Grid>
                                 </StackPanel>
                             </Border>
 
                             <Border Style="{StaticResource Card}" Margin="0,0,0,12">
                                 <StackPanel>
-                                    <TextBlock Text="ARRANQUE Y PANTALLA" Style="{StaticResource Small}" Foreground="#5C6675" />
+                                    <TextBlock Text="{DynamicResource str.settings.launch_section}" Style="{StaticResource Small}" Foreground="#5C6675" />
                                     <Grid Margin="0,10,0,0">
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="*" />
@@ -568,21 +593,21 @@
                                             <ColumnDefinition Width="*" />
                                         </Grid.ColumnDefinitions>
                                         <StackPanel Grid.Column="0" Margin="0,0,10,0">
-                                            <TextBlock Text="Canal del runner" Style="{StaticResource Small}" Margin="0,0,0,4" />
+                                            <TextBlock Text="{DynamicResource str.settings.channel}" Style="{StaticResource Small}" Margin="0,0,0,4" />
                                             <ComboBox x:Name="CmbChannel">
                                                 <ComboBoxItem Content="NVIDIA (Windows)" Tag="nvidia" IsSelected="True" />
                                                 <ComboBoxItem Content="AMD (Windows)" Tag="amd" />
                                             </ComboBox>
                                         </StackPanel>
                                         <StackPanel Grid.Column="1" Margin="0,0,10,0">
-                                            <TextBlock Text="Consola" Style="{StaticResource Small}" Margin="0,0,0,4" />
+                                            <TextBlock Text="{DynamicResource str.settings.console}" Style="{StaticResource Small}" Margin="0,0,0,4" />
                                             <ComboBox x:Name="CmbConsole">
                                                 <ComboBoxItem Content="Xbox Series X" Tag="series-x" IsSelected="True" />
                                                 <ComboBoxItem Content="Xbox Series S" Tag="series-s" />
                                             </ComboBox>
                                         </StackPanel>
                                         <StackPanel Grid.Column="2">
-                                            <TextBlock Text="Límite de FPS" Style="{StaticResource Small}" Margin="0,0,0,4" />
+                                            <TextBlock Text="{DynamicResource str.settings.fps}" Style="{StaticResource Small}" Margin="0,0,0,4" />
                                             <ComboBox x:Name="CmbFrameRate">
                                                 <ComboBoxItem Content="30" Tag="30" />
                                                 <ComboBoxItem Content="40" Tag="40" />
@@ -598,20 +623,20 @@
                                             <ColumnDefinition Width="*" />
                                         </Grid.ColumnDefinitions>
                                         <StackPanel Grid.Column="0" Margin="0,0,10,0">
-                                            <TextBlock Text="Presupuesto de streaming (MB)" Style="{StaticResource Small}" Margin="0,0,0,4" />
+                                            <TextBlock Text="{DynamicResource str.settings.stream_budget}" Style="{StaticResource Small}" Margin="0,0,0,4" />
                                             <TextBox x:Name="TxtStreamBudget" Style="{StaticResource Field}" />
                                         </StackPanel>
                                         <StackPanel Grid.Column="1" Margin="0,0,10,0">
-                                            <TextBlock Text="Modo de ventana" Style="{StaticResource Small}" Margin="0,0,0,4" />
+                                            <TextBlock Text="{DynamicResource str.settings.display_mode}" Style="{StaticResource Small}" Margin="0,0,0,4" />
                                             <ComboBox x:Name="CmbDisplayMode">
-                                                <ComboBoxItem Content="Ventana" Tag="windowed" IsSelected="True" />
-                                                <ComboBoxItem Content="Sin bordes (Borderless)" Tag="borderless" />
+                                                <ComboBoxItem Content="{DynamicResource str.settings.display_windowed}" Tag="windowed" IsSelected="True" />
+                                                <ComboBoxItem Content="{DynamicResource str.settings.display_borderless}" Tag="borderless" />
                                             </ComboBox>
                                         </StackPanel>
                                         <StackPanel Grid.Column="2">
-                                            <TextBlock Text="Resolución (LARP_RESOLUTION)" Style="{StaticResource Small}" Margin="0,0,0,4" />
+                                            <TextBlock Text="{DynamicResource str.settings.resolution}" Style="{StaticResource Small}" Margin="0,0,0,4" />
                                             <ComboBox x:Name="CmbResolution">
-                                                <ComboBoxItem Content="Por defecto (consola)" Tag="" IsSelected="True" />
+                                                <ComboBoxItem Content="{DynamicResource str.settings.res_default}" Tag="" IsSelected="True" />
                                                 <ComboBoxItem Content="3840x2160 (4K)" Tag="3840x2160" />
                                                 <ComboBoxItem Content="3440x1440 (Ultrawide)" Tag="3440x1440" />
                                                 <ComboBoxItem Content="2560x1440 (1440p)" Tag="2560x1440" />
@@ -623,9 +648,9 @@
                                     </Grid>
 
                                     <WrapPanel Margin="0,12,0,0">
-                                        <CheckBox x:Name="ChkSkipIntro" Content="Saltar intro" IsChecked="True" Margin="0,4,18,4" />
-                                        <CheckBox x:Name="ChkHdr" Content="HDR10 (Windows HDR)" Margin="0,4,18,4" />
-                                        <CheckBox x:Name="ChkMfg" Content="MFG Unlocker" Margin="0,4,18,4" />
+                                        <CheckBox x:Name="ChkSkipIntro" Content="{DynamicResource str.settings.skip_intro}" IsChecked="True" Margin="0,4,18,4" />
+                                        <CheckBox x:Name="ChkHdr" Content="{DynamicResource str.settings.hdr}" Margin="0,4,18,4" />
+                                        <CheckBox x:Name="ChkMfg" Content="{DynamicResource str.settings.mfg}" Margin="0,4,18,4" />
                                     </WrapPanel>
 
                                     <Grid Margin="0,8,0,0">
@@ -635,34 +660,34 @@
                                             <ColumnDefinition Width="*" />
                                         </Grid.ColumnDefinitions>
                                         <StackPanel Grid.Column="0" Margin="0,0,10,0">
-                                            <TextBlock Text="HDR Peak Nits (200-10000)" Style="{StaticResource Small}" Margin="0,0,0,4" />
+                                            <TextBlock Text="{DynamicResource str.settings.hdr_nits}" Style="{StaticResource Small}" Margin="0,0,0,4" />
                                             <TextBox x:Name="TxtHdrMaxNits" Style="{StaticResource Field}" />
                                         </StackPanel>
                                         <StackPanel Grid.Column="1" Margin="0,0,10,0">
-                                            <TextBlock Text="HDR Paper White (80-500)" Style="{StaticResource Small}" Margin="0,0,0,4" />
+                                            <TextBlock Text="{DynamicResource str.settings.hdr_white}" Style="{StaticResource Small}" Margin="0,0,0,4" />
                                             <TextBox x:Name="TxtHdrPaperWhite" Style="{StaticResource Field}" />
                                         </StackPanel>
                                         <StackPanel Grid.Column="2" VerticalAlignment="Bottom">
-                                            <TextBlock x:Name="TxtDetectedMonitors" Style="{StaticResource Small}" Text="Monitores: —" />
+                                            <TextBlock x:Name="TxtDetectedMonitors" Style="{StaticResource Small}" Text="—" />
                                         </StackPanel>
                                     </Grid>
 
-                                    <TextBlock Text="Argumentos extra para larp.exe" Style="{StaticResource Small}" Margin="0,12,0,4" />
+                                    <TextBlock Text="{DynamicResource str.settings.extra_args}" Style="{StaticResource Small}" Margin="0,12,0,4" />
                                     <TextBox x:Name="TxtExtraArgs" Style="{StaticResource Field}" />
                                 </StackPanel>
                             </Border>
 
                             <Border Style="{StaticResource Card}" Margin="0,0,0,12">
                                 <StackPanel>
-                                    <TextBlock Text="ACTUALIZACIONES DEL LAUNCHER" Style="{StaticResource Small}" Foreground="#5C6675" />
+                                    <TextBlock Text="{DynamicResource str.settings.updates_section}" Style="{StaticResource Small}" Foreground="#5C6675" />
                                     <TextBlock x:Name="TxtLauncherVersionInfo" Style="{StaticResource Small}" Margin="0,8,0,6"
-                                               Text="Versión instalada: v0.5.0" />
-                                    <CheckBox x:Name="ChkAutoUpdateLauncher" Content="Comprobar actualizaciones del launcher al iniciar"
+                                               Text="v0.6.0" />
+                                    <CheckBox x:Name="ChkAutoUpdateLauncher" Content="{DynamicResource str.settings.auto_update}"
                                               IsChecked="True" />
                                     <StackPanel Orientation="Horizontal" Margin="0,10,0,0">
-                                        <Button x:Name="BtnCheckLauncherUpdate" Content="Comprobar actualizaciones"
+                                        <Button x:Name="BtnCheckLauncherUpdate" Content="{DynamicResource str.settings.check_updates}"
                                                 Style="{StaticResource Btn}" Click="OnCheckLauncherUpdate" />
-                                        <Button x:Name="BtnOpenRepo" Content="Abrir GitHub"
+                                        <Button x:Name="BtnOpenRepo" Content="{DynamicResource str.settings.open_github}"
                                                 Style="{StaticResource Btn}" Margin="8,0,0,0" Click="OnOpenRepo" />
                                     </StackPanel>
                                     <TextBlock x:Name="TxtLauncherUpdateStatus" Style="{StaticResource Small}" Margin="0,8,0,0"
@@ -670,7 +695,7 @@
                                 </StackPanel>
                             </Border>
 
-                            <Button Content="Guardar ajustes" Style="{StaticResource BtnAccent}" Padding="18,9"
+                            <Button Content="{DynamicResource str.settings.save_settings}" Style="{StaticResource BtnAccent}" Padding="18,9"
                                     HorizontalAlignment="Left" Click="OnSaveSettings" />
                         </StackPanel>
                     </ScrollViewer>
@@ -689,7 +714,7 @@
                                             <ColumnDefinition Width="*" />
                                         </Grid.ColumnDefinitions>
                                         <StackPanel Grid.Column="0" Margin="0,0,10,10">
-                                            <TextBlock Text="Resolución INI" Style="{StaticResource Small}" Margin="0,0,0,4" />
+                                            <TextBlock Text="{DynamicResource str.settings.ini_res}" Style="{StaticResource Small}" Margin="0,0,0,4" />
                                             <ComboBox x:Name="CmbIniRes">
                                                 <ComboBoxItem Content="default" Tag="default" />
                                                 <ComboBoxItem Content="3840x2160" Tag="3840x2160" />
@@ -701,7 +726,7 @@
                                             </ComboBox>
                                         </StackPanel>
                                         <StackPanel Grid.Column="1" Margin="0,0,10,10">
-                                            <TextBlock Text="Upscaler" Style="{StaticResource Small}" Margin="0,0,0,4" />
+                                            <TextBlock Text="{DynamicResource str.settings.ini_upscaler}" Style="{StaticResource Small}" Margin="0,0,0,4" />
                                             <ComboBox x:Name="CmbIniUpscaler">
                                                 <ComboBoxItem Content="default" Tag="default" />
                                                 <ComboBoxItem Content="off" Tag="off" />
@@ -711,7 +736,7 @@
                                             </ComboBox>
                                         </StackPanel>
                                         <StackPanel Grid.Column="2" Margin="0,0,0,10">
-                                            <TextBlock Text="Modo Upscaler" Style="{StaticResource Small}" Margin="0,0,0,4" />
+                                            <TextBlock Text="{DynamicResource str.settings.ini_upscaler_mode}" Style="{StaticResource Small}" Margin="0,0,0,4" />
                                             <ComboBox x:Name="CmbIniUpscalerMode">
                                                 <ComboBoxItem Content="default" Tag="default" />
                                                 <ComboBoxItem Content="native" Tag="native" />
@@ -731,7 +756,7 @@
                                             <ColumnDefinition Width="*" />
                                         </Grid.ColumnDefinitions>
                                         <StackPanel Grid.Column="0" Margin="0,0,10,10">
-                                            <TextBlock Text="Frame Generation" Style="{StaticResource Small}" Margin="0,0,0,4" />
+                                            <TextBlock Text="{DynamicResource str.settings.ini_fg}" Style="{StaticResource Small}" Margin="0,0,0,4" />
                                             <ComboBox x:Name="CmbIniFg">
                                                 <ComboBoxItem Content="default" Tag="default" />
                                                 <ComboBoxItem Content="off" Tag="off" />
@@ -741,7 +766,7 @@
                                             </ComboBox>
                                         </StackPanel>
                                         <StackPanel Grid.Column="1" Margin="0,0,10,10">
-                                            <TextBlock Text="Generador FG" Style="{StaticResource Small}" Margin="0,0,0,4" />
+                                            <TextBlock Text="{DynamicResource str.settings.ini_fg_provider}" Style="{StaticResource Small}" Margin="0,0,0,4" />
                                             <ComboBox x:Name="CmbIniFgProvider">
                                                 <ComboBoxItem Content="default" Tag="default" />
                                                 <ComboBoxItem Content="dlss" Tag="dlss" />
@@ -751,7 +776,7 @@
                                             </ComboBox>
                                         </StackPanel>
                                         <StackPanel Grid.Column="2" Margin="0,0,0,10">
-                                            <TextBlock Text="NVIDIA Reflex" Style="{StaticResource Small}" Margin="0,0,0,4" />
+                                            <TextBlock Text="{DynamicResource str.settings.ini_reflex}" Style="{StaticResource Small}" Margin="0,0,0,4" />
                                             <ComboBox x:Name="CmbIniReflex">
                                                 <ComboBoxItem Content="default" Tag="default" />
                                                 <ComboBoxItem Content="off" Tag="off" />
@@ -768,7 +793,7 @@
                                             <ColumnDefinition Width="*" />
                                         </Grid.ColumnDefinitions>
                                         <StackPanel Grid.Column="0" Margin="0,0,10,10">
-                                            <TextBlock Text="Detalle de texturas" Style="{StaticResource Small}" Margin="0,0,0,4" />
+                                            <TextBlock Text="{DynamicResource str.settings.ini_tex}" Style="{StaticResource Small}" Margin="0,0,0,4" />
                                             <ComboBox x:Name="CmbIniTexDetail">
                                                 <ComboBoxItem Content="default" Tag="default" />
                                                 <ComboBoxItem Content="full" Tag="full" />
@@ -777,7 +802,7 @@
                                             </ComboBox>
                                         </StackPanel>
                                         <StackPanel Grid.Column="1" Margin="0,0,10,10">
-                                            <TextBlock Text="Posición HUD" Style="{StaticResource Small}" Margin="0,0,0,4" />
+                                            <TextBlock Text="{DynamicResource str.settings.ini_hud_place}" Style="{StaticResource Small}" Margin="0,0,0,4" />
                                             <ComboBox x:Name="CmbIniHudPlace">
                                                 <ComboBoxItem Content="default" Tag="default" />
                                                 <ComboBoxItem Content="centered" Tag="centered" />
@@ -785,7 +810,7 @@
                                             </ComboBox>
                                         </StackPanel>
                                         <StackPanel Grid.Column="2" Margin="0,0,0,10">
-                                            <TextBlock Text="Escala HUD" Style="{StaticResource Small}" Margin="0,0,0,4" />
+                                            <TextBlock Text="{DynamicResource str.settings.ini_hud_scale}" Style="{StaticResource Small}" Margin="0,0,0,4" />
                                             <ComboBox x:Name="CmbIniHudScale">
                                                 <ComboBoxItem Content="default" Tag="default" />
                                                 <ComboBoxItem Content="50%" Tag="50%" />
@@ -805,7 +830,7 @@
                                             <ColumnDefinition Width="*" />
                                         </Grid.ColumnDefinitions>
                                         <StackPanel Grid.Column="0" Margin="0,0,10,0">
-                                            <TextBlock Text="TAA" Style="{StaticResource Small}" Margin="0,0,0,4" />
+                                            <TextBlock Text="{DynamicResource str.settings.ini_taa}" Style="{StaticResource Small}" Margin="0,0,0,4" />
                                             <ComboBox x:Name="CmbIniTaa">
                                                 <ComboBoxItem Content="default" Tag="default" />
                                                 <ComboBoxItem Content="0 (off)" Tag="0" />
@@ -814,7 +839,7 @@
                                             </ComboBox>
                                         </StackPanel>
                                         <StackPanel Grid.Column="1" Margin="0,0,10,0">
-                                            <TextBlock Text="Motion Blur" Style="{StaticResource Small}" Margin="0,0,0,4" />
+                                            <TextBlock Text="{DynamicResource str.settings.ini_blur}" Style="{StaticResource Small}" Margin="0,0,0,4" />
                                             <ComboBox x:Name="CmbIniMotionBlur">
                                                 <ComboBoxItem Content="default" Tag="default" />
                                                 <ComboBoxItem Content="off" Tag="off" />
@@ -822,7 +847,7 @@
                                             </ComboBox>
                                         </StackPanel>
                                         <StackPanel Grid.Column="2" Margin="0,0,10,0">
-                                            <TextBlock Text="Primera persona" Style="{StaticResource Small}" Margin="0,0,0,4" />
+                                            <TextBlock Text="{DynamicResource str.settings.ini_fp}" Style="{StaticResource Small}" Margin="0,0,0,4" />
                                             <ComboBox x:Name="CmbIniFirstPerson">
                                                 <ComboBoxItem Content="default" Tag="default" />
                                                 <ComboBoxItem Content="off" Tag="off" />
@@ -830,7 +855,7 @@
                                             </ComboBox>
                                         </StackPanel>
                                         <StackPanel Grid.Column="3">
-                                            <TextBlock Text="Idioma overlay (F10)" Style="{StaticResource Small}" Margin="0,0,0,4" />
+                                            <TextBlock Text="{DynamicResource str.settings.ini_lang}" Style="{StaticResource Small}" Margin="0,0,0,4" />
                                             <ComboBox x:Name="CmbIniLang">
                                                 <ComboBoxItem Content="default" Tag="default" />
                                                 <ComboBoxItem Content="es" Tag="es" />
@@ -842,9 +867,9 @@
                             </Border>
 
                             <StackPanel Orientation="Horizontal">
-                                <Button Content="Guardar en settings.ini" Style="{StaticResource BtnAccent}" Padding="16,9" Click="OnSaveGraphicsIni" />
-                                <Button Content="Recargar" Style="{StaticResource Btn}" Margin="8,0,0,0" Click="OnReloadGraphicsIni" />
-                                <Button Content="Restablecer a default" Style="{StaticResource Btn}" Margin="8,0,0,0" Click="OnResetGraphicsIni" />
+                                <Button Content="{DynamicResource str.settings.save_ini}" Style="{StaticResource BtnAccent}" Padding="16,9" Click="OnSaveGraphicsIni" />
+                                <Button Content="{DynamicResource str.common.reload}" Style="{StaticResource Btn}" Margin="8,0,0,0" Click="OnReloadGraphicsIni" />
+                                <Button Content="{DynamicResource str.settings.reset_ini}" Style="{StaticResource Btn}" Margin="8,0,0,0" Click="OnResetGraphicsIni" />
                             </StackPanel>
                         </StackPanel>
                     </ScrollViewer>
@@ -853,14 +878,14 @@
                         <StackPanel MaxWidth="780" HorizontalAlignment="Left">
                             <Border Style="{StaticResource Card}" Margin="0,0,0,12">
                                 <StackPanel>
-                                    <TextBlock Text="CONTROLES (CONTROLS.INI)" Style="{StaticResource Small}" Foreground="#5C6675" />
+                                    <TextBlock Text="{DynamicResource str.settings.controls_section}" Style="{StaticResource Small}" Foreground="#5C6675" />
                                     <Grid Margin="0,10,0,0">
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="*" />
                                             <ColumnDefinition Width="*" />
                                         </Grid.ColumnDefinitions>
                                         <StackPanel Grid.Column="0" Margin="0,0,10,0">
-                                            <TextBlock Text="Perfil" Style="{StaticResource Small}" Margin="0,0,0,4" />
+                                            <TextBlock Text="{DynamicResource str.settings.controls_profile}" Style="{StaticResource Small}" Margin="0,0,0,4" />
                                             <ComboBox x:Name="CmbControlsProfile">
                                                 <ComboBoxItem Content="classic" Tag="classic" />
                                                 <ComboBoxItem Content="modern" Tag="modern" />
@@ -868,30 +893,30 @@
                                             </ComboBox>
                                         </StackPanel>
                                         <StackPanel Grid.Column="1">
-                                            <TextBlock Text="Sensibilidad ratón (ej. 1.0)" Style="{StaticResource Small}" Margin="0,0,0,4" />
+                                            <TextBlock Text="{DynamicResource str.settings.controls_sens}" Style="{StaticResource Small}" Margin="0,0,0,4" />
                                             <TextBox x:Name="TxtControlsSensitivity" Style="{StaticResource Field}" />
                                         </StackPanel>
                                     </Grid>
                                     <WrapPanel Margin="0,10,0,0">
-                                        <CheckBox x:Name="ChkControlsInvertY" Content="Invertir eje Y" Margin="0,4,18,4" />
-                                        <CheckBox x:Name="ChkControlsAutoCenter" Content="Autocentrado cámara vehículo" Margin="0,4,18,4" />
-                                        <CheckBox x:Name="ChkControlsKbDriving" Content="Conducción por teclado" Margin="0,4,18,4" />
+                                        <CheckBox x:Name="ChkControlsInvertY" Content="{DynamicResource str.settings.controls_invert_y}" Margin="0,4,18,4" />
+                                        <CheckBox x:Name="ChkControlsAutoCenter" Content="{DynamicResource str.settings.controls_autocenter}" Margin="0,4,18,4" />
+                                        <CheckBox x:Name="ChkControlsKbDriving" Content="{DynamicResource str.settings.controls_kb_driving}" Margin="0,4,18,4" />
                                     </WrapPanel>
                                     <StackPanel Orientation="Horizontal" Margin="0,10,0,0">
-                                        <Button Content="Guardar controls.ini" Style="{StaticResource BtnAccent}" Click="OnSaveControlsIni" />
-                                        <Button Content="Abrir controls.ini" Style="{StaticResource Btn}" Margin="8,0,0,0" Click="OnOpenControlsIni" />
+                                        <Button Content="{DynamicResource str.settings.save_controls}" Style="{StaticResource BtnAccent}" Click="OnSaveControlsIni" />
+                                        <Button Content="{DynamicResource str.settings.open_controls}" Style="{StaticResource Btn}" Margin="8,0,0,0" Click="OnOpenControlsIni" />
                                     </StackPanel>
                                 </StackPanel>
                             </Border>
 
                             <Border Style="{StaticResource Card}">
                                 <StackPanel>
-                                    <TextBlock Text="DIAGNÓSTICO Y LOGS" Style="{StaticResource Small}" Foreground="#5C6675" />
+                                    <TextBlock Text="{DynamicResource str.settings.diag_section}" Style="{StaticResource Small}" Foreground="#5C6675" />
                                     <TextBlock Style="{StaticResource Small}" Margin="0,6,0,10"
-                                               Text="Empaqueta logs e INIs con larp.exe zip-logs o copia un resumen técnico al portapapeles." />
+                                               Text="{DynamicResource str.settings.diag_hint}" />
                                     <StackPanel Orientation="Horizontal">
-                                        <Button x:Name="BtnZipLogs" Content="Generar zip de logs" Style="{StaticResource Btn}" Click="OnZipLogs" />
-                                        <Button x:Name="BtnCopySummary" Content="Copiar resumen del sistema" Style="{StaticResource Btn}"
+                                        <Button x:Name="BtnZipLogs" Content="{DynamicResource str.settings.zip_logs}" Style="{StaticResource Btn}" Click="OnZipLogs" />
+                                        <Button x:Name="BtnCopySummary" Content="{DynamicResource str.settings.copy_summary}" Style="{StaticResource Btn}"
                                                 Margin="8,0,0,0" Click="OnCopySystemSummary" />
                                     </StackPanel>
                                     <TextBlock x:Name="TxtDiagResult" Style="{StaticResource Small}" Margin="0,8,0,0" Visibility="Collapsed" />
@@ -909,8 +934,8 @@
                         <ColumnDefinition Width="*" />
                         <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
-                    <TextBlock x:Name="TxtStatus" Text="Listo" FontSize="12" Foreground="{StaticResource Muted}" />
-                    <TextBlock Grid.Column="1" Text="Scarlett Launcher · Apache-2.0" FontSize="11" Foreground="#4C5563" />
+                    <TextBlock x:Name="TxtStatus" Text="{DynamicResource str.status.ready}" FontSize="12" Foreground="{StaticResource Muted}" />
+                    <TextBlock Grid.Column="1" Text="{DynamicResource str.footer.license}" FontSize="11" Foreground="#4C5563" />
                 </Grid>
             </Border>
         </Grid>

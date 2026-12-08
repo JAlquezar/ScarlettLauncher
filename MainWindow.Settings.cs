@@ -1,12 +1,92 @@
 using System.Diagnostics;
 using System.IO;
 using System.Windows;
+using System.Windows.Controls;
 using ScarlettLauncher.Services;
 
 namespace ScarlettLauncher;
 
 public partial class MainWindow
 {
+    private bool _updatingLangCombo;
+
+    private void PopulateLanguageSelector()
+    {
+        if (CmbUiLanguage is null)
+            return;
+
+        _updatingLangCombo = true;
+        try
+        {
+            CmbUiLanguage.Items.Clear();
+            CmbUiLanguage.Items.Add(new ComboBoxItem
+            {
+                Content = $"Auto ({I18n.ResolveCode("auto")})",
+                Tag = "auto",
+            });
+
+            foreach (LocaleDescriptor loc in I18n.DiscoverLocales())
+            {
+                CmbUiLanguage.Items.Add(new ComboBoxItem
+                {
+                    Content = loc.DisplayLabel,
+                    Tag = loc.Code,
+                });
+            }
+
+            SelectCombo(CmbUiLanguage, _config.Language);
+        }
+        finally
+        {
+            _updatingLangCombo = false;
+        }
+    }
+
+    private void OnUiLanguageChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_updatingLangCombo || CmbUiLanguage.SelectedItem is not ComboBoxItem { Tag: string code })
+            return;
+
+        _config.Language = code;
+        ConfigStore.Save(_config);
+        I18n.Apply(code);
+        AppendLog($"[scarlett] UI language set to: {code} (resolved: {I18n.CurrentCode})");
+    }
+
+    private void OnOpenLocalesDir(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            Directory.CreateDirectory(I18n.UserLocalesDir);
+            Process.Start(new ProcessStartInfo("explorer.exe", $"\"{I18n.UserLocalesDir}\"") { UseShellExecute = true });
+        }
+        catch (Exception ex)
+        {
+            AppendLog($"[scarlett] open locales folder failed: {ex.Message}");
+        }
+    }
+
+    private void OnExportLocaleTemplate(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            string path = I18n.ExportEnglishTemplate();
+            AppendLog($"[scarlett] locale template exported: {path}");
+            Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{path}\"") { UseShellExecute = true });
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this, ex.Message, "Scarlett Launcher", MessageBoxButton.OK, MessageBoxImage.Error);
+        }
+    }
+
+    private void OnReloadLocales(object sender, RoutedEventArgs e)
+    {
+        I18n.Apply(_config.Language);
+        PopulateLanguageSelector();
+        AppendLog("[scarlett] locales reloaded");
+    }
+
     private void PopulateDisplayInfo()
     {
         if (TxtDetectedMonitors is null)

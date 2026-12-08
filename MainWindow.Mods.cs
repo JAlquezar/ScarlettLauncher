@@ -55,7 +55,7 @@ public partial class MainWindow
 
         RunnerProfile active = ActiveRunner;
         string root = LarpInstaller.RunnerRootDir(active, _config);
-        TxtModsTargetRunner.Text = $"Port activo: {active.Name}  ·  Carpeta: {root}";
+        TxtModsTargetRunner.Text = I18n.F("str.mods.target_fmt", active.Name, root);
 
         _updatingSafeModeCheck = true;
         ChkSafeModeNoMods.IsChecked = _config.DisableModsOnLaunch;
@@ -86,7 +86,7 @@ public partial class MainWindow
         var left = new StackPanel { Margin = new Thickness(0, 0, 14, 0) };
         var top = new WrapPanel();
         top.Children.Add(new TextBlock { Text = mod.Name, Style = (Style)FindResource("H2") });
-        top.Children.Add(MakePill(mod.Enabled ? "Activo" : "Desactivado",
+        top.Children.Add(MakePill(I18n.T(mod.Enabled ? "str.mods.enabled" : "str.mods.disabled"),
             FindBrush("Panel2"), mod.Enabled ? FindBrush("Ok") : FindBrush("Muted")));
         top.Children.Add(MakePill(mod.Category, FindBrush("Panel2"), FindBrush("Muted")));
         if (hasUpdate)
@@ -102,7 +102,7 @@ public partial class MainWindow
         });
 
         var actions = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-        actions.Children.Add(MakeButton(mod.Enabled ? "Desactivar" : "Activar", "Btn", !_busy && !_runner.IsRunning, (_, _) =>
+        actions.Children.Add(MakeButton(I18n.T(mod.Enabled ? "str.mods.disable" : "str.mods.enable"), "Btn", !_busy && !_runner.IsRunning, (_, _) =>
         {
             ToggleMod(mod, active);
         }));
@@ -112,12 +112,12 @@ public partial class MainWindow
             ModCatalogEntry? catalogEntry = _modCatalog.FirstOrDefault(c => c.Id.Equals(mod.Id, StringComparison.OrdinalIgnoreCase));
             if (catalogEntry is not null)
             {
-                actions.Children.Add(MakeButton($"Actualizar ({latest!.Tag})", "BtnAccent", !_busy && !_runner.IsRunning,
+                actions.Children.Add(MakeButton(I18n.F("str.ports.update_btn_fmt", latest!.Tag), "BtnAccent", !_busy && !_runner.IsRunning,
                     async (_, _) => await InstallCatalogModAsync(catalogEntry), 8));
             }
         }
 
-        actions.Children.Add(MakeButton("Desinstalar", "Btn", !_busy && !_runner.IsRunning, (_, _) =>
+        actions.Children.Add(MakeButton(I18n.T("str.mods.uninstall"), "Btn", !_busy && !_runner.IsRunning, (_, _) =>
         {
             ConfirmUninstallMod(mod, active);
         }, 8));
@@ -156,7 +156,9 @@ public partial class MainWindow
         });
 
         var actions = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-        string btnText = installed is null ? "Instalar" : (hasUpdate ? $"Actualizar ({latest!.Tag})" : "Reinstalar");
+        string btnText = installed is null
+            ? I18n.T("str.ports.install")
+            : (hasUpdate ? I18n.F("str.ports.update_btn_fmt", latest!.Tag) : I18n.T("str.ports.reinstall"));
         actions.Children.Add(MakeButton(btnText, installed is null || hasUpdate ? "BtnAccent" : "Btn",
             !_busy && !_runner.IsRunning, async (_, _) => await InstallCatalogModAsync(entry)));
 

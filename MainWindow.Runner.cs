@@ -13,19 +13,19 @@ public partial class MainWindow
         TxtRunnerCardHeader.Text = $"RUNNER · {active.Name.ToUpperInvariant()}";
 
         bool gameOk = GameLocator.IsGameDir(_config.GameDir);
-        TxtGameStatus.Text = gameOk ? "Detectado" : "Sin carpeta de juego";
+        TxtGameStatus.Text = I18n.T(gameOk ? "str.home.game_detected" : "str.home.game_missing");
         TxtGameDetail.Text = gameOk
             ? $"{_config.GameDir}  ·  {GameSize(_config.GameDir)}"
-            : "Elige la carpeta que contiene game_scarlett_master.exe";
+            : I18n.T("str.home.game_hint");
 
         bool runnerOk = LarpInstaller.IsInstalled(active, _config);
         string installedVer = LarpInstaller.InstalledVersion(active, _config);
-        TxtRunnerStatus.Text = runnerOk ? "Instalado" : "No instalado";
+        TxtRunnerStatus.Text = I18n.T(runnerOk ? "str.home.runner_installed" : "str.home.runner_not_installed");
         TxtRunnerDetail.Text = runnerOk
             ? $"{installedVer}  ·  {LarpInstaller.RunnerRootDir(active, _config)}"
-            : $"Pulsa Instalar {active.Name} para descargar la release oficial";
-        BtnInstall.Content = runnerOk ? $"Actualizar {active.Name}" : $"Instalar {active.Name}";
-        TxtRunnerBadge.Text = runnerOk ? $"runner: {installedVer}" : $"runner ({active.Name}): no instalado";
+            : I18n.F("str.home.runner_hint_fmt", active.Name);
+        BtnInstall.Content = I18n.F(runnerOk ? "str.home.runner_update_fmt" : "str.home.runner_install_fmt", active.Name);
+        TxtRunnerBadge.Text = runnerOk ? $"runner: {installedVer}" : I18n.F("str.home.badge_not_installed_fmt", active.Name);
 
         PreflightReport preflight = PreflightValidator.Validate(_config, active);
         PipelineCacheInfo cacheInfo = PipelinePreloader.InspectCache(_config, active);
@@ -62,23 +62,23 @@ public partial class MainWindow
         BtnRepair.IsEnabled = !_busy && !running && active.HasGitHubRepo;
 
         if (!gameOk && !runnerOk)
-            TxtPlayStatus.Text = "Faltan el juego y el runner";
+            TxtPlayStatus.Text = I18n.T("str.home.play_missing_both");
         else if (!gameOk)
-            TxtPlayStatus.Text = "Falta la carpeta del juego";
+            TxtPlayStatus.Text = I18n.T("str.home.play_missing_game");
         else if (!runnerOk)
-            TxtPlayStatus.Text = $"Falta instalar {active.Name}";
+            TxtPlayStatus.Text = I18n.F("str.home.play_missing_runner_fmt", active.Name);
         else if (!preflight.IsReadyToLaunch)
-            TxtPlayStatus.Text = "Faltan archivos críticos antes de arrancar";
+            TxtPlayStatus.Text = I18n.T("str.home.play_missing_critical");
         else if (running)
-            TxtPlayStatus.Text = _runner.IsPreloadRun ? "Precompilando pipelines…" : "En ejecución";
+            TxtPlayStatus.Text = I18n.T(_runner.IsPreloadRun ? "str.home.play_preloading" : "str.home.play_running");
         else if (_runner.LastExit is { } exit)
             TxtPlayStatus.Text = exit.StoppedByUser
-                ? "Detenido por el usuario"
+                ? I18n.T("str.home.play_stopped")
                 : exit.ExitCode == 0
-                    ? "Última sesión finalizada correctamente"
-                    : $"Última sesión terminó con código {exit.ExitCode}";
+                    ? I18n.T("str.home.play_exited_ok")
+                    : I18n.F("str.home.play_exited_code_fmt", exit.ExitCode);
         else
-            TxtPlayStatus.Text = "Listo para jugar";
+            TxtPlayStatus.Text = I18n.T("str.home.play_ready");
 
         UpdateRunnerBadgeText();
     }
@@ -99,7 +99,7 @@ public partial class MainWindow
 
         if (!LarpInstaller.IsInstalled(active, _config))
         {
-            TxtRunnerUpdate.Text = $"Última release disponible: {_latestRelease.Tag}";
+            TxtRunnerUpdate.Text = I18n.F("str.home.latest_avail_fmt", _latestRelease.Tag);
             TxtRunnerUpdate.Foreground = FindBrush("Muted");
             TxtRunnerUpdate.Visibility = Visibility.Visible;
             return;
@@ -108,13 +108,13 @@ public partial class MainWindow
         string? installedTag = LarpInstaller.InstalledTag(active, _config);
         if (LarpInstaller.IsUpdateAvailable(installedTag, _latestRelease.Tag))
         {
-            TxtRunnerUpdate.Text = $"Actualización disponible: {_latestRelease.Tag} (instalada: {installedTag ?? "desconocida"})";
+            TxtRunnerUpdate.Text = I18n.F("str.home.update_avail_fmt", _latestRelease.Tag, installedTag ?? "?");
             TxtRunnerUpdate.Foreground = FindBrush("Warn");
             TxtRunnerUpdate.Visibility = Visibility.Visible;
         }
         else
         {
-            TxtRunnerUpdate.Text = $"Al día ({installedTag ?? _latestRelease.Tag})";
+            TxtRunnerUpdate.Text = I18n.F("str.home.up_to_date_fmt", installedTag ?? _latestRelease.Tag);
             TxtRunnerUpdate.Foreground = FindBrush("Ok");
             TxtRunnerUpdate.Visibility = Visibility.Visible;
         }

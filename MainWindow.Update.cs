@@ -38,12 +38,12 @@ public partial class MainWindow
             if (update is not null)
             {
                 TxtLauncherUpdateBanner.Text =
-                    $"Nueva versión de Scarlett Launcher disponible: {update.LatestTag} (actual: {update.CurrentTag})";
+                    I18n.F("str.home.update_banner_fmt", update.LatestTag, update.CurrentTag);
                 BorderLauncherUpdate.Visibility = Visibility.Visible;
-                BtnSidebarUpdate.Content = $"Actualizar a {update.LatestTag}";
+                BtnSidebarUpdate.Content = I18n.F("str.home.update_sidebar_fmt", update.LatestTag);
                 BtnSidebarUpdate.Visibility = Visibility.Visible;
 
-                TxtLauncherUpdateStatus.Text = $"Actualización disponible: {update.LatestTag}";
+                TxtLauncherUpdateStatus.Text = I18n.F("str.home.latest_avail_fmt", update.LatestTag);
                 TxtLauncherUpdateStatus.Foreground = FindBrush("Warn");
                 TxtLauncherUpdateStatus.Visibility = Visibility.Visible;
 

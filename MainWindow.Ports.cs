@@ -196,8 +196,8 @@ public partial class MainWindow
         var titleLine = new WrapPanel();
         titleLine.Children.Add(new TextBlock { Text = runner.Name, Style = (Style)FindResource("H2") });
         titleLine.Children.Add(MakePill(runner.GpuTag, FindBrush("Panel2"), FindBrush("Muted")));
-        if (isActive) titleLine.Children.Add(MakePill("ACTIVO", FindBrush("ScarletDark"), Brushes.White));
-        if (runner.IsCustom) titleLine.Children.Add(MakePill("Personalizado", FindBrush("Panel2"), FindBrush("Warn")));
+        if (isActive) titleLine.Children.Add(MakePill(I18n.T("str.common.active"), FindBrush("ScarletDark"), Brushes.White));
+        if (runner.IsCustom) titleLine.Children.Add(MakePill(I18n.T("str.common.custom"), FindBrush("Panel2"), FindBrush("Warn")));
         left.Children.Add(titleLine);
 
         if (!string.IsNullOrWhiteSpace(runner.Description))
@@ -218,19 +218,21 @@ public partial class MainWindow
         });
 
         var actions = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-        actions.Children.Add(MakeButton(isActive ? "En uso" : "Usar", isActive ? "Btn" : "BtnAccent",
+        actions.Children.Add(MakeButton(I18n.T(isActive ? "str.ports.in_use" : "str.ports.use"), isActive ? "Btn" : "BtnAccent",
             !isActive && !_busy && !_runner.IsRunning, (_, _) => SelectRunner(runner.Id)));
 
         if (runner.HasGitHubRepo)
         {
-            string installLabel = installed ? (hasUpdate ? $"Actualizar ({latest!.Tag})" : "Reinstalar") : "Instalar";
+            string installLabel = installed
+                ? (hasUpdate ? I18n.F("str.ports.update_btn_fmt", latest!.Tag) : I18n.T("str.ports.reinstall"))
+                : I18n.T("str.ports.install");
             actions.Children.Add(MakeButton(installLabel, "Btn", !_busy && !_runner.IsRunning,
                 async (_, _) => await InstallSpecificRunnerAsync(runner, forceFull: !installed), 8));
             actions.Children.Add(MakeButton("GitHub", "Btn", true, (_, _) => OpenExternalUrl(runner.RepoUrl), 8));
         }
 
         if (runner.IsCustom)
-            actions.Children.Add(MakeButton("Eliminar", "Btn", true, (_, _) => RemoveCustomPort(runner.Id), 8));
+            actions.Children.Add(MakeButton(I18n.T("str.common.delete"), "Btn", true, (_, _) => RemoveCustomPort(runner.Id), 8));
 
         return BuildCardFrame(left, actions, isActive ? FindBrush("Scarlet") : FindBrush("Stroke"));
     }
@@ -338,7 +340,7 @@ public partial class MainWindow
 
         if (effort.HasActiveGitHubRepo)
         {
-            actions.Children.Add(MakeButton("+ Catálogo", "BtnAccent", true, (_, _) =>
+            actions.Children.Add(MakeButton(I18n.T("str.ports.add_to_catalog"), "BtnAccent", true, (_, _) =>
             {
                 AddOrActivateCustomPort(RunnerCatalog.CreateCustomFromGitHub(effort.Name, effort.RepoOwner, effort.RepoName), activate: false);
                 TabPortsCatalog.IsChecked = true;

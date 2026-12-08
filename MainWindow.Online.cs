@@ -56,9 +56,9 @@ public partial class MainWindow
         bool menyooInstalled = MenyooCoopHelper.IsMenyooInstalled(active, _config);
         string? relayExe = MenyooCoopHelper.FindRelayExe(active, _config);
 
-        TxtCoopMenyooStatus.Text = menyooInstalled
-            ? (relayExe is not null ? "Menyoo DX12 y Relay listos" : "Menyoo DX12 instalado (sin relay exe)")
-            : "Menyoo DX12 no instalado en este port";
+        TxtCoopMenyooStatus.Text = I18n.T(menyooInstalled
+            ? (relayExe is not null ? "str.online.coop_ready" : "str.online.coop_no_relay")
+            : "str.online.coop_missing");
         BtnQuickInstallMenyoo.Visibility = menyooInstalled ? Visibility.Collapsed : Visibility.Visible;
 
         bool running = _relayHost.IsRunning;
@@ -278,7 +278,7 @@ public partial class MainWindow
             left.Children.Add(new TextBlock { Text = $"{srv.Address}  ·  {srv.Region}", FontSize = 11, Foreground = FindBrush("Muted") });
 
             var actions = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-            actions.Children.Add(MakeButton("Usar / Conectar", "BtnAccent", true, (_, _) =>
+            actions.Children.Add(MakeButton(I18n.T("str.online.use_connect"), "BtnAccent", true, (_, _) =>
             {
                 if (srv.ProviderKind == "menyoo-relay")
                 {
@@ -291,7 +291,7 @@ public partial class MainWindow
 
             if (srv.IsCustom)
             {
-                actions.Children.Add(MakeButton("Eliminar", "Btn", true, (_, _) =>
+                actions.Children.Add(MakeButton(I18n.T("str.common.delete"), "Btn", true, (_, _) =>
                 {
                     _config.SavedServers.RemoveAll(s => s.Id == srv.Id);
                     ConfigStore.Save(_config);

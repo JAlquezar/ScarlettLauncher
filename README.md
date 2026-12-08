@@ -5,7 +5,7 @@ Desktop launcher for Windows that installs, updates, and launches open-source co
 - **Platform:** Windows 10 / 11 x64
 - **Stack:** .NET 8 (`net8.0-windows`), WPF, zero external NuGet packages
 - **License:** **Apache-2.0** (see [`LICENSE`](LICENSE) and [`NOTICE.md`](NOTICE.md) for required attribution on forks and derivative works)
-- **Version:** `0.5.0`
+- **Version:** `0.6.0`
 
 ---
 
@@ -18,7 +18,11 @@ Desktop launcher for Windows that installs, updates, and launches open-source co
 | **Mods Manager** | Curated 1-click mod catalog (`VISE` Script Extender & `Menyoo DX12`) with SHA-256 verification, release update checks, local `.zip`/`.dll`/`.asi`/`.luau` import, manifest-backed enable/disable stashing, and Safe Mode (`LARP_NO_MODS=1`). |
 | **Online / Co-Op** | Built-in Menyoo P2P Co-Op configuration (`menyooConfig.ini`), 1-click local `menyoo-relay.exe` hosting with live log output, and an extensible server directory (`IServerProvider` + `catalog/servers.json`) ready for future dedicated servers. |
 | **Play / Console** | Live stdout/stderr output stream from the active runner, real-time pipeline compilation progress bar, and actionable crash/exit-code diagnostics (`crashes.log` offset lookup & common GPU/VRAM fixes). |
-| **Settings & Diagnostics** | General & display overrides (`LARP_DISPLAY_MODE`, `LARP_RESOLUTION`, HDR peak nits / paper white, Win32 monitor detection), comment-preserving editors for `settings.ini` and `controls.ini`, `larp.exe zip-logs`, and system summary export. |
+| **Settings & Diagnostics** | General & display overrides (`LARP_DISPLAY_MODE`, `LARP_RESOLUTION`, HDR peak nits / paper white, Win32 monitor detection), comment-preserving editors for `settings.ini` and `controls.ini`, `larp.exe zip-logs`, system summary export, and live **EN/ES + community JSON i18n**. |
+
+### Localization (i18n) & Community Translations
+- Built-in **English (`en.json`)** and **Spanish (`es.json`)** with instant live switching in **Settings → General & Display** (`Auto` follows Windows UI culture).
+- Anyone (or an AI assistant) can add a new language without recompiling: copy `locales/en.json` to `<code>.json` (see [`locales/README.md`](locales/README.md)), drop it into `locales\` or `%LOCALAPPDATA%\ScarlettLauncher\locales\`, and click **Reload languages**. Missing keys fall back to English automatically.
 
 ### Safety & Reliability
 - **Integrity-verified installs & updates:** Downloads official GitHub Releases, verifies SHA-256 (`digest`, `.sha256` sidecars, or `SHA256SUMS.txt`), and extracts with *zip-slip* protection while preserving `data/`, `mods/`, and `cache/`.
@@ -65,6 +69,7 @@ Larp\bin\larp.exe run "<game_dir>\game_scarlett_master.exe" --execute
 | `Services/ModCatalog.cs` & `catalog/mods.json` | Curated mod profiles (`VISE`, `Menyoo DX12`) with rename/preserve rules. |
 | `Services/OnlineService.cs` & `catalog/servers.json` | `IServerProvider` directory, Menyoo relay helper, and `LocalRelayHost`. |
 | `Services/SectionedIni.cs`, `DisplayDetector.cs`, `DiagnosticsTools.cs` | Section-aware INI editor, Win32 monitor enumeration, and `zip-logs` helper. |
+| `Services/LocalizationService.cs` & `locales/*.json` | Embedded EN/ES packs, community drop-in discovery, and live WPF resource switching. |
 | `Services/ModManager.cs` & `Services/ModManifest.cs` | SHA-256 mod installs, local imports, `.scarlett-mods` manifest, and enable/disable stash. |
 | `Services/PortWatchClient.cs` | Read-only PortWatch VI `tracker.json` client with GitHub raw mirror fallback. |
 | `Services/LauncherUpdater.cs` | SHA-256 self-updater, `.update-old` rollback, and `--wait-pid` handoff. |
@@ -95,6 +100,7 @@ Requires the **.NET 8 SDK** (or the `Microsoft.WindowsDesktop.App 8.x` runtime o
 3. **Phase 3 (`v0.3.0` — Done):** Configurable multi-port catalog (`catalog/runners.json`) + live **PortWatch VI** radar + English `README.md` + local progress dashboard.
 4. **Phase 4 (`v0.4.0` — Done):** Mod Manager (`VISE`, `Menyoo DX12` catalog with SHA-256, update checks, local `.zip`/`.asi`/`.dll`/Luau import, manifest-backed enable/disable, and `LARP_NO_MODS=1` Safe Mode).
 5. **Phase 5 (`v0.5.0` — Done):** Online / Co-Op tab (`Menyoo` P2P relay & extensible `IServerProvider` server directory), comment-preserving `settings.ini` / `controls.ini` editors, display/HDR overrides (`LARP_DISPLAY_MODE`, `LARP_RESOLUTION`, `LARP_HDR_MAX_NITS`), and `zip-logs` diagnostics.
+6. **Phase 6 (`v0.6.0` — Done):** JSON-based i18n (`EN` / `ES` built in) with live switching, template export, and automatic discovery of community-contributed `locales/*.json` packs.
 
 ---
 

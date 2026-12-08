@@ -50,6 +50,9 @@ jobs:
 
           Copy-Item LICENSE "$outDir/LICENSE" -Force
           Copy-Item NOTICE.md "$outDir/NOTICE.md" -Force
+          if (Test-Path "locales") {
+            Copy-Item "locales" "$outDir/locales" -Recurse -Force
+          }
 
           $zipName = "ScarlettLauncher-$tag-win-x64.zip"
           $zipPath = "dist/$zipName"

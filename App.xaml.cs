@@ -14,11 +14,14 @@ public partial class App : Application
         LauncherUpdater.WaitForPreviousProcess(e.Args);
         LauncherUpdater.CleanupOldUpdateFiles();
 
+        AppConfig startupConfig = ConfigStore.Load();
+        I18n.Apply(startupConfig.Language);
+
         _instanceMutex = new Mutex(true, @"Local\ScarlettLauncher.SingleInstance", out _ownsMutex);
         if (!_ownsMutex)
         {
             MessageBox.Show(
-                "Scarlett Launcher ya está en ejecución.",
+                I18n.T("str.app.already_running"),
                 "Scarlett Launcher",
                 MessageBoxButton.OK,
                 MessageBoxImage.Information);

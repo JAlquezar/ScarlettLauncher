@@ -1,0 +1,276 @@
+using System.Diagnostics;
+using System.Globalization;
+using System.IO;
+using System.Reflection;
+using System.Text.Json;
+using System.Windows;
+
+namespace ScarlettLauncher.Services;
+
+public sealed record LocaleDescriptor(string Code, string Name, string NativeName, string Authors, string Source)
+{
+    public string DisplayLabel =>
+        string.Equals(Name, NativeName, StringComparison.OrdinalIgnoreCase)
+            ? $"{Name} ({Code})"
+            : $"{NativeName} / {Name} ({Code})";
+}
+
+internal sealed class LocalePack
+{
+    public LocaleMeta? _meta { get; set; }
+    public Dictionary<string, string>? Strings { get; set; }
+}
+
+internal sealed class LocaleMeta
+{
+    public string Code { get; set; } = "";
+    public string Name { get; set; } = "";
+    public string NativeName { get; set; } = "";
+    public string Authors { get; set; } = "";
+}
+
+/// <summary>
+/// Runtime JSON localization with embedded EN/ES defaults, automatic discovery of drop-in
+/// community packs in <c>locales\</c>, live WPF <see cref="ResourceDictionary"/> updates,
+/// and English fallback for missing keys.
+/// </summary>
+public static class I18n
+{
+    private static readonly JsonSerializerOptions JsonOptions = new()
+    {
+        PropertyNameCaseInsensitive = true,
+        ReadCommentHandling = JsonCommentHandling.Skip,
+        AllowTrailingCommas = true,
+    };
+
+    private static readonly Dictionary<string, string> ActiveStrings = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly Dictionary<string, string> FallbackStrings = new(StringComparer.OrdinalIgnoreCase);
+    private static ResourceDictionary? _activeResourceDict;
+
+    public static event Action? LanguageChanged;
+
+    public static string CurrentCode { get; private set; } = "es";
+    public static string AppLocalesDir => Path.Combine(AppContext.BaseDirectory, "locales");
+    public static string UserLocalesDir => Path.Combine(ConfigStore.Dir, "locales");
+
+    public static IReadOnlyList<LocaleDescriptor> DiscoverLocales(string? extraDir = null)
+    {
+        var map = new Dictionary<string, (LocaleDescriptor Desc, LocalePack Pack)>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (string code in new[] { "en", "es" })
+        {
+            if (TryLoadEmbedded(code, out LocalePack? pack) && pack is not null)
+                RegisterPack(map, code, pack, "built-in");
+        }
+
+        ScanDiskDirectory(AppLocalesDir, "app", map);
+        ScanDiskDirectory(UserLocalesDir, "user", map);
+        if (!string.IsNullOrWhiteSpace(extraDir))
+            ScanDiskDirectory(extraDir, "custom", map);
+
+        return map.Values
+            .Select(v => v.Desc)
+            .OrderBy(d => d.Name, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+    }
+
+    public static string ResolveCode(string? requested, string? extraDir = null)
+    {
+        if (!string.IsNullOrWhiteSpace(requested)
+            && !string.Equals(requested, "auto", StringComparison.OrdinalIgnoreCase))
+        {
+            return requested.Trim();
+        }
+
+        var available = DiscoverLocales(extraDir).Select(d => d.Code).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        CultureInfo ui = CultureInfo.CurrentUICulture;
+        if (available.Contains(ui.Name))
+            return ui.Name;
+        if (available.Contains(ui.TwoLetterISOLanguageName))
+            return ui.TwoLetterISOLanguageName;
+
+        return ui.TwoLetterISOLanguageName.Equals("es", StringComparison.OrdinalIgnoreCase) ? "es" : "en";
+    }
+
+    public static void Apply(string? requestedCode, string? extraDir = null)
+    {
+        var map = new Dictionary<string, (LocaleDescriptor Desc, LocalePack Pack)>(StringComparer.OrdinalIgnoreCase);
+        foreach (string code in new[] { "en", "es" })
+        {
+            if (TryLoadEmbedded(code, out LocalePack? emb) && emb is not null)
+                RegisterPack(map, code, emb, "built-in");
+        }
+
+        ScanDiskDirectory(AppLocalesDir, "app", map);
+        ScanDiskDirectory(UserLocalesDir, "user", map);
+        if (!string.IsNullOrWhiteSpace(extraDir))
+            ScanDiskDirectory(extraDir, "custom", map);
+
+        string resolved = ResolveCode(requestedCode, extraDir);
+        if (!map.ContainsKey(resolved))
+            resolved = map.ContainsKey("en") ? "en" : "es";
+
+        FallbackStrings.Clear();
+        if (map.TryGetValue("en", out var enEntry) && enEntry.Pack.Strings is not null)
+        {
+            foreach (var kv in enEntry.Pack.Strings)
+                FallbackStrings[kv.Key] = kv.Value;
+        }
+
+        ActiveStrings.Clear();
+        foreach (var kv in FallbackStrings)
+            ActiveStrings[kv.Key] = kv.Value;
+
+        if (map.TryGetValue(resolved, out var target) && target.Pack.Strings is not null)
+        {
+            foreach (var kv in target.Pack.Strings)
+            {
+                if (!string.IsNullOrEmpty(kv.Value))
+                    ActiveStrings[kv.Key] = kv.Value;
+            }
+        }
+
+        CurrentCode = resolved;
+        UpdateWpfResources();
+        LanguageChanged?.Invoke();
+    }
+
+    public static string T(string key)
+    {
+        if (ActiveStrings.TryGetValue(key, out string? val))
+            return val;
+        if (FallbackStrings.TryGetValue(key, out string? fb))
+            return fb;
+        return key;
+    }
+
+    public static string F(string key, params object?[] args)
+    {
+        string fmt = T(key);
+        try
+        {
+            return string.Format(CultureInfo.CurrentCulture, fmt, args);
+        }
+        catch (FormatException)
+        {
+            return fmt;
+        }
+    }
+
+    public static string ExportEnglishTemplate()
+    {
+        Directory.CreateDirectory(UserLocalesDir);
+        string dest = Path.Combine(UserLocalesDir, "template-en.json");
+        string? raw = ReadEmbeddedText("en");
+        if (raw is not null)
+        {
+            File.WriteAllText(dest, raw);
+            return dest;
+        }
+
+        string appEn = Path.Combine(AppLocalesDir, "en.json");
+        if (File.Exists(appEn))
+            File.Copy(appEn, dest, overwrite: true);
+        return dest;
+    }
+
+    private static void UpdateWpfResources()
+    {
+        if (Application.Current is null)
+            return;
+
+        var dict = new ResourceDictionary();
+        foreach (var kv in ActiveStrings)
+            dict[kv.Key] = kv.Value;
+
+        var merged = Application.Current.Resources.MergedDictionaries;
+        if (_activeResourceDict is not null)
+            merged.Remove(_activeResourceDict);
+
+        merged.Add(dict);
+        _activeResourceDict = dict;
+    }
+
+    private static void ScanDiskDirectory(
+        string dir,
+        string source,
+        Dictionary<string, (LocaleDescriptor Desc, LocalePack Pack)> map)
+    {
+        if (!Directory.Exists(dir))
+            return;
+
+        try
+        {
+            foreach (string file in Directory.EnumerateFiles(dir, "*.json", SearchOption.TopDirectoryOnly))
+            {
+                string fileName = Path.GetFileNameWithoutExtension(file);
+                if (fileName.StartsWith("template-", StringComparison.OrdinalIgnoreCase))
+                    continue;
+
+                try
+                {
+                    var pack = JsonSerializer.Deserialize<LocalePack>(File.ReadAllText(file), JsonOptions);
+                    if (pack?.Strings is { Count: > 0 })
+                        RegisterPack(map, fileName, pack, source);
+                }
+                catch (Exception ex)
+                {
+                    Debug.WriteLine($"[scarlett] invalid locale file {file}: {ex.Message}");
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            Debug.WriteLine($"[scarlett] locale dir scan failed ({dir}): {ex.Message}");
+        }
+    }
+
+    private static void RegisterPack(
+        Dictionary<string, (LocaleDescriptor Desc, LocalePack Pack)> map,
+        string fallbackCode,
+        LocalePack pack,
+        string source)
+    {
+        string code = string.IsNullOrWhiteSpace(pack._meta?.Code) ? fallbackCode : pack._meta.Code.Trim();
+        string name = string.IsNullOrWhiteSpace(pack._meta?.Name) ? code.ToUpperInvariant() : pack._meta.Name.Trim();
+        string native = string.IsNullOrWhiteSpace(pack._meta?.NativeName) ? name : pack._meta.NativeName.Trim();
+        string authors = pack._meta?.Authors?.Trim() ?? "Community";
+
+        map[code] = (new LocaleDescriptor(code, name, native, authors, source), pack);
+    }
+
+    private static bool TryLoadEmbedded(string code, out LocalePack? pack)
+    {
+        pack = null;
+        string? raw = ReadEmbeddedText(code);
+        if (raw is null)
+            return false;
+
+        try
+        {
+            pack = JsonSerializer.Deserialize<LocalePack>(raw, JsonOptions);
+            return pack is not null;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private static string? ReadEmbeddedText(string code)
+    {
+        Assembly asm = typeof(I18n).Assembly;
+        string suffix = $".locales.{code}.json";
+        string? resName = asm.GetManifestResourceNames()
+            .FirstOrDefault(n => n.EndsWith(suffix, StringComparison.OrdinalIgnoreCase));
+        if (resName is null)
+            return null;
+
+        using Stream? stream = asm.GetManifestResourceStream(resName);
+        if (stream is null)
+            return null;
+
+        using var reader = new StreamReader(stream);
+        return reader.ReadToEnd();
+    }
+}

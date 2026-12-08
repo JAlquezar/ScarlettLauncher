@@ -20,6 +20,7 @@ public sealed class AppConfig
     public string ActiveRunnerId { get; set; } = "";
     public List<RunnerProfile> CustomRunners { get; set; } = new();
     public bool AutoCheckLauncherUpdates { get; set; } = true;
+    public string Language { get; set; } = "auto";
     public bool DisableModsOnLaunch { get; set; }
     public string DisplayMode { get; set; } = "windowed";
     public string ResolutionOverride { get; set; } = "";
@@ -60,6 +61,8 @@ public static class ConfigStore
 
         config.CustomRunners ??= new List<RunnerProfile>();
         config.SavedServers ??= new List<ServerEndpoint>();
+        if (string.IsNullOrWhiteSpace(config.Language))
+            config.Language = "auto";
         return config;
     }
 
