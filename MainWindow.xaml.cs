@@ -24,9 +24,9 @@ public partial class MainWindow : Window
 
     public MainWindow()
     {
+        _config = ConfigStore.Load();
         InitializeComponent();
         DarkTitleBar.Apply(this);
-        _config = ConfigStore.Load();
         _runner.Line += line => Dispatcher.BeginInvoke(() => OnRunnerLine(line));
         _runner.Exited += info => Dispatcher.BeginInvoke(() => OnRunnerExited(info));
         I18n.LanguageChanged += OnLanguageChanged;

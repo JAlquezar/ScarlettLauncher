@@ -21,7 +21,7 @@ public partial class MainWindow
         get
         {
             var merged = OnlineDirectory.Merge(_masterServers, _serverCatalog);
-            return OnlineDirectory.Merge(merged, _config.SavedServers);
+            return _config is null ? merged : OnlineDirectory.Merge(merged, _config.SavedServers);
         }
     }
 
@@ -94,7 +94,7 @@ public partial class MainWindow
 
     private void UpdateAvatarPreview()
     {
-        if (BorderAvatarPreview is null || TxtAvatarInitials is null)
+        if (_config is null || BorderAvatarPreview is null || TxtAvatarInitials is null)
             return;
 
         string hex = ComboTag(CmbAvatarColor, _config.Profile.AvatarColor);

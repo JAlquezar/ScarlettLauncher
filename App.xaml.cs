@@ -33,23 +33,37 @@ public partial class App : Application
 
         DispatcherUnhandledException += (_, args) =>
         {
-            MessageBox.Show(args.Exception.Message, "Scarlett Launcher", MessageBoxButton.OK, MessageBoxImage.Error);
+            Exception root = args.Exception.InnerException ?? args.Exception;
+            MessageBox.Show(root.Message, "Scarlett Launcher", MessageBoxButton.OK, MessageBoxImage.Error);
             args.Handled = true;
+            if (MainWindow is null || !MainWindow.IsVisible)
+                Shutdown(1);
         };
+
+        try
+        {
+            var win = new MainWindow();
+            MainWindow = win;
+            win.Show();
+        }
+        catch (Exception ex)
+        {
+            Exception root = ex.InnerException ?? ex;
+            MessageBox.Show(
+                $"{root.Message}\n\n{root.GetType().Name}",
+                "Scarlett Launcher",
+                MessageBoxButton.OK,
+                MessageBoxImage.Error);
+            Shutdown(1);
+        }
     }
 
     protected override void OnExit(ExitEventArgs e)
     {
         if (_ownsMutex && _instanceMutex is not null)
         {
-            try
-            {
-                _instanceMutex.ReleaseMutex();
-            }
-            catch (ApplicationException)
-            {
-                // Mutex may not belong to exiting thread if startup aborted early.
-            }
+            try { _instanceMutex.ReleaseMutex(); }
+            catch (ApplicationException) { /* Mutex may not belong to exiting thread. */ }
         }
 
         _instanceMutex?.Dispose();

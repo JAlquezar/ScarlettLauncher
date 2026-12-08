@@ -62,7 +62,12 @@ public partial class MainWindow
         finally { BtnProbeServers.IsEnabled = true; }
     }
 
-    private void OnServerFilterChanged(object sender, RoutedEventArgs e) => RenderServerCards();
+    private void OnServerFilterChanged(object sender, RoutedEventArgs e)
+    {
+        if (_config is null)
+            return;
+        RenderServerCards();
+    }
 
     private async void OnDirectConnect(object sender, RoutedEventArgs e)
     {
@@ -275,7 +280,7 @@ public partial class MainWindow
 
     private void RenderServerCards()
     {
-        if (ListServerCards is null)
+        if (_config is null || ListServerCards is null)
             return;
 
         string query = (TxtServerSearch?.Text ?? string.Empty).Trim();
