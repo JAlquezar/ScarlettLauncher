@@ -58,6 +58,7 @@ public partial class MainWindow : Window
         AppendLog("[scarlett] ready");
         SetStatus("Listo");
         _ = InitializeCatalogAsync();
+        _ = InitializeModsAsync();
         if (_config.AutoCheckLauncherUpdates)
             _ = CheckLauncherUpdateAsync(silent: true);
     }
@@ -139,8 +140,12 @@ public partial class MainWindow : Window
 
         PageHome.Visibility = NavHome.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
         PagePorts.Visibility = NavPorts.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+        PageMods.Visibility = NavMods.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
         PagePlay.Visibility = NavPlay.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
         PageSettings.Visibility = NavSettings.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+
+        if (NavMods.IsChecked == true)
+            RenderModsViews();
     }
 
     // ---------------------------------------------------------------- folders
@@ -290,6 +295,7 @@ public partial class MainWindow : Window
         _updateCheckCts?.Cancel();
         _launcherUpdateCts?.Cancel();
         _portsCts?.Cancel();
+        _modsCts?.Cancel();
         _config.GameDir = TxtGameDir.Text.Trim().Trim('"');
         _config.RunnerDir = TxtRunnerDir.Text.Trim().Trim('"');
         try

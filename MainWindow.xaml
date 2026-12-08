@@ -33,6 +33,8 @@
                                  Content="Inicio" Checked="OnNav" />
                     <RadioButton x:Name="NavPorts" Style="{StaticResource Nav}" GroupName="nav"
                                  Content="Ports" Checked="OnNav" />
+                    <RadioButton x:Name="NavMods" Style="{StaticResource Nav}" GroupName="nav"
+                                 Content="Mods" Checked="OnNav" />
                     <RadioButton x:Name="NavPlay" Style="{StaticResource Nav}" GroupName="nav"
                                  Content="Jugar" Checked="OnNav" />
                     <RadioButton x:Name="NavSettings" Style="{StaticResource Nav}" GroupName="nav"
@@ -263,6 +265,56 @@
                             <StackPanel x:Name="ListPortWatchCards" Margin="0,0,4,0" />
                         </ScrollViewer>
                     </Grid>
+                </Grid>
+
+                <!-- MODS -->
+                <Grid x:Name="PageMods" Visibility="Collapsed">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                    </Grid.RowDefinitions>
+
+                    <StackPanel Grid.Row="0">
+                        <TextBlock Text="Gestor de Mods" Style="{StaticResource H1}" />
+                        <TextBlock x:Name="TxtModsTargetRunner" Style="{StaticResource Small}" Margin="0,6,0,0"
+                                   Text="Gestiona mods, script extenders y scripts para el port activo." />
+                    </StackPanel>
+
+                    <StackPanel Grid.Row="1" Orientation="Horizontal" Margin="0,16,0,10">
+                        <RadioButton x:Name="TabModsInstalled" Style="{StaticResource Nav}" GroupName="modsSub"
+                                     IsChecked="True" Content="Instalados" Checked="OnModsSubTab" />
+                        <RadioButton x:Name="TabModsCatalog" Style="{StaticResource Nav}" GroupName="modsSub"
+                                     Margin="8,2,0,2" Content="Catálogo (1 clic)" Checked="OnModsSubTab" />
+                    </StackPanel>
+
+                    <StackPanel Grid.Row="2" Margin="0,0,0,12">
+                        <WrapPanel>
+                            <Button x:Name="BtnRefreshMods" Content="Comprobar updates" Style="{StaticResource Btn}"
+                                    Margin="0,0,8,6" Click="OnRefreshMods" />
+                            <Button x:Name="BtnImportMod" Content="+ Importar mod" Style="{StaticResource Btn}"
+                                    Margin="0,0,8,6" Click="OnImportMod" />
+                            <Button x:Name="BtnOpenModsFolder" Content="Abrir carpeta mods\" Style="{StaticResource Btn}"
+                                    Margin="0,0,14,6" Click="OnOpenModsFolder" />
+                            <CheckBox x:Name="ChkSafeModeNoMods" Content="Modo seguro sin mods (LARP_NO_MODS=1)"
+                                      VerticalAlignment="Center" Checked="OnSafeModeToggled" Unchecked="OnSafeModeToggled" />
+                        </WrapPanel>
+                        <ProgressBar x:Name="BarModInstall" Height="4" Margin="0,6,0,0" Minimum="0" Maximum="1"
+                                     Background="#0B0D11" Foreground="{StaticResource Scarlet}" Visibility="Collapsed" />
+                    </StackPanel>
+
+                    <ScrollViewer x:Name="PanelModsInstalled" Grid.Row="3" VerticalScrollBarVisibility="Auto">
+                        <StackPanel>
+                            <TextBlock x:Name="TxtNoModsHint" Style="{StaticResource Small}" Margin="0,8,0,8" Visibility="Collapsed"
+                                       Text="No hay mods instalados para este port. Usa 'Catálogo (1 clic)' para instalar VISE o Menyoo DX12, o pulsa '+ Importar mod'." />
+                            <StackPanel x:Name="ListInstalledModCards" Margin="0,0,4,0" />
+                        </StackPanel>
+                    </ScrollViewer>
+
+                    <ScrollViewer x:Name="PanelModsCatalog" Grid.Row="3" Visibility="Collapsed" VerticalScrollBarVisibility="Auto">
+                        <StackPanel x:Name="ListCatalogModCards" Margin="0,0,4,0" />
+                    </ScrollViewer>
                 </Grid>
 
                 <!-- PLAY -->

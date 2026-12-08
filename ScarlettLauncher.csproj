@@ -8,7 +8,7 @@
     <UseWPF>true</UseWPF>
     <AssemblyName>ScarlettLauncher</AssemblyName>
     <RootNamespace>ScarlettLauncher</RootNamespace>
-    <Version>0.3.0</Version>
+    <Version>0.4.0</Version>
     <Authors>JAlquezar</Authors>
     <Company>Scarlett</Company>
     <Product>Scarlett Launcher</Product>
@@ -20,6 +20,7 @@
   <ItemGroup>
     <Resource Include="app.png" />
     <None Include="catalog\runners.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="catalog\mods.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
 </Project>

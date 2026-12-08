@@ -1,0 +1,39 @@
+{
+  "schemaVersion": 1,
+  "mods": [
+    {
+      "id": "vise",
+      "name": "VISE — VI Script Extender",
+      "author": "letilav0",
+      "category": "Framework",
+      "description": "Cargador de mods .asi (C++) y scripts Luau con hot-reload, menú integrado y soporte ratón/teclado (MIT).",
+      "repoOwner": "letilav0",
+      "repoName": "VISE",
+      "assetPattern": "VISE-Runner-Bundle",
+      "includePrereleases": false,
+      "installTarget": "runner-bin",
+      "hotkeyHint": "F4 / Insert",
+      "preservePaths": [ "vise.ini", "plugins", "scripts" ],
+      "excludePatterns": [ "Install-VISE.cmd", "Uninstall-VISE.cmd" ],
+      "fileRenames": {}
+    },
+    {
+      "id": "menyoo-dx12",
+      "name": "Menyoo DX12 (Trainer & Co-Op)",
+      "author": "joeplenty",
+      "category": "Trainer / Co-Op",
+      "description": "Menú trainer DX12 4K, spawner, personalización de vehículos y modo multijugador Co-Op P2P con salas y relay.",
+      "repoOwner": "joeplenty",
+      "repoName": "menyoo-dx12",
+      "assetPattern": "Windows-x64",
+      "includePrereleases": false,
+      "installTarget": "mods-dir",
+      "hotkeyHint": "F7 / RB + D-Pad Abajo",
+      "preservePaths": [ "menyooStuff/menyooConfig.ini" ],
+      "excludePatterns": [ "Install-Menyoo.cmd", "Uninstall-Menyoo.cmd" ],
+      "fileRenames": {
+        "dxgi.dll": "MenyooDX12.dll"
+      }
+    }
+  ]
+}

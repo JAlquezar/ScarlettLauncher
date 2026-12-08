@@ -168,6 +168,7 @@ public partial class MainWindow
         SelectCombo(CmbChannel, _config.Channel);
         RefreshStatus();
         RenderCatalogCards();
+        RenderModsViews();
         SetStatus($"Port activo: {ActiveRunner.Name}");
         _ = CheckRunnerUpdateAsync(silent: true);
     }

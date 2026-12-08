@@ -5,7 +5,7 @@ Desktop launcher for Windows that installs, updates, and launches open-source co
 - **Platform:** Windows 10 / 11 x64
 - **Stack:** .NET 8 (`net8.0-windows`), WPF, zero external NuGet packages
 - **License:** **Apache-2.0** (see [`LICENSE`](LICENSE) and [`NOTICE.md`](NOTICE.md) for required attribution on forks and derivative works)
-- **Version:** `0.3.0`
+- **Version:** `0.4.0`
 
 ---
 
@@ -15,6 +15,7 @@ Desktop launcher for Windows that installs, updates, and launches open-source co
 |---|---|
 | **Home** | Auto-detects the game folder (`game_scarlett_master.exe`), validates critical files before launch, checks runner updates, offers guided pipeline precompilation (`LARP_PRELOAD=1`), and launches Series X / Series S or stops sessions cleanly. |
 | **Ports & Radar** | Curated multi-port catalog (`catalog/runners.json`, synced from GitHub with offline fallback), custom GitHub port support, and a live read-only **PortWatch VI** radar to inspect community projects and add active repositories in one click. |
+| **Mods Manager** | Curated 1-click mod catalog (`VISE` Script Extender & `Menyoo DX12`) with SHA-256 verification, release update checks, local `.zip`/`.dll`/`.asi`/`.luau` import, manifest-backed enable/disable stashing, and Safe Mode (`LARP_NO_MODS=1`). |
 | **Play / Console** | Live stdout/stderr output stream from the active runner, real-time pipeline compilation progress bar, and actionable crash/exit-code diagnostics (`crashes.log` offset lookup & common GPU/VRAM fixes). |
 | **Settings** | Game & runner paths, runner channel, console profile, FPS cap (`30`/`40`/`60`), stream budget, HDR10, MFG Unlocker, intro skip, extra arguments, and launcher self-update controls. |
 
@@ -55,8 +56,11 @@ Larp\bin\larp.exe run "<game_dir>\game_scarlett_master.exe" --execute
 | `MainWindow.xaml` / `.xaml.cs` | Shell, navigation, settings, and logging. |
 | `MainWindow.Runner.cs` | Runner installation/repair, preflight checks, launch, preload tracking, and diagnostics. |
 | `MainWindow.Ports.cs` | Multi-port catalog UI, custom port management, and PortWatch VI radar. |
+| `MainWindow.Mods.cs` | Mod manager UI, update checks, local import, and Safe Mode toggle. |
 | `MainWindow.Update.cs` | Self-update UI and restart orchestration. |
 | `Services/RunnerCatalog.cs` & `catalog/runners.json` | Curated port profiles and custom GitHub port builder. |
+| `Services/ModCatalog.cs` & `catalog/mods.json` | Curated mod profiles (`VISE`, `Menyoo DX12`) with rename/preserve rules. |
+| `Services/ModManager.cs` & `Services/ModManifest.cs` | SHA-256 mod installs, local imports, `.scarlett-mods` manifest, and enable/disable stash. |
 | `Services/PortWatchClient.cs` | Read-only PortWatch VI `tracker.json` client with GitHub raw mirror fallback. |
 | `Services/LauncherUpdater.cs` | SHA-256 self-updater, `.update-old` rollback, and `--wait-pid` handoff. |
 | `Services/PreflightValidator.cs` | Pre-launch checks for game and runner assets. |
@@ -84,8 +88,8 @@ Requires the **.NET 8 SDK** (or the `Microsoft.WindowsDesktop.App 8.x` runtime o
 1. **Phase 1 (`v0.1.0` — Done):** P0 stabilization — runner update detection, `LARP_PRELOAD=1` progress tracking, crash diagnostics, preflight validation, single-instance guard, Apache-2.0 + `NOTICE.md`.
 2. **Phase 2 (`v0.2.0` — Done):** GitHub Actions CI & automated Releases (`.zip` + `SHA256SUMS.txt`) + self-updater with SHA-256 verification, rollback, and `--wait-pid`.
 3. **Phase 3 (`v0.3.0` — Done):** Configurable multi-port catalog (`catalog/runners.json`) + live **PortWatch VI** radar + English `README.md` + local progress dashboard.
-4. **Phase 4 (`v0.4.0` — Next):** Mod Manager (`VISE`, `Menyoo DX12`, local `.zip`/`.asi`/`.dll`/Luau import, manifest-backed enable/disable/update).
-5. **Phase 5 (`v0.5.0` — Planned):** Online / Co-Op tab (`Menyoo` P2P relay & room codes + extensible server provider interface) and fine-grained `settings.ini` / `menu_style.ini` / DXGI HDR monitor controls.
+4. **Phase 4 (`v0.4.0` — Done):** Mod Manager (`VISE`, `Menyoo DX12` catalog with SHA-256, update checks, local `.zip`/`.asi`/`.dll`/Luau import, manifest-backed enable/disable, and `LARP_NO_MODS=1` Safe Mode).
+5. **Phase 5 (`v0.5.0` — Next):** Online / Co-Op tab (`Menyoo` P2P relay & room codes + extensible server provider interface) and fine-grained `settings.ini` / `menu_style.ini` / DXGI HDR monitor controls.
 
 ---
 

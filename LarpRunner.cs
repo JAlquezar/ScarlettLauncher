@@ -127,6 +127,7 @@ public sealed class LarpRunner : IDisposable
         info.Environment["LARP_TRAINER"] = "1";
         if (config.Hdr) info.Environment["LARP_HDR"] = "1";
         if (config.MfgUnlocker) info.Environment["LARP_MFG_UNLOCKER"] = "1";
+        if (config.DisableModsOnLaunch) info.Environment["LARP_NO_MODS"] = "1";
         if (preload) info.Environment["LARP_PRELOAD"] = "1";
 
         info.ArgumentList.Add("run");

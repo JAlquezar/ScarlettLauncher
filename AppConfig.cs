@@ -20,6 +20,7 @@ public sealed class AppConfig
     public string ActiveRunnerId { get; set; } = "";
     public List<RunnerProfile> CustomRunners { get; set; } = new();
     public bool AutoCheckLauncherUpdates { get; set; } = true;
+    public bool DisableModsOnLaunch { get; set; }
 }
 
 public static class ConfigStore
