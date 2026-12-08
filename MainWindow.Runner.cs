@@ -27,6 +27,14 @@ public partial class MainWindow
         BtnInstall.Content = I18n.F(runnerOk ? "str.home.runner_update_fmt" : "str.home.runner_install_fmt", active.Name);
         TxtRunnerBadge.Text = runnerOk ? $"runner: {installedVer}" : I18n.F("str.home.badge_not_installed_fmt", active.Name);
 
+        int activeMods = ModManager.LoadAllMods(active, _config).Count(m => m.Enabled);
+        PillHomeGame.Text = gameOk
+            ? $"{I18n.T("str.home.game_section")}: {I18n.T("str.home.game_detected")}"
+            : $"{I18n.T("str.home.game_section")}: {I18n.T("str.home.game_missing")}";
+        PillHomeRunner.Text = $"{active.Name}: {(runnerOk ? installedVer : I18n.T("str.home.runner_not_installed"))}";
+        PillHomeMods.Text = $"Mods: {activeMods}";
+        DotRunnerState.Fill = FindBrush(_runner.IsRunning ? "Warn" : (runnerOk ? "Ok" : "Muted"));
+
         PreflightReport preflight = PreflightValidator.Validate(_config, active);
         PipelineCacheInfo cacheInfo = PipelinePreloader.InspectCache(_config, active);
         TxtCacheStatus.Text = cacheInfo.Summary;

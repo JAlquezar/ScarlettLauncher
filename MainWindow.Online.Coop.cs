@@ -1,0 +1,187 @@
+using System.Text;
+using System.Windows;
+using ScarlettLauncher.Services;
+
+namespace ScarlettLauncher;
+
+public partial class MainWindow
+{
+    private readonly LocalRelayHost _relayHost = new();
+    private readonly StringBuilder _relayLog = new();
+    private IReadOnlyList<ServerEndpoint> _serverCatalog = OnlineDirectory.LoadLocalOrBuiltIn();
+    private IReadOnlyList<ServerEndpoint> _masterServers = Array.Empty<ServerEndpoint>();
+    private readonly Dictionary<string, ServerProbeResult> _probeResults = new(StringComparer.OrdinalIgnoreCase);
+    private CancellationTokenSource? _onlineCts;
+
+    private IReadOnlyList<ServerEndpoint> AllServers
+    {
+        get
+        {
+            var merged = OnlineDirectory.Merge(_masterServers, _serverCatalog);
+            return OnlineDirectory.Merge(merged, _config.SavedServers);
+        }
+    }
+
+    private async Task InitializeOnlineAsync()
+    {
+        _relayHost.Line += line => Dispatcher.BeginInvoke(() => AppendRelayLog(line));
+        _relayHost.Exited += code => Dispatcher.BeginInvoke(() => OnRelayExited(code));
+
+        TxtCoopNick.Text = _config.CoopNickname;
+        TxtCoopRelayAddr.Text = string.IsNullOrWhiteSpace(_config.CoopRelayAddress) ? "127.0.0.1:27019" : _config.CoopRelayAddress;
+        TxtCoopRelayPort.Text = (_config.CoopRelayPort > 0 ? _config.CoopRelayPort : 27019).ToString();
+        TxtMasterUrl.Text = _config.MasterServerUrl;
+
+        RefreshOnlineView();
+
+        _onlineCts?.Cancel();
+        _onlineCts?.Dispose();
+        _onlineCts = new CancellationTokenSource();
+        CancellationToken ct = _onlineCts.Token;
+
+        try
+        {
+            _serverCatalog = await OnlineDirectory.FetchRemoteAsync(ct);
+            if (!string.IsNullOrWhiteSpace(_config.MasterServerUrl))
+                _masterServers = await ScarlettServerClient.FetchMasterDirectoryAsync(_config.MasterServerUrl, ct);
+            RenderServerCards();
+        }
+        catch (OperationCanceledException)
+        {
+            // Cancelled on close.
+        }
+        catch (Exception ex)
+        {
+            AppendLog($"[scarlett] server directory sync skipped: {ex.Message}");
+        }
+    }
+
+    private void RefreshOnlineView()
+    {
+        if (TxtCoopMenyooStatus is null)
+            return;
+
+        RunnerProfile active = ActiveRunner;
+        bool menyooInstalled = MenyooCoopHelper.IsMenyooInstalled(active, _config);
+        string? relayExe = MenyooCoopHelper.FindRelayExe(active, _config);
+
+        TxtCoopMenyooStatus.Text = I18n.T(menyooInstalled
+            ? (relayExe is not null ? "str.online.coop_ready" : "str.online.coop_no_relay")
+            : "str.online.coop_missing");
+        BtnQuickInstallMenyoo.Visibility = menyooInstalled ? Visibility.Collapsed : Visibility.Visible;
+
+        bool running = _relayHost.IsRunning;
+        BtnStartRelay.IsEnabled = !running && relayExe is not null;
+        BtnStopRelay.IsEnabled = running;
+        RenderServerCards();
+    }
+
+    private void OnOnlineSubTab(object sender, RoutedEventArgs e)
+    {
+        if (PanelOnlineCoop is null || PanelOnlineServers is null)
+            return;
+
+        bool coop = TabOnlineCoop.IsChecked == true;
+        PanelOnlineCoop.Visibility = coop ? Visibility.Visible : Visibility.Collapsed;
+        PanelOnlineServers.Visibility = coop ? Visibility.Collapsed : Visibility.Visible;
+        if (!coop) RenderServerCards();
+    }
+
+    private async void OnQuickInstallMenyoo(object sender, RoutedEventArgs e)
+    {
+        ModCatalogEntry? menyoo = _modCatalog.FirstOrDefault(m => m.Id.Equals("menyoo-dx12", StringComparison.OrdinalIgnoreCase))
+            ?? ModCatalog.BuiltInMods().FirstOrDefault(m => m.Id == "menyoo-dx12");
+
+        if (menyoo is not null)
+        {
+            await InstallCatalogModAsync(menyoo);
+            RefreshOnlineView();
+        }
+    }
+
+    private void OnSaveCoopSettings(object sender, RoutedEventArgs e)
+    {
+        _config.CoopNickname = TxtCoopNick.Text.Trim();
+        _config.CoopRelayAddress = TxtCoopRelayAddr.Text.Trim();
+        if (int.TryParse(TxtCoopRelayPort.Text.Trim(), out int port) && port is >= 1024 and <= 65535)
+            _config.CoopRelayPort = port;
+        ConfigStore.Save(_config);
+
+        RunnerProfile active = ActiveRunner;
+        if (MenyooCoopHelper.IsMenyooInstalled(active, _config))
+        {
+            string iniPath = MenyooCoopHelper.MenyooConfigPath(active, _config);
+            MenyooCoopHelper.SaveRelaySettings(iniPath, _config.CoopNickname, _config.CoopRelayAddress);
+            AppendLog($"[scarlett] menyooConfig.ini actualizado: relay={_config.CoopRelayAddress}");
+        }
+
+        SetStatus(I18n.T("str.online.coop_saved"));
+    }
+
+    private void OnStartRelay(object sender, RoutedEventArgs e)
+    {
+        string? relayExe = MenyooCoopHelper.FindRelayExe(ActiveRunner, _config);
+        if (relayExe is null)
+        {
+            MessageBox.Show(this, I18n.T("str.online.relay_not_found"), "Scarlett Launcher", MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+
+        if (!int.TryParse(TxtCoopRelayPort.Text.Trim(), out int port) || port < 1024 || port > 65535)
+            port = 27019;
+
+        _config.CoopRelayPort = port;
+        ConfigStore.Save(_config);
+
+        try
+        {
+            _relayLog.Clear();
+            RelayLogBox.Clear();
+            _relayHost.Start(relayExe, port);
+            TxtRelayStatus.Text = $"Relay local escuchando en 0.0.0.0:{port} (UDP)";
+            AppendRelayLog($"[scarlett] relay started on port {port}");
+            SetStatus($"Relay Co-Op activo en puerto {port}");
+            RefreshOnlineView();
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this, ex.Message, "Scarlett Launcher", MessageBoxButton.OK, MessageBoxImage.Error);
+        }
+    }
+
+    private void OnStopRelay(object sender, RoutedEventArgs e)
+    {
+        _relayHost.Stop();
+        TxtRelayStatus.Text = "Deteniendo relay…";
+    }
+
+    private void OnRelayExited(int? code)
+    {
+        TxtRelayStatus.Text = $"Relay detenido (código {code?.ToString() ?? "—"}).";
+        AppendRelayLog($"[scarlett] relay exited ({code})");
+        RefreshOnlineView();
+    }
+
+    private void AppendRelayLog(string line)
+    {
+        _relayLog.AppendLine(line);
+        if (_relayLog.Length > 40_000)
+        {
+            string s = _relayLog.ToString();
+            _relayLog.Clear();
+            _relayLog.Append(s[^20_000..]);
+        }
+        RelayLogBox.Text = _relayLog.ToString();
+        RelayLogBox.ScrollToEnd();
+    }
+
+    private void OnCopyRelayAddress(object sender, RoutedEventArgs e)
+    {
+        string addr = TxtCoopRelayAddr.Text.Trim();
+        if (!string.IsNullOrEmpty(addr))
+        {
+            Clipboard.SetText(addr);
+            SetStatus($"Copiado: {addr}");
+        }
+    }
+}

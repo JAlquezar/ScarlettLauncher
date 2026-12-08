@@ -5,7 +5,7 @@ Desktop launcher for Windows that installs, updates, and launches open-source co
 - **Platform:** Windows 10 / 11 x64
 - **Stack:** .NET 8 (`net8.0-windows`), WPF, zero external NuGet packages
 - **License:** **Apache-2.0** (see [`LICENSE`](LICENSE) and [`NOTICE.md`](NOTICE.md) for required attribution on forks and derivative works)
-- **Version:** `0.6.0`
+- **Version:** `0.7.0`
 
 ---
 
@@ -16,7 +16,7 @@ Desktop launcher for Windows that installs, updates, and launches open-source co
 | **Home** | Auto-detects the game folder (`game_scarlett_master.exe`), validates critical files before launch, checks runner updates, offers guided pipeline precompilation (`LARP_PRELOAD=1`), and launches Series X / Series S or stops sessions cleanly. |
 | **Ports & Radar** | Curated multi-port catalog (`catalog/runners.json`, synced from GitHub with offline fallback), custom GitHub port support, and a live read-only **PortWatch VI** radar to inspect community projects and add active repositories in one click. |
 | **Mods Manager** | Curated 1-click mod catalog (`VISE` Script Extender & `Menyoo DX12`) with SHA-256 verification, release update checks, local `.zip`/`.dll`/`.asi`/`.luau` import, manifest-backed enable/disable stashing, and Safe Mode (`LARP_NO_MODS=1`). |
-| **Online / Co-Op** | Built-in Menyoo P2P Co-Op configuration (`menyooConfig.ini`), 1-click local `menyoo-relay.exe` hosting with live log output, and an extensible server directory (`IServerProvider` + `catalog/servers.json`) ready for future dedicated servers. |
+| **Online / Co-Op** | Built-in Menyoo P2P Co-Op configuration (`menyooConfig.ini`), 1-click local `menyoo-relay.exe` hosting, and a **FiveM-style Server Browser** (`ScarlettServerProvider`) with community Master Directory sync, Direct Connect by IP:Port, live server probing, and password-protected join. |
 | **Play / Console** | Live stdout/stderr output stream from the active runner, real-time pipeline compilation progress bar, and actionable crash/exit-code diagnostics (`crashes.log` offset lookup & common GPU/VRAM fixes). |
 | **Settings & Diagnostics** | General & display overrides (`LARP_DISPLAY_MODE`, `LARP_RESOLUTION`, HDR peak nits / paper white, Win32 monitor detection), comment-preserving editors for `settings.ini` and `controls.ini`, `larp.exe zip-logs`, system summary export, and live **EN/ES + community JSON i18n**. |
 
@@ -67,7 +67,7 @@ Larp\bin\larp.exe run "<game_dir>\game_scarlett_master.exe" --execute
 | `MainWindow.Update.cs` | Self-update UI and restart orchestration. |
 | `Services/RunnerCatalog.cs` & `catalog/runners.json` | Curated port profiles and custom GitHub port builder. |
 | `Services/ModCatalog.cs` & `catalog/mods.json` | Curated mod profiles (`VISE`, `Menyoo DX12`) with rename/preserve rules. |
-| `Services/OnlineService.cs` & `catalog/servers.json` | `IServerProvider` directory, Menyoo relay helper, and `LocalRelayHost`. |
+| `Services/ScarlettServerClient.cs` & `Services/OnlineService.cs` | FiveM-style HTTP client (`/api/info`, `/api/join`, `/api/directory`), `ScarlettServerProvider`, Menyoo relay helper, and `LocalRelayHost`. |
 | `Services/SectionedIni.cs`, `DisplayDetector.cs`, `DiagnosticsTools.cs` | Section-aware INI editor, Win32 monitor enumeration, and `zip-logs` helper. |
 | `Services/LocalizationService.cs` & `locales/*.json` | Embedded EN/ES packs, community drop-in discovery, and live WPF resource switching. |
 | `Services/ModManager.cs` & `Services/ModManifest.cs` | SHA-256 mod installs, local imports, `.scarlett-mods` manifest, and enable/disable stash. |
@@ -101,6 +101,7 @@ Requires the **.NET 8 SDK** (or the `Microsoft.WindowsDesktop.App 8.x` runtime o
 4. **Phase 4 (`v0.4.0` — Done):** Mod Manager (`VISE`, `Menyoo DX12` catalog with SHA-256, update checks, local `.zip`/`.asi`/`.dll`/Luau import, manifest-backed enable/disable, and `LARP_NO_MODS=1` Safe Mode).
 5. **Phase 5 (`v0.5.0` — Done):** Online / Co-Op tab (`Menyoo` P2P relay & extensible `IServerProvider` server directory), comment-preserving `settings.ini` / `controls.ini` editors, display/HDR overrides (`LARP_DISPLAY_MODE`, `LARP_RESOLUTION`, `LARP_HDR_MAX_NITS`), and `zip-logs` diagnostics.
 6. **Phase 6 (`v0.6.0` — Done):** JSON-based i18n (`EN` / `ES` built in) with live switching, template export, and automatic discovery of community-contributed `locales/*.json` packs.
+7. **Phase 7 (`v0.7.0` — Done):** AAA visual overhaul (original AI-generated backdrop, glassmorphic hero cards, slim scrollbars, pill sub-tabs, live status pills) and FiveM-style Server Browser connecting cleanly to standalone `ScarlettServer` hosts & Master Directories.
 
 ---
 

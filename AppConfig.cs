@@ -29,6 +29,7 @@ public sealed class AppConfig
     public string CoopNickname { get; set; } = "";
     public string CoopRelayAddress { get; set; } = "127.0.0.1:27019";
     public int CoopRelayPort { get; set; } = 27019;
+    public string MasterServerUrl { get; set; } = "";
     public List<ServerEndpoint> SavedServers { get; set; } = new();
 }
 

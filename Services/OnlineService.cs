@@ -18,6 +18,11 @@ public sealed class ServerEndpoint
     public string Region { get; set; } = "Comunidad";
     public string Description { get; set; } = "";
     public bool IsCustom { get; set; }
+
+    [JsonIgnore] public bool HasPassword { get; set; }
+    [JsonIgnore] public int PlayersOnline { get; set; }
+    [JsonIgnore] public int MaxPlayers { get; set; }
+    [JsonIgnore] public string Motd { get; set; } = "";
 }
 
 internal sealed class ServerCatalogDocument
@@ -114,6 +119,37 @@ public sealed class FutureDedicatedServerProvider : IServerProvider
         $"Servidor dedicado registrado ({server.Address}). Cuando esté disponible el cliente multijugador compatible, usa esta dirección para conectar.";
 }
 
+public sealed class ScarlettServerProvider : IServerProvider
+{
+    public string Kind => "scarlett-server";
+    public string DisplayName => "Scarlett Server";
+
+    public async Task<ServerProbeResult> ProbeAsync(ServerEndpoint server, CancellationToken ct)
+    {
+        var sw = Stopwatch.StartNew();
+        RemoteServerInfo? info = await ScarlettServerClient.GetServerInfoAsync(server.Address, ct);
+        sw.Stop();
+
+        if (info is null)
+            return new ServerProbeResult(server.Id, false, null, "Offline");
+
+        server.HasPassword = info.HasPassword;
+        server.PlayersOnline = info.PlayersOnline;
+        server.MaxPlayers = info.MaxPlayers;
+        server.Motd = info.Motd;
+
+        string lockTag = info.HasPassword ? "🔒 " : "";
+        return new ServerProbeResult(
+            server.Id,
+            true,
+            (int)sw.ElapsedMilliseconds,
+            $"{lockTag}Online · {info.PlayersOnline}/{info.MaxPlayers} · {sw.ElapsedMilliseconds} ms");
+    }
+
+    public string BuildConnectGuide(ServerEndpoint server) =>
+        $"Servidor Scarlett ({server.Address}) listo. Pulsa Conectar para validar acceso y configurar el relay de Menyoo automáticamente.";
+}
+
 public static class OnlineDirectory
 {
     public const string CatalogUrl =
@@ -128,6 +164,7 @@ public static class OnlineDirectory
 
     private static readonly IReadOnlyList<IServerProvider> Providers =
     [
+        new ScarlettServerProvider(),
         new MenyooRelayProvider(),
         new FutureDedicatedServerProvider(),
     ];
