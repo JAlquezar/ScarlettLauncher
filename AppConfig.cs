@@ -16,6 +16,7 @@ public sealed class AppConfig
     public bool MfgUnlocker { get; set; }
     public string ExtraArgs { get; set; } = "";
     public string Channel { get; set; } = "nvidia";
+    public bool AutoCheckLauncherUpdates { get; set; } = true;
 }
 
 public static class ConfigStore

@@ -8,7 +8,7 @@ configuración elegida.
 - Plataforma: Windows 10/11 x64
 - Stack: .NET 8 (`net8.0-windows`), WPF, sin dependencias NuGet
 - Licencia: **Apache-2.0** (con archivo [`NOTICE.md`](NOTICE.md) obligatorio para derivados/forks)
-- Versión: 0.1.0 (MVP funcional)
+- Versión: 0.2.0
 
 ---
 
@@ -31,6 +31,9 @@ Además:
 - **Precompilado guiado de pipelines** (`LARP_PRELOAD=1`) con progreso en vivo desde la salida de `larp.exe`.
 - **Diagnóstico de errores**: traduce códigos de salida y líneas conocidas de `play.log`/`crashes.log` a
   pasos concretos en español, distinguiendo parada manual del usuario frente a crash.
+- **Auto-actualización del launcher**: comprueba releases en GitHub (`JAlquezar/ScarlettLauncher`),
+  verifica tamaño y **SHA-256** (`digest` o `SHA256SUMS.txt`), aplica el reemplazo con respaldo
+  `.update-old` y *rollback* ante error, y reinicia con `--wait-pid`.
 - **Instancia única** mediante `Mutex` para evitar ejecuciones simultáneas por accidente.
 - **Escribe `game-dir.txt`** (lo que hace `configure.cmd`) y **`options.ini`** respetando sus
   comentarios.
@@ -96,7 +99,7 @@ Requisitos: .NET 8 SDK (o el runtime `Microsoft.WindowsDesktop.App 8.x` para el 
 ## 6. Hoja de ruta
 
 1. **Tanda 1 (completada)**: detección de updates del runner, precompilado guiado (`LARP_PRELOAD=1`), diagnóstico de crashes, validaciones pre-arranque, instancia única, licencia Apache-2.0 + `NOTICE.md`.
-2. **Tanda 2**: repositorio público en GitHub + GitHub Actions de releases + auto-actualización del launcher con SHA-256, rollback y `--wait-pid`.
+2. **Tanda 2 (completada)**: workflows de GitHub Actions (`ci.yml` y `release.yml` con `.zip` + `SHA256SUMS.txt`) y auto-actualización del launcher con SHA-256, rollback y `--wait-pid`.
 3. **Tanda 3**: catálogo multi-port configurable (`runners.json`) + radar de estado en vivo con PortWatch VI.
 4. **Tanda 4**: gestor de mods (catálogo `VISE` / `Menyoo DX12`, importación local, activar/desactivar con manifiesto).
 5. **Tanda 5**: pestaña Online / Co-Op (relay y salas para Menyoo + adaptador para servidores dedicados futuros) y editores de `settings.ini` / `menu_style.ini` / HDR por DXGI.

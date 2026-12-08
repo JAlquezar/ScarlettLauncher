@@ -38,6 +38,8 @@
                 </StackPanel>
 
                 <StackPanel Grid.Row="3" Margin="20,0,20,18">
+                    <Button x:Name="BtnSidebarUpdate" Content="Actualizar launcher" Style="{StaticResource BtnAccent}"
+                            Padding="10,7" Margin="0,0,0,10" Visibility="Collapsed" Click="OnApplyLauncherUpdate" />
                     <TextBlock x:Name="TxtRunnerBadge" Text="runner: no instalado" FontSize="11"
                                Foreground="{StaticResource Muted}" TextWrapping="Wrap" />
                 </StackPanel>
@@ -64,6 +66,28 @@
                         <TextBlock Text="Scarlett Launcher" Style="{StaticResource H1}" />
                         <TextBlock Style="{StaticResource Small}" Margin="0,6,0,0"
                                    Text="El juego es tuyo; esto solo pone en marcha el runner. Instala o actualiza LarpCity, elige la consola y juega." />
+
+                        <Border x:Name="BorderLauncherUpdate" Background="#221218" BorderBrush="{StaticResource Scarlet}"
+                                BorderThickness="1" CornerRadius="8" Padding="12" Margin="0,14,0,0" Visibility="Collapsed">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel VerticalAlignment="Center" Margin="0,0,12,0">
+                                    <TextBlock x:Name="TxtLauncherUpdateBanner" FontWeight="SemiBold" FontSize="13"
+                                               Text="Nueva versión de Scarlett Launcher disponible" TextWrapping="Wrap" />
+                                    <ProgressBar x:Name="BarLauncherUpdate" Height="4" Margin="0,8,0,0" Minimum="0" Maximum="1"
+                                                 Background="#0B0D11" Foreground="{StaticResource Scarlet}" Visibility="Collapsed" />
+                                </StackPanel>
+                                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                    <Button x:Name="BtnUpdateNow" Content="Actualizar y reiniciar" Style="{StaticResource BtnAccent}"
+                                            Padding="12,7" Click="OnApplyLauncherUpdate" />
+                                    <Button x:Name="BtnUpdateNotes" Content="Ver cambios" Style="{StaticResource Btn}"
+                                            Padding="12,7" Margin="8,0,0,0" Click="OnOpenReleaseNotes" />
+                                </StackPanel>
+                            </Grid>
+                        </Border>
                     </StackPanel>
 
                     <Grid Grid.Row="1" Margin="0,20,0,0">
@@ -281,6 +305,24 @@
 
                                     <TextBlock Text="Argumentos extra para larp.exe" Style="{StaticResource Small}" Margin="0,12,0,4" />
                                     <TextBox x:Name="TxtExtraArgs" Style="{StaticResource Field}" />
+                                </StackPanel>
+                            </Border>
+
+                            <Border Style="{StaticResource Card}" Margin="0,0,0,12">
+                                <StackPanel>
+                                    <TextBlock Text="ACTUALIZACIONES DEL LAUNCHER" Style="{StaticResource Small}" Foreground="#5C6675" />
+                                    <TextBlock x:Name="TxtLauncherVersionInfo" Style="{StaticResource Small}" Margin="0,8,0,6"
+                                               Text="Versión instalada: v0.2.0" />
+                                    <CheckBox x:Name="ChkAutoUpdateLauncher" Content="Comprobar actualizaciones del launcher al iniciar"
+                                              IsChecked="True" />
+                                    <StackPanel Orientation="Horizontal" Margin="0,10,0,0">
+                                        <Button x:Name="BtnCheckLauncherUpdate" Content="Comprobar actualizaciones"
+                                                Style="{StaticResource Btn}" Click="OnCheckLauncherUpdate" />
+                                        <Button x:Name="BtnOpenRepo" Content="Abrir GitHub"
+                                                Style="{StaticResource Btn}" Margin="8,0,0,0" Click="OnOpenRepo" />
+                                    </StackPanel>
+                                    <TextBlock x:Name="TxtLauncherUpdateStatus" Style="{StaticResource Small}" Margin="0,8,0,0"
+                                               Visibility="Collapsed" />
                                 </StackPanel>
                             </Border>
 

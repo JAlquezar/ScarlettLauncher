@@ -58,6 +58,8 @@ public partial class MainWindow : Window
         AppendLog("[scarlett] ready");
         SetStatus("Listo");
         _ = CheckRunnerUpdateAsync(silent: true);
+        if (_config.AutoCheckLauncherUpdates)
+            _ = CheckLauncherUpdateAsync(silent: true);
     }
 
     private void FillSettings()
@@ -69,6 +71,9 @@ public partial class MainWindow : Window
         ChkHdr.IsChecked = _config.Hdr;
         ChkMfg.IsChecked = _config.MfgUnlocker;
         ChkSkipIntro.IsChecked = _config.SkipIntro;
+        ChkAutoUpdateLauncher.IsChecked = _config.AutoCheckLauncherUpdates;
+        TxtLauncherVersionInfo.Text =
+            $"Versión instalada: {LauncherUpdater.CurrentTag}  ·  github.com/{LauncherUpdater.RepoOwner}/{LauncherUpdater.RepoName}";
         SelectCombo(CmbChannel, _config.Channel);
         SelectCombo(CmbConsole, _config.ConsoleMode);
         SelectCombo(CmbFrameRate, _config.FrameRate.ToString());
@@ -220,6 +225,7 @@ public partial class MainWindow : Window
         _config.Hdr = ChkHdr.IsChecked == true;
         _config.MfgUnlocker = ChkMfg.IsChecked == true;
         _config.SkipIntro = ChkSkipIntro.IsChecked == true;
+        _config.AutoCheckLauncherUpdates = ChkAutoUpdateLauncher.IsChecked == true;
         _config.ExtraArgs = TxtExtraArgs.Text.Trim();
 
         if (budget.Length > 0 && (!int.TryParse(budget, out int mb) || mb < 1 || mb > 1_048_576))
@@ -272,6 +278,7 @@ public partial class MainWindow : Window
     {
         _installCts?.Cancel();
         _updateCheckCts?.Cancel();
+        _launcherUpdateCts?.Cancel();
         _config.GameDir = TxtGameDir.Text.Trim().Trim('"');
         _config.RunnerDir = TxtRunnerDir.Text.Trim().Trim('"');
         try

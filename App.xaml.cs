@@ -1,5 +1,6 @@
 using System.Threading;
 using System.Windows;
+using ScarlettLauncher.Services;
 
 namespace ScarlettLauncher;
 
@@ -10,6 +11,9 @@ public partial class App : Application
 
     protected override void OnStartup(StartupEventArgs e)
     {
+        LauncherUpdater.WaitForPreviousProcess(e.Args);
+        LauncherUpdater.CleanupOldUpdateFiles();
+
         _instanceMutex = new Mutex(true, @"Local\ScarlettLauncher.SingleInstance", out _ownsMutex);
         if (!_ownsMutex)
         {

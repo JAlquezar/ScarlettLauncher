@@ -1,4 +1,5 @@
 using System.IO;
+using System.Net;
 using System.Net.Http;
 using System.Text.Json;
 
@@ -7,7 +8,7 @@ namespace ScarlettLauncher;
 public sealed record ReleaseAsset(string Name, string Url, long Size, string? Sha256);
 
 public sealed record ReleaseInfo(string Tag, string Title, DateTimeOffset Published, bool Prerelease,
-    IReadOnlyList<ReleaseAsset> Assets)
+    IReadOnlyList<ReleaseAsset> Assets, string Body = "", string HtmlUrl = "")
 {
     public ReleaseAsset? FullZip => Assets.FirstOrDefault(a => a.Name.EndsWith(".zip", StringComparison.OrdinalIgnoreCase)
                                                                && a.Name.Contains("FULL", StringComparison.OrdinalIgnoreCase)
@@ -33,8 +34,29 @@ public static class GitHubReleases
 
     static GitHubReleases()
     {
-        Http.DefaultRequestHeaders.UserAgent.ParseAdd("ScarlettLauncher/0.1");
+        string ver = typeof(GitHubReleases).Assembly.GetName().Version?.ToString(3) ?? "0.2.0";
+        Http.DefaultRequestHeaders.UserAgent.ParseAdd($"ScarlettLauncher/{ver}");
         Http.DefaultRequestHeaders.Accept.ParseAdd("application/vnd.github+json");
+    }
+
+    public static async Task<ReleaseInfo?> GetLatestReleaseAsync(string owner, string repo, CancellationToken ct)
+    {
+        string url = $"https://api.github.com/repos/{owner}/{repo}/releases/latest";
+        using var response = await Http.GetAsync(url, ct);
+        if (response.StatusCode == HttpStatusCode.NotFound)
+            return null;
+
+        response.EnsureSuccessStatusCode();
+        string json = await response.Content.ReadAsStringAsync(ct);
+        using var doc = JsonDocument.Parse(json);
+        return Parse(doc.RootElement);
+    }
+
+    public static async Task<string> DownloadTextAsync(string url, CancellationToken ct)
+    {
+        using var response = await Http.GetAsync(url, ct);
+        response.EnsureSuccessStatusCode();
+        return await response.Content.ReadAsStringAsync(ct);
     }
 
     public static async Task<ReleaseInfo> GetLatestAsync(string channel, CancellationToken ct)
@@ -92,8 +114,14 @@ public static class GitHubReleases
             ? DateTimeOffset.Parse(p.GetString()!)
             : DateTimeOffset.MinValue;
         bool prerelease = root.TryGetProperty("prerelease", out var pre) && pre.ValueKind == JsonValueKind.True;
+        string body = root.TryGetProperty("body", out var b) && b.ValueKind == JsonValueKind.String
+            ? b.GetString() ?? ""
+            : "";
+        string htmlUrl = root.TryGetProperty("html_url", out var h) && h.ValueKind == JsonValueKind.String
+            ? h.GetString() ?? ""
+            : "";
 
-        return new ReleaseInfo(tag, title, published, prerelease, assets);
+        return new ReleaseInfo(tag, title, published, prerelease, assets, body, htmlUrl);
     }
 
     public static Task DownloadAsync(ReleaseAsset asset, string destination, IProgress<double>? progress,
