@@ -1,0 +1,34 @@
+Scarlett Launcher
+Copyright 2026 JAlquezar
+
+This product includes software developed by JAlquezar for the Scarlett Launcher project
+(https://github.com/JAlquezar/ScarlettLauncher), licensed under the Apache License, Version 2.0.
+
+================================================================================
+Clean-Room Design & Functional Reference Traceability
+================================================================================
+
+All source code, XAML views, visual assets (app.ico / app.png), and UI strings
+in Scarlett Launcher are original clean-room implementations. No code, XAML,
+assets, or translations have been copied from third-party launchers or mods.
+
+External repositories and feeds studied strictly at a functional / behavioral
+level (what features and file contracts exist, not how they are implemented):
+
+| Fecha | Repositorio / Fuente | Funciones observadas | Declaración |
+|---|---|---|---|
+| 2026-12-08 | `isaac-btw/AmericasLauncher` | Flujo de instalación FULL/UPDATE desde releases, arranque de runners, conservación de `data/` y `mods/`, detección de actualizaciones, auto-update | Implementación 100% propia (clean-room) |
+| 2026-12-08 | `figa-0/vicemods6-app` | Concepto de hub/gestor de mods desacoplado del contrato de arranque del runner | Implementación 100% propia (clean-room) |
+| 2026-12-08 | `joeplenty/menyoo-dx12` | Contrato de instalación en `mods\` (`MenyooDX12.dll` + `menyooStuff\`) y arquitectura de relay/co-op P2P | Implementación 100% propia (clean-room) |
+| 2026-12-08 | `letilav0/VISE` | Contrato de script extender (`.asi` / Luau) en carpeta de mods del runner | Implementación 100% propia (clean-room) |
+| 2026-12-08 | `4lwayz/portwatch-vi` | Esquema público `tracker.json` para estado de ports de la comunidad | Implementación 100% propia (clean-room) |
+
+================================================================================
+External Runtimes & Game Files Notice
+================================================================================
+
+- Upstream compatibility runners (such as LarpCity `larp`, licensed under
+  GPL-3.0-or-later) are NOT bundled or redistributed in Scarlett Launcher.
+  The launcher downloads official releases directly from their upstream
+  repositories at user request and executes them as separate external processes.
+- Scarlett Launcher does not include, download, or distribute any game files.

@@ -1,0 +1,307 @@
+<Window x:Class="ScarlettLauncher.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Scarlett Launcher" Height="780" Width="1240" MinHeight="620" MinWidth="1040"
+        Icon="app.png"
+        Background="{StaticResource Bg}" WindowStartupLocation="CenterScreen"
+        FontFamily="Segoe UI" TextOptions.TextFormattingMode="Display">
+
+    <Grid>
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="228" />
+            <ColumnDefinition Width="*" />
+        </Grid.ColumnDefinitions>
+
+        <!-- Sidebar -->
+        <Border Grid.Column="0" Background="#0B0D11" BorderBrush="{StaticResource Stroke}" BorderThickness="0,0,1,0">
+            <Grid>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
+
+                <StackPanel Grid.Row="0" Margin="20,24,20,26">
+                    <TextBlock Text="SCARLETT" FontSize="22" FontWeight="Bold" Foreground="{StaticResource Scarlet}" />
+                    <TextBlock Text="LAUNCHER" FontSize="11" Foreground="{StaticResource Muted}" Margin="1,0,0,0" />
+                    <TextBlock x:Name="TxtSidebarVersion" Text="v0.1.0" FontSize="11" Foreground="#5C6675" Margin="1,10,0,0" />
+                </StackPanel>
+
+                <StackPanel Grid.Row="1" Margin="10,0">
+                    <RadioButton x:Name="NavHome" Style="{StaticResource Nav}" GroupName="nav" IsChecked="True"
+                                 Content="Inicio" Checked="OnNav" />
+                    <RadioButton x:Name="NavPlay" Style="{StaticResource Nav}" GroupName="nav"
+                                 Content="Jugar" Checked="OnNav" />
+                    <RadioButton x:Name="NavSettings" Style="{StaticResource Nav}" GroupName="nav"
+                                 Content="Ajustes" Checked="OnNav" />
+                </StackPanel>
+
+                <StackPanel Grid.Row="3" Margin="20,0,20,18">
+                    <TextBlock x:Name="TxtRunnerBadge" Text="runner: no instalado" FontSize="11"
+                               Foreground="{StaticResource Muted}" TextWrapping="Wrap" />
+                </StackPanel>
+            </Grid>
+        </Border>
+
+        <!-- Content -->
+        <Grid Grid.Column="1">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="*" />
+                <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
+
+            <Grid Grid.Row="0" Margin="28,24,28,10">
+
+                <!-- HOME -->
+                <Grid x:Name="PageHome">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                    </Grid.RowDefinitions>
+
+                    <StackPanel Grid.Row="0">
+                        <TextBlock Text="Scarlett Launcher" Style="{StaticResource H1}" />
+                        <TextBlock Style="{StaticResource Small}" Margin="0,6,0,0"
+                                   Text="El juego es tuyo; esto solo pone en marcha el runner. Instala o actualiza LarpCity, elige la consola y juega." />
+                    </StackPanel>
+
+                    <Grid Grid.Row="1" Margin="0,20,0,0">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="1.15*" />
+                            <ColumnDefinition Width="1*" />
+                        </Grid.ColumnDefinitions>
+
+                        <StackPanel Grid.Column="0" Margin="0,0,14,0">
+                            <Border Style="{StaticResource Card}" Margin="0,0,0,14">
+                                <StackPanel>
+                                    <TextBlock Text="JUEGO" Style="{StaticResource Small}" Foreground="#5C6675" />
+                                    <TextBlock x:Name="TxtGameStatus" Text="Sin carpeta de juego" Style="{StaticResource H2}" Margin="0,6,0,2" />
+                                    <TextBlock x:Name="TxtGameDetail" Style="{StaticResource Small}" Text="—" />
+                                    <StackPanel Orientation="Horizontal" Margin="0,12,0,0">
+                                        <Button Content="Detectar" Style="{StaticResource Btn}" Click="OnDetect" />
+                                        <Button Content="Elegir carpeta" Style="{StaticResource Btn}" Margin="8,0,0,0" Click="OnBrowseGame" />
+                                    </StackPanel>
+                                </StackPanel>
+                            </Border>
+
+                            <Border Style="{StaticResource Card}">
+                                <StackPanel>
+                                    <TextBlock Text="RUNNER · LARPCITY" Style="{StaticResource Small}" Foreground="#5C6675" />
+                                    <TextBlock x:Name="TxtRunnerStatus" Text="No instalado" Style="{StaticResource H2}" Margin="0,6,0,2" />
+                                    <TextBlock x:Name="TxtRunnerDetail" Style="{StaticResource Small}" Text="—" />
+                                    <TextBlock x:Name="TxtRunnerUpdate" Style="{StaticResource Small}" Margin="0,6,0,0"
+                                               Foreground="{StaticResource Warn}" Visibility="Collapsed" />
+                                    <ProgressBar x:Name="BarInstall" Height="4" Margin="0,12,0,0" Minimum="0" Maximum="1"
+                                                 Background="#0B0D11" Foreground="{StaticResource Scarlet}" Visibility="Collapsed" />
+                                    <WrapPanel Margin="0,12,0,0">
+                                        <Button x:Name="BtnInstall" Content="Instalar LarpCity" Style="{StaticResource Btn}"
+                                                Margin="0,0,8,6" Click="OnInstall" />
+                                        <Button x:Name="BtnCheckUpdate" Content="Comprobar" Style="{StaticResource Btn}"
+                                                Margin="0,0,8,6" Click="OnCheckUpdate" />
+                                        <Button x:Name="BtnRepair" Content="Reparar (FULL)" Style="{StaticResource Btn}"
+                                                Margin="0,0,8,6" Click="OnRepair" Visibility="Collapsed" />
+                                        <Button x:Name="BtnCancel" Content="Cancelar" Style="{StaticResource Btn}"
+                                                Margin="0,0,8,6" Click="OnCancel" Visibility="Collapsed" />
+                                    </WrapPanel>
+                                </StackPanel>
+                            </Border>
+                        </StackPanel>
+
+                        <Border Grid.Column="1" Style="{StaticResource Card}">
+                            <ScrollViewer VerticalScrollBarVisibility="Auto">
+                                <StackPanel>
+                                    <TextBlock Text="JUGAR" Style="{StaticResource Small}" Foreground="#5C6675" />
+                                    <TextBlock x:Name="TxtPlayStatus" Text="Listo cuando el juego y el runner estén puestos" Style="{StaticResource H2}"
+                                               Margin="0,6,0,4" TextWrapping="Wrap" />
+                                    <TextBlock x:Name="TxtCacheStatus" Style="{StaticResource Small}" Margin="0,0,0,10" Text="Caché: —" />
+
+                                    <Border x:Name="BorderPreflightWarn" Background="#1E180E" BorderBrush="#7A5A1A"
+                                            BorderThickness="1" CornerRadius="6" Padding="10" Margin="0,0,0,10" Visibility="Collapsed">
+                                        <TextBlock x:Name="TxtPreflightDetail" Style="{StaticResource Small}" Foreground="#F3CA6B" />
+                                    </Border>
+
+                                    <Border x:Name="BorderHomeDiagnostic" Background="#1D1216" BorderBrush="#6E242E"
+                                            BorderThickness="1" CornerRadius="6" Padding="10" Margin="0,0,0,10" Visibility="Collapsed">
+                                        <StackPanel>
+                                            <TextBlock x:Name="TxtHomeDiagTitle" FontSize="12" FontWeight="SemiBold" TextWrapping="Wrap" />
+                                            <TextBlock x:Name="TxtHomeDiagAction" Style="{StaticResource Small}" Margin="0,4,0,0" />
+                                        </StackPanel>
+                                    </Border>
+
+                                    <Button x:Name="BtnPlayX" Content="▶  Jugar · Xbox Series X" Style="{StaticResource BtnAccent}"
+                                            Padding="14,12" Click="OnPlayX" />
+                                    <Button x:Name="BtnPlayS" Content="▶  Jugar · Xbox Series S" Style="{StaticResource Btn}"
+                                            Padding="14,12" Margin="0,8,0,0" Click="OnPlayS" />
+                                    <Button x:Name="BtnPreload" Content="Preparar juego (compilar pipelines)" Style="{StaticResource Btn}"
+                                            Padding="12,9" Margin="0,8,0,0" Click="OnPreload" />
+                                    <Button x:Name="BtnStop" Content="Detener" Style="{StaticResource Btn}" Margin="0,8,0,0"
+                                            Click="OnStop" IsEnabled="False" />
+                                    <Separator Margin="0,14,0,10" Background="{StaticResource Stroke}" />
+                                    <TextBlock Style="{StaticResource Small}" Text="Primer arranque: el runner compila ~60.000 pipelines. Usa 'Preparar juego' para precompilarlos con progreso antes de jugar; los siguientes arranques son mucho más rápidos." />
+                                    <Button Content="Abrir carpeta del runner" Style="{StaticResource Btn}" Margin="0,10,0,0" Click="OnOpenRunner" />
+                                </StackPanel>
+                            </ScrollViewer>
+                        </Border>
+                    </Grid>
+                </Grid>
+
+                <!-- PLAY -->
+                <Grid x:Name="PagePlay" Visibility="Collapsed">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                    </Grid.RowDefinitions>
+
+                    <StackPanel Grid.Row="0">
+                        <TextBlock Text="Registro de la sesión" Style="{StaticResource H1}" />
+                        <TextBlock Style="{StaticResource Small}" Margin="0,6,0,0"
+                                   Text="La salida del runner (stdout y stderr) en vivo. Es el mismo texto que queda en Larp\logs\play.log." />
+                    </StackPanel>
+
+                    <StackPanel Grid.Row="1" Orientation="Horizontal" Margin="0,14,0,10">
+                        <Button x:Name="BtnPlayX2" Content="▶  Series X" Style="{StaticResource BtnAccent}" Padding="14,8" Click="OnPlayX" />
+                        <Button x:Name="BtnPlayS2" Content="▶  Series S" Style="{StaticResource Btn}" Margin="8,0,0,0" Click="OnPlayS" />
+                        <Button x:Name="BtnPreload2" Content="Precompilar" Style="{StaticResource Btn}" Margin="8,0,0,0" Click="OnPreload" />
+                        <Button x:Name="BtnStop2" Content="Detener" Style="{StaticResource Btn}" Margin="8,0,0,0" Click="OnStop" IsEnabled="False" />
+                        <Button Content="Limpiar" Style="{StaticResource Btn}" Margin="8,0,0,0" Click="OnClearLog" />
+                    </StackPanel>
+
+                    <StackPanel Grid.Row="2">
+                        <StackPanel x:Name="PanelPreload" Visibility="Collapsed" Margin="0,0,0,10">
+                            <TextBlock x:Name="TxtPreloadStatus" Style="{StaticResource Small}" Margin="0,0,0,4"
+                                       Text="Iniciando compilación de pipelines…" />
+                            <ProgressBar x:Name="BarPreload" Height="6" Minimum="0" Maximum="1"
+                                         Background="#0B0D11" Foreground="{StaticResource Scarlet}" />
+                        </StackPanel>
+
+                        <Border x:Name="BorderDiagnostic" Background="#1D1216" BorderBrush="#6E242E"
+                                BorderThickness="1" CornerRadius="8" Padding="12" Margin="0,0,0,10" Visibility="Collapsed">
+                            <StackPanel>
+                                <TextBlock x:Name="TxtDiagTitle" FontSize="13" FontWeight="SemiBold" TextWrapping="Wrap" />
+                                <TextBlock x:Name="TxtDiagBody" Style="{StaticResource Small}" Margin="0,4,0,0" />
+                                <TextBlock x:Name="TxtDiagAction" Style="{StaticResource Small}" Foreground="{StaticResource Text}"
+                                           Margin="0,6,0,0" />
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+
+                    <Border Grid.Row="3" Background="#07080A" BorderBrush="{StaticResource Stroke}" BorderThickness="1" CornerRadius="8">
+                        <TextBox x:Name="LogBox" Background="Transparent" BorderThickness="0" Foreground="#CBD3DE"
+                                 FontFamily="Consolas" FontSize="12" IsReadOnly="True" AcceptsReturn="True"
+                                 TextWrapping="NoWrap" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto"
+                                 Padding="10" />
+                    </Border>
+                </Grid>
+
+                <!-- SETTINGS -->
+                <Grid x:Name="PageSettings" Visibility="Collapsed">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
+
+                    <StackPanel Grid.Row="0">
+                        <TextBlock Text="Ajustes" Style="{StaticResource H1}" />
+                        <TextBlock Style="{StaticResource Small}" Margin="0,6,0,0"
+                                   Text="Se guardan en %LOCALAPPDATA%\ScarlettLauncher\config.json. options.ini se reescribe respetando sus comentarios." />
+                    </StackPanel>
+
+                    <ScrollViewer Grid.Row="1" Margin="0,16,0,0" VerticalScrollBarVisibility="Auto">
+                        <StackPanel MaxWidth="760" HorizontalAlignment="Left">
+                            <Border Style="{StaticResource Card}" Margin="0,0,0,12">
+                                <StackPanel>
+                                    <TextBlock Text="CARPETAS" Style="{StaticResource Small}" Foreground="#5C6675" />
+                                    <TextBlock Text="Carpeta del juego (contiene game_scarlett_master.exe)" Style="{StaticResource Small}" Margin="0,10,0,4" />
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <TextBox x:Name="TxtGameDir" Style="{StaticResource Field}" />
+                                        <Button Grid.Column="1" Content="Examinar" Style="{StaticResource Btn}" Margin="8,0,0,0" Click="OnBrowseGame" />
+                                    </Grid>
+
+                                    <TextBlock Text="Carpeta del runner (aquí se crea Larp\)" Style="{StaticResource Small}" Margin="0,12,0,4" />
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <TextBox x:Name="TxtRunnerDir" Style="{StaticResource Field}" />
+                                        <Button Grid.Column="1" Content="Examinar" Style="{StaticResource Btn}" Margin="8,0,0,0" Click="OnBrowseRunner" />
+                                    </Grid>
+                                </StackPanel>
+                            </Border>
+
+                            <Border Style="{StaticResource Card}" Margin="0,0,0,12">
+                                <StackPanel>
+                                    <TextBlock Text="ARRANQUE" Style="{StaticResource Small}" Foreground="#5C6675" />
+                                    <Grid Margin="0,10,0,0">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Grid.Column="0" Margin="0,0,10,0">
+                                            <TextBlock Text="Canal del runner" Style="{StaticResource Small}" Margin="0,0,0,4" />
+                                            <ComboBox x:Name="CmbChannel">
+                                                <ComboBoxItem Content="NVIDIA (Windows)" Tag="nvidia" IsSelected="True" />
+                                                <ComboBoxItem Content="AMD (Windows)" Tag="amd" />
+                                            </ComboBox>
+                                        </StackPanel>
+                                        <StackPanel Grid.Column="1" Margin="0,0,10,0">
+                                            <TextBlock Text="Consola" Style="{StaticResource Small}" Margin="0,0,0,4" />
+                                            <ComboBox x:Name="CmbConsole">
+                                                <ComboBoxItem Content="Xbox Series X" Tag="series-x" IsSelected="True" />
+                                                <ComboBoxItem Content="Xbox Series S" Tag="series-s" />
+                                            </ComboBox>
+                                        </StackPanel>
+                                        <StackPanel Grid.Column="2">
+                                            <TextBlock Text="Límite de FPS" Style="{StaticResource Small}" Margin="0,0,0,4" />
+                                            <ComboBox x:Name="CmbFrameRate">
+                                                <ComboBoxItem Content="30" Tag="30" />
+                                                <ComboBoxItem Content="40" Tag="40" />
+                                                <ComboBoxItem Content="60" Tag="60" IsSelected="True" />
+                                            </ComboBox>
+                                        </StackPanel>
+                                    </Grid>
+
+                                    <TextBlock Text="Presupuesto de streaming (MB, vacío = valor del juego)" Style="{StaticResource Small}" Margin="0,12,0,4" />
+                                    <TextBox x:Name="TxtStreamBudget" Style="{StaticResource Field}" Width="220" HorizontalAlignment="Left" />
+
+                                    <StackPanel Orientation="Horizontal" Margin="0,12,0,0">
+                                        <CheckBox x:Name="ChkSkipIntro" Content="Saltar intro" IsChecked="True" />
+                                        <CheckBox x:Name="ChkHdr" Content="HDR10 (Windows HDR encendido)" Margin="20,4,0,4" />
+                                        <CheckBox x:Name="ChkMfg" Content="MFG Unlocker" Margin="20,4,0,4" />
+                                    </StackPanel>
+
+                                    <TextBlock Text="Argumentos extra para larp.exe" Style="{StaticResource Small}" Margin="0,12,0,4" />
+                                    <TextBox x:Name="TxtExtraArgs" Style="{StaticResource Field}" />
+                                </StackPanel>
+                            </Border>
+
+                            <Button Content="Guardar ajustes" Style="{StaticResource BtnAccent}" Padding="18,9"
+                                    HorizontalAlignment="Left" Click="OnSaveSettings" />
+                        </StackPanel>
+                    </ScrollViewer>
+                </Grid>
+            </Grid>
+
+            <!-- Status bar -->
+            <Border Grid.Row="1" Background="#0B0D11" BorderBrush="{StaticResource Stroke}" BorderThickness="0,1,0,0" Padding="28,8">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock x:Name="TxtStatus" Text="Listo" FontSize="12" Foreground="{StaticResource Muted}" />
+                    <TextBlock Grid.Column="1" Text="Scarlett Launcher · Apache-2.0" FontSize="11" Foreground="#4C5563" />
+                </Grid>
+            </Border>
+        </Grid>
+    </Grid>
+</Window>
