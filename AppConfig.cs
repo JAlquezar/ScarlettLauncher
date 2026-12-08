@@ -21,6 +21,14 @@ public sealed class AppConfig
     public List<RunnerProfile> CustomRunners { get; set; } = new();
     public bool AutoCheckLauncherUpdates { get; set; } = true;
     public bool DisableModsOnLaunch { get; set; }
+    public string DisplayMode { get; set; } = "windowed";
+    public string ResolutionOverride { get; set; } = "";
+    public int HdrMaxNits { get; set; }
+    public int HdrPaperWhite { get; set; }
+    public string CoopNickname { get; set; } = "";
+    public string CoopRelayAddress { get; set; } = "127.0.0.1:27019";
+    public int CoopRelayPort { get; set; } = 27019;
+    public List<ServerEndpoint> SavedServers { get; set; } = new();
 }
 
 public static class ConfigStore
@@ -51,6 +59,7 @@ public static class ConfigStore
                 : "larpcity-nvidia";
 
         config.CustomRunners ??= new List<RunnerProfile>();
+        config.SavedServers ??= new List<ServerEndpoint>();
         return config;
     }
 

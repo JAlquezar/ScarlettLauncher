@@ -61,7 +61,7 @@
     .progress-box { min-width: 280px; flex: 0 1 340px; }
     .progress-head { display: flex; justify-content: space-between; font-size: 13px; margin-bottom: 8px; }
     .progress-bar { height: 10px; background: #0b0d11; border-radius: 999px; overflow: hidden; border: 1px solid var(--stroke); }
-    .progress-fill { height: 100%; width: 80%; background: linear-gradient(90deg, #b8293b, var(--scarlet)); transition: width 0.3s ease; }
+    .progress-fill { height: 100%; width: 100%; background: linear-gradient(90deg, #b8293b, var(--ok)); transition: width 0.3s ease; }
 
     .toolbar {
       display: flex;
@@ -134,7 +134,7 @@
         <h1><span>SCARLETT</span> LAUNCHER</h1>
         <p class="subtitle">Panel interno de progreso · .NET 8 WPF · Clean-Room · Sin dependencias NuGet</p>
         <div class="badges">
-          <span class="pill scarlet">Actual: v0.4.0</span>
+          <span class="pill scarlet">Actual: v0.5.0</span>
           <span class="pill ok">Apache-2.0 + NOTICE.md</span>
           <a class="pill" href="https://github.com/JAlquezar/ScarlettLauncher" target="_blank" rel="noreferrer">GitHub: JAlquezar/ScarlettLauncher</a>
         </div>
@@ -143,7 +143,7 @@
       <div class="progress-box">
         <div class="progress-head">
           <span>Progreso global del roadmap</span>
-          <strong id="pctLabel">80% (4 / 5 Tandas)</strong>
+          <strong id="pctLabel">100% (5 / 5 Tandas)</strong>
         </div>
         <div class="progress-bar"><div class="progress-fill" id="pctFill"></div></div>
       </div>
@@ -152,8 +152,8 @@
     <div class="toolbar">
       <div class="filters">
         <button class="active" data-filter="all">Todas (5)</button>
-        <button data-filter="done">Completadas (4)</button>
-        <button data-filter="next">Siguiente (1)</button>
+        <button data-filter="done">Completadas (5)</button>
+        <button data-filter="next">Siguiente (0)</button>
         <button data-filter="planned">Planificadas (0)</button>
       </div>
       <button class="accent" id="btnLive">Consultar en vivo (GitHub + PortWatch)</button>
@@ -171,7 +171,7 @@
     </section>
 
     <footer>
-      <span>Actualizado automáticamente con cada tanda · Última revisión: v0.4.0 (2026-12-08)</span>
+      <span>Actualizado automáticamente con cada tanda · Última revisión: v0.5.0 (2026-12-08)</span>
       <span>Archivo local: <code>docs/progress.html</code></span>
     </footer>
   </div>
@@ -235,15 +235,15 @@
       },
       {
         id: 5,
-        status: "next",
-        badge: "Siguiente",
+        status: "done",
+        badge: "Completada",
         version: "v0.5.0",
         title: "Tanda 5 · Online / Co-Op y Ajustes Finos",
         tasks: [
-          { done: false, text: "Pestaña Online / Co-Op para Menyoo (códigos de sala, LAN, ZeroTier/Tailscale, relay local 1-clic)" },
-          { done: false, text: "Interfaz enchufable IServerProvider preparada para futuros servidores dedicados" },
-          { done: false, text: "Editores de settings.ini, menu_style.ini y controls.ini respetando comentarios" },
-          { done: false, text: "Enumeración DXGI de monitores/HDR (LARP_HDR_MAX_NITS) y zip de logs de diagnóstico" }
+          { done: true, text: "Pestaña Online / Co-Op para Menyoo (códigos de sala, LAN, ZeroTier/Tailscale, relay local 1-clic)" },
+          { done: true, text: "Interfaz enchufable IServerProvider + catalog/servers.json para futuros servidores dedicados" },
+          { done: true, text: "Editores de settings.ini y controls.ini respetando comentarios + overrides HDR/pantalla" },
+          { done: true, text: "Detección de monitores Win32, larp.exe zip-logs y resumen técnico al portapapeles" }
         ]
       }
     ];

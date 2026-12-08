@@ -125,7 +125,18 @@ public sealed class LarpRunner : IDisposable
         info.Environment["LARP_DS_TRIGGERS"] = "1";
         info.Environment["LARP_PROMPTS"] = "auto";
         info.Environment["LARP_TRAINER"] = "1";
-        if (config.Hdr) info.Environment["LARP_HDR"] = "1";
+        if (config.Hdr)
+        {
+            info.Environment["LARP_HDR"] = "1";
+            if (config.HdrMaxNits is >= 200 and <= 10000)
+                info.Environment["LARP_HDR_MAX_NITS"] = config.HdrMaxNits.ToString();
+            if (config.HdrPaperWhite is >= 80 and <= 500)
+                info.Environment["LARP_HDR_PAPER_WHITE"] = config.HdrPaperWhite.ToString();
+        }
+        if (!string.IsNullOrWhiteSpace(config.ResolutionOverride))
+            info.Environment["LARP_RESOLUTION"] = config.ResolutionOverride.Trim();
+        if (string.Equals(config.DisplayMode, "borderless", StringComparison.OrdinalIgnoreCase))
+            info.Environment["LARP_DISPLAY_MODE"] = "borderless";
         if (config.MfgUnlocker) info.Environment["LARP_MFG_UNLOCKER"] = "1";
         if (config.DisableModsOnLaunch) info.Environment["LARP_NO_MODS"] = "1";
         if (preload) info.Environment["LARP_PRELOAD"] = "1";

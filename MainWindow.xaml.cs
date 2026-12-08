@@ -54,11 +54,13 @@ public partial class MainWindow : Window
         }
 
         FillSettings();
+        PopulateDisplayInfo();
         RefreshStatus();
         AppendLog("[scarlett] ready");
         SetStatus("Listo");
         _ = InitializeCatalogAsync();
         _ = InitializeModsAsync();
+        _ = InitializeOnlineAsync();
         if (_config.AutoCheckLauncherUpdates)
             _ = CheckLauncherUpdateAsync(silent: true);
     }
@@ -70,6 +72,8 @@ public partial class MainWindow : Window
         TxtStreamBudget.Text = _config.StreamBudget == "default" ? "" : _config.StreamBudget;
         TxtExtraArgs.Text = _config.ExtraArgs;
         ChkHdr.IsChecked = _config.Hdr;
+        TxtHdrMaxNits.Text = _config.HdrMaxNits > 0 ? _config.HdrMaxNits.ToString() : "";
+        TxtHdrPaperWhite.Text = _config.HdrPaperWhite > 0 ? _config.HdrPaperWhite.ToString() : "";
         ChkMfg.IsChecked = _config.MfgUnlocker;
         ChkSkipIntro.IsChecked = _config.SkipIntro;
         ChkAutoUpdateLauncher.IsChecked = _config.AutoCheckLauncherUpdates;
@@ -78,6 +82,8 @@ public partial class MainWindow : Window
         SelectCombo(CmbChannel, _config.Channel);
         SelectCombo(CmbConsole, _config.ConsoleMode);
         SelectCombo(CmbFrameRate, _config.FrameRate.ToString());
+        SelectCombo(CmbDisplayMode, _config.DisplayMode);
+        SelectCombo(CmbResolution, _config.ResolutionOverride);
     }
 
     private static void SelectCombo(ComboBox box, string tag)
@@ -141,11 +147,19 @@ public partial class MainWindow : Window
         PageHome.Visibility = NavHome.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
         PagePorts.Visibility = NavPorts.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
         PageMods.Visibility = NavMods.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+        PageOnline.Visibility = NavOnline.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
         PagePlay.Visibility = NavPlay.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
         PageSettings.Visibility = NavSettings.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
 
         if (NavMods.IsChecked == true)
             RenderModsViews();
+        if (NavOnline.IsChecked == true)
+            RefreshOnlineView();
+        if (NavSettings.IsChecked == true)
+        {
+            LoadGraphicsIni();
+            LoadControlsIni();
+        }
     }
 
     // ---------------------------------------------------------------- folders
@@ -233,7 +247,11 @@ public partial class MainWindow : Window
         _config.FrameRate = int.TryParse(ComboTag(CmbFrameRate, "60"), out int rate) ? rate : 60;
         string budget = TxtStreamBudget.Text.Trim();
         _config.StreamBudget = budget.Length == 0 ? "default" : budget;
+        _config.DisplayMode = ComboTag(CmbDisplayMode, "windowed");
+        _config.ResolutionOverride = ComboTag(CmbResolution, "");
         _config.Hdr = ChkHdr.IsChecked == true;
+        _config.HdrMaxNits = int.TryParse(TxtHdrMaxNits.Text.Trim(), out int maxNits) ? maxNits : 0;
+        _config.HdrPaperWhite = int.TryParse(TxtHdrPaperWhite.Text.Trim(), out int paperWhite) ? paperWhite : 0;
         _config.MfgUnlocker = ChkMfg.IsChecked == true;
         _config.SkipIntro = ChkSkipIntro.IsChecked == true;
         _config.AutoCheckLauncherUpdates = ChkAutoUpdateLauncher.IsChecked == true;
@@ -296,6 +314,7 @@ public partial class MainWindow : Window
         _launcherUpdateCts?.Cancel();
         _portsCts?.Cancel();
         _modsCts?.Cancel();
+        _onlineCts?.Cancel();
         _config.GameDir = TxtGameDir.Text.Trim().Trim('"');
         _config.RunnerDir = TxtRunnerDir.Text.Trim().Trim('"');
         try
@@ -307,6 +326,7 @@ public partial class MainWindow : Window
             AppendLog($"[scarlett] config save on close failed: {ex.Message}");
         }
 
+        _relayHost.Dispose();
         _runner.Dispose();
     }
 }

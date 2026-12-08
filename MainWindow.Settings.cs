@@ -1,0 +1,233 @@
+using System.Diagnostics;
+using System.IO;
+using System.Windows;
+using ScarlettLauncher.Services;
+
+namespace ScarlettLauncher;
+
+public partial class MainWindow
+{
+    private void PopulateDisplayInfo()
+    {
+        if (TxtDetectedMonitors is null)
+            return;
+
+        IReadOnlyList<DisplayInfo> displays = DisplayDetector.EnumerateDisplays();
+        TxtDetectedMonitors.Text = displays.Count > 0
+            ? $"Monitores: {string.Join(" | ", displays.Select(d => d.Label))}"
+            : "Monitores: sin información";
+    }
+
+    private void OnSettingsSubTab(object sender, RoutedEventArgs e)
+    {
+        if (PanelSettingsGeneral is null || PanelSettingsGraphics is null || PanelSettingsControls is null)
+            return;
+
+        bool gen = TabSettingsGeneral.IsChecked == true;
+        bool gfx = TabSettingsGraphics.IsChecked == true;
+        bool ctrl = TabSettingsControls.IsChecked == true;
+
+        PanelSettingsGeneral.Visibility = gen ? Visibility.Visible : Visibility.Collapsed;
+        PanelSettingsGraphics.Visibility = gfx ? Visibility.Visible : Visibility.Collapsed;
+        PanelSettingsControls.Visibility = ctrl ? Visibility.Visible : Visibility.Collapsed;
+
+        if (gfx) LoadGraphicsIni();
+        if (ctrl) LoadControlsIni();
+    }
+
+    // ---------------------------------------------------------------- settings.ini
+
+    private string SettingsIniPath() =>
+        Path.Combine(LarpInstaller.RunnerRootDir(ActiveRunner, _config), "data", "7952987A", "settings.ini");
+
+    private void OnReloadGraphicsIni(object sender, RoutedEventArgs e) => LoadGraphicsIni();
+
+    private void LoadGraphicsIni()
+    {
+        if (TxtGraphicsIniPath is null)
+            return;
+
+        string path = SettingsIniPath();
+        TxtGraphicsIniPath.Text = File.Exists(path)
+            ? path
+            : $"{path} (se creará al guardar o iniciar LarpCity)";
+
+        var ini = SectionedIni.Load(path);
+        SelectCombo(CmbIniRes, ini.Get("picture", "resolution", "default"));
+        SelectCombo(CmbIniUpscaler, ini.Get("picture", "upscaler", "default"));
+        SelectCombo(CmbIniUpscalerMode, ini.Get("picture", "upscaler_mode", "default"));
+        SelectCombo(CmbIniFg, ini.Get("picture", "frame_generation", "default"));
+        SelectCombo(CmbIniFgProvider, ini.Get("picture", "frame_generator", "default"));
+        SelectCombo(CmbIniReflex, ini.Get("picture", "reflex", "default"));
+        SelectCombo(CmbIniTexDetail, ini.Get("picture", "texture_detail", "default"));
+        SelectCombo(CmbIniHudPlace, ini.Get("picture", "hud_placement", "default"));
+        SelectCombo(CmbIniHudScale, ini.Get("picture", "hud_scale", "default"));
+        SelectCombo(CmbIniTaa, ini.Get("picture", "taa", "default"));
+        SelectCombo(CmbIniMotionBlur, ini.Get("picture", "motion_blur", "default"));
+        SelectCombo(CmbIniFirstPerson, ini.Get("picture", "first_person", "default"));
+        SelectCombo(CmbIniLang, ini.Get("picture", "language", "default"));
+    }
+
+    private void OnSaveGraphicsIni(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            string path = SettingsIniPath();
+            var ini = SectionedIni.Load(path);
+            ini.Set("picture", "resolution", ComboTag(CmbIniRes, "default"));
+            ini.Set("picture", "upscaler", ComboTag(CmbIniUpscaler, "default"));
+            ini.Set("picture", "upscaler_mode", ComboTag(CmbIniUpscalerMode, "default"));
+            ini.Set("picture", "frame_generation", ComboTag(CmbIniFg, "default"));
+            ini.Set("picture", "frame_generator", ComboTag(CmbIniFgProvider, "default"));
+            ini.Set("picture", "reflex", ComboTag(CmbIniReflex, "default"));
+            ini.Set("picture", "texture_detail", ComboTag(CmbIniTexDetail, "default"));
+            ini.Set("picture", "hud_placement", ComboTag(CmbIniHudPlace, "default"));
+            ini.Set("picture", "hud_scale", ComboTag(CmbIniHudScale, "default"));
+            ini.Set("picture", "taa", ComboTag(CmbIniTaa, "default"));
+            ini.Set("picture", "motion_blur", ComboTag(CmbIniMotionBlur, "default"));
+            ini.Set("picture", "first_person", ComboTag(CmbIniFirstPerson, "default"));
+            ini.Set("picture", "language", ComboTag(CmbIniLang, "default"));
+            ini.Save(path);
+            AppendLog("[scarlett] settings.ini saved");
+            SetStatus("settings.ini guardado");
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this, ex.Message, "Scarlett Launcher", MessageBoxButton.OK, MessageBoxImage.Error);
+        }
+    }
+
+    private void OnResetGraphicsIni(object sender, RoutedEventArgs e)
+    {
+        SelectCombo(CmbIniRes, "default");
+        SelectCombo(CmbIniUpscaler, "default");
+        SelectCombo(CmbIniUpscalerMode, "default");
+        SelectCombo(CmbIniFg, "default");
+        SelectCombo(CmbIniFgProvider, "default");
+        SelectCombo(CmbIniReflex, "default");
+        SelectCombo(CmbIniTexDetail, "default");
+        SelectCombo(CmbIniHudPlace, "default");
+        SelectCombo(CmbIniHudScale, "default");
+        SelectCombo(CmbIniTaa, "default");
+        SelectCombo(CmbIniMotionBlur, "default");
+        SelectCombo(CmbIniFirstPerson, "default");
+        SelectCombo(CmbIniLang, "default");
+        OnSaveGraphicsIni(sender, e);
+    }
+
+    // ---------------------------------------------------------------- controls.ini & Diagnostics
+
+    private string ControlsIniPath() =>
+        Path.Combine(LarpInstaller.RunnerRootDir(ActiveRunner, _config), "controls.ini");
+
+    private void LoadControlsIni()
+    {
+        if (CmbControlsProfile is null)
+            return;
+
+        string path = ControlsIniPath();
+        if (!File.Exists(path))
+        {
+            string example = Path.Combine(LarpInstaller.RunnerRootDir(ActiveRunner, _config), "controls.example.ini");
+            if (File.Exists(example)) path = example;
+        }
+
+        var ini = SectionedIni.Load(path);
+        SelectCombo(CmbControlsProfile, ini.Get("", "profile", "classic"));
+        TxtControlsSensitivity.Text = ini.Get("", "sensitivity", "1.0");
+        ChkControlsInvertY.IsChecked = ini.Get("", "invert_y", "0") == "1";
+        ChkControlsAutoCenter.IsChecked = ini.Get("", "vehicle_auto_center", "1") == "1";
+        ChkControlsKbDriving.IsChecked = ini.Get("", "keyboard_driving", "1") == "1";
+    }
+
+    private void OnSaveControlsIni(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            string path = ControlsIniPath();
+            if (!File.Exists(path))
+            {
+                string example = Path.Combine(LarpInstaller.RunnerRootDir(ActiveRunner, _config), "controls.example.ini");
+                if (File.Exists(example))
+                    File.Copy(example, path);
+            }
+
+            var ini = SectionedIni.Load(path);
+            ini.Set("", "profile", ComboTag(CmbControlsProfile, "classic"));
+            string sens = TxtControlsSensitivity.Text.Trim();
+            if (!string.IsNullOrWhiteSpace(sens))
+                ini.Set("", "sensitivity", sens);
+            ini.Set("", "invert_y", ChkControlsInvertY.IsChecked == true ? "1" : "0");
+            ini.Set("", "vehicle_auto_center", ChkControlsAutoCenter.IsChecked == true ? "1" : "0");
+            ini.Set("", "keyboard_driving", ChkControlsKbDriving.IsChecked == true ? "1" : "0");
+            ini.Save(path);
+            AppendLog("[scarlett] controls.ini saved");
+            SetStatus("controls.ini guardado");
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this, ex.Message, "Scarlett Launcher", MessageBoxButton.OK, MessageBoxImage.Error);
+        }
+    }
+
+    private void OnOpenControlsIni(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            string path = ControlsIniPath();
+            if (!File.Exists(path))
+            {
+                string example = Path.Combine(LarpInstaller.RunnerRootDir(ActiveRunner, _config), "controls.example.ini");
+                if (File.Exists(example)) File.Copy(example, path);
+                else File.WriteAllText(path, "profile = classic\n");
+            }
+            Process.Start(new ProcessStartInfo("notepad.exe", $"\"{path}\"") { UseShellExecute = true });
+        }
+        catch (Exception ex)
+        {
+            AppendLog($"[scarlett] open controls.ini failed: {ex.Message}");
+        }
+    }
+
+    private async void OnZipLogs(object sender, RoutedEventArgs e)
+    {
+        BtnZipLogs.IsEnabled = false;
+        SetStatus("Generando zip de logs…");
+        try
+        {
+            string? zip = await DiagnosticsTools.GenerateLarpLogsZipAsync(
+                ActiveRunner, _config, new Progress<string>(AppendLog), CancellationToken.None);
+            TxtDiagResult.Visibility = Visibility.Visible;
+            if (zip is not null)
+            {
+                TxtDiagResult.Text = $"Logs empaquetados en: {zip}";
+                Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{zip}\"") { UseShellExecute = true });
+                SetStatus("Zip de logs generado");
+            }
+            else
+            {
+                TxtDiagResult.Text = "Comando ejecutado; revisa la carpeta Larp\\logs.";
+            }
+        }
+        catch (Exception ex)
+        {
+            TxtDiagResult.Visibility = Visibility.Visible;
+            TxtDiagResult.Text = ex.Message;
+            SetStatus("Error generando logs");
+        }
+        finally
+        {
+            BtnZipLogs.IsEnabled = true;
+        }
+    }
+
+    private void OnCopySystemSummary(object sender, RoutedEventArgs e)
+    {
+        int modCount = ModManager.LoadAllMods(ActiveRunner, _config).Count;
+        string summary = DiagnosticsTools.BuildSystemSummary(_config, ActiveRunner, modCount, _runner.LastExit);
+        Clipboard.SetText(summary);
+        TxtDiagResult.Visibility = Visibility.Visible;
+        TxtDiagResult.Text = "Resumen del sistema copiado al portapapeles.";
+        SetStatus("Resumen copiado al portapapeles");
+    }
+}

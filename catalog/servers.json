@@ -1,0 +1,13 @@
+{
+  "schemaVersion": 1,
+  "servers": [
+    {
+      "id": "local-menyoo-relay",
+      "name": "Relay Local Co-Op (Menyoo)",
+      "providerKind": "menyoo-relay",
+      "address": "127.0.0.1:27019",
+      "region": "Local / LAN",
+      "description": "Relay UDP local integrado en Menyoo DX12 para crear salas con código de 6 caracteres en LAN, ZeroTier o Tailscale."
+    }
+  ]
+}
