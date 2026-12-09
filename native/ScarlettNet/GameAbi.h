@@ -19,13 +19,24 @@ constexpr uintptr_t kRvaLocalPlayer      = 0x0AB56E38ULL;
 // Verified RAGE 9 native handler RVAs (Build 1.0.2.1)
 constexpr uintptr_t kNatPlayerPedId          = 0x04504480ULL; // -> h (16B)
 constexpr uintptr_t kNatGetEntityCoords      = 0x03C09D00ULL; // h, b -> v3
-constexpr uintptr_t kNatGetEntityHeading     = 0x03C09ED0ULL; // h -> f32
+constexpr uintptr_t kNatGetEntityHeading     = 0x03C09ED0ULL; // h -> f32 (radians)
 constexpr uintptr_t kNatGetEntitySpeed       = 0x03C0A900ULL; // h -> f32
-constexpr uintptr_t kNatGetEntityModel       = 0x03C0A460ULL; // h -> u64
+constexpr uintptr_t kNatGetEntityModel       = 0x03C0A460ULL; // h -> u64 (MM3-64)
+constexpr uintptr_t kNatDoesEntityExist      = 0x03C07510ULL; // h -> b
 constexpr uintptr_t kNatSetEntityCoordsNoOff = 0x03C136D0ULL; // h, v3, b, b, b, f32 ->
-constexpr uintptr_t kNatSetEntityHeading     = 0x03C13B80ULL; // h, f32 ->
+constexpr uintptr_t kNatSetEntityHeading     = 0x03C13B80ULL; // h, f32(rad) ->
+constexpr uintptr_t kNatSetEntityInvincible  = 0x03C14370ULL; // h, b ->
+constexpr uintptr_t kNatFreezeEntityPosition = 0x03C08A00ULL; // h, b ->
+constexpr uintptr_t kNatSetEntityAsMission   = 0x03C12F00ULL; // h, b, b ->
 constexpr uintptr_t kNatIsPedInAnyVehicle    = 0x04BF5E90ULL; // h, b, b, b -> b
 constexpr uintptr_t kNatGetVehiclePedIsIn    = 0x04BF5050ULL; // h, b -> h
+constexpr uintptr_t kNatRequestModel         = 0x04461060ULL; // u64 ->
+constexpr uintptr_t kNatHasModelLoaded       = 0x044695E0ULL; // u64 -> b
+constexpr uintptr_t kNatCreatePedOutfit      = 0x04BC8DC0ULL; // 13 cells -> u64 async handle
+constexpr uintptr_t kNatGetClosestPed        = 0x04BCA8C0ULL; // 10 cells -> b
+constexpr uintptr_t kNatDeletePed            = 0x04BC9280ULL; // h* ->
+constexpr uintptr_t kNatSetBlockingNonTemp   = 0x04BD5CB0ULL; // h, b ->
+constexpr uintptr_t kNatTaskGoStraightToCoord = 0x044C5BE0ULL; // h + 80B packed ->
 constexpr uintptr_t kNatSetGamePaused        = 0x03E906E0ULL; // b ->
 constexpr uintptr_t kNatSetClockTime         = 0x03CD69A0ULL; // i32, i32, i32, b ->
 constexpr uintptr_t kNatPauseClock           = 0x03CD53C0ULL; // b ->
@@ -38,10 +49,12 @@ struct RageNativeCallCtx {
     int32_t   pad;
 };
 
-struct NativeHandle {
+struct alignas(16) NativeHandle {
     uint64_t lo = 0;
     uint64_t hi = 0;
     bool IsValid() const { return lo != 0 || hi != 0; }
+    bool operator==(const NativeHandle& o) const { return lo == o.lo && hi == o.hi; }
+    bool operator!=(const NativeHandle& o) const { return !(*this == o); }
 };
 
 struct Vec3 {
@@ -176,6 +189,153 @@ inline void SetEntityCoordsNoOffset(uintptr_t base, NativeHandle h, float x, flo
         0ULL,
     };
     InvokeNative(base, kNatSetEntityCoordsNoOff, args, 8, nullptr);
+}
+
+inline bool DoesEntityExist(uintptr_t base, NativeHandle h) {
+    if (!h.IsValid()) return false;
+    uint64_t args[2] = {h.lo, h.hi};
+    uint64_t ret[4]{};
+    InvokeNative(base, kNatDoesEntityExist, args, 2, ret);
+    return (ret[0] & 0xFFFFFFFFULL) != 0;
+}
+
+inline void SetEntityHeading(uintptr_t base, NativeHandle h, float headingRad) {
+    uint64_t args[3] = {h.lo, h.hi, static_cast<uint64_t>(FloatToU32(headingRad))};
+    InvokeNative(base, kNatSetEntityHeading, args, 3, nullptr);
+}
+
+inline void SetEntityInvincible(uintptr_t base, NativeHandle h, bool invincible) {
+    uint64_t args[3] = {h.lo, h.hi, invincible ? 1ULL : 0ULL};
+    InvokeNative(base, kNatSetEntityInvincible, args, 3, nullptr);
+}
+
+inline void FreezeEntityPosition(uintptr_t base, NativeHandle h, bool freeze) {
+    uint64_t args[3] = {h.lo, h.hi, freeze ? 1ULL : 0ULL};
+    InvokeNative(base, kNatFreezeEntityPosition, args, 3, nullptr);
+}
+
+inline void SetEntityAsMissionEntity(uintptr_t base, NativeHandle h, bool scriptHost, bool grab) {
+    uint64_t args[4] = {h.lo, h.hi, scriptHost ? 1ULL : 0ULL, grab ? 1ULL : 0ULL};
+    InvokeNative(base, kNatSetEntityAsMission, args, 4, nullptr);
+}
+
+inline void SetBlockingOfNonTemporaryEvents(uintptr_t base, NativeHandle h, bool toggle) {
+    uint64_t args[3] = {h.lo, h.hi, toggle ? 1ULL : 0ULL};
+    InvokeNative(base, kNatSetBlockingNonTemp, args, 3, nullptr);
+}
+
+inline void RequestModel64(uintptr_t base, uint64_t modelHash64) {
+    uint64_t args[2] = {modelHash64, 0ULL};
+    InvokeNative(base, kNatRequestModel, args, 1, nullptr);
+}
+
+inline bool HasModelLoaded64(uintptr_t base, uint64_t modelHash64) {
+    uint64_t args[2] = {modelHash64, 0ULL};
+    uint64_t ret[4]{};
+    InvokeNative(base, kNatHasModelLoaded, args, 1, ret);
+    return (ret[0] & 0xFFFFFFFFULL) != 0;
+}
+
+// 13-cell ABI: +0x30 unread slot MUST be 0, +0x60 scriptResourceId MUST be 0, heading in RADIANS.
+inline uint64_t CreatePedOutfitAsync(uintptr_t base, uint64_t modelHash64, float x, float y, float z, float headingRad) {
+    uint64_t args[13] = {
+        modelHash64,
+        static_cast<uint64_t>(FloatToU32(x)) | (static_cast<uint64_t>(FloatToU32(y)) << 32),
+        static_cast<uint64_t>(FloatToU32(z)),
+        static_cast<uint64_t>(FloatToU32(headingRad)),
+        0ULL,
+        0ULL,
+        0ULL,  // +0x30 unused padding slot
+        0ULL,
+        0ULL,
+        1ULL,  // +0x48 bApplyGroundHeightOffset
+        0ULL,
+        0ULL,
+        0ULL,  // +0x60 scriptResourceId = 0
+    };
+    uint64_t ret[4]{};
+    InvokeNative(base, kNatCreatePedOutfit, args, 13, ret);
+    return ret[0];
+}
+
+inline bool GetClosestPed(uintptr_t base, float x, float y, float z, float radius, NativeHandle& outPed) {
+    alignas(16) NativeHandle found{};
+    uint64_t args[10] = {
+        static_cast<uint64_t>(FloatToU32(x)) | (static_cast<uint64_t>(FloatToU32(y)) << 32),
+        static_cast<uint64_t>(FloatToU32(z)),
+        static_cast<uint64_t>(FloatToU32(radius)),
+        1ULL,
+        0ULL,
+        reinterpret_cast<uint64_t>(&found),
+        1ULL,
+        1ULL,
+        1ULL,
+        1ULL,
+    };
+    uint64_t ret[4]{};
+    InvokeNative(base, kNatGetClosestPed, args, 10, ret);
+    outPed = found;
+    return (ret[0] & 0xFFFFFFFFULL) != 0 && outPed.IsValid();
+}
+
+// DELETE_PED zeroes all 16 bytes at the passed pointer via vmovups [rsi], xmm0.
+inline void SafeDeletePed(uintptr_t base, NativeHandle& ped) {
+    if (!ped.IsValid()) return;
+    SetEntityAsMissionEntity(base, ped, true, true);
+    alignas(16) NativeHandle localCopy = ped;
+    uint64_t args[2] = {reinterpret_cast<uint64_t>(&localCopy), 0ULL};
+    InvokeNative(base, kNatDeletePed, args, 1, nullptr);
+    ped = NativeHandle{};
+}
+
+#pragma pack(push, 1)
+struct GoStraightParams {
+    float    x = 0.0f;
+    float    y = 0.0f;
+    float    z = 0.0f;
+    float    pad0 = 0.0f;
+    float    moveBlendRatio = 1.0f;
+    int32_t  timeoutMs = 1500;
+    uint8_t  bStopAtEnd = 1;
+    uint8_t  pad1[3]{};
+    float    distanceToSlide = 0.5f;
+    float    targetHeadingRad = 0.0f;
+    uint64_t lookAtEntLo = 0;
+    uint64_t lookAtEntHi = 0;
+    uint8_t  pad2[12]{};
+    float    lookAtX = 0.0f;
+    float    lookAtY = 0.0f;
+    float    lookAtZ = 0.0f;
+    float    pad3 = 0.0f;
+};
+#pragma pack(pop)
+static_assert(sizeof(GoStraightParams) == 0x50, "GoStraightParams must match Build 1.0.2.1 80B struct");
+
+inline void TaskGoStraightToCoord(
+    uintptr_t base,
+    NativeHandle ped,
+    float x,
+    float y,
+    float z,
+    float moveBlendRatio,
+    int32_t timeoutMs,
+    float targetHeadingRad) {
+    if (!ped.IsValid()) return;
+    GoStraightParams p{};
+    p.x = x;
+    p.y = y;
+    p.z = z;
+    p.moveBlendRatio = moveBlendRatio;
+    p.timeoutMs = (timeoutMs == 0) ? -1 : timeoutMs;
+    p.bStopAtEnd = 1;
+    p.distanceToSlide = 0.5f;
+    p.targetHeadingRad = targetHeadingRad;
+
+    uint64_t args[12]{};
+    args[0] = ped.lo;
+    args[1] = ped.hi;
+    std::memcpy(&args[2], &p, sizeof(p));
+    InvokeNative(base, kNatTaskGoStraightToCoord, args, 12, nullptr);
 }
 
 inline void SetClockTime(uintptr_t base, int hour, int minute, int second) {

@@ -9,15 +9,16 @@
 #include <winhttp.h>
 
 #include "GameAbi.h"
+#include "RemotePeers.h"
 #include "TickHook.h"
 
 #include <atomic>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <map>
 #include <mutex>
 #include <string>
+#include <vector>
 
 #pragma comment(lib, "winhttp.lib")
 #pragma comment(lib, "ws2_32.lib")
@@ -65,19 +66,21 @@ HANDLE g_worker = nullptr;
 std::atomic<bool> g_running{false};
 std::atomic<bool> g_allowPause{false};
 std::atomic<bool> g_sessionActive{false};
+std::atomic<bool> g_cleanupPeersRequested{false};
 std::atomic<uintptr_t> g_gameBase{0};
 std::atomic<ULONGLONG> g_lastTickSampleMs{0};
 
 scarlett::hook::ScriptTickHook g_tickHook;
+scarlett::peers::RemotePeerManager g_remotePeers;
 
 std::mutex g_statusMutex;
 std::string g_lastStatus = "ScarlettNet idle";
 
 std::mutex g_stateMutex;
+std::string g_localPlayerId;
 LocalSnapshot g_localState{};
 PendingWorldEnv g_pendingEnv{};
 PendingTeleport g_pendingTp{};
-std::map<std::string, ULONGLONG> g_knownRemotePeers;
 
 std::wstring GetModuleDirectory() {
     wchar_t path[MAX_PATH] = {};
@@ -287,6 +290,10 @@ void OnGameTick(uintptr_t base) {
 
     if (!scarlett::abi::IsInGameplay(base)) return;
 
+    if (g_cleanupPeersRequested.exchange(false)) {
+        g_remotePeers.CleanupAll(base);
+    }
+
     scarlett::abi::NativeHandle ped = scarlett::abi::GetLocalPlayerPed(base);
     if (!ped.IsValid()) return;
 
@@ -314,11 +321,14 @@ void OnGameTick(uintptr_t base) {
 
     scarlett::abi::Vec3 pos = scarlett::abi::GetEntityCoords(base, ped, true);
     float heading = scarlett::abi::GetEntityHeading(base, ped);
+    uint64_t localPedModel = scarlett::abi::GetEntityModel(base, ped);
     uint64_t vehModel = 0;
     if (scarlett::abi::IsPedInAnyVehicle(base, ped)) {
         scarlett::abi::NativeHandle veh = scarlett::abi::GetVehiclePedIsIn(base, ped);
         if (veh.IsValid()) vehModel = scarlett::abi::GetEntityModel(base, veh);
     }
+
+    g_remotePeers.Tick(base, ped, pos, localPedModel, now);
 
     std::lock_guard<std::mutex> lock(g_stateMutex);
     g_localState = LocalSnapshot{true, pos.x, pos.y, pos.z, heading, vehModel};
@@ -351,12 +361,37 @@ void ApplyWorldJson(const std::string& json) {
     g_pendingEnv = PendingWorldEnv{true, weather, hour, minute, scale};
 }
 
-void DrainUdpInbox(SOCKET sock, const std::wstring& modDir) {
+bool ParseSyncPayload(const std::string& payload, std::string& peerId, float& x, float& y, float& z, float& hdg, uint64_t& veh) {
+    size_t p1 = payload.find('|');
+    if (p1 == std::string::npos || p1 == 0) return false;
+    size_t p2 = payload.find('|', p1 + 1);
+    size_t p3 = (p2 == std::string::npos) ? std::string::npos : payload.find('|', p2 + 1);
+    if (p2 == std::string::npos || p3 == std::string::npos) return false;
+    size_t p4 = payload.find('|', p3 + 1);
+    size_t p5 = (p4 == std::string::npos) ? std::string::npos : payload.find('|', p4 + 1);
+
+    peerId = payload.substr(0, p1);
+    x = static_cast<float>(std::strtod(payload.substr(p1 + 1, p2 - p1 - 1).c_str(), nullptr));
+    y = static_cast<float>(std::strtod(payload.substr(p2 + 1, p3 - p2 - 1).c_str(), nullptr));
+    z = static_cast<float>(std::strtod(payload.substr(p3 + 1, (p4 == std::string::npos ? payload.size() : p4) - p3 - 1).c_str(), nullptr));
+    hdg = (p4 == std::string::npos) ? 0.0f : static_cast<float>(std::strtod(
+        payload.substr(p4 + 1, (p5 == std::string::npos ? payload.size() : p5) - p4 - 1).c_str(), nullptr));
+    veh = (p5 == std::string::npos) ? 0ULL : std::strtoull(payload.substr(p5 + 1).c_str(), nullptr, 0);
+    return true;
+}
+
+void DrainUdpInbox(SOCKET sock) {
     if (sock == INVALID_SOCKET) return;
+    std::string selfId;
+    {
+        std::lock_guard<std::mutex> lock(g_stateMutex);
+        selfId = g_localPlayerId;
+    }
+
     char buf[2048];
     sockaddr_in from{};
     int fromLen = sizeof(from);
-    for (int i = 0; i < 16; ++i) {
+    for (int i = 0; i < 24; ++i) {
         int r = recvfrom(sock, buf, sizeof(buf) - 1, 0, reinterpret_cast<sockaddr*>(&from), &fromLen);
         if (r <= 0) break;
         buf[r] = '\0';
@@ -364,15 +399,12 @@ void DrainUdpInbox(SOCKET sock, const std::wstring& modDir) {
         if (pkt.rfind("WORLD:", 0) == 0) {
             ApplyWorldJson(pkt.substr(6));
         } else if (pkt.rfind("SYNC:", 0) == 0) {
-            size_t sep = pkt.find('|', 5);
-            std::string peerId = (sep == std::string::npos) ? pkt.substr(5) : pkt.substr(5, sep - 5);
-            bool added = false;
-            {
-                std::lock_guard<std::mutex> lock(g_stateMutex);
-                added = (g_knownRemotePeers.find(peerId) == g_knownRemotePeers.end());
-                g_knownRemotePeers[peerId] = GetTickCount64();
+            std::string peerId;
+            float x = 0.0f, y = 0.0f, z = 0.0f, hdg = 0.0f;
+            uint64_t veh = 0;
+            if (ParseSyncPayload(pkt.substr(5), peerId, x, y, z, hdg, veh) && peerId != selfId) {
+                g_remotePeers.OnSyncPacket(peerId, x, y, z, hdg, veh, GetTickCount64());
             }
-            if (added) LogLine(modDir, "Remote peer syncing via UDP: " + peerId);
         }
     }
 }
@@ -388,7 +420,7 @@ void MaybeQueueCommandTeleport(const std::string& body) {
 
 DWORD WINAPI WorkerThread(LPVOID) {
     std::wstring modDir = ResolveModsDirectory();
-    LogLine(modDir, "ScarlettNet.asi v2.0 loaded (clean-room C++17 RAGE9 bridge)");
+    LogLine(modDir, "ScarlettNet.asi v2.1 loaded (clean-room C++17 3D remote peer bridge)");
 
     WSADATA wsa{};
     bool wsaReady = (WSAStartup(MAKEWORD(2, 2), &wsa) == 0);
@@ -411,10 +443,20 @@ DWORD WINAPI WorkerThread(LPVOID) {
         }
 
         modDir = ResolveModsDirectory();
+        std::vector<std::string> peerLogs;
+        g_remotePeers.DrainLogs(peerLogs);
+        for (const std::string& line : peerLogs) {
+            LogLine(modDir, line);
+        }
+
         SessionConfig cfg{};
         if (LoadSessionConfig(modDir, cfg)) {
             g_sessionActive.store(true);
             g_allowPause.store(cfg.allowPause);
+            {
+                std::lock_guard<std::mutex> lock(g_stateMutex);
+                g_localPlayerId = cfg.playerId;
+            }
 
             if (tick == 0) {
                 LogLine(modDir, "Session active -> " + cfg.serverName + (cfg.allowPause ? " (pause=allowed)" : " (anti-pause=ON)"));
@@ -436,7 +478,7 @@ DWORD WINAPI WorkerThread(LPVOID) {
                     static_cast<unsigned long long>(snap.vehicleModel));
                 SendUdpPacket(udpSock, cfg.relayAddress, syncBuf);
             }
-            DrainUdpInbox(udpSock, modDir);
+            DrainUdpInbox(udpSock);
 
             std::string baseUrl = cfg.serverUrl;
             if (!baseUrl.empty() && baseUrl.back() == '/') baseUrl.pop_back();
@@ -465,7 +507,9 @@ DWORD WINAPI WorkerThread(LPVOID) {
             }
             ++tick;
         } else {
-            g_sessionActive.store(false);
+            if (g_sessionActive.exchange(false)) {
+                g_cleanupPeersRequested.store(true);
+            }
             Sleep(500);
             continue;
         }
@@ -476,7 +520,7 @@ DWORD WINAPI WorkerThread(LPVOID) {
     g_tickHook.Uninstall();
     if (udpSock != INVALID_SOCKET) closesocket(udpSock);
     if (wsaReady) WSACleanup();
-    LogLine(modDir, "ScarlettNet.asi v2.0 unloaded cleanly.");
+    LogLine(modDir, "ScarlettNet.asi v2.1 unloaded cleanly.");
     return 0;
 }
 

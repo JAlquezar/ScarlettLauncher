@@ -23,6 +23,7 @@ level (what features and file contracts exist, not how they are implemented):
 | 2026-12-08 | `letilav0/VISE` | Contrato de script extender (`.asi` / Luau) en carpeta de mods del runner | Implementación 100% propia (clean-room) |
 | 2026-12-08 | `4lwayz/portwatch-vi` | Esquema público `tracker.json` para estado de ports de la comunidad | Implementación 100% propia (clean-room) |
 | 2026-12-09 | `larp` (`larp-hle`), `letilav0/VISE` (`profiles/1.0.2.1.json`, `docs/natives-verified-1.0.2.1.md`), `joeplenty/menyoo-dx12` (`docs/MULTIPLAYER.md`) | Interoperabilidad ABI RAGE 9 (tabla RVAs factuales build `1.0.2.1`, struct `RageNativeCallCtx`, arquitectura Co-Op 20 Hz) | Implementación C++17 100% original en `native/ScarlettNet/` (0 código de terceros) |
+| 2026-12-09 | `letilav0/VISE` (`docs/re-deep/ped-spawning-population-1.0.2.1.md`, `ped-flags-anims-tasks-1.0.2.1.md`) | Interoperabilidad ABI RAGE 9 build `1.0.2.1` verificada con `dumpbin /disasm`: spawn asíncrono `_CREATE_PED_OUTFIT` (radianes y padding `+0x30`), `DELETE_PED` 16B zeroing y struct `GoStraightParams` | Implementación C++17 100% original en `native/ScarlettNet/RemotePeers.h` (0 código de terceros) |
 
 ================================================================================
 External Runtimes & Game Files Notice
