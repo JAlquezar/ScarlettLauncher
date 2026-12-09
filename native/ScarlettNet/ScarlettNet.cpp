@@ -67,8 +67,14 @@ std::atomic<bool> g_running{false};
 std::atomic<bool> g_allowPause{false};
 std::atomic<bool> g_sessionActive{false};
 std::atomic<bool> g_cleanupPeersRequested{false};
+std::atomic<bool> g_sawFirstTick{false};
+std::atomic<bool> g_loggedFirstTick{false};
+std::atomic<bool> g_gameplayReady{false};
+std::atomic<bool> g_loggedGameplayReady{false};
+std::atomic<bool> g_loggedFirstSync{false};
 std::atomic<uintptr_t> g_gameBase{0};
 std::atomic<ULONGLONG> g_lastTickSampleMs{0};
+std::atomic<ULONGLONG> g_gameplayStableSinceMs{0};
 
 scarlett::hook::ScriptTickHook g_tickHook;
 scarlett::peers::RemotePeerManager g_remotePeers;
@@ -279,19 +285,39 @@ bool HttpGetUrl(const std::string& fullUrl, DWORD& outStatus, std::string& outBo
 void OnGameTick(uintptr_t base) {
     if (!g_running.load() || !g_sessionActive.load()) return;
 
-    if (!g_allowPause.load() && scarlett::abi::IsInGameplay(base) && scarlett::abi::IsPauseFlagSet(base)) {
-        scarlett::abi::ClearPauseFlags(base);
-    }
+    g_sawFirstTick.store(true);
 
     ULONGLONG now = GetTickCount64();
     ULONGLONG prev = g_lastTickSampleMs.load();
     if (now - prev < 50) return;  // 20 Hz gameplay bridge cadence
     g_lastTickSampleMs.store(now);
 
-    if (!scarlett::abi::IsInGameplay(base)) return;
+    if (scarlett::abi::IsLoadingScreenActive(base) || !scarlett::abi::IsInGameplay(base)) {
+        g_gameplayStableSinceMs.store(0);
+        g_gameplayReady.store(false);
+        return;
+    }
+
+    ULONGLONG stableSince = g_gameplayStableSinceMs.load();
+    if (stableSince == 0) {
+        g_gameplayStableSinceMs.store(now);
+        return;
+    }
+    if (now - stableSince < 2000) return;
+
+    if (!scarlett::abi::IsScreenFadedIn(base)) {
+        g_gameplayReady.store(false);
+        return;
+    }
+
+    g_gameplayReady.store(true);
 
     if (g_cleanupPeersRequested.exchange(false)) {
         g_remotePeers.CleanupAll(base);
+    }
+
+    if (!g_allowPause.load() && scarlett::abi::IsGamePaused(base)) {
+        scarlett::abi::ClearPauseFlags(base);
     }
 
     scarlett::abi::NativeHandle ped = scarlett::abi::GetLocalPlayerPed(base);
@@ -420,7 +446,7 @@ void MaybeQueueCommandTeleport(const std::string& body) {
 
 DWORD WINAPI WorkerThread(LPVOID) {
     std::wstring modDir = ResolveModsDirectory();
-    LogLine(modDir, "ScarlettNet.asi v2.1 loaded (clean-room C++17 3D remote peer bridge)");
+    LogLine(modDir, "ScarlettNet.asi v2.1.1 loaded (clean-room C++17 3D remote peer bridge)");
 
     WSADATA wsa{};
     bool wsaReady = (WSAStartup(MAKEWORD(2, 2), &wsa) == 0);
@@ -443,6 +469,18 @@ DWORD WINAPI WorkerThread(LPVOID) {
         }
 
         modDir = ResolveModsDirectory();
+        if (DWORD exc = g_tickHook.ConsumeExceptionCode(); exc != 0) {
+            char excBuf[64];
+            std::snprintf(excBuf, sizeof(excBuf), "TickHook SEH caught exception: 0x%08lX", exc);
+            LogLine(modDir, excBuf);
+        }
+        if (g_sawFirstTick.load() && !g_loggedFirstTick.exchange(true)) {
+            LogLine(modDir, "First script_tick observed");
+        }
+        if (g_gameplayReady.load() && !g_loggedGameplayReady.exchange(true)) {
+            LogLine(modDir, "Gameplay faded in & ready (bridge armed)");
+        }
+
         std::vector<std::string> peerLogs;
         g_remotePeers.DrainLogs(peerLogs);
         for (const std::string& line : peerLogs) {
@@ -477,6 +515,9 @@ DWORD WINAPI WorkerThread(LPVOID) {
                     cfg.playerId.c_str(), snap.x, snap.y, snap.z, snap.heading,
                     static_cast<unsigned long long>(snap.vehicleModel));
                 SendUdpPacket(udpSock, cfg.relayAddress, syncBuf);
+                if (!g_loggedFirstSync.exchange(true)) {
+                    LogLine(modDir, "First local telemetry sent");
+                }
             }
             DrainUdpInbox(udpSock);
 
@@ -520,7 +561,7 @@ DWORD WINAPI WorkerThread(LPVOID) {
     g_tickHook.Uninstall();
     if (udpSock != INVALID_SOCKET) closesocket(udpSock);
     if (wsaReady) WSACleanup();
-    LogLine(modDir, "ScarlettNet.asi v2.1 unloaded cleanly.");
+    LogLine(modDir, "ScarlettNet.asi v2.1.1 unloaded cleanly.");
     return 0;
 }
 

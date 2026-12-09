@@ -8,13 +8,12 @@
 namespace scarlett::abi {
 
 // Verified RVAs relative to game_scarlett_master.exe base (Build 1.0.2.1)
-constexpr uintptr_t kPreferredBase       = 0x140000000ULL;
-constexpr uintptr_t kRvaScriptTick       = 0x03DE2550ULL;
-constexpr uintptr_t kRvaUiFrontendActive = 0x09848C01ULL;
-constexpr uintptr_t kRvaUserPause        = 0x0ABBE2E0ULL;
-constexpr uintptr_t kRvaMenuPause        = 0x0ABBE2E1ULL;
-constexpr uintptr_t kRvaSysPause         = 0x07446278ULL;
-constexpr uintptr_t kRvaLocalPlayer      = 0x0AB56E38ULL;
+constexpr uintptr_t kPreferredBase          = 0x140000000ULL;
+constexpr uintptr_t kRvaScriptTick          = 0x03DE2550ULL;
+constexpr uintptr_t kRvaUiFrontendActive    = 0x09848C01ULL;
+constexpr uintptr_t kRvaLoadingScreenActive = 0x07453ED0ULL;
+constexpr uintptr_t kRvaSysPause            = 0x07446278ULL;
+constexpr uintptr_t kRvaLocalPlayer         = 0x0AB56E38ULL;
 
 // Verified RAGE 9 native handler RVAs (Build 1.0.2.1)
 constexpr uintptr_t kNatPlayerPedId          = 0x04504480ULL; // -> h (16B)
@@ -37,7 +36,9 @@ constexpr uintptr_t kNatGetClosestPed        = 0x04BCA8C0ULL; // 10 cells -> b
 constexpr uintptr_t kNatDeletePed            = 0x04BC9280ULL; // h* ->
 constexpr uintptr_t kNatSetBlockingNonTemp   = 0x04BD5CB0ULL; // h, b ->
 constexpr uintptr_t kNatTaskGoStraightToCoord = 0x044C5BE0ULL; // h + 80B packed ->
-constexpr uintptr_t kNatSetGamePaused        = 0x03E906E0ULL; // b ->
+constexpr uintptr_t kNatIsScreenFadedIn       = 0x03CD48C0ULL; // -> b
+constexpr uintptr_t kNatGetPauseStateFlags    = 0x03E86BE0ULL; // -> u32
+constexpr uintptr_t kNatSetGamePaused         = 0x03E906E0ULL; // b ->
 constexpr uintptr_t kNatSetClockTime         = 0x03CD69A0ULL; // i32, i32, i32, b ->
 constexpr uintptr_t kNatPauseClock           = 0x03CD53C0ULL; // b ->
 constexpr uintptr_t kNatSetWeatherType       = 0x03E920D0ULL; // u32, b, b, b, f32, b, b ->
@@ -107,6 +108,11 @@ inline void InvokeNative(uintptr_t base, uintptr_t rva, uint64_t* args, int32_t 
     fn(&ctx);
 }
 
+inline bool IsLoadingScreenActive(uintptr_t base) {
+    if (!base) return true;
+    return *reinterpret_cast<const volatile uint32_t*>(base + kRvaLoadingScreenActive) != 0;
+}
+
 inline bool IsInGameplay(uintptr_t base) {
     if (!base) return false;
     uint8_t frontend = *reinterpret_cast<const volatile uint8_t*>(base + kRvaUiFrontendActive);
@@ -114,19 +120,22 @@ inline bool IsInGameplay(uintptr_t base) {
     return frontend == 0 && localPlayer != 0;
 }
 
-inline bool IsPauseFlagSet(uintptr_t base) {
-    if (!base) return false;
-    uint8_t uPause = *reinterpret_cast<const volatile uint8_t*>(base + kRvaUserPause);
-    uint8_t mPause = *reinterpret_cast<const volatile uint8_t*>(base + kRvaMenuPause);
-    return uPause != 0 || mPause != 0;
+inline bool IsScreenFadedIn(uintptr_t base) {
+    uint64_t ret[4]{};
+    InvokeNative(base, kNatIsScreenFadedIn, nullptr, 0, ret);
+    return (ret[0] & 0xFFFFFFFFULL) != 0;
+}
+
+inline bool IsGamePaused(uintptr_t base) {
+    uint64_t ret[4]{};
+    InvokeNative(base, kNatGetPauseStateFlags, nullptr, 0, ret);
+    return (ret[0] & 0xFFFFFFFFULL) != 0;
 }
 
 inline void ClearPauseFlags(uintptr_t base) {
     if (!base) return;
     uint64_t args[2] = {0ULL, 0ULL};
     InvokeNative(base, kNatSetGamePaused, args, 1, nullptr);
-    *reinterpret_cast<volatile uint8_t*>(base + kRvaUserPause) = 0;
-    *reinterpret_cast<volatile uint8_t*>(base + kRvaMenuPause) = 0;
 }
 
 inline NativeHandle GetLocalPlayerPed(uintptr_t base) {

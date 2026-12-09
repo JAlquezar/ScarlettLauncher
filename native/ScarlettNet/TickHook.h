@@ -3,6 +3,7 @@
 #pragma once
 
 #include "GameAbi.h"
+#include <atomic>
 #include <windows.h>
 #include <psapi.h>
 #include <cstring>
@@ -115,8 +116,20 @@ public:
     }
 
     bool IsInstalled() const { return installed_; }
+    DWORD ConsumeExceptionCode() { return lastException_.exchange(0); }
 
 private:
+    static bool IsRunnableScriptContext(void* a1) {
+        if (!a1) return false;
+        const uintptr_t ctxAddr = reinterpret_cast<uintptr_t>(a1);
+        const uint8_t vmState = *reinterpret_cast<const volatile uint8_t*>(ctxAddr + 0x10);
+        if (vmState != 1) return false;
+        const void* owner = *reinterpret_cast<void* const volatile*>(ctxAddr + 0x08);
+        if (!owner) return false;
+        const uint8_t threadState = *reinterpret_cast<const volatile uint8_t*>(reinterpret_cast<uintptr_t>(owner) + 0x344);
+        return threadState <= 3;
+    }
+
     static void WriteAbsJump(uint8_t* dst, uintptr_t addr) {
         dst[0] = 0xFF;
         dst[1] = 0x25;
@@ -127,21 +140,30 @@ private:
         std::memcpy(dst + 6, &addr, sizeof(addr));
     }
 
-    static void RunGuarded(uintptr_t base, TickCallbackFn cb) {
+    static bool TryRunGuarded(uintptr_t base, TickCallbackFn cb, DWORD& outExcCode) {
+        outExcCode = 0;
         __try {
             cb(base);
-        } __except (EXCEPTION_EXECUTE_HANDLER) {
-            // Keep RAGE 9 script thread alive if a native signature drifts on an unsupported build.
+            return true;
+        } __except (outExcCode = GetExceptionCode(), EXCEPTION_EXECUTE_HANDLER) {
+            return false;
         }
     }
 
     static void __fastcall Detour(void* a1, void* a2, void* a3, void* a4) {
+        thread_local bool inDetour = false;
         ScriptTickHook* self = s_instance_;
+        const bool canRunBridge = !inDetour && self && self->callback_ && self->installed_ && IsRunnableScriptContext(a1);
         if (self && self->original_) {
             self->original_(a1, a2, a3, a4);
         }
-        if (self && self->callback_ && self->installed_) {
-            RunGuarded(self->gameBase_, self->callback_);
+        if (canRunBridge) {
+            inDetour = true;
+            DWORD excCode = 0;
+            if (!TryRunGuarded(self->gameBase_, self->callback_, excCode) && excCode != 0) {
+                self->lastException_.store(excCode);
+            }
+            inDetour = false;
         }
     }
 
@@ -153,6 +175,7 @@ private:
     ScriptTickFn original_ = nullptr;
     TickCallbackFn callback_ = nullptr;
     bool installed_ = false;
+    std::atomic<DWORD> lastException_{0};
 };
 
 }  // namespace scarlett::hook
