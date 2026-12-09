@@ -251,9 +251,11 @@ public partial class MainWindow
                 }
                 try
                 {
-                    SaveBackupService.RestoreBackup(b.FilePath, ActiveRunner, _config);
+                    int restoredFiles = SaveBackupService.RestoreBackup(b.FilePath, ActiveRunner, _config);
                     RenderSaveBackups();
-                    SetStatus(I18n.F("str.settings.backup_restored_fmt", b.FileName));
+                    string statusMsg = $"{I18n.F("str.settings.backup_restored_fmt", b.FileName)} ({restoredFiles} archivos)";
+                    SetStatus(statusMsg);
+                    AppendLog($"[scarlett] {statusMsg}");
                 }
                 catch (Exception ex) { MessageBox.Show(this, ex.Message, "Scarlett Launcher", MessageBoxButton.OK, MessageBoxImage.Error); }
             }));

@@ -264,4 +264,48 @@ public sealed class LauncherCoreTests
             Directory.Delete(tmp, recursive: true);
         }
     }
+
+    [Fact]
+    public void SaveBackupService_RestoreBackup_HandlesNestedWrapperAndReplacesStaleSlotVersion()
+    {
+        string tmp = Path.Combine(Path.GetTempPath(), $"scarlett-save-{Guid.NewGuid():N}");
+        var profile = new RunnerProfile
+        {
+            Id = $"test-save-{Guid.NewGuid():N}",
+            Name = "TestRunner",
+            Subfolder = "Larp",
+            LaunchKind = "larp",
+        };
+
+        try
+        {
+            var cfg = new AppConfig { RunnerDir = tmp };
+            string slotScope = Path.Combine(SaveBackupService.TitleDataDir(profile, cfg), "saves", "0009000000000001", "00000000-0000-0000-0000-00007952987a");
+            string staleV2 = Path.Combine(slotScope, "SARC0015~abc", "v2", "0");
+            Directory.CreateDirectory(Path.GetDirectoryName(staleV2)!);
+            File.WriteAllText(staleV2, "old-save");
+
+            string nestedZip = Path.Combine(tmp, "backup_game_completed.zip");
+            using (ZipArchive zip = ZipFile.Open(nestedZip, ZipArchiveMode.Create))
+            {
+                ZipArchiveEntry e = zip.CreateEntry("backup_game_completed/saves/0009000000000001/00000000-0000-0000-0000-00007952987a/SARC0015~abc/v1/0");
+                using var sw = new StreamWriter(e.Open());
+                sw.Write("100-percent-save");
+            }
+
+            int restored = SaveBackupService.RestoreBackup(nestedZip, profile, cfg);
+            Assert.Equal(1, restored);
+            Assert.False(File.Exists(staleV2));
+            string restoredV1 = Path.Combine(slotScope, "SARC0015~abc", "v1", "0");
+            Assert.True(File.Exists(restoredV1));
+            Assert.Equal("100-percent-save", File.ReadAllText(restoredV1));
+            Assert.NotEmpty(SaveBackupService.ListBackups(profile));
+        }
+        finally
+        {
+            if (Directory.Exists(tmp)) Directory.Delete(tmp, recursive: true);
+            string bkDir = SaveBackupService.BackupsDir(profile.Id);
+            if (Directory.Exists(bkDir)) Directory.Delete(bkDir, recursive: true);
+        }
+    }
 }

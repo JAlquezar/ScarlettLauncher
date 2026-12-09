@@ -20,11 +20,13 @@ internal sealed record BackupManifest(
 
 /// <summary>
 /// Creates, lists, restores, and deletes zip backups of <c>Larp\data\7952987A\{saves,storage}</c>
-/// with anti zip-slip validation and automatic pre-restore safety snapshots.
+/// with support for nested community save archives, stale slot cleanup, anti zip-slip validation,
+/// and automatic pre-restore safety snapshots.
 /// </summary>
 public static class SaveBackupService
 {
     private const string TitleDataId = "7952987A";
+    private const string DefaultSaveScope = "saves/0009000000000001/00000000-0000-0000-0000-00007952987a";
     private const string ManifestEntryName = "_scarlett_backup.json";
 
     private static readonly JsonSerializerOptions JsonOptions = new()
@@ -120,57 +122,135 @@ public static class SaveBackupService
         return result.OrderByDescending(b => b.CreatedLocal).ToList();
     }
 
-    public static void RestoreBackup(string zipPath, RunnerProfile runner, AppConfig config)
+    public static int RestoreBackup(string zipPath, RunnerProfile runner, AppConfig config)
     {
         if (!File.Exists(zipPath))
             throw new FileNotFoundException("No se encontró el archivo de copia de seguridad.", zipPath);
 
         string titleDir = Path.GetFullPath(TitleDataDir(runner, config));
         Directory.CreateDirectory(titleDir);
-
         string savesDir = Path.Combine(titleDir, "saves");
         string storageDir = Path.Combine(titleDir, "storage");
+        string saveScopeRel = DetectSaveScopeRelative(savesDir);
+        string basePrefix = titleDir.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
+            + Path.DirectorySeparatorChar;
+
+        using ZipArchive archive = ZipFile.OpenRead(zipPath);
+        var plan = new List<(ZipArchiveEntry Entry, string TargetPath, string? SlotDir)>();
+
+        foreach (ZipArchiveEntry entry in archive.Entries)
+        {
+            if (string.IsNullOrEmpty(entry.Name))
+                continue;
+
+            if (!TryMapArchiveEntry(entry.FullName, saveScopeRel, out string mappedRel))
+                continue;
+
+            string target = Path.GetFullPath(Path.Combine(titleDir, mappedRel));
+            if (!target.StartsWith(basePrefix, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException($"Entrada insegura en zip bloqueada: {entry.FullName}");
+
+            plan.Add((entry, target, FindSlotDirectory(titleDir, mappedRel)));
+        }
+
+        if (plan.Count == 0)
+            throw new InvalidDataException("El archivo zip no contiene carpetas saves/, storage/ ni slots SARC válidos.");
+
         bool hasExisting = (Directory.Exists(savesDir) && Directory.EnumerateFiles(savesDir, "*", SearchOption.AllDirectories).Any())
             || (Directory.Exists(storageDir) && Directory.EnumerateFiles(storageDir, "*", SearchOption.AllDirectories).Any());
 
         if (hasExisting)
             CreateBackup(runner, config, "Auto-backup pre-restore");
 
-        string basePrefix = titleDir.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
-            + Path.DirectorySeparatorChar;
-
-        using ZipArchive archive = ZipFile.OpenRead(zipPath);
-        foreach (ZipArchiveEntry entry in archive.Entries)
+        foreach (string slotDir in plan.Select(p => p.SlotDir).OfType<string>().Distinct(StringComparer.OrdinalIgnoreCase))
         {
-            if (string.IsNullOrEmpty(entry.Name))
-                continue;
+            if (Directory.Exists(slotDir))
+                Directory.Delete(slotDir, recursive: true);
+        }
 
-            string norm = entry.FullName.Replace('\\', '/').TrimStart('/');
-            if (norm.Equals(ManifestEntryName, StringComparison.OrdinalIgnoreCase))
-                continue;
-
-            if (!norm.StartsWith("saves/", StringComparison.OrdinalIgnoreCase)
-                && !norm.StartsWith("storage/", StringComparison.OrdinalIgnoreCase))
-            {
-                continue;
-            }
-
-            string target = Path.GetFullPath(Path.Combine(titleDir, norm));
-            if (!target.StartsWith(basePrefix, StringComparison.OrdinalIgnoreCase))
-                throw new InvalidDataException($"Entrada insegura en zip bloqueada: {entry.FullName}");
-
+        foreach ((ZipArchiveEntry entry, string target, _) in plan)
+        {
             string? parent = Path.GetDirectoryName(target);
             if (!string.IsNullOrEmpty(parent))
                 Directory.CreateDirectory(parent);
-
             entry.ExtractToFile(target, overwrite: true);
         }
+
+        return plan.Count;
     }
 
     public static void DeleteBackup(string zipPath)
     {
         if (File.Exists(zipPath))
             File.Delete(zipPath);
+    }
+
+    private static string DetectSaveScopeRelative(string savesDir)
+    {
+        try
+        {
+            if (Directory.Exists(savesDir))
+            {
+                string? accountDir = Directory.EnumerateDirectories(savesDir).FirstOrDefault();
+                if (accountDir is not null)
+                {
+                    string? guidDir = Directory.EnumerateDirectories(accountDir).FirstOrDefault();
+                    if (guidDir is not null)
+                        return $"saves/{Path.GetFileName(accountDir)}/{Path.GetFileName(guidDir)}";
+                }
+            }
+        }
+        catch { /* fall back to standard scope */ }
+        return DefaultSaveScope;
+    }
+
+    private static bool TryMapArchiveEntry(string fullName, string saveScopeRel, out string mappedRel)
+    {
+        mappedRel = string.Empty;
+        string norm = fullName.Replace('\\', '/').TrimStart('/');
+        if (string.IsNullOrWhiteSpace(norm) || norm.Equals(ManifestEntryName, StringComparison.OrdinalIgnoreCase))
+            return false;
+
+        string[] parts = norm.Split('/', StringSplitOptions.RemoveEmptyEntries);
+        for (int i = 0; i < parts.Length - 1; i++)
+        {
+            if (parts[i].Equals("saves", StringComparison.OrdinalIgnoreCase)
+                || parts[i].Equals("storage", StringComparison.OrdinalIgnoreCase))
+            {
+                mappedRel = string.Join('/', parts[i..]);
+                return true;
+            }
+
+            if (parts[i].StartsWith("0009", StringComparison.OrdinalIgnoreCase))
+            {
+                mappedRel = "saves/" + string.Join('/', parts[i..]);
+                return true;
+            }
+
+            if (IsSaveSlotSegment(parts[i]))
+            {
+                mappedRel = $"{saveScopeRel}/{string.Join('/', parts[i..])}";
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool IsSaveSlotSegment(string seg) =>
+        seg.StartsWith("SARC", StringComparison.OrdinalIgnoreCase)
+        || seg.StartsWith("Player~", StringComparison.OrdinalIgnoreCase)
+        || seg.StartsWith("SettingsProfileSettings~", StringComparison.OrdinalIgnoreCase);
+
+    private static string? FindSlotDirectory(string titleDir, string mappedRel)
+    {
+        string[] parts = mappedRel.Split('/', StringSplitOptions.RemoveEmptyEntries);
+        for (int i = 0; i < parts.Length - 1; i++)
+        {
+            if (IsSaveSlotSegment(parts[i]))
+                return Path.GetFullPath(Path.Combine(titleDir, string.Join(Path.DirectorySeparatorChar, parts[..(i + 1)])));
+        }
+        return null;
     }
 
     private static void AddFolderToZip(ZipArchive archive, string sourceDir, string prefix)
