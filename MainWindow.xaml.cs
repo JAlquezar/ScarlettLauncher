@@ -58,6 +58,7 @@ public partial class MainWindow : Window
         PopulateLanguageSelector();
         PopulateDisplayInfo();
         RefreshStatus();
+        InitializeProFeatures();
         AppendLog("[scarlett] ready");
         SetStatus(I18n.T("str.status.ready"));
         _ = InitializeCatalogAsync();
@@ -80,6 +81,7 @@ public partial class MainWindow : Window
         RenderModsViews();
         RefreshOnlineView();
         PopulateDisplayInfo();
+        RefreshHardwareAndProViews();
         SetStatus(I18n.T("str.status.ready"));
     }
 
@@ -177,6 +179,7 @@ public partial class MainWindow : Window
         {
             LoadGraphicsIni();
             LoadControlsIni();
+            RefreshHardwareAndProViews();
         }
     }
 
@@ -335,6 +338,7 @@ public partial class MainWindow : Window
     private void OnClosing(object? sender, System.ComponentModel.CancelEventArgs e)
     {
         I18n.LanguageChanged -= OnLanguageChanged;
+        StopProTelemetry();
         _installCts?.Cancel();
         _updateCheckCts?.Cancel();
         _launcherUpdateCts?.Cancel();

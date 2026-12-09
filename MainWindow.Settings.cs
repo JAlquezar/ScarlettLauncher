@@ -100,19 +100,22 @@ public partial class MainWindow
 
     private void OnSettingsSubTab(object sender, RoutedEventArgs e)
     {
-        if (PanelSettingsGeneral is null || PanelSettingsGraphics is null || PanelSettingsControls is null)
+        if (PanelSettingsGeneral is null || PanelSettingsGraphics is null || PanelSettingsControls is null || PanelSettingsPro is null)
             return;
 
         bool gen = TabSettingsGeneral.IsChecked == true;
         bool gfx = TabSettingsGraphics.IsChecked == true;
         bool ctrl = TabSettingsControls.IsChecked == true;
+        bool pro = TabSettingsPro.IsChecked == true;
 
         PanelSettingsGeneral.Visibility = gen ? Visibility.Visible : Visibility.Collapsed;
         PanelSettingsGraphics.Visibility = gfx ? Visibility.Visible : Visibility.Collapsed;
         PanelSettingsControls.Visibility = ctrl ? Visibility.Visible : Visibility.Collapsed;
+        PanelSettingsPro.Visibility = pro ? Visibility.Visible : Visibility.Collapsed;
 
         if (gfx) LoadGraphicsIni();
         if (ctrl) LoadControlsIni();
+        if (pro) RefreshHardwareAndProViews();
     }
 
     // ---------------------------------------------------------------- settings.ini

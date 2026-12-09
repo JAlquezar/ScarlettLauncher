@@ -134,9 +134,10 @@
         <h1><span>SCARLETT</span> LAUNCHER</h1>
         <p class="subtitle">Panel interno de progreso · .NET 8 WPF · Clean-Room · Sin dependencias NuGet</p>
         <div class="badges">
-          <span class="pill scarlet">Actual: v0.8.0</span>
+          <span class="pill scarlet">Actual: v0.9.0</span>
           <span class="pill ok">Apache-2.0 + NOTICE.md</span>
           <a class="pill" href="https://github.com/JAlquezar/ScarlettLauncher" target="_blank" rel="noreferrer">GitHub: JAlquezar/ScarlettLauncher</a>
+          <a class="pill" href="../../ScarlettServer/docs/progress.html">Tracker: Scarlett Server Host →</a>
         </div>
       </div>
 
@@ -151,8 +152,8 @@
 
     <div class="toolbar">
       <div class="filters">
-        <button class="active" data-filter="all">Todas (8)</button>
-        <button data-filter="done">Completadas (8)</button>
+        <button class="active" data-filter="all">Todas (0)</button>
+        <button data-filter="done">Completadas (0)</button>
         <button data-filter="next">Siguiente (0)</button>
         <button data-filter="planned">Planificadas (0)</button>
       </div>
@@ -171,7 +172,7 @@
     </section>
 
     <footer>
-      <span>Actualizado automáticamente con cada tanda · Última revisión: v0.6.0 (2026-12-08)</span>
+      <span>Actualizado automáticamente con cada tanda · Última revisión: v0.9.0 (2026-12-09)</span>
       <span>Archivo local: <code>docs/progress.html</code></span>
     </footer>
   </div>
@@ -282,13 +283,87 @@
           { done: true, text: "Iconos 256px/.ico multi-resolución e imagen backdrop visible con viñeta suave y tarjetas glassmorphic" },
           { done: true, text: "Navegador de Servidores en primer plano: Perfil del jugador, Favoritos con DPAPI y Panel de Detalles + Mods" },
           { done: true, text: "ScarlettServer v0.2.0 100% original: ScarlettUdpRelay nativo, PlayerDatabase (stats) y cola de comandos Admin" },
-          { done: true, text: "Moderación completa en el Host (Kick, Ban temporal/perm/IP, Desbanear) y gestor de server-mods/ SHA-256" }
+          { done: true, text: "Moderación completa en el Host (Kick, Ban temporal/perm/IP, Desbanear) y gestor de server-mods/ SHA-256" },
+          { done: true, text: "Fix arranque MainWindow/ConfigStore (TargetInvocationException) y liberación limpia del Mutex único" }
+        ]
+      },
+      {
+        id: 9,
+        status: "done",
+        badge: "Completada",
+        version: "v0.9.0",
+        title: "Tanda 9 · Experiencia Pro, Guardados y Hardware",
+        tasks: [
+          { done: true, text: "Gestor de backups de partidas (saves/ y storage/) en .zip fechado con notas y restauración en 1 clic" },
+          { done: true, text: "Detección automática de GPU/VRAM con presets recomendados (8–12 GB vs 16+ GB) y selector de monitor + HDR DXGI (IDXGIOutput6)" },
+          { done: true, text: "Editor completo de menu_style.ini y Perfiles de Mods (Modpacks) intercambiables por servidor" },
+          { done: true, text: "Telemetría en vivo en barra de estado (FPS, ms/frame, draws del título de ventana y contador de horas jugadas)" }
+        ]
+      },
+      {
+        id: 10,
+        status: "next",
+        badge: "Siguiente",
+        version: "v0.10.0",
+        title: "Tanda 10 · Navegador Nivel FiveM y Funciones Sociales",
+        tasks: [
+          { done: false, text: "Sondeo concurrente rápido (SemaphoreSlim), ordenación por Ping / Jugadores / Favoritos y filtros por región o etiquetas" },
+          { done: false, text: "Historial de servidores recientes y tarjeta de reconexión rápida ('Último servidor') en Inicio" },
+          { done: false, text: "Banners del servidor, pantalla de aceptación de reglas, enlaces Discord/Web y Discord Rich Presence opcional" },
+          { done: false, text: "Verificación SHA-256 pre-conexión de mods del servidor con actualización automática y barra de progreso" }
+        ]
+      },
+      {
+        id: 11,
+        status: "planned",
+        badge: "Planificada",
+        version: "v0.11.0",
+        title: "Tanda 11 · Plugin Nativo ScarlettNet y Arranque Directo",
+        tasks: [
+          { done: false, text: "Plugin nativo propio en C++ (ScarlettNet.asi, 100% clean-room sin depender de VISE ni mods de terceros) para /api/commands/poll y /api/player/sync" },
+          { done: false, text: "Flujo unificado 'Conectar y Jugar': verifica mods requeridos, autentica sesión, activa modpack y lanza el runner" },
+          { done: false, text: "Notificaciones en vivo de anuncios globales, kicks y reconexión automática tras reinicios del servidor" }
+        ]
+      },
+      {
+        id: 12,
+        status: "planned",
+        badge: "Planificada",
+        version: "v1.0.0",
+        title: "Tanda 12 · Pulido Final, Suite Tests CI y Distribución",
+        tasks: [
+          { done: false, text: "Suite dotnet test en GitHub Actions (runner falso LARP_*, round-trip INI, anti zip-slip, DPAPI y paridad i18n)" },
+          { done: false, text: "Personalización visual avanzada: opacidad del fondo, acentos cromáticos configurables y backdrop personalizado" },
+          { done: false, text: "Publicación win-x64 self-contained single-file, instalador ligero opcional y guía de usuario final" }
         ]
       }
     ];
 
     const cardsEl = document.getElementById("cards");
     let currentFilter = "all";
+
+    function updateSummaryAndFilters() {
+      const counts = {
+        all: PHASES.length,
+        done: PHASES.filter(p => p.status === "done").length,
+        next: PHASES.filter(p => p.status === "next").length,
+        planned: PHASES.filter(p => p.status === "planned").length
+      };
+      const pct = counts.all > 0 ? Math.round((counts.done / counts.all) * 100) : 0;
+      document.getElementById("pctLabel").textContent = `${pct}% (${counts.done} / ${counts.all} Tandas)`;
+      document.getElementById("pctFill").style.width = `${pct}%`;
+
+      const labels = {
+        all: `Todas (${counts.all})`,
+        done: `Completadas (${counts.done})`,
+        next: `Siguiente (${counts.next})`,
+        planned: `Planificadas (${counts.planned})`
+      };
+      document.querySelectorAll("[data-filter]").forEach(btn => {
+        const key = btn.dataset.filter;
+        if (labels[key]) btn.textContent = labels[key];
+      });
+    }
 
     function renderCards() {
       cardsEl.innerHTML = "";
@@ -323,7 +398,8 @@
         document.querySelectorAll("[data-filter]").forEach(b => b.classList.remove("active"));
         btn.classList.add("active");
         currentFilter = btn.dataset.filter;
-        renderCards();
+        updateSummaryAndFilters();
+    renderCards();
       });
     });
 
@@ -358,6 +434,7 @@
       }
     });
 
+    updateSummaryAndFilters();
     renderCards();
   </script>
 </body>

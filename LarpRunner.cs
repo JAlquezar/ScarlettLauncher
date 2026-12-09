@@ -42,6 +42,18 @@ public sealed class LarpRunner : IDisposable
     public RunnerExitInfo? LastExit { get; private set; }
     public int? ExitCode => LastExit?.ExitCode;
 
+    public int? ProcessId
+    {
+        get
+        {
+            lock (_gate)
+            {
+                try { return _process is { HasExited: false } p ? p.Id : null; }
+                catch { return null; }
+            }
+        }
+    }
+
     public void Start(AppConfig config, string gameExe, bool preload = false) =>
         Start(config, RunnerCatalog.BuiltInRunners()[0], gameExe, preload);
 

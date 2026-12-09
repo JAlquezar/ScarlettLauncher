@@ -25,6 +25,14 @@ public sealed class FavoriteServerEntry
     public int LastLevel { get; set; } = 1;
 }
 
+public sealed class ModpackProfile
+{
+    public string Id { get; set; } = "";
+    public string Name { get; set; } = "";
+    public string LinkedServerAddress { get; set; } = "";
+    public List<string> EnabledModIds { get; set; } = new();
+}
+
 /// <summary>Persisted launcher state. Saved as JSON in %LOCALAPPDATA%\ScarlettLauncher\config.json.</summary>
 public sealed class AppConfig
 {
@@ -54,6 +62,9 @@ public sealed class AppConfig
     public UserProfile Profile { get; set; } = new();
     public List<FavoriteServerEntry> FavoriteServers { get; set; } = new();
     public List<ServerEndpoint> SavedServers { get; set; } = new();
+    public string TargetMonitorDevice { get; set; } = "";
+    public long TotalPlaySeconds { get; set; }
+    public List<ModpackProfile> Modpacks { get; set; } = new();
 }
 
 public static class ConfigStore
@@ -86,6 +97,7 @@ public static class ConfigStore
         config.CustomRunners ??= new List<RunnerProfile>();
         config.SavedServers ??= new List<ServerEndpoint>();
         config.FavoriteServers ??= new List<FavoriteServerEntry>();
+        config.Modpacks ??= new List<ModpackProfile>();
         config.Profile ??= new UserProfile();
 
         if (string.IsNullOrWhiteSpace(config.Profile.PlayerId))

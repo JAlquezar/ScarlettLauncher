@@ -40,12 +40,13 @@ public partial class MainWindow
 
     private void OnModsSubTab(object sender, RoutedEventArgs e)
     {
-        if (PanelModsInstalled is null || PanelModsCatalog is null)
+        if (PanelModsInstalled is null || PanelModsCatalog is null || PanelModsPacks is null)
             return;
 
-        bool installedTab = TabModsInstalled.IsChecked == true;
-        PanelModsInstalled.Visibility = installedTab ? Visibility.Visible : Visibility.Collapsed;
-        PanelModsCatalog.Visibility = installedTab ? Visibility.Collapsed : Visibility.Visible;
+        PanelModsInstalled.Visibility = TabModsInstalled.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+        PanelModsCatalog.Visibility = TabModsCatalog.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+        PanelModsPacks.Visibility = TabModsPacks.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+        if (TabModsPacks.IsChecked == true) RenderModpacks();
     }
 
     private void RenderModsViews()
@@ -76,6 +77,7 @@ public partial class MainWindow
             installedById.TryGetValue(entry.Id, out InstalledModRecord? existing);
             ListCatalogModCards.Children.Add(BuildCatalogModCard(entry, existing));
         }
+        RenderModpacks();
     }
 
     private Border BuildInstalledModCard(InstalledModRecord mod, RunnerProfile active)
