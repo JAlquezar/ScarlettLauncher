@@ -308,7 +308,7 @@ public partial class MainWindow
     {
         int modCount = ModManager.LoadAllMods(ActiveRunner, _config).Count;
         string summary = DiagnosticsTools.BuildSystemSummary(_config, ActiveRunner, modCount, _runner.LastExit);
-        Clipboard.SetText(summary);
+        TrySetClipboardText(summary);
         TxtDiagResult.Visibility = Visibility.Visible;
         TxtDiagResult.Text = "Resumen del sistema copiado al portapapeles.";
         SetStatus("Resumen copiado al portapapeles");

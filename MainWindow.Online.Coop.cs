@@ -233,7 +233,7 @@ public partial class MainWindow
         string addr = TxtCoopRelayAddr.Text.Trim();
         if (!string.IsNullOrEmpty(addr))
         {
-            Clipboard.SetText(addr);
+            TrySetClipboardText(addr);
             SetStatus($"Copiado: {addr}");
         }
     }

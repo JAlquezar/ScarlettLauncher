@@ -144,6 +144,23 @@ public partial class MainWindow : Window
 
     private void SetStatus(string text) => TxtStatus.Text = text;
 
+    private static bool TrySetClipboardText(string text)
+    {
+        for (int attempt = 0; attempt < 3; attempt++)
+        {
+            try
+            {
+                Clipboard.SetDataObject(text, false);
+                return true;
+            }
+            catch (System.Runtime.InteropServices.ExternalException)
+            {
+                Thread.Sleep(30);
+            }
+        }
+        return false;
+    }
+
     private void AppendLog(string line)
     {
         _recentLines.Add(line);

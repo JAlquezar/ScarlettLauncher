@@ -223,7 +223,7 @@ public partial class MainWindow
                 MenyooCoopHelper.SaveRelaySettings(MenyooCoopHelper.MenyooConfigPath(ActiveRunner, _config), _config.Profile.Nickname, res.RelayAddress);
             }
 
-            if (!string.IsNullOrWhiteSpace(res.RoomCode)) Clipboard.SetText(res.RoomCode);
+            if (!string.IsNullOrWhiteSpace(res.RoomCode)) TrySetClipboardText(res.RoomCode);
             string statsLine = res.Stats is not null ? $"Nv.{res.Stats.Level} · ${res.Stats.Money:N0} (Banco ${res.Stats.Bank:N0})" : "—";
             string summary = I18n.F("str.online.connected_body_fmt", res.ServerName, res.TransportMode ?? "native-udp",
                 res.RelayAddress, string.IsNullOrWhiteSpace(res.RoomCode) ? "—" : res.RoomCode,
