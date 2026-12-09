@@ -106,7 +106,14 @@ public:
     }
 
     bool IsInstalled() const { return installed_; }
-    DWORD ConsumeExceptionCode() { return lastException_.exchange(0); }
+
+    bool ConsumeException(DWORD& outCode, uintptr_t& outRva) {
+        DWORD code = lastException_.exchange(0);
+        if (code == 0) return false;
+        outCode = code;
+        outRva = lastExceptionRva_.exchange(0);
+        return true;
+    }
 
 private:
     static bool IsRunnableScriptContext(void* a1) {
@@ -130,12 +137,22 @@ private:
         std::memcpy(dst + 6, &addr, sizeof(addr));
     }
 
-    static bool TryRunGuarded(uintptr_t base, TickCallbackFn cb, DWORD& outExcCode) {
+    static DWORD CaptureExceptionRva(EXCEPTION_POINTERS* ep, uintptr_t base, DWORD& outCode, uintptr_t& outRva) {
+        outCode = (ep && ep->ExceptionRecord) ? ep->ExceptionRecord->ExceptionCode : 0;
+        uintptr_t addr = (ep && ep->ExceptionRecord)
+            ? reinterpret_cast<uintptr_t>(ep->ExceptionRecord->ExceptionAddress)
+            : 0;
+        outRva = (addr >= base) ? (addr - base) : addr;
+        return EXCEPTION_EXECUTE_HANDLER;
+    }
+
+    static bool TryRunGuarded(uintptr_t base, TickCallbackFn cb, DWORD& outExcCode, uintptr_t& outExcRva) {
         outExcCode = 0;
+        outExcRva = 0;
         __try {
             cb(base);
             return true;
-        } __except (outExcCode = GetExceptionCode(), EXCEPTION_EXECUTE_HANDLER) {
+        } __except (CaptureExceptionRva(GetExceptionInformation(), base, outExcCode, outExcRva)) {
             return false;
         }
     }
@@ -143,18 +160,21 @@ private:
     static void __fastcall Detour(void* a1, void* a2, void* a3, void* a4) {
         thread_local bool inDetour = false;
         ScriptTickHook* self = s_instance_;
-        const bool canRunBridge = !inDetour && self && self->callback_ && self->installed_ && IsRunnableScriptContext(a1);
+        if (!inDetour && self && !self->faulted_.load() && self->callback_ && self->installed_ &&
+            IsRunnableScriptContext(a1) && abi::GetCurrentScriptHandler(self->gameBase_) != nullptr) {
+            inDetour = true;
+            DWORD excCode = 0;
+            uintptr_t excRva = 0;
+            if (!TryRunGuarded(self->gameBase_, self->callback_, excCode, excRva) && excCode != 0) {
+                self->lastExceptionRva_.store(excRva);
+                self->lastException_.store(excCode);
+                self->faulted_.store(true);
+            }
+            inDetour = false;
+        }
         if (self && self->gameBase_) {
             auto nextFn = reinterpret_cast<ScriptTickFn>(self->gameBase_ + abi::kRvaScriptTick);
             nextFn(a1, a2, a3, a4);
-        }
-        if (canRunBridge) {
-            inDetour = true;
-            DWORD excCode = 0;
-            if (!TryRunGuarded(self->gameBase_, self->callback_, excCode) && excCode != 0) {
-                self->lastException_.store(excCode);
-            }
-            inDetour = false;
         }
     }
 
@@ -164,7 +184,9 @@ private:
     uint8_t saved_[kThunkBytes]{};
     TickCallbackFn callback_ = nullptr;
     bool installed_ = false;
+    std::atomic<bool> faulted_{false};
     std::atomic<DWORD> lastException_{0};
+    std::atomic<uintptr_t> lastExceptionRva_{0};
 };
 
 }  // namespace scarlett::hook

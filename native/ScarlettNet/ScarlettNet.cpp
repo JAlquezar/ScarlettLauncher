@@ -341,7 +341,9 @@ void OnGameTick(uintptr_t base) {
 
     if (env.dirty) {
         scarlett::abi::SetClockTime(base, env.hour, env.minute, 0);
-        scarlett::abi::PauseClock(base, env.timeScale == 0);
+        if (env.timeScale == 0) {
+            scarlett::abi::PauseClock(base, true);
+        }
         scarlett::abi::SetWeatherType(base, env.weather.c_str());
     }
 
@@ -446,7 +448,7 @@ void MaybeQueueCommandTeleport(const std::string& body) {
 
 DWORD WINAPI WorkerThread(LPVOID) {
     std::wstring modDir = ResolveModsDirectory();
-    LogLine(modDir, "ScarlettNet.asi v2.1.2 loaded (thunk-chained 3D remote peer bridge)");
+    LogLine(modDir, "ScarlettNet.asi v2.1.3 loaded (thunk-chained 3D remote peer bridge)");
 
     WSADATA wsa{};
     bool wsaReady = (WSAStartup(MAKEWORD(2, 2), &wsa) == 0);
@@ -469,10 +471,16 @@ DWORD WINAPI WorkerThread(LPVOID) {
         }
 
         modDir = ResolveModsDirectory();
-        if (DWORD exc = g_tickHook.ConsumeExceptionCode(); exc != 0) {
-            char excBuf[64];
-            std::snprintf(excBuf, sizeof(excBuf), "TickHook SEH caught exception: 0x%08lX", exc);
-            LogLine(modDir, excBuf);
+        {
+            DWORD exc = 0;
+            uintptr_t excRva = 0;
+            if (g_tickHook.ConsumeException(exc, excRva)) {
+                char excBuf[128];
+                std::snprintf(excBuf, sizeof(excBuf),
+                    "TickHook SEH caught exception: 0x%08lX at rva=0x%llX (bridge disarmed)",
+                    exc, static_cast<unsigned long long>(excRva));
+                LogLine(modDir, excBuf);
+            }
         }
         if (g_sawFirstTick.load() && !g_loggedFirstTick.exchange(true)) {
             LogLine(modDir, "First script_tick observed");
@@ -516,7 +524,11 @@ DWORD WINAPI WorkerThread(LPVOID) {
                     static_cast<unsigned long long>(snap.vehicleModel));
                 SendUdpPacket(udpSock, cfg.relayAddress, syncBuf);
                 if (!g_loggedFirstSync.exchange(true)) {
-                    LogLine(modDir, "First local telemetry sent");
+                    char firstBuf[128];
+                    std::snprintf(firstBuf, sizeof(firstBuf),
+                        "First local telemetry sent: X=%.2f, Y=%.2f, Z=%.2f",
+                        snap.x, snap.y, snap.z);
+                    LogLine(modDir, firstBuf);
                 }
             }
             DrainUdpInbox(udpSock);
@@ -561,7 +573,7 @@ DWORD WINAPI WorkerThread(LPVOID) {
     g_tickHook.Uninstall();
     if (udpSock != INVALID_SOCKET) closesocket(udpSock);
     if (wsaReady) WSACleanup();
-    LogLine(modDir, "ScarlettNet.asi v2.1.2 unloaded cleanly.");
+    LogLine(modDir, "ScarlettNet.asi v2.1.3 unloaded cleanly.");
     return 0;
 }
 

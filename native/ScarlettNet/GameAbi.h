@@ -8,13 +8,14 @@
 namespace scarlett::abi {
 
 // Verified RVAs relative to game_scarlett_master.exe base (Build 1.0.2.1)
-constexpr uintptr_t kPreferredBase          = 0x140000000ULL;
-constexpr uintptr_t kRvaScriptTickCallSite  = 0x03DE204FULL;
-constexpr uintptr_t kRvaScriptTickThunk     = 0x03DE2540ULL;
-constexpr uintptr_t kRvaScriptTick          = 0x03DE2550ULL;
-constexpr uintptr_t kRvaLoadingScreenActive = 0x07453ED0ULL;
-constexpr uintptr_t kRvaSysPause            = 0x07446278ULL;
-constexpr uintptr_t kRvaLocalPlayer         = 0x0AB56E38ULL;
+constexpr uintptr_t kPreferredBase             = 0x140000000ULL;
+constexpr uintptr_t kRvaGetCurrentScriptHandler = 0x00A54D90ULL;
+constexpr uintptr_t kRvaScriptTickCallSite     = 0x03DE204FULL;
+constexpr uintptr_t kRvaScriptTickThunk        = 0x03DE2540ULL;
+constexpr uintptr_t kRvaScriptTick             = 0x03DE2550ULL;
+constexpr uintptr_t kRvaLoadingScreenActive    = 0x07453ED0ULL;
+constexpr uintptr_t kRvaSysPause               = 0x07446278ULL;
+constexpr uintptr_t kRvaLocalPlayer            = 0x0AB56E38ULL;
 
 // Verified RAGE 9 native handler RVAs (Build 1.0.2.1)
 constexpr uintptr_t kNatPlayerPedId          = 0x04504480ULL; // -> h (16B)
@@ -107,6 +108,12 @@ inline void InvokeNative(uintptr_t base, uintptr_t rva, uint64_t* args, int32_t 
     ctx.pad = 0;
     auto fn = reinterpret_cast<NativeHandlerFn>(base + rva);
     fn(&ctx);
+}
+
+inline void* GetCurrentScriptHandler(uintptr_t base) {
+    if (!base) return nullptr;
+    auto fn = reinterpret_cast<void*(__fastcall*)()>(base + kRvaGetCurrentScriptHandler);
+    return fn();
 }
 
 inline bool IsLoadingScreenActive(uintptr_t base) {
@@ -358,6 +365,7 @@ inline void SetClockTime(uintptr_t base, int hour, int minute, int second) {
 }
 
 inline void PauseClock(uintptr_t base, bool paused) {
+    if (!GetCurrentScriptHandler(base)) return;
     uint64_t args[2] = {paused ? 1ULL : 0ULL, 0ULL};
     InvokeNative(base, kNatPauseClock, args, 1, nullptr);
 }
