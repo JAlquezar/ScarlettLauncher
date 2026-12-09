@@ -1,4 +1,5 @@
 using System.IO;
+using System.Security.Cryptography;
 using System.Text.Json;
 
 namespace ScarlettLauncher.Services;
@@ -80,11 +81,27 @@ public static class ScarlettNetBridge
         if (!string.IsNullOrEmpty(dir))
             Directory.CreateDirectory(dir);
 
-        var srcInfo = new FileInfo(bundled);
-        bool copyNeeded = !File.Exists(target) || new FileInfo(target).Length != srcInfo.Length;
+        bool copyNeeded = !File.Exists(target) || !FilesMatchSha256(bundled, target);
         if (copyNeeded)
             File.Copy(bundled, target, overwrite: true);
 
         return (true, copyNeeded ? "ScarlettNet.asi deployed" : "ScarlettNet.asi active");
+    }
+
+    private static bool FilesMatchSha256(string pathA, string pathB)
+    {
+        try
+        {
+            if (new FileInfo(pathA).Length != new FileInfo(pathB).Length)
+                return false;
+
+            byte[] hashA = SHA256.HashData(File.ReadAllBytes(pathA));
+            byte[] hashB = SHA256.HashData(File.ReadAllBytes(pathB));
+            return hashA.AsSpan().SequenceEqual(hashB);
+        }
+        catch
+        {
+            return false;
+        }
     }
 }
