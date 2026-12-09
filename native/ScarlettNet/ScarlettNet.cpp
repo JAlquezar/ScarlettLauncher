@@ -498,7 +498,7 @@ void MaybeQueueCommandTeleport(const std::string& body) {
 
 DWORD WINAPI WorkerThread(LPVOID) {
     std::wstring modDir = ResolveModsDirectory();
-    LogLine(modDir, "ScarlettNet.asi v2.1.4 loaded (GC-safe Task<Ped> 3D remote peer bridge)");
+    LogLine(modDir, "ScarlettNet.asi v2.1.5 loaded (GC-safe leaf Task<Ped> 3D remote peer bridge)");
 
     WSADATA wsa{};
     bool wsaReady = (WSAStartup(MAKEWORD(2, 2), &wsa) == 0);
@@ -556,11 +556,11 @@ DWORD WINAPI WorkerThread(LPVOID) {
                     std::lock_guard<std::mutex> lock(g_stateMutex);
                     diag = g_lastScanDiag;
                 }
-                char diagBuf[256];
+                char diagBuf[320];
                 std::snprintf(
                     diagBuf,
                     sizeof(diagBuf),
-                    "Task<Ped> scan summary (none matched yet): total=%u kinds=[%u,%u,%u,%u,%u,%u,%u,%u]",
+                    "Task<Ped> scan summary (none matched yet): total=%u kinds=[%u,%u,%u,%u,%u,%u,%u,%u] sample(gc=0x%llX, pay=0x%X, al=%u, pad=%u)",
                     diag.totalTypesScanned,
                     diag.kindCounts[0],
                     diag.kindCounts[1],
@@ -569,7 +569,11 @@ DWORD WINAPI WorkerThread(LPVOID) {
                     diag.kindCounts[4],
                     diag.kindCounts[5],
                     diag.kindCounts[6],
-                    diag.kindCounts[7]);
+                    diag.kindCounts[7],
+                    static_cast<unsigned long long>(diag.sampleGcWord),
+                    static_cast<unsigned int>(diag.samplePayload),
+                    static_cast<unsigned int>(diag.sampleAlign),
+                    static_cast<unsigned int>(diag.samplePad));
                 LogLine(modDir, diagBuf);
             }
         }
@@ -658,7 +662,7 @@ DWORD WINAPI WorkerThread(LPVOID) {
     g_tickHook.Uninstall();
     if (udpSock != INVALID_SOCKET) closesocket(udpSock);
     if (wsaReady) WSACleanup();
-    LogLine(modDir, "ScarlettNet.asi v2.1.4 unloaded cleanly.");
+    LogLine(modDir, "ScarlettNet.asi v2.1.5 unloaded cleanly.");
     return 0;
 }
 

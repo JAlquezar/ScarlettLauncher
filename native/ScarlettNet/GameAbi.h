@@ -152,6 +152,10 @@ struct PedTaskTypeInfo {
     uint64_t gcSpan = 0;
     uint32_t totalTypesScanned = 0;
     uint32_t kindCounts[8]{};
+    uint64_t sampleGcWord = 0;
+    uint16_t samplePayload = 0;
+    uint8_t  sampleAlign = 0;
+    uint8_t  samplePad = 0;
 };
 
 inline uint64_t ComputeGcSpanAligned(uint64_t gcWord) {
@@ -177,6 +181,7 @@ inline int32_t FindPedTaskTypeId(void* scrProgram, PedTaskTypeInfo& outInfo) {
     const auto* ranges = *reinterpret_cast<const uint8_t* const*>(prog + 0x148);
     if (!ranges || rangeCount == 0 || rangeCount > 4096U) return -1;
 
+    PedTaskTypeInfo bestExactAligned{};
     PedTaskTypeInfo bestExact{};
     PedTaskTypeInfo bestFallback{};
 
@@ -203,11 +208,17 @@ inline int32_t FindPedTaskTypeId(void* scrProgram, PedTaskTypeInfo& outInfo) {
             ++outInfo.kindCounts[kind];
 
             if (*reinterpret_cast<const int32_t*>(t + 0x6C) < 0) continue;
-            if (kind != 6U) continue;
+            if (kind != 1U) continue;  // Verified RAGE 9 leaf / zero interior GC pointers kind (0x143E0E07C)
 
             const uint16_t payloadSize = *reinterpret_cast<const uint16_t*>(t + 0x70);
             const uint8_t alignShift = *reinterpret_cast<const uint8_t*>(t + 0x72);
             const uint8_t pad = *reinterpret_cast<const uint8_t*>(t + 0x73);
+            if (payloadSize >= 16U && outInfo.sampleGcWord == 0) {
+                outInfo.sampleGcWord = gcWord;
+                outInfo.samplePayload = payloadSize;
+                outInfo.sampleAlign = alignShift;
+                outInfo.samplePad = pad;
+            }
             if (alignShift > 4U) continue;
 
             const uint32_t headerPad = (alignShift == 3U) ? 16U : (1U << alignShift);
@@ -227,15 +238,19 @@ inline int32_t FindPedTaskTypeId(void* scrProgram, PedTaskTypeInfo& outInfo) {
             cand.pad = pad;
             cand.gcSpan = gcSpan;
 
-            if (capacity == 16U && bestExact.typeId < 0) {
+            if (capacity == 16U && (alignShift == 3U || alignShift == 4U) && bestExactAligned.typeId < 0) {
+                bestExactAligned = cand;
+            } else if (capacity == 16U && bestExact.typeId < 0) {
                 bestExact = cand;
-            } else if (bestFallback.typeId < 0) {
+            } else if (capacity >= 16U && payloadSize <= 128U && bestFallback.typeId < 0) {
                 bestFallback = cand;
             }
         }
     }
 
-    const PedTaskTypeInfo& chosen = (bestExact.typeId >= 0) ? bestExact : bestFallback;
+    const PedTaskTypeInfo& chosen = (bestExactAligned.typeId >= 0)
+        ? bestExactAligned
+        : (bestExact.typeId >= 0 ? bestExact : bestFallback);
     if (chosen.typeId >= 0) {
         outInfo.typeId = chosen.typeId;
         outInfo.typeHash = chosen.typeHash;

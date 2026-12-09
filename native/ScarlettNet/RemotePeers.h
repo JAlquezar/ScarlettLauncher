@@ -6,6 +6,7 @@
 
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
 #include <map>
 #include <mutex>
 #include <string>
@@ -174,8 +175,15 @@ private:
             peer.spawnZ = peer.targetZ;
             peer.spawnReqMs = nowMs;
             peer.stage = SpawnStage::WaitingSpawn;
-            pendingLogs_.push_back(
-                "Queued 3D ped spawn for " + peer.id + " (typeId=" + std::to_string(pedTaskTypeId) + ")");
+            char hexBuf[192];
+            std::snprintf(
+                hexBuf,
+                sizeof(hexBuf),
+                "Queued 3D ped spawn for %s (typeId=%d, async=0x%llX)",
+                peer.id.c_str(),
+                pedTaskTypeId,
+                static_cast<unsigned long long>(asyncReq));
+            pendingLogs_.push_back(hexBuf);
             return;
         }
 
@@ -199,6 +207,7 @@ private:
             if (nowMs - peer.spawnReqMs > 4000) {
                 peer.stage = SpawnStage::Idle;
                 peer.nextRetryMs = nowMs + 3000;
+                pendingLogs_.push_back("3D ped spawn timeout for " + peer.id + " (retrying)");
             }
             return;
         }
