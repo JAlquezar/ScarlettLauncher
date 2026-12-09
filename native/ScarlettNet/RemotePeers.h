@@ -82,13 +82,22 @@ public:
         it->second.lastPacketMs = nowMs;
     }
 
+    bool HasPendingSpawns() {
+        std::lock_guard<std::mutex> lock(mu_);
+        for (const auto& kv : peers_) {
+            if (kv.second.stage == SpawnStage::Idle) return true;
+        }
+        return false;
+    }
+
     // Executes strictly on the RAGE 9 script thread (inside SEH RunGuarded).
     void Tick(
         uintptr_t base,
         scarlett::abi::NativeHandle localPed,
         scarlett::abi::Vec3 localPos,
         uint64_t fallbackPedModel64,
-        ULONGLONG nowMs) {
+        ULONGLONG nowMs,
+        int32_t pedTaskTypeId) {
         std::lock_guard<std::mutex> lock(mu_);
 
         for (auto it = peers_.begin(); it != peers_.end();) {
@@ -102,7 +111,7 @@ public:
                 continue;
             }
 
-            TickSinglePeer(base, localPed, localPos, fallbackPedModel64, nowMs, peer);
+            TickSinglePeer(base, localPed, localPos, fallbackPedModel64, nowMs, pedTaskTypeId, peer);
             ++it;
         }
     }
@@ -141,11 +150,13 @@ private:
         scarlett::abi::Vec3 localPos,
         uint64_t model64,
         ULONGLONG nowMs,
+        int32_t pedTaskTypeId,
         RemotePeer& peer) {
         if (peer.stage == SpawnStage::Idle) {
             float dx = peer.targetX - localPos.x;
             float dy = peer.targetY - localPos.y;
-            if (model64 == 0 || nowMs < peer.nextRetryMs || (dx * dx + dy * dy) > (kSpawnRangeMeters * kSpawnRangeMeters)) {
+            if (pedTaskTypeId < 0 || model64 == 0 || nowMs < peer.nextRetryMs ||
+                (dx * dx + dy * dy) > (kSpawnRangeMeters * kSpawnRangeMeters)) {
                 return;
             }
             scarlett::abi::RequestModel64(base, model64);
@@ -153,7 +164,7 @@ private:
                 return;
             }
             uint64_t asyncReq = scarlett::abi::CreatePedOutfitAsync(
-                base, model64, peer.targetX, peer.targetY, peer.targetZ, peer.targetHeadingRad);
+                base, model64, peer.targetX, peer.targetY, peer.targetZ, peer.targetHeadingRad, pedTaskTypeId);
             if (asyncReq == 0) {
                 peer.nextRetryMs = nowMs + 2000;
                 return;
@@ -163,6 +174,8 @@ private:
             peer.spawnZ = peer.targetZ;
             peer.spawnReqMs = nowMs;
             peer.stage = SpawnStage::WaitingSpawn;
+            pendingLogs_.push_back(
+                "Queued 3D ped spawn for " + peer.id + " (typeId=" + std::to_string(pedTaskTypeId) + ")");
             return;
         }
 

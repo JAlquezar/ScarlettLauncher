@@ -10,7 +10,7 @@
 
 namespace scarlett::hook {
 
-using TickCallbackFn = void (*)(uintptr_t gameBase);
+using TickCallbackFn = void (*)(uintptr_t gameBase, void* scrVmContext);
 using ScriptTickFn = void(__fastcall*)(void* a1, void* a2, void* a3, void* a4);
 
 constexpr size_t kThunkBytes = 16;
@@ -146,11 +146,16 @@ private:
         return EXCEPTION_EXECUTE_HANDLER;
     }
 
-    static bool TryRunGuarded(uintptr_t base, TickCallbackFn cb, DWORD& outExcCode, uintptr_t& outExcRva) {
+    static bool TryRunGuarded(
+        uintptr_t base,
+        void* scrVmContext,
+        TickCallbackFn cb,
+        DWORD& outExcCode,
+        uintptr_t& outExcRva) {
         outExcCode = 0;
         outExcRva = 0;
         __try {
-            cb(base);
+            cb(base, scrVmContext);
             return true;
         } __except (CaptureExceptionRva(GetExceptionInformation(), base, outExcCode, outExcRva)) {
             return false;
@@ -165,7 +170,7 @@ private:
             inDetour = true;
             DWORD excCode = 0;
             uintptr_t excRva = 0;
-            if (!TryRunGuarded(self->gameBase_, self->callback_, excCode, excRva) && excCode != 0) {
+            if (!TryRunGuarded(self->gameBase_, a1, self->callback_, excCode, excRva) && excCode != 0) {
                 self->lastExceptionRva_.store(excRva);
                 self->lastException_.store(excCode);
                 self->faulted_.store(true);

@@ -73,6 +73,11 @@ std::atomic<bool> g_gameplayReady{false};
 std::atomic<bool> g_loggedGameplayReady{false};
 std::atomic<bool> g_loggedFirstSync{false};
 std::atomic<uintptr_t> g_gameBase{0};
+std::atomic<uintptr_t> g_pedTaskProgram{0};
+std::atomic<uintptr_t> g_lastScannedProgram{0};
+std::atomic<int32_t> g_pedTaskTypeId{-1};
+std::atomic<bool> g_hasPedTaskLog{false};
+std::atomic<bool> g_loggedPedTaskDiag{false};
 std::atomic<ULONGLONG> g_lastTickSampleMs{0};
 std::atomic<ULONGLONG> g_gameplayStableSinceMs{0};
 
@@ -84,6 +89,8 @@ std::string g_lastStatus = "ScarlettNet idle";
 
 std::mutex g_stateMutex;
 std::string g_localPlayerId;
+std::string g_pedTaskLogMsg;
+scarlett::abi::PedTaskTypeInfo g_lastScanDiag{};
 LocalSnapshot g_localState{};
 PendingWorldEnv g_pendingEnv{};
 PendingTeleport g_pendingTp{};
@@ -282,10 +289,52 @@ bool HttpGetUrl(const std::string& fullUrl, DWORD& outStatus, std::string& outBo
     return ok;
 }
 
-void OnGameTick(uintptr_t base) {
+void OnGameTick(uintptr_t base, void* scrVmContext) {
     if (!g_running.load() || !g_sessionActive.load()) return;
 
     g_sawFirstTick.store(true);
+
+    void* curProg = scarlett::abi::GetScriptProgram(scrVmContext);
+    const uintptr_t curProgAddr = reinterpret_cast<uintptr_t>(curProg);
+
+    if (curProg != nullptr && g_pedTaskTypeId.load() < 0 && g_lastScannedProgram.load() != curProgAddr) {
+        g_lastScannedProgram.store(curProgAddr);
+        scarlett::abi::PedTaskTypeInfo info{};
+        if (scarlett::abi::FindPedTaskTypeId(curProg, info) >= 0) {
+            char buf[256];
+            std::snprintf(
+                buf,
+                sizeof(buf),
+                "Resolved Task<Ped> typeId=%d on scrProgram=0x%llX (hash=0x%llX, kind=%u, payload=0x%X, align=%u, pad=%u, gcSpan=0x%llX)",
+                info.typeId,
+                static_cast<unsigned long long>(curProgAddr),
+                static_cast<unsigned long long>(info.typeHash),
+                info.kind,
+                static_cast<unsigned int>(info.payloadSize),
+                static_cast<unsigned int>(info.alignShift),
+                static_cast<unsigned int>(info.pad),
+                static_cast<unsigned long long>(info.gcSpan));
+            {
+                std::lock_guard<std::mutex> lock(g_stateMutex);
+                g_pedTaskLogMsg = buf;
+            }
+            g_pedTaskProgram.store(curProgAddr);
+            g_pedTaskTypeId.store(info.typeId);
+            g_hasPedTaskLog.store(true);
+        } else {
+            std::unique_lock<std::mutex> lock(g_stateMutex, std::try_to_lock);
+            if (lock.owns_lock() && info.totalTypesScanned > g_lastScanDiag.totalTypesScanned) {
+                g_lastScanDiag = info;
+            }
+        }
+    }
+
+    const int32_t cachedPedTaskId = g_pedTaskTypeId.load();
+    const uintptr_t cachedPedTaskProg = g_pedTaskProgram.load();
+    if (cachedPedTaskId >= 0 && curProgAddr != 0 && curProgAddr != cachedPedTaskProg &&
+        g_remotePeers.HasPendingSpawns()) {
+        return;  // Yield immediately without updating throttle so the matching scrProgram runs this frame.
+    }
 
     ULONGLONG now = GetTickCount64();
     ULONGLONG prev = g_lastTickSampleMs.load();
@@ -356,7 +405,8 @@ void OnGameTick(uintptr_t base) {
         if (veh.IsValid()) vehModel = scarlett::abi::GetEntityModel(base, veh);
     }
 
-    g_remotePeers.Tick(base, ped, pos, localPedModel, now);
+    const int32_t activePedTaskTypeId = (curProgAddr != 0 && curProgAddr == cachedPedTaskProg) ? cachedPedTaskId : -1;
+    g_remotePeers.Tick(base, ped, pos, localPedModel, now, activePedTaskTypeId);
 
     std::lock_guard<std::mutex> lock(g_stateMutex);
     g_localState = LocalSnapshot{true, pos.x, pos.y, pos.z, heading, vehModel};
@@ -448,7 +498,7 @@ void MaybeQueueCommandTeleport(const std::string& body) {
 
 DWORD WINAPI WorkerThread(LPVOID) {
     std::wstring modDir = ResolveModsDirectory();
-    LogLine(modDir, "ScarlettNet.asi v2.1.3 loaded (thunk-chained 3D remote peer bridge)");
+    LogLine(modDir, "ScarlettNet.asi v2.1.4 loaded (GC-safe Task<Ped> 3D remote peer bridge)");
 
     WSADATA wsa{};
     bool wsaReady = (WSAStartup(MAKEWORD(2, 2), &wsa) == 0);
@@ -487,6 +537,41 @@ DWORD WINAPI WorkerThread(LPVOID) {
         }
         if (g_gameplayReady.load() && !g_loggedGameplayReady.exchange(true)) {
             LogLine(modDir, "Gameplay faded in & ready (bridge armed)");
+        }
+        if (g_hasPedTaskLog.exchange(false)) {
+            std::string msg;
+            {
+                std::lock_guard<std::mutex> lock(g_stateMutex);
+                msg = g_pedTaskLogMsg;
+            }
+            if (!msg.empty()) {
+                LogLine(modDir, msg);
+            }
+        }
+        if (g_gameplayReady.load() && g_pedTaskTypeId.load() < 0 && g_remotePeers.HasPendingSpawns()) {
+            const ULONGLONG stableSince = g_gameplayStableSinceMs.load();
+            if (stableSince != 0 && (GetTickCount64() - stableSince) >= 6000 && !g_loggedPedTaskDiag.exchange(true)) {
+                scarlett::abi::PedTaskTypeInfo diag{};
+                {
+                    std::lock_guard<std::mutex> lock(g_stateMutex);
+                    diag = g_lastScanDiag;
+                }
+                char diagBuf[256];
+                std::snprintf(
+                    diagBuf,
+                    sizeof(diagBuf),
+                    "Task<Ped> scan summary (none matched yet): total=%u kinds=[%u,%u,%u,%u,%u,%u,%u,%u]",
+                    diag.totalTypesScanned,
+                    diag.kindCounts[0],
+                    diag.kindCounts[1],
+                    diag.kindCounts[2],
+                    diag.kindCounts[3],
+                    diag.kindCounts[4],
+                    diag.kindCounts[5],
+                    diag.kindCounts[6],
+                    diag.kindCounts[7]);
+                LogLine(modDir, diagBuf);
+            }
         }
 
         std::vector<std::string> peerLogs;
@@ -573,7 +658,7 @@ DWORD WINAPI WorkerThread(LPVOID) {
     g_tickHook.Uninstall();
     if (udpSock != INVALID_SOCKET) closesocket(udpSock);
     if (wsaReady) WSACleanup();
-    LogLine(modDir, "ScarlettNet.asi v2.1.3 unloaded cleanly.");
+    LogLine(modDir, "ScarlettNet.asi v2.1.4 unloaded cleanly.");
     return 0;
 }
 

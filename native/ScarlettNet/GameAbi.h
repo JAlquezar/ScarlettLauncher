@@ -9,7 +9,9 @@ namespace scarlett::abi {
 
 // Verified RVAs relative to game_scarlett_master.exe base (Build 1.0.2.1)
 constexpr uintptr_t kPreferredBase             = 0x140000000ULL;
-constexpr uintptr_t kRvaGetCurrentScriptHandler = 0x00A54D90ULL;
+constexpr uintptr_t kRvaLockScriptHeap           = 0x00671590ULL;
+constexpr uintptr_t kRvaUnlockScriptHeap         = 0x00671B00ULL;
+constexpr uintptr_t kRvaGetCurrentScriptHandler  = 0x00A54D90ULL;
 constexpr uintptr_t kRvaScriptTickCallSite     = 0x03DE204FULL;
 constexpr uintptr_t kRvaScriptTickThunk        = 0x03DE2540ULL;
 constexpr uintptr_t kRvaScriptTick             = 0x03DE2550ULL;
@@ -108,6 +110,142 @@ inline void InvokeNative(uintptr_t base, uintptr_t rva, uint64_t* args, int32_t 
     ctx.pad = 0;
     auto fn = reinterpret_cast<NativeHandlerFn>(base + rva);
     fn(&ctx);
+}
+
+inline void LockScriptHeap(uintptr_t base) {
+    if (!base) return;
+    auto fn = reinterpret_cast<void(__fastcall*)()>(base + kRvaLockScriptHeap);
+    fn();
+}
+
+inline void UnlockScriptHeap(uintptr_t base) {
+    if (!base) return;
+    auto fn = reinterpret_cast<void(__fastcall*)()>(base + kRvaUnlockScriptHeap);
+    fn();
+}
+
+inline void InvokeNativeWithScriptHeapLock(uintptr_t base, uintptr_t rva, uint64_t* args, int32_t argCount, uint64_t* ret) {
+    if (!base) return;
+    LockScriptHeap(base);
+    __try {
+        InvokeNative(base, rva, args, argCount, ret);
+    } __finally {
+        UnlockScriptHeap(base);
+    }
+}
+
+inline void* GetScriptProgram(void* scrVmContext) {
+    if (!scrVmContext) return nullptr;
+    void** vtbl = *reinterpret_cast<void***>(scrVmContext);
+    if (!vtbl || !vtbl[4]) return nullptr;
+    auto fn = reinterpret_cast<void*(__fastcall*)(void*)>(vtbl[4]);
+    return fn(scrVmContext);
+}
+
+struct PedTaskTypeInfo {
+    int32_t  typeId = -1;
+    uint64_t typeHash = 0;
+    uint32_t kind = 0;
+    uint16_t payloadSize = 0;
+    uint8_t  alignShift = 0;
+    uint8_t  pad = 0;
+    uint64_t gcSpan = 0;
+    uint32_t totalTypesScanned = 0;
+    uint32_t kindCounts[8]{};
+};
+
+inline uint64_t ComputeGcSpanAligned(uint64_t gcWord) {
+    const uint32_t kind = static_cast<uint32_t>(gcWord & 7ULL);
+    uint64_t raw = 0;
+    switch (kind) {
+        case 6: raw = (gcWord >> 3); break;
+        case 1: raw = ((gcWord >> 3) & 0x0FFFFFFFFFFFFFFFULL); break;
+        case 2: raw = (gcWord & 0x7FFFFFFFFFFFFFF8ULL); break;
+        case 3: raw = (gcWord & 0xFF8ULL); break;
+        case 4: raw = (gcWord & 0xFFF8ULL); break;
+        default: return 0;
+    }
+    return ((raw + 8ULL + 7ULL) & ~7ULL);
+}
+
+inline int32_t FindPedTaskTypeId(void* scrProgram, PedTaskTypeInfo& outInfo) {
+    outInfo = PedTaskTypeInfo{};
+    if (!scrProgram) return -1;
+
+    const auto* prog = reinterpret_cast<const uint8_t*>(scrProgram);
+    const uint32_t rangeCount = *reinterpret_cast<const uint32_t*>(prog + 0x144);
+    const auto* ranges = *reinterpret_cast<const uint8_t* const*>(prog + 0x148);
+    if (!ranges || rangeCount == 0 || rangeCount > 4096U) return -1;
+
+    PedTaskTypeInfo bestExact{};
+    PedTaskTypeInfo bestFallback{};
+
+    for (uint32_t r = 0; r < rangeCount; ++r) {
+        const uint8_t* entry = ranges + static_cast<size_t>(r) * 0x18U;
+        const auto* mod = *reinterpret_cast<const uint8_t* const*>(entry + 0x00);
+        const uint32_t baseId = *reinterpret_cast<const uint32_t*>(entry + 0x10);
+        const uint32_t endId = *reinterpret_cast<const uint32_t*>(entry + 0x14);
+        if (!mod || endId <= baseId) continue;
+
+        const uint32_t modTypeCount = *reinterpret_cast<const uint32_t*>(mod + 0x2C);
+        const auto* types = *reinterpret_cast<const uint8_t* const*>(mod + 0x30);
+        if (!types) continue;
+
+        uint32_t count = endId - baseId;
+        if (modTypeCount > 0 && modTypeCount < count) count = modTypeCount;
+        if (count > 65536U) count = 65536U;
+
+        for (uint32_t i = 0; i < count; ++i) {
+            const uint8_t* t = types + static_cast<size_t>(i) * 0x88U;
+            const uint64_t gcWord = *reinterpret_cast<const uint64_t*>(t + 0x08);
+            const uint32_t kind = static_cast<uint32_t>(gcWord & 7ULL);
+            ++outInfo.totalTypesScanned;
+            ++outInfo.kindCounts[kind];
+
+            if (*reinterpret_cast<const int32_t*>(t + 0x6C) < 0) continue;
+            if (kind != 6U) continue;
+
+            const uint16_t payloadSize = *reinterpret_cast<const uint16_t*>(t + 0x70);
+            const uint8_t alignShift = *reinterpret_cast<const uint8_t*>(t + 0x72);
+            const uint8_t pad = *reinterpret_cast<const uint8_t*>(t + 0x73);
+            if (alignShift > 4U) continue;
+
+            const uint32_t headerPad = (alignShift == 3U) ? 16U : (1U << alignShift);
+            if (payloadSize < static_cast<uint32_t>(pad) + headerPad + 16U) continue;
+
+            const uint64_t allocSizeAligned = (0x18ULL + payloadSize + 7ULL) & ~7ULL;
+            const uint64_t gcSpan = ComputeGcSpanAligned(gcWord);
+            if (gcSpan != allocSizeAligned) continue;
+
+            const uint32_t capacity = (static_cast<uint32_t>(payloadSize) - pad) - headerPad;
+            PedTaskTypeInfo cand{};
+            cand.typeId = static_cast<int32_t>(baseId + i);
+            cand.typeHash = *reinterpret_cast<const uint64_t*>(t + 0x10);
+            cand.kind = kind;
+            cand.payloadSize = payloadSize;
+            cand.alignShift = alignShift;
+            cand.pad = pad;
+            cand.gcSpan = gcSpan;
+
+            if (capacity == 16U && bestExact.typeId < 0) {
+                bestExact = cand;
+            } else if (bestFallback.typeId < 0) {
+                bestFallback = cand;
+            }
+        }
+    }
+
+    const PedTaskTypeInfo& chosen = (bestExact.typeId >= 0) ? bestExact : bestFallback;
+    if (chosen.typeId >= 0) {
+        outInfo.typeId = chosen.typeId;
+        outInfo.typeHash = chosen.typeHash;
+        outInfo.kind = chosen.kind;
+        outInfo.payloadSize = chosen.payloadSize;
+        outInfo.alignShift = chosen.alignShift;
+        outInfo.pad = chosen.pad;
+        outInfo.gcSpan = chosen.gcSpan;
+    }
+    return outInfo.typeId;
 }
 
 inline void* GetCurrentScriptHandler(uintptr_t base) {
@@ -252,8 +390,16 @@ inline bool HasModelLoaded64(uintptr_t base, uint64_t modelHash64) {
     return (ret[0] & 0xFFFFFFFFULL) != 0;
 }
 
-// 13-cell ABI: +0x30 unread slot MUST be 0, +0x60 scriptResourceId MUST be 0, heading in RADIANS.
-inline uint64_t CreatePedOutfitAsync(uintptr_t base, uint64_t modelHash64, float x, float y, float z, float headingRad) {
+// 13-cell ABI: +0x30 unread slot MUST be 0, +0x60 scriptTypeId is a verified Task<Ped> scrType index, heading in RADIANS.
+inline uint64_t CreatePedOutfitAsync(
+    uintptr_t base,
+    uint64_t modelHash64,
+    float x,
+    float y,
+    float z,
+    float headingRad,
+    int32_t pedTaskTypeId) {
+    if (pedTaskTypeId < 0) return 0;
     uint64_t args[13] = {
         modelHash64,
         static_cast<uint64_t>(FloatToU32(x)) | (static_cast<uint64_t>(FloatToU32(y)) << 32),
@@ -267,10 +413,10 @@ inline uint64_t CreatePedOutfitAsync(uintptr_t base, uint64_t modelHash64, float
         1ULL,  // +0x48 bApplyGroundHeightOffset
         0ULL,
         0ULL,
-        0ULL,  // +0x60 scriptResourceId = 0
+        static_cast<uint64_t>(static_cast<uint32_t>(pedTaskTypeId)),  // +0x60 scriptResourceId
     };
     uint64_t ret[4]{};
-    InvokeNative(base, kNatCreatePedOutfit, args, 13, ret);
+    InvokeNativeWithScriptHeapLock(base, kNatCreatePedOutfit, args, 13, ret);
     return ret[0];
 }
 
