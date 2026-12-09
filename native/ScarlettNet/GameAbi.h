@@ -1,0 +1,218 @@
+// SPDX-License-Identifier: Apache-2.0
+// Clean-room RAGE 9 / Build 1.0.2.1 ABI helpers for ScarlettNet.asi.
+#pragma once
+
+#include <cstdint>
+#include <cstring>
+
+namespace scarlett::abi {
+
+// Verified RVAs relative to game_scarlett_master.exe base (Build 1.0.2.1)
+constexpr uintptr_t kPreferredBase       = 0x140000000ULL;
+constexpr uintptr_t kRvaScriptTick       = 0x03DE2550ULL;
+constexpr uintptr_t kRvaUiFrontendActive = 0x09848C01ULL;
+constexpr uintptr_t kRvaUserPause        = 0x0ABBE2E0ULL;
+constexpr uintptr_t kRvaMenuPause        = 0x0ABBE2E1ULL;
+constexpr uintptr_t kRvaSysPause         = 0x07446278ULL;
+constexpr uintptr_t kRvaLocalPlayer      = 0x0AB56E38ULL;
+
+// Verified RAGE 9 native handler RVAs (Build 1.0.2.1)
+constexpr uintptr_t kNatPlayerPedId          = 0x04504480ULL; // -> h (16B)
+constexpr uintptr_t kNatGetEntityCoords      = 0x03C09D00ULL; // h, b -> v3
+constexpr uintptr_t kNatGetEntityHeading     = 0x03C09ED0ULL; // h -> f32
+constexpr uintptr_t kNatGetEntitySpeed       = 0x03C0A900ULL; // h -> f32
+constexpr uintptr_t kNatGetEntityModel       = 0x03C0A460ULL; // h -> u64
+constexpr uintptr_t kNatSetEntityCoordsNoOff = 0x03C136D0ULL; // h, v3, b, b, b, f32 ->
+constexpr uintptr_t kNatSetEntityHeading     = 0x03C13B80ULL; // h, f32 ->
+constexpr uintptr_t kNatIsPedInAnyVehicle    = 0x04BF5E90ULL; // h, b, b, b -> b
+constexpr uintptr_t kNatGetVehiclePedIsIn    = 0x04BF5050ULL; // h, b -> h
+constexpr uintptr_t kNatSetGamePaused        = 0x03E906E0ULL; // b ->
+constexpr uintptr_t kNatSetClockTime         = 0x03CD69A0ULL; // i32, i32, i32, b ->
+constexpr uintptr_t kNatPauseClock           = 0x03CD53C0ULL; // b ->
+constexpr uintptr_t kNatSetWeatherType       = 0x03E920D0ULL; // u32, b, b, b, f32, b, b ->
+
+struct RageNativeCallCtx {
+    uint64_t* args;
+    uint64_t* ret;
+    int32_t   argCount;
+    int32_t   pad;
+};
+
+struct NativeHandle {
+    uint64_t lo = 0;
+    uint64_t hi = 0;
+    bool IsValid() const { return lo != 0 || hi != 0; }
+};
+
+struct Vec3 {
+    float x = 0.0f;
+    float y = 0.0f;
+    float z = 0.0f;
+    float w = 0.0f;
+};
+
+using NativeHandlerFn = void(__fastcall*)(RageNativeCallCtx* ctx);
+
+inline uint32_t FloatToU32(float f) {
+    uint32_t bits = 0;
+    std::memcpy(&bits, &f, sizeof(bits));
+    return bits;
+}
+
+inline float U32ToFloat(uint64_t slot) {
+    uint32_t bits = static_cast<uint32_t>(slot & 0xFFFFFFFFULL);
+    float f = 0.0f;
+    std::memcpy(&f, &bits, sizeof(f));
+    return f;
+}
+
+inline uint32_t JoaatLower(const char* s) {
+    uint32_t h = 0;
+    if (!s) return 0;
+    for (; *s; ++s) {
+        char c = *s;
+        if (c >= 'A' && c <= 'Z') c = static_cast<char>(c + ('a' - 'A'));
+        h += static_cast<unsigned char>(c);
+        h += (h << 10);
+        h ^= (h >> 6);
+    }
+    h += (h << 3);
+    h ^= (h >> 11);
+    h += (h << 15);
+    return h;
+}
+
+inline void InvokeNative(uintptr_t base, uintptr_t rva, uint64_t* args, int32_t argCount, uint64_t* ret) {
+    uint64_t dummyArgs[2]{};
+    uint64_t dummyRet[4]{};
+    RageNativeCallCtx ctx{};
+    ctx.args = args ? args : dummyArgs;
+    ctx.ret = ret ? ret : dummyRet;
+    ctx.argCount = argCount;
+    ctx.pad = 0;
+    auto fn = reinterpret_cast<NativeHandlerFn>(base + rva);
+    fn(&ctx);
+}
+
+inline bool IsInGameplay(uintptr_t base) {
+    if (!base) return false;
+    uint8_t frontend = *reinterpret_cast<const volatile uint8_t*>(base + kRvaUiFrontendActive);
+    uint64_t localPlayer = *reinterpret_cast<const volatile uint64_t*>(base + kRvaLocalPlayer);
+    return frontend == 0 && localPlayer != 0;
+}
+
+inline bool IsPauseFlagSet(uintptr_t base) {
+    if (!base) return false;
+    uint8_t uPause = *reinterpret_cast<const volatile uint8_t*>(base + kRvaUserPause);
+    uint8_t mPause = *reinterpret_cast<const volatile uint8_t*>(base + kRvaMenuPause);
+    return uPause != 0 || mPause != 0;
+}
+
+inline void ClearPauseFlags(uintptr_t base) {
+    if (!base) return;
+    uint64_t args[2] = {0ULL, 0ULL};
+    InvokeNative(base, kNatSetGamePaused, args, 1, nullptr);
+    *reinterpret_cast<volatile uint8_t*>(base + kRvaUserPause) = 0;
+    *reinterpret_cast<volatile uint8_t*>(base + kRvaMenuPause) = 0;
+}
+
+inline NativeHandle GetLocalPlayerPed(uintptr_t base) {
+    uint64_t ret[4]{};
+    InvokeNative(base, kNatPlayerPedId, nullptr, 0, ret);
+    return NativeHandle{ret[0], ret[1]};
+}
+
+inline Vec3 GetEntityCoords(uintptr_t base, NativeHandle h, bool alive = true) {
+    uint64_t args[3] = {h.lo, h.hi, alive ? 1ULL : 0ULL};
+    uint64_t ret[4]{};
+    InvokeNative(base, kNatGetEntityCoords, args, 3, ret);
+    return Vec3{U32ToFloat(ret[0]), U32ToFloat(ret[0] >> 32), U32ToFloat(ret[1]), 0.0f};
+}
+
+inline float GetEntityHeading(uintptr_t base, NativeHandle h) {
+    uint64_t args[2] = {h.lo, h.hi};
+    uint64_t ret[4]{};
+    InvokeNative(base, kNatGetEntityHeading, args, 2, ret);
+    return U32ToFloat(ret[0]);
+}
+
+inline float GetEntitySpeed(uintptr_t base, NativeHandle h) {
+    uint64_t args[2] = {h.lo, h.hi};
+    uint64_t ret[4]{};
+    InvokeNative(base, kNatGetEntitySpeed, args, 2, ret);
+    return U32ToFloat(ret[0]);
+}
+
+inline uint64_t GetEntityModel(uintptr_t base, NativeHandle h) {
+    uint64_t args[2] = {h.lo, h.hi};
+    uint64_t ret[4]{};
+    InvokeNative(base, kNatGetEntityModel, args, 2, ret);
+    return ret[0];
+}
+
+inline bool IsPedInAnyVehicle(uintptr_t base, NativeHandle ped) {
+    uint64_t args[5] = {ped.lo, ped.hi, 0ULL, 0ULL, 0ULL};
+    uint64_t ret[4]{};
+    InvokeNative(base, kNatIsPedInAnyVehicle, args, 5, ret);
+    return (ret[0] & 0xFFFFFFFFULL) != 0;
+}
+
+inline NativeHandle GetVehiclePedIsIn(uintptr_t base, NativeHandle ped) {
+    uint64_t args[3] = {ped.lo, ped.hi, 0ULL};
+    uint64_t ret[4]{};
+    InvokeNative(base, kNatGetVehiclePedIsIn, args, 3, ret);
+    return NativeHandle{ret[0], ret[1]};
+}
+
+inline void SetEntityCoordsNoOffset(uintptr_t base, NativeHandle h, float x, float y, float z) {
+    uint64_t args[8] = {
+        h.lo,
+        h.hi,
+        static_cast<uint64_t>(FloatToU32(x)) | (static_cast<uint64_t>(FloatToU32(y)) << 32),
+        static_cast<uint64_t>(FloatToU32(z)),
+        0ULL,
+        0ULL,
+        0ULL,
+        0ULL,
+    };
+    InvokeNative(base, kNatSetEntityCoordsNoOff, args, 8, nullptr);
+}
+
+inline void SetClockTime(uintptr_t base, int hour, int minute, int second) {
+    uint64_t args[4] = {
+        static_cast<uint64_t>(static_cast<uint32_t>(hour)),
+        static_cast<uint64_t>(static_cast<uint32_t>(minute)),
+        static_cast<uint64_t>(static_cast<uint32_t>(second)),
+        0ULL,
+    };
+    InvokeNative(base, kNatSetClockTime, args, 4, nullptr);
+}
+
+inline void PauseClock(uintptr_t base, bool paused) {
+    uint64_t args[2] = {paused ? 1ULL : 0ULL, 0ULL};
+    InvokeNative(base, kNatPauseClock, args, 1, nullptr);
+}
+
+inline void SetWeatherType(uintptr_t base, const char* serverWeather) {
+    const char* name = "CLEAR";
+    if (serverWeather) {
+        if (std::strcmp(serverWeather, "clouds") == 0) name = "CLOUDS";
+        else if (std::strcmp(serverWeather, "rain") == 0) name = "RAIN";
+        else if (std::strcmp(serverWeather, "thunder") == 0) name = "THUNDER";
+        else if (std::strcmp(serverWeather, "fog") == 0) name = "FOGGY";
+        else if (std::strcmp(serverWeather, "sunset") == 0) name = "EXTRASUNNY";
+    }
+    uint32_t hash = JoaatLower(name);
+    uint64_t args[7] = {
+        static_cast<uint64_t>(hash),
+        1ULL,
+        1ULL,
+        0ULL,
+        static_cast<uint64_t>(FloatToU32(0.0f)),
+        0ULL,
+        0ULL,
+    };
+    InvokeNative(base, kNatSetWeatherType, args, 7, nullptr);
+}
+
+}  // namespace scarlett::abi

@@ -26,7 +26,7 @@ $tmpObjDir = Join-Path $env:TEMP ("scarlett_net_obj_" + [guid]::NewGuid().ToStri
 New-Item -ItemType Directory -Path $tmpObjDir -Force | Out-Null
 
 try {
-    $cmd = "`"$vcvars`" && cl.exe /nologo /LD /O2 /EHsc /MT /W3 /std:c++17 /Fo`"$tmpObjDir\\`" `"$src`" winhttp.lib ws2_32.lib /Fe:`"$outFile`" /link /IMPLIB:`"$tmpObjDir\\ScarlettNet.lib`""
+    $cmd = "`"$vcvars`" && cl.exe /nologo /LD /O2 /EHsc /MT /W3 /std:c++17 /Fo`"$tmpObjDir\\`" `"$src`" winhttp.lib ws2_32.lib psapi.lib /Fe:`"$outFile`" /link /IMPLIB:`"$tmpObjDir\\ScarlettNet.lib`""
     & cmd.exe /c $cmd
     if ($LASTEXITCODE -ne 0) {
         throw "cl.exe exited with code $LASTEXITCODE"

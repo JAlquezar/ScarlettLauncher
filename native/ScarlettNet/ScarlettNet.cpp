@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Original clean-room native runtime bridge for Scarlett Launcher.
+// Original clean-room native runtime & RAGE 9 gameplay bridge for Scarlett Launcher.
 // Zero dependencies on third-party mod SDKs (no VISE Luau / Menyoo code).
 
 #define WIN32_LEAN_AND_MEAN
@@ -8,15 +8,20 @@
 #include <windows.h>
 #include <winhttp.h>
 
+#include "GameAbi.h"
+#include "TickHook.h"
+
 #include <atomic>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
-#include <fstream>
+#include <map>
 #include <mutex>
 #include <string>
 
 #pragma comment(lib, "winhttp.lib")
 #pragma comment(lib, "ws2_32.lib")
+#pragma comment(lib, "psapi.lib")
 
 namespace {
 
@@ -28,23 +33,87 @@ struct SessionConfig {
     std::string playerName;
     std::string relayAddress;
     std::string transportMode;
+    bool allowPause = false;
+};
+
+struct LocalSnapshot {
+    bool valid = false;
+    float x = 0.0f;
+    float y = 0.0f;
+    float z = 0.0f;
+    float heading = 0.0f;
+    uint64_t vehicleModel = 0;
+};
+
+struct PendingWorldEnv {
+    bool dirty = false;
+    std::string weather = "clear";
+    int hour = 12;
+    int minute = 0;
+    int timeScale = 1;
+};
+
+struct PendingTeleport {
+    bool dirty = false;
+    float x = 0.0f;
+    float y = 0.0f;
+    float z = 0.0f;
 };
 
 HMODULE g_module = nullptr;
 HANDLE g_worker = nullptr;
 std::atomic<bool> g_running{false};
+std::atomic<bool> g_allowPause{false};
+std::atomic<bool> g_sessionActive{false};
+std::atomic<uintptr_t> g_gameBase{0};
+std::atomic<ULONGLONG> g_lastTickSampleMs{0};
+
+scarlett::hook::ScriptTickHook g_tickHook;
+
 std::mutex g_statusMutex;
 std::string g_lastStatus = "ScarlettNet idle";
+
+std::mutex g_stateMutex;
+LocalSnapshot g_localState{};
+PendingWorldEnv g_pendingEnv{};
+PendingTeleport g_pendingTp{};
+std::map<std::string, ULONGLONG> g_knownRemotePeers;
 
 std::wstring GetModuleDirectory() {
     wchar_t path[MAX_PATH] = {};
     DWORD len = GetModuleFileNameW(g_module, path, MAX_PATH);
-    if (len == 0 || len >= MAX_PATH) {
-        return L".";
-    }
+    if (len == 0 || len >= MAX_PATH) return L".";
     std::wstring ws(path, len);
     size_t pos = ws.find_last_of(L"\\/");
     return (pos == std::wstring::npos) ? L"." : ws.substr(0, pos);
+}
+
+bool FileExistsW(const std::wstring& path) {
+    DWORD attr = GetFileAttributesW(path.c_str());
+    return attr != INVALID_FILE_ATTRIBUTES && (attr & FILE_ATTRIBUTE_DIRECTORY) == 0;
+}
+
+std::wstring ResolveModsDirectory() {
+    std::wstring dllDir = GetModuleDirectory();
+    if (FileExistsW(dllDir + L"\\scarlett_session.json")) return dllDir;
+
+    wchar_t dataEnv[MAX_PATH] = {};
+    DWORD n = GetEnvironmentVariableW(L"LARP_DATA_DIR", dataEnv, MAX_PATH);
+    if (n > 0 && n < MAX_PATH) {
+        std::wstring d(dataEnv, n);
+        size_t pos = d.find_last_of(L"\\/");
+        if (pos != std::wstring::npos) {
+            std::wstring candidate = d.substr(0, pos) + L"\\mods";
+            if (FileExistsW(candidate + L"\\scarlett_session.json")) return candidate;
+        }
+    }
+
+    wchar_t cwd[MAX_PATH] = {};
+    if (GetCurrentDirectoryW(MAX_PATH, cwd) > 0) {
+        std::wstring candidate = std::wstring(cwd) + L"\\mods";
+        if (FileExistsW(candidate + L"\\scarlett_session.json")) return candidate;
+    }
+    return dllDir;
 }
 
 std::wstring Utf8ToWide(const std::string& input) {
@@ -87,14 +156,12 @@ std::string ExtractJsonString(const std::string& json, const char* key) {
     if (pos == std::string::npos) return "";
     size_t startQuote = json.find('"', pos + 1);
     if (startQuote == std::string::npos) return "";
-
     std::string out;
     for (size_t i = startQuote + 1; i < json.size(); ++i) {
         char c = json[i];
         if (c == '\\' && i + 1 < json.size()) {
             char next = json[++i];
-            if (next == 'n') out.push_back('\n');
-            else out.push_back(next);
+            out.push_back(next == 'n' ? '\n' : next);
             continue;
         }
         if (c == '"') break;
@@ -103,18 +170,35 @@ std::string ExtractJsonString(const std::string& json, const char* key) {
     return out;
 }
 
+bool ExtractJsonBool(const std::string& json, const char* key, bool fallback) {
+    std::string needle = std::string("\"") + key + "\"";
+    size_t pos = json.find(needle);
+    if (pos == std::string::npos) return fallback;
+    pos = json.find(':', pos + needle.size());
+    if (pos == std::string::npos) return fallback;
+    std::string tail = json.substr(pos + 1, 16);
+    if (tail.find("true") != std::string::npos) return true;
+    if (tail.find("false") != std::string::npos) return false;
+    return fallback;
+}
+
+int ExtractJsonInt(const std::string& json, const char* key, int fallback) {
+    std::string needle = std::string("\"") + key + "\"";
+    size_t pos = json.find(needle);
+    if (pos == std::string::npos) return fallback;
+    pos = json.find(':', pos + needle.size());
+    if (pos == std::string::npos) return fallback;
+    return static_cast<int>(std::strtol(json.c_str() + pos + 1, nullptr, 10));
+}
+
 bool LoadSessionConfig(const std::wstring& dir, SessionConfig& outCfg) {
     std::wstring path = dir + L"\\scarlett_session.json";
     FILE* fp = nullptr;
-    if (_wfopen_s(&fp, path.c_str(), L"rb") != 0 || fp == nullptr) {
-        return false;
-    }
+    if (_wfopen_s(&fp, path.c_str(), L"rb") != 0 || fp == nullptr) return false;
     std::string raw;
     char buf[4096];
     size_t n = 0;
-    while ((n = fread(buf, 1, sizeof(buf), fp)) > 0) {
-        raw.append(buf, n);
-    }
+    while ((n = fread(buf, 1, sizeof(buf), fp)) > 0) raw.append(buf, n);
     fclose(fp);
 
     outCfg.serverUrl = ExtractJsonString(raw, "serverUrl");
@@ -124,6 +208,7 @@ bool LoadSessionConfig(const std::wstring& dir, SessionConfig& outCfg) {
     outCfg.playerName = ExtractJsonString(raw, "playerName");
     outCfg.relayAddress = ExtractJsonString(raw, "relayAddress");
     outCfg.transportMode = ExtractJsonString(raw, "transportMode");
+    outCfg.allowPause = ExtractJsonBool(raw, "allowPause", false);
     return !outCfg.serverUrl.empty() && !outCfg.sessionToken.empty();
 }
 
@@ -146,7 +231,6 @@ std::string UrlEncodeSimple(const std::string& value) {
 bool HttpGetUrl(const std::string& fullUrl, DWORD& outStatus, std::string& outBody) {
     outStatus = 0;
     outBody.clear();
-
     std::wstring wUrl = Utf8ToWide(fullUrl);
     URL_COMPONENTS uc{};
     uc.dwStructSize = sizeof(uc);
@@ -156,34 +240,22 @@ bool HttpGetUrl(const std::string& fullUrl, DWORD& outStatus, std::string& outBo
     uc.dwHostNameLength = 256;
     uc.lpszUrlPath = path;
     uc.dwUrlPathLength = 1024;
+    if (!WinHttpCrackUrl(wUrl.c_str(), 0, 0, &uc)) return false;
 
-    if (!WinHttpCrackUrl(wUrl.c_str(), 0, 0, &uc)) {
-        return false;
-    }
-
-    HINTERNET hSession = WinHttpOpen(L"ScarlettNet/0.11", WINHTTP_ACCESS_TYPE_NO_PROXY, nullptr, nullptr, 0);
+    HINTERNET hSession = WinHttpOpen(L"ScarlettNet/0.12", WINHTTP_ACCESS_TYPE_NO_PROXY, nullptr, nullptr, 0);
     if (!hSession) return false;
-    WinHttpSetTimeouts(hSession, 3000, 3000, 3000, 4000);
-
+    WinHttpSetTimeouts(hSession, 2500, 2500, 2500, 3500);
     HINTERNET hConnect = WinHttpConnect(hSession, host, uc.nPort, 0);
-    if (!hConnect) {
-        WinHttpCloseHandle(hSession);
-        return false;
-    }
+    if (!hConnect) { WinHttpCloseHandle(hSession); return false; }
 
     DWORD flags = (uc.nScheme == INTERNET_SCHEME_HTTPS) ? WINHTTP_FLAG_SECURE : 0;
     HINTERNET hReq = WinHttpOpenRequest(hConnect, L"GET", path, nullptr, nullptr, nullptr, flags);
-    if (!hReq) {
-        WinHttpCloseHandle(hConnect);
-        WinHttpCloseHandle(hSession);
-        return false;
-    }
+    if (!hReq) { WinHttpCloseHandle(hConnect); WinHttpCloseHandle(hSession); return false; }
 
     bool ok = false;
     if (WinHttpSendRequest(hReq, nullptr, 0, nullptr, 0, 0, 0) && WinHttpReceiveResponse(hReq, nullptr)) {
         DWORD statusSize = sizeof(outStatus);
         WinHttpQueryHeaders(hReq, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, nullptr, &outStatus, &statusSize, nullptr);
-
         DWORD avail = 0;
         while (WinHttpQueryDataAvailable(hReq, &avail) && avail > 0) {
             std::string chunk(avail, '\0');
@@ -201,72 +273,210 @@ bool HttpGetUrl(const std::string& fullUrl, DWORD& outStatus, std::string& outBo
     return ok;
 }
 
-void SendUdpKeepalive(SOCKET sock, const std::string& relayAddress, const std::string& token) {
-    if (sock == INVALID_SOCKET || relayAddress.empty() || token.empty()) return;
+void OnGameTick(uintptr_t base) {
+    if (!g_running.load() || !g_sessionActive.load()) return;
+
+    if (!g_allowPause.load() && scarlett::abi::IsInGameplay(base) && scarlett::abi::IsPauseFlagSet(base)) {
+        scarlett::abi::ClearPauseFlags(base);
+    }
+
+    ULONGLONG now = GetTickCount64();
+    ULONGLONG prev = g_lastTickSampleMs.load();
+    if (now - prev < 50) return;  // 20 Hz gameplay bridge cadence
+    g_lastTickSampleMs.store(now);
+
+    if (!scarlett::abi::IsInGameplay(base)) return;
+
+    scarlett::abi::NativeHandle ped = scarlett::abi::GetLocalPlayerPed(base);
+    if (!ped.IsValid()) return;
+
+    PendingTeleport tp{};
+    PendingWorldEnv env{};
+    {
+        std::lock_guard<std::mutex> lock(g_stateMutex);
+        if (g_pendingTp.dirty) { tp = g_pendingTp; g_pendingTp.dirty = false; }
+        if (g_pendingEnv.dirty) { env = g_pendingEnv; g_pendingEnv.dirty = false; }
+    }
+
+    if (tp.dirty) {
+        scarlett::abi::NativeHandle target = scarlett::abi::IsPedInAnyVehicle(base, ped)
+            ? scarlett::abi::GetVehiclePedIsIn(base, ped)
+            : ped;
+        if (!target.IsValid()) target = ped;
+        scarlett::abi::SetEntityCoordsNoOffset(base, target, tp.x, tp.y, tp.z);
+    }
+
+    if (env.dirty) {
+        scarlett::abi::SetClockTime(base, env.hour, env.minute, 0);
+        scarlett::abi::PauseClock(base, env.timeScale == 0);
+        scarlett::abi::SetWeatherType(base, env.weather.c_str());
+    }
+
+    scarlett::abi::Vec3 pos = scarlett::abi::GetEntityCoords(base, ped, true);
+    float heading = scarlett::abi::GetEntityHeading(base, ped);
+    uint64_t vehModel = 0;
+    if (scarlett::abi::IsPedInAnyVehicle(base, ped)) {
+        scarlett::abi::NativeHandle veh = scarlett::abi::GetVehiclePedIsIn(base, ped);
+        if (veh.IsValid()) vehModel = scarlett::abi::GetEntityModel(base, veh);
+    }
+
+    std::lock_guard<std::mutex> lock(g_stateMutex);
+    g_localState = LocalSnapshot{true, pos.x, pos.y, pos.z, heading, vehModel};
+}
+
+void SendUdpPacket(SOCKET sock, const std::string& relayAddress, const std::string& pkt) {
+    if (sock == INVALID_SOCKET || relayAddress.empty() || pkt.empty()) return;
     size_t colon = relayAddress.rfind(':');
     if (colon == std::string::npos) return;
 
-    std::string host = relayAddress.substr(0, colon);
-    std::string portStr = relayAddress.substr(colon + 1);
     addrinfo hints{};
     hints.ai_family = AF_INET;
     hints.ai_socktype = SOCK_DGRAM;
     addrinfo* res = nullptr;
-    if (getaddrinfo(host.c_str(), portStr.c_str(), &hints, &res) != 0 || res == nullptr) {
+    if (getaddrinfo(relayAddress.substr(0, colon).c_str(), relayAddress.substr(colon + 1).c_str(), &hints, &res) != 0 || !res) {
         return;
     }
-
-    std::string pkt = "HELLO:" + token;
     sendto(sock, pkt.data(), static_cast<int>(pkt.size()), 0, res->ai_addr, static_cast<int>(res->ai_addrlen));
     freeaddrinfo(res);
 }
 
+void ApplyWorldJson(const std::string& json) {
+    std::string weather = ExtractJsonString(json, "weather");
+    int hour = ExtractJsonInt(json, "gameHour", ExtractJsonInt(json, "hour", -1));
+    int minute = ExtractJsonInt(json, "gameMinute", ExtractJsonInt(json, "minute", 0));
+    int scale = ExtractJsonInt(json, "timeScale", 1);
+    if (weather.empty() || hour < 0) return;
+
+    std::lock_guard<std::mutex> lock(g_stateMutex);
+    g_pendingEnv = PendingWorldEnv{true, weather, hour, minute, scale};
+}
+
+void DrainUdpInbox(SOCKET sock, const std::wstring& modDir) {
+    if (sock == INVALID_SOCKET) return;
+    char buf[2048];
+    sockaddr_in from{};
+    int fromLen = sizeof(from);
+    for (int i = 0; i < 16; ++i) {
+        int r = recvfrom(sock, buf, sizeof(buf) - 1, 0, reinterpret_cast<sockaddr*>(&from), &fromLen);
+        if (r <= 0) break;
+        buf[r] = '\0';
+        std::string pkt(buf, r);
+        if (pkt.rfind("WORLD:", 0) == 0) {
+            ApplyWorldJson(pkt.substr(6));
+        } else if (pkt.rfind("SYNC:", 0) == 0) {
+            size_t sep = pkt.find('|', 5);
+            std::string peerId = (sep == std::string::npos) ? pkt.substr(5) : pkt.substr(5, sep - 5);
+            bool added = false;
+            {
+                std::lock_guard<std::mutex> lock(g_stateMutex);
+                added = (g_knownRemotePeers.find(peerId) == g_knownRemotePeers.end());
+                g_knownRemotePeers[peerId] = GetTickCount64();
+            }
+            if (added) LogLine(modDir, "Remote peer syncing via UDP: " + peerId);
+        }
+    }
+}
+
+void MaybeQueueCommandTeleport(const std::string& body) {
+    if (body.find("\"teleport\"") == std::string::npos) return;
+    float x = static_cast<float>(std::strtod(ExtractJsonString(body, "x").c_str(), nullptr));
+    float y = static_cast<float>(std::strtod(ExtractJsonString(body, "y").c_str(), nullptr));
+    float z = static_cast<float>(std::strtod(ExtractJsonString(body, "z").c_str(), nullptr));
+    std::lock_guard<std::mutex> lock(g_stateMutex);
+    g_pendingTp = PendingTeleport{true, x, y, z};
+}
+
 DWORD WINAPI WorkerThread(LPVOID) {
-    std::wstring modDir = GetModuleDirectory();
-    LogLine(modDir, "ScarlettNet.asi loaded (clean-room C++17 bridge v0.11.0)");
+    std::wstring modDir = ResolveModsDirectory();
+    LogLine(modDir, "ScarlettNet.asi v2.0 loaded (clean-room C++17 RAGE9 bridge)");
 
     WSADATA wsa{};
     bool wsaReady = (WSAStartup(MAKEWORD(2, 2), &wsa) == 0);
     SOCKET udpSock = wsaReady ? socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP) : INVALID_SOCKET;
+    if (udpSock != INVALID_SOCKET) {
+        u_long nonBlocking = 1;
+        ioctlsocket(udpSock, FIONBIO, &nonBlocking);
+    }
 
     int tick = 0;
     while (g_running.load()) {
+        if (!g_tickHook.IsInstalled()) {
+            uintptr_t base = scarlett::hook::LocateGameBase();
+            if (base != 0) {
+                g_gameBase.store(base);
+                if (g_tickHook.Install(base, OnGameTick)) {
+                    LogLine(modDir, "Game Build 1.0.2.1 detected -> RAGE script_tick hook installed");
+                }
+            }
+        }
+
+        modDir = ResolveModsDirectory();
         SessionConfig cfg{};
         if (LoadSessionConfig(modDir, cfg)) {
+            g_sessionActive.store(true);
+            g_allowPause.store(cfg.allowPause);
+
             if (tick == 0) {
-                LogLine(modDir, "Session active -> " + cfg.serverName + " (" + cfg.serverUrl + ")");
+                LogLine(modDir, "Session active -> " + cfg.serverName + (cfg.allowPause ? " (pause=allowed)" : " (anti-pause=ON)"));
             }
 
-            std::string pollUrl = cfg.serverUrl;
-            if (!pollUrl.empty() && pollUrl.back() == '/') pollUrl.pop_back();
-            pollUrl += "/api/commands/poll?token=" + UrlEncodeSimple(cfg.sessionToken);
+            if (tick % 200 == 0 && !cfg.relayAddress.empty()) {
+                SendUdpPacket(udpSock, cfg.relayAddress, "HELLO:" + cfg.sessionToken);
+            }
 
-            DWORD status = 0;
-            std::string body;
-            if (HttpGetUrl(pollUrl, status, body)) {
-                if (status == 401 && body.find("\"kicked\":true") != std::string::npos) {
-                    LogLine(modDir, "Kicked from server: " + ExtractJsonString(body, "reason"));
-                    AppendFileLine(modDir + L"\\scarlett_events.jsonl", body);
-                } else if (status == 200 && body.find("\"id\"") != std::string::npos) {
-                    LogLine(modDir, "Commands received: " + body);
-                    AppendFileLine(modDir + L"\\scarlett_events.jsonl", body);
+            LocalSnapshot snap{};
+            {
+                std::lock_guard<std::mutex> lock(g_stateMutex);
+                snap = g_localState;
+            }
+            if (snap.valid && !cfg.relayAddress.empty()) {
+                char syncBuf[256];
+                std::snprintf(syncBuf, sizeof(syncBuf), "SYNC:%s|%.2f|%.2f|%.2f|%.2f|0x%llx",
+                    cfg.playerId.c_str(), snap.x, snap.y, snap.z, snap.heading,
+                    static_cast<unsigned long long>(snap.vehicleModel));
+                SendUdpPacket(udpSock, cfg.relayAddress, syncBuf);
+            }
+            DrainUdpInbox(udpSock, modDir);
+
+            std::string baseUrl = cfg.serverUrl;
+            if (!baseUrl.empty() && baseUrl.back() == '/') baseUrl.pop_back();
+
+            if (tick % 40 == 0) {  // HTTP poll every 2s (40 * 50ms)
+                DWORD status = 0;
+                std::string body;
+                if (HttpGetUrl(baseUrl + "/api/commands/poll?token=" + UrlEncodeSimple(cfg.sessionToken), status, body)) {
+                    if (status == 401 && body.find("\"kicked\":true") != std::string::npos) {
+                        LogLine(modDir, "Kicked from server: " + ExtractJsonString(body, "reason"));
+                        AppendFileLine(modDir + L"\\scarlett_events.jsonl", body);
+                    } else if (status == 200 && body.find("\"id\"") != std::string::npos) {
+                        LogLine(modDir, "Commands received: " + body);
+                        AppendFileLine(modDir + L"\\scarlett_events.jsonl", body);
+                        MaybeQueueCommandTeleport(body);
+                    }
                 }
             }
 
-            if (tick % 6 == 0 && !cfg.relayAddress.empty()) {
-                SendUdpKeepalive(udpSock, cfg.relayAddress, cfg.sessionToken);
+            if (tick % 200 == 0) {  // HTTP world state fallback every 10s
+                DWORD wStatus = 0;
+                std::string wBody;
+                if (HttpGetUrl(baseUrl + "/api/world/state", wStatus, wBody) && wStatus == 200) {
+                    ApplyWorldJson(wBody);
+                }
             }
             ++tick;
+        } else {
+            g_sessionActive.store(false);
+            Sleep(500);
+            continue;
         }
 
-        for (int i = 0; i < 25 && g_running.load(); ++i) {
-            Sleep(100);
-        }
+        Sleep(50);
     }
 
+    g_tickHook.Uninstall();
     if (udpSock != INVALID_SOCKET) closesocket(udpSock);
     if (wsaReady) WSACleanup();
-    LogLine(modDir, "ScarlettNet.asi unloaded cleanly.");
+    LogLine(modDir, "ScarlettNet.asi v2.0 unloaded cleanly.");
     return 0;
 }
 
@@ -295,6 +505,7 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD reason, LPVOID) {
             CloseHandle(g_worker);
             g_worker = nullptr;
         }
+        g_tickHook.Uninstall();
     }
     return TRUE;
 }

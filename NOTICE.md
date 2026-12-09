@@ -22,6 +22,7 @@ level (what features and file contracts exist, not how they are implemented):
 | 2026-12-08 | `joeplenty/menyoo-dx12` | Contrato de instalación en `mods\` (`MenyooDX12.dll` + `menyooStuff\`) y arquitectura de relay/co-op P2P | Implementación 100% propia (clean-room) |
 | 2026-12-08 | `letilav0/VISE` | Contrato de script extender (`.asi` / Luau) en carpeta de mods del runner | Implementación 100% propia (clean-room) |
 | 2026-12-08 | `4lwayz/portwatch-vi` | Esquema público `tracker.json` para estado de ports de la comunidad | Implementación 100% propia (clean-room) |
+| 2026-12-09 | `larp` (`larp-hle`), `letilav0/VISE` (`profiles/1.0.2.1.json`, `docs/natives-verified-1.0.2.1.md`), `joeplenty/menyoo-dx12` (`docs/MULTIPLAYER.md`) | Interoperabilidad ABI RAGE 9 (tabla RVAs factuales build `1.0.2.1`, struct `RageNativeCallCtx`, arquitectura Co-Op 20 Hz) | Implementación C++17 100% original en `native/ScarlettNet/` (0 código de terceros) |
 
 ================================================================================
 External Runtimes & Game Files Notice

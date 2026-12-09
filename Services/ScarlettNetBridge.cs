@@ -12,7 +12,8 @@ public sealed record ScarlettSessionFile(
     string RelayAddress,
     string RoomCode,
     string TransportMode,
-    DateTimeOffset WrittenUtc);
+    DateTimeOffset WrittenUtc,
+    bool AllowPause = false);
 
 /// <summary>
 /// Clean-room bridge managing mods/scarlett_session.json and deploying the native ScarlettNet.asi

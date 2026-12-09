@@ -28,7 +28,7 @@
     <None Include="catalog\servers.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="locales\*.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="locales\README.md" CopyToOutputDirectory="PreserveNewest" />
-    <None Include="plugins\ScarlettNet.asi" CopyToOutputDirectory="PreserveNewest" Condition="Exists('plugins\ScarlettNet.asi')" />
+    <None Include="plugins\ScarlettNet.asi" CopyToOutputDirectory="PreserveNewest" ExcludeFromSingleFile="true" Condition="Exists('plugins\ScarlettNet.asi')" />
   </ItemGroup>
 
 </Project>
