@@ -77,6 +77,9 @@ public sealed class AppConfig
     public List<RecentServerEntry> RecentServers { get; set; } = new();
     public bool EnableDiscordRpc { get; set; }
     public string DiscordAppId { get; set; } = "";
+    public double BackdropOpacity { get; set; } = 0.78;
+    public string AccentHex { get; set; } = "#E23B4E";
+    public string CustomBackdropPath { get; set; } = "";
 }
 
 public static class ConfigStore
@@ -121,6 +124,9 @@ public static class ConfigStore
             config.Profile.AvatarColor = "#E23B4E";
         if (string.IsNullOrWhiteSpace(config.Language))
             config.Language = "auto";
+        config.BackdropOpacity = config.BackdropOpacity <= 0 ? 0.78 : Math.Clamp(config.BackdropOpacity, 0.15, 1.0);
+        if (string.IsNullOrWhiteSpace(config.AccentHex))
+            config.AccentHex = "#E23B4E";
         return config;
     }
 

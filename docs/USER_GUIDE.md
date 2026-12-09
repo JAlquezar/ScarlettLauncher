@@ -1,0 +1,34 @@
+# Scarlett Launcher v1.0.0 — End-User Guide
+
+Welcome to **Scarlett Launcher**, an open-source (`Apache-2.0`) Windows launcher for compatibility ports/runners, mods, hardware presets, save backups, and dedicated community servers.
+
+> **Legal Notice:** Scarlett Launcher never ships or downloads game files. You must provide your own legally obtained installation containing `game_scarlett_master.exe` and `.rpf` archives.
+
+---
+
+## 1. Requirements
+- **OS:** Windows 10 / 11 (64-bit)
+- **Runtime:** Installed inside the self-contained single-file release (or .NET 8 Desktop Runtime for framework-dependent builds)
+- **Optional:** Visual Studio C++ Build Tools (only if rebuilding `ScarlettNet.asi` from `native/ScarlettNet/`)
+
+## 2. First-Time Setup
+1. Open **ScarlettLauncher.exe** and check **Home** — the launcher auto-detects `game_scarlett_master.exe` or lets you browse for the folder manually.
+2. Go to **Ports** and select your compatibility runner (e.g., **LarpCity NVIDIA/AMD**) or browse the live **PortWatch VI** radar to add a community port.
+3. Click **Install / Update**. Downloads are verified via SHA-256 and extracted safely while preserving `data/`, `mods/`, and `cache/`.
+4. On your first launch, run **Prepare game (precompile pipelines)** on **Home** if the shader/pipeline cache is empty.
+
+## 3. Hardware, HDR & Save Backups
+- Open **Settings -> Hardware, Saves & Menu** to auto-detect your GPU/VRAM via DXGI 1.6, apply recommended `series-s` / `series-x` + `stream_budget` presets, import HDR peak nits from `IDXGIOutput6`, choose your target display monitor, and create dated `.zip` backups of `saves/` and `storage/`.
+- Open **Settings -> General & Display** to customize UI **Language** (EN/ES or drop-in `locales/<code>.json`), **Accent Color**, **Backdrop Opacity**, and **Custom Backdrop Image**.
+
+## 4. Mods & Modpacks
+- In **Mods**, install curated packages with SHA-256 verification, import local `.zip`/`.asi`/`.dll`/script files, toggle individual mods cleanly without deleting files, or save named **Modpacks** linked to specific servers.
+- Enable **Safe Mode (`LARP_NO_MODS=1`)** to test vanilla stability without uninstalling mods.
+
+## 5. Online / Community Servers (`ScarlettServer`)
+- Browse public directories or connect directly via `IP:Port` (with optional DPAPI encrypted password storage).
+- Inspect server rules, banner, social links, synced stats, and required mods.
+- Click **Connect & Play** to automatically switch to any linked Modpack, verify/download mandatory mods (SHA-256), write `mods/scarlett_session.json`, deploy the native clean-room **`ScarlettNet.asi`** bridge, and launch the game with live announcement & reconnect monitoring.
+
+## 6. Hosting Your Own 2nd-PC Server
+Use **Scarlett Server Host** (`ScarlettServer v0.5.0+`) — it requires **no GTA 6 installation or heavy GPU**, supports `--headless --profile <name>`, native UDP real-time world sync, modular resources, roles/whitelist/backups, and Discord Webhooks.

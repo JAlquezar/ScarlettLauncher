@@ -134,7 +134,7 @@
         <h1><span>SCARLETT</span> LAUNCHER</h1>
         <p class="subtitle">Panel interno de progreso · .NET 8 WPF · Clean-Room · Sin dependencias NuGet</p>
         <div class="badges">
-          <span class="pill scarlet">Actual: v0.11.0</span>
+          <span class="pill scarlet">Actual: v1.0.0</span>
           <span class="pill ok">Apache-2.0 + NOTICE.md</span>
           <a class="pill" href="https://github.com/JAlquezar/ScarlettLauncher" target="_blank" rel="noreferrer">GitHub: JAlquezar/ScarlettLauncher</a>
           <a class="pill" href="../../ScarlettServer/docs/progress.html">Tracker: Scarlett Server Host →</a>
@@ -172,7 +172,7 @@
     </section>
 
     <footer>
-      <span>Actualizado automáticamente con cada tanda · Última revisión: v0.11.0 (2026-12-09)</span>
+      <span>Actualizado automáticamente con cada tanda · Última revisión: v1.0.0 (2026-12-09)</span>
       <span>Archivo local: <code>docs/progress.html</code></span>
     </footer>
   </div>
@@ -327,14 +327,14 @@
       },
       {
         id: 12,
-        status: "next",
-        badge: "Siguiente",
+        status: "done",
+        badge: "Completada",
         version: "v1.0.0",
         title: "Tanda 12 · Pulido Final, Suite Tests CI y Distribución",
         tasks: [
-          { done: false, text: "Suite dotnet test en GitHub Actions (runner falso LARP_*, round-trip INI, anti zip-slip, DPAPI y paridad i18n)" },
-          { done: false, text: "Personalización visual avanzada: opacidad del fondo, acentos cromáticos configurables y backdrop personalizado" },
-          { done: false, text: "Publicación win-x64 self-contained single-file, instalador ligero opcional y guía de usuario final" }
+          { done: true, text: "Suite dotnet test xUnit en GitHub Actions (runner falso LARP_*, round-trip INI, anti zip-slip, DPAPI, ScarlettNet y paridad i18n)" },
+          { done: true, text: "Personalización visual avanzada (ThemeService): opacidad del fondo, acentos cromáticos en vivo y backdrop personalizado" },
+          { done: true, text: "Publicación win-x64 self-contained single-file verificada y guía de usuario final (docs/USER_GUIDE.md)" }
         ]
       }
     ];

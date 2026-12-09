@@ -58,6 +58,7 @@ public partial class MainWindow : Window
         PopulateLanguageSelector();
         PopulateDisplayInfo();
         RefreshStatus();
+        InitializeThemeControls();
         InitializeProFeatures();
         InitializeSessionMonitor();
         AppendLog("[scarlett] ready");

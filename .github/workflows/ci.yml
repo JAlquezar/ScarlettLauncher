@@ -20,3 +20,13 @@ jobs:
 
       - name: Build Release
         run: dotnet build ScarlettLauncher.csproj -c Release --nologo
+
+      - name: Build Native ScarlettNet.asi (if MSVC present)
+        shell: pwsh
+        run: |
+          if (Test-Path "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe") {
+            powershell -ExecutionPolicy Bypass -File native/ScarlettNet/build.ps1
+          }
+
+      - name: Run Unit Tests
+        run: dotnet test tests/ScarlettLauncher.Tests/ScarlettLauncher.Tests.csproj -c Release --nologo

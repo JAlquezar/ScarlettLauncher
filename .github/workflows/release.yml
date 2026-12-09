@@ -26,6 +26,15 @@ jobs:
         with:
           dotnet-version: '8.0.x'
 
+      - name: Build Native ScarlettNet.asi & Run Tests
+        shell: pwsh
+        run: |
+          if (Test-Path "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe") {
+            powershell -ExecutionPolicy Bypass -File native/ScarlettNet/build.ps1
+          }
+          dotnet test tests/ScarlettLauncher.Tests/ScarlettLauncher.Tests.csproj -c Release --nologo
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
       - name: Publish, Package and Checksum
         shell: pwsh
         run: |
@@ -50,6 +59,9 @@ jobs:
 
           Copy-Item LICENSE "$outDir/LICENSE" -Force
           Copy-Item NOTICE.md "$outDir/NOTICE.md" -Force
+          if (Test-Path "docs/USER_GUIDE.md") {
+            Copy-Item "docs/USER_GUIDE.md" "$outDir/USER_GUIDE.md" -Force
+          }
           if (Test-Path "locales") {
             Copy-Item "locales" "$outDir/locales" -Recurse -Force
           }

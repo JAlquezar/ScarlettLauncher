@@ -5,7 +5,7 @@ Desktop launcher for Windows that installs, updates, and launches open-source co
 - **Platform:** Windows 10 / 11 x64
 - **Stack:** .NET 8 (`net8.0-windows`), WPF, zero external NuGet packages
 - **License:** **Apache-2.0** (see [`LICENSE`](LICENSE) and [`NOTICE.md`](NOTICE.md) for required attribution on forks and derivative works)
-- **Version:** `0.11.0`
+- **Version:** `1.0.0`
 
 ---
 
@@ -19,6 +19,7 @@ Desktop launcher for Windows that installs, updates, and launches open-source co
 | **Servers & Online** | Priority FiveM-style Server Browser with concurrent probing (`SemaphoreSlim`), Ping/Players/Favorites/Recent sorting, region/tag filtering, recent history & Home **Reconnect** card, banners/rules/Discord/Web links, user profiles (`PlayerId`, avatar color, bio), favorites with Windows DPAPI encrypted passwords (`CredentialVault`), 1-click SHA-256 verified server mod updates, and native Discord Rich Presence IPC. |
 | **Native Plugin (`ScarlettNet.asi`) & Session Bridge** | Original clean-room C++17 runtime plugin (`native/ScarlettNet/`, zero third-party SDK dependencies) paired with `ScarlettNetBridge` (`mods/scarlett_session.json`), `LiveSessionMonitor`, and unified **"Connect & Play"** (modpack switch + SHA-256 mod check + auth + runner launch). |
 | **Play / Console** | Live stdout/stderr output stream from the active runner, real-time pipeline compilation progress bar, and actionable crash/exit-code diagnostics (`crashes.log` offset lookup & common GPU/VRAM fixes). |
+| **Visual Personalization & Testing** | Dynamic runtime accent color presets, configurable backdrop opacity slider, custom backdrop image loader (`ThemeService`), full xUnit `dotnet test` suite (`tests/ScarlettLauncher.Tests/`), CI/Release automation, and end-user guide ([`docs/USER_GUIDE.md`](docs/USER_GUIDE.md)). |
 | **Settings, Hardware & Saves** | Direct DXGI GPU/VRAM presets and `IDXGIOutput6` HDR peak-nits inspection, target monitor window placement, dated `.zip` save/storage backups with safe pre-restore snapshots, comment-preserving editors for `settings.ini`, `menu_style.ini`, and `controls.ini`, `larp.exe zip-logs`, live FPS/draw telemetry, and EN/ES + community JSON i18n. |
 
 ### Localization (i18n) & Community Translations
@@ -82,7 +83,9 @@ Larp\bin\larp.exe run "<game_dir>\game_scarlett_master.exe" --execute
 | `Services/ErrorDiagnostics.cs` | Actionable diagnostics for exit codes and `crashes.log` offsets. |
 | `GitHubReleases.cs` / `LarpInstaller.cs` / `LarpRunner.cs` | GitHub API client, safe zip extraction, and process lifecycle. |
 | `AppConfig.cs` / `OptionsIni.cs` / `DarkTitleBar.cs` | JSON config persistence, INI editor, and dark title bar P/Invoke. |
-| `docs/progress.html` | Self-contained local progress dashboard for Chrome. |
+| `MainWindow.Theme.cs` & `Services/ThemeService.cs` | Live accent presets, backdrop opacity slider & custom backdrop image selector. |
+| `tests/ScarlettLauncher.Tests/` | Automated xUnit tests (fake `larp.exe` contract, INI round-trip, anti zip-slip, DPAPI, i18n parity). |
+| `docs/USER_GUIDE.md` & `docs/progress.html` | End-user guide and local progress dashboard for Chrome. |
 
 ---
 
@@ -110,6 +113,7 @@ Requires the **.NET 8 SDK** (or the `Microsoft.WindowsDesktop.App 8.x` runtime o
 9. **Phase 9 (`v0.9.0` — Done):** Pro player experience — dated save/storage `.zip` backups with pre-restore safety snapshots, DXGI 1.6 GPU/VRAM presets & `IDXGIOutput6` HDR peak detection + target monitor window placement, `menu_style.ini` editor, switchable Modpacks, and live status-bar FPS/frame-time/draw telemetry + play-time counter.
 10. **Phase 10 (`v0.10.0` — Done):** FiveM-level Server Browser & Social — concurrent server probing, Ping/Players/Favorites/Recent sorting, region/tag filters, recent servers + Home quick reconnect card, server banners/rules/links, pre-connect SHA-256 mod integrity checks with progress bar, and zero-NuGet Discord Rich Presence IPC.
 11. **Phase 11 (`v0.11.0` — Done):** Native Clean-Room `ScarlettNet.asi` C++17 Plugin (`WinHTTP` + `Winsock2`, zero VISE/Menyoo dependency), unified **"Connect & Play"** workflow, `scarlett_session.json` session bridge, and live server announcements / kick / auto-reconnect notifications (`LiveSessionMonitor`).
+12. **Phase 12 (`v1.0.0` — Done):** Final Polish, Visual Personalization (`ThemeService` accents/opacity/custom backdrop), automated `dotnet test` xUnit suite + GitHub Actions CI, self-contained single-file publish readiness, and [`docs/USER_GUIDE.md`](docs/USER_GUIDE.md).
 
 ---
 

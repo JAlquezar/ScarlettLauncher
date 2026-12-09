@@ -100,8 +100,8 @@
         </Style>
 
         <Style x:Key="BtnAccent" TargetType="Button" BasedOn="{StaticResource Btn}">
-            <Setter Property="Background" Value="{StaticResource ScarletGlow}" />
-            <Setter Property="BorderBrush" Value="#FF6B7C" />
+            <Setter Property="Background" Value="{DynamicResource ScarletGlow}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource Scarlet}" />
             <Setter Property="BorderThickness" Value="0,1,0,0" />
             <Setter Property="FontWeight" Value="SemiBold" />
             <Setter Property="Foreground" Value="White" />
@@ -138,7 +138,7 @@
                         <Border x:Name="b" Background="Transparent" CornerRadius="8" Padding="10,9">
                             <Grid>
                                 <Border x:Name="ind" Width="3" Height="16" CornerRadius="2" HorizontalAlignment="Left"
-                                        Background="{StaticResource Scarlet}" Visibility="Collapsed" />
+                                        Background="{DynamicResource Scarlet}" Visibility="Collapsed" />
                                 <ContentPresenter Margin="10,0,0,0" VerticalAlignment="Center" />
                             </Grid>
                         </Border>
@@ -175,7 +175,7 @@
                             </Trigger>
                             <Trigger Property="IsChecked" Value="True">
                                 <Setter TargetName="b" Property="Background" Value="#2F1621" />
-                                <Setter TargetName="b" Property="BorderBrush" Value="{StaticResource Scarlet}" />
+                                <Setter TargetName="b" Property="BorderBrush" Value="{DynamicResource Scarlet}" />
                                 <Setter Property="Foreground" Value="White" />
                                 <Setter Property="FontWeight" Value="SemiBold" />
                             </Trigger>
@@ -203,7 +203,7 @@
                         </Border>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsKeyboardFocused" Value="True">
-                                <Setter TargetName="Frame" Property="BorderBrush" Value="{StaticResource Scarlet}" />
+                                <Setter TargetName="Frame" Property="BorderBrush" Value="{DynamicResource Scarlet}" />
                             </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
@@ -229,7 +229,7 @@
                         </Border>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsKeyboardFocused" Value="True">
-                                <Setter TargetName="Frame" Property="BorderBrush" Value="{StaticResource Scarlet}" />
+                                <Setter TargetName="Frame" Property="BorderBrush" Value="{DynamicResource Scarlet}" />
                             </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>

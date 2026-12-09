@@ -314,6 +314,12 @@
     "str.session.admin_action_fmt": "Live server event received: {0}",
     "str.session.kicked_fmt": "Disconnected by server: {0}",
     "str.session.reconnecting_fmt": "Server {0} unreachable — waiting for restart…",
-    "str.session.reconnected_fmt": "Reconnected to {0}."
+    "str.session.reconnected_fmt": "Reconnected to {0}.",
+    "str.settings.theme_section": "APPEARANCE & PERSONALIZATION",
+    "str.settings.theme_accent": "Accent color",
+    "str.settings.theme_opacity": "Backdrop opacity",
+    "str.settings.theme_backdrop": "Custom backdrop image (optional)",
+    "str.settings.theme_reset": "Reset default",
+    "str.settings.theme_pick_title": "Select custom backdrop image"
   }
 }

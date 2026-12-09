@@ -1,0 +1,267 @@
+using System.Diagnostics;
+using System.IO;
+using System.IO.Compression;
+using System.Text;
+using System.Text.Json;
+using ScarlettLauncher;
+using ScarlettLauncher.Services;
+using Xunit;
+
+namespace ScarlettLauncher.Tests;
+
+public sealed class LauncherCoreTests
+{
+    private static string LocateRepoRoot()
+    {
+        DirectoryInfo? dir = new(AppContext.BaseDirectory);
+        while (dir is not null)
+        {
+            if (File.Exists(Path.Combine(dir.FullName, "ScarlettLauncher.csproj")))
+                return dir.FullName;
+            dir = dir.Parent;
+        }
+        throw new DirectoryNotFoundException("Could not locate ScarlettLauncher repository root.");
+    }
+
+    [Fact]
+    public void OptionsIni_RoundTrip_PreservesCommentsAndUpdatesKeys()
+    {
+        string tmp = Path.Combine(Path.GetTempPath(), $"scarlett-ini-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tmp);
+        try
+        {
+            string path = Path.Combine(tmp, "options.ini");
+            File.WriteAllLines(path,
+            [
+                "; Header comment",
+                "frame_rate = 30 ; keep inline note behavior safe",
+                "# Another comment",
+                "custom_unknown = abc",
+            ]);
+
+            OptionsIni ini = OptionsIni.Load(path);
+            Assert.Equal("30", ini.Get("frame_rate"));
+            Assert.Equal("abc", ini.Get("custom_unknown"));
+
+            ini.Set("frame_rate", "60");
+            ini.Set("stream_budget", "2000");
+            ini.Save(path);
+
+            string raw = File.ReadAllText(path);
+            Assert.Contains("; Header comment", raw);
+            Assert.Contains("# Another comment", raw);
+
+            OptionsIni reloaded = OptionsIni.Load(path);
+            Assert.Equal("60", reloaded.Get("frame_rate"));
+            Assert.Equal("2000", reloaded.Get("stream_budget"));
+            Assert.Equal("abc", reloaded.Get("custom_unknown"));
+        }
+        finally
+        {
+            Directory.Delete(tmp, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void SectionedIni_RoundTrip_PreservesSectionsAndUnknownKeys()
+    {
+        string tmp = Path.Combine(Path.GetTempPath(), $"scarlett-sec-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tmp);
+        try
+        {
+            string path = Path.Combine(tmp, "settings.ini");
+            File.WriteAllLines(path,
+            [
+                "# Picture settings",
+                "[picture]",
+                "resolution = 1920x1080",
+                "keep_me = 42",
+                "",
+                "[layer]",
+                "pipeline_cache_dir = cache",
+            ]);
+
+            SectionedIni ini = SectionedIni.Load(path);
+            ini.Set("picture", "resolution", "2560x1440");
+            ini.Set("picture", "upscaler", "dlss");
+            ini.Save(path);
+
+            SectionedIni reloaded = SectionedIni.Load(path);
+            Assert.Equal("2560x1440", reloaded.Get("picture", "resolution"));
+            Assert.Equal("dlss", reloaded.Get("picture", "upscaler"));
+            Assert.Equal("42", reloaded.Get("picture", "keep_me"));
+            Assert.Equal("cache", reloaded.Get("layer", "pipeline_cache_dir"));
+        }
+        finally
+        {
+            Directory.Delete(tmp, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void RunnerArchive_ExtractForProfile_RejectsZipSlipTraversal()
+    {
+        string tmp = Path.Combine(Path.GetTempPath(), $"scarlett-zip-{Guid.NewGuid():N}");
+        string runnerDir = Path.Combine(tmp, "runners");
+        string rootDir = Path.Combine(runnerDir, "Larp");
+        Directory.CreateDirectory(runnerDir);
+
+        try
+        {
+            string evilZip = Path.Combine(tmp, "evil.zip");
+            using (ZipArchive zip = ZipFile.Open(evilZip, ZipArchiveMode.Create))
+            {
+                ZipArchiveEntry good = zip.CreateEntry("Larp/BUILD.txt");
+                using (var sw = new StreamWriter(good.Open())) sw.Write("ok");
+
+                ZipArchiveEntry traversal = zip.CreateEntry("Larp/../../outside.txt");
+                using (var sw = new StreamWriter(traversal.Open())) sw.Write("pwned");
+            }
+
+            var profile = new RunnerProfile { Id = "larpcity-nvidia", Subfolder = "Larp", LaunchKind = "larp" };
+            Assert.Throws<InvalidDataException>(() =>
+                RunnerArchive.ExtractForProfile(profile, runnerDir, rootDir, evilZip, new Progress<string>()));
+
+            Assert.False(File.Exists(Path.Combine(tmp, "outside.txt")));
+        }
+        finally
+        {
+            Directory.Delete(tmp, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void CredentialVault_Dpapi_RoundTripsSecret()
+    {
+        const string secret = "Scarlett$uperSecret#2026";
+        string cipher = CredentialVault.Protect(secret);
+        Assert.False(string.IsNullOrWhiteSpace(cipher));
+        Assert.NotEqual(secret, cipher);
+        Assert.Equal(secret, CredentialVault.Unprotect(cipher));
+    }
+
+    [Fact]
+    public void Locales_EnglishAndSpanish_HaveFullKeyParityAndNoEmptyStrings()
+    {
+        string repoRoot = LocateRepoRoot();
+        using JsonDocument en = JsonDocument.Parse(File.ReadAllText(Path.Combine(repoRoot, "locales", "en.json")));
+        using JsonDocument es = JsonDocument.Parse(File.ReadAllText(Path.Combine(repoRoot, "locales", "es.json")));
+
+        var enKeys = en.RootElement.GetProperty("strings").EnumerateObject()
+            .ToDictionary(p => p.Name, p => p.Value.GetString() ?? "");
+        var esKeys = es.RootElement.GetProperty("strings").EnumerateObject()
+            .ToDictionary(p => p.Name, p => p.Value.GetString() ?? "");
+
+        Assert.Equal(enKeys.Keys.OrderBy(k => k), esKeys.Keys.OrderBy(k => k));
+        Assert.All(enKeys.Values, v => Assert.False(string.IsNullOrWhiteSpace(v)));
+        Assert.All(esKeys.Values, v => Assert.False(string.IsNullOrWhiteSpace(v)));
+    }
+
+    [Fact]
+    public void ScarlettNetBridge_WriteSessionFile_WritesExpectedContract()
+    {
+        string tmp = Path.Combine(Path.GetTempPath(), $"scarlett-net-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tmp);
+        try
+        {
+            var profile = new RunnerProfile { Id = "larp-test", Subfolder = "Larp", LaunchKind = "larp" };
+            var cfg = new AppConfig { RunnerDir = tmp };
+            var session = new ScarlettSessionFile(
+                "http://localhost:27020", "TestHost", "tok-123", "p-1", "Tester", "localhost:27019", "ABC-123", "native-udp", DateTimeOffset.UtcNow);
+
+            string path = ScarlettNetBridge.WriteSessionFile(profile, cfg, session);
+            Assert.True(File.Exists(path));
+            using JsonDocument doc = JsonDocument.Parse(File.ReadAllText(path));
+            Assert.Equal("tok-123", doc.RootElement.GetProperty("sessionToken").GetString());
+            Assert.Equal("http://localhost:27020", doc.RootElement.GetProperty("serverUrl").GetString());
+
+            ScarlettNetBridge.ClearSessionFile(profile, cfg);
+            Assert.False(File.Exists(path));
+        }
+        finally
+        {
+            Directory.Delete(tmp, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task LarpRunner_Start_PassesContractArgsAndEnvironment()
+    {
+        string csc = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.Windows),
+            @"Microsoft.NET\Framework64\v4.0.30319\csc.exe");
+        if (!File.Exists(csc))
+            return;
+
+        string tmp = Path.Combine(Path.GetTempPath(), $"scarlett-run-{Guid.NewGuid():N}");
+        string larpDir = Path.Combine(tmp, "Larp");
+        string binDir = Path.Combine(larpDir, "bin");
+        string gameDir = Path.Combine(tmp, "Game");
+        Directory.CreateDirectory(binDir);
+        Directory.CreateDirectory(gameDir);
+
+        try
+        {
+            string fakeCs = Path.Combine(tmp, "FakeLarp.cs");
+            string fakeExe = Path.Combine(binDir, "larp.exe");
+            File.WriteAllText(fakeCs,
+                "using System; class P { static void Main(string[] a) {" +
+                " Console.WriteLine(\"ARGS=\" + string.Join(\"|\", a));" +
+                " Console.WriteLine(\"FPS=\" + Environment.GetEnvironmentVariable(\"LARP_FRAME_RATE\"));" +
+                " Console.WriteLine(\"HDR=\" + Environment.GetEnvironmentVariable(\"LARP_HDR\"));" +
+                "} }");
+
+            using Process? compile = Process.Start(new ProcessStartInfo(csc, $"/nologo /out:\"{fakeExe}\" \"{fakeCs}\"")
+            {
+                UseShellExecute = false,
+                CreateNoWindow = true,
+            });
+            Assert.NotNull(compile);
+            await compile!.WaitForExitAsync();
+            Assert.Equal(0, compile.ExitCode);
+
+            string gameExe = Path.Combine(gameDir, GameLocator.ExeName);
+            File.WriteAllText(gameExe, "dummy");
+
+            var cfg = new AppConfig
+            {
+                RunnerDir = tmp,
+                GameDir = gameDir,
+                FrameRate = 40,
+                ConsoleMode = "series-s",
+                StreamBudget = "2000",
+                Hdr = true,
+                SkipIntro = true,
+            };
+            var profile = new RunnerProfile
+            {
+                Id = "larpcity-nvidia",
+                Name = "LarpCity",
+                Subfolder = "Larp",
+                ExeRelativePath = @"bin\larp.exe",
+                LaunchKind = "larp",
+            };
+
+            var lines = new List<string>();
+            var exited = new TaskCompletionSource<RunnerExitInfo>();
+            using var runner = new LarpRunner();
+            runner.Line += line => { lock (lines) lines.Add(line); };
+            runner.Exited += info => exited.TrySetResult(info);
+
+            runner.Start(cfg, profile, gameExe, preload: false);
+            RunnerExitInfo exitInfo = await exited.Task.WaitAsync(TimeSpan.FromSeconds(10));
+
+            Assert.Equal(0, exitInfo.ExitCode);
+            Assert.False(exitInfo.StoppedByUser);
+            string joined = string.Join("\n", lines);
+            Assert.Contains("--console|series-s", joined);
+            Assert.Contains("--stream-budget|2000", joined);
+            Assert.Contains("FPS=40", joined);
+            Assert.Contains("HDR=1", joined);
+        }
+        finally
+        {
+            Directory.Delete(tmp, recursive: true);
+        }
+    }
+}

@@ -8,7 +8,7 @@
 
     <Grid>
         <!-- Original AI-generated twilight coastal backdrop + balanced vignette -->
-        <Image Source="assets/backdrop.png" Stretch="UniformToFill" Opacity="0.78" IsHitTestVisible="False" />
+        <Image x:Name="ImgBackdrop" Source="assets/backdrop.png" Stretch="UniformToFill" Opacity="0.78" IsHitTestVisible="False" />
         <Rectangle IsHitTestVisible="False">
             <Rectangle.Fill>
                 <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
@@ -45,7 +45,7 @@
                     </StackPanel>
                     <Border Background="#26E23B4E" BorderBrush="#4DE23B4E" BorderThickness="1" CornerRadius="10"
                             Padding="8,2" HorizontalAlignment="Left" Margin="0,10,0,0">
-                        <TextBlock x:Name="TxtSidebarVersion" Text="v0.11.0" FontSize="11" FontWeight="SemiBold" Foreground="#FF8B98" />
+                        <TextBlock x:Name="TxtSidebarVersion" Text="v1.0.0" FontSize="11" FontWeight="SemiBold" Foreground="#FF8B98" />
                     </Border>
                 </StackPanel>
 
@@ -855,6 +855,42 @@
                                         </WrapPanel>
                                     </Grid>
                                     <TextBlock Text="{DynamicResource str.settings.lang_hint}" Style="{StaticResource Small}" Margin="0,8,0,0" />
+                                </StackPanel>
+                            </Border>
+
+                            <Border Style="{StaticResource Card}" Margin="0,0,0,12">
+                                <StackPanel>
+                                    <TextBlock Text="{DynamicResource str.settings.theme_section}" Style="{StaticResource Small}" Foreground="#5C6675" />
+                                    <Grid Margin="0,10,0,0">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="240" />
+                                            <ColumnDefinition Width="16" />
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Grid.Column="0">
+                                            <TextBlock Text="{DynamicResource str.settings.theme_accent}" Style="{StaticResource Small}" Margin="0,0,0,4" />
+                                            <ComboBox x:Name="CmbAccentColor" SelectionChanged="OnAccentColorChanged" />
+                                        </StackPanel>
+                                        <StackPanel Grid.Column="2" VerticalAlignment="Center">
+                                            <DockPanel Margin="0,0,0,4">
+                                                <TextBlock x:Name="TxtBackdropOpacityPct" DockPanel.Dock="Right" Text="78%" Style="{StaticResource Small}" />
+                                                <TextBlock Text="{DynamicResource str.settings.theme_opacity}" Style="{StaticResource Small}" />
+                                            </DockPanel>
+                                            <Slider x:Name="SldBackdropOpacity" Minimum="0.15" Maximum="1.0" TickFrequency="0.05"
+                                                    IsSnapToTickEnabled="False" ValueChanged="OnBackdropOpacityChanged" />
+                                        </StackPanel>
+                                    </Grid>
+                                    <TextBlock Text="{DynamicResource str.settings.theme_backdrop}" Style="{StaticResource Small}" Margin="0,10,0,4" />
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <TextBox x:Name="TxtCustomBackdrop" Style="{StaticResource Field}" IsReadOnly="True" />
+                                        <Button x:Name="BtnBrowseBackdrop" Grid.Column="1" Content="{DynamicResource str.common.browse}" Style="{StaticResource Btn}" Margin="8,0,0,0" Click="OnBrowseBackdrop" />
+                                        <Button x:Name="BtnResetBackdrop" Grid.Column="2" Content="{DynamicResource str.settings.theme_reset}" Style="{StaticResource Btn}" Margin="8,0,0,0" Click="OnResetBackdrop" />
+                                    </Grid>
                                 </StackPanel>
                             </Border>
 

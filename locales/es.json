@@ -314,6 +314,12 @@
     "str.session.admin_action_fmt": "Evento en vivo del servidor: {0}",
     "str.session.kicked_fmt": "Expulsado por el servidor: {0}",
     "str.session.reconnecting_fmt": "Servidor {0} sin respuesta — esperando reinicio…",
-    "str.session.reconnected_fmt": "Reconectado a {0}."
+    "str.session.reconnected_fmt": "Reconectado a {0}.",
+    "str.settings.theme_section": "APARIENCIA Y PERSONALIZACIÓN",
+    "str.settings.theme_accent": "Color de acento",
+    "str.settings.theme_opacity": "Opacidad del fondo",
+    "str.settings.theme_backdrop": "Imagen de fondo personalizada (opcional)",
+    "str.settings.theme_reset": "Restablecer",
+    "str.settings.theme_pick_title": "Elegir imagen de fondo personalizada"
   }
 }
