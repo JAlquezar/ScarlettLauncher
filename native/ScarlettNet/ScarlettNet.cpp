@@ -446,7 +446,7 @@ void MaybeQueueCommandTeleport(const std::string& body) {
 
 DWORD WINAPI WorkerThread(LPVOID) {
     std::wstring modDir = ResolveModsDirectory();
-    LogLine(modDir, "ScarlettNet.asi v2.1.1 loaded (clean-room C++17 3D remote peer bridge)");
+    LogLine(modDir, "ScarlettNet.asi v2.1.2 loaded (thunk-chained 3D remote peer bridge)");
 
     WSADATA wsa{};
     bool wsaReady = (WSAStartup(MAKEWORD(2, 2), &wsa) == 0);
@@ -463,7 +463,7 @@ DWORD WINAPI WorkerThread(LPVOID) {
             if (base != 0) {
                 g_gameBase.store(base);
                 if (g_tickHook.Install(base, OnGameTick)) {
-                    LogLine(modDir, "Game Build 1.0.2.1 detected -> RAGE script_tick hook installed");
+                    LogLine(modDir, "Game Build 1.0.2.1 detected -> RAGE script_tick thunk (0x03DE2540) hooked cleanly");
                 }
             }
         }
@@ -561,7 +561,7 @@ DWORD WINAPI WorkerThread(LPVOID) {
     g_tickHook.Uninstall();
     if (udpSock != INVALID_SOCKET) closesocket(udpSock);
     if (wsaReady) WSACleanup();
-    LogLine(modDir, "ScarlettNet.asi v2.1.1 unloaded cleanly.");
+    LogLine(modDir, "ScarlettNet.asi v2.1.2 unloaded cleanly.");
     return 0;
 }
 

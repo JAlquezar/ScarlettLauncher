@@ -1,38 +1,46 @@
 // SPDX-License-Identifier: Apache-2.0
-// Clean-room x64 trampoline hook for Build 1.0.2.1 script_tick.
+// Clean-room x64 thunk-chained hook for Build 1.0.2.1 (leaves 0x03DE2550 prologue untouched for VISE).
 #pragma once
 
 #include "GameAbi.h"
 #include <atomic>
-#include <windows.h>
-#include <psapi.h>
 #include <cstring>
+#include <psapi.h>
+#include <windows.h>
 
 namespace scarlett::hook {
 
 using TickCallbackFn = void (*)(uintptr_t gameBase);
 using ScriptTickFn = void(__fastcall*)(void* a1, void* a2, void* a3, void* a4);
 
-constexpr size_t kPatchLen = 19;
-inline constexpr uint8_t kScriptTickPrologue[kPatchLen] = {
-    0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54,
-    0x56, 0x57, 0x55, 0x53, 0x48, 0x81, 0xEC, 0xD8, 0x04, 0x00, 0x00
+constexpr size_t kThunkBytes = 16;
+inline constexpr uint8_t kScriptTickThunkBytes[kThunkBytes] = {
+    0xE9, 0x0B, 0x00, 0x00, 0x00,
+    0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC,
 };
 
-inline bool MatchesScriptTickPrologue(uintptr_t candidateBase) {
-    if (candidateBase < 0x10000) return false;
-    const uint8_t* ptr = reinterpret_cast<const uint8_t*>(candidateBase + abi::kRvaScriptTick);
+inline constexpr uint8_t kScriptTickCallBytes[5] = {
+    0xE8, 0xEC, 0x04, 0x00, 0x00,
+};
+
+inline bool IsReadableExec(const uint8_t* ptr) {
     MEMORY_BASIC_INFORMATION mbi{};
     if (VirtualQuery(ptr, &mbi, sizeof(mbi)) != sizeof(mbi)) return false;
     if (mbi.State != MEM_COMMIT) return false;
-    if ((mbi.Protect & (PAGE_EXECUTE | PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY)) == 0) {
-        return false;
-    }
-    return std::memcmp(ptr, kScriptTickPrologue, kPatchLen) == 0;
+    return (mbi.Protect & (PAGE_EXECUTE | PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY)) != 0;
+}
+
+inline bool MatchesScriptTickThunk(uintptr_t candidateBase) {
+    if (candidateBase < 0x10000) return false;
+    const uint8_t* thunkPtr = reinterpret_cast<const uint8_t*>(candidateBase + abi::kRvaScriptTickThunk);
+    const uint8_t* callPtr = reinterpret_cast<const uint8_t*>(candidateBase + abi::kRvaScriptTickCallSite);
+    if (!IsReadableExec(thunkPtr) || !IsReadableExec(callPtr)) return false;
+    return std::memcmp(thunkPtr, kScriptTickThunkBytes, kThunkBytes) == 0 &&
+           std::memcmp(callPtr, kScriptTickCallBytes, sizeof(kScriptTickCallBytes)) == 0;
 }
 
 inline uintptr_t LocateGameBase() {
-    if (MatchesScriptTickPrologue(abi::kPreferredBase)) {
+    if (MatchesScriptTickThunk(abi::kPreferredBase)) {
         return abi::kPreferredBase;
     }
 
@@ -50,7 +58,7 @@ inline uintptr_t LocateGameBase() {
         if (!GetModuleInformation(proc, mods[i], &mi, sizeof(mi))) continue;
         if (mi.SizeOfImage < 0x08000000) continue;
         uintptr_t base = reinterpret_cast<uintptr_t>(mi.lpBaseOfDll);
-        if (MatchesScriptTickPrologue(base)) {
+        if (MatchesScriptTickThunk(base)) {
             return base;
         }
     }
@@ -61,37 +69,24 @@ class ScriptTickHook {
 public:
     bool Install(uintptr_t gameBase, TickCallbackFn callback) {
         if (installed_ || !gameBase || !callback) return false;
-        if (!MatchesScriptTickPrologue(gameBase)) return false;
+        if (!MatchesScriptTickThunk(gameBase)) return false;
 
         gameBase_ = gameBase;
         callback_ = callback;
-        target_ = reinterpret_cast<uint8_t*>(gameBase + abi::kRvaScriptTick);
-        std::memcpy(saved_, target_, kPatchLen);
-
-        trampoline_ = static_cast<uint8_t*>(VirtualAlloc(nullptr, 64, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE));
-        if (!trampoline_) return false;
-
-        // Trampoline: original 19 bytes + absolute 64-bit jump to (target + 19)
-        std::memcpy(trampoline_, saved_, kPatchLen);
-        WriteAbsJump(trampoline_ + kPatchLen, reinterpret_cast<uintptr_t>(target_ + kPatchLen));
-        original_ = reinterpret_cast<ScriptTickFn>(trampoline_);
-
+        target_ = reinterpret_cast<uint8_t*>(gameBase + abi::kRvaScriptTickThunk);
+        std::memcpy(saved_, target_, kThunkBytes);
         s_instance_ = this;
 
         DWORD oldProtect = 0;
-        if (!VirtualProtect(target_, kPatchLen, PAGE_EXECUTE_READWRITE, &oldProtect)) {
-            VirtualFree(trampoline_, 0, MEM_RELEASE);
-            trampoline_ = nullptr;
+        if (!VirtualProtect(target_, kThunkBytes, PAGE_EXECUTE_READWRITE, &oldProtect)) {
             s_instance_ = nullptr;
+            target_ = nullptr;
             return false;
         }
 
         WriteAbsJump(target_, reinterpret_cast<uintptr_t>(&Detour));
-        for (size_t i = 14; i < kPatchLen; ++i) {
-            target_[i] = 0x90;  // NOP pad remaining bytes of prologue
-        }
-        VirtualProtect(target_, kPatchLen, oldProtect, &oldProtect);
-        FlushInstructionCache(GetCurrentProcess(), target_, kPatchLen);
+        VirtualProtect(target_, kThunkBytes, oldProtect, &oldProtect);
+        FlushInstructionCache(GetCurrentProcess(), target_, kThunkBytes);
 
         installed_ = true;
         return true;
@@ -100,16 +95,11 @@ public:
     void Uninstall() {
         if (!installed_) return;
         DWORD oldProtect = 0;
-        if (target_ && VirtualProtect(target_, kPatchLen, PAGE_EXECUTE_READWRITE, &oldProtect)) {
-            std::memcpy(target_, saved_, kPatchLen);
-            VirtualProtect(target_, kPatchLen, oldProtect, &oldProtect);
-            FlushInstructionCache(GetCurrentProcess(), target_, kPatchLen);
+        if (target_ && VirtualProtect(target_, kThunkBytes, PAGE_EXECUTE_READWRITE, &oldProtect)) {
+            std::memcpy(target_, saved_, kThunkBytes);
+            VirtualProtect(target_, kThunkBytes, oldProtect, &oldProtect);
+            FlushInstructionCache(GetCurrentProcess(), target_, kThunkBytes);
         }
-        if (trampoline_) {
-            VirtualFree(trampoline_, 0, MEM_RELEASE);
-            trampoline_ = nullptr;
-        }
-        original_ = nullptr;
         target_ = nullptr;
         s_instance_ = nullptr;
         installed_ = false;
@@ -122,12 +112,12 @@ private:
     static bool IsRunnableScriptContext(void* a1) {
         if (!a1) return false;
         const uintptr_t ctxAddr = reinterpret_cast<uintptr_t>(a1);
-        const uint8_t vmState = *reinterpret_cast<const volatile uint8_t*>(ctxAddr + 0x10);
-        if (vmState != 1) return false;
+        if (*reinterpret_cast<const volatile uint8_t*>(ctxAddr + 0x10) != 1) return false;
         const void* owner = *reinterpret_cast<void* const volatile*>(ctxAddr + 0x08);
         if (!owner) return false;
-        const uint8_t threadState = *reinterpret_cast<const volatile uint8_t*>(reinterpret_cast<uintptr_t>(owner) + 0x344);
-        return threadState <= 3;
+        const uintptr_t ownerAddr = reinterpret_cast<uintptr_t>(owner);
+        if (*reinterpret_cast<const volatile uint8_t*>(ownerAddr + 0x344) > 3) return false;
+        return *reinterpret_cast<void* const volatile*>(ownerAddr + 0x378) != nullptr;
     }
 
     static void WriteAbsJump(uint8_t* dst, uintptr_t addr) {
@@ -154,8 +144,9 @@ private:
         thread_local bool inDetour = false;
         ScriptTickHook* self = s_instance_;
         const bool canRunBridge = !inDetour && self && self->callback_ && self->installed_ && IsRunnableScriptContext(a1);
-        if (self && self->original_) {
-            self->original_(a1, a2, a3, a4);
+        if (self && self->gameBase_) {
+            auto nextFn = reinterpret_cast<ScriptTickFn>(self->gameBase_ + abi::kRvaScriptTick);
+            nextFn(a1, a2, a3, a4);
         }
         if (canRunBridge) {
             inDetour = true;
@@ -170,9 +161,7 @@ private:
     static inline ScriptTickHook* s_instance_ = nullptr;
     uintptr_t gameBase_ = 0;
     uint8_t* target_ = nullptr;
-    uint8_t* trampoline_ = nullptr;
-    uint8_t saved_[kPatchLen]{};
-    ScriptTickFn original_ = nullptr;
+    uint8_t saved_[kThunkBytes]{};
     TickCallbackFn callback_ = nullptr;
     bool installed_ = false;
     std::atomic<DWORD> lastException_{0};

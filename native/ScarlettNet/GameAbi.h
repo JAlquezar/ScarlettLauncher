@@ -9,8 +9,9 @@ namespace scarlett::abi {
 
 // Verified RVAs relative to game_scarlett_master.exe base (Build 1.0.2.1)
 constexpr uintptr_t kPreferredBase          = 0x140000000ULL;
+constexpr uintptr_t kRvaScriptTickCallSite  = 0x03DE204FULL;
+constexpr uintptr_t kRvaScriptTickThunk     = 0x03DE2540ULL;
 constexpr uintptr_t kRvaScriptTick          = 0x03DE2550ULL;
-constexpr uintptr_t kRvaUiFrontendActive    = 0x09848C01ULL;
 constexpr uintptr_t kRvaLoadingScreenActive = 0x07453ED0ULL;
 constexpr uintptr_t kRvaSysPause            = 0x07446278ULL;
 constexpr uintptr_t kRvaLocalPlayer         = 0x0AB56E38ULL;
@@ -115,9 +116,8 @@ inline bool IsLoadingScreenActive(uintptr_t base) {
 
 inline bool IsInGameplay(uintptr_t base) {
     if (!base) return false;
-    uint8_t frontend = *reinterpret_cast<const volatile uint8_t*>(base + kRvaUiFrontendActive);
     uint64_t localPlayer = *reinterpret_cast<const volatile uint64_t*>(base + kRvaLocalPlayer);
-    return frontend == 0 && localPlayer != 0;
+    return localPlayer != 0;
 }
 
 inline bool IsScreenFadedIn(uintptr_t base) {
