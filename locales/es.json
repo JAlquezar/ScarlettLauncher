@@ -305,6 +305,15 @@
     "str.settings.menu_ini_saved": "menu_style.ini guardado.",
     "str.telemetry.live_fmt": "● {0} FPS · {1} ms · {2} draws · ⏱ {3}",
     "str.telemetry.running_fmt": "● En ejecución · ⏱ {0}",
-    "str.telemetry.total_fmt": "⏱ Tiempo jugado: {0}"
+    "str.telemetry.total_fmt": "⏱ Tiempo jugado: {0}",
+    "str.online.connect_and_play": "▶  Conectar y Jugar",
+    "str.session.active_fmt": "Sesión online: {0}",
+    "str.session.listening": "Escuchando anuncios globales y eventos del servidor…",
+    "str.session.disconnect": "Salir de sesión",
+    "str.session.disconnected": "Desconectado de la sesión activa del servidor.",
+    "str.session.admin_action_fmt": "Evento en vivo del servidor: {0}",
+    "str.session.kicked_fmt": "Expulsado por el servidor: {0}",
+    "str.session.reconnecting_fmt": "Servidor {0} sin respuesta — esperando reinicio…",
+    "str.session.reconnected_fmt": "Reconectado a {0}."
   }
 }

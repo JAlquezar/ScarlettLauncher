@@ -1,0 +1,190 @@
+using System.IO;
+using System.Windows;
+using ScarlettLauncher.Services;
+
+namespace ScarlettLauncher;
+
+public partial class MainWindow
+{
+    private readonly LiveSessionMonitor _sessionMonitor = new();
+    private string _activeSessionAddress = "";
+
+    private void InitializeSessionMonitor()
+    {
+        _sessionMonitor.AnnouncementReceived += text => Dispatcher.BeginInvoke(() =>
+        {
+            TxtActiveSessionNotice.Text = $"📢 {text}";
+            TxtActiveSessionNotice.Foreground = FindBrush("Ok");
+            AppendLog($"[server-announce] {text}");
+            SetStatus($"📢 {text}");
+        });
+
+        _sessionMonitor.AdminActionReceived += (type, payload) => Dispatcher.BeginInvoke(() =>
+        {
+            TxtActiveSessionNotice.Text = I18n.F("str.session.admin_action_fmt", type);
+            AppendLog($"[scarlett-net] {type}: {payload}");
+        });
+
+        _sessionMonitor.Kicked += reason => Dispatcher.BeginInvoke(() =>
+        {
+            BorderActiveSession.Visibility = Visibility.Collapsed;
+            ScarlettNetBridge.ClearSessionFile(ActiveRunner, _config);
+            string msg = I18n.F("str.session.kicked_fmt", reason);
+            SetStatus(msg);
+            AppendLog($"[scarlett-net] {msg}");
+            MessageBox.Show(this, msg, "Scarlett Launcher", MessageBoxButton.OK, MessageBoxImage.Warning);
+        });
+
+        _sessionMonitor.ConnectionLost += server => Dispatcher.BeginInvoke(() =>
+        {
+            TxtActiveSessionNotice.Text = I18n.F("str.session.reconnecting_fmt", server);
+            TxtActiveSessionNotice.Foreground = FindBrush("Warn");
+            SetStatus(TxtActiveSessionNotice.Text);
+        });
+
+        _sessionMonitor.Reconnected += server => Dispatcher.BeginInvoke(() =>
+        {
+            TxtActiveSessionNotice.Text = I18n.F("str.session.reconnected_fmt", server);
+            TxtActiveSessionNotice.Foreground = FindBrush("Ok");
+            SetStatus(TxtActiveSessionNotice.Text);
+        });
+    }
+
+    private void OnServerSessionJoined(string address, JoinServerResult res, bool launchGameAfter)
+    {
+        _activeSessionAddress = address;
+        string pluginStatus = "ScarlettNet.asi (no runner)";
+
+        if (LarpInstaller.IsInstalled(ActiveRunner, _config))
+        {
+            string baseUrl = ScarlettServerClient.NormalizeBaseUrl(address);
+            ScarlettNetBridge.WriteSessionFile(ActiveRunner, _config, new ScarlettSessionFile(
+                baseUrl,
+                res.ServerName,
+                res.SessionToken ?? "",
+                _config.Profile.PlayerId,
+                _config.Profile.Nickname,
+                res.RelayAddress,
+                res.RoomCode,
+                res.TransportMode ?? "native-udp",
+                DateTimeOffset.UtcNow));
+
+            (_, pluginStatus) = ScarlettNetBridge.EnsurePluginDeployed(ActiveRunner, _config);
+            AppendLog($"[scarlett-net] session -> {ScarlettNetBridge.SessionFilePath(ActiveRunner, _config)} ({pluginStatus})");
+        }
+
+        if (!string.IsNullOrWhiteSpace(res.SessionToken))
+            _sessionMonitor.Start(address, res.SessionToken, res.ServerName);
+
+        BorderActiveSession.Visibility = Visibility.Visible;
+        TxtActiveSessionTitle.Text = $"{I18n.F("str.session.active_fmt", res.ServerName)} · {pluginStatus}";
+        TxtActiveSessionNotice.Text = string.IsNullOrWhiteSpace(res.Motd)
+            ? I18n.T("str.session.listening")
+            : res.Motd;
+        TxtActiveSessionNotice.Foreground = FindBrush("Muted");
+
+        if (launchGameAfter)
+            LaunchRunner(_config.ConsoleMode, preload: false);
+    }
+
+    private async Task ConnectAndPlayServerAsync(ServerEndpoint srv)
+    {
+        if (BtnConnectAndPlay is not null)
+            BtnConnectAndPlay.IsEnabled = false;
+
+        try
+        {
+            string normalizedAddr = ScarlettServerClient.NormalizeBaseUrl(srv.Address);
+            ModpackProfile? linkedPack = _config.Modpacks.FirstOrDefault(p =>
+                !string.IsNullOrWhiteSpace(p.LinkedServerAddress)
+                && (p.LinkedServerAddress.Equals(srv.Address, StringComparison.OrdinalIgnoreCase)
+                    || ScarlettServerClient.NormalizeBaseUrl(p.LinkedServerAddress).Equals(normalizedAddr, StringComparison.OrdinalIgnoreCase)));
+
+            if (linkedPack is not null && LarpInstaller.IsInstalled(ActiveRunner, _config))
+            {
+                ModpackService.ApplyModpack(linkedPack, ActiveRunner, _config);
+                AppendLog($"[modpack] applied '{linkedPack.Name}' for {srv.Name}");
+            }
+
+            using var cts = new CancellationTokenSource(TimeSpan.FromMinutes(2));
+            RemoteServerInfo? info = await ScarlettServerClient.GetServerInfoAsync(srv.Address, cts.Token);
+            if (info?.RequiredMods is { Length: > 0 } && LarpInstaller.IsInstalled(ActiveRunner, _config))
+                await EnsureServerModsReadyAsync(srv.Address, info.RequiredMods, cts.Token);
+
+            string? pass = string.IsNullOrEmpty(PwdDirectPass.Password) ? null : PwdDirectPass.Password;
+            await ConnectToScarlettServerAsync(
+                srv.Address,
+                pass,
+                srv,
+                ChkDirectRememberPass.IsChecked == true,
+                launchGameAfter: true);
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this, ex.Message, "Scarlett Launcher", MessageBoxButton.OK, MessageBoxImage.Error);
+        }
+        finally
+        {
+            if (BtnConnectAndPlay is not null)
+                BtnConnectAndPlay.IsEnabled = true;
+        }
+    }
+
+    private async Task EnsureServerModsReadyAsync(string address, RemoteServerMod[] requiredMods, CancellationToken ct)
+    {
+        IReadOnlyList<InstalledModRecord> localMods = ModManager.LoadAllMods(ActiveRunner, _config);
+        List<RemoteServerMod> pending = requiredMods.Where(m => m.Required).ToList();
+        if (pending.Count == 0)
+            return;
+
+        string tempDir = Path.Combine(Path.GetTempPath(), "ScarlettPlayMods", Guid.NewGuid().ToString("N")[..8]);
+        Directory.CreateDirectory(tempDir);
+        BarDetailModProgress.Value = 0;
+        BarDetailModProgress.Visibility = Visibility.Visible;
+
+        try
+        {
+            foreach (RemoteServerMod mod in pending)
+            {
+                InstalledModRecord? match = FindMatchingLocalMod(mod, localMods);
+                ModIntegrityState state = ServerBrowserTools.EvaluateModIntegrity(mod, match, ActiveRunner, _config);
+                if (state == ModIntegrityState.ActiveValid) continue;
+
+                if (state == ModIntegrityState.Disabled && match is not null)
+                {
+                    ModManager.SetModEnabled(match.Id, true, ActiveRunner, _config);
+                    continue;
+                }
+
+                if (state == ModIntegrityState.ActiveOutdated && match is not null)
+                    ModManager.UninstallMod(match.Id, ActiveRunner, _config);
+
+                string fileName = string.IsNullOrWhiteSpace(mod.FileName) ? $"{mod.Id}.zip" : mod.FileName;
+                string tempFile = Path.Combine(tempDir, Path.GetFileName(fileName));
+                SetStatus(I18n.F("str.online.downloading_mod_fmt", mod.Name));
+                var progress = new Progress<double>(p => Dispatcher.Invoke(() => BarDetailModProgress.Value = p));
+                await ScarlettServerClient.DownloadServerModAsync(address, mod, tempFile, ct, progress);
+                ModManager.ImportLocalMod(tempFile, ActiveRunner, _config, new Progress<string>(msg => AppendLog(msg)));
+                localMods = ModManager.LoadAllMods(ActiveRunner, _config);
+            }
+
+            RenderModsViews();
+            RefreshStatus();
+        }
+        finally
+        {
+            BarDetailModProgress.Visibility = Visibility.Collapsed;
+            try { if (Directory.Exists(tempDir)) Directory.Delete(tempDir, recursive: true); } catch { /* ignore */ }
+        }
+    }
+
+    private void OnDisconnectActiveSession(object sender, RoutedEventArgs e)
+    {
+        _sessionMonitor.Stop();
+        ScarlettNetBridge.ClearSessionFile(ActiveRunner, _config);
+        BorderActiveSession.Visibility = Visibility.Collapsed;
+        _activeSessionAddress = "";
+        SetStatus(I18n.T("str.session.disconnected"));
+        _ = UpdateDiscordPresenceAsync("Scarlett Launcher", I18n.T("str.discord.idle"));
+    }
+}

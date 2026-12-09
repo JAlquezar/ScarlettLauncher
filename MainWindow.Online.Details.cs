@@ -229,6 +229,12 @@ public partial class MainWindow
         }
     }
 
+    private async void OnConnectAndPlayDetail(object sender, RoutedEventArgs e)
+    {
+        if (_detailServer is null) return;
+        await ConnectAndPlayServerAsync(_detailServer);
+    }
+
     private async void OnConnectDetailServer(object sender, RoutedEventArgs e)
     {
         if (_detailServer is null) return;

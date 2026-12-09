@@ -141,7 +141,8 @@ public partial class MainWindow
         string address,
         string? password,
         ServerEndpoint? endpoint,
-        bool rememberPassOverride = false)
+        bool rememberPassOverride = false,
+        bool launchGameAfter = false)
     {
         BtnDirectConnect.IsEnabled = false;
         SetStatus(I18n.F("str.online.connecting_fmt", address));
@@ -229,7 +230,9 @@ public partial class MainWindow
                 statsLine, string.IsNullOrWhiteSpace(res.Motd) ? "—" : res.Motd);
             SetStatus(I18n.F("str.online.connected_status_fmt", res.ServerName));
             RenderServerCards();
-            MessageBox.Show(this, summary, res.ServerName, MessageBoxButton.OK, MessageBoxImage.Information);
+            OnServerSessionJoined(address, res, launchGameAfter);
+            if (!launchGameAfter)
+                MessageBox.Show(this, summary, res.ServerName, MessageBoxButton.OK, MessageBoxImage.Information);
         }
         catch (Exception ex) { MessageBox.Show(this, ex.Message, "Scarlett Launcher", MessageBoxButton.OK, MessageBoxImage.Error); }
         finally { BtnDirectConnect.IsEnabled = true; }

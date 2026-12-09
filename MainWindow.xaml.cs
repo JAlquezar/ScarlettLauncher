@@ -59,6 +59,7 @@ public partial class MainWindow : Window
         PopulateDisplayInfo();
         RefreshStatus();
         InitializeProFeatures();
+        InitializeSessionMonitor();
         AppendLog("[scarlett] ready");
         SetStatus(I18n.T("str.status.ready"));
         _ = InitializeCatalogAsync();
@@ -361,6 +362,7 @@ public partial class MainWindow : Window
             AppendLog($"[scarlett] config save on close failed: {ex.Message}");
         }
 
+        _sessionMonitor.Dispose();
         _relayHost.Dispose();
         _runner.Dispose();
     }

@@ -134,7 +134,7 @@
         <h1><span>SCARLETT</span> LAUNCHER</h1>
         <p class="subtitle">Panel interno de progreso · .NET 8 WPF · Clean-Room · Sin dependencias NuGet</p>
         <div class="badges">
-          <span class="pill scarlet">Actual: v0.10.0</span>
+          <span class="pill scarlet">Actual: v0.11.0</span>
           <span class="pill ok">Apache-2.0 + NOTICE.md</span>
           <a class="pill" href="https://github.com/JAlquezar/ScarlettLauncher" target="_blank" rel="noreferrer">GitHub: JAlquezar/ScarlettLauncher</a>
           <a class="pill" href="../../ScarlettServer/docs/progress.html">Tracker: Scarlett Server Host →</a>
@@ -172,7 +172,7 @@
     </section>
 
     <footer>
-      <span>Actualizado automáticamente con cada tanda · Última revisión: v0.10.0 (2026-12-09)</span>
+      <span>Actualizado automáticamente con cada tanda · Última revisión: v0.11.0 (2026-12-09)</span>
       <span>Archivo local: <code>docs/progress.html</code></span>
     </footer>
   </div>
@@ -315,20 +315,20 @@
       },
       {
         id: 11,
-        status: "next",
-        badge: "Siguiente",
+        status: "done",
+        badge: "Completada",
         version: "v0.11.0",
         title: "Tanda 11 · Plugin Nativo ScarlettNet y Arranque Directo",
         tasks: [
-          { done: false, text: "Plugin nativo propio en C++ (ScarlettNet.asi, 100% clean-room sin depender de VISE ni mods de terceros) para /api/commands/poll y /api/player/sync" },
-          { done: false, text: "Flujo unificado 'Conectar y Jugar': verifica mods requeridos, autentica sesión, activa modpack y lanza el runner" },
-          { done: false, text: "Notificaciones en vivo de anuncios globales, kicks y reconexión automática tras reinicios del servidor" }
+          { done: true, text: "Plugin nativo propio en C++ (ScarlettNet.asi, 100% clean-room sin depender de VISE ni mods de terceros) para /api/commands/poll y keepalive UDP" },
+          { done: true, text: "Flujo unificado 'Conectar y Jugar': verifica mods requeridos, autentica sesión, activa modpack y lanza el runner" },
+          { done: true, text: "Notificaciones en vivo de anuncios globales, kicks y reconexión automática tras reinicios del servidor" }
         ]
       },
       {
         id: 12,
-        status: "planned",
-        badge: "Planificada",
+        status: "next",
+        badge: "Siguiente",
         version: "v1.0.0",
         title: "Tanda 12 · Pulido Final, Suite Tests CI y Distribución",
         tasks: [

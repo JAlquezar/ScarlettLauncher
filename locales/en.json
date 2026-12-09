@@ -305,6 +305,15 @@
     "str.settings.menu_ini_saved": "menu_style.ini saved.",
     "str.telemetry.live_fmt": "● {0} FPS · {1} ms · {2} draws · ⏱ {3}",
     "str.telemetry.running_fmt": "● Running · ⏱ {0}",
-    "str.telemetry.total_fmt": "⏱ Total played: {0}"
+    "str.telemetry.total_fmt": "⏱ Total played: {0}",
+    "str.online.connect_and_play": "▶  Connect & Play",
+    "str.session.active_fmt": "Online session: {0}",
+    "str.session.listening": "Listening for server announcements and admin events…",
+    "str.session.disconnect": "Leave session",
+    "str.session.disconnected": "Disconnected from active server session.",
+    "str.session.admin_action_fmt": "Live server event received: {0}",
+    "str.session.kicked_fmt": "Disconnected by server: {0}",
+    "str.session.reconnecting_fmt": "Server {0} unreachable — waiting for restart…",
+    "str.session.reconnected_fmt": "Reconnected to {0}."
   }
 }

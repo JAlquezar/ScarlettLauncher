@@ -5,7 +5,7 @@ Desktop launcher for Windows that installs, updates, and launches open-source co
 - **Platform:** Windows 10 / 11 x64
 - **Stack:** .NET 8 (`net8.0-windows`), WPF, zero external NuGet packages
 - **License:** **Apache-2.0** (see [`LICENSE`](LICENSE) and [`NOTICE.md`](NOTICE.md) for required attribution on forks and derivative works)
-- **Version:** `0.10.0`
+- **Version:** `0.11.0`
 
 ---
 
@@ -17,6 +17,7 @@ Desktop launcher for Windows that installs, updates, and launches open-source co
 | **Ports & Radar** | Curated multi-port catalog (`catalog/runners.json`, synced from GitHub with offline fallback), custom GitHub port support, and a live read-only **PortWatch VI** radar to inspect community projects and add active repositories in one click. |
 | **Mods & Modpacks** | Curated 1-click mod catalog (`VISE` & `Menyoo DX12`) with SHA-256 verification, release update checks, local `.zip`/`.dll`/`.asi`/`.luau` import, manifest-backed enable/disable stashing, named **Modpacks**, and Safe Mode (`LARP_NO_MODS=1`). |
 | **Servers & Online** | Priority FiveM-style Server Browser with concurrent probing (`SemaphoreSlim`), Ping/Players/Favorites/Recent sorting, region/tag filtering, recent history & Home **Reconnect** card, banners/rules/Discord/Web links, user profiles (`PlayerId`, avatar color, bio), favorites with Windows DPAPI encrypted passwords (`CredentialVault`), 1-click SHA-256 verified server mod updates, and native Discord Rich Presence IPC. |
+| **Native Plugin (`ScarlettNet.asi`) & Session Bridge** | Original clean-room C++17 runtime plugin (`native/ScarlettNet/`, zero third-party SDK dependencies) paired with `ScarlettNetBridge` (`mods/scarlett_session.json`), `LiveSessionMonitor`, and unified **"Connect & Play"** (modpack switch + SHA-256 mod check + auth + runner launch). |
 | **Play / Console** | Live stdout/stderr output stream from the active runner, real-time pipeline compilation progress bar, and actionable crash/exit-code diagnostics (`crashes.log` offset lookup & common GPU/VRAM fixes). |
 | **Settings, Hardware & Saves** | Direct DXGI GPU/VRAM presets and `IDXGIOutput6` HDR peak-nits inspection, target monitor window placement, dated `.zip` save/storage backups with safe pre-restore snapshots, comment-preserving editors for `settings.ini`, `menu_style.ini`, and `controls.ini`, `larp.exe zip-logs`, live FPS/draw telemetry, and EN/ES + community JSON i18n. |
 
@@ -63,6 +64,9 @@ Larp\bin\larp.exe run "<game_dir>\game_scarlett_master.exe" --execute
 | `MainWindow.Ports.cs` | Multi-port catalog UI, custom port management, and PortWatch VI radar. |
 | `MainWindow.Mods.cs` | Mod manager UI, update checks, local import, and Safe Mode toggle. |
 | `MainWindow.Online.cs` | Co-Op P2P relay controls and extensible server directory UI. |
+| `MainWindow.Session.cs` | Unified "Connect & Play" orchestration, live session banner, and `ScarlettNet.asi` deployment. |
+| `Services/ScarlettNetBridge.cs` & `LiveSessionMonitor.cs` | Session JSON writer, native plugin deployment, and live announcements/kick/reconnect polling. |
+| `native/ScarlettNet/` | 100% original clean-room C++17 source (`ScarlettNet.cpp`) + MSVC build script (`build.ps1`). |
 | `MainWindow.Settings.cs` | `settings.ini` / `controls.ini` editors, monitor info, and log diagnostics. |
 | `MainWindow.Update.cs` | Self-update UI and restart orchestration. |
 | `Services/RunnerCatalog.cs` & `catalog/runners.json` | Curated port profiles and custom GitHub port builder. |
@@ -105,6 +109,7 @@ Requires the **.NET 8 SDK** (or the `Microsoft.WindowsDesktop.App 8.x` runtime o
 8. **Phase 8 (`v0.8.0` — Done):** Priority Server Browser + Player Profile & Favorites (DPAPI encrypted passwords), synced per-server player stats, server-required mods inspector & 1-click SHA-256 installer, visible AI backdrop + custom multi-size icons, and `ScarlettServer v0.2.0` (100% original native UDP relay, player DB, moderation/bans, and admin tools).
 9. **Phase 9 (`v0.9.0` — Done):** Pro player experience — dated save/storage `.zip` backups with pre-restore safety snapshots, DXGI 1.6 GPU/VRAM presets & `IDXGIOutput6` HDR peak detection + target monitor window placement, `menu_style.ini` editor, switchable Modpacks, and live status-bar FPS/frame-time/draw telemetry + play-time counter.
 10. **Phase 10 (`v0.10.0` — Done):** FiveM-level Server Browser & Social — concurrent server probing, Ping/Players/Favorites/Recent sorting, region/tag filters, recent servers + Home quick reconnect card, server banners/rules/links, pre-connect SHA-256 mod integrity checks with progress bar, and zero-NuGet Discord Rich Presence IPC.
+11. **Phase 11 (`v0.11.0` — Done):** Native Clean-Room `ScarlettNet.asi` C++17 Plugin (`WinHTTP` + `Winsock2`, zero VISE/Menyoo dependency), unified **"Connect & Play"** workflow, `scarlett_session.json` session bridge, and live server announcements / kick / auto-reconnect notifications (`LiveSessionMonitor`).
 
 ---
 
