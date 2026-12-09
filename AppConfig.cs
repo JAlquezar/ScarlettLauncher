@@ -33,6 +33,15 @@ public sealed class ModpackProfile
     public List<string> EnabledModIds { get; set; } = new();
 }
 
+public sealed class RecentServerEntry
+{
+    public string ServerId { get; set; } = "";
+    public string Address { get; set; } = "";
+    public string Name { get; set; } = "";
+    public string Region { get; set; } = "";
+    public DateTimeOffset LastJoinedUtc { get; set; } = DateTimeOffset.UtcNow;
+}
+
 /// <summary>Persisted launcher state. Saved as JSON in %LOCALAPPDATA%\ScarlettLauncher\config.json.</summary>
 public sealed class AppConfig
 {
@@ -65,6 +74,9 @@ public sealed class AppConfig
     public string TargetMonitorDevice { get; set; } = "";
     public long TotalPlaySeconds { get; set; }
     public List<ModpackProfile> Modpacks { get; set; } = new();
+    public List<RecentServerEntry> RecentServers { get; set; } = new();
+    public bool EnableDiscordRpc { get; set; }
+    public string DiscordAppId { get; set; } = "";
 }
 
 public static class ConfigStore
@@ -98,6 +110,7 @@ public static class ConfigStore
         config.SavedServers ??= new List<ServerEndpoint>();
         config.FavoriteServers ??= new List<FavoriteServerEntry>();
         config.Modpacks ??= new List<ModpackProfile>();
+        config.RecentServers ??= new List<RecentServerEntry>();
         config.Profile ??= new UserProfile();
 
         if (string.IsNullOrWhiteSpace(config.Profile.PlayerId))

@@ -49,12 +49,10 @@ public partial class MainWindow
             if (!string.IsNullOrWhiteSpace(_config.MasterServerUrl))
                 _masterServers = await ScarlettServerClient.FetchMasterDirectoryAsync(_config.MasterServerUrl, ct);
 
-            foreach (ServerEndpoint srv in AllServers)
-            {
-                try { _probeResults[srv.Id] = await OnlineDirectory.ProbeAsync(srv, ct); }
-                catch (OperationCanceledException) { throw; }
-                catch (Exception ex) { _probeResults[srv.Id] = new ServerProbeResult(srv.Id, false, null, ex.Message); }
-            }
+            Dictionary<string, ServerProbeResult> probed = await ServerBrowserTools.ProbeAllConcurrentAsync(AllServers, 8, ct);
+            foreach (var kv in probed)
+                _probeResults[kv.Key] = kv.Value;
+
             RenderServerCards();
             SetStatus(I18n.T("str.online.probed_ok"));
         }
@@ -64,8 +62,13 @@ public partial class MainWindow
 
     private void OnServerFilterChanged(object sender, RoutedEventArgs e)
     {
-        if (_config is null)
-            return;
+        if (_config is null) return;
+        RenderServerCards();
+    }
+
+    private void OnServerSortOrRegionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_config is null || ListServerCards is null) return;
         RenderServerCards();
     }
 
@@ -79,19 +82,14 @@ public partial class MainWindow
         }
 
         string? pass = string.IsNullOrEmpty(PwdDirectPass.Password) ? null : PwdDirectPass.Password;
-        bool remember = ChkDirectRememberPass.IsChecked == true;
-        await ConnectToScarlettServerAsync(addr, pass, null, remember);
+        await ConnectToScarlettServerAsync(addr, pass, null, ChkDirectRememberPass.IsChecked == true);
     }
 
     private void OnToggleAddServer(object sender, RoutedEventArgs e)
     {
         bool show = BorderAddServer.Visibility != Visibility.Visible;
         BorderAddServer.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
-        if (!show)
-        {
-            TxtServerName.Clear();
-            TxtServerAddr.Clear();
-        }
+        if (!show) { TxtServerName.Clear(); TxtServerAddr.Clear(); }
     }
 
     private void OnSaveCustomServer(object sender, RoutedEventArgs e)
@@ -132,12 +130,7 @@ public partial class MainWindow
         }
         else
         {
-            _config.FavoriteServers.Add(new FavoriteServerEntry
-            {
-                ServerId = srv.Id,
-                Address = srv.Address,
-                Name = srv.Name,
-            });
+            _config.FavoriteServers.Add(new FavoriteServerEntry { ServerId = srv.Id, Address = srv.Address, Name = srv.Name });
             SetStatus(I18n.F("str.online.fav_added_fmt", srv.Name));
         }
         ConfigStore.Save(_config);
@@ -161,15 +154,23 @@ public partial class MainWindow
 
             using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(8));
             RemoteServerInfo? info = await ScarlettServerClient.GetServerInfoAsync(address, cts.Token);
-            bool requiresPass = info?.HasPassword ?? endpoint?.HasPassword ?? false;
-            if (requiresPass && string.IsNullOrEmpty(password))
+
+            string? rules = !string.IsNullOrWhiteSpace(info?.RulesText) ? info.RulesText : endpoint?.RulesText;
+            if (!string.IsNullOrWhiteSpace(rules))
             {
-                (string? entered, bool rem) = PromptPassword(info?.Name ?? endpoint?.Name ?? address);
-                if (entered is null)
+                if (MessageBox.Show(this, $"{rules}\n\n{I18n.T("str.online.rules_accept_prompt")}",
+                        info?.Name ?? endpoint?.Name ?? address, MessageBoxButton.YesNo, MessageBoxImage.Information) != MessageBoxResult.Yes)
                 {
                     SetStatus(I18n.T("str.online.connect_cancelled"));
                     return;
                 }
+            }
+
+            bool requiresPass = info?.HasPassword ?? endpoint?.HasPassword ?? false;
+            if (requiresPass && string.IsNullOrEmpty(password))
+            {
+                (string? entered, bool rem) = PromptPassword(info?.Name ?? endpoint?.Name ?? address);
+                if (entered is null) { SetStatus(I18n.T("str.online.connect_cancelled")); return; }
                 password = entered;
                 remember = rem;
             }
@@ -179,14 +180,13 @@ public partial class MainWindow
             {
                 if (res.MissingMods is { Length: > 0 })
                 {
-                    ServerEndpoint target = endpoint ?? new ServerEndpoint
+                    await ShowServerDetailsAsync(endpoint ?? new ServerEndpoint
                     {
                         Id = info?.Id ?? address,
                         Name = info?.Name ?? address,
                         Address = address,
                         ProviderKind = "scarlett-server",
-                    };
-                    await ShowServerDetailsAsync(target);
+                    });
                 }
                 MessageBox.Show(this, res.Message, "Scarlett Launcher", MessageBoxButton.OK, MessageBoxImage.Warning);
                 SetStatus(res.Message);
@@ -206,17 +206,15 @@ public partial class MainWindow
                     fav.RememberPassword = true;
                 }
                 fav.LastJoinedUtc = DateTimeOffset.UtcNow;
-                if (res.Stats is not null)
-                {
-                    fav.LastMoney = res.Stats.Money;
-                    fav.LastBank = res.Stats.Bank;
-                    fav.LastLevel = res.Stats.Level;
-                }
+                if (res.Stats is not null) { fav.LastMoney = res.Stats.Money; fav.LastBank = res.Stats.Bank; fav.LastLevel = res.Stats.Level; }
             }
 
+            RecordRecentServer(info?.Id ?? endpoint?.Id ?? address, address, res.ServerName, info?.Region ?? endpoint?.Region ?? "—");
             _config.CoopRelayAddress = res.RelayAddress;
             TxtCoopRelayAddr.Text = res.RelayAddress;
             ConfigStore.Save(_config);
+            RefreshLastServerCard();
+            _ = UpdateDiscordPresenceAsync($"Server: {res.ServerName}", res.TransportMode ?? "native-udp");
 
             if (!string.Equals(res.TransportMode, "native-udp", StringComparison.OrdinalIgnoreCase)
                 && MenyooCoopHelper.IsMenyooInstalled(ActiveRunner, _config))
@@ -224,25 +222,36 @@ public partial class MainWindow
                 MenyooCoopHelper.SaveRelaySettings(MenyooCoopHelper.MenyooConfigPath(ActiveRunner, _config), _config.Profile.Nickname, res.RelayAddress);
             }
 
-            if (!string.IsNullOrWhiteSpace(res.RoomCode))
-                Clipboard.SetText(res.RoomCode);
-
-            string statsLine = res.Stats is not null
-                ? $"Nv.{res.Stats.Level} · ${res.Stats.Money:N0} (Banco ${res.Stats.Bank:N0})"
-                : "—";
-            string summary = I18n.F("str.online.connected_body_fmt",
-                res.ServerName,
-                res.TransportMode ?? "native-udp",
-                res.RelayAddress,
-                string.IsNullOrWhiteSpace(res.RoomCode) ? "—" : res.RoomCode,
-                statsLine,
-                string.IsNullOrWhiteSpace(res.Motd) ? "—" : res.Motd);
+            if (!string.IsNullOrWhiteSpace(res.RoomCode)) Clipboard.SetText(res.RoomCode);
+            string statsLine = res.Stats is not null ? $"Nv.{res.Stats.Level} · ${res.Stats.Money:N0} (Banco ${res.Stats.Bank:N0})" : "—";
+            string summary = I18n.F("str.online.connected_body_fmt", res.ServerName, res.TransportMode ?? "native-udp",
+                res.RelayAddress, string.IsNullOrWhiteSpace(res.RoomCode) ? "—" : res.RoomCode,
+                statsLine, string.IsNullOrWhiteSpace(res.Motd) ? "—" : res.Motd);
             SetStatus(I18n.F("str.online.connected_status_fmt", res.ServerName));
             RenderServerCards();
             MessageBox.Show(this, summary, res.ServerName, MessageBoxButton.OK, MessageBoxImage.Information);
         }
         catch (Exception ex) { MessageBox.Show(this, ex.Message, "Scarlett Launcher", MessageBoxButton.OK, MessageBoxImage.Error); }
         finally { BtnDirectConnect.IsEnabled = true; }
+    }
+
+    private void RecordRecentServer(string serverId, string address, string name, string region)
+    {
+        _config.RecentServers.RemoveAll(r =>
+            r.Address.Equals(address, StringComparison.OrdinalIgnoreCase)
+            || (!string.IsNullOrWhiteSpace(serverId) && r.ServerId.Equals(serverId, StringComparison.OrdinalIgnoreCase)));
+
+        _config.RecentServers.Insert(0, new RecentServerEntry
+        {
+            ServerId = serverId,
+            Address = address,
+            Name = name,
+            Region = region,
+            LastJoinedUtc = DateTimeOffset.UtcNow,
+        });
+
+        if (_config.RecentServers.Count > 12)
+            _config.RecentServers.RemoveRange(12, _config.RecentServers.Count - 12);
     }
 
     private (string? Password, bool Remember) PromptPassword(string serverName)
@@ -280,27 +289,18 @@ public partial class MainWindow
 
     private void RenderServerCards()
     {
-        if (_config is null || ListServerCards is null)
-            return;
+        if (_config is null || ListServerCards is null) return;
 
-        string query = (TxtServerSearch?.Text ?? string.Empty).Trim();
-        bool hideLocked = ChkHideLockedServers?.IsChecked == true;
-        bool favOnly = RadFilterFavs?.IsChecked == true;
+        string tabFilter = RadFilterFavs?.IsChecked == true ? "favs" : (RadFilterRecent?.IsChecked == true ? "recent" : "all");
+        string sortMode = ComboTag(CmbServerSort, "favs");
+        string region = ComboTag(CmbServerRegion, "");
         IReadOnlyList<ServerEndpoint> all = AllServers;
-        var filtered = all.Where(s =>
-            (!favOnly || FindFavorite(s, s.Address) is not null)
-            && (!hideLocked || !s.HasPassword)
-            && (string.IsNullOrEmpty(query)
-                || s.Name.Contains(query, StringComparison.OrdinalIgnoreCase)
-                || s.Address.Contains(query, StringComparison.OrdinalIgnoreCase)
-                || s.Region.Contains(query, StringComparison.OrdinalIgnoreCase)
-                || s.Description.Contains(query, StringComparison.OrdinalIgnoreCase))).ToList();
+        List<ServerEndpoint> filtered = ServerBrowserTools.FilterAndSort(
+            all, _config, _probeResults, tabFilter, sortMode, region,
+            ChkHideLockedServers?.IsChecked == true, TxtServerSearch?.Text ?? "");
 
         if (TxtServerBrowserMeta is not null)
-        {
-            int onlineCount = _probeResults.Values.Count(p => p.Reachable);
-            TxtServerBrowserMeta.Text = I18n.F("str.online.browser_meta_fmt", filtered.Count, all.Count, onlineCount);
-        }
+            TxtServerBrowserMeta.Text = I18n.F("str.online.browser_meta_fmt", filtered.Count, all.Count, _probeResults.Values.Count(p => p.Reachable));
 
         ListServerCards.Children.Clear();
         foreach (ServerEndpoint srv in filtered)

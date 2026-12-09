@@ -61,7 +61,13 @@ public sealed record RemoteServerInfo(
     bool EnforceRequiredMods = false,
     int RequiredModsCount = 0,
     RemoteServerMod[]? RequiredMods = null,
-    int RegisteredPlayersCount = 0);
+    int RegisteredPlayersCount = 0,
+    bool WhitelistEnabled = false,
+    int QueueLength = 0,
+    string? BannerUrl = null,
+    string? RulesText = null,
+    string? DiscordUrl = null,
+    string? WebsiteUrl = null);
 
 public sealed record JoinServerResult(
     bool Ok,
@@ -167,7 +173,12 @@ public static class ScarlettServerClient
         return (enforce, mods);
     }
 
-    public static async Task DownloadServerModAsync(string address, RemoteServerMod mod, string destFile, CancellationToken ct)
+    public static async Task DownloadServerModAsync(
+        string address,
+        RemoteServerMod mod,
+        string destFile,
+        CancellationToken ct,
+        IProgress<double>? progress = null)
     {
         string url = !string.IsNullOrWhiteSpace(mod.DownloadUrl)
             ? mod.DownloadUrl.Trim()
@@ -178,11 +189,21 @@ public static class ScarlettServerClient
 
         using var res = await Http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, ct);
         res.EnsureSuccessStatusCode();
+        long total = res.Content.Headers.ContentLength ?? mod.SizeBytes;
 
         await using (FileStream fs = File.Create(destFile))
         await using (Stream src = await res.Content.ReadAsStreamAsync(ct))
         {
-            await src.CopyToAsync(fs, ct);
+            byte[] buf = new byte[64 * 1024];
+            long received = 0;
+            int read;
+            while ((read = await src.ReadAsync(buf, ct)) > 0)
+            {
+                await fs.WriteAsync(buf.AsMemory(0, read), ct);
+                received += read;
+                if (total > 0)
+                    progress?.Report(Math.Clamp((double)received / total, 0.0, 1.0));
+            }
         }
 
         if (!string.IsNullOrWhiteSpace(mod.Sha256))
@@ -271,6 +292,11 @@ public static class ScarlettServerClient
                 PlayersOnline = info.PlayersOnline,
                 MaxPlayers = info.MaxPlayers,
                 Motd = info.Motd,
+                Tags = info.Tags ?? [],
+                BannerUrl = info.BannerUrl ?? "",
+                RulesText = info.RulesText ?? "",
+                DiscordUrl = info.DiscordUrl ?? "",
+                WebsiteUrl = info.WebsiteUrl ?? "",
                 IsCustom = false,
             });
         }

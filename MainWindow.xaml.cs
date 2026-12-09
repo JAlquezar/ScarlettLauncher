@@ -82,6 +82,7 @@ public partial class MainWindow : Window
         RefreshOnlineView();
         PopulateDisplayInfo();
         RefreshHardwareAndProViews();
+        RefreshLastServerCard();
         SetStatus(I18n.T("str.status.ready"));
     }
 
@@ -97,6 +98,8 @@ public partial class MainWindow : Window
         ChkMfg.IsChecked = _config.MfgUnlocker;
         ChkSkipIntro.IsChecked = _config.SkipIntro;
         ChkAutoUpdateLauncher.IsChecked = _config.AutoCheckLauncherUpdates;
+        ChkDiscordRpc.IsChecked = _config.EnableDiscordRpc;
+        TxtDiscordAppId.Text = _config.DiscordAppId;
         TxtLauncherVersionInfo.Text =
             $"Versión instalada: {LauncherUpdater.CurrentTag}  ·  github.com/{LauncherUpdater.RepoOwner}/{LauncherUpdater.RepoName}";
         SelectCombo(CmbChannel, _config.Channel);
@@ -283,6 +286,8 @@ public partial class MainWindow : Window
         _config.MfgUnlocker = ChkMfg.IsChecked == true;
         _config.SkipIntro = ChkSkipIntro.IsChecked == true;
         _config.AutoCheckLauncherUpdates = ChkAutoUpdateLauncher.IsChecked == true;
+        _config.EnableDiscordRpc = ChkDiscordRpc.IsChecked == true;
+        _config.DiscordAppId = TxtDiscordAppId.Text.Trim();
         _config.ExtraArgs = TxtExtraArgs.Text.Trim();
 
         if (budget.Length > 0 && (!int.TryParse(budget, out int mb) || mb < 1 || mb > 1_048_576))

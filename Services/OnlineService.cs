@@ -23,6 +23,11 @@ public sealed class ServerEndpoint
     [JsonIgnore] public int PlayersOnline { get; set; }
     [JsonIgnore] public int MaxPlayers { get; set; }
     [JsonIgnore] public string Motd { get; set; } = "";
+    [JsonIgnore] public string[] Tags { get; set; } = [];
+    [JsonIgnore] public string BannerUrl { get; set; } = "";
+    [JsonIgnore] public string RulesText { get; set; } = "";
+    [JsonIgnore] public string DiscordUrl { get; set; } = "";
+    [JsonIgnore] public string WebsiteUrl { get; set; } = "";
 }
 
 internal sealed class ServerCatalogDocument

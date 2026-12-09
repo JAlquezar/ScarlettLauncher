@@ -10,6 +10,7 @@ namespace ScarlettLauncher;
 public partial class MainWindow
 {
     private readonly DispatcherTimer _telemetryTimer = new() { Interval = TimeSpan.FromMilliseconds(1500) };
+    private readonly DiscordIpcClient _discordIpc = new();
     private GpuInfo? _detectedGpu;
     private IReadOnlyList<DxgiDisplayInfo> _dxgiDisplays = Array.Empty<DxgiDisplayInfo>();
     private bool _suppressProEvents;
@@ -22,13 +23,50 @@ public partial class MainWindow
         _telemetryTimer.Tick += (_, _) => UpdateLiveTelemetryTick();
         _telemetryTimer.Start();
         RefreshHardwareAndProViews();
+        RefreshLastServerCard();
         UpdateIdleTelemetryLabel();
+        _ = UpdateDiscordPresenceAsync("Scarlett Launcher", I18n.T("str.discord.idle"));
     }
 
     private void StopProTelemetry()
     {
         if (_wasRunning) CommitSessionPlayTime();
         _telemetryTimer.Stop();
+        _discordIpc.Dispose();
+    }
+
+    private Task UpdateDiscordPresenceAsync(string details, string state) =>
+        _discordIpc.UpdatePresenceAsync(_config.EnableDiscordRpc, _config.DiscordAppId, details, state);
+
+    private void RefreshLastServerCard()
+    {
+        if (BorderLastServer is null || _config is null)
+            return;
+
+        RecentServerEntry? recent = _config.RecentServers.OrderByDescending(r => r.LastJoinedUtc).FirstOrDefault();
+        if (recent is null)
+        {
+            BorderLastServer.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        BorderLastServer.Visibility = Visibility.Visible;
+        TxtLastServerName.Text = recent.Name;
+        TxtLastServerMeta.Text = $"{recent.Address} · {recent.Region} · {recent.LastJoinedUtc.LocalDateTime:g}";
+    }
+
+    private async void OnReconnectLastServer(object sender, RoutedEventArgs e)
+    {
+        RecentServerEntry? recent = _config.RecentServers.OrderByDescending(r => r.LastJoinedUtc).FirstOrDefault();
+        if (recent is null) return;
+        await ConnectToScarlettServerAsync(recent.Address, null, new ServerEndpoint
+        {
+            Id = recent.ServerId,
+            Name = recent.Name,
+            Address = recent.Address,
+            Region = recent.Region,
+            ProviderKind = "scarlett-server",
+        });
     }
 
     private void UpdateLiveTelemetryTick()

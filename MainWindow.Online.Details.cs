@@ -1,6 +1,8 @@
+using System.Diagnostics;
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Media.Imaging;
 using ScarlettLauncher.Services;
 
 namespace ScarlettLauncher;
@@ -9,18 +11,28 @@ public partial class MainWindow
 {
     private ServerEndpoint? _detailServer;
     private RemoteServerMod[] _detailMods = Array.Empty<RemoteServerMod>();
+    private string _detailRules = "";
+    private string _detailDiscordUrl = "";
+    private string _detailWebsiteUrl = "";
 
     private async Task ShowServerDetailsAsync(ServerEndpoint srv)
     {
         _detailServer = srv;
         _detailMods = Array.Empty<RemoteServerMod>();
+        _detailRules = srv.RulesText;
+        _detailDiscordUrl = srv.DiscordUrl;
+        _detailWebsiteUrl = srv.WebsiteUrl;
+
         PanelServerDetails.Visibility = Visibility.Visible;
+        BorderDetailBanner.Visibility = Visibility.Collapsed;
+        BarDetailModProgress.Visibility = Visibility.Collapsed;
         TxtDetailTitle.Text = srv.Name;
         TxtDetailMeta.Text = $"{srv.Address} · {srv.Region}";
         TxtDetailMotd.Text = !string.IsNullOrWhiteSpace(srv.Motd) ? srv.Motd : srv.Description;
         TxtDetailStats.Text = I18n.T("str.online.loading");
         ListDetailMods.Children.Clear();
         BtnInstallDetailMods.Visibility = Visibility.Collapsed;
+        UpdateDetailSocialLinks(srv.BannerUrl);
 
         try
         {
@@ -39,6 +51,10 @@ public partial class MainWindow
                 TxtDetailMeta.Text = $"{srv.Address} · {info.PlayersOnline}/{info.MaxPlayers} · {transport}";
                 if (!string.IsNullOrWhiteSpace(info.Motd)) TxtDetailMotd.Text = info.Motd;
                 _detailMods = info.RequiredMods ?? Array.Empty<RemoteServerMod>();
+                if (!string.IsNullOrWhiteSpace(info.RulesText)) _detailRules = info.RulesText;
+                if (!string.IsNullOrWhiteSpace(info.DiscordUrl)) _detailDiscordUrl = info.DiscordUrl;
+                if (!string.IsNullOrWhiteSpace(info.WebsiteUrl)) _detailWebsiteUrl = info.WebsiteUrl;
+                UpdateDetailSocialLinks(info.BannerUrl);
             }
 
             if (profile is not null)
@@ -55,10 +71,34 @@ public partial class MainWindow
 
             RenderDetailMods();
         }
-        catch (Exception ex)
+        catch (Exception ex) { TxtDetailStats.Text = ex.Message; }
+    }
+
+    private void UpdateDetailSocialLinks(string? bannerUrl)
+    {
+        if (!string.IsNullOrWhiteSpace(bannerUrl) && Uri.TryCreate(bannerUrl, UriKind.Absolute, out Uri? uri)
+            && (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps))
         {
-            TxtDetailStats.Text = ex.Message;
+            try
+            {
+                var bmp = new BitmapImage();
+                bmp.BeginInit();
+                bmp.UriSource = uri;
+                bmp.CacheOption = BitmapCacheOption.OnLoad;
+                bmp.EndInit();
+                ImgDetailBanner.Source = bmp;
+                BorderDetailBanner.Visibility = Visibility.Visible;
+            }
+            catch { BorderDetailBanner.Visibility = Visibility.Collapsed; }
         }
+
+        BtnDetailRules.Visibility = !string.IsNullOrWhiteSpace(_detailRules) ? Visibility.Visible : Visibility.Collapsed;
+        BtnDetailDiscord.Visibility = !string.IsNullOrWhiteSpace(_detailDiscordUrl) ? Visibility.Visible : Visibility.Collapsed;
+        BtnDetailWeb.Visibility = !string.IsNullOrWhiteSpace(_detailWebsiteUrl) ? Visibility.Visible : Visibility.Collapsed;
+        bool anyLink = BtnDetailRules.Visibility == Visibility.Visible
+            || BtnDetailDiscord.Visibility == Visibility.Visible
+            || BtnDetailWeb.Visibility == Visibility.Visible;
+        PanelDetailLinks.Visibility = anyLink ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private void RenderDetailMods()
@@ -77,28 +117,19 @@ public partial class MainWindow
         foreach (RemoteServerMod mod in _detailMods)
         {
             InstalledModRecord? match = FindMatchingLocalMod(mod, localMods);
-            string stateText;
-            string brushKey;
-            if (match is { Enabled: true })
+            ModIntegrityState integrity = ServerBrowserTools.EvaluateModIntegrity(mod, match, ActiveRunner, _config);
+
+            (string key, string brushKey, bool actionNeeded) = integrity switch
             {
-                stateText = I18n.T("str.online.mod_ok");
-                brushKey = "Ok";
-            }
-            else if (match is not null)
-            {
-                stateText = I18n.T("str.online.mod_disabled");
-                brushKey = "Warn";
-                if (mod.Required) needsAction = true;
-            }
-            else
-            {
-                stateText = I18n.T("str.online.mod_missing");
-                brushKey = "Err";
-                if (mod.Required) needsAction = true;
-            }
+                ModIntegrityState.ActiveValid => ("str.online.mod_ok", "Ok", false),
+                ModIntegrityState.ActiveOutdated => ("str.online.mod_outdated", "Warn", mod.Required),
+                ModIntegrityState.Disabled => ("str.online.mod_disabled", "Warn", mod.Required),
+                _ => ("str.online.mod_missing", "Err", mod.Required),
+            };
+            if (actionNeeded) needsAction = true;
 
             var row = new DockPanel { Margin = new Thickness(0, 0, 0, 6) };
-            var badge = MakePill(stateText, FindBrush("Panel2"), FindBrush(brushKey));
+            var badge = MakePill(I18n.T(key), FindBrush("Panel2"), FindBrush(brushKey));
             DockPanel.SetDock(badge, Dock.Right);
             row.Children.Add(badge);
             row.Children.Add(new TextBlock
@@ -131,6 +162,8 @@ public partial class MainWindow
             return;
 
         BtnInstallDetailMods.IsEnabled = false;
+        BarDetailModProgress.Value = 0;
+        BarDetailModProgress.Visibility = Visibility.Visible;
         string tempDir = Path.Combine(Path.GetTempPath(), "ScarlettServerMods", Guid.NewGuid().ToString("N")[..8]);
         Directory.CreateDirectory(tempDir);
 
@@ -142,19 +175,24 @@ public partial class MainWindow
             foreach (RemoteServerMod mod in _detailMods.Where(m => m.Required))
             {
                 InstalledModRecord? match = FindMatchingLocalMod(mod, localMods);
-                if (match is { Enabled: true })
+                ModIntegrityState state = ServerBrowserTools.EvaluateModIntegrity(mod, match, ActiveRunner, _config);
+                if (state == ModIntegrityState.ActiveValid)
                     continue;
 
-                if (match is not null)
+                if (state == ModIntegrityState.Disabled && match is not null)
                 {
                     ModManager.SetModEnabled(match.Id, true, ActiveRunner, _config);
                     continue;
                 }
 
+                if (state == ModIntegrityState.ActiveOutdated && match is not null)
+                    ModManager.UninstallMod(match.Id, ActiveRunner, _config);
+
                 string fileName = string.IsNullOrWhiteSpace(mod.FileName) ? $"{mod.Id}.zip" : mod.FileName;
                 string tempFile = Path.Combine(tempDir, Path.GetFileName(fileName));
                 SetStatus(I18n.F("str.online.downloading_mod_fmt", mod.Name));
-                await ScarlettServerClient.DownloadServerModAsync(_detailServer.Address, mod, tempFile, cts.Token);
+                var progress = new Progress<double>(p => Dispatcher.Invoke(() => BarDetailModProgress.Value = p));
+                await ScarlettServerClient.DownloadServerModAsync(_detailServer.Address, mod, tempFile, cts.Token, progress);
                 ModManager.ImportLocalMod(tempFile, ActiveRunner, _config, new Progress<string>(msg => AppendLog(msg)));
                 localMods = ModManager.LoadAllMods(ActiveRunner, _config);
             }
@@ -167,8 +205,27 @@ public partial class MainWindow
         catch (Exception ex) { MessageBox.Show(this, ex.Message, "Scarlett Launcher", MessageBoxButton.OK, MessageBoxImage.Error); }
         finally
         {
+            BarDetailModProgress.Visibility = Visibility.Collapsed;
             try { if (Directory.Exists(tempDir)) Directory.Delete(tempDir, recursive: true); } catch { /* ignore */ }
             BtnInstallDetailMods.IsEnabled = true;
+        }
+    }
+
+    private void OnOpenDetailRules(object sender, RoutedEventArgs e)
+    {
+        if (!string.IsNullOrWhiteSpace(_detailRules))
+            MessageBox.Show(this, _detailRules, TxtDetailTitle.Text, MessageBoxButton.OK, MessageBoxImage.Information);
+    }
+
+    private void OnOpenDetailDiscord(object sender, RoutedEventArgs e) => OpenSafeHttpUrl(_detailDiscordUrl);
+    private void OnOpenDetailWebsite(object sender, RoutedEventArgs e) => OpenSafeHttpUrl(_detailWebsiteUrl);
+
+    private static void OpenSafeHttpUrl(string? url)
+    {
+        if (Uri.TryCreate(url, UriKind.Absolute, out Uri? uri)
+            && (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps))
+        {
+            Process.Start(new ProcessStartInfo(uri.ToString()) { UseShellExecute = true });
         }
     }
 
