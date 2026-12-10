@@ -1,0 +1,400 @@
+// SPDX-License-Identifier: Apache-2.0
+// Clean-room transparent Win32 layered overlay for floating 3D nametags & health bars.
+#pragma once
+
+#include <windows.h>
+
+#include <algorithm>
+#include <atomic>
+#include <cstdio>
+#include <cstring>
+#include <mutex>
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace scarlett::ui {
+
+struct NametagItem {
+    std::string label;
+    float normX = 0.0f;
+    float normY = 0.0f;
+    float distMeters = 0.0f;
+    float healthPct = 1.0f;
+    bool dead = false;
+};
+
+class NametagOverlay {
+public:
+    NametagOverlay() = default;
+    ~NametagOverlay() { Stop(); }
+
+    NametagOverlay(const NametagOverlay&) = delete;
+    NametagOverlay& operator=(const NametagOverlay&) = delete;
+
+    void Start() {
+        if (running_.exchange(true)) return;
+        thread_ = CreateThread(nullptr, 0, ThreadEntry, this, 0, &threadId_);
+        if (!thread_) {
+            running_.store(false);
+        }
+    }
+
+    void Update(std::vector<NametagItem> items) {
+        std::lock_guard<std::mutex> lock(mu_);
+        items_ = std::move(items);
+    }
+
+    void Stop() {
+        if (!running_.exchange(false)) return;
+        if (threadId_ != 0) {
+            PostThreadMessageW(threadId_, WM_QUIT, 0, 0);
+        }
+        if (thread_) {
+            WaitForSingleObject(thread_, 1000);
+            CloseHandle(thread_);
+            thread_ = nullptr;
+        }
+        threadId_ = 0;
+    }
+
+private:
+    static constexpr const wchar_t* kWndClass = L"ScarlettNametagOverlayWnd";
+    static constexpr UINT_PTR kTimerId = 1;
+    static constexpr int kMaxW = 3840;
+    static constexpr int kMaxH = 2160;
+
+    struct GameWindowSearch {
+        DWORD pid = 0;
+        HWND exclude = nullptr;
+        HWND best = nullptr;
+        LONG bestArea = 0;
+    };
+
+    static BOOL CALLBACK EnumGameWndProc(HWND hwnd, LPARAM lp) {
+        auto* s = reinterpret_cast<GameWindowSearch*>(lp);
+        if (!s || hwnd == s->exclude || !IsWindowVisible(hwnd) || IsIconic(hwnd)) return TRUE;
+        DWORD wPid = 0;
+        GetWindowThreadProcessId(hwnd, &wPid);
+        if (wPid != s->pid) return TRUE;
+        LONG_PTR ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+        if (ex & WS_EX_TOOLWINDOW) return TRUE;
+        RECT rc{};
+        if (!GetClientRect(hwnd, &rc)) return TRUE;
+        LONG w = rc.right - rc.left;
+        LONG h = rc.bottom - rc.top;
+        if (w < 320 || h < 200) return TRUE;
+        LONG area = w * h;
+        if (area > s->bestArea) {
+            s->bestArea = area;
+            s->best = hwnd;
+        }
+        return TRUE;
+    }
+
+    static DWORD WINAPI ThreadEntry(LPVOID param) {
+        static_cast<NametagOverlay*>(param)->RunLoop();
+        return 0;
+    }
+
+    static uint32_t PremulBgra(uint8_t r, uint8_t g, uint8_t b, uint8_t a) {
+        uint32_t pr = (static_cast<uint32_t>(r) * a + 127U) / 255U;
+        uint32_t pg = (static_cast<uint32_t>(g) * a + 127U) / 255U;
+        uint32_t pb = (static_cast<uint32_t>(b) * a + 127U) / 255U;
+        return (static_cast<uint32_t>(a) << 24) | (pr << 16) | (pg << 8) | pb;
+    }
+
+    static void BlendPixel(uint32_t& dst, uint8_t sr, uint8_t sg, uint8_t sb, uint8_t sa) {
+        if (sa == 0) return;
+        if (sa == 255) {
+            dst = PremulBgra(sr, sg, sb, 255);
+            return;
+        }
+        uint32_t inv = 255U - sa;
+        uint32_t da = (dst >> 24) & 0xFFU;
+        uint32_t dr = (dst >> 16) & 0xFFU;
+        uint32_t dg = (dst >> 8) & 0xFFU;
+        uint32_t db = dst & 0xFFU;
+        uint32_t outA = sa + ((da * inv + 127U) / 255U);
+        uint32_t outR = ((static_cast<uint32_t>(sr) * sa + 127U) / 255U) + ((dr * inv + 127U) / 255U);
+        uint32_t outG = ((static_cast<uint32_t>(sg) * sa + 127U) / 255U) + ((dg * inv + 127U) / 255U);
+        uint32_t outB = ((static_cast<uint32_t>(sb) * sa + 127U) / 255U) + ((db * inv + 127U) / 255U);
+        dst = ((std::min)(outA, 255U) << 24) | ((std::min)(outR, 255U) << 16) |
+              ((std::min)(outG, 255U) << 8) | (std::min)(outB, 255U);
+    }
+
+    static void FillRoundedPill(
+        uint32_t* buf, int stride, int bufW, int bufH,
+        int x0, int y0, int w, int h, int radius,
+        uint8_t bgR, uint8_t bgG, uint8_t bgB, uint8_t bgA,
+        uint8_t brR, uint8_t brG, uint8_t brB, uint8_t brA,
+        bool accentStripe) {
+        for (int dy = 0; dy < h; ++dy) {
+            int py = y0 + dy;
+            if (py < 0 || py >= bufH) continue;
+            for (int dx = 0; dx < w; ++dx) {
+                int px = x0 + dx;
+                if (px < 0 || px >= bufW) continue;
+                int cx = (dx < radius) ? (radius - dx) : ((dx >= w - radius) ? (dx - (w - 1 - radius)) : 0);
+                int cy = (dy < radius) ? (radius - dy) : ((dy >= h - radius) ? (dy - (h - 1 - radius)) : 0);
+                if (cx > 0 && cy > 0 && (cx * cx + cy * cy) > (radius * radius)) continue;
+
+                bool isBorder = (dx == 0 || dy == 0 || dx == w - 1 || dy == h - 1) ||
+                                (cx > 0 && cy > 0 && (cx * cx + cy * cy) >= ((radius - 1) * (radius - 1)));
+                if (accentStripe && dx >= 1 && dx <= 3 && dy >= 2 && dy < h - 2) {
+                    buf[py * stride + px] = PremulBgra(226, 59, 78, 240);
+                } else if (isBorder) {
+                    buf[py * stride + px] = PremulBgra(brR, brG, brB, brA);
+                } else {
+                    buf[py * stride + px] = PremulBgra(bgR, bgG, bgB, bgA);
+                }
+            }
+        }
+    }
+
+    static void FillRect(uint32_t* buf, int stride, int bufW, int bufH, int x0, int y0, int w, int h, uint32_t pxColor) {
+        int xEnd = (std::min)(bufW, x0 + w);
+        int yEnd = (std::min)(bufH, y0 + h);
+        for (int y = (std::max)(0, y0); y < yEnd; ++y) {
+            for (int x = (std::max)(0, x0); x < xEnd; ++x) {
+                buf[y * stride + x] = pxColor;
+            }
+        }
+    }
+
+    static std::wstring Utf8ToWide(const char* s) {
+        if (!s || !*s) return L"";
+        int need = MultiByteToWideChar(CP_UTF8, 0, s, -1, nullptr, 0);
+        if (need <= 1) return L"";
+        std::wstring w(need - 1, L'\0');
+        MultiByteToWideChar(CP_UTF8, 0, s, -1, w.data(), need);
+        return w;
+    }
+
+    bool EnsureMainDib(int w, int h) {
+        if (w <= 0 || h <= 0) return false;
+        if (dib_ && w == dibW_ && h == dibH_) return true;
+        if (dib_) {
+            SelectObject(memDc_, oldDib_);
+            DeleteObject(dib_);
+            dib_ = nullptr;
+            dibBits_ = nullptr;
+        }
+        BITMAPINFO bmi{};
+        bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+        bmi.bmiHeader.biWidth = w;
+        bmi.bmiHeader.biHeight = -h;
+        bmi.bmiHeader.biPlanes = 1;
+        bmi.bmiHeader.biBitCount = 32;
+        bmi.bmiHeader.biCompression = BI_RGB;
+        void* bits = nullptr;
+        dib_ = CreateDIBSection(memDc_, &bmi, DIB_RGB_COLORS, &bits, nullptr, 0);
+        if (!dib_ || !bits) return false;
+        oldDib_ = SelectObject(memDc_, dib_);
+        dibBits_ = static_cast<uint32_t*>(bits);
+        dibW_ = w;
+        dibH_ = h;
+        return true;
+    }
+
+    void DrawSingleTag(const NametagItem& item) {
+        if (!dibBits_ || !scratchBits_) return;
+        char textBuf[96];
+        if (item.dead) {
+            std::snprintf(textBuf, sizeof(textBuf), "%s [KO]", item.label.c_str());
+        } else if (item.distMeters < 10.0f) {
+            std::snprintf(textBuf, sizeof(textBuf), "%s \xC2\xB7 %.1fm", item.label.c_str(), item.distMeters);
+        } else {
+            std::snprintf(textBuf, sizeof(textBuf), "%s \xC2\xB7 %.0fm", item.label.c_str(), item.distMeters);
+        }
+        std::wstring wText = Utf8ToWide(textBuf);
+        if (wText.empty()) return;
+
+        RECT calc{0, 0, kScratchW - 4, kScratchH};
+        DrawTextW(scratchDc_, wText.c_str(), static_cast<int>(wText.size()), &calc, DT_CALCRECT | DT_SINGLELINE | DT_NOPREFIX);
+        int textW = (std::min)(static_cast<int>(calc.right), kScratchW - 4);
+        int textH = (std::min)(static_cast<int>(calc.bottom), kScratchH - 2);
+        if (textW <= 0) return;
+
+        std::memset(scratchBits_, 0, static_cast<size_t>(kScratchW) * kScratchH * sizeof(uint32_t));
+        RECT drawRc{0, 0, textW + 2, textH + 2};
+        DrawTextW(scratchDc_, wText.c_str(), static_cast<int>(wText.size()), &drawRc, DT_SINGLELINE | DT_NOPREFIX);
+
+        int pillW = (std::max)(74, textW + 22);
+        int pillH = 30;
+        int centerX = static_cast<int>(item.normX * static_cast<float>(dibW_));
+        int anchorY = static_cast<int>(item.normY * static_cast<float>(dibH_));
+        int x0 = (std::max)(4, (std::min)(dibW_ - pillW - 4, centerX - pillW / 2));
+        int y0 = (std::max)(4, (std::min)(dibH_ - pillH - 4, anchorY - pillH - 8));
+
+        uint8_t brR = item.dead ? 120 : 226;
+        uint8_t brG = item.dead ? 124 : 59;
+        uint8_t brB = item.dead ? 136 : 78;
+        FillRoundedPill(
+            dibBits_, dibW_, dibW_, dibH_,
+            x0, y0, pillW, pillH, 6,
+            15, 17, 23, item.dead ? 175 : 210,
+            brR, brG, brB, item.dead ? 150 : 185,
+            !item.dead);
+
+        int txStart = x0 + (pillW - textW) / 2 + 2;
+        int tyStart = y0 + 3;
+        uint8_t tr = item.dead ? 185 : 248;
+        uint8_t tg = item.dead ? 190 : 250;
+        uint8_t tb = item.dead ? 200 : 252;
+        for (int sy = 0; sy < textH; ++sy) {
+            int dstY = tyStart + sy;
+            if (dstY < 0 || dstY >= dibH_) continue;
+            for (int sx = 0; sx < textW; ++sx) {
+                int dstX = txStart + sx;
+                if (dstX < 0 || dstX >= dibW_) continue;
+                uint32_t px = scratchBits_[sy * kScratchW + sx];
+                uint8_t cov = static_cast<uint8_t>((std::max)({(px >> 16) & 0xFFU, (px >> 8) & 0xFFU, px & 0xFFU}));
+                if (cov > 12) {
+                    BlendPixel(dibBits_[dstY * dibW_ + dstX], tr, tg, tb, cov);
+                }
+            }
+        }
+
+        int barW = pillW - 18;
+        int barX = x0 + 10;
+        int barY = y0 + pillH - 8;
+        FillRect(dibBits_, dibW_, dibW_, dibH_, barX, barY, barW, 4, PremulBgra(40, 44, 54, 225));
+        float pct = (std::max)(0.0f, (std::min)(1.0f, item.healthPct));
+        int fillW = static_cast<int>(pct * static_cast<float>(barW));
+        if (!item.dead && fillW > 0) {
+            uint8_t hr = (pct > 0.5f) ? 52 : ((pct > 0.25f) ? 251 : 226);
+            uint8_t hg = (pct > 0.5f) ? 211 : ((pct > 0.25f) ? 191 : 59);
+            uint8_t hb = (pct > 0.5f) ? 153 : ((pct > 0.25f) ? 36 : 78);
+            FillRect(dibBits_, dibW_, dibW_, dibH_, barX, barY, fillW, 4, PremulBgra(hr, hg, hb, 245));
+        }
+    }
+
+    void RenderFrame() {
+        if (!hwnd_) return;
+        GameWindowSearch search{GetCurrentProcessId(), hwnd_, nullptr, 0};
+        EnumWindows(EnumGameWndProc, reinterpret_cast<LPARAM>(&search));
+
+        std::vector<NametagItem> snapshot;
+        {
+            std::lock_guard<std::mutex> lock(mu_);
+            snapshot = items_;
+        }
+
+        if (!search.best || GetForegroundWindow() != search.best || snapshot.empty()) {
+            if (IsWindowVisible(hwnd_)) ShowWindow(hwnd_, SW_HIDE);
+            return;
+        }
+
+        RECT rc{};
+        POINT origin{0, 0};
+        if (!GetClientRect(search.best, &rc) || !ClientToScreen(search.best, &origin)) {
+            if (IsWindowVisible(hwnd_)) ShowWindow(hwnd_, SW_HIDE);
+            return;
+        }
+        int w = (std::min)(kMaxW, static_cast<int>(rc.right - rc.left));
+        int h = (std::min)(kMaxH, static_cast<int>(rc.bottom - rc.top));
+        if (!EnsureMainDib(w, h)) return;
+
+        std::memset(dibBits_, 0, static_cast<size_t>(w) * h * sizeof(uint32_t));
+        for (const auto& item : snapshot) {
+            DrawSingleTag(item);
+        }
+
+        SetWindowPos(hwnd_, HWND_TOPMOST, origin.x, origin.y, w, h, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+        SIZE size{w, h};
+        POINT srcPt{0, 0};
+        POINT dstPt{origin.x, origin.y};
+        BLENDFUNCTION blend{AC_SRC_OVER, 0, 255, AC_SRC_ALPHA};
+        UpdateLayeredWindow(hwnd_, nullptr, &dstPt, &size, memDc_, &srcPt, 0, &blend, ULW_ALPHA);
+    }
+
+    void RunLoop() {
+        HINSTANCE hInst = GetModuleHandleW(nullptr);
+        WNDCLASSEXW wc{};
+        wc.cbSize = sizeof(wc);
+        wc.lpfnWndProc = DefWindowProcW;
+        wc.hInstance = hInst;
+        wc.lpszClassName = kWndClass;
+        RegisterClassExW(&wc);
+
+        hwnd_ = CreateWindowExW(
+            WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW,
+            kWndClass, L"ScarlettNametags", WS_POPUP,
+            0, 0, 1, 1, nullptr, nullptr, hInst, nullptr);
+
+        HDC screenDc = GetDC(nullptr);
+        memDc_ = CreateCompatibleDC(screenDc);
+        scratchDc_ = CreateCompatibleDC(screenDc);
+        ReleaseDC(nullptr, screenDc);
+
+        BITMAPINFO sbmi{};
+        sbmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+        sbmi.bmiHeader.biWidth = kScratchW;
+        sbmi.bmiHeader.biHeight = -kScratchH;
+        sbmi.bmiHeader.biPlanes = 1;
+        sbmi.bmiHeader.biBitCount = 32;
+        sbmi.bmiHeader.biCompression = BI_RGB;
+        void* sBits = nullptr;
+        scratchDib_ = CreateDIBSection(scratchDc_, &sbmi, DIB_RGB_COLORS, &sBits, nullptr, 0);
+        scratchBits_ = static_cast<uint32_t*>(sBits);
+        if (scratchDib_) oldScratchDib_ = SelectObject(scratchDc_, scratchDib_);
+
+        font_ = CreateFontW(
+            -15, 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE,
+            DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
+            ANTIALIASED_QUALITY, DEFAULT_PITCH | FF_SWISS, L"Segoe UI");
+        if (font_) oldFont_ = SelectObject(scratchDc_, font_);
+        SetBkColor(scratchDc_, RGB(0, 0, 0));
+        SetTextColor(scratchDc_, RGB(255, 255, 255));
+
+        if (hwnd_) SetTimer(hwnd_, kTimerId, 33, nullptr);
+
+        MSG msg{};
+        while (running_.load() && GetMessageW(&msg, nullptr, 0, 0) > 0) {
+            if (msg.message == WM_TIMER && msg.hwnd == hwnd_) {
+                RenderFrame();
+            }
+            TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+
+        if (hwnd_) {
+            KillTimer(hwnd_, kTimerId);
+            DestroyWindow(hwnd_);
+            hwnd_ = nullptr;
+        }
+        if (font_) { SelectObject(scratchDc_, oldFont_); DeleteObject(font_); font_ = nullptr; }
+        if (scratchDib_) { SelectObject(scratchDc_, oldScratchDib_); DeleteObject(scratchDib_); scratchDib_ = nullptr; }
+        if (dib_) { SelectObject(memDc_, oldDib_); DeleteObject(dib_); dib_ = nullptr; }
+        if (scratchDc_) { DeleteDC(scratchDc_); scratchDc_ = nullptr; }
+        if (memDc_) { DeleteDC(memDc_); memDc_ = nullptr; }
+        UnregisterClassW(kWndClass, hInst);
+    }
+
+    static constexpr int kScratchW = 340;
+    static constexpr int kScratchH = 32;
+
+    std::mutex mu_;
+    std::vector<NametagItem> items_;
+    std::atomic<bool> running_{false};
+    HANDLE thread_ = nullptr;
+    DWORD threadId_ = 0;
+
+    HWND hwnd_ = nullptr;
+    HDC memDc_ = nullptr;
+    HBITMAP dib_ = nullptr;
+    HGDIOBJ oldDib_ = nullptr;
+    uint32_t* dibBits_ = nullptr;
+    int dibW_ = 0;
+    int dibH_ = 0;
+
+    HDC scratchDc_ = nullptr;
+    HBITMAP scratchDib_ = nullptr;
+    HGDIOBJ oldScratchDib_ = nullptr;
+    uint32_t* scratchBits_ = nullptr;
+    HFONT font_ = nullptr;
+    HGDIOBJ oldFont_ = nullptr;
+};
+
+}  // namespace scarlett::ui

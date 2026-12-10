@@ -9,6 +9,7 @@
 #include <winhttp.h>
 
 #include "GameAbi.h"
+#include "NametagOverlay.h"
 #include "RemotePeers.h"
 #include "TickHook.h"
 
@@ -18,11 +19,14 @@
 #include <cstring>
 #include <mutex>
 #include <string>
+#include <utility>
 #include <vector>
 
 #pragma comment(lib, "winhttp.lib")
 #pragma comment(lib, "ws2_32.lib")
 #pragma comment(lib, "psapi.lib")
+#pragma comment(lib, "user32.lib")
+#pragma comment(lib, "gdi32.lib")
 
 namespace {
 
@@ -44,6 +48,7 @@ struct LocalSnapshot {
     float z = 0.0f;
     float heading = 0.0f;
     uint64_t vehicleModel = 0;
+    uint64_t pedModel = 0;
 };
 
 struct PendingWorldEnv {
@@ -84,6 +89,7 @@ std::atomic<ULONGLONG> g_lastMatchingProgMs{0};
 
 scarlett::hook::ScriptTickHook g_tickHook;
 scarlett::peers::RemotePeerManager g_remotePeers;
+scarlett::ui::NametagOverlay g_nametagOverlay;
 
 std::mutex g_statusMutex;
 std::string g_lastStatus = "ScarlettNet idle";
@@ -354,6 +360,7 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
     if (scarlett::abi::IsLoadingScreenActive(base) || !scarlett::abi::IsInGameplay(base)) {
         g_gameplayStableSinceMs.store(0);
         g_gameplayReady.store(false);
+        g_nametagOverlay.Update({});
         return;
     }
 
@@ -366,6 +373,7 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
 
     if (!scarlett::abi::IsScreenFadedIn(base)) {
         g_gameplayReady.store(false);
+        g_nametagOverlay.Update({});
         return;
     }
 
@@ -373,6 +381,7 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
 
     if (g_cleanupPeersRequested.exchange(false)) {
         g_remotePeers.CleanupAll(base);
+        g_nametagOverlay.Update({});
     }
 
     if (!g_allowPause.load() && scarlett::abi::IsGamePaused(base)) {
@@ -416,10 +425,12 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
     }
 
     const int32_t activePedTaskTypeId = (curProgAddr != 0 && curProgAddr == cachedPedTaskProg) ? cachedPedTaskId : -1;
-    g_remotePeers.Tick(base, ped, pos, localPedModel, now, activePedTaskTypeId);
+    std::vector<scarlett::ui::NametagItem> nametags;
+    g_remotePeers.Tick(base, ped, pos, localPedModel, now, activePedTaskTypeId, nametags);
+    g_nametagOverlay.Update(std::move(nametags));
 
     std::lock_guard<std::mutex> lock(g_stateMutex);
-    g_localState = LocalSnapshot{true, pos.x, pos.y, pos.z, heading, vehModel};
+    g_localState = LocalSnapshot{true, pos.x, pos.y, pos.z, heading, vehModel, localPedModel};
 }
 
 void SendUdpPacket(SOCKET sock, const std::string& relayAddress, const std::string& pkt) {
@@ -469,22 +480,37 @@ void ApplyWorldJson(const std::string& json) {
     g_pendingEnv = PendingWorldEnv{true, weather, hour, minute, scale};
 }
 
-bool ParseSyncPayload(const std::string& payload, std::string& peerId, float& x, float& y, float& z, float& hdg, uint64_t& veh) {
-    size_t p1 = payload.find('|');
-    if (p1 == std::string::npos || p1 == 0) return false;
-    size_t p2 = payload.find('|', p1 + 1);
-    size_t p3 = (p2 == std::string::npos) ? std::string::npos : payload.find('|', p2 + 1);
-    if (p2 == std::string::npos || p3 == std::string::npos) return false;
-    size_t p4 = payload.find('|', p3 + 1);
-    size_t p5 = (p4 == std::string::npos) ? std::string::npos : payload.find('|', p4 + 1);
+bool ParseSyncPayload(
+    const std::string& payload,
+    std::string& peerId,
+    float& x,
+    float& y,
+    float& z,
+    float& hdg,
+    uint64_t& veh,
+    uint64_t& pedModel,
+    std::string& displayName) {
+    std::vector<std::string> parts;
+    size_t start = 0;
+    while (start <= payload.size()) {
+        size_t sep = payload.find('|', start);
+        if (sep == std::string::npos) {
+            parts.push_back(payload.substr(start));
+            break;
+        }
+        parts.push_back(payload.substr(start, sep - start));
+        start = sep + 1;
+    }
+    if (parts.size() < 4 || parts[0].empty()) return false;
 
-    peerId = payload.substr(0, p1);
-    x = static_cast<float>(std::strtod(payload.substr(p1 + 1, p2 - p1 - 1).c_str(), nullptr));
-    y = static_cast<float>(std::strtod(payload.substr(p2 + 1, p3 - p2 - 1).c_str(), nullptr));
-    z = static_cast<float>(std::strtod(payload.substr(p3 + 1, (p4 == std::string::npos ? payload.size() : p4) - p3 - 1).c_str(), nullptr));
-    hdg = (p4 == std::string::npos) ? 0.0f : static_cast<float>(std::strtod(
-        payload.substr(p4 + 1, (p5 == std::string::npos ? payload.size() : p5) - p4 - 1).c_str(), nullptr));
-    veh = (p5 == std::string::npos) ? 0ULL : std::strtoull(payload.substr(p5 + 1).c_str(), nullptr, 0);
+    peerId = parts[0];
+    x = static_cast<float>(std::strtod(parts[1].c_str(), nullptr));
+    y = static_cast<float>(std::strtod(parts[2].c_str(), nullptr));
+    z = static_cast<float>(std::strtod(parts[3].c_str(), nullptr));
+    hdg = (parts.size() >= 5 && !parts[4].empty()) ? static_cast<float>(std::strtod(parts[4].c_str(), nullptr)) : 0.0f;
+    veh = (parts.size() >= 6 && !parts[5].empty()) ? std::strtoull(parts[5].c_str(), nullptr, 0) : 0ULL;
+    pedModel = (parts.size() >= 7 && !parts[6].empty()) ? std::strtoull(parts[6].c_str(), nullptr, 0) : 0ULL;
+    displayName = (parts.size() >= 8) ? parts[7] : "";
     return true;
 }
 
@@ -508,10 +534,12 @@ void DrainUdpInbox(SOCKET sock) {
             ApplyWorldJson(pkt.substr(6));
         } else if (pkt.rfind("SYNC:", 0) == 0) {
             std::string peerId;
+            std::string displayName;
             float x = 0.0f, y = 0.0f, z = 0.0f, hdg = 0.0f;
             uint64_t veh = 0;
-            if (ParseSyncPayload(pkt.substr(5), peerId, x, y, z, hdg, veh) && peerId != selfId) {
-                g_remotePeers.OnSyncPacket(peerId, x, y, z, hdg, veh, GetTickCount64());
+            uint64_t pedModel = 0;
+            if (ParseSyncPayload(pkt.substr(5), peerId, x, y, z, hdg, veh, pedModel, displayName) && peerId != selfId) {
+                g_remotePeers.OnSyncPacket(peerId, x, y, z, hdg, veh, GetTickCount64(), pedModel, displayName);
             }
         }
     }
@@ -528,7 +556,7 @@ void MaybeQueueCommandTeleport(const std::string& body) {
 
 DWORD WINAPI WorkerThread(LPVOID) {
     std::wstring modDir = ResolveModsDirectory();
-    LogLine(modDir, "ScarlettNet.asi v2.1.8 loaded (GC-safe kind=5 Task<Ped> + spawn diagnostics)");
+    LogLine(modDir, "ScarlettNet.asi v2.2.0 loaded (1-ped Task<Ped>, PvP, distinct models, 3D nametags)");
 
     WSADATA wsa{};
     bool wsaReady = (WSAStartup(MAKEWORD(2, 2), &wsa) == 0);
@@ -545,6 +573,7 @@ DWORD WINAPI WorkerThread(LPVOID) {
             if (base != 0) {
                 g_gameBase.store(base);
                 if (g_tickHook.Install(base, OnGameTick)) {
+                    g_nametagOverlay.Start();
                     LogLine(modDir, "Game Build 1.0.2.1 detected -> RAGE script_tick thunk (0x03DE2540) hooked cleanly");
                 }
             }
@@ -647,16 +676,25 @@ DWORD WINAPI WorkerThread(LPVOID) {
                 snap = g_localState;
             }
             if (snap.valid && !cfg.relayAddress.empty()) {
-                char syncBuf[256];
-                std::snprintf(syncBuf, sizeof(syncBuf), "SYNC:%s|%.2f|%.2f|%.2f|%.2f|0x%llx",
+                std::string safeName = cfg.playerName;
+                for (char& ch : safeName) {
+                    if (ch == '|' || ch == '\r' || ch == '\n') ch = '_';
+                }
+                if (safeName.size() > 32) safeName.resize(32);
+
+                char syncBuf[320];
+                std::snprintf(syncBuf, sizeof(syncBuf), "SYNC:%s|%.2f|%.2f|%.2f|%.2f|0x%llx|0x%llx|%s",
                     cfg.playerId.c_str(), snap.x, snap.y, snap.z, snap.heading,
-                    static_cast<unsigned long long>(snap.vehicleModel));
+                    static_cast<unsigned long long>(snap.vehicleModel),
+                    static_cast<unsigned long long>(snap.pedModel),
+                    safeName.c_str());
                 SendUdpPacket(udpSock, cfg.relayAddress, syncBuf);
                 if (!g_loggedFirstSync.exchange(true)) {
-                    char firstBuf[128];
+                    char firstBuf[160];
                     std::snprintf(firstBuf, sizeof(firstBuf),
-                        "First local telemetry sent: X=%.2f, Y=%.2f, Z=%.2f",
-                        snap.x, snap.y, snap.z);
+                        "First local telemetry sent: X=%.2f, Y=%.2f, Z=%.2f, model=0x%llX",
+                        snap.x, snap.y, snap.z,
+                        static_cast<unsigned long long>(snap.pedModel));
                     LogLine(modDir, firstBuf);
                 }
             }
@@ -699,10 +737,11 @@ DWORD WINAPI WorkerThread(LPVOID) {
         Sleep(50);
     }
 
+    g_nametagOverlay.Stop();
     g_tickHook.Uninstall();
     if (udpSock != INVALID_SOCKET) closesocket(udpSock);
     if (wsaReady) WSACleanup();
-    LogLine(modDir, "ScarlettNet.asi v2.1.8 unloaded cleanly.");
+    LogLine(modDir, "ScarlettNet.asi v2.2.0 unloaded cleanly.");
     return 0;
 }
 
@@ -731,6 +770,7 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD reason, LPVOID) {
             CloseHandle(g_worker);
             g_worker = nullptr;
         }
+        g_nametagOverlay.Stop();
         g_tickHook.Uninstall();
     }
     return TRUE;

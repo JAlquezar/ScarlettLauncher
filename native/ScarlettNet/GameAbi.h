@@ -27,7 +27,9 @@ constexpr uintptr_t kNatGetEntityCoords      = 0x03C09D00ULL; // h, b -> v3
 constexpr uintptr_t kNatGetEntityHeading     = 0x03C09ED0ULL; // h -> f32 (radians)
 constexpr uintptr_t kNatGetEntitySpeed       = 0x03C0A900ULL; // h -> f32
 constexpr uintptr_t kNatGetEntityModel       = 0x03C0A460ULL; // h -> u64 (MM3-64)
+constexpr uintptr_t kNatGetEntityHealth      = 0x03C09F50ULL; // h -> i32
 constexpr uintptr_t kNatDoesEntityExist      = 0x03C07510ULL; // h -> b
+constexpr uintptr_t kNatGetScreenCoordFromWorld = 0x03C0C570ULL; // v3, f32*, f32* -> b
 constexpr uintptr_t kNatSetEntityCoordsNoOff = 0x03C136D0ULL; // h, v3, b, b, b, f32 ->
 constexpr uintptr_t kNatSetEntityHeading     = 0x03C13B80ULL; // h, f32(rad) ->
 constexpr uintptr_t kNatSetEntityInvincible  = 0x03C14370ULL; // h, b ->
@@ -40,6 +42,8 @@ constexpr uintptr_t kNatHasModelLoaded       = 0x044695E0ULL; // u64 -> b
 constexpr uintptr_t kNatCreatePedOutfit      = 0x04BC8DC0ULL; // 13 cells -> u64 async handle
 constexpr uintptr_t kNatGetClosestPed        = 0x04BCA8C0ULL; // 10 cells -> b
 constexpr uintptr_t kNatDeletePed            = 0x04BC9280ULL; // h* ->
+constexpr uintptr_t kNatGetPedMaxHealth      = 0x04BCD2C0ULL; // h -> i32
+constexpr uintptr_t kNatIsPedDeadOrDying     = 0x04BD0030ULL; // h, b -> b
 constexpr uintptr_t kNatSetBlockingNonTemp   = 0x04BD5CB0ULL; // h, b ->
 constexpr uintptr_t kNatTaskGoStraightToCoord = 0x044C5BE0ULL; // h + 80B packed ->
 constexpr uintptr_t kNatIsScreenFadedIn       = 0x03CD48C0ULL; // -> b
@@ -397,6 +401,52 @@ inline uint64_t GetEntityModel(uintptr_t base, NativeHandle h) {
     return ret[0];
 }
 
+inline int32_t GetEntityHealth(uintptr_t base, NativeHandle h) {
+    if (!h.IsValid()) return 0;
+    uint64_t args[2] = {h.lo, h.hi};
+    uint64_t ret[4]{};
+    InvokeNative(base, kNatGetEntityHealth, args, 2, ret);
+    return static_cast<int32_t>(ret[0] & 0xFFFFFFFFULL);
+}
+
+inline int32_t GetPedMaxHealth(uintptr_t base, NativeHandle h) {
+    if (!h.IsValid()) return 0;
+    uint64_t args[2] = {h.lo, h.hi};
+    uint64_t ret[4]{};
+    InvokeNative(base, kNatGetPedMaxHealth, args, 2, ret);
+    return static_cast<int32_t>(ret[0] & 0xFFFFFFFFULL);
+}
+
+inline bool IsPedDeadOrDying(uintptr_t base, NativeHandle h) {
+    if (!h.IsValid()) return true;
+    uint64_t args[3] = {h.lo, h.hi, 1ULL};
+    uint64_t ret[4]{};
+    InvokeNative(base, kNatIsPedDeadOrDying, args, 3, ret);
+    return (ret[0] & 0xFFFFFFFFULL) != 0;
+}
+
+inline bool GetScreenCoordFromWorldCoord(
+    uintptr_t base,
+    float x,
+    float y,
+    float z,
+    float& outSx,
+    float& outSy) {
+    float sx = -1.0f;
+    float sy = -1.0f;
+    uint64_t args[4] = {
+        static_cast<uint64_t>(FloatToU32(x)) | (static_cast<uint64_t>(FloatToU32(y)) << 32),
+        static_cast<uint64_t>(FloatToU32(z)),
+        reinterpret_cast<uint64_t>(&sx),
+        reinterpret_cast<uint64_t>(&sy),
+    };
+    uint64_t ret[4]{};
+    InvokeNative(base, kNatGetScreenCoordFromWorld, args, 4, ret);
+    outSx = sx;
+    outSy = sy;
+    return (ret[0] & 0xFFFFFFFFULL) != 0 && sx >= 0.0f && sx <= 1.0f && sy >= 0.0f && sy <= 1.0f;
+}
+
 inline bool IsPedInAnyVehicle(uintptr_t base, NativeHandle ped) {
     uint64_t args[5] = {ped.lo, ped.hi, 0ULL, 0ULL, 0ULL};
     uint64_t ret[4]{};
@@ -498,6 +548,31 @@ inline uint64_t CreatePedOutfitAsync(
     uint64_t ret[4]{};
     InvokeNativeWithScriptHeapLock(base, kNatCreatePedOutfit, args, 13, ret);
     return ret[0];
+}
+
+// POD-only SEH reader for RAGE 9 Task<Ped> slab allocation (state @ +0x12, result @ +0x28).
+inline bool ReadCompletedPedTask(
+    uintptr_t base,
+    uint64_t asyncTaskPtr,
+    NativeHandle& outPed,
+    uint8_t& outState) {
+    outPed = NativeHandle{};
+    outState = 0;
+    if (!base || asyncTaskPtr < 0x10000ULL) return false;
+
+    bool completed = false;
+    LockScriptHeap(base);
+    __try {
+        outState = *reinterpret_cast<const volatile uint8_t*>(asyncTaskPtr + 0x12ULL);
+        if (outState == 5) {
+            outPed.lo = *reinterpret_cast<const volatile uint64_t*>(asyncTaskPtr + 0x28ULL);
+            outPed.hi = *reinterpret_cast<const volatile uint64_t*>(asyncTaskPtr + 0x30ULL);
+            completed = true;
+        }
+    } __finally {
+        UnlockScriptHeap(base);
+    }
+    return completed;
 }
 
 inline bool GetClosestPed(uintptr_t base, float x, float y, float z, float radius, NativeHandle& outPed) {
