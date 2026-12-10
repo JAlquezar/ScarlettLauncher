@@ -301,14 +301,15 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
         g_lastScannedProgram.store(curProgAddr);
         scarlett::abi::PedTaskTypeInfo info{};
         if (scarlett::abi::FindPedTaskTypeId(base, curProg, info) >= 0) {
-            char buf[288];
+            char buf[320];
             std::snprintf(
                 buf,
                 sizeof(buf),
-                "Resolved Task<Ped> typeId=%d on scrProgram=0x%llX (hash=0x%llX, kind=%u, payload=0x%X, align=%u, pad=%u, gcSpan=0x%llX, redir=%d)",
+                "Resolved Task<Ped> typeId=%d on scrProgram=0x%llX (hash=0x%llX, gc=0x%llX, kind=%u, payload=0x%X, align=%u, pad=%u, gcSpan=0x%llX, redir=%d)",
                 info.typeId,
                 static_cast<unsigned long long>(curProgAddr),
                 static_cast<unsigned long long>(info.typeHash),
+                static_cast<unsigned long long>(info.gcWord),
                 info.kind,
                 static_cast<unsigned int>(info.payloadSize),
                 static_cast<unsigned int>(info.alignShift),
@@ -499,7 +500,7 @@ void MaybeQueueCommandTeleport(const std::string& body) {
 
 DWORD WINAPI WorkerThread(LPVOID) {
     std::wstring modDir = ResolveModsDirectory();
-    LogLine(modDir, "ScarlettNet.asi v2.1.6 loaded (GC-safe redirected Task<Ped> 3D remote peer bridge)");
+    LogLine(modDir, "ScarlettNet.asi v2.1.7 loaded (GC-safe kind=5 Task<Ped> 3D remote peer bridge)");
 
     WSADATA wsa{};
     bool wsaReady = (WSAStartup(MAKEWORD(2, 2), &wsa) == 0);
@@ -673,7 +674,7 @@ DWORD WINAPI WorkerThread(LPVOID) {
     g_tickHook.Uninstall();
     if (udpSock != INVALID_SOCKET) closesocket(udpSock);
     if (wsaReady) WSACleanup();
-    LogLine(modDir, "ScarlettNet.asi v2.1.6 unloaded cleanly.");
+    LogLine(modDir, "ScarlettNet.asi v2.1.7 unloaded cleanly.");
     return 0;
 }
 

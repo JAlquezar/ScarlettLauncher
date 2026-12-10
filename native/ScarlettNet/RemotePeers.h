@@ -175,14 +175,17 @@ private:
             peer.spawnZ = peer.targetZ;
             peer.spawnReqMs = nowMs;
             peer.stage = SpawnStage::WaitingSpawn;
-            char hexBuf[192];
+            char hexBuf[256];
             std::snprintf(
                 hexBuf,
                 sizeof(hexBuf),
-                "Queued 3D ped spawn for %s (typeId=%d, async=0x%llX)",
+                "Queued 3D ped spawn for %s (typeId=%d, async=0x%llX, pos=(%.1f, %.1f, %.1f))",
                 peer.id.c_str(),
                 pedTaskTypeId,
-                static_cast<unsigned long long>(asyncReq));
+                static_cast<unsigned long long>(asyncReq),
+                peer.targetX,
+                peer.targetY,
+                peer.targetZ);
             pendingLogs_.push_back(hexBuf);
             return;
         }
@@ -201,7 +204,15 @@ private:
                 peer.ped = candidate;
                 peer.stage = SpawnStage::Active;
                 peer.lastTaskMs = 0;
-                pendingLogs_.push_back("Spawned 3D ped for remote peer: " + peer.id);
+                char spawnBuf[192];
+                std::snprintf(
+                    spawnBuf,
+                    sizeof(spawnBuf),
+                    "Spawned 3D ped for remote peer: %s (handle=0x%llX:0x%llX)",
+                    peer.id.c_str(),
+                    static_cast<unsigned long long>(candidate.lo),
+                    static_cast<unsigned long long>(candidate.hi));
+                pendingLogs_.push_back(spawnBuf);
                 return;
             }
             if (nowMs - peer.spawnReqMs > 4000) {

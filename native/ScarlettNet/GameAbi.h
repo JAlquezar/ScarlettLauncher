@@ -147,6 +147,7 @@ inline void* GetScriptProgram(void* scrVmContext) {
 struct PedTaskTypeInfo {
     int32_t  typeId = -1;
     uint64_t typeHash = 0;
+    uint64_t gcWord = 0;
     uint32_t kind = 0;
     uint16_t payloadSize = 0;
     uint8_t  alignShift = 0;
@@ -188,6 +189,11 @@ inline uint64_t ComputeGcSpanAligned(uint64_t gcWord) {
     uint64_t raw = 0;
     switch (kind) {
         case 6: raw = (gcWord >> 3); break;
+        case 5: {
+            const uint64_t qwords = (gcWord >> 3) & 0x1FFULL;
+            if (qwords == 0) return 0;
+            return ((qwords * 8ULL + 0x18ULL + 7ULL) & ~7ULL);
+        }
         case 1: raw = ((gcWord >> 3) & 0x0FFFFFFFFFFFFFFFULL); break;
         case 2: raw = (gcWord & 0x7FFFFFFFFFFFFFF8ULL); break;
         case 3: raw = (gcWord & 0xFF8ULL); break;
@@ -206,10 +212,9 @@ inline int32_t FindPedTaskTypeId(uintptr_t base, void* scrProgram, PedTaskTypeIn
     const auto* ranges = *reinterpret_cast<const uint8_t* const*>(prog + 0x148);
     if (!ranges || rangeCount == 0 || rangeCount > 4096U) return -1;
 
-    PedTaskTypeInfo bestKind1ExactAligned{};
-    PedTaskTypeInfo bestKind1Exact{};
-    PedTaskTypeInfo bestKind3ExactAligned{};
-    PedTaskTypeInfo bestKind3Exact{};
+    PedTaskTypeInfo bestExact0x3025{};
+    PedTaskTypeInfo bestTask16{};
+    PedTaskTypeInfo bestKind5Cap16{};
     PedTaskTypeInfo bestFallback{};
 
     for (uint32_t r = 0; r < rangeCount; ++r) {
@@ -265,21 +270,23 @@ inline int32_t FindPedTaskTypeId(uintptr_t base, void* scrProgram, PedTaskTypeIn
                 continue;
             }
 
+            if (kind != 5U) continue;
+            const uint64_t qwords = (gcWord >> 3) & 0x1FFULL;
+            if (qwords == 0) continue;
             if (alignShift > 4U) continue;
             const uint32_t headerPad = (alignShift == 3U) ? 16U : (1U << alignShift);
             if (payloadSize < static_cast<uint32_t>(pad) + headerPad + 16U) continue;
-            if (kind != 1U && kind != 3U) continue;
 
-            if (kind == 3U) {
-                const uint32_t firstResultSlot = (0x18U + headerPad - 8U) / 8U;
-                const uint64_t resultSlotMask = (3ULL << firstResultSlot);
-                if (firstResultSlot >= 50U || ((gcWord >> 12) & resultSlotMask) != 0ULL) continue;
-            }
+            const uint64_t bitmap = (gcWord >> 12);
+            const uint32_t resultStartSlot = headerPad / 8U;
+            const uint64_t resultMask = (3ULL << resultStartSlot);
+            if (resultStartSlot >= 50U || (bitmap & resultMask) != 0ULL) continue;
 
             const uint32_t capacity = (static_cast<uint32_t>(payloadSize) - pad) - headerPad;
             PedTaskTypeInfo cand{};
             cand.typeId = static_cast<int32_t>(baseId + i);
             cand.typeHash = typeHash;
+            cand.gcWord = gcWord;
             cand.kind = kind;
             cand.payloadSize = payloadSize;
             cand.alignShift = alignShift;
@@ -288,14 +295,13 @@ inline int32_t FindPedTaskTypeId(uintptr_t base, void* scrProgram, PedTaskTypeIn
             cand.wasRedirected = wasRedirected;
 
             const bool isAligned16 = (alignShift == 3U || alignShift == 4U);
-            if (kind == 1U && capacity == 16U && isAligned16 && bestKind1ExactAligned.typeId < 0) {
-                bestKind1ExactAligned = cand;
-            } else if (kind == 1U && capacity == 16U && bestKind1Exact.typeId < 0) {
-                bestKind1Exact = cand;
-            } else if (kind == 3U && capacity == 16U && isAligned16 && bestKind3ExactAligned.typeId < 0) {
-                bestKind3ExactAligned = cand;
-            } else if (kind == 3U && capacity == 16U && bestKind3Exact.typeId < 0) {
-                bestKind3Exact = cand;
+            if (gcWord == 0x3025ULL && capacity == 16U && alignShift == 3U && pad == 0 &&
+                bestExact0x3025.typeId < 0) {
+                bestExact0x3025 = cand;
+            } else if (bitmap == 0x3ULL && capacity == 16U && isAligned16 && bestTask16.typeId < 0) {
+                bestTask16 = cand;
+            } else if (capacity == 16U && isAligned16 && bestKind5Cap16.typeId < 0) {
+                bestKind5Cap16 = cand;
             } else if (capacity >= 16U && payloadSize <= 128U && bestFallback.typeId < 0) {
                 bestFallback = cand;
             }
@@ -303,15 +309,15 @@ inline int32_t FindPedTaskTypeId(uintptr_t base, void* scrProgram, PedTaskTypeIn
     }
 
     const PedTaskTypeInfo* chosen = nullptr;
-    if (bestKind1ExactAligned.typeId >= 0) chosen = &bestKind1ExactAligned;
-    else if (bestKind1Exact.typeId >= 0) chosen = &bestKind1Exact;
-    else if (bestKind3ExactAligned.typeId >= 0) chosen = &bestKind3ExactAligned;
-    else if (bestKind3Exact.typeId >= 0) chosen = &bestKind3Exact;
+    if (bestExact0x3025.typeId >= 0) chosen = &bestExact0x3025;
+    else if (bestTask16.typeId >= 0) chosen = &bestTask16;
+    else if (bestKind5Cap16.typeId >= 0) chosen = &bestKind5Cap16;
     else if (bestFallback.typeId >= 0) chosen = &bestFallback;
 
     if (chosen) {
         outInfo.typeId = chosen->typeId;
         outInfo.typeHash = chosen->typeHash;
+        outInfo.gcWord = chosen->gcWord;
         outInfo.kind = chosen->kind;
         outInfo.payloadSize = chosen->payloadSize;
         outInfo.alignShift = chosen->alignShift;
