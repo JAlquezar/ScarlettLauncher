@@ -68,6 +68,9 @@ enum class CmdKind {
     GiveItem,
     SpawnEntity,
     Wanted,
+    Heal,
+    GodMode,
+    RepairVehicle,
 };
 
 struct PendingAdminCmd {
@@ -76,6 +79,7 @@ struct PendingAdminCmd {
     float y = 0.0f;
     float z = 0.0f;
     int32_t intVal = 0;
+    bool flagVal = false;
     std::string textVal;
     std::string subVal;
 };
@@ -92,6 +96,7 @@ struct PendingModelSpawn {
     uint64_t asyncTaskPtr = 0;
     bool isVehicle = false;
     bool triedObjectFallback = false;
+    bool warpInto = false;
 };
 
 HMODULE g_module = nullptr;
@@ -365,7 +370,10 @@ std::string ResolveWeaponCandidateName(const std::string& raw) {
     if (norm == "sniper" || norm == "francotirador") return "WEAPON_SNIPERRIFLE";
     if (norm == "rpg" || norm == "bazooka") return "WEAPON_RPG";
     if (norm == "minigun") return "WEAPON_MINIGUN";
-    if (norm == "knife" || norm == "cuchillo") return "WEAPON_KNIFE";
+    if (norm == "knife" || norm == "cuchillo" || norm == "melee_knife") return "WEAPON_MELEE_KNIFE";
+    if (norm == "extinguisher" || norm == "fireextinguisher" || norm == "fire_extinguisher") return "WEAPON_FIREEXTINGUISHER";
+    if (norm == "petrolcan" || norm == "jerrycan" || norm == "gascan") return "WEAPON_PETROLCAN";
+    if (norm == "snowball") return "WEAPON_SNOWBALL";
     if (norm == "bat" || norm == "bate") return "WEAPON_BAT";
     if (norm.rfind("weapon_", 0) == 0) return ToUpperCopy(norm);
     return "WEAPON_" + ToUpperCopy(norm);
@@ -386,7 +394,8 @@ void StartModelSpawn(
     const scarlett::abi::Vec3& playerPos,
     float playerHeadingRad,
     ULONGLONG now,
-    std::vector<std::string>& tickLogs) {
+    std::vector<std::string>& tickLogs,
+    bool warpInto = false) {
     uint64_t hash = ResolveModelHash64(name);
     if (hash == 0 || !scarlett::abi::IsModelInCdImage64(base, hash)) {
         char buf[224];
@@ -414,6 +423,7 @@ void StartModelSpawn(
     g_activeSpawn.z = spawnZ;
     g_activeSpawn.heading = playerHeadingRad;
     g_activeSpawn.startMs = now;
+    g_activeSpawn.warpInto = warpInto;
     scarlett::abi::RequestModel64(base, hash);
 
     char qBuf[224];
@@ -431,6 +441,7 @@ void StartModelSpawn(
 
 void TickPendingModelSpawn(
     uintptr_t base,
+    scarlett::abi::NativeHandle localPed,
     int32_t activePedTaskTypeId,
     ULONGLONG now,
     std::vector<std::string>& tickLogs) {
@@ -493,16 +504,20 @@ void TickPendingModelSpawn(
     bool done = scarlett::abi::ReadCompletedPedTask(base, g_activeSpawn.asyncTaskPtr, ent, state);
     if (done && ent.IsValid()) {
         scarlett::abi::SetEntityAsMissionEntity(base, ent, true, true);
+        if (g_activeSpawn.isVehicle && g_activeSpawn.warpInto && localPed.IsValid()) {
+            scarlett::abi::SetPedIntoVehicle(base, localPed, ent, -1);
+        }
         char okBuf[256];
         std::snprintf(
             okBuf,
             sizeof(okBuf),
-            "Spawned %s '%s' (model=0x%llX, handle=0x%llX:0x%llX)",
+            "Spawned %s '%s' (model=0x%llX, handle=0x%llX:0x%llX, warp=%d)",
             g_activeSpawn.isVehicle ? "vehicle" : "object",
             g_activeSpawn.name.c_str(),
             static_cast<unsigned long long>(g_activeSpawn.modelHash),
             static_cast<unsigned long long>(ent.lo),
-            static_cast<unsigned long long>(ent.hi));
+            static_cast<unsigned long long>(ent.hi),
+            (g_activeSpawn.isVehicle && g_activeSpawn.warpInto) ? 1 : 0);
         tickLogs.push_back(okBuf);
         g_nametagOverlay.ShowToast("Spawned: " + g_activeSpawn.name, 3500);
         g_activeSpawn.active = false;
@@ -581,8 +596,37 @@ void ExecuteAdminCommandsOnTick(
                 }
                 break;
             }
+            case CmdKind::Heal: {
+                int32_t maxHp = scarlett::abi::GetPedMaxHealth(base, ped);
+                if (maxHp <= 0) maxHp = 200;
+                scarlett::abi::SetEntityHealth(base, ped, maxHp);
+                scarlett::abi::SetPedArmour(base, ped, 100.0f);
+                tickLogs.push_back("Healed player ped + full armor (hp=" + std::to_string(maxHp) + ")");
+                g_nametagOverlay.ShowToast("Healed + Full Armor", 3500);
+                break;
+            }
+            case CmdKind::GodMode: {
+                scarlett::abi::SetEntityInvincible(base, ped, cmd.flagVal);
+                tickLogs.push_back(cmd.flagVal ? "God Mode ON" : "God Mode OFF");
+                g_nametagOverlay.ShowToast(cmd.flagVal ? "God Mode ON" : "God Mode OFF", 3500);
+                break;
+            }
+            case CmdKind::RepairVehicle: {
+                if (scarlett::abi::IsPedInAnyVehicle(base, ped)) {
+                    scarlett::abi::NativeHandle veh = scarlett::abi::GetVehiclePedIsIn(base, ped);
+                    if (veh.IsValid()) {
+                        scarlett::abi::SetVehicleFixed(base, veh);
+                        tickLogs.push_back("Repaired player vehicle");
+                        g_nametagOverlay.ShowToast("Vehicle repaired", 3500);
+                        break;
+                    }
+                }
+                tickLogs.push_back("Repair vehicle skipped: player not in a vehicle");
+                g_nametagOverlay.ShowToast("Not in a vehicle", 3000);
+                break;
+            }
             case CmdKind::SpawnEntity: {
-                StartModelSpawn(base, cmd.textVal, pos, heading, now, tickLogs);
+                StartModelSpawn(base, cmd.textVal, pos, heading, now, tickLogs, cmd.flagVal);
                 break;
             }
             case CmdKind::GiveItem: {
@@ -590,6 +634,34 @@ void ExecuteAdminCommandsOnTick(
                 std::string low = ToLowerCopy(TrimCopy(rawName));
                 int32_t qty = (cmd.intVal > 0) ? cmd.intVal : 1;
 
+                if (low == "medkit" || low == "heal" || low == "first_aid_kit") {
+                    int32_t maxHp = scarlett::abi::GetPedMaxHealth(base, ped);
+                    if (maxHp <= 0) maxHp = 200;
+                    scarlett::abi::SetEntityHealth(base, ped, maxHp);
+                    tickLogs.push_back("Used medkit -> restored full health (" + std::to_string(maxHp) + ")");
+                    g_nametagOverlay.ShowToast("Health restored", 3000);
+                    break;
+                }
+                if (low == "armour_vest" || low == "armor_vest" || low == "armor" || low == "armour" || low == "vest") {
+                    scarlett::abi::SetPedArmour(base, ped, 100.0f);
+                    tickLogs.push_back("Equipped armor vest -> full armor (100)");
+                    g_nametagOverlay.ShowToast("Armor restored", 3000);
+                    break;
+                }
+                if (low == "repair_kit" || low == "repair") {
+                    if (scarlett::abi::IsPedInAnyVehicle(base, ped)) {
+                        scarlett::abi::NativeHandle veh = scarlett::abi::GetVehiclePedIsIn(base, ped);
+                        if (veh.IsValid()) {
+                            scarlett::abi::SetVehicleFixed(base, veh);
+                            tickLogs.push_back("Used repair_kit -> vehicle repaired");
+                            g_nametagOverlay.ShowToast("Vehicle repaired", 3000);
+                            break;
+                        }
+                    }
+                    tickLogs.push_back("repair_kit skipped: not in vehicle");
+                    g_nametagOverlay.ShowToast("Get in a vehicle first", 3000);
+                    break;
+                }
                 if (low == "ammo" || low == "refill") {
                     bool ok = scarlett::abi::RefillAmmoCurrentWeapon(base, ped);
                     tickLogs.push_back(ok ? "Refilled current weapon ammo" : "Refill ammo returned false");
@@ -759,7 +831,7 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
             srvName = g_cachedServerName;
         }
         g_nametagOverlay.ShowToast(
-            srvName.empty() ? "ScarlettNet v2.3.0 connected" : ("ScarlettNet v2.3.0 -> " + srvName),
+            srvName.empty() ? "ScarlettNet v2.4.0 connected" : ("ScarlettNet v2.4.0 -> " + srvName),
             4500);
     }
 
@@ -805,7 +877,7 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
     if (!cmds.empty()) {
         ExecuteAdminCommandsOnTick(base, ped, pos, heading, activePedTaskTypeId, now, cmds, tickLogs);
     }
-    TickPendingModelSpawn(base, activePedTaskTypeId, now, tickLogs);
+    TickPendingModelSpawn(base, ped, activePedTaskTypeId, now, tickLogs);
 
     int32_t localWanted = scarlett::abi::GetPlayerWantedLevel(base, ped);
     std::string wantedSource;
@@ -1020,12 +1092,28 @@ void DispatchPolledCommands(const std::string& body, const std::wstring& modDir)
                     batch.push_back(cmd);
                 } else if (type == "spawn_entity") {
                     std::string ent = TrimCopy(ExtractJsonString(cmdJson, "entity"));
+                    std::string warpStr = ToLowerCopy(TrimCopy(ExtractJsonString(cmdJson, "warpInto")));
                     if (!ent.empty()) {
                         PendingAdminCmd cmd{};
                         cmd.kind = CmdKind::SpawnEntity;
                         cmd.textVal = ent;
+                        cmd.flagVal = (warpStr == "true" || warpStr == "1" || ExtractJsonBool(cmdJson, "warpInto", false));
                         batch.push_back(cmd);
                     }
+                } else if (type == "heal") {
+                    PendingAdminCmd cmd{};
+                    cmd.kind = CmdKind::Heal;
+                    batch.push_back(cmd);
+                } else if (type == "godmode") {
+                    std::string enStr = ToLowerCopy(TrimCopy(ExtractJsonString(cmdJson, "enabled")));
+                    PendingAdminCmd cmd{};
+                    cmd.kind = CmdKind::GodMode;
+                    cmd.flagVal = (enStr == "true" || enStr == "1" || ExtractJsonBool(cmdJson, "enabled", true));
+                    batch.push_back(cmd);
+                } else if (type == "repair_vehicle") {
+                    PendingAdminCmd cmd{};
+                    cmd.kind = CmdKind::RepairVehicle;
+                    batch.push_back(cmd);
                 } else if (type == "give_item") {
                     std::string itemId = TrimCopy(ExtractJsonString(cmdJson, "itemId"));
                     std::string name = TrimCopy(ExtractJsonString(cmdJson, "name"));
@@ -1045,14 +1133,26 @@ void DispatchPolledCommands(const std::string& body, const std::wstring& modDir)
     }
 
     if (!batch.empty()) {
+        // Deduplicate multiple teleports inside a single poll batch (keep only the latest destination).
+        size_t lastTpIdx = std::string::npos;
+        for (size_t i = 0; i < batch.size(); ++i) {
+            if (batch[i].kind == CmdKind::Teleport) lastTpIdx = i;
+        }
+        std::vector<PendingAdminCmd> filtered;
+        filtered.reserve(batch.size());
+        for (size_t i = 0; i < batch.size(); ++i) {
+            if (batch[i].kind == CmdKind::Teleport && i != lastTpIdx) continue;
+            filtered.push_back(batch[i]);
+        }
+
         std::lock_guard<std::mutex> lock(g_stateMutex);
-        g_pendingCmds.insert(g_pendingCmds.end(), batch.begin(), batch.end());
+        g_pendingCmds.insert(g_pendingCmds.end(), filtered.begin(), filtered.end());
     }
 }
 
 DWORD WINAPI WorkerThread(LPVOID) {
     std::wstring modDir = ResolveModsDirectory();
-    LogLine(modDir, "ScarlettNet.asi v2.3.0 loaded (smooth locomotion, radar blips, spawners, shared wanted, 3D nametags)");
+    LogLine(modDir, "ScarlettNet.asi v2.4.0 loaded (owned-Z nametags, heal/god/repair, vehicle warp, blips)");
 
     WSADATA wsa{};
     bool wsaReady = (WSAStartup(MAKEWORD(2, 2), &wsa) == 0);
@@ -1247,7 +1347,7 @@ DWORD WINAPI WorkerThread(LPVOID) {
     g_tickHook.Uninstall();
     if (udpSock != INVALID_SOCKET) closesocket(udpSock);
     if (wsaReady) WSACleanup();
-    LogLine(modDir, "ScarlettNet.asi v2.3.0 unloaded cleanly.");
+    LogLine(modDir, "ScarlettNet.asi v2.4.0 unloaded cleanly.");
     return 0;
 }
 

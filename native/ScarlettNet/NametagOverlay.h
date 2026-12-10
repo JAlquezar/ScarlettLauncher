@@ -379,27 +379,42 @@ private:
         if (fg) GetWindowThreadProcessId(fg, &fgPid);
         bool gameActive = (search.best != nullptr) && ((fg == search.best) || (fgPid == GetCurrentProcessId()));
 
-        if (!search.best || !gameActive || (snapshot.empty() && activeToast.empty())) {
+        if (!search.best || !gameActive || IsIconic(search.best)) {
             if (IsWindowVisible(hwnd_)) ShowWindow(hwnd_, SW_HIDE);
+            wasBlank_ = true;
             return;
+        }
+
+        if (search.best != ownerHwnd_) {
+            SetWindowLongPtrW(hwnd_, GWLP_HWNDPARENT, reinterpret_cast<LONG_PTR>(search.best));
+            ownerHwnd_ = search.best;
         }
 
         RECT rc{};
         POINT origin{0, 0};
         if (!GetClientRect(search.best, &rc) || !ClientToScreen(search.best, &origin)) {
             if (IsWindowVisible(hwnd_)) ShowWindow(hwnd_, SW_HIDE);
+            wasBlank_ = true;
             return;
         }
         int w = (std::min)(kMaxW, static_cast<int>(rc.right - rc.left));
         int h = (std::min)(kMaxH, static_cast<int>(rc.bottom - rc.top));
         if (!EnsureMainDib(w, h)) return;
 
-        std::memset(dibBits_, 0, static_cast<size_t>(w) * h * sizeof(uint32_t));
-        for (const auto& item : snapshot) {
-            DrawSingleTag(item);
-        }
-        if (!activeToast.empty()) {
-            DrawToastBanner(activeToast);
+        const bool nothingToShow = snapshot.empty() && activeToast.empty();
+        if (nothingToShow) {
+            if (wasBlank_) return;
+            std::memset(dibBits_, 0, static_cast<size_t>(w) * h * sizeof(uint32_t));
+            wasBlank_ = true;
+        } else {
+            wasBlank_ = false;
+            std::memset(dibBits_, 0, static_cast<size_t>(w) * h * sizeof(uint32_t));
+            for (const auto& item : snapshot) {
+                DrawSingleTag(item);
+            }
+            if (!activeToast.empty()) {
+                DrawToastBanner(activeToast);
+            }
         }
 
         if (!IsWindowVisible(hwnd_)) {
@@ -413,10 +428,19 @@ private:
         BOOL ulwOk = UpdateLayeredWindow(hwnd_, screenDc, &dstPt, &size, memDc_, &srcPt, 0, &blend, ULW_ALPHA);
         DWORD ulwErr = ulwOk ? 0 : GetLastError();
         ReleaseDC(nullptr, screenDc);
-        SetWindowPos(hwnd_, HWND_TOPMOST, origin.x, origin.y, w, h, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+        if (!nothingToShow) {
+            if (GetWindow(search.best, GW_HWNDPREV) != hwnd_ ||
+                origin.x != lastOriginX_ || origin.y != lastOriginY_ || w != lastW_ || h != lastH_) {
+                SetWindowPos(hwnd_, HWND_TOPMOST, origin.x, origin.y, w, h, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+                lastOriginX_ = origin.x;
+                lastOriginY_ = origin.y;
+                lastW_ = w;
+                lastH_ = h;
+            }
+        }
 
         bool logFirst = false;
-        {
+        if (!nothingToShow) {
             std::lock_guard<std::mutex> lock(mu_);
             if (!loggedFirstRender_) {
                 loggedFirstRender_ = true;
@@ -497,6 +521,10 @@ private:
 
         if (hwnd_) {
             KillTimer(hwnd_, kTimerId);
+            if (ownerHwnd_) {
+                SetWindowLongPtrW(hwnd_, GWLP_HWNDPARENT, 0);
+                ownerHwnd_ = nullptr;
+            }
             DestroyWindow(hwnd_);
             hwnd_ = nullptr;
         }
@@ -524,6 +552,12 @@ private:
     DWORD threadId_ = 0;
 
     HWND hwnd_ = nullptr;
+    HWND ownerHwnd_ = nullptr;
+    bool wasBlank_ = true;
+    int lastOriginX_ = 0;
+    int lastOriginY_ = 0;
+    int lastW_ = 0;
+    int lastH_ = 0;
     HDC memDc_ = nullptr;
     HBITMAP dib_ = nullptr;
     HGDIOBJ oldDib_ = nullptr;

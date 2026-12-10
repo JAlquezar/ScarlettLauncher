@@ -56,6 +56,7 @@ struct RemotePeer {
     float lastTaskTargetZ = 0.0f;
     int32_t cachedMaxHealth = 200;
     int32_t blipHandle = 0;
+    bool blipIsCoord = false;
     scarlett::abi::NativeHandle ped{};
 };
 
@@ -294,6 +295,12 @@ private:
         peer.lastTaskTargetY = 0.0f;
         peer.lastTaskTargetZ = 0.0f;
         peer.blipHandle = scarlett::abi::BlipAddForEntity(base, scarlett::abi::kBlipStyleDebugPink, candidate);
+        peer.blipIsCoord = false;
+        if (peer.blipHandle == 0) {
+            peer.blipHandle = scarlett::abi::BlipAddForCoords(
+                base, scarlett::abi::kBlipStyleDebugPink, peer.targetX, peer.targetY, peer.targetZ);
+            peer.blipIsCoord = (peer.blipHandle != 0);
+        }
 
         char spawnBuf[280];
         std::snprintf(
@@ -542,6 +549,9 @@ private:
         }
 
         scarlett::abi::Vec3 cur = scarlett::abi::GetEntityCoords(base, peer.ped, true);
+        if (peer.blipHandle != 0 && peer.blipIsCoord) {
+            scarlett::abi::SetBlipCoords(base, peer.blipHandle, cur.x, cur.y, cur.z);
+        }
         float ldx = cur.x - localPos.x;
         float ldy = cur.y - localPos.y;
         float ldz = cur.z - localPos.z;

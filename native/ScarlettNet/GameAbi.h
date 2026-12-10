@@ -32,16 +32,20 @@ constexpr uintptr_t kNatDoesEntityExist      = 0x03C07510ULL; // h -> b
 constexpr uintptr_t kNatGetScreenCoordFromWorld = 0x03C0C570ULL; // v3, f32*, f32* -> b
 constexpr uintptr_t kNatSetEntityCoordsNoOff = 0x03C136D0ULL; // h, v3, b, b, b, f32 ->
 constexpr uintptr_t kNatSetEntityHeading     = 0x03C13B80ULL; // h, f32(rad) ->
+constexpr uintptr_t kNatSetEntityHealth      = 0x03C13BE0ULL; // h, i32, h, b, b ->
 constexpr uintptr_t kNatSetEntityInvincible  = 0x03C14370ULL; // h, b ->
 constexpr uintptr_t kNatFreezeEntityPosition = 0x03C08A00ULL; // h, b ->
 constexpr uintptr_t kNatSetEntityAsMission   = 0x03C12F00ULL; // h, b, b ->
 constexpr uintptr_t kNatIsPedInAnyVehicle    = 0x04BF5E90ULL; // h, b, b, b -> b
 constexpr uintptr_t kNatGetVehiclePedIsIn    = 0x04BF5050ULL; // h, b -> h
+constexpr uintptr_t kNatSetPedIntoVehicle    = 0x04BF8EA0ULL; // h, h, i32 ->
 constexpr uintptr_t kNatRequestModel         = 0x04461060ULL; // u64 ->
 constexpr uintptr_t kNatHasModelLoaded       = 0x044695E0ULL; // u64 -> b
 constexpr uintptr_t kNatIsModelInCdImage     = 0x044699E0ULL; // u64 -> b
+constexpr uintptr_t kNatBlipAddForCoords     = 0x044BBFE0ULL; // u32, v3 -> i32
 constexpr uintptr_t kNatBlipAddForEntity     = 0x044BC040ULL; // u32, h, u32, i32, v3, b -> i32
 constexpr uintptr_t kNatRemoveBlip           = 0x044C2080ULL; // i32* ->
+constexpr uintptr_t kNatSetBlipCoords        = 0x044C28C0ULL; // i32, v3 -> b
 constexpr uintptr_t kNatCreatePedOutfit      = 0x04BC8DC0ULL; // 13 cells -> u64 async handle
 constexpr uintptr_t kNatGetClosestPed        = 0x04BCA8C0ULL; // 10 cells -> b
 constexpr uintptr_t kNatDeletePed            = 0x04BC9280ULL; // h* ->
@@ -49,6 +53,7 @@ constexpr uintptr_t kNatGetPedMaxHealth      = 0x04BCD2C0ULL; // h -> i32
 constexpr uintptr_t kNatGetPedMoney          = 0x04BCD440ULL; // h -> u32
 constexpr uintptr_t kNatIsPedDeadOrDying     = 0x04BD0030ULL; // h, b -> b
 constexpr uintptr_t kNatSetBlockingNonTemp   = 0x04BD5CB0ULL; // h, b ->
+constexpr uintptr_t kNatSetPedArmourAttr     = 0x04BD79E0ULL; // h, f32, i32 ->
 constexpr uintptr_t kNatSetPedMoney          = 0x04BDA140ULL; // h, i32 ->
 constexpr uintptr_t kNatTaskGoStraightToCoord = 0x044C5BE0ULL; // h + 80B packed ->
 constexpr uintptr_t kNatIsScreenFadedIn       = 0x03CD48C0ULL; // -> b
@@ -61,6 +66,7 @@ constexpr uintptr_t kNatSetClockTime         = 0x03CD69A0ULL; // i32, i32, i32, 
 constexpr uintptr_t kNatPauseClock           = 0x03CD53C0ULL; // b ->
 constexpr uintptr_t kNatSetWeatherType       = 0x03E920D0ULL; // u32, b, b, b, f32, b, b ->
 constexpr uintptr_t kNatCreateVehicle        = 0x04A80260ULL; // 0x60B struct + u64 + i32 -> u64
+constexpr uintptr_t kNatSetVehicleFixed      = 0x04A93300ULL; // h ->
 constexpr uintptr_t kNatCreateObject         = 0x04C129C0ULL; // u64, v3, b, b, i32, b, b, i32, u64, i32 -> u64
 constexpr uintptr_t kNatGiveWeaponToPed      = 0x04A87F20ULL; // h + 0x30B struct + u64 + i32 -> u64
 constexpr uintptr_t kNatIsWeaponValid        = 0x04A8BA90ULL; // u32 -> b
@@ -943,6 +949,68 @@ inline uint64_t GiveWeaponToPedAsync(
     uint64_t ret[4]{};
     InvokeNativeWithScriptHeapLock(base, kNatGiveWeaponToPed, args, 10, ret);
     return ret[0];
+}
+
+inline int32_t BlipAddForCoords(uintptr_t base, uint32_t styleHash, float x, float y, float z) {
+    if (!base) return 0;
+    uint64_t args[3] = {
+        static_cast<uint64_t>(styleHash),
+        static_cast<uint64_t>(FloatToU32(x)) | (static_cast<uint64_t>(FloatToU32(y)) << 32),
+        static_cast<uint64_t>(FloatToU32(z)),
+    };
+    uint64_t ret[4]{};
+    InvokeNative(base, kNatBlipAddForCoords, args, 3, ret);
+    return static_cast<int32_t>(ret[0] & 0xFFFFFFFFULL);
+}
+
+inline bool SetBlipCoords(uintptr_t base, int32_t blipHandle, float x, float y, float z) {
+    if (!base || blipHandle == 0) return false;
+    uint64_t args[3] = {
+        static_cast<uint64_t>(static_cast<uint32_t>(blipHandle)),
+        static_cast<uint64_t>(FloatToU32(x)) | (static_cast<uint64_t>(FloatToU32(y)) << 32),
+        static_cast<uint64_t>(FloatToU32(z)),
+    };
+    uint64_t ret[4]{};
+    InvokeNative(base, kNatSetBlipCoords, args, 3, ret);
+    return (ret[0] & 0xFFFFFFFFULL) != 0;
+}
+
+inline void SetEntityHealth(uintptr_t base, NativeHandle h, int32_t health) {
+    if (!base || !h.IsValid()) return;
+    uint64_t args[7] = {
+        h.lo,
+        h.hi,
+        static_cast<uint64_t>(static_cast<uint32_t>(health)),
+        0ULL,
+        0ULL,
+        0ULL,
+        0ULL,
+    };
+    InvokeNative(base, kNatSetEntityHealth, args, 7, nullptr);
+}
+
+inline void SetPedArmour(uintptr_t base, NativeHandle ped, float armour) {
+    if (!base || !ped.IsValid()) return;
+    uint64_t args[4] = {ped.lo, ped.hi, static_cast<uint64_t>(FloatToU32(armour)), 0ULL};
+    InvokeNative(base, kNatSetPedArmourAttr, args, 4, nullptr);
+}
+
+inline void SetVehicleFixed(uintptr_t base, NativeHandle veh) {
+    if (!base || !veh.IsValid()) return;
+    uint64_t args[2] = {veh.lo, veh.hi};
+    InvokeNative(base, kNatSetVehicleFixed, args, 2, nullptr);
+}
+
+inline void SetPedIntoVehicle(uintptr_t base, NativeHandle ped, NativeHandle veh, int32_t seatIdx) {
+    if (!base || !ped.IsValid() || !veh.IsValid()) return;
+    uint64_t args[5] = {
+        ped.lo,
+        ped.hi,
+        veh.lo,
+        veh.hi,
+        static_cast<uint64_t>(static_cast<uint32_t>(seatIdx)),
+    };
+    InvokeNative(base, kNatSetPedIntoVehicle, args, 5, nullptr);
 }
 
 }  // namespace scarlett::abi
