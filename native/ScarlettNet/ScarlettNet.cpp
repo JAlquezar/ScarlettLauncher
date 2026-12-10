@@ -80,6 +80,7 @@ std::atomic<bool> g_hasPedTaskLog{false};
 std::atomic<bool> g_loggedPedTaskDiag{false};
 std::atomic<ULONGLONG> g_lastTickSampleMs{0};
 std::atomic<ULONGLONG> g_gameplayStableSinceMs{0};
+std::atomic<ULONGLONG> g_lastMatchingProgMs{0};
 
 scarlett::hook::ScriptTickHook g_tickHook;
 scarlett::peers::RemotePeerManager g_remotePeers;
@@ -294,51 +295,58 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
 
     g_sawFirstTick.store(true);
 
+    ULONGLONG now = GetTickCount64();
     void* curProg = scarlett::abi::GetScriptProgram(scrVmContext);
     const uintptr_t curProgAddr = reinterpret_cast<uintptr_t>(curProg);
 
-    if (curProg != nullptr && g_pedTaskTypeId.load() < 0 && g_lastScannedProgram.load() != curProgAddr) {
-        g_lastScannedProgram.store(curProgAddr);
-        scarlett::abi::PedTaskTypeInfo info{};
-        if (scarlett::abi::FindPedTaskTypeId(base, curProg, info) >= 0) {
-            char buf[320];
-            std::snprintf(
-                buf,
-                sizeof(buf),
-                "Resolved Task<Ped> typeId=%d on scrProgram=0x%llX (hash=0x%llX, gc=0x%llX, kind=%u, payload=0x%X, align=%u, pad=%u, gcSpan=0x%llX, redir=%d)",
-                info.typeId,
-                static_cast<unsigned long long>(curProgAddr),
-                static_cast<unsigned long long>(info.typeHash),
-                static_cast<unsigned long long>(info.gcWord),
-                info.kind,
-                static_cast<unsigned int>(info.payloadSize),
-                static_cast<unsigned int>(info.alignShift),
-                static_cast<unsigned int>(info.pad),
-                static_cast<unsigned long long>(info.gcSpan),
-                info.wasRedirected ? 1 : 0);
-            {
-                std::lock_guard<std::mutex> lock(g_stateMutex);
-                g_pedTaskLogMsg = buf;
-            }
-            g_pedTaskProgram.store(curProgAddr);
-            g_pedTaskTypeId.store(info.typeId);
-            g_hasPedTaskLog.store(true);
-        } else {
-            std::unique_lock<std::mutex> lock(g_stateMutex, std::try_to_lock);
-            if (lock.owns_lock() && info.totalTypesScanned > g_lastScanDiag.totalTypesScanned) {
-                g_lastScanDiag = info;
+    if (curProg != nullptr) {
+        const uintptr_t cachedProg = g_pedTaskProgram.load();
+        if (cachedProg != 0 && curProgAddr == cachedProg) {
+            g_lastMatchingProgMs.store(now);
+        }
+
+        const bool needInitial = (g_pedTaskTypeId.load() < 0);
+        const bool progSwitchedLongAgo =
+            (!needInitial && curProgAddr != cachedProg && (now - g_lastMatchingProgMs.load()) >= 1500);
+        if ((needInitial || progSwitchedLongAgo) && g_lastScannedProgram.load() != curProgAddr) {
+            g_lastScannedProgram.store(curProgAddr);
+            scarlett::abi::PedTaskTypeInfo info{};
+            if (scarlett::abi::FindPedTaskTypeId(base, curProg, info) >= 0) {
+                char buf[320];
+                std::snprintf(
+                    buf,
+                    sizeof(buf),
+                    "Resolved Task<Ped> typeId=%d on scrProgram=0x%llX (hash=0x%llX, gc=0x%llX, kind=%u, payload=0x%X, align=%u, pad=%u, gcSpan=0x%llX, redir=%d)",
+                    info.typeId,
+                    static_cast<unsigned long long>(curProgAddr),
+                    static_cast<unsigned long long>(info.typeHash),
+                    static_cast<unsigned long long>(info.gcWord),
+                    info.kind,
+                    static_cast<unsigned int>(info.payloadSize),
+                    static_cast<unsigned int>(info.alignShift),
+                    static_cast<unsigned int>(info.pad),
+                    static_cast<unsigned long long>(info.gcSpan),
+                    info.wasRedirected ? 1 : 0);
+                {
+                    std::lock_guard<std::mutex> lock(g_stateMutex);
+                    g_pedTaskLogMsg = buf;
+                }
+                g_pedTaskProgram.store(curProgAddr);
+                g_pedTaskTypeId.store(info.typeId);
+                g_lastMatchingProgMs.store(now);
+                g_hasPedTaskLog.store(true);
+            } else {
+                std::unique_lock<std::mutex> lock(g_stateMutex, std::try_to_lock);
+                if (lock.owns_lock() && info.totalTypesScanned > g_lastScanDiag.totalTypesScanned) {
+                    g_lastScanDiag = info;
+                }
             }
         }
     }
 
     const int32_t cachedPedTaskId = g_pedTaskTypeId.load();
     const uintptr_t cachedPedTaskProg = g_pedTaskProgram.load();
-    if (cachedPedTaskId >= 0 && curProgAddr != 0 && curProgAddr != cachedPedTaskProg &&
-        g_remotePeers.HasPendingSpawns()) {
-        return;  // Yield immediately without updating throttle so the matching scrProgram runs this frame.
-    }
 
-    ULONGLONG now = GetTickCount64();
     ULONGLONG prev = g_lastTickSampleMs.load();
     if (now - prev < 50) return;  // 20 Hz gameplay bridge cadence
     g_lastTickSampleMs.store(now);
@@ -416,18 +424,38 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
 
 void SendUdpPacket(SOCKET sock, const std::string& relayAddress, const std::string& pkt) {
     if (sock == INVALID_SOCKET || relayAddress.empty() || pkt.empty()) return;
-    size_t colon = relayAddress.rfind(':');
-    if (colon == std::string::npos) return;
 
-    addrinfo hints{};
-    hints.ai_family = AF_INET;
-    hints.ai_socktype = SOCK_DGRAM;
-    addrinfo* res = nullptr;
-    if (getaddrinfo(relayAddress.substr(0, colon).c_str(), relayAddress.substr(colon + 1).c_str(), &hints, &res) != 0 || !res) {
-        return;
+    static std::mutex s_udpAddrMu;
+    static std::string s_cachedRelay;
+    static sockaddr_in s_cachedAddr{};
+    static bool s_hasCachedAddr = false;
+
+    sockaddr_in target{};
+    bool ready = false;
+    {
+        std::lock_guard<std::mutex> lock(s_udpAddrMu);
+        if (!s_hasCachedAddr || s_cachedRelay != relayAddress) {
+            size_t colon = relayAddress.rfind(':');
+            if (colon == std::string::npos) return;
+            addrinfo hints{};
+            hints.ai_family = AF_INET;
+            hints.ai_socktype = SOCK_DGRAM;
+            addrinfo* res = nullptr;
+            if (getaddrinfo(relayAddress.substr(0, colon).c_str(), relayAddress.substr(colon + 1).c_str(), &hints, &res) == 0 &&
+                res != nullptr && res->ai_addrlen >= sizeof(sockaddr_in)) {
+                std::memcpy(&s_cachedAddr, res->ai_addr, sizeof(sockaddr_in));
+                s_cachedRelay = relayAddress;
+                s_hasCachedAddr = true;
+            }
+            if (res) freeaddrinfo(res);
+        }
+        if (s_hasCachedAddr) {
+            target = s_cachedAddr;
+            ready = true;
+        }
     }
-    sendto(sock, pkt.data(), static_cast<int>(pkt.size()), 0, res->ai_addr, static_cast<int>(res->ai_addrlen));
-    freeaddrinfo(res);
+    if (!ready) return;
+    sendto(sock, pkt.data(), static_cast<int>(pkt.size()), 0, reinterpret_cast<const sockaddr*>(&target), sizeof(target));
 }
 
 void ApplyWorldJson(const std::string& json) {
@@ -500,7 +528,7 @@ void MaybeQueueCommandTeleport(const std::string& body) {
 
 DWORD WINAPI WorkerThread(LPVOID) {
     std::wstring modDir = ResolveModsDirectory();
-    LogLine(modDir, "ScarlettNet.asi v2.1.7 loaded (GC-safe kind=5 Task<Ped> 3D remote peer bridge)");
+    LogLine(modDir, "ScarlettNet.asi v2.1.8 loaded (GC-safe kind=5 Task<Ped> + spawn diagnostics)");
 
     WSADATA wsa{};
     bool wsaReady = (WSAStartup(MAKEWORD(2, 2), &wsa) == 0);
@@ -674,7 +702,7 @@ DWORD WINAPI WorkerThread(LPVOID) {
     g_tickHook.Uninstall();
     if (udpSock != INVALID_SOCKET) closesocket(udpSock);
     if (wsaReady) WSACleanup();
-    LogLine(modDir, "ScarlettNet.asi v2.1.7 unloaded cleanly.");
+    LogLine(modDir, "ScarlettNet.asi v2.1.8 unloaded cleanly.");
     return 0;
 }
 

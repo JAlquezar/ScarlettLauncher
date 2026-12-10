@@ -36,6 +36,7 @@ struct RemotePeer {
     ULONGLONG spawnReqMs = 0;
     ULONGLONG lastTaskMs = 0;
     ULONGLONG nextRetryMs = 0;
+    ULONGLONG lastDiagLogMs = 0;
     scarlett::abi::NativeHandle ped{};
 };
 
@@ -71,7 +72,16 @@ public:
             peer.vehModel = vehModel;
             peer.lastPacketMs = nowMs;
             peers_.emplace(peerId, peer);
-            pendingLogs_.push_back("Remote peer syncing via UDP: " + peerId);
+            char syncLog[224];
+            std::snprintf(
+                syncLog,
+                sizeof(syncLog),
+                "Remote peer syncing via UDP: %s at (%.1f, %.1f, %.1f)",
+                peerId.c_str(),
+                x,
+                y,
+                z);
+            pendingLogs_.push_back(syncLog);
             return;
         }
 
@@ -154,19 +164,75 @@ private:
         int32_t pedTaskTypeId,
         RemotePeer& peer) {
         if (peer.stage == SpawnStage::Idle) {
+            auto logThrottled = [&](const char* msg) {
+                if (nowMs - peer.lastDiagLogMs >= 4000) {
+                    peer.lastDiagLogMs = nowMs;
+                    pendingLogs_.push_back(msg);
+                }
+            };
             float dx = peer.targetX - localPos.x;
             float dy = peer.targetY - localPos.y;
-            if (pedTaskTypeId < 0 || model64 == 0 || nowMs < peer.nextRetryMs ||
-                (dx * dx + dy * dy) > (kSpawnRangeMeters * kSpawnRangeMeters)) {
+            float dist2d = std::sqrt(dx * dx + dy * dy);
+            if (pedTaskTypeId < 0) {
+                char msg[192];
+                std::snprintf(msg, sizeof(msg), "Peer %s waiting for matching Task<Ped> scrProgram", peer.id.c_str());
+                logThrottled(msg);
+                return;
+            }
+            if (model64 == 0) {
+                char msg[192];
+                std::snprintf(msg, sizeof(msg), "Peer %s waiting: local ped model hash is 0", peer.id.c_str());
+                logThrottled(msg);
+                return;
+            }
+            if (dist2d > kSpawnRangeMeters) {
+                char msg[256];
+                std::snprintf(
+                    msg,
+                    sizeof(msg),
+                    "Peer %s out of range (%.1fm > %.0fm): peer=(%.1f, %.1f, %.1f) local=(%.1f, %.1f, %.1f)",
+                    peer.id.c_str(),
+                    dist2d,
+                    kSpawnRangeMeters,
+                    peer.targetX,
+                    peer.targetY,
+                    peer.targetZ,
+                    localPos.x,
+                    localPos.y,
+                    localPos.z);
+                logThrottled(msg);
+                return;
+            }
+            if (nowMs < peer.nextRetryMs) {
                 return;
             }
             scarlett::abi::RequestModel64(base, model64);
             if (!scarlett::abi::HasModelLoaded64(base, model64)) {
+                char msg[192];
+                std::snprintf(
+                    msg,
+                    sizeof(msg),
+                    "Peer %s waiting for model 0x%llX to finish loading",
+                    peer.id.c_str(),
+                    static_cast<unsigned long long>(model64));
+                logThrottled(msg);
                 return;
             }
             uint64_t asyncReq = scarlett::abi::CreatePedOutfitAsync(
                 base, model64, peer.targetX, peer.targetY, peer.targetZ, peer.targetHeadingRad, pedTaskTypeId);
             if (asyncReq == 0) {
+                char msg[256];
+                std::snprintf(
+                    msg,
+                    sizeof(msg),
+                    "Peer %s CreatePedOutfitAsync returned 0 (typeId=%d, model=0x%llX, pos=(%.1f, %.1f, %.1f))",
+                    peer.id.c_str(),
+                    pedTaskTypeId,
+                    static_cast<unsigned long long>(model64),
+                    peer.targetX,
+                    peer.targetY,
+                    peer.targetZ);
+                logThrottled(msg);
                 peer.nextRetryMs = nowMs + 2000;
                 return;
             }
