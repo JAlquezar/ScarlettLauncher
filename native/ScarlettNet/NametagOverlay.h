@@ -15,6 +15,31 @@
 
 namespace scarlett::ui {
 
+enum class EventKind {
+    Info,
+    Join,
+    Leave,
+    Kill,
+    Chat,
+    Wanted,
+    Server,
+};
+
+struct FeedEntry {
+    EventKind kind = EventKind::Info;
+    std::string text;
+    ULONGLONG expiryMs = 0;
+};
+
+struct ScoreboardRow {
+    std::string name;
+    std::string detail;
+    int32_t wantedLevel = 0;
+    bool isSelf = false;
+    bool isBot = false;
+    bool dead = false;
+};
+
 struct NametagItem {
     std::string label;
     float normX = 0.0f;
@@ -58,6 +83,33 @@ public:
         toastExpiryMs_ = GetTickCount64() + durationMs;
     }
 
+    void PushEvent(EventKind kind, const std::string& text, ULONGLONG durationMs = 7500) {
+        if (text.empty()) return;
+        std::lock_guard<std::mutex> lock(mu_);
+        FeedEntry entry{kind, text, GetTickCount64() + durationMs};
+        feed_.push_back(std::move(entry));
+        if (feed_.size() > 6) {
+            feed_.erase(feed_.begin(), feed_.begin() + (feed_.size() - 6));
+        }
+    }
+
+    void UpdateScoreboard(std::vector<ScoreboardRow> rows, const std::string& serverTitle) {
+        std::lock_guard<std::mutex> lock(mu_);
+        scoreboardRows_ = std::move(rows);
+        scoreboardTitle_ = serverTitle;
+    }
+
+    void SetGameplayReady(bool ready) {
+        gameplayReady_.store(ready);
+    }
+
+    void DrainOutgoingChats(std::vector<std::string>& out) {
+        std::lock_guard<std::mutex> lock(mu_);
+        if (outgoingChats_.empty()) return;
+        out.insert(out.end(), outgoingChats_.begin(), outgoingChats_.end());
+        outgoingChats_.clear();
+    }
+
     void DrainLogs(std::vector<std::string>& out) {
         std::lock_guard<std::mutex> lock(mu_);
         if (pendingLogs_.empty()) return;
@@ -80,6 +132,7 @@ public:
 
 private:
     static constexpr const wchar_t* kWndClass = L"ScarlettNametagOverlayWnd";
+    static constexpr const wchar_t* kChatWndClass = L"ScarlettChatPromptWnd";
     static constexpr UINT_PTR kTimerId = 1;
     static constexpr int kMaxW = 3840;
     static constexpr int kMaxH = 2160;
@@ -148,7 +201,8 @@ private:
         int x0, int y0, int w, int h, int radius,
         uint8_t bgR, uint8_t bgG, uint8_t bgB, uint8_t bgA,
         uint8_t brR, uint8_t brG, uint8_t brB, uint8_t brA,
-        bool accentStripe) {
+        bool accentStripe,
+        uint8_t stripeR = 226, uint8_t stripeG = 59, uint8_t stripeB = 78) {
         for (int dy = 0; dy < h; ++dy) {
             int py = y0 + dy;
             if (py < 0 || py >= bufH) continue;
@@ -162,7 +216,7 @@ private:
                 bool isBorder = (dx == 0 || dy == 0 || dx == w - 1 || dy == h - 1) ||
                                 (cx > 0 && cy > 0 && (cx * cx + cy * cy) >= ((radius - 1) * (radius - 1)));
                 if (accentStripe && dx >= 1 && dx <= 3 && dy >= 2 && dy < h - 2) {
-                    buf[py * stride + px] = PremulBgra(226, 59, 78, 240);
+                    buf[py * stride + px] = PremulBgra(stripeR, stripeG, stripeB, 240);
                 } else if (isBorder) {
                     buf[py * stride + px] = PremulBgra(brR, brG, brB, brA);
                 } else {
@@ -189,6 +243,45 @@ private:
         std::wstring w(need - 1, L'\0');
         MultiByteToWideChar(CP_UTF8, 0, s, -1, w.data(), need);
         return w;
+    }
+
+    static std::string WideToUtf8(const wchar_t* ws) {
+        if (!ws || !*ws) return "";
+        int need = WideCharToMultiByte(CP_UTF8, 0, ws, -1, nullptr, 0, nullptr, nullptr);
+        if (need <= 1) return "";
+        std::string s(need - 1, '\0');
+        WideCharToMultiByte(CP_UTF8, 0, ws, -1, s.data(), need, nullptr, nullptr);
+        return s;
+    }
+
+    bool RasterizeToScratch(const std::wstring& wText, int maxW, int& outW, int& outH) {
+        if (!scratchBits_ || wText.empty()) return false;
+        int capW = (std::min)(maxW, kScratchW - 4);
+        RECT calc{0, 0, capW, kScratchH};
+        DrawTextW(scratchDc_, wText.c_str(), static_cast<int>(wText.size()), &calc, DT_CALCRECT | DT_SINGLELINE | DT_NOPREFIX);
+        outW = (std::min)(static_cast<int>(calc.right), capW);
+        outH = (std::min)(static_cast<int>(calc.bottom), kScratchH - 2);
+        if (outW <= 0 || outH <= 0) return false;
+        std::memset(scratchBits_, 0, static_cast<size_t>(kScratchW) * kScratchH * sizeof(uint32_t));
+        RECT drawRc{0, 0, outW + 2, outH + 2};
+        DrawTextW(scratchDc_, wText.c_str(), static_cast<int>(wText.size()), &drawRc, DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
+        return true;
+    }
+
+    void BlitScratchText(int dstX0, int dstY0, int textW, int textH, uint8_t tr, uint8_t tg, uint8_t tb) {
+        for (int sy = 0; sy < textH; ++sy) {
+            int dstY = dstY0 + sy;
+            if (dstY < 0 || dstY >= dibH_) continue;
+            for (int sx = 0; sx < textW; ++sx) {
+                int dstX = dstX0 + sx;
+                if (dstX < 0 || dstX >= dibW_) continue;
+                uint32_t px = scratchBits_[sy * kScratchW + sx];
+                uint8_t cov = static_cast<uint8_t>((std::max)({(px >> 16) & 0xFFU, (px >> 8) & 0xFFU, px & 0xFFU}));
+                if (cov > 12) {
+                    BlendPixel(dibBits_[dstY * dibW_ + dstX], tr, tg, tb, cov);
+                }
+            }
+        }
     }
 
     bool EnsureMainDib(int w, int h) {
@@ -349,6 +442,174 @@ private:
         }
     }
 
+    static void EventStripeColor(EventKind k, uint8_t& r, uint8_t& g, uint8_t& b) {
+        switch (k) {
+            case EventKind::Kill:   r = 226; g = 59;  b = 78;  break;
+            case EventKind::Join:   r = 52;  g = 211; b = 153; break;
+            case EventKind::Leave:  r = 148; g = 163; b = 184; break;
+            case EventKind::Chat:   r = 56;  g = 189; b = 248; break;
+            case EventKind::Wanted: r = 245; g = 158; b = 11;  break;
+            case EventKind::Server: r = 245; g = 158; b = 11;  break;
+            default:                r = 226; g = 232; b = 240; break;
+        }
+    }
+
+    void DrawEventFeed(const std::vector<FeedEntry>& feed) {
+        if (!dibBits_ || !scratchBits_ || feed.empty() || dibH_ < 200) return;
+        const int cardH = 26;
+        const int gap = 5;
+        const int maxCardW = (std::min)(430, dibW_ - 48);
+        int baseBottom = static_cast<int>(static_cast<float>(dibH_) * 0.68f);
+
+        int idx = 0;
+        for (auto it = feed.rbegin(); it != feed.rend() && idx < 6; ++it, ++idx) {
+            std::wstring wText = Utf8ToWide(it->text.c_str());
+            int textW = 0, textH = 0;
+            if (!RasterizeToScratch(wText, maxCardW - 22, textW, textH)) continue;
+
+            int cardW = (std::min)(maxCardW, (std::max)(130, textW + 22));
+            int x0 = 24;
+            int y0 = baseBottom - (idx + 1) * (cardH + gap);
+            if (y0 < 16) break;
+
+            uint8_t sr = 226, sg = 59, sb = 78;
+            EventStripeColor(it->kind, sr, sg, sb);
+            FillRoundedPill(
+                dibBits_, dibW_, dibW_, dibH_,
+                x0, y0, cardW, cardH, 6,
+                14, 17, 24, 212,
+                sr, sg, sb, 145,
+                true, sr, sg, sb);
+
+            BlitScratchText(x0 + 12, y0 + (cardH - textH) / 2, textW, textH, 244, 246, 250);
+        }
+    }
+
+    void DrawScoreboard(const std::vector<ScoreboardRow>& rows, const std::string& serverTitle) {
+        if (!dibBits_ || !scratchBits_) return;
+        const int maxRows = (std::min)(static_cast<int>(rows.size()), 12);
+        const int rowH = 26;
+        const int hdrH = 34;
+        const int panelW = (std::min)(460, dibW_ - 40);
+        const int panelH = hdrH + (std::max)(1, maxRows) * rowH + 12;
+        const int x0 = (dibW_ - panelW) / 2;
+        const int y0 = 66;
+        if (y0 + panelH >= dibH_) return;
+
+        FillRoundedPill(
+            dibBits_, dibW_, dibW_, dibH_,
+            x0, y0, panelW, panelH, 10,
+            13, 16, 23, 232,
+            226, 59, 78, 210,
+            false);
+
+        char hdrBuf[128];
+        std::snprintf(
+            hdrBuf, sizeof(hdrBuf),
+            "SCARLETT ONLINE  \xC2\xB7  %s (%zu)",
+            serverTitle.empty() ? "Lobby" : serverTitle.c_str(),
+            rows.size());
+        int hw = 0, hh = 0;
+        if (RasterizeToScratch(Utf8ToWide(hdrBuf), panelW - 28, hw, hh)) {
+            BlitScratchText(x0 + 16, y0 + (hdrH - hh) / 2 + 2, hw, hh, 255, 139, 152);
+        }
+        FillRect(dibBits_, dibW_, dibW_, dibH_, x0 + 12, y0 + hdrH, panelW - 24, 1, PremulBgra(60, 70, 88, 200));
+
+        for (int i = 0; i < maxRows; ++i) {
+            const ScoreboardRow& r = rows[static_cast<size_t>(i)];
+            int ry = y0 + hdrH + 6 + i * rowH;
+            if (r.isSelf) {
+                FillRect(dibBits_, dibW_, dibW_, dibH_, x0 + 10, ry + 1, panelW - 20, rowH - 3, PremulBgra(226, 59, 78, 42));
+            }
+            std::string stars;
+            for (int s = 0; s < r.wantedLevel && s < 5; ++s) stars += "\xE2\x98\x85";
+
+            char lineBuf[192];
+            if (!stars.empty()) {
+                std::snprintf(lineBuf, sizeof(lineBuf), "%s   %s   [%s]", r.name.c_str(), r.detail.c_str(), stars.c_str());
+            } else {
+                std::snprintf(lineBuf, sizeof(lineBuf), "%s   %s", r.name.c_str(), r.detail.c_str());
+            }
+            int rw = 0, rh = 0;
+            if (RasterizeToScratch(Utf8ToWide(lineBuf), panelW - 32, rw, rh)) {
+                uint8_t cr = r.dead ? 160 : (r.isSelf ? 255 : 235);
+                uint8_t cg = r.dead ? 165 : (r.isSelf ? 210 : 240);
+                uint8_t cb = r.dead ? 175 : (r.isSelf ? 215 : 248);
+                BlitScratchText(x0 + 16, ry + (rowH - rh) / 2, rw, rh, cr, cg, cb);
+            }
+        }
+    }
+
+    static LRESULT CALLBACK ChatContainerProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+        auto* self = reinterpret_cast<NametagOverlay*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+        if (msg == WM_CTLCOLOREDIT && self) {
+            HDC hdc = reinterpret_cast<HDC>(wp);
+            SetTextColor(hdc, RGB(244, 247, 252));
+            SetBkColor(hdc, RGB(20, 23, 31));
+            return reinterpret_cast<LRESULT>(self->chatBgBrush_);
+        }
+        return DefWindowProcW(hwnd, msg, wp, lp);
+    }
+
+    static LRESULT CALLBACK ChatEditProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+        auto* self = reinterpret_cast<NametagOverlay*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+        if (self && (msg == WM_KEYDOWN || msg == WM_CHAR)) {
+            if (wp == VK_RETURN) {
+                if (msg == WM_KEYDOWN) self->CommitChatInput(true);
+                return 0;
+            }
+            if (wp == VK_ESCAPE) {
+                if (msg == WM_KEYDOWN) self->CommitChatInput(false);
+                return 0;
+            }
+        }
+        WNDPROC orig = self ? self->origEditProc_ : nullptr;
+        return orig ? CallWindowProcW(orig, hwnd, msg, wp, lp) : DefWindowProcW(hwnd, msg, wp, lp);
+    }
+
+    void OpenChatInput(HWND gameHwnd, POINT origin, int w, int h) {
+        if (!chatHwnd_ || !chatEdit_ || chatOpen_) return;
+        int boxW = (std::min)(420, (std::max)(260, w - 48));
+        int boxX = origin.x + 24;
+        int boxY = origin.y + static_cast<int>(static_cast<float>(h) * 0.68f) + 8;
+        SetWindowTextW(chatEdit_, L"");
+        SetWindowPos(chatHwnd_, HWND_TOPMOST, boxX, boxY, boxW, 30, SWP_SHOWWINDOW);
+        chatOpen_ = true;
+        SetForegroundWindow(chatHwnd_);
+        SetFocus(chatEdit_);
+    }
+
+    void CommitChatInput(bool submit) {
+        if (submit && chatEdit_) {
+            wchar_t wbuf[256] = {};
+            GetWindowTextW(chatEdit_, wbuf, 255);
+            std::string utf8 = WideToUtf8(wbuf);
+            size_t a = 0;
+            while (a < utf8.size() && (utf8[a] == ' ' || utf8[a] == '\t')) ++a;
+            size_t b = utf8.size();
+            while (b > a && (utf8[b - 1] == ' ' || utf8[b - 1] == '\t' || utf8[b - 1] == '\r' || utf8[b - 1] == '\n')) --b;
+            std::string trimmed = utf8.substr(a, b - a);
+            if (!trimmed.empty()) {
+                if (trimmed.size() > 160) trimmed.resize(160);
+                std::lock_guard<std::mutex> lock(mu_);
+                outgoingChats_.push_back(std::move(trimmed));
+            }
+        }
+        CloseChatInput();
+    }
+
+    void CloseChatInput() {
+        chatOpen_ = false;
+        if (chatEdit_) SetWindowTextW(chatEdit_, L"");
+        if (chatHwnd_ && IsWindowVisible(chatHwnd_)) {
+            ShowWindow(chatHwnd_, SW_HIDE);
+        }
+        if (ownerHwnd_ && IsWindow(ownerHwnd_)) {
+            SetForegroundWindow(ownerHwnd_);
+            SetFocus(ownerHwnd_);
+        }
+    }
+
     void RenderFrame() {
         if (!hwnd_) return;
         GameWindowSearch search{GetCurrentProcessId(), hwnd_, nullptr, 0};
@@ -357,6 +618,9 @@ private:
         ULONGLONG now = GetTickCount64();
         std::vector<NametagItem> snapshot;
         std::string activeToast;
+        std::vector<FeedEntry> activeFeed;
+        std::vector<ScoreboardRow> scoreboardSnap;
+        std::string scoreboardTitle;
         bool shouldLogNoHwnd = false;
         {
             std::lock_guard<std::mutex> lock(mu_);
@@ -364,6 +628,16 @@ private:
             if (!toastText_.empty() && now < toastExpiryMs_) {
                 activeToast = toastText_;
             }
+            for (auto it = feed_.begin(); it != feed_.end();) {
+                if (now >= it->expiryMs) {
+                    it = feed_.erase(it);
+                } else {
+                    activeFeed.push_back(*it);
+                    ++it;
+                }
+            }
+            scoreboardSnap = scoreboardRows_;
+            scoreboardTitle = scoreboardTitle_;
             if (!search.best && !loggedNoHwnd_ && startMs_ != 0 && (now - startMs_) >= 3000) {
                 loggedNoHwnd_ = true;
                 shouldLogNoHwnd = true;
@@ -377,11 +651,18 @@ private:
         HWND fg = GetForegroundWindow();
         DWORD fgPid = 0;
         if (fg) GetWindowThreadProcessId(fg, &fgPid);
-        bool gameActive = (search.best != nullptr) && ((fg == search.best) || (fgPid == GetCurrentProcessId()));
+        bool inOurProc = (fg != nullptr) && (fg == search.best || fg == chatHwnd_ || fg == chatEdit_ || fgPid == GetCurrentProcessId());
+        bool gameActive = (search.best != nullptr) && inOurProc;
+
+        if (chatOpen_ && (!gameActive || (fg != chatHwnd_ && fg != chatEdit_))) {
+            CloseChatInput();
+        }
 
         if (!search.best || !gameActive || IsIconic(search.best)) {
+            if (chatOpen_) CloseChatInput();
             if (IsWindowVisible(hwnd_)) ShowWindow(hwnd_, SW_HIDE);
             wasBlank_ = true;
+            prevTDown_ = false;
             return;
         }
 
@@ -401,7 +682,17 @@ private:
         int h = (std::min)(kMaxH, static_cast<int>(rc.bottom - rc.top));
         if (!EnsureMainDib(w, h)) return;
 
-        const bool nothingToShow = snapshot.empty() && activeToast.empty();
+        bool ready = gameplayReady_.load();
+        bool tDown = (GetAsyncKeyState('T') & 0x8000) != 0;
+        bool ctrlAltDown = ((GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0) || ((GetAsyncKeyState(VK_MENU) & 0x8000) != 0);
+        if (ready && !chatOpen_ && tDown && !prevTDown_ && !ctrlAltDown && fg == search.best) {
+            OpenChatInput(search.best, origin, w, h);
+        }
+        prevTDown_ = tDown;
+
+        bool showScoreboard = ready && !chatOpen_ && (fg == search.best) && ((GetAsyncKeyState(VK_TAB) & 0x8000) != 0);
+
+        const bool nothingToShow = snapshot.empty() && activeToast.empty() && activeFeed.empty() && !showScoreboard;
         if (nothingToShow) {
             if (wasBlank_) return;
             std::memset(dibBits_, 0, static_cast<size_t>(w) * h * sizeof(uint32_t));
@@ -411,6 +702,12 @@ private:
             std::memset(dibBits_, 0, static_cast<size_t>(w) * h * sizeof(uint32_t));
             for (const auto& item : snapshot) {
                 DrawSingleTag(item);
+            }
+            if (!activeFeed.empty()) {
+                DrawEventFeed(activeFeed);
+            }
+            if (showScoreboard) {
+                DrawScoreboard(scoreboardSnap, scoreboardTitle);
             }
             if (!activeToast.empty()) {
                 DrawToastBanner(activeToast);
@@ -483,6 +780,33 @@ private:
             kWndClass, L"ScarlettNametags", WS_POPUP,
             0, 0, 1, 1, nullptr, nullptr, hInst, nullptr);
 
+        WNDCLASSEXW cwc{};
+        cwc.cbSize = sizeof(cwc);
+        cwc.lpfnWndProc = ChatContainerProc;
+        cwc.hInstance = hInst;
+        cwc.lpszClassName = kChatWndClass;
+        chatBgBrush_ = CreateSolidBrush(RGB(20, 23, 31));
+        cwc.hbrBackground = chatBgBrush_;
+        RegisterClassExW(&cwc);
+
+        chatHwnd_ = CreateWindowExW(
+            WS_EX_TOPMOST | WS_EX_TOOLWINDOW,
+            kChatWndClass, L"ScarlettChat", WS_POPUP | WS_BORDER,
+            0, 0, 420, 30, nullptr, nullptr, hInst, nullptr);
+        if (chatHwnd_) {
+            SetWindowLongPtrW(chatHwnd_, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(this));
+            chatEdit_ = CreateWindowExW(
+                0, L"EDIT", L"",
+                WS_CHILD | WS_VISIBLE | ES_AUTOHSCROLL,
+                8, 5, 402, 20, chatHwnd_, nullptr, hInst, nullptr);
+            if (chatEdit_) {
+                SetWindowLongPtrW(chatEdit_, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(this));
+                origEditProc_ = reinterpret_cast<WNDPROC>(
+                    SetWindowLongPtrW(chatEdit_, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(ChatEditProc)));
+                SendMessageW(chatEdit_, EM_SETLIMITTEXT, 160, 0);
+            }
+        }
+
         HDC screenDc = GetDC(nullptr);
         memDc_ = CreateCompatibleDC(screenDc);
         scratchDc_ = CreateCompatibleDC(screenDc);
@@ -504,7 +828,10 @@ private:
             -15, 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE,
             DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
             ANTIALIASED_QUALITY, DEFAULT_PITCH | FF_SWISS, L"Segoe UI");
-        if (font_) oldFont_ = SelectObject(scratchDc_, font_);
+        if (font_) {
+            oldFont_ = SelectObject(scratchDc_, font_);
+            if (chatEdit_) SendMessageW(chatEdit_, WM_SETFONT, reinterpret_cast<WPARAM>(font_), FALSE);
+        }
         SetBkColor(scratchDc_, RGB(0, 0, 0));
         SetTextColor(scratchDc_, RGB(255, 255, 255));
 
@@ -518,6 +845,21 @@ private:
             TranslateMessage(&msg);
             DispatchMessageW(&msg);
         }
+
+        if (chatEdit_ && origEditProc_) {
+            SetWindowLongPtrW(chatEdit_, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(origEditProc_));
+            origEditProc_ = nullptr;
+        }
+        if (chatHwnd_) {
+            DestroyWindow(chatHwnd_);
+            chatHwnd_ = nullptr;
+            chatEdit_ = nullptr;
+        }
+        if (chatBgBrush_) {
+            DeleteObject(chatBgBrush_);
+            chatBgBrush_ = nullptr;
+        }
+        UnregisterClassW(kChatWndClass, hInst);
 
         if (hwnd_) {
             KillTimer(hwnd_, kTimerId);
@@ -543,6 +885,11 @@ private:
     std::vector<NametagItem> items_;
     std::string toastText_;
     ULONGLONG toastExpiryMs_ = 0;
+    std::vector<FeedEntry> feed_;
+    std::vector<ScoreboardRow> scoreboardRows_;
+    std::string scoreboardTitle_;
+    std::vector<std::string> outgoingChats_;
+    std::atomic<bool> gameplayReady_{false};
     ULONGLONG startMs_ = 0;
     bool loggedFirstRender_ = false;
     bool loggedNoHwnd_ = false;
@@ -553,6 +900,12 @@ private:
 
     HWND hwnd_ = nullptr;
     HWND ownerHwnd_ = nullptr;
+    HWND chatHwnd_ = nullptr;
+    HWND chatEdit_ = nullptr;
+    HBRUSH chatBgBrush_ = nullptr;
+    WNDPROC origEditProc_ = nullptr;
+    bool chatOpen_ = false;
+    bool prevTDown_ = false;
     bool wasBlank_ = true;
     int lastOriginX_ = 0;
     int lastOriginY_ = 0;

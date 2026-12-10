@@ -134,7 +134,7 @@
         <h1><span>SCARLETT</span> LAUNCHER</h1>
         <p class="subtitle">Panel interno de progreso · .NET 8 WPF · Clean-Room · Sin dependencias NuGet</p>
         <div class="badges">
-          <span class="pill scarlet">Actual: v1.0.0</span>
+          <span class="pill scarlet">Actual: v1.2.0 · ScarlettNet v2.6.0</span>
           <span class="pill ok">Apache-2.0 + NOTICE.md</span>
           <a class="pill" href="https://github.com/JAlquezar/ScarlettLauncher" target="_blank" rel="noreferrer">GitHub: JAlquezar/ScarlettLauncher</a>
           <a class="pill" href="../../ScarlettServer/docs/progress.html">Tracker: Scarlett Server Host →</a>
@@ -172,7 +172,7 @@
     </section>
 
     <footer>
-      <span>Actualizado automáticamente con cada tanda · Última revisión: v1.0.0 (2026-12-09)</span>
+      <span>Actualizado automáticamente con cada tanda · Última revisión: v1.2.0 / ScarlettNet v2.6.0 (2026-12-10)</span>
       <span>Archivo local: <code>docs/progress.html</code></span>
     </footer>
   </div>
@@ -339,24 +339,85 @@
       },
       {
         id: 13,
-        status: "next",
-        badge: "En curso (Fase 2)",
-        version: "v1.1.0",
-        title: "Tanda 13 · Motor Nativo ScarlettNet In-Game (RAGE 9)",
+        status: "done",
+        badge: "Completada",
+        version: "v1.1.0 · Net v2.4.0",
+        title: "Tanda 13 · Motor Nativo ScarlettNet In-Game (RAGE 9 Core)",
         tasks: [
-          { done: true, text: "Fase 2A: Hook nativo script_tick (Build 1.0.2.1), anti-pausa online, telemetría UDP 20 Hz, sincronización clima/hora y teleports Admin en vivo" },
-          { done: true, text: "Fase 2B (v2.1): Spawn e interpolación 3D de peds remotos in-game (RemotePeers.h + TASK_GO_STRAIGHT_TO_COORD + limpieza al desconectar)" },
-          { done: false, text: "Fase 2C + Runners GPU: vehículos sincronizados 3D, auto-runners (iceboerg00/larp-amd, larpcity/larp) y auto-instalación/actualización opcional" }
+          { done: true, text: "Fase 2A: Hook nativo script_tick (Build 1.0.2.1), anti-pausa online, telemetría UDP 20 Hz, clima/hora y TP en vivo" },
+          { done: true, text: "Fase 2B: Spawn único y locomoção fluida de peds 3D remotos (Task<Ped> + velocity look-ahead) y PvP matable" },
+          { done: true, text: "Nametags + barras de vida con ventana propietaria (GWLP_HWNDPARENT), blips rosas en minimapa y poderes rápidos (Curar/Dios/Reparar/Warp)" }
         ]
       },
       {
         id: 14,
-        status: "planned",
-        badge: "Planificada",
-        version: "v1.2.0",
-        title: "Tanda 14 · Simulador ScarlettBot y Pruebas Co-Op en Solitario",
+        status: "done",
+        badge: "Completada",
+        version: "v1.2.0 · Net v2.6.0",
+        title: "Tanda 14 · Online Fase 1: Spawners y Estabilidad 100% Fiables",
         tasks: [
-          { done: false, text: "Simulador headless ScarlettBot que conecta al servidor por HTTP+UDP y mueve jugadores sintéticos para probar multijugador con 1 solo PC" }
+          { done: true, text: "Filtro anti-fauna en spawn de bots (solo humanos maxHp >= 100, rechazo automático si aparece fauna)" },
+          { done: true, text: "Limpieza 0★ real con ventana de gracia (SetPoliceIgnorePlayer) + modo persistente Sin Policía (Never Wanted)" },
+          { done: true, text: "Catálogo 100% verificado en CDIMAGE (eliminados annihilator/hydra) + resolución multicandidato de armas RAGE 9" },
+          { done: true, text: "Despawn de vehículos spawneados (DELETE_VEHICLE) y deduplicación de comandos en poll batch" }
+        ]
+      },
+      {
+        id: 15,
+        status: "done",
+        badge: "Completada",
+        version: "v1.2.0 · Net v2.6.0",
+        title: "Tanda 15 · Online Fase 2: Killfeed, Chat Live y Scoreboard",
+        tasks: [
+          { done: true, text: "Feed de eventos estilo GTA Online sobre el minimapa (bajas PvP, entradas, salidas, anuncios, estrellas)" },
+          { done: true, text: "Chat in-game en vivo pulsando T (Enter envía por UDP CHAT:, Esc cancela sin disparar controles del juego)" },
+          { done: true, text: "Panel Scoreboard manteniendo Tab (lista de jugadores online, distancia en metros y estrellas)" }
+        ]
+      },
+      {
+        id: 16,
+        status: "next",
+        badge: "Siguiente (Fase 3)",
+        version: "v1.3.0",
+        title: "Tanda 16 · Online Fase 3: Save 100% Aislado y Creador de Personaje",
+        tasks: [
+          { done: false, text: "Carga automática y segura de perfil/save al 100% aislado por servidor (sin sobrescribir historia local)" },
+          { done: false, text: "Selector y editor de personaje clean-room (modelo/apariencia propia por jugador)" },
+          { done: false, text: "Sincronización del modelo de personaje elegido vía UDP hacia todos los peers" }
+        ]
+      },
+      {
+        id: 17,
+        status: "planned",
+        badge: "Planificada (Fase 4)",
+        version: "v1.4.0",
+        title: "Tanda 17 · Online Fase 4: Economía Real, Inventario y Persistencia",
+        tasks: [
+          { done: false, text: "Sincronización bidireccional real de dinero, inventario, armas y última posición con ScarlettServer" },
+          { done: false, text: "Tiendas, garaje básico y persistencia automática tras desconexión" }
+        ]
+      },
+      {
+        id: 18,
+        status: "planned",
+        badge: "Planificada (Fase 5)",
+        version: "v1.5.0",
+        title: "Tanda 18 · Online Fase 5: Vehículos 3D y Predicción estilo OneSync",
+        tasks: [
+          { done: false, text: "Spawn y sincronización 3D de vehículos remotos + pasajeros en el mismo coche" },
+          { done: false, text: "Paquetes con timestamp, velocidad/cuaterniones, extrapolación dead-reckoning e interpolación suave sin saltos" },
+          { done: false, text: "Asignación dinámica de autoridad de entidad (Ownership) y Scope por distancia" }
+        ]
+      },
+      {
+        id: 19,
+        status: "planned",
+        badge: "Planificada (Fase 6)",
+        version: "v1.6.0",
+        title: "Tanda 19 · Online Fase 6: PvP Compensado, Modos y Auto-Runners",
+        tasks: [
+          { done: false, text: "Compensación de latencia en tiroteos: detección de impacto en cliente + validación autoritativa en servidor" },
+          { done: false, text: "Modos de juego integrados (Freeroam, Deathmatch, Carreras) y auto-actualización de larp / larp-amd" }
         ]
       }
     ];

@@ -57,7 +57,14 @@ struct RemotePeer {
     int32_t cachedMaxHealth = 200;
     int32_t blipHandle = 0;
     bool blipIsCoord = false;
+    bool avoidSampling = false;
     scarlett::abi::NativeHandle ped{};
+};
+
+struct PeerEvent {
+    std::string kind;
+    std::string text;
+    bool broadcastUdp = false;
 };
 
 class RemotePeerManager {
@@ -98,6 +105,7 @@ public:
             peer.wantedLevel = (std::max)(0, (std::min)(5, wantedLevel));
             peer.lastPacketMs = nowMs;
             peers_.emplace(peerId, peer);
+            pendingEvents_.push_back(PeerEvent{"join", peer.displayName + " joined session", false});
             char syncLog[224];
             std::snprintf(
                 syncLog,
@@ -188,6 +196,7 @@ public:
         uintptr_t base,
         scarlett::abi::NativeHandle localPed,
         scarlett::abi::Vec3 localPos,
+        const std::string& localPlayerName,
         uint64_t fallbackPedModel64,
         ULONGLONG nowMs,
         int32_t pedTaskTypeId,
@@ -204,14 +213,58 @@ public:
                 if (peer.ped.IsValid()) {
                     scarlett::abi::SafeDeletePed(base, peer.ped);
                 }
+                pendingEvents_.push_back(PeerEvent{"leave", peer.displayName + " disconnected", false});
                 pendingLogs_.push_back("Despawned remote peer (timeout): " + peer.id);
                 it = peers_.erase(it);
                 continue;
             }
 
-            TickSinglePeer(base, localPed, localPos, fallbackPedModel64, nowMs, pedTaskTypeId, peer, outNametags);
+            TickSinglePeer(base, localPed, localPos, localPlayerName, fallbackPedModel64, nowMs, pedTaskTypeId, peer, outNametags);
             ++it;
         }
+    }
+
+    void BuildScoreboardRows(
+        const std::string& localName,
+        int32_t localWanted,
+        const scarlett::abi::Vec3& localPos,
+        std::vector<scarlett::ui::ScoreboardRow>& outRows) {
+        outRows.clear();
+        scarlett::ui::ScoreboardRow selfRow{};
+        selfRow.name = localName.empty() ? "You" : localName;
+        selfRow.detail = "You (Host/Local)";
+        selfRow.wantedLevel = localWanted;
+        selfRow.isSelf = true;
+        outRows.push_back(std::move(selfRow));
+
+        std::lock_guard<std::mutex> lock(mu_);
+        for (const auto& kv : peers_) {
+            const RemotePeer& p = kv.second;
+            float dx = p.targetX - localPos.x;
+            float dy = p.targetY - localPos.y;
+            float dz = p.targetZ - localPos.z;
+            float dist = std::sqrt(dx * dx + dy * dy + dz * dz);
+            char det[64];
+            if (p.stage == SpawnStage::DeadRespawnWait) {
+                std::snprintf(det, sizeof(det), "KO \xC2\xB7 %.0fm", dist);
+            } else {
+                std::snprintf(det, sizeof(det), "%.0fm", dist);
+            }
+            scarlett::ui::ScoreboardRow row{};
+            row.name = p.displayName;
+            row.detail = det;
+            row.wantedLevel = p.wantedLevel;
+            row.isBot = (kv.first.rfind("scarlett-bot", 0) == 0);
+            row.dead = (p.stage == SpawnStage::DeadRespawnWait);
+            outRows.push_back(std::move(row));
+        }
+    }
+
+    void DrainEvents(std::vector<PeerEvent>& out) {
+        std::lock_guard<std::mutex> lock(mu_);
+        if (pendingEvents_.empty()) return;
+        out.insert(out.end(), pendingEvents_.begin(), pendingEvents_.end());
+        pendingEvents_.clear();
     }
 
     void CleanupAll(uintptr_t base) {
@@ -266,6 +319,10 @@ private:
                 continue;
             }
             if (!npc.IsValid() || npc == localPed || IsHandleOwnedUnlocked(npc, "")) continue;
+            // Filter out wildlife / iguanas (maxHp <= 50) by requiring adult human ped health bounds (>= 100).
+            int32_t maxHp = scarlett::abi::GetPedMaxHealth(base, npc);
+            int32_t hp = scarlett::abi::GetEntityHealth(base, npc);
+            if (maxHp < 100 || hp < 80) continue;
             uint64_t m = scarlett::abi::GetEntityModel(base, npc);
             if (m != 0 && m != localModel64) return m;
         }
@@ -276,14 +333,34 @@ private:
         uintptr_t base,
         scarlett::abi::NativeHandle candidate,
         const char* viaMethod,
+        ULONGLONG nowMs,
         RemotePeer& peer) {
+        int32_t hp = scarlett::abi::GetEntityHealth(base, candidate);
+        int32_t maxHp = scarlett::abi::GetPedMaxHealth(base, candidate);
+        if (peer.requestedModel64 == 0 && maxHp > 0 && maxHp < 100) {
+            char rejBuf[224];
+            std::snprintf(
+                rejBuf,
+                sizeof(rejBuf),
+                "Rejected non-human model 0x%llX (maxHp=%d) for %s -> reverting to fallback ped",
+                static_cast<unsigned long long>(peer.activeModel64),
+                maxHp,
+                peer.displayName.c_str());
+            pendingLogs_.push_back(rejBuf);
+            scarlett::abi::SafeDeletePed(base, candidate);
+            peer.activeModel64 = 0;
+            peer.avoidSampling = true;
+            peer.asyncTaskPtr = 0;
+            peer.stage = SpawnStage::Idle;
+            peer.nextRetryMs = nowMs + 500;
+            return;
+        }
+
         scarlett::abi::SetEntityAsMissionEntity(base, candidate, true, true);
         scarlett::abi::SetEntityInvincible(base, candidate, false);
         scarlett::abi::SetBlockingOfNonTemporaryEvents(base, candidate, true);
         scarlett::abi::SetEntityHeading(base, candidate, peer.targetHeadingRad);
 
-        int32_t hp = scarlett::abi::GetEntityHealth(base, candidate);
-        int32_t maxHp = scarlett::abi::GetPedMaxHealth(base, candidate);
         peer.cachedMaxHealth = (maxHp > 0) ? maxHp : ((hp > 0) ? hp : 200);
         peer.ped = candidate;
         peer.asyncTaskPtr = 0;
@@ -322,6 +399,7 @@ private:
         uintptr_t base,
         scarlett::abi::NativeHandle localPed,
         scarlett::abi::Vec3 localPos,
+        const std::string& localPlayerName,
         uint64_t fallbackPedModel64,
         ULONGLONG nowMs,
         int32_t pedTaskTypeId,
@@ -365,7 +443,7 @@ private:
                 return;
             }
 
-            if (peer.requestedModel64 == 0 && peer.activeModel64 == 0) {
+            if (peer.requestedModel64 == 0 && peer.activeModel64 == 0 && !peer.avoidSampling) {
                 uint64_t sampled = SampleDistinctNearbyPedModel(base, localPed, localPos, fallbackPedModel64);
                 if (sampled != 0) {
                     peer.activeModel64 = sampled;
@@ -451,7 +529,7 @@ private:
                     candidate != localPed &&
                     !IsHandleOwnedUnlocked(candidate, peer.id) &&
                     scarlett::abi::DoesEntityExist(base, candidate)) {
-                    BindSpawnedPed(base, candidate, "Task<Ped>", peer);
+                    BindSpawnedPed(base, candidate, "Task<Ped>", nowMs, peer);
                     return;
                 }
             }
@@ -481,7 +559,7 @@ private:
                     fb != localPed &&
                     !IsHandleOwnedUnlocked(fb, peer.id) &&
                     scarlett::abi::GetEntityModel(base, fb) == peer.activeModel64) {
-                    BindSpawnedPed(base, fb, "GetClosestPed", peer);
+                    BindSpawnedPed(base, fb, "GetClosestPed", nowMs, peer);
                     return;
                 }
             }
@@ -544,6 +622,8 @@ private:
         if (scarlett::abi::IsPedDeadOrDying(base, peer.ped) || hp <= 0) {
             peer.stage = SpawnStage::DeadRespawnWait;
             peer.deadSinceMs = nowMs;
+            std::string killer = localPlayerName.empty() ? "Player" : localPlayerName;
+            pendingEvents_.push_back(PeerEvent{"kill", killer + " eliminated " + peer.displayName, true});
             pendingLogs_.push_back("Remote peer killed: " + peer.displayName + " (respawning in 4s)");
             return;
         }
@@ -627,6 +707,7 @@ private:
     std::mutex mu_;
     std::map<std::string, RemotePeer> peers_;
     std::vector<std::string> pendingLogs_;
+    std::vector<PeerEvent> pendingEvents_;
 };
 
 }  // namespace scarlett::peers

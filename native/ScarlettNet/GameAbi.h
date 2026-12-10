@@ -61,12 +61,15 @@ constexpr uintptr_t kNatGetPauseStateFlags    = 0x03E86BE0ULL; // -> u32
 constexpr uintptr_t kNatClearPlayerWantedLevel = 0x03E83400ULL; // h ->
 constexpr uintptr_t kNatGetPlayerWantedLevel  = 0x03E885A0ULL; // h -> i32
 constexpr uintptr_t kNatSetGamePaused         = 0x03E906E0ULL; // b ->
+constexpr uintptr_t kNatSetMaxWantedLevel     = 0x03E90B70ULL; // i32 ->
+constexpr uintptr_t kNatSetPoliceIgnorePlayer = 0x03E90FF0ULL; // h, b ->
 constexpr uintptr_t kNatSetPlayerWantedLevel  = 0x03E91DB0ULL; // h, i32 ->
-constexpr uintptr_t kNatSetClockTime         = 0x03CD69A0ULL; // i32, i32, i32, b ->
-constexpr uintptr_t kNatPauseClock           = 0x03CD53C0ULL; // b ->
-constexpr uintptr_t kNatSetWeatherType       = 0x03E920D0ULL; // u32, b, b, b, f32, b, b ->
-constexpr uintptr_t kNatCreateVehicle        = 0x04A80260ULL; // 0x60B struct + u64 + i32 -> u64
-constexpr uintptr_t kNatSetVehicleFixed      = 0x04A93300ULL; // h ->
+constexpr uintptr_t kNatSetClockTime          = 0x03CD69A0ULL; // i32, i32, i32, b ->
+constexpr uintptr_t kNatPauseClock            = 0x03CD53C0ULL; // b ->
+constexpr uintptr_t kNatSetWeatherType        = 0x03E920D0ULL; // u32, b, b, b, f32, b, b ->
+constexpr uintptr_t kNatCreateVehicle         = 0x04A80260ULL; // 0x60B struct + u64 + i32 -> u64
+constexpr uintptr_t kNatDeleteVehicle         = 0x04A80530ULL; // h* ->
+constexpr uintptr_t kNatSetVehicleFixed       = 0x04A93300ULL; // h ->
 constexpr uintptr_t kNatCreateObject         = 0x04C129C0ULL; // u64, v3, b, b, i32, b, b, i32, u64, i32 -> u64
 constexpr uintptr_t kNatGiveWeaponToPed      = 0x04A87F20ULL; // h + 0x30B struct + u64 + i32 -> u64
 constexpr uintptr_t kNatIsWeaponValid        = 0x04A8BA90ULL; // u32 -> b
@@ -860,6 +863,18 @@ inline void ClearPlayerWantedLevel(uintptr_t base, NativeHandle ped) {
     InvokeNative(base, kNatClearPlayerWantedLevel, args, 2, nullptr);
 }
 
+inline void SetPoliceIgnorePlayer(uintptr_t base, NativeHandle ped, bool ignore) {
+    if (!base || !ped.IsValid()) return;
+    uint64_t args[3] = {ped.lo, ped.hi, ignore ? 1ULL : 0ULL};
+    InvokeNative(base, kNatSetPoliceIgnorePlayer, args, 3, nullptr);
+}
+
+inline void SetMaxWantedLevel(uintptr_t base, int32_t maxLevel) {
+    if (!base) return;
+    uint64_t args[2] = {static_cast<uint64_t>(static_cast<uint32_t>(maxLevel)), 0ULL};
+    InvokeNative(base, kNatSetMaxWantedLevel, args, 1, nullptr);
+}
+
 inline bool IsWeaponValid(uintptr_t base, uint32_t weaponHash) {
     if (!base || weaponHash == 0) return false;
     uint64_t args[2] = {static_cast<uint64_t>(weaponHash), 0ULL};
@@ -999,6 +1014,15 @@ inline void SetVehicleFixed(uintptr_t base, NativeHandle veh) {
     if (!base || !veh.IsValid()) return;
     uint64_t args[2] = {veh.lo, veh.hi};
     InvokeNative(base, kNatSetVehicleFixed, args, 2, nullptr);
+}
+
+inline void SafeDeleteVehicle(uintptr_t base, NativeHandle& veh) {
+    if (!base || !veh.IsValid()) return;
+    SetEntityAsMissionEntity(base, veh, true, true);
+    alignas(16) NativeHandle localCopy = veh;
+    uint64_t args[2] = {reinterpret_cast<uint64_t>(&localCopy), 0ULL};
+    InvokeNative(base, kNatDeleteVehicle, args, 1, nullptr);
+    veh = NativeHandle{};
 }
 
 inline void SetPedIntoVehicle(uintptr_t base, NativeHandle ped, NativeHandle veh, int32_t seatIdx) {
