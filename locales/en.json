@@ -331,6 +331,7 @@
     "str.online.kb_chat": "Open Chat:",
     "str.online.kb_scoreboard": "Players List:",
     "str.online.kb_character": "Character Editor:",
+    "str.online.kb_shop": "Shop & Garage:",
     "str.online.kb_press_key": "Press key…",
     "str.online.kb_reset": "Reset",
     "str.online.kb_saved": "Online keybinds saved and synced.",

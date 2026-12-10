@@ -631,6 +631,8 @@
                                             <RowDefinition Height="Auto" />
                                             <RowDefinition Height="6" />
                                             <RowDefinition Height="Auto" />
+                                            <RowDefinition Height="6" />
+                                            <RowDefinition Height="Auto" />
                                         </Grid.RowDefinitions>
 
                                         <TextBlock Grid.Row="0" Grid.Column="0" Text="{DynamicResource str.online.kb_chat}" VerticalAlignment="Center" Margin="0,0,8,0" Style="{StaticResource Small}" />
@@ -648,9 +650,14 @@
                                                 Click="OnCaptureKeybindClick" PreviewKeyDown="OnKeybindButtonPreviewKeyDown" />
                                         <ComboBox Grid.Row="2" Grid.Column="2" x:Name="CmbPadCharacter" SelectionChanged="OnPadBindChanged" />
 
-                                        <TextBlock Grid.Row="2" Grid.Column="4" Grid.ColumnSpan="3" Text="{DynamicResource str.online.kb_hint}"
+                                        <TextBlock Grid.Row="2" Grid.Column="4" Text="{DynamicResource str.online.kb_shop}" VerticalAlignment="Center" Margin="0,0,8,0" Style="{StaticResource Small}" />
+                                        <Button Grid.Row="2" Grid.Column="5" x:Name="BtnKeyShop" Tag="shop" Style="{StaticResource Btn}" Margin="0,0,6,0" Padding="8,4"
+                                                Click="OnCaptureKeybindClick" PreviewKeyDown="OnKeybindButtonPreviewKeyDown" />
+                                        <ComboBox Grid.Row="2" Grid.Column="6" x:Name="CmbPadShop" SelectionChanged="OnPadBindChanged" />
+
+                                        <TextBlock Grid.Row="4" Grid.Column="0" Grid.ColumnSpan="7" Text="{DynamicResource str.online.kb_hint}"
                                                    VerticalAlignment="Center" FontSize="11" Foreground="{StaticResource Muted}" TextWrapping="Wrap" />
-                                        <Button Grid.Row="2" Grid.Column="8" Content="{DynamicResource str.online.kb_reset}" Style="{StaticResource Btn}" Padding="10,4" Click="OnResetOnlineKeybinds" />
+                                        <Button Grid.Row="4" Grid.Column="8" Content="{DynamicResource str.online.kb_reset}" Style="{StaticResource Btn}" Padding="10,4" Click="OnResetOnlineKeybinds" />
                                     </Grid>
                                 </Expander>
                             </StackPanel>

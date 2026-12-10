@@ -27,13 +27,14 @@ public partial class MainWindow
 
     private void InitializeOnlineKeybindsUi()
     {
-        if (CmbPadChat is null || CmbPadScoreboard is null || CmbPadCharacter is null)
+        if (CmbPadChat is null || CmbPadScoreboard is null || CmbPadCharacter is null || CmbPadShop is null)
             return;
 
         _suppressOnlineUi = true;
         PopulatePadCombo(CmbPadChat, _config.Keybinds.PadChat);
         PopulatePadCombo(CmbPadScoreboard, _config.Keybinds.PadScoreboard);
         PopulatePadCombo(CmbPadCharacter, _config.Keybinds.PadCharacter);
+        PopulatePadCombo(CmbPadShop, _config.Keybinds.PadShop);
         UpdateKeybindButtonsText();
         _suppressOnlineUi = false;
     }
@@ -53,12 +54,13 @@ public partial class MainWindow
 
     private void UpdateKeybindButtonsText()
     {
-        if (BtnKeyChat is null || BtnKeyScoreboard is null || BtnKeyCharacter is null)
+        if (BtnKeyChat is null || BtnKeyScoreboard is null || BtnKeyCharacter is null || BtnKeyShop is null)
             return;
         string pressPrompt = I18n.T("str.online.kb_press_key");
         BtnKeyChat.Content = _capturingBindSlot == "chat" ? pressPrompt : _config.Keybinds.KeyChat;
         BtnKeyScoreboard.Content = _capturingBindSlot == "scoreboard" ? pressPrompt : _config.Keybinds.KeyScoreboard;
         BtnKeyCharacter.Content = _capturingBindSlot == "character" ? pressPrompt : _config.Keybinds.KeyCharacter;
+        BtnKeyShop.Content = _capturingBindSlot == "shop" ? pressPrompt : _config.Keybinds.KeyShop;
     }
 
     private void OnCaptureKeybindClick(object sender, RoutedEventArgs e)
@@ -94,6 +96,7 @@ public partial class MainWindow
             case "chat": _config.Keybinds.KeyChat = token; break;
             case "scoreboard": _config.Keybinds.KeyScoreboard = token; break;
             case "character": _config.Keybinds.KeyCharacter = token; break;
+            case "shop": _config.Keybinds.KeyShop = token; break;
         }
         _capturingBindSlot = null;
         ConfigStore.Save(_config);
@@ -109,6 +112,7 @@ public partial class MainWindow
         _config.Keybinds.PadChat = ComboTag(CmbPadChat, "lb_up");
         _config.Keybinds.PadScoreboard = ComboTag(CmbPadScoreboard, "lb_down");
         _config.Keybinds.PadCharacter = ComboTag(CmbPadCharacter, "rb_right");
+        _config.Keybinds.PadShop = ComboTag(CmbPadShop, "rb_left");
         ConfigStore.Save(_config);
         RefreshActiveSessionConfig();
         SetStatus(I18n.T("str.online.kb_saved"));

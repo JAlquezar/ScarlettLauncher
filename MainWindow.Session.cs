@@ -76,9 +76,11 @@ public partial class MainWindow
                 KeyChat: _config.Keybinds.KeyChat,
                 KeyScoreboard: _config.Keybinds.KeyScoreboard,
                 KeyCharacter: _config.Keybinds.KeyCharacter,
+                KeyShop: _config.Keybinds.KeyShop,
                 PadChat: _config.Keybinds.PadChat,
                 PadScoreboard: _config.Keybinds.PadScoreboard,
-                PadCharacter: _config.Keybinds.PadCharacter);
+                PadCharacter: _config.Keybinds.PadCharacter,
+                PadShop: _config.Keybinds.PadShop);
 
             ScarlettNetBridge.WriteSessionFile(ActiveRunner, _config, _activeSessionFile);
 
@@ -126,9 +128,11 @@ public partial class MainWindow
             KeyChat = _config.Keybinds.KeyChat,
             KeyScoreboard = _config.Keybinds.KeyScoreboard,
             KeyCharacter = _config.Keybinds.KeyCharacter,
+            KeyShop = _config.Keybinds.KeyShop,
             PadChat = _config.Keybinds.PadChat,
             PadScoreboard = _config.Keybinds.PadScoreboard,
             PadCharacter = _config.Keybinds.PadCharacter,
+            PadShop = _config.Keybinds.PadShop,
             WrittenUtc = DateTimeOffset.UtcNow,
         };
         try { ScarlettNetBridge.WriteSessionFile(ActiveRunner, _config, _activeSessionFile); }

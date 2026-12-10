@@ -55,16 +55,34 @@ struct CharActionRequest {
     std::string label;
 };
 
+enum class ShopActionKind {
+    BuyOrSpawnVehicle,
+    BuyConsumable,
+    BankDeposit,
+    BankWithdraw,
+    TeleportSavedPos,
+};
+
+struct ShopActionRequest {
+    ShopActionKind kind = ShopActionKind::BuyOrSpawnVehicle;
+    std::string itemId;
+    std::string label;
+    int64_t amount = 0;
+};
+
 struct InputBinds {
     int vkChat = 'T';
     int vkScoreboard = VK_F9;
     int vkCharacter = VK_F7;
+    int vkShop = VK_F6;
     uint32_t padChat = scarlett::input::PadLB | scarlett::input::PadDpadUp;
     uint32_t padScoreboard = scarlett::input::PadLB | scarlett::input::PadDpadDown;
     uint32_t padCharacter = scarlett::input::PadRB | scarlett::input::PadDpadRight;
+    uint32_t padShop = scarlett::input::PadRB | scarlett::input::PadDpadLeft;
     std::string keyChatLabel = "T";
     std::string keyScoreboardLabel = "F9";
     std::string keyCharacterLabel = "F7";
+    std::string keyShopLabel = "F6";
 };
 
 struct NametagItem {
@@ -131,29 +149,53 @@ public:
     }
 
     bool IsInputCaptured() const {
-        return chatOpenAtomic_.load() || charMenuOpenAtomic_.load();
+        return chatOpenAtomic_.load() || charMenuOpenAtomic_.load() || shopMenuOpenAtomic_.load();
     }
 
     void SetInputBinds(
         const std::string& keyChat,
         const std::string& keyScoreboard,
         const std::string& keyCharacter,
+        const std::string& keyShop,
         const std::string& padChat,
         const std::string& padScoreboard,
-        const std::string& padCharacter) {
+        const std::string& padCharacter,
+        const std::string& padShop) {
         InputBinds next{};
         next.vkChat = scarlett::input::ParseKeyBindVk(keyChat, 'T');
         next.vkScoreboard = scarlett::input::ParseKeyBindVk(keyScoreboard, VK_F9);
         next.vkCharacter = scarlett::input::ParseKeyBindVk(keyCharacter, VK_F7);
+        next.vkShop = scarlett::input::ParseKeyBindVk(keyShop, VK_F6);
         next.padChat = scarlett::input::ParsePadBindMask(padChat, scarlett::input::PadLB | scarlett::input::PadDpadUp);
         next.padScoreboard = scarlett::input::ParsePadBindMask(padScoreboard, scarlett::input::PadLB | scarlett::input::PadDpadDown);
         next.padCharacter = scarlett::input::ParsePadBindMask(padCharacter, scarlett::input::PadRB | scarlett::input::PadDpadRight);
+        next.padShop = scarlett::input::ParsePadBindMask(padShop, scarlett::input::PadRB | scarlett::input::PadDpadLeft);
         next.keyChatLabel = keyChat.empty() ? "T" : keyChat;
         next.keyScoreboardLabel = keyScoreboard.empty() ? "F9" : keyScoreboard;
         next.keyCharacterLabel = keyCharacter.empty() ? "F7" : keyCharacter;
+        next.keyShopLabel = keyShop.empty() ? "F6" : keyShop;
 
         std::lock_guard<std::mutex> lock(mu_);
         binds_ = std::move(next);
+    }
+
+    void UpdateEconomyState(
+        int64_t cash,
+        int64_t bank,
+        std::vector<std::string> ownedVehicles,
+        bool hasSavedPos) {
+        std::lock_guard<std::mutex> lock(mu_);
+        econCash_ = cash;
+        econBank_ = bank;
+        ownedVehicles_ = std::move(ownedVehicles);
+        hasSavedPos_ = hasSavedPos;
+    }
+
+    void DrainShopActions(std::vector<ShopActionRequest>& out) {
+        std::lock_guard<std::mutex> lock(mu_);
+        if (pendingShopActions_.empty()) return;
+        out.insert(out.end(), pendingShopActions_.begin(), pendingShopActions_.end());
+        pendingShopActions_.clear();
     }
 
     void DrainOutgoingChats(std::vector<std::string>& out) {
@@ -600,11 +642,13 @@ private:
             }
         }
 
-        char hintBuf[144];
+        char hintBuf[192];
         std::snprintf(
             hintBuf, sizeof(hintBuf),
-            "%s: Chat  \xC2\xB7  %s: %s",
+            "%s: Chat  \xC2\xB7  %s: %s  \xC2\xB7  %s: %s",
             binds.keyChatLabel.c_str(),
+            binds.keyShopLabel.c_str(),
+            scarlett::i18n::Tr("Shop/Garage", "Tienda/Garaje"),
             binds.keyCharacterLabel.c_str(),
             scarlett::i18n::Tr("Character", "Personaje"));
         int fw = 0, fh = 0;
@@ -700,6 +744,140 @@ private:
         }
         charMenuOpen_ = false;
         charMenuOpenAtomic_.store(false);
+    }
+
+    bool IsVehicleOwnedUnlocked(const char* id, const std::vector<std::string>& owned) const {
+        for (const std::string& s : owned) {
+            if (_stricmp(s.c_str(), id) == 0) return true;
+        }
+        return false;
+    }
+
+    void DrawShopMenu(int64_t cash, int64_t bank, const std::vector<std::string>& owned, bool hasSavedPos) {
+        if (!dibBits_ || !scratchBits_ || !shopMenuOpen_) return;
+        const int itemCount = 12;
+        const int rowH = 26;
+        const int hdrH = 50;
+        const int footH = 22;
+        const int panelW = (std::min)(400, dibW_ - 48);
+        const int panelH = hdrH + itemCount * rowH + footH + 10;
+        const int x0 = dibW_ - panelW - 26;
+        const int y0 = 78;
+        if (x0 < 8 || y0 + panelH >= dibH_) return;
+
+        FillRoundedPill(
+            dibBits_, dibW_, dibW_, dibH_,
+            x0, y0, panelW, panelH, 10,
+            13, 16, 23, 240,
+            226, 59, 78, 220,
+            false);
+
+        const char* hdr = scarlett::i18n::Tr("SCARLETT SHOP, GARAGE & BANK", "TIENDA, GARAJE Y BANCO SCARLETT");
+        int hw = 0, hh = 0;
+        if (RasterizeToScratch(Utf8ToWide(hdr), panelW - 28, hw, hh)) {
+            BlitScratchText(x0 + 14, y0 + 8, hw, hh, 255, 139, 152);
+        }
+
+        char balBuf[128];
+        std::snprintf(
+            balBuf, sizeof(balBuf),
+            scarlett::i18n::Tr("Cash: $%lld   \xC2\xB7   Bank: $%lld", "Efectivo: $%lld   \xC2\xB7   Banco: $%lld"),
+            static_cast<long long>(cash),
+            static_cast<long long>(bank));
+        int bw = 0, bh = 0;
+        if (RasterizeToScratch(Utf8ToWide(balBuf), panelW - 28, bw, bh)) {
+            BlitScratchText(x0 + 14, y0 + 27, bw, bh, 52, 211, 153);
+        }
+        FillRect(dibBits_, dibW_, dibW_, dibH_, x0 + 12, y0 + hdrH, panelW - 24, 1, PremulBgra(60, 70, 88, 200));
+
+        struct ShopRowDef { const char* id; const char* en; const char* es; long price; bool isVeh; };
+        static constexpr ShopRowDef kVehRows[6] = {
+            {"cheetah2", "Grotti Cheetah Classic", "Grotti Cheetah Classic", 45000, true},
+            {"coquette4", "Invetero Coquette D10", "Invetero Coquette D10", 65000, true},
+            {"gauntlet4", "Bravado Gauntlet Hellfire", "Bravado Gauntlet Hellfire", 38000, true},
+            {"buffalo6", "Bravado Buffalo STX", "Bravado Buffalo STX", 28000, true},
+            {"sanchez", "Maibatsu Sanchez", "Maibatsu Sanchez", 8000, true},
+            {"buzzard", "Bottcher Buzzard (Heli)", "Bottcher Buzzard (Heli)", 150000, true},
+        };
+
+        const char* garTag = scarlett::i18n::Tr("GARAGE", "GARAJE");
+        for (int i = 0; i < itemCount; ++i) {
+            char labelBuf[160];
+            if (i < 6) {
+                bool isOwned = IsVehicleOwnedUnlocked(kVehRows[i].id, owned);
+                const char* nm = scarlett::i18n::IsEs() ? kVehRows[i].es : kVehRows[i].en;
+                if (isOwned) {
+                    std::snprintf(labelBuf, sizeof(labelBuf), "%s  [%s]", nm, garTag);
+                } else {
+                    std::snprintf(labelBuf, sizeof(labelBuf), "%s  ($%ld)", nm, kVehRows[i].price);
+                }
+            } else if (i == 6) {
+                std::snprintf(labelBuf, sizeof(labelBuf), "%s  ($500)", scarlett::i18n::Tr("Medkit + Full Armor", "Botiqu\xC3\xADn + Blindaje"));
+            } else if (i == 7) {
+                std::snprintf(labelBuf, sizeof(labelBuf), "%s  ($400)", scarlett::i18n::Tr("Vehicle Repair Kit", "Kit Reparar Veh\xC3\xAD" "culo"));
+            } else if (i == 8) {
+                std::snprintf(labelBuf, sizeof(labelBuf), "%s  ($200)", scarlett::i18n::Tr("Ammo Refill", "Recargar Munici\xC3\xB3n"));
+            } else if (i == 9) {
+                std::snprintf(labelBuf, sizeof(labelBuf), "%s", scarlett::i18n::Tr("Deposit $5,000 -> Bank", "Ingresar $5,000 -> Banco"));
+            } else if (i == 10) {
+                std::snprintf(labelBuf, sizeof(labelBuf), "%s", scarlett::i18n::Tr("Withdraw $5,000 -> Cash", "Retirar $5,000 -> Efectivo"));
+            } else {
+                std::snprintf(
+                    labelBuf, sizeof(labelBuf), "%s",
+                    hasSavedPos
+                        ? scarlett::i18n::Tr("Go to Last Saved Position", "Ir a \xC3\xBAltima posici\xC3\xB3n guardada")
+                        : scarlett::i18n::Tr("Close Menu", "Cerrar men\xC3\xBA"));
+            }
+
+            int ry = y0 + hdrH + 5 + i * rowH;
+            bool sel = (i == shopMenuSel_);
+            if (sel) {
+                FillRect(dibBits_, dibW_, dibW_, dibH_, x0 + 10, ry + 1, panelW - 20, rowH - 3, PremulBgra(226, 59, 78, 130));
+            }
+            std::string rowText = (sel ? "\xE2\x96\xB6  " : "    ") + std::string(labelBuf);
+            int rw = 0, rh = 0;
+            if (RasterizeToScratch(Utf8ToWide(rowText.c_str()), panelW - 28, rw, rh)) {
+                BlitScratchText(x0 + 14, ry + (rowH - rh) / 2, rw, rh, sel ? 255 : 225, sel ? 255 : 230, sel ? 255 : 238);
+            }
+        }
+
+        const char* foot = scarlett::i18n::Tr(
+            "\xE2\x86\x91\xE2\x86\x93 Select \xC2\xB7 Enter/A Confirm \xC2\xB7 Esc/B Close",
+            "\xE2\x86\x91\xE2\x86\x93 Mover \xC2\xB7 Enter/X Confirmar \xC2\xB7 Esc/O Cerrar");
+        int fw = 0, fh = 0;
+        if (RasterizeToScratch(Utf8ToWide(foot), panelW - 24, fw, fh)) {
+            BlitScratchText(x0 + 14, y0 + panelH - footH, fw, fh, 150, 160, 180);
+        }
+    }
+
+    void ApplyShopMenuSelection(bool hasSavedPos) {
+        ShopActionRequest req{};
+        bool push = true;
+        static constexpr const char* kIds[6] = {"cheetah2", "coquette4", "gauntlet4", "buffalo6", "sanchez", "buzzard"};
+        if (shopMenuSel_ >= 0 && shopMenuSel_ < 6) {
+            req = ShopActionRequest{ShopActionKind::BuyOrSpawnVehicle, kIds[shopMenuSel_], kIds[shopMenuSel_], 0};
+        } else if (shopMenuSel_ == 6) {
+            req = ShopActionRequest{ShopActionKind::BuyConsumable, "medkit_pack", "Medkit + Armor", 0};
+        } else if (shopMenuSel_ == 7) {
+            req = ShopActionRequest{ShopActionKind::BuyConsumable, "repair_kit", "Repair Kit", 0};
+        } else if (shopMenuSel_ == 8) {
+            req = ShopActionRequest{ShopActionKind::BuyConsumable, "ammo", "Ammo", 0};
+        } else if (shopMenuSel_ == 9) {
+            req = ShopActionRequest{ShopActionKind::BankDeposit, "bank_deposit", "Deposit", 5000};
+        } else if (shopMenuSel_ == 10) {
+            req = ShopActionRequest{ShopActionKind::BankWithdraw, "bank_withdraw", "Withdraw", 5000};
+        } else if (shopMenuSel_ == 11 && hasSavedPos) {
+            req = ShopActionRequest{ShopActionKind::TeleportSavedPos, "saved_pos", "SavedPos", 0};
+        } else {
+            push = false;
+        }
+
+        if (push) {
+            std::lock_guard<std::mutex> lock(mu_);
+            pendingShopActions_.push_back(std::move(req));
+        }
+        shopMenuOpen_ = false;
+        shopMenuOpenAtomic_.store(false);
     }
 
     static LRESULT CALLBACK ChatContainerProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
@@ -814,11 +992,19 @@ private:
         std::vector<ScoreboardRow> scoreboardSnap;
         std::string scoreboardTitle;
         InputBinds bindsSnap;
+        int64_t econCashSnap = 0;
+        int64_t econBankSnap = 0;
+        std::vector<std::string> ownedVehSnap;
+        bool hasSavedPosSnap = false;
         bool shouldLogNoHwnd = false;
         {
             std::lock_guard<std::mutex> lock(mu_);
             snapshot = items_;
             bindsSnap = binds_;
+            econCashSnap = econCash_;
+            econBankSnap = econBank_;
+            ownedVehSnap = ownedVehicles_;
+            hasSavedPosSnap = hasSavedPos_;
             if (!toastText_.empty() && now < toastExpiryMs_) {
                 activeToast = toastText_;
             }
@@ -855,10 +1041,12 @@ private:
         if (!search.best || !gameActive || IsIconic(search.best)) {
             if (chatOpen_) CloseChatInput();
             if (charMenuOpen_) { charMenuOpen_ = false; charMenuOpenAtomic_.store(false); }
+            if (shopMenuOpen_) { shopMenuOpen_ = false; shopMenuOpenAtomic_.store(false); }
             if (IsWindowVisible(hwnd_)) ShowWindow(hwnd_, SW_HIDE);
             wasBlank_ = true;
             prevChatTrig_ = false;
             prevCharTrig_ = false;
+            prevShopTrig_ = false;
             prevPadMask_ = 0;
             return;
         }
@@ -886,7 +1074,7 @@ private:
         bool keyChatDown = !ctrlAltDown && bindsSnap.vkChat > 0 && ((GetAsyncKeyState(bindsSnap.vkChat) & 0x8000) != 0);
         bool padChatDown = bindsSnap.padChat != 0 && ((padMask & bindsSnap.padChat) == bindsSnap.padChat);
         bool chatTrig = (keyChatDown || padChatDown);
-        if (ready && !chatOpen_ && !charMenuOpen_ && chatTrig && !prevChatTrig_ && fg == search.best) {
+        if (ready && !chatOpen_ && !charMenuOpen_ && !shopMenuOpen_ && chatTrig && !prevChatTrig_ && fg == search.best) {
             OpenChatInput(search.best, origin, w, h);
         }
         prevChatTrig_ = chatTrig;
@@ -895,12 +1083,23 @@ private:
         bool padCharDown = bindsSnap.padCharacter != 0 && ((padMask & bindsSnap.padCharacter) == bindsSnap.padCharacter);
         bool charTrig = (keyCharDown || padCharDown);
         if (ready && !chatOpen_ && charTrig && !prevCharTrig_ && fg == search.best) {
+            if (shopMenuOpen_) { shopMenuOpen_ = false; shopMenuOpenAtomic_.store(false); }
             charMenuOpen_ = !charMenuOpen_;
             charMenuOpenAtomic_.store(charMenuOpen_);
         }
         prevCharTrig_ = charTrig;
 
-        if (charMenuOpen_ && ready && fg == search.best) {
+        bool keyShopDown = !ctrlAltDown && bindsSnap.vkShop > 0 && ((GetAsyncKeyState(bindsSnap.vkShop) & 0x8000) != 0);
+        bool padShopDown = bindsSnap.padShop != 0 && ((padMask & bindsSnap.padShop) == bindsSnap.padShop);
+        bool shopTrig = (keyShopDown || padShopDown);
+        if (ready && !chatOpen_ && shopTrig && !prevShopTrig_ && fg == search.best) {
+            if (charMenuOpen_) { charMenuOpen_ = false; charMenuOpenAtomic_.store(false); }
+            shopMenuOpen_ = !shopMenuOpen_;
+            shopMenuOpenAtomic_.store(shopMenuOpen_);
+        }
+        prevShopTrig_ = shopTrig;
+
+        if ((charMenuOpen_ || shopMenuOpen_) && ready && fg == search.best) {
             bool upKey = (GetAsyncKeyState(VK_UP) & 0x8000) != 0;
             bool downKey = (GetAsyncKeyState(VK_DOWN) & 0x8000) != 0;
             bool enterKey = (GetAsyncKeyState(VK_RETURN) & 0x8000) != 0;
@@ -910,10 +1109,17 @@ private:
             bool okTrig = enterKey || ((padMask & scarlett::input::PadA) != 0 && (prevPadMask_ & scarlett::input::PadA) == 0);
             bool cancelTrig = escKey || ((padMask & scarlett::input::PadB) != 0 && (prevPadMask_ & scarlett::input::PadB) == 0);
 
-            if (upTrig && !prevMenuUp_) charMenuSel_ = (charMenuSel_ + 5) % 6;
-            if (downTrig && !prevMenuDown_) charMenuSel_ = (charMenuSel_ + 1) % 6;
-            if (okTrig && !prevMenuOk_) ApplyCharacterMenuSelection();
-            else if (cancelTrig && !prevMenuEsc_) { charMenuOpen_ = false; charMenuOpenAtomic_.store(false); }
+            if (charMenuOpen_) {
+                if (upTrig && !prevMenuUp_) charMenuSel_ = (charMenuSel_ + 5) % 6;
+                if (downTrig && !prevMenuDown_) charMenuSel_ = (charMenuSel_ + 1) % 6;
+                if (okTrig && !prevMenuOk_) ApplyCharacterMenuSelection();
+                else if (cancelTrig && !prevMenuEsc_) { charMenuOpen_ = false; charMenuOpenAtomic_.store(false); }
+            } else {
+                if (upTrig && !prevMenuUp_) shopMenuSel_ = (shopMenuSel_ + 11) % 12;
+                if (downTrig && !prevMenuDown_) shopMenuSel_ = (shopMenuSel_ + 1) % 12;
+                if (okTrig && !prevMenuOk_) ApplyShopMenuSelection(hasSavedPosSnap);
+                else if (cancelTrig && !prevMenuEsc_) { shopMenuOpen_ = false; shopMenuOpenAtomic_.store(false); }
+            }
 
             prevMenuUp_ = upTrig;
             prevMenuDown_ = downTrig;
@@ -929,9 +1135,9 @@ private:
 
         bool keySbDown = !ctrlAltDown && bindsSnap.vkScoreboard > 0 && ((GetAsyncKeyState(bindsSnap.vkScoreboard) & 0x8000) != 0);
         bool padSbDown = bindsSnap.padScoreboard != 0 && ((padMask & bindsSnap.padScoreboard) == bindsSnap.padScoreboard);
-        bool showScoreboard = ready && !chatOpen_ && !charMenuOpen_ && (fg == search.best) && (keySbDown || padSbDown);
+        bool showScoreboard = ready && !chatOpen_ && !charMenuOpen_ && !shopMenuOpen_ && (fg == search.best) && (keySbDown || padSbDown);
 
-        const bool nothingToShow = snapshot.empty() && activeToast.empty() && activeFeed.empty() && !showScoreboard && !chatOpen_ && !charMenuOpen_;
+        const bool nothingToShow = snapshot.empty() && activeToast.empty() && activeFeed.empty() && !showScoreboard && !chatOpen_ && !charMenuOpen_ && !shopMenuOpen_;
         if (nothingToShow) {
             if (wasBlank_) return;
             std::memset(dibBits_, 0, static_cast<size_t>(w) * h * sizeof(uint32_t));
@@ -950,6 +1156,9 @@ private:
             }
             if (charMenuOpen_) {
                 DrawCharacterMenu(bindsSnap);
+            }
+            if (shopMenuOpen_) {
+                DrawShopMenu(econCashSnap, econBankSnap, ownedVehSnap, hasSavedPosSnap);
             }
             if (showScoreboard) {
                 DrawScoreboard(scoreboardSnap, scoreboardTitle, bindsSnap);
@@ -1122,6 +1331,7 @@ private:
         if (memDc_) { DeleteDC(memDc_); memDc_ = nullptr; }
         chatOpenAtomic_.store(false);
         charMenuOpenAtomic_.store(false);
+        shopMenuOpenAtomic_.store(false);
         padReader_.Shutdown();
         UnregisterClassW(kWndClass, hInst);
     }
@@ -1138,10 +1348,16 @@ private:
     std::string scoreboardTitle_;
     std::vector<std::string> outgoingChats_;
     std::vector<CharActionRequest> pendingCharActions_;
+    std::vector<ShopActionRequest> pendingShopActions_;
     InputBinds binds_;
+    int64_t econCash_ = 5000;
+    int64_t econBank_ = 15000;
+    std::vector<std::string> ownedVehicles_;
+    bool hasSavedPos_ = false;
     std::atomic<bool> gameplayReady_{false};
     std::atomic<bool> chatOpenAtomic_{false};
     std::atomic<bool> charMenuOpenAtomic_{false};
+    std::atomic<bool> shopMenuOpenAtomic_{false};
     scarlett::input::GamepadReader padReader_;
     ULONGLONG startMs_ = 0;
     bool loggedFirstRender_ = false;
@@ -1159,9 +1375,12 @@ private:
     WNDPROC origEditProc_ = nullptr;
     bool chatOpen_ = false;
     bool charMenuOpen_ = false;
+    bool shopMenuOpen_ = false;
     int charMenuSel_ = 0;
+    int shopMenuSel_ = 0;
     bool prevChatTrig_ = false;
     bool prevCharTrig_ = false;
+    bool prevShopTrig_ = false;
     bool prevMenuUp_ = false;
     bool prevMenuDown_ = false;
     bool prevMenuOk_ = false;

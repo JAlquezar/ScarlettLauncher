@@ -20,9 +20,11 @@ public sealed record ScarlettSessionFile(
     string KeyChat = "T",
     string KeyScoreboard = "F9",
     string KeyCharacter = "F7",
+    string KeyShop = "F6",
     string PadChat = "lb_up",
     string PadScoreboard = "lb_down",
-    string PadCharacter = "rb_right");
+    string PadCharacter = "rb_right",
+    string PadShop = "rb_left");
 
 /// <summary>
 /// Clean-room bridge managing mods/scarlett_session.json and deploying the native ScarlettNet.asi

@@ -370,12 +370,16 @@ public sealed class LauncherCoreTests
             Assert.Contains("\"language\": \"es\"", json);
             Assert.Contains("\"characterModel\": \"0x3D4B2FC9141785F8\"", json);
             Assert.Contains("\"keyScoreboard\": \"F9\"", json);
+            Assert.Contains("\"keyShop\": \"F6\"", json);
             Assert.Contains("\"padCharacter\": \"rb_right\"", json);
+            Assert.Contains("\"padShop\": \"rb_left\"", json);
 
             var defaultCfg = new AppConfig();
             Assert.Equal("F9", defaultCfg.Keybinds.KeyScoreboard);
             Assert.NotEqual("TAB", defaultCfg.Keybinds.KeyScoreboard.ToUpperInvariant());
             Assert.Equal("F7", defaultCfg.Keybinds.KeyCharacter);
+            Assert.Equal("F6", defaultCfg.Keybinds.KeyShop);
+            Assert.Equal("rb_left", defaultCfg.Keybinds.PadShop);
         }
         finally
         {

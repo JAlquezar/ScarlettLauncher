@@ -48,9 +48,11 @@ public sealed class OnlineKeybinds
     public string KeyChat { get; set; } = "T";
     public string KeyScoreboard { get; set; } = "F9";
     public string KeyCharacter { get; set; } = "F7";
+    public string KeyShop { get; set; } = "F6";
     public string PadChat { get; set; } = "lb_up";
     public string PadScoreboard { get; set; } = "lb_down";
     public string PadCharacter { get; set; } = "rb_right";
+    public string PadShop { get; set; } = "rb_left";
 }
 
 /// <summary>Persisted launcher state. Saved as JSON in %LOCALAPPDATA%\ScarlettLauncher\config.json.</summary>
@@ -142,9 +144,11 @@ public static class ConfigStore
         if (string.IsNullOrWhiteSpace(config.Keybinds.KeyChat)) config.Keybinds.KeyChat = "T";
         if (string.IsNullOrWhiteSpace(config.Keybinds.KeyScoreboard)) config.Keybinds.KeyScoreboard = "F9";
         if (string.IsNullOrWhiteSpace(config.Keybinds.KeyCharacter)) config.Keybinds.KeyCharacter = "F7";
+        if (string.IsNullOrWhiteSpace(config.Keybinds.KeyShop)) config.Keybinds.KeyShop = "F6";
         if (string.IsNullOrWhiteSpace(config.Keybinds.PadChat)) config.Keybinds.PadChat = "lb_up";
         if (string.IsNullOrWhiteSpace(config.Keybinds.PadScoreboard)) config.Keybinds.PadScoreboard = "lb_down";
         if (string.IsNullOrWhiteSpace(config.Keybinds.PadCharacter)) config.Keybinds.PadCharacter = "rb_right";
+        if (string.IsNullOrWhiteSpace(config.Keybinds.PadShop)) config.Keybinds.PadShop = "rb_left";
         if (string.IsNullOrWhiteSpace(config.Language))
             config.Language = "auto";
         config.BackdropOpacity = config.BackdropOpacity <= 0 ? 0.78 : Math.Clamp(config.BackdropOpacity, 0.15, 1.0);

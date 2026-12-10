@@ -46,9 +46,11 @@ struct SessionConfig {
     std::string keyChat;
     std::string keyScoreboard;
     std::string keyCharacter;
+    std::string keyShop;
     std::string padChat;
     std::string padScoreboard;
     std::string padCharacter;
+    std::string padShop;
     bool allowPause = false;
 };
 
@@ -61,6 +63,8 @@ struct LocalSnapshot {
     uint64_t vehicleModel = 0;
     uint64_t pedModel = 0;
     int32_t wantedLevel = 0;
+    uint32_t cash = 0;
+    int32_t health = 200;
 };
 
 struct PendingWorldEnv {
@@ -94,6 +98,7 @@ struct PendingAdminCmd {
     bool flagVal = false;
     std::string textVal;
     std::string subVal;
+    bool silent = false;
 };
 
 struct PendingModelSpawn {
@@ -147,6 +152,12 @@ std::atomic<bool> g_wasWantedSuppressed{false};
 std::atomic<bool> g_controlsLocked{false};
 std::atomic<bool> g_appliedInitialChar{false};
 std::atomic<uint64_t> g_initialCharHash{0};
+std::atomic<bool> g_profileRestoredToGame{false};
+std::atomic<bool> g_pendingCashRestore{false};
+std::atomic<int32_t> g_restoreCashValue{0};
+std::atomic<int64_t> g_econCash{5000};
+std::atomic<int64_t> g_econBank{15000};
+std::atomic<bool> g_hasSavedPos{false};
 
 scarlett::hook::ScriptTickHook g_tickHook;
 scarlett::peers::RemotePeerManager g_remotePeers;
@@ -161,6 +172,10 @@ std::string g_localPlayerName;
 std::string g_cachedServerName;
 std::string g_overrideCharacterModel;
 std::string g_pedTaskLogMsg;
+std::vector<std::string> g_ownedVehicles;
+float g_savedPosX = 0.0f;
+float g_savedPosY = 0.0f;
+float g_savedPosZ = 0.0f;
 scarlett::abi::PedTaskTypeInfo g_lastScanDiag{};
 LocalSnapshot g_localState{};
 PendingWorldEnv g_pendingEnv{};
@@ -282,6 +297,61 @@ int ExtractJsonInt(const std::string& json, const char* key, int fallback) {
     return static_cast<int>(std::strtol(json.c_str() + pos + 1, nullptr, 10));
 }
 
+int64_t ExtractJsonInt64(const std::string& json, const char* key, int64_t fallback) {
+    std::string needle = std::string("\"") + key + "\"";
+    size_t pos = json.find(needle);
+    if (pos == std::string::npos) return fallback;
+    pos = json.find(':', pos + needle.size());
+    if (pos == std::string::npos) return fallback;
+    return static_cast<int64_t>(std::strtoll(json.c_str() + pos + 1, nullptr, 10));
+}
+
+double ExtractJsonDouble(const std::string& json, const char* key, double fallback) {
+    std::string needle = std::string("\"") + key + "\"";
+    size_t pos = json.find(needle);
+    if (pos == std::string::npos) return fallback;
+    pos = json.find(':', pos + needle.size());
+    if (pos == std::string::npos) return fallback;
+    return std::strtod(json.c_str() + pos + 1, nullptr);
+}
+
+std::vector<std::string> ExtractJsonStringArray(const std::string& json, const char* key) {
+    std::vector<std::string> out;
+    std::string needle = std::string("\"") + key + "\"";
+    size_t pos = json.find(needle);
+    if (pos == std::string::npos) return out;
+    pos = json.find('[', pos + needle.size());
+    if (pos == std::string::npos) return out;
+    size_t end = json.find(']', pos + 1);
+    if (end == std::string::npos) return out;
+    size_t i = pos + 1;
+    while (i < end) {
+        size_t q1 = json.find('"', i);
+        if (q1 == std::string::npos || q1 >= end) break;
+        size_t q2 = json.find('"', q1 + 1);
+        if (q2 == std::string::npos || q2 >= end) break;
+        if (q2 > q1 + 1) {
+            out.push_back(json.substr(q1 + 1, q2 - q1 - 1));
+        }
+        i = q2 + 1;
+    }
+    return out;
+}
+
+std::string EscapeJsonSimple(const std::string& s) {
+    std::string out;
+    out.reserve(s.size() + 8);
+    for (char c : s) {
+        if (c == '"' || c == '\\') {
+            out.push_back('\\');
+            out.push_back(c);
+        } else if (static_cast<unsigned char>(c) >= 0x20) {
+            out.push_back(c);
+        }
+    }
+    return out;
+}
+
 bool LoadSessionConfig(const std::wstring& dir, SessionConfig& outCfg) {
     std::wstring path = dir + L"\\scarlett_session.json";
     FILE* fp = nullptr;
@@ -304,14 +374,16 @@ bool LoadSessionConfig(const std::wstring& dir, SessionConfig& outCfg) {
     outCfg.keyChat = ExtractJsonString(raw, "keyChat");
     outCfg.keyScoreboard = ExtractJsonString(raw, "keyScoreboard");
     outCfg.keyCharacter = ExtractJsonString(raw, "keyCharacter");
+    outCfg.keyShop = ExtractJsonString(raw, "keyShop");
     outCfg.padChat = ExtractJsonString(raw, "padChat");
     outCfg.padScoreboard = ExtractJsonString(raw, "padScoreboard");
     outCfg.padCharacter = ExtractJsonString(raw, "padCharacter");
+    outCfg.padShop = ExtractJsonString(raw, "padShop");
     outCfg.allowPause = ExtractJsonBool(raw, "allowPause", false);
     scarlett::i18n::SetLanguageFromCode(outCfg.language);
     g_nametagOverlay.SetInputBinds(
-        outCfg.keyChat, outCfg.keyScoreboard, outCfg.keyCharacter,
-        outCfg.padChat, outCfg.padScoreboard, outCfg.padCharacter);
+        outCfg.keyChat, outCfg.keyScoreboard, outCfg.keyCharacter, outCfg.keyShop,
+        outCfg.padChat, outCfg.padScoreboard, outCfg.padCharacter, outCfg.padShop);
     return !outCfg.serverUrl.empty() && !outCfg.sessionToken.empty();
 }
 
@@ -331,7 +403,7 @@ std::string UrlEncodeSimple(const std::string& value) {
     return out;
 }
 
-bool HttpGetUrl(const std::string& fullUrl, DWORD& outStatus, std::string& outBody) {
+bool HttpRequestUrl(const wchar_t* method, const std::string& fullUrl, const std::string* jsonBody, DWORD& outStatus, std::string& outBody) {
     outStatus = 0;
     outBody.clear();
     std::wstring wUrl = Utf8ToWide(fullUrl);
@@ -345,18 +417,23 @@ bool HttpGetUrl(const std::string& fullUrl, DWORD& outStatus, std::string& outBo
     uc.dwUrlPathLength = 1024;
     if (!WinHttpCrackUrl(wUrl.c_str(), 0, 0, &uc)) return false;
 
-    HINTERNET hSession = WinHttpOpen(L"ScarlettNet/0.12", WINHTTP_ACCESS_TYPE_NO_PROXY, nullptr, nullptr, 0);
+    HINTERNET hSession = WinHttpOpen(L"ScarlettNet/0.14", WINHTTP_ACCESS_TYPE_NO_PROXY, nullptr, nullptr, 0);
     if (!hSession) return false;
     WinHttpSetTimeouts(hSession, 2500, 2500, 2500, 3500);
     HINTERNET hConnect = WinHttpConnect(hSession, host, uc.nPort, 0);
     if (!hConnect) { WinHttpCloseHandle(hSession); return false; }
 
     DWORD flags = (uc.nScheme == INTERNET_SCHEME_HTTPS) ? WINHTTP_FLAG_SECURE : 0;
-    HINTERNET hReq = WinHttpOpenRequest(hConnect, L"GET", path, nullptr, nullptr, nullptr, flags);
+    HINTERNET hReq = WinHttpOpenRequest(hConnect, method, path, nullptr, nullptr, nullptr, flags);
     if (!hReq) { WinHttpCloseHandle(hConnect); WinHttpCloseHandle(hSession); return false; }
 
+    LPCWSTR headers = (jsonBody != nullptr) ? L"Content-Type: application/json\r\n" : nullptr;
+    DWORD headersLen = (headers != nullptr) ? static_cast<DWORD>(wcslen(headers)) : 0;
+    LPVOID bodyPtr = (jsonBody != nullptr && !jsonBody->empty()) ? const_cast<char*>(jsonBody->data()) : nullptr;
+    DWORD bodyLen = (jsonBody != nullptr) ? static_cast<DWORD>(jsonBody->size()) : 0;
+
     bool ok = false;
-    if (WinHttpSendRequest(hReq, nullptr, 0, nullptr, 0, 0, 0) && WinHttpReceiveResponse(hReq, nullptr)) {
+    if (WinHttpSendRequest(hReq, headers, headersLen, bodyPtr, bodyLen, bodyLen, 0) && WinHttpReceiveResponse(hReq, nullptr)) {
         DWORD statusSize = sizeof(outStatus);
         WinHttpQueryHeaders(hReq, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, nullptr, &outStatus, &statusSize, nullptr);
         DWORD avail = 0;
@@ -374,6 +451,14 @@ bool HttpGetUrl(const std::string& fullUrl, DWORD& outStatus, std::string& outBo
     WinHttpCloseHandle(hConnect);
     WinHttpCloseHandle(hSession);
     return ok;
+}
+
+bool HttpGetUrl(const std::string& fullUrl, DWORD& outStatus, std::string& outBody) {
+    return HttpRequestUrl(L"GET", fullUrl, nullptr, outStatus, outBody);
+}
+
+bool HttpPostJsonUrl(const std::string& fullUrl, const std::string& jsonBody, DWORD& outStatus, std::string& outBody) {
+    return HttpRequestUrl(L"POST", fullUrl, &jsonBody, outStatus, outBody);
 }
 
 std::string TrimCopy(const std::string& s) {
@@ -648,8 +733,10 @@ void ExecuteAdminCommandsOnTick(
                 char buf[128];
                 std::snprintf(buf, sizeof(buf), "Updated ped cash -> $%d", cmd.intVal);
                 tickLogs.push_back(buf);
-                g_nametagOverlay.ShowToast(
-                    std::string(scarlett::i18n::Tr("Cash updated: $", "Dinero actualizado: $")) + std::to_string(cmd.intVal), 3500);
+                if (!cmd.silent) {
+                    g_nametagOverlay.ShowToast(
+                        std::string(scarlett::i18n::Tr("Cash updated: $", "Dinero actualizado: $")) + std::to_string(cmd.intVal), 3500);
+                }
                 break;
             }
             case CmdKind::Wanted: {
@@ -775,10 +862,13 @@ void ExecuteAdminCommandsOnTick(
                 std::string low = ToLowerCopy(TrimCopy(rawName));
                 int32_t qty = (cmd.intVal > 0) ? cmd.intVal : 1;
 
-                if (low == "medkit" || low == "heal" || low == "first_aid_kit") {
+                if (low == "medkit" || low == "medkit_pack" || low == "heal" || low == "first_aid_kit") {
                     int32_t maxHp = scarlett::abi::GetPedMaxHealth(base, ped);
                     if (maxHp <= 0) maxHp = 200;
                     scarlett::abi::SetEntityHealth(base, ped, maxHp);
+                    if (low == "medkit_pack") {
+                        scarlett::abi::SetPedArmour(base, ped, 100.0f);
+                    }
                     tickLogs.push_back("Used medkit -> restored full health (" + std::to_string(maxHp) + ")");
                     g_nametagOverlay.ShowToast(scarlett::i18n::Tr("Health restored", "Salud restaurada"), 3000);
                     break;
@@ -1000,13 +1090,14 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
             std::lock_guard<std::mutex> lock(g_stateMutex);
             srvName = g_cachedServerName;
         }
-        std::string connectedPrefix = scarlett::i18n::Tr("ScarlettNet v2.8.0 connected", "ScarlettNet v2.8.0 conectado");
+        std::string connectedPrefix = scarlett::i18n::Tr("ScarlettNet v2.9.0 connected", "ScarlettNet v2.9.0 conectado");
         g_nametagOverlay.ShowToast(
-            srvName.empty() ? connectedPrefix : ("ScarlettNet v2.8.0 -> " + srvName),
+            srvName.empty() ? connectedPrefix : ("ScarlettNet v2.9.0 -> " + srvName),
             4500);
         g_nametagOverlay.PushEvent(
             scarlett::ui::EventKind::Info,
-            scarlett::i18n::Tr("Connected (F9: Players \xC2\xB7 T: Chat \xC2\xB7 F7: Character)", "Conectado (F9: Jugadores \xC2\xB7 T: Chat \xC2\xB7 F7: Personaje)"),
+            scarlett::i18n::Tr("Connected (F9: Players \xC2\xB7 T: Chat \xC2\xB7 F7: Char \xC2\xB7 F6: Shop)",
+                               "Conectado (F9: Jugadores \xC2\xB7 T: Chat \xC2\xB7 F7: Pers. \xC2\xB7 F6: Tienda)"),
             9000);
     }
 
@@ -1016,6 +1107,12 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
 
     scarlett::abi::NativeHandle ped = scarlett::abi::GetLocalPlayerPed(base);
     if (!ped.IsValid()) return;
+
+    if (g_pendingCashRestore.exchange(false)) {
+        int32_t targetCash = g_restoreCashValue.load();
+        scarlett::abi::SetPedMoney(base, ped, targetCash);
+        g_profileRestoredToGame.store(true);
+    }
 
     std::vector<PendingAdminCmd> cmds;
     PendingWorldEnv env{};
@@ -1194,7 +1291,9 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
     if (!tickLogs.empty()) {
         g_pendingTickLogs.insert(g_pendingTickLogs.end(), tickLogs.begin(), tickLogs.end());
     }
-    g_localState = LocalSnapshot{true, pos.x, pos.y, pos.z, heading, vehModel, localPedModel, localWanted};
+    uint32_t localCash = scarlett::abi::GetPedMoney(base, ped);
+    int32_t localHealth = scarlett::abi::GetEntityHealth(base, ped);
+    g_localState = LocalSnapshot{true, pos.x, pos.y, pos.z, heading, vehModel, localPedModel, localWanted, localCash, localHealth};
 }
 
 void SendUdpPacket(SOCKET sock, const std::string& relayAddress, const std::string& pkt) {
@@ -1533,7 +1632,7 @@ void DispatchPolledCommands(const std::string& body, const std::wstring& modDir)
 
 DWORD WINAPI WorkerThread(LPVOID) {
     std::wstring modDir = ResolveModsDirectory();
-    LogLine(modDir, "ScarlettNet.asi v2.8.0 loaded (SET_PLAYER_CONTROL input lock, Xbox/PS4/PS5 gamepad, F7 char editor, F9 scoreboard, keybinds)");
+    LogLine(modDir, "ScarlettNet.asi v2.9.0 loaded (Economy & Shop F6, Auto-save/restore, SET_PLAYER_CONTROL lock, Xbox/PS4/PS5 gamepad, F7 char, F9 scoreboard)");
 
     WSADATA wsa{};
     bool wsaReady = (WSAStartup(MAKEWORD(2, 2), &wsa) == 0);
@@ -1544,6 +1643,8 @@ DWORD WINAPI WorkerThread(LPVOID) {
     }
 
     int tick = 0;
+    std::string activeSessionToken;
+    bool fetchedProfileForToken = false;
     while (g_running.load()) {
         if (!g_tickHook.IsInstalled()) {
             uintptr_t base = scarlett::hook::LocateGameBase();
@@ -1743,6 +1844,167 @@ DWORD WINAPI WorkerThread(LPVOID) {
             std::string baseUrl = cfg.serverUrl;
             if (!baseUrl.empty() && baseUrl.back() == '/') baseUrl.pop_back();
 
+            if (cfg.sessionToken != activeSessionToken) {
+                activeSessionToken = cfg.sessionToken;
+                fetchedProfileForToken = false;
+                g_profileRestoredToGame.store(false);
+            }
+
+            if (!fetchedProfileForToken && !cfg.sessionToken.empty()) {
+                DWORD pStatus = 0;
+                std::string pBody;
+                if (HttpGetUrl(baseUrl + "/api/player/profile?token=" + UrlEncodeSimple(cfg.sessionToken), pStatus, pBody) &&
+                    pStatus == 200 && ExtractJsonBool(pBody, "ok", false)) {
+                    int64_t rCash = ExtractJsonInt64(pBody, "money", 5000);
+                    int64_t rBank = ExtractJsonInt64(pBody, "bank", 15000);
+                    double rx = ExtractJsonDouble(pBody, "posX", 0.0);
+                    double ry = ExtractJsonDouble(pBody, "posY", 0.0);
+                    double rz = ExtractJsonDouble(pBody, "posZ", 0.0);
+                    std::vector<std::string> vehicles = ExtractJsonStringArray(pBody, "ownedVehicles");
+                    bool hasPos = (std::abs(rx) + std::abs(ry) + std::abs(rz)) > 1.0;
+
+                    g_econCash.store(rCash);
+                    g_econBank.store(rBank);
+                    g_hasSavedPos.store(hasPos);
+                    {
+                        std::lock_guard<std::mutex> lock(g_stateMutex);
+                        g_ownedVehicles = vehicles;
+                        g_savedPosX = static_cast<float>(rx);
+                        g_savedPosY = static_cast<float>(ry);
+                        g_savedPosZ = static_cast<float>(rz);
+                    }
+                    g_nametagOverlay.UpdateEconomyState(rCash, rBank, vehicles, hasPos);
+                    g_restoreCashValue.store(static_cast<int32_t>(std::clamp<int64_t>(rCash, 0, 2000000000LL)));
+                    g_pendingCashRestore.store(true);
+                    fetchedProfileForToken = true;
+
+                    char profLog[160];
+                    std::snprintf(profLog, sizeof(profLog),
+                        "Restored online profile: cash=$%lld, bank=$%lld, vehicles=%zu, savedPos=%d",
+                        static_cast<long long>(rCash), static_cast<long long>(rBank),
+                        vehicles.size(), hasPos ? 1 : 0);
+                    LogLine(modDir, profLog);
+                    g_nametagOverlay.ShowToast(
+                        std::string(scarlett::i18n::Tr("Profile loaded ($", "Perfil cargado ($")) +
+                        std::to_string(rCash) + scarlett::i18n::Tr(" cash)", " mano)"), 3500);
+                }
+            }
+
+            std::vector<scarlett::ui::ShopActionRequest> shopActions;
+            g_nametagOverlay.DrainShopActions(shopActions);
+            for (const auto& sAct : shopActions) {
+                if (sAct.kind == scarlett::ui::ShopActionKind::TeleportSavedPos) {
+                    if (g_hasSavedPos.load()) {
+                        float tx = 0.0f, ty = 0.0f, tz = 0.0f;
+                        {
+                            std::lock_guard<std::mutex> lock(g_stateMutex);
+                            tx = g_savedPosX;
+                            ty = g_savedPosY;
+                            tz = g_savedPosZ;
+                        }
+                        std::lock_guard<std::mutex> lock(g_stateMutex);
+                        g_pendingCmds.push_back(PendingAdminCmd{CmdKind::Teleport, tx, ty, tz});
+                    } else {
+                        g_nametagOverlay.ShowToast(
+                            scarlett::i18n::Tr("No saved position yet", "A\xC3\xBAn no hay posici\xC3\xB3n guardada"), 3000);
+                    }
+                } else if (sAct.kind == scarlett::ui::ShopActionKind::BankDeposit ||
+                           sAct.kind == scarlett::ui::ShopActionKind::BankWithdraw) {
+                    const char* actName = (sAct.kind == scarlett::ui::ShopActionKind::BankDeposit) ? "deposit" : "withdraw";
+                    char bJson[384];
+                    std::snprintf(bJson, sizeof(bJson),
+                        "{\"sessionToken\":\"%s\",\"action\":\"%s\",\"amount\":%lld}",
+                        EscapeJsonSimple(cfg.sessionToken).c_str(),
+                        actName,
+                        static_cast<long long>(sAct.amount));
+                    DWORD bStatus = 0;
+                    std::string bBody;
+                    if (HttpPostJsonUrl(baseUrl + "/api/economy/bank", bJson, bStatus, bBody) && bStatus == 200) {
+                        bool ok = ExtractJsonBool(bBody, "ok", false);
+                        std::string code = ExtractJsonString(bBody, "code");
+                        int64_t nextCash = ExtractJsonInt64(bBody, "cash", g_econCash.load());
+                        int64_t nextBank = ExtractJsonInt64(bBody, "bank", g_econBank.load());
+                        g_econCash.store(nextCash);
+                        g_econBank.store(nextBank);
+
+                        std::vector<std::string> ownedCopy;
+                        {
+                            std::lock_guard<std::mutex> lock(g_stateMutex);
+                            ownedCopy = g_ownedVehicles;
+                        }
+                        g_nametagOverlay.UpdateEconomyState(nextCash, nextBank, std::move(ownedCopy), g_hasSavedPos.load());
+
+                        if (ok) {
+                            g_restoreCashValue.store(static_cast<int32_t>(std::clamp<int64_t>(nextCash, 0, 2000000000LL)));
+                            g_pendingCashRestore.store(true);
+                            std::string bMsg = (sAct.kind == scarlett::ui::ShopActionKind::BankDeposit)
+                                ? (std::string(scarlett::i18n::Tr("Deposited $", "Ingresado $")) + std::to_string(sAct.amount))
+                                : (std::string(scarlett::i18n::Tr("Withdrew $", "Retirado $")) + std::to_string(sAct.amount));
+                            g_nametagOverlay.ShowToast(bMsg, 3000);
+                            g_nametagOverlay.PushEvent(scarlett::ui::EventKind::Info, bMsg);
+                        } else if (code == "insufficient_cash") {
+                            g_nametagOverlay.ShowToast(scarlett::i18n::Tr("Not enough cash in hand", "Efectivo insuficiente"), 3000);
+                        } else if (code == "insufficient_bank") {
+                            g_nametagOverlay.ShowToast(scarlett::i18n::Tr("Insufficient bank funds", "Saldo bancario insuficiente"), 3000);
+                        }
+                    }
+                } else {
+                    char buyJson[512];
+                    std::snprintf(buyJson, sizeof(buyJson),
+                        "{\"sessionToken\":\"%s\",\"itemId\":\"%s\"}",
+                        EscapeJsonSimple(cfg.sessionToken).c_str(),
+                        EscapeJsonSimple(sAct.itemId).c_str());
+                    DWORD buyStatus = 0;
+                    std::string buyBody;
+                    if (HttpPostJsonUrl(baseUrl + "/api/economy/buy", buyJson, buyStatus, buyBody) && buyStatus == 200) {
+                        bool ok = ExtractJsonBool(buyBody, "ok", false);
+                        bool alreadyOwned = ExtractJsonBool(buyBody, "alreadyOwned", false);
+                        bool isVeh = ExtractJsonBool(buyBody, "isVehicle", sAct.kind == scarlett::ui::ShopActionKind::BuyOrSpawnVehicle);
+                        int64_t nextCash = ExtractJsonInt64(buyBody, "cash", g_econCash.load());
+                        int64_t nextBank = ExtractJsonInt64(buyBody, "bank", g_econBank.load());
+                        std::vector<std::string> vehicles = ExtractJsonStringArray(buyBody, "ownedVehicles");
+
+                        g_econCash.store(nextCash);
+                        g_econBank.store(nextBank);
+                        {
+                            std::lock_guard<std::mutex> lock(g_stateMutex);
+                            g_ownedVehicles = vehicles;
+                        }
+                        g_nametagOverlay.UpdateEconomyState(nextCash, nextBank, vehicles, g_hasSavedPos.load());
+
+                        if (ok) {
+                            g_restoreCashValue.store(static_cast<int32_t>(std::clamp<int64_t>(nextCash, 0, 2000000000LL)));
+                            g_pendingCashRestore.store(true);
+
+                            PendingAdminCmd execCmd{};
+                            if (isVeh) {
+                                execCmd.kind = CmdKind::SpawnEntity;
+                                execCmd.textVal = sAct.itemId;
+                                execCmd.flagVal = true;
+                            } else {
+                                execCmd.kind = CmdKind::GiveItem;
+                                execCmd.textVal = sAct.itemId;
+                                execCmd.intVal = 1;
+                            }
+                            {
+                                std::lock_guard<std::mutex> lock(g_stateMutex);
+                                g_pendingCmds.push_back(std::move(execCmd));
+                            }
+
+                            std::string msg = alreadyOwned
+                                ? (std::string(scarlett::i18n::Tr("Garage: ", "Garaje: ")) + sAct.label)
+                                : (std::string(scarlett::i18n::Tr("Purchased: ", "Comprado: ")) + sAct.label);
+                            g_nametagOverlay.ShowToast(msg, 3500);
+                            g_nametagOverlay.PushEvent(scarlett::ui::EventKind::Info, msg);
+                            LogLine(modDir, "Shop action succeeded -> " + sAct.itemId + (alreadyOwned ? " (garage)" : " (bought)"));
+                        } else {
+                            g_nametagOverlay.ShowToast(
+                                scarlett::i18n::Tr("Insufficient funds", "Fondos insuficientes"), 3000);
+                        }
+                    }
+                }
+            }
+
             if (tick % 40 == 0) {  // HTTP poll every 2s (40 * 50ms)
                 DWORD status = 0;
                 std::string body;
@@ -1758,11 +2020,37 @@ DWORD WINAPI WorkerThread(LPVOID) {
                 }
             }
 
-            if (tick % 200 == 0) {  // HTTP world state fallback every 10s
+            if (tick % 200 == 0) {  // HTTP world state & live auto-save every 10s
                 DWORD wStatus = 0;
                 std::string wBody;
                 if (HttpGetUrl(baseUrl + "/api/world/state", wStatus, wBody) && wStatus == 200) {
                     ApplyWorldJson(wBody);
+                }
+                if (tick > 0 && g_gameplayReady.load() && g_profileRestoredToGame.load() && snap.valid) {
+                    char liveJson[448];
+                    std::snprintf(liveJson, sizeof(liveJson),
+                        "{\"sessionToken\":\"%s\",\"cash\":%u,\"health\":%d,\"x\":%.2f,\"y\":%.2f,\"z\":%.2f}",
+                        EscapeJsonSimple(cfg.sessionToken).c_str(),
+                        snap.cash, snap.health, snap.x, snap.y, snap.z);
+                    DWORD lStatus = 0;
+                    std::string lBody;
+                    if (HttpPostJsonUrl(baseUrl + "/api/player/live", liveJson, lStatus, lBody) && lStatus == 200) {
+                        int64_t nextCash = ExtractJsonInt64(lBody, "cash", g_econCash.load());
+                        int64_t nextBank = ExtractJsonInt64(lBody, "bank", g_econBank.load());
+                        g_econCash.store(nextCash);
+                        g_econBank.store(nextBank);
+                        bool hasPos = (std::abs(snap.x) + std::abs(snap.y) + std::abs(snap.z)) > 1.0f;
+                        g_hasSavedPos.store(hasPos);
+                        std::vector<std::string> ownedCopy;
+                        {
+                            std::lock_guard<std::mutex> lock(g_stateMutex);
+                            g_savedPosX = snap.x;
+                            g_savedPosY = snap.y;
+                            g_savedPosZ = snap.z;
+                            ownedCopy = g_ownedVehicles;
+                        }
+                        g_nametagOverlay.UpdateEconomyState(nextCash, nextBank, std::move(ownedCopy), hasPos);
+                    }
                 }
             }
             ++tick;
@@ -1770,6 +2058,9 @@ DWORD WINAPI WorkerThread(LPVOID) {
             if (g_sessionActive.exchange(false)) {
                 g_cleanupPeersRequested.store(true);
             }
+            activeSessionToken.clear();
+            fetchedProfileForToken = false;
+            g_profileRestoredToGame.store(false);
             Sleep(500);
             continue;
         }
@@ -1781,7 +2072,7 @@ DWORD WINAPI WorkerThread(LPVOID) {
     g_tickHook.Uninstall();
     if (udpSock != INVALID_SOCKET) closesocket(udpSock);
     if (wsaReady) WSACleanup();
-    LogLine(modDir, "ScarlettNet.asi v2.8.0 unloaded cleanly.");
+    LogLine(modDir, "ScarlettNet.asi v2.9.0 unloaded cleanly.");
     return 0;
 }
 
