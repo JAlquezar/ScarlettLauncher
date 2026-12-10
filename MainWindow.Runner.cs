@@ -276,7 +276,7 @@ public partial class MainWindow
 
     private void OnPreload(object sender, RoutedEventArgs e) => LaunchRunner(_config.ConsoleMode, preload: true);
 
-    private void LaunchRunner(string console, bool preload)
+    private void LaunchRunner(string console, bool preload, string? dataDirOverride = null)
     {
         if (_runner.IsRunning || _busy)
             return;
@@ -314,7 +314,7 @@ public partial class MainWindow
 
         try
         {
-            _runner.Start(_config, active, Path.Combine(_config.GameDir, GameLocator.ExeName), preload);
+            _runner.Start(_config, active, Path.Combine(_config.GameDir, GameLocator.ExeName), preload, dataDirOverride);
             SetStatus(preload ? "Precompilando pipelines…" : $"Jugando ({active.Name})");
         }
         catch (Exception ex)

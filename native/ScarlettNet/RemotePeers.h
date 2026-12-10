@@ -4,6 +4,7 @@
 
 #include "GameAbi.h"
 #include "NametagOverlay.h"
+#include "NativeI18n.h"
 
 #include <algorithm>
 #include <cmath>
@@ -105,7 +106,7 @@ public:
             peer.wantedLevel = (std::max)(0, (std::min)(5, wantedLevel));
             peer.lastPacketMs = nowMs;
             peers_.emplace(peerId, peer);
-            pendingEvents_.push_back(PeerEvent{"join", peer.displayName + " joined session", false});
+            pendingEvents_.push_back(PeerEvent{"join", peer.displayName, false});
             char syncLog[224];
             std::snprintf(
                 syncLog,
@@ -213,7 +214,7 @@ public:
                 if (peer.ped.IsValid()) {
                     scarlett::abi::SafeDeletePed(base, peer.ped);
                 }
-                pendingEvents_.push_back(PeerEvent{"leave", peer.displayName + " disconnected", false});
+                pendingEvents_.push_back(PeerEvent{"leave", peer.displayName, false});
                 pendingLogs_.push_back("Despawned remote peer (timeout): " + peer.id);
                 it = peers_.erase(it);
                 continue;
@@ -231,8 +232,8 @@ public:
         std::vector<scarlett::ui::ScoreboardRow>& outRows) {
         outRows.clear();
         scarlett::ui::ScoreboardRow selfRow{};
-        selfRow.name = localName.empty() ? "You" : localName;
-        selfRow.detail = "You (Host/Local)";
+        selfRow.name = localName.empty() ? scarlett::i18n::Tr("You", "T\xC3\xBA") : localName;
+        selfRow.detail = scarlett::i18n::Tr("You (Local)", "T\xC3\xBA (Local)");
         selfRow.wantedLevel = localWanted;
         selfRow.isSelf = true;
         outRows.push_back(std::move(selfRow));
@@ -246,7 +247,7 @@ public:
             float dist = std::sqrt(dx * dx + dy * dy + dz * dz);
             char det[64];
             if (p.stage == SpawnStage::DeadRespawnWait) {
-                std::snprintf(det, sizeof(det), "KO \xC2\xB7 %.0fm", dist);
+                std::snprintf(det, sizeof(det), scarlett::i18n::Tr("KO \xC2\xB7 %.0fm", "Ca\xC3\xAD" "do \xC2\xB7 %.0fm"), dist);
             } else {
                 std::snprintf(det, sizeof(det), "%.0fm", dist);
             }
@@ -682,8 +683,8 @@ private:
         if (scarlett::abi::IsPedDeadOrDying(base, peer.ped) || hp <= 0) {
             peer.stage = SpawnStage::DeadRespawnWait;
             peer.deadSinceMs = nowMs;
-            std::string killer = localPlayerName.empty() ? "Player" : localPlayerName;
-            pendingEvents_.push_back(PeerEvent{"kill", killer + " eliminated " + peer.displayName, true});
+            std::string killer = localPlayerName.empty() ? scarlett::i18n::Tr("Player", "Jugador") : localPlayerName;
+            pendingEvents_.push_back(PeerEvent{"kill", killer + "|" + peer.displayName, true});
             pendingLogs_.push_back("Remote peer killed: " + peer.displayName + " (respawning in 4s)");
             return;
         }

@@ -320,6 +320,12 @@
     "str.settings.theme_opacity": "Backdrop opacity",
     "str.settings.theme_backdrop": "Custom backdrop image (optional)",
     "str.settings.theme_reset": "Reset default",
-    "str.settings.theme_pick_title": "Select custom backdrop image"
+    "str.settings.theme_pick_title": "Select custom backdrop image",
+    "str.online.character_label": "Online Character (synced to peers)",
+    "str.online.isolated_save_chk": "Isolated Online 100% Save per server (never overwrites Story)",
+    "str.online.pick_save_btn": "100% Save .zip…",
+    "str.online.pick_save_title": "Select 100% Save Backup (.zip) for Online Sessions",
+    "str.online.save_template_fmt": "Auto 100% template: {0}",
+    "str.online.save_template_none": "No 100% backup detected (a fresh isolated online save will be used)"
   }
 }

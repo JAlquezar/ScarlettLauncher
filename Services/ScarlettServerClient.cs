@@ -236,6 +236,7 @@ public static class ScarlettServerClient
             playerName = string.IsNullOrWhiteSpace(profile.Nickname) ? "Player" : profile.Nickname.Trim(),
             avatarColor = profile.AvatarColor,
             bio = profile.Bio,
+            characterModel = CharacterCatalog.NormalizeModelSelection(profile.CharacterModel),
             password = password ?? string.Empty,
             installedModIds,
         };

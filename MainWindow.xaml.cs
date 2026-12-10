@@ -85,6 +85,8 @@ public partial class MainWindow : Window
         PopulateDisplayInfo();
         RefreshHardwareAndProViews();
         RefreshLastServerCard();
+        RefreshActiveSessionLanguage();
+        PopulateCharacterAndOnlineSaveUi();
         SetStatus(I18n.T("str.status.ready"));
     }
 

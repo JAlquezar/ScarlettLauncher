@@ -15,6 +15,7 @@ public partial class MainWindow
     private IReadOnlyList<ServerEndpoint> _masterServers = Array.Empty<ServerEndpoint>();
     private readonly Dictionary<string, ServerProbeResult> _probeResults = new(StringComparer.OrdinalIgnoreCase);
     private CancellationTokenSource? _onlineCts;
+    private bool _suppressOnlineUi;
 
     private IReadOnlyList<ServerEndpoint> AllServers
     {
@@ -40,6 +41,7 @@ public partial class MainWindow
         TxtProfileId.Text = $"ID: {_config.Profile.PlayerId[..Math.Min(8, _config.Profile.PlayerId.Length)]}";
         SelectCombo(CmbAvatarColor, _config.Profile.AvatarColor);
         UpdateAvatarPreview();
+        PopulateCharacterAndOnlineSaveUi();
 
         RefreshOnlineView();
 
@@ -111,11 +113,83 @@ public partial class MainWindow
         _config.Profile.Nickname = string.IsNullOrWhiteSpace(nick) ? "Player" : nick;
         _config.Profile.Bio = TxtProfileBio.Text.Trim();
         _config.Profile.AvatarColor = ComboTag(CmbAvatarColor, "#E23B4E");
+        _config.Profile.CharacterModel = ComboTag(CmbCharacterModel, "auto");
         _config.CoopNickname = _config.Profile.Nickname;
         TxtCoopNick.Text = _config.CoopNickname;
         ConfigStore.Save(_config);
         UpdateAvatarPreview();
+        if (_activeSessionFile is not null)
+        {
+            string charModel = CharacterCatalog.NormalizeModelSelection(_config.Profile.CharacterModel);
+            _activeSessionFile = _activeSessionFile with
+            {
+                PlayerName = _config.Profile.Nickname,
+                CharacterModel = charModel == "auto" ? "" : charModel,
+                Language = I18n.CurrentCode,
+                WrittenUtc = DateTimeOffset.UtcNow,
+            };
+            try { ScarlettNetBridge.WriteSessionFile(ActiveRunner, _config, _activeSessionFile); } catch { /* ignore */ }
+        }
         SetStatus(I18n.T("str.online.profile_saved"));
+    }
+
+    private void PopulateCharacterAndOnlineSaveUi()
+    {
+        if (CmbCharacterModel is null || ChkIsolatedOnlineSave is null || TxtOnlineSaveStatus is null)
+            return;
+
+        _suppressOnlineUi = true;
+        CmbCharacterModel.Items.Clear();
+        foreach (CharacterPreset preset in CharacterCatalog.BuiltInPresets)
+        {
+            CmbCharacterModel.Items.Add(new ComboBoxItem
+            {
+                Content = CharacterCatalog.ResolveLabel(preset, I18n.CurrentCode),
+                Tag = preset.ModelHash,
+            });
+        }
+        string saved = CharacterCatalog.NormalizeModelSelection(_config.Profile.CharacterModel);
+        SelectCombo(CmbCharacterModel, saved);
+        if (CmbCharacterModel.SelectedIndex < 0 && CmbCharacterModel.Items.Count > 0)
+            CmbCharacterModel.SelectedIndex = 0;
+
+        ChkIsolatedOnlineSave.IsChecked = _config.UseIsolatedOnlineSave;
+        string? detectedZip = OnlineSaveProfileService.FindDefaultTemplateZip(ActiveRunner, _config);
+        TxtOnlineSaveStatus.Text = detectedZip is not null
+            ? I18n.F("str.online.save_template_fmt", Path.GetFileName(detectedZip))
+            : I18n.T("str.online.save_template_none");
+        _suppressOnlineUi = false;
+    }
+
+    private void OnCharacterModelChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_suppressOnlineUi || !IsLoaded)
+            return;
+        _config.Profile.CharacterModel = ComboTag(CmbCharacterModel, "auto");
+        ConfigStore.Save(_config);
+    }
+
+    private void OnToggleIsolatedOnlineSave(object sender, RoutedEventArgs e)
+    {
+        if (_suppressOnlineUi || !IsLoaded)
+            return;
+        _config.UseIsolatedOnlineSave = ChkIsolatedOnlineSave.IsChecked == true;
+        ConfigStore.Save(_config);
+    }
+
+    private void OnPickOnlineSaveTemplate(object sender, RoutedEventArgs e)
+    {
+        var dlg = new Microsoft.Win32.OpenFileDialog
+        {
+            Title = I18n.T("str.online.pick_save_title"),
+            Filter = "Save backup (*.zip)|*.zip",
+        };
+        if (dlg.ShowDialog(this) != true)
+            return;
+
+        _config.OnlineSaveTemplateZip = dlg.FileName;
+        ConfigStore.Save(_config);
+        PopulateCharacterAndOnlineSaveUi();
     }
 
     private FavoriteServerEntry? FindFavorite(ServerEndpoint? srv, string address) =>

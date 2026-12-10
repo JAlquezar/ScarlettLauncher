@@ -134,7 +134,7 @@
         <h1><span>SCARLETT</span> LAUNCHER</h1>
         <p class="subtitle">Panel interno de progreso · .NET 8 WPF · Clean-Room · Sin dependencias NuGet</p>
         <div class="badges">
-          <span class="pill scarlet">Actual: v1.2.0 · ScarlettNet v2.6.0</span>
+          <span class="pill scarlet">Actual: v1.3.0 · ScarlettNet v2.7.0</span>
           <span class="pill ok">Apache-2.0 + NOTICE.md</span>
           <a class="pill" href="https://github.com/JAlquezar/ScarlettLauncher" target="_blank" rel="noreferrer">GitHub: JAlquezar/ScarlettLauncher</a>
           <a class="pill" href="../../ScarlettServer/docs/progress.html">Tracker: Scarlett Server Host →</a>
@@ -172,7 +172,7 @@
     </section>
 
     <footer>
-      <span>Actualizado automáticamente con cada tanda · Última revisión: v1.2.0 / ScarlettNet v2.6.0 (2026-12-10)</span>
+      <span>Actualizado automáticamente con cada tanda · Última revisión: v1.3.0 / ScarlettNet v2.7.0 (2026-12-10)</span>
       <span>Archivo local: <code>docs/progress.html</code></span>
     </footer>
   </div>
@@ -376,20 +376,20 @@
       },
       {
         id: 16,
-        status: "next",
-        badge: "Siguiente (Fase 3)",
-        version: "v1.3.0",
-        title: "Tanda 16 · Online Fase 3: Save 100% Aislado y Creador de Personaje",
+        status: "done",
+        badge: "Completada",
+        version: "v1.3.0 · Net v2.7.0",
+        title: "Tanda 16 · Online Fase 3: i18n In-Game, Save 100% Aislado y Personajes",
         tasks: [
-          { done: false, text: "Carga automática y segura de perfil/save al 100% aislado por servidor (sin sobrescribir historia local)" },
-          { done: false, text: "Selector y editor de personaje clean-room (modelo/apariencia propia por jugador)" },
-          { done: false, text: "Sincronización del modelo de personaje elegido vía UDP hacia todos los peers" }
+          { done: true, text: "i18n in-game EN/ES en vivo (toasts, killfeed, chat, Tab scoreboard y eventos según idioma del Launcher)" },
+          { done: true, text: "Save Online 100% aislado por servidor (Larp\\data-online\\<server>) con autodescubrimiento de backup_game_completed.zip" },
+          { done: true, text: "Selector de personaje online clean-room (CharacterCatalog) sincronizado por UDP y sin clonar a Jason (v2.6.1+)" }
         ]
       },
       {
         id: 17,
-        status: "planned",
-        badge: "Planificada (Fase 4)",
+        status: "next",
+        badge: "Siguiente (Fase 4)",
         version: "v1.4.0",
         title: "Tanda 17 · Online Fase 4: Economía Real, Inventario y Persistencia",
         tasks: [

@@ -4,6 +4,8 @@
 
 #include <windows.h>
 
+#include "NativeI18n.h"
+
 #include <algorithm>
 #include <atomic>
 #include <cstdio>
@@ -459,7 +461,7 @@ private:
         const int cardH = 26;
         const int gap = 5;
         const int maxCardW = (std::min)(430, dibW_ - 48);
-        int baseBottom = static_cast<int>(static_cast<float>(dibH_) * 0.68f);
+        int baseBottom = static_cast<int>(static_cast<float>(dibH_) * 0.68f) - (chatOpen_ ? 24 : 0);
 
         int idx = 0;
         for (auto it = feed.rbegin(); it != feed.rend() && idx < 6; ++it, ++idx) {
@@ -490,8 +492,9 @@ private:
         const int maxRows = (std::min)(static_cast<int>(rows.size()), 12);
         const int rowH = 26;
         const int hdrH = 34;
+        const int footH = 22;
         const int panelW = (std::min)(460, dibW_ - 40);
-        const int panelH = hdrH + (std::max)(1, maxRows) * rowH + 12;
+        const int panelH = hdrH + (std::max)(1, maxRows) * rowH + footH + 10;
         const int x0 = (dibW_ - panelW) / 2;
         const int y0 = 66;
         if (y0 + panelH >= dibH_) return;
@@ -507,7 +510,7 @@ private:
         std::snprintf(
             hdrBuf, sizeof(hdrBuf),
             "SCARLETT ONLINE  \xC2\xB7  %s (%zu)",
-            serverTitle.empty() ? "Lobby" : serverTitle.c_str(),
+            serverTitle.empty() ? scarlett::i18n::Tr("Lobby", "Sala") : serverTitle.c_str(),
             rows.size());
         int hw = 0, hh = 0;
         if (RasterizeToScratch(Utf8ToWide(hdrBuf), panelW - 28, hw, hh)) {
@@ -537,6 +540,12 @@ private:
                 uint8_t cb = r.dead ? 175 : (r.isSelf ? 215 : 248);
                 BlitScratchText(x0 + 16, ry + (rowH - rh) / 2, rw, rh, cr, cg, cb);
             }
+        }
+
+        const char* hint = scarlett::i18n::Tr("Hold Tab \xC2\xB7 Press T to chat", "Mant\xC3\xA9n Tab \xC2\xB7 Pulsa T para chatear");
+        int fw = 0, fh = 0;
+        if (RasterizeToScratch(Utf8ToWide(hint), panelW - 32, fw, fh)) {
+            BlitScratchText(x0 + 16, y0 + panelH - footH, fw, fh, 145, 155, 175);
         }
     }
 
@@ -608,6 +617,25 @@ private:
             SetForegroundWindow(ownerHwnd_);
             SetFocus(ownerHwnd_);
         }
+    }
+
+    void DrawChatPromptHeader() {
+        if (!dibBits_ || !scratchBits_ || !chatOpen_) return;
+        const char* label = scarlett::i18n::Tr("Chat  \xC2\xB7  Enter: send  \xC2\xB7  Esc: cancel", "Chat  \xC2\xB7  Enter: enviar  \xC2\xB7  Esc: cancelar");
+        int tw = 0, th = 0;
+        if (!RasterizeToScratch(Utf8ToWide(label), 400, tw, th)) return;
+        int pillW = (std::min)(420, (std::max)(220, tw + 22));
+        int pillH = 22;
+        int x0 = 24;
+        int y0 = static_cast<int>(static_cast<float>(dibH_) * 0.68f) - 18;
+        if (y0 < 12) return;
+        FillRoundedPill(
+            dibBits_, dibW_, dibW_, dibH_,
+            x0, y0, pillW, pillH, 5,
+            14, 17, 24, 225,
+            56, 189, 248, 170,
+            true, 56, 189, 248);
+        BlitScratchText(x0 + 12, y0 + (pillH - th) / 2, tw, th, 200, 235, 255);
     }
 
     void RenderFrame() {
@@ -692,7 +720,7 @@ private:
 
         bool showScoreboard = ready && !chatOpen_ && (fg == search.best) && ((GetAsyncKeyState(VK_TAB) & 0x8000) != 0);
 
-        const bool nothingToShow = snapshot.empty() && activeToast.empty() && activeFeed.empty() && !showScoreboard;
+        const bool nothingToShow = snapshot.empty() && activeToast.empty() && activeFeed.empty() && !showScoreboard && !chatOpen_;
         if (nothingToShow) {
             if (wasBlank_) return;
             std::memset(dibBits_, 0, static_cast<size_t>(w) * h * sizeof(uint32_t));
@@ -705,6 +733,9 @@ private:
             }
             if (!activeFeed.empty()) {
                 DrawEventFeed(activeFeed);
+            }
+            if (chatOpen_) {
+                DrawChatPromptHeader();
             }
             if (showScoreboard) {
                 DrawScoreboard(scoreboardSnap, scoreboardTitle);

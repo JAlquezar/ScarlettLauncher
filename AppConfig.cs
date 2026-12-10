@@ -10,6 +10,7 @@ public sealed class UserProfile
     public string Nickname { get; set; } = "";
     public string Bio { get; set; } = "";
     public string AvatarColor { get; set; } = "#E23B4E";
+    public string CharacterModel { get; set; } = "auto";
 }
 
 public sealed class FavoriteServerEntry
@@ -80,6 +81,8 @@ public sealed class AppConfig
     public double BackdropOpacity { get; set; } = 0.78;
     public string AccentHex { get; set; } = "#E23B4E";
     public string CustomBackdropPath { get; set; } = "";
+    public bool UseIsolatedOnlineSave { get; set; } = true;
+    public string OnlineSaveTemplateZip { get; set; } = "";
 }
 
 public static class ConfigStore
@@ -122,6 +125,8 @@ public static class ConfigStore
             config.Profile.Nickname = string.IsNullOrWhiteSpace(config.CoopNickname) ? "Player" : config.CoopNickname;
         if (string.IsNullOrWhiteSpace(config.Profile.AvatarColor))
             config.Profile.AvatarColor = "#E23B4E";
+        if (string.IsNullOrWhiteSpace(config.Profile.CharacterModel))
+            config.Profile.CharacterModel = "auto";
         if (string.IsNullOrWhiteSpace(config.Language))
             config.Language = "auto";
         config.BackdropOpacity = config.BackdropOpacity <= 0 ? 0.78 : Math.Clamp(config.BackdropOpacity, 0.15, 1.0);

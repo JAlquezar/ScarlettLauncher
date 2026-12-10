@@ -14,7 +14,9 @@ public sealed record ScarlettSessionFile(
     string RoomCode,
     string TransportMode,
     DateTimeOffset WrittenUtc,
-    bool AllowPause = false);
+    bool AllowPause = false,
+    string Language = "en",
+    string CharacterModel = "");
 
 /// <summary>
 /// Clean-room bridge managing mods/scarlett_session.json and deploying the native ScarlettNet.asi

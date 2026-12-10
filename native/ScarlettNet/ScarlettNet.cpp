@@ -10,6 +10,7 @@
 
 #include "GameAbi.h"
 #include "NametagOverlay.h"
+#include "NativeI18n.h"
 #include "RemotePeers.h"
 #include "TickHook.h"
 
@@ -40,6 +41,8 @@ struct SessionConfig {
     std::string playerName;
     std::string relayAddress;
     std::string transportMode;
+    std::string language;
+    std::string characterModel;
     bool allowPause = false;
 };
 
@@ -73,6 +76,7 @@ enum class CmdKind {
     GodMode,
     RepairVehicle,
     ClearVehicles,
+    SetCharacter,
 };
 
 struct PendingAdminCmd {
@@ -138,6 +142,7 @@ std::mutex g_stateMutex;
 std::string g_localPlayerId;
 std::string g_localPlayerName;
 std::string g_cachedServerName;
+std::string g_overrideCharacterModel;
 std::string g_pedTaskLogMsg;
 scarlett::abi::PedTaskTypeInfo g_lastScanDiag{};
 LocalSnapshot g_localState{};
@@ -276,7 +281,10 @@ bool LoadSessionConfig(const std::wstring& dir, SessionConfig& outCfg) {
     outCfg.playerName = ExtractJsonString(raw, "playerName");
     outCfg.relayAddress = ExtractJsonString(raw, "relayAddress");
     outCfg.transportMode = ExtractJsonString(raw, "transportMode");
+    outCfg.language = ExtractJsonString(raw, "language");
+    outCfg.characterModel = ExtractJsonString(raw, "characterModel");
     outCfg.allowPause = ExtractJsonBool(raw, "allowPause", false);
+    scarlett::i18n::SetLanguageFromCode(outCfg.language);
     return !outCfg.serverUrl.empty() && !outCfg.sessionToken.empty();
 }
 
@@ -427,7 +435,8 @@ void StartModelSpawn(
             name.c_str(),
             static_cast<unsigned long long>(hash));
         tickLogs.push_back(buf);
-        g_nametagOverlay.ShowToast("Model not found: " + name, 4000);
+        g_nametagOverlay.ShowToast(
+            std::string(scarlett::i18n::Tr("Model not found: ", "Modelo no encontrado: ")) + name, 4000);
         return;
     }
 
@@ -471,7 +480,8 @@ void TickPendingModelSpawn(
     if (g_activeSpawn.asyncTaskPtr == 0) {
         if (now - g_activeSpawn.startMs > 6000) {
             tickLogs.push_back("Spawn timeout waiting for model: " + g_activeSpawn.name);
-            g_nametagOverlay.ShowToast("Spawn timeout: " + g_activeSpawn.name, 3500);
+            g_nametagOverlay.ShowToast(
+                std::string(scarlett::i18n::Tr("Spawn timeout: ", "Tiempo agotado al spawnear: ")) + g_activeSpawn.name, 3500);
             g_activeSpawn.active = false;
             return;
         }
@@ -515,7 +525,8 @@ void TickPendingModelSpawn(
             g_activeSpawn.name.c_str(),
             static_cast<unsigned long long>(g_activeSpawn.modelHash));
         tickLogs.push_back(errBuf);
-        g_nametagOverlay.ShowToast("Spawn failed: " + g_activeSpawn.name, 4000);
+        g_nametagOverlay.ShowToast(
+            std::string(scarlett::i18n::Tr("Spawn failed: ", "Error al spawnear: ")) + g_activeSpawn.name, 4000);
         g_activeSpawn.active = false;
         return;
     }
@@ -546,7 +557,8 @@ void TickPendingModelSpawn(
             static_cast<unsigned long long>(ent.hi),
             (g_activeSpawn.isVehicle && g_activeSpawn.warpInto) ? 1 : 0);
         tickLogs.push_back(okBuf);
-        g_nametagOverlay.ShowToast("Spawned: " + g_activeSpawn.name, 3500);
+        g_nametagOverlay.ShowToast(
+            std::string(scarlett::i18n::Tr("Spawned: ", "Spawneado: ")) + g_activeSpawn.name, 3500);
         g_activeSpawn.active = false;
         return;
     }
@@ -575,7 +587,8 @@ void TickPendingModelSpawn(
             g_activeSpawn.name.c_str(),
             static_cast<unsigned int>(state));
         tickLogs.push_back(failBuf);
-        g_nametagOverlay.ShowToast("Spawn failed: " + g_activeSpawn.name, 3500);
+        g_nametagOverlay.ShowToast(
+            std::string(scarlett::i18n::Tr("Spawn failed: ", "Error al spawnear: ")) + g_activeSpawn.name, 3500);
         g_activeSpawn.active = false;
     }
 }
@@ -600,7 +613,7 @@ void ExecuteAdminCommandsOnTick(
                 char buf[160];
                 std::snprintf(buf, sizeof(buf), "Executed teleport -> (%.1f, %.1f, %.1f)", cmd.x, cmd.y, cmd.z);
                 tickLogs.push_back(buf);
-                g_nametagOverlay.ShowToast("Teleported", 2500);
+                g_nametagOverlay.ShowToast(scarlett::i18n::Tr("Teleported", "Teletransportado"), 2500);
                 break;
             }
             case CmdKind::SetMoney: {
@@ -608,7 +621,8 @@ void ExecuteAdminCommandsOnTick(
                 char buf[128];
                 std::snprintf(buf, sizeof(buf), "Updated ped cash -> $%d", cmd.intVal);
                 tickLogs.push_back(buf);
-                g_nametagOverlay.ShowToast("Cash updated: $" + std::to_string(cmd.intVal), 3500);
+                g_nametagOverlay.ShowToast(
+                    std::string(scarlett::i18n::Tr("Cash updated: $", "Dinero actualizado: $")) + std::to_string(cmd.intVal), 3500);
                 break;
             }
             case CmdKind::Wanted: {
@@ -619,8 +633,9 @@ void ExecuteAdminCommandsOnTick(
                     g_clearWantedGraceUntilMs.store(now + 6000);
                     g_wasWantedSuppressed.store(true);
                     tickLogs.push_back("Cleared player wanted level (0★ + 6s police grace)");
-                    g_nametagOverlay.ShowToast("Wanted level cleared", 3000);
-                    g_nametagOverlay.PushEvent(scarlett::ui::EventKind::Wanted, "Wanted level cleared (0\xE2\x98\x85)");
+                    g_nametagOverlay.ShowToast(scarlett::i18n::Tr("Wanted level cleared", "Estrellas limpiadas (0\xE2\x98\x85)"), 3000);
+                    g_nametagOverlay.PushEvent(scarlett::ui::EventKind::Wanted,
+                        scarlett::i18n::Tr("Wanted level cleared (0\xE2\x98\x85)", "B\xC3\xBAsqueda limpia (0\xE2\x98\x85)"));
                 } else {
                     g_neverWanted.store(false);
                     g_clearWantedGraceUntilMs.store(0);
@@ -629,8 +644,10 @@ void ExecuteAdminCommandsOnTick(
                     scarlett::abi::SetPoliceIgnorePlayer(base, ped, false);
                     scarlett::abi::SetPlayerWantedLevel(base, ped, cmd.intVal);
                     tickLogs.push_back("Set player wanted level -> " + std::to_string(cmd.intVal));
-                    g_nametagOverlay.ShowToast("Wanted level: " + std::to_string(cmd.intVal) + " stars", 3500);
-                    g_nametagOverlay.PushEvent(scarlett::ui::EventKind::Wanted, "Wanted level: " + std::to_string(cmd.intVal) + "\xE2\x98\x85");
+                    g_nametagOverlay.ShowToast(
+                        std::string(scarlett::i18n::Tr("Wanted level: ", "Nivel de b\xC3\xBAsqueda: ")) + std::to_string(cmd.intVal) + "\xE2\x98\x85", 3500);
+                    g_nametagOverlay.PushEvent(scarlett::ui::EventKind::Wanted,
+                        std::string(scarlett::i18n::Tr("Wanted level: ", "B\xC3\xBAsqueda: ")) + std::to_string(cmd.intVal) + "\xE2\x98\x85");
                 }
                 break;
             }
@@ -643,8 +660,9 @@ void ExecuteAdminCommandsOnTick(
                     scarlett::abi::SetPlayerWantedLevel(base, ped, 0);
                     scarlett::abi::SetPoliceIgnorePlayer(base, ped, true);
                     tickLogs.push_back("Never Wanted mode -> ON");
-                    g_nametagOverlay.ShowToast("Never Wanted: ON", 3500);
-                    g_nametagOverlay.PushEvent(scarlett::ui::EventKind::Wanted, "Never Wanted enabled");
+                    g_nametagOverlay.ShowToast(scarlett::i18n::Tr("Never Wanted: ON", "Sin Polic\xC3\xAD" "a: ON"), 3500);
+                    g_nametagOverlay.PushEvent(scarlett::ui::EventKind::Wanted,
+                        scarlett::i18n::Tr("Never Wanted enabled", "Sin Polic\xC3\xAD" "a activado"));
                 } else {
                     g_neverWanted.store(false);
                     g_clearWantedGraceUntilMs.store(0);
@@ -652,8 +670,9 @@ void ExecuteAdminCommandsOnTick(
                     scarlett::abi::SetMaxWantedLevel(base, 5);
                     scarlett::abi::SetPoliceIgnorePlayer(base, ped, false);
                     tickLogs.push_back("Never Wanted mode -> OFF");
-                    g_nametagOverlay.ShowToast("Never Wanted: OFF", 3500);
-                    g_nametagOverlay.PushEvent(scarlett::ui::EventKind::Wanted, "Never Wanted disabled");
+                    g_nametagOverlay.ShowToast(scarlett::i18n::Tr("Never Wanted: OFF", "Sin Polic\xC3\xAD" "a: OFF"), 3500);
+                    g_nametagOverlay.PushEvent(scarlett::ui::EventKind::Wanted,
+                        scarlett::i18n::Tr("Never Wanted disabled", "Sin Polic\xC3\xAD" "a desactivado"));
                 }
                 break;
             }
@@ -667,8 +686,22 @@ void ExecuteAdminCommandsOnTick(
                 }
                 g_spawnedVehicles.clear();
                 tickLogs.push_back("Cleared spawned vehicles: count=" + std::to_string(removedCount));
-                g_nametagOverlay.ShowToast("Cleared " + std::to_string(removedCount) + " vehicles", 3500);
-                g_nametagOverlay.PushEvent(scarlett::ui::EventKind::Info, "Despawned " + std::to_string(removedCount) + " spawned vehicle(s)");
+                g_nametagOverlay.ShowToast(
+                    std::string(scarlett::i18n::Tr("Cleared ", "Borrados ")) + std::to_string(removedCount) +
+                    scarlett::i18n::Tr(" vehicles", " veh\xC3\xAD" "culos"), 3500);
+                g_nametagOverlay.PushEvent(scarlett::ui::EventKind::Info,
+                    std::string(scarlett::i18n::Tr("Despawned ", "Eliminados ")) + std::to_string(removedCount) +
+                    scarlett::i18n::Tr(" spawned vehicle(s)", " veh\xC3\xAD" "culo(s) spawneado(s)"));
+                break;
+            }
+            case CmdKind::SetCharacter: {
+                {
+                    std::lock_guard<std::mutex> lock(g_stateMutex);
+                    g_overrideCharacterModel = cmd.textVal;
+                }
+                tickLogs.push_back("Updated online character model -> " + cmd.textVal);
+                g_nametagOverlay.ShowToast(
+                    scarlett::i18n::Tr("Online character updated", "Personaje online actualizado"), 3500);
                 break;
             }
             case CmdKind::Heal: {
@@ -677,13 +710,15 @@ void ExecuteAdminCommandsOnTick(
                 scarlett::abi::SetEntityHealth(base, ped, maxHp);
                 scarlett::abi::SetPedArmour(base, ped, 100.0f);
                 tickLogs.push_back("Healed player ped + full armor (hp=" + std::to_string(maxHp) + ")");
-                g_nametagOverlay.ShowToast("Healed + Full Armor", 3500);
+                g_nametagOverlay.ShowToast(scarlett::i18n::Tr("Healed + Full Armor", "Curado + Blindaje m\xC3\xA1x."), 3500);
                 break;
             }
             case CmdKind::GodMode: {
                 scarlett::abi::SetEntityInvincible(base, ped, cmd.flagVal);
                 tickLogs.push_back(cmd.flagVal ? "God Mode ON" : "God Mode OFF");
-                g_nametagOverlay.ShowToast(cmd.flagVal ? "God Mode ON" : "God Mode OFF", 3500);
+                g_nametagOverlay.ShowToast(cmd.flagVal
+                    ? scarlett::i18n::Tr("God Mode ON", "Modo Dios ON")
+                    : scarlett::i18n::Tr("God Mode OFF", "Modo Dios OFF"), 3500);
                 break;
             }
             case CmdKind::RepairVehicle: {
@@ -692,12 +727,12 @@ void ExecuteAdminCommandsOnTick(
                     if (veh.IsValid()) {
                         scarlett::abi::SetVehicleFixed(base, veh);
                         tickLogs.push_back("Repaired player vehicle");
-                        g_nametagOverlay.ShowToast("Vehicle repaired", 3500);
+                        g_nametagOverlay.ShowToast(scarlett::i18n::Tr("Vehicle repaired", "Veh\xC3\xAD" "culo reparado"), 3500);
                         break;
                     }
                 }
                 tickLogs.push_back("Repair vehicle skipped: player not in a vehicle");
-                g_nametagOverlay.ShowToast("Not in a vehicle", 3000);
+                g_nametagOverlay.ShowToast(scarlett::i18n::Tr("Not in a vehicle", "No est\xC3\xA1s en un veh\xC3\xAD" "culo"), 3000);
                 break;
             }
             case CmdKind::SpawnEntity: {
@@ -714,13 +749,13 @@ void ExecuteAdminCommandsOnTick(
                     if (maxHp <= 0) maxHp = 200;
                     scarlett::abi::SetEntityHealth(base, ped, maxHp);
                     tickLogs.push_back("Used medkit -> restored full health (" + std::to_string(maxHp) + ")");
-                    g_nametagOverlay.ShowToast("Health restored", 3000);
+                    g_nametagOverlay.ShowToast(scarlett::i18n::Tr("Health restored", "Salud restaurada"), 3000);
                     break;
                 }
                 if (low == "armour_vest" || low == "armor_vest" || low == "armor" || low == "armour" || low == "vest") {
                     scarlett::abi::SetPedArmour(base, ped, 100.0f);
                     tickLogs.push_back("Equipped armor vest -> full armor (100)");
-                    g_nametagOverlay.ShowToast("Armor restored", 3000);
+                    g_nametagOverlay.ShowToast(scarlett::i18n::Tr("Armor restored", "Blindaje restaurado"), 3000);
                     break;
                 }
                 if (low == "repair_kit" || low == "repair") {
@@ -729,24 +764,26 @@ void ExecuteAdminCommandsOnTick(
                         if (veh.IsValid()) {
                             scarlett::abi::SetVehicleFixed(base, veh);
                             tickLogs.push_back("Used repair_kit -> vehicle repaired");
-                            g_nametagOverlay.ShowToast("Vehicle repaired", 3000);
+                            g_nametagOverlay.ShowToast(scarlett::i18n::Tr("Vehicle repaired", "Veh\xC3\xAD" "culo reparado"), 3000);
                             break;
                         }
                     }
                     tickLogs.push_back("repair_kit skipped: not in vehicle");
-                    g_nametagOverlay.ShowToast("Get in a vehicle first", 3000);
+                    g_nametagOverlay.ShowToast(scarlett::i18n::Tr("Get in a vehicle first", "S\xC3\xBA" "bete primero a un veh\xC3\xAD" "culo"), 3000);
                     break;
                 }
                 if (low == "ammo" || low == "refill") {
                     bool ok = scarlett::abi::RefillAmmoCurrentWeapon(base, ped);
                     tickLogs.push_back(ok ? "Refilled current weapon ammo" : "Refill ammo returned false");
-                    g_nametagOverlay.ShowToast(ok ? "Ammo refilled" : "No weapon equipped", 3000);
+                    g_nametagOverlay.ShowToast(ok
+                        ? scarlett::i18n::Tr("Ammo refilled", "Munici\xC3\xB3n recargada")
+                        : scarlett::i18n::Tr("No weapon equipped", "Ning\xC3\xBAn arma equipada"), 3000);
                     break;
                 }
                 if (low == "infinite_ammo" || low == "infammo") {
                     scarlett::abi::SetPedInfiniteAmmoAll(base, ped, true);
                     tickLogs.push_back("Enabled infinite ammo for player ped");
-                    g_nametagOverlay.ShowToast("Infinite ammo ON", 3500);
+                    g_nametagOverlay.ShowToast(scarlett::i18n::Tr("Infinite ammo ON", "Munici\xC3\xB3n infinita ON"), 3500);
                     break;
                 }
                 if (low == "money" || low == "cash") {
@@ -795,7 +832,8 @@ void ExecuteAdminCommandsOnTick(
                         ammo,
                         static_cast<unsigned long long>(asyncW));
                     tickLogs.push_back(wBuf);
-                    g_nametagOverlay.ShowToast("Weapon: " + matchedWeapon, 3500);
+                    g_nametagOverlay.ShowToast(
+                        std::string(scarlett::i18n::Tr("Weapon: ", "Arma: ")) + matchedWeapon, 3500);
                     break;
                 }
 
@@ -812,7 +850,8 @@ void ExecuteAdminCommandsOnTick(
                     "Give item ignored: '%s' is neither a valid weapon hash nor CDIMAGE model",
                     rawName.c_str());
                 tickLogs.push_back(unBuf);
-                g_nametagOverlay.ShowToast("Unknown item: " + rawName, 3500);
+                g_nametagOverlay.ShowToast(
+                    std::string(scarlett::i18n::Tr("Unknown item: ", "\xC3\x8Dtem desconocido: ")) + rawName, 3500);
                 break;
             }
         }
@@ -917,12 +956,13 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
             std::lock_guard<std::mutex> lock(g_stateMutex);
             srvName = g_cachedServerName;
         }
+        std::string connectedPrefix = scarlett::i18n::Tr("ScarlettNet v2.7.0 connected", "ScarlettNet v2.7.0 conectado");
         g_nametagOverlay.ShowToast(
-            srvName.empty() ? "ScarlettNet v2.6.1 connected" : ("ScarlettNet v2.6.1 -> " + srvName),
+            srvName.empty() ? connectedPrefix : ("ScarlettNet v2.7.0 -> " + srvName),
             4500);
         g_nametagOverlay.PushEvent(
             scarlett::ui::EventKind::Info,
-            "Connected (T: Chat \xC2\xB7 Tab: Players)",
+            scarlett::i18n::Tr("Connected (T: Chat \xC2\xB7 Tab: Players)", "Conectado (T: Chat \xC2\xB7 Tab: Jugadores)"),
             9000);
     }
 
@@ -1001,10 +1041,12 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
             remoteWanted,
             wantedSource.empty() ? "peer" : wantedSource.c_str());
         tickLogs.push_back(wLog);
-        g_nametagOverlay.ShowToast("Shared wanted: " + std::to_string(remoteWanted) + " stars", 3500);
+        g_nametagOverlay.ShowToast(
+            std::string(scarlett::i18n::Tr("Shared wanted: ", "B\xC3\xBAsqueda compartida: ")) + std::to_string(remoteWanted) + "\xE2\x98\x85", 3500);
         g_nametagOverlay.PushEvent(
             scarlett::ui::EventKind::Wanted,
-            (wantedSource.empty() ? "Peer" : wantedSource) + " triggered " + std::to_string(remoteWanted) + "\xE2\x98\x85 wanted");
+            (wantedSource.empty() ? scarlett::i18n::Tr("Peer", "Jugador") : wantedSource) +
+            std::string(scarlett::i18n::Tr(" triggered ", " activ\xC3\xB3 ")) + std::to_string(remoteWanted) + "\xE2\x98\x85");
     }
 
     std::string localNameCopy;
@@ -1124,6 +1166,31 @@ scarlett::ui::EventKind ParseFeedEventKind(const std::string& kindStr) {
     return scarlett::ui::EventKind::Info;
 }
 
+std::string FormatLocalizedEvent(const std::string& kind, const std::string& payload) {
+    if (kind == "kill") {
+        size_t sep = payload.find('|');
+        if (sep != std::string::npos) {
+            std::string killer = payload.substr(0, sep);
+            std::string victim = payload.substr(sep + 1);
+            return killer + scarlett::i18n::Tr(" eliminated ", " elimin\xC3\xB3 a ") + victim;
+        }
+        return payload;
+    }
+    if (kind == "join") {
+        if (payload.find(' ') == std::string::npos) {
+            return payload + scarlett::i18n::Tr(" joined the server", " se uni\xC3\xB3 al servidor");
+        }
+        return payload;
+    }
+    if (kind == "leave") {
+        if (payload.find(' ') == std::string::npos) {
+            return payload + scarlett::i18n::Tr(" disconnected", " se desconect\xC3\xB3");
+        }
+        return payload;
+    }
+    return payload;
+}
+
 void DrainUdpInbox(SOCKET sock, const std::wstring& modDir) {
     if (sock == INVALID_SOCKET) return;
     std::string selfId;
@@ -1166,7 +1233,8 @@ void DrainUdpInbox(SOCKET sock, const std::wstring& modDir) {
             std::string body = pkt.substr(6);
             size_t sep = body.find('|');
             std::string kind = (sep != std::string::npos) ? body.substr(0, sep) : "info";
-            std::string text = (sep != std::string::npos) ? body.substr(sep + 1) : body;
+            std::string rawText = (sep != std::string::npos) ? body.substr(sep + 1) : body;
+            std::string text = FormatLocalizedEvent(kind, rawText);
             if (!text.empty()) {
                 g_nametagOverlay.PushEvent(ParseFeedEventKind(kind), text, 8000);
                 LogLine(modDir, "[event:" + kind + "] " + text);
@@ -1234,8 +1302,9 @@ void DispatchPolledCommands(const std::string& body, const std::wstring& modDir)
                 } else if (type == "announce") {
                     std::string text = ExtractJsonString(cmdJson, "text");
                     if (!text.empty()) {
-                        g_nametagOverlay.ShowToast("Server: " + text, 6000);
-                        g_nametagOverlay.PushEvent(scarlett::ui::EventKind::Server, "[Server] " + text, 8500);
+                        std::string pfx = scarlett::i18n::Tr("Server: ", "Servidor: ");
+                        g_nametagOverlay.ShowToast(pfx + text, 6000);
+                        g_nametagOverlay.PushEvent(scarlett::ui::EventKind::Server, "[" + std::string(scarlett::i18n::Tr("Server", "Servidor")) + "] " + text, 8500);
                         LogLine(modDir, "Server announce: " + text);
                     }
                 } else if (type == "wanted") {
@@ -1259,6 +1328,14 @@ void DispatchPolledCommands(const std::string& body, const std::wstring& modDir)
                     PendingAdminCmd cmd{};
                     cmd.kind = CmdKind::ClearVehicles;
                     batch.push_back(cmd);
+                } else if (type == "set_character") {
+                    std::string mdl = TrimCopy(ExtractJsonString(cmdJson, "model"));
+                    if (!mdl.empty()) {
+                        PendingAdminCmd cmd{};
+                        cmd.kind = CmdKind::SetCharacter;
+                        cmd.textVal = mdl;
+                        batch.push_back(cmd);
+                    }
                 } else if (type == "spawn_entity") {
                     std::string ent = TrimCopy(ExtractJsonString(cmdJson, "entity"));
                     std::string warpStr = ToLowerCopy(TrimCopy(ExtractJsonString(cmdJson, "warpInto")));
@@ -1331,7 +1408,7 @@ void DispatchPolledCommands(const std::string& body, const std::wstring& modDir)
 
 DWORD WINAPI WorkerThread(LPVOID) {
     std::wstring modDir = ResolveModsDirectory();
-    LogLine(modDir, "ScarlettNet.asi v2.6.1 loaded (never-clone protagonist, human NPC pool, never-wanted, event feed, chat T, scoreboard Tab)");
+    LogLine(modDir, "ScarlettNet.asi v2.7.0 loaded (EN/ES i18n, character model sync, never-clone protagonist, chat T, scoreboard Tab)");
 
     WSADATA wsa{};
     bool wsaReady = (WSAStartup(MAKEWORD(2, 2), &wsa) == 0);
@@ -1458,7 +1535,8 @@ DWORD WINAPI WorkerThread(LPVOID) {
             std::vector<scarlett::peers::PeerEvent> peerEvents;
             g_remotePeers.DrainEvents(peerEvents);
             for (const auto& ev : peerEvents) {
-                g_nametagOverlay.PushEvent(ParseFeedEventKind(ev.kind), ev.text, 8000);
+                std::string formatted = FormatLocalizedEvent(ev.kind, ev.text);
+                g_nametagOverlay.PushEvent(ParseFeedEventKind(ev.kind), formatted, 8000);
                 if (ev.broadcastUdp && !cfg.relayAddress.empty()) {
                     SendUdpPacket(udpSock, cfg.relayAddress, "EVENT:" + ev.kind + "|" + ev.text);
                 }
@@ -1495,11 +1573,28 @@ DWORD WINAPI WorkerThread(LPVOID) {
                 }
                 if (safeName.size() > 32) safeName.resize(32);
 
+                std::string chosenModelStr;
+                {
+                    std::lock_guard<std::mutex> lock(g_stateMutex);
+                    chosenModelStr = g_overrideCharacterModel;
+                }
+                if (chosenModelStr.empty()) {
+                    chosenModelStr = cfg.characterModel;
+                }
+                uint64_t syncPedModel = snap.pedModel;
+                std::string chosenLow = ToLowerCopy(TrimCopy(chosenModelStr));
+                if (!chosenLow.empty() && chosenLow != "auto") {
+                    uint64_t parsed = ResolveModelHash64(chosenModelStr);
+                    if (parsed != 0) {
+                        syncPedModel = parsed;
+                    }
+                }
+
                 char syncBuf[340];
                 std::snprintf(syncBuf, sizeof(syncBuf), "SYNC:%s|%.2f|%.2f|%.2f|%.2f|0x%llx|0x%llx|%s|%d",
                     cfg.playerId.c_str(), snap.x, snap.y, snap.z, snap.heading,
                     static_cast<unsigned long long>(snap.vehicleModel),
-                    static_cast<unsigned long long>(snap.pedModel),
+                    static_cast<unsigned long long>(syncPedModel),
                     safeName.c_str(),
                     snap.wantedLevel);
                 SendUdpPacket(udpSock, cfg.relayAddress, syncBuf);
@@ -1555,7 +1650,7 @@ DWORD WINAPI WorkerThread(LPVOID) {
     g_tickHook.Uninstall();
     if (udpSock != INVALID_SOCKET) closesocket(udpSock);
     if (wsaReady) WSACleanup();
-    LogLine(modDir, "ScarlettNet.asi v2.6.1 unloaded cleanly.");
+    LogLine(modDir, "ScarlettNet.asi v2.7.0 unloaded cleanly.");
     return 0;
 }
 

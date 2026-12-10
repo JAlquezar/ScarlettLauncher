@@ -308,4 +308,71 @@ public sealed class LauncherCoreTests
             if (Directory.Exists(bkDir)) Directory.Delete(bkDir, recursive: true);
         }
     }
+
+    [Fact]
+    public void OnlineSaveProfileService_IsolatesSaveFromStory_And_SessionWritesLanguageAndCharacter()
+    {
+        string tmp = Path.Combine(Path.GetTempPath(), $"scarlett-online-save-{Guid.NewGuid():N}");
+        var profile = new RunnerProfile
+        {
+            Id = $"test-online-{Guid.NewGuid():N}",
+            Name = "TestRunner",
+            Subfolder = "Larp",
+            LaunchKind = "larp",
+        };
+
+        try
+        {
+            string templateZip = Path.Combine(tmp, "backup_game_completed.zip");
+            Directory.CreateDirectory(tmp);
+            using (ZipArchive zip = ZipFile.Open(templateZip, ZipArchiveMode.Create))
+            {
+                ZipArchiveEntry e = zip.CreateEntry("saves/0009000000000001/00000000-0000-0000-0000-00007952987a/SARC0015~abc/v1/0");
+                using var sw = new StreamWriter(e.Open());
+                sw.Write("online-100-save");
+            }
+
+            var cfg = new AppConfig
+            {
+                RunnerDir = tmp,
+                OnlineSaveTemplateZip = templateZip,
+            };
+
+            string storyTitleDir = SaveBackupService.TitleDataDir(profile, cfg);
+            string storySaveFile = Path.Combine(storyTitleDir, "saves", "0009000000000001", "story.dat");
+            Directory.CreateDirectory(Path.GetDirectoryName(storySaveFile)!);
+            File.WriteAllText(storySaveFile, "story-mode-progress");
+            File.WriteAllText(Path.Combine(storyTitleDir, "settings.ini"), "[picture]\nresolution=1920x1080\n");
+
+            OnlineSavePrepResult prep = OnlineSaveProfileService.PrepareIsolatedDataDir(profile, cfg, "http://91.250.186.139:27020");
+            Assert.True(prep.SeededFromTemplate);
+            Assert.Equal("backup_game_completed.zip", prep.TemplateName);
+            Assert.Equal("story-mode-progress", File.ReadAllText(storySaveFile));
+            Assert.False(File.Exists(Path.Combine(prep.DataDir, "7952987A", "saves", "0009000000000001", "story.dat")));
+            Assert.True(File.Exists(Path.Combine(prep.DataDir, "7952987A", "settings.ini")));
+            Assert.True(File.Exists(Path.Combine(prep.DataDir, "7952987A", "saves", "0009000000000001", "00000000-0000-0000-0000-00007952987a", "SARC0015~abc", "v1", "0")));
+
+            string sessionPath = ScarlettNetBridge.WriteSessionFile(profile, cfg, new ScarlettSessionFile(
+                "http://localhost:27020",
+                "TestSrv",
+                "tok123",
+                "pid1",
+                "Jorge",
+                "127.0.0.1:27019",
+                "ROOM",
+                "native-udp",
+                DateTimeOffset.UtcNow,
+                AllowPause: false,
+                Language: "es",
+                CharacterModel: "0x3D4B2FC9141785F8"));
+
+            string json = File.ReadAllText(sessionPath);
+            Assert.Contains("\"language\": \"es\"", json);
+            Assert.Contains("\"characterModel\": \"0x3D4B2FC9141785F8\"", json);
+        }
+        finally
+        {
+            if (Directory.Exists(tmp)) Directory.Delete(tmp, recursive: true);
+        }
+    }
 }

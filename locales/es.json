@@ -320,6 +320,12 @@
     "str.settings.theme_opacity": "Opacidad del fondo",
     "str.settings.theme_backdrop": "Imagen de fondo personalizada (opcional)",
     "str.settings.theme_reset": "Restablecer",
-    "str.settings.theme_pick_title": "Elegir imagen de fondo personalizada"
+    "str.settings.theme_pick_title": "Elegir imagen de fondo personalizada",
+    "str.online.character_label": "Personaje Online (visible para los demás)",
+    "str.online.isolated_save_chk": "Partida Online 100% aislada por servidor (protege tu Historia)",
+    "str.online.pick_save_btn": "Elegir Save 100%…",
+    "str.online.pick_save_title": "Elegir copia de partida al 100% (.zip) para Online",
+    "str.online.save_template_fmt": "Plantilla 100% detectada: {0}",
+    "str.online.save_template_none": "Sin backup al 100% detectado (se creará perfil online limpio)"
   }
 }

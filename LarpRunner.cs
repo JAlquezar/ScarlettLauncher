@@ -55,9 +55,9 @@ public sealed class LarpRunner : IDisposable
     }
 
     public void Start(AppConfig config, string gameExe, bool preload = false) =>
-        Start(config, RunnerCatalog.BuiltInRunners()[0], gameExe, preload);
+        Start(config, RunnerCatalog.BuiltInRunners()[0], gameExe, preload, null);
 
-    public void Start(AppConfig config, RunnerProfile profile, string gameExe, bool preload = false)
+    public void Start(AppConfig config, RunnerProfile profile, string gameExe, bool preload = false, string? dataDirOverride = null)
     {
         lock (_gate)
         {
@@ -85,7 +85,7 @@ public sealed class LarpRunner : IDisposable
 
             if (profile.IsLarpCompatible)
             {
-                ConfigureLarpProcess(info, runnerDir, config, gameExe, preload);
+                ConfigureLarpProcess(info, runnerDir, config, gameExe, preload, dataDirOverride);
             }
             else
             {
@@ -119,10 +119,15 @@ public sealed class LarpRunner : IDisposable
         string larpDir,
         AppConfig config,
         string gameExe,
-        bool preload)
+        bool preload,
+        string? dataDirOverride)
     {
+        string effectiveDataDir = string.IsNullOrWhiteSpace(dataDirOverride)
+            ? Path.Combine(larpDir, "data")
+            : dataDirOverride;
+
         Directory.CreateDirectory(Path.Combine(larpDir, "cache"));
-        Directory.CreateDirectory(Path.Combine(larpDir, "data"));
+        Directory.CreateDirectory(effectiveDataDir);
         Directory.CreateDirectory(Path.Combine(larpDir, "logs"));
 
         // The package launchers clear inherited LARP_* variables, so a stale one cannot redirect the run.
@@ -130,7 +135,7 @@ public sealed class LarpRunner : IDisposable
             info.Environment.Remove(key);
 
         info.Environment["LARP_CACHE_DIR"] = Path.Combine(larpDir, "cache");
-        info.Environment["LARP_DATA_DIR"] = Path.Combine(larpDir, "data");
+        info.Environment["LARP_DATA_DIR"] = effectiveDataDir;
         info.Environment["LARP_FRAME_RATE"] = config.FrameRate.ToString();
         info.Environment["LARP_DLSS_PATH"] = Path.Combine(larpDir, "bin", "dlss");
         info.Environment["LARP_FSR_PATH"] = Path.Combine(larpDir, "bin", "fsr");

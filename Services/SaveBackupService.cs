@@ -162,6 +162,47 @@ public static class SaveBackupService
         if (hasExisting)
             CreateBackup(runner, config, "Auto-backup pre-restore");
 
+        return ApplyPlanToTitleDir(plan);
+    }
+
+    public static int ExtractArchiveToTitleDir(string zipPath, string titleDir)
+    {
+        if (!File.Exists(zipPath))
+            throw new FileNotFoundException("No se encontró el archivo zip de partida.", zipPath);
+
+        string fullTitle = Path.GetFullPath(titleDir);
+        Directory.CreateDirectory(fullTitle);
+        string savesDir = Path.Combine(fullTitle, "saves");
+        string saveScopeRel = DetectSaveScopeRelative(savesDir);
+        string basePrefix = fullTitle.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
+            + Path.DirectorySeparatorChar;
+
+        using ZipArchive archive = ZipFile.OpenRead(zipPath);
+        var plan = new List<(ZipArchiveEntry Entry, string TargetPath, string? SlotDir)>();
+
+        foreach (ZipArchiveEntry entry in archive.Entries)
+        {
+            if (string.IsNullOrEmpty(entry.Name))
+                continue;
+
+            if (!TryMapArchiveEntry(entry.FullName, saveScopeRel, out string mappedRel))
+                continue;
+
+            string target = Path.GetFullPath(Path.Combine(fullTitle, mappedRel));
+            if (!target.StartsWith(basePrefix, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException($"Entrada insegura en zip bloqueada: {entry.FullName}");
+
+            plan.Add((entry, target, FindSlotDirectory(fullTitle, mappedRel)));
+        }
+
+        if (plan.Count == 0)
+            throw new InvalidDataException("El archivo zip no contiene carpetas saves/, storage/ ni slots SARC válidos.");
+
+        return ApplyPlanToTitleDir(plan);
+    }
+
+    private static int ApplyPlanToTitleDir(List<(ZipArchiveEntry Entry, string TargetPath, string? SlotDir)> plan)
+    {
         foreach (string slotDir in plan.Select(p => p.SlotDir).OfType<string>().Distinct(StringComparer.OrdinalIgnoreCase))
         {
             if (Directory.Exists(slotDir))

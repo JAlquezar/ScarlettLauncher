@@ -8,6 +8,7 @@ public partial class MainWindow
 {
     private readonly LiveSessionMonitor _sessionMonitor = new();
     private string _activeSessionAddress = "";
+    private ScarlettSessionFile? _activeSessionFile;
 
     private void InitializeSessionMonitor()
     {
@@ -58,7 +59,8 @@ public partial class MainWindow
         if (LarpInstaller.IsInstalled(ActiveRunner, _config))
         {
             string baseUrl = ScarlettServerClient.NormalizeBaseUrl(address);
-            ScarlettNetBridge.WriteSessionFile(ActiveRunner, _config, new ScarlettSessionFile(
+            string charModel = CharacterCatalog.NormalizeModelSelection(_config.Profile.CharacterModel);
+            _activeSessionFile = new ScarlettSessionFile(
                 baseUrl,
                 res.ServerName,
                 res.SessionToken ?? "",
@@ -67,10 +69,15 @@ public partial class MainWindow
                 res.RelayAddress,
                 res.RoomCode,
                 res.TransportMode ?? "native-udp",
-                DateTimeOffset.UtcNow));
+                DateTimeOffset.UtcNow,
+                AllowPause: false,
+                Language: I18n.CurrentCode,
+                CharacterModel: charModel == "auto" ? "" : charModel);
+
+            ScarlettNetBridge.WriteSessionFile(ActiveRunner, _config, _activeSessionFile);
 
             (_, pluginStatus) = ScarlettNetBridge.EnsurePluginDeployed(ActiveRunner, _config);
-            AppendLog($"[scarlett-net] session -> {ScarlettNetBridge.SessionFilePath(ActiveRunner, _config)} ({pluginStatus})");
+            AppendLog($"[scarlett-net] session -> {ScarlettNetBridge.SessionFilePath(ActiveRunner, _config)} ({pluginStatus}, lang={I18n.CurrentCode})");
         }
 
         if (!string.IsNullOrWhiteSpace(res.SessionToken))
@@ -84,7 +91,31 @@ public partial class MainWindow
         TxtActiveSessionNotice.Foreground = FindBrush("Muted");
 
         if (launchGameAfter)
-            LaunchRunner(_config.ConsoleMode, preload: false);
+        {
+            string? dataDirOverride = null;
+            if (_config.UseIsolatedOnlineSave && ActiveRunner.IsLarpCompatible)
+            {
+                OnlineSavePrepResult prep = OnlineSaveProfileService.PrepareIsolatedDataDir(ActiveRunner, _config, address);
+                dataDirOverride = prep.DataDir;
+                AppendLog(prep.SeededFromTemplate
+                    ? $"[online-save] seeded isolated profile '{prep.DataDir}' from {prep.TemplateName}"
+                    : $"[online-save] isolated profile active -> {prep.DataDir}");
+            }
+            LaunchRunner(_config.ConsoleMode, preload: false, dataDirOverride: dataDirOverride);
+        }
+    }
+
+    private void RefreshActiveSessionLanguage()
+    {
+        if (_activeSessionFile is null || !LarpInstaller.IsInstalled(ActiveRunner, _config))
+            return;
+        _activeSessionFile = _activeSessionFile with
+        {
+            Language = I18n.CurrentCode,
+            WrittenUtc = DateTimeOffset.UtcNow,
+        };
+        try { ScarlettNetBridge.WriteSessionFile(ActiveRunner, _config, _activeSessionFile); }
+        catch { /* non-fatal if runner just exited */ }
     }
 
     private async Task ConnectAndPlayServerAsync(ServerEndpoint srv)
@@ -181,6 +212,7 @@ public partial class MainWindow
     private void OnDisconnectActiveSession(object sender, RoutedEventArgs e)
     {
         _sessionMonitor.Stop();
+        _activeSessionFile = null;
         ScarlettNetBridge.ClearSessionFile(ActiveRunner, _config);
         BorderActiveSession.Visibility = Visibility.Collapsed;
         _activeSessionAddress = "";
