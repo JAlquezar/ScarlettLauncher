@@ -192,6 +192,15 @@ public:
         return false;
     }
 
+    bool OwnsPed(const scarlett::abi::NativeHandle& h) {
+        if (!h.IsValid()) return false;
+        std::lock_guard<std::mutex> lock(mu_);
+        for (const auto& kv : peers_) {
+            if (kv.second.ped == h) return true;
+        }
+        return false;
+    }
+
     // Executes strictly on the RAGE 9 script thread (inside SEH RunGuarded).
     void Tick(
         uintptr_t base,

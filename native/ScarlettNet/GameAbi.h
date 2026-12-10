@@ -64,7 +64,23 @@ constexpr uintptr_t kNatSetGamePaused         = 0x03E906E0ULL; // b ->
 constexpr uintptr_t kNatSetMaxWantedLevel     = 0x03E90B70ULL; // i32 ->
 constexpr uintptr_t kNatSetPoliceIgnorePlayer = 0x03E90FF0ULL; // h, b ->
 constexpr uintptr_t kNatSetPlayerControl      = 0x04507D60ULL; // i32, b, i32 ->
-constexpr uintptr_t kNatSetPlayerModel        = 0x044FCDC0ULL; // u8, u64, b ->
+constexpr uintptr_t kNatSetPlayerModel        = 0x044FCDC0ULL; // DEAD write-only ring buffer in Build 1.0.2.1; do NOT use for morphing
+constexpr uintptr_t kNatChangePlayerToPed     = 0x044FCEA0ULL; // i32, Ped, b, b, b -> b
+constexpr uintptr_t kNatChangePlayerPersChar  = 0x044FCE20ULL; // u32, b, b, b, u64, i32(0) -> u64
+constexpr uintptr_t kNatGetPlayerCharacterHash = 0x04500A90ULL; // u8 -> u32
+constexpr uintptr_t kNatGetPartnerPed         = 0x04500980ULL; // -> Ped
+constexpr uintptr_t kNatSetThisScriptCanPause = 0x03E82970ULL; // b ->
+constexpr uintptr_t kNatRequestOutfitColl     = 0x03E8F4A0ULL; // -> u32
+constexpr uintptr_t kNatCopyPedOutfitToColl   = 0x03E83710ULL; // Ped, u32 -> b
+constexpr uintptr_t kNatCopyAppearToColl      = 0x03E835F0ULL; // Ped, u32 -> b
+constexpr uintptr_t kNatInsertOutfitCollItem  = 0x03E82810ULL; // u32, u64 -> b
+constexpr uintptr_t kNatForceApplyOutfitColl  = 0x03E84630ULL; // u32, u64, Ped, u32 -> b
+constexpr uintptr_t kNatForceApplyOutfitOvColl = 0x03E845B0ULL; // u32, u64, Ped, u64, u64, u32 -> b
+constexpr uintptr_t kNatReleaseOutfitColl     = 0x03E8EE50ULL; // u32 ->
+constexpr uintptr_t kNatSetOutfitDirtLevel    = 0x04BD7530ULL; // Ped, f32 ->
+constexpr uintptr_t kNatSetOutfitWetnessLevel = 0x04BD75C0ULL; // Ped, f32 ->
+constexpr uintptr_t kNatKnockOffPedProp       = 0x04BD25E0ULL; // Ped, u64(0), b, b, b ->
+constexpr uintptr_t kNatResetAllPedPropsVis   = 0x03C11BD0ULL; // Ped ->
 constexpr uintptr_t kNatSetPlayerWantedLevel  = 0x03E91DB0ULL; // h, i32 ->
 constexpr uintptr_t kNatSetClockTime          = 0x03CD69A0ULL; // i32, i32, i32, b ->
 constexpr uintptr_t kNatPauseClock            = 0x03CD53C0ULL; // b ->
@@ -883,10 +899,157 @@ inline void SetPlayerControl(uintptr_t base, bool hasControl, int32_t flags = 0)
     InvokeNative(base, kNatSetPlayerControl, args, 3, nullptr);
 }
 
+// NOTE: kNatSetPlayerModel (0x044FCDC0) is a dead write-only ring buffer in Build 1.0.2.1; kept only for ref.
 inline void SetPlayerModel(uintptr_t base, uint64_t modelHash64, bool applyDefaultOutfit = true) {
     if (!base || modelHash64 == 0) return;
     uint64_t args[3] = {0ULL, modelHash64, applyDefaultOutfit ? 1ULL : 0ULL};
     InvokeNative(base, kNatSetPlayerModel, args, 3, nullptr);
+}
+
+inline bool ChangePlayerToPed(
+    uintptr_t base,
+    NativeHandle newPed,
+    bool keepTasks = true,
+    bool p3 = false,
+    bool p4 = false) {
+    if (!base || !newPed.IsValid()) return false;
+    uint64_t args[6] = {
+        0ULL,
+        newPed.lo,
+        newPed.hi,
+        keepTasks ? 1ULL : 0ULL,
+        p3 ? 1ULL : 0ULL,
+        p4 ? 1ULL : 0ULL,
+    };
+    uint64_t ret[4]{};
+    InvokeNative(base, kNatChangePlayerToPed, args, 6, ret);
+    return (ret[0] & 0xFFFFFFFFULL) != 0;
+}
+
+// MUST pass scriptResourceId = 0 (passing -1 triggers an OOB read in 0x0192D3C0 on Build 1.0.2.1).
+inline uint64_t ChangePlayerPersCharAsync(uintptr_t base, uint32_t persCharHash) {
+    if (!base || persCharHash == 0) return 0;
+    uint64_t args[6] = {
+        static_cast<uint64_t>(persCharHash),
+        1ULL,
+        0ULL,
+        0ULL,
+        0ULL,
+        0ULL,
+    };
+    uint64_t ret[4]{};
+    InvokeNative(base, kNatChangePlayerPersChar, args, 6, ret);
+    return ret[0];
+}
+
+inline uint32_t GetPlayerCharacterHash(uintptr_t base) {
+    if (!base) return 0;
+    uint64_t args[2] = {0ULL, 0ULL};
+    uint64_t ret[4]{};
+    InvokeNative(base, kNatGetPlayerCharacterHash, args, 1, ret);
+    return static_cast<uint32_t>(ret[0] & 0xFFFFFFFFULL);
+}
+
+inline NativeHandle GetPartnerPed(uintptr_t base) {
+    if (!base) return NativeHandle{};
+    uint64_t ret[4]{};
+    InvokeNative(base, kNatGetPartnerPed, nullptr, 0, ret);
+    return NativeHandle{ret[0], ret[1]};
+}
+
+inline void SetThisScriptCanBePaused(uintptr_t base, bool canPause) {
+    if (!base) return;
+    uint64_t args[2] = {canPause ? 1ULL : 0ULL, 0ULL};
+    InvokeNative(base, kNatSetThisScriptCanPause, args, 1, nullptr);
+}
+
+inline uint32_t RequestOutfitCollection(uintptr_t base) {
+    if (!base) return 0xFFFFFFFFU;
+    uint64_t ret[4]{};
+    InvokeNative(base, kNatRequestOutfitColl, nullptr, 0, ret);
+    return static_cast<uint32_t>(ret[0] & 0xFFFFFFFFULL);
+}
+
+inline bool IsValidOutfitCollection(uint32_t coll) {
+    return (coll & 0xFFFFU) != 0xFFFFU;
+}
+
+inline bool CopyPedOutfitToCollection(uintptr_t base, NativeHandle ped, uint32_t coll) {
+    if (!base || !ped.IsValid() || !IsValidOutfitCollection(coll)) return false;
+    uint64_t args[3] = {ped.lo, ped.hi, static_cast<uint64_t>(coll)};
+    uint64_t ret[4]{};
+    InvokeNative(base, kNatCopyPedOutfitToColl, args, 3, ret);
+    return (ret[0] & 0xFFFFFFFFULL) != 0;
+}
+
+inline bool CopyAppearanceOfPedToCollection(uintptr_t base, NativeHandle ped, uint32_t coll) {
+    if (!base || !ped.IsValid() || !IsValidOutfitCollection(coll)) return false;
+    uint64_t args[3] = {ped.lo, ped.hi, static_cast<uint64_t>(coll)};
+    uint64_t ret[4]{};
+    InvokeNative(base, kNatCopyAppearToColl, args, 3, ret);
+    return (ret[0] & 0xFFFFFFFFULL) != 0;
+}
+
+inline bool InsertOutfitCollectionItem(uintptr_t base, uint32_t coll, uint32_t itemHash) {
+    if (!base || !IsValidOutfitCollection(coll) || itemHash == 0) return false;
+    uint64_t args[2] = {static_cast<uint64_t>(coll), static_cast<uint64_t>(itemHash)};
+    uint64_t ret[4]{};
+    InvokeNative(base, kNatInsertOutfitCollItem, args, 2, ret);
+    return (ret[0] & 0xFFFFFFFFULL) != 0;
+}
+
+inline bool ForceApplyOutfitFromCollection(uintptr_t base, uint32_t coll, NativeHandle ped) {
+    if (!base || !ped.IsValid() || !IsValidOutfitCollection(coll)) return false;
+    uint64_t args[5] = {static_cast<uint64_t>(coll), 0ULL, ped.lo, ped.hi, 0ULL};
+    uint64_t ret[4]{};
+    InvokeNative(base, kNatForceApplyOutfitColl, args, 5, ret);
+    return (ret[0] & 0xFFFFFFFFULL) != 0;
+}
+
+inline bool ForceApplyOutfitAndOverridesFromCollection(uintptr_t base, uint32_t coll, NativeHandle ped) {
+    if (!base || !ped.IsValid() || !IsValidOutfitCollection(coll)) return false;
+    uint64_t args[7] = {static_cast<uint64_t>(coll), 0ULL, ped.lo, ped.hi, 0ULL, 0ULL, 0ULL};
+    uint64_t ret[4]{};
+    InvokeNative(base, kNatForceApplyOutfitOvColl, args, 7, ret);
+    return (ret[0] & 0xFFFFFFFFULL) != 0;
+}
+
+inline void ReleaseOutfitCollection(uintptr_t base, uint32_t coll) {
+    if (!base || !IsValidOutfitCollection(coll)) return;
+    uint64_t args[2] = {static_cast<uint64_t>(coll), 0ULL};
+    InvokeNative(base, kNatReleaseOutfitColl, args, 1, nullptr);
+}
+
+inline void SetOutfitDirtLevel(uintptr_t base, NativeHandle ped, float level) {
+    if (!base || !ped.IsValid()) return;
+    uint64_t args[3] = {ped.lo, ped.hi, static_cast<uint64_t>(FloatToU32(level))};
+    InvokeNative(base, kNatSetOutfitDirtLevel, args, 3, nullptr);
+}
+
+inline void SetOutfitWetnessLevel(uintptr_t base, NativeHandle ped, float level) {
+    if (!base || !ped.IsValid()) return;
+    uint64_t args[3] = {ped.lo, ped.hi, static_cast<uint64_t>(FloatToU32(level))};
+    InvokeNative(base, kNatSetOutfitWetnessLevel, args, 3, nullptr);
+}
+
+// +0x10 (args[2]) MUST be 0 (mandatory unread padding slot in Build 1.0.2.1).
+inline void KnockOffPedProp(uintptr_t base, NativeHandle ped, bool hat, bool glasses, bool helmet) {
+    if (!base || !ped.IsValid()) return;
+    uint64_t args[6] = {
+        ped.lo,
+        ped.hi,
+        0ULL,
+        hat ? 1ULL : 0ULL,
+        glasses ? 1ULL : 0ULL,
+        helmet ? 1ULL : 0ULL,
+    };
+    InvokeNative(base, kNatKnockOffPedProp, args, 6, nullptr);
+}
+
+inline void ResetAllPedPropsVisibility(uintptr_t base, NativeHandle ped) {
+    if (!base || !ped.IsValid()) return;
+    uint64_t args[2] = {ped.lo, ped.hi};
+    InvokeNative(base, kNatResetAllPedPropsVis, args, 2, nullptr);
 }
 
 inline bool IsWeaponValid(uintptr_t base, uint32_t weaponHash) {

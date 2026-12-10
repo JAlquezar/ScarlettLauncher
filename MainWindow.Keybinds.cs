@@ -138,7 +138,7 @@ public partial class MainWindow
         if (key == Key.PageUp) return "PAGEUP";
         if (key == Key.PageDown) return "PAGEDOWN";
         if (key == Key.Oem3) return "TILDE";
-        if (key is >= Key.F5 and <= Key.F12) return key.ToString().ToUpperInvariant();
+        if (key is >= Key.F1 and <= Key.F12) return key.ToString().ToUpperInvariant();
         if (key is >= Key.A and <= Key.Z) return key.ToString().ToUpperInvariant();
         if (key is >= Key.D0 and <= Key.D9) return ((char)('0' + (key - Key.D0))).ToString();
         return null;

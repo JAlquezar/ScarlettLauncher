@@ -6,6 +6,7 @@
 
 #include "NativeI18n.h"
 #include "GamepadInput.h"
+#include "InputBlocker.h"
 
 #include <algorithm>
 #include <atomic>
@@ -44,14 +45,26 @@ struct ScoreboardRow {
 };
 
 enum class CharActionKind {
-    PresetModel,
-    CloneNearbyCitizen,
-    RestoreJason,
+    SwapPartner,
+    RestoreOriginal,
+    MorphModel,
+    MorphNearbyCitizen,
+    CopyNearbyOutfit,
+    EquipWardrobeItem,
+    KnockOffProp,
+    ResetProps,
+    SetDirt,
+    SetWetness,
+    CleanOutfit,
 };
 
 struct CharActionRequest {
-    CharActionKind kind = CharActionKind::PresetModel;
+    CharActionKind kind = CharActionKind::MorphModel;
     uint64_t modelHash = 0;
+    uint32_t maleHash = 0;
+    uint32_t femaleHash = 0;
+    int intParam = 0;
+    float floatParam = 0.0f;
     std::string label;
 };
 
@@ -71,18 +84,18 @@ struct ShopActionRequest {
 };
 
 struct InputBinds {
-    int vkChat = 'T';
-    int vkScoreboard = VK_F9;
-    int vkCharacter = VK_F7;
-    int vkShop = VK_F6;
+    int vkChat = 'Y';
+    int vkScoreboard = VK_F2;
+    int vkCharacter = VK_F3;
+    int vkShop = VK_F4;
     uint32_t padChat = scarlett::input::PadLB | scarlett::input::PadDpadUp;
     uint32_t padScoreboard = scarlett::input::PadLB | scarlett::input::PadDpadDown;
     uint32_t padCharacter = scarlett::input::PadRB | scarlett::input::PadDpadRight;
     uint32_t padShop = scarlett::input::PadRB | scarlett::input::PadDpadLeft;
-    std::string keyChatLabel = "T";
-    std::string keyScoreboardLabel = "F9";
-    std::string keyCharacterLabel = "F7";
-    std::string keyShopLabel = "F6";
+    std::string keyChatLabel = "Y";
+    std::string keyScoreboardLabel = "F2";
+    std::string keyCharacterLabel = "F3";
+    std::string keyShopLabel = "F4";
 };
 
 struct NametagItem {
@@ -149,7 +162,7 @@ public:
     }
 
     bool IsInputCaptured() const {
-        return chatOpenAtomic_.load() || charMenuOpenAtomic_.load() || shopMenuOpenAtomic_.load();
+        return chatOpenAtomic_.load() || charMenuOpenAtomic_.load() || shopMenuOpenAtomic_.load() || scoreboardOpenAtomic_.load();
     }
 
     void SetInputBinds(
@@ -162,18 +175,18 @@ public:
         const std::string& padCharacter,
         const std::string& padShop) {
         InputBinds next{};
-        next.vkChat = scarlett::input::ParseKeyBindVk(keyChat, 'T');
-        next.vkScoreboard = scarlett::input::ParseKeyBindVk(keyScoreboard, VK_F9);
-        next.vkCharacter = scarlett::input::ParseKeyBindVk(keyCharacter, VK_F7);
-        next.vkShop = scarlett::input::ParseKeyBindVk(keyShop, VK_F6);
+        next.vkChat = scarlett::input::ParseKeyBindVk(keyChat, 'Y');
+        next.vkScoreboard = scarlett::input::ParseKeyBindVk(keyScoreboard, VK_F2);
+        next.vkCharacter = scarlett::input::ParseKeyBindVk(keyCharacter, VK_F3);
+        next.vkShop = scarlett::input::ParseKeyBindVk(keyShop, VK_F4);
         next.padChat = scarlett::input::ParsePadBindMask(padChat, scarlett::input::PadLB | scarlett::input::PadDpadUp);
         next.padScoreboard = scarlett::input::ParsePadBindMask(padScoreboard, scarlett::input::PadLB | scarlett::input::PadDpadDown);
         next.padCharacter = scarlett::input::ParsePadBindMask(padCharacter, scarlett::input::PadRB | scarlett::input::PadDpadRight);
         next.padShop = scarlett::input::ParsePadBindMask(padShop, scarlett::input::PadRB | scarlett::input::PadDpadLeft);
-        next.keyChatLabel = keyChat.empty() ? "T" : keyChat;
-        next.keyScoreboardLabel = keyScoreboard.empty() ? "F9" : keyScoreboard;
-        next.keyCharacterLabel = keyCharacter.empty() ? "F7" : keyCharacter;
-        next.keyShopLabel = keyShop.empty() ? "F6" : keyShop;
+        next.keyChatLabel = keyChat.empty() ? "Y" : keyChat;
+        next.keyScoreboardLabel = keyScoreboard.empty() ? "F2" : keyScoreboard;
+        next.keyCharacterLabel = keyCharacter.empty() ? "F3" : keyCharacter;
+        next.keyShopLabel = keyShop.empty() ? "F4" : keyShop;
 
         std::lock_guard<std::mutex> lock(mu_);
         binds_ = std::move(next);
@@ -657,48 +670,106 @@ private:
         }
     }
 
+    int GetCharTabItemCount(int tab) const {
+        if (tab == 0) return 10;
+        if (tab == 1) return 14;
+        return 7;
+    }
+
     void DrawCharacterMenu(const InputBinds& binds) {
         if (!dibBits_ || !scratchBits_ || !charMenuOpen_) return;
-        const int itemCount = 6;
-        const int rowH = 28;
-        const int hdrH = 34;
+        const int itemCount = GetCharTabItemCount(charTab_);
+        const int rowH = 25;
+        const int hdrH = 56;
         const int footH = 22;
-        const int panelW = (std::min)(355, dibW_ - 48);
+        const int panelW = (std::min)(410, dibW_ - 48);
         const int panelH = hdrH + itemCount * rowH + footH + 10;
         const int x0 = dibW_ - panelW - 26;
-        const int y0 = 104;
+        const int y0 = 64;
         if (x0 < 8 || y0 + panelH >= dibH_) return;
 
         FillRoundedPill(
             dibBits_, dibW_, dibW_, dibH_,
             x0, y0, panelW, panelH, 10,
-            13, 16, 23, 238,
+            13, 16, 23, 240,
             226, 59, 78, 220,
             false);
 
-        const char* hdr = scarlett::i18n::Tr("ONLINE CHARACTER EDITOR", "EDITOR DE PERSONAJE ONLINE");
+        const char* hdr = scarlett::i18n::Tr("SCARLETT CHARACTER & WARDROBE", "EDITOR DE PERSONAJE Y ROPA");
         int hw = 0, hh = 0;
         if (RasterizeToScratch(Utf8ToWide(hdr), panelW - 28, hw, hh)) {
-            BlitScratchText(x0 + 14, y0 + (hdrH - hh) / 2 + 2, hw, hh, 255, 139, 152);
+            BlitScratchText(x0 + 14, y0 + 8, hw, hh, 255, 139, 152);
+        }
+
+        const char* tabNames[3] = {
+            scarlett::i18n::Tr("Models", "Modelos"),
+            scarlett::i18n::Tr("Wardrobe", "Ropa/Estilo"),
+            scarlett::i18n::Tr("Grooming/FX", "Detalles"),
+        };
+        int tabW = (panelW - 28) / 3;
+        for (int t = 0; t < 3; ++t) {
+            int tx = x0 + 14 + t * tabW;
+            int ty = y0 + 29;
+            bool act = (t == charTab_);
+            if (act) {
+                FillRect(dibBits_, dibW_, dibW_, dibH_, tx, ty, tabW - 4, 21, PremulBgra(226, 59, 78, 165));
+            } else {
+                FillRect(dibBits_, dibW_, dibW_, dibH_, tx, ty, tabW - 4, 21, PremulBgra(30, 35, 48, 180));
+            }
+            int tw = 0, th = 0;
+            if (RasterizeToScratch(Utf8ToWide(tabNames[t]), tabW - 10, tw, th)) {
+                BlitScratchText(tx + (tabW - 4 - tw) / 2, ty + (21 - th) / 2, tw, th,
+                    act ? 255 : 175, act ? 255 : 185, act ? 255 : 200);
+            }
         }
         FillRect(dibBits_, dibW_, dibW_, dibH_, x0 + 12, y0 + hdrH, panelW - 24, 1, PremulBgra(60, 70, 88, 200));
 
-        const char* labels[itemCount] = {
-            scarlett::i18n::Tr("Marco (Vice Citizen A)", "Marco (Ciudadano Vice A)"),
-            scarlett::i18n::Tr("Elena (Vice Citizen B)", "Elena (Ciudadana Vice B)"),
-            scarlett::i18n::Tr("Dante (Vice Citizen C)", "Dante (Ciudadano Vice C)"),
-            scarlett::i18n::Tr("Copy Nearby Citizen Appearance", "Copiar aspecto de NPC cercano"),
-            scarlett::i18n::Tr("Restore Jason (Original)", "Restaurar a Jason (Original)"),
-            scarlett::i18n::Tr("Close Menu", "Cerrar men\xC3\xBA"),
+        const char* tab0[10] = {
+            scarlett::i18n::Tr("Swap Protagonist (Jason <-> Lucia)", "Cambiar Protagonista (Jason <-> Lucia)"),
+            scarlett::i18n::Tr("Restore Original Protagonist", "Restaurar Protagonista Original"),
+            scarlett::i18n::Tr("Morph: Dante (Casual)", "Transformar: Dante (Casual)"),
+            scarlett::i18n::Tr("Morph: Elena (Vice)", "Transformar: Elena (Vice)"),
+            scarlett::i18n::Tr("Morph: Marcus (Street)", "Transformar: Marcus (Urbano)"),
+            scarlett::i18n::Tr("Morph: Camila (City)", "Transformar: Camila (Ciudad)"),
+            scarlett::i18n::Tr("Morph: Police Officer", "Transformar: Polic\xC3\xAD" "a"),
+            scarlett::i18n::Tr("Morph: Beachwear", "Transformar: Ropa de Playa"),
+            scarlett::i18n::Tr("Become Nearby NPC (Model + Look)", "Copiar NPC cercano (Modelo + Ropa)"),
+            scarlett::i18n::Tr("Close Editor", "Cerrar Editor"),
+        };
+        const char* tab1[14] = {
+            scarlett::i18n::Tr("Copy Nearby NPC Outfit", "Copiar Ropa de NPC cercano"),
+            scarlett::i18n::Tr("Tops: Style A", "Camiseta: Estilo A"),
+            scarlett::i18n::Tr("Tops: Style B", "Camiseta: Estilo B"),
+            scarlett::i18n::Tr("Jacket: Style A", "Chaqueta: Estilo A"),
+            scarlett::i18n::Tr("Jacket: Style B", "Chaqueta: Estilo B"),
+            scarlett::i18n::Tr("Pants: Style A", "Pantal\xC3\xB3n: Estilo A"),
+            scarlett::i18n::Tr("Pants: Style B", "Pantal\xC3\xB3n: Estilo B"),
+            scarlett::i18n::Tr("Hat / Cap", "Gorra / Sombrero"),
+            scarlett::i18n::Tr("Glasses / Shades", "Gafas"),
+            scarlett::i18n::Tr("Full Outfit Preset", "Conjunto Completo"),
+            scarlett::i18n::Tr("Hairstyle Preset", "Peinado"),
+            scarlett::i18n::Tr("Take Off Hat", "Quitar Gorra"),
+            scarlett::i18n::Tr("Take Off Glasses", "Quitar Gafas"),
+            scarlett::i18n::Tr("Restore All Props", "Restaurar Accesorios"),
+        };
+        const char* tab2[7] = {
+            scarlett::i18n::Tr("Clean & Refresh Look", "Limpiar y Refrescar Aspecto"),
+            scarlett::i18n::Tr("Dirt Level: 25%", "Suciedad: 25%"),
+            scarlett::i18n::Tr("Dirt Level: 60%", "Suciedad: 60%"),
+            scarlett::i18n::Tr("Dirt Level: 100%", "Suciedad: 100%"),
+            scarlett::i18n::Tr("Wetness: 50% (Rain look)", "Mojado: 50% (Lluvia)"),
+            scarlett::i18n::Tr("Wetness: 100% (Soaked)", "Mojado: 100% (Empapado)"),
+            scarlett::i18n::Tr("Close Editor", "Cerrar Editor"),
         };
 
         for (int i = 0; i < itemCount; ++i) {
+            const char* lbl = (charTab_ == 0) ? tab0[i] : ((charTab_ == 1) ? tab1[i] : tab2[i]);
             int ry = y0 + hdrH + 5 + i * rowH;
             bool sel = (i == charMenuSel_);
             if (sel) {
                 FillRect(dibBits_, dibW_, dibW_, dibH_, x0 + 10, ry + 1, panelW - 20, rowH - 3, PremulBgra(226, 59, 78, 130));
             }
-            std::string rowText = (sel ? "\xE2\x96\xB6  " : "    ") + std::string(labels[i]);
+            std::string rowText = (sel ? "\xE2\x96\xB6  " : "    ") + std::string(lbl);
             int rw = 0, rh = 0;
             if (RasterizeToScratch(Utf8ToWide(rowText.c_str()), panelW - 28, rw, rh)) {
                 BlitScratchText(x0 + 14, ry + (rowH - rh) / 2, rw, rh, sel ? 255 : 225, sel ? 255 : 230, sel ? 255 : 238);
@@ -706,8 +777,8 @@ private:
         }
 
         const char* foot = scarlett::i18n::Tr(
-            "\xE2\x86\x91\xE2\x86\x93 Select \xC2\xB7 Enter/A Apply \xC2\xB7 Esc/B Close",
-            "\xE2\x86\x91\xE2\x86\x93 Mover \xC2\xB7 Enter/X Aplicar \xC2\xB7 Esc/O Cerrar");
+            "\xE2\x86\x90\xE2\x86\x92 Tab \xC2\xB7 \xE2\x86\x91\xE2\x86\x93 Row \xC2\xB7 Enter/A Apply \xC2\xB7 Esc/B Close",
+            "\xE2\x86\x90\xE2\x86\x92 Pesta\xC3\xB1" "a \xC2\xB7 \xE2\x86\x91\xE2\x86\x93 Fila \xC2\xB7 Enter/X Aplicar \xC2\xB7 Esc/O Cerrar");
         int fw = 0, fh = 0;
         if (RasterizeToScratch(Utf8ToWide(foot), panelW - 24, fw, fh)) {
             BlitScratchText(x0 + 14, y0 + panelH - footH, fw, fh, 150, 160, 180);
@@ -718,32 +789,60 @@ private:
     void ApplyCharacterMenuSelection() {
         CharActionRequest req{};
         bool push = true;
-        switch (charMenuSel_) {
-            case 0:
-                req = CharActionRequest{CharActionKind::PresetModel, 0x3D4B2FC9141785F8ULL, "Marco"};
-                break;
-            case 1:
-                req = CharActionRequest{CharActionKind::PresetModel, 0xAC9A0A25B567AAB7ULL, "Elena"};
-                break;
-            case 2:
-                req = CharActionRequest{CharActionKind::PresetModel, 0x3B629271B16A085EULL, "Dante"};
-                break;
-            case 3:
-                req = CharActionRequest{CharActionKind::CloneNearbyCitizen, 0ULL, "NPC"};
-                break;
-            case 4:
-                req = CharActionRequest{CharActionKind::RestoreJason, 0xFBF1DAE41545B75DULL, "Jason"};
-                break;
-            default:
-                push = false;
-                break;
+        bool closeAfter = false;
+
+        if (charTab_ == 0) {
+            switch (charMenuSel_) {
+                case 0: req.kind = CharActionKind::SwapPartner; req.label = "Partner"; break;
+                case 1: req.kind = CharActionKind::RestoreOriginal; req.label = "Original"; break;
+                case 2: req.kind = CharActionKind::MorphModel; req.modelHash = 0x3B629271B16A085EULL; req.label = "Dante"; break;
+                case 3: req.kind = CharActionKind::MorphModel; req.modelHash = 0xAC9A0A25B567AAB7ULL; req.label = "Elena"; break;
+                case 4: req.kind = CharActionKind::MorphModel; req.modelHash = 0x3D4B2FC9141785F8ULL; req.label = "Marcus"; break;
+                case 5: req.kind = CharActionKind::MorphModel; req.modelHash = 0x7AD98A5B8D2C6450ULL; req.label = "Camila"; break;
+                case 6: req.kind = CharActionKind::MorphModel; req.modelHash = 0x458043188BF8A44EULL; req.label = "Officer"; break;
+                case 7: req.kind = CharActionKind::MorphModel; req.modelHash = 0xAE83E7D70727164CULL; req.label = "Beachwear"; break;
+                case 8: req.kind = CharActionKind::MorphNearbyCitizen; req.label = "NPC"; break;
+                default: push = false; closeAfter = true; break;
+            }
+        } else if (charTab_ == 1) {
+            req.kind = CharActionKind::EquipWardrobeItem;
+            switch (charMenuSel_) {
+                case 0: req.kind = CharActionKind::CopyNearbyOutfit; req.label = "NPC Outfit"; break;
+                case 1: req.maleHash = 0xA14F843DU; req.femaleHash = 0x7B0E2420U; req.label = "Top A"; break;
+                case 2: req.maleHash = 0xA247D872U; req.femaleHash = 0x88BE361AU; req.label = "Top B"; break;
+                case 3: req.maleHash = 0x0C6BC76FU; req.femaleHash = 0x315C9C28U; req.label = "Jacket A"; break;
+                case 4: req.maleHash = 0x17EEE6FAU; req.femaleHash = 0xBD120A32U; req.label = "Jacket B"; break;
+                case 5: req.maleHash = 0x51A9C1BEU; req.femaleHash = 0x0161CA1EU; req.label = "Pants A"; break;
+                case 6: req.maleHash = 0x62D46413U; req.femaleHash = 0x97B29BB9U; req.label = "Pants B"; break;
+                case 7: req.maleHash = 0x858A9B93U; req.femaleHash = 0x6E2A9DB7U; req.label = "Hat"; break;
+                case 8: req.maleHash = 0x614A7A58U; req.femaleHash = 0xAA4393DCU; req.label = "Glasses"; break;
+                case 9: req.maleHash = 0x4A19048DU; req.femaleHash = 0xAD37E894U; req.label = "Outfit"; break;
+                case 10: req.maleHash = 0x98834A42U; req.femaleHash = 0xAE3555CFU; req.label = "Hairstyle"; break;
+                case 11: req.kind = CharActionKind::KnockOffProp; req.intParam = 1; req.label = "No Hat"; break;
+                case 12: req.kind = CharActionKind::KnockOffProp; req.intParam = 2; req.label = "No Glasses"; break;
+                case 13: req.kind = CharActionKind::ResetProps; req.label = "Reset Props"; break;
+                default: push = false; break;
+            }
+        } else {
+            switch (charMenuSel_) {
+                case 0: req.kind = CharActionKind::CleanOutfit; req.label = "Clean"; break;
+                case 1: req.kind = CharActionKind::SetDirt; req.floatParam = 0.25f; req.label = "25%"; break;
+                case 2: req.kind = CharActionKind::SetDirt; req.floatParam = 0.60f; req.label = "60%"; break;
+                case 3: req.kind = CharActionKind::SetDirt; req.floatParam = 1.00f; req.label = "100%"; break;
+                case 4: req.kind = CharActionKind::SetWetness; req.floatParam = 0.50f; req.label = "50%"; break;
+                case 5: req.kind = CharActionKind::SetWetness; req.floatParam = 1.00f; req.label = "100%"; break;
+                default: push = false; closeAfter = true; break;
+            }
         }
+
         if (push) {
             std::lock_guard<std::mutex> lock(mu_);
             pendingCharActions_.push_back(std::move(req));
         }
-        charMenuOpen_ = false;
-        charMenuOpenAtomic_.store(false);
+        if (closeAfter) {
+            charMenuOpen_ = false;
+            charMenuOpenAtomic_.store(false);
+        }
     }
 
     bool IsVehicleOwnedUnlocked(const char* id, const std::vector<std::string>& owned) const {
@@ -1042,6 +1141,9 @@ private:
             if (chatOpen_) CloseChatInput();
             if (charMenuOpen_) { charMenuOpen_ = false; charMenuOpenAtomic_.store(false); }
             if (shopMenuOpen_) { shopMenuOpen_ = false; shopMenuOpenAtomic_.store(false); }
+            scoreboardOpenAtomic_.store(false);
+            scarlett::input::SetCaptureActive(false);
+            scarlett::input::UpdateLarpTrainerHold(false);
             if (IsWindowVisible(hwnd_)) ShowWindow(hwnd_, SW_HIDE);
             wasBlank_ = true;
             prevChatTrig_ = false;
@@ -1068,10 +1170,11 @@ private:
         if (!EnsureMainDib(w, h)) return;
 
         bool ready = gameplayReady_.load();
-        bool ctrlAltDown = ((GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0) || ((GetAsyncKeyState(VK_MENU) & 0x8000) != 0);
+        bool ctrlAltDown = ((scarlett::input::RawGetAsyncKeyState(VK_CONTROL) & 0x8000) != 0) ||
+                           ((scarlett::input::RawGetAsyncKeyState(VK_MENU) & 0x8000) != 0);
         uint32_t padMask = (ready && (fg == search.best)) ? padReader_.PollMask() : 0;
 
-        bool keyChatDown = !ctrlAltDown && bindsSnap.vkChat > 0 && ((GetAsyncKeyState(bindsSnap.vkChat) & 0x8000) != 0);
+        bool keyChatDown = !ctrlAltDown && bindsSnap.vkChat > 0 && ((scarlett::input::RawGetAsyncKeyState(bindsSnap.vkChat) & 0x8000) != 0);
         bool padChatDown = bindsSnap.padChat != 0 && ((padMask & bindsSnap.padChat) == bindsSnap.padChat);
         bool chatTrig = (keyChatDown || padChatDown);
         if (ready && !chatOpen_ && !charMenuOpen_ && !shopMenuOpen_ && chatTrig && !prevChatTrig_ && fg == search.best) {
@@ -1079,7 +1182,7 @@ private:
         }
         prevChatTrig_ = chatTrig;
 
-        bool keyCharDown = !ctrlAltDown && bindsSnap.vkCharacter > 0 && ((GetAsyncKeyState(bindsSnap.vkCharacter) & 0x8000) != 0);
+        bool keyCharDown = !ctrlAltDown && bindsSnap.vkCharacter > 0 && ((scarlett::input::RawGetAsyncKeyState(bindsSnap.vkCharacter) & 0x8000) != 0);
         bool padCharDown = bindsSnap.padCharacter != 0 && ((padMask & bindsSnap.padCharacter) == bindsSnap.padCharacter);
         bool charTrig = (keyCharDown || padCharDown);
         if (ready && !chatOpen_ && charTrig && !prevCharTrig_ && fg == search.best) {
@@ -1089,7 +1192,7 @@ private:
         }
         prevCharTrig_ = charTrig;
 
-        bool keyShopDown = !ctrlAltDown && bindsSnap.vkShop > 0 && ((GetAsyncKeyState(bindsSnap.vkShop) & 0x8000) != 0);
+        bool keyShopDown = !ctrlAltDown && bindsSnap.vkShop > 0 && ((scarlett::input::RawGetAsyncKeyState(bindsSnap.vkShop) & 0x8000) != 0);
         bool padShopDown = bindsSnap.padShop != 0 && ((padMask & bindsSnap.padShop) == bindsSnap.padShop);
         bool shopTrig = (keyShopDown || padShopDown);
         if (ready && !chatOpen_ && shopTrig && !prevShopTrig_ && fg == search.best) {
@@ -1100,18 +1203,27 @@ private:
         prevShopTrig_ = shopTrig;
 
         if ((charMenuOpen_ || shopMenuOpen_) && ready && fg == search.best) {
-            bool upKey = (GetAsyncKeyState(VK_UP) & 0x8000) != 0;
-            bool downKey = (GetAsyncKeyState(VK_DOWN) & 0x8000) != 0;
-            bool enterKey = (GetAsyncKeyState(VK_RETURN) & 0x8000) != 0;
-            bool escKey = (GetAsyncKeyState(VK_ESCAPE) & 0x8000) != 0;
+            bool upKey = (scarlett::input::RawGetAsyncKeyState(VK_UP) & 0x8000) != 0;
+            bool downKey = (scarlett::input::RawGetAsyncKeyState(VK_DOWN) & 0x8000) != 0;
+            bool leftKey = (scarlett::input::RawGetAsyncKeyState(VK_LEFT) & 0x8000) != 0;
+            bool rightKey = (scarlett::input::RawGetAsyncKeyState(VK_RIGHT) & 0x8000) != 0;
+            bool enterKey = (scarlett::input::RawGetAsyncKeyState(VK_RETURN) & 0x8000) != 0;
+            bool escKey = (scarlett::input::RawGetAsyncKeyState(VK_ESCAPE) & 0x8000) != 0;
             bool upTrig = upKey || ((padMask & scarlett::input::PadDpadUp) != 0 && (prevPadMask_ & scarlett::input::PadDpadUp) == 0);
             bool downTrig = downKey || ((padMask & scarlett::input::PadDpadDown) != 0 && (prevPadMask_ & scarlett::input::PadDpadDown) == 0);
+            bool leftTrig = leftKey || ((padMask & (scarlett::input::PadDpadLeft | scarlett::input::PadLB)) != 0 &&
+                                        (prevPadMask_ & (scarlett::input::PadDpadLeft | scarlett::input::PadLB)) == 0);
+            bool rightTrig = rightKey || ((padMask & (scarlett::input::PadDpadRight | scarlett::input::PadRB)) != 0 &&
+                                          (prevPadMask_ & (scarlett::input::PadDpadRight | scarlett::input::PadRB)) == 0);
             bool okTrig = enterKey || ((padMask & scarlett::input::PadA) != 0 && (prevPadMask_ & scarlett::input::PadA) == 0);
             bool cancelTrig = escKey || ((padMask & scarlett::input::PadB) != 0 && (prevPadMask_ & scarlett::input::PadB) == 0);
 
             if (charMenuOpen_) {
-                if (upTrig && !prevMenuUp_) charMenuSel_ = (charMenuSel_ + 5) % 6;
-                if (downTrig && !prevMenuDown_) charMenuSel_ = (charMenuSel_ + 1) % 6;
+                int cnt = GetCharTabItemCount(charTab_);
+                if (leftTrig && !prevMenuLeft_) { charTab_ = (charTab_ + 2) % 3; charMenuSel_ = 0; }
+                if (rightTrig && !prevMenuRight_) { charTab_ = (charTab_ + 1) % 3; charMenuSel_ = 0; }
+                if (upTrig && !prevMenuUp_) charMenuSel_ = (charMenuSel_ + cnt - 1) % cnt;
+                if (downTrig && !prevMenuDown_) charMenuSel_ = (charMenuSel_ + 1) % cnt;
                 if (okTrig && !prevMenuOk_) ApplyCharacterMenuSelection();
                 else if (cancelTrig && !prevMenuEsc_) { charMenuOpen_ = false; charMenuOpenAtomic_.store(false); }
             } else {
@@ -1123,19 +1235,28 @@ private:
 
             prevMenuUp_ = upTrig;
             prevMenuDown_ = downTrig;
+            prevMenuLeft_ = leftTrig;
+            prevMenuRight_ = rightTrig;
             prevMenuOk_ = okTrig;
             prevMenuEsc_ = cancelTrig;
         } else {
             prevMenuUp_ = false;
             prevMenuDown_ = false;
+            prevMenuLeft_ = false;
+            prevMenuRight_ = false;
             prevMenuOk_ = false;
             prevMenuEsc_ = false;
         }
         prevPadMask_ = padMask;
 
-        bool keySbDown = !ctrlAltDown && bindsSnap.vkScoreboard > 0 && ((GetAsyncKeyState(bindsSnap.vkScoreboard) & 0x8000) != 0);
+        bool keySbDown = !ctrlAltDown && bindsSnap.vkScoreboard > 0 && ((scarlett::input::RawGetAsyncKeyState(bindsSnap.vkScoreboard) & 0x8000) != 0);
         bool padSbDown = bindsSnap.padScoreboard != 0 && ((padMask & bindsSnap.padScoreboard) == bindsSnap.padScoreboard);
         bool showScoreboard = ready && !chatOpen_ && !charMenuOpen_ && !shopMenuOpen_ && (fg == search.best) && (keySbDown || padSbDown);
+        scoreboardOpenAtomic_.store(showScoreboard);
+
+        bool anyCapture = ready && (chatOpen_ || charMenuOpen_ || shopMenuOpen_ || showScoreboard);
+        scarlett::input::SetCaptureActive(anyCapture);
+        scarlett::input::UpdateLarpTrainerHold(anyCapture);
 
         const bool nothingToShow = snapshot.empty() && activeToast.empty() && activeFeed.empty() && !showScoreboard && !chatOpen_ && !charMenuOpen_ && !shopMenuOpen_;
         if (nothingToShow) {
@@ -1332,6 +1453,9 @@ private:
         chatOpenAtomic_.store(false);
         charMenuOpenAtomic_.store(false);
         shopMenuOpenAtomic_.store(false);
+        scoreboardOpenAtomic_.store(false);
+        scarlett::input::SetCaptureActive(false);
+        scarlett::input::UpdateLarpTrainerHold(false);
         padReader_.Shutdown();
         UnregisterClassW(kWndClass, hInst);
     }
@@ -1358,6 +1482,7 @@ private:
     std::atomic<bool> chatOpenAtomic_{false};
     std::atomic<bool> charMenuOpenAtomic_{false};
     std::atomic<bool> shopMenuOpenAtomic_{false};
+    std::atomic<bool> scoreboardOpenAtomic_{false};
     scarlett::input::GamepadReader padReader_;
     ULONGLONG startMs_ = 0;
     bool loggedFirstRender_ = false;
@@ -1376,6 +1501,7 @@ private:
     bool chatOpen_ = false;
     bool charMenuOpen_ = false;
     bool shopMenuOpen_ = false;
+    int charTab_ = 0;
     int charMenuSel_ = 0;
     int shopMenuSel_ = 0;
     bool prevChatTrig_ = false;
@@ -1383,6 +1509,8 @@ private:
     bool prevShopTrig_ = false;
     bool prevMenuUp_ = false;
     bool prevMenuDown_ = false;
+    bool prevMenuLeft_ = false;
+    bool prevMenuRight_ = false;
     bool prevMenuOk_ = false;
     bool prevMenuEsc_ = false;
     uint32_t prevPadMask_ = 0;

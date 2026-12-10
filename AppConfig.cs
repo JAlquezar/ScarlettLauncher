@@ -45,10 +45,10 @@ public sealed class RecentServerEntry
 
 public sealed class OnlineKeybinds
 {
-    public string KeyChat { get; set; } = "T";
-    public string KeyScoreboard { get; set; } = "F9";
-    public string KeyCharacter { get; set; } = "F7";
-    public string KeyShop { get; set; } = "F6";
+    public string KeyChat { get; set; } = "Y";
+    public string KeyScoreboard { get; set; } = "F2";
+    public string KeyCharacter { get; set; } = "F3";
+    public string KeyShop { get; set; } = "F4";
     public string PadChat { get; set; } = "lb_up";
     public string PadScoreboard { get; set; } = "lb_down";
     public string PadCharacter { get; set; } = "rb_right";
@@ -96,6 +96,7 @@ public sealed class AppConfig
     public bool UseIsolatedOnlineSave { get; set; } = true;
     public string OnlineSaveTemplateZip { get; set; } = "";
     public OnlineKeybinds Keybinds { get; set; } = new();
+    public bool KeybindsMigratedV2 { get; set; }
 }
 
 public static class ConfigStore
@@ -141,10 +142,18 @@ public static class ConfigStore
         if (string.IsNullOrWhiteSpace(config.Profile.CharacterModel))
             config.Profile.CharacterModel = "auto";
         config.Keybinds ??= new OnlineKeybinds();
-        if (string.IsNullOrWhiteSpace(config.Keybinds.KeyChat)) config.Keybinds.KeyChat = "T";
-        if (string.IsNullOrWhiteSpace(config.Keybinds.KeyScoreboard)) config.Keybinds.KeyScoreboard = "F9";
-        if (string.IsNullOrWhiteSpace(config.Keybinds.KeyCharacter)) config.Keybinds.KeyCharacter = "F7";
-        if (string.IsNullOrWhiteSpace(config.Keybinds.KeyShop)) config.Keybinds.KeyShop = "F6";
+        if (!config.KeybindsMigratedV2)
+        {
+            if (string.Equals(config.Keybinds.KeyChat, "T", StringComparison.OrdinalIgnoreCase)) config.Keybinds.KeyChat = "Y";
+            if (string.Equals(config.Keybinds.KeyScoreboard, "F9", StringComparison.OrdinalIgnoreCase)) config.Keybinds.KeyScoreboard = "F2";
+            if (string.Equals(config.Keybinds.KeyCharacter, "F7", StringComparison.OrdinalIgnoreCase)) config.Keybinds.KeyCharacter = "F3";
+            if (string.Equals(config.Keybinds.KeyShop, "F6", StringComparison.OrdinalIgnoreCase)) config.Keybinds.KeyShop = "F4";
+            config.KeybindsMigratedV2 = true;
+        }
+        if (string.IsNullOrWhiteSpace(config.Keybinds.KeyChat)) config.Keybinds.KeyChat = "Y";
+        if (string.IsNullOrWhiteSpace(config.Keybinds.KeyScoreboard)) config.Keybinds.KeyScoreboard = "F2";
+        if (string.IsNullOrWhiteSpace(config.Keybinds.KeyCharacter)) config.Keybinds.KeyCharacter = "F3";
+        if (string.IsNullOrWhiteSpace(config.Keybinds.KeyShop)) config.Keybinds.KeyShop = "F4";
         if (string.IsNullOrWhiteSpace(config.Keybinds.PadChat)) config.Keybinds.PadChat = "lb_up";
         if (string.IsNullOrWhiteSpace(config.Keybinds.PadScoreboard)) config.Keybinds.PadScoreboard = "lb_down";
         if (string.IsNullOrWhiteSpace(config.Keybinds.PadCharacter)) config.Keybinds.PadCharacter = "rb_right";

@@ -9,6 +9,7 @@
 #include <winhttp.h>
 
 #include "GameAbi.h"
+#include "InputBlocker.h"
 #include "NametagOverlay.h"
 #include "NativeI18n.h"
 #include "RemotePeers.h"
@@ -116,11 +117,22 @@ struct PendingModelSpawn {
     bool warpInto = false;
 };
 
-struct PendingPlayerModelSwap {
-    bool active = false;
+enum class PlayerMorphPhase {
+    None,
+    RequestingModel,
+    WaitingSpawn,
+    WaitingSwap,
+};
+
+struct PendingPlayerMorph {
+    PlayerMorphPhase phase = PlayerMorphPhase::None;
     uint64_t modelHash = 0;
     std::string label;
     ULONGLONG startMs = 0;
+    uint64_t asyncTaskPtr = 0;
+    scarlett::abi::NativeHandle spawnedPed{};
+    scarlett::abi::NativeHandle oldPed{};
+    scarlett::abi::NativeHandle copyOutfitFromPed{};
     bool isRestore = false;
 };
 
@@ -182,7 +194,9 @@ PendingWorldEnv g_pendingEnv{};
 std::vector<PendingAdminCmd> g_pendingCmds;
 std::vector<std::string> g_pendingTickLogs;
 PendingModelSpawn g_activeSpawn{};
-PendingPlayerModelSwap g_pendingPlayerSwap{};
+PendingPlayerMorph g_pendingMorph{};
+scarlett::abi::NativeHandle g_originalProtagonistPed{};
+std::vector<scarlett::abi::NativeHandle> g_morphedTempPeds;
 std::vector<scarlett::abi::NativeHandle> g_spawnedVehicles;
 
 std::wstring GetModuleDirectory() {
@@ -705,6 +719,209 @@ void TickPendingModelSpawn(
     }
 }
 
+bool IsMorphedTempPed(const scarlett::abi::NativeHandle& h) {
+    if (!h.IsValid()) return false;
+    for (const auto& t : g_morphedTempPeds) {
+        if (t == h) return true;
+    }
+    return false;
+}
+
+void CleanupOldMorphedTempPeds(uintptr_t base, const scarlett::abi::NativeHandle& activePed) {
+    for (auto it = g_morphedTempPeds.begin(); it != g_morphedTempPeds.end();) {
+        if (*it != activePed && it->IsValid() && *it != g_originalProtagonistPed) {
+            if (scarlett::abi::DoesEntityExist(base, *it)) {
+                scarlett::abi::SafeDeletePed(base, *it);
+            }
+            it = g_morphedTempPeds.erase(it);
+        } else {
+            ++it;
+        }
+    }
+}
+
+bool CopyOutfitBetweenPeds(uintptr_t base, scarlett::abi::NativeHandle src, scarlett::abi::NativeHandle dst) {
+    if (!base || !src.IsValid() || !dst.IsValid()) return false;
+    uint32_t coll = scarlett::abi::RequestOutfitCollection(base);
+    if (!scarlett::abi::IsValidOutfitCollection(coll)) return false;
+    bool copied = scarlett::abi::CopyPedOutfitToCollection(base, src, coll);
+    bool applied = false;
+    if (copied) {
+        applied = scarlett::abi::ForceApplyOutfitAndOverridesFromCollection(base, coll, dst);
+        if (!applied) {
+            applied = scarlett::abi::ForceApplyOutfitFromCollection(base, coll, dst);
+        }
+    }
+    scarlett::abi::ReleaseOutfitCollection(base, coll);
+    return applied;
+}
+
+bool FindClosestHumanNpc(
+    uintptr_t base,
+    scarlett::abi::NativeHandle selfPed,
+    const scarlett::abi::Vec3& pos,
+    scarlett::abi::NativeHandle& outNpc) {
+    outNpc = scarlett::abi::NativeHandle{};
+    static constexpr float kSearch[9][2] = {
+        {0.0f, 0.0f},
+        {10.0f, 0.0f}, {-10.0f, 0.0f}, {0.0f, 10.0f}, {0.0f, -10.0f},
+        {24.0f, 24.0f}, {-24.0f, 24.0f}, {24.0f, -24.0f}, {-24.0f, -24.0f},
+    };
+    for (const auto& off : kSearch) {
+        scarlett::abi::NativeHandle npc{};
+        if (!scarlett::abi::GetClosestPed(base, pos.x + off[0], pos.y + off[1], pos.z, 25.0f, npc)) continue;
+        if (!npc.IsValid() || npc == selfPed || IsMorphedTempPed(npc) || g_remotePeers.OwnsPed(npc)) continue;
+        int32_t maxHp = scarlett::abi::GetPedMaxHealth(base, npc);
+        int32_t hp = scarlett::abi::GetEntityHealth(base, npc);
+        if (maxHp < 100 || hp < 80) continue;
+        uint64_t m = scarlett::abi::GetEntityModel(base, npc);
+        if (m != 0) {
+            outNpc = npc;
+            return true;
+        }
+    }
+    return false;
+}
+
+void StartMorphToModel(
+    uintptr_t base,
+    scarlett::abi::NativeHandle curPed,
+    uint64_t modelHash,
+    const std::string& label,
+    int32_t activePedTaskTypeId,
+    ULONGLONG now,
+    scarlett::abi::NativeHandle copyOutfitSrc = {}) {
+    if (scarlett::abi::IsPedInAnyVehicle(base, curPed)) {
+        g_nametagOverlay.ShowToast(
+            scarlett::i18n::Tr("Exit vehicle first to swap character", "Baja del veh\xC3\xAD" "culo para cambiar de personaje"), 3500);
+        return;
+    }
+    if (activePedTaskTypeId < 0) {
+        g_nametagOverlay.ShowToast(
+            scarlett::i18n::Tr("Wait a moment for script world ready", "Espera un segundo a que cargue el mundo"), 3500);
+        return;
+    }
+    if (modelHash == 0 || !scarlett::abi::IsModelInCdImage64(base, modelHash)) {
+        g_nametagOverlay.ShowToast(
+            scarlett::i18n::Tr("Character model not found", "Modelo de personaje no encontrado"), 3500);
+        return;
+    }
+    g_pendingMorph = PendingPlayerMorph{
+        PlayerMorphPhase::RequestingModel,
+        modelHash,
+        label,
+        now,
+        0ULL,
+        {},
+        curPed,
+        copyOutfitSrc,
+        false,
+    };
+}
+
+void TickPendingPlayerMorph(
+    uintptr_t base,
+    scarlett::abi::NativeHandle curPed,
+    const scarlett::abi::Vec3& pos,
+    float heading,
+    int32_t activePedTaskTypeId,
+    ULONGLONG now,
+    std::vector<std::string>& tickLogs) {
+    if (g_pendingMorph.phase == PlayerMorphPhase::None) return;
+
+    if (now - g_pendingMorph.startMs > 8000) {
+        if (g_pendingMorph.spawnedPed.IsValid() && g_pendingMorph.spawnedPed != g_originalProtagonistPed &&
+            !g_pendingMorph.isRestore && scarlett::abi::DoesEntityExist(base, g_pendingMorph.spawnedPed)) {
+            scarlett::abi::SafeDeletePed(base, g_pendingMorph.spawnedPed);
+        }
+        g_nametagOverlay.ShowToast(
+            scarlett::i18n::Tr("Character load timed out", "Tiempo agotado al cargar personaje"), 3500);
+        tickLogs.push_back("Player morph timed out -> " + g_pendingMorph.label);
+        g_pendingMorph = PendingPlayerMorph{};
+        return;
+    }
+
+    if (g_pendingMorph.phase == PlayerMorphPhase::RequestingModel) {
+        if (activePedTaskTypeId < 0) return;
+        scarlett::abi::RequestModel64(base, g_pendingMorph.modelHash);
+        if (!scarlett::abi::HasModelLoaded64(base, g_pendingMorph.modelHash)) return;
+
+        uint64_t taskPtr = scarlett::abi::CreatePedOutfitAsync(
+            base, g_pendingMorph.modelHash, pos.x + 1.2f, pos.y, pos.z, heading, activePedTaskTypeId);
+        if (taskPtr == 0) {
+            g_nametagOverlay.ShowToast(
+                scarlett::i18n::Tr("Failed to spawn morph ped", "Error al crear modelo"), 3500);
+            g_pendingMorph = PendingPlayerMorph{};
+            return;
+        }
+        g_pendingMorph.asyncTaskPtr = taskPtr;
+        g_pendingMorph.phase = PlayerMorphPhase::WaitingSpawn;
+        return;
+    }
+
+    if (g_pendingMorph.phase == PlayerMorphPhase::WaitingSpawn) {
+        scarlett::abi::NativeHandle newPed{};
+        uint8_t state = 0;
+        if (!scarlett::abi::ReadCompletedPedTask(base, g_pendingMorph.asyncTaskPtr, newPed, state)) {
+            return;
+        }
+        if (!newPed.IsValid() || newPed == curPed || !scarlett::abi::DoesEntityExist(base, newPed)) {
+            g_nametagOverlay.ShowToast(
+                scarlett::i18n::Tr("Character spawn rejected", "Spawn de personaje rechazado"), 3500);
+            g_pendingMorph = PendingPlayerMorph{};
+            return;
+        }
+
+        scarlett::abi::FreezeEntityPosition(base, newPed, true);
+        scarlett::abi::SetEntityAsMissionEntity(base, newPed, true, true);
+        if (g_pendingMorph.copyOutfitFromPed.IsValid() &&
+            scarlett::abi::DoesEntityExist(base, g_pendingMorph.copyOutfitFromPed)) {
+            CopyOutfitBetweenPeds(base, g_pendingMorph.copyOutfitFromPed, newPed);
+        }
+
+        if (!g_originalProtagonistPed.IsValid() && !IsMorphedTempPed(curPed)) {
+            g_originalProtagonistPed = curPed;
+        }
+
+        g_pendingMorph.oldPed = curPed;
+        g_pendingMorph.spawnedPed = newPed;
+        if (!scarlett::abi::ChangePlayerToPed(base, newPed, true, false, false)) {
+            scarlett::abi::SafeDeletePed(base, newPed);
+            g_nametagOverlay.ShowToast(
+                scarlett::i18n::Tr("Engine refused character swap", "El juego rechaz\xC3\xB3 el cambio"), 3500);
+            tickLogs.push_back("ChangePlayerToPed refused morph -> " + g_pendingMorph.label);
+            g_pendingMorph = PendingPlayerMorph{};
+            return;
+        }
+        g_pendingMorph.phase = PlayerMorphPhase::WaitingSwap;
+        return;
+    }
+
+    if (g_pendingMorph.phase == PlayerMorphPhase::WaitingSwap) {
+        if (curPed != g_pendingMorph.spawnedPed) return;
+        scarlett::abi::FreezeEntityPosition(base, curPed, false);
+
+        if (!g_pendingMorph.isRestore) {
+            g_morphedTempPeds.push_back(curPed);
+        }
+        CleanupOldMorphedTempPeds(base, curPed);
+
+        char hexStr[32];
+        std::snprintf(hexStr, sizeof(hexStr), "0x%llX", static_cast<unsigned long long>(g_pendingMorph.modelHash));
+        {
+            std::lock_guard<std::mutex> lock(g_stateMutex);
+            g_overrideCharacterModel = g_pendingMorph.isRestore ? "" : hexStr;
+        }
+        std::string toastMsg = g_pendingMorph.isRestore
+            ? scarlett::i18n::Tr("Protagonist restored", "Protagonista restaurado")
+            : (std::string(scarlett::i18n::Tr("Character: ", "Personaje: ")) + g_pendingMorph.label);
+        g_nametagOverlay.ShowToast(toastMsg, 3500);
+        g_nametagOverlay.PushEvent(scarlett::ui::EventKind::Info, toastMsg);
+        tickLogs.push_back("Applied real ChangePlayerToPed -> " + g_pendingMorph.label + " (" + std::string(hexStr) + ")");
+        g_pendingMorph = PendingPlayerMorph{};
+    }
+}
+
 void ExecuteAdminCommandsOnTick(
     uintptr_t base,
     scarlett::abi::NativeHandle ped,
@@ -810,16 +1027,8 @@ void ExecuteAdminCommandsOnTick(
             }
             case CmdKind::SetCharacter: {
                 uint64_t hash = ResolveModelHash64(cmd.textVal);
-                {
-                    std::lock_guard<std::mutex> lock(g_stateMutex);
-                    g_overrideCharacterModel = cmd.textVal;
-                }
-                if (hash != 0) {
-                    g_pendingPlayerSwap = PendingPlayerModelSwap{true, hash, cmd.textVal, now, false};
-                }
-                tickLogs.push_back("Updated online character model -> " + cmd.textVal);
-                g_nametagOverlay.ShowToast(
-                    scarlett::i18n::Tr("Online character updated", "Personaje online actualizado"), 3500);
+                StartMorphToModel(base, ped, hash, cmd.textVal, activePedTaskTypeId, now);
+                tickLogs.push_back("Queued real player morph -> " + cmd.textVal);
                 break;
             }
             case CmdKind::Heal: {
@@ -1036,14 +1245,20 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
     const int32_t cachedPedTaskId = g_pedTaskTypeId.load();
     const uintptr_t cachedPedTaskProg = g_pedTaskProgram.load();
 
-    // Enforce gameplay input lock immediately on every script tick (before 50ms throttle)
-    // so typing in chat or using the character editor never triggers game controls.
+    // Enforce gameplay input lock & anti-pause on every script tick (before 50ms throttle)
+    // so overlays never trigger game inputs/phone and Esc/P/Start cannot freeze online play.
     if (g_gameplayReady.load()) {
         if (g_nametagOverlay.IsInputCaptured()) {
             scarlett::abi::SetPlayerControl(base, false, 0);
             g_controlsLocked.store(true);
         } else if (g_controlsLocked.exchange(false)) {
             scarlett::abi::SetPlayerControl(base, true, 0);
+        }
+        if (!g_allowPause.load()) {
+            scarlett::abi::SetThisScriptCanBePaused(base, false);
+            if (scarlett::abi::IsGamePaused(base)) {
+                scarlett::abi::ClearPauseFlags(base);
+            }
         }
     } else if (g_controlsLocked.exchange(false)) {
         scarlett::abi::SetPlayerControl(base, true, 0);
@@ -1080,6 +1295,8 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
 
     if (g_cleanupPeersRequested.exchange(false)) {
         g_remotePeers.CleanupAll(base);
+        CleanupOldMorphedTempPeds(base, scarlett::abi::GetLocalPlayerPed(base));
+        g_pendingMorph = PendingPlayerMorph{};
         g_spawnedVehicles.clear();
         g_nametagOverlay.Update({});
     }
@@ -1090,14 +1307,14 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
             std::lock_guard<std::mutex> lock(g_stateMutex);
             srvName = g_cachedServerName;
         }
-        std::string connectedPrefix = scarlett::i18n::Tr("ScarlettNet v2.9.0 connected", "ScarlettNet v2.9.0 conectado");
+        std::string connectedPrefix = scarlett::i18n::Tr("ScarlettNet v2.10.0 connected", "ScarlettNet v2.10.0 conectado");
         g_nametagOverlay.ShowToast(
-            srvName.empty() ? connectedPrefix : ("ScarlettNet v2.9.0 -> " + srvName),
+            srvName.empty() ? connectedPrefix : ("ScarlettNet v2.10.0 -> " + srvName),
             4500);
         g_nametagOverlay.PushEvent(
             scarlett::ui::EventKind::Info,
-            scarlett::i18n::Tr("Connected (F9: Players \xC2\xB7 T: Chat \xC2\xB7 F7: Char \xC2\xB7 F6: Shop)",
-                               "Conectado (F9: Jugadores \xC2\xB7 T: Chat \xC2\xB7 F7: Pers. \xC2\xB7 F6: Tienda)"),
+            scarlett::i18n::Tr("Connected (F2: Players \xC2\xB7 Y: Chat \xC2\xB7 F3: Editor \xC2\xB7 F4: Shop)",
+                               "Conectado (F2: Jugadores \xC2\xB7 Y: Chat \xC2\xB7 F3: Editor \xC2\xB7 F4: Tienda)"),
             9000);
     }
 
@@ -1153,84 +1370,145 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
 
     if (!g_appliedInitialChar.exchange(true)) {
         uint64_t initHash = g_initialCharHash.load();
-        if (initHash != 0 && initHash != localPedModel) {
-            g_pendingPlayerSwap = PendingPlayerModelSwap{true, initHash, "Preset", now, false};
+        if (initHash != 0 && initHash != localPedModel && activePedTaskTypeId >= 0) {
+            StartMorphToModel(base, ped, initHash, "Preset", activePedTaskTypeId, now);
         }
     }
 
     std::vector<scarlett::ui::CharActionRequest> charActions;
     g_nametagOverlay.DrainCharacterActions(charActions);
     for (const auto& act : charActions) {
-        if (act.kind == scarlett::ui::CharActionKind::PresetModel ||
-            act.kind == scarlett::ui::CharActionKind::RestoreJason) {
-            g_pendingPlayerSwap = PendingPlayerModelSwap{
-                true,
-                act.modelHash,
-                act.label,
-                now,
-                act.kind == scarlett::ui::CharActionKind::RestoreJason,
-            };
-        } else if (act.kind == scarlett::ui::CharActionKind::CloneNearbyCitizen) {
-            uint64_t foundModel = 0;
-            static constexpr float kSearch[8][2] = {
-                {10.0f, 0.0f}, {-10.0f, 0.0f}, {0.0f, 10.0f}, {0.0f, -10.0f},
-                {24.0f, 24.0f}, {-24.0f, 24.0f}, {24.0f, -24.0f}, {-24.0f, -24.0f},
-            };
-            for (const auto& off : kSearch) {
-                scarlett::abi::NativeHandle npc{};
-                if (!scarlett::abi::GetClosestPed(base, pos.x + off[0], pos.y + off[1], pos.z, 25.0f, npc)) continue;
-                if (!npc.IsValid() || npc == ped) continue;
-                int32_t maxHp = scarlett::abi::GetPedMaxHealth(base, npc);
-                int32_t hp = scarlett::abi::GetEntityHealth(base, npc);
-                if (maxHp < 100 || hp < 80) continue;
-                uint64_t m = scarlett::abi::GetEntityModel(base, npc);
-                if (m != 0 && m != localPedModel && m != 0xFBF1DAE41545B75DULL) {
-                    foundModel = m;
-                    break;
+        switch (act.kind) {
+            case scarlett::ui::CharActionKind::SwapPartner: {
+                scarlett::abi::NativeHandle partner = scarlett::abi::GetPartnerPed(base);
+                if (partner.IsValid() && partner != ped && scarlett::abi::DoesEntityExist(base, partner)) {
+                    if (scarlett::abi::ChangePlayerToPed(base, partner, false, false, false)) {
+                        std::string msg = scarlett::i18n::Tr("Swapped protagonist", "Protagonista cambiado");
+                        g_nametagOverlay.ShowToast(msg, 3500);
+                        g_nametagOverlay.PushEvent(scarlett::ui::EventKind::Info, msg);
+                        tickLogs.push_back("Swapped protagonist via GetPartnerPed + ChangePlayerToPed");
+                    } else {
+                        g_nametagOverlay.ShowToast(scarlett::i18n::Tr("Protagonist swap declined", "Cambio rechazado"), 3000);
+                    }
+                } else {
+                    uint32_t curChar = scarlett::abi::GetPlayerCharacterHash(base);
+                    uint32_t targetChar = (curChar == 0x072B3FF4U) ? 0xD058819FU : 0x072B3FF4U;
+                    uint64_t asyncSwap = scarlett::abi::ChangePlayerPersCharAsync(base, targetChar);
+                    tickLogs.push_back("Requested ChangePlayerPersCharAsync -> " + std::to_string(targetChar) +
+                                       " (async=" + std::to_string(asyncSwap) + ")");
+                    g_nametagOverlay.ShowToast(
+                        (targetChar == 0xD058819FU)
+                            ? scarlett::i18n::Tr("Switching to Lucia...", "Cambiando a Lucia...")
+                            : scarlett::i18n::Tr("Switching to Jason...", "Cambiando a Jason..."), 3500);
                 }
+                break;
             }
-            if (foundModel != 0) {
-                g_pendingPlayerSwap = PendingPlayerModelSwap{true, foundModel, "Citizen NPC", now, false};
-            } else {
+            case scarlett::ui::CharActionKind::RestoreOriginal: {
+                if (g_originalProtagonistPed.IsValid() &&
+                    scarlett::abi::DoesEntityExist(base, g_originalProtagonistPed) &&
+                    g_originalProtagonistPed != ped) {
+                    if (scarlett::abi::ChangePlayerToPed(base, g_originalProtagonistPed, false, false, false)) {
+                        g_pendingMorph = PendingPlayerMorph{
+                            PlayerMorphPhase::WaitingSwap,
+                            scarlett::abi::GetEntityModel(base, g_originalProtagonistPed),
+                            "Original",
+                            now,
+                            0ULL,
+                            g_originalProtagonistPed,
+                            ped,
+                            {},
+                            true,
+                        };
+                    } else {
+                        g_nametagOverlay.ShowToast(scarlett::i18n::Tr("Restore refused by engine", "Error al restaurar"), 3000);
+                    }
+                } else {
+                    std::lock_guard<std::mutex> lock(g_stateMutex);
+                    g_overrideCharacterModel.clear();
+                    g_nametagOverlay.ShowToast(
+                        scarlett::i18n::Tr("Already on original protagonist", "Ya llevas al protagonista original"), 3000);
+                }
+                break;
+            }
+            case scarlett::ui::CharActionKind::MorphModel: {
+                StartMorphToModel(base, ped, act.modelHash, act.label, activePedTaskTypeId, now);
+                break;
+            }
+            case scarlett::ui::CharActionKind::MorphNearbyCitizen: {
+                scarlett::abi::NativeHandle npc{};
+                if (FindClosestHumanNpc(base, ped, pos, npc)) {
+                    uint64_t npcModel = scarlett::abi::GetEntityModel(base, npc);
+                    StartMorphToModel(base, ped, npcModel, "Citizen NPC", activePedTaskTypeId, now, npc);
+                } else {
+                    g_nametagOverlay.ShowToast(
+                        scarlett::i18n::Tr("No nearby human NPCs to copy", "No hay NPCs humanos cerca"), 3500);
+                }
+                break;
+            }
+            case scarlett::ui::CharActionKind::CopyNearbyOutfit: {
+                scarlett::abi::NativeHandle npc{};
+                if (FindClosestHumanNpc(base, ped, pos, npc) && CopyOutfitBetweenPeds(base, npc, ped)) {
+                    std::string msg = scarlett::i18n::Tr("Copied nearby NPC outfit", "Ropa de NPC copiada");
+                    g_nametagOverlay.ShowToast(msg, 3500);
+                    tickLogs.push_back("Copied nearby NPC outfit onto player ped");
+                } else {
+                    g_nametagOverlay.ShowToast(
+                        scarlett::i18n::Tr("No nearby compatible NPC outfit", "Sin NPC compatible cerca"), 3500);
+                }
+                break;
+            }
+            case scarlett::ui::CharActionKind::EquipWardrobeItem: {
+                uint32_t curChar = scarlett::abi::GetPlayerCharacterHash(base);
+                uint32_t itemHash = (curChar == 0xD058819FU) ? act.femaleHash : act.maleHash;
+                if (itemHash == 0) itemHash = (act.maleHash != 0) ? act.maleHash : act.femaleHash;
+                bool ok = false;
+                uint32_t coll = scarlett::abi::RequestOutfitCollection(base);
+                if (scarlett::abi::IsValidOutfitCollection(coll)) {
+                    scarlett::abi::CopyPedOutfitToCollection(base, ped, coll);
+                    if (scarlett::abi::InsertOutfitCollectionItem(base, coll, itemHash)) {
+                        ok = scarlett::abi::ForceApplyOutfitAndOverridesFromCollection(base, coll, ped);
+                        if (!ok) ok = scarlett::abi::ForceApplyOutfitFromCollection(base, coll, ped);
+                    }
+                    scarlett::abi::ReleaseOutfitCollection(base, coll);
+                }
+                g_nametagOverlay.ShowToast(ok
+                    ? (std::string(scarlett::i18n::Tr("Equipped: ", "Equipado: ")) + act.label)
+                    : scarlett::i18n::Tr("Item not supported on this body", "Prenda no compatible con este cuerpo"), 3000);
+                break;
+            }
+            case scarlett::ui::CharActionKind::KnockOffProp: {
+                scarlett::abi::KnockOffPedProp(base, ped, act.intParam == 1, act.intParam == 2, false);
+                g_nametagOverlay.ShowToast(scarlett::i18n::Tr("Removed accessory", "Accesorio quitado"), 2500);
+                break;
+            }
+            case scarlett::ui::CharActionKind::ResetProps: {
+                scarlett::abi::ResetAllPedPropsVisibility(base, ped);
+                g_nametagOverlay.ShowToast(scarlett::i18n::Tr("Restored props", "Accesorios restaurados"), 2500);
+                break;
+            }
+            case scarlett::ui::CharActionKind::SetDirt: {
+                scarlett::abi::SetOutfitDirtLevel(base, ped, act.floatParam);
                 g_nametagOverlay.ShowToast(
-                    scarlett::i18n::Tr("No nearby human NPCs to copy", "No hay NPCs humanos cerca para copiar"), 3500);
+                    std::string(scarlett::i18n::Tr("Dirt: ", "Suciedad: ")) + act.label, 2500);
+                break;
+            }
+            case scarlett::ui::CharActionKind::SetWetness: {
+                scarlett::abi::SetOutfitWetnessLevel(base, ped, act.floatParam);
+                g_nametagOverlay.ShowToast(
+                    std::string(scarlett::i18n::Tr("Wetness: ", "Mojado: ")) + act.label, 2500);
+                break;
+            }
+            case scarlett::ui::CharActionKind::CleanOutfit: {
+                scarlett::abi::SetOutfitDirtLevel(base, ped, 0.0f);
+                scarlett::abi::SetOutfitWetnessLevel(base, ped, 0.0f);
+                scarlett::abi::ResetAllPedPropsVisibility(base, ped);
+                g_nametagOverlay.ShowToast(scarlett::i18n::Tr("Character cleaned & refreshed", "Personaje limpio y refrescado"), 3000);
+                break;
             }
         }
     }
 
-    if (g_pendingPlayerSwap.active) {
-        if (scarlett::abi::IsPedInAnyVehicle(base, ped)) {
-            g_nametagOverlay.ShowToast(
-                scarlett::i18n::Tr("Exit vehicle first to swap character", "Baja del veh\xC3\xAD" "culo para cambiar de personaje"), 3500);
-            g_pendingPlayerSwap.active = false;
-        } else if (now - g_pendingPlayerSwap.startMs > 6000) {
-            g_nametagOverlay.ShowToast(
-                scarlett::i18n::Tr("Character load timed out", "Tiempo agotado al cargar personaje"), 3500);
-            g_pendingPlayerSwap.active = false;
-        } else if (!scarlett::abi::IsModelInCdImage64(base, g_pendingPlayerSwap.modelHash)) {
-            g_nametagOverlay.ShowToast(
-                scarlett::i18n::Tr("Character model not found", "Modelo de personaje no encontrado"), 3500);
-            g_pendingPlayerSwap.active = false;
-        } else {
-            scarlett::abi::RequestModel64(base, g_pendingPlayerSwap.modelHash);
-            if (scarlett::abi::HasModelLoaded64(base, g_pendingPlayerSwap.modelHash)) {
-                scarlett::abi::SetPlayerModel(base, g_pendingPlayerSwap.modelHash, true);
-                char hexStr[32];
-                std::snprintf(hexStr, sizeof(hexStr), "0x%llX", static_cast<unsigned long long>(g_pendingPlayerSwap.modelHash));
-                {
-                    std::lock_guard<std::mutex> lock(g_stateMutex);
-                    g_overrideCharacterModel = g_pendingPlayerSwap.isRestore ? "" : hexStr;
-                }
-                std::string toastMsg = g_pendingPlayerSwap.isRestore
-                    ? scarlett::i18n::Tr("Character restored: Jason", "Personaje restaurado: Jason")
-                    : (std::string(scarlett::i18n::Tr("Character: ", "Personaje: ")) + g_pendingPlayerSwap.label);
-                g_nametagOverlay.ShowToast(toastMsg, 3500);
-                g_nametagOverlay.PushEvent(scarlett::ui::EventKind::Info, toastMsg);
-                tickLogs.push_back("Applied SetPlayerModel -> " + g_pendingPlayerSwap.label + " (" + std::string(hexStr) + ")");
-                g_pendingPlayerSwap.active = false;
-            }
-        }
-    }
+    TickPendingPlayerMorph(base, ped, pos, heading, activePedTaskTypeId, now, tickLogs);
 
     int32_t localWanted = scarlett::abi::GetPlayerWantedLevel(base, ped);
     const bool suppressedWanted = g_neverWanted.load() || (now < g_clearWantedGraceUntilMs.load());
@@ -1632,7 +1910,8 @@ void DispatchPolledCommands(const std::string& body, const std::wstring& modDir)
 
 DWORD WINAPI WorkerThread(LPVOID) {
     std::wstring modDir = ResolveModsDirectory();
-    LogLine(modDir, "ScarlettNet.asi v2.9.0 loaded (Economy & Shop F6, Auto-save/restore, SET_PLAYER_CONTROL lock, Xbox/PS4/PS5 gamepad, F7 char, F9 scoreboard)");
+    scarlett::input::Install();
+    LogLine(modDir, "ScarlettNet.asi v2.10.0 loaded (Real ChangePlayerToPed morph + 3-tab editor F3, IAT input blocker Y/F2/F3/F4, true anti-pause, economy F4)");
 
     WSADATA wsa{};
     bool wsaReady = (WSAStartup(MAKEWORD(2, 2), &wsa) == 0);
@@ -1743,6 +2022,12 @@ DWORD WINAPI WorkerThread(LPVOID) {
         if (LoadSessionConfig(modDir, cfg)) {
             g_sessionActive.store(true);
             g_allowPause.store(cfg.allowPause);
+            scarlett::input::SetAntiPauseActive(g_gameplayReady.load() && !cfg.allowPause);
+            if (scarlett::input::ConsumeBlockedPauseNotify()) {
+                g_nametagOverlay.ShowToast(
+                    scarlett::i18n::Tr("Online: Pause disabled (F10 for settings)",
+                                       "Online: Pausa desactivada (F10 para ajustes)"), 3000);
+            }
             {
                 std::lock_guard<std::mutex> lock(g_stateMutex);
                 g_localPlayerId = cfg.playerId;
@@ -2058,6 +2343,7 @@ DWORD WINAPI WorkerThread(LPVOID) {
             if (g_sessionActive.exchange(false)) {
                 g_cleanupPeersRequested.store(true);
             }
+            scarlett::input::SetAntiPauseActive(false);
             activeSessionToken.clear();
             fetchedProfileForToken = false;
             g_profileRestoredToGame.store(false);
@@ -2068,11 +2354,12 @@ DWORD WINAPI WorkerThread(LPVOID) {
         Sleep(50);
     }
 
+    scarlett::input::Uninstall();
     g_nametagOverlay.Stop();
     g_tickHook.Uninstall();
     if (udpSock != INVALID_SOCKET) closesocket(udpSock);
     if (wsaReady) WSACleanup();
-    LogLine(modDir, "ScarlettNet.asi v2.9.0 unloaded cleanly.");
+    LogLine(modDir, "ScarlettNet.asi v2.10.0 unloaded cleanly.");
     return 0;
 }
 
@@ -2101,6 +2388,7 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD reason, LPVOID) {
             CloseHandle(g_worker);
             g_worker = nullptr;
         }
+        scarlett::input::Uninstall();
         g_nametagOverlay.Stop();
         g_tickHook.Uninstall();
     }
