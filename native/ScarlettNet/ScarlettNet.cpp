@@ -300,12 +300,12 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
     if (curProg != nullptr && g_pedTaskTypeId.load() < 0 && g_lastScannedProgram.load() != curProgAddr) {
         g_lastScannedProgram.store(curProgAddr);
         scarlett::abi::PedTaskTypeInfo info{};
-        if (scarlett::abi::FindPedTaskTypeId(curProg, info) >= 0) {
-            char buf[256];
+        if (scarlett::abi::FindPedTaskTypeId(base, curProg, info) >= 0) {
+            char buf[288];
             std::snprintf(
                 buf,
                 sizeof(buf),
-                "Resolved Task<Ped> typeId=%d on scrProgram=0x%llX (hash=0x%llX, kind=%u, payload=0x%X, align=%u, pad=%u, gcSpan=0x%llX)",
+                "Resolved Task<Ped> typeId=%d on scrProgram=0x%llX (hash=0x%llX, kind=%u, payload=0x%X, align=%u, pad=%u, gcSpan=0x%llX, redir=%d)",
                 info.typeId,
                 static_cast<unsigned long long>(curProgAddr),
                 static_cast<unsigned long long>(info.typeHash),
@@ -313,7 +313,8 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
                 static_cast<unsigned int>(info.payloadSize),
                 static_cast<unsigned int>(info.alignShift),
                 static_cast<unsigned int>(info.pad),
-                static_cast<unsigned long long>(info.gcSpan));
+                static_cast<unsigned long long>(info.gcSpan),
+                info.wasRedirected ? 1 : 0);
             {
                 std::lock_guard<std::mutex> lock(g_stateMutex);
                 g_pedTaskLogMsg = buf;
@@ -498,7 +499,7 @@ void MaybeQueueCommandTeleport(const std::string& body) {
 
 DWORD WINAPI WorkerThread(LPVOID) {
     std::wstring modDir = ResolveModsDirectory();
-    LogLine(modDir, "ScarlettNet.asi v2.1.5 loaded (GC-safe leaf Task<Ped> 3D remote peer bridge)");
+    LogLine(modDir, "ScarlettNet.asi v2.1.6 loaded (GC-safe redirected Task<Ped> 3D remote peer bridge)");
 
     WSADATA wsa{};
     bool wsaReady = (WSAStartup(MAKEWORD(2, 2), &wsa) == 0);
@@ -556,12 +557,13 @@ DWORD WINAPI WorkerThread(LPVOID) {
                     std::lock_guard<std::mutex> lock(g_stateMutex);
                     diag = g_lastScanDiag;
                 }
-                char diagBuf[320];
+                char diagBuf[448];
                 std::snprintf(
                     diagBuf,
                     sizeof(diagBuf),
-                    "Task<Ped> scan summary (none matched yet): total=%u kinds=[%u,%u,%u,%u,%u,%u,%u,%u] sample(gc=0x%llX, pay=0x%X, al=%u, pad=%u)",
+                    "Task<Ped> scan summary (none matched yet): total=%u redir=%u kinds=[%u,%u,%u,%u,%u,%u,%u,%u] taskLike=[%u,%u,%u,%u,%u,%u,%u,%u] taskI64(%d,gc=0x%llX,pay=0x%X,al=%u,pad=%u)",
                     diag.totalTypesScanned,
+                    diag.redirectedCount,
                     diag.kindCounts[0],
                     diag.kindCounts[1],
                     diag.kindCounts[2],
@@ -570,10 +572,19 @@ DWORD WINAPI WorkerThread(LPVOID) {
                     diag.kindCounts[5],
                     diag.kindCounts[6],
                     diag.kindCounts[7],
-                    static_cast<unsigned long long>(diag.sampleGcWord),
-                    static_cast<unsigned int>(diag.samplePayload),
-                    static_cast<unsigned int>(diag.sampleAlign),
-                    static_cast<unsigned int>(diag.samplePad));
+                    diag.taskLikeByKind[0],
+                    diag.taskLikeByKind[1],
+                    diag.taskLikeByKind[2],
+                    diag.taskLikeByKind[3],
+                    diag.taskLikeByKind[4],
+                    diag.taskLikeByKind[5],
+                    diag.taskLikeByKind[6],
+                    diag.taskLikeByKind[7],
+                    diag.sawTaskInt64 ? 1 : 0,
+                    static_cast<unsigned long long>(diag.taskInt64Gc),
+                    static_cast<unsigned int>(diag.taskInt64Pay),
+                    static_cast<unsigned int>(diag.taskInt64Al),
+                    static_cast<unsigned int>(diag.taskInt64Pad));
                 LogLine(modDir, diagBuf);
             }
         }
@@ -662,7 +673,7 @@ DWORD WINAPI WorkerThread(LPVOID) {
     g_tickHook.Uninstall();
     if (udpSock != INVALID_SOCKET) closesocket(udpSock);
     if (wsaReady) WSACleanup();
-    LogLine(modDir, "ScarlettNet.asi v2.1.5 unloaded cleanly.");
+    LogLine(modDir, "ScarlettNet.asi v2.1.6 unloaded cleanly.");
     return 0;
 }
 
