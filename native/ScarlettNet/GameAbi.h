@@ -39,19 +39,34 @@ constexpr uintptr_t kNatIsPedInAnyVehicle    = 0x04BF5E90ULL; // h, b, b, b -> b
 constexpr uintptr_t kNatGetVehiclePedIsIn    = 0x04BF5050ULL; // h, b -> h
 constexpr uintptr_t kNatRequestModel         = 0x04461060ULL; // u64 ->
 constexpr uintptr_t kNatHasModelLoaded       = 0x044695E0ULL; // u64 -> b
+constexpr uintptr_t kNatIsModelInCdImage     = 0x044699E0ULL; // u64 -> b
+constexpr uintptr_t kNatBlipAddForEntity     = 0x044BC040ULL; // u32, h, u32, i32, v3, b -> i32
+constexpr uintptr_t kNatRemoveBlip           = 0x044C2080ULL; // i32* ->
 constexpr uintptr_t kNatCreatePedOutfit      = 0x04BC8DC0ULL; // 13 cells -> u64 async handle
 constexpr uintptr_t kNatGetClosestPed        = 0x04BCA8C0ULL; // 10 cells -> b
 constexpr uintptr_t kNatDeletePed            = 0x04BC9280ULL; // h* ->
 constexpr uintptr_t kNatGetPedMaxHealth      = 0x04BCD2C0ULL; // h -> i32
+constexpr uintptr_t kNatGetPedMoney          = 0x04BCD440ULL; // h -> u32
 constexpr uintptr_t kNatIsPedDeadOrDying     = 0x04BD0030ULL; // h, b -> b
 constexpr uintptr_t kNatSetBlockingNonTemp   = 0x04BD5CB0ULL; // h, b ->
+constexpr uintptr_t kNatSetPedMoney          = 0x04BDA140ULL; // h, i32 ->
 constexpr uintptr_t kNatTaskGoStraightToCoord = 0x044C5BE0ULL; // h + 80B packed ->
 constexpr uintptr_t kNatIsScreenFadedIn       = 0x03CD48C0ULL; // -> b
 constexpr uintptr_t kNatGetPauseStateFlags    = 0x03E86BE0ULL; // -> u32
+constexpr uintptr_t kNatClearPlayerWantedLevel = 0x03E83400ULL; // h ->
+constexpr uintptr_t kNatGetPlayerWantedLevel  = 0x03E885A0ULL; // h -> i32
 constexpr uintptr_t kNatSetGamePaused         = 0x03E906E0ULL; // b ->
+constexpr uintptr_t kNatSetPlayerWantedLevel  = 0x03E91DB0ULL; // h, i32 ->
 constexpr uintptr_t kNatSetClockTime         = 0x03CD69A0ULL; // i32, i32, i32, b ->
 constexpr uintptr_t kNatPauseClock           = 0x03CD53C0ULL; // b ->
 constexpr uintptr_t kNatSetWeatherType       = 0x03E920D0ULL; // u32, b, b, b, f32, b, b ->
+constexpr uintptr_t kNatCreateVehicle        = 0x04A80260ULL; // 0x60B struct + u64 + i32 -> u64
+constexpr uintptr_t kNatCreateObject         = 0x04C129C0ULL; // u64, v3, b, b, i32, b, b, i32, u64, i32 -> u64
+constexpr uintptr_t kNatGiveWeaponToPed      = 0x04A87F20ULL; // h + 0x30B struct + u64 + i32 -> u64
+constexpr uintptr_t kNatIsWeaponValid        = 0x04A8BA90ULL; // u32 -> b
+constexpr uintptr_t kNatRefillAmmoCurrentWeapon = 0x04A8CA20ULL; // h -> b
+constexpr uintptr_t kNatSetPedInfiniteAmmoAll = 0x04A90BD0ULL; // h, b ->
+constexpr uint32_t  kBlipStyleDebugPink      = 0x9A7FB0BFU;
 
 struct RageNativeCallCtx {
     uint64_t* args;
@@ -104,6 +119,85 @@ inline uint32_t JoaatLower(const char* s) {
     h ^= (h >> 11);
     h += (h << 15);
     return h;
+}
+
+inline uint64_t Rotl64(uint64_t x, int r) {
+    return (x << r) | (x >> (64 - r));
+}
+
+inline uint64_t Fmix64(uint64_t k) {
+    k ^= (k >> 33);
+    k *= 0xFF51AFD7ED558CCDULL;
+    k ^= (k >> 33);
+    k *= 0xC4CEB9FE1A85EC53ULL;
+    k ^= (k >> 33);
+    return k;
+}
+
+// Build 1.0.2.1 case-insensitive MurmurHash3_x64_128 (seed 0, A-Z->a-z, \->/, low 64 bits).
+inline uint64_t MurmurHash3_x64_128_Lo(const char* s) {
+    if (!s || !*s) return 0;
+    size_t len = std::strlen(s);
+    uint8_t stackBuf[256];
+    if (len > sizeof(stackBuf)) len = sizeof(stackBuf);
+    for (size_t i = 0; i < len; ++i) {
+        char c = s[i];
+        if (c >= 'A' && c <= 'Z') c = static_cast<char>(c + ('a' - 'A'));
+        else if (c == '\\') c = '/';
+        stackBuf[i] = static_cast<uint8_t>(c);
+    }
+
+    const size_t nblocks = len / 16;
+    uint64_t h1 = 0;
+    uint64_t h2 = 0;
+    constexpr uint64_t c1 = 0x87C37B91114253D5ULL;
+    constexpr uint64_t c2 = 0x4CF5AD432745937FULL;
+
+    for (size_t i = 0; i < nblocks; ++i) {
+        uint64_t k1 = 0;
+        uint64_t k2 = 0;
+        std::memcpy(&k1, stackBuf + i * 16, 8);
+        std::memcpy(&k2, stackBuf + i * 16 + 8, 8);
+
+        k1 *= c1; k1 = Rotl64(k1, 31); k1 *= c2; h1 ^= k1;
+        h1 = Rotl64(h1, 27); h1 += h2; h1 = h1 * 5ULL + 0x52DCE729ULL;
+
+        k2 *= c2; k2 = Rotl64(k2, 33); k2 *= c1; h2 ^= k2;
+        h2 = Rotl64(h2, 31); h2 += h1; h2 = h2 * 5ULL + 0x38495AB5ULL;
+    }
+
+    const uint8_t* tail = stackBuf + nblocks * 16;
+    uint64_t k1 = 0;
+    uint64_t k2 = 0;
+    switch (len & 15) {
+        case 15: k2 ^= static_cast<uint64_t>(tail[14]) << 48;
+        case 14: k2 ^= static_cast<uint64_t>(tail[13]) << 40;
+        case 13: k2 ^= static_cast<uint64_t>(tail[12]) << 32;
+        case 12: k2 ^= static_cast<uint64_t>(tail[11]) << 24;
+        case 11: k2 ^= static_cast<uint64_t>(tail[10]) << 16;
+        case 10: k2 ^= static_cast<uint64_t>(tail[9]) << 8;
+        case 9:  k2 ^= static_cast<uint64_t>(tail[8]);
+                 k2 *= c2; k2 = Rotl64(k2, 33); k2 *= c1; h2 ^= k2;
+        case 8:  k1 ^= static_cast<uint64_t>(tail[7]) << 56;
+        case 7:  k1 ^= static_cast<uint64_t>(tail[6]) << 48;
+        case 6:  k1 ^= static_cast<uint64_t>(tail[5]) << 40;
+        case 5:  k1 ^= static_cast<uint64_t>(tail[4]) << 32;
+        case 4:  k1 ^= static_cast<uint64_t>(tail[3]) << 24;
+        case 3:  k1 ^= static_cast<uint64_t>(tail[2]) << 16;
+        case 2:  k1 ^= static_cast<uint64_t>(tail[1]) << 8;
+        case 1:  k1 ^= static_cast<uint64_t>(tail[0]);
+                 k1 *= c1; k1 = Rotl64(k1, 31); k1 *= c2; h1 ^= k1;
+        default: break;
+    }
+
+    h1 ^= static_cast<uint64_t>(len);
+    h2 ^= static_cast<uint64_t>(len);
+    h1 += h2;
+    h2 += h1;
+    h1 = Fmix64(h1);
+    h2 = Fmix64(h2);
+    h1 += h2;
+    return h1;
 }
 
 inline void InvokeNative(uintptr_t base, uintptr_t rva, uint64_t* args, int32_t argCount, uint64_t* ret) {
@@ -691,6 +785,164 @@ inline void SetWeatherType(uintptr_t base, const char* serverWeather) {
         0ULL,
     };
     InvokeNative(base, kNatSetWeatherType, args, 7, nullptr);
+}
+
+inline bool IsModelInCdImage64(uintptr_t base, uint64_t modelHash64) {
+    if (!base || modelHash64 == 0) return false;
+    uint64_t args[2] = {modelHash64, 0ULL};
+    uint64_t ret[4]{};
+    InvokeNative(base, kNatIsModelInCdImage, args, 1, ret);
+    return (ret[0] & 0xFFFFFFFFULL) != 0;
+}
+
+inline int32_t BlipAddForEntity(uintptr_t base, uint32_t styleHash, NativeHandle entity) {
+    if (!base || !entity.IsValid()) return 0;
+    uint64_t args[8] = {
+        static_cast<uint64_t>(styleHash),
+        entity.lo,
+        entity.hi,
+        0ULL,
+        0ULL,
+        0ULL,
+        0ULL,
+        0ULL,
+    };
+    uint64_t ret[4]{};
+    InvokeNative(base, kNatBlipAddForEntity, args, 8, ret);
+    return static_cast<int32_t>(ret[0] & 0xFFFFFFFFULL);
+}
+
+inline void RemoveBlip(uintptr_t base, int32_t& blipHandle) {
+    if (!base || blipHandle == 0) return;
+    int32_t localBlip = blipHandle;
+    uint64_t args[2] = {reinterpret_cast<uint64_t>(&localBlip), 0ULL};
+    InvokeNative(base, kNatRemoveBlip, args, 1, nullptr);
+    blipHandle = 0;
+}
+
+inline uint32_t GetPedMoney(uintptr_t base, NativeHandle ped) {
+    if (!base || !ped.IsValid()) return 0;
+    uint64_t args[2] = {ped.lo, ped.hi};
+    uint64_t ret[4]{};
+    InvokeNative(base, kNatGetPedMoney, args, 2, ret);
+    return static_cast<uint32_t>(ret[0] & 0xFFFFFFFFULL);
+}
+
+inline void SetPedMoney(uintptr_t base, NativeHandle ped, int32_t amount) {
+    if (!base || !ped.IsValid()) return;
+    uint64_t args[3] = {ped.lo, ped.hi, static_cast<uint64_t>(static_cast<uint32_t>(amount))};
+    InvokeNative(base, kNatSetPedMoney, args, 3, nullptr);
+}
+
+inline int32_t GetPlayerWantedLevel(uintptr_t base, NativeHandle ped) {
+    if (!base || !ped.IsValid()) return 0;
+    uint64_t args[2] = {ped.lo, ped.hi};
+    uint64_t ret[4]{};
+    InvokeNative(base, kNatGetPlayerWantedLevel, args, 2, ret);
+    return static_cast<int32_t>(ret[0] & 0xFFFFFFFFULL);
+}
+
+inline void SetPlayerWantedLevel(uintptr_t base, NativeHandle ped, int32_t level) {
+    if (!base || !ped.IsValid()) return;
+    uint64_t args[3] = {ped.lo, ped.hi, static_cast<uint64_t>(static_cast<uint32_t>(level))};
+    InvokeNative(base, kNatSetPlayerWantedLevel, args, 3, nullptr);
+}
+
+inline void ClearPlayerWantedLevel(uintptr_t base, NativeHandle ped) {
+    if (!base || !ped.IsValid()) return;
+    uint64_t args[2] = {ped.lo, ped.hi};
+    InvokeNative(base, kNatClearPlayerWantedLevel, args, 2, nullptr);
+}
+
+inline bool IsWeaponValid(uintptr_t base, uint32_t weaponHash) {
+    if (!base || weaponHash == 0) return false;
+    uint64_t args[2] = {static_cast<uint64_t>(weaponHash), 0ULL};
+    uint64_t ret[4]{};
+    InvokeNative(base, kNatIsWeaponValid, args, 1, ret);
+    return (ret[0] & 0xFFFFFFFFULL) != 0;
+}
+
+inline bool RefillAmmoCurrentWeapon(uintptr_t base, NativeHandle ped) {
+    if (!base || !ped.IsValid()) return false;
+    uint64_t args[2] = {ped.lo, ped.hi};
+    uint64_t ret[4]{};
+    InvokeNative(base, kNatRefillAmmoCurrentWeapon, args, 2, ret);
+    return (ret[0] & 0xFFFFFFFFULL) != 0;
+}
+
+inline void SetPedInfiniteAmmoAll(uintptr_t base, NativeHandle ped, bool toggle) {
+    if (!base || !ped.IsValid()) return;
+    uint64_t args[3] = {ped.lo, ped.hi, toggle ? 1ULL : 0ULL};
+    InvokeNative(base, kNatSetPedInfiniteAmmoAll, args, 3, nullptr);
+}
+
+inline uint64_t CreateVehicleAsync(
+    uintptr_t base,
+    uint64_t modelHash64,
+    float x,
+    float y,
+    float z,
+    float headingRad,
+    int32_t taskTypeId) {
+    if (!base || modelHash64 == 0 || taskTypeId < 0) return 0;
+    uint64_t args[14]{};
+    args[0] = modelHash64;
+    args[4] = static_cast<uint64_t>(FloatToU32(x)) | (static_cast<uint64_t>(FloatToU32(y)) << 32);
+    args[5] = static_cast<uint64_t>(FloatToU32(z));
+    args[6] = static_cast<uint64_t>(FloatToU32(headingRad));
+    args[12] = 0ULL;
+    args[13] = static_cast<uint64_t>(static_cast<uint32_t>(taskTypeId));
+    uint64_t ret[4]{};
+    InvokeNativeWithScriptHeapLock(base, kNatCreateVehicle, args, 14, ret);
+    return ret[0];
+}
+
+inline uint64_t CreateObjectAsync(
+    uintptr_t base,
+    uint64_t modelHash64,
+    float x,
+    float y,
+    float z,
+    int32_t taskTypeId) {
+    if (!base || modelHash64 == 0 || taskTypeId < 0) return 0;
+    uint64_t args[11] = {
+        modelHash64,
+        static_cast<uint64_t>(FloatToU32(x)) | (static_cast<uint64_t>(FloatToU32(y)) << 32),
+        static_cast<uint64_t>(FloatToU32(z)),
+        0ULL,  // isNetwork
+        1ULL,  // bScriptHostObj
+        0ULL,
+        1ULL,  // dynamic
+        0ULL,
+        0ULL,
+        0ULL,
+        static_cast<uint64_t>(static_cast<uint32_t>(taskTypeId)),
+    };
+    uint64_t ret[4]{};
+    InvokeNativeWithScriptHeapLock(base, kNatCreateObject, args, 11, ret);
+    return ret[0];
+}
+
+inline uint64_t GiveWeaponToPedAsync(
+    uintptr_t base,
+    NativeHandle ped,
+    uint32_t weaponHash,
+    int32_t ammoCount,
+    int32_t taskTypeId) {
+    if (!base || !ped.IsValid() || weaponHash == 0 || taskTypeId < 0) return 0;
+    uint64_t args[10]{};
+    args[0] = ped.lo;
+    args[1] = ped.hi;
+    // 48B GiveWeaponParams at args[2..7]:
+    // +0x10 (args[4] lo32): weaponHash, +0x18/+0x1C (args[5]): mode=0 | ammoCount, +0x20 (args[6] lo32): equip=1
+    args[4] = static_cast<uint64_t>(weaponHash);
+    args[5] = (static_cast<uint64_t>(static_cast<uint32_t>(ammoCount)) << 32);
+    args[6] = 1ULL;
+    args[8] = 0ULL;
+    args[9] = static_cast<uint64_t>(static_cast<uint32_t>(taskTypeId));
+    uint64_t ret[4]{};
+    InvokeNativeWithScriptHeapLock(base, kNatGiveWeaponToPed, args, 10, ret);
+    return ret[0];
 }
 
 }  // namespace scarlett::abi

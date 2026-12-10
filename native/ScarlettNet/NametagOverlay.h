@@ -34,6 +34,12 @@ public:
 
     void Start() {
         if (running_.exchange(true)) return;
+        {
+            std::lock_guard<std::mutex> lock(mu_);
+            startMs_ = GetTickCount64();
+            loggedFirstRender_ = false;
+            loggedNoHwnd_ = false;
+        }
         thread_ = CreateThread(nullptr, 0, ThreadEntry, this, 0, &threadId_);
         if (!thread_) {
             running_.store(false);
@@ -43,6 +49,20 @@ public:
     void Update(std::vector<NametagItem> items) {
         std::lock_guard<std::mutex> lock(mu_);
         items_ = std::move(items);
+    }
+
+    void ShowToast(const std::string& text, ULONGLONG durationMs = 4500) {
+        if (text.empty()) return;
+        std::lock_guard<std::mutex> lock(mu_);
+        toastText_ = text;
+        toastExpiryMs_ = GetTickCount64() + durationMs;
+    }
+
+    void DrainLogs(std::vector<std::string>& out) {
+        std::lock_guard<std::mutex> lock(mu_);
+        if (pendingLogs_.empty()) return;
+        out.insert(out.end(), pendingLogs_.begin(), pendingLogs_.end());
+        pendingLogs_.clear();
     }
 
     void Stop() {
@@ -268,6 +288,65 @@ private:
             uint8_t hb = (pct > 0.5f) ? 153 : ((pct > 0.25f) ? 36 : 78);
             FillRect(dibBits_, dibW_, dibW_, dibH_, barX, barY, fillW, 4, PremulBgra(hr, hg, hb, 245));
         }
+
+        // Small downward pointer triangle anchored under the pill
+        int triCx = x0 + pillW / 2;
+        int triY0 = y0 + pillH;
+        uint32_t triColor = PremulBgra(brR, brG, brB, item.dead ? 150 : 210);
+        for (int row = 0; row < 5; ++row) {
+            int py = triY0 + row;
+            if (py < 0 || py >= dibH_) break;
+            int halfW = 4 - row;
+            for (int dx = -halfW; dx <= halfW; ++dx) {
+                int px = triCx + dx;
+                if (px >= 0 && px < dibW_) {
+                    dibBits_[py * dibW_ + px] = triColor;
+                }
+            }
+        }
+    }
+
+    void DrawToastBanner(const std::string& toastText) {
+        if (!dibBits_ || !scratchBits_ || toastText.empty()) return;
+        std::wstring wText = Utf8ToWide(toastText.c_str());
+        if (wText.empty()) return;
+
+        RECT calc{0, 0, kScratchW - 4, kScratchH};
+        DrawTextW(scratchDc_, wText.c_str(), static_cast<int>(wText.size()), &calc, DT_CALCRECT | DT_SINGLELINE | DT_NOPREFIX);
+        int textW = (std::min)(static_cast<int>(calc.right), kScratchW - 4);
+        int textH = (std::min)(static_cast<int>(calc.bottom), kScratchH - 2);
+        if (textW <= 0) return;
+
+        std::memset(scratchBits_, 0, static_cast<size_t>(kScratchW) * kScratchH * sizeof(uint32_t));
+        RECT drawRc{0, 0, textW + 2, textH + 2};
+        DrawTextW(scratchDc_, wText.c_str(), static_cast<int>(wText.size()), &drawRc, DT_SINGLELINE | DT_NOPREFIX);
+
+        int pillW = (std::min)(dibW_ - 32, (std::max)(160, textW + 28));
+        int pillH = 28;
+        int x0 = (dibW_ - pillW) / 2;
+        int y0 = 26;
+        FillRoundedPill(
+            dibBits_, dibW_, dibW_, dibH_,
+            x0, y0, pillW, pillH, 7,
+            20, 14, 20, 225,
+            226, 59, 78, 225,
+            true);
+
+        int txStart = x0 + (pillW - textW) / 2 + 2;
+        int tyStart = y0 + (pillH - textH) / 2;
+        for (int sy = 0; sy < textH; ++sy) {
+            int dstY = tyStart + sy;
+            if (dstY < 0 || dstY >= dibH_) continue;
+            for (int sx = 0; sx < textW; ++sx) {
+                int dstX = txStart + sx;
+                if (dstX < 0 || dstX >= dibW_) continue;
+                uint32_t px = scratchBits_[sy * kScratchW + sx];
+                uint8_t cov = static_cast<uint8_t>((std::max)({(px >> 16) & 0xFFU, (px >> 8) & 0xFFU, px & 0xFFU}));
+                if (cov > 12) {
+                    BlendPixel(dibBits_[dstY * dibW_ + dstX], 252, 248, 250, cov);
+                }
+            }
+        }
     }
 
     void RenderFrame() {
@@ -275,13 +354,32 @@ private:
         GameWindowSearch search{GetCurrentProcessId(), hwnd_, nullptr, 0};
         EnumWindows(EnumGameWndProc, reinterpret_cast<LPARAM>(&search));
 
+        ULONGLONG now = GetTickCount64();
         std::vector<NametagItem> snapshot;
+        std::string activeToast;
+        bool shouldLogNoHwnd = false;
         {
             std::lock_guard<std::mutex> lock(mu_);
             snapshot = items_;
+            if (!toastText_.empty() && now < toastExpiryMs_) {
+                activeToast = toastText_;
+            }
+            if (!search.best && !loggedNoHwnd_ && startMs_ != 0 && (now - startMs_) >= 3000) {
+                loggedNoHwnd_ = true;
+                shouldLogNoHwnd = true;
+            }
+        }
+        if (shouldLogNoHwnd) {
+            std::lock_guard<std::mutex> lock(mu_);
+            pendingLogs_.push_back("NametagOverlay: game window handle not found after 3s");
         }
 
-        if (!search.best || GetForegroundWindow() != search.best || snapshot.empty()) {
+        HWND fg = GetForegroundWindow();
+        DWORD fgPid = 0;
+        if (fg) GetWindowThreadProcessId(fg, &fgPid);
+        bool gameActive = (search.best != nullptr) && ((fg == search.best) || (fgPid == GetCurrentProcessId()));
+
+        if (!search.best || !gameActive || (snapshot.empty() && activeToast.empty())) {
             if (IsWindowVisible(hwnd_)) ShowWindow(hwnd_, SW_HIDE);
             return;
         }
@@ -300,13 +398,51 @@ private:
         for (const auto& item : snapshot) {
             DrawSingleTag(item);
         }
+        if (!activeToast.empty()) {
+            DrawToastBanner(activeToast);
+        }
 
-        SetWindowPos(hwnd_, HWND_TOPMOST, origin.x, origin.y, w, h, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+        if (!IsWindowVisible(hwnd_)) {
+            ShowWindow(hwnd_, SW_SHOWNOACTIVATE);
+        }
         SIZE size{w, h};
         POINT srcPt{0, 0};
         POINT dstPt{origin.x, origin.y};
         BLENDFUNCTION blend{AC_SRC_OVER, 0, 255, AC_SRC_ALPHA};
-        UpdateLayeredWindow(hwnd_, nullptr, &dstPt, &size, memDc_, &srcPt, 0, &blend, ULW_ALPHA);
+        HDC screenDc = GetDC(nullptr);
+        BOOL ulwOk = UpdateLayeredWindow(hwnd_, screenDc, &dstPt, &size, memDc_, &srcPt, 0, &blend, ULW_ALPHA);
+        DWORD ulwErr = ulwOk ? 0 : GetLastError();
+        ReleaseDC(nullptr, screenDc);
+        SetWindowPos(hwnd_, HWND_TOPMOST, origin.x, origin.y, w, h, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+
+        bool logFirst = false;
+        {
+            std::lock_guard<std::mutex> lock(mu_);
+            if (!loggedFirstRender_) {
+                loggedFirstRender_ = true;
+                logFirst = true;
+            }
+        }
+        if (logFirst) {
+            char diag[256];
+            std::snprintf(
+                diag,
+                sizeof(diag),
+                "NametagOverlay: gameHwnd=0x%p fg=0x%p samePid=%d rect=%dx%d@(%d,%d) tags=%zu toast=%d ulwOk=%d err=%lu",
+                search.best,
+                fg,
+                (fgPid == GetCurrentProcessId()) ? 1 : 0,
+                w,
+                h,
+                origin.x,
+                origin.y,
+                snapshot.size(),
+                activeToast.empty() ? 0 : 1,
+                ulwOk ? 1 : 0,
+                static_cast<unsigned long>(ulwErr));
+            std::lock_guard<std::mutex> lock(mu_);
+            pendingLogs_.push_back(diag);
+        }
     }
 
     void RunLoop() {
@@ -372,11 +508,17 @@ private:
         UnregisterClassW(kWndClass, hInst);
     }
 
-    static constexpr int kScratchW = 340;
+    static constexpr int kScratchW = 540;
     static constexpr int kScratchH = 32;
 
     std::mutex mu_;
     std::vector<NametagItem> items_;
+    std::string toastText_;
+    ULONGLONG toastExpiryMs_ = 0;
+    ULONGLONG startMs_ = 0;
+    bool loggedFirstRender_ = false;
+    bool loggedNoHwnd_ = false;
+    std::vector<std::string> pendingLogs_;
     std::atomic<bool> running_{false};
     HANDLE thread_ = nullptr;
     DWORD threadId_ = 0;

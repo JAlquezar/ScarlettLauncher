@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Clean-room 3D remote peer ped lifecycle manager for ScarlettNet.asi v2.2.
+// Clean-room 3D remote peer ped lifecycle manager for ScarlettNet.asi v2.3.
 #pragma once
 
 #include "GameAbi.h"
@@ -30,9 +30,13 @@ struct RemotePeer {
     float targetY = 0.0f;
     float targetZ = 0.0f;
     float targetHeadingRad = 0.0f;
+    float velX = 0.0f;
+    float velY = 0.0f;
+    float velZ = 0.0f;
     uint64_t vehModel = 0;
     uint64_t requestedModel64 = 0;
     uint64_t activeModel64 = 0;
+    int32_t wantedLevel = 0;
     ULONGLONG lastPacketMs = 0;
 
     SpawnStage stage = SpawnStage::Idle;
@@ -45,10 +49,13 @@ struct RemotePeer {
     ULONGLONG lastTaskMs = 0;
     ULONGLONG nextRetryMs = 0;
     ULONGLONG lastDiagLogMs = 0;
+    ULONGLONG lastW2sDiagMs = 0;
+    int w2sDiagCount = 0;
     float lastTaskTargetX = 0.0f;
     float lastTaskTargetY = 0.0f;
     float lastTaskTargetZ = 0.0f;
     int32_t cachedMaxHealth = 200;
+    int32_t blipHandle = 0;
     scarlett::abi::NativeHandle ped{};
 };
 
@@ -67,7 +74,8 @@ public:
         uint64_t vehModel,
         ULONGLONG nowMs,
         uint64_t pedModel64 = 0,
-        const std::string& displayName = "") {
+        const std::string& displayName = "",
+        int32_t wantedLevel = 0) {
         if (peerId.empty() || !std::isfinite(x) || !std::isfinite(y) || !std::isfinite(z)) {
             return;
         }
@@ -86,6 +94,7 @@ public:
             peer.targetHeadingRad = std::isfinite(headingRad) ? headingRad : 0.0f;
             peer.vehModel = vehModel;
             peer.requestedModel64 = pedModel64;
+            peer.wantedLevel = (std::max)(0, (std::min)(5, wantedLevel));
             peer.lastPacketMs = nowMs;
             peers_.emplace(peerId, peer);
             char syncLog[224];
@@ -108,12 +117,61 @@ public:
         if (pedModel64 != 0) {
             existing.requestedModel64 = pedModel64;
         }
+        if (nowMs > existing.lastPacketMs) {
+            float dt = static_cast<float>(nowMs - existing.lastPacketMs) / 1000.0f;
+            if (dt >= 0.015f && dt <= 1.0f) {
+                float vx = (x - existing.targetX) / dt;
+                float vy = (y - existing.targetY) / dt;
+                float vz = (z - existing.targetZ) / dt;
+                float spd = std::sqrt(vx * vx + vy * vy);
+                if (spd > 12.0f && spd > 0.001f) {
+                    float scale = 12.0f / spd;
+                    vx *= scale;
+                    vy *= scale;
+                }
+                existing.velX = existing.velX * 0.55f + vx * 0.45f;
+                existing.velY = existing.velY * 0.55f + vy * 0.45f;
+                existing.velZ = existing.velZ * 0.55f + vz * 0.45f;
+            } else if (dt > 1.0f) {
+                existing.velX = 0.0f;
+                existing.velY = 0.0f;
+                existing.velZ = 0.0f;
+            }
+        }
+        existing.wantedLevel = (std::max)(0, (std::min)(5, wantedLevel));
         existing.targetX = x;
         existing.targetY = y;
         existing.targetZ = z;
         existing.targetHeadingRad = std::isfinite(headingRad) ? headingRad : existing.targetHeadingRad;
         existing.vehModel = vehModel;
         existing.lastPacketMs = nowMs;
+    }
+
+    int32_t GetMaxRemoteWantedLevel(std::string& outSourceName) {
+        std::lock_guard<std::mutex> lock(mu_);
+        int32_t bestNonBot = 0;
+        std::string bestNonBotName;
+        int32_t bestAny = 0;
+        std::string bestAnyName;
+        for (const auto& kv : peers_) {
+            int32_t w = kv.second.wantedLevel;
+            if (w <= 0) continue;
+            bool isBot = (kv.first.rfind("scarlett-bot", 0) == 0);
+            if (!isBot && w > bestNonBot) {
+                bestNonBot = w;
+                bestNonBotName = kv.second.displayName;
+            }
+            if (w > bestAny) {
+                bestAny = w;
+                bestAnyName = kv.second.displayName;
+            }
+        }
+        if (bestNonBot > 0) {
+            outSourceName = bestNonBotName;
+            return bestNonBot;
+        }
+        outSourceName = bestAnyName;
+        return bestAny;
     }
 
     bool HasPendingSpawns() {
@@ -139,6 +197,9 @@ public:
         for (auto it = peers_.begin(); it != peers_.end();) {
             RemotePeer& peer = it->second;
             if (nowMs - peer.lastPacketMs > kPeerTimeoutMs) {
+                if (peer.blipHandle != 0) {
+                    scarlett::abi::RemoveBlip(base, peer.blipHandle);
+                }
                 if (peer.ped.IsValid()) {
                     scarlett::abi::SafeDeletePed(base, peer.ped);
                 }
@@ -155,6 +216,9 @@ public:
     void CleanupAll(uintptr_t base) {
         std::lock_guard<std::mutex> lock(mu_);
         for (auto& kv : peers_) {
+            if (kv.second.blipHandle != 0) {
+                scarlett::abi::RemoveBlip(base, kv.second.blipHandle);
+            }
             if (kv.second.ped.IsValid()) {
                 scarlett::abi::SafeDeletePed(base, kv.second.ped);
             }
@@ -224,22 +288,26 @@ private:
         peer.asyncTaskPtr = 0;
         peer.stage = SpawnStage::Active;
         peer.lastTaskMs = 0;
+        peer.w2sDiagCount = 0;
+        peer.lastW2sDiagMs = 0;
         peer.lastTaskTargetX = 0.0f;
         peer.lastTaskTargetY = 0.0f;
         peer.lastTaskTargetZ = 0.0f;
+        peer.blipHandle = scarlett::abi::BlipAddForEntity(base, scarlett::abi::kBlipStyleDebugPink, candidate);
 
-        char spawnBuf[256];
+        char spawnBuf[280];
         std::snprintf(
             spawnBuf,
             sizeof(spawnBuf),
-            "Spawned 3D ped for %s (via %s, handle=0x%llX:0x%llX, model=0x%llX, hp=%d/%d)",
+            "Spawned 3D ped for %s (via %s, handle=0x%llX:0x%llX, model=0x%llX, hp=%d/%d, blip=%d)",
             peer.displayName.c_str(),
             viaMethod,
             static_cast<unsigned long long>(candidate.lo),
             static_cast<unsigned long long>(candidate.hi),
             static_cast<unsigned long long>(peer.activeModel64),
             hp,
-            peer.cachedMaxHealth);
+            peer.cachedMaxHealth,
+            peer.blipHandle);
         pendingLogs_.push_back(spawnBuf);
     }
 
@@ -429,6 +497,9 @@ private:
 
         if (peer.stage == SpawnStage::DeadRespawnWait) {
             if (!scarlett::abi::DoesEntityExist(base, peer.ped) || (nowMs - peer.deadSinceMs >= 4000)) {
+                if (peer.blipHandle != 0) {
+                    scarlett::abi::RemoveBlip(base, peer.blipHandle);
+                }
                 if (peer.ped.IsValid()) {
                     scarlett::abi::SafeDeletePed(base, peer.ped);
                 }
@@ -453,6 +524,9 @@ private:
 
         // SpawnStage::Active
         if (!scarlett::abi::DoesEntityExist(base, peer.ped)) {
+            if (peer.blipHandle != 0) {
+                scarlett::abi::RemoveBlip(base, peer.blipHandle);
+            }
             peer.ped = scarlett::abi::NativeHandle{};
             peer.stage = SpawnStage::Idle;
             peer.nextRetryMs = nowMs + 1000;
@@ -475,7 +549,23 @@ private:
         if (distToLocal <= 80.0f) {
             float sx = 0.0f;
             float sy = 0.0f;
-            if (scarlett::abi::GetScreenCoordFromWorldCoord(base, cur.x, cur.y, cur.z + 1.05f, sx, sy)) {
+            bool w2sOk = scarlett::abi::GetScreenCoordFromWorldCoord(base, cur.x, cur.y, cur.z + 1.05f, sx, sy);
+            if (peer.w2sDiagCount < 2 && (nowMs - peer.lastW2sDiagMs >= 3000)) {
+                peer.lastW2sDiagMs = nowMs;
+                ++peer.w2sDiagCount;
+                char w2sBuf[192];
+                std::snprintf(
+                    w2sBuf,
+                    sizeof(w2sBuf),
+                    "W2S check for %s: ok=%d sx=%.3f sy=%.3f dist=%.1fm",
+                    peer.displayName.c_str(),
+                    w2sOk ? 1 : 0,
+                    sx,
+                    sy,
+                    distToLocal);
+                pendingLogs_.push_back(w2sBuf);
+            }
+            if (w2sOk) {
                 float maxHp = static_cast<float>((std::max)(1, peer.cachedMaxHealth));
                 float hpPct = (std::max)(0.0f, (std::min)(1.0f, static_cast<float>(hp) / maxHp));
                 outNametags.push_back(scarlett::ui::NametagItem{peer.displayName, sx, sy, distToLocal, hpPct, false});
@@ -488,7 +578,7 @@ private:
         float dist2d = std::sqrt(dx * dx + dy * dy);
         float dist3d = std::sqrt(dx * dx + dy * dy + dz * dz);
 
-        if (dist3d > 12.0f || std::fabs(dz) > 4.0f) {
+        if (dist3d > 15.0f || std::fabs(dz) > 5.0f) {
             scarlett::abi::SetEntityCoordsNoOffset(base, peer.ped, peer.targetX, peer.targetY, peer.targetZ);
             scarlett::abi::SetEntityHeading(base, peer.ped, peer.targetHeadingRad);
             peer.lastTaskMs = nowMs;
@@ -499,24 +589,28 @@ private:
         }
 
         if (dist2d >= 0.45f) {
-            float tdx = peer.targetX - peer.lastTaskTargetX;
-            float tdy = peer.targetY - peer.lastTaskTargetY;
+            float goalX = peer.targetX + peer.velX * 0.30f;
+            float goalY = peer.targetY + peer.velY * 0.30f;
+            float goalZ = peer.targetZ;
+            float tdx = goalX - peer.lastTaskTargetX;
+            float tdy = goalY - peer.lastTaskTargetY;
             float targetMoved = std::sqrt(tdx * tdx + tdy * tdy);
-            if (targetMoved >= 0.5f || (nowMs - peer.lastTaskMs >= 750)) {
-                float speed = (dist2d > 3.5f) ? 2.5f : 1.35f;
+            if (targetMoved >= 0.85f || (nowMs - peer.lastTaskMs >= 900)) {
+                float speed = (dist2d < 1.8f) ? 1.0f : ((dist2d < 4.5f) ? 1.85f : 2.8f);
                 scarlett::abi::TaskGoStraightToCoord(
-                    base, peer.ped, peer.targetX, peer.targetY, peer.targetZ, speed, 2000, peer.targetHeadingRad);
+                    base, peer.ped, goalX, goalY, goalZ, speed, 3000, peer.targetHeadingRad);
                 peer.lastTaskMs = nowMs;
-                peer.lastTaskTargetX = peer.targetX;
-                peer.lastTaskTargetY = peer.targetY;
-                peer.lastTaskTargetZ = peer.targetZ;
-            }
-            if (dist3d > 2.2f) {
-                scarlett::abi::SetEntityCoordsNoOffset(
-                    base, peer.ped, cur.x + dx * 0.35f, cur.y + dy * 0.35f, cur.z + dz * 0.35f);
+                peer.lastTaskTargetX = goalX;
+                peer.lastTaskTargetY = goalY;
+                peer.lastTaskTargetZ = goalZ;
             }
         } else {
-            scarlett::abi::SetEntityHeading(base, peer.ped, peer.targetHeadingRad);
+            float curHdg = scarlett::abi::GetEntityHeading(base, peer.ped);
+            float diff = std::fabs(peer.targetHeadingRad - curHdg);
+            if (diff > 3.14159265f) diff = 6.2831853f - diff;
+            if (diff > 0.15f) {
+                scarlett::abi::SetEntityHeading(base, peer.ped, peer.targetHeadingRad);
+            }
         }
     }
 

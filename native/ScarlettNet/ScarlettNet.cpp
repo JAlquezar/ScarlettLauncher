@@ -14,6 +14,8 @@
 #include "TickHook.h"
 
 #include <atomic>
+#include <cctype>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -49,6 +51,7 @@ struct LocalSnapshot {
     float heading = 0.0f;
     uint64_t vehicleModel = 0;
     uint64_t pedModel = 0;
+    int32_t wantedLevel = 0;
 };
 
 struct PendingWorldEnv {
@@ -59,11 +62,36 @@ struct PendingWorldEnv {
     int timeScale = 1;
 };
 
-struct PendingTeleport {
-    bool dirty = false;
+enum class CmdKind {
+    Teleport,
+    SetMoney,
+    GiveItem,
+    SpawnEntity,
+    Wanted,
+};
+
+struct PendingAdminCmd {
+    CmdKind kind = CmdKind::Teleport;
     float x = 0.0f;
     float y = 0.0f;
     float z = 0.0f;
+    int32_t intVal = 0;
+    std::string textVal;
+    std::string subVal;
+};
+
+struct PendingModelSpawn {
+    bool active = false;
+    std::string name;
+    uint64_t modelHash = 0;
+    float x = 0.0f;
+    float y = 0.0f;
+    float z = 0.0f;
+    float heading = 0.0f;
+    ULONGLONG startMs = 0;
+    uint64_t asyncTaskPtr = 0;
+    bool isVehicle = false;
+    bool triedObjectFallback = false;
 };
 
 HMODULE g_module = nullptr;
@@ -77,6 +105,7 @@ std::atomic<bool> g_loggedFirstTick{false};
 std::atomic<bool> g_gameplayReady{false};
 std::atomic<bool> g_loggedGameplayReady{false};
 std::atomic<bool> g_loggedFirstSync{false};
+std::atomic<bool> g_loggedWelcomeToast{false};
 std::atomic<uintptr_t> g_gameBase{0};
 std::atomic<uintptr_t> g_pedTaskProgram{0};
 std::atomic<uintptr_t> g_lastScannedProgram{0};
@@ -86,6 +115,7 @@ std::atomic<bool> g_loggedPedTaskDiag{false};
 std::atomic<ULONGLONG> g_lastTickSampleMs{0};
 std::atomic<ULONGLONG> g_gameplayStableSinceMs{0};
 std::atomic<ULONGLONG> g_lastMatchingProgMs{0};
+std::atomic<ULONGLONG> g_lastWantedSyncMs{0};
 
 scarlett::hook::ScriptTickHook g_tickHook;
 scarlett::peers::RemotePeerManager g_remotePeers;
@@ -96,11 +126,14 @@ std::string g_lastStatus = "ScarlettNet idle";
 
 std::mutex g_stateMutex;
 std::string g_localPlayerId;
+std::string g_cachedServerName;
 std::string g_pedTaskLogMsg;
 scarlett::abi::PedTaskTypeInfo g_lastScanDiag{};
 LocalSnapshot g_localState{};
 PendingWorldEnv g_pendingEnv{};
-PendingTeleport g_pendingTp{};
+std::vector<PendingAdminCmd> g_pendingCmds;
+std::vector<std::string> g_pendingTickLogs;
+PendingModelSpawn g_activeSpawn{};
 
 std::wstring GetModuleDirectory() {
     wchar_t path[MAX_PATH] = {};
@@ -296,6 +329,341 @@ bool HttpGetUrl(const std::string& fullUrl, DWORD& outStatus, std::string& outBo
     return ok;
 }
 
+std::string TrimCopy(const std::string& s) {
+    size_t a = 0;
+    while (a < s.size() && (s[a] == ' ' || s[a] == '\t' || s[a] == '\r' || s[a] == '\n')) ++a;
+    size_t b = s.size();
+    while (b > a && (s[b - 1] == ' ' || s[b - 1] == '\t' || s[b - 1] == '\r' || s[b - 1] == '\n')) --b;
+    return s.substr(a, b - a);
+}
+
+std::string ToLowerCopy(const std::string& s) {
+    std::string out = s;
+    for (char& c : out) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    return out;
+}
+
+std::string ToUpperCopy(const std::string& s) {
+    std::string out = s;
+    for (char& c : out) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+    return out;
+}
+
+std::string ResolveWeaponCandidateName(const std::string& raw) {
+    std::string norm = ToLowerCopy(TrimCopy(raw));
+    for (char& c : norm) {
+        if (c == ' ' || c == '-') c = '_';
+    }
+    if (norm == "pistol" || norm == "pistola") return "WEAPON_PISTOL";
+    if (norm == "combatpistol" || norm == "combat_pistol") return "WEAPON_COMBATPISTOL";
+    if (norm == "appistol" || norm == "ap_pistol") return "WEAPON_APPISTOL";
+    if (norm == "carbine" || norm == "carabina" || norm == "m4") return "WEAPON_CARBINERIFLE";
+    if (norm == "rifle" || norm == "ak" || norm == "ak47" || norm == "assault_rifle") return "WEAPON_ASSAULTRIFLE";
+    if (norm == "shotgun" || norm == "escopeta" || norm == "pump") return "WEAPON_PUMPSHOTGUN";
+    if (norm == "smg" || norm == "mp5") return "WEAPON_SMG";
+    if (norm == "microsmg" || norm == "uzi") return "WEAPON_MICROSMG";
+    if (norm == "sniper" || norm == "francotirador") return "WEAPON_SNIPERRIFLE";
+    if (norm == "rpg" || norm == "bazooka") return "WEAPON_RPG";
+    if (norm == "minigun") return "WEAPON_MINIGUN";
+    if (norm == "knife" || norm == "cuchillo") return "WEAPON_KNIFE";
+    if (norm == "bat" || norm == "bate") return "WEAPON_BAT";
+    if (norm.rfind("weapon_", 0) == 0) return ToUpperCopy(norm);
+    return "WEAPON_" + ToUpperCopy(norm);
+}
+
+uint64_t ResolveModelHash64(const std::string& rawName) {
+    std::string name = TrimCopy(rawName);
+    if (name.empty()) return 0;
+    if (name.rfind("0x", 0) == 0 || name.rfind("0X", 0) == 0) {
+        return std::strtoull(name.c_str(), nullptr, 16);
+    }
+    return scarlett::abi::MurmurHash3_x64_128_Lo(name.c_str());
+}
+
+void StartModelSpawn(
+    uintptr_t base,
+    const std::string& name,
+    const scarlett::abi::Vec3& playerPos,
+    float playerHeadingRad,
+    ULONGLONG now,
+    std::vector<std::string>& tickLogs) {
+    uint64_t hash = ResolveModelHash64(name);
+    if (hash == 0 || !scarlett::abi::IsModelInCdImage64(base, hash)) {
+        char buf[224];
+        std::snprintf(
+            buf,
+            sizeof(buf),
+            "Spawn failed: model '%s' (0x%llX) not in CDIMAGE",
+            name.c_str(),
+            static_cast<unsigned long long>(hash));
+        tickLogs.push_back(buf);
+        g_nametagOverlay.ShowToast("Model not found: " + name, 4000);
+        return;
+    }
+
+    float spawnX = playerPos.x - std::sin(playerHeadingRad) * 4.5f;
+    float spawnY = playerPos.y + std::cos(playerHeadingRad) * 4.5f;
+    float spawnZ = playerPos.z + 0.3f;
+
+    g_activeSpawn = PendingModelSpawn{};
+    g_activeSpawn.active = true;
+    g_activeSpawn.name = name;
+    g_activeSpawn.modelHash = hash;
+    g_activeSpawn.x = spawnX;
+    g_activeSpawn.y = spawnY;
+    g_activeSpawn.z = spawnZ;
+    g_activeSpawn.heading = playerHeadingRad;
+    g_activeSpawn.startMs = now;
+    scarlett::abi::RequestModel64(base, hash);
+
+    char qBuf[224];
+    std::snprintf(
+        qBuf,
+        sizeof(qBuf),
+        "Queued spawn '%s' (model=0x%llX) at (%.1f, %.1f, %.1f)",
+        name.c_str(),
+        static_cast<unsigned long long>(hash),
+        spawnX,
+        spawnY,
+        spawnZ);
+    tickLogs.push_back(qBuf);
+}
+
+void TickPendingModelSpawn(
+    uintptr_t base,
+    int32_t activePedTaskTypeId,
+    ULONGLONG now,
+    std::vector<std::string>& tickLogs) {
+    if (!g_activeSpawn.active) return;
+
+    if (g_activeSpawn.asyncTaskPtr == 0) {
+        if (now - g_activeSpawn.startMs > 6000) {
+            tickLogs.push_back("Spawn timeout waiting for model: " + g_activeSpawn.name);
+            g_nametagOverlay.ShowToast("Spawn timeout: " + g_activeSpawn.name, 3500);
+            g_activeSpawn.active = false;
+            return;
+        }
+        scarlett::abi::RequestModel64(base, g_activeSpawn.modelHash);
+        if (!scarlett::abi::HasModelLoaded64(base, g_activeSpawn.modelHash)) return;
+        if (activePedTaskTypeId < 0) return;
+
+        uint64_t vehTask = scarlett::abi::CreateVehicleAsync(
+            base,
+            g_activeSpawn.modelHash,
+            g_activeSpawn.x,
+            g_activeSpawn.y,
+            g_activeSpawn.z,
+            g_activeSpawn.heading,
+            activePedTaskTypeId);
+        if (vehTask != 0) {
+            g_activeSpawn.isVehicle = true;
+            g_activeSpawn.asyncTaskPtr = vehTask;
+            return;
+        }
+
+        uint64_t objTask = scarlett::abi::CreateObjectAsync(
+            base,
+            g_activeSpawn.modelHash,
+            g_activeSpawn.x,
+            g_activeSpawn.y,
+            g_activeSpawn.z,
+            activePedTaskTypeId);
+        if (objTask != 0) {
+            g_activeSpawn.isVehicle = false;
+            g_activeSpawn.triedObjectFallback = true;
+            g_activeSpawn.asyncTaskPtr = objTask;
+            return;
+        }
+
+        char errBuf[224];
+        std::snprintf(
+            errBuf,
+            sizeof(errBuf),
+            "Spawn failed for '%s' (0x%llX): neither vehicle nor object",
+            g_activeSpawn.name.c_str(),
+            static_cast<unsigned long long>(g_activeSpawn.modelHash));
+        tickLogs.push_back(errBuf);
+        g_nametagOverlay.ShowToast("Spawn failed: " + g_activeSpawn.name, 4000);
+        g_activeSpawn.active = false;
+        return;
+    }
+
+    scarlett::abi::NativeHandle ent{};
+    uint8_t state = 0;
+    bool done = scarlett::abi::ReadCompletedPedTask(base, g_activeSpawn.asyncTaskPtr, ent, state);
+    if (done && ent.IsValid()) {
+        scarlett::abi::SetEntityAsMissionEntity(base, ent, true, true);
+        char okBuf[256];
+        std::snprintf(
+            okBuf,
+            sizeof(okBuf),
+            "Spawned %s '%s' (model=0x%llX, handle=0x%llX:0x%llX)",
+            g_activeSpawn.isVehicle ? "vehicle" : "object",
+            g_activeSpawn.name.c_str(),
+            static_cast<unsigned long long>(g_activeSpawn.modelHash),
+            static_cast<unsigned long long>(ent.lo),
+            static_cast<unsigned long long>(ent.hi));
+        tickLogs.push_back(okBuf);
+        g_nametagOverlay.ShowToast("Spawned: " + g_activeSpawn.name, 3500);
+        g_activeSpawn.active = false;
+        return;
+    }
+
+    if (state == 6 || state == 7 || (now - g_activeSpawn.startMs > 6000)) {
+        if (g_activeSpawn.isVehicle && !g_activeSpawn.triedObjectFallback && activePedTaskTypeId >= 0) {
+            g_activeSpawn.triedObjectFallback = true;
+            uint64_t objTask = scarlett::abi::CreateObjectAsync(
+                base,
+                g_activeSpawn.modelHash,
+                g_activeSpawn.x,
+                g_activeSpawn.y,
+                g_activeSpawn.z,
+                activePedTaskTypeId);
+            if (objTask != 0) {
+                g_activeSpawn.isVehicle = false;
+                g_activeSpawn.asyncTaskPtr = objTask;
+                return;
+            }
+        }
+        char failBuf[224];
+        std::snprintf(
+            failBuf,
+            sizeof(failBuf),
+            "Spawn async failed for '%s' (state=%u)",
+            g_activeSpawn.name.c_str(),
+            static_cast<unsigned int>(state));
+        tickLogs.push_back(failBuf);
+        g_nametagOverlay.ShowToast("Spawn failed: " + g_activeSpawn.name, 3500);
+        g_activeSpawn.active = false;
+    }
+}
+
+void ExecuteAdminCommandsOnTick(
+    uintptr_t base,
+    scarlett::abi::NativeHandle ped,
+    const scarlett::abi::Vec3& pos,
+    float heading,
+    int32_t activePedTaskTypeId,
+    ULONGLONG now,
+    const std::vector<PendingAdminCmd>& cmds,
+    std::vector<std::string>& tickLogs) {
+    for (const PendingAdminCmd& cmd : cmds) {
+        switch (cmd.kind) {
+            case CmdKind::Teleport: {
+                scarlett::abi::NativeHandle target = scarlett::abi::IsPedInAnyVehicle(base, ped)
+                    ? scarlett::abi::GetVehiclePedIsIn(base, ped)
+                    : ped;
+                if (!target.IsValid()) target = ped;
+                scarlett::abi::SetEntityCoordsNoOffset(base, target, cmd.x, cmd.y, cmd.z);
+                char buf[160];
+                std::snprintf(buf, sizeof(buf), "Executed teleport -> (%.1f, %.1f, %.1f)", cmd.x, cmd.y, cmd.z);
+                tickLogs.push_back(buf);
+                g_nametagOverlay.ShowToast("Teleported", 2500);
+                break;
+            }
+            case CmdKind::SetMoney: {
+                scarlett::abi::SetPedMoney(base, ped, cmd.intVal);
+                char buf[128];
+                std::snprintf(buf, sizeof(buf), "Updated ped cash -> $%d", cmd.intVal);
+                tickLogs.push_back(buf);
+                g_nametagOverlay.ShowToast("Cash updated: $" + std::to_string(cmd.intVal), 3500);
+                break;
+            }
+            case CmdKind::Wanted: {
+                if (cmd.intVal <= 0) {
+                    scarlett::abi::ClearPlayerWantedLevel(base, ped);
+                    tickLogs.push_back("Cleared player wanted level");
+                    g_nametagOverlay.ShowToast("Wanted level cleared", 3000);
+                } else {
+                    scarlett::abi::SetPlayerWantedLevel(base, ped, cmd.intVal);
+                    tickLogs.push_back("Set player wanted level -> " + std::to_string(cmd.intVal));
+                    g_nametagOverlay.ShowToast("Wanted level: " + std::to_string(cmd.intVal) + " stars", 3500);
+                }
+                break;
+            }
+            case CmdKind::SpawnEntity: {
+                StartModelSpawn(base, cmd.textVal, pos, heading, now, tickLogs);
+                break;
+            }
+            case CmdKind::GiveItem: {
+                std::string rawName = cmd.textVal.empty() ? cmd.subVal : cmd.textVal;
+                std::string low = ToLowerCopy(TrimCopy(rawName));
+                int32_t qty = (cmd.intVal > 0) ? cmd.intVal : 1;
+
+                if (low == "ammo" || low == "refill") {
+                    bool ok = scarlett::abi::RefillAmmoCurrentWeapon(base, ped);
+                    tickLogs.push_back(ok ? "Refilled current weapon ammo" : "Refill ammo returned false");
+                    g_nametagOverlay.ShowToast(ok ? "Ammo refilled" : "No weapon equipped", 3000);
+                    break;
+                }
+                if (low == "infinite_ammo" || low == "infammo") {
+                    scarlett::abi::SetPedInfiniteAmmoAll(base, ped, true);
+                    tickLogs.push_back("Enabled infinite ammo for player ped");
+                    g_nametagOverlay.ShowToast("Infinite ammo ON", 3500);
+                    break;
+                }
+                if (low == "money" || low == "cash") {
+                    uint32_t cur = scarlett::abi::GetPedMoney(base, ped);
+                    int32_t next = static_cast<int32_t>(cur) + qty;
+                    scarlett::abi::SetPedMoney(base, ped, next);
+                    tickLogs.push_back("Added cash +$" + std::to_string(qty) + " (total $" + std::to_string(next) + ")");
+                    g_nametagOverlay.ShowToast("+$" + std::to_string(qty), 3000);
+                    break;
+                }
+
+                std::string wCand = ResolveWeaponCandidateName(rawName);
+                uint32_t wHash = scarlett::abi::JoaatLower(wCand.c_str());
+                if (!scarlett::abi::IsWeaponValid(base, wHash)) {
+                    uint32_t directHash = scarlett::abi::JoaatLower(TrimCopy(rawName).c_str());
+                    if (scarlett::abi::IsWeaponValid(base, directHash)) {
+                        wHash = directHash;
+                        wCand = TrimCopy(rawName);
+                    } else {
+                        wHash = 0;
+                    }
+                }
+
+                if (wHash != 0) {
+                    if (activePedTaskTypeId < 0) {
+                        tickLogs.push_back("Give weapon skipped: waiting for Task<Ped> scrProgram (" + wCand + ")");
+                        break;
+                    }
+                    int32_t ammo = (qty > 1) ? qty : 120;
+                    uint64_t asyncW = scarlett::abi::GiveWeaponToPedAsync(base, ped, wHash, ammo, activePedTaskTypeId);
+                    char wBuf[224];
+                    std::snprintf(
+                        wBuf,
+                        sizeof(wBuf),
+                        "Give weapon '%s' (0x%08X, ammo=%d, async=0x%llX)",
+                        wCand.c_str(),
+                        wHash,
+                        ammo,
+                        static_cast<unsigned long long>(asyncW));
+                    tickLogs.push_back(wBuf);
+                    g_nametagOverlay.ShowToast("Weapon: " + wCand, 3500);
+                    break;
+                }
+
+                uint64_t modelHash = ResolveModelHash64(rawName);
+                if (modelHash != 0 && scarlett::abi::IsModelInCdImage64(base, modelHash)) {
+                    StartModelSpawn(base, rawName, pos, heading, now, tickLogs);
+                    break;
+                }
+
+                char unBuf[224];
+                std::snprintf(
+                    unBuf,
+                    sizeof(unBuf),
+                    "Give item ignored: '%s' is neither a valid weapon hash nor CDIMAGE model",
+                    rawName.c_str());
+                tickLogs.push_back(unBuf);
+                g_nametagOverlay.ShowToast("Unknown item: " + rawName, 3500);
+                break;
+            }
+        }
+    }
+}
+
 void OnGameTick(uintptr_t base, void* scrVmContext) {
     if (!g_running.load() || !g_sessionActive.load()) return;
 
@@ -384,6 +752,17 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
         g_nametagOverlay.Update({});
     }
 
+    if (!g_loggedWelcomeToast.exchange(true)) {
+        std::string srvName;
+        {
+            std::lock_guard<std::mutex> lock(g_stateMutex);
+            srvName = g_cachedServerName;
+        }
+        g_nametagOverlay.ShowToast(
+            srvName.empty() ? "ScarlettNet v2.3.0 connected" : ("ScarlettNet v2.3.0 -> " + srvName),
+            4500);
+    }
+
     if (!g_allowPause.load() && scarlett::abi::IsGamePaused(base)) {
         scarlett::abi::ClearPauseFlags(base);
     }
@@ -391,20 +770,17 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
     scarlett::abi::NativeHandle ped = scarlett::abi::GetLocalPlayerPed(base);
     if (!ped.IsValid()) return;
 
-    PendingTeleport tp{};
+    std::vector<PendingAdminCmd> cmds;
     PendingWorldEnv env{};
     {
         std::lock_guard<std::mutex> lock(g_stateMutex);
-        if (g_pendingTp.dirty) { tp = g_pendingTp; g_pendingTp.dirty = false; }
-        if (g_pendingEnv.dirty) { env = g_pendingEnv; g_pendingEnv.dirty = false; }
-    }
-
-    if (tp.dirty) {
-        scarlett::abi::NativeHandle target = scarlett::abi::IsPedInAnyVehicle(base, ped)
-            ? scarlett::abi::GetVehiclePedIsIn(base, ped)
-            : ped;
-        if (!target.IsValid()) target = ped;
-        scarlett::abi::SetEntityCoordsNoOffset(base, target, tp.x, tp.y, tp.z);
+        if (!g_pendingCmds.empty()) {
+            cmds.swap(g_pendingCmds);
+        }
+        if (g_pendingEnv.dirty) {
+            env = g_pendingEnv;
+            g_pendingEnv.dirty = false;
+        }
     }
 
     if (env.dirty) {
@@ -425,12 +801,39 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
     }
 
     const int32_t activePedTaskTypeId = (curProgAddr != 0 && curProgAddr == cachedPedTaskProg) ? cachedPedTaskId : -1;
+    std::vector<std::string> tickLogs;
+    if (!cmds.empty()) {
+        ExecuteAdminCommandsOnTick(base, ped, pos, heading, activePedTaskTypeId, now, cmds, tickLogs);
+    }
+    TickPendingModelSpawn(base, activePedTaskTypeId, now, tickLogs);
+
+    int32_t localWanted = scarlett::abi::GetPlayerWantedLevel(base, ped);
+    std::string wantedSource;
+    int32_t remoteWanted = g_remotePeers.GetMaxRemoteWantedLevel(wantedSource);
+    if (remoteWanted > localWanted && (now - g_lastWantedSyncMs.load()) >= 2000) {
+        g_lastWantedSyncMs.store(now);
+        scarlett::abi::SetPlayerWantedLevel(base, ped, remoteWanted);
+        localWanted = remoteWanted;
+        char wLog[160];
+        std::snprintf(
+            wLog,
+            sizeof(wLog),
+            "Synced shared wanted level -> %d stars (from %s)",
+            remoteWanted,
+            wantedSource.empty() ? "peer" : wantedSource.c_str());
+        tickLogs.push_back(wLog);
+        g_nametagOverlay.ShowToast("Shared wanted: " + std::to_string(remoteWanted) + " stars", 3500);
+    }
+
     std::vector<scarlett::ui::NametagItem> nametags;
     g_remotePeers.Tick(base, ped, pos, localPedModel, now, activePedTaskTypeId, nametags);
     g_nametagOverlay.Update(std::move(nametags));
 
     std::lock_guard<std::mutex> lock(g_stateMutex);
-    g_localState = LocalSnapshot{true, pos.x, pos.y, pos.z, heading, vehModel, localPedModel};
+    if (!tickLogs.empty()) {
+        g_pendingTickLogs.insert(g_pendingTickLogs.end(), tickLogs.begin(), tickLogs.end());
+    }
+    g_localState = LocalSnapshot{true, pos.x, pos.y, pos.z, heading, vehModel, localPedModel, localWanted};
 }
 
 void SendUdpPacket(SOCKET sock, const std::string& relayAddress, const std::string& pkt) {
@@ -489,7 +892,8 @@ bool ParseSyncPayload(
     float& hdg,
     uint64_t& veh,
     uint64_t& pedModel,
-    std::string& displayName) {
+    std::string& displayName,
+    int32_t& wantedLevel) {
     std::vector<std::string> parts;
     size_t start = 0;
     while (start <= payload.size()) {
@@ -511,6 +915,9 @@ bool ParseSyncPayload(
     veh = (parts.size() >= 6 && !parts[5].empty()) ? std::strtoull(parts[5].c_str(), nullptr, 0) : 0ULL;
     pedModel = (parts.size() >= 7 && !parts[6].empty()) ? std::strtoull(parts[6].c_str(), nullptr, 0) : 0ULL;
     displayName = (parts.size() >= 8) ? parts[7] : "";
+    wantedLevel = (parts.size() >= 9 && !parts[8].empty())
+        ? static_cast<int32_t>(std::strtol(parts[8].c_str(), nullptr, 10))
+        : 0;
     return true;
 }
 
@@ -538,25 +945,114 @@ void DrainUdpInbox(SOCKET sock) {
             float x = 0.0f, y = 0.0f, z = 0.0f, hdg = 0.0f;
             uint64_t veh = 0;
             uint64_t pedModel = 0;
-            if (ParseSyncPayload(pkt.substr(5), peerId, x, y, z, hdg, veh, pedModel, displayName) && peerId != selfId) {
-                g_remotePeers.OnSyncPacket(peerId, x, y, z, hdg, veh, GetTickCount64(), pedModel, displayName);
+            int32_t wantedLevel = 0;
+            if (ParseSyncPayload(pkt.substr(5), peerId, x, y, z, hdg, veh, pedModel, displayName, wantedLevel) && peerId != selfId) {
+                g_remotePeers.OnSyncPacket(peerId, x, y, z, hdg, veh, GetTickCount64(), pedModel, displayName, wantedLevel);
             }
         }
     }
 }
 
-void MaybeQueueCommandTeleport(const std::string& body) {
-    if (body.find("\"teleport\"") == std::string::npos) return;
-    float x = static_cast<float>(std::strtod(ExtractJsonString(body, "x").c_str(), nullptr));
-    float y = static_cast<float>(std::strtod(ExtractJsonString(body, "y").c_str(), nullptr));
-    float z = static_cast<float>(std::strtod(ExtractJsonString(body, "z").c_str(), nullptr));
-    std::lock_guard<std::mutex> lock(g_stateMutex);
-    g_pendingTp = PendingTeleport{true, x, y, z};
+void DispatchPolledCommands(const std::string& body, const std::wstring& modDir) {
+    size_t keyPos = body.find("\"commands\"");
+    if (keyPos == std::string::npos) return;
+    size_t arrStart = body.find('[', keyPos);
+    if (arrStart == std::string::npos) return;
+
+    std::vector<PendingAdminCmd> batch;
+    bool inStr = false;
+    bool escaped = false;
+    int depth = 0;
+    size_t objStart = std::string::npos;
+
+    for (size_t i = arrStart + 1; i < body.size(); ++i) {
+        char c = body[i];
+        if (escaped) { escaped = false; continue; }
+        if (inStr) {
+            if (c == '\\') escaped = true;
+            else if (c == '"') inStr = false;
+            continue;
+        }
+        if (c == '"') { inStr = true; continue; }
+        if (c == ']' && depth == 0) break;
+        if (c == '{') {
+            if (depth == 0) objStart = i;
+            ++depth;
+        } else if (c == '}') {
+            if (depth > 0) --depth;
+            if (depth == 0 && objStart != std::string::npos) {
+                std::string cmdJson = body.substr(objStart, i - objStart + 1);
+                objStart = std::string::npos;
+
+                std::string type = ExtractJsonString(cmdJson, "type");
+                if (type == "teleport") {
+                    PendingAdminCmd cmd{};
+                    cmd.kind = CmdKind::Teleport;
+                    cmd.x = static_cast<float>(std::strtod(ExtractJsonString(cmdJson, "x").c_str(), nullptr));
+                    cmd.y = static_cast<float>(std::strtod(ExtractJsonString(cmdJson, "y").c_str(), nullptr));
+                    cmd.z = static_cast<float>(std::strtod(ExtractJsonString(cmdJson, "z").c_str(), nullptr));
+                    batch.push_back(cmd);
+                } else if (type == "set_money") {
+                    std::string cashStr = ExtractJsonString(cmdJson, "cash");
+                    int32_t cash = !cashStr.empty()
+                        ? static_cast<int32_t>(std::strtol(cashStr.c_str(), nullptr, 10))
+                        : ExtractJsonInt(cmdJson, "cash", 0);
+                    PendingAdminCmd cmd{};
+                    cmd.kind = CmdKind::SetMoney;
+                    cmd.intVal = (cash < 0) ? 0 : cash;
+                    batch.push_back(cmd);
+                } else if (type == "announce") {
+                    std::string text = ExtractJsonString(cmdJson, "text");
+                    if (!text.empty()) {
+                        g_nametagOverlay.ShowToast("Server: " + text, 6000);
+                        LogLine(modDir, "Server announce: " + text);
+                    }
+                } else if (type == "wanted") {
+                    std::string lvlStr = ExtractJsonString(cmdJson, "level");
+                    int32_t lvl = !lvlStr.empty()
+                        ? static_cast<int32_t>(std::strtol(lvlStr.c_str(), nullptr, 10))
+                        : ExtractJsonInt(cmdJson, "level", 0);
+                    if (lvl < 0) lvl = 0;
+                    if (lvl > 5) lvl = 5;
+                    PendingAdminCmd cmd{};
+                    cmd.kind = CmdKind::Wanted;
+                    cmd.intVal = lvl;
+                    batch.push_back(cmd);
+                } else if (type == "spawn_entity") {
+                    std::string ent = TrimCopy(ExtractJsonString(cmdJson, "entity"));
+                    if (!ent.empty()) {
+                        PendingAdminCmd cmd{};
+                        cmd.kind = CmdKind::SpawnEntity;
+                        cmd.textVal = ent;
+                        batch.push_back(cmd);
+                    }
+                } else if (type == "give_item") {
+                    std::string itemId = TrimCopy(ExtractJsonString(cmdJson, "itemId"));
+                    std::string name = TrimCopy(ExtractJsonString(cmdJson, "name"));
+                    std::string qStr = ExtractJsonString(cmdJson, "quantity");
+                    int32_t qty = !qStr.empty()
+                        ? static_cast<int32_t>(std::strtol(qStr.c_str(), nullptr, 10))
+                        : ExtractJsonInt(cmdJson, "quantity", 1);
+                    PendingAdminCmd cmd{};
+                    cmd.kind = CmdKind::GiveItem;
+                    cmd.textVal = name.empty() ? itemId : name;
+                    cmd.subVal = itemId;
+                    cmd.intVal = (qty > 0) ? qty : 1;
+                    batch.push_back(cmd);
+                }
+            }
+        }
+    }
+
+    if (!batch.empty()) {
+        std::lock_guard<std::mutex> lock(g_stateMutex);
+        g_pendingCmds.insert(g_pendingCmds.end(), batch.begin(), batch.end());
+    }
 }
 
 DWORD WINAPI WorkerThread(LPVOID) {
     std::wstring modDir = ResolveModsDirectory();
-    LogLine(modDir, "ScarlettNet.asi v2.2.0 loaded (1-ped Task<Ped>, PvP, distinct models, 3D nametags)");
+    LogLine(modDir, "ScarlettNet.asi v2.3.0 loaded (smooth locomotion, radar blips, spawners, shared wanted, 3D nametags)");
 
     WSADATA wsa{};
     bool wsaReady = (WSAStartup(MAKEWORD(2, 2), &wsa) == 0);
@@ -649,6 +1145,14 @@ DWORD WINAPI WorkerThread(LPVOID) {
 
         std::vector<std::string> peerLogs;
         g_remotePeers.DrainLogs(peerLogs);
+        g_nametagOverlay.DrainLogs(peerLogs);
+        {
+            std::lock_guard<std::mutex> lock(g_stateMutex);
+            if (!g_pendingTickLogs.empty()) {
+                peerLogs.insert(peerLogs.end(), g_pendingTickLogs.begin(), g_pendingTickLogs.end());
+                g_pendingTickLogs.clear();
+            }
+        }
         for (const std::string& line : peerLogs) {
             LogLine(modDir, line);
         }
@@ -660,6 +1164,7 @@ DWORD WINAPI WorkerThread(LPVOID) {
             {
                 std::lock_guard<std::mutex> lock(g_stateMutex);
                 g_localPlayerId = cfg.playerId;
+                g_cachedServerName = cfg.serverName;
             }
 
             if (tick == 0) {
@@ -682,12 +1187,13 @@ DWORD WINAPI WorkerThread(LPVOID) {
                 }
                 if (safeName.size() > 32) safeName.resize(32);
 
-                char syncBuf[320];
-                std::snprintf(syncBuf, sizeof(syncBuf), "SYNC:%s|%.2f|%.2f|%.2f|%.2f|0x%llx|0x%llx|%s",
+                char syncBuf[340];
+                std::snprintf(syncBuf, sizeof(syncBuf), "SYNC:%s|%.2f|%.2f|%.2f|%.2f|0x%llx|0x%llx|%s|%d",
                     cfg.playerId.c_str(), snap.x, snap.y, snap.z, snap.heading,
                     static_cast<unsigned long long>(snap.vehicleModel),
                     static_cast<unsigned long long>(snap.pedModel),
-                    safeName.c_str());
+                    safeName.c_str(),
+                    snap.wantedLevel);
                 SendUdpPacket(udpSock, cfg.relayAddress, syncBuf);
                 if (!g_loggedFirstSync.exchange(true)) {
                     char firstBuf[160];
@@ -713,7 +1219,7 @@ DWORD WINAPI WorkerThread(LPVOID) {
                     } else if (status == 200 && body.find("\"id\"") != std::string::npos) {
                         LogLine(modDir, "Commands received: " + body);
                         AppendFileLine(modDir + L"\\scarlett_events.jsonl", body);
-                        MaybeQueueCommandTeleport(body);
+                        DispatchPolledCommands(body, modDir);
                     }
                 }
             }
@@ -741,7 +1247,7 @@ DWORD WINAPI WorkerThread(LPVOID) {
     g_tickHook.Uninstall();
     if (udpSock != INVALID_SOCKET) closesocket(udpSock);
     if (wsaReady) WSACleanup();
-    LogLine(modDir, "ScarlettNet.asi v2.2.0 unloaded cleanly.");
+    LogLine(modDir, "ScarlettNet.asi v2.3.0 unloaded cleanly.");
     return 0;
 }
 
