@@ -326,6 +326,14 @@
     "str.online.pick_save_btn": "100% Save .zip…",
     "str.online.pick_save_title": "Select 100% Save Backup (.zip) for Online Sessions",
     "str.online.save_template_fmt": "Auto 100% template: {0}",
-    "str.online.save_template_none": "No 100% backup detected (a fresh isolated online save will be used)"
+    "str.online.save_template_none": "No 100% backup detected (a fresh isolated online save will be used)",
+    "str.online.kb_hdr": "Online Controls & Keybinds (Keyboard / Xbox / PlayStation DualSense)",
+    "str.online.kb_chat": "Open Chat:",
+    "str.online.kb_scoreboard": "Players List:",
+    "str.online.kb_character": "Character Editor:",
+    "str.online.kb_press_key": "Press key…",
+    "str.online.kb_reset": "Reset",
+    "str.online.kb_saved": "Online keybinds saved and synced.",
+    "str.online.kb_hint": "Click a key button + press any key (Del = disable). PlayStation & Xbox pads work automatically."
   }
 }

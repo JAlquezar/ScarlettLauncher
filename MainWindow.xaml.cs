@@ -87,6 +87,7 @@ public partial class MainWindow : Window
         RefreshLastServerCard();
         RefreshActiveSessionLanguage();
         PopulateCharacterAndOnlineSaveUi();
+        InitializeOnlineKeybindsUi();
         SetStatus(I18n.T("str.status.ready"));
     }
 

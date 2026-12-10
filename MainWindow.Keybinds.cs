@@ -1,0 +1,142 @@
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using ScarlettLauncher.Services;
+
+namespace ScarlettLauncher;
+
+public partial class MainWindow
+{
+    private string? _capturingBindSlot;
+
+    private static IReadOnlyList<(string Id, string LabelEn, string LabelEs)> PadBindChoices { get; } =
+    [
+        ("none", "None (Disabled)", "Ninguno (Desactivado)"),
+        ("lb_up", "LB / L1 + D-Pad Up", "LB / L1 + Cruceta Arriba"),
+        ("lb_down", "LB / L1 + D-Pad Down", "LB / L1 + Cruceta Abajo"),
+        ("lb_left", "LB / L1 + D-Pad Left", "LB / L1 + Cruceta Izq."),
+        ("lb_right", "LB / L1 + D-Pad Right", "LB / L1 + Cruceta Der."),
+        ("rb_up", "RB / R1 + D-Pad Up", "RB / R1 + Cruceta Arriba"),
+        ("rb_down", "RB / R1 + D-Pad Down", "RB / R1 + Cruceta Abajo"),
+        ("rb_left", "RB / R1 + D-Pad Left", "RB / R1 + Cruceta Izq."),
+        ("rb_right", "RB / R1 + D-Pad Right", "RB / R1 + Cruceta Der."),
+        ("back", "View / Share", "View / Share"),
+        ("touchpad", "Touchpad (PS4 / PS5)", "Touchpad (PS4 / PS5)"),
+        ("l3_r3", "L3 + R3 (Click Sticks)", "L3 + R3 (Pulsar Sticks)"),
+    ];
+
+    private void InitializeOnlineKeybindsUi()
+    {
+        if (CmbPadChat is null || CmbPadScoreboard is null || CmbPadCharacter is null)
+            return;
+
+        _suppressOnlineUi = true;
+        PopulatePadCombo(CmbPadChat, _config.Keybinds.PadChat);
+        PopulatePadCombo(CmbPadScoreboard, _config.Keybinds.PadScoreboard);
+        PopulatePadCombo(CmbPadCharacter, _config.Keybinds.PadCharacter);
+        UpdateKeybindButtonsText();
+        _suppressOnlineUi = false;
+    }
+
+    private static void PopulatePadCombo(ComboBox combo, string selectedTag)
+    {
+        bool isEs = I18n.CurrentCode.StartsWith("es", StringComparison.OrdinalIgnoreCase);
+        combo.Items.Clear();
+        foreach ((string id, string labelEn, string labelEs) in PadBindChoices)
+        {
+            combo.Items.Add(new ComboBoxItem { Content = isEs ? labelEs : labelEn, Tag = id });
+        }
+        SelectCombo(combo, selectedTag);
+        if (combo.SelectedIndex < 0 && combo.Items.Count > 0)
+            combo.SelectedIndex = 0;
+    }
+
+    private void UpdateKeybindButtonsText()
+    {
+        if (BtnKeyChat is null || BtnKeyScoreboard is null || BtnKeyCharacter is null)
+            return;
+        string pressPrompt = I18n.T("str.online.kb_press_key");
+        BtnKeyChat.Content = _capturingBindSlot == "chat" ? pressPrompt : _config.Keybinds.KeyChat;
+        BtnKeyScoreboard.Content = _capturingBindSlot == "scoreboard" ? pressPrompt : _config.Keybinds.KeyScoreboard;
+        BtnKeyCharacter.Content = _capturingBindSlot == "character" ? pressPrompt : _config.Keybinds.KeyCharacter;
+    }
+
+    private void OnCaptureKeybindClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button btn || btn.Tag is not string slot)
+            return;
+        _capturingBindSlot = (_capturingBindSlot == slot) ? null : slot;
+        UpdateKeybindButtonsText();
+        if (_capturingBindSlot is not null)
+            btn.Focus();
+    }
+
+    private void OnKeybindButtonPreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        if (_capturingBindSlot is null)
+            return;
+
+        e.Handled = true;
+        Key raw = (e.Key == Key.System) ? e.SystemKey : e.Key;
+        if (raw is Key.Escape)
+        {
+            _capturingBindSlot = null;
+            UpdateKeybindButtonsText();
+            return;
+        }
+
+        string? token = MapWpfKeyToToken(raw);
+        if (token is null)
+            return;
+
+        switch (_capturingBindSlot)
+        {
+            case "chat": _config.Keybinds.KeyChat = token; break;
+            case "scoreboard": _config.Keybinds.KeyScoreboard = token; break;
+            case "character": _config.Keybinds.KeyCharacter = token; break;
+        }
+        _capturingBindSlot = null;
+        ConfigStore.Save(_config);
+        RefreshActiveSessionConfig();
+        UpdateKeybindButtonsText();
+        SetStatus(I18n.T("str.online.kb_saved"));
+    }
+
+    private void OnPadBindChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_suppressOnlineUi || !IsLoaded)
+            return;
+        _config.Keybinds.PadChat = ComboTag(CmbPadChat, "lb_up");
+        _config.Keybinds.PadScoreboard = ComboTag(CmbPadScoreboard, "lb_down");
+        _config.Keybinds.PadCharacter = ComboTag(CmbPadCharacter, "rb_right");
+        ConfigStore.Save(_config);
+        RefreshActiveSessionConfig();
+        SetStatus(I18n.T("str.online.kb_saved"));
+    }
+
+    private void OnResetOnlineKeybinds(object sender, RoutedEventArgs e)
+    {
+        _capturingBindSlot = null;
+        _config.Keybinds = new OnlineKeybinds();
+        ConfigStore.Save(_config);
+        RefreshActiveSessionConfig();
+        InitializeOnlineKeybindsUi();
+        SetStatus(I18n.T("str.online.kb_saved"));
+    }
+
+    private static string? MapWpfKeyToToken(Key key)
+    {
+        if (key == Key.Back || key == Key.Delete) return "NONE";
+        if (key == Key.Tab) return "TAB";
+        if (key == Key.Insert) return "INSERT";
+        if (key == Key.Home) return "HOME";
+        if (key == Key.End) return "END";
+        if (key == Key.PageUp) return "PAGEUP";
+        if (key == Key.PageDown) return "PAGEDOWN";
+        if (key == Key.Oem3) return "TILDE";
+        if (key is >= Key.F5 and <= Key.F12) return key.ToString().ToUpperInvariant();
+        if (key is >= Key.A and <= Key.Z) return key.ToString().ToUpperInvariant();
+        if (key is >= Key.D0 and <= Key.D9) return ((char)('0' + (key - Key.D0))).ToString();
+        return null;
+    }
+}

@@ -5,6 +5,7 @@
 #include <windows.h>
 
 #include "NativeI18n.h"
+#include "GamepadInput.h"
 
 #include <algorithm>
 #include <atomic>
@@ -40,6 +41,30 @@ struct ScoreboardRow {
     bool isSelf = false;
     bool isBot = false;
     bool dead = false;
+};
+
+enum class CharActionKind {
+    PresetModel,
+    CloneNearbyCitizen,
+    RestoreJason,
+};
+
+struct CharActionRequest {
+    CharActionKind kind = CharActionKind::PresetModel;
+    uint64_t modelHash = 0;
+    std::string label;
+};
+
+struct InputBinds {
+    int vkChat = 'T';
+    int vkScoreboard = VK_F9;
+    int vkCharacter = VK_F7;
+    uint32_t padChat = scarlett::input::PadLB | scarlett::input::PadDpadUp;
+    uint32_t padScoreboard = scarlett::input::PadLB | scarlett::input::PadDpadDown;
+    uint32_t padCharacter = scarlett::input::PadRB | scarlett::input::PadDpadRight;
+    std::string keyChatLabel = "T";
+    std::string keyScoreboardLabel = "F9";
+    std::string keyCharacterLabel = "F7";
 };
 
 struct NametagItem {
@@ -105,11 +130,44 @@ public:
         gameplayReady_.store(ready);
     }
 
+    bool IsInputCaptured() const {
+        return chatOpenAtomic_.load() || charMenuOpenAtomic_.load();
+    }
+
+    void SetInputBinds(
+        const std::string& keyChat,
+        const std::string& keyScoreboard,
+        const std::string& keyCharacter,
+        const std::string& padChat,
+        const std::string& padScoreboard,
+        const std::string& padCharacter) {
+        InputBinds next{};
+        next.vkChat = scarlett::input::ParseKeyBindVk(keyChat, 'T');
+        next.vkScoreboard = scarlett::input::ParseKeyBindVk(keyScoreboard, VK_F9);
+        next.vkCharacter = scarlett::input::ParseKeyBindVk(keyCharacter, VK_F7);
+        next.padChat = scarlett::input::ParsePadBindMask(padChat, scarlett::input::PadLB | scarlett::input::PadDpadUp);
+        next.padScoreboard = scarlett::input::ParsePadBindMask(padScoreboard, scarlett::input::PadLB | scarlett::input::PadDpadDown);
+        next.padCharacter = scarlett::input::ParsePadBindMask(padCharacter, scarlett::input::PadRB | scarlett::input::PadDpadRight);
+        next.keyChatLabel = keyChat.empty() ? "T" : keyChat;
+        next.keyScoreboardLabel = keyScoreboard.empty() ? "F9" : keyScoreboard;
+        next.keyCharacterLabel = keyCharacter.empty() ? "F7" : keyCharacter;
+
+        std::lock_guard<std::mutex> lock(mu_);
+        binds_ = std::move(next);
+    }
+
     void DrainOutgoingChats(std::vector<std::string>& out) {
         std::lock_guard<std::mutex> lock(mu_);
         if (outgoingChats_.empty()) return;
         out.insert(out.end(), outgoingChats_.begin(), outgoingChats_.end());
         outgoingChats_.clear();
+    }
+
+    void DrainCharacterActions(std::vector<CharActionRequest>& out) {
+        std::lock_guard<std::mutex> lock(mu_);
+        if (pendingCharActions_.empty()) return;
+        out.insert(out.end(), pendingCharActions_.begin(), pendingCharActions_.end());
+        pendingCharActions_.clear();
     }
 
     void DrainLogs(std::vector<std::string>& out) {
@@ -487,7 +545,7 @@ private:
         }
     }
 
-    void DrawScoreboard(const std::vector<ScoreboardRow>& rows, const std::string& serverTitle) {
+    void DrawScoreboard(const std::vector<ScoreboardRow>& rows, const std::string& serverTitle, const InputBinds& binds) {
         if (!dibBits_ || !scratchBits_) return;
         const int maxRows = (std::min)(static_cast<int>(rows.size()), 12);
         const int rowH = 26;
@@ -542,11 +600,106 @@ private:
             }
         }
 
-        const char* hint = scarlett::i18n::Tr("Hold Tab \xC2\xB7 Press T to chat", "Mant\xC3\xA9n Tab \xC2\xB7 Pulsa T para chatear");
+        char hintBuf[144];
+        std::snprintf(
+            hintBuf, sizeof(hintBuf),
+            "%s: Chat  \xC2\xB7  %s: %s",
+            binds.keyChatLabel.c_str(),
+            binds.keyCharacterLabel.c_str(),
+            scarlett::i18n::Tr("Character", "Personaje"));
         int fw = 0, fh = 0;
-        if (RasterizeToScratch(Utf8ToWide(hint), panelW - 32, fw, fh)) {
+        if (RasterizeToScratch(Utf8ToWide(hintBuf), panelW - 32, fw, fh)) {
             BlitScratchText(x0 + 16, y0 + panelH - footH, fw, fh, 145, 155, 175);
         }
+    }
+
+    void DrawCharacterMenu(const InputBinds& binds) {
+        if (!dibBits_ || !scratchBits_ || !charMenuOpen_) return;
+        const int itemCount = 6;
+        const int rowH = 28;
+        const int hdrH = 34;
+        const int footH = 22;
+        const int panelW = (std::min)(355, dibW_ - 48);
+        const int panelH = hdrH + itemCount * rowH + footH + 10;
+        const int x0 = dibW_ - panelW - 26;
+        const int y0 = 104;
+        if (x0 < 8 || y0 + panelH >= dibH_) return;
+
+        FillRoundedPill(
+            dibBits_, dibW_, dibW_, dibH_,
+            x0, y0, panelW, panelH, 10,
+            13, 16, 23, 238,
+            226, 59, 78, 220,
+            false);
+
+        const char* hdr = scarlett::i18n::Tr("ONLINE CHARACTER EDITOR", "EDITOR DE PERSONAJE ONLINE");
+        int hw = 0, hh = 0;
+        if (RasterizeToScratch(Utf8ToWide(hdr), panelW - 28, hw, hh)) {
+            BlitScratchText(x0 + 14, y0 + (hdrH - hh) / 2 + 2, hw, hh, 255, 139, 152);
+        }
+        FillRect(dibBits_, dibW_, dibW_, dibH_, x0 + 12, y0 + hdrH, panelW - 24, 1, PremulBgra(60, 70, 88, 200));
+
+        const char* labels[itemCount] = {
+            scarlett::i18n::Tr("Marco (Vice Citizen A)", "Marco (Ciudadano Vice A)"),
+            scarlett::i18n::Tr("Elena (Vice Citizen B)", "Elena (Ciudadana Vice B)"),
+            scarlett::i18n::Tr("Dante (Vice Citizen C)", "Dante (Ciudadano Vice C)"),
+            scarlett::i18n::Tr("Copy Nearby Citizen Appearance", "Copiar aspecto de NPC cercano"),
+            scarlett::i18n::Tr("Restore Jason (Original)", "Restaurar a Jason (Original)"),
+            scarlett::i18n::Tr("Close Menu", "Cerrar men\xC3\xBA"),
+        };
+
+        for (int i = 0; i < itemCount; ++i) {
+            int ry = y0 + hdrH + 5 + i * rowH;
+            bool sel = (i == charMenuSel_);
+            if (sel) {
+                FillRect(dibBits_, dibW_, dibW_, dibH_, x0 + 10, ry + 1, panelW - 20, rowH - 3, PremulBgra(226, 59, 78, 130));
+            }
+            std::string rowText = (sel ? "\xE2\x96\xB6  " : "    ") + std::string(labels[i]);
+            int rw = 0, rh = 0;
+            if (RasterizeToScratch(Utf8ToWide(rowText.c_str()), panelW - 28, rw, rh)) {
+                BlitScratchText(x0 + 14, ry + (rowH - rh) / 2, rw, rh, sel ? 255 : 225, sel ? 255 : 230, sel ? 255 : 238);
+            }
+        }
+
+        const char* foot = scarlett::i18n::Tr(
+            "\xE2\x86\x91\xE2\x86\x93 Select \xC2\xB7 Enter/A Apply \xC2\xB7 Esc/B Close",
+            "\xE2\x86\x91\xE2\x86\x93 Mover \xC2\xB7 Enter/X Aplicar \xC2\xB7 Esc/O Cerrar");
+        int fw = 0, fh = 0;
+        if (RasterizeToScratch(Utf8ToWide(foot), panelW - 24, fw, fh)) {
+            BlitScratchText(x0 + 14, y0 + panelH - footH, fw, fh, 150, 160, 180);
+        }
+        (void)binds;
+    }
+
+    void ApplyCharacterMenuSelection() {
+        CharActionRequest req{};
+        bool push = true;
+        switch (charMenuSel_) {
+            case 0:
+                req = CharActionRequest{CharActionKind::PresetModel, 0x3D4B2FC9141785F8ULL, "Marco"};
+                break;
+            case 1:
+                req = CharActionRequest{CharActionKind::PresetModel, 0xAC9A0A25B567AAB7ULL, "Elena"};
+                break;
+            case 2:
+                req = CharActionRequest{CharActionKind::PresetModel, 0x3B629271B16A085EULL, "Dante"};
+                break;
+            case 3:
+                req = CharActionRequest{CharActionKind::CloneNearbyCitizen, 0ULL, "NPC"};
+                break;
+            case 4:
+                req = CharActionRequest{CharActionKind::RestoreJason, 0xFBF1DAE41545B75DULL, "Jason"};
+                break;
+            default:
+                push = false;
+                break;
+        }
+        if (push) {
+            std::lock_guard<std::mutex> lock(mu_);
+            pendingCharActions_.push_back(std::move(req));
+        }
+        charMenuOpen_ = false;
+        charMenuOpenAtomic_.store(false);
     }
 
     static LRESULT CALLBACK ChatContainerProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
@@ -581,11 +734,17 @@ private:
         int boxW = (std::min)(420, (std::max)(260, w - 48));
         int boxX = origin.x + 24;
         int boxY = origin.y + static_cast<int>(static_cast<float>(h) * 0.68f) + 8;
+        chatOpen_ = true;
+        chatOpenAtomic_.store(true);
         SetWindowTextW(chatEdit_, L"");
         SetWindowPos(chatHwnd_, HWND_TOPMOST, boxX, boxY, boxW, 30, SWP_SHOWWINDOW);
-        chatOpen_ = true;
+        DWORD gameTid = gameHwnd ? GetWindowThreadProcessId(gameHwnd, nullptr) : 0;
+        DWORD myTid = GetCurrentThreadId();
+        if (gameTid && gameTid != myTid) AttachThreadInput(gameTid, myTid, TRUE);
         SetForegroundWindow(chatHwnd_);
+        SetActiveWindow(chatHwnd_);
         SetFocus(chatEdit_);
+        if (gameTid && gameTid != myTid) AttachThreadInput(gameTid, myTid, FALSE);
     }
 
     void CommitChatInput(bool submit) {
@@ -609,13 +768,18 @@ private:
 
     void CloseChatInput() {
         chatOpen_ = false;
+        chatOpenAtomic_.store(false);
         if (chatEdit_) SetWindowTextW(chatEdit_, L"");
         if (chatHwnd_ && IsWindowVisible(chatHwnd_)) {
             ShowWindow(chatHwnd_, SW_HIDE);
         }
         if (ownerHwnd_ && IsWindow(ownerHwnd_)) {
+            DWORD gameTid = GetWindowThreadProcessId(ownerHwnd_, nullptr);
+            DWORD myTid = GetCurrentThreadId();
+            if (gameTid && gameTid != myTid) AttachThreadInput(gameTid, myTid, TRUE);
             SetForegroundWindow(ownerHwnd_);
             SetFocus(ownerHwnd_);
+            if (gameTid && gameTid != myTid) AttachThreadInput(gameTid, myTid, FALSE);
         }
     }
 
@@ -649,10 +813,12 @@ private:
         std::vector<FeedEntry> activeFeed;
         std::vector<ScoreboardRow> scoreboardSnap;
         std::string scoreboardTitle;
+        InputBinds bindsSnap;
         bool shouldLogNoHwnd = false;
         {
             std::lock_guard<std::mutex> lock(mu_);
             snapshot = items_;
+            bindsSnap = binds_;
             if (!toastText_.empty() && now < toastExpiryMs_) {
                 activeToast = toastText_;
             }
@@ -688,9 +854,12 @@ private:
 
         if (!search.best || !gameActive || IsIconic(search.best)) {
             if (chatOpen_) CloseChatInput();
+            if (charMenuOpen_) { charMenuOpen_ = false; charMenuOpenAtomic_.store(false); }
             if (IsWindowVisible(hwnd_)) ShowWindow(hwnd_, SW_HIDE);
             wasBlank_ = true;
-            prevTDown_ = false;
+            prevChatTrig_ = false;
+            prevCharTrig_ = false;
+            prevPadMask_ = 0;
             return;
         }
 
@@ -711,16 +880,58 @@ private:
         if (!EnsureMainDib(w, h)) return;
 
         bool ready = gameplayReady_.load();
-        bool tDown = (GetAsyncKeyState('T') & 0x8000) != 0;
         bool ctrlAltDown = ((GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0) || ((GetAsyncKeyState(VK_MENU) & 0x8000) != 0);
-        if (ready && !chatOpen_ && tDown && !prevTDown_ && !ctrlAltDown && fg == search.best) {
+        uint32_t padMask = (ready && (fg == search.best)) ? padReader_.PollMask() : 0;
+
+        bool keyChatDown = !ctrlAltDown && bindsSnap.vkChat > 0 && ((GetAsyncKeyState(bindsSnap.vkChat) & 0x8000) != 0);
+        bool padChatDown = bindsSnap.padChat != 0 && ((padMask & bindsSnap.padChat) == bindsSnap.padChat);
+        bool chatTrig = (keyChatDown || padChatDown);
+        if (ready && !chatOpen_ && !charMenuOpen_ && chatTrig && !prevChatTrig_ && fg == search.best) {
             OpenChatInput(search.best, origin, w, h);
         }
-        prevTDown_ = tDown;
+        prevChatTrig_ = chatTrig;
 
-        bool showScoreboard = ready && !chatOpen_ && (fg == search.best) && ((GetAsyncKeyState(VK_TAB) & 0x8000) != 0);
+        bool keyCharDown = !ctrlAltDown && bindsSnap.vkCharacter > 0 && ((GetAsyncKeyState(bindsSnap.vkCharacter) & 0x8000) != 0);
+        bool padCharDown = bindsSnap.padCharacter != 0 && ((padMask & bindsSnap.padCharacter) == bindsSnap.padCharacter);
+        bool charTrig = (keyCharDown || padCharDown);
+        if (ready && !chatOpen_ && charTrig && !prevCharTrig_ && fg == search.best) {
+            charMenuOpen_ = !charMenuOpen_;
+            charMenuOpenAtomic_.store(charMenuOpen_);
+        }
+        prevCharTrig_ = charTrig;
 
-        const bool nothingToShow = snapshot.empty() && activeToast.empty() && activeFeed.empty() && !showScoreboard && !chatOpen_;
+        if (charMenuOpen_ && ready && fg == search.best) {
+            bool upKey = (GetAsyncKeyState(VK_UP) & 0x8000) != 0;
+            bool downKey = (GetAsyncKeyState(VK_DOWN) & 0x8000) != 0;
+            bool enterKey = (GetAsyncKeyState(VK_RETURN) & 0x8000) != 0;
+            bool escKey = (GetAsyncKeyState(VK_ESCAPE) & 0x8000) != 0;
+            bool upTrig = upKey || ((padMask & scarlett::input::PadDpadUp) != 0 && (prevPadMask_ & scarlett::input::PadDpadUp) == 0);
+            bool downTrig = downKey || ((padMask & scarlett::input::PadDpadDown) != 0 && (prevPadMask_ & scarlett::input::PadDpadDown) == 0);
+            bool okTrig = enterKey || ((padMask & scarlett::input::PadA) != 0 && (prevPadMask_ & scarlett::input::PadA) == 0);
+            bool cancelTrig = escKey || ((padMask & scarlett::input::PadB) != 0 && (prevPadMask_ & scarlett::input::PadB) == 0);
+
+            if (upTrig && !prevMenuUp_) charMenuSel_ = (charMenuSel_ + 5) % 6;
+            if (downTrig && !prevMenuDown_) charMenuSel_ = (charMenuSel_ + 1) % 6;
+            if (okTrig && !prevMenuOk_) ApplyCharacterMenuSelection();
+            else if (cancelTrig && !prevMenuEsc_) { charMenuOpen_ = false; charMenuOpenAtomic_.store(false); }
+
+            prevMenuUp_ = upTrig;
+            prevMenuDown_ = downTrig;
+            prevMenuOk_ = okTrig;
+            prevMenuEsc_ = cancelTrig;
+        } else {
+            prevMenuUp_ = false;
+            prevMenuDown_ = false;
+            prevMenuOk_ = false;
+            prevMenuEsc_ = false;
+        }
+        prevPadMask_ = padMask;
+
+        bool keySbDown = !ctrlAltDown && bindsSnap.vkScoreboard > 0 && ((GetAsyncKeyState(bindsSnap.vkScoreboard) & 0x8000) != 0);
+        bool padSbDown = bindsSnap.padScoreboard != 0 && ((padMask & bindsSnap.padScoreboard) == bindsSnap.padScoreboard);
+        bool showScoreboard = ready && !chatOpen_ && !charMenuOpen_ && (fg == search.best) && (keySbDown || padSbDown);
+
+        const bool nothingToShow = snapshot.empty() && activeToast.empty() && activeFeed.empty() && !showScoreboard && !chatOpen_ && !charMenuOpen_;
         if (nothingToShow) {
             if (wasBlank_) return;
             std::memset(dibBits_, 0, static_cast<size_t>(w) * h * sizeof(uint32_t));
@@ -737,8 +948,11 @@ private:
             if (chatOpen_) {
                 DrawChatPromptHeader();
             }
+            if (charMenuOpen_) {
+                DrawCharacterMenu(bindsSnap);
+            }
             if (showScoreboard) {
-                DrawScoreboard(scoreboardSnap, scoreboardTitle);
+                DrawScoreboard(scoreboardSnap, scoreboardTitle, bindsSnap);
             }
             if (!activeToast.empty()) {
                 DrawToastBanner(activeToast);
@@ -906,6 +1120,9 @@ private:
         if (dib_) { SelectObject(memDc_, oldDib_); DeleteObject(dib_); dib_ = nullptr; }
         if (scratchDc_) { DeleteDC(scratchDc_); scratchDc_ = nullptr; }
         if (memDc_) { DeleteDC(memDc_); memDc_ = nullptr; }
+        chatOpenAtomic_.store(false);
+        charMenuOpenAtomic_.store(false);
+        padReader_.Shutdown();
         UnregisterClassW(kWndClass, hInst);
     }
 
@@ -920,7 +1137,12 @@ private:
     std::vector<ScoreboardRow> scoreboardRows_;
     std::string scoreboardTitle_;
     std::vector<std::string> outgoingChats_;
+    std::vector<CharActionRequest> pendingCharActions_;
+    InputBinds binds_;
     std::atomic<bool> gameplayReady_{false};
+    std::atomic<bool> chatOpenAtomic_{false};
+    std::atomic<bool> charMenuOpenAtomic_{false};
+    scarlett::input::GamepadReader padReader_;
     ULONGLONG startMs_ = 0;
     bool loggedFirstRender_ = false;
     bool loggedNoHwnd_ = false;
@@ -936,7 +1158,15 @@ private:
     HBRUSH chatBgBrush_ = nullptr;
     WNDPROC origEditProc_ = nullptr;
     bool chatOpen_ = false;
-    bool prevTDown_ = false;
+    bool charMenuOpen_ = false;
+    int charMenuSel_ = 0;
+    bool prevChatTrig_ = false;
+    bool prevCharTrig_ = false;
+    bool prevMenuUp_ = false;
+    bool prevMenuDown_ = false;
+    bool prevMenuOk_ = false;
+    bool prevMenuEsc_ = false;
+    uint32_t prevPadMask_ = 0;
     bool wasBlank_ = true;
     int lastOriginX_ = 0;
     int lastOriginY_ = 0;

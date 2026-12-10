@@ -63,6 +63,8 @@ constexpr uintptr_t kNatGetPlayerWantedLevel  = 0x03E885A0ULL; // h -> i32
 constexpr uintptr_t kNatSetGamePaused         = 0x03E906E0ULL; // b ->
 constexpr uintptr_t kNatSetMaxWantedLevel     = 0x03E90B70ULL; // i32 ->
 constexpr uintptr_t kNatSetPoliceIgnorePlayer = 0x03E90FF0ULL; // h, b ->
+constexpr uintptr_t kNatSetPlayerControl      = 0x04507D60ULL; // i32, b, i32 ->
+constexpr uintptr_t kNatSetPlayerModel        = 0x044FCDC0ULL; // u8, u64, b ->
 constexpr uintptr_t kNatSetPlayerWantedLevel  = 0x03E91DB0ULL; // h, i32 ->
 constexpr uintptr_t kNatSetClockTime          = 0x03CD69A0ULL; // i32, i32, i32, b ->
 constexpr uintptr_t kNatPauseClock            = 0x03CD53C0ULL; // b ->
@@ -873,6 +875,18 @@ inline void SetMaxWantedLevel(uintptr_t base, int32_t maxLevel) {
     if (!base) return;
     uint64_t args[2] = {static_cast<uint64_t>(static_cast<uint32_t>(maxLevel)), 0ULL};
     InvokeNative(base, kNatSetMaxWantedLevel, args, 1, nullptr);
+}
+
+inline void SetPlayerControl(uintptr_t base, bool hasControl, int32_t flags = 0) {
+    if (!base) return;
+    uint64_t args[3] = {0ULL, hasControl ? 1ULL : 0ULL, static_cast<uint64_t>(static_cast<uint32_t>(flags))};
+    InvokeNative(base, kNatSetPlayerControl, args, 3, nullptr);
+}
+
+inline void SetPlayerModel(uintptr_t base, uint64_t modelHash64, bool applyDefaultOutfit = true) {
+    if (!base || modelHash64 == 0) return;
+    uint64_t args[3] = {0ULL, modelHash64, applyDefaultOutfit ? 1ULL : 0ULL};
+    InvokeNative(base, kNatSetPlayerModel, args, 3, nullptr);
 }
 
 inline bool IsWeaponValid(uintptr_t base, uint32_t weaponHash) {

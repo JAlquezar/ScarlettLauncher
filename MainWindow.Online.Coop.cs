@@ -42,6 +42,7 @@ public partial class MainWindow
         SelectCombo(CmbAvatarColor, _config.Profile.AvatarColor);
         UpdateAvatarPreview();
         PopulateCharacterAndOnlineSaveUi();
+        InitializeOnlineKeybindsUi();
 
         RefreshOnlineView();
 

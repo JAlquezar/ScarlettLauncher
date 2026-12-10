@@ -326,6 +326,14 @@
     "str.online.pick_save_btn": "Elegir Save 100%…",
     "str.online.pick_save_title": "Elegir copia de partida al 100% (.zip) para Online",
     "str.online.save_template_fmt": "Plantilla 100% detectada: {0}",
-    "str.online.save_template_none": "Sin backup al 100% detectado (se creará perfil online limpio)"
+    "str.online.save_template_none": "Sin backup al 100% detectado (se creará perfil online limpio)",
+    "str.online.kb_hdr": "Controles Online y Bindeos (Teclado / Mando Xbox / PlayStation)",
+    "str.online.kb_chat": "Abrir Chat:",
+    "str.online.kb_scoreboard": "Lista Jugadores:",
+    "str.online.kb_character": "Editor Personaje:",
+    "str.online.kb_press_key": "Pulsa tecla…",
+    "str.online.kb_reset": "Restablecer",
+    "str.online.kb_saved": "Bindeos online guardados y sincronizados.",
+    "str.online.kb_hint": "Pulsa un botón y elige tecla (Supr = desactivar). Mandos PlayStation y Xbox compatibles."
   }
 }

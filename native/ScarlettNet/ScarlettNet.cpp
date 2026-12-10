@@ -43,6 +43,12 @@ struct SessionConfig {
     std::string transportMode;
     std::string language;
     std::string characterModel;
+    std::string keyChat;
+    std::string keyScoreboard;
+    std::string keyCharacter;
+    std::string padChat;
+    std::string padScoreboard;
+    std::string padCharacter;
     bool allowPause = false;
 };
 
@@ -105,6 +111,14 @@ struct PendingModelSpawn {
     bool warpInto = false;
 };
 
+struct PendingPlayerModelSwap {
+    bool active = false;
+    uint64_t modelHash = 0;
+    std::string label;
+    ULONGLONG startMs = 0;
+    bool isRestore = false;
+};
+
 HMODULE g_module = nullptr;
 HANDLE g_worker = nullptr;
 std::atomic<bool> g_running{false};
@@ -130,6 +144,9 @@ std::atomic<ULONGLONG> g_lastWantedSyncMs{0};
 std::atomic<bool> g_neverWanted{false};
 std::atomic<ULONGLONG> g_clearWantedGraceUntilMs{0};
 std::atomic<bool> g_wasWantedSuppressed{false};
+std::atomic<bool> g_controlsLocked{false};
+std::atomic<bool> g_appliedInitialChar{false};
+std::atomic<uint64_t> g_initialCharHash{0};
 
 scarlett::hook::ScriptTickHook g_tickHook;
 scarlett::peers::RemotePeerManager g_remotePeers;
@@ -150,6 +167,7 @@ PendingWorldEnv g_pendingEnv{};
 std::vector<PendingAdminCmd> g_pendingCmds;
 std::vector<std::string> g_pendingTickLogs;
 PendingModelSpawn g_activeSpawn{};
+PendingPlayerModelSwap g_pendingPlayerSwap{};
 std::vector<scarlett::abi::NativeHandle> g_spawnedVehicles;
 
 std::wstring GetModuleDirectory() {
@@ -283,8 +301,17 @@ bool LoadSessionConfig(const std::wstring& dir, SessionConfig& outCfg) {
     outCfg.transportMode = ExtractJsonString(raw, "transportMode");
     outCfg.language = ExtractJsonString(raw, "language");
     outCfg.characterModel = ExtractJsonString(raw, "characterModel");
+    outCfg.keyChat = ExtractJsonString(raw, "keyChat");
+    outCfg.keyScoreboard = ExtractJsonString(raw, "keyScoreboard");
+    outCfg.keyCharacter = ExtractJsonString(raw, "keyCharacter");
+    outCfg.padChat = ExtractJsonString(raw, "padChat");
+    outCfg.padScoreboard = ExtractJsonString(raw, "padScoreboard");
+    outCfg.padCharacter = ExtractJsonString(raw, "padCharacter");
     outCfg.allowPause = ExtractJsonBool(raw, "allowPause", false);
     scarlett::i18n::SetLanguageFromCode(outCfg.language);
+    g_nametagOverlay.SetInputBinds(
+        outCfg.keyChat, outCfg.keyScoreboard, outCfg.keyCharacter,
+        outCfg.padChat, outCfg.padScoreboard, outCfg.padCharacter);
     return !outCfg.serverUrl.empty() && !outCfg.sessionToken.empty();
 }
 
@@ -695,9 +722,13 @@ void ExecuteAdminCommandsOnTick(
                 break;
             }
             case CmdKind::SetCharacter: {
+                uint64_t hash = ResolveModelHash64(cmd.textVal);
                 {
                     std::lock_guard<std::mutex> lock(g_stateMutex);
                     g_overrideCharacterModel = cmd.textVal;
+                }
+                if (hash != 0) {
+                    g_pendingPlayerSwap = PendingPlayerModelSwap{true, hash, cmd.textVal, now, false};
                 }
                 tickLogs.push_back("Updated online character model -> " + cmd.textVal);
                 g_nametagOverlay.ShowToast(
@@ -915,6 +946,19 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
     const int32_t cachedPedTaskId = g_pedTaskTypeId.load();
     const uintptr_t cachedPedTaskProg = g_pedTaskProgram.load();
 
+    // Enforce gameplay input lock immediately on every script tick (before 50ms throttle)
+    // so typing in chat or using the character editor never triggers game controls.
+    if (g_gameplayReady.load()) {
+        if (g_nametagOverlay.IsInputCaptured()) {
+            scarlett::abi::SetPlayerControl(base, false, 0);
+            g_controlsLocked.store(true);
+        } else if (g_controlsLocked.exchange(false)) {
+            scarlett::abi::SetPlayerControl(base, true, 0);
+        }
+    } else if (g_controlsLocked.exchange(false)) {
+        scarlett::abi::SetPlayerControl(base, true, 0);
+    }
+
     ULONGLONG prev = g_lastTickSampleMs.load();
     if (now - prev < 50) return;  // 20 Hz gameplay bridge cadence
     g_lastTickSampleMs.store(now);
@@ -956,13 +1000,13 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
             std::lock_guard<std::mutex> lock(g_stateMutex);
             srvName = g_cachedServerName;
         }
-        std::string connectedPrefix = scarlett::i18n::Tr("ScarlettNet v2.7.0 connected", "ScarlettNet v2.7.0 conectado");
+        std::string connectedPrefix = scarlett::i18n::Tr("ScarlettNet v2.8.0 connected", "ScarlettNet v2.8.0 conectado");
         g_nametagOverlay.ShowToast(
-            srvName.empty() ? connectedPrefix : ("ScarlettNet v2.7.0 -> " + srvName),
+            srvName.empty() ? connectedPrefix : ("ScarlettNet v2.8.0 -> " + srvName),
             4500);
         g_nametagOverlay.PushEvent(
             scarlett::ui::EventKind::Info,
-            scarlett::i18n::Tr("Connected (T: Chat \xC2\xB7 Tab: Players)", "Conectado (T: Chat \xC2\xB7 Tab: Jugadores)"),
+            scarlett::i18n::Tr("Connected (F9: Players \xC2\xB7 T: Chat \xC2\xB7 F7: Character)", "Conectado (F9: Jugadores \xC2\xB7 T: Chat \xC2\xB7 F7: Personaje)"),
             9000);
     }
 
@@ -1009,6 +1053,87 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
         ExecuteAdminCommandsOnTick(base, ped, pos, heading, activePedTaskTypeId, now, cmds, tickLogs);
     }
     TickPendingModelSpawn(base, ped, activePedTaskTypeId, now, tickLogs);
+
+    if (!g_appliedInitialChar.exchange(true)) {
+        uint64_t initHash = g_initialCharHash.load();
+        if (initHash != 0 && initHash != localPedModel) {
+            g_pendingPlayerSwap = PendingPlayerModelSwap{true, initHash, "Preset", now, false};
+        }
+    }
+
+    std::vector<scarlett::ui::CharActionRequest> charActions;
+    g_nametagOverlay.DrainCharacterActions(charActions);
+    for (const auto& act : charActions) {
+        if (act.kind == scarlett::ui::CharActionKind::PresetModel ||
+            act.kind == scarlett::ui::CharActionKind::RestoreJason) {
+            g_pendingPlayerSwap = PendingPlayerModelSwap{
+                true,
+                act.modelHash,
+                act.label,
+                now,
+                act.kind == scarlett::ui::CharActionKind::RestoreJason,
+            };
+        } else if (act.kind == scarlett::ui::CharActionKind::CloneNearbyCitizen) {
+            uint64_t foundModel = 0;
+            static constexpr float kSearch[8][2] = {
+                {10.0f, 0.0f}, {-10.0f, 0.0f}, {0.0f, 10.0f}, {0.0f, -10.0f},
+                {24.0f, 24.0f}, {-24.0f, 24.0f}, {24.0f, -24.0f}, {-24.0f, -24.0f},
+            };
+            for (const auto& off : kSearch) {
+                scarlett::abi::NativeHandle npc{};
+                if (!scarlett::abi::GetClosestPed(base, pos.x + off[0], pos.y + off[1], pos.z, 25.0f, npc)) continue;
+                if (!npc.IsValid() || npc == ped) continue;
+                int32_t maxHp = scarlett::abi::GetPedMaxHealth(base, npc);
+                int32_t hp = scarlett::abi::GetEntityHealth(base, npc);
+                if (maxHp < 100 || hp < 80) continue;
+                uint64_t m = scarlett::abi::GetEntityModel(base, npc);
+                if (m != 0 && m != localPedModel && m != 0xFBF1DAE41545B75DULL) {
+                    foundModel = m;
+                    break;
+                }
+            }
+            if (foundModel != 0) {
+                g_pendingPlayerSwap = PendingPlayerModelSwap{true, foundModel, "Citizen NPC", now, false};
+            } else {
+                g_nametagOverlay.ShowToast(
+                    scarlett::i18n::Tr("No nearby human NPCs to copy", "No hay NPCs humanos cerca para copiar"), 3500);
+            }
+        }
+    }
+
+    if (g_pendingPlayerSwap.active) {
+        if (scarlett::abi::IsPedInAnyVehicle(base, ped)) {
+            g_nametagOverlay.ShowToast(
+                scarlett::i18n::Tr("Exit vehicle first to swap character", "Baja del veh\xC3\xAD" "culo para cambiar de personaje"), 3500);
+            g_pendingPlayerSwap.active = false;
+        } else if (now - g_pendingPlayerSwap.startMs > 6000) {
+            g_nametagOverlay.ShowToast(
+                scarlett::i18n::Tr("Character load timed out", "Tiempo agotado al cargar personaje"), 3500);
+            g_pendingPlayerSwap.active = false;
+        } else if (!scarlett::abi::IsModelInCdImage64(base, g_pendingPlayerSwap.modelHash)) {
+            g_nametagOverlay.ShowToast(
+                scarlett::i18n::Tr("Character model not found", "Modelo de personaje no encontrado"), 3500);
+            g_pendingPlayerSwap.active = false;
+        } else {
+            scarlett::abi::RequestModel64(base, g_pendingPlayerSwap.modelHash);
+            if (scarlett::abi::HasModelLoaded64(base, g_pendingPlayerSwap.modelHash)) {
+                scarlett::abi::SetPlayerModel(base, g_pendingPlayerSwap.modelHash, true);
+                char hexStr[32];
+                std::snprintf(hexStr, sizeof(hexStr), "0x%llX", static_cast<unsigned long long>(g_pendingPlayerSwap.modelHash));
+                {
+                    std::lock_guard<std::mutex> lock(g_stateMutex);
+                    g_overrideCharacterModel = g_pendingPlayerSwap.isRestore ? "" : hexStr;
+                }
+                std::string toastMsg = g_pendingPlayerSwap.isRestore
+                    ? scarlett::i18n::Tr("Character restored: Jason", "Personaje restaurado: Jason")
+                    : (std::string(scarlett::i18n::Tr("Character: ", "Personaje: ")) + g_pendingPlayerSwap.label);
+                g_nametagOverlay.ShowToast(toastMsg, 3500);
+                g_nametagOverlay.PushEvent(scarlett::ui::EventKind::Info, toastMsg);
+                tickLogs.push_back("Applied SetPlayerModel -> " + g_pendingPlayerSwap.label + " (" + std::string(hexStr) + ")");
+                g_pendingPlayerSwap.active = false;
+            }
+        }
+    }
 
     int32_t localWanted = scarlett::abi::GetPlayerWantedLevel(base, ped);
     const bool suppressedWanted = g_neverWanted.load() || (now < g_clearWantedGraceUntilMs.load());
@@ -1408,7 +1533,7 @@ void DispatchPolledCommands(const std::string& body, const std::wstring& modDir)
 
 DWORD WINAPI WorkerThread(LPVOID) {
     std::wstring modDir = ResolveModsDirectory();
-    LogLine(modDir, "ScarlettNet.asi v2.7.0 loaded (EN/ES i18n, character model sync, never-clone protagonist, chat T, scoreboard Tab)");
+    LogLine(modDir, "ScarlettNet.asi v2.8.0 loaded (SET_PLAYER_CONTROL input lock, Xbox/PS4/PS5 gamepad, F7 char editor, F9 scoreboard, keybinds)");
 
     WSADATA wsa{};
     bool wsaReady = (WSAStartup(MAKEWORD(2, 2), &wsa) == 0);
@@ -1522,6 +1647,12 @@ DWORD WINAPI WorkerThread(LPVOID) {
                 g_localPlayerId = cfg.playerId;
                 g_localPlayerName = cfg.playerName;
                 g_cachedServerName = cfg.serverName;
+            }
+            std::string cfgCharLow = ToLowerCopy(TrimCopy(cfg.characterModel));
+            if (!cfgCharLow.empty() && cfgCharLow != "auto") {
+                g_initialCharHash.store(ResolveModelHash64(cfg.characterModel));
+            } else {
+                g_initialCharHash.store(0);
             }
 
             if (tick == 0) {
@@ -1650,7 +1781,7 @@ DWORD WINAPI WorkerThread(LPVOID) {
     g_tickHook.Uninstall();
     if (udpSock != INVALID_SOCKET) closesocket(udpSock);
     if (wsaReady) WSACleanup();
-    LogLine(modDir, "ScarlettNet.asi v2.7.0 unloaded cleanly.");
+    LogLine(modDir, "ScarlettNet.asi v2.8.0 unloaded cleanly.");
     return 0;
 }
 

@@ -72,7 +72,13 @@ public partial class MainWindow
                 DateTimeOffset.UtcNow,
                 AllowPause: false,
                 Language: I18n.CurrentCode,
-                CharacterModel: charModel == "auto" ? "" : charModel);
+                CharacterModel: charModel == "auto" ? "" : charModel,
+                KeyChat: _config.Keybinds.KeyChat,
+                KeyScoreboard: _config.Keybinds.KeyScoreboard,
+                KeyCharacter: _config.Keybinds.KeyCharacter,
+                PadChat: _config.Keybinds.PadChat,
+                PadScoreboard: _config.Keybinds.PadScoreboard,
+                PadCharacter: _config.Keybinds.PadCharacter);
 
             ScarlettNetBridge.WriteSessionFile(ActiveRunner, _config, _activeSessionFile);
 
@@ -105,13 +111,24 @@ public partial class MainWindow
         }
     }
 
-    private void RefreshActiveSessionLanguage()
+    private void RefreshActiveSessionLanguage() => RefreshActiveSessionConfig();
+
+    internal void RefreshActiveSessionConfig()
     {
         if (_activeSessionFile is null || !LarpInstaller.IsInstalled(ActiveRunner, _config))
             return;
+        string charModel = CharacterCatalog.NormalizeModelSelection(_config.Profile.CharacterModel);
         _activeSessionFile = _activeSessionFile with
         {
+            PlayerName = _config.Profile.Nickname,
+            CharacterModel = charModel == "auto" ? "" : charModel,
             Language = I18n.CurrentCode,
+            KeyChat = _config.Keybinds.KeyChat,
+            KeyScoreboard = _config.Keybinds.KeyScoreboard,
+            KeyCharacter = _config.Keybinds.KeyCharacter,
+            PadChat = _config.Keybinds.PadChat,
+            PadScoreboard = _config.Keybinds.PadScoreboard,
+            PadCharacter = _config.Keybinds.PadCharacter,
             WrittenUtc = DateTimeOffset.UtcNow,
         };
         try { ScarlettNetBridge.WriteSessionFile(ActiveRunner, _config, _activeSessionFile); }

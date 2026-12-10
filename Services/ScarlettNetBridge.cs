@@ -16,7 +16,13 @@ public sealed record ScarlettSessionFile(
     DateTimeOffset WrittenUtc,
     bool AllowPause = false,
     string Language = "en",
-    string CharacterModel = "");
+    string CharacterModel = "",
+    string KeyChat = "T",
+    string KeyScoreboard = "F9",
+    string KeyCharacter = "F7",
+    string PadChat = "lb_up",
+    string PadScoreboard = "lb_down",
+    string PadCharacter = "rb_right");
 
 /// <summary>
 /// Clean-room bridge managing mods/scarlett_session.json and deploying the native ScarlettNet.asi

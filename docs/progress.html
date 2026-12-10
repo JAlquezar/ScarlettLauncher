@@ -134,7 +134,7 @@
         <h1><span>SCARLETT</span> LAUNCHER</h1>
         <p class="subtitle">Panel interno de progreso · .NET 8 WPF · Clean-Room · Sin dependencias NuGet</p>
         <div class="badges">
-          <span class="pill scarlet">Actual: v1.3.0 · ScarlettNet v2.7.0</span>
+          <span class="pill scarlet">Actual: v1.4.0 · ScarlettNet v2.8.0</span>
           <span class="pill ok">Apache-2.0 + NOTICE.md</span>
           <a class="pill" href="https://github.com/JAlquezar/ScarlettLauncher" target="_blank" rel="noreferrer">GitHub: JAlquezar/ScarlettLauncher</a>
           <a class="pill" href="../../ScarlettServer/docs/progress.html">Tracker: Scarlett Server Host →</a>
@@ -172,7 +172,7 @@
     </section>
 
     <footer>
-      <span>Actualizado automáticamente con cada tanda · Última revisión: v1.3.0 / ScarlettNet v2.7.0 (2026-12-10)</span>
+      <span>Actualizado automáticamente con cada tanda · Última revisión: v1.4.0 / ScarlettNet v2.8.0 (2026-12-10)</span>
       <span>Archivo local: <code>docs/progress.html</code></span>
     </footer>
   </div>
@@ -378,12 +378,13 @@
         id: 16,
         status: "done",
         badge: "Completada",
-        version: "v1.3.0 · Net v2.7.0",
-        title: "Tanda 16 · Online Fase 3: i18n In-Game, Save 100% Aislado y Personajes",
+        version: "v1.4.0 · Net v2.8.0",
+        title: "Tanda 16 · Online Fase 3: i18n Live, Editor In-Game y Controles",
         tasks: [
-          { done: true, text: "i18n in-game EN/ES en vivo (toasts, killfeed, chat, Tab scoreboard y eventos según idioma del Launcher)" },
-          { done: true, text: "Save Online 100% aislado por servidor (Larp\\data-online\\<server>) con autodescubrimiento de backup_game_completed.zip" },
-          { done: true, text: "Selector de personaje online clean-room (CharacterCatalog) sincronizado por UDP y sin clonar a Jason (v2.6.1+)" }
+          { done: true, text: "i18n in-game EN/ES en vivo + Save Online 100% aislado (Larp\\data-online\\) autodetectando backup_game_completed.zip" },
+          { done: true, text: "Bloqueo completo de acciones del juego al escribir en chat o menú (PLAYER::SET_PLAYER_CONTROL + AttachThreadInput)" },
+          { done: true, text: "Editor in-game de personaje (F7 / R1+→) con PLAYER::SET_PLAYER_MODEL (presets + copiar NPC cercano + restaurar Jason)" },
+          { done: true, text: "Scoreboard movido a F9 (sin conflicto con Tab) y bindeos configurables para Teclado, Mando Xbox y PlayStation DualSense" }
         ]
       },
       {
