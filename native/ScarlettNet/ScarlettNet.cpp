@@ -918,7 +918,7 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
             srvName = g_cachedServerName;
         }
         g_nametagOverlay.ShowToast(
-            srvName.empty() ? "ScarlettNet v2.6.0 connected" : ("ScarlettNet v2.6.0 -> " + srvName),
+            srvName.empty() ? "ScarlettNet v2.6.1 connected" : ("ScarlettNet v2.6.1 -> " + srvName),
             4500);
         g_nametagOverlay.PushEvent(
             scarlett::ui::EventKind::Info,
@@ -1331,7 +1331,7 @@ void DispatchPolledCommands(const std::string& body, const std::wstring& modDir)
 
 DWORD WINAPI WorkerThread(LPVOID) {
     std::wstring modDir = ResolveModsDirectory();
-    LogLine(modDir, "ScarlettNet.asi v2.6.0 loaded (anti-iguana, never-wanted, clear-vehicles, event feed, chat T, scoreboard Tab)");
+    LogLine(modDir, "ScarlettNet.asi v2.6.1 loaded (never-clone protagonist, human NPC pool, never-wanted, event feed, chat T, scoreboard Tab)");
 
     WSADATA wsa{};
     bool wsaReady = (WSAStartup(MAKEWORD(2, 2), &wsa) == 0);
@@ -1555,7 +1555,7 @@ DWORD WINAPI WorkerThread(LPVOID) {
     g_tickHook.Uninstall();
     if (udpSock != INVALID_SOCKET) closesocket(udpSock);
     if (wsaReady) WSACleanup();
-    LogLine(modDir, "ScarlettNet.asi v2.6.0 unloaded cleanly.");
+    LogLine(modDir, "ScarlettNet.asi v2.6.1 unloaded cleanly.");
     return 0;
 }
 

@@ -304,27 +304,58 @@ private:
         return false;
     }
 
+    static constexpr uint64_t kProtagonistJasonModel = 0xFBF1DAE41545B75DULL;
+    static constexpr uint64_t kVerifiedHumanModels[3] = {
+        0x3D4B2FC9141785F8ULL,
+        0xAC9A0A25B567AAB7ULL,
+        0x3B629271B16A085EULL,
+    };
+
+    static bool IsProtagonistOrLocal(uint64_t m, uint64_t localModel64) {
+        return m == 0 || m == localModel64 || m == kProtagonistJasonModel;
+    }
+
+    static uint64_t PickVerifiedHumanFallback(
+        uintptr_t base,
+        const std::string& peerId,
+        uint64_t localModel64) {
+        uint64_t h = 1469598103934665603ULL;
+        for (unsigned char c : peerId) {
+            h ^= c;
+            h *= 1099511628211ULL;
+        }
+        size_t startIdx = static_cast<size_t>(h % 3ULL);
+        for (size_t i = 0; i < 3; ++i) {
+            uint64_t m = kVerifiedHumanModels[(startIdx + i) % 3];
+            if (!IsProtagonistOrLocal(m, localModel64) && scarlett::abi::IsModelInCdImage64(base, m)) {
+                return m;
+            }
+        }
+        return 0;
+    }
+
     uint64_t SampleDistinctNearbyPedModel(
         uintptr_t base,
         scarlett::abi::NativeHandle localPed,
         scarlett::abi::Vec3 localPos,
         uint64_t localModel64) const {
-        static constexpr float kOffsets[8][2] = {
+        static constexpr float kOffsets[12][2] = {
             {18.0f, 0.0f}, {-18.0f, 0.0f}, {0.0f, 18.0f}, {0.0f, -18.0f},
             {32.0f, 32.0f}, {-32.0f, 32.0f}, {32.0f, -32.0f}, {-32.0f, -32.0f},
+            {55.0f, 0.0f}, {-55.0f, 0.0f}, {0.0f, 55.0f}, {0.0f, -55.0f},
         };
         for (const auto& off : kOffsets) {
             scarlett::abi::NativeHandle npc{};
-            if (!scarlett::abi::GetClosestPed(base, localPos.x + off[0], localPos.y + off[1], localPos.z, 25.0f, npc)) {
+            if (!scarlett::abi::GetClosestPed(base, localPos.x + off[0], localPos.y + off[1], localPos.z, 35.0f, npc)) {
                 continue;
             }
             if (!npc.IsValid() || npc == localPed || IsHandleOwnedUnlocked(npc, "")) continue;
-            // Filter out wildlife / iguanas (maxHp <= 50) by requiring adult human ped health bounds (>= 100).
+            // Filter out wildlife / iguanas (maxHp <= 50) and protagonist clones.
             int32_t maxHp = scarlett::abi::GetPedMaxHealth(base, npc);
             int32_t hp = scarlett::abi::GetEntityHealth(base, npc);
             if (maxHp < 100 || hp < 80) continue;
             uint64_t m = scarlett::abi::GetEntityModel(base, npc);
-            if (m != 0 && m != localModel64) return m;
+            if (!IsProtagonistOrLocal(m, localModel64)) return m;
         }
         return 0;
     }
@@ -333,26 +364,34 @@ private:
         uintptr_t base,
         scarlett::abi::NativeHandle candidate,
         const char* viaMethod,
+        uint64_t localModel64,
         ULONGLONG nowMs,
         RemotePeer& peer) {
         int32_t hp = scarlett::abi::GetEntityHealth(base, candidate);
         int32_t maxHp = scarlett::abi::GetPedMaxHealth(base, candidate);
-        if (peer.requestedModel64 == 0 && maxHp > 0 && maxHp < 100) {
-            char rejBuf[224];
+        uint64_t actualModel = scarlett::abi::GetEntityModel(base, candidate);
+        bool nonHuman = (peer.requestedModel64 == 0 && maxHp > 0 && maxHp < 100);
+        uint64_t verifiedFb = PickVerifiedHumanFallback(base, peer.id, localModel64);
+        bool clonedSelf = (IsProtagonistOrLocal(actualModel, localModel64) || IsProtagonistOrLocal(peer.activeModel64, localModel64))
+                          && (verifiedFb != 0);
+        if (nonHuman || clonedSelf) {
+            char rejBuf[256];
             std::snprintf(
                 rejBuf,
                 sizeof(rejBuf),
-                "Rejected non-human model 0x%llX (maxHp=%d) for %s -> reverting to fallback ped",
-                static_cast<unsigned long long>(peer.activeModel64),
+                "Rejected %s ped model 0x%llX (maxHp=%d) for %s -> using verified human fallback 0x%llX",
+                nonHuman ? "non-human" : "protagonist-clone",
+                static_cast<unsigned long long>(actualModel != 0 ? actualModel : peer.activeModel64),
                 maxHp,
-                peer.displayName.c_str());
+                peer.displayName.c_str(),
+                static_cast<unsigned long long>(verifiedFb));
             pendingLogs_.push_back(rejBuf);
             scarlett::abi::SafeDeletePed(base, candidate);
-            peer.activeModel64 = 0;
+            peer.activeModel64 = verifiedFb;
             peer.avoidSampling = true;
             peer.asyncTaskPtr = 0;
             peer.stage = SpawnStage::Idle;
-            peer.nextRetryMs = nowMs + 500;
+            peer.nextRetryMs = nowMs + 300;
             return;
         }
 
@@ -443,23 +482,44 @@ private:
                 return;
             }
 
-            if (peer.requestedModel64 == 0 && peer.activeModel64 == 0 && !peer.avoidSampling) {
-                uint64_t sampled = SampleDistinctNearbyPedModel(base, localPed, localPos, fallbackPedModel64);
-                if (sampled != 0) {
-                    peer.activeModel64 = sampled;
-                    char mBuf[224];
-                    std::snprintf(
-                        mBuf,
-                        sizeof(mBuf),
-                        "Selected distinct ped model 0x%llX for %s (sampled from nearby NPC)",
-                        static_cast<unsigned long long>(sampled),
-                        peer.displayName.c_str());
-                    pendingLogs_.push_back(mBuf);
+            uint64_t reqModel = IsProtagonistOrLocal(peer.requestedModel64, fallbackPedModel64)
+                ? 0ULL
+                : peer.requestedModel64;
+
+            if (reqModel == 0 && IsProtagonistOrLocal(peer.activeModel64, fallbackPedModel64)) {
+                uint64_t chosen = 0;
+                if (!peer.avoidSampling) {
+                    chosen = SampleDistinctNearbyPedModel(base, localPed, localPos, fallbackPedModel64);
+                    if (chosen != 0) {
+                        peer.activeModel64 = chosen;
+                        char mBuf[224];
+                        std::snprintf(
+                            mBuf,
+                            sizeof(mBuf),
+                            "Selected distinct ped model 0x%llX for %s (sampled from nearby NPC)",
+                            static_cast<unsigned long long>(chosen),
+                            peer.displayName.c_str());
+                        pendingLogs_.push_back(mBuf);
+                    }
+                }
+                if (chosen == 0) {
+                    uint64_t verifiedFb = PickVerifiedHumanFallback(base, peer.id, fallbackPedModel64);
+                    if (verifiedFb != 0) {
+                        peer.activeModel64 = verifiedFb;
+                        char fBuf[224];
+                        std::snprintf(
+                            fBuf,
+                            sizeof(fBuf),
+                            "Selected verified human fallback model 0x%llX for %s (never cloning protagonist)",
+                            static_cast<unsigned long long>(verifiedFb),
+                            peer.displayName.c_str());
+                        pendingLogs_.push_back(fBuf);
+                    }
                 }
             }
 
-            uint64_t useModel = (peer.requestedModel64 != 0)
-                ? peer.requestedModel64
+            uint64_t useModel = (reqModel != 0)
+                ? reqModel
                 : (peer.activeModel64 != 0 ? peer.activeModel64 : fallbackPedModel64);
             if (useModel == 0) {
                 char msg[192];
@@ -529,7 +589,7 @@ private:
                     candidate != localPed &&
                     !IsHandleOwnedUnlocked(candidate, peer.id) &&
                     scarlett::abi::DoesEntityExist(base, candidate)) {
-                    BindSpawnedPed(base, candidate, "Task<Ped>", nowMs, peer);
+                    BindSpawnedPed(base, candidate, "Task<Ped>", fallbackPedModel64, nowMs, peer);
                     return;
                 }
             }
@@ -559,7 +619,7 @@ private:
                     fb != localPed &&
                     !IsHandleOwnedUnlocked(fb, peer.id) &&
                     scarlett::abi::GetEntityModel(base, fb) == peer.activeModel64) {
-                    BindSpawnedPed(base, fb, "GetClosestPed", nowMs, peer);
+                    BindSpawnedPed(base, fb, "GetClosestPed", fallbackPedModel64, nowMs, peer);
                     return;
                 }
             }
