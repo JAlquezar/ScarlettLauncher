@@ -1,6 +1,8 @@
+using System.Diagnostics;
 using System.IO;
 using System.IO.Compression;
 using System.Security.Cryptography;
+using System.Text;
 using System.Text.RegularExpressions;
 
 namespace ScarlettLauncher.Services;
@@ -164,6 +166,88 @@ public static class RunnerArchive
         }
 
         return top ?? string.Empty;
+    }
+
+    public static async Task EnsureBundledRuntimesAsync(string rootDir, IProgress<string> log, CancellationToken ct)
+    {
+        string scriptPath = Path.Combine(rootDir, "scripts", "get-runtimes.ps1");
+        if (!File.Exists(scriptPath))
+            return;
+
+        string[] coreFiles =
+        [
+            Path.Combine(rootDir, "D3D12", "D3D12Core.dll"),
+            Path.Combine(rootDir, "SDL3.dll"),
+            Path.Combine(rootDir, "dlss", "nvngx_dlss.dll"),
+            Path.Combine(rootDir, "streamline", "sl.interposer.dll"),
+            Path.Combine(rootDir, "mfg", "MFGUnlocker.dll"),
+            Path.Combine(rootDir, "fsr", "amd_fidelityfx_loader_dx12.dll"),
+        ];
+
+        if (coreFiles.All(File.Exists))
+        {
+            log.Report("[scarlett] runtimes verificados ya presentes");
+            return;
+        }
+
+        log.Report("[scarlett] descargando runtimes oficiales verificados (D3D12, DLSS, Streamline, MFG, FSR, SDL3)...");
+
+        string psExe = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.System),
+            "WindowsPowerShell", "v1.0", "powershell.exe");
+        if (!File.Exists(psExe))
+            psExe = "powershell.exe";
+
+        var psi = new ProcessStartInfo(psExe)
+        {
+            WorkingDirectory = rootDir,
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            StandardOutputEncoding = Encoding.UTF8,
+            StandardErrorEncoding = Encoding.UTF8,
+        };
+        psi.ArgumentList.Add("-NoProfile");
+        psi.ArgumentList.Add("-ExecutionPolicy");
+        psi.ArgumentList.Add("Bypass");
+        psi.ArgumentList.Add("-File");
+        psi.ArgumentList.Add(scriptPath);
+        psi.ArgumentList.Add("-Destination");
+        psi.ArgumentList.Add(rootDir);
+
+        using var proc = new Process { StartInfo = psi };
+        proc.OutputDataReceived += (_, e) => { if (!string.IsNullOrWhiteSpace(e.Data)) log.Report($"[runtimes] {e.Data}"); };
+        proc.ErrorDataReceived += (_, e) => { if (!string.IsNullOrWhiteSpace(e.Data)) log.Report($"[runtimes!] {e.Data}"); };
+
+        if (!proc.Start())
+            throw new InvalidOperationException("No se pudo iniciar PowerShell para descargar los runtimes del port.");
+
+        proc.BeginOutputReadLine();
+        proc.BeginErrorReadLine();
+
+        using CancellationTokenRegistration reg = ct.Register(() =>
+        {
+            try
+            {
+                if (!proc.HasExited)
+                    proc.Kill(entireProcessTree: true);
+            }
+            catch
+            {
+                // Ignore race if process exited right as cancellation fired.
+            }
+        });
+
+        await proc.WaitForExitAsync(ct);
+
+        if (proc.ExitCode != 0)
+        {
+            throw new InvalidOperationException(
+                $"La descarga verificada de runtimes falló (código {proc.ExitCode}). Puedes reintentar pulsando Instalar / Reparar.");
+        }
+
+        log.Report("[scarlett] runtimes verificados instalados correctamente");
     }
 
     private static async Task<string> Sha256Async(string path, CancellationToken ct)

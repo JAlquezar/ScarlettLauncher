@@ -118,30 +118,56 @@ public static class PreflightValidator
             return items;
         }
 
-        string exePath = Path.Combine(runnerRoot, "bin", "larp.exe");
+        string exePath = LarpInstaller.ExePath(profile, config);
+        if (string.IsNullOrEmpty(exePath))
+            exePath = Path.Combine(runnerRoot, "bin", "larp.exe");
+
+        string exeDir = Path.GetDirectoryName(exePath) ?? runnerRoot;
+        string exeLabel = Path.GetRelativePath(runnerRoot, exePath);
+        bool usesBinLayout = string.Equals(Path.GetFileName(exeDir), "bin", StringComparison.OrdinalIgnoreCase);
+        bool hasRuntimeScript = File.Exists(Path.Combine(runnerRoot, "scripts", "get-runtimes.ps1"));
+
         items.Add(File.Exists(exePath)
-            ? new PreflightCheckItem("bin\\larp.exe", true, false, "Presente.")
-            : new PreflightCheckItem("bin\\larp.exe", false, false, "Falta el ejecutable del runner."));
+            ? new PreflightCheckItem(exeLabel, true, false, "Presente.")
+            : new PreflightCheckItem(exeLabel, false, false, "Falta el ejecutable del runner."));
 
-        string shaderReplaceDir = Path.Combine(runnerRoot, "bin", "shader-replace");
-        items.Add(HasAtLeastOneEntry(shaderReplaceDir)
-            ? new PreflightCheckItem("bin\\shader-replace", true, false, "Shaders de reemplazo presentes.")
-            : new PreflightCheckItem("bin\\shader-replace", false, false, "Carpeta ausente o vacía. Reinstala el paquete FULL."));
+        if (usesBinLayout)
+        {
+            string shaderReplaceDir = Path.Combine(runnerRoot, "bin", "shader-replace");
+            items.Add(HasAtLeastOneEntry(shaderReplaceDir)
+                ? new PreflightCheckItem("bin\\shader-replace", true, false, "Shaders de reemplazo presentes.")
+                : new PreflightCheckItem("bin\\shader-replace", false, false, "Carpeta ausente o vacía. Reinstala el paquete FULL."));
+        }
 
-        string d3d12Core = Path.Combine(runnerRoot, "bin", "D3D12", "D3D12Core.dll");
+        string d3d12Core = Path.Combine(exeDir, "D3D12", "D3D12Core.dll");
+        string d3d12Label = Path.GetRelativePath(runnerRoot, d3d12Core);
+        string missingD3dMsg = hasRuntimeScript
+            ? "Falta D3D12Core.dll. Pulsa Instalar / Reparar para descargar runtimes verificados."
+            : "Falta D3D12Core.dll. Reinstala el paquete FULL.";
         items.Add(File.Exists(d3d12Core)
-            ? new PreflightCheckItem("bin\\D3D12\\D3D12Core.dll", true, false, "Agility SDK presente.")
-            : new PreflightCheckItem("bin\\D3D12\\D3D12Core.dll", false, false, "Falta D3D12Core.dll. Reinstala el paquete FULL."));
+            ? new PreflightCheckItem(d3d12Label, true, false, "Agility SDK presente.")
+            : new PreflightCheckItem(d3d12Label, false, false, missingD3dMsg));
 
-        string dlssDir = Path.Combine(runnerRoot, "bin", "dlss");
+        if (!usesBinLayout && hasRuntimeScript)
+        {
+            string sdlPath = Path.Combine(exeDir, "SDL3.dll");
+            string sdlLabel = Path.GetRelativePath(runnerRoot, sdlPath);
+            items.Add(File.Exists(sdlPath)
+                ? new PreflightCheckItem(sdlLabel, true, false, "SDL3 presente.")
+                : new PreflightCheckItem(sdlLabel, false, false, "Falta SDL3.dll. Pulsa Instalar / Reparar para descargar runtimes verificados."));
+        }
+
+        string dlssDir = Path.Combine(exeDir, "dlss");
+        string dlssLabel = Path.GetRelativePath(runnerRoot, dlssDir);
         items.Add(Directory.Exists(dlssDir)
-            ? new PreflightCheckItem("bin\\dlss", true, false, "Presente.")
-            : new PreflightCheckItem("bin\\dlss", false, false, "Falta carpeta bin\\dlss."));
+            ? new PreflightCheckItem(dlssLabel, true, false, "Presente.")
+            : new PreflightCheckItem(dlssLabel, false, !usesBinLayout, $"Falta carpeta {dlssLabel}."));
 
-        string fsrDir = Path.Combine(runnerRoot, "bin", "fsr");
+        string fsrDir = Path.Combine(exeDir, "fsr");
+        string fsrLabel = Path.GetRelativePath(runnerRoot, fsrDir);
         items.Add(Directory.Exists(fsrDir)
-            ? new PreflightCheckItem("bin\\fsr", true, false, "Presente.")
-            : new PreflightCheckItem("bin\\fsr", false, false, "Falta carpeta bin\\fsr."));
+            ? new PreflightCheckItem(fsrLabel, true, false, "Presente.")
+            : new PreflightCheckItem(fsrLabel, false, !usesBinLayout, $"Falta carpeta {fsrLabel}."));
 
         return items;
     }

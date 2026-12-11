@@ -36,6 +36,23 @@
       "preserveDirs": [ "data", "mods", "cache" ]
     },
     {
+      "id": "vodka-nvidia",
+      "name": "VODKA (NVIDIA RTX)",
+      "description": "Fork standalone Windows x64 de larp (por skuza) optimizado para NVIDIA RTX, DLSS FG/Streamline y estabilidad VRAM. Instalación 100% aislada.",
+      "gpuTag": "NVIDIA",
+      "repoOwner": "skuza-oss",
+      "repoName": "vodka",
+      "tagFilter": "",
+      "includePrereleases": false,
+      "fullAssetPattern": "win64",
+      "updateAssetPattern": "",
+      "subfolder": "Vodka",
+      "exeRelativePath": "vodka.exe",
+      "launchKind": "larp",
+      "extraArgsTemplate": "",
+      "preserveDirs": [ "data", "data-online", "mods", "cache", "D3D12", "dlss", "fsr", "streamline", "mfg", "xess", "dlss-int8", "ultrawide" ]
+    },
+    {
       "id": "scarlett-layer",
       "name": "Scarlett Layer",
       "description": "Capa de compatibilidad comunitaria en desarrollo activo (seguimiento en PortWatch VI).",

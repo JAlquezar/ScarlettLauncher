@@ -541,4 +541,123 @@ public sealed class LauncherCoreTests
             if (Directory.Exists(tmp)) Directory.Delete(tmp, recursive: true);
         }
     }
+
+    [Fact]
+    public void VodkaProfile_CatalogExtractPreflightAndLaunch_AreFullyIsolatedFromLarp()
+    {
+        RunnerProfile vodka = RunnerCatalog.BuiltInRunners().First(r => r.Id == "vodka-nvidia");
+        RunnerProfile larp = RunnerCatalog.BuiltInRunners().First(r => r.Id == "larpcity-nvidia");
+
+        IReadOnlyList<RunnerProfile> merged = RunnerCatalog.MergeWithBuiltIn([larp]);
+        Assert.Contains(merged, r => r.Id == "vodka-nvidia");
+
+        var release = new ReleaseInfo(
+            Tag: "v0.5.5",
+            Title: "VODKA v0.5.5",
+            Published: DateTimeOffset.UtcNow,
+            Prerelease: false,
+            Assets:
+            [
+                new ReleaseAsset("SHA256SUMS.txt", "https://example.invalid/sums", 128, null),
+                new ReleaseAsset("vodka-win64.zip", "https://example.invalid/vodka", 1024, null),
+            ]);
+
+        Assert.Equal("vodka-win64.zip", LarpInstaller.SelectAsset(vodka, release, isUpdate: false)?.Name);
+
+        string tmp = Path.Combine(Path.GetTempPath(), $"scarlett-vodka-iso-{Guid.NewGuid():N}");
+        try
+        {
+            string runnerDir = Path.Combine(tmp, "runners");
+            string gameDir = Path.Combine(tmp, "Game");
+            Directory.CreateDirectory(gameDir);
+            string gameExe = Path.Combine(gameDir, GameLocator.ExeName);
+            File.WriteAllText(gameExe, "dummy-game");
+            File.WriteAllText(Path.Combine(gameDir, "appdata0.rpf"), "dummy-rpf");
+
+            string larpRoot = Path.Combine(runnerDir, "Larp");
+            string larpSentinelCache = Path.Combine(larpRoot, "cache", "sentinel.bin");
+            string larpSentinelData = Path.Combine(larpRoot, "data", "sentinel.sav");
+            Directory.CreateDirectory(Path.Combine(larpRoot, "bin", "dlss"));
+            Directory.CreateDirectory(Path.Combine(larpRoot, "bin", "fsr"));
+            Directory.CreateDirectory(Path.Combine(larpRoot, "bin", "shader-replace"));
+            Directory.CreateDirectory(Path.Combine(larpRoot, "bin", "D3D12"));
+            Directory.CreateDirectory(Path.GetDirectoryName(larpSentinelCache)!);
+            Directory.CreateDirectory(Path.GetDirectoryName(larpSentinelData)!);
+            File.WriteAllText(Path.Combine(larpRoot, "bin", "larp.exe"), "larp-exe");
+            File.WriteAllText(Path.Combine(larpRoot, "bin", "shader-replace", "s.bin"), "shader");
+            File.WriteAllText(Path.Combine(larpRoot, "bin", "D3D12", "D3D12Core.dll"), "d3d12");
+            File.WriteAllText(larpSentinelCache, "keep-larp-cache");
+            File.WriteAllText(larpSentinelData, "keep-larp-data");
+
+            string cfgVodkaCache = Path.Combine(runnerDir, "Vodka", "cache");
+            Directory.CreateDirectory(cfgVodkaCache);
+
+            foreach (string entryRoot in new[] { "", "vodka-win64/" })
+            {
+                string zipPath = Path.Combine(tmp, entryRoot == "" ? "flat.zip" : "wrapped.zip");
+                using (ZipArchive zip = ZipFile.Open(zipPath, ZipArchiveMode.Create))
+                {
+                    using (var w1 = new StreamWriter(zip.CreateEntry(entryRoot + "vodka.exe").Open()))
+                        w1.Write("vodka-exe");
+                    using (var w2 = new StreamWriter(zip.CreateEntry(entryRoot + "scripts/get-runtimes.ps1").Open()))
+                        w2.Write("# runtime script");
+                }
+
+                string vodkaRoot = LarpInstaller.RunnerRootDir(vodka, new AppConfig { RunnerDir = runnerDir });
+                if (Directory.Exists(vodkaRoot))
+                    Directory.Delete(vodkaRoot, recursive: true);
+
+                RunnerArchive.ExtractForProfile(vodka, runnerDir, vodkaRoot, zipPath, new Progress<string>(_ => { }));
+                Assert.True(File.Exists(Path.Combine(runnerDir, "Vodka", "vodka.exe")));
+                Assert.True(File.Exists(Path.Combine(runnerDir, "Vodka", "scripts", "get-runtimes.ps1")));
+            }
+
+            Assert.Equal("keep-larp-cache", File.ReadAllText(larpSentinelCache));
+            Assert.Equal("keep-larp-data", File.ReadAllText(larpSentinelData));
+
+            var cfg = new AppConfig
+            {
+                RunnerDir = runnerDir,
+                GameDir = gameDir,
+                FrameRate = 60,
+                MfgUnlocker = true,
+            };
+
+            PreflightReport missingRuntimes = PreflightValidator.Validate(cfg, vodka);
+            Assert.True(missingRuntimes.HasRunnerErrors);
+
+            string vodkaDir = Path.Combine(runnerDir, "Vodka");
+            Directory.CreateDirectory(Path.Combine(vodkaDir, "D3D12"));
+            Directory.CreateDirectory(Path.Combine(vodkaDir, "dlss"));
+            Directory.CreateDirectory(Path.Combine(vodkaDir, "fsr"));
+            Directory.CreateDirectory(Path.Combine(vodkaDir, "streamline"));
+            Directory.CreateDirectory(Path.Combine(vodkaDir, "mfg"));
+            File.WriteAllText(Path.Combine(vodkaDir, "D3D12", "D3D12Core.dll"), "d3d12");
+            File.WriteAllText(Path.Combine(vodkaDir, "SDL3.dll"), "sdl3");
+            File.WriteAllText(Path.Combine(vodkaDir, "mfg", "MFGUnlocker.dll"), "mfg");
+
+            PreflightReport ready = PreflightValidator.Validate(cfg, vodka);
+            Assert.True(ready.IsReadyToLaunch);
+
+            var vodkaPsi = LarpRunner.BuildStartInfo(cfg, vodka, gameExe);
+            Assert.Equal(Path.Combine(vodkaDir, "vodka.exe"), vodkaPsi.FileName);
+            Assert.Equal(Path.Combine(vodkaDir, "cache"), vodkaPsi.Environment["LARP_CACHE_DIR"]);
+            Assert.Equal(Path.Combine(vodkaDir, "data"), vodkaPsi.Environment["LARP_DATA_DIR"]);
+            Assert.Equal(Path.Combine(vodkaDir, "dlss"), vodkaPsi.Environment["LARP_DLSS_PATH"]);
+            Assert.Equal(Path.Combine(vodkaDir, "fsr"), vodkaPsi.Environment["LARP_FSR_PATH"]);
+            Assert.Equal(Path.Combine(vodkaDir, "streamline"), vodkaPsi.Environment["LARP_STREAMLINE_DIR"]);
+            Assert.Equal(Path.Combine(vodkaDir, "mfg", "MFGUnlocker.dll"), vodkaPsi.Environment["LARP_MFG_UNLOCKER"]);
+
+            var larpPsi = LarpRunner.BuildStartInfo(cfg, larp, gameExe);
+            Assert.Equal(Path.Combine(larpRoot, "bin", "larp.exe"), larpPsi.FileName);
+            Assert.Equal(Path.Combine(larpRoot, "cache"), larpPsi.Environment["LARP_CACHE_DIR"]);
+            Assert.Equal(Path.Combine(larpRoot, "bin", "dlss"), larpPsi.Environment["LARP_DLSS_PATH"]);
+            Assert.Equal(Path.Combine(larpRoot, "bin", "fsr"), larpPsi.Environment["LARP_FSR_PATH"]);
+            Assert.Equal("1", larpPsi.Environment["LARP_MFG_UNLOCKER"]);
+        }
+        finally
+        {
+            if (Directory.Exists(tmp)) Directory.Delete(tmp, recursive: true);
+        }
+    }
 }

@@ -94,6 +94,24 @@ public static class RunnerCatalog
         },
         new RunnerProfile
         {
+            Id = "vodka-nvidia",
+            Name = "VODKA (NVIDIA RTX)",
+            Description = "Fork standalone Windows x64 de larp (por skuza) optimizado para NVIDIA RTX, DLSS FG/Streamline y estabilidad VRAM. Instalación 100% aislada.",
+            GpuTag = "NVIDIA",
+            RepoOwner = "skuza-oss",
+            RepoName = "vodka",
+            FullAssetPattern = "win64",
+            Subfolder = "Vodka",
+            ExeRelativePath = "vodka.exe",
+            LaunchKind = "larp",
+            PreserveDirs = new()
+            {
+                "data", "data-online", "mods", "cache",
+                "D3D12", "dlss", "fsr", "streamline", "mfg", "xess", "dlss-int8", "ultrawide",
+            },
+        },
+        new RunnerProfile
+        {
             Id = "scarlett-layer",
             Name = "Scarlett Layer",
             Description = "Capa de compatibilidad comunitaria en desarrollo activo (seguimiento en PortWatch VI).",
@@ -131,7 +149,7 @@ public static class RunnerCatalog
             {
                 var parsed = ParseCatalogJson(File.ReadAllText(localPath));
                 if (parsed.Count > 0)
-                    return parsed;
+                    return MergeWithBuiltIn(parsed);
             }
         }
         catch (Exception ex)
@@ -149,7 +167,7 @@ public static class RunnerCatalog
             string json = await GitHubReleases.DownloadTextAsync(CatalogUrl, ct);
             var parsed = ParseCatalogJson(json);
             if (parsed.Count > 0)
-                return parsed;
+                return MergeWithBuiltIn(parsed);
         }
         catch (OperationCanceledException)
         {
@@ -161,6 +179,30 @@ public static class RunnerCatalog
         }
 
         return LoadLocalOrBuiltIn();
+    }
+
+    /// <summary>
+    /// Ensures newly added built-in ports (such as VODKA) remain available even if a remote
+    /// catalog JSON has not yet been synced.
+    /// </summary>
+    public static IReadOnlyList<RunnerProfile> MergeWithBuiltIn(IReadOnlyList<RunnerProfile> primary)
+    {
+        var list = new List<RunnerProfile>(primary.Count + 2);
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (RunnerProfile item in primary)
+        {
+            if (!string.IsNullOrWhiteSpace(item.Id) && seen.Add(item.Id))
+                list.Add(item);
+        }
+
+        foreach (RunnerProfile builtIn in BuiltInRunners())
+        {
+            if (seen.Add(builtIn.Id))
+                list.Add(builtIn);
+        }
+
+        return list;
     }
 
     public static IReadOnlyList<RunnerProfile> ParseCatalogJson(string json)

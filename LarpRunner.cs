@@ -64,37 +64,10 @@ public sealed class LarpRunner : IDisposable
             if (_process is { HasExited: false })
                 throw new InvalidOperationException("El runner ya está en ejecución.");
 
-            string runnerDir = LarpInstaller.RunnerRootDir(profile, config);
-            string exe = LarpInstaller.ExePath(profile, config);
-
-            if (string.IsNullOrEmpty(exe) || !File.Exists(exe))
-                throw new FileNotFoundException("Runner no instalado.", exe);
-            if (!File.Exists(gameExe))
-                throw new FileNotFoundException("No se encontró el ejecutable del juego.", gameExe);
-
-            var info = new ProcessStartInfo(exe)
-            {
-                WorkingDirectory = runnerDir,
-                UseShellExecute = false,
-                CreateNoWindow = true,
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
-                StandardOutputEncoding = Encoding.UTF8,
-                StandardErrorEncoding = Encoding.UTF8,
-            };
-
-            if (profile.IsLarpCompatible)
-            {
-                ConfigureLarpProcess(info, runnerDir, config, gameExe, preload, dataDirOverride);
-            }
-            else
-            {
-                ConfigureGenericProcess(info, config, profile, gameExe);
-                preload = false;
-            }
+            ProcessStartInfo info = BuildStartInfo(config, profile, gameExe, preload, dataDirOverride);
 
             _stoppedByUser = false;
-            IsPreloadRun = preload;
+            IsPreloadRun = profile.IsLarpCompatible && preload;
             LastExit = null;
 
             var process = new Process { StartInfo = info, EnableRaisingEvents = true };
@@ -114,6 +87,53 @@ public sealed class LarpRunner : IDisposable
         }
     }
 
+    public static ProcessStartInfo BuildStartInfo(
+        AppConfig config,
+        RunnerProfile profile,
+        string gameExe,
+        bool preload = false,
+        string? dataDirOverride = null)
+    {
+        string runnerDir = LarpInstaller.RunnerRootDir(profile, config);
+        string exe = LarpInstaller.ExePath(profile, config);
+
+        if (string.IsNullOrEmpty(exe) || !File.Exists(exe))
+            throw new FileNotFoundException("Runner no instalado.", exe);
+        if (!File.Exists(gameExe))
+            throw new FileNotFoundException("No se encontró el ejecutable del juego.", gameExe);
+
+        var info = new ProcessStartInfo(exe)
+        {
+            WorkingDirectory = runnerDir,
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            StandardOutputEncoding = Encoding.UTF8,
+            StandardErrorEncoding = Encoding.UTF8,
+        };
+
+        if (profile.IsLarpCompatible)
+            ConfigureLarpProcess(info, runnerDir, config, gameExe, preload, dataDirOverride);
+        else
+            ConfigureGenericProcess(info, config, profile, gameExe);
+
+        return info;
+    }
+
+    private static string ResolveRuntimeSubdir(string runnerDir, string exeDir, string folder)
+    {
+        string besideExe = Path.Combine(exeDir, folder);
+        if (Directory.Exists(besideExe))
+            return besideExe;
+
+        string inRoot = Path.Combine(runnerDir, folder);
+        if (Directory.Exists(inRoot))
+            return inRoot;
+
+        return besideExe;
+    }
+
     private static void ConfigureLarpProcess(
         ProcessStartInfo info,
         string larpDir,
@@ -125,6 +145,7 @@ public sealed class LarpRunner : IDisposable
         string effectiveDataDir = string.IsNullOrWhiteSpace(dataDirOverride)
             ? Path.Combine(larpDir, "data")
             : dataDirOverride;
+        string exeDir = Path.GetDirectoryName(info.FileName) ?? larpDir;
 
         Directory.CreateDirectory(Path.Combine(larpDir, "cache"));
         Directory.CreateDirectory(effectiveDataDir);
@@ -137,8 +158,11 @@ public sealed class LarpRunner : IDisposable
         info.Environment["LARP_CACHE_DIR"] = Path.Combine(larpDir, "cache");
         info.Environment["LARP_DATA_DIR"] = effectiveDataDir;
         info.Environment["LARP_FRAME_RATE"] = config.FrameRate.ToString();
-        info.Environment["LARP_DLSS_PATH"] = Path.Combine(larpDir, "bin", "dlss");
-        info.Environment["LARP_FSR_PATH"] = Path.Combine(larpDir, "bin", "fsr");
+        info.Environment["LARP_DLSS_PATH"] = ResolveRuntimeSubdir(larpDir, exeDir, "dlss");
+        info.Environment["LARP_FSR_PATH"] = ResolveRuntimeSubdir(larpDir, exeDir, "fsr");
+        string streamlineDir = ResolveRuntimeSubdir(larpDir, exeDir, "streamline");
+        if (Directory.Exists(streamlineDir))
+            info.Environment["LARP_STREAMLINE_DIR"] = streamlineDir;
         info.Environment["LARP_DS_TRIGGERS"] = "1";
         info.Environment["LARP_PROMPTS"] = "auto";
         info.Environment["LARP_TRAINER"] = "1";
@@ -154,7 +178,11 @@ public sealed class LarpRunner : IDisposable
             info.Environment["LARP_RESOLUTION"] = config.ResolutionOverride.Trim();
         if (string.Equals(config.DisplayMode, "borderless", StringComparison.OrdinalIgnoreCase))
             info.Environment["LARP_DISPLAY_MODE"] = "borderless";
-        if (config.MfgUnlocker) info.Environment["LARP_MFG_UNLOCKER"] = "1";
+        if (config.MfgUnlocker)
+        {
+            string mfgDll = Path.Combine(exeDir, "mfg", "MFGUnlocker.dll");
+            info.Environment["LARP_MFG_UNLOCKER"] = File.Exists(mfgDll) ? mfgDll : "1";
+        }
         if (config.DisableModsOnLaunch) info.Environment["LARP_NO_MODS"] = "1";
         if (preload) info.Environment["LARP_PRELOAD"] = "1";
 

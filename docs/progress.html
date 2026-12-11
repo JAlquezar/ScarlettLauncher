@@ -134,7 +134,7 @@
         <h1><span>SCARLETT</span> LAUNCHER</h1>
         <p class="subtitle">Panel interno de progreso · .NET 8 WPF · Clean-Room · Sin dependencias NuGet</p>
         <div class="badges">
-          <span class="pill scarlet">Actual: v1.7.0 · ScarlettNet v2.13.0 · Server v1.5.0</span>
+          <span class="pill scarlet">Actual: v1.7.1 · ScarlettNet v2.13.0 · Server v1.5.0</span>
           <span class="pill ok">Apache-2.0 + NOTICE.md</span>
           <a class="pill" href="https://github.com/JAlquezar/ScarlettLauncher" target="_blank" rel="noreferrer">GitHub: JAlquezar/ScarlettLauncher</a>
           <a class="pill" href="../../ScarlettServer/docs/progress.html">Tracker: Scarlett Server Host →</a>
@@ -172,7 +172,7 @@
     </section>
 
     <footer>
-      <span>Actualizado automáticamente con cada tanda · Última revisión: v1.7.0 / ScarlettNet v2.13.0 · Server v1.5.0 (2026-12-11)</span>
+      <span>Actualizado automáticamente con cada tanda · Última revisión: v1.7.1 / ScarlettNet v2.13.0 · Server v1.5.0 (2026-12-11)</span>
       <span>Archivo local: <code>docs/progress.html</code></span>
     </footer>
   </div>
@@ -426,6 +426,18 @@
           { done: true, text: "Validación autoritativa en servidor de paquetes HIT: (anti-FF, rate-limit, clamp daño, rango) y REVIVE: (<15 m)" },
           { done: true, text: "Mecánica de abatido / reanimar aliado con [E] (RESURRECT_PED 0x04BD5550 + aviso inferior en overlay) cuando PvP/Co-op está activo" },
           { done: false, text: "Auto-actualización completa de runners larp/larp-amd sin clic + cuaternión pitch/roll (backlog futuro)" }
+        ]
+      },
+      {
+        id: 20,
+        status: "done",
+        badge: "Completada",
+        version: "v1.7.1",
+        title: "Tanda 20 · Soporte Aislado para VODKA (skuza-oss/vodka)",
+        tasks: [
+          { done: true, text: "Perfil vodka-nvidia en catálogo + MergeWithBuiltIn para no perderlo si GitHub remoto aún va detrás" },
+          { done: true, text: "Aislamiento 100% en Vodka\\ (vodka.exe, cache\\, data\\, data-online\\, mods\\) sin tocar Larp\\ ni su caché" },
+          { done: true, text: "Descarga automática SHA-256 de runtimes oficiales (scripts\\get-runtimes.ps1) + soporte DLSS/Streamline/MFG/FSR en LarpRunner y Preflight" }
         ]
       }
     ];

@@ -191,6 +191,8 @@ public static class LarpInstaller
 
             WriteMetadata(rootDir, new InstalledRunnerMetadata(profile.Id, release.Tag, asset.Name, DateTimeOffset.UtcNow));
 
+            await RunnerArchive.EnsureBundledRuntimesAsync(rootDir, log, ct);
+
             if (profile.IsLarpCompatible && Directory.Exists(config.GameDir))
                 File.WriteAllText(Path.Combine(rootDir, "game-dir.txt"), config.GameDir);
 

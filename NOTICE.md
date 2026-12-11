@@ -37,13 +37,15 @@ level (what features and file contracts exist, not how they are implemented):
 | 2026-12-11 | `ReVIvedMP/ReVIved-MP` (GPL-3.0-or-later, revisión solo lectura de `README.md`, `docs/` y árbol de archivos) | Análisis funcional de co-op sobre RAGE: interpolación con retardo de render y extrapolación acotada a 250 ms, controlador de posición/yaw para vehículos remotos, reglas anti-jitter en reposo, asientos conductor/pasajero y adopción de vehículos del mundo existentes antes de spawnear | Revisión puramente conceptual para la Fase 5; 0 código, assets, textos o binarios reutilizados |
 | 2026-12-11 | `DerpyLeader/SixM` (MIT, revisión solo lectura de `README.md`, `docs/`, `crates/sixm-protocol` y `crates/sixm-client/src/smooth.rs`) | Análisis funcional de arquitectura multijugador: ids de entidad con espacio propio, ownership con epoch/fencing, snapshots delta por cliente, culling por distancia, asientos validados en servidor y reloj de ticks para interpolación | Revisión puramente conceptual para Fases 5–6; 0 código reutilizado |
 | 2026-12-11 | `letilav0/VISE` (MIT, `bin/profiles/natives.1.0.2.1.json` del runner instalado) | RVAs y hashes factuales Build `1.0.2.1` de `ENTITY::GET_ENTITY_VELOCITY`, `PED::GET_SEAT_PED_IS_USING`, `PED::GET_PED_BONE_COORDS`, `WEAPON::GET_SELECTED_PED_WEAPON`, `WEAPON::SET_CURRENT_PED_WEAPON` y `PED::SET_PED_INTO_VEHICLE` | Implementación C++17 100% original en `native/ScarlettNet/GameAbi.h` (0 código copiado) |
+| 2026-12-11 | `skuza-oss/vodka` (GPL-3.0, revisión funcional de `README.md` y `scripts/get-runtimes.ps1`) | Contrato de lanzamiento CLI de runner externo (`vodka.exe run ...`), variables `LARP_*` (`LARP_CACHE_DIR`, `LARP_DLSS_PATH`, `LARP_STREAMLINE_DIR`, `LARP_MFG_UNLOCKER`) y descarga oficial verificada de runtimes en `Vodka\` | Runner externo bajo GPL-3.0 NO redistribuido; integración clean-room 100% propia en catálogo, instalador y `LarpRunner` (0 código o assets copiados) |
 
 ================================================================================
 External Runtimes & Game Files Notice
 ================================================================================
 
 - Upstream compatibility runners (such as LarpCity `larp`, licensed under
-  GPL-3.0-or-later) are NOT bundled or redistributed in Scarlett Launcher.
-  The launcher downloads official releases directly from their upstream
-  repositories at user request and executes them as separate external processes.
+  GPL-3.0-or-later, and VODKA `skuza-oss/vodka`, licensed under GPL-3.0) are
+  NOT bundled or redistributed in Scarlett Launcher. The launcher downloads
+  official releases directly from their upstream repositories at user request
+  and executes them as separate external processes.
 - Scarlett Launcher does not include, download, or distribute any game files.
