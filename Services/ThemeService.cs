@@ -40,6 +40,8 @@ public static class ThemeService
         Application.Current.Resources["Scarlet"] = new SolidColorBrush(primary);
         Application.Current.Resources["ScarletDark"] = new SolidColorBrush(dark);
         Application.Current.Resources["ScarletGlow"] = new LinearGradientBrush(glowLight, dark, 45);
+        Application.Current.Resources["ScarletTint"] = new SolidColorBrush(Color.FromArgb(0x36, primary.R, primary.G, primary.B));
+        Application.Current.Resources["ScarletBorder"] = new SolidColorBrush(Color.FromArgb(0x7A, primary.R, primary.G, primary.B));
     }
 
     public static ImageSource LoadBackdropImage(string? customPath)

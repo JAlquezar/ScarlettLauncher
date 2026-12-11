@@ -28,7 +28,8 @@ public sealed record RemotePlayerStats(
     double PosX,
     double PosY,
     double PosZ,
-    RemoteInventoryItem[]? Inventory);
+    RemoteInventoryItem[]? Inventory,
+    string[]? OwnedVehicles = null);
 
 public sealed record RemotePlayerProfile(
     bool Ok,
@@ -279,27 +280,18 @@ public static class ScarlettServerClient
             if (info is null || string.IsNullOrWhiteSpace(info.Host))
                 continue;
 
-            string tags = info.Tags is { Length: > 0 } ? $" [{string.Join(", ", info.Tags)}]" : "";
-            string lockMark = info.HasPassword ? "🔒 " : "";
-            list.Add(new ServerEndpoint
+            var endpoint = new ServerEndpoint
             {
                 Id = string.IsNullOrWhiteSpace(info.Id) ? $"srv-{info.Host}-{info.InfoPort}" : info.Id,
-                Name = $"{lockMark}{info.Name}",
+                Name = info.Name,
                 ProviderKind = "scarlett-server",
                 Address = $"{info.Host}:{info.InfoPort}",
                 Region = info.Region,
-                Description = $"{info.Description}{tags}".Trim(),
-                HasPassword = info.HasPassword,
-                PlayersOnline = info.PlayersOnline,
-                MaxPlayers = info.MaxPlayers,
-                Motd = info.Motd,
-                Tags = info.Tags ?? [],
-                BannerUrl = info.BannerUrl ?? "",
-                RulesText = info.RulesText ?? "",
-                DiscordUrl = info.DiscordUrl ?? "",
-                WebsiteUrl = info.WebsiteUrl ?? "",
+                Description = info.Description,
                 IsCustom = false,
-            });
+            };
+            ServerBrowserTools.ApplyLiveInfo(endpoint, info);
+            list.Add(endpoint);
         }
 
         return list;

@@ -403,4 +403,81 @@ public sealed class LauncherCoreTests
             if (Directory.Exists(tmp)) Directory.Delete(tmp, recursive: true);
         }
     }
+
+    [Fact]
+    public void PortCoverService_SaveResolveAndReset_WorksWithoutTouchingUserProfile()
+    {
+        string tmp = Path.Combine(Path.GetTempPath(), $"scarlett-covers-{Guid.NewGuid():N}");
+        string coversDir = Path.Combine(tmp, "covers");
+        Directory.CreateDirectory(tmp);
+        try
+        {
+            string srcGlobal = Path.Combine(tmp, "global.png");
+            string srcPort = Path.Combine(tmp, "port.png");
+            File.WriteAllBytes(srcGlobal, [1, 2, 3, 4]);
+            File.WriteAllBytes(srcPort, [5, 6, 7, 8]);
+
+            var cfg = new AppConfig();
+            Assert.Null(PortCoverService.ResolveCoverFilePath(cfg, "larpcity-nvidia"));
+            Assert.False(PortCoverService.HasCustomDefaultCover(cfg));
+            Assert.False(PortCoverService.HasCustomPortCover(cfg, "larpcity-nvidia"));
+
+            string savedGlobal = PortCoverService.SaveDefaultCover(cfg, srcGlobal, coversDir, persistConfig: false);
+            Assert.True(File.Exists(savedGlobal));
+            Assert.True(PortCoverService.HasCustomDefaultCover(cfg));
+            Assert.Equal(savedGlobal, PortCoverService.ResolveCoverFilePath(cfg, "larpcity-nvidia"));
+
+            string savedPort = PortCoverService.SavePortCover(cfg, "larpcity-nvidia", srcPort, coversDir, persistConfig: false);
+            Assert.True(File.Exists(savedPort));
+            Assert.True(PortCoverService.HasCustomPortCover(cfg, "LARPCITY-NVIDIA"));
+            Assert.Equal(savedPort, PortCoverService.ResolveCoverFilePath(cfg, "larpcity-nvidia"));
+            Assert.Equal(savedGlobal, PortCoverService.ResolveCoverFilePath(cfg, "larpcity-amd"));
+
+            PortCoverService.ResetPortCover(cfg, "larpcity-nvidia", coversDir, persistConfig: false);
+            Assert.False(PortCoverService.HasCustomPortCover(cfg, "larpcity-nvidia"));
+            Assert.Equal(savedGlobal, PortCoverService.ResolveCoverFilePath(cfg, "larpcity-nvidia"));
+
+            PortCoverService.ResetDefaultCover(cfg, coversDir, persistConfig: false);
+            Assert.False(PortCoverService.HasCustomDefaultCover(cfg));
+            Assert.Null(PortCoverService.ResolveCoverFilePath(cfg, "larpcity-nvidia"));
+        }
+        finally
+        {
+            if (Directory.Exists(tmp)) Directory.Delete(tmp, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void ServerBrowser_ApplyLiveInfoAndBannerUri_ResolvesHostMetadataSafely()
+    {
+        var ep = new ServerEndpoint { Id = "srv-1", Name = "Seed", Address = "192.168.1.50:27020", ProviderKind = "scarlett-server" };
+        var info = new RemoteServerInfo(
+            "srv-1", "Scarlett Leonida RP", "Roleplay serio", "Bienvenidos!", "EU",
+            ["rp", "pvp", "economy"], "192.168.1.50", 27019, 27020,
+            12, 64, true, "public", "1.0.2.1", 3600,
+            TransportMode: "native-udp", EnforceRequiredMods: true, RequiredModsCount: 3,
+            WhitelistEnabled: true, BannerUrl: "/assets/banner.jpg",
+            RulesText: "No RDM", DiscordUrl: "https://discord.gg/scarlett", WebsiteUrl: "https://scarlett.example");
+
+        ServerBrowserTools.ApplyLiveInfo(ep, info);
+        Assert.Equal("Scarlett Leonida RP", ep.LiveHostName);
+        Assert.Equal(12, ep.PlayersOnline);
+        Assert.Equal(64, ep.MaxPlayers);
+        Assert.True(ep.HasPassword);
+        Assert.True(ep.WhitelistEnabled);
+        Assert.Equal(3, ep.RequiredModsCount);
+        Assert.Equal("No RDM", ep.RulesText);
+        Assert.Equal("https://discord.gg/scarlett", ep.DiscordUrl);
+        Assert.Equal("https://scarlett.example", ep.WebsiteUrl);
+        Assert.Contains("economy", ep.Tags);
+
+        Uri? relUri = ServerBannerCache.ResolveBannerUri(ep.BannerUrl, ep.Address);
+        Assert.Equal("http://192.168.1.50:27020/assets/banner.jpg", relUri?.ToString());
+
+        Uri? absUri = ServerBannerCache.ResolveBannerUri("https://cdn.example.com/hero.png", ep.Address);
+        Assert.Equal("https://cdn.example.com/hero.png", absUri?.ToString());
+
+        Assert.Null(ServerBannerCache.ResolveBannerUri("file:///C:/secret.png", ep.Address));
+        Assert.Null(ServerBannerCache.ResolveBannerUri("javascript:alert(1)", ep.Address));
+    }
 }

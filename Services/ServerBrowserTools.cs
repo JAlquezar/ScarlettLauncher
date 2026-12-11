@@ -18,6 +18,27 @@ public enum ModIntegrityState
 /// </summary>
 public static class ServerBrowserTools
 {
+    public static void ApplyLiveInfo(ServerEndpoint server, RemoteServerInfo info)
+    {
+        server.HasPassword = info.HasPassword;
+        server.PlayersOnline = info.PlayersOnline;
+        server.MaxPlayers = info.MaxPlayers;
+        server.Motd = info.Motd ?? "";
+        server.Tags = info.Tags ?? [];
+        server.BannerUrl = info.BannerUrl ?? "";
+        server.RulesText = info.RulesText ?? "";
+        server.DiscordUrl = info.DiscordUrl ?? "";
+        server.WebsiteUrl = info.WebsiteUrl ?? "";
+        server.WhitelistEnabled = info.WhitelistEnabled;
+        server.RequiredModsCount = info.RequiredModsCount;
+        server.TransportMode = string.IsNullOrWhiteSpace(info.TransportMode) ? "native-udp" : info.TransportMode;
+        server.LiveHostName = info.Name ?? "";
+        if (!string.IsNullOrWhiteSpace(info.Description))
+            server.Description = info.Description;
+        if (!string.IsNullOrWhiteSpace(info.Region))
+            server.Region = info.Region;
+    }
+
     public static async Task<Dictionary<string, ServerProbeResult>> ProbeAllConcurrentAsync(
         IEnumerable<ServerEndpoint> servers,
         int maxConcurrency,

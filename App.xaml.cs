@@ -17,6 +17,9 @@ public partial class App : Application
         AppConfig startupConfig = ConfigStore.Load();
         I18n.Apply(startupConfig.Language);
 
+        if (e.Args.Any(a => string.Equals(a, "--software-render", StringComparison.OrdinalIgnoreCase)))
+            System.Windows.Media.RenderOptions.ProcessRenderMode = System.Windows.Interop.RenderMode.SoftwareOnly;
+
         _instanceMutex = new Mutex(true, @"Local\ScarlettLauncher.SingleInstance", out _ownsMutex);
         if (!_ownsMutex)
         {

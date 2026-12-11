@@ -26,6 +26,7 @@ public partial class MainWindow : Window
     {
         _config = ConfigStore.Load();
         InitializeComponent();
+        InitializeShellChrome();
         DarkTitleBar.Apply(this);
         _runner.Line += line => Dispatcher.BeginInvoke(() => OnRunnerLine(line));
         _runner.Exited += info => Dispatcher.BeginInvoke(() => OnRunnerExited(info));
@@ -79,7 +80,7 @@ public partial class MainWindow : Window
         }
 
         RefreshStatus();
-        RenderCatalogCards();
+        RenderAllPortViews();
         RenderModsViews();
         RefreshOnlineView();
         PopulateDisplayInfo();

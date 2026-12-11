@@ -57,6 +57,11 @@ public partial class MainWindow
             if (!string.IsNullOrWhiteSpace(_config.MasterServerUrl))
                 _masterServers = await ScarlettServerClient.FetchMasterDirectoryAsync(_config.MasterServerUrl, ct);
             RenderServerCards();
+
+            Dictionary<string, ServerProbeResult> probed = await ServerBrowserTools.ProbeAllConcurrentAsync(AllServers, 6, ct);
+            foreach (var kv in probed)
+                _probeResults[kv.Key] = kv.Value;
+            RenderServerCards();
         }
         catch (OperationCanceledException) { /* cancelled on close */ }
         catch (Exception ex) { AppendLog($"[scarlett] server directory sync skipped: {ex.Message}"); }

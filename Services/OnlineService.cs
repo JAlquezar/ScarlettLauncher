@@ -28,6 +28,10 @@ public sealed class ServerEndpoint
     [JsonIgnore] public string RulesText { get; set; } = "";
     [JsonIgnore] public string DiscordUrl { get; set; } = "";
     [JsonIgnore] public string WebsiteUrl { get; set; } = "";
+    [JsonIgnore] public bool WhitelistEnabled { get; set; }
+    [JsonIgnore] public int RequiredModsCount { get; set; }
+    [JsonIgnore] public string TransportMode { get; set; } = "";
+    [JsonIgnore] public string LiveHostName { get; set; } = "";
 }
 
 internal sealed class ServerCatalogDocument
@@ -138,10 +142,7 @@ public sealed class ScarlettServerProvider : IServerProvider
         if (info is null)
             return new ServerProbeResult(server.Id, false, null, "Offline");
 
-        server.HasPassword = info.HasPassword;
-        server.PlayersOnline = info.PlayersOnline;
-        server.MaxPlayers = info.MaxPlayers;
-        server.Motd = info.Motd;
+        ServerBrowserTools.ApplyLiveInfo(server, info);
 
         string lockTag = info.HasPassword ? "🔒 " : "";
         return new ServerProbeResult(

@@ -200,6 +200,13 @@
     "str.online.install_req_mods": "Instalar / Activar mods requeridos",
     "str.online.downloading_mod_fmt": "Descargando mod del servidor {0}…",
     "str.online.req_mods_ready": "¡Mods requeridos listos!",
+    "str.online.profile_advanced_hdr": "Personaje, Guardado Aislado y Controles In-Game",
+    "str.online.direct_connect_hdr": "Conexión Directa por IP y Contraseña",
+    "str.online.empty_servers": "No hay servidores con los filtros actuales. Limpia la búsqueda o pulsa Comprobar estado.",
+    "str.online.whitelist_badge": "Whitelist",
+    "str.online.mods_count_fmt": "{0} mods",
+    "str.online.garage_count_fmt": "Garaje: {0}",
+    "str.online.play_now": "▶ Jugar",
 
     "str.play.title": "Registro de la sesión",
     "str.play.subtitle": "La salida del runner (stdout y stderr) en vivo. Es el mismo texto que queda en Larp\\logs\\play.log.",
@@ -335,6 +342,23 @@
     "str.online.kb_press_key": "Pulsa tecla…",
     "str.online.kb_reset": "Restablecer",
     "str.online.kb_saved": "Bindeos online guardados y sincronizados.",
-    "str.online.kb_hint": "Pulsa un botón y elige tecla (Supr = desactivar). Mandos PlayStation y Xbox compatibles."
+    "str.online.kb_hint": "Pulsa un botón y elige tecla (Supr = desactivar). Mandos PlayStation y Xbox compatibles.",
+
+    "str.nav.your_ports": "TUS PORTS",
+    "str.home.hero_eyebrow_ready": "PORT ACTIVO · LISTO PARA JUGAR",
+    "str.home.hero_eyebrow_setup": "PORT ACTIVO · CONFIGURACIÓN PENDIENTE",
+    "str.home.library_title": "Biblioteca de Ports",
+    "str.home.library_subtitle": "Haz clic en cualquier port para activarlo o personaliza su imagen de portada.",
+    "str.ports.filter_all": "Todos",
+    "str.ports.filter_installed": "Instalados",
+    "str.ports.change_cover": "Cambiar portada",
+    "str.ports.reset_cover": "Restaurar portada por defecto",
+    "str.ports.default_cover": "Portada por defecto",
+    "str.ports.reset_default_cover": "Restaurar portada global",
+    "str.ports.pick_cover_title": "Elegir imagen de portada del port",
+    "str.ports.pick_default_cover_title": "Elegir imagen por defecto para todos los ports",
+    "str.ports.open_github": "Abrir en GitHub",
+    "str.header.github_tip": "Abrir Scarlett Launcher en GitHub",
+    "str.header.lang_tip": "Cambiar idioma (EN / ES)"
   }
 }

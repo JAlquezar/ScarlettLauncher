@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using ScarlettLauncher.Services;
 
@@ -24,15 +25,19 @@ public partial class MainWindow
         _detailWebsiteUrl = srv.WebsiteUrl;
 
         PanelServerDetails.Visibility = Visibility.Visible;
-        BorderDetailBanner.Visibility = Visibility.Collapsed;
+        BorderDetailBanner.Visibility = Visibility.Visible;
+        ImgDetailBanner.Source = ServerBannerCache.TryGetCached(srv.BannerUrl, srv.Address)
+            ?? PortCoverService.LoadPortHero(_config, ActiveRunner.Id);
         BarDetailModProgress.Visibility = Visibility.Collapsed;
-        TxtDetailTitle.Text = srv.Name;
+        TxtDetailTitle.Text = !string.IsNullOrWhiteSpace(srv.LiveHostName) ? srv.LiveHostName : srv.Name;
         TxtDetailMeta.Text = $"{srv.Address} · {srv.Region}";
         TxtDetailMotd.Text = !string.IsNullOrWhiteSpace(srv.Motd) ? srv.Motd : srv.Description;
         TxtDetailStats.Text = I18n.T("str.online.loading");
         ListDetailMods.Children.Clear();
         BtnInstallDetailMods.Visibility = Visibility.Collapsed;
-        UpdateDetailSocialLinks(srv.BannerUrl);
+        UpdateDetailStatusBadge(srv);
+        RenderDetailTags(srv.Tags);
+        UpdateDetailSocialLinks(srv.BannerUrl, srv);
 
         try
         {
@@ -46,20 +51,27 @@ public partial class MainWindow
 
             if (info is not null)
             {
+                ServerBrowserTools.ApplyLiveInfo(srv, info);
                 TxtDetailTitle.Text = info.Name;
                 string transport = string.IsNullOrWhiteSpace(info.TransportMode) ? "native-udp" : info.TransportMode;
-                TxtDetailMeta.Text = $"{srv.Address} · {info.PlayersOnline}/{info.MaxPlayers} · {transport}";
+                TxtDetailMeta.Text = $"{srv.Address} · {info.PlayersOnline}/{info.MaxPlayers} · {info.Region} · {transport}";
                 if (!string.IsNullOrWhiteSpace(info.Motd)) TxtDetailMotd.Text = info.Motd;
+                else if (!string.IsNullOrWhiteSpace(info.Description)) TxtDetailMotd.Text = info.Description;
                 _detailMods = info.RequiredMods ?? Array.Empty<RemoteServerMod>();
                 if (!string.IsNullOrWhiteSpace(info.RulesText)) _detailRules = info.RulesText;
                 if (!string.IsNullOrWhiteSpace(info.DiscordUrl)) _detailDiscordUrl = info.DiscordUrl;
                 if (!string.IsNullOrWhiteSpace(info.WebsiteUrl)) _detailWebsiteUrl = info.WebsiteUrl;
-                UpdateDetailSocialLinks(info.BannerUrl);
+                RenderDetailTags(info.Tags);
+                UpdateDetailStatusBadge(srv, info.PlayersOnline, info.MaxPlayers, true);
+                UpdateDetailSocialLinks(info.BannerUrl, srv);
+                RenderServerCards();
             }
 
             if (profile is not null)
             {
-                TxtDetailStats.Text = $"Nv.{profile.Stats.Level} · ${profile.Stats.Money:N0} | Banco: ${profile.Stats.Bank:N0} · Conexiones: {profile.ConnectionsCount}";
+                int garageCount = profile.Stats.OwnedVehicles?.Length ?? 0;
+                string garageStr = garageCount > 0 ? $" · {I18n.F("str.online.garage_count_fmt", garageCount)}" : "";
+                TxtDetailStats.Text = $"Nv.{profile.Stats.Level} · ${profile.Stats.Money:N0} | Banco: ${profile.Stats.Bank:N0}{garageStr} · Conexiones: {profile.ConnectionsCount}";
             }
             else
             {
@@ -74,22 +86,44 @@ public partial class MainWindow
         catch (Exception ex) { TxtDetailStats.Text = ex.Message; }
     }
 
-    private void UpdateDetailSocialLinks(string? bannerUrl)
+    private void UpdateDetailStatusBadge(ServerEndpoint srv, int? online = null, int? max = null, bool forceOnline = false)
     {
-        if (!string.IsNullOrWhiteSpace(bannerUrl) && Uri.TryCreate(bannerUrl, UriKind.Absolute, out Uri? uri)
-            && (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps))
+        if (TxtDetailStatus is null) return;
+        _probeResults.TryGetValue(srv.Id, out ServerProbeResult? probe);
+        bool reachable = forceOnline || (probe?.Reachable == true);
+        int cur = online ?? srv.PlayersOnline;
+        int cap = max ?? srv.MaxPlayers;
+        string ping = probe?.LatencyMs is int ms ? $" · {ms} ms" : "";
+        TxtDetailStatus.Text = reachable
+            ? $"● Online{(cap > 0 ? $" · {cur}/{cap}" : "")}{ping}"
+            : "● Offline";
+        TxtDetailStatus.Foreground = FindBrush(reachable ? "Ok" : "Err");
+    }
+
+    private void RenderDetailTags(string[]? tags)
+    {
+        if (WrapDetailTags is null) return;
+        WrapDetailTags.Children.Clear();
+        if (tags is null || tags.Length == 0)
         {
-            try
-            {
-                var bmp = new BitmapImage();
-                bmp.BeginInit();
-                bmp.UriSource = uri;
-                bmp.CacheOption = BitmapCacheOption.OnLoad;
-                bmp.EndInit();
-                ImgDetailBanner.Source = bmp;
-                BorderDetailBanner.Visibility = Visibility.Visible;
-            }
-            catch { BorderDetailBanner.Visibility = Visibility.Collapsed; }
+            WrapDetailTags.Visibility = Visibility.Collapsed;
+            return;
+        }
+        foreach (string t in tags.Where(x => !string.IsNullOrWhiteSpace(x)).Take(8))
+            WrapDetailTags.Children.Add(MakePill($"#{t.Trim()}", FindBrush("Panel2"), FindBrush("Muted")));
+        WrapDetailTags.Visibility = WrapDetailTags.Children.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void UpdateDetailSocialLinks(string? bannerUrl, ServerEndpoint srv)
+    {
+        ImageSource? cached = ServerBannerCache.TryGetCached(bannerUrl, srv.Address);
+        if (cached is not null)
+        {
+            ImgDetailBanner.Source = cached;
+        }
+        else if (!string.IsNullOrWhiteSpace(bannerUrl))
+        {
+            _ = LoadDetailBannerAsync(bannerUrl, srv);
         }
 
         BtnDetailRules.Visibility = !string.IsNullOrWhiteSpace(_detailRules) ? Visibility.Visible : Visibility.Collapsed;
@@ -99,6 +133,18 @@ public partial class MainWindow
             || BtnDetailDiscord.Visibility == Visibility.Visible
             || BtnDetailWeb.Visibility == Visibility.Visible;
         PanelDetailLinks.Visibility = anyLink ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private async Task LoadDetailBannerAsync(string bannerUrl, ServerEndpoint srv)
+    {
+        try
+        {
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            ImageSource? img = await ServerBannerCache.LoadBannerAsync(bannerUrl, srv.Address, cts.Token);
+            if (img is not null && ReferenceEquals(_detailServer, srv))
+                await Dispatcher.BeginInvoke(() => ImgDetailBanner.Source = img);
+        }
+        catch { /* keep hero fallback */ }
     }
 
     private void RenderDetailMods()
@@ -246,5 +292,6 @@ public partial class MainWindow
     {
         _detailServer = null;
         PanelServerDetails.Visibility = Visibility.Collapsed;
+        RenderServerCards();
     }
 }

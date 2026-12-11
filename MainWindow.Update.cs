@@ -42,6 +42,8 @@ public partial class MainWindow
                 BorderLauncherUpdate.Visibility = Visibility.Visible;
                 BtnSidebarUpdate.Content = I18n.F("str.home.update_sidebar_fmt", update.LatestTag);
                 BtnSidebarUpdate.Visibility = Visibility.Visible;
+                BtnHeaderUpdate.Content = I18n.F("str.home.update_sidebar_fmt", update.LatestTag);
+                BtnHeaderUpdate.Visibility = Visibility.Visible;
 
                 TxtLauncherUpdateStatus.Text = I18n.F("str.home.latest_avail_fmt", update.LatestTag);
                 TxtLauncherUpdateStatus.Foreground = FindBrush("Warn");
@@ -55,6 +57,7 @@ public partial class MainWindow
             {
                 BorderLauncherUpdate.Visibility = Visibility.Collapsed;
                 BtnSidebarUpdate.Visibility = Visibility.Collapsed;
+                BtnHeaderUpdate.Visibility = Visibility.Collapsed;
 
                 if (!silent)
                 {
@@ -114,6 +117,7 @@ public partial class MainWindow
         RefreshStatus();
         BtnUpdateNow.IsEnabled = false;
         BtnSidebarUpdate.IsEnabled = false;
+        BtnHeaderUpdate.IsEnabled = false;
         BtnCheckLauncherUpdate.IsEnabled = false;
         BarLauncherUpdate.Visibility = Visibility.Visible;
         BarLauncherUpdate.Value = 0;
@@ -153,6 +157,7 @@ public partial class MainWindow
             BarLauncherUpdate.Visibility = Visibility.Collapsed;
             BtnUpdateNow.IsEnabled = true;
             BtnSidebarUpdate.IsEnabled = true;
+            BtnHeaderUpdate.IsEnabled = true;
             BtnCheckLauncherUpdate.IsEnabled = true;
             RefreshStatus();
         }

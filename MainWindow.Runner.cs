@@ -89,6 +89,9 @@ public partial class MainWindow
             TxtPlayStatus.Text = I18n.T("str.home.play_ready");
 
         UpdateRunnerBadgeText();
+        RefreshShellHeader();
+        RefreshHeroBanner();
+        RenderSidebarPorts();
     }
 
     private void UpdateRunnerBadgeText()

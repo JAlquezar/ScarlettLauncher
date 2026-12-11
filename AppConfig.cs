@@ -93,6 +93,8 @@ public sealed class AppConfig
     public double BackdropOpacity { get; set; } = 0.78;
     public string AccentHex { get; set; } = "#E23B4E";
     public string CustomBackdropPath { get; set; } = "";
+    public Dictionary<string, string> PortCoverPaths { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+    public string DefaultPortCoverPath { get; set; } = "";
     public bool UseIsolatedOnlineSave { get; set; } = true;
     public string OnlineSaveTemplateZip { get; set; } = "";
     public OnlineKeybinds Keybinds { get; set; } = new();
@@ -163,6 +165,10 @@ public static class ConfigStore
         config.BackdropOpacity = config.BackdropOpacity <= 0 ? 0.78 : Math.Clamp(config.BackdropOpacity, 0.15, 1.0);
         if (string.IsNullOrWhiteSpace(config.AccentHex))
             config.AccentHex = "#E23B4E";
+        config.PortCoverPaths = config.PortCoverPaths is null
+            ? new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+            : new Dictionary<string, string>(config.PortCoverPaths, StringComparer.OrdinalIgnoreCase);
+        config.DefaultPortCoverPath ??= "";
         return config;
     }
 

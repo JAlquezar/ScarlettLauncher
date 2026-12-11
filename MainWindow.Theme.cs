@@ -43,6 +43,8 @@ public partial class MainWindow
             ImgBackdrop.Opacity = Math.Clamp(_config.BackdropOpacity, 0.15, 1.0);
             ImgBackdrop.Source = ThemeService.LoadBackdropImage(_config.CustomBackdropPath);
         }
+        RefreshHeroBanner();
+        RenderAllPortViews();
     }
 
     private void OnAccentColorChanged(object sender, SelectionChangedEventArgs e)

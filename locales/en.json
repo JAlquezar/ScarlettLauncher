@@ -200,6 +200,13 @@
     "str.online.install_req_mods": "Install / Enable required mods",
     "str.online.downloading_mod_fmt": "Downloading server mod {0}…",
     "str.online.req_mods_ready": "Required server mods are ready!",
+    "str.online.profile_advanced_hdr": "Character, Isolated Save & In-Game Controls",
+    "str.online.direct_connect_hdr": "Direct Connect by IP & Password",
+    "str.online.empty_servers": "No servers match your current filters. Try clearing the search or clicking Check status.",
+    "str.online.whitelist_badge": "Whitelist",
+    "str.online.mods_count_fmt": "{0} mods",
+    "str.online.garage_count_fmt": "Garage: {0}",
+    "str.online.play_now": "▶ Play",
 
     "str.play.title": "Session Log",
     "str.play.subtitle": "Live runner output (stdout and stderr). Mirrors Larp\\logs\\play.log.",
@@ -335,6 +342,23 @@
     "str.online.kb_press_key": "Press key…",
     "str.online.kb_reset": "Reset",
     "str.online.kb_saved": "Online keybinds saved and synced.",
-    "str.online.kb_hint": "Click a key button + press any key (Del = disable). PlayStation & Xbox pads work automatically."
+    "str.online.kb_hint": "Click a key button + press any key (Del = disable). PlayStation & Xbox pads work automatically.",
+
+    "str.nav.your_ports": "YOUR PORTS",
+    "str.home.hero_eyebrow_ready": "ACTIVE PORT · READY TO PLAY",
+    "str.home.hero_eyebrow_setup": "ACTIVE PORT · SETUP REQUIRED",
+    "str.home.library_title": "Port Library",
+    "str.home.library_subtitle": "Click any port to switch your active runtime, or customize its cover artwork.",
+    "str.ports.filter_all": "All",
+    "str.ports.filter_installed": "Installed",
+    "str.ports.change_cover": "Change cover",
+    "str.ports.reset_cover": "Reset default cover",
+    "str.ports.default_cover": "Default port cover",
+    "str.ports.reset_default_cover": "Reset global cover",
+    "str.ports.pick_cover_title": "Choose port cover image",
+    "str.ports.pick_default_cover_title": "Choose default cover image for all ports",
+    "str.ports.open_github": "Open on GitHub",
+    "str.header.github_tip": "Open Scarlett Launcher on GitHub",
+    "str.header.lang_tip": "Switch language (EN / ES)"
   }
 }

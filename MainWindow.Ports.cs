@@ -167,74 +167,10 @@ public partial class MainWindow
         ConfigStore.Save(_config);
         SelectCombo(CmbChannel, _config.Channel);
         RefreshStatus();
-        RenderCatalogCards();
+        RenderAllPortViews();
         RenderModsViews();
         SetStatus($"Port activo: {ActiveRunner.Name}");
         _ = CheckRunnerUpdateAsync(silent: true);
-    }
-
-    private void RenderCatalogCards()
-    {
-        if (ListRunnerCards is null)
-            return;
-
-        ListRunnerCards.Children.Clear();
-        RunnerProfile active = ActiveRunner;
-        foreach (RunnerProfile runner in AllRunners)
-            ListRunnerCards.Children.Add(BuildCatalogCard(runner, active));
-    }
-
-    private Border BuildCatalogCard(RunnerProfile runner, RunnerProfile active)
-    {
-        bool isActive = string.Equals(runner.Id, active.Id, StringComparison.OrdinalIgnoreCase);
-        bool installed = LarpInstaller.IsInstalled(runner, _config);
-        string? installedTag = installed ? LarpInstaller.InstalledTag(runner, _config) : null;
-        _latestByRunnerId.TryGetValue(runner.Id, out ReleaseInfo? latest);
-        bool hasUpdate = installed && latest is not null && LarpInstaller.IsUpdateAvailable(installedTag, latest.Tag);
-
-        var left = new StackPanel { Margin = new Thickness(0, 0, 14, 0) };
-        var titleLine = new WrapPanel();
-        titleLine.Children.Add(new TextBlock { Text = runner.Name, Style = (Style)FindResource("H2") });
-        titleLine.Children.Add(MakePill(runner.GpuTag, FindBrush("Panel2"), FindBrush("Muted")));
-        if (isActive) titleLine.Children.Add(MakePill(I18n.T("str.common.active"), FindBrush("ScarletDark"), Brushes.White));
-        if (runner.IsCustom) titleLine.Children.Add(MakePill(I18n.T("str.common.custom"), FindBrush("Panel2"), FindBrush("Warn")));
-        left.Children.Add(titleLine);
-
-        if (!string.IsNullOrWhiteSpace(runner.Description))
-            left.Children.Add(new TextBlock { Text = runner.Description, Style = (Style)FindResource("Small"), Margin = new Thickness(0, 4, 0, 4) });
-
-        string statusText = installed
-            ? (hasUpdate ? $"Instalado ({installedTag ?? "local"}) · Actualización disponible: {latest!.Tag}"
-                         : $"Instalado ({installedTag ?? LarpInstaller.InstalledVersion(runner, _config)})")
-            : (latest is not null ? $"No instalado · Última release: {latest.Tag}" : "No instalado");
-
-        Brush statusBrush = hasUpdate ? FindBrush("Warn") : installed ? FindBrush("Ok") : FindBrush("Muted");
-        left.Children.Add(new TextBlock
-        {
-            Text = $"{(runner.HasGitHubRepo ? runner.RepoSlug + "  ·  " : "")}{statusText}",
-            FontSize = 12,
-            Foreground = statusBrush,
-            TextWrapping = TextWrapping.Wrap,
-        });
-
-        var actions = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-        actions.Children.Add(MakeButton(I18n.T(isActive ? "str.ports.in_use" : "str.ports.use"), isActive ? "Btn" : "BtnAccent",
-            !isActive && !_busy && !_runner.IsRunning, (_, _) => SelectRunner(runner.Id)));
-
-        if (runner.HasGitHubRepo)
-        {
-            string installLabel = installed
-                ? (hasUpdate ? I18n.F("str.ports.update_btn_fmt", latest!.Tag) : I18n.T("str.ports.reinstall"))
-                : I18n.T("str.ports.install");
-            actions.Children.Add(MakeButton(installLabel, "Btn", !_busy && !_runner.IsRunning,
-                async (_, _) => await InstallSpecificRunnerAsync(runner, forceFull: !installed), 8));
-            actions.Children.Add(MakeButton("GitHub", "Btn", true, (_, _) => OpenExternalUrl(runner.RepoUrl), 8));
-        }
-
-        if (runner.IsCustom)
-            actions.Children.Add(MakeButton(I18n.T("str.common.delete"), "Btn", true, (_, _) => RemoveCustomPort(runner.Id), 8));
-
-        return BuildCardFrame(left, actions, isActive ? FindBrush("Scarlet") : FindBrush("Stroke"));
     }
 
     private void RemoveCustomPort(string id)
