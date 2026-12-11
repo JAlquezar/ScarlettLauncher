@@ -486,4 +486,59 @@ public sealed class LauncherCoreTests
         Assert.Null(ServerBannerCache.ResolveBannerUri("file:///C:/secret.png", ep.Address));
         Assert.Null(ServerBannerCache.ResolveBannerUri("javascript:alert(1)", ep.Address));
     }
+
+    [Fact]
+    public void LarpInstaller_SelectAsset_PicksWindowsNvidiaNotAmdOrLinux_And_ExtractsAmdToIsolatedSubfolder()
+    {
+        var release = new ReleaseInfo(
+            Tag: "v1.3.0",
+            Title: "v1.3.0",
+            Published: DateTimeOffset.UtcNow,
+            Prerelease: false,
+            Assets:
+            [
+                new ReleaseAsset("larp-v1.3.0-amd-windows-amd-FULL.zip", "https://example.invalid/1", 100, null),
+                new ReleaseAsset("larp-v1.3.0-amd-windows-amd-UPDATE.zip", "https://example.invalid/2", 100, null),
+                new ReleaseAsset("larp-v1.3.0-linux-linux-FULL.zip", "https://example.invalid/3", 100, null),
+                new ReleaseAsset("larp-v1.3.0-linux-linux-UPDATE.zip", "https://example.invalid/4", 100, null),
+                new ReleaseAsset("larp-v1.3.0-windows-FULL.zip", "https://example.invalid/5", 100, null),
+                new ReleaseAsset("larp-v1.3.0-windows-UPDATE.zip", "https://example.invalid/6", 100, null),
+            ]);
+
+        RunnerProfile nvidia = RunnerCatalog.BuiltInRunners().First(r => r.Id == "larpcity-nvidia");
+        RunnerProfile amd = RunnerCatalog.BuiltInRunners().First(r => r.Id == "larpcity-amd");
+
+        Assert.Equal("larp-v1.3.0-windows-UPDATE.zip", LarpInstaller.SelectAsset(nvidia, release, isUpdate: true)?.Name);
+        Assert.Equal("larp-v1.3.0-windows-FULL.zip", LarpInstaller.SelectAsset(nvidia, release, isUpdate: false)?.Name);
+        Assert.Equal("larp-v1.3.0-windows-FULL.zip", release.FullZip?.Name);
+        Assert.Equal("larp-v1.3.0-windows-UPDATE.zip", release.UpdateZip?.Name);
+
+        Assert.Equal("larp-v1.3.0-amd-windows-amd-UPDATE.zip", LarpInstaller.SelectAsset(amd, release, isUpdate: true)?.Name);
+        Assert.Equal("larp-v1.3.0-amd-windows-amd-FULL.zip", LarpInstaller.SelectAsset(amd, release, isUpdate: false)?.Name);
+
+        string tmp = Path.Combine(Path.GetTempPath(), $"scarlett-amd-iso-{Guid.NewGuid():N}");
+        try
+        {
+            Directory.CreateDirectory(tmp);
+            string zipPath = Path.Combine(tmp, "amd.zip");
+            using (ZipArchive zip = ZipFile.Open(zipPath, ZipArchiveMode.Create))
+            {
+                ZipArchiveEntry entry = zip.CreateEntry("Larp/bin/larp.exe");
+                using var w = new StreamWriter(entry.Open());
+                w.Write("amd-exe");
+            }
+
+            string runnerDir = Path.Combine(tmp, "runners");
+            var cfg = new AppConfig { RunnerDir = runnerDir };
+            string amdRoot = LarpInstaller.RunnerRootDir(amd, cfg);
+            RunnerArchive.ExtractForProfile(amd, runnerDir, amdRoot, zipPath, new Progress<string>(_ => { }));
+
+            Assert.True(File.Exists(Path.Combine(runnerDir, "Larp-AMD", "bin", "larp.exe")));
+            Assert.False(File.Exists(Path.Combine(runnerDir, "Larp", "bin", "larp.exe")));
+        }
+        finally
+        {
+            if (Directory.Exists(tmp)) Directory.Delete(tmp, recursive: true);
+        }
+    }
 }

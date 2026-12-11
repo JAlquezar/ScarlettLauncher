@@ -47,7 +47,9 @@ public static class RunnerArchive
         IProgress<string> log)
     {
         using var archive = ZipFile.OpenRead(zipPath);
+        string effectiveSubfolder = string.IsNullOrWhiteSpace(profile.Subfolder) ? "Larp" : profile.Subfolder;
         bool hasLarpWrapper = profile.IsLarpCompatible
+            && string.Equals(effectiveSubfolder, "Larp", StringComparison.OrdinalIgnoreCase)
             && archive.Entries.Any(e => e.FullName.StartsWith("Larp/", StringComparison.OrdinalIgnoreCase)
                                      || e.FullName.StartsWith("Larp\\", StringComparison.OrdinalIgnoreCase));
 

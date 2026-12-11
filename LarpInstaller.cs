@@ -211,11 +211,40 @@ public static class LarpInstaller
         }
     }
 
-    private static ReleaseAsset? SelectAsset(RunnerProfile profile, ReleaseInfo release, bool isUpdate)
+    public static ReleaseAsset? SelectAsset(RunnerProfile profile, ReleaseInfo release, bool isUpdate)
     {
         var zips = release.Assets.Where(a => a.Name.EndsWith(".zip", StringComparison.OrdinalIgnoreCase)).ToList();
         if (zips.Count == 0)
             return null;
+
+        // Multi-platform releases (e.g., larpcity/larp v1.3.0) bundle AMD, Linux, and Windows zips
+        // under one tag, where "amd"/"linux" sort alphabetically before "windows". Narrow cleanly.
+        var winZips = zips.Where(a =>
+            !a.Name.Contains("linux", StringComparison.OrdinalIgnoreCase)
+            && !a.Name.Contains("macos", StringComparison.OrdinalIgnoreCase)
+            && !a.Name.Contains("darwin", StringComparison.OrdinalIgnoreCase)).ToList();
+        if (winZips.Count > 0)
+            zips = winZips;
+
+        bool isAmd = profile.Id.Contains("amd", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(profile.GpuTag, "AMD", StringComparison.OrdinalIgnoreCase);
+        bool isNvidia = profile.Id.Contains("nvidia", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(profile.GpuTag, "NVIDIA", StringComparison.OrdinalIgnoreCase);
+
+        if (isAmd)
+        {
+            var amdZips = zips.Where(a => a.Name.Contains("amd", StringComparison.OrdinalIgnoreCase)).ToList();
+            if (amdZips.Count > 0)
+                zips = amdZips;
+        }
+        else if (isNvidia)
+        {
+            var nonAmd = zips.Where(a =>
+                !a.Name.Contains("amd", StringComparison.OrdinalIgnoreCase)
+                && !a.Name.Contains("arc", StringComparison.OrdinalIgnoreCase)).ToList();
+            if (nonAmd.Count > 0)
+                zips = nonAmd;
+        }
 
         if (isUpdate && !string.IsNullOrWhiteSpace(profile.UpdateAssetPattern))
         {

@@ -10,12 +10,24 @@ public sealed record ReleaseAsset(string Name, string Url, long Size, string? Sh
 public sealed record ReleaseInfo(string Tag, string Title, DateTimeOffset Published, bool Prerelease,
     IReadOnlyList<ReleaseAsset> Assets, string Body = "", string HtmlUrl = "")
 {
-    public ReleaseAsset? FullZip => Assets.FirstOrDefault(a => a.Name.EndsWith(".zip", StringComparison.OrdinalIgnoreCase)
-                                                               && a.Name.Contains("FULL", StringComparison.OrdinalIgnoreCase)
-                                                               && !a.Name.Contains("UPDATE", StringComparison.OrdinalIgnoreCase));
+    public ReleaseAsset? FullZip => PreferredWindowsZips()
+        .FirstOrDefault(a => a.Name.Contains("FULL", StringComparison.OrdinalIgnoreCase)
+                             && !a.Name.Contains("UPDATE", StringComparison.OrdinalIgnoreCase));
 
-    public ReleaseAsset? UpdateZip => Assets.FirstOrDefault(a => a.Name.EndsWith(".zip", StringComparison.OrdinalIgnoreCase)
-                                                                 && a.Name.Contains("UPDATE", StringComparison.OrdinalIgnoreCase));
+    public ReleaseAsset? UpdateZip => PreferredWindowsZips()
+        .FirstOrDefault(a => a.Name.Contains("UPDATE", StringComparison.OrdinalIgnoreCase));
+
+    private IEnumerable<ReleaseAsset> PreferredWindowsZips()
+    {
+        var zips = Assets.Where(a => a.Name.EndsWith(".zip", StringComparison.OrdinalIgnoreCase)).ToList();
+        var winNonVariant = zips.Where(a =>
+            !a.Name.Contains("linux", StringComparison.OrdinalIgnoreCase)
+            && !a.Name.Contains("macos", StringComparison.OrdinalIgnoreCase)
+            && !a.Name.Contains("darwin", StringComparison.OrdinalIgnoreCase)
+            && !a.Name.Contains("amd", StringComparison.OrdinalIgnoreCase)
+            && !a.Name.Contains("arc", StringComparison.OrdinalIgnoreCase)).ToList();
+        return winNonVariant.Count > 0 ? winNonVariant : zips;
+    }
 }
 
 /// <summary>
