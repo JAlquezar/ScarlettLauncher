@@ -72,6 +72,11 @@ struct LocalSnapshot {
     int32_t seat = -1;
     uint32_t vehNetId = 0;
     uint32_t weaponHash = 0;
+    float rotPitch = 0.0f;
+    float rotRoll = 0.0f;
+    float rotYaw = 0.0f;
+    bool isShooting = false;
+    int32_t armour = 0;
 };
 
 struct PendingWorldEnv {
@@ -87,6 +92,8 @@ struct PendingWorldEnv {
 struct PendingCombatAction {
     bool isRevive = false;
     int32_t damage = 0;
+    uint32_t weaponHash = 0;
+    std::string attackerId;
     std::string peerName;
 };
 
@@ -224,6 +231,7 @@ std::atomic<uint32_t> g_localVehNetCounter{0};
 uint32_t g_localVehNetId = 0;
 uint64_t g_lastLocalVehLo = 0;
 uint64_t g_lastLocalVehHi = 0;
+ULONGLONG g_lastLocalFireMs = 0;
 
 std::wstring GetModuleDirectory() {
     wchar_t path[MAX_PATH] = {};
@@ -1511,9 +1519,9 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
             std::lock_guard<std::mutex> lock(g_stateMutex);
             srvName = g_cachedServerName;
         }
-        std::string connectedPrefix = scarlett::i18n::Tr("ScarlettNet v2.13.0 connected", "ScarlettNet v2.13.0 conectado");
+        std::string connectedPrefix = scarlett::i18n::Tr("ScarlettNet v2.14.0 connected", "ScarlettNet v2.14.0 conectado");
         g_nametagOverlay.ShowToast(
-            srvName.empty() ? connectedPrefix : ("ScarlettNet v2.13.0 -> " + srvName),
+            srvName.empty() ? connectedPrefix : ("ScarlettNet v2.14.0 -> " + srvName),
             4500);
         g_nametagOverlay.PushEvent(
             scarlett::ui::EventKind::Info,
@@ -1575,9 +1583,17 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
             g_nametagOverlay.ShowToast(msg, 3500);
             g_nametagOverlay.PushEvent(scarlett::ui::EventKind::Info, msg);
         } else if (ca.damage > 0) {
-            int32_t curHp = scarlett::abi::GetEntityHealth(base, ped);
-            int32_t nextHp = (std::max)(0, curHp - ca.damage);
-            scarlett::abi::SetEntityHealth(base, ped, nextHp);
+            int32_t prevHp = scarlett::abi::GetEntityHealth(base, ped);
+            int32_t prevArm = scarlett::abi::GetPedArmour(base, ped);
+            scarlett::abi::NativeHandle attPed = g_remotePeers.FindPeerPedById(ca.attackerId);
+            scarlett::abi::ApplyDamageToPed(base, ped, ca.damage, attPed, ca.weaponHash);
+            int32_t afterHp = scarlett::abi::GetEntityHealth(base, ped);
+            int32_t afterArm = scarlett::abi::GetPedArmour(base, ped);
+            if (afterHp == prevHp && afterArm == prevArm) {
+                int32_t nextHp = (std::max)(0, prevHp - ca.damage);
+                scarlett::abi::SetEntityHealth(base, ped, nextHp);
+            }
+            g_nametagOverlay.ShowDamageFlash(ca.damage, ca.peerName.empty() ? ca.attackerId : ca.peerName);
         }
     }
 
@@ -1585,37 +1601,46 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
     float heading = scarlett::abi::GetEntityHeading(base, ped);
     uint64_t localPedModel = scarlett::abi::GetEntityModel(base, ped);
     scarlett::abi::Vec3 velocity = scarlett::abi::GetEntityVelocity(base, ped);
+    scarlett::abi::Vec3 rotation = scarlett::abi::GetEntityRotation(base, ped, 2);
     uint64_t vehModel = 0;
     int32_t localSeat = scarlett::abi::kNoSeat;
     uint32_t localVehNetId = 0;
+    scarlett::abi::NativeHandle localVehicle{};
     scarlett::abi::Vec3 telemetryPos = pos;
     float telemetryHeading = heading;
     if (scarlett::abi::IsPedInAnyVehicle(base, ped)) {
         scarlett::abi::NativeHandle veh = scarlett::abi::GetVehiclePedIsIn(base, ped);
         if (veh.IsValid()) {
+            localVehicle = veh;
             vehModel = scarlett::abi::GetEntityModel(base, veh);
             telemetryPos = scarlett::abi::GetEntityCoords(base, veh, true);
             telemetryHeading = scarlett::abi::GetEntityHeading(base, veh);
             velocity = scarlett::abi::GetEntityVelocity(base, veh);
+            rotation = scarlett::abi::GetEntityRotation(base, veh, 2);
             localSeat = scarlett::abi::GetSeatPedIsUsing(base, ped);
             if (localSeat < 0) localSeat = 0;
             if (veh.lo != g_lastLocalVehLo || veh.hi != g_lastLocalVehHi) {
                 g_lastLocalVehLo = veh.lo;
                 g_lastLocalVehHi = veh.hi;
-                uint32_t next = (++g_localVehNetCounter) & 0x0000FFFFu;
-                if (next == 0) next = 1;
-                uint16_t peerTag = 0x5EEDu;
-                {
-                    std::lock_guard<std::mutex> lk(g_stateMutex);
-                    uint32_t fnv = 2166136261u;
-                    for (unsigned char ch : g_localPlayerId) {
-                        fnv ^= ch;
-                        fnv *= 16777619u;
+                uint32_t adoptedNetId = g_remotePeers.TryFindOwnedVehicleNetId(veh);
+                if (adoptedNetId != 0) {
+                    g_localVehNetId = adoptedNetId;
+                } else {
+                    uint32_t next = (++g_localVehNetCounter) & 0x0000FFFFu;
+                    if (next == 0) next = 1;
+                    uint16_t peerTag = 0x5EEDu;
+                    {
+                        std::lock_guard<std::mutex> lk(g_stateMutex);
+                        uint32_t fnv = 2166136261u;
+                        for (unsigned char ch : g_localPlayerId) {
+                            fnv ^= ch;
+                            fnv *= 16777619u;
+                        }
+                        uint16_t h16 = static_cast<uint16_t>((fnv >> 16) ^ (fnv & 0xFFFFu));
+                        if (h16 != 0) peerTag = h16;
                     }
-                    uint16_t h16 = static_cast<uint16_t>((fnv >> 16) ^ (fnv & 0xFFFFu));
-                    if (h16 != 0) peerTag = h16;
+                    g_localVehNetId = (static_cast<uint32_t>(peerTag) << 16) | next;
                 }
-                g_localVehNetId = (static_cast<uint32_t>(peerTag) << 16) | next;
             }
             localVehNetId = g_localVehNetId;
         }
@@ -1625,6 +1650,12 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
         g_localVehNetId = 0;
     }
     uint32_t localWeapon = scarlett::abi::GetCurrentPedWeapon(base, ped);
+    bool localShooting = scarlett::abi::IsPedShooting(base, ped);
+    if (localShooting) {
+        g_lastLocalFireMs = now;
+    }
+    bool recentFire = localShooting || ((now - g_lastLocalFireMs) < 1500);
+    int32_t localArmour = scarlett::abi::GetPedArmour(base, ped);
 
     const int32_t activePedTaskTypeId = (curProgAddr != 0 && curProgAddr == cachedPedTaskProg) ? cachedPedTaskId : -1;
     std::vector<std::string> tickLogs;
@@ -1782,6 +1813,15 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
                     tickLogs.push_back(std::string("[wardrobe] outfit-collection fallback ok=") + (ok ? "1" : "0"));
                 }
 
+                if (ok && itemHash != 0) {
+                    std::lock_guard<std::mutex> lock(g_stateMutex);
+                    if (!g_localPlayerId.empty()) {
+                        char oPkt[96];
+                        std::snprintf(oPkt, sizeof(oPkt), "OUTFIT:%s|0x%08X", g_localPlayerId.c_str(), itemHash);
+                        g_outgoingRawUdp.push_back(oPkt);
+                    }
+                }
+
                 g_nametagOverlay.ShowToast(ok
                     ? (std::string(scarlett::i18n::Tr("Equipped: ", "Equipado: ")) + act.label)
                     : scarlett::i18n::Tr("Item not supported on this body", "Prenda no compatible con este cuerpo"), 3000);
@@ -1879,8 +1919,28 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
     const bool pvpAllowed = g_friendlyFire.load() || (modeCopy == "deathmatch");
 
     std::vector<scarlett::ui::NametagItem> nametags;
-    g_remotePeers.Tick(base, ped, pos, localNameCopy, localPedModel, now, activePedTaskTypeId, nametags, pvpAllowed);
+    g_remotePeers.Tick(
+        base, ped, pos, localNameCopy, localPedModel, now, activePedTaskTypeId,
+        nametags, pvpAllowed, localVehicle, localVehNetId, localWeapon, recentFire);
     g_nametagOverlay.Update(std::move(nametags));
+
+    std::vector<scarlett::peers::PeerHitOut> outgoingHits;
+    g_remotePeers.DrainOutgoingHits(outgoingHits);
+    if (!outgoingHits.empty() && !selfIdCopy.empty()) {
+        int32_t totalHitDmg = 0;
+        {
+            std::lock_guard<std::mutex> lock(g_stateMutex);
+            for (const auto& h : outgoingHits) {
+                char hitPkt[192];
+                std::snprintf(
+                    hitPkt, sizeof(hitPkt), "HIT:%s|%s|0x%08x|%d",
+                    selfIdCopy.c_str(), h.victimId.c_str(), h.weaponHash, h.damage);
+                g_outgoingRawUdp.push_back(hitPkt);
+                totalHitDmg += h.damage;
+            }
+        }
+        g_nametagOverlay.ShowHitMarker(totalHitDmg, false);
+    }
 
     if (modeCopy != "deathmatch" && !g_nametagOverlay.IsInputCaptured()) {
         std::string downedId;
@@ -1938,7 +1998,12 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
         velocity.z,
         localSeat,
         localVehNetId,
-        localWeapon};
+        localWeapon,
+        rotation.x,
+        rotation.y,
+        rotation.z,
+        localShooting,
+        localArmour};
 }
 
 void SendUdpPacket(SOCKET sock, const std::string& relayAddress, const std::string& pkt) {
@@ -2054,11 +2119,24 @@ bool ParseSyncPayload(const std::string& payload, scarlett::peers::PeerSyncSampl
     if (parts.size() >= 21) {
         out.health = static_cast<int32_t>(std::strtol(parts[20].c_str(), nullptr, 10));
     }
+    if (parts.size() >= 24) {
+        out.rotPitch = toFloat(parts[21]);
+        out.rotRoll = toFloat(parts[22]);
+        out.rotYaw = toFloat(parts[23]);
+        out.hasRot3 = true;
+    }
+    if (parts.size() >= 25) {
+        uint32_t flags = static_cast<uint32_t>(std::strtoul(parts[24].c_str(), nullptr, 0));
+        out.isShooting = (flags & 1u) != 0;
+    }
+    if (parts.size() >= 26) {
+        out.armour = static_cast<int32_t>(std::strtol(parts[25].c_str(), nullptr, 10));
+    }
     out.nowMs = GetTickCount64();
     return true;
 }
 
-// Phase 5 (v2.12.0): single source of truth for the SYNC v2 wire format.
+// Phase 5+6 (v2.14.0): single source of truth for the SYNC v3 wire format.
 std::string BuildSyncPacket(
     const std::string& playerId,
     const std::string& safeName,
@@ -2068,11 +2146,12 @@ std::string BuildSyncPacket(
     float quatW = std::cos(halfHeading);
     float quatY = std::sin(halfHeading);
     unsigned long long tickMs = static_cast<unsigned long long>(GetTickCount64());
-    char syncBuf[560];
+    uint32_t combatFlags = snap.isShooting ? 1u : 0u;
+    char syncBuf[640];
     std::snprintf(
         syncBuf,
         sizeof(syncBuf),
-        "SYNC:%s|%.2f|%.2f|%.2f|%.2f|0x%llx|0x%llx|%s|%d|%llu|%.3f|%.3f|%.3f|%.5f|0.00000|%.5f|0.00000|%d|0x%08x|0x%08x|%d",
+        "SYNC:%s|%.2f|%.2f|%.2f|%.2f|0x%llx|0x%llx|%s|%d|%llu|%.3f|%.3f|%.3f|%.5f|0.00000|%.5f|0.00000|%d|0x%08x|0x%08x|%d|%.2f|%.2f|%.2f|%u|%d",
         playerId.c_str(),
         snap.x,
         snap.y,
@@ -2091,7 +2170,12 @@ std::string BuildSyncPacket(
         snap.seat,
         snap.vehNetId,
         snap.weaponHash,
-        snap.health);
+        snap.health,
+        snap.rotPitch,
+        snap.rotRoll,
+        snap.rotYaw,
+        combatFlags,
+        snap.armour);
     return std::string(syncBuf);
 }
 
@@ -2113,6 +2197,11 @@ bool SelfCheckSyncWire(std::string& detail) {
     probe.vehNetId = 0x5EED0042u;
     probe.weaponHash = 0x1D073A89u;
     probe.health = 173;
+    probe.rotPitch = 4.5f;
+    probe.rotRoll = -2.25f;
+    probe.rotYaw = 71.5f;
+    probe.isShooting = true;
+    probe.armour = 64;
 
     std::string packet = BuildSyncPacket("self-check", "SelfCheck", probe, probe.pedModel);
     scarlett::peers::PeerSyncSample decoded{};
@@ -2126,9 +2215,13 @@ bool SelfCheckSyncWire(std::string& detail) {
          decoded.vehNetId == 0x5EED0042u &&
          decoded.weaponHash == 0x1D073A89u &&
          decoded.health == 173 &&
+         std::fabs(decoded.rotPitch - probe.rotPitch) < 0.02f &&
+         decoded.isShooting &&
+         decoded.armour == 64 &&
+         decoded.hasRot3 &&
          decoded.hasWireVelocity &&
          decoded.hasVehicleFields;
-    detail = ok ? "SYNC v2 wire self-check OK" : "SYNC v2 wire self-check FAILED";
+    detail = ok ? "SYNC v3 wire self-check OK" : "SYNC v3 wire self-check FAILED";
     return ok;
 }
 
@@ -2169,9 +2262,11 @@ std::string FormatLocalizedEvent(const std::string& kind, const std::string& pay
 void DrainUdpInbox(SOCKET sock, const std::wstring& modDir) {
     if (sock == INVALID_SOCKET) return;
     std::string selfId;
+    std::string modeCopy;
     {
         std::lock_guard<std::mutex> lock(g_stateMutex);
         selfId = g_localPlayerId;
+        modeCopy = g_gameMode;
     }
 
     char buf[2048];
@@ -2184,23 +2279,37 @@ void DrainUdpInbox(SOCKET sock, const std::wstring& modDir) {
         std::string pkt(buf, r);
         if (pkt.rfind("WORLD:", 0) == 0) {
             ApplyWorldJson(pkt.substr(6));
+            std::lock_guard<std::mutex> lock(g_stateMutex);
+            modeCopy = g_gameMode;
         } else if (pkt.rfind("SYNC:", 0) == 0) {
             scarlett::peers::PeerSyncSample sample{};
             if (ParseSyncPayload(pkt.substr(5), sample) && !sample.id.empty() && sample.id != selfId) {
                 g_remotePeers.OnSyncPacket(sample);
             }
         } else if (pkt.rfind("HIT:", 0) == 0) {
+            bool pvpOk = g_friendlyFire.load() || (modeCopy == "deathmatch");
             std::string body = pkt.substr(4);
             size_t p1 = body.find('|');
             size_t p2 = (p1 != std::string::npos) ? body.find('|', p1 + 1) : std::string::npos;
             size_t p3 = (p2 != std::string::npos) ? body.find('|', p2 + 1) : std::string::npos;
-            if (p1 != std::string::npos && p2 != std::string::npos && p3 != std::string::npos) {
+            if (pvpOk && p1 != std::string::npos && p2 != std::string::npos && p3 != std::string::npos) {
                 std::string attacker = body.substr(0, p1);
                 std::string victim = body.substr(p1 + 1, p2 - p1 - 1);
+                uint32_t wpnHash = static_cast<uint32_t>(std::strtoul(body.substr(p2 + 1, p3 - p2 - 1).c_str(), nullptr, 0));
                 int32_t dmg = static_cast<int32_t>(std::strtol(body.substr(p3 + 1).c_str(), nullptr, 10));
                 if (victim == selfId && dmg > 0 && dmg <= 200) {
                     std::lock_guard<std::mutex> lock(g_stateMutex);
-                    g_pendingCombatActions.push_back(PendingCombatAction{false, dmg, attacker});
+                    g_pendingCombatActions.push_back(PendingCombatAction{false, dmg, wpnHash, attacker, attacker});
+                }
+            }
+        } else if (pkt.rfind("OUTFIT:", 0) == 0) {
+            std::string body = pkt.substr(7);
+            size_t sep = body.find('|');
+            if (sep != std::string::npos) {
+                std::string peerId = body.substr(0, sep);
+                uint32_t itemHash = static_cast<uint32_t>(std::strtoul(body.substr(sep + 1).c_str(), nullptr, 0));
+                if (!peerId.empty() && peerId != selfId && itemHash != 0) {
+                    g_remotePeers.OnOutfitPacket(peerId, itemHash);
                 }
             }
         } else if (pkt.rfind("REVIVE:", 0) == 0) {
@@ -2211,7 +2320,7 @@ void DrainUdpInbox(SOCKET sock, const std::wstring& modDir) {
                 std::string target = body.substr(sep + 1);
                 if (target == selfId) {
                     std::lock_guard<std::mutex> lock(g_stateMutex);
-                    g_pendingCombatActions.push_back(PendingCombatAction{true, 0, rescuer});
+                    g_pendingCombatActions.push_back(PendingCombatAction{true, 0, 0, rescuer, rescuer});
                     LogLine(modDir, "Received REVIVE from " + rescuer);
                 }
             }
@@ -2436,7 +2545,7 @@ void DispatchPolledCommands(const std::string& body, const std::wstring& modDir)
 DWORD WINAPI WorkerThread(LPVOID) {
     std::wstring modDir = ResolveModsDirectory();
     scarlett::input::Install();
-    LogLine(modDir, "ScarlettNet.asi v2.13.0 loaded (Phase 6: modes + FF toggle, authoritative HIT/REVIVE, spatial scope, unique vehNetId)");
+    LogLine(modDir, "ScarlettNet.asi v2.14.0 loaded (Phase 6 complete: gunfights + HIT/APPLY_DAMAGE, 3D rot/vel vehicles, shared passenger/driver, live morph/outfit)");
     {
         std::string selfCheckDetail;
         SelfCheckSyncWire(selfCheckDetail);
@@ -2896,7 +3005,7 @@ DWORD WINAPI WorkerThread(LPVOID) {
     g_tickHook.Uninstall();
     if (udpSock != INVALID_SOCKET) closesocket(udpSock);
     if (wsaReady) WSACleanup();
-    LogLine(modDir, "ScarlettNet.asi v2.13.0 unloaded cleanly.");
+    LogLine(modDir, "ScarlettNet.asi v2.14.0 unloaded cleanly.");
     return 0;
 }
 

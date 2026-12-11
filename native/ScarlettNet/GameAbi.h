@@ -28,6 +28,10 @@ constexpr uintptr_t kNatGetEntityCoords      = 0x03C09D00ULL; // h, b -> v3
 constexpr uintptr_t kNatGetEntityHeading     = 0x03C09ED0ULL; // h -> f32 (radians)
 constexpr uintptr_t kNatGetEntitySpeed       = 0x03C0A900ULL; // h -> f32
 constexpr uintptr_t kNatGetEntityVelocity    = 0x03C0AAB0ULL; // h, i32(-1) -> v3 (3 cells)
+constexpr uintptr_t kNatGetEntityRotation    = 0x03C0A7B0ULL; // h, i32 rotOrder -> v3 (3 cells)
+constexpr uintptr_t kNatSetEntityVelocity    = 0x03C14F10ULL; // h, packed v3 -> (4 cells)
+constexpr uintptr_t kNatSetEntityRotation    = 0x03C14D00ULL; // h, packed v3, i32 rotOrder, b -> (6 cells)
+constexpr uintptr_t kNatSetEntityCanBeDamaged = 0x03C13310ULL; // h, b -> (3 cells)
 constexpr uintptr_t kNatGetEntityModel       = 0x03C0A460ULL; // h -> u64 (MM3-64)
 constexpr uintptr_t kNatGetEntityHealth      = 0x03C09F50ULL; // h -> i32
 constexpr uintptr_t kNatDoesEntityExist      = 0x03C07510ULL; // h -> b
@@ -46,6 +50,8 @@ constexpr uintptr_t kNatSetPedIntoVehicle    = 0x04BF8EA0ULL; // h, h, i32 ->
 constexpr uintptr_t kNatGetSeatPedIsUsing    = 0x04BF4CF0ULL; // h -> i32 (2 cells)
 constexpr uintptr_t kNatGetPedBoneCoords     = 0x04BCBF70ULL; // h, i32, packed v3 -> v3 (5 cells)
 constexpr uintptr_t kNatGetCurrentPedWeapon  = 0x04A82950ULL; // h, u32*, i32, b -> b (5 cells)
+constexpr uintptr_t kNatGetPedCurrentHeldWpn = 0x04A85C40ULL; // h -> u32 (2 cells)
+constexpr uintptr_t kNatHasPedGotWeapon      = 0x04A881D0ULL; // h, u32, i32, b -> b (5 cells)
 constexpr uintptr_t kNatSetCurrentPedWeapon  = 0x04A8ECA0ULL; // h, u32, b, i32, b, b, i32 -> (8 cells)
 constexpr int32_t   kBoneHead                 = 0x796E;        // SKEL_Head
 constexpr int32_t   kNoSeat                   = -1;
@@ -64,7 +70,10 @@ constexpr uintptr_t kNatResurrectPed         = 0x04BD5550ULL; // h -> (2 cells)
 constexpr uintptr_t kNatGetPedMaxHealth      = 0x04BCD2C0ULL; // h -> i32
 constexpr uintptr_t kNatGetPedMoney          = 0x04BCD440ULL; // h -> u32
 constexpr uintptr_t kNatIsPedDeadOrDying     = 0x04BD0030ULL; // h, b -> b
+constexpr uintptr_t kNatIsPedShooting        = 0x04BD1930ULL; // h -> b (2 cells)
+constexpr uintptr_t kNatApplyDamageToPed     = 0x04BD88B0ULL; // h, i32 dmg, i32 flags, h instigator, b, u32 wpn -> (8 cells)
 constexpr uintptr_t kNatSetBlockingNonTemp   = 0x04BD5CB0ULL; // h, b ->
+constexpr uintptr_t kNatGetPedArmourAttr     = 0x04BCB960ULL; // h, i32 slot -> f32 (3 cells)
 constexpr uintptr_t kNatSetPedArmourAttr     = 0x04BD79E0ULL; // h, f32, i32 ->
 constexpr uintptr_t kNatSetPedMoney          = 0x04BDA140ULL; // h, i32 ->
 constexpr uintptr_t kNatTaskGoStraightToCoord = 0x044C5BE0ULL; // h + 80B packed ->
@@ -552,6 +561,87 @@ inline Vec3 GetEntityVelocity(uintptr_t base, NativeHandle h) {
     return Vec3{U32ToFloat(ret[0]), U32ToFloat(ret[0] >> 32), U32ToFloat(ret[1]), 0.0f};
 }
 
+inline Vec3 GetEntityRotation(uintptr_t base, NativeHandle h, int32_t rotOrder = 2) {
+    if (!base || !h.IsValid()) return Vec3{};
+    uint64_t args[3] = {h.lo, h.hi, static_cast<uint64_t>(static_cast<uint32_t>(rotOrder))};
+    uint64_t ret[4]{};
+    InvokeNative(base, kNatGetEntityRotation, args, 3, ret);
+    return Vec3{U32ToFloat(ret[0]), U32ToFloat(ret[0] >> 32), U32ToFloat(ret[1]), 0.0f};
+}
+
+inline void SetEntityVelocity(uintptr_t base, NativeHandle h, float vx, float vy, float vz) {
+    if (!base || !h.IsValid()) return;
+    uint64_t args[4] = {
+        h.lo,
+        h.hi,
+        static_cast<uint64_t>(FloatToU32(vx)) | (static_cast<uint64_t>(FloatToU32(vy)) << 32),
+        static_cast<uint64_t>(FloatToU32(vz)),
+    };
+    InvokeNative(base, kNatSetEntityVelocity, args, 4, nullptr);
+}
+
+inline void SetEntityRotation(
+    uintptr_t base,
+    NativeHandle h,
+    float pitch,
+    float roll,
+    float yaw,
+    int32_t rotOrder = 2) {
+    if (!base || !h.IsValid()) return;
+    uint64_t args[6] = {
+        h.lo,
+        h.hi,
+        static_cast<uint64_t>(FloatToU32(pitch)) | (static_cast<uint64_t>(FloatToU32(roll)) << 32),
+        static_cast<uint64_t>(FloatToU32(yaw)),
+        static_cast<uint64_t>(static_cast<uint32_t>(rotOrder)),
+        1ULL,
+    };
+    InvokeNative(base, kNatSetEntityRotation, args, 6, nullptr);
+}
+
+inline void SetEntityCanBeDamaged(uintptr_t base, NativeHandle h, bool toggle) {
+    if (!base || !h.IsValid()) return;
+    uint64_t args[3] = {h.lo, h.hi, toggle ? 1ULL : 0ULL};
+    InvokeNative(base, kNatSetEntityCanBeDamaged, args, 3, nullptr);
+}
+
+inline bool IsPedShooting(uintptr_t base, NativeHandle h) {
+    if (!base || !h.IsValid()) return false;
+    uint64_t args[2] = {h.lo, h.hi};
+    uint64_t ret[4]{};
+    InvokeNative(base, kNatIsPedShooting, args, 2, ret);
+    return (ret[0] & 0xFFFFFFFFULL) != 0;
+}
+
+inline void ApplyDamageToPed(
+    uintptr_t base,
+    NativeHandle victim,
+    int32_t damage,
+    NativeHandle instigator,
+    uint32_t weaponHash = 0) {
+    if (!base || !victim.IsValid() || damage <= 0) return;
+    uint64_t args[8] = {
+        victim.lo,
+        victim.hi,
+        static_cast<uint64_t>(static_cast<uint32_t>(damage)),
+        1ULL,  // armor-respecting damage flag
+        instigator.lo,
+        instigator.hi,
+        0ULL,
+        static_cast<uint64_t>(weaponHash),
+    };
+    InvokeNative(base, kNatApplyDamageToPed, args, 8, nullptr);
+}
+
+inline int32_t GetPedArmour(uintptr_t base, NativeHandle ped, int32_t slot = 0) {
+    if (!base || !ped.IsValid()) return 0;
+    uint64_t args[3] = {ped.lo, ped.hi, static_cast<uint64_t>(static_cast<uint32_t>(slot))};
+    uint64_t ret[4]{};
+    InvokeNative(base, kNatGetPedArmourAttr, args, 3, ret);
+    float f = U32ToFloat(ret[0]);
+    return (f > 0.0f) ? static_cast<int32_t>(f + 0.5f) : 0;
+}
+
 inline Vec3 GetPedBoneCoords(
     uintptr_t base,
     NativeHandle h,
@@ -593,7 +683,21 @@ inline uint32_t GetCurrentPedWeapon(uintptr_t base, NativeHandle h) {
     };
     uint64_t ret[4]{};
     InvokeNative(base, kNatGetCurrentPedWeapon, args, 5, ret);
-    return ((ret[0] & 0xFFFFFFFFULL) != 0) ? weaponHash : 0U;
+    if ((ret[0] & 0xFFFFFFFFULL) != 0 && weaponHash != 0)
+        return weaponHash;
+
+    uint64_t heldArgs[2] = {h.lo, h.hi};
+    uint64_t heldRet[4]{};
+    InvokeNative(base, kNatGetPedCurrentHeldWpn, heldArgs, 2, heldRet);
+    return static_cast<uint32_t>(heldRet[0] & 0xFFFFFFFFULL);
+}
+
+inline bool HasPedGotWeapon(uintptr_t base, NativeHandle h, uint32_t weaponHash) {
+    if (!base || !h.IsValid() || weaponHash == 0) return false;
+    uint64_t args[5] = {h.lo, h.hi, static_cast<uint64_t>(weaponHash), 0ULL, 0ULL};
+    uint64_t ret[4]{};
+    InvokeNative(base, kNatHasPedGotWeapon, args, 5, ret);
+    return (ret[0] & 0xFFFFFFFFULL) != 0;
 }
 
 inline void SetCurrentPedWeapon(uintptr_t base, NativeHandle h, uint32_t weaponHash, bool equipNow) {

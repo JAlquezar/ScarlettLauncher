@@ -105,6 +105,8 @@ struct NametagItem {
     float distMeters = 0.0f;
     float healthPct = 1.0f;
     bool dead = false;
+    bool shooting = false;
+    int32_t armour = 0;
 };
 
 class NametagOverlay {
@@ -139,6 +141,20 @@ public:
         std::lock_guard<std::mutex> lock(mu_);
         toastText_ = text;
         toastExpiryMs_ = GetTickCount64() + durationMs;
+    }
+
+    void ShowHitMarker(int32_t damage, bool isKill) {
+        std::lock_guard<std::mutex> lock(mu_);
+        hitMarkerDamage_ = damage;
+        hitMarkerKill_ = isKill;
+        hitMarkerExpiryMs_ = GetTickCount64() + (isKill ? 650ULL : 420ULL);
+    }
+
+    void ShowDamageFlash(int32_t damage, const std::string& attacker) {
+        std::lock_guard<std::mutex> lock(mu_);
+        dmgFlashAmount_ = damage;
+        dmgFlashAttacker_ = attacker;
+        dmgFlashExpiryMs_ = GetTickCount64() + 650ULL;
     }
 
     void PushEvent(EventKind kind, const std::string& text, ULONGLONG durationMs = 7500) {
@@ -441,6 +457,8 @@ private:
         char textBuf[96];
         if (item.dead) {
             std::snprintf(textBuf, sizeof(textBuf), "%s [KO]", item.label.c_str());
+        } else if (item.shooting) {
+            std::snprintf(textBuf, sizeof(textBuf), "%s [!] \xC2\xB7 %.0fm", item.label.c_str(), item.distMeters);
         } else if (item.distMeters < 10.0f) {
             std::snprintf(textBuf, sizeof(textBuf), "%s \xC2\xB7 %.1fm", item.label.c_str(), item.distMeters);
         } else {
@@ -460,15 +478,16 @@ private:
         DrawTextW(scratchDc_, wText.c_str(), static_cast<int>(wText.size()), &drawRc, DT_SINGLELINE | DT_NOPREFIX);
 
         int pillW = (std::max)(74, textW + 22);
-        int pillH = 30;
+        bool hasArmourBar = (!item.dead && item.armour > 0);
+        int pillH = hasArmourBar ? 35 : 30;
         int centerX = static_cast<int>(item.normX * static_cast<float>(dibW_));
         int anchorY = static_cast<int>(item.normY * static_cast<float>(dibH_));
         int x0 = (std::max)(4, (std::min)(dibW_ - pillW - 4, centerX - pillW / 2));
         int y0 = (std::max)(4, (std::min)(dibH_ - pillH - 4, anchorY - pillH - 8));
 
-        uint8_t brR = item.dead ? 120 : 226;
-        uint8_t brG = item.dead ? 124 : 59;
-        uint8_t brB = item.dead ? 136 : 78;
+        uint8_t brR = item.dead ? 120 : (item.shooting ? 255 : 226);
+        uint8_t brG = item.dead ? 124 : (item.shooting ? 176 : 59);
+        uint8_t brB = item.dead ? 136 : (item.shooting ? 48 : 78);
         FillRoundedPill(
             dibBits_, dibW_, dibW_, dibH_,
             x0, y0, pillW, pillH, 6,
@@ -497,7 +516,7 @@ private:
 
         int barW = pillW - 18;
         int barX = x0 + 10;
-        int barY = y0 + pillH - 8;
+        int barY = y0 + (hasArmourBar ? (pillH - 13) : (pillH - 8));
         FillRect(dibBits_, dibW_, dibW_, dibH_, barX, barY, barW, 4, PremulBgra(40, 44, 54, 225));
         float pct = (std::max)(0.0f, (std::min)(1.0f, item.healthPct));
         int fillW = static_cast<int>(pct * static_cast<float>(barW));
@@ -506,6 +525,15 @@ private:
             uint8_t hg = (pct > 0.5f) ? 211 : ((pct > 0.25f) ? 191 : 59);
             uint8_t hb = (pct > 0.5f) ? 153 : ((pct > 0.25f) ? 36 : 78);
             FillRect(dibBits_, dibW_, dibW_, dibH_, barX, barY, fillW, 4, PremulBgra(hr, hg, hb, 245));
+        }
+        if (hasArmourBar) {
+            int aBarY = barY + 5;
+            FillRect(dibBits_, dibW_, dibW_, dibH_, barX, aBarY, barW, 3, PremulBgra(35, 42, 56, 220));
+            float aPct = (std::max)(0.0f, (std::min)(1.0f, static_cast<float>(item.armour) / 100.0f));
+            int aW = static_cast<int>(aPct * static_cast<float>(barW));
+            if (aW > 0) {
+                FillRect(dibBits_, dibW_, dibW_, dibH_, barX, aBarY, aW, 3, PremulBgra(56, 189, 248, 245));
+            }
         }
 
         // Small downward pointer triangle anchored under the pill
@@ -1113,6 +1141,46 @@ private:
         BlitScratchText(x0 + 12, y0 + (pillH - th) / 2, tw, th, 200, 235, 255);
     }
 
+    void DrawCombatFeedback(bool showHit, int32_t hitDmg, bool hitKill, bool showDmgFlash, int32_t dmgFlash, const std::string& attacker) {
+        if (!dibBits_ || !scratchBits_) return;
+        if (showHit) {
+            int cx = dibW_ / 2;
+            int cy = dibH_ / 2;
+            uint32_t col = hitKill ? PremulBgra(255, 68, 88, 245) : PremulBgra(255, 255, 255, 240);
+            for (int d = 4; d <= 10; ++d) {
+                int pts[4][2] = {{cx - d, cy - d}, {cx + d, cy - d}, {cx - d, cy + d}, {cx + d, cy + d}};
+                for (const auto& pt : pts) {
+                    if (pt[0] >= 1 && pt[0] < dibW_ - 1 && pt[1] >= 1 && pt[1] < dibH_ - 1) {
+                        dibBits_[pt[1] * dibW_ + pt[0]] = col;
+                        dibBits_[pt[1] * dibW_ + pt[0] + 1] = col;
+                    }
+                }
+            }
+            if (hitDmg > 0) {
+                char hBuf[48];
+                std::snprintf(hBuf, sizeof(hBuf), hitKill ? "-%d KO" : "-%d", hitDmg);
+                int tw = 0, th = 0;
+                if (RasterizeToScratch(Utf8ToWide(hBuf), 120, tw, th)) {
+                    BlitScratchText(cx + 14, cy - 18, tw, th, hitKill ? 255 : 255, hitKill ? 95 : 220, hitKill ? 110 : 120);
+                }
+            }
+        }
+        if (showDmgFlash && dmgFlash > 0) {
+            char dBuf[96];
+            std::snprintf(dBuf, sizeof(dBuf), "-%d HP (%s)", dmgFlash, attacker.empty() ? "PvP" : attacker.c_str());
+            int tw = 0, th = 0;
+            if (RasterizeToScratch(Utf8ToWide(dBuf), 240, tw, th)) {
+                int pw = (std::max)(110, tw + 22);
+                int px = (dibW_ - pw) / 2;
+                int py = dibH_ / 2 + 34;
+                if (py + 24 < dibH_) {
+                    FillRoundedPill(dibBits_, dibW_, dibW_, dibH_, px, py, pw, 22, 6, 48, 12, 18, 220, 226, 59, 78, 235, false);
+                    BlitScratchText(px + (pw - tw) / 2, py + (22 - th) / 2, tw, th, 255, 190, 195);
+                }
+            }
+        }
+    }
+
     void RenderFrame() {
         if (!hwnd_) return;
         GameWindowSearch search{GetCurrentProcessId(), hwnd_, nullptr, 0};
@@ -1132,6 +1200,12 @@ private:
         int64_t econBankSnap = 0;
         std::vector<std::string> ownedVehSnap;
         bool hasSavedPosSnap = false;
+        bool showHitSnap = false;
+        int32_t hitDmgSnap = 0;
+        bool hitKillSnap = false;
+        bool showDmgSnap = false;
+        int32_t dmgFlashSnap = 0;
+        std::string dmgAttackerSnap;
         bool shouldLogNoHwnd = false;
         {
             std::lock_guard<std::mutex> lock(mu_);
@@ -1143,6 +1217,16 @@ private:
             hasSavedPosSnap = hasSavedPos_;
             if (!toastText_.empty() && now < toastExpiryMs_) {
                 activeToast = toastText_;
+            }
+            if (now < hitMarkerExpiryMs_) {
+                showHitSnap = true;
+                hitDmgSnap = hitMarkerDamage_;
+                hitKillSnap = hitMarkerKill_;
+            }
+            if (now < dmgFlashExpiryMs_) {
+                showDmgSnap = true;
+                dmgFlashSnap = dmgFlashAmount_;
+                dmgAttackerSnap = dmgFlashAttacker_;
             }
             for (auto it = feed_.begin(); it != feed_.end();) {
                 if (now >= it->expiryMs) {
@@ -1298,7 +1382,7 @@ private:
         scarlett::input::SetCaptureActive(anyCapture);
         scarlett::input::UpdateLarpTrainerHold(anyCapture);
 
-        const bool nothingToShow = snapshot.empty() && activeToast.empty() && activeFeed.empty() && reviveSnap.empty() && !showScoreboard && !chatOpen_ && !charMenuOpen_ && !shopMenuOpen_;
+        const bool nothingToShow = snapshot.empty() && activeToast.empty() && activeFeed.empty() && reviveSnap.empty() && !showScoreboard && !chatOpen_ && !charMenuOpen_ && !shopMenuOpen_ && !showHitSnap && !showDmgSnap;
         if (nothingToShow) {
             if (wasBlank_) return;
             std::memset(dibBits_, 0, static_cast<size_t>(w) * h * sizeof(uint32_t));
@@ -1308,6 +1392,9 @@ private:
             std::memset(dibBits_, 0, static_cast<size_t>(w) * h * sizeof(uint32_t));
             for (const auto& item : snapshot) {
                 DrawSingleTag(item);
+            }
+            if (showHitSnap || showDmgSnap) {
+                DrawCombatFeedback(showHitSnap, hitDmgSnap, hitKillSnap, showDmgSnap, dmgFlashSnap, dmgAttackerSnap);
             }
             if (!activeFeed.empty()) {
                 DrawEventFeed(activeFeed);
@@ -1510,6 +1597,12 @@ private:
     std::vector<NametagItem> items_;
     std::string toastText_;
     ULONGLONG toastExpiryMs_ = 0;
+    int32_t hitMarkerDamage_ = 0;
+    bool hitMarkerKill_ = false;
+    ULONGLONG hitMarkerExpiryMs_ = 0;
+    int32_t dmgFlashAmount_ = 0;
+    std::string dmgFlashAttacker_;
+    ULONGLONG dmgFlashExpiryMs_ = 0;
     std::vector<FeedEntry> feed_;
     std::vector<ScoreboardRow> scoreboardRows_;
     std::string scoreboardTitle_;

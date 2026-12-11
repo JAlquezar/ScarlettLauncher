@@ -134,7 +134,7 @@
         <h1><span>SCARLETT</span> LAUNCHER</h1>
         <p class="subtitle">Panel interno de progreso · .NET 8 WPF · Clean-Room · Sin dependencias NuGet</p>
         <div class="badges">
-          <span class="pill scarlet">Actual: v1.7.1 · ScarlettNet v2.13.0 · Server v1.5.0</span>
+          <span class="pill scarlet">Actual: v1.7.2 · ScarlettNet v2.14.0 · Server v1.6.0</span>
           <span class="pill ok">Apache-2.0 + NOTICE.md</span>
           <a class="pill" href="https://github.com/JAlquezar/ScarlettLauncher" target="_blank" rel="noreferrer">GitHub: JAlquezar/ScarlettLauncher</a>
           <a class="pill" href="../../ScarlettServer/docs/progress.html">Tracker: Scarlett Server Host →</a>
@@ -172,7 +172,7 @@
     </section>
 
     <footer>
-      <span>Actualizado automáticamente con cada tanda · Última revisión: v1.7.1 / ScarlettNet v2.13.0 · Server v1.5.0 (2026-12-11)</span>
+      <span>Actualizado automáticamente con cada tanda · Última revisión: v1.7.2 / ScarlettNet v2.14.0 · Server v1.6.0 (2026-12-11)</span>
       <span>Archivo local: <code>docs/progress.html</code></span>
     </footer>
   </div>
@@ -418,14 +418,14 @@
       {
         id: 19,
         status: "done",
-        badge: "Completada (Core)",
-        version: "v1.7.0 · Net v2.13.0 · Server v1.5.0",
-        title: "Tanda 19 · Online Fase 6: Modos, Fuego Amigo, HIT/REVIVE y Co-op",
+        badge: "Completada",
+        version: "v1.7.2 · Net v2.14.0 · Server v1.6.0",
+        title: "Tanda 19 · Online Fase 6 Definitiva: Tiroteos, Vehículos 3D y Ropa/Personaje",
         tasks: [
-          { done: true, text: "Modos de juego (Freeroam, Deathmatch, Race) + toggle de Fuego Amigo (PvP ON/FF OFF) con badge en Scoreboard F2" },
-          { done: true, text: "Validación autoritativa en servidor de paquetes HIT: (anti-FF, rate-limit, clamp daño, rango) y REVIVE: (<15 m)" },
-          { done: true, text: "Mecánica de abatido / reanimar aliado con [E] (RESURRECT_PED 0x04BD5550 + aviso inferior en overlay) cuando PvP/Co-op está activo" },
-          { done: false, text: "Auto-actualización completa de runners larp/larp-amd sin clic + cuaternión pitch/roll (backlog futuro)" }
+          { done: true, text: "Modos de juego (Freeroam, Deathmatch, Race) + Fuego Amigo con bloqueos SET_ENTITY_CAN_BE_DAMAGED + HIT:" },
+          { done: true, text: "Tiroteos sincronizados: detección de daño PvP + APPLY_DAMAGE_TO_PED (con blindaje) + hit-marker/damage-flash en overlay e indicador [!] + barra de blindaje" },
+          { done: true, text: "Vehículos 3D completos: rotación 3 ejes (pitch/roll/yaw), velocidad física (SET_ENTITY_VELOCITY) y compartición bidireccional conductor/pasajero por vehNetId" },
+          { done: true, text: "Sincronización de armas equipada verificada (HAS_PED_GOT_WEAPON) + morph de personaje en vivo + sincronización de prendas F3 (OUTFIT:) + reanimar [E] + K/D en servidor" }
         ]
       },
       {

@@ -94,6 +94,23 @@ struct RemotePeer {
     bool vehModelRejected = false;
     uint64_t vehModelRejectedFor = 0;
     bool appliedInvincible = false;
+
+    // Phase 6 (v2.14.0): Full rotation/velocity, combat damage sync, armor & outfit sync.
+    float rotPitch = 0.0f;
+    float rotRoll = 0.0f;
+    float rotYaw = 0.0f;
+    bool hasRot3 = false;
+    bool isShooting = false;
+    int32_t armour = 0;
+    int32_t lastObservedHp = 0;
+    ULONGLONG lastHitSentMs = 0;
+    ULONGLONG lastModelChangeMs = 0;
+    ULONGLONG lastWeaponGiveMs = 0;
+    uint32_t pendingOutfitHash = 0;
+    uint32_t appliedOutfitHash = 0;
+    float renderPitch = 0.0f;
+    float renderRoll = 0.0f;
+    float renderYaw = 0.0f;
 };
 
 struct PeerSyncSample {
@@ -119,7 +136,19 @@ struct PeerSyncSample {
     int32_t health = 200;
     bool hasWireVelocity = false;
     bool hasVehicleFields = false;
+    float rotPitch = 0.0f;
+    float rotRoll = 0.0f;
+    float rotYaw = 0.0f;
+    bool hasRot3 = false;
+    bool isShooting = false;
+    int32_t armour = 0;
     ULONGLONG nowMs = 0;
+};
+
+struct PeerHitOut {
+    std::string victimId;
+    uint32_t weaponHash = 0;
+    int32_t damage = 0;
 };
 
 struct PeerEvent {
@@ -270,7 +299,11 @@ public:
         ULONGLONG nowMs,
         int32_t pedTaskTypeId,
         std::vector<scarlett::ui::NametagItem>& outNametags,
-        bool pvpAllowed = true) {
+        bool pvpAllowed = true,
+        scarlett::abi::NativeHandle localVehicle = {},
+        uint32_t localVehNetId = 0,
+        uint32_t localWeaponHash = 0,
+        bool localShootingOrRecentFire = false) {
         outNametags.clear();
         std::lock_guard<std::mutex> lock(mu_);
 
@@ -292,9 +325,44 @@ public:
                 continue;
             }
 
-            TickSinglePeer(base, localPed, localPos, localPlayerName, fallbackPedModel64, nowMs, pedTaskTypeId, peer, outNametags, pvpAllowed);
+            TickSinglePeer(
+                base, localPed, localPos, localPlayerName, fallbackPedModel64, nowMs, pedTaskTypeId,
+                peer, outNametags, pvpAllowed, localVehicle, localVehNetId, localWeaponHash, localShootingOrRecentFire);
             ++it;
         }
+    }
+
+    void OnOutfitPacket(const std::string& peerId, uint32_t itemHash) {
+        if (peerId.empty() || itemHash == 0) return;
+        std::lock_guard<std::mutex> lock(mu_);
+        auto it = peers_.find(peerId);
+        if (it == peers_.end()) return;
+        it->second.pendingOutfitHash = itemHash;
+        it->second.appliedOutfitHash = 0;
+    }
+
+    scarlett::abi::NativeHandle FindPeerPedById(const std::string& peerId) {
+        std::lock_guard<std::mutex> lock(mu_);
+        auto it = peers_.find(peerId);
+        return (it != peers_.end()) ? it->second.ped : scarlett::abi::NativeHandle{};
+    }
+
+    uint32_t TryFindOwnedVehicleNetId(const scarlett::abi::NativeHandle& veh) {
+        if (!veh.IsValid()) return 0;
+        std::lock_guard<std::mutex> lock(mu_);
+        for (const auto& kv : peers_) {
+            if (!kv.second.vehicleIsShared && kv.second.vehNetId != 0 && kv.second.vehicle == veh) {
+                return kv.second.vehNetId;
+            }
+        }
+        return 0;
+    }
+
+    void DrainOutgoingHits(std::vector<PeerHitOut>& out) {
+        std::lock_guard<std::mutex> lock(mu_);
+        if (pendingHits_.empty()) return;
+        out.insert(out.end(), pendingHits_.begin(), pendingHits_.end());
+        pendingHits_.clear();
     }
 
     bool FindNearbyDownedPeer(
@@ -458,8 +526,16 @@ private:
             peer.quatZ = s.quatZ;
         }
         peer.weaponHash = s.weaponHash;
-        if (s.health > 0) {
+        if (s.health >= 0) {
             peer.syncedHealth = s.health;
+        }
+        peer.isShooting = s.isShooting;
+        peer.armour = s.armour;
+        if (s.hasRot3 && IsFinite3(s.rotPitch, s.rotRoll, s.rotYaw)) {
+            peer.rotPitch = s.rotPitch;
+            peer.rotRoll = s.rotRoll;
+            peer.rotYaw = s.rotYaw;
+            peer.hasRot3 = true;
         }
         if (!s.hasVehicleFields) {
             return;
@@ -475,28 +551,64 @@ private:
         peer.vehModel = s.vehModel;
     }
 
-    static void ApplyPeerWeapon(uintptr_t base, int32_t pedTaskTypeId, RemotePeer& peer) {
-        if (!peer.ped.IsValid() || peer.weaponHash == 0 || peer.weaponHash == peer.appliedWeaponHash) {
+    static void ApplyPeerWeapon(uintptr_t base, int32_t pedTaskTypeId, ULONGLONG nowMs, RemotePeer& peer) {
+        if (!peer.ped.IsValid() || peer.weaponHash == 0) {
+            return;
+        }
+        if (peer.weaponHash == peer.appliedWeaponHash && scarlett::abi::HasPedGotWeapon(base, peer.ped, peer.weaponHash)) {
             return;
         }
         if (!scarlett::abi::IsWeaponValid(base, peer.weaponHash)) {
             peer.appliedWeaponHash = peer.weaponHash;
             return;
         }
-        if (peer.givenWeaponHash != peer.weaponHash) {
-            if (pedTaskTypeId < 0) return;
+        if (scarlett::abi::HasPedGotWeapon(base, peer.ped, peer.weaponHash)) {
+            scarlett::abi::SetCurrentPedWeapon(base, peer.ped, peer.weaponHash, true);
+            peer.givenWeaponHash = peer.weaponHash;
+            peer.appliedWeaponHash = peer.weaponHash;
+            return;
+        }
+        if (pedTaskTypeId >= 0 && (peer.givenWeaponHash != peer.weaponHash || (nowMs - peer.lastWeaponGiveMs >= 1000))) {
             uint64_t task = scarlett::abi::GiveWeaponToPedAsync(base, peer.ped, peer.weaponHash, 120, pedTaskTypeId);
+            peer.lastWeaponGiveMs = nowMs;
             if (task != 0) {
                 peer.givenWeaponHash = peer.weaponHash;
             }
-            return;
         }
-        scarlett::abi::SetCurrentPedWeapon(base, peer.ped, peer.weaponHash, true);
-        peer.appliedWeaponHash = peer.weaponHash;
     }
 
-    scarlett::abi::NativeHandle FindSharedVehicleUnlocked(uint32_t vehNetId, const std::string& excludeId) const {
+    static void ApplyPeerOutfit(uintptr_t base, RemotePeer& peer) {
+        if (!peer.ped.IsValid() || peer.pendingOutfitHash == 0 || peer.pendingOutfitHash == peer.appliedOutfitHash) {
+            return;
+        }
+        int step = 0;
+        uint32_t fillRc = 0;
+        bool ok = scarlett::abi::DressPedLiveItem(base, peer.ped, peer.pendingOutfitHash, step, fillRc);
+        if (!ok) {
+            uint32_t coll = scarlett::abi::RequestOutfitCollection(base);
+            if (scarlett::abi::IsValidOutfitCollection(coll)) {
+                scarlett::abi::CopyPedOutfitToCollection(base, peer.ped, coll);
+                if (scarlett::abi::InsertOutfitCollectionItem(base, coll, peer.pendingOutfitHash)) {
+                    ok = scarlett::abi::ForceApplyOutfitAndOverridesFromCollection(base, coll, peer.ped);
+                    if (!ok) {
+                        ok = scarlett::abi::ForceApplyOutfitFromCollection(base, coll, peer.ped);
+                    }
+                }
+                scarlett::abi::ReleaseOutfitCollection(base, coll);
+            }
+        }
+        peer.appliedOutfitHash = peer.pendingOutfitHash;
+    }
+
+    scarlett::abi::NativeHandle FindSharedVehicleUnlocked(
+        uint32_t vehNetId,
+        const std::string& excludeId,
+        scarlett::abi::NativeHandle localVehicle,
+        uint32_t localVehNetId) const {
         if (vehNetId == 0) return scarlett::abi::NativeHandle{};
+        if (localVehicle.IsValid() && localVehNetId == vehNetId) {
+            return localVehicle;
+        }
         for (const auto& kv : peers_) {
             if (kv.first != excludeId &&
                 kv.second.vehNetId == vehNetId &&
@@ -533,7 +645,9 @@ private:
         ULONGLONG nowMs,
         int32_t pedTaskTypeId,
         RemotePeer& peer,
-        std::vector<scarlett::ui::NametagItem>& outNametags) {
+        std::vector<scarlett::ui::NametagItem>& outNametags,
+        scarlett::abi::NativeHandle localVehicle,
+        uint32_t localVehNetId) {
         if (peer.seat < 0 || peer.vehModel == 0) {
             if (peer.vehicle.IsValid() && !peer.vehicleIsShared) {
                 scarlett::abi::SafeDeleteVehicle(base, peer.vehicle);
@@ -576,8 +690,9 @@ private:
             peer.hasRender = false;
         }
 
-        if (!peer.vehicle.IsValid() && peer.seat > 0 && peer.vehNetId != 0) {
-            scarlett::abi::NativeHandle sharedVeh = FindSharedVehicleUnlocked(peer.vehNetId, peer.id);
+        if (!peer.vehicle.IsValid() && peer.seat >= 0 && peer.vehNetId != 0) {
+            scarlett::abi::NativeHandle sharedVeh = FindSharedVehicleUnlocked(
+                peer.vehNetId, peer.id, localVehicle, localVehNetId);
             if (sharedVeh.IsValid() && scarlett::abi::DoesEntityExist(base, sharedVeh)) {
                 peer.vehicle = sharedVeh;
                 peer.vehicleIsShared = true;
@@ -713,14 +828,21 @@ private:
                 peer.renderY = targetY;
                 peer.renderZ = targetZ;
                 peer.renderHdg = peer.targetHeadingRad;
+                peer.renderPitch = peer.rotPitch;
+                peer.renderRoll = peer.rotRoll;
+                peer.renderYaw = peer.rotYaw;
                 peer.hasRender = true;
             } else {
                 float alpha = 1.0f - std::exp(-dt * 9.0f);
                 peer.renderX += (targetX - peer.renderX) * alpha;
                 peer.renderY += (targetY - peer.renderY) * alpha;
                 peer.renderZ += (targetZ - peer.renderZ) * alpha;
+                float rotAlpha = 1.0f - std::exp(-dt * 12.0f);
                 float headingDelta = WrapRadians(peer.targetHeadingRad - peer.renderHdg);
-                peer.renderHdg = WrapRadians(peer.renderHdg + headingDelta * (1.0f - std::exp(-dt * 12.0f)));
+                peer.renderHdg = WrapRadians(peer.renderHdg + headingDelta * rotAlpha);
+                peer.renderPitch += (peer.rotPitch - peer.renderPitch) * rotAlpha;
+                peer.renderRoll += (peer.rotRoll - peer.renderRoll) * rotAlpha;
+                peer.renderYaw += (peer.rotYaw - peer.renderYaw) * rotAlpha;
             }
 
             float speed = std::sqrt(
@@ -734,9 +856,16 @@ private:
             if (speed > 0.20f || posErr > 0.35f) {
                 scarlett::abi::SetEntityCoordsNoOffset(base, peer.vehicle, peer.renderX, peer.renderY, peer.renderZ);
             }
-            float currentHdg = scarlett::abi::GetEntityHeading(base, peer.vehicle);
-            if (std::fabs(WrapRadians(peer.renderHdg - currentHdg)) > 0.01f) {
-                scarlett::abi::SetEntityHeading(base, peer.vehicle, peer.renderHdg);
+            if (peer.hasRot3 && (std::fabs(peer.renderPitch) > 0.5f || std::fabs(peer.renderRoll) > 0.5f || speed > 0.35f)) {
+                scarlett::abi::SetEntityRotation(base, peer.vehicle, peer.renderPitch, peer.renderRoll, peer.renderYaw, 2);
+            } else {
+                float currentHdg = scarlett::abi::GetEntityHeading(base, peer.vehicle);
+                if (std::fabs(WrapRadians(peer.renderHdg - currentHdg)) > 0.01f) {
+                    scarlett::abi::SetEntityHeading(base, peer.vehicle, peer.renderHdg);
+                }
+            }
+            if (speed > 0.35f) {
+                scarlett::abi::SetEntityVelocity(base, peer.vehicle, peer.packetVelX, peer.packetVelY, peer.packetVelZ);
             }
         }
 
@@ -758,7 +887,7 @@ private:
                 float maxHp = static_cast<float>((std::max)(1, peer.cachedMaxHealth));
                 float hpPct = (std::max)(0.0f, (std::min)(1.0f, static_cast<float>(peer.syncedHealth) / maxHp));
                 outNametags.push_back(scarlett::ui::NametagItem{
-                    peer.displayName, sx, sy, distToLocal, hpPct, false});
+                    peer.displayName, sx, sy, distToLocal, hpPct, false, peer.isShooting, peer.armour});
             }
         }
         return true;
@@ -866,10 +995,14 @@ private:
 
         scarlett::abi::SetEntityAsMissionEntity(base, candidate, true, true);
         scarlett::abi::SetEntityInvincible(base, candidate, false);
+        scarlett::abi::SetEntityCanBeDamaged(base, candidate, true);
         scarlett::abi::SetBlockingOfNonTemporaryEvents(base, candidate, true);
         scarlett::abi::SetEntityHeading(base, candidate, peer.targetHeadingRad);
 
         peer.cachedMaxHealth = (maxHp > 0) ? maxHp : ((hp > 0) ? hp : 200);
+        peer.lastObservedHp = (hp > 0) ? hp : peer.cachedMaxHealth;
+        peer.appliedInvincible = false;
+        peer.lastModelChangeMs = nowMs;
         peer.ped = candidate;
         peer.asyncTaskPtr = 0;
         peer.stage = SpawnStage::Active;
@@ -913,7 +1046,11 @@ private:
         int32_t pedTaskTypeId,
         RemotePeer& peer,
         std::vector<scarlett::ui::NametagItem>& outNametags,
-        bool pvpAllowed) {
+        bool pvpAllowed,
+        scarlett::abi::NativeHandle localVehicle,
+        uint32_t localVehNetId,
+        uint32_t localWeaponHash,
+        bool localShootingOrRecentFire) {
         if (peer.stage == SpawnStage::Idle) {
             auto logThrottled = [&](const char* msg) {
                 if (nowMs - peer.lastDiagLogMs >= 4000) {
@@ -1157,9 +1294,13 @@ private:
         }
 
         int32_t hp = scarlett::abi::GetEntityHealth(base, peer.ped);
-        if (scarlett::abi::IsPedDeadOrDying(base, peer.ped) || hp <= 0) {
+        if (peer.syncedHealth <= 0 || scarlett::abi::IsPedDeadOrDying(base, peer.ped) || hp <= 0) {
+            if (hp > 0 && peer.syncedHealth <= 0) {
+                scarlett::abi::SetEntityHealth(base, peer.ped, 0);
+            }
             peer.stage = SpawnStage::DeadRespawnWait;
             peer.deadSinceMs = nowMs;
+            peer.lastObservedHp = 0;
             std::string killer = localPlayerName.empty() ? scarlett::i18n::Tr("Player", "Jugador") : localPlayerName;
             pendingEvents_.push_back(PeerEvent{"kill", killer + "|" + peer.displayName, true});
             pendingLogs_.push_back("Remote peer killed: " + peer.displayName + " (respawning in 4s)");
@@ -1177,13 +1318,57 @@ private:
         const bool wantInvincible = !pvpAllowed;
         if (peer.appliedInvincible != wantInvincible) {
             scarlett::abi::SetEntityInvincible(base, peer.ped, wantInvincible);
+            scarlett::abi::SetEntityCanBeDamaged(base, peer.ped, !wantInvincible);
             peer.appliedInvincible = wantInvincible;
         }
 
-        ApplyPeerWeapon(base, pedTaskTypeId, peer);
+        // Live character morph sync: if peer switched ped model on another client, respawn cleanly with the new model.
+        if (peer.requestedModel64 != 0 &&
+            peer.requestedModel64 != peer.activeModel64 &&
+            !IsProtagonistOrLocal(peer.requestedModel64, fallbackPedModel64) &&
+            (nowMs - peer.lastModelChangeMs >= 2500) &&
+            scarlett::abi::IsModelInCdImage64(base, peer.requestedModel64)) {
+            if (peer.blipHandle != 0) scarlett::abi::RemoveBlip(base, peer.blipHandle);
+            if (peer.vehicle.IsValid() && !peer.vehicleIsShared) scarlett::abi::SafeDeleteVehicle(base, peer.vehicle);
+            scarlett::abi::SafeDeletePed(base, peer.ped);
+            peer.vehicle = scarlett::abi::NativeHandle{};
+            peer.vehicleIsShared = false;
+            peer.givenWeaponHash = 0;
+            peer.appliedWeaponHash = 0;
+            peer.activeModel64 = peer.requestedModel64;
+            peer.lastModelChangeMs = nowMs;
+            peer.stage = SpawnStage::Idle;
+            peer.nextRetryMs = nowMs + 100;
+            pendingLogs_.push_back("Morphing remote peer " + peer.displayName + " to synced character model");
+            return;
+        }
+
+        // Combat damage detection & authoritative health reconciliation
+        scarlett::abi::Vec3 pedCheckPos = scarlett::abi::GetEntityCoords(base, peer.ped, true);
+        float cdx = pedCheckPos.x - localPos.x;
+        float cdy = pedCheckPos.y - localPos.y;
+        float cdz = pedCheckPos.z - localPos.z;
+        float combatDist = std::sqrt(cdx * cdx + cdy * cdy + cdz * cdz);
+        if (pvpAllowed && peer.lastObservedHp > 0 && hp < peer.lastObservedHp && combatDist <= 250.0f) {
+            if (localShootingOrRecentFire || combatDist <= 4.5f || localWeaponHash != 0) {
+                int32_t dmg = (std::max)(1, (std::min)(200, peer.lastObservedHp - hp));
+                pendingHits_.push_back(PeerHitOut{peer.id, localWeaponHash, dmg});
+                peer.lastHitSentMs = nowMs;
+            }
+        } else if ((!pvpAllowed || (nowMs - peer.lastHitSentMs >= 1200)) &&
+                   peer.syncedHealth > 0 &&
+                   std::abs(peer.syncedHealth - hp) > 10 &&
+                   peer.syncedHealth <= peer.cachedMaxHealth + 200) {
+            scarlett::abi::SetEntityHealth(base, peer.ped, peer.syncedHealth);
+            hp = peer.syncedHealth;
+        }
+        peer.lastObservedHp = hp;
+
+        ApplyPeerWeapon(base, pedTaskTypeId, nowMs, peer);
+        ApplyPeerOutfit(base, peer);
 
         if (peer.seat >= 0 && peer.vehModel != 0) {
-            if (TickPeerVehicle(base, localPos, nowMs, pedTaskTypeId, peer, outNametags)) {
+            if (TickPeerVehicle(base, localPos, nowMs, pedTaskTypeId, peer, outNametags, localVehicle, localVehNetId)) {
                 return;
             }
         }
@@ -1230,7 +1415,8 @@ private:
             if (w2sOk) {
                 float maxHp = static_cast<float>((std::max)(1, peer.cachedMaxHealth));
                 float hpPct = (std::max)(0.0f, (std::min)(1.0f, static_cast<float>(hp) / maxHp));
-                outNametags.push_back(scarlett::ui::NametagItem{peer.displayName, sx, sy, distToLocal, hpPct, false});
+                outNametags.push_back(scarlett::ui::NametagItem{
+                    peer.displayName, sx, sy, distToLocal, hpPct, false, peer.isShooting, peer.armour});
             }
         }
 
@@ -1280,6 +1466,7 @@ private:
     std::map<std::string, RemotePeer> peers_;
     std::vector<std::string> pendingLogs_;
     std::vector<PeerEvent> pendingEvents_;
+    std::vector<PeerHitOut> pendingHits_;
 };
 
 }  // namespace scarlett::peers
