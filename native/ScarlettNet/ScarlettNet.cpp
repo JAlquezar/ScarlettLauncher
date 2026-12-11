@@ -80,6 +80,14 @@ struct PendingWorldEnv {
     int hour = 12;
     int minute = 0;
     int timeScale = 1;
+    std::string gameMode = "freeroam";
+    bool friendlyFire = true;
+};
+
+struct PendingCombatAction {
+    bool isRevive = false;
+    int32_t damage = 0;
+    std::string peerName;
 };
 
 enum class CmdKind {
@@ -192,6 +200,10 @@ std::mutex g_stateMutex;
 std::string g_localPlayerId;
 std::string g_localPlayerName;
 std::string g_cachedServerName;
+std::string g_gameMode = "freeroam";
+std::atomic<bool> g_friendlyFire{true};
+std::vector<std::string> g_outgoingRawUdp;
+std::vector<PendingCombatAction> g_pendingCombatActions;
 std::string g_overrideCharacterModel;
 std::string g_pedTaskLogMsg;
 std::vector<std::string> g_ownedVehicles;
@@ -1499,9 +1511,9 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
             std::lock_guard<std::mutex> lock(g_stateMutex);
             srvName = g_cachedServerName;
         }
-        std::string connectedPrefix = scarlett::i18n::Tr("ScarlettNet v2.12.1 connected", "ScarlettNet v2.12.1 conectado");
+        std::string connectedPrefix = scarlett::i18n::Tr("ScarlettNet v2.13.0 connected", "ScarlettNet v2.13.0 conectado");
         g_nametagOverlay.ShowToast(
-            srvName.empty() ? connectedPrefix : ("ScarlettNet v2.12.1 -> " + srvName),
+            srvName.empty() ? connectedPrefix : ("ScarlettNet v2.13.0 -> " + srvName),
             4500);
         g_nametagOverlay.PushEvent(
             scarlett::ui::EventKind::Info,
@@ -1542,6 +1554,31 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
             scarlett::abi::PauseClock(base, true);
         }
         scarlett::abi::SetWeatherType(base, env.weather.c_str());
+        g_nametagOverlay.SetModeStatus(env.gameMode, env.friendlyFire);
+    }
+
+    std::vector<PendingCombatAction> combatActions;
+    {
+        std::lock_guard<std::mutex> lock(g_stateMutex);
+        if (!g_pendingCombatActions.empty()) {
+            combatActions.swap(g_pendingCombatActions);
+        }
+    }
+    for (const auto& ca : combatActions) {
+        if (ca.isRevive) {
+            scarlett::abi::ResurrectPed(base, ped);
+            int32_t maxHp = scarlett::abi::GetPedMaxHealth(base, ped);
+            if (maxHp <= 0) maxHp = 200;
+            scarlett::abi::SetEntityHealth(base, ped, maxHp);
+            scarlett::abi::SetPedArmour(base, ped, 50.0f);
+            std::string msg = std::string(scarlett::i18n::Tr("Revived by ", "Reanimado por ")) + (ca.peerName.empty() ? "ally" : ca.peerName);
+            g_nametagOverlay.ShowToast(msg, 3500);
+            g_nametagOverlay.PushEvent(scarlett::ui::EventKind::Info, msg);
+        } else if (ca.damage > 0) {
+            int32_t curHp = scarlett::abi::GetEntityHealth(base, ped);
+            int32_t nextHp = (std::max)(0, curHp - ca.damage);
+            scarlett::abi::SetEntityHealth(base, ped, nextHp);
+        }
     }
 
     scarlett::abi::Vec3 pos = scarlett::abi::GetEntityCoords(base, ped, true);
@@ -1567,7 +1604,18 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
                 g_lastLocalVehHi = veh.hi;
                 uint32_t next = (++g_localVehNetCounter) & 0x0000FFFFu;
                 if (next == 0) next = 1;
-                g_localVehNetId = 0x5EED0000u | next;
+                uint16_t peerTag = 0x5EEDu;
+                {
+                    std::lock_guard<std::mutex> lk(g_stateMutex);
+                    uint32_t fnv = 2166136261u;
+                    for (unsigned char ch : g_localPlayerId) {
+                        fnv ^= ch;
+                        fnv *= 16777619u;
+                    }
+                    uint16_t h16 = static_cast<uint16_t>((fnv >> 16) ^ (fnv & 0xFFFFu));
+                    if (h16 != 0) peerTag = h16;
+                }
+                g_localVehNetId = (static_cast<uint32_t>(peerTag) << 16) | next;
             }
             localVehNetId = g_localVehNetId;
         }
@@ -1819,15 +1867,50 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
 
     std::string localNameCopy;
     std::string serverTitleCopy;
+    std::string selfIdCopy;
+    std::string modeCopy;
     {
         std::lock_guard<std::mutex> lock(g_stateMutex);
         localNameCopy = g_localPlayerName;
         serverTitleCopy = g_cachedServerName;
+        selfIdCopy = g_localPlayerId;
+        modeCopy = g_gameMode;
     }
+    const bool pvpAllowed = g_friendlyFire.load() || (modeCopy == "deathmatch");
 
     std::vector<scarlett::ui::NametagItem> nametags;
-    g_remotePeers.Tick(base, ped, pos, localNameCopy, localPedModel, now, activePedTaskTypeId, nametags);
+    g_remotePeers.Tick(base, ped, pos, localNameCopy, localPedModel, now, activePedTaskTypeId, nametags, pvpAllowed);
     g_nametagOverlay.Update(std::move(nametags));
+
+    if (modeCopy != "deathmatch" && !g_nametagOverlay.IsInputCaptured()) {
+        std::string downedId;
+        std::string downedName;
+        if (g_remotePeers.FindNearbyDownedPeer(pos, 4.0f, downedId, downedName)) {
+            g_nametagOverlay.SetRevivePrompt(
+                std::string(scarlett::i18n::Tr("[E] Revive ", "[E] Reanimar a ")) + downedName);
+            static bool s_prevE = false;
+            static ULONGLONG s_lastReviveMs = 0;
+            bool curE = (scarlett::input::RawGetAsyncKeyState('E') & 0x8000) != 0;
+            if (curE && !s_prevE && (now - s_lastReviveMs) >= 1500) {
+                s_lastReviveMs = now;
+                std::string revName;
+                if (g_remotePeers.RevivePeerImmediate(base, downedId, revName)) {
+                    std::string revMsg = std::string(scarlett::i18n::Tr("Revived ", "Reanimaste a ")) + revName;
+                    g_nametagOverlay.ShowToast(revMsg, 3000);
+                    g_nametagOverlay.PushEvent(scarlett::ui::EventKind::Info, revMsg);
+                    if (!selfIdCopy.empty()) {
+                        std::lock_guard<std::mutex> lock(g_stateMutex);
+                        g_outgoingRawUdp.push_back("REVIVE:" + selfIdCopy + "|" + downedId);
+                    }
+                }
+            }
+            s_prevE = curE;
+        } else {
+            g_nametagOverlay.SetRevivePrompt("");
+        }
+    } else {
+        g_nametagOverlay.SetRevivePrompt("");
+    }
 
     std::vector<scarlett::ui::ScoreboardRow> sbRows;
     g_remotePeers.BuildScoreboardRows(localNameCopy, localWanted, pos, sbRows);
@@ -1899,10 +1982,15 @@ void ApplyWorldJson(const std::string& json) {
     int hour = ExtractJsonInt(json, "gameHour", ExtractJsonInt(json, "hour", -1));
     int minute = ExtractJsonInt(json, "gameMinute", ExtractJsonInt(json, "minute", 0));
     int scale = ExtractJsonInt(json, "timeScale", 1);
+    std::string mode = ToLowerCopy(TrimCopy(ExtractJsonString(json, "gameMode")));
+    if (mode.empty()) mode = "freeroam";
+    bool ff = ExtractJsonBool(json, "friendlyFire", true);
     if (weather.empty() || hour < 0) return;
 
+    g_friendlyFire.store(ff);
     std::lock_guard<std::mutex> lock(g_stateMutex);
-    g_pendingEnv = PendingWorldEnv{true, weather, hour, minute, scale};
+    g_gameMode = mode;
+    g_pendingEnv = PendingWorldEnv{true, weather, hour, minute, scale, mode, ff};
 }
 
 bool ParseSyncPayload(const std::string& payload, scarlett::peers::PeerSyncSample& out) {
@@ -2100,6 +2188,32 @@ void DrainUdpInbox(SOCKET sock, const std::wstring& modDir) {
             scarlett::peers::PeerSyncSample sample{};
             if (ParseSyncPayload(pkt.substr(5), sample) && !sample.id.empty() && sample.id != selfId) {
                 g_remotePeers.OnSyncPacket(sample);
+            }
+        } else if (pkt.rfind("HIT:", 0) == 0) {
+            std::string body = pkt.substr(4);
+            size_t p1 = body.find('|');
+            size_t p2 = (p1 != std::string::npos) ? body.find('|', p1 + 1) : std::string::npos;
+            size_t p3 = (p2 != std::string::npos) ? body.find('|', p2 + 1) : std::string::npos;
+            if (p1 != std::string::npos && p2 != std::string::npos && p3 != std::string::npos) {
+                std::string attacker = body.substr(0, p1);
+                std::string victim = body.substr(p1 + 1, p2 - p1 - 1);
+                int32_t dmg = static_cast<int32_t>(std::strtol(body.substr(p3 + 1).c_str(), nullptr, 10));
+                if (victim == selfId && dmg > 0 && dmg <= 200) {
+                    std::lock_guard<std::mutex> lock(g_stateMutex);
+                    g_pendingCombatActions.push_back(PendingCombatAction{false, dmg, attacker});
+                }
+            }
+        } else if (pkt.rfind("REVIVE:", 0) == 0) {
+            std::string body = pkt.substr(7);
+            size_t sep = body.find('|');
+            if (sep != std::string::npos) {
+                std::string rescuer = body.substr(0, sep);
+                std::string target = body.substr(sep + 1);
+                if (target == selfId) {
+                    std::lock_guard<std::mutex> lock(g_stateMutex);
+                    g_pendingCombatActions.push_back(PendingCombatAction{true, 0, rescuer});
+                    LogLine(modDir, "Received REVIVE from " + rescuer);
+                }
             }
         } else if (pkt.rfind("CHAT:", 0) == 0) {
             std::string body = pkt.substr(5);
@@ -2322,7 +2436,7 @@ void DispatchPolledCommands(const std::string& body, const std::wstring& modDir)
 DWORD WINAPI WorkerThread(LPVOID) {
     std::wstring modDir = ResolveModsDirectory();
     scarlett::input::Install();
-    LogLine(modDir, "ScarlettNet.asi v2.12.1 loaded (Phase 5 hardened: remote vehicles + shared passengers, OneSync prediction, head-bone nametags, weapon give/equip)");
+    LogLine(modDir, "ScarlettNet.asi v2.13.0 loaded (Phase 6: modes + FF toggle, authoritative HIT/REVIVE, spatial scope, unique vehNetId)");
     {
         std::string selfCheckDetail;
         SelfCheckSyncWire(selfCheckDetail);
@@ -2472,6 +2586,19 @@ DWORD WINAPI WorkerThread(LPVOID) {
                 g_nametagOverlay.PushEvent(ParseFeedEventKind(ev.kind), formatted, 8000);
                 if (ev.broadcastUdp && !cfg.relayAddress.empty()) {
                     SendUdpPacket(udpSock, cfg.relayAddress, "EVENT:" + ev.kind + "|" + ev.text);
+                }
+            }
+
+            std::vector<std::string> outRaw;
+            {
+                std::lock_guard<std::mutex> lock(g_stateMutex);
+                if (!g_outgoingRawUdp.empty()) {
+                    outRaw.swap(g_outgoingRawUdp);
+                }
+            }
+            for (const std::string& rawPkt : outRaw) {
+                if (!cfg.relayAddress.empty()) {
+                    SendUdpPacket(udpSock, cfg.relayAddress, rawPkt);
                 }
             }
 
@@ -2769,7 +2896,7 @@ DWORD WINAPI WorkerThread(LPVOID) {
     g_tickHook.Uninstall();
     if (udpSock != INVALID_SOCKET) closesocket(udpSock);
     if (wsaReady) WSACleanup();
-    LogLine(modDir, "ScarlettNet.asi v2.12.1 unloaded cleanly.");
+    LogLine(modDir, "ScarlettNet.asi v2.13.0 unloaded cleanly.");
     return 0;
 }
 

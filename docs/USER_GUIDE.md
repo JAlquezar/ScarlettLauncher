@@ -1,4 +1,4 @@
-# Scarlett Launcher v1.6.0 — End-User Guide
+# Scarlett Launcher v1.7.0 — End-User Guide
 
 Welcome to **Scarlett Launcher**, an open-source (`Apache-2.0`) Windows launcher for compatibility ports/runners, mods, hardware presets, save backups, and dedicated community servers.
 

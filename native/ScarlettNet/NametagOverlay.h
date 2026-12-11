@@ -157,6 +157,17 @@ public:
         scoreboardTitle_ = serverTitle;
     }
 
+    void SetModeStatus(const std::string& gameMode, bool friendlyFire) {
+        std::lock_guard<std::mutex> lock(mu_);
+        gameMode_ = gameMode.empty() ? "freeroam" : gameMode;
+        friendlyFire_ = friendlyFire;
+    }
+
+    void SetRevivePrompt(const std::string& promptText) {
+        std::lock_guard<std::mutex> lock(mu_);
+        revivePrompt_ = promptText;
+    }
+
     void SetGameplayReady(bool ready) {
         gameplayReady_.store(ready);
     }
@@ -600,7 +611,25 @@ private:
         }
     }
 
-    void DrawScoreboard(const std::vector<ScoreboardRow>& rows, const std::string& serverTitle, const InputBinds& binds) {
+    void DrawRevivePrompt(const std::string& prompt) {
+        if (!dibBits_ || !scratchBits_ || prompt.empty()) return;
+        int tw = 0, th = 0;
+        if (!RasterizeToScratch(Utf8ToWide(prompt.c_str()), dibW_ - 64, tw, th)) return;
+        int pillW = (std::min)(dibW_ - 32, (std::max)(180, tw + 28));
+        int pillH = 30;
+        int x0 = (dibW_ - pillW) / 2;
+        int y0 = dibH_ - pillH - 42;
+        if (y0 < 16) return;
+        FillRoundedPill(
+            dibBits_, dibW_, dibW_, dibH_,
+            x0, y0, pillW, pillH, 7,
+            12, 24, 20, 232,
+            63, 191, 127, 220,
+            true, 63, 191, 127);
+        BlitScratchText(x0 + (pillW - tw) / 2 + 2, y0 + (pillH - th) / 2, tw, th, 230, 255, 242);
+    }
+
+    void DrawScoreboard(const std::vector<ScoreboardRow>& rows, const std::string& serverTitle, const std::string& gameMode, bool friendlyFire, const InputBinds& binds) {
         if (!dibBits_ || !scratchBits_) return;
         const int maxRows = (std::min)(static_cast<int>(rows.size()), 12);
         const int rowH = 26;
@@ -619,12 +648,17 @@ private:
             226, 59, 78, 210,
             false);
 
-        char hdrBuf[128];
+        std::string upperMode = gameMode.empty() ? "FREEROAM" : gameMode;
+        for (char& ch : upperMode) ch = static_cast<char>(std::toupper(static_cast<unsigned char>(ch)));
+        bool pvp = friendlyFire || upperMode == "DEATHMATCH";
+        char hdrBuf[160];
         std::snprintf(
             hdrBuf, sizeof(hdrBuf),
-            "SCARLETT ONLINE  \xC2\xB7  %s (%zu)",
-            serverTitle.empty() ? scarlett::i18n::Tr("Lobby", "Sala") : serverTitle.c_str(),
-            rows.size());
+            "%s (%zu)  \xC2\xB7  %s (%s)",
+            serverTitle.empty() ? scarlett::i18n::Tr("SCARLETT ONLINE", "SCARLETT ONLINE") : serverTitle.c_str(),
+            rows.size(),
+            upperMode.c_str(),
+            pvp ? "PvP ON" : "FF OFF");
         int hw = 0, hh = 0;
         if (RasterizeToScratch(Utf8ToWide(hdrBuf), panelW - 28, hw, hh)) {
             BlitScratchText(x0 + 16, y0 + (hdrH - hh) / 2 + 2, hw, hh, 255, 139, 152);
@@ -1090,6 +1124,9 @@ private:
         std::vector<FeedEntry> activeFeed;
         std::vector<ScoreboardRow> scoreboardSnap;
         std::string scoreboardTitle;
+        std::string modeSnap = "freeroam";
+        bool ffSnap = true;
+        std::string reviveSnap;
         InputBinds bindsSnap;
         int64_t econCashSnap = 0;
         int64_t econBankSnap = 0;
@@ -1117,6 +1154,9 @@ private:
             }
             scoreboardSnap = scoreboardRows_;
             scoreboardTitle = scoreboardTitle_;
+            modeSnap = gameMode_;
+            ffSnap = friendlyFire_;
+            reviveSnap = revivePrompt_;
             if (!search.best && !loggedNoHwnd_ && startMs_ != 0 && (now - startMs_) >= 3000) {
                 loggedNoHwnd_ = true;
                 shouldLogNoHwnd = true;
@@ -1258,7 +1298,7 @@ private:
         scarlett::input::SetCaptureActive(anyCapture);
         scarlett::input::UpdateLarpTrainerHold(anyCapture);
 
-        const bool nothingToShow = snapshot.empty() && activeToast.empty() && activeFeed.empty() && !showScoreboard && !chatOpen_ && !charMenuOpen_ && !shopMenuOpen_;
+        const bool nothingToShow = snapshot.empty() && activeToast.empty() && activeFeed.empty() && reviveSnap.empty() && !showScoreboard && !chatOpen_ && !charMenuOpen_ && !shopMenuOpen_;
         if (nothingToShow) {
             if (wasBlank_) return;
             std::memset(dibBits_, 0, static_cast<size_t>(w) * h * sizeof(uint32_t));
@@ -1282,7 +1322,10 @@ private:
                 DrawShopMenu(econCashSnap, econBankSnap, ownedVehSnap, hasSavedPosSnap);
             }
             if (showScoreboard) {
-                DrawScoreboard(scoreboardSnap, scoreboardTitle, bindsSnap);
+                DrawScoreboard(scoreboardSnap, scoreboardTitle, modeSnap, ffSnap, bindsSnap);
+            }
+            if (!reviveSnap.empty() && !chatOpen_ && !charMenuOpen_ && !shopMenuOpen_) {
+                DrawRevivePrompt(reviveSnap);
             }
             if (!activeToast.empty()) {
                 DrawToastBanner(activeToast);
@@ -1470,6 +1513,9 @@ private:
     std::vector<FeedEntry> feed_;
     std::vector<ScoreboardRow> scoreboardRows_;
     std::string scoreboardTitle_;
+    std::string gameMode_ = "freeroam";
+    bool friendlyFire_ = true;
+    std::string revivePrompt_;
     std::vector<std::string> outgoingChats_;
     std::vector<CharActionRequest> pendingCharActions_;
     std::vector<ShopActionRequest> pendingShopActions_;

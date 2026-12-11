@@ -60,6 +60,7 @@ constexpr uintptr_t kNatCreatePedOutfit      = 0x04BC8DC0ULL; // 13 cells -> u64
 constexpr uintptr_t kNatGetClosestPed        = 0x04BCA8C0ULL; // 10 cells -> b
 constexpr uintptr_t kNatDeletePed            = 0x04BC9280ULL; // h* ->
 constexpr uintptr_t kNatClearPedTasksImmed   = 0x044BD5C0ULL; // h, b, b ->
+constexpr uintptr_t kNatResurrectPed         = 0x04BD5550ULL; // h -> (2 cells)
 constexpr uintptr_t kNatGetPedMaxHealth      = 0x04BCD2C0ULL; // h -> i32
 constexpr uintptr_t kNatGetPedMoney          = 0x04BCD440ULL; // h -> u32
 constexpr uintptr_t kNatIsPedDeadOrDying     = 0x04BD0030ULL; // h, b -> b
@@ -1183,6 +1184,12 @@ inline void ClearPedTasksImmediately(uintptr_t base, NativeHandle ped, bool p1 =
         p2 ? 1ULL : 0ULL,
     };
     InvokeNative(base, kNatClearPedTasksImmed, args, 4, nullptr);
+}
+
+inline void ResurrectPed(uintptr_t base, NativeHandle ped) {
+    if (!base || !ped.IsValid()) return;
+    uint64_t args[2] = {ped.lo, ped.hi};
+    InvokeNative(base, kNatResurrectPed, args, 2, nullptr);
 }
 
 struct LookDelegate {

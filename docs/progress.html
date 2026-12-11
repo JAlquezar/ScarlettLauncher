@@ -134,7 +134,7 @@
         <h1><span>SCARLETT</span> LAUNCHER</h1>
         <p class="subtitle">Panel interno de progreso · .NET 8 WPF · Clean-Room · Sin dependencias NuGet</p>
         <div class="badges">
-          <span class="pill scarlet">Actual: v1.6.2 · ScarlettNet v2.12.1 (Fase 5 en progreso)</span>
+          <span class="pill scarlet">Actual: v1.7.0 · ScarlettNet v2.13.0 · Server v1.5.0</span>
           <span class="pill ok">Apache-2.0 + NOTICE.md</span>
           <a class="pill" href="https://github.com/JAlquezar/ScarlettLauncher" target="_blank" rel="noreferrer">GitHub: JAlquezar/ScarlettLauncher</a>
           <a class="pill" href="../../ScarlettServer/docs/progress.html">Tracker: Scarlett Server Host →</a>
@@ -172,7 +172,7 @@
     </section>
 
     <footer>
-      <span>Actualizado automáticamente con cada tanda · Última revisión: v1.6.2 / ScarlettNet v2.12.1 · Fase 5 (2026-12-11)</span>
+      <span>Actualizado automáticamente con cada tanda · Última revisión: v1.7.0 / ScarlettNet v2.13.0 · Server v1.5.0 (2026-12-11)</span>
       <span>Archivo local: <code>docs/progress.html</code></span>
     </footer>
   </div>
@@ -403,28 +403,29 @@
       },
       {
         id: 18,
-        status: "next",
-        badge: "En progreso (Fase 5)",
+        status: "done",
+        badge: "Completada",
         version: "v1.6.2 · Net v2.12.1",
         title: "Tanda 18 · Online Fase 5: Vehículos 3D y Predicción estilo OneSync",
         tasks: [
           { done: true, text: "SYNC v2 retrocompatible: timestamp, velocidad lineal (GET_ENTITY_VELOCITY 3 celdas), cuaternión guiñada, asiento, vehNetId, arma y salud" },
-          { done: true, text: "Spawn y movimiento 3D de vehículos remotos con predicción acotada a 250 ms, snap >20 m y vehículos compartidos por vehNetId para pasajeros" },
+          { done: true, text: "Spawn y movimiento 3D de vehículos remotos con predicción acotada a 250 ms, snap >20 m y vehículos compartidos por vehNetId único por jugador" },
           { done: true, text: "Nametags anclados a hueso de cabeza (GET_PED_BONE_COORDS 5 celdas) y arma equipada remota (GET_CURRENT_PED_WEAPON + GiveWeaponToPedAsync + SET_CURRENT_PED_WEAPON 8 celdas)" },
-          { done: true, text: "Fix selección de release LarpCity NVIDIA vs AMD/Linux (v1.6.2: filtra -amd-/-linux- antes de patrón FULL/UPDATE) + extracción aislada en Larp-AMD" },
-          { done: true, text: "Fix teleport duplicado (dedupe servidor 1,2 s v1.4.1 + plugin entre polls) y W2S con clamp de NDC" },
-          { done: false, text: "Scope / prioridad por distancia en servidor y cuaternión completo pitch/roll (pendiente de verificar firma)" }
+          { done: true, text: "Scope espacial / culling por distancia en servidor (20 Hz cercanos, 0,5 Hz lejanos) + aislamiento de subcarpeta Larp-AMD y filtro Windows/GPU" },
+          { done: true, text: "Fix teleport duplicado (dedupe servidor 1,2 s v1.4.1 + plugin entre polls) y W2S con clamp de NDC" }
         ]
       },
       {
         id: 19,
-        status: "planned",
-        badge: "Planificada (Fase 6)",
-        version: "v1.7.0",
-        title: "Tanda 19 · Online Fase 6: PvP Compensado, Co-op, Modos y Auto-Runners",
+        status: "done",
+        badge: "Completada (Core)",
+        version: "v1.7.0 · Net v2.13.0 · Server v1.5.0",
+        title: "Tanda 19 · Online Fase 6: Modos, Fuego Amigo, HIT/REVIVE y Co-op",
         tasks: [
-          { done: false, text: "Compensación de latencia en tiroteos, toggle de fuego amigo y mecánica de abatido/revivir entre aliados (inspirado limpiamente en 4PlayersCoop)" },
-          { done: false, text: "Modos de juego integrados (Freeroam, Deathmatch, Carreras) y auto-actualización de larp / larp-amd" }
+          { done: true, text: "Modos de juego (Freeroam, Deathmatch, Race) + toggle de Fuego Amigo (PvP ON/FF OFF) con badge en Scoreboard F2" },
+          { done: true, text: "Validación autoritativa en servidor de paquetes HIT: (anti-FF, rate-limit, clamp daño, rango) y REVIVE: (<15 m)" },
+          { done: true, text: "Mecánica de abatido / reanimar aliado con [E] (RESURRECT_PED 0x04BD5550 + aviso inferior en overlay) cuando PvP/Co-op está activo" },
+          { done: false, text: "Auto-actualización completa de runners larp/larp-amd sin clic + cuaternión pitch/roll (backlog futuro)" }
         ]
       }
     ];

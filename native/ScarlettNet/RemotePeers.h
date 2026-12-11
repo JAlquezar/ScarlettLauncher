@@ -93,6 +93,7 @@ struct RemotePeer {
     bool vehicleNeedsRespawn = false;
     bool vehModelRejected = false;
     uint64_t vehModelRejectedFor = 0;
+    bool appliedInvincible = false;
 };
 
 struct PeerSyncSample {
@@ -268,7 +269,8 @@ public:
         uint64_t fallbackPedModel64,
         ULONGLONG nowMs,
         int32_t pedTaskTypeId,
-        std::vector<scarlett::ui::NametagItem>& outNametags) {
+        std::vector<scarlett::ui::NametagItem>& outNametags,
+        bool pvpAllowed = true) {
         outNametags.clear();
         std::lock_guard<std::mutex> lock(mu_);
 
@@ -290,9 +292,57 @@ public:
                 continue;
             }
 
-            TickSinglePeer(base, localPed, localPos, localPlayerName, fallbackPedModel64, nowMs, pedTaskTypeId, peer, outNametags);
+            TickSinglePeer(base, localPed, localPos, localPlayerName, fallbackPedModel64, nowMs, pedTaskTypeId, peer, outNametags, pvpAllowed);
             ++it;
         }
+    }
+
+    bool FindNearbyDownedPeer(
+        const scarlett::abi::Vec3& localPos,
+        float maxDistMeters,
+        std::string& outPeerId,
+        std::string& outDisplayName) {
+        std::lock_guard<std::mutex> lock(mu_);
+        float bestDistSq = maxDistMeters * maxDistMeters;
+        bool found = false;
+        for (const auto& kv : peers_) {
+            const RemotePeer& p = kv.second;
+            if (p.stage != SpawnStage::DeadRespawnWait || !p.ped.IsValid()) continue;
+            float dx = p.targetX - localPos.x;
+            float dy = p.targetY - localPos.y;
+            float dz = p.targetZ - localPos.z;
+            float dSq = dx * dx + dy * dy + dz * dz;
+            if (dSq <= bestDistSq) {
+                bestDistSq = dSq;
+                outPeerId = kv.first;
+                outDisplayName = p.displayName;
+                found = true;
+            }
+        }
+        return found;
+    }
+
+    bool RevivePeerImmediate(uintptr_t base, const std::string& peerId, std::string& outName) {
+        std::lock_guard<std::mutex> lock(mu_);
+        auto it = peers_.find(peerId);
+        if (it == peers_.end() || it->second.stage != SpawnStage::DeadRespawnWait) {
+            return false;
+        }
+        RemotePeer& peer = it->second;
+        outName = peer.displayName;
+        if (peer.ped.IsValid() && scarlett::abi::DoesEntityExist(base, peer.ped)) {
+            scarlett::abi::ResurrectPed(base, peer.ped);
+            int32_t hp = (peer.cachedMaxHealth > 0) ? peer.cachedMaxHealth : 200;
+            scarlett::abi::SetEntityHealth(base, peer.ped, hp);
+            scarlett::abi::ClearPedTasksImmediately(base, peer.ped);
+            peer.stage = SpawnStage::Active;
+            peer.deadSinceMs = 0;
+        } else {
+            peer.stage = SpawnStage::Idle;
+            peer.nextRetryMs = 0;
+        }
+        pendingLogs_.push_back("Revived remote peer: " + outName);
+        return true;
     }
 
     void BuildScoreboardRows(
@@ -862,7 +912,8 @@ private:
         ULONGLONG nowMs,
         int32_t pedTaskTypeId,
         RemotePeer& peer,
-        std::vector<scarlett::ui::NametagItem>& outNametags) {
+        std::vector<scarlett::ui::NametagItem>& outNametags,
+        bool pvpAllowed) {
         if (peer.stage == SpawnStage::Idle) {
             auto logThrottled = [&](const char* msg) {
                 if (nowMs - peer.lastDiagLogMs >= 4000) {
@@ -1121,6 +1172,12 @@ private:
             peer.appliedWeaponHash = 0;
             peer.hasRender = false;
             return;
+        }
+
+        const bool wantInvincible = !pvpAllowed;
+        if (peer.appliedInvincible != wantInvincible) {
+            scarlett::abi::SetEntityInvincible(base, peer.ped, wantInvincible);
+            peer.appliedInvincible = wantInvincible;
         }
 
         ApplyPeerWeapon(base, pedTaskTypeId, peer);
