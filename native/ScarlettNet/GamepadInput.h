@@ -181,6 +181,10 @@ inline int ParseKeyBindVk(const std::string& rawKey, int fallbackVk) {
     if (k == "PAGEUP" || k == "PGUP" || k == "PRIOR") return VK_PRIOR;
     if (k == "PAGEDOWN" || k == "PGDN" || k == "NEXT") return VK_NEXT;
     if (k == "TILDE" || k == "OEM3" || k == "OEM_3") return VK_OEM_3;
+    if (k == "F1") return VK_F1;
+    if (k == "F2") return VK_F2;
+    if (k == "F3") return VK_F3;
+    if (k == "F4") return VK_F4;
     if (k == "F5") return VK_F5;
     if (k == "F6") return VK_F6;
     if (k == "F7") return VK_F7;

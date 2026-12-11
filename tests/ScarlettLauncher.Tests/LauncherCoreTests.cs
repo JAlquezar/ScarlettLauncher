@@ -370,7 +370,7 @@ public sealed class LauncherCoreTests
             Assert.Contains("\"language\": \"es\"", json);
             Assert.Contains("\"characterModel\": \"0x3D4B2FC9141785F8\"", json);
             Assert.Contains("\"keyScoreboard\": \"F2\"", json);
-            Assert.Contains("\"keyShop\": \"F4\"", json);
+            Assert.Contains("\"keyShop\": \"F11\"", json);
             Assert.Contains("\"padCharacter\": \"rb_right\"", json);
             Assert.Contains("\"padShop\": \"rb_left\"", json);
 
@@ -379,24 +379,30 @@ public sealed class LauncherCoreTests
             Assert.Equal("F2", defaultCfg.Keybinds.KeyScoreboard);
             Assert.NotEqual("TAB", defaultCfg.Keybinds.KeyScoreboard.ToUpperInvariant());
             Assert.Equal("F3", defaultCfg.Keybinds.KeyCharacter);
-            Assert.Equal("F4", defaultCfg.Keybinds.KeyShop);
+            Assert.Equal("F11", defaultCfg.Keybinds.KeyShop);
             Assert.Equal("rb_left", defaultCfg.Keybinds.PadShop);
 
             AppConfig migrated = JsonSerializer.Deserialize<AppConfig>(
-                """{"Keybinds":{"KeyChat":"T","KeyScoreboard":"F9","KeyCharacter":"F7","KeyShop":"F6"}}""")!;
+                """{"Keybinds":{"KeyChat":"T","KeyScoreboard":"F9","KeyCharacter":"F7","KeyShop":"F4"}}""")!;
             Assert.False(migrated.KeybindsMigratedV2);
+            Assert.False(migrated.KeybindsMigratedV3);
             if (!migrated.KeybindsMigratedV2)
             {
                 if (migrated.Keybinds.KeyChat == "T") migrated.Keybinds.KeyChat = "Y";
                 if (migrated.Keybinds.KeyScoreboard == "F9") migrated.Keybinds.KeyScoreboard = "F2";
                 if (migrated.Keybinds.KeyCharacter == "F7") migrated.Keybinds.KeyCharacter = "F3";
-                if (migrated.Keybinds.KeyShop == "F6") migrated.Keybinds.KeyShop = "F4";
+                if (migrated.Keybinds.KeyShop == "F6") migrated.Keybinds.KeyShop = "F11";
                 migrated.KeybindsMigratedV2 = true;
+            }
+            if (!migrated.KeybindsMigratedV3)
+            {
+                if (migrated.Keybinds.KeyShop == "F4") migrated.Keybinds.KeyShop = "F11";
+                migrated.KeybindsMigratedV3 = true;
             }
             Assert.Equal("Y", migrated.Keybinds.KeyChat);
             Assert.Equal("F2", migrated.Keybinds.KeyScoreboard);
             Assert.Equal("F3", migrated.Keybinds.KeyCharacter);
-            Assert.Equal("F4", migrated.Keybinds.KeyShop);
+            Assert.Equal("F11", migrated.Keybinds.KeyShop);
         }
         finally
         {

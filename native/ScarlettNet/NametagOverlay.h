@@ -87,7 +87,7 @@ struct InputBinds {
     int vkChat = 'Y';
     int vkScoreboard = VK_F2;
     int vkCharacter = VK_F3;
-    int vkShop = VK_F4;
+    int vkShop = VK_F11;
     uint32_t padChat = scarlett::input::PadLB | scarlett::input::PadDpadUp;
     uint32_t padScoreboard = scarlett::input::PadLB | scarlett::input::PadDpadDown;
     uint32_t padCharacter = scarlett::input::PadRB | scarlett::input::PadDpadRight;
@@ -95,7 +95,7 @@ struct InputBinds {
     std::string keyChatLabel = "Y";
     std::string keyScoreboardLabel = "F2";
     std::string keyCharacterLabel = "F3";
-    std::string keyShopLabel = "F4";
+    std::string keyShopLabel = "F11";
 };
 
 struct NametagItem {
@@ -178,7 +178,7 @@ public:
         next.vkChat = scarlett::input::ParseKeyBindVk(keyChat, 'Y');
         next.vkScoreboard = scarlett::input::ParseKeyBindVk(keyScoreboard, VK_F2);
         next.vkCharacter = scarlett::input::ParseKeyBindVk(keyCharacter, VK_F3);
-        next.vkShop = scarlett::input::ParseKeyBindVk(keyShop, VK_F4);
+        next.vkShop = scarlett::input::ParseKeyBindVk(keyShop, VK_F11);
         next.padChat = scarlett::input::ParsePadBindMask(padChat, scarlett::input::PadLB | scarlett::input::PadDpadUp);
         next.padScoreboard = scarlett::input::ParsePadBindMask(padScoreboard, scarlett::input::PadLB | scarlett::input::PadDpadDown);
         next.padCharacter = scarlett::input::ParsePadBindMask(padCharacter, scarlett::input::PadRB | scarlett::input::PadDpadRight);
@@ -186,7 +186,7 @@ public:
         next.keyChatLabel = keyChat.empty() ? "Y" : keyChat;
         next.keyScoreboardLabel = keyScoreboard.empty() ? "F2" : keyScoreboard;
         next.keyCharacterLabel = keyCharacter.empty() ? "F3" : keyCharacter;
-        next.keyShopLabel = keyShop.empty() ? "F4" : keyShop;
+        next.keyShopLabel = keyShop.empty() ? "F11" : keyShop;
 
         std::lock_guard<std::mutex> lock(mu_);
         binds_ = std::move(next);

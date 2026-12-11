@@ -20,7 +20,7 @@ public sealed record ScarlettSessionFile(
     string KeyChat = "Y",
     string KeyScoreboard = "F2",
     string KeyCharacter = "F3",
-    string KeyShop = "F4",
+    string KeyShop = "F11",
     string PadChat = "lb_up",
     string PadScoreboard = "lb_down",
     string PadCharacter = "rb_right",

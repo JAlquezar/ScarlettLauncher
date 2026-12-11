@@ -2,6 +2,7 @@
 // Clean-room RAGE 9 / Build 1.0.2.1 ABI helpers for ScarlettNet.asi.
 #pragma once
 
+#include <atomic>
 #include <cstdint>
 #include <cstring>
 
@@ -29,6 +30,8 @@ constexpr uintptr_t kNatGetEntitySpeed       = 0x03C0A900ULL; // h -> f32
 constexpr uintptr_t kNatGetEntityModel       = 0x03C0A460ULL; // h -> u64 (MM3-64)
 constexpr uintptr_t kNatGetEntityHealth      = 0x03C09F50ULL; // h -> i32
 constexpr uintptr_t kNatDoesEntityExist      = 0x03C07510ULL; // h -> b
+constexpr uintptr_t kNatSetEntityCollision   = 0x03C134D0ULL; // h, b, b, b ->
+constexpr uintptr_t kNatSetEntityVisible     = 0x03C14F80ULL; // h, b ->
 constexpr uintptr_t kNatGetScreenCoordFromWorld = 0x03C0C570ULL; // v3, f32*, f32* -> b
 constexpr uintptr_t kNatSetEntityCoordsNoOff = 0x03C136D0ULL; // h, v3, b, b, b, f32 ->
 constexpr uintptr_t kNatSetEntityHeading     = 0x03C13B80ULL; // h, f32(rad) ->
@@ -49,6 +52,7 @@ constexpr uintptr_t kNatSetBlipCoords        = 0x044C28C0ULL; // i32, v3 -> b
 constexpr uintptr_t kNatCreatePedOutfit      = 0x04BC8DC0ULL; // 13 cells -> u64 async handle
 constexpr uintptr_t kNatGetClosestPed        = 0x04BCA8C0ULL; // 10 cells -> b
 constexpr uintptr_t kNatDeletePed            = 0x04BC9280ULL; // h* ->
+constexpr uintptr_t kNatClearPedTasksImmed   = 0x044BD5C0ULL; // h, b, b ->
 constexpr uintptr_t kNatGetPedMaxHealth      = 0x04BCD2C0ULL; // h -> i32
 constexpr uintptr_t kNatGetPedMoney          = 0x04BCD440ULL; // h -> u32
 constexpr uintptr_t kNatIsPedDeadOrDying     = 0x04BD0030ULL; // h, b -> b
@@ -81,6 +85,19 @@ constexpr uintptr_t kNatSetOutfitDirtLevel    = 0x04BD7530ULL; // Ped, f32 ->
 constexpr uintptr_t kNatSetOutfitWetnessLevel = 0x04BD75C0ULL; // Ped, f32 ->
 constexpr uintptr_t kNatKnockOffPedProp       = 0x04BD25E0ULL; // Ped, u64(0), b, b, b ->
 constexpr uintptr_t kNatResetAllPedPropsVis   = 0x03C11BD0ULL; // Ped ->
+
+// Verified Build 1.0.2.1 live look-inventory RVAs (MIT credit: ACDevkit/Kerosene & letilav0/VISE)
+constexpr uintptr_t kRvaPedResolve              = 0x0526E340ULL;
+constexpr uintptr_t kRvaPedPoolPtr              = 0x0ABB6918ULL;
+constexpr uintptr_t kRvaOutfitCollectionRequest = 0x027993D0ULL;
+constexpr uintptr_t kRvaLookNewInv              = 0x01AD8D40ULL;
+constexpr uintptr_t kRvaLookAttachPed           = 0x01AD8A60ULL;
+constexpr uintptr_t kRvaLookFillItem            = 0x02772770ULL;
+constexpr uintptr_t kRvaLookOnBuilt             = 0x0384FD20ULL;
+constexpr uintptr_t kRvaLookCopy20              = 0x02FA9450ULL;
+constexpr uintptr_t kRvaLookOnFailedFree        = 0x02799220ULL;
+constexpr uintptr_t kRvaLookCopy4               = 0x013B41F0ULL;
+constexpr uintptr_t kRvaLookDestroyNop          = 0x00004380ULL;
 constexpr uintptr_t kNatSetPlayerWantedLevel  = 0x03E91DB0ULL; // h, i32 ->
 constexpr uintptr_t kNatSetClockTime          = 0x03CD69A0ULL; // i32, i32, i32, b ->
 constexpr uintptr_t kNatPauseClock            = 0x03CD53C0ULL; // b ->
@@ -1050,6 +1067,238 @@ inline void ResetAllPedPropsVisibility(uintptr_t base, NativeHandle ped) {
     if (!base || !ped.IsValid()) return;
     uint64_t args[2] = {ped.lo, ped.hi};
     InvokeNative(base, kNatResetAllPedPropsVis, args, 2, nullptr);
+}
+
+inline void SetEntityCollision(uintptr_t base, NativeHandle h, bool enabled, bool keepPhysics = true, bool p3 = false) {
+    if (!base || !h.IsValid()) return;
+    uint64_t args[5] = {
+        h.lo,
+        h.hi,
+        enabled ? 1ULL : 0ULL,
+        keepPhysics ? 1ULL : 0ULL,
+        p3 ? 1ULL : 0ULL,
+    };
+    InvokeNative(base, kNatSetEntityCollision, args, 5, nullptr);
+}
+
+inline void SetEntityVisible(uintptr_t base, NativeHandle h, bool visible) {
+    if (!base || !h.IsValid()) return;
+    uint64_t args[3] = {h.lo, h.hi, visible ? 1ULL : 0ULL};
+    InvokeNative(base, kNatSetEntityVisible, args, 3, nullptr);
+}
+
+inline void ClearPedTasksImmediately(uintptr_t base, NativeHandle ped, bool p1 = false, bool p2 = false) {
+    if (!base || !ped.IsValid()) return;
+    uint64_t args[4] = {
+        ped.lo,
+        ped.hi,
+        p1 ? 1ULL : 0ULL,
+        p2 ? 1ULL : 0ULL,
+    };
+    InvokeNative(base, kNatClearPedTasksImmed, args, 4, nullptr);
+}
+
+struct LookDelegate {
+    const void* ctx;
+    uint64_t invoke;
+    uint64_t copy;
+    uint64_t destroy;
+};
+static_assert(sizeof(LookDelegate) == 32, "LookDelegate must match 32-byte ABI");
+
+#pragma pack(push, 4)
+struct LookBuiltCtx {
+    uint32_t pedHandle;
+    uint32_t invId;
+    uint8_t flag;
+    uint8_t pad[3];
+    uint32_t ref[2];
+};
+#pragma pack(pop)
+static_assert(sizeof(LookBuiltCtx) == 0x14, "LookBuiltCtx must match 0x14-byte ABI");
+
+inline bool SafeReadCodeBytes(uintptr_t addr, void* dst, size_t len) noexcept {
+    constexpr uintptr_t kMaxUserAddr = 0x00007FFFFFFEFFFFULL;
+    constexpr DWORD kReadMask =
+        PAGE_READONLY | PAGE_READWRITE | PAGE_WRITECOPY |
+        PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY;
+    if (addr < 0x10000ULL || addr > kMaxUserAddr || len == 0 || !dst ||
+        addr > (kMaxUserAddr + 1ULL) - len) {
+        return false;
+    }
+    MEMORY_BASIC_INFORMATION mbi{};
+    if (!VirtualQuery(reinterpret_cast<const void*>(addr), &mbi, sizeof(mbi))) return false;
+    if (mbi.State != MEM_COMMIT) return false;
+    if ((mbi.Protect & (PAGE_GUARD | PAGE_NOACCESS)) != 0 || (mbi.Protect & kReadMask) == 0) return false;
+    uintptr_t regionEnd = reinterpret_cast<uintptr_t>(mbi.BaseAddress) + mbi.RegionSize;
+    if ((addr + len) > regionEnd) return false;
+
+    __try {
+        std::memcpy(dst, reinterpret_cast<const void*>(addr), len);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+inline bool MatchesPrologue(uintptr_t base, uintptr_t rva, const uint8_t* sig, size_t len) noexcept {
+    if (!base || !sig || len == 0 || len > 32) return false;
+    uint8_t actual[32]{};
+    return SafeReadCodeBytes(base + rva, actual, len) && std::memcmp(actual, sig, len) == 0;
+}
+
+inline bool VerifyLiveLookPrologues(uintptr_t base) noexcept {
+    static constexpr uint8_t kPedResolveSig[] = {0x56, 0x48, 0x83, 0xEC, 0x20, 0xE8};
+    static constexpr uint8_t kNewInvSig[]     = {0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x20, 0x48, 0x89, 0xCE};
+    static constexpr uint8_t kAttachSig[]     = {0x41, 0xB0, 0x02, 0xE9, 0xA8, 0x03, 0x00, 0x00};
+    static constexpr uint8_t kFillSig[]       = {
+        0x55, 0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41,
+        0x54, 0x56, 0x57, 0x53, 0x48, 0x81, 0xEC, 0xA8
+    };
+    static constexpr uint8_t kBuildSig[]      = {
+        0x41, 0x56, 0x56, 0x57, 0x53, 0x48, 0x81, 0xEC,
+        0x98, 0x00, 0x00, 0x00, 0x89, 0xCE
+    };
+    static constexpr uint8_t kBuiltSig[]      = {
+        0x56, 0x57, 0x48, 0x83, 0xEC, 0x78, 0x44, 0x8B,
+        0x01, 0x49, 0x81, 0xF8, 0xFF, 0xFF, 0x01, 0x00
+    };
+    static constexpr uint8_t kCopy20Sig[]     = {0x48, 0x85, 0xC9, 0x74, 0x0E, 0x8B, 0x02, 0x89, 0x01};
+    static constexpr uint8_t kFailedSig[]     = {0x8B, 0x09, 0xE9, 0x99, 0x92, 0xFD, 0xFF};
+    static constexpr uint8_t kCopy4Sig[]      = {0x48, 0x85, 0xC9, 0x74, 0x04, 0x8B, 0x02, 0x89, 0x01, 0xC3};
+    static constexpr uint8_t kNopSig[]        = {0xC3};
+
+    return MatchesPrologue(base, kRvaPedResolve, kPedResolveSig, sizeof(kPedResolveSig)) &&
+           MatchesPrologue(base, kRvaLookNewInv, kNewInvSig, sizeof(kNewInvSig)) &&
+           MatchesPrologue(base, kRvaLookAttachPed, kAttachSig, sizeof(kAttachSig)) &&
+           MatchesPrologue(base, kRvaLookFillItem, kFillSig, sizeof(kFillSig)) &&
+           MatchesPrologue(base, kRvaOutfitCollectionRequest, kBuildSig, sizeof(kBuildSig)) &&
+           MatchesPrologue(base, kRvaLookOnBuilt, kBuiltSig, sizeof(kBuiltSig)) &&
+           MatchesPrologue(base, kRvaLookCopy20, kCopy20Sig, sizeof(kCopy20Sig)) &&
+           MatchesPrologue(base, kRvaLookOnFailedFree, kFailedSig, sizeof(kFailedSig)) &&
+           MatchesPrologue(base, kRvaLookCopy4, kCopy4Sig, sizeof(kCopy4Sig)) &&
+           MatchesPrologue(base, kRvaLookDestroyNop, kNopSig, sizeof(kNopSig));
+}
+
+inline uintptr_t ResolvePedPointerSeh(uintptr_t base, NativeHandle ped) noexcept {
+    if (!base || !ped.IsValid()) return 0;
+    alignas(16) NativeHandle copy = ped;
+    __try {
+        auto fn = reinterpret_cast<uintptr_t(*)(const NativeHandle*)>(base + kRvaPedResolve);
+        return fn(&copy);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return 0;
+    }
+}
+
+inline int DressPedLiveItemSeh(
+    uintptr_t base,
+    uintptr_t cped,
+    uint32_t itemHash,
+    int* outStep,
+    uint32_t* outFillRc) noexcept {
+    if (outStep) *outStep = 0;
+    if (outFillRc) *outFillRc = 0;
+    __try {
+        uintptr_t pool = *reinterpret_cast<const uintptr_t*>(base + kRvaPedPoolPtr);
+        if (pool < 0x10000ULL) return 0;
+        uintptr_t poolBase = *reinterpret_cast<const uintptr_t*>(pool);
+        uint32_t stride = *reinterpret_cast<const uint32_t*>(pool + 0x08ULL);
+        uintptr_t flags = *reinterpret_cast<const uintptr_t*>(pool + 0x28ULL);
+        if (poolBase < 0x10000ULL || stride == 0 || flags < 0x10000ULL || cped < poolBase) return 0;
+
+        uint32_t idx = static_cast<uint32_t>((cped - poolBase) / stride) & 0x1FFFFU;
+        uint32_t pedHandle =
+            (*reinterpret_cast<const uint32_t*>(flags + static_cast<uintptr_t>(idx) * 4ULL) & 0xFFFE0000U) | idx;
+
+        if (outStep) *outStep = 1;
+        uint32_t invId = 0xFFFFFFFFU;
+        uint8_t created = 0;
+        auto newInv = reinterpret_cast<uint64_t(*)(uint32_t*, uint8_t*, uint8_t)>(base + kRvaLookNewInv);
+        (void)newInv(&invId, &created, static_cast<uint8_t>(2U));
+        if ((invId & 0xFFFFU) == 0xFFFFU) return 0;
+
+        auto freeInv = reinterpret_cast<void(*)(const uint32_t*)>(base + kRvaLookOnFailedFree);
+
+        if (outStep) *outStep = 2;
+        auto attachPed = reinterpret_cast<uint8_t(*)(uintptr_t, uint32_t)>(base + kRvaLookAttachPed);
+        if (!attachPed(cped, invId)) {
+            freeInv(&invId);
+            return 0;
+        }
+
+        if (outStep) *outStep = 3;
+        auto fillItem = reinterpret_cast<uint64_t(*)(
+            uint32_t, uintptr_t, const uint32_t*, uint64_t, uint64_t, uint32_t)>(base + kRvaLookFillItem);
+        uint32_t pair[2] = {itemHash, 0U};
+        uint32_t fillRc = static_cast<uint32_t>(
+            fillItem(invId, cped, itemHash != 0 ? pair : nullptr, 0ULL, 0ULL, 0U));
+        if (outFillRc) *outFillRc = fillRc;
+
+        if (outStep) *outStep = 4;
+        LookBuiltCtx builtCtx{pedHandle, invId, 0, {0, 0, 0}, {0, 0}};
+        uint32_t failedCtx = invId;
+        LookDelegate onBuilt{
+            &builtCtx,
+            static_cast<uint64_t>(base + kRvaLookOnBuilt),
+            static_cast<uint64_t>(base + kRvaLookCopy20),
+            static_cast<uint64_t>(base + kRvaLookDestroyNop),
+        };
+        LookDelegate onFailed{
+            &failedCtx,
+            static_cast<uint64_t>(base + kRvaLookOnFailedFree),
+            static_cast<uint64_t>(base + kRvaLookCopy4),
+            static_cast<uint64_t>(base + kRvaLookDestroyNop),
+        };
+        auto buildFn = reinterpret_cast<uint8_t(*)(
+            uint32_t, uint8_t, const LookDelegate*, const LookDelegate*)>(base + kRvaOutfitCollectionRequest);
+        if (!buildFn(invId, static_cast<uint8_t>(1U), &onBuilt, &onFailed)) {
+            freeInv(&invId);
+            return 0;
+        }
+
+        if (outStep) *outStep = 5;
+        return 1;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return -1;
+    }
+}
+
+inline bool DressPedLiveItem(
+    uintptr_t base,
+    NativeHandle ped,
+    uint32_t itemHash,
+    int& outStep,
+    uint32_t& outFillRc) noexcept {
+    outStep = 0;
+    outFillRc = 0;
+    if (!base || !ped.IsValid()) return false;
+
+    static std::atomic<int> sReady{0};
+    int ready = sReady.load(std::memory_order_acquire);
+    if (ready == 0) {
+        ready = VerifyLiveLookPrologues(base) ? 1 : -1;
+        sReady.store(ready, std::memory_order_release);
+    }
+    if (ready < 0) {
+        outStep = -2;
+        return false;
+    }
+    if (!DoesEntityExist(base, ped)) {
+        outStep = -3;
+        return false;
+    }
+    uintptr_t cped = ResolvePedPointerSeh(base, ped);
+    if (cped < 0x10000ULL) {
+        outStep = -4;
+        return false;
+    }
+    int rc = DressPedLiveItemSeh(base, cped, itemHash, &outStep, &outFillRc);
+    if (rc < 0) {
+        sReady.store(-1, std::memory_order_release);
+        return false;
+    }
+    return rc == 1;
 }
 
 inline bool IsWeaponValid(uintptr_t base, uint32_t weaponHash) {

@@ -134,7 +134,7 @@
         <h1><span>SCARLETT</span> LAUNCHER</h1>
         <p class="subtitle">Panel interno de progreso · .NET 8 WPF · Clean-Room · Sin dependencias NuGet</p>
         <div class="badges">
-          <span class="pill scarlet">Actual: v1.5.2 · ScarlettNet v2.10.0</span>
+          <span class="pill scarlet">Actual: v1.5.3 · ScarlettNet v2.11.0</span>
           <span class="pill ok">Apache-2.0 + NOTICE.md</span>
           <a class="pill" href="https://github.com/JAlquezar/ScarlettLauncher" target="_blank" rel="noreferrer">GitHub: JAlquezar/ScarlettLauncher</a>
           <a class="pill" href="../../ScarlettServer/docs/progress.html">Tracker: Scarlett Server Host →</a>
@@ -172,7 +172,7 @@
     </section>
 
     <footer>
-      <span>Actualizado automáticamente con cada tanda · Última revisión: v1.5.2 / ScarlettNet v2.10.0 (2026-12-10)</span>
+      <span>Actualizado automáticamente con cada tanda · Última revisión: v1.5.3 / ScarlettNet v2.11.0 (2026-12-11)</span>
       <span>Archivo local: <code>docs/progress.html</code></span>
     </footer>
   </div>
@@ -391,13 +391,13 @@
         id: 17,
         status: "done",
         badge: "Completada",
-        version: "v1.5.1 · Net v2.10.0",
+        version: "v1.5.3 · Net v2.11.0",
         title: "Tanda 17 · Online Fase 4: Economía Real, Editor 3D y Overrides",
         tasks: [
           { done: true, text: "Sincronización bidireccional cada 10s de dinero, salud y posición + restauración automática al entrar al servidor" },
-          { done: true, text: "Menú in-game Tienda, Banco y Garaje persistente (F4 / RB+Izquierda) con compra real y respawn gratuito" },
-          { done: true, text: "Morph real de personaje (ChangePlayerToPed + Editor 3 pestañas F3: Modelos, Ropa/Estilo y Detalles)" },
-          { done: true, text: "Bloqueo IAT de entrada (GetAsyncKeyState + XInputGetState + hold Larp Z-ROX), bindeos sin colisión (Y/F2/F3/F4) y anti-pausa real" },
+          { done: true, text: "Menú in-game Tienda, Banco y Garaje persistente (F11 / RB+Izquierda, sin colisión con F4 de VISE) con compra real y respawn gratuito" },
+          { done: true, text: "Morph ilimitado de personaje (ChangePlayerToPed + park/unpark protagonista + Editor 3 pestañas F3: Modelos, Ropa/Estilo en vivo con LookFillItem SEH y Detalles)" },
+          { done: true, text: "Bloqueo IAT de entrada (GetAsyncKeyState + XInputGetState + hold Larp Z-ROX), bindeos sin colisión (Y/F2/F3/F11) y anti-pausa real" },
           { done: true, text: "Galería moderna de servidores (v1.5.2) con banners en vivo del host, tags, links y drawer lateral con scroll" }
         ]
       },
@@ -408,9 +408,9 @@
         version: "v1.6.0",
         title: "Tanda 18 · Online Fase 5: Vehículos 3D y Predicción estilo OneSync",
         tasks: [
-          { done: false, text: "Spawn y sincronización 3D de vehículos remotos + pasajeros en el mismo coche" },
+          { done: false, text: "Spawn y sincronización 3D de vehículos remotos + pasajeros/drive-by en el mismo coche (inspirado limpiamente en revisión 4PlayersCoop)" },
           { done: false, text: "Paquetes con timestamp, velocidad/cuaterniones, extrapolación dead-reckoning e interpolación suave sin saltos" },
-          { done: false, text: "Asignación dinámica de autoridad de entidad (Ownership) y Scope por distancia" }
+          { done: false, text: "Nametags anclados a hueso de cabeza (GET_PED_BONE_COORDS) + sincronización de armas equipadas y distancia dinámica (Scope)" }
         ]
       },
       {
@@ -418,9 +418,9 @@
         status: "planned",
         badge: "Planificada (Fase 6)",
         version: "v1.7.0",
-        title: "Tanda 19 · Online Fase 6: PvP Compensado, Modos y Auto-Runners",
+        title: "Tanda 19 · Online Fase 6: PvP Compensado, Co-op, Modos y Auto-Runners",
         tasks: [
-          { done: false, text: "Compensación de latencia en tiroteos: detección de impacto en cliente + validación autoritativa en servidor" },
+          { done: false, text: "Compensación de latencia en tiroteos, toggle de fuego amigo y mecánica de abatido/revivir entre aliados (inspirado limpiamente en 4PlayersCoop)" },
           { done: false, text: "Modos de juego integrados (Freeroam, Deathmatch, Carreras) y auto-actualización de larp / larp-amd" }
         ]
       }
