@@ -134,7 +134,7 @@
         <h1><span>SCARLETT</span> LAUNCHER</h1>
         <p class="subtitle">Panel interno de progreso · .NET 8 WPF · Clean-Room · Sin dependencias NuGet</p>
         <div class="badges">
-          <span class="pill scarlet">Actual: v1.7.2 · ScarlettNet v2.14.0 · Server v1.6.0</span>
+          <span class="pill scarlet">Actual: v1.9.0 · ScarlettNet v2.14.0 · Server v1.9.0 · Backend v0.1.0</span>
           <span class="pill ok">Apache-2.0 + NOTICE.md</span>
           <a class="pill" href="https://github.com/JAlquezar/ScarlettLauncher" target="_blank" rel="noreferrer">GitHub: JAlquezar/ScarlettLauncher</a>
           <a class="pill" href="../../ScarlettServer/docs/progress.html">Tracker: Scarlett Server Host →</a>
@@ -172,7 +172,7 @@
     </section>
 
     <footer>
-      <span>Actualizado automáticamente con cada tanda · Última revisión: v1.7.2 / ScarlettNet v2.14.0 · Server v1.6.0 (2026-12-11)</span>
+      <span>Actualizado automáticamente con cada tanda · Última revisión: v1.9.0 / ScarlettNet v2.14.0 · Server v1.9.0 · Backend v0.1.0 (2026-12-11)</span>
       <span>Archivo local: <code>docs/progress.html</code></span>
     </footer>
   </div>
@@ -450,6 +450,19 @@
           { done: true, text: "Nuevo repo ScarlettBackend v0.1.0 (Apache-2.0, 0 NuGet): directorio público con TTL/Featured/Ban, check-ports real, catálogos centralizados y panel Web Admin (/admin)" },
           { done: true, text: "Scripts de despliegue con Cloudflare Tunnel generados en deploy\\ para self-hosting en el segundo PC sin configuración compleja" },
           { done: true, text: "Auto-descubrimiento vía catalog/backend.json en ScarlettLauncher v1.8.0 y ScarlettServer v1.9.0: servidores públicos automáticos, aviso global y sync de Ports/Mods" }
+        ]
+      },
+      {
+        id: 22,
+        status: "done",
+        badge: "Completada",
+        version: "v1.9.0",
+        title: "Tanda 22 · Always Up To Date, Versiones/Rollback y Saves Entre Ports",
+        tasks: [
+          { done: true, text: "Comprobación al arrancar de todos los ports instalados + auto-update opcional con snapshot ligero previo (RunnerVersionService)" },
+          { done: true, text: "Sub-pestaña Ports → Versiones / Rollback: snapshots locales (sin cache/data/mods) + historial de releases en GitHub instalables en 1 clic" },
+          { done: true, text: "Copia de partidas (saves/ + storage/) entre ports con backup automático previo + auto-backup antes de lanzar (cada 6h)" },
+          { done: true, text: "Catálogo ampliado (SixMoon NVIDIA + Larp-AMD iceboerg) y ordenación inteligente por GPU detectada" }
         ]
       }
     ];

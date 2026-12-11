@@ -303,6 +303,59 @@ public static class SaveBackupService
         }
     }
 
+    public static int TransferSavesBetweenPorts(
+        RunnerProfile source,
+        RunnerProfile target,
+        AppConfig config,
+        bool move = false)
+    {
+        if (string.Equals(source.Id, target.Id, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException("El port de origen y el de destino no pueden ser el mismo.");
+
+        SaveBackupEntry snapshot = CreateBackup(source, config, $"Transfer -> {target.Name}");
+        int restored = RestoreBackup(snapshot.FilePath, target, config);
+
+        if (move)
+        {
+            string srcTitleDir = TitleDataDir(source, config);
+            foreach (string sub in new[] { "saves", "storage" })
+            {
+                string dir = Path.Combine(srcTitleDir, sub);
+                if (Directory.Exists(dir))
+                    Directory.Delete(dir, recursive: true);
+            }
+        }
+
+        return restored;
+    }
+
+    public static SaveBackupEntry? TryCreateAutoLaunchBackup(
+        RunnerProfile runner,
+        AppConfig config,
+        TimeSpan minInterval)
+    {
+        try
+        {
+            string titleDir = TitleDataDir(runner, config);
+            string savesDir = Path.Combine(titleDir, "saves");
+            string storageDir = Path.Combine(titleDir, "storage");
+            bool hasFiles = (Directory.Exists(savesDir) && Directory.EnumerateFiles(savesDir, "*", SearchOption.AllDirectories).Any())
+                || (Directory.Exists(storageDir) && Directory.EnumerateFiles(storageDir, "*", SearchOption.AllDirectories).Any());
+            if (!hasFiles)
+                return null;
+
+            SaveBackupEntry? latest = ListBackups(runner).FirstOrDefault();
+            if (latest is not null && (DateTime.Now - latest.CreatedLocal) < minInterval)
+                return null;
+
+            return CreateBackup(runner, config, "Auto-backup launch");
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
     private static string ReadNoteFromZip(string zipPath)
     {
         using ZipArchive archive = ZipFile.OpenRead(zipPath);

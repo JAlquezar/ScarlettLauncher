@@ -44,20 +44,28 @@ public partial class MainWindow
             AppendLog($"[scarlett] catalog sync skipped: {ex.Message}");
         }
 
-        await CheckRunnerUpdateAsync(silent: true);
+        await CheckAllInstalledPortsOnStartupAsync(ct);
     }
 
     private void OnPortsSubTab(object sender, RoutedEventArgs e)
     {
-        if (PanelPortsCatalog is null || PanelPortsRadar is null)
+        if (PanelPortsCatalog is null || PanelPortsRadar is null || PanelPortsVersions is null)
             return;
 
         bool isCatalog = TabPortsCatalog.IsChecked == true;
+        bool isVersions = TabPortsVersions?.IsChecked == true;
+        bool isRadar = TabPortsRadar.IsChecked == true;
         PanelPortsCatalog.Visibility = isCatalog ? Visibility.Visible : Visibility.Collapsed;
-        PanelPortsRadar.Visibility = isCatalog ? Visibility.Collapsed : Visibility.Visible;
+        PanelPortsVersions.Visibility = isVersions ? Visibility.Visible : Visibility.Collapsed;
+        PanelPortsRadar.Visibility = isRadar ? Visibility.Visible : Visibility.Collapsed;
 
-        if (!isCatalog && _portWatchSnapshot is null)
+        if (isRadar && _portWatchSnapshot is null)
             _ = RefreshPortWatchAsync();
+        if (isVersions)
+        {
+            PopulateVersionsPortSelector();
+            _ = RefreshPortVersionsAsync();
+        }
     }
 
     private async void OnRefreshCatalog(object sender, RoutedEventArgs e)

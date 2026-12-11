@@ -71,6 +71,8 @@ public sealed class AppConfig
     public string ActiveRunnerId { get; set; } = "";
     public List<RunnerProfile> CustomRunners { get; set; } = new();
     public bool AutoCheckLauncherUpdates { get; set; } = true;
+    public bool AutoUpdateInstalledPorts { get; set; }
+    public bool AutoBackupSavesOnLaunch { get; set; } = true;
     public string Language { get; set; } = "auto";
     public bool DisableModsOnLaunch { get; set; }
     public string DisplayMode { get; set; } = "windowed";

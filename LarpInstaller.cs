@@ -158,6 +158,35 @@ public static class LarpInstaller
             ct);
     }
 
+    public static async Task<IReadOnlyList<ReleaseInfo>> ListRecentReleasesAsync(
+        RunnerProfile profile,
+        int maxCount,
+        CancellationToken ct)
+    {
+        if (!profile.HasGitHubRepo)
+            return Array.Empty<ReleaseInfo>();
+
+        bool isLarpNvidia = string.Equals(profile.Id, "larpcity-nvidia", StringComparison.OrdinalIgnoreCase);
+        IReadOnlyList<ReleaseInfo> raw = await GitHubReleases.GetRecentReleasesAsync(
+            profile.RepoOwner,
+            profile.RepoName,
+            string.IsNullOrWhiteSpace(profile.TagFilter) ? null : profile.TagFilter,
+            profile.IncludePrereleases || isLarpNvidia,
+            isLarpNvidia ? 30 : maxCount,
+            ct);
+
+        if (!isLarpNvidia)
+            return raw;
+
+        return raw.Where(r =>
+                !r.Tag.Contains("-amd", StringComparison.OrdinalIgnoreCase)
+                && !r.Tag.Contains("-linux", StringComparison.OrdinalIgnoreCase)
+                && !r.Tag.Contains("-arc", StringComparison.OrdinalIgnoreCase)
+                && SelectAsset(profile, r, isUpdate: false) is not null)
+            .Take(maxCount)
+            .ToList();
+    }
+
     public static Task<ReleaseInfo> InstallAsync(AppConfig config, IProgress<string> log,
         IProgress<double> progress, CancellationToken ct, bool forceFull = false) =>
         InstallAsync(RunnerCatalog.BuiltInRunners()[0], config, log, progress, ct, forceFull);
@@ -169,11 +198,39 @@ public static class LarpInstaller
         ReleaseInfo release = await CheckLatestReleaseAsync(profile, ct)
             ?? throw new InvalidOperationException($"No se encontraron releases en {profile.RepoSlug}.");
 
-        log.Report($"[scarlett] última release: {release.Tag} ({release.Published:yyyy-MM-dd})");
+        return await InstallReleaseAsync(profile, release, config, log, progress, ct, forceFull, createBackup: true);
+    }
+
+    public static async Task<ReleaseInfo> InstallReleaseAsync(
+        RunnerProfile profile,
+        ReleaseInfo release,
+        AppConfig config,
+        IProgress<string> log,
+        IProgress<double> progress,
+        CancellationToken ct,
+        bool forceFull = false,
+        bool createBackup = true)
+    {
+        log.Report($"[scarlett] preparando release: {release.Tag} ({release.Published:yyyy-MM-dd})");
 
         bool update = !forceFull && IsInstalled(profile, config);
         ReleaseAsset asset = SelectAsset(profile, release, update)
             ?? throw new InvalidOperationException($"La release {release.Tag} no contiene un archivo .zip compatible.");
+
+        if (createBackup && IsInstalled(profile, config))
+        {
+            try
+            {
+                PortVersionSnapshot? snap = RunnerVersionService.CreateSnapshotBackup(
+                    profile, config, $"Auto-backup pre-{release.Tag}");
+                if (snap is not null)
+                    log.Report($"[scarlett] snapshot de rollback guardado: {snap.FileName} ({snap.SizeBytes / 1048576.0:F1} MB)");
+            }
+            catch (Exception ex)
+            {
+                log.Report($"[scarlett] aviso snapshot previo: {ex.Message}");
+            }
+        }
 
         Directory.CreateDirectory(config.RunnerDir);
         string rootDir = RunnerRootDir(profile, config);
@@ -189,7 +246,7 @@ public static class LarpInstaller
             log.Report("[scarlett] extrayendo archivos");
             RunnerArchive.ExtractForProfile(profile, config.RunnerDir, rootDir, temp, log);
 
-            WriteMetadata(rootDir, new InstalledRunnerMetadata(profile.Id, release.Tag, asset.Name, DateTimeOffset.UtcNow));
+            WriteInstalledMetadata(rootDir, profile.Id, release.Tag, asset.Name);
 
             await RunnerArchive.EnsureBundledRuntimesAsync(rootDir, log, ct);
 
@@ -288,6 +345,9 @@ public static class LarpInstaller
             return null;
         }
     }
+
+    public static void WriteInstalledMetadata(string rootDir, string profileId, string tag, string assetName) =>
+        WriteMetadata(rootDir, new InstalledRunnerMetadata(profileId, tag, assetName, DateTimeOffset.UtcNow));
 
     private static void WriteMetadata(string rootDir, InstalledRunnerMetadata meta)
     {

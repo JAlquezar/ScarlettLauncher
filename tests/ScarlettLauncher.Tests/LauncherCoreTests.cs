@@ -723,4 +723,67 @@ public sealed class LauncherCoreTests
             stub.Stop();
         }
     }
+
+    [Fact]
+    public void RunnerVersionService_SnapshotAndRollback_PreservesCacheDataMods_And_TransferSavesBetweenPortsWorks()
+    {
+        RunnerProfile larp = RunnerCatalog.BuiltInRunners().First(r => r.Id == "larpcity-nvidia");
+        RunnerProfile vodka = RunnerCatalog.BuiltInRunners().First(r => r.Id == "vodka-nvidia");
+
+        string tmp = Path.Combine(Path.GetTempPath(), $"scarlett-ver-rb-{Guid.NewGuid():N}");
+        string larpSnapshots = RunnerVersionService.SnapshotsDir(larp.Id);
+        string larpSaveBackups = SaveBackupService.BackupsDir(larp.Id);
+        string vodkaSaveBackups = SaveBackupService.BackupsDir(vodka.Id);
+        try
+        {
+            var cfg = new AppConfig { RunnerDir = tmp };
+            string larpRoot = LarpInstaller.RunnerRootDir(larp, cfg);
+            Directory.CreateDirectory(Path.Combine(larpRoot, "bin"));
+            Directory.CreateDirectory(Path.Combine(larpRoot, "cache", "pipelines"));
+            Directory.CreateDirectory(Path.Combine(larpRoot, "mods"));
+            Directory.CreateDirectory(Path.Combine(larpRoot, "data", "7952987A", "saves", "0009000000000001", "00000000-0000-0000-0000-00007952987a", "SARC0000~1", "v1"));
+            File.WriteAllText(Path.Combine(larpRoot, "bin", "larp.exe"), "larp-v1.2.6");
+            File.WriteAllText(Path.Combine(larpRoot, "BUILD.txt"), "LarpCity v1.2.6-rc.2\n");
+            LarpInstaller.WriteInstalledMetadata(larpRoot, larp.Id, "v1.2.6-rc.2", "larp-v1.2.6-rc.2-windows-UPDATE.zip");
+            File.WriteAllText(Path.Combine(larpRoot, "cache", "pipelines", "sentinel.bin"), "warm-cache");
+            File.WriteAllText(Path.Combine(larpRoot, "mods", "ScarlettNet.asi"), "mod-binary");
+            File.WriteAllText(Path.Combine(larpRoot, "data", "7952987A", "saves", "0009000000000001", "00000000-0000-0000-0000-00007952987a", "SARC0000~1", "v1", "0"), "larp-save-data");
+
+            PortVersionSnapshot? snap = RunnerVersionService.CreateSnapshotBackup(larp, cfg, "before v1.3.0");
+            Assert.NotNull(snap);
+            Assert.Equal("v1.2.6-rc.2", snap!.Tag);
+
+            // Simulate upgrading to v1.3.0
+            File.WriteAllText(Path.Combine(larpRoot, "bin", "larp.exe"), "larp-v1.3.0");
+            File.WriteAllText(Path.Combine(larpRoot, "BUILD.txt"), "LarpCity v1.3.0\n");
+            LarpInstaller.WriteInstalledMetadata(larpRoot, larp.Id, "v1.3.0", "larp-v1.3.0-windows-UPDATE.zip");
+
+            string restoredTag = RunnerVersionService.RollbackSnapshot(snap.FilePath, larp, cfg, new Progress<string>(_ => { }));
+            Assert.Equal("v1.2.6-rc.2", restoredTag);
+            Assert.Equal("larp-v1.2.6", File.ReadAllText(Path.Combine(larpRoot, "bin", "larp.exe")));
+            Assert.Equal("v1.2.6-rc.2", LarpInstaller.InstalledTag(larp, cfg));
+            Assert.Equal("warm-cache", File.ReadAllText(Path.Combine(larpRoot, "cache", "pipelines", "sentinel.bin")));
+            Assert.Equal("mod-binary", File.ReadAllText(Path.Combine(larpRoot, "mods", "ScarlettNet.asi")));
+            Assert.Equal("larp-save-data", File.ReadAllText(Path.Combine(larpRoot, "data", "7952987A", "saves", "0009000000000001", "00000000-0000-0000-0000-00007952987a", "SARC0000~1", "v1", "0")));
+
+            // Test cross-port save transfer + auto pre-restore backup in destination
+            string vodkaSave = Path.Combine(SaveBackupService.TitleDataDir(vodka, cfg), "saves", "0009000000000001", "00000000-0000-0000-0000-00007952987a", "SARC0000~1", "v2", "0");
+            Directory.CreateDirectory(Path.GetDirectoryName(vodkaSave)!);
+            File.WriteAllText(vodkaSave, "old-vodka-save");
+
+            int transferred = SaveBackupService.TransferSavesBetweenPorts(larp, vodka, cfg, move: false);
+            Assert.Equal(1, transferred);
+            Assert.False(File.Exists(vodkaSave));
+            string targetRestored = Path.Combine(SaveBackupService.TitleDataDir(vodka, cfg), "saves", "0009000000000001", "00000000-0000-0000-0000-00007952987a", "SARC0000~1", "v1", "0");
+            Assert.Equal("larp-save-data", File.ReadAllText(targetRestored));
+            Assert.Contains(SaveBackupService.ListBackups(vodka), b => b.Note.Contains("pre-restore", StringComparison.OrdinalIgnoreCase));
+        }
+        finally
+        {
+            if (Directory.Exists(tmp)) Directory.Delete(tmp, recursive: true);
+            if (Directory.Exists(larpSnapshots)) Directory.Delete(larpSnapshots, recursive: true);
+            if (Directory.Exists(larpSaveBackups)) Directory.Delete(larpSaveBackups, recursive: true);
+            if (Directory.Exists(vodkaSaveBackups)) Directory.Delete(vodkaSaveBackups, recursive: true);
+        }
+    }
 }

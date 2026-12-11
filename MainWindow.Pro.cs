@@ -80,6 +80,15 @@ public partial class MainWindow
             _wasRunning = true;
             _windowMovedThisSession = false;
             _sessionStartUtc = DateTimeOffset.UtcNow;
+            if (_config.AutoBackupSavesOnLaunch)
+            {
+                SaveBackupEntry? autoBk = SaveBackupService.TryCreateAutoLaunchBackup(ActiveRunner, _config, TimeSpan.FromHours(6));
+                if (autoBk is not null)
+                {
+                    AppendLog($"[scarlett] auto-backup de partidas: {autoBk.FileName}");
+                    RenderSaveBackups();
+                }
+            }
         }
         else if (!running && _wasRunning)
         {
@@ -165,6 +174,8 @@ public partial class MainWindow
             CmbTargetMonitor.Items.Add(new ComboBoxItem { Content = d.Label, Tag = d.DeviceName });
 
         SelectCombo(CmbTargetMonitor, _config.TargetMonitorDevice);
+        if (ChkAutoBackupSaves is not null)
+            ChkAutoBackupSaves.IsChecked = _config.AutoBackupSavesOnLaunch;
         _suppressProEvents = false;
 
         RenderSaveBackups();
@@ -220,6 +231,21 @@ public partial class MainWindow
     {
         if (ListSaveBackups is null)
             return;
+
+        if (CmbTransferSaveTarget is not null)
+        {
+            string? prevTag = CmbTransferSaveTarget.SelectedItem is ComboBoxItem { Tag: string t } ? t : null;
+            CmbTransferSaveTarget.Items.Clear();
+            foreach (RunnerProfile r in AllRunners.Where(r => !r.Id.Equals(ActiveRunner.Id, StringComparison.OrdinalIgnoreCase)))
+            {
+                string installedMark = LarpInstaller.IsInstalled(r, _config) ? "" : " (no inst.)";
+                CmbTransferSaveTarget.Items.Add(new ComboBoxItem { Content = $"{r.Name}{installedMark}", Tag = r.Id });
+            }
+            if (!string.IsNullOrEmpty(prevTag))
+                SelectCombo(CmbTransferSaveTarget, prevTag);
+            if (CmbTransferSaveTarget.SelectedIndex < 0 && CmbTransferSaveTarget.Items.Count > 0)
+                CmbTransferSaveTarget.SelectedIndex = 0;
+        }
 
         ListSaveBackups.Children.Clear();
         IReadOnlyList<SaveBackupEntry> backups = SaveBackupService.ListBackups(ActiveRunner);
@@ -286,6 +312,29 @@ public partial class MainWindow
         string dir = SaveBackupService.BackupsDir(ActiveRunner.Id);
         Directory.CreateDirectory(dir);
         Process.Start(new ProcessStartInfo("explorer.exe", $"\"{dir}\"") { UseShellExecute = true });
+    }
+
+    private void OnAutoBackupSavesChanged(object sender, RoutedEventArgs e)
+    {
+        if (_suppressProEvents || _config is null || ChkAutoBackupSaves is null) return;
+        _config.AutoBackupSavesOnLaunch = ChkAutoBackupSaves.IsChecked == true;
+        ConfigStore.Save(_config);
+    }
+
+    private void OnCopySaveToPort(object sender, RoutedEventArgs e)
+    {
+        string targetId = ComboTag(CmbTransferSaveTarget, "");
+        RunnerProfile? target = AllRunners.FirstOrDefault(r => r.Id.Equals(targetId, StringComparison.OrdinalIgnoreCase));
+        if (target is null) return;
+        try
+        {
+            int files = SaveBackupService.TransferSavesBetweenPorts(ActiveRunner, target, _config, move: false);
+            RenderSaveBackups();
+            string msg = I18n.F("str.settings.backup_copied_fmt", ActiveRunner.Name, target.Name, files);
+            SetStatus(msg);
+            AppendLog($"[scarlett] {msg}");
+        }
+        catch (Exception ex) { MessageBox.Show(this, ex.Message, "Scarlett Launcher", MessageBoxButton.OK, MessageBoxImage.Warning); }
     }
 
     // ---------------------------------------------------------------- menu_style.ini

@@ -92,6 +92,44 @@ public static class GitHubReleases
         return null;
     }
 
+    public static async Task<IReadOnlyList<ReleaseInfo>> GetRecentReleasesAsync(
+        string owner,
+        string repo,
+        string? tagFilter,
+        bool includePrereleases,
+        int maxCount,
+        CancellationToken ct)
+    {
+        int cap = Math.Clamp(maxCount, 1, 30);
+        string url = $"https://api.github.com/repos/{owner}/{repo}/releases?per_page=30";
+        using var response = await Http.GetAsync(url, ct);
+        if (response.StatusCode == HttpStatusCode.NotFound)
+            return Array.Empty<ReleaseInfo>();
+
+        response.EnsureSuccessStatusCode();
+        string json = await response.Content.ReadAsStringAsync(ct);
+        using var doc = JsonDocument.Parse(json);
+        if (doc.RootElement.ValueKind != JsonValueKind.Array)
+            return Array.Empty<ReleaseInfo>();
+
+        var result = new List<ReleaseInfo>(cap);
+        foreach (var item in doc.RootElement.EnumerateArray())
+        {
+            var candidate = Parse(item);
+            if (!includePrereleases && candidate.Prerelease)
+                continue;
+            if (!string.IsNullOrWhiteSpace(tagFilter)
+                && !candidate.Tag.Contains(tagFilter, StringComparison.OrdinalIgnoreCase))
+                continue;
+
+            result.Add(candidate);
+            if (result.Count >= cap)
+                break;
+        }
+
+        return result;
+    }
+
     public static async Task<string> DownloadTextAsync(string url, CancellationToken ct)
     {
         using var response = await Http.GetAsync(url, ct);

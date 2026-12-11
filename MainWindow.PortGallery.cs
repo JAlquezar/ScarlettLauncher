@@ -69,13 +69,37 @@ public partial class MainWindow
             WrapCatalogPortCards.Children.Add(BuildPortPosterCard(runner, active));
     }
 
-    private IEnumerable<RunnerProfile> FilterRunners(string filter) => filter switch
+    private IEnumerable<RunnerProfile> FilterRunners(string filter)
     {
-        "nvidia" => AllRunners.Where(r => r.GpuTag.Contains("NVIDIA", StringComparison.OrdinalIgnoreCase)),
-        "amd" => AllRunners.Where(r => r.GpuTag.Contains("AMD", StringComparison.OrdinalIgnoreCase)),
-        "installed" => AllRunners.Where(r => LarpInstaller.IsInstalled(r, _config)),
-        _ => AllRunners,
-    };
+        IEnumerable<RunnerProfile> baseList = filter switch
+        {
+            "nvidia" => AllRunners.Where(r => r.GpuTag.Contains("NVIDIA", StringComparison.OrdinalIgnoreCase)),
+            "amd" => AllRunners.Where(r => r.GpuTag.Contains("AMD", StringComparison.OrdinalIgnoreCase)),
+            "installed" => AllRunners.Where(r => LarpInstaller.IsInstalled(r, _config)),
+            _ => AllRunners,
+        };
+
+        string? preferredVendor = DetectPreferredGpuVendor();
+        if (string.IsNullOrEmpty(preferredVendor))
+            return baseList;
+
+        return baseList
+            .OrderByDescending(r => r.GpuTag.Contains(preferredVendor, StringComparison.OrdinalIgnoreCase))
+            .ThenByDescending(r => LarpInstaller.IsInstalled(r, _config));
+    }
+
+    private string? DetectPreferredGpuVendor()
+    {
+        string gpuName = _detectedGpu?.Name ?? "";
+        if (gpuName.Contains("NVIDIA", StringComparison.OrdinalIgnoreCase)
+            || gpuName.Contains("RTX", StringComparison.OrdinalIgnoreCase)
+            || gpuName.Contains("GTX", StringComparison.OrdinalIgnoreCase))
+            return "NVIDIA";
+        if (gpuName.Contains("AMD", StringComparison.OrdinalIgnoreCase)
+            || gpuName.Contains("Radeon", StringComparison.OrdinalIgnoreCase))
+            return "AMD";
+        return null;
+    }
 
     private StackPanel BuildPortPosterCard(RunnerProfile runner, RunnerProfile active)
     {
@@ -299,6 +323,10 @@ public partial class MainWindow
             };
             installItem.Click += async (_, _) => await InstallSpecificRunnerAsync(runner, forceFull: !installed);
             menu.Items.Add(installItem);
+
+            var versionsItem = new MenuItem { Header = I18n.T("str.ports.versions_menu") };
+            versionsItem.Click += (_, _) => OpenPortVersionsTab(runner.Id);
+            menu.Items.Add(versionsItem);
         }
 
         menu.Items.Add(new Separator { Background = FindBrush("Stroke"), Margin = new Thickness(6, 4, 6, 4) });

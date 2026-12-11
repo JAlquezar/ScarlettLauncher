@@ -422,6 +422,8 @@
                     <StackPanel Grid.Row="1" Orientation="Horizontal" Margin="0,16,0,12">
                         <RadioButton x:Name="TabPortsCatalog" Style="{StaticResource SubNav}" GroupName="portsSub"
                                      IsChecked="True" Content="{DynamicResource str.ports.tab_catalog}" Checked="OnPortsSubTab" />
+                        <RadioButton x:Name="TabPortsVersions" Style="{StaticResource SubNav}" GroupName="portsSub"
+                                     Margin="8,0,0,0" Content="{DynamicResource str.ports.tab_versions}" Checked="OnPortsSubTab" />
                         <RadioButton x:Name="TabPortsRadar" Style="{StaticResource SubNav}" GroupName="portsSub"
                                      Margin="8,0,0,0" Content="{DynamicResource str.ports.tab_radar}" Checked="OnPortsSubTab" />
                     </StackPanel>
@@ -510,6 +512,50 @@
 
                         <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
                             <StackPanel x:Name="ListPortWatchCards" Margin="0,0,4,0" />
+                        </ScrollViewer>
+                    </Grid>
+
+                    <!-- Versions & Rollback Sub-view -->
+                    <Grid x:Name="PanelPortsVersions" Grid.Row="2" Visibility="Collapsed">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="*" />
+                        </Grid.RowDefinitions>
+
+                        <DockPanel Grid.Row="0" Margin="0,0,0,10">
+                            <TextBlock x:Name="TxtVersionsMeta" DockPanel.Dock="Right" Style="{StaticResource Small}"
+                                       VerticalAlignment="Center" Margin="12,0,0,0" Text="—" />
+                            <WrapPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                <ComboBox x:Name="CmbVersionsPort" Width="230" Margin="0,0,8,4" SelectionChanged="OnVersionsPortChanged" />
+                                <Button x:Name="BtnRefreshVersions" Content="{DynamicResource str.ports.versions_refresh}"
+                                        Style="{StaticResource Btn}" Margin="0,0,8,4" Click="OnRefreshVersions" />
+                                <Button x:Name="BtnCreatePortSnapshot" Content="{DynamicResource str.ports.snapshot_create}"
+                                        Style="{StaticResource BtnAccent}" Margin="0,0,8,4" Click="OnCreatePortSnapshot" />
+                            </WrapPanel>
+                        </DockPanel>
+
+                        <CheckBox x:Name="ChkAutoUpdatePorts" Grid.Row="1" Margin="0,0,0,12"
+                                  Content="{DynamicResource str.ports.auto_update_ports}"
+                                  Checked="OnAutoUpdatePortsChanged" Unchecked="OnAutoUpdatePortsChanged" />
+
+                        <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto">
+                            <StackPanel Margin="0,0,4,8">
+                                <Border Style="{StaticResource Card}" Margin="0,0,0,12">
+                                    <StackPanel>
+                                        <TextBlock Text="{DynamicResource str.ports.snapshots_hdr}" Style="{StaticResource Small}" Foreground="#5C6675" />
+                                        <TextBlock Text="{DynamicResource str.ports.snapshots_sub}" Style="{StaticResource Small}" Margin="0,2,0,10" />
+                                        <StackPanel x:Name="ListPortSnapshots" />
+                                    </StackPanel>
+                                </Border>
+                                <Border Style="{StaticResource Card}">
+                                    <StackPanel>
+                                        <TextBlock Text="{DynamicResource str.ports.releases_hdr}" Style="{StaticResource Small}" Foreground="#5C6675" />
+                                        <TextBlock Text="{DynamicResource str.ports.releases_sub}" Style="{StaticResource Small}" Margin="0,2,0,10" />
+                                        <StackPanel x:Name="ListPortReleases" />
+                                    </StackPanel>
+                                </Border>
+                            </StackPanel>
                         </ScrollViewer>
                     </Grid>
                 </Grid>
@@ -1535,6 +1581,19 @@
                                                 Style="{StaticResource BtnAccent}" Margin="0,0,8,0" Click="OnCreateSaveBackup" />
                                         <Button x:Name="BtnOpenBackupsDir" Grid.Column="2" Content="{DynamicResource str.settings.backup_open}"
                                                 Style="{StaticResource Btn}" Click="OnOpenBackupsDir" />
+                                    </Grid>
+                                    <Grid Margin="0,0,0,10">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <ComboBox x:Name="CmbTransferSaveTarget" Margin="0,0,8,0" />
+                                        <Button x:Name="BtnCopySaveToPort" Grid.Column="1" Content="{DynamicResource str.settings.backup_copy_port}"
+                                                Style="{StaticResource Btn}" Margin="0,0,12,0" Click="OnCopySaveToPort" />
+                                        <CheckBox x:Name="ChkAutoBackupSaves" Grid.Column="2" VerticalAlignment="Center"
+                                                  Content="{DynamicResource str.settings.backup_auto_launch}"
+                                                  Checked="OnAutoBackupSavesChanged" Unchecked="OnAutoBackupSavesChanged" />
                                     </Grid>
                                     <StackPanel x:Name="ListSaveBackups" />
                                 </StackPanel>

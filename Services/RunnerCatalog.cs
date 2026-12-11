@@ -112,6 +112,32 @@ public static class RunnerCatalog
         },
         new RunnerProfile
         {
+            Id = "sixmoon-nvidia",
+            Name = "SixMoon (NVIDIA)",
+            Description = "Port comunitario para NVIDIA con descarga de D3D12/DLSS y soporte rápido de parches.",
+            GpuTag = "NVIDIA",
+            RepoOwner = "srmooon",
+            RepoName = "sixmoon",
+            FullAssetPattern = "windows",
+            Subfolder = "SixMoon",
+            LaunchKind = "larp",
+            PreserveDirs = new() { "data", "data-online", "mods", "cache", "D3D12", "dlss", "fsr" },
+        },
+        new RunnerProfile
+        {
+            Id = "larp-iceboerg",
+            Name = "Larp-AMD (iceboerg)",
+            Description = "Fork optimizado de larp para GPUs AMD Radeon RX 6000 / 7000 / 9000 (iceboerg00/larp-amd).",
+            GpuTag = "AMD",
+            RepoOwner = "iceboerg00",
+            RepoName = "larp-amd",
+            FullAssetPattern = "larp-amd",
+            Subfolder = "Larp-Iceboerg",
+            LaunchKind = "larp",
+            PreserveDirs = new() { "data", "data-online", "mods", "cache" },
+        },
+        new RunnerProfile
+        {
             Id = "scarlett-layer",
             Name = "Scarlett Layer",
             Description = "Capa de compatibilidad comunitaria en desarrollo activo (seguimiento en PortWatch VI).",
