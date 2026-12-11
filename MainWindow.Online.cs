@@ -14,10 +14,16 @@ public partial class MainWindow
 
         if (string.IsNullOrWhiteSpace(masterUrl))
         {
-            _masterServers = Array.Empty<ServerEndpoint>();
-            RenderServerCards();
-            SetStatus(I18n.T("str.online.master_cleared"));
-            return;
+            using var fallbackCts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            string discovered = await BackendDiscoveryService.ResolveEffectiveBackendUrlAsync(null, fallbackCts.Token);
+            if (string.IsNullOrWhiteSpace(discovered))
+            {
+                _masterServers = Array.Empty<ServerEndpoint>();
+                RenderServerCards();
+                SetStatus(I18n.T("str.online.master_cleared"));
+                return;
+            }
+            masterUrl = discovered;
         }
 
         BtnRefreshMaster.IsEnabled = false;
@@ -26,8 +32,15 @@ public partial class MainWindow
         {
             using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(8));
             _masterServers = await ScarlettServerClient.FetchMasterDirectoryAsync(masterUrl, cts.Token);
+            _catalogRunners = await RunnerCatalog.FetchRemoteCatalogAsync(cts.Token, masterUrl);
+            _modCatalog = await ModCatalog.FetchRemoteCatalogAsync(cts.Token, masterUrl);
+            BackendStatusInfo? st = await BackendDiscoveryService.FetchBackendStatusAsync(masterUrl, cts.Token);
             RenderServerCards();
-            SetStatus(I18n.F("str.online.master_synced_fmt", _masterServers.Count));
+            RenderCatalogCards();
+            RenderModsViews();
+            SetStatus(!string.IsNullOrWhiteSpace(st?.GlobalNotice)
+                ? $"{I18n.F("str.online.master_synced_fmt", _masterServers.Count)} · {st!.GlobalNotice}"
+                : I18n.F("str.online.master_synced_fmt", _masterServers.Count));
         }
         catch (Exception ex) { SetStatus($"{I18n.T("str.online.master_sync_error")}: {ex.Message}"); }
         finally { BtnRefreshMaster.IsEnabled = true; }
@@ -46,8 +59,9 @@ public partial class MainWindow
         try
         {
             _serverCatalog = await OnlineDirectory.FetchRemoteAsync(ct);
-            if (!string.IsNullOrWhiteSpace(_config.MasterServerUrl))
-                _masterServers = await ScarlettServerClient.FetchMasterDirectoryAsync(_config.MasterServerUrl, ct);
+            string effectiveMaster = await BackendDiscoveryService.ResolveEffectiveBackendUrlAsync(_config.MasterServerUrl, ct);
+            if (!string.IsNullOrWhiteSpace(effectiveMaster))
+                _masterServers = await ScarlettServerClient.FetchMasterDirectoryAsync(effectiveMaster, ct);
 
             Dictionary<string, ServerProbeResult> probed = await ServerBrowserTools.ProbeAllConcurrentAsync(AllServers, 8, ct);
             foreach (var kv in probed)

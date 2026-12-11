@@ -108,8 +108,27 @@ public static class ModCatalog
         return BuiltInMods();
     }
 
-    public static async Task<IReadOnlyList<ModCatalogEntry>> FetchRemoteCatalogAsync(CancellationToken ct)
+    public static async Task<IReadOnlyList<ModCatalogEntry>> FetchRemoteCatalogAsync(
+        CancellationToken ct,
+        string? backendUrl = null)
     {
+        if (!string.IsNullOrWhiteSpace(backendUrl))
+        {
+            try
+            {
+                string apiUrl = backendUrl.Trim().TrimEnd('/') + "/api/catalog/mods";
+                string json = await GitHubReleases.DownloadTextAsync(apiUrl, ct);
+                var parsed = ParseCatalogJson(json);
+                if (parsed.Count > 0)
+                    return parsed;
+            }
+            catch (OperationCanceledException) { throw; }
+            catch (Exception ex)
+            {
+                Debug.WriteLine($"[scarlett] backend mod catalog fallback: {ex.Message}");
+            }
+        }
+
         try
         {
             string json = await GitHubReleases.DownloadTextAsync(CatalogUrl, ct);

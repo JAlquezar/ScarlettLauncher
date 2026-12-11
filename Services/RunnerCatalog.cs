@@ -160,8 +160,27 @@ public static class RunnerCatalog
         return BuiltInRunners();
     }
 
-    public static async Task<IReadOnlyList<RunnerProfile>> FetchRemoteCatalogAsync(CancellationToken ct)
+    public static async Task<IReadOnlyList<RunnerProfile>> FetchRemoteCatalogAsync(
+        CancellationToken ct,
+        string? backendUrl = null)
     {
+        if (!string.IsNullOrWhiteSpace(backendUrl))
+        {
+            try
+            {
+                string apiUrl = backendUrl.Trim().TrimEnd('/') + "/api/catalog/runners";
+                string json = await GitHubReleases.DownloadTextAsync(apiUrl, ct);
+                var parsed = ParseCatalogJson(json);
+                if (parsed.Count > 0)
+                    return MergeWithBuiltIn(parsed);
+            }
+            catch (OperationCanceledException) { throw; }
+            catch (Exception ex)
+            {
+                Debug.WriteLine($"[scarlett] backend runner catalog fallback: {ex.Message}");
+            }
+        }
+
         try
         {
             string json = await GitHubReleases.DownloadTextAsync(CatalogUrl, ct);

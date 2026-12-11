@@ -25,7 +25,8 @@ public partial class MainWindow
 
         try
         {
-            _modCatalog = await ModCatalog.FetchRemoteCatalogAsync(_modsCts.Token);
+            string backend = await BackendDiscoveryService.ResolveEffectiveBackendUrlAsync(_config.MasterServerUrl, _modsCts.Token);
+            _modCatalog = await ModCatalog.FetchRemoteCatalogAsync(_modsCts.Token, backend);
             RenderModsViews();
         }
         catch (OperationCanceledException)
@@ -182,7 +183,8 @@ public partial class MainWindow
 
         try
         {
-            _modCatalog = await ModCatalog.FetchRemoteCatalogAsync(ct);
+            string backend = await BackendDiscoveryService.ResolveEffectiveBackendUrlAsync(_config.MasterServerUrl, ct);
+            _modCatalog = await ModCatalog.FetchRemoteCatalogAsync(ct, backend);
             foreach (ModCatalogEntry entry in _modCatalog)
             {
                 try

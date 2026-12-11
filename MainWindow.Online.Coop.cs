@@ -54,8 +54,14 @@ public partial class MainWindow
         try
         {
             _serverCatalog = await OnlineDirectory.FetchRemoteAsync(ct);
-            if (!string.IsNullOrWhiteSpace(_config.MasterServerUrl))
-                _masterServers = await ScarlettServerClient.FetchMasterDirectoryAsync(_config.MasterServerUrl, ct);
+            string effectiveMaster = await BackendDiscoveryService.ResolveEffectiveBackendUrlAsync(_config.MasterServerUrl, ct);
+            if (!string.IsNullOrWhiteSpace(effectiveMaster))
+            {
+                _masterServers = await ScarlettServerClient.FetchMasterDirectoryAsync(effectiveMaster, ct);
+                BackendStatusInfo? st = await BackendDiscoveryService.FetchBackendStatusAsync(effectiveMaster, ct);
+                if (!string.IsNullOrWhiteSpace(st?.GlobalNotice))
+                    SetStatus(st!.GlobalNotice);
+            }
             RenderServerCards();
 
             Dictionary<string, ServerProbeResult> probed = await ServerBrowserTools.ProbeAllConcurrentAsync(AllServers, 6, ct);

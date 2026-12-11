@@ -8,7 +8,7 @@
     <UseWPF>true</UseWPF>
     <AssemblyName>ScarlettLauncher</AssemblyName>
     <RootNamespace>ScarlettLauncher</RootNamespace>
-    <Version>1.7.2</Version>
+    <Version>1.8.0</Version>
     <DefaultItemExcludes>$(DefaultItemExcludes);tests\**;native\**</DefaultItemExcludes>
     <Authors>JAlquezar</Authors>
     <Company>Scarlett</Company>
@@ -25,6 +25,7 @@
     <Resource Include="assets\port-hero-default.png" />
     <EmbeddedResource Include="locales\en.json" />
     <EmbeddedResource Include="locales\es.json" />
+    <None Include="catalog\backend.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="catalog\runners.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="catalog\mods.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="catalog\servers.json" CopyToOutputDirectory="PreserveNewest" />

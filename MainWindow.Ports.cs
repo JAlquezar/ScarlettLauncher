@@ -30,7 +30,8 @@ public partial class MainWindow
 
         try
         {
-            _catalogRunners = await RunnerCatalog.FetchRemoteCatalogAsync(ct);
+            string backend = await BackendDiscoveryService.ResolveEffectiveBackendUrlAsync(_config.MasterServerUrl, ct);
+            _catalogRunners = await RunnerCatalog.FetchRemoteCatalogAsync(ct, backend);
             RenderCatalogCards();
             RefreshStatus();
         }
@@ -71,7 +72,8 @@ public partial class MainWindow
 
         try
         {
-            _catalogRunners = await RunnerCatalog.FetchRemoteCatalogAsync(ct);
+            string backend = await BackendDiscoveryService.ResolveEffectiveBackendUrlAsync(_config.MasterServerUrl, ct);
+            _catalogRunners = await RunnerCatalog.FetchRemoteCatalogAsync(ct, backend);
             foreach (RunnerProfile runner in AllRunners)
             {
                 if (!runner.HasGitHubRepo)

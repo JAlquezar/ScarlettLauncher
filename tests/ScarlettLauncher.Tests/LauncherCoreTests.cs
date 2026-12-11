@@ -660,4 +660,67 @@ public sealed class LauncherCoreTests
             if (Directory.Exists(tmp)) Directory.Delete(tmp, recursive: true);
         }
     }
+
+    [Fact]
+    public async Task BackendIntegration_FetchesRunnersModsAndDirectoryFromLiveHttpEndpoint()
+    {
+        using var sock = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
+        sock.Start();
+        int port = ((System.Net.IPEndPoint)sock.LocalEndpoint).Port;
+        sock.Stop();
+
+        using var stub = new System.Net.HttpListener();
+        stub.Prefixes.Add($"http://127.0.0.1:{port}/");
+        stub.Start();
+        _ = Task.Run(async () =>
+        {
+            while (stub.IsListening)
+            {
+                try
+                {
+                    var ctx = await stub.GetContextAsync();
+                    string p = ctx.Request.Url?.AbsolutePath ?? "/";
+                    string json = p switch
+                    {
+                        "/api/status" => "{\"ok\":true,\"online\":true,\"publicServersCount\":1,\"globalNotice\":\"Season 1 Live!\",\"recommendedLauncherVersion\":\"1.8.0\"}",
+                        "/api/directory" => "{\"ok\":true,\"servers\":[{\"id\":\"hub-1\",\"name\":\"Vice Hub Official\",\"description\":\"Public Hub\",\"motd\":\"Hi\",\"region\":\"EU\",\"tags\":[\"rp\"],\"host\":\"203.0.113.20\",\"relayPort\":27019,\"infoPort\":27020,\"playersOnline\":5,\"maxPlayers\":32,\"hasPassword\":false,\"visibility\":\"public\",\"gameVersion\":\"1.0.2.1\",\"uptimeSeconds\":120}]}",
+                        "/api/catalog/runners" => "{\"schemaVersion\":1,\"runners\":[{\"id\":\"custom-cloud-port\",\"name\":\"Cloud Port\",\"gpuTag\":\"NVIDIA\",\"repoOwner\":\"org\",\"repoName\":\"port\",\"fullAssetPattern\":\"win64\",\"subfolder\":\"CloudPort\",\"launchKind\":\"generic\"}]}",
+                        "/api/catalog/mods" => "{\"schemaVersion\":1,\"mods\":[{\"id\":\"cloud-mod\",\"name\":\"Cloud Mod\",\"author\":\"Dev\",\"category\":\"HUD\",\"repoOwner\":\"org\",\"repoName\":\"cmod\",\"assetPattern\":\"win64\",\"installTarget\":\"mods-dir\"}]}",
+                        _ => "{}"
+                    };
+                    byte[] bytes = System.Text.Encoding.UTF8.GetBytes(json);
+                    ctx.Response.ContentType = "application/json";
+                    ctx.Response.ContentLength64 = bytes.Length;
+                    await ctx.Response.OutputStream.WriteAsync(bytes);
+                    ctx.Response.Close();
+                }
+                catch { break; }
+            }
+        });
+
+        try
+        {
+            string url = $"http://127.0.0.1:{port}";
+            BackendStatusInfo? st = await BackendDiscoveryService.FetchBackendStatusAsync(url, CancellationToken.None);
+            Assert.NotNull(st);
+            Assert.True(st!.Online);
+            Assert.Equal("Season 1 Live!", st.GlobalNotice);
+
+            IReadOnlyList<ServerEndpoint> servers = await ScarlettServerClient.FetchMasterDirectoryAsync(url, CancellationToken.None);
+            ServerEndpoint srv = Assert.Single(servers);
+            Assert.Equal("Vice Hub Official", srv.Name);
+            Assert.Equal("203.0.113.20:27020", srv.Address);
+
+            IReadOnlyList<RunnerProfile> runners = await RunnerCatalog.FetchRemoteCatalogAsync(CancellationToken.None, url);
+            Assert.Contains(runners, r => r.Id == "custom-cloud-port");
+            Assert.Contains(runners, r => r.Id == "vodka-nvidia"); // Built-in preserved!
+
+            IReadOnlyList<ModCatalogEntry> mods = await ModCatalog.FetchRemoteCatalogAsync(CancellationToken.None, url);
+            Assert.Contains(mods, m => m.Id == "cloud-mod");
+        }
+        finally
+        {
+            stub.Stop();
+        }
+    }
 }
