@@ -66,6 +66,12 @@ struct LocalSnapshot {
     int32_t wantedLevel = 0;
     uint32_t cash = 0;
     int32_t health = 200;
+    float velX = 0.0f;
+    float velY = 0.0f;
+    float velZ = 0.0f;
+    int32_t seat = -1;
+    uint32_t vehNetId = 0;
+    uint32_t weaponHash = 0;
 };
 
 struct PendingWorldEnv {
@@ -202,6 +208,10 @@ PendingPlayerMorph g_pendingMorph{};
 scarlett::abi::NativeHandle g_originalProtagonistPed{};
 std::vector<scarlett::abi::NativeHandle> g_morphedTempPeds;
 std::vector<scarlett::abi::NativeHandle> g_spawnedVehicles;
+std::atomic<uint32_t> g_localVehNetCounter{0};
+uint32_t g_localVehNetId = 0;
+uint64_t g_lastLocalVehLo = 0;
+uint64_t g_lastLocalVehHi = 0;
 
 std::wstring GetModuleDirectory() {
     wchar_t path[MAX_PATH] = {};
@@ -1489,9 +1499,9 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
             std::lock_guard<std::mutex> lock(g_stateMutex);
             srvName = g_cachedServerName;
         }
-        std::string connectedPrefix = scarlett::i18n::Tr("ScarlettNet v2.11.0 connected", "ScarlettNet v2.11.0 conectado");
+        std::string connectedPrefix = scarlett::i18n::Tr("ScarlettNet v2.12.0 connected", "ScarlettNet v2.12.0 conectado");
         g_nametagOverlay.ShowToast(
-            srvName.empty() ? connectedPrefix : ("ScarlettNet v2.11.0 -> " + srvName),
+            srvName.empty() ? connectedPrefix : ("ScarlettNet v2.12.0 -> " + srvName),
             4500);
         g_nametagOverlay.PushEvent(
             scarlett::ui::EventKind::Info,
@@ -1537,11 +1547,36 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
     scarlett::abi::Vec3 pos = scarlett::abi::GetEntityCoords(base, ped, true);
     float heading = scarlett::abi::GetEntityHeading(base, ped);
     uint64_t localPedModel = scarlett::abi::GetEntityModel(base, ped);
+    scarlett::abi::Vec3 velocity = scarlett::abi::GetEntityVelocity(base, ped);
     uint64_t vehModel = 0;
+    int32_t localSeat = scarlett::abi::kNoSeat;
+    uint32_t localVehNetId = 0;
+    scarlett::abi::Vec3 telemetryPos = pos;
+    float telemetryHeading = heading;
     if (scarlett::abi::IsPedInAnyVehicle(base, ped)) {
         scarlett::abi::NativeHandle veh = scarlett::abi::GetVehiclePedIsIn(base, ped);
-        if (veh.IsValid()) vehModel = scarlett::abi::GetEntityModel(base, veh);
+        if (veh.IsValid()) {
+            vehModel = scarlett::abi::GetEntityModel(base, veh);
+            telemetryPos = scarlett::abi::GetEntityCoords(base, veh, true);
+            telemetryHeading = scarlett::abi::GetEntityHeading(base, veh);
+            velocity = scarlett::abi::GetEntityVelocity(base, veh);
+            localSeat = scarlett::abi::GetSeatPedIsUsing(base, ped);
+            if (localSeat < 0) localSeat = 0;
+            if (veh.lo != g_lastLocalVehLo || veh.hi != g_lastLocalVehHi) {
+                g_lastLocalVehLo = veh.lo;
+                g_lastLocalVehHi = veh.hi;
+                uint32_t next = (++g_localVehNetCounter) & 0x0000FFFFu;
+                if (next == 0) next = 1;
+                g_localVehNetId = 0x5EED0000u | next;
+            }
+            localVehNetId = g_localVehNetId;
+        }
+    } else {
+        g_lastLocalVehLo = 0;
+        g_lastLocalVehHi = 0;
+        g_localVehNetId = 0;
     }
+    uint32_t localWeapon = scarlett::abi::GetSelectedPedWeapon(base, ped);
 
     const int32_t activePedTaskTypeId = (curProgAddr != 0 && curProgAddr == cachedPedTaskProg) ? cachedPedTaskId : -1;
     std::vector<std::string> tickLogs;
@@ -1804,7 +1839,23 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
     }
     uint32_t localCash = scarlett::abi::GetPedMoney(base, ped);
     int32_t localHealth = scarlett::abi::GetEntityHealth(base, ped);
-    g_localState = LocalSnapshot{true, pos.x, pos.y, pos.z, heading, vehModel, localPedModel, localWanted, localCash, localHealth};
+    g_localState = LocalSnapshot{
+        true,
+        telemetryPos.x,
+        telemetryPos.y,
+        telemetryPos.z,
+        telemetryHeading,
+        vehModel,
+        localPedModel,
+        localWanted,
+        localCash,
+        localHealth,
+        velocity.x,
+        velocity.y,
+        velocity.z,
+        localSeat,
+        localVehNetId,
+        localWeapon};
 }
 
 void SendUdpPacket(SOCKET sock, const std::string& relayAddress, const std::string& pkt) {
@@ -1854,17 +1905,7 @@ void ApplyWorldJson(const std::string& json) {
     g_pendingEnv = PendingWorldEnv{true, weather, hour, minute, scale};
 }
 
-bool ParseSyncPayload(
-    const std::string& payload,
-    std::string& peerId,
-    float& x,
-    float& y,
-    float& z,
-    float& hdg,
-    uint64_t& veh,
-    uint64_t& pedModel,
-    std::string& displayName,
-    int32_t& wantedLevel) {
+bool ParseSyncPayload(const std::string& payload, scarlett::peers::PeerSyncSample& out) {
     std::vector<std::string> parts;
     size_t start = 0;
     while (start <= payload.size()) {
@@ -1878,18 +1919,129 @@ bool ParseSyncPayload(
     }
     if (parts.size() < 4 || parts[0].empty()) return false;
 
-    peerId = parts[0];
-    x = static_cast<float>(std::strtod(parts[1].c_str(), nullptr));
-    y = static_cast<float>(std::strtod(parts[2].c_str(), nullptr));
-    z = static_cast<float>(std::strtod(parts[3].c_str(), nullptr));
-    hdg = (parts.size() >= 5 && !parts[4].empty()) ? static_cast<float>(std::strtod(parts[4].c_str(), nullptr)) : 0.0f;
-    veh = (parts.size() >= 6 && !parts[5].empty()) ? std::strtoull(parts[5].c_str(), nullptr, 0) : 0ULL;
-    pedModel = (parts.size() >= 7 && !parts[6].empty()) ? std::strtoull(parts[6].c_str(), nullptr, 0) : 0ULL;
-    displayName = (parts.size() >= 8) ? parts[7] : "";
-    wantedLevel = (parts.size() >= 9 && !parts[8].empty())
+    auto toFloat = [](const std::string& s) {
+        return s.empty() ? 0.0f : static_cast<float>(std::strtod(s.c_str(), nullptr));
+    };
+    auto toU64 = [](const std::string& s) {
+        return s.empty() ? 0ULL : std::strtoull(s.c_str(), nullptr, 0);
+    };
+
+    out = scarlett::peers::PeerSyncSample{};
+    out.id = parts[0];
+    out.x = toFloat(parts[1]);
+    out.y = toFloat(parts[2]);
+    out.z = toFloat(parts[3]);
+    out.headingRad = (parts.size() >= 5) ? toFloat(parts[4]) : 0.0f;
+    out.vehModel = (parts.size() >= 6) ? toU64(parts[5]) : 0ULL;
+    out.pedModel = (parts.size() >= 7) ? toU64(parts[6]) : 0ULL;
+    out.displayName = (parts.size() >= 8) ? parts[7] : "";
+    out.wantedLevel = (parts.size() >= 9 && !parts[8].empty())
         ? static_cast<int32_t>(std::strtol(parts[8].c_str(), nullptr, 10))
         : 0;
+
+    // Phase 5 wire extension (append-only, backwards compatible with old clients).
+    if (parts.size() >= 13) {
+        out.velX = toFloat(parts[10]);
+        out.velY = toFloat(parts[11]);
+        out.velZ = toFloat(parts[12]);
+        out.hasWireVelocity = true;
+    }
+    if (parts.size() >= 17) {
+        out.quatW = toFloat(parts[13]);
+        out.quatX = toFloat(parts[14]);
+        out.quatY = toFloat(parts[15]);
+        out.quatZ = toFloat(parts[16]);
+    }
+    if (parts.size() >= 18) {
+        out.seat = parts[17].empty() ? scarlett::abi::kNoSeat
+                                     : static_cast<int32_t>(std::strtol(parts[17].c_str(), nullptr, 10));
+        out.hasVehicleFields = true;
+    }
+    if (parts.size() >= 19) {
+        out.vehNetId = static_cast<uint32_t>(std::strtoul(parts[18].c_str(), nullptr, 0));
+    }
+    if (parts.size() >= 20) {
+        out.weaponHash = static_cast<uint32_t>(std::strtoul(parts[19].c_str(), nullptr, 0));
+    }
+    if (parts.size() >= 21) {
+        out.health = static_cast<int32_t>(std::strtol(parts[20].c_str(), nullptr, 10));
+    }
+    out.nowMs = GetTickCount64();
     return true;
+}
+
+// Phase 5 (v2.12.0): single source of truth for the SYNC v2 wire format.
+std::string BuildSyncPacket(
+    const std::string& playerId,
+    const std::string& safeName,
+    const LocalSnapshot& snap,
+    uint64_t syncPedModel) {
+    float halfHeading = snap.heading * 0.5f;
+    float quatW = std::cos(halfHeading);
+    float quatY = std::sin(halfHeading);
+    unsigned long long tickMs = static_cast<unsigned long long>(GetTickCount64());
+    char syncBuf[560];
+    std::snprintf(
+        syncBuf,
+        sizeof(syncBuf),
+        "SYNC:%s|%.2f|%.2f|%.2f|%.2f|0x%llx|0x%llx|%s|%d|%llu|%.3f|%.3f|%.3f|%.5f|0.00000|%.5f|0.00000|%d|0x%08x|0x%08x|%d",
+        playerId.c_str(),
+        snap.x,
+        snap.y,
+        snap.z,
+        snap.heading,
+        static_cast<unsigned long long>(snap.vehicleModel),
+        static_cast<unsigned long long>(syncPedModel),
+        safeName.c_str(),
+        snap.wantedLevel,
+        tickMs,
+        snap.velX,
+        snap.velY,
+        snap.velZ,
+        quatW,
+        quatY,
+        snap.seat,
+        snap.vehNetId,
+        snap.weaponHash,
+        snap.health);
+    return std::string(syncBuf);
+}
+
+// Boot-time round-trip proof of the extended wire; its result lands in scarlett_net.log.
+bool SelfCheckSyncWire(std::string& detail) {
+    LocalSnapshot probe{};
+    probe.valid = true;
+    probe.x = 12.5f;
+    probe.y = -7.25f;
+    probe.z = 3.75f;
+    probe.heading = 1.25f;
+    probe.vehicleModel = 0x1234567890ULL;
+    probe.pedModel = 0xABCDEFULL;
+    probe.wantedLevel = 2;
+    probe.velX = 4.5f;
+    probe.velY = -1.5f;
+    probe.velZ = 0.25f;
+    probe.seat = 1;
+    probe.vehNetId = 0x5EED0042u;
+    probe.weaponHash = 0x1D073A89u;
+    probe.health = 173;
+
+    std::string packet = BuildSyncPacket("self-check", "SelfCheck", probe, probe.pedModel);
+    scarlett::peers::PeerSyncSample decoded{};
+    bool ok = packet.rfind("SYNC:", 0) == 0 && ParseSyncPayload(packet.substr(5), decoded);
+    ok = ok && decoded.id == "self-check" &&
+         std::fabs(decoded.x - probe.x) < 0.01f &&
+         std::fabs(decoded.headingRad - probe.heading) < 0.01f &&
+         decoded.vehModel == probe.vehicleModel &&
+         decoded.pedModel == probe.pedModel &&
+         decoded.seat == 1 &&
+         decoded.vehNetId == 0x5EED0042u &&
+         decoded.weaponHash == 0x1D073A89u &&
+         decoded.health == 173 &&
+         decoded.hasWireVelocity &&
+         decoded.hasVehicleFields;
+    detail = ok ? "SYNC v2 wire self-check OK" : "SYNC v2 wire self-check FAILED";
+    return ok;
 }
 
 scarlett::ui::EventKind ParseFeedEventKind(const std::string& kindStr) {
@@ -1945,14 +2097,9 @@ void DrainUdpInbox(SOCKET sock, const std::wstring& modDir) {
         if (pkt.rfind("WORLD:", 0) == 0) {
             ApplyWorldJson(pkt.substr(6));
         } else if (pkt.rfind("SYNC:", 0) == 0) {
-            std::string peerId;
-            std::string displayName;
-            float x = 0.0f, y = 0.0f, z = 0.0f, hdg = 0.0f;
-            uint64_t veh = 0;
-            uint64_t pedModel = 0;
-            int32_t wantedLevel = 0;
-            if (ParseSyncPayload(pkt.substr(5), peerId, x, y, z, hdg, veh, pedModel, displayName, wantedLevel) && peerId != selfId) {
-                g_remotePeers.OnSyncPacket(peerId, x, y, z, hdg, veh, GetTickCount64(), pedModel, displayName, wantedLevel);
+            scarlett::peers::PeerSyncSample sample{};
+            if (ParseSyncPayload(pkt.substr(5), sample) && !sample.id.empty() && sample.id != selfId) {
+                g_remotePeers.OnSyncPacket(sample);
             }
         } else if (pkt.rfind("CHAT:", 0) == 0) {
             std::string body = pkt.substr(5);
@@ -2136,15 +2283,51 @@ void DispatchPolledCommands(const std::string& body, const std::wstring& modDir)
             filtered.push_back(batch[i]);
         }
 
+        // Cross-batch guard: the host UI can enqueue the same teleport twice (double click /
+        // duplicated waypoint button). Drop identical coordinates inside a 1.2 s window.
+        static std::mutex s_tpDedupeMu;
+        static float s_lastTpX = 0.0f;
+        static float s_lastTpY = 0.0f;
+        static float s_lastTpZ = 0.0f;
+        static ULONGLONG s_lastTpMs = 0;
+        std::vector<PendingAdminCmd> finalBatch;
+        finalBatch.reserve(filtered.size());
+        {
+            std::lock_guard<std::mutex> dedupeLock(s_tpDedupeMu);
+            ULONGLONG nowDedupe = GetTickCount64();
+            for (const auto& cmd : filtered) {
+                if (cmd.kind == CmdKind::Teleport) {
+                    bool sameSpot = std::fabs(cmd.x - s_lastTpX) < 0.05f &&
+                                    std::fabs(cmd.y - s_lastTpY) < 0.05f &&
+                                    std::fabs(cmd.z - s_lastTpZ) < 0.05f;
+                    if (sameSpot && (nowDedupe - s_lastTpMs) < 1200) {
+                        LogLine(modDir, "Dropped duplicate teleport command within 1.2s");
+                        continue;
+                    }
+                    s_lastTpX = cmd.x;
+                    s_lastTpY = cmd.y;
+                    s_lastTpZ = cmd.z;
+                    s_lastTpMs = nowDedupe;
+                }
+                finalBatch.push_back(cmd);
+            }
+        }
+        if (finalBatch.empty()) return;
+
         std::lock_guard<std::mutex> lock(g_stateMutex);
-        g_pendingCmds.insert(g_pendingCmds.end(), filtered.begin(), filtered.end());
+        g_pendingCmds.insert(g_pendingCmds.end(), finalBatch.begin(), finalBatch.end());
     }
 }
 
 DWORD WINAPI WorkerThread(LPVOID) {
     std::wstring modDir = ResolveModsDirectory();
     scarlett::input::Install();
-    LogLine(modDir, "ScarlettNet.asi v2.11.0 loaded (Unlimited morph + park/unpark, SEH live wardrobe dressing, IAT input blocker Y/F2/F3/F11, true anti-pause)");
+    LogLine(modDir, "ScarlettNet.asi v2.12.0 loaded (Phase 5: remote vehicles + passengers, OneSync-style prediction, head-bone nametags, weapon sync, teleport dedupe)");
+    {
+        std::string selfCheckDetail;
+        SelfCheckSyncWire(selfCheckDetail);
+        LogLine(modDir, selfCheckDetail);
+    }
 
     WSADATA wsa{};
     bool wsaReady = (WSAStartup(MAKEWORD(2, 2), &wsa) == 0);
@@ -2340,14 +2523,8 @@ DWORD WINAPI WorkerThread(LPVOID) {
                     }
                 }
 
-                char syncBuf[340];
-                std::snprintf(syncBuf, sizeof(syncBuf), "SYNC:%s|%.2f|%.2f|%.2f|%.2f|0x%llx|0x%llx|%s|%d",
-                    cfg.playerId.c_str(), snap.x, snap.y, snap.z, snap.heading,
-                    static_cast<unsigned long long>(snap.vehicleModel),
-                    static_cast<unsigned long long>(syncPedModel),
-                    safeName.c_str(),
-                    snap.wantedLevel);
-                SendUdpPacket(udpSock, cfg.relayAddress, syncBuf);
+                // Phase 5 (v2.12.0): position/heading + velocity + yaw quaternion + seat + vehicle id + weapon + health.
+                SendUdpPacket(udpSock, cfg.relayAddress, BuildSyncPacket(cfg.playerId, safeName, snap, syncPedModel));
                 if (!g_loggedFirstSync.exchange(true)) {
                     char firstBuf[160];
                     std::snprintf(firstBuf, sizeof(firstBuf),
@@ -2592,7 +2769,7 @@ DWORD WINAPI WorkerThread(LPVOID) {
     g_tickHook.Uninstall();
     if (udpSock != INVALID_SOCKET) closesocket(udpSock);
     if (wsaReady) WSACleanup();
-    LogLine(modDir, "ScarlettNet.asi v2.11.0 unloaded cleanly.");
+    LogLine(modDir, "ScarlettNet.asi v2.12.0 unloaded cleanly.");
     return 0;
 }
 

@@ -27,6 +27,7 @@ constexpr uintptr_t kNatPlayerPedId          = 0x04504480ULL; // -> h (16B)
 constexpr uintptr_t kNatGetEntityCoords      = 0x03C09D00ULL; // h, b -> v3
 constexpr uintptr_t kNatGetEntityHeading     = 0x03C09ED0ULL; // h -> f32 (radians)
 constexpr uintptr_t kNatGetEntitySpeed       = 0x03C0A900ULL; // h -> f32
+constexpr uintptr_t kNatGetEntityVelocity    = 0x03C0AAB0ULL; // h -> v3
 constexpr uintptr_t kNatGetEntityModel       = 0x03C0A460ULL; // h -> u64 (MM3-64)
 constexpr uintptr_t kNatGetEntityHealth      = 0x03C09F50ULL; // h -> i32
 constexpr uintptr_t kNatDoesEntityExist      = 0x03C07510ULL; // h -> b
@@ -42,6 +43,12 @@ constexpr uintptr_t kNatSetEntityAsMission   = 0x03C12F00ULL; // h, b, b ->
 constexpr uintptr_t kNatIsPedInAnyVehicle    = 0x04BF5E90ULL; // h, b, b, b -> b
 constexpr uintptr_t kNatGetVehiclePedIsIn    = 0x04BF5050ULL; // h, b -> h
 constexpr uintptr_t kNatSetPedIntoVehicle    = 0x04BF8EA0ULL; // h, h, i32 ->
+constexpr uintptr_t kNatGetSeatPedIsUsing    = 0x04BF4CF0ULL; // h -> i32 (0 driver, 1.. passenger)
+constexpr uintptr_t kNatGetPedBoneCoords     = 0x04BCBF70ULL; // h, i32, f32, f32, f32 -> v3
+constexpr uintptr_t kNatGetSelectedPedWeapon  = 0x04A85C40ULL; // h -> u32
+constexpr uintptr_t kNatSetCurrentPedWeapon   = 0x04A8ECA0ULL; // h, u32, b ->
+constexpr int32_t   kBoneHead                 = 0x796E;        // SKEL_Head
+constexpr int32_t   kNoSeat                   = -1;
 constexpr uintptr_t kNatRequestModel         = 0x04461060ULL; // u64 ->
 constexpr uintptr_t kNatHasModelLoaded       = 0x044695E0ULL; // u64 -> b
 constexpr uintptr_t kNatIsModelInCdImage     = 0x044699E0ULL; // u64 -> b
@@ -532,6 +539,63 @@ inline float GetEntitySpeed(uintptr_t base, NativeHandle h) {
     return U32ToFloat(ret[0]);
 }
 
+inline Vec3 GetEntityVelocity(uintptr_t base, NativeHandle h) {
+    if (!h.IsValid()) return Vec3{};
+    uint64_t args[2] = {h.lo, h.hi};
+    uint64_t ret[4]{};
+    InvokeNative(base, kNatGetEntityVelocity, args, 2, ret);
+    return Vec3{U32ToFloat(ret[0]), U32ToFloat(ret[0] >> 32), U32ToFloat(ret[1]), 0.0f};
+}
+
+inline Vec3 GetPedBoneCoords(
+    uintptr_t base,
+    NativeHandle h,
+    int32_t boneId,
+    float offsetX,
+    float offsetY,
+    float offsetZ) {
+    if (!h.IsValid()) return Vec3{};
+    uint64_t args[6] = {
+        h.lo,
+        h.hi,
+        static_cast<uint64_t>(static_cast<uint32_t>(boneId)),
+        static_cast<uint64_t>(FloatToU32(offsetX)),
+        static_cast<uint64_t>(FloatToU32(offsetY)),
+        static_cast<uint64_t>(FloatToU32(offsetZ)),
+    };
+    uint64_t ret[4]{};
+    InvokeNative(base, kNatGetPedBoneCoords, args, 6, ret);
+    return Vec3{U32ToFloat(ret[0]), U32ToFloat(ret[0] >> 32), U32ToFloat(ret[1]), 0.0f};
+}
+
+inline int32_t GetSeatPedIsUsing(uintptr_t base, NativeHandle h) {
+    if (!h.IsValid()) return kNoSeat;
+    uint64_t args[2] = {h.lo, h.hi};
+    uint64_t ret[4]{};
+    InvokeNative(base, kNatGetSeatPedIsUsing, args, 2, ret);
+    int32_t seat = static_cast<int32_t>(ret[0] & 0xFFFFFFFFULL);
+    return (seat >= 0 && seat <= 15) ? seat : kNoSeat;
+}
+
+inline uint32_t GetSelectedPedWeapon(uintptr_t base, NativeHandle h) {
+    if (!h.IsValid()) return 0;
+    uint64_t args[2] = {h.lo, h.hi};
+    uint64_t ret[4]{};
+    InvokeNative(base, kNatGetSelectedPedWeapon, args, 2, ret);
+    return static_cast<uint32_t>(ret[0] & 0xFFFFFFFFULL);
+}
+
+inline void SetCurrentPedWeapon(uintptr_t base, NativeHandle h, uint32_t weaponHash, bool equipNow) {
+    if (!h.IsValid() || weaponHash == 0) return;
+    uint64_t args[4] = {
+        h.lo,
+        h.hi,
+        static_cast<uint64_t>(weaponHash),
+        equipNow ? 1ULL : 0ULL,
+    };
+    InvokeNative(base, kNatSetCurrentPedWeapon, args, 4, nullptr);
+}
+
 inline uint64_t GetEntityModel(uintptr_t base, NativeHandle h) {
     uint64_t args[2] = {h.lo, h.hi};
     uint64_t ret[4]{};
@@ -582,7 +646,16 @@ inline bool GetScreenCoordFromWorldCoord(
     InvokeNative(base, kNatGetScreenCoordFromWorld, args, 4, ret);
     outSx = sx;
     outSy = sy;
-    return (ret[0] & 0xFFFFFFFFULL) != 0 && sx >= 0.0f && sx <= 1.0f && sy >= 0.0f && sy <= 1.0f;
+    if ((ret[0] & 0xFFFFFFFFULL) == 0) {
+        return false;
+    }
+    // Edge-clamp slightly out-of-range NDC values so near-edge tags are not dropped.
+    if (!(sx >= -0.15f && sx <= 1.15f && sy >= -0.15f && sy <= 1.15f)) {
+        return false;
+    }
+    outSx = (sx < 0.0f) ? 0.0f : ((sx > 1.0f) ? 1.0f : sx);
+    outSy = (sy < 0.0f) ? 0.0f : ((sy > 1.0f) ? 1.0f : sy);
+    return true;
 }
 
 inline bool IsPedInAnyVehicle(uintptr_t base, NativeHandle ped) {
