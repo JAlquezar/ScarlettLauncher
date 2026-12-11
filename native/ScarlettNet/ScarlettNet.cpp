@@ -1499,9 +1499,9 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
             std::lock_guard<std::mutex> lock(g_stateMutex);
             srvName = g_cachedServerName;
         }
-        std::string connectedPrefix = scarlett::i18n::Tr("ScarlettNet v2.12.0 connected", "ScarlettNet v2.12.0 conectado");
+        std::string connectedPrefix = scarlett::i18n::Tr("ScarlettNet v2.12.1 connected", "ScarlettNet v2.12.1 conectado");
         g_nametagOverlay.ShowToast(
-            srvName.empty() ? connectedPrefix : ("ScarlettNet v2.12.0 -> " + srvName),
+            srvName.empty() ? connectedPrefix : ("ScarlettNet v2.12.1 -> " + srvName),
             4500);
         g_nametagOverlay.PushEvent(
             scarlett::ui::EventKind::Info,
@@ -1576,7 +1576,7 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
         g_lastLocalVehHi = 0;
         g_localVehNetId = 0;
     }
-    uint32_t localWeapon = scarlett::abi::GetSelectedPedWeapon(base, ped);
+    uint32_t localWeapon = scarlett::abi::GetCurrentPedWeapon(base, ped);
 
     const int32_t activePedTaskTypeId = (curProgAddr != 0 && curProgAddr == cachedPedTaskProg) ? cachedPedTaskId : -1;
     std::vector<std::string> tickLogs;
@@ -2322,7 +2322,7 @@ void DispatchPolledCommands(const std::string& body, const std::wstring& modDir)
 DWORD WINAPI WorkerThread(LPVOID) {
     std::wstring modDir = ResolveModsDirectory();
     scarlett::input::Install();
-    LogLine(modDir, "ScarlettNet.asi v2.12.0 loaded (Phase 5: remote vehicles + passengers, OneSync-style prediction, head-bone nametags, weapon sync, teleport dedupe)");
+    LogLine(modDir, "ScarlettNet.asi v2.12.1 loaded (Phase 5 hardened: remote vehicles + shared passengers, OneSync prediction, head-bone nametags, weapon give/equip)");
     {
         std::string selfCheckDetail;
         SelfCheckSyncWire(selfCheckDetail);
@@ -2769,7 +2769,7 @@ DWORD WINAPI WorkerThread(LPVOID) {
     g_tickHook.Uninstall();
     if (udpSock != INVALID_SOCKET) closesocket(udpSock);
     if (wsaReady) WSACleanup();
-    LogLine(modDir, "ScarlettNet.asi v2.12.0 unloaded cleanly.");
+    LogLine(modDir, "ScarlettNet.asi v2.12.1 unloaded cleanly.");
     return 0;
 }
 

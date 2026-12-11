@@ -88,7 +88,7 @@ public static class RunnerCatalog
             IncludePrereleases = true,
             FullAssetPattern = "FULL",
             UpdateAssetPattern = "UPDATE",
-            Subfolder = "Larp",
+            Subfolder = "Larp-AMD",
             ExeRelativePath = @"bin\larp.exe",
             LaunchKind = "larp",
         },

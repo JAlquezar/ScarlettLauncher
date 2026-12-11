@@ -134,7 +134,7 @@
         <h1><span>SCARLETT</span> LAUNCHER</h1>
         <p class="subtitle">Panel interno de progreso · .NET 8 WPF · Clean-Room · Sin dependencias NuGet</p>
         <div class="badges">
-          <span class="pill scarlet">Actual: v1.5.3 · ScarlettNet v2.12.0 (Fase 5 en progreso)</span>
+          <span class="pill scarlet">Actual: v1.6.1 · ScarlettNet v2.12.1 (Fase 5 en progreso)</span>
           <span class="pill ok">Apache-2.0 + NOTICE.md</span>
           <a class="pill" href="https://github.com/JAlquezar/ScarlettLauncher" target="_blank" rel="noreferrer">GitHub: JAlquezar/ScarlettLauncher</a>
           <a class="pill" href="../../ScarlettServer/docs/progress.html">Tracker: Scarlett Server Host →</a>
@@ -172,7 +172,7 @@
     </section>
 
     <footer>
-      <span>Actualizado automáticamente con cada tanda · Última revisión: v1.5.3 / ScarlettNet v2.12.0 · Fase 5 (2026-12-11)</span>
+      <span>Actualizado automáticamente con cada tanda · Última revisión: v1.6.1 / ScarlettNet v2.12.1 · Fase 5 (2026-12-11)</span>
       <span>Archivo local: <code>docs/progress.html</code></span>
     </footer>
   </div>
@@ -405,16 +405,15 @@
         id: 18,
         status: "next",
         badge: "En progreso (Fase 5)",
-        version: "v1.6.0 · Net v2.12.0",
+        version: "v1.6.1 · Net v2.12.1",
         title: "Tanda 18 · Online Fase 5: Vehículos 3D y Predicción estilo OneSync",
         tasks: [
-          { done: true, text: "SYNC v2 retrocompatible: timestamp, velocidad lineal, cuaternión de guiñada, asiento, vehNetId, arma y salud" },
-          { done: true, text: "Spawn y movimiento 3D de vehículos remotos con predicción acotada a 250 ms, snap >20 m y reglas anti-jitter en reposo" },
-          { done: true, text: "Pasajeros/drive-by: asiento en el wire (0 conductor, 1.. pasajeros) y SET_PED_INTO_VEHICLE con re-asiento defensivo" },
-          { done: true, text: "Nametags anclados a hueso de cabeza (GET_PED_BONE_COORDS 0x796E con fallback z+1.05) y arma equipada remota (best-effort)" },
-          { done: true, text: "Fix teleport duplicado (dedupe servidor 1,2 s + plugin entre polls) y W2S con clamp de NDC y anclaje al hueso real" },
-          { done: false, text: "Scope / prioridad por distancia en servidor y cuaternión completo pitch/roll (pendiente de verificar firma)" },
-          { done: false, text: "Vehículo compartido real con netId autoritativo y ownership por servidor (Fase 6)" }
+          { done: true, text: "SYNC v2 retrocompatible: timestamp, velocidad lineal (GET_ENTITY_VELOCITY 3 celdas), cuaternión guiñada, asiento, vehNetId, arma y salud" },
+          { done: true, text: "Spawn y movimiento 3D de vehículos remotos con predicción acotada a 250 ms, snap >20 m y vehículos compartidos por vehNetId para pasajeros" },
+          { done: true, text: "Nametags anclados a hueso de cabeza (GET_PED_BONE_COORDS 5 celdas) y arma equipada remota (GET_CURRENT_PED_WEAPON + GiveWeaponToPedAsync + SET_CURRENT_PED_WEAPON 8 celdas)" },
+          { done: true, text: "Aislamiento de subcarpeta Larp-AMD para que actualizaciones AMD nunca sobrescriban bin\\larp.exe de NVIDIA ni disparen recompilación de shaders" },
+          { done: true, text: "Fix teleport duplicado (dedupe servidor 1,2 s v1.4.1 + plugin entre polls) y W2S con clamp de NDC" },
+          { done: false, text: "Scope / prioridad por distancia en servidor y cuaternión completo pitch/roll (pendiente de verificar firma)" }
         ]
       },
       {

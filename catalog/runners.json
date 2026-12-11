@@ -29,7 +29,7 @@
       "includePrereleases": true,
       "fullAssetPattern": "FULL",
       "updateAssetPattern": "UPDATE",
-      "subfolder": "Larp",
+      "subfolder": "Larp-AMD",
       "exeRelativePath": "bin\\larp.exe",
       "launchKind": "larp",
       "extraArgsTemplate": "",
