@@ -1,5 +1,5 @@
 {
   "schemaVersion": 1,
-  "masterBackendUrl": "",
-  "notes": "Set masterBackendUrl to your Cloudflare Tunnel HTTPS URL (e.g. https://api.scarlettlauncher.xyz) so all Launchers and Hosts auto-connect without rebuilding."
+  "masterBackendUrl": "https://scarlett-api.jalquezar.com",
+  "notes": "Official ScarlettBackend Hub URL. Updated automatically via GitHub raw discovery."
 }

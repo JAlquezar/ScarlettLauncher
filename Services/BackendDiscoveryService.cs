@@ -18,6 +18,7 @@ public static class BackendDiscoveryService
 {
     public const string DiscoveryCatalogUrl =
         "https://raw.githubusercontent.com/JAlquezar/ScarlettLauncher/main/catalog/backend.json";
+    public const string DefaultMasterBackendUrl = "https://scarlett-api.jalquezar.com";
 
     private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(4.0) };
     private static readonly JsonSerializerOptions JsonOptions = new() { PropertyNameCaseInsensitive = true };
@@ -65,7 +66,7 @@ public static class BackendDiscoveryService
         }
         catch { /* offline */ }
 
-        return string.Empty;
+        return DefaultMasterBackendUrl;
     }
 
     public static async Task<BackendStatusInfo?> FetchBackendStatusAsync(string? backendUrl, CancellationToken ct)
