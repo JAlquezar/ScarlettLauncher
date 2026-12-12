@@ -77,6 +77,9 @@ struct LocalSnapshot {
     float rotYaw = 0.0f;
     bool isShooting = false;
     int32_t armour = 0;
+    float vehSteer = 0.0f;
+    float vehFwdSpeed = 0.0f;
+    uint32_t vehFlags = 0;
 };
 
 struct PendingWorldEnv {
@@ -245,6 +248,107 @@ uint64_t g_lastLocalVehLo = 0;
 uint64_t g_lastLocalVehHi = 0;
 uint64_t g_lastGodPedLo = 0;
 ULONGLONG g_lastLocalFireMs = 0;
+ULONGLONG g_prevVehSampleMs = 0;
+float g_prevVehHeading = 0.0f;
+float g_prevVehFwdSpeed = 0.0f;
+float g_smoothLocalSteer = 0.0f;
+int32_t g_localLightMode = 0;  // 0=auto, 1=on, 2=highbeam
+bool g_prevHKeyDown = false;
+std::atomic<int32_t> g_currentWorldHour{12};
+
+struct ScarlettXInputGamepad {
+    uint16_t wButtons;
+    uint8_t bLeftTrigger;
+    uint8_t bRightTrigger;
+    int16_t sThumbLX;
+    int16_t sThumbLY;
+    int16_t sThumbRX;
+    int16_t sThumbRY;
+};
+
+struct ScarlettXInputState {
+    uint32_t dwPacketNumber;
+    ScarlettXInputGamepad Gamepad;
+};
+
+static float WrapLocalRadians(float value) {
+    constexpr float kTwoPi = 6.28318530718f;
+    while (value > 3.14159265359f) value -= kTwoPi;
+    while (value < -3.14159265359f) value += kTwoPi;
+    return value;
+}
+
+static void SampleLocalDriverInputs(
+    bool canSample,
+    float& outSteer,
+    bool& outThrottle,
+    bool& outBrake,
+    bool& outHandbrake,
+    bool& outToggleLights) {
+    outSteer = 0.0f;
+    outThrottle = false;
+    outBrake = false;
+    outHandbrake = false;
+    outToggleLights = false;
+
+    HWND fg = GetForegroundWindow();
+    DWORD fgPid = 0;
+    if (fg) {
+        GetWindowThreadProcessId(fg, &fgPid);
+    }
+    if (!canSample || fgPid != GetCurrentProcessId()) {
+        g_prevHKeyDown = false;
+        return;
+    }
+
+    const bool leftKey = (GetAsyncKeyState('A') & 0x8000) != 0 || (GetAsyncKeyState(VK_LEFT) & 0x8000) != 0;
+    const bool rightKey = (GetAsyncKeyState('D') & 0x8000) != 0 || (GetAsyncKeyState(VK_RIGHT) & 0x8000) != 0;
+    if (leftKey && !rightKey) outSteer = 1.0f;
+    else if (rightKey && !leftKey) outSteer = -1.0f;
+
+    outThrottle = (GetAsyncKeyState('W') & 0x8000) != 0 || (GetAsyncKeyState(VK_UP) & 0x8000) != 0;
+    outBrake = (GetAsyncKeyState('S') & 0x8000) != 0 || (GetAsyncKeyState(VK_DOWN) & 0x8000) != 0;
+    outHandbrake = (GetAsyncKeyState(VK_SPACE) & 0x8000) != 0;
+
+    bool hDown = (GetAsyncKeyState('H') & 0x8000) != 0;
+    if (hDown && !g_prevHKeyDown) {
+        outToggleLights = true;
+    }
+    g_prevHKeyDown = hDown;
+
+    using FnXInputGetState = DWORD(WINAPI*)(DWORD, ScarlettXInputState*);
+    static FnXInputGetState s_xiGetState = nullptr;
+    static std::atomic<bool> s_xiInit{false};
+    if (!s_xiInit.exchange(true)) {
+        HMODULE xiMod = GetModuleHandleW(L"xinput1_4.dll");
+        if (!xiMod) xiMod = LoadLibraryW(L"xinput1_4.dll");
+        if (!xiMod) xiMod = GetModuleHandleW(L"xinput9_1_0.dll");
+        if (!xiMod) xiMod = LoadLibraryW(L"xinput9_1_0.dll");
+        if (xiMod) {
+            s_xiGetState = reinterpret_cast<FnXInputGetState>(GetProcAddress(xiMod, "XInputGetState"));
+        }
+    }
+    if (s_xiGetState) {
+        for (DWORD padIdx = 0; padIdx < 4; ++padIdx) {
+            ScarlettXInputState st{};
+            if (s_xiGetState(padIdx, &st) == 0) {
+                int lxRaw = static_cast<int>(st.Gamepad.sThumbLX);
+                if (lxRaw > 7849 || lxRaw < -7849) {
+                    float padSteer = (std::max)(-1.0f, (std::min)(1.0f, -static_cast<float>(lxRaw) / 32767.0f));
+                    if (std::fabs(padSteer) > std::fabs(outSteer)) {
+                        outSteer = padSteer;
+                    }
+                }
+                if (st.Gamepad.bRightTrigger > 30) outThrottle = true;
+                if (st.Gamepad.bLeftTrigger > 30) outBrake = true;
+                if ((st.Gamepad.wButtons & 0x0200u) != 0 || (st.Gamepad.wButtons & 0x1000u) != 0) {
+                    outHandbrake = true;
+                }
+                break;
+            }
+        }
+    }
+}
 
 std::wstring GetModuleDirectory() {
     wchar_t path[MAX_PATH] = {};
@@ -1604,9 +1708,9 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
             std::lock_guard<std::mutex> lock(g_stateMutex);
             srvName = g_cachedServerName;
         }
-        std::string connectedPrefix = scarlett::i18n::Tr("ScarlettNet v2.16.2 connected", "ScarlettNet v2.16.2 conectado");
+        std::string connectedPrefix = scarlett::i18n::Tr("ScarlettNet v2.17.0 connected", "ScarlettNet v2.17.0 conectado");
         g_nametagOverlay.ShowToast(
-            srvName.empty() ? connectedPrefix : ("ScarlettNet v2.16.2 -> " + srvName),
+            srvName.empty() ? connectedPrefix : ("ScarlettNet v2.17.0 -> " + srvName),
             4500);
         g_nametagOverlay.PushEvent(
             scarlett::ui::EventKind::Info,
@@ -1648,6 +1752,7 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
 
     if (env.dirty) {
         scarlett::abi::SetClockTime(base, env.hour, env.minute, 0);
+        g_currentWorldHour.store(env.hour);
         if (env.timeScale == 0) {
             scarlett::abi::PauseClock(base, true);
         }
@@ -1711,6 +1816,9 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
     scarlett::abi::NativeHandle localVehicle{};
     scarlett::abi::Vec3 telemetryPos = pos;
     float telemetryHeading = heading;
+    float localVehSteer = 0.0f;
+    float localVehFwdSpeed = 0.0f;
+    uint32_t localVehFlags = 0;
     bool resetVehTracking = true;
     if (scarlett::abi::IsPedInAnyVehicle(base, ped)) {
         scarlett::abi::NativeHandle veh = scarlett::abi::GetVehiclePedIsIn(base, ped);
@@ -1728,6 +1836,8 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
             if (veh.lo != g_lastLocalVehLo || veh.hi != g_lastLocalVehHi) {
                 g_lastLocalVehLo = veh.lo;
                 g_lastLocalVehHi = veh.hi;
+                g_prevVehSampleMs = 0;
+                g_smoothLocalSteer = 0.0f;
                 uint32_t adoptedNetId = g_remotePeers.TryFindOwnedVehicleNetId(veh);
                 if (adoptedNetId != 0) {
                     g_localVehNetId = adoptedNetId;
@@ -1749,12 +1859,86 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
                 }
             }
             localVehNetId = g_localVehNetId;
+
+            if (rawSeat == -1) {
+                scarlett::abi::Vec3 speedVec = scarlett::abi::GetEntitySpeedVector(base, veh, true);
+                localVehFwdSpeed = std::isfinite(speedVec.y)
+                    ? (std::max)(-120.0f, (std::min)(120.0f, speedVec.y))
+                    : 0.0f;
+                bool engineOn = scarlett::abi::GetIsVehicleEngineRunning(base, veh);
+                bool sirenOn = scarlett::abi::IsVehicleSirenOn(base, veh);
+
+                float inSteer = 0.0f;
+                bool inThrottle = false;
+                bool inBrake = false;
+                bool inHandbrake = false;
+                bool toggleLights = false;
+                SampleLocalDriverInputs(
+                    !g_nametagOverlay.IsInputCaptured(),
+                    inSteer,
+                    inThrottle,
+                    inBrake,
+                    inHandbrake,
+                    toggleLights);
+                if (toggleLights) {
+                    g_localLightMode = (g_localLightMode + 1) % 3;
+                }
+
+                float dt = 0.05f;
+                float yawRate = 0.0f;
+                float accel = 0.0f;
+                if (g_prevVehSampleMs != 0 && now > g_prevVehSampleMs) {
+                    dt = (std::max)(0.01f, (std::min)(0.25f, static_cast<float>(now - g_prevVehSampleMs) / 1000.0f));
+                    yawRate = WrapLocalRadians(telemetryHeading - g_prevVehHeading) / dt;
+                    accel = (localVehFwdSpeed - g_prevVehFwdSpeed) / dt;
+                }
+                g_prevVehSampleMs = now;
+                g_prevVehHeading = telemetryHeading;
+                g_prevVehFwdSpeed = localVehFwdSpeed;
+
+                float kinSteer = (std::fabs(localVehFwdSpeed) > 0.6f)
+                    ? (std::max)(-1.0f, (std::min)(1.0f, (yawRate * 2.7f) / (localVehFwdSpeed * 0.70f)))
+                    : 0.0f;
+                float rawSteer = (std::fabs(inSteer) > 0.08f)
+                    ? inSteer
+                    : ((std::fabs(localVehFwdSpeed) > 0.6f) ? kinSteer : 0.0f);
+                float alpha = (std::max)(0.05f, (std::min)(1.0f, dt * 14.0f));
+                g_smoothLocalSteer += (rawSteer - g_smoothLocalSteer) * alpha;
+                localVehSteer = g_smoothLocalSteer;
+
+                if (engineOn) {
+                    localVehFlags |= scarlett::peers::kVehFlagEngineOn;
+                }
+                if ((inBrake && localVehFwdSpeed > -0.25f) || (localVehFwdSpeed > 1.5f && accel < -3.5f)) {
+                    localVehFlags |= scarlett::peers::kVehFlagBrake;
+                }
+                if (inHandbrake) {
+                    localVehFlags |= scarlett::peers::kVehFlagHandbrake;
+                }
+                int32_t worldHour = g_currentWorldHour.load();
+                bool wantLights = (g_localLightMode == 1 || g_localLightMode == 2) ||
+                                  (g_localLightMode == 0 && engineOn && (worldHour >= 19 || worldHour < 6));
+                if (wantLights) {
+                    localVehFlags |= scarlett::peers::kVehFlagHeadlights;
+                }
+                if (g_localLightMode == 2) {
+                    localVehFlags |= scarlett::peers::kVehFlagHighbeams;
+                }
+                if (sirenOn) {
+                    localVehFlags |= scarlett::peers::kVehFlagSiren;
+                }
+                if (inThrottle || (localVehFwdSpeed > 0.5f && accel > 1.0f)) {
+                    localVehFlags |= scarlett::peers::kVehFlagThrottle;
+                }
+            }
         }
     }
     if (resetVehTracking) {
         g_lastLocalVehLo = 0;
         g_lastLocalVehHi = 0;
         g_localVehNetId = 0;
+        g_prevVehSampleMs = 0;
+        g_smoothLocalSteer = 0.0f;
     }
     uint32_t localWeapon = scarlett::abi::GetCurrentPedWeapon(base, ped);
     bool localShooting = scarlett::abi::IsPedShooting(base, ped);
@@ -2205,7 +2389,10 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
         rotation.y,
         rotation.z,
         localShooting,
-        localArmour};
+        localArmour,
+        localVehSteer,
+        localVehFwdSpeed,
+        localVehFlags};
 }
 
 void SendUdpPacket(SOCKET sock, const std::string& relayAddress, const std::string& pkt) {
@@ -2334,11 +2521,17 @@ bool ParseSyncPayload(const std::string& payload, scarlett::peers::PeerSyncSampl
     if (parts.size() >= 26) {
         out.armour = static_cast<int32_t>(std::strtol(parts[25].c_str(), nullptr, 10));
     }
+    if (parts.size() >= 29) {
+        out.vehSteer = toFloat(parts[26]);
+        out.vehFwdSpeed = toFloat(parts[27]);
+        out.vehFlags = static_cast<uint32_t>(std::strtoul(parts[28].c_str(), nullptr, 0));
+        out.hasVehDynamics = true;
+    }
     out.nowMs = GetTickCount64();
     return true;
 }
 
-// Phase 5+6 (v2.14.0): single source of truth for the SYNC v3 wire format.
+// ScarlettSync Phase 1 (v2.17.0): single source of truth for the SYNC v4 wire format.
 std::string BuildSyncPacket(
     const std::string& playerId,
     const std::string& safeName,
@@ -2349,11 +2542,11 @@ std::string BuildSyncPacket(
     float quatY = std::sin(halfHeading);
     unsigned long long tickMs = static_cast<unsigned long long>(GetTickCount64());
     uint32_t combatFlags = snap.isShooting ? 1u : 0u;
-    char syncBuf[640];
+    char syncBuf[704];
     std::snprintf(
         syncBuf,
         sizeof(syncBuf),
-        "SYNC:%s|%.2f|%.2f|%.2f|%.2f|0x%llx|0x%llx|%s|%d|%llu|%.3f|%.3f|%.3f|%.5f|0.00000|%.5f|0.00000|%d|0x%08x|0x%08x|%d|%.2f|%.2f|%.2f|%u|%d",
+        "SYNC:%s|%.2f|%.2f|%.2f|%.2f|0x%llx|0x%llx|%s|%d|%llu|%.3f|%.3f|%.3f|%.5f|0.00000|%.5f|0.00000|%d|0x%08x|0x%08x|%d|%.2f|%.2f|%.2f|%u|%d|%.3f|%.2f|%u",
         playerId.c_str(),
         snap.x,
         snap.y,
@@ -2377,7 +2570,10 @@ std::string BuildSyncPacket(
         snap.rotRoll,
         snap.rotYaw,
         combatFlags,
-        snap.armour);
+        snap.armour,
+        snap.vehSteer,
+        snap.vehFwdSpeed,
+        snap.vehFlags);
     return std::string(syncBuf);
 }
 
@@ -2404,6 +2600,11 @@ bool SelfCheckSyncWire(std::string& detail) {
     probe.rotYaw = 71.5f;
     probe.isShooting = true;
     probe.armour = 64;
+    probe.vehSteer = -0.45f;
+    probe.vehFwdSpeed = 18.5f;
+    probe.vehFlags = scarlett::peers::kVehFlagEngineOn |
+                     scarlett::peers::kVehFlagBrake |
+                     scarlett::peers::kVehFlagHeadlights;
 
     std::string packet = BuildSyncPacket("self-check", "SelfCheck", probe, probe.pedModel);
     scarlett::peers::PeerSyncSample decoded{};
@@ -2420,10 +2621,14 @@ bool SelfCheckSyncWire(std::string& detail) {
          std::fabs(decoded.rotPitch - probe.rotPitch) < 0.02f &&
          decoded.isShooting &&
          decoded.armour == 64 &&
+         std::fabs(decoded.vehSteer - probe.vehSteer) < 0.01f &&
+         std::fabs(decoded.vehFwdSpeed - probe.vehFwdSpeed) < 0.05f &&
+         decoded.vehFlags == probe.vehFlags &&
          decoded.hasRot3 &&
          decoded.hasWireVelocity &&
-         decoded.hasVehicleFields;
-    detail = ok ? "SYNC v3 wire self-check OK" : "SYNC v3 wire self-check FAILED";
+         decoded.hasVehicleFields &&
+         decoded.hasVehDynamics;
+    detail = ok ? "SYNC v4 wire self-check OK" : "SYNC v4 wire self-check FAILED";
     return ok;
 }
 
@@ -2895,7 +3100,7 @@ DWORD WINAPI UdpSyncThread(LPVOID) {
 DWORD WINAPI WorkerThread(LPVOID) {
     std::wstring modDir = ResolveModsDirectory();
     scarlett::input::Install();
-    LogLine(modDir, "ScarlettNet.asi v2.16.2 loaded (60Hz async ped/vehicle poll, GetClosestVehicle fallback, orphan cleanup, 30s UDP timeout)");
+    LogLine(modDir, "ScarlettNet.asi v2.17.0 loaded (ScarlettSync Phase 1: physics-assisted vehicles, steering, wheel speed, brake/headlights, SYNC v4)");
     {
         std::string selfCheckDetail;
         SelfCheckSyncWire(selfCheckDetail);
@@ -3277,7 +3482,7 @@ DWORD WINAPI WorkerThread(LPVOID) {
     scarlett::input::Uninstall();
     g_nametagOverlay.Stop();
     g_tickHook.Uninstall();
-    LogLine(modDir, "ScarlettNet.asi v2.16.2 unloaded cleanly.");
+    LogLine(modDir, "ScarlettNet.asi v2.17.0 unloaded cleanly.");
     return 0;
 }
 

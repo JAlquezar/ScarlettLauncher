@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Clean-room 3D remote peer ped lifecycle manager for ScarlettNet.asi v2.16.2.
+// Clean-room 3D remote peer ped lifecycle manager for ScarlettNet.asi v2.17.0.
 #pragma once
 
 #include "GameAbi.h"
@@ -16,6 +16,14 @@
 #include <vector>
 
 namespace scarlett::peers {
+
+constexpr uint32_t kVehFlagEngineOn   = 1u << 0;
+constexpr uint32_t kVehFlagBrake      = 1u << 1;
+constexpr uint32_t kVehFlagHandbrake  = 1u << 2;
+constexpr uint32_t kVehFlagHeadlights = 1u << 3;
+constexpr uint32_t kVehFlagHighbeams  = 1u << 4;
+constexpr uint32_t kVehFlagSiren      = 1u << 5;
+constexpr uint32_t kVehFlagThrottle   = 1u << 6;
 
 enum class SpawnStage {
     Idle,
@@ -140,6 +148,22 @@ struct RemotePeer {
     float lastGaitDirX = 0.0f;
     float lastGaitDirY = 0.0f;
     std::vector<PendingRemoteShot> pendingShots;
+
+    // ScarlettSync Phase 1 (v2.17.0): vehicle controls, steering, wheel speed & lights.
+    float vehSteer = 0.0f;
+    float vehFwdSpeed = 0.0f;
+    uint32_t vehFlags = 0;
+    bool hasVehDynamics = false;
+    float renderSteer = 0.0f;
+    float prevTargetHdg = 0.0f;
+    ULONGLONG prevTargetHdgMs = 0;
+    bool appliedEngineOn = false;
+    bool appliedBrakeLights = false;
+    bool appliedHandbrake = false;
+    int32_t appliedLightMode = -1;
+    bool appliedHighbeams = false;
+    bool appliedSiren = false;
+    ULONGLONG lastVehStateApplyMs = 0;
 };
 
 struct PeerSyncSample {
@@ -171,6 +195,10 @@ struct PeerSyncSample {
     bool hasRot3 = false;
     bool isShooting = false;
     int32_t armour = 0;
+    float vehSteer = 0.0f;
+    float vehFwdSpeed = 0.0f;
+    uint32_t vehFlags = 0;
+    bool hasVehDynamics = false;
     ULONGLONG nowMs = 0;
 };
 
@@ -885,6 +913,14 @@ private:
         peer.seat = s.seat;
         peer.vehNetId = s.vehNetId;
         peer.vehModel = s.vehModel;
+        if (s.hasVehDynamics) {
+            float st = std::isfinite(s.vehSteer) ? s.vehSteer : 0.0f;
+            float fs = std::isfinite(s.vehFwdSpeed) ? s.vehFwdSpeed : 0.0f;
+            peer.vehSteer = (std::max)(-1.0f, (std::min)(1.0f, st));
+            peer.vehFwdSpeed = (std::max)(-120.0f, (std::min)(120.0f, fs));
+            peer.vehFlags = s.vehFlags;
+            peer.hasVehDynamics = true;
+        }
     }
 
     static void ApplyPeerWeapon(uintptr_t base, int32_t pedTaskTypeId, ULONGLONG nowMs, RemotePeer& peer) {
@@ -1048,19 +1084,71 @@ private:
             peer.renderZ = vehPos.z;
             peer.hasRender = true;
         } else {
-            float age = (std::max)(0.0f, (std::min)(0.18f, static_cast<float>(nowMs - peer.lastPacketMs) / 1000.0f));
-            float targetX = peer.targetX + peer.packetVelX * age;
-            float targetY = peer.targetY + peer.packetVelY * age;
-            float targetZ = peer.targetZ + peer.packetVelZ * age;
-
             float dt = (peer.lastRenderMs > 0.0f)
                 ? (static_cast<float>(nowMs) - peer.lastRenderMs) / 1000.0f
                 : 0.016f;
             dt = (std::max)(0.001f, (std::min)(0.10f, dt));
             peer.lastRenderMs = static_cast<float>(nowMs);
 
-            float gap = std::fabs(targetX - peer.renderX) + std::fabs(targetY - peer.renderY) + std::fabs(targetZ - peer.renderZ);
-            if (!peer.hasRender || gap > 20.0f) {
+            // 1. Engine, handbrake, headlights/highbeams, siren and brake lights.
+            bool wantEngine = peer.hasVehDynamics ? ((peer.vehFlags & kVehFlagEngineOn) != 0) : true;
+            bool wantBrake = peer.hasVehDynamics && ((peer.vehFlags & kVehFlagBrake) != 0);
+            bool wantHandbrake = peer.hasVehDynamics && ((peer.vehFlags & kVehFlagHandbrake) != 0);
+            int32_t wantLightMode = (peer.hasVehDynamics && (peer.vehFlags & kVehFlagHeadlights) != 0) ? 2 : 0;
+            bool wantHighbeams = peer.hasVehDynamics && ((peer.vehFlags & kVehFlagHighbeams) != 0);
+            bool wantSiren = peer.hasVehDynamics && ((peer.vehFlags & kVehFlagSiren) != 0);
+
+            bool statePeriodic = (nowMs - peer.lastVehStateApplyMs) >= 2000ULL;
+            if (statePeriodic || peer.appliedEngineOn != wantEngine) {
+                scarlett::abi::SetVehicleEngineOn(base, peer.vehicle, wantEngine, true, false);
+                peer.appliedEngineOn = wantEngine;
+            }
+            if (statePeriodic || peer.appliedLightMode != wantLightMode) {
+                scarlett::abi::SetVehicleLights(base, peer.vehicle, wantLightMode);
+                peer.appliedLightMode = wantLightMode;
+            }
+            if (statePeriodic || peer.appliedHighbeams != wantHighbeams) {
+                scarlett::abi::SetVehicleFullbeam(base, peer.vehicle, wantHighbeams);
+                peer.appliedHighbeams = wantHighbeams;
+            }
+            if (statePeriodic || peer.appliedSiren != wantSiren) {
+                scarlett::abi::SetVehicleSiren(base, peer.vehicle, wantSiren);
+                peer.appliedSiren = wantSiren;
+            }
+            if (statePeriodic) {
+                peer.lastVehStateApplyMs = nowMs;
+            }
+            if (peer.appliedHandbrake != wantHandbrake || (nowMs - peer.lastVehStateApplyMs) >= 500ULL) {
+                scarlett::abi::SetVehicleHandbrake(base, peer.vehicle, wantHandbrake);
+                peer.appliedHandbrake = wantHandbrake;
+            }
+            if (wantBrake) {
+                scarlett::abi::SetVehicleBrakeLights(base, peer.vehicle, true);
+                peer.appliedBrakeLights = true;
+            } else if (peer.appliedBrakeLights) {
+                scarlett::abi::SetVehicleBrakeLights(base, peer.vehicle, false);
+                peer.appliedBrakeLights = false;
+            }
+
+            // 2. Smooth front wheel steering every fast tick (visible while rolling or stopped).
+            float targetSteer = peer.hasVehDynamics ? peer.vehSteer : 0.0f;
+            float steerAlpha = 1.0f - std::exp(-dt * 18.0f);
+            peer.renderSteer += (targetSteer - peer.renderSteer) * steerAlpha;
+            scarlett::abi::SetVehicleSteerBias(base, peer.vehicle, peer.renderSteer);
+
+            // 3. Physics-assisted position + wheel spin + angular velocity servo.
+            float age = (nowMs >= peer.lastPacketMs)
+                ? (std::max)(0.0f, (std::min)(0.16f, static_cast<float>(nowMs - peer.lastPacketMs) / 1000.0f))
+                : 0.0f;
+            float targetX = peer.targetX + peer.packetVelX * age;
+            float targetY = peer.targetY + peer.packetVelY * age;
+            float targetZ = peer.targetZ + peer.packetVelZ * age;
+
+            scarlett::abi::Vec3 actualPos = scarlett::abi::GetEntityCoords(base, peer.vehicle, true);
+            scarlett::abi::Vec3 actualRot = scarlett::abi::GetEntityRotation(base, peer.vehicle, 2);
+            float actualHdg = scarlett::abi::GetEntityHeading(base, peer.vehicle);
+
+            if (!peer.hasRender) {
                 peer.renderX = targetX;
                 peer.renderY = targetY;
                 peer.renderZ = targetZ;
@@ -1068,45 +1156,90 @@ private:
                 peer.renderPitch = peer.rotPitch;
                 peer.renderRoll = peer.rotRoll;
                 peer.renderYaw = peer.rotYaw;
-                peer.hasRender = true;
             } else {
-                float alpha = 1.0f - std::exp(-dt * 14.0f);
-                peer.renderX += (targetX - peer.renderX) * alpha;
-                peer.renderY += (targetY - peer.renderY) * alpha;
-                peer.renderZ += (targetZ - peer.renderZ) * alpha;
-                float rotAlpha = 1.0f - std::exp(-dt * 16.0f);
+                float rotAlpha = 1.0f - std::exp(-dt * 18.0f);
                 peer.renderHdg = WrapRadians(peer.renderHdg + WrapRadians(peer.targetHeadingRad - peer.renderHdg) * rotAlpha);
                 peer.renderPitch = WrapRadians(peer.renderPitch + WrapRadians(peer.rotPitch - peer.renderPitch) * rotAlpha);
                 peer.renderRoll = WrapRadians(peer.renderRoll + WrapRadians(peer.rotRoll - peer.renderRoll) * rotAlpha);
                 peer.renderYaw = WrapRadians(peer.renderYaw + WrapRadians(peer.rotYaw - peer.renderYaw) * rotAlpha);
             }
 
-            float speed = std::sqrt(
+            float errX = targetX - actualPos.x;
+            float errY = targetY - actualPos.y;
+            float errZ = targetZ - actualPos.z;
+            float posErr = std::sqrt(errX * errX + errY * errY + errZ * errZ);
+            float speed3d = std::sqrt(
                 peer.packetVelX * peer.packetVelX +
                 peer.packetVelY * peer.packetVelY +
                 peer.packetVelZ * peer.packetVelZ);
-            scarlett::abi::Vec3 actualPos = scarlett::abi::GetEntityCoords(base, peer.vehicle, true);
-            float actualErr = std::sqrt(
-                (peer.renderX - actualPos.x) * (peer.renderX - actualPos.x) +
-                (peer.renderY - actualPos.y) * (peer.renderY - actualPos.y) +
-                (peer.renderZ - actualPos.z) * (peer.renderZ - actualPos.z));
-            float posErr = std::sqrt(
-                (peer.renderX - peer.targetX) * (peer.renderX - peer.targetX) +
-                (peer.renderY - peer.targetY) * (peer.renderY - peer.targetY) +
-                (peer.renderZ - peer.targetZ) * (peer.renderZ - peer.targetZ));
-            if (speed > 0.15f || actualErr > 0.25f || posErr > 0.25f) {
-                scarlett::abi::SetEntityCoordsNoOffset(base, peer.vehicle, peer.renderX, peer.renderY, peer.renderZ);
-            }
-            if (peer.hasRot3 && (std::fabs(peer.renderPitch) > 0.02f || std::fabs(peer.renderRoll) > 0.02f || speed > 0.25f)) {
-                scarlett::abi::SetEntityRotation(base, peer.vehicle, peer.renderPitch, peer.renderRoll, peer.renderYaw, 2);
-            } else {
-                float currentHdg = scarlett::abi::GetEntityHeading(base, peer.vehicle);
-                if (std::fabs(WrapRadians(peer.renderHdg - currentHdg)) > 0.01f) {
+            float fwdX = -std::sin(actualHdg);
+            float fwdY = std::cos(actualHdg);
+            float fwdSpeed = peer.hasVehDynamics
+                ? peer.vehFwdSpeed
+                : (peer.packetVelX * fwdX + peer.packetVelY * fwdY);
+
+            float dp = peer.hasRot3 ? WrapRadians(peer.renderPitch - actualRot.x) : 0.0f;
+            float dr = peer.hasRot3 ? WrapRadians(peer.renderRoll - actualRot.y) : 0.0f;
+            float dy = peer.hasRot3 ? WrapRadians(peer.renderYaw - actualRot.z) : WrapRadians(peer.renderHdg - actualHdg);
+            float maxRotErr = (std::max)(std::fabs(dp), (std::max)(std::fabs(dr), std::fabs(dy)));
+
+            if (!peer.hasRender || posErr >= 2.8f || std::fabs(errZ) >= 1.25f) {
+                // Hard snap only on initial spawn, teleport, or major collision divergence.
+                scarlett::abi::SetEntityCoordsNoOffset(base, peer.vehicle, targetX, targetY, targetZ);
+                if (peer.hasRot3) {
+                    scarlett::abi::SetEntityRotation(base, peer.vehicle, peer.rotPitch, peer.rotRoll, peer.rotYaw, 2);
+                } else {
+                    scarlett::abi::SetEntityHeading(base, peer.vehicle, peer.targetHeadingRad);
+                }
+                if (std::fabs(fwdSpeed) > 0.25f) {
+                    scarlett::abi::SetVehicleForwardSpeed(base, peer.vehicle, fwdSpeed, false);
+                }
+                scarlett::abi::SetEntityVelocity(base, peer.vehicle, peer.packetVelX, peer.packetVelY, peer.packetVelZ);
+                peer.renderX = targetX;
+                peer.renderY = targetY;
+                peer.renderZ = targetZ;
+                peer.hasRender = true;
+            } else if (speed3d > 0.30f || std::fabs(fwdSpeed) > 0.30f || posErr > 0.35f) {
+                // Physics-assisted driving: PD velocity + wheel spin so suspension & wheels simulate live.
+                float corrX = (std::max)(-16.0f, (std::min)(16.0f, errX * 5.5f));
+                float corrY = (std::max)(-16.0f, (std::min)(16.0f, errY * 5.5f));
+                float gainZ = (std::fabs(errZ) < 0.40f) ? 2.5f : 5.5f;
+                float corrZ = (std::max)(-10.0f, (std::min)(10.0f, errZ * gainZ));
+                float cmdVx = peer.packetVelX + corrX;
+                float cmdVy = peer.packetVelY + corrY;
+                float cmdVz = peer.packetVelZ + corrZ;
+
+                float projFwd = cmdVx * fwdX + cmdVy * fwdY;
+                float wheelFwd = peer.hasVehDynamics ? (peer.vehFwdSpeed * 0.65f + projFwd * 0.35f) : projFwd;
+                if (std::fabs(wheelFwd) > 0.25f) {
+                    scarlett::abi::SetVehicleForwardSpeed(base, peer.vehicle, wheelFwd, false);
+                }
+                scarlett::abi::SetEntityVelocity(base, peer.vehicle, cmdVx, cmdVy, cmdVz);
+
+                if (maxRotErr < 0.65f) {
+                    float cosH = std::cos(actualHdg);
+                    float sinH = std::sin(actualHdg);
+                    float wx = (std::max)(-6.0f, (std::min)(6.0f, (dp * cosH - dr * sinH) * 8.0f));
+                    float wy = (std::max)(-6.0f, (std::min)(6.0f, (dp * sinH + dr * cosH) * 8.0f));
+                    float wz = (std::max)(-6.0f, (std::min)(6.0f, dy * 8.0f));
+                    scarlett::abi::SetEntityAngularVelocity(base, peer.vehicle, wx, wy, wz);
+                } else if (peer.hasRot3) {
+                    scarlett::abi::SetEntityRotation(base, peer.vehicle, peer.renderPitch, peer.renderRoll, peer.renderYaw, 2);
+                } else {
                     scarlett::abi::SetEntityHeading(base, peer.vehicle, peer.renderHdg);
                 }
-            }
-            if (speed > 0.25f) {
-                scarlett::abi::SetEntityVelocity(base, peer.vehicle, peer.packetVelX, peer.packetVelY, peer.packetVelZ);
+                peer.renderX = actualPos.x;
+                peer.renderY = actualPos.y;
+                peer.renderZ = actualPos.z;
+            } else {
+                // Parked/settled: avoid coords reset so tires stay planted while wheels steer visually.
+                if (std::fabs(dy) > 0.05f) {
+                    float wz = (std::max)(-2.0f, (std::min)(2.0f, dy * 4.0f));
+                    scarlett::abi::SetEntityAngularVelocity(base, peer.vehicle, 0.0f, 0.0f, wz);
+                }
+                peer.renderX = actualPos.x;
+                peer.renderY = actualPos.y;
+                peer.renderZ = actualPos.z;
             }
         }
 
@@ -1341,6 +1474,14 @@ private:
         peer.appliedDriverDoorLock = 0;
         peer.hasSmoothFoot = false;
         peer.gaitTaskActive = false;
+        peer.renderSteer = 0.0f;
+        peer.appliedEngineOn = false;
+        peer.appliedBrakeLights = false;
+        peer.appliedHandbrake = false;
+        peer.appliedLightMode = -1;
+        peer.appliedHighbeams = false;
+        peer.appliedSiren = false;
+        peer.lastVehStateApplyMs = 0;
     }
 
     bool TryQueueVehicleSpawnUnlocked(
@@ -1416,6 +1557,14 @@ private:
         peer.appliedSeat = scarlett::abi::kNoSeat;
         peer.appliedDriverDoorLock = 0;
         peer.hasRender = false;
+        peer.renderSteer = 0.0f;
+        peer.appliedEngineOn = false;
+        peer.appliedBrakeLights = false;
+        peer.appliedHandbrake = false;
+        peer.appliedLightMode = -1;
+        peer.appliedHighbeams = false;
+        peer.appliedSiren = false;
+        peer.lastVehStateApplyMs = 0;
         char okBuf[240];
         std::snprintf(
             okBuf,

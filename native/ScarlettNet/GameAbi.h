@@ -28,8 +28,10 @@ constexpr uintptr_t kNatGetEntityCoords      = 0x03C09D00ULL; // h, b -> v3
 constexpr uintptr_t kNatGetEntityHeading     = 0x03C09ED0ULL; // h -> f32 (radians)
 constexpr uintptr_t kNatGetEntitySpeed       = 0x03C0A900ULL; // h -> f32
 constexpr uintptr_t kNatGetEntityVelocity    = 0x03C0AAB0ULL; // h, i32(-1) -> v3 (3 cells)
+constexpr uintptr_t kNatGetEntitySpeedVector = 0x03C0A880ULL; // h, b relative -> v3 (3 cells)
 constexpr uintptr_t kNatGetEntityRotation    = 0x03C0A7B0ULL; // h, i32 rotOrder -> v3 (3 cells)
 constexpr uintptr_t kNatSetEntityVelocity    = 0x03C14F10ULL; // h, packed v3 -> (4 cells)
+constexpr uintptr_t kNatSetEntityAngularVel  = 0x03C12E90ULL; // h, packed v3 rad/s -> (4 cells)
 constexpr uintptr_t kNatSetEntityRotation    = 0x03C14D00ULL; // h, packed v3, i32 rotOrder, b -> (6 cells)
 constexpr uintptr_t kNatSetEntityCanBeDamaged = 0x03C13310ULL; // h, b -> (3 cells)
 constexpr uintptr_t kNatGetEntityModel       = 0x03C0A460ULL; // h -> u64 (MM3-64)
@@ -56,6 +58,17 @@ constexpr uintptr_t kNatGetVehPedIsEntering  = 0x04BF4FC0ULL; // h, b -> h (3 ce
 constexpr uintptr_t kNatGetSeatTryingEnter   = 0x04BCE880ULL; // h -> i32 (2 cells)
 constexpr uintptr_t kNatSetVehExclDriver     = 0x04A931D0ULL; // veh, ped, i32 -> (5 cells)
 constexpr uintptr_t kNatSetVehIndivDoorLock  = 0x04A93910ULL; // veh, i32 door, i32 state -> (4 cells)
+constexpr uintptr_t kNatGetIsVehEngineRunning = 0x04A839C0ULL; // veh -> b (2 cells)
+constexpr uintptr_t kNatIsVehicleSirenOn      = 0x04A8A7E0ULL; // veh -> b (2 cells)
+constexpr uintptr_t kNatSetVehicleBrakeLights = 0x04A92030ULL; // veh, b -> (3 cells)
+constexpr uintptr_t kNatSetVehicleEngineOn    = 0x04A93160ULL; // veh, b val, b inst, b noAuto -> (5 cells)
+constexpr uintptr_t kNatSetVehicleForwardSpeed = 0x04A933C0ULL; // veh, f32, b -> (4 cells)
+constexpr uintptr_t kNatSetVehicleFullbeam    = 0x04A93480ULL; // veh, b -> (3 cells)
+constexpr uintptr_t kNatSetVehicleHandbrake   = 0x04A93540ULL; // veh, b -> (3 cells)
+constexpr uintptr_t kNatSetVehicleIndicator   = 0x04A938A0ULL; // veh, b, b -> (4 cells)
+constexpr uintptr_t kNatSetVehicleLights      = 0x04A93C10ULL; // veh, i32 -> (3 cells)
+constexpr uintptr_t kNatSetVehicleSiren       = 0x04A94780ULL; // veh, b -> (3 cells)
+constexpr uintptr_t kNatSetVehicleSteerBias   = 0x04A94900ULL; // veh, f32 [-1..1] -> (3 cells)
 constexpr uintptr_t kNatTaskEnterVehicle     = 0x04BFA020ULL; // ped, veh, timeout, seat, speed, flags -> (8 cells)
 constexpr uintptr_t kNatTaskWarpPedIntoVeh   = 0x04BFA240ULL; // ped, veh, seat -> (5 cells)
 constexpr uintptr_t kNatGetPedBoneCoords     = 0x04BCBF70ULL; // h, i32, packed v3 -> v3 (5 cells)
@@ -762,6 +775,115 @@ inline void SetVehicleIndividualDoorsLocked(uintptr_t base, NativeHandle veh, in
         static_cast<uint64_t>(static_cast<uint32_t>(lockState)),
     };
     InvokeNative(base, kNatSetVehIndivDoorLock, args, 4, nullptr);
+}
+
+inline Vec3 GetEntitySpeedVector(uintptr_t base, NativeHandle h, bool relative = true) {
+    if (!base || !h.IsValid()) return Vec3{};
+    uint64_t args[3] = {h.lo, h.hi, relative ? 1ULL : 0ULL};
+    uint64_t ret[4]{};
+    InvokeNative(base, kNatGetEntitySpeedVector, args, 3, ret);
+    return Vec3{U32ToFloat(ret[0]), U32ToFloat(ret[0] >> 32), U32ToFloat(ret[1]), 0.0f};
+}
+
+inline void SetEntityAngularVelocity(uintptr_t base, NativeHandle h, float wx, float wy, float wz) {
+    if (!base || !h.IsValid()) return;
+    uint64_t args[4] = {
+        h.lo,
+        h.hi,
+        static_cast<uint64_t>(FloatToU32(wx)) | (static_cast<uint64_t>(FloatToU32(wy)) << 32),
+        static_cast<uint64_t>(FloatToU32(wz)),
+    };
+    InvokeNative(base, kNatSetEntityAngularVel, args, 4, nullptr);
+}
+
+inline bool GetIsVehicleEngineRunning(uintptr_t base, NativeHandle veh) {
+    if (!base || !veh.IsValid()) return false;
+    uint64_t args[2] = {veh.lo, veh.hi};
+    uint64_t ret[4]{};
+    InvokeNative(base, kNatGetIsVehEngineRunning, args, 2, ret);
+    return (ret[0] & 0xFFFFFFFFULL) != 0;
+}
+
+inline bool IsVehicleSirenOn(uintptr_t base, NativeHandle veh) {
+    if (!base || !veh.IsValid()) return false;
+    uint64_t args[2] = {veh.lo, veh.hi};
+    uint64_t ret[4]{};
+    InvokeNative(base, kNatIsVehicleSirenOn, args, 2, ret);
+    return (ret[0] & 0xFFFFFFFFULL) != 0;
+}
+
+inline void SetVehicleBrakeLights(uintptr_t base, NativeHandle veh, bool on) {
+    if (!base || !veh.IsValid()) return;
+    uint64_t args[3] = {veh.lo, veh.hi, on ? 1ULL : 0ULL};
+    InvokeNative(base, kNatSetVehicleBrakeLights, args, 3, nullptr);
+}
+
+inline void SetVehicleEngineOn(
+    uintptr_t base,
+    NativeHandle veh,
+    bool value,
+    bool instantly = true,
+    bool disableAutoStart = false) {
+    if (!base || !veh.IsValid()) return;
+    uint64_t args[5] = {
+        veh.lo,
+        veh.hi,
+        value ? 1ULL : 0ULL,
+        instantly ? 1ULL : 0ULL,
+        disableAutoStart ? 1ULL : 0ULL,
+    };
+    InvokeNative(base, kNatSetVehicleEngineOn, args, 5, nullptr);
+}
+
+inline void SetVehicleForwardSpeed(uintptr_t base, NativeHandle veh, float speed, bool flag = false) {
+    if (!base || !veh.IsValid()) return;
+    float s = (speed == speed) ? speed : 0.0f;
+    uint64_t args[4] = {
+        veh.lo,
+        veh.hi,
+        static_cast<uint64_t>(FloatToU32(s)),
+        flag ? 1ULL : 0ULL,
+    };
+    InvokeNative(base, kNatSetVehicleForwardSpeed, args, 4, nullptr);
+}
+
+inline void SetVehicleFullbeam(uintptr_t base, NativeHandle veh, bool on) {
+    if (!base || !veh.IsValid()) return;
+    uint64_t args[3] = {veh.lo, veh.hi, on ? 1ULL : 0ULL};
+    InvokeNative(base, kNatSetVehicleFullbeam, args, 3, nullptr);
+}
+
+inline void SetVehicleHandbrake(uintptr_t base, NativeHandle veh, bool on) {
+    if (!base || !veh.IsValid()) return;
+    uint64_t args[3] = {veh.lo, veh.hi, on ? 1ULL : 0ULL};
+    InvokeNative(base, kNatSetVehicleHandbrake, args, 3, nullptr);
+}
+
+inline void SetVehicleIndicatorLights(uintptr_t base, NativeHandle veh, bool leftSignal, bool on) {
+    if (!base || !veh.IsValid()) return;
+    uint64_t args[4] = {veh.lo, veh.hi, leftSignal ? 1ULL : 0ULL, on ? 1ULL : 0ULL};
+    InvokeNative(base, kNatSetVehicleIndicator, args, 4, nullptr);
+}
+
+inline void SetVehicleLights(uintptr_t base, NativeHandle veh, int32_t state) {
+    if (!base || !veh.IsValid()) return;
+    uint64_t args[3] = {veh.lo, veh.hi, static_cast<uint64_t>(static_cast<uint32_t>(state))};
+    InvokeNative(base, kNatSetVehicleLights, args, 3, nullptr);
+}
+
+inline void SetVehicleSiren(uintptr_t base, NativeHandle veh, bool on) {
+    if (!base || !veh.IsValid()) return;
+    uint64_t args[3] = {veh.lo, veh.hi, on ? 1ULL : 0ULL};
+    InvokeNative(base, kNatSetVehicleSiren, args, 3, nullptr);
+}
+
+inline void SetVehicleSteerBias(uintptr_t base, NativeHandle veh, float bias) {
+    if (!base || !veh.IsValid()) return;
+    float b = (bias == bias) ? bias : 0.0f;
+    if (b < -1.0f) b = -1.0f;
+    if (b > 1.0f) b = 1.0f;
+    uint64_t args[3] = {veh.lo, veh.hi, static_cast<uint64_t>(FloatToU32(b))};
+    InvokeNative(base, kNatSetVehicleSteerBias, args, 3, nullptr);
 }
 
 inline void TaskEnterVehicle(

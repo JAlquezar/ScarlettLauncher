@@ -172,7 +172,7 @@
     </section>
 
     <footer>
-      <span>Actualizado automáticamente con cada tanda · Última revisión: v1.13.2 / ScarlettNet v2.16.2 · Server v1.12.2 · Backend v0.3.0 (2026-12-12)</span>
+      <span>Actualizado automáticamente con cada tanda · Última revisión: v1.14.0 / ScarlettNet v2.17.0 · Server v1.12.2 · Backend v0.3.0 (2026-12-12)</span>
       <span>Archivo local: <code>docs/progress.html</code></span>
     </footer>
   </div>
@@ -531,21 +531,67 @@
       },
       {
         id: 27,
+        status: "done",
+        badge: "Completada",
+        version: "v1.14.0 · Net v2.17.0",
+        title: "Tanda 27 · ScarlettSync Fase 1: Vehículos Realistas (Física Asistida, Ruedas, Dirección y Luces)",
+        tasks: [
+          { done: true, text: "Protocolo SYNC v4 (+3 campos: vehSteer, vehFwdSpeed y bitmask vehFlags de motor, freno, freno de mano, luces, largas, sirena y acelerador)" },
+          { done: true, text: "Muestreo local de conducción por teclado + XInput (GetAsyncKeyState + XInputGetState) fusionado con tasa de giro real y modo de luces [H]" },
+          { done: true, text: "Física asistida ~60 Hz sin teletransporte por frame (servo PD en velocidad + SetVehicleForwardSpeed para giro real de las 4 ruedas + SetEntityAngularVelocity)" },
+          { done: true, text: "Giro vivo de ruedas delanteras (SET_VEHICLE_STEER_BIAS 0x04A94900), luces de freno/cruce/largas, freno de mano y sirena sincronizados" }
+        ]
+      },
+      {
+        id: 28,
+        status: "next",
+        badge: "Siguiente",
+        version: "v1.15.0 · Server v1.13.0",
+        title: "Tanda 28 · ScarlettSync Fase 2: Densidad de Tráfico y Peatones por Servidor",
+        tasks: [
+          { done: false, text: "Multiplicadores por frame verificados en game_scarlett_master.exe (tráfico aleatorio/aparcado y peatones) configurables desde Host y Web Admin" },
+          { done: false, text: "Presets en el servidor (Tráfico normal, Reducido o Sin tráfico 0 % para carreras/PvP) difundidos en cada paquete WORLD:" }
+        ]
+      },
+      {
+        id: 29,
         status: "planned",
         badge: "Planificada",
-        version: "v1.14.0 · Server v1.13.0",
-        title: "Tanda 27 · Blindaje Anti-Tamper Avanzado (HMAC + UDP Anti-Cheat)",
+        version: "v1.16.0 · Server v1.14.0",
+        title: "Tanda 29 · ScarlettSync Fase 3: Tráfico Compartido Host-Authoritative por Zona ('Area Host')",
+        tasks: [
+          { done: false, text: "Elección y relevo automático de Area Host por proximidad en ScarlettServer; los seguidores anulan población local para evitar vehículos duplicados" },
+          { done: false, text: "Snapshots UDP compactos de los 16–24 coches de tráfico cercanos (modelo, transform, velocidad y steering) + hand-off de propiedad al colisionar" }
+        ]
+      },
+      {
+        id: 30,
+        status: "planned",
+        badge: "Planificada",
+        version: "v1.17.0 · Server v1.15.0",
+        title: "Tanda 30 · ScarlettSync Fase 4: Peatones, Atropellos, Policía y Daños de Vehículos",
+        tasks: [
+          { done: false, text: "Sincronización de 16–24 peatones cercanos (modelo, posición y estado vivo/muerto/ragdoll) para que atropellos e incidentes coincidan entre PCs" },
+          { done: false, text: "Patrullas de nivel de búsqueda compartidas y estado visual de daños/puertas/ventanas/neumáticos pinchados de vehículos" }
+        ]
+      },
+      {
+        id: 31,
+        status: "planned",
+        badge: "Planificada",
+        version: "v1.18.0 · Server v1.16.0",
+        title: "Tanda 31 · Blindaje Anti-Tamper Avanzado (HMAC + UDP Anti-Cheat)",
         tasks: [
           { done: false, text: "Tokens HMAC por sesión y firma criptográfica de peticiones de tienda/economía (/api/economy/*)" },
           { done: false, text: "Validación física de límites de velocidad/posición (anti-TP) y comprobaciones anti-godmode directamente en el relay UDP" }
         ]
       },
       {
-        id: 28,
+        id: 32,
         status: "planned",
         badge: "Planificada",
         version: "Backend v0.4.0+",
-        title: "Tanda 28 · Expansión de ScarlettBackend Hub (Auth Global, Banlist, Updates y Telemetría GPU)",
+        title: "Tanda 32 · Expansión de ScarlettBackend Hub (Auth Global, Banlist, Updates y Telemetría GPU)",
         tasks: [
           { done: false, text: "Identidad global entre servidores (Cross-Server Profile / Auth firmada por el Hub estilo CFX/Social Club) para evitar suplantación de PlayerId" },
           { done: false, text: "Banlist global compartida (Cheater/Griefer feed) consultable opcionalmente por cada ScarlettServer" },
