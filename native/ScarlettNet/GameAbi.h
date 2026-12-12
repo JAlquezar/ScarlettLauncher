@@ -49,6 +49,7 @@ constexpr uintptr_t kNatGetVehiclePedIsIn    = 0x04BF5050ULL; // h, b -> h
 constexpr uintptr_t kNatSetPedIntoVehicle    = 0x04BF8EA0ULL; // h, h, i32 ->
 constexpr uintptr_t kNatGetSeatPedIsUsing    = 0x04BF4CF0ULL; // h -> i32 (2 cells; -1=driver, 0+=passenger, -3=none)
 constexpr uintptr_t kNatGetPedInVehicleSeat  = 0x04A85110ULL; // veh, i32 seat -> h (3 cells)
+constexpr uintptr_t kNatGetClosestVehicle    = 0x04A824C0ULL; // (x,y), z, r, modelHash64, flags -> h (5 cells)
 constexpr uintptr_t kNatIsVehicleSeatFree    = 0x04A8A720ULL; // h, i32 -> b (3 cells)
 constexpr uintptr_t kNatGetVehMaxPassengers  = 0x04A84370ULL; // h -> i32 (2 cells)
 constexpr uintptr_t kNatGetVehPedIsEntering  = 0x04BF4FC0ULL; // h, b -> h (3 cells)
@@ -1235,6 +1236,27 @@ inline bool GetClosestPed(uintptr_t base, float x, float y, float z, float radiu
     InvokeNative(base, kNatGetClosestPed, args, 10, ret);
     outPed = found;
     return (ret[0] & 0xFFFFFFFFULL) != 0 && outPed.IsValid();
+}
+
+// Binary-verified VEHICLE::GET_CLOSEST_VEHICLE (0x04A824C0): 5 cells -> 16-byte NativeHandle.
+inline NativeHandle GetClosestVehicle(
+    uintptr_t base,
+    float x,
+    float y,
+    float z,
+    float radius,
+    uint64_t modelHash64 = 0,
+    int32_t flags = 71) {
+    uint64_t args[5] = {
+        static_cast<uint64_t>(FloatToU32(x)) | (static_cast<uint64_t>(FloatToU32(y)) << 32),
+        static_cast<uint64_t>(FloatToU32(z)),
+        static_cast<uint64_t>(FloatToU32(radius)),
+        modelHash64,
+        static_cast<uint64_t>(static_cast<uint32_t>(flags)),
+    };
+    uint64_t ret[4]{};
+    InvokeNative(base, kNatGetClosestVehicle, args, 5, ret);
+    return NativeHandle{ret[0], ret[1]};
 }
 
 // DELETE_PED zeroes all 16 bytes at the passed pointer via vmovups [rsi], xmm0.

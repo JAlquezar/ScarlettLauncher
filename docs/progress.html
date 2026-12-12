@@ -172,7 +172,7 @@
     </section>
 
     <footer>
-      <span>Actualizado automáticamente con cada tanda · Última revisión: v1.13.1 / ScarlettNet v2.16.1 · Server v1.12.1 · Backend v0.3.0 (2026-12-12)</span>
+      <span>Actualizado automáticamente con cada tanda · Última revisión: v1.13.2 / ScarlettNet v2.16.2 · Server v1.12.2 · Backend v0.3.0 (2026-12-12)</span>
       <span>Archivo local: <code>docs/progress.html</code></span>
     </footer>
   </div>
@@ -515,6 +515,18 @@
           { done: true, text: "Separación colas juego/launcher (&consumer=launcher), dispersión ±2 m TP Global y migración automática Z=3,6 Aeropuerto en Server v1.12.1" },
           { done: true, text: "TrySubmitPendingSpawnsOnMatchingProgram + suavizado continuo 60 Hz a pie + eliminación de coches huérfanos/fantasma al desmontar" },
           { done: true, text: "EnforceLocalPassengerSeat con GET_PED_IN_VEHICLE_SEAT (0x04A85110) evitando que el auto-shuffle robe el asiento del conductor remoto" }
+        ]
+      },
+      {
+        id: 26.5,
+        status: "done",
+        badge: "Completada",
+        version: "v1.13.2 · Net v2.16.2 · Server v1.12.2",
+        title: "Tanda 26b · Fix Clon Congelado, Coches Duplicados, Ped Enterrado y Estabilidad UDP/HTTP",
+        tasks: [
+          { done: true, text: "PollPendingAsyncFast (~60 Hz) + sondeo de vehSpawnTask previo a pedTaskTypeId < 0 + respaldo GET_CLOSEST_VEHICLE (0x04A824C0)" },
+          { done: true, text: "Limpieza real de peds/vehículos huérfanos tras timeout (orphanPedTasks_/orphanVehTasks_ 20 s) y offset +0.65 m Z en UpdateFootVisualFast" },
+          { done: true, text: "Timeout UDP 30 s + DrainUdpInbox 64x; Server v1.12.2 con HELLO AddOrUpdate sin borrar coords, SIO_UDP_CONNRESET y respuestas HEAD 200" }
         ]
       },
       {

@@ -1509,6 +1509,14 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
         scarlett::abi::NativeHandle fastPed = scarlett::abi::GetLocalPlayerPed(base);
         if (fastPed.IsValid()) {
             scarlett::abi::Vec3 fastPos = scarlett::abi::GetEntityCoords(base, fastPed, true);
+            uint64_t fastModel64 = scarlett::abi::GetEntityModel(base, fastPed);
+            scarlett::abi::NativeHandle fastVeh{};
+            int32_t fastNativeSeat = scarlett::abi::kNativeNoSeat;
+            if (scarlett::abi::IsPedInAnyVehicle(base, fastPed)) {
+                fastVeh = scarlett::abi::GetVehiclePedIsIn(base, fastPed);
+                fastNativeSeat = scarlett::abi::GetSeatPedIsUsing(base, fastPed);
+            }
+            g_remotePeers.PollPendingAsyncFast(base, fastPed, fastVeh, fastModel64, fastNativeSeat, now);
             std::vector<scarlett::ui::NametagItem> fastNametags;
             g_remotePeers.TickVisualsFast(base, fastPos, now, fastNametags);
             g_nametagOverlay.Update(std::move(fastNametags));
@@ -1596,9 +1604,9 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
             std::lock_guard<std::mutex> lock(g_stateMutex);
             srvName = g_cachedServerName;
         }
-        std::string connectedPrefix = scarlett::i18n::Tr("ScarlettNet v2.16.1 connected", "ScarlettNet v2.16.1 conectado");
+        std::string connectedPrefix = scarlett::i18n::Tr("ScarlettNet v2.16.2 connected", "ScarlettNet v2.16.2 conectado");
         g_nametagOverlay.ShowToast(
-            srvName.empty() ? connectedPrefix : ("ScarlettNet v2.16.1 -> " + srvName),
+            srvName.empty() ? connectedPrefix : ("ScarlettNet v2.16.2 -> " + srvName),
             4500);
         g_nametagOverlay.PushEvent(
             scarlett::ui::EventKind::Info,
@@ -2464,9 +2472,9 @@ void DrainUdpInbox(SOCKET sock, const std::wstring& modDir) {
     }
 
     char buf[2048];
-    sockaddr_in from{};
-    int fromLen = sizeof(from);
-    for (int i = 0; i < 32; ++i) {
+    for (int i = 0; i < 64; ++i) {
+        sockaddr_in from{};
+        int fromLen = sizeof(from);
         int r = recvfrom(sock, buf, sizeof(buf) - 1, 0, reinterpret_cast<sockaddr*>(&from), &fromLen);
         if (r <= 0) break;
         buf[r] = '\0';
@@ -2887,7 +2895,7 @@ DWORD WINAPI UdpSyncThread(LPVOID) {
 DWORD WINAPI WorkerThread(LPVOID) {
     std::wstring modDir = ResolveModsDirectory();
     scarlett::input::Install();
-    LogLine(modDir, "ScarlettNet.asi v2.16.1 loaded (clean vehicle exit/orphan cleanup, anti-shuffle passenger enforcement, safe damage probe)");
+    LogLine(modDir, "ScarlettNet.asi v2.16.2 loaded (60Hz async ped/vehicle poll, GetClosestVehicle fallback, orphan cleanup, 30s UDP timeout)");
     {
         std::string selfCheckDetail;
         SelfCheckSyncWire(selfCheckDetail);
@@ -3269,7 +3277,7 @@ DWORD WINAPI WorkerThread(LPVOID) {
     scarlett::input::Uninstall();
     g_nametagOverlay.Stop();
     g_tickHook.Uninstall();
-    LogLine(modDir, "ScarlettNet.asi v2.16.1 unloaded cleanly.");
+    LogLine(modDir, "ScarlettNet.asi v2.16.2 unloaded cleanly.");
     return 0;
 }
 
