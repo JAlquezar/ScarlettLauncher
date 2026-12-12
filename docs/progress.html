@@ -493,17 +493,30 @@
       },
       {
         id: 25,
+        status: "done",
+        badge: "Completada",
+        version: "v1.12.0 · Net v2.15.0 · Server v1.11.0",
+        title: "Tanda 25 · Fixes Multijugador Real 2+ PCs (Pasajeros, 60 Hz UDP, Trazadoras SHOT y Modelos)",
+        tasks: [
+          { done: true, text: "Corregido mapeo GET_SEAT_PED_IS_USING (-1 conductor / 0+ pasajero), anti-carjack automático + atajo [G] pasajero + protección anti-delete" },
+          { done: true, text: "Hilo UDP dedicado (UdpSyncThread) sin bloqueos HTTP + interpolación TickVisualsFast a 60 Hz con WrapRadians en radianes y caza suave a pie" },
+          { done: true, text: "PvP autoritativo con kDamageProbeHealth=1000, grupo SCARLETT_REMOTE_PEERS, trazadoras 3D SHOT: en ScarlettUdpRelay y kills desde víctima" },
+          { done: true, text: "Modelos reales (Jason/Lucia/F3) en jugadores remotos sin sustitución por NPCs aleatorios de la calle" }
+        ]
+      },
+      {
+        id: 26,
         status: "planned",
         badge: "Planificada",
-        version: "v1.12.0 · Server v1.11.0",
-        title: "Tanda 25 · Blindaje Anti-Tamper Avanzado (HMAC + UDP Anti-Cheat)",
+        version: "v1.13.0 · Server v1.12.0",
+        title: "Tanda 26 · Blindaje Anti-Tamper Avanzado (HMAC + UDP Anti-Cheat)",
         tasks: [
           { done: false, text: "Tokens HMAC por sesión y firma criptográfica de peticiones de tienda/economía (/api/economy/*)" },
           { done: false, text: "Validación física de límites de velocidad/posición (anti-TP) y comprobaciones anti-godmode directamente en el relay UDP" }
         ]
       },
       {
-        id: 26,
+        id: 27,
         status: "planned",
         badge: "Planificada",
         version: "Backend v0.4.0+",

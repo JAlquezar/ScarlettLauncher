@@ -47,14 +47,28 @@ constexpr uintptr_t kNatSetEntityAsMission   = 0x03C12F00ULL; // h, b, b ->
 constexpr uintptr_t kNatIsPedInAnyVehicle    = 0x04BF5E90ULL; // h, b, b, b -> b
 constexpr uintptr_t kNatGetVehiclePedIsIn    = 0x04BF5050ULL; // h, b -> h
 constexpr uintptr_t kNatSetPedIntoVehicle    = 0x04BF8EA0ULL; // h, h, i32 ->
-constexpr uintptr_t kNatGetSeatPedIsUsing    = 0x04BF4CF0ULL; // h -> i32 (2 cells)
+constexpr uintptr_t kNatGetSeatPedIsUsing    = 0x04BF4CF0ULL; // h -> i32 (2 cells; -1=driver, 0+=passenger, -3=none)
+constexpr uintptr_t kNatIsVehicleSeatFree    = 0x04A8A720ULL; // h, i32 -> b (3 cells)
+constexpr uintptr_t kNatGetVehMaxPassengers  = 0x04A84370ULL; // h -> i32 (2 cells)
+constexpr uintptr_t kNatGetVehPedIsEntering  = 0x04BF4FC0ULL; // h, b -> h (3 cells)
+constexpr uintptr_t kNatGetSeatTryingEnter   = 0x04BCE880ULL; // h -> i32 (2 cells)
+constexpr uintptr_t kNatSetVehExclDriver     = 0x04A931D0ULL; // veh, ped, i32 -> (5 cells)
+constexpr uintptr_t kNatSetVehIndivDoorLock  = 0x04A93910ULL; // veh, i32 door, i32 state -> (4 cells)
+constexpr uintptr_t kNatTaskEnterVehicle     = 0x04BFA020ULL; // ped, veh, timeout, seat, speed, flags -> (8 cells)
+constexpr uintptr_t kNatTaskWarpPedIntoVeh   = 0x04BFA240ULL; // ped, veh, seat -> (5 cells)
 constexpr uintptr_t kNatGetPedBoneCoords     = 0x04BCBF70ULL; // h, i32, packed v3 -> v3 (5 cells)
 constexpr uintptr_t kNatGetCurrentPedWeapon  = 0x04A82950ULL; // h, u32*, i32, b -> b (5 cells)
 constexpr uintptr_t kNatGetPedCurrentHeldWpn = 0x04A85C40ULL; // h -> u32 (2 cells)
 constexpr uintptr_t kNatHasPedGotWeapon      = 0x04A881D0ULL; // h, u32, i32, b -> b (5 cells)
 constexpr uintptr_t kNatSetCurrentPedWeapon  = 0x04A8ECA0ULL; // h, u32, b, i32, b, b, i32 -> (8 cells)
+constexpr uintptr_t kNatGetGameplayCamCoord  = 0x03CD1E40ULL; // -> v3 (0 cells)
+constexpr uintptr_t kNatGetGameplayCamRot    = 0x03CD1FC0ULL; // i32 -> v3 (1 cell)
+constexpr uintptr_t kNatIsPlayerFreeAiming   = 0x04503140ULL; // i32 -> b (1 cell)
+constexpr uintptr_t kNatShootSingleBulletIgn = 0x03E843B0ULL; // 16 cells ->
+constexpr uintptr_t kNatTaskForceShootCoord  = 0x044C59B0ULL; // 7 cells ->
 constexpr int32_t   kBoneHead                 = 0x796E;        // SKEL_Head
-constexpr int32_t   kNoSeat                   = -1;
+constexpr int32_t   kNoSeat                   = -1;            // wire value: -1=on foot, 0=driver, 1+=passenger
+constexpr int32_t   kNativeNoSeat             = -3;            // RAGE 9 native GET_SEAT_PED_IS_USING when on foot
 constexpr uintptr_t kNatRequestModel         = 0x04461060ULL; // u64 ->
 constexpr uintptr_t kNatHasModelLoaded       = 0x044695E0ULL; // u64 -> b
 constexpr uintptr_t kNatIsModelInCdImage     = 0x044699E0ULL; // u64 -> b
@@ -72,6 +86,14 @@ constexpr uintptr_t kNatGetPedMoney          = 0x04BCD440ULL; // h -> u32
 constexpr uintptr_t kNatIsPedDeadOrDying     = 0x04BD0030ULL; // h, b -> b
 constexpr uintptr_t kNatIsPedShooting        = 0x04BD1930ULL; // h -> b (2 cells)
 constexpr uintptr_t kNatApplyDamageToPed     = 0x04BD88B0ULL; // h, i32 dmg, i32 flags, h instigator, b, u32 wpn -> (8 cells)
+constexpr uintptr_t kNatSetPedFleeAttr       = 0x04BD8D60ULL; // h, i32, b -> (4 cells)
+constexpr uintptr_t kNatSetPedCombatAttr     = 0x03CD7A40ULL; // h, i32, b -> (4 cells)
+constexpr uintptr_t kNatSetPedDiesWhenInjured = 0x04BD8AC0ULL; // h, b -> (3 cells)
+constexpr uintptr_t kNatSetPedCanRagdoll     = 0x04BD83B0ULL; // h, b -> (3 cells)
+constexpr uintptr_t kNatAddRelGroup          = 0x04BC66A0ULL; // u32 hash, u32* outHash -> b (2 cells)
+constexpr uintptr_t kNatGetPedRelGroupHash   = 0x04BCD6A0ULL; // h -> u32 (2 cells)
+constexpr uintptr_t kNatSetPedRelGroupHash   = 0x04BDA5D0ULL; // h, u32 -> (3 cells)
+constexpr uintptr_t kNatSetRelBetweenGroups  = 0x04BDB410ULL; // i32 relType, u32 grp1, u32 grp2 -> (3 cells)
 constexpr uintptr_t kNatSetBlockingNonTemp   = 0x04BD5CB0ULL; // h, b ->
 constexpr uintptr_t kNatGetPedArmourAttr     = 0x04BCB960ULL; // h, i32 slot -> f32 (3 cells)
 constexpr uintptr_t kNatSetPedArmourAttr     = 0x04BD79E0ULL; // h, f32, i32 ->
@@ -663,12 +685,175 @@ inline Vec3 GetPedBoneCoords(
 }
 
 inline int32_t GetSeatPedIsUsing(uintptr_t base, NativeHandle h) {
-    if (!base || !h.IsValid()) return kNoSeat;
+    if (!base || !h.IsValid()) return kNativeNoSeat;
     uint64_t args[2] = {h.lo, h.hi};
     uint64_t ret[4]{};
     InvokeNative(base, kNatGetSeatPedIsUsing, args, 2, ret);
     int32_t seat = static_cast<int32_t>(ret[0] & 0xFFFFFFFFULL);
-    return (seat >= 0 && seat <= 15) ? seat : kNoSeat;
+    return (seat >= -1 && seat <= 15) ? seat : kNativeNoSeat;
+}
+
+inline bool IsVehicleSeatFree(uintptr_t base, NativeHandle veh, int32_t nativeSeat) {
+    if (!base || !veh.IsValid()) return false;
+    uint64_t args[3] = {veh.lo, veh.hi, static_cast<uint64_t>(static_cast<uint32_t>(nativeSeat))};
+    uint64_t ret[4]{};
+    InvokeNative(base, kNatIsVehicleSeatFree, args, 3, ret);
+    return (ret[0] & 0xFFFFFFFFULL) != 0;
+}
+
+inline int32_t GetVehicleMaxNumberOfPassengers(uintptr_t base, NativeHandle veh) {
+    if (!base || !veh.IsValid()) return 0;
+    uint64_t args[2] = {veh.lo, veh.hi};
+    uint64_t ret[4]{};
+    InvokeNative(base, kNatGetVehMaxPassengers, args, 2, ret);
+    int32_t n = static_cast<int32_t>(ret[0] & 0xFFFFFFFFULL);
+    return (n > 0 && n <= 16) ? n : 0;
+}
+
+inline NativeHandle GetVehiclePedIsEntering(uintptr_t base, NativeHandle ped) {
+    if (!base || !ped.IsValid()) return NativeHandle{};
+    uint64_t args[3] = {ped.lo, ped.hi, 0ULL};
+    uint64_t ret[4]{};
+    InvokeNative(base, kNatGetVehPedIsEntering, args, 3, ret);
+    return NativeHandle{ret[0], ret[1]};
+}
+
+inline int32_t GetSeatPedIsTryingToEnter(uintptr_t base, NativeHandle ped) {
+    if (!base || !ped.IsValid()) return kNativeNoSeat;
+    uint64_t args[2] = {ped.lo, ped.hi};
+    uint64_t ret[4]{};
+    InvokeNative(base, kNatGetSeatTryingEnter, args, 2, ret);
+    return static_cast<int32_t>(ret[0] & 0xFFFFFFFFULL);
+}
+
+inline void SetVehicleExclusiveDriver(uintptr_t base, NativeHandle veh, NativeHandle ped, int32_t index = 0) {
+    if (!base || !veh.IsValid()) return;
+    uint64_t args[5] = {
+        veh.lo,
+        veh.hi,
+        ped.lo,
+        ped.hi,
+        static_cast<uint64_t>(static_cast<uint32_t>(index)),
+    };
+    InvokeNative(base, kNatSetVehExclDriver, args, 5, nullptr);
+}
+
+inline void SetVehicleIndividualDoorsLocked(uintptr_t base, NativeHandle veh, int32_t doorIdx, int32_t lockState) {
+    if (!base || !veh.IsValid()) return;
+    uint64_t args[4] = {
+        veh.lo,
+        veh.hi,
+        static_cast<uint64_t>(static_cast<uint32_t>(doorIdx)),
+        static_cast<uint64_t>(static_cast<uint32_t>(lockState)),
+    };
+    InvokeNative(base, kNatSetVehIndivDoorLock, args, 4, nullptr);
+}
+
+inline void TaskEnterVehicle(
+    uintptr_t base,
+    NativeHandle ped,
+    NativeHandle veh,
+    int32_t timeoutMs,
+    int32_t nativeSeat,
+    float speed = 2.0f,
+    int32_t flags = 1) {
+    if (!base || !ped.IsValid() || !veh.IsValid()) return;
+    uint64_t args[8] = {
+        ped.lo,
+        ped.hi,
+        veh.lo,
+        veh.hi,
+        static_cast<uint64_t>(static_cast<uint32_t>(timeoutMs)),
+        static_cast<uint64_t>(static_cast<uint32_t>(nativeSeat)),
+        static_cast<uint64_t>(FloatToU32(speed)),
+        static_cast<uint64_t>(static_cast<uint32_t>(flags)),
+    };
+    InvokeNative(base, kNatTaskEnterVehicle, args, 8, nullptr);
+}
+
+inline void TaskWarpPedIntoVehicle(uintptr_t base, NativeHandle ped, NativeHandle veh, int32_t nativeSeat) {
+    if (!base || !ped.IsValid() || !veh.IsValid()) return;
+    uint64_t args[5] = {
+        ped.lo,
+        ped.hi,
+        veh.lo,
+        veh.hi,
+        static_cast<uint64_t>(static_cast<uint32_t>(nativeSeat)),
+    };
+    InvokeNative(base, kNatTaskWarpPedIntoVeh, args, 5, nullptr);
+}
+
+inline Vec3 GetGameplayCamCoord(uintptr_t base) {
+    if (!base) return Vec3{};
+    uint64_t ret[4]{};
+    InvokeNative(base, kNatGetGameplayCamCoord, nullptr, 0, ret);
+    return Vec3{U32ToFloat(ret[0]), U32ToFloat(ret[0] >> 32), U32ToFloat(ret[1]), 0.0f};
+}
+
+inline Vec3 GetGameplayCamRot(uintptr_t base, int32_t rotOrder = 2) {
+    if (!base) return Vec3{};
+    uint64_t args[2] = {static_cast<uint64_t>(static_cast<uint32_t>(rotOrder)), 0ULL};
+    uint64_t ret[4]{};
+    InvokeNative(base, kNatGetGameplayCamRot, args, 1, ret);
+    return Vec3{U32ToFloat(ret[0]), U32ToFloat(ret[0] >> 32), U32ToFloat(ret[1]), 0.0f};
+}
+
+inline bool IsPlayerFreeAiming(uintptr_t base, int32_t playerIdx = 0) {
+    if (!base) return false;
+    uint64_t args[2] = {static_cast<uint64_t>(static_cast<uint32_t>(playerIdx)), 0ULL};
+    uint64_t ret[4]{};
+    InvokeNative(base, kNatIsPlayerFreeAiming, args, 1, ret);
+    return (ret[0] & 0xFFFFFFFFULL) != 0;
+}
+
+inline void ShootSingleBulletBetweenCoordsIgnore(
+    uintptr_t base,
+    const Vec3& start,
+    const Vec3& end,
+    int32_t damage,
+    uint32_t weaponHash,
+    NativeHandle ownerPed,
+    NativeHandle ignoreEntity) {
+    if (!base || weaponHash == 0) return;
+    uint64_t args[16] = {
+        static_cast<uint64_t>(FloatToU32(start.x)) | (static_cast<uint64_t>(FloatToU32(start.y)) << 32),
+        static_cast<uint64_t>(FloatToU32(start.z)),
+        static_cast<uint64_t>(FloatToU32(end.x)) | (static_cast<uint64_t>(FloatToU32(end.y)) << 32),
+        static_cast<uint64_t>(FloatToU32(end.z)),
+        static_cast<uint64_t>(static_cast<uint32_t>(damage)),
+        1ULL,
+        static_cast<uint64_t>(weaponHash),
+        ownerPed.lo,
+        ownerPed.hi,
+        1ULL,
+        static_cast<uint64_t>(FloatToU32(-1.0f)),
+        0ULL,
+        ignoreEntity.lo,
+        ignoreEntity.hi,
+        0ULL,
+        0ULL,
+    };
+    InvokeNative(base, kNatShootSingleBulletIgn, args, 16, nullptr);
+}
+
+inline void TaskForceShootAtCoord(
+    uintptr_t base,
+    NativeHandle ped,
+    const Vec3& target,
+    int32_t durationMs = 350,
+    uint32_t firingPatternHash = 0x5D60E4E0U,
+    bool force = true) {
+    if (!base || !ped.IsValid()) return;
+    uint64_t args[7] = {
+        ped.lo,
+        ped.hi,
+        static_cast<uint64_t>(FloatToU32(target.x)) | (static_cast<uint64_t>(FloatToU32(target.y)) << 32),
+        static_cast<uint64_t>(FloatToU32(target.z)),
+        static_cast<uint64_t>(static_cast<uint32_t>(durationMs)),
+        static_cast<uint64_t>(firingPatternHash),
+        force ? 1ULL : 0ULL,
+    };
+    InvokeNative(base, kNatTaskForceShootCoord, args, 7, nullptr);
 }
 
 inline uint32_t GetCurrentPedWeapon(uintptr_t base, NativeHandle h) {
@@ -836,6 +1021,75 @@ inline void SetEntityAsMissionEntity(uintptr_t base, NativeHandle h, bool script
 inline void SetBlockingOfNonTemporaryEvents(uintptr_t base, NativeHandle h, bool toggle) {
     uint64_t args[3] = {h.lo, h.hi, toggle ? 1ULL : 0ULL};
     InvokeNative(base, kNatSetBlockingNonTemp, args, 3, nullptr);
+}
+
+inline void SetPedFleeAttributes(uintptr_t base, NativeHandle h, int32_t attrFlags, bool toggle) {
+    if (!base || !h.IsValid()) return;
+    uint64_t args[4] = {
+        h.lo,
+        h.hi,
+        static_cast<uint64_t>(static_cast<uint32_t>(attrFlags)),
+        toggle ? 1ULL : 0ULL,
+    };
+    InvokeNative(base, kNatSetPedFleeAttr, args, 4, nullptr);
+}
+
+inline void SetPedCombatAttributes(uintptr_t base, NativeHandle h, int32_t attrIdx, bool toggle) {
+    if (!base || !h.IsValid()) return;
+    uint64_t args[4] = {
+        h.lo,
+        h.hi,
+        static_cast<uint64_t>(static_cast<uint32_t>(attrIdx)),
+        toggle ? 1ULL : 0ULL,
+    };
+    InvokeNative(base, kNatSetPedCombatAttr, args, 4, nullptr);
+}
+
+inline void SetPedDiesWhenInjured(uintptr_t base, NativeHandle h, bool toggle) {
+    if (!base || !h.IsValid()) return;
+    uint64_t args[3] = {h.lo, h.hi, toggle ? 1ULL : 0ULL};
+    InvokeNative(base, kNatSetPedDiesWhenInjured, args, 3, nullptr);
+}
+
+inline void SetPedCanRagdoll(uintptr_t base, NativeHandle h, bool toggle) {
+    if (!base || !h.IsValid()) return;
+    uint64_t args[3] = {h.lo, h.hi, toggle ? 1ULL : 0ULL};
+    InvokeNative(base, kNatSetPedCanRagdoll, args, 3, nullptr);
+}
+
+inline bool AddRelationshipGroup(uintptr_t base, uint32_t nameHash, uint32_t& outGroupHash) {
+    outGroupHash = 0;
+    if (!base || nameHash == 0) return false;
+    uint32_t localOut = 0;
+    uint64_t args[2] = {static_cast<uint64_t>(nameHash), reinterpret_cast<uint64_t>(&localOut)};
+    uint64_t ret[4]{};
+    InvokeNative(base, kNatAddRelGroup, args, 2, ret);
+    outGroupHash = localOut != 0 ? localOut : nameHash;
+    return (ret[0] & 0xFFFFFFFFULL) != 0;
+}
+
+inline uint32_t GetPedRelationshipGroupHash(uintptr_t base, NativeHandle h) {
+    if (!base || !h.IsValid()) return 0;
+    uint64_t args[2] = {h.lo, h.hi};
+    uint64_t ret[4]{};
+    InvokeNative(base, kNatGetPedRelGroupHash, args, 2, ret);
+    return static_cast<uint32_t>(ret[0] & 0xFFFFFFFFULL);
+}
+
+inline void SetPedRelationshipGroupHash(uintptr_t base, NativeHandle h, uint32_t groupHash) {
+    if (!base || !h.IsValid() || groupHash == 0) return;
+    uint64_t args[3] = {h.lo, h.hi, static_cast<uint64_t>(groupHash)};
+    InvokeNative(base, kNatSetPedRelGroupHash, args, 3, nullptr);
+}
+
+inline void SetRelationshipBetweenGroups(uintptr_t base, int32_t relType, uint32_t groupA, uint32_t groupB) {
+    if (!base || groupA == 0 || groupB == 0) return;
+    uint64_t args[3] = {
+        static_cast<uint64_t>(static_cast<uint32_t>(relType)),
+        static_cast<uint64_t>(groupA),
+        static_cast<uint64_t>(groupB),
+    };
+    InvokeNative(base, kNatSetRelBetweenGroups, args, 3, nullptr);
 }
 
 inline void RequestModel64(uintptr_t base, uint64_t modelHash64) {

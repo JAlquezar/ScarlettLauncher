@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Clean-room 3D remote peer ped lifecycle manager for ScarlettNet.asi v2.3.
+// Clean-room 3D remote peer ped lifecycle manager for ScarlettNet.asi v2.15.0.
 #pragma once
 
 #include "GameAbi.h"
@@ -22,6 +22,17 @@ enum class SpawnStage {
     WaitingSpawn,
     Active,
     DeadRespawnWait,
+};
+
+struct PendingRemoteShot {
+    float sx = 0.0f;
+    float sy = 0.0f;
+    float sz = 0.0f;
+    float ex = 0.0f;
+    float ey = 0.0f;
+    float ez = 0.0f;
+    uint32_t weaponHash = 0;
+    ULONGLONG rxMs = 0;
 };
 
 struct RemotePeer {
@@ -52,6 +63,7 @@ struct RemotePeer {
     ULONGLONG lastDiagLogMs = 0;
     ULONGLONG lastW2sDiagMs = 0;
     int w2sDiagCount = 0;
+    bool loggedW2sOk = false;
     float lastTaskTargetX = 0.0f;
     float lastTaskTargetY = 0.0f;
     float lastTaskTargetZ = 0.0f;
@@ -61,7 +73,7 @@ struct RemotePeer {
     bool avoidSampling = false;
     scarlett::abi::NativeHandle ped{};
 
-    // Phase 5 (v2.12.0): OneSync-style prediction, vehicles and wardrobe/weapon sync.
+    // Phase 5+7: OneSync-style prediction, vehicles, driver protection and weapon sync.
     float packetVelX = 0.0f;
     float packetVelY = 0.0f;
     float packetVelZ = 0.0f;
@@ -84,6 +96,8 @@ struct RemotePeer {
     bool vehSpawnQueued = false;
     int32_t appliedSeat = scarlett::abi::kNoSeat;
     ULONGLONG lastSeatApplyMs = 0;
+    int32_t appliedDriverDoorLock = 0;
+    ULONGLONG lastFootNudgeMs = 0;
     float renderX = 0.0f;
     float renderY = 0.0f;
     float renderZ = 0.0f;
@@ -95,14 +109,14 @@ struct RemotePeer {
     uint64_t vehModelRejectedFor = 0;
     bool appliedInvincible = false;
 
-    // Phase 6 (v2.14.0): Full rotation/velocity, combat damage sync, armor & outfit sync.
+    // Phase 6+7: Full rotation/velocity, authoritative PvP combat sync, armor & outfit sync.
     float rotPitch = 0.0f;
     float rotRoll = 0.0f;
     float rotYaw = 0.0f;
     bool hasRot3 = false;
     bool isShooting = false;
     int32_t armour = 0;
-    int32_t lastObservedHp = 0;
+    int32_t lastObservedHp = 1000;
     ULONGLONG lastHitSentMs = 0;
     ULONGLONG lastModelChangeMs = 0;
     ULONGLONG lastWeaponGiveMs = 0;
@@ -111,6 +125,7 @@ struct RemotePeer {
     float renderPitch = 0.0f;
     float renderRoll = 0.0f;
     float renderYaw = 0.0f;
+    std::vector<PendingRemoteShot> pendingShots;
 };
 
 struct PeerSyncSample {
@@ -162,6 +177,11 @@ public:
     static constexpr size_t kMaxRemotePeers = 32;
     static constexpr ULONGLONG kPeerTimeoutMs = 12000;
     static constexpr float kSpawnRangeMeters = 250.0f;
+    static constexpr int32_t kDamageProbeHealth = 1000;
+
+    static bool IsBotId(const std::string& id) {
+        return id.rfind("scarlett-bot", 0) == 0;
+    }
 
     void OnSyncPacket(const PeerSyncSample& s) {
         if (s.id.empty() || !std::isfinite(s.x) || !std::isfinite(s.y) || !std::isfinite(s.z)) {
@@ -245,6 +265,39 @@ public:
         existing.lastPacketMs = s.nowMs;
     }
 
+    void OnShotPacket(
+        const std::string& peerId,
+        float sx,
+        float sy,
+        float sz,
+        float ex,
+        float ey,
+        float ez,
+        uint32_t wpnHash,
+        ULONGLONG nowMs) {
+        if (peerId.empty() || !IsFinite3(sx, sy, sz) || !IsFinite3(ex, ey, ez)) {
+            return;
+        }
+        std::lock_guard<std::mutex> lock(mu_);
+        auto it = peers_.find(peerId);
+        if (it == peers_.end()) return;
+        RemotePeer& peer = it->second;
+        if (peer.pendingShots.size() >= 4) {
+            peer.pendingShots.erase(peer.pendingShots.begin());
+        }
+        peer.pendingShots.push_back(PendingRemoteShot{sx, sy, sz, ex, ey, ez, wpnHash, nowMs});
+    }
+
+    std::string GetPeerDisplayName(const std::string& peerId) {
+        if (peerId.empty()) return "";
+        std::lock_guard<std::mutex> lock(mu_);
+        auto it = peers_.find(peerId);
+        if (it != peers_.end() && !it->second.displayName.empty()) {
+            return it->second.displayName;
+        }
+        return ResolveDisplayName(peerId, "");
+    }
+
     int32_t GetMaxRemoteWantedLevel(std::string& outSourceName) {
         std::lock_guard<std::mutex> lock(mu_);
         int32_t bestNonBot = 0;
@@ -254,7 +307,7 @@ public:
         for (const auto& kv : peers_) {
             int32_t w = kv.second.wantedLevel;
             if (w <= 0) continue;
-            bool isBot = (kv.first.rfind("scarlett-bot", 0) == 0);
+            bool isBot = IsBotId(kv.first);
             if (!isBot && w > bestNonBot) {
                 bestNonBot = w;
                 bestNonBotName = kv.second.displayName;
@@ -289,7 +342,51 @@ public:
         return false;
     }
 
-    // Executes strictly on the RAGE 9 script thread (inside SEH RunGuarded).
+    // Executes strictly on the RAGE 9 script thread (inside SEH RunGuarded), ~60 Hz.
+    void TickVisualsFast(
+        uintptr_t base,
+        const scarlett::abi::Vec3& localPos,
+        ULONGLONG nowMs,
+        std::vector<scarlett::ui::NametagItem>& outNametags) {
+        outNametags.clear();
+        std::lock_guard<std::mutex> lock(mu_);
+        for (auto& kv : peers_) {
+            RemotePeer& peer = kv.second;
+            if (peer.stage == SpawnStage::DeadRespawnWait) {
+                if (peer.ped.IsValid() && scarlett::abi::DoesEntityExist(base, peer.ped)) {
+                    scarlett::abi::Vec3 cur = scarlett::abi::GetEntityCoords(base, peer.ped, false);
+                    float ldx = cur.x - localPos.x;
+                    float ldy = cur.y - localPos.y;
+                    float ldz = cur.z - localPos.z;
+                    float distToLocal = std::sqrt(ldx * ldx + ldy * ldy + ldz * ldz);
+                    if (distToLocal <= 80.0f) {
+                        float sx = 0.0f;
+                        float sy = 0.0f;
+                        if (scarlett::abi::GetScreenCoordFromWorldCoord(base, cur.x, cur.y, cur.z + 0.7f, sx, sy)) {
+                            outNametags.push_back(scarlett::ui::NametagItem{peer.displayName, sx, sy, distToLocal, 0.0f, true});
+                        }
+                    }
+                }
+                continue;
+            }
+
+            if (peer.stage != SpawnStage::Active || !peer.ped.IsValid()) {
+                continue;
+            }
+            if (!scarlett::abi::DoesEntityExist(base, peer.ped)) {
+                continue;
+            }
+
+            if (peer.seat >= 0 && peer.vehicle.IsValid() && scarlett::abi::DoesEntityExist(base, peer.vehicle)) {
+                UpdateVehicleVisualFast(base, localPos, nowMs, peer, outNametags);
+                continue;
+            }
+
+            UpdateFootVisualFast(base, localPos, nowMs, peer, outNametags);
+        }
+    }
+
+    // Executes strictly on the RAGE 9 script thread (inside SEH RunGuarded), ~30 Hz.
     void Tick(
         uintptr_t base,
         scarlett::abi::NativeHandle localPed,
@@ -298,13 +395,12 @@ public:
         uint64_t fallbackPedModel64,
         ULONGLONG nowMs,
         int32_t pedTaskTypeId,
-        std::vector<scarlett::ui::NametagItem>& outNametags,
         bool pvpAllowed = true,
         scarlett::abi::NativeHandle localVehicle = {},
         uint32_t localVehNetId = 0,
         uint32_t localWeaponHash = 0,
-        bool localShootingOrRecentFire = false) {
-        outNametags.clear();
+        bool localShootingOrRecentFire = false,
+        int32_t localNativeSeat = scarlett::abi::kNativeNoSeat) {
         std::lock_guard<std::mutex> lock(mu_);
 
         for (auto it = peers_.begin(); it != peers_.end();) {
@@ -313,7 +409,7 @@ public:
                 if (peer.blipHandle != 0) {
                     scarlett::abi::RemoveBlip(base, peer.blipHandle);
                 }
-                if (peer.vehicle.IsValid() && !peer.vehicleIsShared) {
+                if (peer.vehicle.IsValid() && !peer.vehicleIsShared && peer.vehicle != localVehicle) {
                     scarlett::abi::SafeDeleteVehicle(base, peer.vehicle);
                 }
                 if (peer.ped.IsValid()) {
@@ -327,7 +423,8 @@ public:
 
             TickSinglePeer(
                 base, localPed, localPos, localPlayerName, fallbackPedModel64, nowMs, pedTaskTypeId,
-                peer, outNametags, pvpAllowed, localVehicle, localVehNetId, localWeaponHash, localShootingOrRecentFire);
+                peer, pvpAllowed, localVehicle, localVehNetId, localWeaponHash, localShootingOrRecentFire,
+                localNativeSeat);
             ++it;
         }
     }
@@ -356,6 +453,55 @@ public:
             }
         }
         return 0;
+    }
+
+    bool FindDriverOccupiedPeerVehicle(const scarlett::abi::NativeHandle& veh, std::string& outPeerName) {
+        if (!veh.IsValid()) return false;
+        std::lock_guard<std::mutex> lock(mu_);
+        for (const auto& kv : peers_) {
+            if (kv.second.vehicle.IsValid() &&
+                kv.second.vehicle == veh &&
+                kv.second.seat == 0 &&
+                kv.second.ped.IsValid()) {
+                outPeerName = kv.second.displayName;
+                return true;
+            }
+        }
+        return false;
+    }
+
+    bool FindNearbyPeerVehicleForPassenger(
+        uintptr_t base,
+        const scarlett::abi::Vec3& localPos,
+        float maxDistMeters,
+        scarlett::abi::NativeHandle& outVeh,
+        std::string& outPeerName,
+        uint32_t& outVehNetId) {
+        outVeh = scarlett::abi::NativeHandle{};
+        outPeerName.clear();
+        outVehNetId = 0;
+        std::lock_guard<std::mutex> lock(mu_);
+        float bestDistSq = maxDistMeters * maxDistMeters;
+        bool found = false;
+        for (const auto& kv : peers_) {
+            const RemotePeer& p = kv.second;
+            if (!p.vehicle.IsValid() || p.seat < 0 || !scarlett::abi::DoesEntityExist(base, p.vehicle)) {
+                continue;
+            }
+            scarlett::abi::Vec3 vp = scarlett::abi::GetEntityCoords(base, p.vehicle, true);
+            float dx = vp.x - localPos.x;
+            float dy = vp.y - localPos.y;
+            float dz = vp.z - localPos.z;
+            float dSq = dx * dx + dy * dy + dz * dz;
+            if (dSq <= bestDistSq) {
+                bestDistSq = dSq;
+                outVeh = p.vehicle;
+                outPeerName = p.displayName;
+                outVehNetId = p.vehNetId;
+                found = true;
+            }
+        }
+        return found;
     }
 
     void DrainOutgoingHits(std::vector<PeerHitOut>& out) {
@@ -400,8 +546,8 @@ public:
         outName = peer.displayName;
         if (peer.ped.IsValid() && scarlett::abi::DoesEntityExist(base, peer.ped)) {
             scarlett::abi::ResurrectPed(base, peer.ped);
-            int32_t hp = (peer.cachedMaxHealth > 0) ? peer.cachedMaxHealth : 200;
-            scarlett::abi::SetEntityHealth(base, peer.ped, hp);
+            scarlett::abi::SetEntityHealth(base, peer.ped, kDamageProbeHealth);
+            peer.lastObservedHp = kDamageProbeHealth;
             scarlett::abi::ClearPedTasksImmediately(base, peer.ped);
             peer.stage = SpawnStage::Active;
             peer.deadSinceMs = 0;
@@ -443,7 +589,7 @@ public:
             row.name = p.displayName;
             row.detail = det;
             row.wantedLevel = p.wantedLevel;
-            row.isBot = (kv.first.rfind("scarlett-bot", 0) == 0);
+            row.isBot = IsBotId(kv.first);
             row.dead = (p.stage == SpawnStage::DeadRespawnWait);
             outRows.push_back(std::move(row));
         }
@@ -456,13 +602,13 @@ public:
         pendingEvents_.clear();
     }
 
-    void CleanupAll(uintptr_t base) {
+    void CleanupAll(uintptr_t base, scarlett::abi::NativeHandle localVehicle = {}) {
         std::lock_guard<std::mutex> lock(mu_);
         for (auto& kv : peers_) {
             if (kv.second.blipHandle != 0) {
                 scarlett::abi::RemoveBlip(base, kv.second.blipHandle);
             }
-            if (kv.second.vehicle.IsValid() && !kv.second.vehicleIsShared) {
+            if (kv.second.vehicle.IsValid() && !kv.second.vehicleIsShared && kv.second.vehicle != localVehicle) {
                 scarlett::abi::SafeDeleteVehicle(base, kv.second.vehicle);
             }
             if (kv.second.ped.IsValid()) {
@@ -483,7 +629,7 @@ public:
 private:
     static std::string ResolveDisplayName(const std::string& peerId, const std::string& incoming) {
         if (!incoming.empty()) return incoming;
-        if (peerId.rfind("scarlett-bot", 0) == 0) return "ScarlettBot";
+        if (IsBotId(peerId)) return "ScarlettBot";
         return (peerId.size() > 14) ? peerId.substr(0, 14) : peerId;
     }
 
@@ -600,6 +746,41 @@ private:
         peer.appliedOutfitHash = peer.pendingOutfitHash;
     }
 
+    static void ProcessPendingShots(uintptr_t base, ULONGLONG nowMs, RemotePeer& peer, const scarlett::abi::Vec3& localPos) {
+        if (peer.pendingShots.empty() || !peer.ped.IsValid()) {
+            peer.pendingShots.clear();
+            return;
+        }
+        scarlett::abi::Vec3 pedPos = scarlett::abi::GetEntityCoords(base, peer.ped, true);
+        float dx = pedPos.x - localPos.x;
+        float dy = pedPos.y - localPos.y;
+        float dz = pedPos.z - localPos.z;
+        if ((dx * dx + dy * dy + dz * dz) > (150.0f * 150.0f)) {
+            peer.pendingShots.clear();
+            return;
+        }
+        scarlett::abi::Vec3 anchor = ResolveNametagAnchor(base, peer, pedPos);
+        for (const PendingRemoteShot& shot : peer.pendingShots) {
+            if (nowMs > shot.rxMs && (nowMs - shot.rxMs) > 600ULL) continue;
+            uint32_t wpn = (shot.weaponHash != 0) ? shot.weaponHash : peer.weaponHash;
+            if (wpn == 0 || wpn == 0xA2719263U) continue;
+            scarlett::abi::Vec3 start{shot.sx, shot.sy, shot.sz, 0.0f};
+            float sdx = start.x - pedPos.x;
+            float sdy = start.y - pedPos.y;
+            float sdz = start.z - pedPos.z;
+            if ((sdx * sdx + sdy * sdy + sdz * sdz) > 6.25f) {
+                start = scarlett::abi::Vec3{anchor.x, anchor.y, anchor.z - 0.15f, 0.0f};
+            }
+            scarlett::abi::Vec3 end{shot.ex, shot.ey, shot.ez, 0.0f};
+            scarlett::abi::ShootSingleBulletBetweenCoordsIgnore(
+                base, start, end, 0, wpn, peer.ped, peer.ped);
+            if (peer.seat < 0) {
+                scarlett::abi::TaskForceShootAtCoord(base, peer.ped, end, 250, 0x5D60E4E0U, true);
+            }
+        }
+        peer.pendingShots.clear();
+    }
+
     scarlett::abi::NativeHandle FindSharedVehicleUnlocked(
         uint32_t vehNetId,
         const std::string& excludeId,
@@ -637,19 +818,205 @@ private:
         return scarlett::abi::Vec3{feet.x, feet.y, feet.z + 1.05f, 0.0f};
     }
 
-    // Phase 5: spawns/streams one vehicle entity per remote peer, seats the ped and
-    // interpolates position/heading with capped dead-reckoning (OneSync-style prediction).
-    bool TickPeerVehicle(
+    void RecordW2sDiagnostics(RemotePeer& peer, bool w2sOk, float sx, float sy, float distToLocal, ULONGLONG nowMs) {
+        if (w2sOk && !peer.loggedW2sOk) {
+            peer.loggedW2sOk = true;
+            char okBuf[192];
+            std::snprintf(
+                okBuf, sizeof(okBuf),
+                "W2S OK for %s: sx=%.3f sy=%.3f dist=%.1fm",
+                peer.displayName.c_str(), sx, sy, distToLocal);
+            pendingLogs_.push_back(okBuf);
+        }
+        if (peer.w2sDiagCount < 2 && (nowMs - peer.lastW2sDiagMs >= 3000)) {
+            peer.lastW2sDiagMs = nowMs;
+            ++peer.w2sDiagCount;
+            char w2sBuf[192];
+            std::snprintf(
+                w2sBuf,
+                sizeof(w2sBuf),
+                "W2S check for %s: ok=%d sx=%.3f sy=%.3f dist=%.1fm",
+                peer.displayName.c_str(),
+                w2sOk ? 1 : 0,
+                sx,
+                sy,
+                distToLocal);
+            pendingLogs_.push_back(w2sBuf);
+        }
+    }
+
+    void UpdateVehicleVisualFast(
+        uintptr_t base,
+        const scarlett::abi::Vec3& localPos,
+        ULONGLONG nowMs,
+        RemotePeer& peer,
+        std::vector<scarlett::ui::NametagItem>& outNametags) {
+        if (peer.vehicleIsShared) {
+            scarlett::abi::Vec3 vehPos = scarlett::abi::GetEntityCoords(base, peer.vehicle, true);
+            peer.renderX = vehPos.x;
+            peer.renderY = vehPos.y;
+            peer.renderZ = vehPos.z;
+            peer.hasRender = true;
+        } else {
+            float age = (std::max)(0.0f, (std::min)(0.18f, static_cast<float>(nowMs - peer.lastPacketMs) / 1000.0f));
+            float targetX = peer.targetX + peer.packetVelX * age;
+            float targetY = peer.targetY + peer.packetVelY * age;
+            float targetZ = peer.targetZ + peer.packetVelZ * age;
+
+            float dt = (peer.lastRenderMs > 0.0f)
+                ? (static_cast<float>(nowMs) - peer.lastRenderMs) / 1000.0f
+                : 0.016f;
+            dt = (std::max)(0.001f, (std::min)(0.10f, dt));
+            peer.lastRenderMs = static_cast<float>(nowMs);
+
+            float gap = std::fabs(targetX - peer.renderX) + std::fabs(targetY - peer.renderY) + std::fabs(targetZ - peer.renderZ);
+            if (!peer.hasRender || gap > 20.0f) {
+                peer.renderX = targetX;
+                peer.renderY = targetY;
+                peer.renderZ = targetZ;
+                peer.renderHdg = peer.targetHeadingRad;
+                peer.renderPitch = peer.rotPitch;
+                peer.renderRoll = peer.rotRoll;
+                peer.renderYaw = peer.rotYaw;
+                peer.hasRender = true;
+            } else {
+                float alpha = 1.0f - std::exp(-dt * 14.0f);
+                peer.renderX += (targetX - peer.renderX) * alpha;
+                peer.renderY += (targetY - peer.renderY) * alpha;
+                peer.renderZ += (targetZ - peer.renderZ) * alpha;
+                float rotAlpha = 1.0f - std::exp(-dt * 16.0f);
+                peer.renderHdg = WrapRadians(peer.renderHdg + WrapRadians(peer.targetHeadingRad - peer.renderHdg) * rotAlpha);
+                peer.renderPitch = WrapRadians(peer.renderPitch + WrapRadians(peer.rotPitch - peer.renderPitch) * rotAlpha);
+                peer.renderRoll = WrapRadians(peer.renderRoll + WrapRadians(peer.rotRoll - peer.renderRoll) * rotAlpha);
+                peer.renderYaw = WrapRadians(peer.renderYaw + WrapRadians(peer.rotYaw - peer.renderYaw) * rotAlpha);
+            }
+
+            float speed = std::sqrt(
+                peer.packetVelX * peer.packetVelX +
+                peer.packetVelY * peer.packetVelY +
+                peer.packetVelZ * peer.packetVelZ);
+            scarlett::abi::Vec3 actualPos = scarlett::abi::GetEntityCoords(base, peer.vehicle, true);
+            float actualErr = std::sqrt(
+                (peer.renderX - actualPos.x) * (peer.renderX - actualPos.x) +
+                (peer.renderY - actualPos.y) * (peer.renderY - actualPos.y) +
+                (peer.renderZ - actualPos.z) * (peer.renderZ - actualPos.z));
+            float posErr = std::sqrt(
+                (peer.renderX - peer.targetX) * (peer.renderX - peer.targetX) +
+                (peer.renderY - peer.targetY) * (peer.renderY - peer.targetY) +
+                (peer.renderZ - peer.targetZ) * (peer.renderZ - peer.targetZ));
+            if (speed > 0.15f || actualErr > 0.25f || posErr > 0.25f) {
+                scarlett::abi::SetEntityCoordsNoOffset(base, peer.vehicle, peer.renderX, peer.renderY, peer.renderZ);
+            }
+            if (peer.hasRot3 && (std::fabs(peer.renderPitch) > 0.02f || std::fabs(peer.renderRoll) > 0.02f || speed > 0.25f)) {
+                scarlett::abi::SetEntityRotation(base, peer.vehicle, peer.renderPitch, peer.renderRoll, peer.renderYaw, 2);
+            } else {
+                float currentHdg = scarlett::abi::GetEntityHeading(base, peer.vehicle);
+                if (std::fabs(WrapRadians(peer.renderHdg - currentHdg)) > 0.01f) {
+                    scarlett::abi::SetEntityHeading(base, peer.vehicle, peer.renderHdg);
+                }
+            }
+            if (speed > 0.25f) {
+                scarlett::abi::SetEntityVelocity(base, peer.vehicle, peer.packetVelX, peer.packetVelY, peer.packetVelZ);
+            }
+        }
+
+        if (peer.blipHandle != 0 && peer.blipIsCoord) {
+            scarlett::abi::SetBlipCoords(base, peer.blipHandle, peer.renderX, peer.renderY, peer.renderZ);
+        }
+
+        float ldx = peer.renderX - localPos.x;
+        float ldy = peer.renderY - localPos.y;
+        float ldz = peer.renderZ - localPos.z;
+        float distToLocal = std::sqrt(ldx * ldx + ldy * ldy + ldz * ldz);
+        if (distToLocal <= 120.0f) {
+            float sx = 0.0f;
+            float sy = 0.0f;
+            float anchorZ = peer.renderZ + (peer.seat == 0 ? 1.6f : 1.5f);
+            bool w2sOk = scarlett::abi::GetScreenCoordFromWorldCoord(
+                base, peer.renderX, peer.renderY, anchorZ, sx, sy);
+            RecordW2sDiagnostics(peer, w2sOk, sx, sy, distToLocal, nowMs);
+            if (w2sOk) {
+                float maxHp = static_cast<float>((std::max)(1, peer.cachedMaxHealth));
+                float hpPct = (std::max)(0.0f, (std::min)(1.0f, static_cast<float>(peer.syncedHealth) / maxHp));
+                outNametags.push_back(scarlett::ui::NametagItem{
+                    peer.displayName, sx, sy, distToLocal, hpPct, false, peer.isShooting, peer.armour});
+            }
+        }
+    }
+
+    void UpdateFootVisualFast(
+        uintptr_t base,
+        const scarlett::abi::Vec3& localPos,
+        ULONGLONG nowMs,
+        RemotePeer& peer,
+        std::vector<scarlett::ui::NametagItem>& outNametags) {
+        scarlett::abi::Vec3 cur = scarlett::abi::GetEntityCoords(base, peer.ped, true);
+        if (peer.blipHandle != 0 && peer.blipIsCoord) {
+            scarlett::abi::SetBlipCoords(base, peer.blipHandle, cur.x, cur.y, cur.z);
+        }
+
+        float age = (std::max)(0.0f, (std::min)(0.15f, static_cast<float>(nowMs - peer.lastPacketMs) / 1000.0f));
+        float predX = peer.targetX + peer.packetVelX * age;
+        float predY = peer.targetY + peer.packetVelY * age;
+        float predZ = peer.targetZ + peer.packetVelZ * (age * 0.5f);
+
+        float dx = predX - cur.x;
+        float dy = predY - cur.y;
+        float dz = predZ - cur.z;
+        float dist2d = std::sqrt(dx * dx + dy * dy);
+        float dist3d = std::sqrt(dx * dx + dy * dy + dz * dz);
+        float speed2d = std::sqrt(peer.packetVelX * peer.packetVelX + peer.packetVelY * peer.packetVelY);
+
+        if (dist3d > 10.0f || std::fabs(dz) > 3.5f) {
+            scarlett::abi::SetEntityCoordsNoOffset(base, peer.ped, predX, predY, predZ);
+            scarlett::abi::SetEntityHeading(base, peer.ped, peer.targetHeadingRad);
+        } else if (dist3d > 1.2f) {
+            float dt = (peer.lastFootNudgeMs > 0)
+                ? (static_cast<float>(nowMs - peer.lastFootNudgeMs) / 1000.0f)
+                : 0.016f;
+            float blend = (std::max)(0.05f, (std::min)(0.35f, dt * 8.0f));
+            scarlett::abi::SetEntityCoordsNoOffset(
+                base, peer.ped, cur.x + dx * blend, cur.y + dy * blend, cur.z + dz * blend);
+            scarlett::abi::SetEntityVelocity(base, peer.ped, peer.packetVelX, peer.packetVelY, peer.packetVelZ);
+        } else if (speed2d < 0.15f && dist2d < 0.8f && dist2d > 0.12f) {
+            scarlett::abi::SetEntityCoordsNoOffset(
+                base, peer.ped, cur.x + (peer.targetX - cur.x) * 0.22f, cur.y + (peer.targetY - cur.y) * 0.22f,
+                cur.z + (peer.targetZ - cur.z) * 0.22f);
+        }
+        peer.lastFootNudgeMs = nowMs;
+
+        float ldx = cur.x - localPos.x;
+        float ldy = cur.y - localPos.y;
+        float ldz = cur.z - localPos.z;
+        float distToLocal = std::sqrt(ldx * ldx + ldy * ldy + ldz * ldz);
+        if (distToLocal <= 80.0f) {
+            scarlett::abi::Vec3 anchor = ResolveNametagAnchor(base, peer, cur);
+            float sx = 0.0f;
+            float sy = 0.0f;
+            bool w2sOk = scarlett::abi::GetScreenCoordFromWorldCoord(
+                base, anchor.x, anchor.y, anchor.z, sx, sy);
+            RecordW2sDiagnostics(peer, w2sOk, sx, sy, distToLocal, nowMs);
+            if (w2sOk) {
+                float maxHp = static_cast<float>((std::max)(1, peer.cachedMaxHealth));
+                float hpPct = (std::max)(0.0f, (std::min)(1.0f, static_cast<float>(peer.syncedHealth) / maxHp));
+                outNametags.push_back(scarlett::ui::NametagItem{
+                    peer.displayName, sx, sy, distToLocal, hpPct, false, peer.isShooting, peer.armour});
+            }
+        }
+    }
+
+    // Handles vehicle lifecycle, driver protection and passenger seating (at 30 Hz).
+    bool EnsurePeerVehicleSpawnedAndSeated(
         uintptr_t base,
         const scarlett::abi::Vec3& localPos,
         ULONGLONG nowMs,
         int32_t pedTaskTypeId,
         RemotePeer& peer,
-        std::vector<scarlett::ui::NametagItem>& outNametags,
         scarlett::abi::NativeHandle localVehicle,
-        uint32_t localVehNetId) {
+        uint32_t localVehNetId,
+        int32_t localNativeSeat) {
         if (peer.seat < 0 || peer.vehModel == 0) {
-            if (peer.vehicle.IsValid() && !peer.vehicleIsShared) {
+            if (peer.vehicle.IsValid() && !peer.vehicleIsShared && peer.vehicle != localVehicle) {
                 scarlett::abi::SafeDeleteVehicle(base, peer.vehicle);
             }
             peer.vehicle = scarlett::abi::NativeHandle{};
@@ -657,11 +1024,11 @@ private:
             peer.vehSpawnTask = 0;
             peer.vehSpawnQueued = false;
             peer.appliedSeat = scarlett::abi::kNoSeat;
+            peer.appliedDriverDoorLock = 0;
             peer.hasRender = false;
             return false;
         }
 
-        // A rejected model stays on foot until the peer switches vehicle model.
         if (peer.vehModelRejectedFor != 0 && peer.vehModelRejectedFor == peer.vehModel) {
             peer.seat = scarlett::abi::kNoSeat;
             peer.hasRender = false;
@@ -670,7 +1037,7 @@ private:
 
         if (peer.vehicleNeedsRespawn) {
             peer.vehicleNeedsRespawn = false;
-            if (peer.vehicle.IsValid() && !peer.vehicleIsShared) {
+            if (peer.vehicle.IsValid() && !peer.vehicleIsShared && peer.vehicle != localVehicle) {
                 scarlett::abi::SafeDeleteVehicle(base, peer.vehicle);
             }
             peer.vehicle = scarlett::abi::NativeHandle{};
@@ -678,6 +1045,7 @@ private:
             peer.vehSpawnTask = 0;
             peer.vehSpawnQueued = false;
             peer.appliedSeat = scarlett::abi::kNoSeat;
+            peer.appliedDriverDoorLock = 0;
             peer.hasRender = false;
         }
 
@@ -687,6 +1055,7 @@ private:
             peer.vehSpawnTask = 0;
             peer.vehSpawnQueued = false;
             peer.appliedSeat = scarlett::abi::kNoSeat;
+            peer.appliedDriverDoorLock = 0;
             peer.hasRender = false;
         }
 
@@ -699,6 +1068,7 @@ private:
                 peer.vehSpawnTask = 0;
                 peer.vehSpawnQueued = false;
                 peer.appliedSeat = scarlett::abi::kNoSeat;
+                peer.appliedDriverDoorLock = 0;
                 peer.hasRender = false;
             }
         }
@@ -772,6 +1142,7 @@ private:
                 peer.vehSpawnTask = 0;
                 peer.vehSpawnQueued = false;
                 peer.appliedSeat = scarlett::abi::kNoSeat;
+                peer.appliedDriverDoorLock = 0;
                 peer.hasRender = false;
                 char okBuf[240];
                 std::snprintf(
@@ -793,9 +1164,27 @@ private:
             return true;
         }
 
-        int32_t nativeSeat = (peer.seat == 0) ? -1 : (peer.seat - 1);
-        bool needsSeat = (peer.appliedSeat != peer.seat);
-        if (!needsSeat && (nowMs - peer.lastSeatApplyMs > 3000)) {
+        // Wire seat 0 = driver (-1), 1 = copilot (0), 2 = rear left (1), etc.
+        int32_t nativeSeat = peer.seat - 1;
+        bool skipSeatWarp = false;
+        if (peer.vehicle == localVehicle && localNativeSeat >= -1 && nativeSeat == localNativeSeat) {
+            int32_t freePass = scarlett::abi::kNativeNoSeat;
+            int32_t maxPass = scarlett::abi::GetVehicleMaxNumberOfPassengers(base, peer.vehicle);
+            for (int32_t s = 0; s < maxPass; ++s) {
+                if (s != localNativeSeat && scarlett::abi::IsVehicleSeatFree(base, peer.vehicle, s)) {
+                    freePass = s;
+                    break;
+                }
+            }
+            if (freePass >= 0) {
+                nativeSeat = freePass;
+            } else {
+                skipSeatWarp = true;
+            }
+        }
+
+        bool needsSeat = !skipSeatWarp && (peer.appliedSeat != peer.seat);
+        if (!needsSeat && !skipSeatWarp && (nowMs - peer.lastSeatApplyMs > 3000)) {
             needsSeat = !scarlett::abi::IsPedInAnyVehicle(base, peer.ped);
         }
         if (needsSeat) {
@@ -804,91 +1193,14 @@ private:
             peer.lastSeatApplyMs = nowMs;
         }
 
-        if (peer.vehicleIsShared) {
-            scarlett::abi::Vec3 vehPos = scarlett::abi::GetEntityCoords(base, peer.vehicle, true);
-            peer.renderX = vehPos.x;
-            peer.renderY = vehPos.y;
-            peer.renderZ = vehPos.z;
-            peer.hasRender = true;
-        } else {
-            float age = (std::max)(0.0f, (std::min)(0.25f, static_cast<float>(nowMs - peer.lastPacketMs) / 1000.0f));
-            float targetX = peer.targetX + peer.packetVelX * age;
-            float targetY = peer.targetY + peer.packetVelY * age;
-            float targetZ = peer.targetZ + peer.packetVelZ * age;
-
-            float dt = (peer.lastRenderMs > 0.0f)
-                ? (static_cast<float>(nowMs) - peer.lastRenderMs) / 1000.0f
-                : 0.05f;
-            dt = (std::max)(0.001f, (std::min)(0.10f, dt));
-            peer.lastRenderMs = static_cast<float>(nowMs);
-
-            float gap = std::fabs(targetX - peer.renderX) + std::fabs(targetY - peer.renderY) + std::fabs(targetZ - peer.renderZ);
-            if (!peer.hasRender || gap > 20.0f) {
-                peer.renderX = targetX;
-                peer.renderY = targetY;
-                peer.renderZ = targetZ;
-                peer.renderHdg = peer.targetHeadingRad;
-                peer.renderPitch = peer.rotPitch;
-                peer.renderRoll = peer.rotRoll;
-                peer.renderYaw = peer.rotYaw;
-                peer.hasRender = true;
-            } else {
-                float alpha = 1.0f - std::exp(-dt * 9.0f);
-                peer.renderX += (targetX - peer.renderX) * alpha;
-                peer.renderY += (targetY - peer.renderY) * alpha;
-                peer.renderZ += (targetZ - peer.renderZ) * alpha;
-                float rotAlpha = 1.0f - std::exp(-dt * 12.0f);
-                float headingDelta = WrapRadians(peer.targetHeadingRad - peer.renderHdg);
-                peer.renderHdg = WrapRadians(peer.renderHdg + headingDelta * rotAlpha);
-                peer.renderPitch += (peer.rotPitch - peer.renderPitch) * rotAlpha;
-                peer.renderRoll += (peer.rotRoll - peer.renderRoll) * rotAlpha;
-                peer.renderYaw += (peer.rotYaw - peer.renderYaw) * rotAlpha;
+        // Protect remote driver's seat & driver door from accidental local carjacking.
+        int32_t wantDoorLock = (!peer.vehicleIsShared && peer.seat == 0 && !(peer.vehicle == localVehicle && localNativeSeat == -1)) ? 2 : 1;
+        if (peer.appliedDriverDoorLock != wantDoorLock) {
+            if (wantDoorLock == 2) {
+                scarlett::abi::SetVehicleExclusiveDriver(base, peer.vehicle, peer.ped, 0);
             }
-
-            float speed = std::sqrt(
-                peer.packetVelX * peer.packetVelX +
-                peer.packetVelY * peer.packetVelY +
-                peer.packetVelZ * peer.packetVelZ);
-            float posErr = std::sqrt(
-                (peer.renderX - peer.targetX) * (peer.renderX - peer.targetX) +
-                (peer.renderY - peer.targetY) * (peer.renderY - peer.targetY) +
-                (peer.renderZ - peer.targetZ) * (peer.renderZ - peer.targetZ));
-            if (speed > 0.20f || posErr > 0.35f) {
-                scarlett::abi::SetEntityCoordsNoOffset(base, peer.vehicle, peer.renderX, peer.renderY, peer.renderZ);
-            }
-            if (peer.hasRot3 && (std::fabs(peer.renderPitch) > 0.5f || std::fabs(peer.renderRoll) > 0.5f || speed > 0.35f)) {
-                scarlett::abi::SetEntityRotation(base, peer.vehicle, peer.renderPitch, peer.renderRoll, peer.renderYaw, 2);
-            } else {
-                float currentHdg = scarlett::abi::GetEntityHeading(base, peer.vehicle);
-                if (std::fabs(WrapRadians(peer.renderHdg - currentHdg)) > 0.01f) {
-                    scarlett::abi::SetEntityHeading(base, peer.vehicle, peer.renderHdg);
-                }
-            }
-            if (speed > 0.35f) {
-                scarlett::abi::SetEntityVelocity(base, peer.vehicle, peer.packetVelX, peer.packetVelY, peer.packetVelZ);
-            }
-        }
-
-        if (peer.blipHandle != 0 && peer.blipIsCoord) {
-            scarlett::abi::SetBlipCoords(base, peer.blipHandle, peer.renderX, peer.renderY, peer.renderZ);
-        }
-
-        float ldx = peer.renderX - localPos.x;
-        float ldy = peer.renderY - localPos.y;
-        float ldz = peer.renderZ - localPos.z;
-        float distToLocal = std::sqrt(ldx * ldx + ldy * ldy + ldz * ldz);
-        if (distToLocal <= 120.0f) {
-            float sx = 0.0f;
-            float sy = 0.0f;
-            float anchorZ = peer.renderZ + (peer.seat == 0 ? 1.6f : 1.5f);
-            bool w2sOk = scarlett::abi::GetScreenCoordFromWorldCoord(
-                base, peer.renderX, peer.renderY, anchorZ, sx, sy);
-            if (w2sOk) {
-                float maxHp = static_cast<float>((std::max)(1, peer.cachedMaxHealth));
-                float hpPct = (std::max)(0.0f, (std::min)(1.0f, static_cast<float>(peer.syncedHealth) / maxHp));
-                outNametags.push_back(scarlett::ui::NametagItem{
-                    peer.displayName, sx, sy, distToLocal, hpPct, false, peer.isShooting, peer.armour});
-            }
+            scarlett::abi::SetVehicleIndividualDoorsLocked(base, peer.vehicle, 0, wantDoorLock);
+            peer.appliedDriverDoorLock = wantDoorLock;
         }
         return true;
     }
@@ -916,7 +1228,8 @@ private:
     static uint64_t PickVerifiedHumanFallback(
         uintptr_t base,
         const std::string& peerId,
-        uint64_t localModel64) {
+        uint64_t localModel64,
+        bool avoidProtagonist) {
         uint64_t h = 1469598103934665603ULL;
         for (unsigned char c : peerId) {
             h ^= c;
@@ -925,41 +1238,38 @@ private:
         size_t startIdx = static_cast<size_t>(h % 3ULL);
         for (size_t i = 0; i < 3; ++i) {
             uint64_t m = kVerifiedHumanModels[(startIdx + i) % 3];
-            if (!IsProtagonistOrLocal(m, localModel64) && scarlett::abi::IsModelInCdImage64(base, m)) {
+            if ((!avoidProtagonist || !IsProtagonistOrLocal(m, localModel64)) &&
+                scarlett::abi::IsModelInCdImage64(base, m)) {
+                return m;
+            }
+        }
+        for (uint64_t m : kVerifiedHumanModels) {
+            if (scarlett::abi::IsModelInCdImage64(base, m)) {
                 return m;
             }
         }
         return 0;
     }
 
-    uint64_t SampleDistinctNearbyPedModel(
-        uintptr_t base,
-        scarlett::abi::NativeHandle localPed,
-        scarlett::abi::Vec3 localPos,
-        uint64_t localModel64) const {
-        static constexpr float kOffsets[12][2] = {
-            {18.0f, 0.0f}, {-18.0f, 0.0f}, {0.0f, 18.0f}, {0.0f, -18.0f},
-            {32.0f, 32.0f}, {-32.0f, 32.0f}, {32.0f, -32.0f}, {-32.0f, -32.0f},
-            {55.0f, 0.0f}, {-55.0f, 0.0f}, {0.0f, 55.0f}, {0.0f, -55.0f},
-        };
-        for (const auto& off : kOffsets) {
-            scarlett::abi::NativeHandle npc{};
-            if (!scarlett::abi::GetClosestPed(base, localPos.x + off[0], localPos.y + off[1], localPos.z, 35.0f, npc)) {
-                continue;
-            }
-            if (!npc.IsValid() || npc == localPed || IsHandleOwnedUnlocked(npc, "")) continue;
-            // Filter out wildlife / iguanas (maxHp <= 50) and protagonist clones.
-            int32_t maxHp = scarlett::abi::GetPedMaxHealth(base, npc);
-            int32_t hp = scarlett::abi::GetEntityHealth(base, npc);
-            if (maxHp < 100 || hp < 80) continue;
-            uint64_t m = scarlett::abi::GetEntityModel(base, npc);
-            if (!IsProtagonistOrLocal(m, localModel64)) return m;
+    void EnsureRemoteRelationshipGroup(uintptr_t base, scarlett::abi::NativeHandle localPed) {
+        if (remoteRelGroup_ == 0) {
+            uint32_t wantHash = scarlett::abi::JoaatLower("SCARLETT_REMOTE_PEERS");
+            uint32_t outGrp = 0;
+            scarlett::abi::AddRelationshipGroup(base, wantHash, outGrp);
+            remoteRelGroup_ = (outGrp != 0) ? outGrp : wantHash;
         }
-        return 0;
+        if (remoteRelGroup_ != 0 && localPed.IsValid()) {
+            uint32_t playerGrp = scarlett::abi::GetPedRelationshipGroupHash(base, localPed);
+            if (playerGrp != 0) {
+                scarlett::abi::SetRelationshipBetweenGroups(base, 3, playerGrp, remoteRelGroup_);
+                scarlett::abi::SetRelationshipBetweenGroups(base, 3, remoteRelGroup_, playerGrp);
+            }
+        }
     }
 
     void BindSpawnedPed(
         uintptr_t base,
+        scarlett::abi::NativeHandle localPed,
         scarlett::abi::NativeHandle candidate,
         const char* viaMethod,
         uint64_t localModel64,
@@ -968,10 +1278,12 @@ private:
         int32_t hp = scarlett::abi::GetEntityHealth(base, candidate);
         int32_t maxHp = scarlett::abi::GetPedMaxHealth(base, candidate);
         uint64_t actualModel = scarlett::abi::GetEntityModel(base, candidate);
+        bool isBot = IsBotId(peer.id);
         bool nonHuman = (peer.requestedModel64 == 0 && maxHp > 0 && maxHp < 100);
-        uint64_t verifiedFb = PickVerifiedHumanFallback(base, peer.id, localModel64);
-        bool clonedSelf = (IsProtagonistOrLocal(actualModel, localModel64) || IsProtagonistOrLocal(peer.activeModel64, localModel64))
-                          && (verifiedFb != 0);
+        uint64_t verifiedFb = PickVerifiedHumanFallback(base, peer.id, localModel64, true);
+        bool clonedSelf = isBot &&
+            (IsProtagonistOrLocal(actualModel, localModel64) || IsProtagonistOrLocal(peer.activeModel64, localModel64)) &&
+            (verifiedFb != 0);
         if (nonHuman || clonedSelf) {
             char rejBuf[256];
             std::snprintf(
@@ -993,14 +1305,21 @@ private:
             return;
         }
 
+        EnsureRemoteRelationshipGroup(base, localPed);
         scarlett::abi::SetEntityAsMissionEntity(base, candidate, true, true);
         scarlett::abi::SetEntityInvincible(base, candidate, false);
         scarlett::abi::SetEntityCanBeDamaged(base, candidate, true);
         scarlett::abi::SetBlockingOfNonTemporaryEvents(base, candidate, true);
+        scarlett::abi::SetPedFleeAttributes(base, candidate, 0, false);
+        scarlett::abi::SetPedDiesWhenInjured(base, candidate, false);
+        if (remoteRelGroup_ != 0) {
+            scarlett::abi::SetPedRelationshipGroupHash(base, candidate, remoteRelGroup_);
+        }
         scarlett::abi::SetEntityHeading(base, candidate, peer.targetHeadingRad);
+        scarlett::abi::SetEntityHealth(base, candidate, kDamageProbeHealth);
 
-        peer.cachedMaxHealth = (maxHp > 0) ? maxHp : ((hp > 0) ? hp : 200);
-        peer.lastObservedHp = (hp > 0) ? hp : peer.cachedMaxHealth;
+        peer.cachedMaxHealth = 200;
+        peer.lastObservedHp = kDamageProbeHealth;
         peer.appliedInvincible = false;
         peer.lastModelChangeMs = nowMs;
         peer.ped = candidate;
@@ -1009,6 +1328,7 @@ private:
         peer.lastTaskMs = 0;
         peer.w2sDiagCount = 0;
         peer.lastW2sDiagMs = 0;
+        peer.loggedW2sOk = false;
         peer.lastTaskTargetX = 0.0f;
         peer.lastTaskTargetY = 0.0f;
         peer.lastTaskTargetZ = 0.0f;
@@ -1024,13 +1344,13 @@ private:
         std::snprintf(
             spawnBuf,
             sizeof(spawnBuf),
-            "Spawned 3D ped for %s (via %s, handle=0x%llX:0x%llX, model=0x%llX, hp=%d/%d, blip=%d)",
+            "Spawned 3D ped for %s (via %s, handle=0x%llX:0x%llX, model=0x%llX, probeHp=%d, realMax=%d, blip=%d)",
             peer.displayName.c_str(),
             viaMethod,
             static_cast<unsigned long long>(candidate.lo),
             static_cast<unsigned long long>(candidate.hi),
             static_cast<unsigned long long>(peer.activeModel64),
-            hp,
+            kDamageProbeHealth,
             peer.cachedMaxHealth,
             peer.blipHandle);
         pendingLogs_.push_back(spawnBuf);
@@ -1045,12 +1365,12 @@ private:
         ULONGLONG nowMs,
         int32_t pedTaskTypeId,
         RemotePeer& peer,
-        std::vector<scarlett::ui::NametagItem>& outNametags,
         bool pvpAllowed,
         scarlett::abi::NativeHandle localVehicle,
         uint32_t localVehNetId,
         uint32_t localWeaponHash,
-        bool localShootingOrRecentFire) {
+        bool localShootingOrRecentFire,
+        int32_t localNativeSeat) {
         if (peer.stage == SpawnStage::Idle) {
             auto logThrottled = [&](const char* msg) {
                 if (nowMs - peer.lastDiagLogMs >= 4000) {
@@ -1089,39 +1409,30 @@ private:
                 return;
             }
 
-            uint64_t reqModel = IsProtagonistOrLocal(peer.requestedModel64, fallbackPedModel64)
-                ? 0ULL
-                : peer.requestedModel64;
-
-            if (reqModel == 0 && IsProtagonistOrLocal(peer.activeModel64, fallbackPedModel64)) {
-                uint64_t chosen = 0;
-                if (!peer.avoidSampling) {
-                    chosen = SampleDistinctNearbyPedModel(base, localPed, localPos, fallbackPedModel64);
-                    if (chosen != 0) {
-                        peer.activeModel64 = chosen;
-                        char mBuf[224];
-                        std::snprintf(
-                            mBuf,
-                            sizeof(mBuf),
-                            "Selected distinct ped model 0x%llX for %s (sampled from nearby NPC)",
-                            static_cast<unsigned long long>(chosen),
-                            peer.displayName.c_str());
-                        pendingLogs_.push_back(mBuf);
-                    }
+            bool isBot = IsBotId(peer.id);
+            uint64_t reqModel = 0;
+            if (!isBot) {
+                if (peer.requestedModel64 != 0 && scarlett::abi::IsModelInCdImage64(base, peer.requestedModel64)) {
+                    reqModel = peer.requestedModel64;
                 }
-                if (chosen == 0) {
-                    uint64_t verifiedFb = PickVerifiedHumanFallback(base, peer.id, fallbackPedModel64);
-                    if (verifiedFb != 0) {
-                        peer.activeModel64 = verifiedFb;
-                        char fBuf[224];
-                        std::snprintf(
-                            fBuf,
-                            sizeof(fBuf),
-                            "Selected verified human fallback model 0x%llX for %s (never cloning protagonist)",
-                            static_cast<unsigned long long>(verifiedFb),
-                            peer.displayName.c_str());
-                        pendingLogs_.push_back(fBuf);
-                    }
+            } else {
+                reqModel = IsProtagonistOrLocal(peer.requestedModel64, fallbackPedModel64)
+                    ? 0ULL
+                    : peer.requestedModel64;
+            }
+
+            if (reqModel == 0 && (peer.activeModel64 == 0 || (isBot && IsProtagonistOrLocal(peer.activeModel64, fallbackPedModel64)))) {
+                uint64_t verifiedFb = PickVerifiedHumanFallback(base, peer.id, fallbackPedModel64, isBot);
+                if (verifiedFb != 0) {
+                    peer.activeModel64 = verifiedFb;
+                    char fBuf[224];
+                    std::snprintf(
+                        fBuf,
+                        sizeof(fBuf),
+                        "Selected verified human model 0x%llX for %s",
+                        static_cast<unsigned long long>(verifiedFb),
+                        peer.displayName.c_str());
+                    pendingLogs_.push_back(fBuf);
                 }
             }
 
@@ -1196,7 +1507,7 @@ private:
                     candidate != localPed &&
                     !IsHandleOwnedUnlocked(candidate, peer.id) &&
                     scarlett::abi::DoesEntityExist(base, candidate)) {
-                    BindSpawnedPed(base, candidate, "Task<Ped>", fallbackPedModel64, nowMs, peer);
+                    BindSpawnedPed(base, localPed, candidate, "Task<Ped>", fallbackPedModel64, nowMs, peer);
                     return;
                 }
             }
@@ -1226,7 +1537,7 @@ private:
                     fb != localPed &&
                     !IsHandleOwnedUnlocked(fb, peer.id) &&
                     scarlett::abi::GetEntityModel(base, fb) == peer.activeModel64) {
-                    BindSpawnedPed(base, fb, "GetClosestPed", fallbackPedModel64, nowMs, peer);
+                    BindSpawnedPed(base, localPed, fb, "GetClosestPed", fallbackPedModel64, nowMs, peer);
                     return;
                 }
             }
@@ -1248,28 +1559,34 @@ private:
         }
 
         if (peer.stage == SpawnStage::DeadRespawnWait) {
-            if (!scarlett::abi::DoesEntityExist(base, peer.ped) || (nowMs - peer.deadSinceMs >= 4000)) {
+            if (!peer.ped.IsValid() || !scarlett::abi::DoesEntityExist(base, peer.ped)) {
                 if (peer.blipHandle != 0) {
                     scarlett::abi::RemoveBlip(base, peer.blipHandle);
                 }
-                if (peer.ped.IsValid()) {
-                    scarlett::abi::SafeDeletePed(base, peer.ped);
-                }
+                peer.ped = scarlett::abi::NativeHandle{};
                 peer.stage = SpawnStage::Idle;
                 peer.nextRetryMs = nowMs + 500;
                 return;
             }
-            scarlett::abi::Vec3 cur = scarlett::abi::GetEntityCoords(base, peer.ped, false);
-            float ldx = cur.x - localPos.x;
-            float ldy = cur.y - localPos.y;
-            float ldz = cur.z - localPos.z;
-            float distToLocal = std::sqrt(ldx * ldx + ldy * ldy + ldz * ldz);
-            if (distToLocal <= 80.0f) {
-                float sx = 0.0f;
-                float sy = 0.0f;
-                if (scarlett::abi::GetScreenCoordFromWorldCoord(base, cur.x, cur.y, cur.z + 0.7f, sx, sy)) {
-                    outNametags.push_back(scarlett::ui::NametagItem{peer.displayName, sx, sy, distToLocal, 0.0f, true});
+            if (peer.syncedHealth > 0) {
+                scarlett::abi::ResurrectPed(base, peer.ped);
+                scarlett::abi::SetEntityHealth(base, peer.ped, kDamageProbeHealth);
+                scarlett::abi::SetEntityCanBeDamaged(base, peer.ped, pvpAllowed);
+                scarlett::abi::ClearPedTasksImmediately(base, peer.ped);
+                peer.lastObservedHp = kDamageProbeHealth;
+                peer.deadSinceMs = 0;
+                peer.stage = SpawnStage::Active;
+                pendingLogs_.push_back("Remote peer respawned/revived (authoritative HP > 0): " + peer.displayName);
+                return;
+            }
+            scarlett::abi::SetEntityHealth(base, peer.ped, 0);
+            if (nowMs - peer.deadSinceMs >= 12000) {
+                if (peer.blipHandle != 0) {
+                    scarlett::abi::RemoveBlip(base, peer.blipHandle);
                 }
+                scarlett::abi::SafeDeletePed(base, peer.ped);
+                peer.stage = SpawnStage::Idle;
+                peer.nextRetryMs = nowMs + 500;
             }
             return;
         }
@@ -1279,7 +1596,7 @@ private:
             if (peer.blipHandle != 0) {
                 scarlett::abi::RemoveBlip(base, peer.blipHandle);
             }
-            if (peer.vehicle.IsValid() && !peer.vehicleIsShared) {
+            if (peer.vehicle.IsValid() && !peer.vehicleIsShared && peer.vehicle != localVehicle) {
                 scarlett::abi::SafeDeleteVehicle(base, peer.vehicle);
             }
             peer.ped = scarlett::abi::NativeHandle{};
@@ -1287,30 +1604,28 @@ private:
             peer.vehicleIsShared = false;
             peer.givenWeaponHash = 0;
             peer.appliedWeaponHash = 0;
+            peer.appliedDriverDoorLock = 0;
             peer.hasRender = false;
             peer.stage = SpawnStage::Idle;
             peer.nextRetryMs = nowMs + 1000;
             return;
         }
 
-        int32_t hp = scarlett::abi::GetEntityHealth(base, peer.ped);
-        if (peer.syncedHealth <= 0 || scarlett::abi::IsPedDeadOrDying(base, peer.ped) || hp <= 0) {
-            if (hp > 0 && peer.syncedHealth <= 0) {
-                scarlett::abi::SetEntityHealth(base, peer.ped, 0);
-            }
+        // Only enter DeadRespawnWait when the remote victim authoritatively reports syncedHealth <= 0.
+        if (peer.syncedHealth <= 0) {
+            scarlett::abi::SetEntityHealth(base, peer.ped, 0);
             peer.stage = SpawnStage::DeadRespawnWait;
             peer.deadSinceMs = nowMs;
             peer.lastObservedHp = 0;
-            std::string killer = localPlayerName.empty() ? scarlett::i18n::Tr("Player", "Jugador") : localPlayerName;
-            pendingEvents_.push_back(PeerEvent{"kill", killer + "|" + peer.displayName, true});
-            pendingLogs_.push_back("Remote peer killed: " + peer.displayName + " (respawning in 4s)");
-            if (peer.vehicle.IsValid() && !peer.vehicleIsShared) {
+            pendingLogs_.push_back("Remote peer downed (authoritative syncedHealth<=0): " + peer.displayName);
+            if (peer.vehicle.IsValid() && !peer.vehicleIsShared && peer.vehicle != localVehicle) {
                 scarlett::abi::SafeDeleteVehicle(base, peer.vehicle);
             }
             peer.vehicle = scarlett::abi::NativeHandle{};
             peer.vehicleIsShared = false;
             peer.givenWeaponHash = 0;
             peer.appliedWeaponHash = 0;
+            peer.appliedDriverDoorLock = 0;
             peer.hasRender = false;
             return;
         }
@@ -1322,19 +1637,24 @@ private:
             peer.appliedInvincible = wantInvincible;
         }
 
-        // Live character morph sync: if peer switched ped model on another client, respawn cleanly with the new model.
+        // Live character morph sync: allow real players to mirror Jason/Lucia/custom models directly.
+        bool isBot = IsBotId(peer.id);
+        bool canSyncModel = (!isBot || !IsProtagonistOrLocal(peer.requestedModel64, fallbackPedModel64));
         if (peer.requestedModel64 != 0 &&
             peer.requestedModel64 != peer.activeModel64 &&
-            !IsProtagonistOrLocal(peer.requestedModel64, fallbackPedModel64) &&
+            canSyncModel &&
             (nowMs - peer.lastModelChangeMs >= 2500) &&
             scarlett::abi::IsModelInCdImage64(base, peer.requestedModel64)) {
             if (peer.blipHandle != 0) scarlett::abi::RemoveBlip(base, peer.blipHandle);
-            if (peer.vehicle.IsValid() && !peer.vehicleIsShared) scarlett::abi::SafeDeleteVehicle(base, peer.vehicle);
+            if (peer.vehicle.IsValid() && !peer.vehicleIsShared && peer.vehicle != localVehicle) {
+                scarlett::abi::SafeDeleteVehicle(base, peer.vehicle);
+            }
             scarlett::abi::SafeDeletePed(base, peer.ped);
             peer.vehicle = scarlett::abi::NativeHandle{};
             peer.vehicleIsShared = false;
             peer.givenWeaponHash = 0;
             peer.appliedWeaponHash = 0;
+            peer.appliedDriverDoorLock = 0;
             peer.activeModel64 = peer.requestedModel64;
             peer.lastModelChangeMs = nowMs;
             peer.stage = SpawnStage::Idle;
@@ -1343,110 +1663,74 @@ private:
             return;
         }
 
-        // Combat damage detection & authoritative health reconciliation
+        int32_t hp = scarlett::abi::GetEntityHealth(base, peer.ped);
+        if (scarlett::abi::IsPedDeadOrDying(base, peer.ped) || hp <= 0) {
+            scarlett::abi::ResurrectPed(base, peer.ped);
+            scarlett::abi::SetEntityHealth(base, peer.ped, kDamageProbeHealth);
+            hp = kDamageProbeHealth;
+            peer.lastObservedHp = kDamageProbeHealth;
+        }
+
+        // Combat damage probe: never kill the remote ped locally; send HIT and replenish probe HP.
         scarlett::abi::Vec3 pedCheckPos = scarlett::abi::GetEntityCoords(base, peer.ped, true);
         float cdx = pedCheckPos.x - localPos.x;
         float cdy = pedCheckPos.y - localPos.y;
         float cdz = pedCheckPos.z - localPos.z;
         float combatDist = std::sqrt(cdx * cdx + cdy * cdy + cdz * cdz);
         if (pvpAllowed && peer.lastObservedHp > 0 && hp < peer.lastObservedHp && combatDist <= 250.0f) {
-            if (localShootingOrRecentFire || combatDist <= 4.5f || localWeaponHash != 0) {
+            if (localShootingOrRecentFire || combatDist <= 3.5f) {
                 int32_t dmg = (std::max)(1, (std::min)(200, peer.lastObservedHp - hp));
                 pendingHits_.push_back(PeerHitOut{peer.id, localWeaponHash, dmg});
                 peer.lastHitSentMs = nowMs;
             }
-        } else if ((!pvpAllowed || (nowMs - peer.lastHitSentMs >= 1200)) &&
-                   peer.syncedHealth > 0 &&
-                   std::abs(peer.syncedHealth - hp) > 10 &&
-                   peer.syncedHealth <= peer.cachedMaxHealth + 200) {
-            scarlett::abi::SetEntityHealth(base, peer.ped, peer.syncedHealth);
-            hp = peer.syncedHealth;
+            scarlett::abi::SetEntityHealth(base, peer.ped, kDamageProbeHealth);
+            peer.lastObservedHp = kDamageProbeHealth;
+        } else if (hp != kDamageProbeHealth) {
+            scarlett::abi::SetEntityHealth(base, peer.ped, kDamageProbeHealth);
+            peer.lastObservedHp = kDamageProbeHealth;
+        } else {
+            peer.lastObservedHp = hp;
         }
-        peer.lastObservedHp = hp;
 
         ApplyPeerWeapon(base, pedTaskTypeId, nowMs, peer);
         ApplyPeerOutfit(base, peer);
+        ProcessPendingShots(base, nowMs, peer, localPos);
 
         if (peer.seat >= 0 && peer.vehModel != 0) {
-            if (TickPeerVehicle(base, localPos, nowMs, pedTaskTypeId, peer, outNametags, localVehicle, localVehNetId)) {
+            if (EnsurePeerVehicleSpawnedAndSeated(
+                    base, localPos, nowMs, pedTaskTypeId, peer, localVehicle, localVehNetId, localNativeSeat)) {
                 return;
             }
         }
 
         if (peer.vehicle.IsValid()) {
-            if (!peer.vehicleIsShared) {
+            if (!peer.vehicleIsShared && peer.vehicle != localVehicle) {
                 scarlett::abi::SafeDeleteVehicle(base, peer.vehicle);
             }
             peer.vehicle = scarlett::abi::NativeHandle{};
             peer.vehicleIsShared = false;
             peer.hasRender = false;
             peer.appliedSeat = scarlett::abi::kNoSeat;
+            peer.appliedDriverDoorLock = 0;
         }
 
         scarlett::abi::Vec3 cur = scarlett::abi::GetEntityCoords(base, peer.ped, true);
-        if (peer.blipHandle != 0 && peer.blipIsCoord) {
-            scarlett::abi::SetBlipCoords(base, peer.blipHandle, cur.x, cur.y, cur.z);
-        }
-        float ldx = cur.x - localPos.x;
-        float ldy = cur.y - localPos.y;
-        float ldz = cur.z - localPos.z;
-        float distToLocal = std::sqrt(ldx * ldx + ldy * ldy + ldz * ldz);
-        if (distToLocal <= 80.0f) {
-            scarlett::abi::Vec3 anchor = ResolveNametagAnchor(base, peer, cur);
-            float sx = 0.0f;
-            float sy = 0.0f;
-            bool w2sOk = scarlett::abi::GetScreenCoordFromWorldCoord(
-                base, anchor.x, anchor.y, anchor.z, sx, sy);
-            if (peer.w2sDiagCount < 2 && (nowMs - peer.lastW2sDiagMs >= 3000)) {
-                peer.lastW2sDiagMs = nowMs;
-                ++peer.w2sDiagCount;
-                char w2sBuf[192];
-                std::snprintf(
-                    w2sBuf,
-                    sizeof(w2sBuf),
-                    "W2S check for %s: ok=%d sx=%.3f sy=%.3f dist=%.1fm",
-                    peer.displayName.c_str(),
-                    w2sOk ? 1 : 0,
-                    sx,
-                    sy,
-                    distToLocal);
-                pendingLogs_.push_back(w2sBuf);
-            }
-            if (w2sOk) {
-                float maxHp = static_cast<float>((std::max)(1, peer.cachedMaxHealth));
-                float hpPct = (std::max)(0.0f, (std::min)(1.0f, static_cast<float>(hp) / maxHp));
-                outNametags.push_back(scarlett::ui::NametagItem{
-                    peer.displayName, sx, sy, distToLocal, hpPct, false, peer.isShooting, peer.armour});
-            }
-        }
-
         float dx = peer.targetX - cur.x;
         float dy = peer.targetY - cur.y;
-        float dz = peer.targetZ - cur.z;
         float dist2d = std::sqrt(dx * dx + dy * dy);
-        float dist3d = std::sqrt(dx * dx + dy * dy + dz * dz);
-
-        if (dist3d > 15.0f || std::fabs(dz) > 5.0f) {
-            scarlett::abi::SetEntityCoordsNoOffset(base, peer.ped, peer.targetX, peer.targetY, peer.targetZ);
-            scarlett::abi::SetEntityHeading(base, peer.ped, peer.targetHeadingRad);
-            peer.lastTaskMs = nowMs;
-            peer.lastTaskTargetX = peer.targetX;
-            peer.lastTaskTargetY = peer.targetY;
-            peer.lastTaskTargetZ = peer.targetZ;
-            return;
-        }
-
-        if (dist2d >= 0.45f) {
-            float goalX = peer.targetX + peer.packetVelX * 0.30f;
-            float goalY = peer.targetY + peer.packetVelY * 0.30f;
+        if (dist2d >= 0.25f) {
+            float goalX = peer.targetX + peer.packetVelX * 0.22f;
+            float goalY = peer.targetY + peer.packetVelY * 0.22f;
             float goalZ = peer.targetZ;
             float tdx = goalX - peer.lastTaskTargetX;
             float tdy = goalY - peer.lastTaskTargetY;
             float targetMoved = std::sqrt(tdx * tdx + tdy * tdy);
-            if (targetMoved >= 0.85f || (nowMs - peer.lastTaskMs >= 900)) {
-                float speed = (dist2d < 1.8f) ? 1.0f : ((dist2d < 4.5f) ? 1.85f : 2.8f);
+            if (targetMoved >= 0.35f || (nowMs - peer.lastTaskMs >= 250)) {
+                float speed2d = std::sqrt(peer.packetVelX * peer.packetVelX + peer.packetVelY * peer.packetVelY);
+                float moveBlend = (std::max)(0.9f, (std::min)(3.0f, speed2d / 2.4f));
+                if (dist2d > 3.5f && moveBlend < 2.2f) moveBlend = 2.2f;
                 scarlett::abi::TaskGoStraightToCoord(
-                    base, peer.ped, goalX, goalY, goalZ, speed, 3000, peer.targetHeadingRad);
+                    base, peer.ped, goalX, goalY, goalZ, moveBlend, 1500, peer.targetHeadingRad);
                 peer.lastTaskMs = nowMs;
                 peer.lastTaskTargetX = goalX;
                 peer.lastTaskTargetY = goalY;
@@ -1454,9 +1738,8 @@ private:
             }
         } else {
             float curHdg = scarlett::abi::GetEntityHeading(base, peer.ped);
-            float diff = std::fabs(peer.targetHeadingRad - curHdg);
-            if (diff > 3.14159265f) diff = 6.2831853f - diff;
-            if (diff > 0.15f) {
+            float diff = std::fabs(WrapRadians(peer.targetHeadingRad - curHdg));
+            if (diff > 0.12f) {
                 scarlett::abi::SetEntityHeading(base, peer.ped, peer.targetHeadingRad);
             }
         }
@@ -1467,6 +1750,7 @@ private:
     std::vector<std::string> pendingLogs_;
     std::vector<PeerEvent> pendingEvents_;
     std::vector<PeerHitOut> pendingHits_;
+    uint32_t remoteRelGroup_ = 0;
 };
 
 }  // namespace scarlett::peers
