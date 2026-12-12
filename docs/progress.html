@@ -172,7 +172,7 @@
     </section>
 
     <footer>
-      <span>Actualizado automáticamente con cada tanda · Última revisión: v1.11.0 / ScarlettNet v2.14.0 · Server v1.10.0 · Backend v0.3.0 (2026-12-12)</span>
+      <span>Actualizado automáticamente con cada tanda · Última revisión: v1.13.0 / ScarlettNet v2.16.0 · Server v1.12.0 · Backend v0.3.0 (2026-12-12)</span>
       <span>Archivo local: <code>docs/progress.html</code></span>
     </footer>
   </div>
@@ -506,21 +506,34 @@
       },
       {
         id: 26,
-        status: "planned",
-        badge: "Planificada",
-        version: "v1.13.0 · Server v1.12.0",
-        title: "Tanda 26 · Blindaje Anti-Tamper Avanzado (HMAC + UDP Anti-Cheat)",
+        status: "done",
+        badge: "Completada",
+        version: "v1.13.0 · Net v2.16.0 · Server v1.12.0",
+        title: "Tanda 26 · Fix Aura Muerte Instantánea, God Mode, TP Global y Fluidez 60 Hz",
         tasks: [
-          { done: false, text: "Tokens HMAC por sesión y firma criptográfica de peticiones de tienda/economía (/api/economy/*)" },
-          { done: false, text: "Validación física de límites de velocidad/posición (anti-TP) y comprobaciones anti-godmode directamente en el relay UDP" }
+          { done: true, text: "Sonda de daño calibrada (SetPedMaxHealth + lectura real probeBaselineHp + gracia 800 ms + HasEntityBeenDamagedByEntity + IsPedInMeleeCombat) eliminando kills falsos a <3,5 m" },
+          { done: true, text: "Escudo real de God Mode en ScarlettNet.cpp (ignora HIT: y bloquea fallback SetEntityHealth) + reaplicación al cambiar de ped" },
+          { done: true, text: "Separación de colas juego vs launcher (&consumer=launcher + PollForLauncher), dispersión ±2 m en TP Global y suelo Z=3,6 en Aeropuerto" },
+          { done: true, text: "TrySubmitPendingSpawnsOnMatchingProgram sin esperas de 60-90 s y suavizado continuo 60 Hz a pie con marcha 25 m + ClearPedTasks" }
         ]
       },
       {
         id: 27,
         status: "planned",
         badge: "Planificada",
+        version: "v1.14.0 · Server v1.13.0",
+        title: "Tanda 27 · Blindaje Anti-Tamper Avanzado (HMAC + UDP Anti-Cheat)",
+        tasks: [
+          { done: false, text: "Tokens HMAC por sesión y firma criptográfica de peticiones de tienda/economía (/api/economy/*)" },
+          { done: false, text: "Validación física de límites de velocidad/posición (anti-TP) y comprobaciones anti-godmode directamente en el relay UDP" }
+        ]
+      },
+      {
+        id: 28,
+        status: "planned",
+        badge: "Planificada",
         version: "Backend v0.4.0+",
-        title: "Tanda 26 · Expansión de ScarlettBackend Hub (Auth Global, Banlist, Updates y Telemetría GPU)",
+        title: "Tanda 28 · Expansión de ScarlettBackend Hub (Auth Global, Banlist, Updates y Telemetría GPU)",
         tasks: [
           { done: false, text: "Identidad global entre servidores (Cross-Server Profile / Auth firmada por el Hub estilo CFX/Social Club) para evitar suplantación de PlayerId" },
           { done: false, text: "Banlist global compartida (Cheater/Griefer feed) consultable opcionalmente por cada ScarlettServer" },

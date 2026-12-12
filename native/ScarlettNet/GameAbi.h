@@ -80,8 +80,13 @@ constexpr uintptr_t kNatCreatePedOutfit      = 0x04BC8DC0ULL; // 13 cells -> u64
 constexpr uintptr_t kNatGetClosestPed        = 0x04BCA8C0ULL; // 10 cells -> b
 constexpr uintptr_t kNatDeletePed            = 0x04BC9280ULL; // h* ->
 constexpr uintptr_t kNatClearPedTasksImmed   = 0x044BD5C0ULL; // h, b, b ->
+constexpr uintptr_t kNatClearPedTasks        = 0x044BD630ULL; // h, b ->
 constexpr uintptr_t kNatResurrectPed         = 0x04BD5550ULL; // h -> (2 cells)
 constexpr uintptr_t kNatGetPedMaxHealth      = 0x04BCD2C0ULL; // h -> i32
+constexpr uintptr_t kNatSetPedMaxHealth      = 0x04BD9830ULL; // h, i32 ->
+constexpr uintptr_t kNatHasDamagedByEntity   = 0x03C0D1A0ULL; // h, h, b, b -> b (6 cells)
+constexpr uintptr_t kNatClearLastDamageEnt   = 0x03C063A0ULL; // h -> (2 cells)
+constexpr uintptr_t kNatIsPedInMeleeCombat   = 0x04BD0AF0ULL; // h -> b (2 cells)
 constexpr uintptr_t kNatGetPedMoney          = 0x04BCD440ULL; // h -> u32
 constexpr uintptr_t kNatIsPedDeadOrDying     = 0x04BD0030ULL; // h, b -> b
 constexpr uintptr_t kNatIsPedShooting        = 0x04BD1930ULL; // h -> b (2 cells)
@@ -923,6 +928,50 @@ inline int32_t GetPedMaxHealth(uintptr_t base, NativeHandle h) {
     return static_cast<int32_t>(ret[0] & 0xFFFFFFFFULL);
 }
 
+inline void SetPedMaxHealth(uintptr_t base, NativeHandle ped, int32_t value) {
+    if (!base || !ped.IsValid() || value <= 0) return;
+    uint64_t args[3] = {
+        ped.lo,
+        ped.hi,
+        static_cast<uint64_t>(static_cast<uint32_t>(value)),
+    };
+    InvokeNative(base, kNatSetPedMaxHealth, args, 3, nullptr);
+}
+
+inline bool HasEntityBeenDamagedByEntity(
+    uintptr_t base,
+    NativeHandle entity,
+    NativeHandle damager,
+    bool p2 = true,
+    bool p3 = true) {
+    if (!base || !entity.IsValid() || !damager.IsValid()) return false;
+    uint64_t args[6] = {
+        entity.lo,
+        entity.hi,
+        damager.lo,
+        damager.hi,
+        p2 ? 1ULL : 0ULL,
+        p3 ? 1ULL : 0ULL,
+    };
+    uint64_t ret[4]{};
+    InvokeNative(base, kNatHasDamagedByEntity, args, 6, ret);
+    return (ret[0] & 0xFFFFFFFFULL) != 0;
+}
+
+inline void ClearEntityLastDamageEntity(uintptr_t base, NativeHandle entity) {
+    if (!base || !entity.IsValid()) return;
+    uint64_t args[2] = {entity.lo, entity.hi};
+    InvokeNative(base, kNatClearLastDamageEnt, args, 2, nullptr);
+}
+
+inline bool IsPedInMeleeCombat(uintptr_t base, NativeHandle ped) {
+    if (!base || !ped.IsValid()) return false;
+    uint64_t args[2] = {ped.lo, ped.hi};
+    uint64_t ret[4]{};
+    InvokeNative(base, kNatIsPedInMeleeCombat, args, 2, ret);
+    return (ret[0] & 0xFFFFFFFFULL) != 0;
+}
+
 inline bool IsPedDeadOrDying(uintptr_t base, NativeHandle h) {
     if (!h.IsValid()) return true;
     uint64_t args[3] = {h.lo, h.hi, 1ULL};
@@ -1542,6 +1591,16 @@ inline void ClearPedTasksImmediately(uintptr_t base, NativeHandle ped, bool p1 =
         p2 ? 1ULL : 0ULL,
     };
     InvokeNative(base, kNatClearPedTasksImmed, args, 4, nullptr);
+}
+
+inline void ClearPedTasks(uintptr_t base, NativeHandle ped, bool p1 = false) {
+    if (!base || !ped.IsValid()) return;
+    uint64_t args[3] = {
+        ped.lo,
+        ped.hi,
+        p1 ? 1ULL : 0ULL,
+    };
+    InvokeNative(base, kNatClearPedTasks, args, 3, nullptr);
 }
 
 inline void ResurrectPed(uintptr_t base, NativeHandle ped) {

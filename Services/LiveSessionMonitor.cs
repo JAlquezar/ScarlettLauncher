@@ -63,7 +63,7 @@ public sealed class LiveSessionMonitor : IDisposable
             try
             {
                 await Task.Delay(TimeSpan.FromSeconds(2), ct);
-                string url = $"{ServerUrl}/api/commands/poll?token={Uri.EscapeDataString(SessionToken)}";
+                string url = $"{ServerUrl}/api/commands/poll?token={Uri.EscapeDataString(SessionToken)}&consumer=launcher";
                 using HttpResponseMessage res = await Http.GetAsync(url, ct);
                 string body = await res.Content.ReadAsStringAsync(ct);
 

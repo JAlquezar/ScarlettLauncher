@@ -188,6 +188,7 @@ std::atomic<ULONGLONG> g_gameplayStableSinceMs{0};
 std::atomic<ULONGLONG> g_lastMatchingProgMs{0};
 std::atomic<ULONGLONG> g_lastWantedSyncMs{0};
 std::atomic<bool> g_neverWanted{false};
+std::atomic<bool> g_godMode{false};
 std::atomic<ULONGLONG> g_clearWantedGraceUntilMs{0};
 std::atomic<bool> g_wasWantedSuppressed{false};
 std::atomic<bool> g_controlsLocked{false};
@@ -242,6 +243,7 @@ std::atomic<uint32_t> g_localVehNetCounter{0};
 uint32_t g_localVehNetId = 0;
 uint64_t g_lastLocalVehLo = 0;
 uint64_t g_lastLocalVehHi = 0;
+uint64_t g_lastGodPedLo = 0;
 ULONGLONG g_lastLocalFireMs = 0;
 
 std::wstring GetModuleDirectory() {
@@ -1250,6 +1252,8 @@ void ExecuteAdminCommandsOnTick(
                 break;
             }
             case CmdKind::GodMode: {
+                g_godMode.store(cmd.flagVal);
+                g_lastGodPedLo = ped.lo;
                 scarlett::abi::SetEntityInvincible(base, ped, cmd.flagVal);
                 tickLogs.push_back(cmd.flagVal ? "God Mode ON" : "God Mode OFF");
                 g_nametagOverlay.ShowToast(cmd.flagVal
@@ -1414,7 +1418,8 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
 
         const bool urgentAsyncPending =
             (g_pendingMorph.phase == PlayerMorphPhase::RequestingModel) ||
-            (g_activeSpawn.active && g_activeSpawn.asyncTaskPtr == 0);
+            (g_activeSpawn.active && g_activeSpawn.asyncTaskPtr == 0) ||
+            g_remotePeers.HasPendingAsyncWork();
         const ULONGLONG staleProgMs = urgentAsyncPending ? 400ULL : 1500ULL;
         const bool needInitial = (g_pedTaskTypeId.load() < 0);
         const bool progSwitchedLongAgo =
@@ -1463,6 +1468,13 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
     if (g_gameplayReady.load() && curProgAddr != 0 && curProgAddr == cachedPedTaskProg && cachedPedTaskId >= 0) {
         std::vector<std::string> fastLogs;
         TrySubmitPendingAsyncOnMatchingProgram(base, cachedPedTaskId, now, fastLogs);
+        scarlett::abi::NativeHandle fastPed = scarlett::abi::GetLocalPlayerPed(base);
+        if (fastPed.IsValid()) {
+            scarlett::abi::Vec3 fastPos = scarlett::abi::GetEntityCoords(base, fastPed, true);
+            uint64_t fastModel = scarlett::abi::GetEntityModel(base, fastPed);
+            g_remotePeers.TrySubmitPendingSpawnsOnMatchingProgram(
+                base, fastPed, fastPos, fastModel, now, cachedPedTaskId);
+        }
         if (!fastLogs.empty()) {
             std::unique_lock<std::mutex> lock(g_stateMutex, std::try_to_lock);
             if (lock.owns_lock()) {
@@ -1574,9 +1586,9 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
             std::lock_guard<std::mutex> lock(g_stateMutex);
             srvName = g_cachedServerName;
         }
-        std::string connectedPrefix = scarlett::i18n::Tr("ScarlettNet v2.15.0 connected", "ScarlettNet v2.15.0 conectado");
+        std::string connectedPrefix = scarlett::i18n::Tr("ScarlettNet v2.16.0 connected", "ScarlettNet v2.16.0 conectado");
         g_nametagOverlay.ShowToast(
-            srvName.empty() ? connectedPrefix : ("ScarlettNet v2.15.0 -> " + srvName),
+            srvName.empty() ? connectedPrefix : ("ScarlettNet v2.16.0 -> " + srvName),
             4500);
         g_nametagOverlay.PushEvent(
             scarlett::ui::EventKind::Info,
@@ -1591,6 +1603,11 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
 
     scarlett::abi::NativeHandle ped = scarlett::abi::GetLocalPlayerPed(base);
     if (!ped.IsValid()) return;
+
+    if (g_godMode.load() && ped.lo != g_lastGodPedLo) {
+        scarlett::abi::SetEntityInvincible(base, ped, true);
+        g_lastGodPedLo = ped.lo;
+    }
 
     if (g_pendingCashRestore.exchange(false)) {
         int32_t targetCash = g_restoreCashValue.load();
@@ -1638,6 +1655,9 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
             g_nametagOverlay.ShowToast(msg, 3500);
             g_nametagOverlay.PushEvent(scarlett::ui::EventKind::Info, msg);
         } else if (ca.damage > 0) {
+            if (g_godMode.load()) {
+                continue;
+            }
             std::string atkName = ca.peerName.empty() ? g_remotePeers.GetPeerDisplayName(ca.attackerId) : ca.peerName;
             if (atkName.empty()) atkName = ca.attackerId;
             {
@@ -1645,17 +1665,19 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
                 g_lastAttackerName = atkName;
                 g_lastAttackerMs = now;
             }
+            bool isUnarmed = (ca.weaponHash == 0 || ca.weaponHash == 0xA2719263U || ca.weaponHash == 0x5595784FU);
+            int32_t safeDmg = (std::min)(ca.damage, isUnarmed ? 35 : 150);
             int32_t prevHp = scarlett::abi::GetEntityHealth(base, ped);
             int32_t prevArm = scarlett::abi::GetPedArmour(base, ped);
             scarlett::abi::NativeHandle attPed = g_remotePeers.FindPeerPedById(ca.attackerId);
-            scarlett::abi::ApplyDamageToPed(base, ped, ca.damage, attPed, ca.weaponHash);
+            scarlett::abi::ApplyDamageToPed(base, ped, safeDmg, attPed, ca.weaponHash);
             int32_t afterHp = scarlett::abi::GetEntityHealth(base, ped);
             int32_t afterArm = scarlett::abi::GetPedArmour(base, ped);
-            if (afterHp == prevHp && afterArm == prevArm) {
-                int32_t nextHp = (std::max)(0, prevHp - ca.damage);
+            if (!g_godMode.load() && prevHp > 0 && afterHp == prevHp && afterArm == prevArm) {
+                int32_t nextHp = (std::max)(0, prevHp - safeDmg);
                 scarlett::abi::SetEntityHealth(base, ped, nextHp);
             }
-            g_nametagOverlay.ShowDamageFlash(ca.damage, atkName);
+            g_nametagOverlay.ShowDamageFlash(safeDmg, atkName);
         }
     }
 
@@ -2807,7 +2829,7 @@ DWORD WINAPI UdpSyncThread(LPVOID) {
             }
         }
 
-        if (now - lastSyncSendMs >= 33) {
+        if (now - lastSyncSendMs >= 30) {
             lastSyncSendMs = now;
             LocalSnapshot snap{};
             std::string chosenModelStr;
@@ -2846,7 +2868,7 @@ DWORD WINAPI UdpSyncThread(LPVOID) {
         }
 
         DrainUdpInbox(udpSock, modDir);
-        Sleep(16);
+        Sleep(8);
     }
 
     if (udpSock != INVALID_SOCKET) closesocket(udpSock);
@@ -2857,7 +2879,7 @@ DWORD WINAPI UdpSyncThread(LPVOID) {
 DWORD WINAPI WorkerThread(LPVOID) {
     std::wstring modDir = ResolveModsDirectory();
     scarlett::input::Install();
-    LogLine(modDir, "ScarlettNet.asi v2.15.0 loaded (dedicated 60Hz UDP thread, passenger car guard, authoritative PvP, tracer sync, real player models)");
+    LogLine(modDir, "ScarlettNet.asi v2.16.0 loaded (safe damage probe, God Mode guard, fast matching-program spawn, 60Hz foot interp, launcher poll fix)");
     {
         std::string selfCheckDetail;
         SelfCheckSyncWire(selfCheckDetail);
@@ -3165,7 +3187,7 @@ DWORD WINAPI WorkerThread(LPVOID) {
                 }
             }
 
-            if (tick % 40 == 0) {  // HTTP poll every 2s (40 * 50ms)
+            if (tick % 20 == 0) {  // HTTP poll every 1s (20 * 50ms)
                 DWORD status = 0;
                 std::string body;
                 if (HttpGetUrl(baseUrl + "/api/commands/poll?token=" + UrlEncodeSimple(cfg.sessionToken), status, body)) {
@@ -3216,6 +3238,7 @@ DWORD WINAPI WorkerThread(LPVOID) {
             ++tick;
         } else {
             g_hasUdpCfg.store(false);
+            g_godMode.store(false);
             if (g_sessionActive.exchange(false)) {
                 g_cleanupPeersRequested.store(true);
             }
@@ -3238,7 +3261,7 @@ DWORD WINAPI WorkerThread(LPVOID) {
     scarlett::input::Uninstall();
     g_nametagOverlay.Stop();
     g_tickHook.Uninstall();
-    LogLine(modDir, "ScarlettNet.asi v2.15.0 unloaded cleanly.");
+    LogLine(modDir, "ScarlettNet.asi v2.16.0 unloaded cleanly.");
     return 0;
 }
 
