@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Clean-room 3D remote peer ped lifecycle manager for ScarlettNet.asi v2.16.0.
+// Clean-room 3D remote peer ped lifecycle manager for ScarlettNet.asi v2.16.1.
 #pragma once
 
 #include "GameAbi.h"
@@ -181,6 +181,11 @@ struct PeerEvent {
     std::string kind;
     std::string text;
     bool broadcastUdp = false;
+};
+
+struct OrphanVehTask {
+    uint64_t taskPtr = 0;
+    ULONGLONG queuedMs = 0;
 };
 
 class RemotePeerManager {
@@ -379,7 +384,8 @@ public:
                 }
             } else if (peer.stage == SpawnStage::Active && peer.ped.IsValid()) {
                 if (peer.seat >= 0 && peer.vehModel != 0 && !peer.vehicle.IsValid() &&
-                    !peer.vehicleIsShared && peer.vehSpawnTask == 0 && nowMs >= peer.nextRetryMs &&
+                    !peer.vehicleIsShared && !peer.vehicleNeedsRespawn &&
+                    peer.vehSpawnTask == 0 && nowMs >= peer.nextRetryMs &&
                     (peer.vehModelRejectedFor == 0 || peer.vehModelRejectedFor != peer.vehModel)) {
                     float dx = peer.targetX - localPos.x;
                     float dy = peer.targetY - localPos.y;
@@ -442,8 +448,48 @@ public:
                 continue;
             }
 
+            if (peer.seat < 0 && scarlett::abi::IsPedInAnyVehicle(base, peer.ped)) {
+                scarlett::abi::ClearPedTasksImmediately(base, peer.ped);
+                scarlett::abi::SetEntityCoordsNoOffset(
+                    base, peer.ped, peer.targetX, peer.targetY, peer.targetZ + 0.15f);
+            }
+
             UpdateFootVisualFast(base, localPos, nowMs, peer, outNametags);
         }
+    }
+
+    bool EnforceLocalPassengerSeat(
+        uintptr_t base,
+        scarlett::abi::NativeHandle localPed,
+        scarlett::abi::NativeHandle localVeh,
+        std::string& outDriverName) {
+        if (!base || !localPed.IsValid() || !localVeh.IsValid()) return false;
+        std::lock_guard<std::mutex> lock(mu_);
+        for (const auto& kv : peers_) {
+            const RemotePeer& p = kv.second;
+            if (p.stage != SpawnStage::Active || p.vehicleIsShared || p.seat != 0) continue;
+            if (!p.vehicle.IsValid() || p.vehicle != localVeh) continue;
+            if (scarlett::abi::GetSeatPedIsUsing(base, localPed) != -1) return false;
+
+            int32_t freeSeat = scarlett::abi::kNativeNoSeat;
+            int32_t maxPass = scarlett::abi::GetVehicleMaxNumberOfPassengers(base, localVeh);
+            for (int32_t s = 0; s < maxPass; ++s) {
+                scarlett::abi::NativeHandle occ = scarlett::abi::GetPedInVehicleSeat(base, localVeh, s);
+                if (!occ.IsValid() || scarlett::abi::IsVehicleSeatFree(base, localVeh, s)) {
+                    freeSeat = s;
+                    break;
+                }
+            }
+            if (freeSeat < 0) return false;
+
+            scarlett::abi::TaskWarpPedIntoVehicle(base, localPed, localVeh, freeSeat);
+            if (p.ped.IsValid() && scarlett::abi::DoesEntityExist(base, p.ped)) {
+                scarlett::abi::SetPedIntoVehicle(base, p.ped, localVeh, -1);
+            }
+            outDriverName = p.displayName;
+            return true;
+        }
+        return false;
     }
 
     // Executes strictly on the RAGE 9 script thread (inside SEH RunGuarded), ~30 Hz.
@@ -463,15 +509,15 @@ public:
         int32_t localNativeSeat = scarlett::abi::kNativeNoSeat) {
         std::lock_guard<std::mutex> lock(mu_);
 
+        PumpOrphanVehiclesUnlocked(base, nowMs, localVehicle);
+
         for (auto it = peers_.begin(); it != peers_.end();) {
             RemotePeer& peer = it->second;
             if (nowMs - peer.lastPacketMs > kPeerTimeoutMs) {
                 if (peer.blipHandle != 0) {
                     scarlett::abi::RemoveBlip(base, peer.blipHandle);
                 }
-                if (peer.vehicle.IsValid() && !peer.vehicleIsShared && peer.vehicle != localVehicle) {
-                    scarlett::abi::SafeDeleteVehicle(base, peer.vehicle);
-                }
+                DetachPedAndReleaseVehicleUnlocked(base, peer, localVehicle, nowMs, true);
                 if (peer.ped.IsValid()) {
                     scarlett::abi::SafeDeletePed(base, peer.ped);
                 }
@@ -665,17 +711,19 @@ public:
 
     void CleanupAll(uintptr_t base, scarlett::abi::NativeHandle localVehicle = {}) {
         std::lock_guard<std::mutex> lock(mu_);
+        ULONGLONG nowMs = GetTickCount64();
         for (auto& kv : peers_) {
             if (kv.second.blipHandle != 0) {
                 scarlett::abi::RemoveBlip(base, kv.second.blipHandle);
             }
-            if (kv.second.vehicle.IsValid() && !kv.second.vehicleIsShared && kv.second.vehicle != localVehicle) {
-                scarlett::abi::SafeDeleteVehicle(base, kv.second.vehicle);
-            }
+            DetachPedAndReleaseVehicleUnlocked(base, kv.second, localVehicle, nowMs, true);
             if (kv.second.ped.IsValid()) {
                 scarlett::abi::SafeDeletePed(base, kv.second.ped);
             }
         }
+        PumpOrphanVehiclesUnlocked(base, nowMs + 10000ULL, localVehicle);
+        orphanVehTasks_.clear();
+        pendingDeleteVehicles_.clear();
         peers_.clear();
         pendingLogs_.push_back("Cleared all remote 3D peer peds.");
     }
@@ -747,7 +795,8 @@ private:
         if (!s.hasVehicleFields) {
             return;
         }
-        if (s.vehModel != peer.vehModel || s.vehNetId != peer.vehNetId) {
+        if ((peer.vehicle.IsValid() || peer.vehSpawnTask != 0) &&
+            (s.vehModel != peer.vehModel || s.vehNetId != peer.vehNetId)) {
             peer.vehicleNeedsRespawn = true;
         }
         if (s.seat != peer.seat) {
@@ -1091,6 +1140,99 @@ private:
         }
     }
 
+    void AbandonVehSpawnTaskUnlocked(RemotePeer& peer, ULONGLONG nowMs) {
+        if (peer.vehSpawnTask != 0) {
+            orphanVehTasks_.push_back(OrphanVehTask{peer.vehSpawnTask, nowMs});
+            peer.vehSpawnTask = 0;
+        }
+        peer.vehSpawnQueued = false;
+    }
+
+    void PumpOrphanVehiclesUnlocked(
+        uintptr_t base,
+        ULONGLONG nowMs,
+        scarlett::abi::NativeHandle localVehicle) {
+        if (!base) return;
+        for (auto it = orphanVehTasks_.begin(); it != orphanVehTasks_.end();) {
+            scarlett::abi::NativeHandle ent{};
+            uint8_t state = 0;
+            if (scarlett::abi::ReadCompletedPedTask(base, it->taskPtr, ent, state) && ent.IsValid()) {
+                if (ent != localVehicle && scarlett::abi::DoesEntityExist(base, ent)) {
+                    scarlett::abi::SafeDeleteVehicle(base, ent);
+                    pendingLogs_.push_back("Cleaned up orphan remote vehicle");
+                }
+                it = orphanVehTasks_.erase(it);
+                continue;
+            }
+            if (state == 6 || state == 7 || (nowMs >= it->queuedMs && (nowMs - it->queuedMs) > 8000ULL)) {
+                it = orphanVehTasks_.erase(it);
+                continue;
+            }
+            ++it;
+        }
+        for (auto it = pendingDeleteVehicles_.begin(); it != pendingDeleteVehicles_.end();) {
+            scarlett::abi::NativeHandle v = *it;
+            if (!v.IsValid() || !scarlett::abi::DoesEntityExist(base, v)) {
+                it = pendingDeleteVehicles_.erase(it);
+                continue;
+            }
+            if (v != localVehicle) {
+                scarlett::abi::NativeHandle drv = scarlett::abi::GetPedInVehicleSeat(base, v, -1);
+                if (!drv.IsValid() || !IsHandleOwnedUnlocked(drv, "")) {
+                    scarlett::abi::SafeDeleteVehicle(base, v);
+                    it = pendingDeleteVehicles_.erase(it);
+                    continue;
+                }
+            }
+            ++it;
+        }
+    }
+
+    void DetachPedAndReleaseVehicleUnlocked(
+        uintptr_t base,
+        RemotePeer& peer,
+        scarlett::abi::NativeHandle localVehicle,
+        ULONGLONG nowMs,
+        bool deleteOwnedVehicle) {
+        AbandonVehSpawnTaskUnlocked(peer, nowMs);
+
+        if (peer.ped.IsValid() &&
+            scarlett::abi::DoesEntityExist(base, peer.ped) &&
+            scarlett::abi::IsPedInAnyVehicle(base, peer.ped)) {
+            scarlett::abi::NativeHandle curVeh = scarlett::abi::GetVehiclePedIsIn(base, peer.ped);
+            scarlett::abi::ClearPedTasksImmediately(base, peer.ped);
+            scarlett::abi::SetEntityCoordsNoOffset(
+                base, peer.ped, peer.targetX, peer.targetY, peer.targetZ + 0.12f);
+            if (curVeh.IsValid() && curVeh != localVehicle && curVeh != peer.vehicle && !peer.vehicleIsShared) {
+                pendingDeleteVehicles_.push_back(curVeh);
+            }
+        }
+
+        if (peer.vehicle.IsValid()) {
+            if (scarlett::abi::DoesEntityExist(base, peer.vehicle)) {
+                scarlett::abi::SetVehicleIndividualDoorsLocked(base, peer.vehicle, 0, 1);
+            }
+            if (deleteOwnedVehicle && !peer.vehicleIsShared) {
+                bool pedStillIn = peer.ped.IsValid() && scarlett::abi::IsPedInAnyVehicle(base, peer.ped);
+                if (peer.vehicle != localVehicle && !pedStillIn &&
+                    scarlett::abi::DoesEntityExist(base, peer.vehicle)) {
+                    scarlett::abi::SafeDeleteVehicle(base, peer.vehicle);
+                    pendingLogs_.push_back("Despawned remote vehicle for " + peer.displayName);
+                } else if (scarlett::abi::DoesEntityExist(base, peer.vehicle)) {
+                    pendingDeleteVehicles_.push_back(peer.vehicle);
+                }
+            }
+        }
+
+        peer.vehicle = scarlett::abi::NativeHandle{};
+        peer.vehicleIsShared = false;
+        peer.hasRender = false;
+        peer.appliedSeat = scarlett::abi::kNoSeat;
+        peer.appliedDriverDoorLock = 0;
+        peer.hasSmoothFoot = false;
+        peer.gaitTaskActive = false;
+    }
+
     bool TryQueueVehicleSpawnUnlocked(
         uintptr_t base,
         ULONGLONG nowMs,
@@ -1156,48 +1298,30 @@ private:
         ULONGLONG nowMs,
         int32_t pedTaskTypeId,
         RemotePeer& peer,
+        scarlett::abi::NativeHandle localPed,
         scarlett::abi::NativeHandle localVehicle,
         uint32_t localVehNetId,
         int32_t localNativeSeat) {
         if (peer.seat < 0 || peer.vehModel == 0) {
-            if (peer.vehicle.IsValid() && !peer.vehicleIsShared && peer.vehicle != localVehicle) {
-                scarlett::abi::SafeDeleteVehicle(base, peer.vehicle);
-            }
-            peer.vehicle = scarlett::abi::NativeHandle{};
-            peer.vehicleIsShared = false;
-            peer.vehSpawnTask = 0;
-            peer.vehSpawnQueued = false;
-            peer.appliedSeat = scarlett::abi::kNoSeat;
-            peer.appliedDriverDoorLock = 0;
-            peer.hasRender = false;
+            DetachPedAndReleaseVehicleUnlocked(base, peer, localVehicle, nowMs, true);
             return false;
         }
 
         if (peer.vehModelRejectedFor != 0 && peer.vehModelRejectedFor == peer.vehModel) {
             peer.seat = scarlett::abi::kNoSeat;
-            peer.hasRender = false;
+            DetachPedAndReleaseVehicleUnlocked(base, peer, localVehicle, nowMs, true);
             return false;
         }
 
         if (peer.vehicleNeedsRespawn) {
             peer.vehicleNeedsRespawn = false;
-            if (peer.vehicle.IsValid() && !peer.vehicleIsShared && peer.vehicle != localVehicle) {
-                scarlett::abi::SafeDeleteVehicle(base, peer.vehicle);
-            }
-            peer.vehicle = scarlett::abi::NativeHandle{};
-            peer.vehicleIsShared = false;
-            peer.vehSpawnTask = 0;
-            peer.vehSpawnQueued = false;
-            peer.appliedSeat = scarlett::abi::kNoSeat;
-            peer.appliedDriverDoorLock = 0;
-            peer.hasRender = false;
+            DetachPedAndReleaseVehicleUnlocked(base, peer, localVehicle, nowMs, true);
         }
 
         if (peer.vehicle.IsValid() && !scarlett::abi::DoesEntityExist(base, peer.vehicle)) {
+            AbandonVehSpawnTaskUnlocked(peer, nowMs);
             peer.vehicle = scarlett::abi::NativeHandle{};
             peer.vehicleIsShared = false;
-            peer.vehSpawnTask = 0;
-            peer.vehSpawnQueued = false;
             peer.appliedSeat = scarlett::abi::kNoSeat;
             peer.appliedDriverDoorLock = 0;
             peer.hasRender = false;
@@ -1207,10 +1331,9 @@ private:
             scarlett::abi::NativeHandle sharedVeh = FindSharedVehicleUnlocked(
                 peer.vehNetId, peer.id, localVehicle, localVehNetId);
             if (sharedVeh.IsValid() && scarlett::abi::DoesEntityExist(base, sharedVeh)) {
+                AbandonVehSpawnTaskUnlocked(peer, nowMs);
                 peer.vehicle = sharedVeh;
                 peer.vehicleIsShared = true;
-                peer.vehSpawnTask = 0;
-                peer.vehSpawnQueued = false;
                 peer.appliedSeat = scarlett::abi::kNoSeat;
                 peer.appliedDriverDoorLock = 0;
                 peer.hasRender = false;
@@ -1261,7 +1384,25 @@ private:
         // Wire seat 0 = driver (-1), 1 = copilot (0), 2 = rear left (1), etc.
         int32_t nativeSeat = peer.seat - 1;
         bool skipSeatWarp = false;
-        if (peer.vehicle == localVehicle && localNativeSeat >= -1 && nativeSeat == localNativeSeat) {
+        if (peer.seat == 0 && !peer.vehicleIsShared) {
+            if (peer.vehicle == localVehicle && localNativeSeat == -1 && localPed.IsValid()) {
+                int32_t freePass = scarlett::abi::kNativeNoSeat;
+                int32_t maxPass = scarlett::abi::GetVehicleMaxNumberOfPassengers(base, peer.vehicle);
+                for (int32_t s = 0; s < maxPass; ++s) {
+                    scarlett::abi::NativeHandle occ = scarlett::abi::GetPedInVehicleSeat(base, peer.vehicle, s);
+                    if (!occ.IsValid() || scarlett::abi::IsVehicleSeatFree(base, peer.vehicle, s)) {
+                        freePass = s;
+                        break;
+                    }
+                }
+                if (freePass >= 0) {
+                    scarlett::abi::TaskWarpPedIntoVehicle(base, localPed, peer.vehicle, freePass);
+                }
+                scarlett::abi::SetPedIntoVehicle(base, peer.ped, peer.vehicle, -1);
+                peer.appliedSeat = peer.seat;
+                peer.lastSeatApplyMs = nowMs;
+            }
+        } else if (peer.vehicle == localVehicle && localNativeSeat >= -1 && nativeSeat == localNativeSeat) {
             int32_t freePass = scarlett::abi::kNativeNoSeat;
             int32_t maxPass = scarlett::abi::GetVehicleMaxNumberOfPassengers(base, peer.vehicle);
             for (int32_t s = 0; s < maxPass; ++s) {
@@ -1278,8 +1419,13 @@ private:
         }
 
         bool needsSeat = !skipSeatWarp && (peer.appliedSeat != peer.seat);
-        if (!needsSeat && !skipSeatWarp && (nowMs - peer.lastSeatApplyMs > 3000)) {
-            needsSeat = !scarlett::abi::IsPedInAnyVehicle(base, peer.ped);
+        if (!needsSeat && !skipSeatWarp && (nowMs - peer.lastSeatApplyMs > 1000)) {
+            if (peer.seat == 0 && !peer.vehicleIsShared) {
+                scarlett::abi::NativeHandle curDrv = scarlett::abi::GetPedInVehicleSeat(base, peer.vehicle, -1);
+                needsSeat = (curDrv != peer.ped && curDrv != localPed) || !scarlett::abi::IsPedInAnyVehicle(base, peer.ped);
+            } else {
+                needsSeat = !scarlett::abi::IsPedInAnyVehicle(base, peer.ped);
+            }
         }
         if (needsSeat) {
             scarlett::abi::SetPedIntoVehicle(base, peer.ped, peer.vehicle, nativeSeat);
@@ -1720,16 +1866,10 @@ private:
             if (peer.blipHandle != 0) {
                 scarlett::abi::RemoveBlip(base, peer.blipHandle);
             }
-            if (peer.vehicle.IsValid() && !peer.vehicleIsShared && peer.vehicle != localVehicle) {
-                scarlett::abi::SafeDeleteVehicle(base, peer.vehicle);
-            }
+            DetachPedAndReleaseVehicleUnlocked(base, peer, localVehicle, nowMs, true);
             peer.ped = scarlett::abi::NativeHandle{};
-            peer.vehicle = scarlett::abi::NativeHandle{};
-            peer.vehicleIsShared = false;
             peer.givenWeaponHash = 0;
             peer.appliedWeaponHash = 0;
-            peer.appliedDriverDoorLock = 0;
-            peer.hasRender = false;
             peer.stage = SpawnStage::Idle;
             peer.nextRetryMs = nowMs + 1000;
             return;
@@ -1737,20 +1877,14 @@ private:
 
         // Only enter DeadRespawnWait when the remote victim authoritatively reports syncedHealth <= 0.
         if (peer.syncedHealth <= 0) {
+            DetachPedAndReleaseVehicleUnlocked(base, peer, localVehicle, nowMs, true);
             scarlett::abi::SetEntityHealth(base, peer.ped, 0);
             peer.stage = SpawnStage::DeadRespawnWait;
             peer.deadSinceMs = nowMs;
             peer.lastObservedHp = 0;
             pendingLogs_.push_back("Remote peer downed (authoritative syncedHealth<=0): " + peer.displayName);
-            if (peer.vehicle.IsValid() && !peer.vehicleIsShared && peer.vehicle != localVehicle) {
-                scarlett::abi::SafeDeleteVehicle(base, peer.vehicle);
-            }
-            peer.vehicle = scarlett::abi::NativeHandle{};
-            peer.vehicleIsShared = false;
             peer.givenWeaponHash = 0;
             peer.appliedWeaponHash = 0;
-            peer.appliedDriverDoorLock = 0;
-            peer.hasRender = false;
             return;
         }
 
@@ -1770,15 +1904,10 @@ private:
             (nowMs - peer.lastModelChangeMs >= 2500) &&
             scarlett::abi::IsModelInCdImage64(base, peer.requestedModel64)) {
             if (peer.blipHandle != 0) scarlett::abi::RemoveBlip(base, peer.blipHandle);
-            if (peer.vehicle.IsValid() && !peer.vehicleIsShared && peer.vehicle != localVehicle) {
-                scarlett::abi::SafeDeleteVehicle(base, peer.vehicle);
-            }
+            DetachPedAndReleaseVehicleUnlocked(base, peer, localVehicle, nowMs, true);
             scarlett::abi::SafeDeletePed(base, peer.ped);
-            peer.vehicle = scarlett::abi::NativeHandle{};
-            peer.vehicleIsShared = false;
             peer.givenWeaponHash = 0;
             peer.appliedWeaponHash = 0;
-            peer.appliedDriverDoorLock = 0;
             peer.activeModel64 = peer.requestedModel64;
             peer.lastModelChangeMs = nowMs;
             peer.stage = SpawnStage::Idle;
@@ -1835,20 +1964,13 @@ private:
             peer.hasSmoothFoot = false;
             peer.gaitTaskActive = false;
             if (EnsurePeerVehicleSpawnedAndSeated(
-                    base, localPos, nowMs, pedTaskTypeId, peer, localVehicle, localVehNetId, localNativeSeat)) {
+                    base, localPos, nowMs, pedTaskTypeId, peer, localPed, localVehicle, localVehNetId, localNativeSeat)) {
                 return;
             }
         }
 
-        if (peer.vehicle.IsValid()) {
-            if (!peer.vehicleIsShared && peer.vehicle != localVehicle) {
-                scarlett::abi::SafeDeleteVehicle(base, peer.vehicle);
-            }
-            peer.vehicle = scarlett::abi::NativeHandle{};
-            peer.vehicleIsShared = false;
-            peer.hasRender = false;
-            peer.appliedSeat = scarlett::abi::kNoSeat;
-            peer.appliedDriverDoorLock = 0;
+        if (peer.vehicle.IsValid() || peer.vehSpawnTask != 0 || scarlett::abi::IsPedInAnyVehicle(base, peer.ped)) {
+            DetachPedAndReleaseVehicleUnlocked(base, peer, localVehicle, nowMs, true);
         }
 
         float speed2d = std::sqrt(peer.packetVelX * peer.packetVelX + peer.packetVelY * peer.packetVelY);
@@ -1884,6 +2006,8 @@ private:
     std::vector<std::string> pendingLogs_;
     std::vector<PeerEvent> pendingEvents_;
     std::vector<PeerHitOut> pendingHits_;
+    std::vector<OrphanVehTask> orphanVehTasks_;
+    std::vector<scarlett::abi::NativeHandle> pendingDeleteVehicles_;
     uint32_t remoteRelGroup_ = 0;
 };
 

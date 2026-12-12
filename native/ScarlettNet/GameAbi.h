@@ -48,6 +48,7 @@ constexpr uintptr_t kNatIsPedInAnyVehicle    = 0x04BF5E90ULL; // h, b, b, b -> b
 constexpr uintptr_t kNatGetVehiclePedIsIn    = 0x04BF5050ULL; // h, b -> h
 constexpr uintptr_t kNatSetPedIntoVehicle    = 0x04BF8EA0ULL; // h, h, i32 ->
 constexpr uintptr_t kNatGetSeatPedIsUsing    = 0x04BF4CF0ULL; // h -> i32 (2 cells; -1=driver, 0+=passenger, -3=none)
+constexpr uintptr_t kNatGetPedInVehicleSeat  = 0x04A85110ULL; // veh, i32 seat -> h (3 cells)
 constexpr uintptr_t kNatIsVehicleSeatFree    = 0x04A8A720ULL; // h, i32 -> b (3 cells)
 constexpr uintptr_t kNatGetVehMaxPassengers  = 0x04A84370ULL; // h -> i32 (2 cells)
 constexpr uintptr_t kNatGetVehPedIsEntering  = 0x04BF4FC0ULL; // h, b -> h (3 cells)
@@ -696,6 +697,14 @@ inline int32_t GetSeatPedIsUsing(uintptr_t base, NativeHandle h) {
     InvokeNative(base, kNatGetSeatPedIsUsing, args, 2, ret);
     int32_t seat = static_cast<int32_t>(ret[0] & 0xFFFFFFFFULL);
     return (seat >= -1 && seat <= 15) ? seat : kNativeNoSeat;
+}
+
+inline NativeHandle GetPedInVehicleSeat(uintptr_t base, NativeHandle veh, int32_t nativeSeat) {
+    if (!base || !veh.IsValid()) return NativeHandle{};
+    uint64_t args[3] = {veh.lo, veh.hi, static_cast<uint64_t>(static_cast<uint32_t>(nativeSeat))};
+    uint64_t ret[4]{};
+    InvokeNative(base, kNatGetPedInVehicleSeat, args, 3, ret);
+    return NativeHandle{ret[0], ret[1]};
 }
 
 inline bool IsVehicleSeatFree(uintptr_t base, NativeHandle veh, int32_t nativeSeat) {

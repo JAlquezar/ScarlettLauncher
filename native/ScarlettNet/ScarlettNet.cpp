@@ -1539,6 +1539,16 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
                         }
                     }
                 }
+            } else if (scarlett::abi::IsPedInAnyVehicle(base, fastPed) && (now - g_lastAutoPassMs.load() >= 600)) {
+                scarlett::abi::NativeHandle curVeh = scarlett::abi::GetVehiclePedIsIn(base, fastPed);
+                if (curVeh.IsValid() && scarlett::abi::GetSeatPedIsUsing(base, fastPed) == -1) {
+                    std::string drvName;
+                    if (g_remotePeers.EnforceLocalPassengerSeat(base, fastPed, curVeh, drvName)) {
+                        g_lastAutoPassMs.store(now);
+                        g_nametagOverlay.ShowToast(
+                            std::string(scarlett::i18n::Tr("Passenger seat (driver: ", "Asiento de pasajero (conductor: ")) + drvName + ")", 2500);
+                    }
+                }
             }
         }
     }
@@ -1586,9 +1596,9 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
             std::lock_guard<std::mutex> lock(g_stateMutex);
             srvName = g_cachedServerName;
         }
-        std::string connectedPrefix = scarlett::i18n::Tr("ScarlettNet v2.16.0 connected", "ScarlettNet v2.16.0 conectado");
+        std::string connectedPrefix = scarlett::i18n::Tr("ScarlettNet v2.16.1 connected", "ScarlettNet v2.16.1 conectado");
         g_nametagOverlay.ShowToast(
-            srvName.empty() ? connectedPrefix : ("ScarlettNet v2.16.0 -> " + srvName),
+            srvName.empty() ? connectedPrefix : ("ScarlettNet v2.16.1 -> " + srvName),
             4500);
         g_nametagOverlay.PushEvent(
             scarlett::ui::EventKind::Info,
@@ -1693,23 +1703,20 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
     scarlett::abi::NativeHandle localVehicle{};
     scarlett::abi::Vec3 telemetryPos = pos;
     float telemetryHeading = heading;
+    bool resetVehTracking = true;
     if (scarlett::abi::IsPedInAnyVehicle(base, ped)) {
         scarlett::abi::NativeHandle veh = scarlett::abi::GetVehiclePedIsIn(base, ped);
-        if (veh.IsValid()) {
+        int32_t rawSeat = scarlett::abi::GetSeatPedIsUsing(base, ped);
+        if (veh.IsValid() && rawSeat >= -1) {
+            resetVehTracking = false;
             localVehicle = veh;
             vehModel = scarlett::abi::GetEntityModel(base, veh);
             telemetryPos = scarlett::abi::GetEntityCoords(base, veh, true);
             telemetryHeading = scarlett::abi::GetEntityHeading(base, veh);
             velocity = scarlett::abi::GetEntityVelocity(base, veh);
             rotation = scarlett::abi::GetEntityRotation(base, veh, 2);
-            int32_t rawSeat = scarlett::abi::GetSeatPedIsUsing(base, ped);
-            if (rawSeat >= -1) {
-                localNativeSeat = rawSeat;
-                localSeat = rawSeat + 1;  // wire: 0=driver, 1=copilot, 2+=passengers
-            } else {
-                localNativeSeat = -1;
-                localSeat = 0;
-            }
+            localNativeSeat = rawSeat;
+            localSeat = rawSeat + 1;  // wire: 0=driver, 1=copilot, 2+=passengers
             if (veh.lo != g_lastLocalVehLo || veh.hi != g_lastLocalVehHi) {
                 g_lastLocalVehLo = veh.lo;
                 g_lastLocalVehHi = veh.hi;
@@ -1735,7 +1742,8 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
             }
             localVehNetId = g_localVehNetId;
         }
-    } else {
+    }
+    if (resetVehTracking) {
         g_lastLocalVehLo = 0;
         g_lastLocalVehHi = 0;
         g_localVehNetId = 0;
@@ -2879,7 +2887,7 @@ DWORD WINAPI UdpSyncThread(LPVOID) {
 DWORD WINAPI WorkerThread(LPVOID) {
     std::wstring modDir = ResolveModsDirectory();
     scarlett::input::Install();
-    LogLine(modDir, "ScarlettNet.asi v2.16.0 loaded (safe damage probe, God Mode guard, fast matching-program spawn, 60Hz foot interp, launcher poll fix)");
+    LogLine(modDir, "ScarlettNet.asi v2.16.1 loaded (clean vehicle exit/orphan cleanup, anti-shuffle passenger enforcement, safe damage probe)");
     {
         std::string selfCheckDetail;
         SelfCheckSyncWire(selfCheckDetail);
@@ -3261,7 +3269,7 @@ DWORD WINAPI WorkerThread(LPVOID) {
     scarlett::input::Uninstall();
     g_nametagOverlay.Stop();
     g_tickHook.Uninstall();
-    LogLine(modDir, "ScarlettNet.asi v2.16.0 unloaded cleanly.");
+    LogLine(modDir, "ScarlettNet.asi v2.16.1 unloaded cleanly.");
     return 0;
 }
 

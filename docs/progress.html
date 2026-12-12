@@ -172,7 +172,7 @@
     </section>
 
     <footer>
-      <span>Actualizado automáticamente con cada tanda · Última revisión: v1.13.0 / ScarlettNet v2.16.0 · Server v1.12.0 · Backend v0.3.0 (2026-12-12)</span>
+      <span>Actualizado automáticamente con cada tanda · Última revisión: v1.13.1 / ScarlettNet v2.16.1 · Server v1.12.1 · Backend v0.3.0 (2026-12-12)</span>
       <span>Archivo local: <code>docs/progress.html</code></span>
     </footer>
   </div>
@@ -508,13 +508,13 @@
         id: 26,
         status: "done",
         badge: "Completada",
-        version: "v1.13.0 · Net v2.16.0 · Server v1.12.0",
-        title: "Tanda 26 · Fix Aura Muerte Instantánea, God Mode, TP Global y Fluidez 60 Hz",
+        version: "v1.13.1 · Net v2.16.1 · Server v1.12.1",
+        title: "Tanda 26 · Fix Aura Muerte, God Mode, TP Global, Vehículos al Bajar y Pasajeros",
         tasks: [
-          { done: true, text: "Sonda de daño calibrada (SetPedMaxHealth + lectura real probeBaselineHp + gracia 800 ms + HasEntityBeenDamagedByEntity + IsPedInMeleeCombat) eliminando kills falsos a <3,5 m" },
-          { done: true, text: "Escudo real de God Mode en ScarlettNet.cpp (ignora HIT: y bloquea fallback SetEntityHealth) + reaplicación al cambiar de ped" },
-          { done: true, text: "Separación de colas juego vs launcher (&consumer=launcher + PollForLauncher), dispersión ±2 m en TP Global y suelo Z=3,6 en Aeropuerto" },
-          { done: true, text: "TrySubmitPendingSpawnsOnMatchingProgram sin esperas de 60-90 s y suavizado continuo 60 Hz a pie con marcha 25 m + ClearPedTasks" }
+          { done: true, text: "Sonda de daño calibrada (SetPedMaxHealth + probeBaselineHp real + gracia 800 ms + HasEntityBeenDamagedByEntity) y escudo real de God Mode" },
+          { done: true, text: "Separación colas juego/launcher (&consumer=launcher), dispersión ±2 m TP Global y migración automática Z=3,6 Aeropuerto en Server v1.12.1" },
+          { done: true, text: "TrySubmitPendingSpawnsOnMatchingProgram + suavizado continuo 60 Hz a pie + eliminación de coches huérfanos/fantasma al desmontar" },
+          { done: true, text: "EnforceLocalPassengerSeat con GET_PED_IN_VEHICLE_SEAT (0x04A85110) evitando que el auto-shuffle robe el asiento del conductor remoto" }
         ]
       },
       {
