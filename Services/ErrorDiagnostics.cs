@@ -65,6 +65,16 @@ public static class ErrorDiagnostics
 
         if (code == -1073741819)
         {
+            if (exit.WasPreload)
+            {
+                return new DiagnosticResult(
+                    DiagnosticSeverity.Error,
+                    "Precompilado detenido por error de memoria (0xC0000005)",
+                    "Los shaders/pipelines ya compilados se conservan en disco y puedes reanudar donde se quedó.",
+                    "• Pulsa Precompilar de nuevo para continuar sin perder progreso.\n" +
+                    "• Si repite, abre Ajustes -> PC y Componentes para comprobar Pagefile administrado por Windows y perfil NVIDIA, o baja CPU de Máximo a Alto/Medio.");
+            }
+
             return new DiagnosticResult(
                 DiagnosticSeverity.Error,
                 "Error de acceso a memoria (0xC0000005)",
@@ -75,6 +85,16 @@ public static class ErrorDiagnostics
 
         if (code == -1073740791 || joinedLogs.Contains("WaterTarget", StringComparison.OrdinalIgnoreCase))
         {
+            if (exit.WasPreload)
+            {
+                return new DiagnosticResult(
+                    DiagnosticSeverity.Error,
+                    "Falta memoria virtual o pila en precompilado (0xC0000409)",
+                    "El compilador agotó el commit de memoria virtual o una aserción interna durante el precompilado (lo compilado se conserva).",
+                    "• Revisa Ajustes -> PC y Componentes para activar Pagefile administrado por Windows.\n" +
+                    "• Baja el perfil CPU de precompilado a Alto (75%) o Medio (50%) y pulsa Precompilar para continuar.");
+            }
+
             return new DiagnosticResult(
                 DiagnosticSeverity.Error,
                 "Error de asignación de textura (WaterTarget · 0xC0000409)",

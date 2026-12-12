@@ -131,12 +131,22 @@ public static class PreflightValidator
             ? new PreflightCheckItem(exeLabel, true, false, "Presente.")
             : new PreflightCheckItem(exeLabel, false, false, "Falta el ejecutable del runner."));
 
-        if (usesBinLayout)
+        string shaderReplaceDir = usesBinLayout
+            ? Path.Combine(runnerRoot, "bin", "shader-replace")
+            : Path.Combine(runnerRoot, "shader-replace");
+        string shaderReplaceLabel = usesBinLayout ? "bin\\shader-replace" : "shader-replace";
+        items.Add(HasAtLeastOneEntry(shaderReplaceDir)
+            ? new PreflightCheckItem(shaderReplaceLabel, true, false, "Shaders de reemplazo presentes.")
+            : new PreflightCheckItem(shaderReplaceLabel, false, false, $"Carpeta {shaderReplaceLabel} ausente o vacía. Reinstala el port."));
+
+        if (!usesBinLayout && Directory.Exists(shaderReplaceDir)
+            && File.Exists(Path.Combine(shaderReplaceDir, ".shader-pack-version")))
         {
-            string shaderReplaceDir = Path.Combine(runnerRoot, "bin", "shader-replace");
-            items.Add(HasAtLeastOneEntry(shaderReplaceDir)
-                ? new PreflightCheckItem("bin\\shader-replace", true, false, "Shaders de reemplazo presentes.")
-                : new PreflightCheckItem("bin\\shader-replace", false, false, "Carpeta ausente o vacía. Reinstala el paquete FULL."));
+            items.Add(new PreflightCheckItem(
+                shaderReplaceLabel,
+                false,
+                true,
+                "Se detectaron shaders externos mezclados (.shader-pack-version). Usa Ajustes -> PC y Componentes para revisar o reinstala el port."));
         }
 
         string d3d12Core = Path.Combine(exeDir, "D3D12", "D3D12Core.dll");

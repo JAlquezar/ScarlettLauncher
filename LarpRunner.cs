@@ -22,36 +22,17 @@ public sealed class LarpRunner : IDisposable
 
     public bool IsRunning
     {
-        get
-        {
-            lock (_gate)
-            {
-                try
-                {
-                    return _process is { HasExited: false };
-                }
-                catch
-                {
-                    return false;
-                }
-            }
-        }
+        get { lock (_gate) { try { return _process is { HasExited: false }; } catch { return false; } } }
     }
 
     public bool IsPreloadRun { get; private set; }
+    public bool IsHeadlessPrecompileRun { get; private set; }
     public RunnerExitInfo? LastExit { get; private set; }
     public int? ExitCode => LastExit?.ExitCode;
 
     public int? ProcessId
     {
-        get
-        {
-            lock (_gate)
-            {
-                try { return _process is { HasExited: false } p ? p.Id : null; }
-                catch { return null; }
-            }
-        }
+        get { lock (_gate) { try { return _process is { HasExited: false } p ? p.Id : null; } catch { return null; } } }
     }
 
     public void Start(AppConfig config, string gameExe, bool preload = false) =>
@@ -68,6 +49,7 @@ public sealed class LarpRunner : IDisposable
 
             _stoppedByUser = false;
             IsPreloadRun = profile.IsLarpCompatible && preload;
+            IsHeadlessPrecompileRun = IsPreloadRun && UsesHeadlessPrecompile(profile, info.FileName);
             LastExit = null;
 
             var process = new Process { StartInfo = info, EnableRaisingEvents = true };
@@ -114,11 +96,45 @@ public sealed class LarpRunner : IDisposable
         };
 
         if (profile.IsLarpCompatible)
-            ConfigureLarpProcess(info, runnerDir, config, gameExe, preload, dataDirOverride);
+            ConfigureLarpProcess(info, runnerDir, config, profile, gameExe, preload, dataDirOverride);
         else
             ConfigureGenericProcess(info, config, profile, gameExe);
 
         return info;
+    }
+
+    public static bool UsesHeadlessPrecompile(RunnerProfile profile, string exePath) =>
+        profile.SupportsHeadlessPrecompile
+        || Path.GetFileName(exePath).Equals("vodka.exe", StringComparison.OrdinalIgnoreCase);
+
+    public static int? ResolvePrecompileJobs(string? cpuProfile, int logicalCores)
+    {
+        int cores = Math.Max(1, logicalCores);
+        return ConfigStore.NormalizeCpuProfile(cpuProfile) switch
+        {
+            "auto" => null,
+            "low" => Math.Max(1, cores / 4),
+            "medium" => Math.Max(2, cores / 2),
+            "high" => Math.Clamp(cores * 3 / 4, 2, 24),
+            _ => Math.Clamp(cores, 2, 32),
+        };
+    }
+
+    private static readonly HashSet<string> ManagedLarpEnvKeys = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "LARP_CACHE_DIR", "LARP_DATA_DIR", "LARP_GAME_DIR", "LARP_SHADER_REPLACE", "LARP_FRAME_RATE",
+        "LARP_DLSS_PATH", "LARP_FSR_PATH", "LARP_XESS_PATH", "LARP_STREAMLINE_DIR",
+        "LARP_DLSS_INT8", "LARP_DLSS_INT8_DIR", "LARP_DS_TRIGGERS", "LARP_PROMPTS", "LARP_TRAINER",
+        "LARP_HDR", "LARP_HDR_MAX_NITS", "LARP_HDR_PAPER_WHITE", "LARP_RESOLUTION", "LARP_DISPLAY_MODE",
+        "LARP_MFG_UNLOCKER", "LARP_NO_MODS", "LARP_PRELOAD", "LARP_PRELOAD_THREADS", "LARP_PRELOAD_CPU",
+        "LARP_PIPELINE_WORKERS", "LARP_ASYNC_COMPUTE", "LARP_NO_TEARING", "LARP_LAZY_PIPELINES", "LARP_LOG",
+    };
+
+    private static void SetSubdirIfExists(ProcessStartInfo info, string envKey, string runnerDir, string exeDir, string folder)
+    {
+        string dir = ResolveRuntimeSubdir(runnerDir, exeDir, folder);
+        if (Directory.Exists(dir))
+            info.Environment[envKey] = dir;
     }
 
     private static string ResolveRuntimeSubdir(string runnerDir, string exeDir, string folder)
@@ -138,6 +154,7 @@ public sealed class LarpRunner : IDisposable
         ProcessStartInfo info,
         string larpDir,
         AppConfig config,
+        RunnerProfile profile,
         string gameExe,
         bool preload,
         string? dataDirOverride)
@@ -146,26 +163,50 @@ public sealed class LarpRunner : IDisposable
             ? Path.Combine(larpDir, "data")
             : dataDirOverride;
         string exeDir = Path.GetDirectoryName(info.FileName) ?? larpDir;
+        string cacheDir = Path.Combine(larpDir, "cache");
 
-        Directory.CreateDirectory(Path.Combine(larpDir, "cache"));
+        Directory.CreateDirectory(cacheDir);
         Directory.CreateDirectory(effectiveDataDir);
         Directory.CreateDirectory(Path.Combine(larpDir, "logs"));
 
-        // The package launchers clear inherited LARP_* variables, so a stale one cannot redirect the run.
-        foreach (string key in info.Environment.Keys.Where(k => k.StartsWith("LARP_", StringComparison.Ordinal)).ToList())
+        // Clear only launcher-owned LARP_* keys so a user's own tuning overrides still pass through,
+        // while stale cached directories from another port can never leak across runs.
+        foreach (string key in info.Environment.Keys.Where(ManagedLarpEnvKeys.Contains).ToList())
             info.Environment.Remove(key);
 
-        info.Environment["LARP_CACHE_DIR"] = Path.Combine(larpDir, "cache");
+        info.Environment["NO_COLOR"] = "1";
+        info.Environment["LARP_LOG"] = "info";
+        info.Environment["LARP_CACHE_DIR"] = cacheDir;
+        info.Environment["LARP_GAME_DIR"] = config.GameDir;
+
+        SetSubdirIfExists(info, "LARP_SHADER_REPLACE", larpDir, exeDir, "shader-replace");
+
+        if (preload && UsesHeadlessPrecompile(profile, info.FileName))
+        {
+            info.ArgumentList.Add("prepare-shaders");
+            info.ArgumentList.Add(config.GameDir);
+            info.ArgumentList.Add("--pipelines");
+            if (ResolvePrecompileJobs(config.PrecompileCpuProfile, Environment.ProcessorCount) is int jobs)
+            {
+                info.ArgumentList.Add("--jobs");
+                info.ArgumentList.Add(jobs.ToString());
+            }
+            return;
+        }
+
         info.Environment["LARP_DATA_DIR"] = effectiveDataDir;
         info.Environment["LARP_FRAME_RATE"] = config.FrameRate.ToString();
         info.Environment["LARP_DLSS_PATH"] = ResolveRuntimeSubdir(larpDir, exeDir, "dlss");
         info.Environment["LARP_FSR_PATH"] = ResolveRuntimeSubdir(larpDir, exeDir, "fsr");
-        string streamlineDir = ResolveRuntimeSubdir(larpDir, exeDir, "streamline");
-        if (Directory.Exists(streamlineDir))
-            info.Environment["LARP_STREAMLINE_DIR"] = streamlineDir;
+        SetSubdirIfExists(info, "LARP_XESS_PATH", larpDir, exeDir, "xess");
+        SetSubdirIfExists(info, "LARP_STREAMLINE_DIR", larpDir, exeDir, "streamline");
+        SetSubdirIfExists(info, "LARP_DLSS_INT8_DIR", larpDir, exeDir, "dlss-int8");
         info.Environment["LARP_DS_TRIGGERS"] = "1";
         info.Environment["LARP_PROMPTS"] = "auto";
         info.Environment["LARP_TRAINER"] = "1";
+        info.Environment["LARP_ASYNC_COMPUTE"] = config.AsyncCompute ? "1" : "0";
+        info.Environment["LARP_NO_TEARING"] = config.AllowTearing ? "0" : "1";
+        info.Environment["LARP_LAZY_PIPELINES"] = config.LazyPipelines ? "1" : "0";
         if (config.Hdr)
         {
             info.Environment["LARP_HDR"] = "1";
@@ -184,7 +225,16 @@ public sealed class LarpRunner : IDisposable
             info.Environment["LARP_MFG_UNLOCKER"] = File.Exists(mfgDll) ? mfgDll : "1";
         }
         if (config.DisableModsOnLaunch) info.Environment["LARP_NO_MODS"] = "1";
-        if (preload) info.Environment["LARP_PRELOAD"] = "1";
+        if (preload)
+        {
+            info.Environment["LARP_PRELOAD"] = "1";
+            string cpuProfile = ConfigStore.NormalizeCpuProfile(config.PrecompileCpuProfile);
+            if (!string.Equals(cpuProfile, "auto", StringComparison.OrdinalIgnoreCase))
+            {
+                info.Environment["LARP_PRELOAD_THREADS"] = cpuProfile;
+                info.Environment["LARP_PIPELINE_WORKERS"] = cpuProfile;
+            }
+        }
 
         info.ArgumentList.Add("run");
         info.ArgumentList.Add(gameExe);
@@ -280,14 +330,8 @@ public sealed class LarpRunner : IDisposable
 
     private static int? SafeExitCode(Process process)
     {
-        try
-        {
-            return process.ExitCode;
-        }
-        catch
-        {
-            return null;
-        }
+        try { return process.ExitCode; }
+        catch { return null; }
     }
 
     /// <summary>Splits a user-supplied argument string without guessing inside quotes.</summary>

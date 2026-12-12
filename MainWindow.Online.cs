@@ -244,7 +244,7 @@ public partial class MainWindow
                 statsLine, string.IsNullOrWhiteSpace(res.Motd) ? "—" : res.Motd);
             SetStatus(I18n.F("str.online.connected_status_fmt", res.ServerName));
             RenderServerCards();
-            OnServerSessionJoined(address, res, launchGameAfter);
+            await OnServerSessionJoinedAsync(address, res, launchGameAfter);
             if (!launchGameAfter)
                 MessageBox.Show(this, summary, res.ServerName, MessageBoxButton.OK, MessageBoxImage.Information);
         }

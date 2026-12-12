@@ -23,6 +23,7 @@ public sealed class RunnerProfile
     public string LaunchKind { get; set; } = "generic";
     public string ExtraArgsTemplate { get; set; } = "";
     public List<string> PreserveDirs { get; set; } = new() { "data", "mods", "cache" };
+    public bool SupportsHeadlessPrecompile { get; set; }
     public bool IsCustom { get; set; }
 
     [JsonIgnore]
@@ -104,6 +105,7 @@ public static class RunnerCatalog
             Subfolder = "Vodka",
             ExeRelativePath = "vodka.exe",
             LaunchKind = "larp",
+            SupportsHeadlessPrecompile = true,
             PreserveDirs = new()
             {
                 "data", "data-online", "mods", "cache",
@@ -235,13 +237,20 @@ public static class RunnerCatalog
         var list = new List<RunnerProfile>(primary.Count + 2);
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
+        var builtIns = BuiltInRunners();
+        var builtInById = builtIns.ToDictionary(b => b.Id, StringComparer.OrdinalIgnoreCase);
+
         foreach (RunnerProfile item in primary)
         {
             if (!string.IsNullOrWhiteSpace(item.Id) && seen.Add(item.Id))
+            {
+                if (builtInById.TryGetValue(item.Id, out RunnerProfile? builtIn) && builtIn.SupportsHeadlessPrecompile)
+                    item.SupportsHeadlessPrecompile = true;
                 list.Add(item);
+            }
         }
 
-        foreach (RunnerProfile builtIn in BuiltInRunners())
+        foreach (RunnerProfile builtIn in builtIns)
         {
             if (seen.Add(builtIn.Id))
                 list.Add(builtIn);

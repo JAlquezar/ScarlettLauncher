@@ -166,11 +166,33 @@ public partial class MainWindow
             CmbCharacterModel.SelectedIndex = 0;
 
         ChkIsolatedOnlineSave.IsChecked = _config.UseIsolatedOnlineSave;
+        if (ChkAlwaysFreshOnlineSave is not null)
+            ChkAlwaysFreshOnlineSave.IsChecked = _config.AlwaysFreshOnlineSave;
         string? detectedZip = OnlineSaveProfileService.FindDefaultTemplateZip(ActiveRunner, _config);
         TxtOnlineSaveStatus.Text = detectedZip is not null
             ? I18n.F("str.online.save_template_fmt", Path.GetFileName(detectedZip))
             : I18n.T("str.online.save_template_none");
         _suppressOnlineUi = false;
+    }
+
+    private void OnToggleAlwaysFreshOnlineSave(object sender, RoutedEventArgs e)
+    {
+        if (_suppressOnlineUi || !IsLoaded || ChkAlwaysFreshOnlineSave is null)
+            return;
+        _config.AlwaysFreshOnlineSave = ChkAlwaysFreshOnlineSave.IsChecked == true;
+        ConfigStore.Save(_config);
+    }
+
+    private void OnResetOnlineSave(object sender, RoutedEventArgs e)
+    {
+        if (string.IsNullOrWhiteSpace(_activeSessionAddress))
+        {
+            SetStatus(I18n.T("str.online.reset_save_no_session"));
+            return;
+        }
+        OnlineSaveProfileService.ResetIsolatedOnlineSave(ActiveRunner, _config, _activeSessionAddress);
+        SetStatus(I18n.T("str.online.reset_save_done"));
+        AppendLog($"[online-save] reset isolated online saves for {_activeSessionAddress}");
     }
 
     private void OnCharacterModelChanged(object sender, SelectionChangedEventArgs e)

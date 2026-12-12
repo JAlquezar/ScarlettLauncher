@@ -172,7 +172,7 @@
     </section>
 
     <footer>
-      <span>Actualizado automáticamente con cada tanda · Última revisión: v1.9.0 / ScarlettNet v2.14.0 · Server v1.9.0 · Backend v0.1.0 (2026-12-11)</span>
+      <span>Actualizado automáticamente con cada tanda · Última revisión: v1.11.0 / ScarlettNet v2.14.0 · Server v1.10.0 · Backend v0.3.0 (2026-12-12)</span>
       <span>Archivo local: <code>docs/progress.html</code></span>
     </footer>
   </div>
@@ -463,6 +463,56 @@
           { done: true, text: "Sub-pestaña Ports → Versiones / Rollback: snapshots locales (sin cache/data/mods) + historial de releases en GitHub instalables en 1 clic" },
           { done: true, text: "Copia de partidas (saves/ + storage/) entre ports con backup automático previo + auto-backup antes de lanzar (cada 6h)" },
           { done: true, text: "Catálogo ampliado (SixMoon NVIDIA + Larp-AMD iceboerg) y ordenación inteligente por GPU detectada" }
+        ]
+      },
+      {
+        id: 23,
+        status: "done",
+        badge: "Completada",
+        version: "v1.10.0",
+        title: "Tanda 23 · Precompilado CPU 100% Headless, PC & Componentes e Importador de Ports",
+        tasks: [
+          { done: true, text: "VODKA en precompilado headless sin ventana (prepare-shaders --pipelines --jobs) al 100% CPU + LarpCity LARP_PRELOAD_THREADS=max y selector de perfil CPU" },
+          { done: true, text: "Sub-pestaña Ajustes → PC y Componentes: escáner Windows/GPU (driver NVIDIA, nvprofile, Pagefile, HAGS, GPU pref, VC++, Defender, VRAM, overlays) con fixes en 1 clic" },
+          { done: true, text: "Gestor oficial de runtimes aislados por port (Agility D3D12, SDL3, DLSS/RR, Streamline, MFG-Unlocker, FSR, XeSS) con verificación de cabecera PE" },
+          { done: true, text: "Sub-pestaña Ports → Importar Port: autodescubrimiento de VODKA Roaming+Local, Larp legacy y otros launchers para copiar/mover cachés compiladas y saves sin empezar de 0" }
+        ]
+      },
+      {
+        id: 24,
+        status: "done",
+        badge: "Completada",
+        version: "v1.11.0",
+        title: "Tanda 24 · Save 100% Online Distribuido (3 Niveles), Economía Autoritativa Anti-Tamper y Sync Hub",
+        tasks: [
+          { done: true, text: "Resolución en 3 niveles (Server → Master Backend → Backup local multi-port) con caché verificada por SHA-256 y marker .scarlett_save_template.json" },
+          { done: true, text: "Resembrado limpio AlwaysFreshOnlineSave + botones 'Resetear Save' en Online sin tocar jamás la campaña de Modo Historia" },
+          { done: true, text: "Economía autoritativa real en ScarlettServer v1.10.0: /api/player/live y /api/player/sync rechazan dinero, inventario y vehículos manipulados en local" },
+          { done: true, text: "Distribución dinámica de default-online-save.zip y ScarlettNet.asi (PE + SHA-256) desde ScarlettBackend v0.3.0 Command Center" }
+        ]
+      },
+      {
+        id: 25,
+        status: "planned",
+        badge: "Planificada",
+        version: "v1.12.0 · Server v1.11.0",
+        title: "Tanda 25 · Blindaje Anti-Tamper Avanzado (HMAC + UDP Anti-Cheat)",
+        tasks: [
+          { done: false, text: "Tokens HMAC por sesión y firma criptográfica de peticiones de tienda/economía (/api/economy/*)" },
+          { done: false, text: "Validación física de límites de velocidad/posición (anti-TP) y comprobaciones anti-godmode directamente en el relay UDP" }
+        ]
+      },
+      {
+        id: 26,
+        status: "planned",
+        badge: "Planificada",
+        version: "Backend v0.4.0+",
+        title: "Tanda 26 · Expansión de ScarlettBackend Hub (Auth Global, Banlist, Updates y Telemetría GPU)",
+        tasks: [
+          { done: false, text: "Identidad global entre servidores (Cross-Server Profile / Auth firmada por el Hub estilo CFX/Social Club) para evitar suplantación de PlayerId" },
+          { done: false, text: "Banlist global compartida (Cheater/Griefer feed) consultable opcionalmente por cada ScarlettServer" },
+          { done: false, text: "Alojamiento y descarga directa in-app (.zip + SHA256SUMS) de actualizaciones de Launcher y Server en el Hub (sin depender de 404 en repos privados)" },
+          { done: false, text: "Telemetría agregada anónima opcional de FPS y crashes por combinación de Port + GPU para recomendar el port más estable en Inicio" }
         ]
       }
     ];

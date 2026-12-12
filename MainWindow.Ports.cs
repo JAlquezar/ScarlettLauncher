@@ -49,14 +49,16 @@ public partial class MainWindow
 
     private void OnPortsSubTab(object sender, RoutedEventArgs e)
     {
-        if (PanelPortsCatalog is null || PanelPortsRadar is null || PanelPortsVersions is null)
+        if (PanelPortsCatalog is null || PanelPortsRadar is null || PanelPortsVersions is null || PanelPortsImport is null)
             return;
 
         bool isCatalog = TabPortsCatalog.IsChecked == true;
         bool isVersions = TabPortsVersions?.IsChecked == true;
+        bool isImport = TabPortsImport?.IsChecked == true;
         bool isRadar = TabPortsRadar.IsChecked == true;
         PanelPortsCatalog.Visibility = isCatalog ? Visibility.Visible : Visibility.Collapsed;
         PanelPortsVersions.Visibility = isVersions ? Visibility.Visible : Visibility.Collapsed;
+        PanelPortsImport.Visibility = isImport ? Visibility.Visible : Visibility.Collapsed;
         PanelPortsRadar.Visibility = isRadar ? Visibility.Visible : Visibility.Collapsed;
 
         if (isRadar && _portWatchSnapshot is null)
@@ -66,6 +68,8 @@ public partial class MainWindow
             PopulateVersionsPortSelector();
             _ = RefreshPortVersionsAsync();
         }
+        if (isImport)
+            RefreshExternalImportView();
     }
 
     private async void OnRefreshCatalog(object sender, RoutedEventArgs e)

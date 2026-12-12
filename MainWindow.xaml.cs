@@ -43,7 +43,7 @@ public partial class MainWindow : Window
 
         if (string.IsNullOrWhiteSpace(_config.RunnerDir))
             _config.RunnerDir = Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ScarlettLauncher");
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ScarlettLauncher", "ports");
 
         if (string.IsNullOrWhiteSpace(_config.GameDir))
         {
@@ -103,6 +103,10 @@ public partial class MainWindow : Window
         TxtHdrPaperWhite.Text = _config.HdrPaperWhite > 0 ? _config.HdrPaperWhite.ToString() : "";
         ChkMfg.IsChecked = _config.MfgUnlocker;
         ChkSkipIntro.IsChecked = _config.SkipIntro;
+        if (ChkAsyncCompute is not null) ChkAsyncCompute.IsChecked = _config.AsyncCompute;
+        if (ChkAllowTearing is not null) ChkAllowTearing.IsChecked = _config.AllowTearing;
+        if (ChkLazyPipelines is not null) ChkLazyPipelines.IsChecked = _config.LazyPipelines;
+        SyncPrecompileCpuSelectors();
         ChkAutoUpdateLauncher.IsChecked = _config.AutoCheckLauncherUpdates;
         ChkDiscordRpc.IsChecked = _config.EnableDiscordRpc;
         TxtDiscordAppId.Text = _config.DiscordAppId;
@@ -308,6 +312,9 @@ public partial class MainWindow : Window
         _config.HdrPaperWhite = int.TryParse(TxtHdrPaperWhite.Text.Trim(), out int paperWhite) ? paperWhite : 0;
         _config.MfgUnlocker = ChkMfg.IsChecked == true;
         _config.SkipIntro = ChkSkipIntro.IsChecked == true;
+        if (ChkAsyncCompute is not null) _config.AsyncCompute = ChkAsyncCompute.IsChecked == true;
+        if (ChkAllowTearing is not null) _config.AllowTearing = ChkAllowTearing.IsChecked == true;
+        if (ChkLazyPipelines is not null) _config.LazyPipelines = ChkLazyPipelines.IsChecked == true;
         _config.AutoCheckLauncherUpdates = ChkAutoUpdateLauncher.IsChecked == true;
         _config.EnableDiscordRpc = ChkDiscordRpc.IsChecked == true;
         _config.DiscordAppId = TxtDiscordAppId.Text.Trim();
@@ -373,6 +380,8 @@ public partial class MainWindow : Window
         _portsCts?.Cancel();
         _modsCts?.Cancel();
         _onlineCts?.Cancel();
+        _pcSetupCts?.Cancel();
+        _importCts?.Cancel();
         _config.GameDir = TxtGameDir.Text.Trim().Trim('"');
         _config.RunnerDir = TxtRunnerDir.Text.Trim().Trim('"');
         try

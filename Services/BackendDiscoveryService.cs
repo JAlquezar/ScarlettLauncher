@@ -8,7 +8,15 @@ public sealed record BackendStatusInfo(
     bool Online,
     int PublicServersCount,
     string GlobalNotice,
-    string RecommendedLauncherVersion);
+    string RecommendedLauncherVersion,
+    bool DefaultOnlineSaveAvailable = false,
+    string DefaultOnlineSaveName = "",
+    string DefaultOnlineSaveSha256 = "",
+    long DefaultOnlineSaveSize = 0,
+    bool ScarlettNetAvailable = false,
+    string ScarlettNetVersion = "",
+    string ScarlettNetSha256 = "",
+    long ScarlettNetSize = 0);
 
 /// <summary>
 /// Discovers the central ScarlettBackend Hub from user settings, local catalog/backend.json,
@@ -85,7 +93,30 @@ public static class BackendDiscoveryService
             int srvCount = root.TryGetProperty("publicServersCount", out var p) ? p.GetInt32() : 0;
             string notice = root.TryGetProperty("globalNotice", out var n) ? (n.GetString() ?? "") : "";
             string recVer = root.TryGetProperty("recommendedLauncherVersion", out var v) ? (v.GetString() ?? "") : "";
-            return new BackendStatusInfo(online, srvCount, notice, recVer);
+
+            bool saveAvail = false;
+            string saveName = "", saveSha = "";
+            long saveSize = 0;
+            if (root.TryGetProperty("defaultOnlineSave", out JsonElement saveEl) && saveEl.ValueKind == JsonValueKind.Object)
+            {
+                saveAvail = saveEl.TryGetProperty("available", out var sa) && sa.GetBoolean();
+                saveName = saveEl.TryGetProperty("fileName", out var sn) ? (sn.GetString() ?? "") : "";
+                saveSha = saveEl.TryGetProperty("sha256", out var ss) ? (ss.GetString() ?? "") : "";
+                saveSize = saveEl.TryGetProperty("size", out var sz) ? sz.GetInt64() : 0;
+            }
+
+            bool netAvail = false;
+            string netVer = "", netSha = "";
+            long netSize = 0;
+            if (root.TryGetProperty("scarlettNet", out JsonElement netEl) && netEl.ValueKind == JsonValueKind.Object)
+            {
+                netAvail = netEl.TryGetProperty("available", out var na) && na.GetBoolean();
+                netVer = netEl.TryGetProperty("version", out var nv) ? (nv.GetString() ?? "") : "";
+                netSha = netEl.TryGetProperty("sha256", out var ns) ? (ns.GetString() ?? "") : "";
+                netSize = netEl.TryGetProperty("size", out var nz) ? nz.GetInt64() : 0;
+            }
+
+            return new BackendStatusInfo(online, srvCount, notice, recVer, saveAvail, saveName, saveSha, saveSize, netAvail, netVer, netSha, netSize);
         }
         catch (OperationCanceledException) { throw; }
         catch { return null; }

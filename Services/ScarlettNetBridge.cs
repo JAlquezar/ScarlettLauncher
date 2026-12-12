@@ -49,6 +49,10 @@ public static class ScarlettNetBridge
 
     public static string? FindBundledPluginPath()
     {
+        string? hubCached = OnlineAssetSyncService.GetCachedBackendPluginPath();
+        if (hubCached is not null)
+            return hubCached;
+
         string candidate = Path.Combine(AppContext.BaseDirectory, "plugins", "ScarlettNet.asi");
         return File.Exists(candidate) ? candidate : null;
     }

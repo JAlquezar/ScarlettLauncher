@@ -68,7 +68,10 @@ public sealed record RemoteServerInfo(
     string? BannerUrl = null,
     string? RulesText = null,
     string? DiscordUrl = null,
-    string? WebsiteUrl = null);
+    string? WebsiteUrl = null,
+    string? SaveTemplateSha256 = null,
+    long SaveTemplateSize = 0,
+    string? SaveTemplateName = null);
 
 public sealed record JoinServerResult(
     bool Ok,
@@ -80,7 +83,11 @@ public sealed record JoinServerResult(
     string? SessionToken = null,
     string? TransportMode = null,
     RemoteServerMod[]? MissingMods = null,
-    RemotePlayerStats? Stats = null);
+    RemotePlayerStats? Stats = null,
+    string? SaveTemplateSha256 = null,
+    long SaveTemplateSize = 0,
+    string? SaveTemplateName = null,
+    bool AuthoritativeEconomy = false);
 
 /// <summary>
 /// HTTP client for ScarlettServer instances (metadata, password auth, player profile/stats sync,

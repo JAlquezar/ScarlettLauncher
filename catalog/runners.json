@@ -49,6 +49,7 @@
       "subfolder": "Vodka",
       "exeRelativePath": "vodka.exe",
       "launchKind": "larp",
+      "supportsHeadlessPrecompile": true,
       "extraArgsTemplate": "",
       "preserveDirs": [ "data", "data-online", "mods", "cache", "D3D12", "dlss", "fsr", "streamline", "mfg", "xess", "dlss-int8", "ultrawide" ]
     },

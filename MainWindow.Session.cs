@@ -9,6 +9,9 @@ public partial class MainWindow
     private readonly LiveSessionMonitor _sessionMonitor = new();
     private string _activeSessionAddress = "";
     private ScarlettSessionFile? _activeSessionFile;
+    private string? _activeSessionTemplateZip;
+    private string? _activeSessionTemplateSha256;
+    private string _activeSessionTemplateSource = "local";
 
     private void InitializeSessionMonitor()
     {
@@ -29,6 +32,10 @@ public partial class MainWindow
         _sessionMonitor.Kicked += reason => Dispatcher.BeginInvoke(() =>
         {
             BorderActiveSession.Visibility = Visibility.Collapsed;
+            _activeSessionAddress = "";
+            _activeSessionTemplateZip = null;
+            _activeSessionTemplateSha256 = null;
+            _activeSessionTemplateSource = "local";
             ScarlettNetBridge.ClearSessionFile(ActiveRunner, _config);
             string msg = I18n.F("str.session.kicked_fmt", reason);
             SetStatus(msg);
@@ -51,10 +58,38 @@ public partial class MainWindow
         });
     }
 
-    private void OnServerSessionJoined(string address, JoinServerResult res, bool launchGameAfter)
+    private async Task OnServerSessionJoinedAsync(string address, JoinServerResult res, bool launchGameAfter)
     {
         _activeSessionAddress = address;
         string pluginStatus = "ScarlettNet.asi (no runner)";
+        string? backendUrl = null;
+        try
+        {
+            using var syncCts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            backendUrl = await BackendDiscoveryService.ResolveEffectiveBackendUrlAsync(_config.MasterServerUrl, syncCts.Token);
+            (bool hubUpdated, string hubNetMsg) = await OnlineAssetSyncService.SyncScarlettNetPluginFromBackendAsync(backendUrl, syncCts.Token);
+            if (hubUpdated)
+                AppendLog($"[scarlett-net] {hubNetMsg}");
+
+            ResolvedSaveTemplate resolvedTpl = await OnlineAssetSyncService.ResolveOnlineSaveTemplateAsync(
+                address,
+                res.SaveTemplateSha256,
+                res.SaveTemplateName,
+                ActiveRunner,
+                _config,
+                backendUrl,
+                syncCts.Token);
+            _activeSessionTemplateZip = resolvedTpl.ZipPath;
+            _activeSessionTemplateSha256 = resolvedTpl.Sha256;
+            _activeSessionTemplateSource = resolvedTpl.SourceKind;
+        }
+        catch (Exception ex)
+        {
+            AppendLog($"[online-save] asset sync fallback: {ex.Message}");
+            _activeSessionTemplateZip = OnlineSaveProfileService.FindDefaultTemplateZip(ActiveRunner, _config);
+            _activeSessionTemplateSha256 = null;
+            _activeSessionTemplateSource = "local";
+        }
 
         if (LarpInstaller.IsInstalled(ActiveRunner, _config))
         {
@@ -100,17 +135,33 @@ public partial class MainWindow
 
         if (launchGameAfter)
         {
-            string? dataDirOverride = null;
-            if (_config.UseIsolatedOnlineSave && ActiveRunner.IsLarpCompatible)
-            {
-                OnlineSavePrepResult prep = OnlineSaveProfileService.PrepareIsolatedDataDir(ActiveRunner, _config, address);
-                dataDirOverride = prep.DataDir;
-                AppendLog(prep.SeededFromTemplate
-                    ? $"[online-save] seeded isolated profile '{prep.DataDir}' from {prep.TemplateName}"
-                    : $"[online-save] isolated profile active -> {prep.DataDir}");
-            }
+            string? dataDirOverride = PrepareActiveSessionDataDirOverride();
             LaunchRunner(_config.ConsoleMode, preload: false, dataDirOverride: dataDirOverride);
         }
+    }
+
+    private string? PrepareActiveSessionDataDirOverride()
+    {
+        if (!_config.UseIsolatedOnlineSave || !ActiveRunner.IsLarpCompatible || string.IsNullOrWhiteSpace(_activeSessionAddress))
+            return null;
+
+        OnlineSavePrepResult prep = OnlineSaveProfileService.PrepareIsolatedDataDir(
+            ActiveRunner,
+            _config,
+            _activeSessionAddress,
+            forceReseed: false,
+            explicitTemplateZip: _activeSessionTemplateZip,
+            explicitTemplateSha256: _activeSessionTemplateSha256,
+            templateSource: _activeSessionTemplateSource);
+
+        if (prep.SeededFromTemplate)
+            AppendLog($"[online-save] seeded isolated profile '{prep.DataDir}' from {prep.TemplateName} (source={prep.SourceKind})");
+        else if (prep.MissingTemplateWarning)
+            AppendLog("[online-save] WARNING: No 100% online save template found (server, Hub, or local). Story Mode is safe, but pick a 100% backup zip or configure it on the server/Hub.");
+        else
+            AppendLog($"[online-save] isolated profile active ({prep.SourceKind}) -> {prep.DataDir}");
+
+        return prep.DataDir;
     }
 
     private void RefreshActiveSessionLanguage() => RefreshActiveSessionConfig();
@@ -237,6 +288,9 @@ public partial class MainWindow
         ScarlettNetBridge.ClearSessionFile(ActiveRunner, _config);
         BorderActiveSession.Visibility = Visibility.Collapsed;
         _activeSessionAddress = "";
+        _activeSessionTemplateZip = null;
+        _activeSessionTemplateSha256 = null;
+        _activeSessionTemplateSource = "local";
         SetStatus(I18n.T("str.session.disconnected"));
         _ = UpdateDiscordPresenceAsync("Scarlett Launcher", I18n.T("str.discord.idle"));
     }

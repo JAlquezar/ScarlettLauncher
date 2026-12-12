@@ -424,6 +424,8 @@
                                      IsChecked="True" Content="{DynamicResource str.ports.tab_catalog}" Checked="OnPortsSubTab" />
                         <RadioButton x:Name="TabPortsVersions" Style="{StaticResource SubNav}" GroupName="portsSub"
                                      Margin="8,0,0,0" Content="{DynamicResource str.ports.tab_versions}" Checked="OnPortsSubTab" />
+                        <RadioButton x:Name="TabPortsImport" Style="{StaticResource SubNav}" GroupName="portsSub"
+                                     Margin="8,0,0,0" Content="{DynamicResource str.ports.tab_import}" Checked="OnPortsSubTab" />
                         <RadioButton x:Name="TabPortsRadar" Style="{StaticResource SubNav}" GroupName="portsSub"
                                      Margin="8,0,0,0" Content="{DynamicResource str.ports.tab_radar}" Checked="OnPortsSubTab" />
                     </StackPanel>
@@ -558,6 +560,78 @@
                             </StackPanel>
                         </ScrollViewer>
                     </Grid>
+
+                    <!-- Import External Port Sub-view -->
+                    <ScrollViewer x:Name="PanelPortsImport" Grid.Row="2" Visibility="Collapsed" VerticalScrollBarVisibility="Auto">
+                        <StackPanel MaxWidth="820" HorizontalAlignment="Left" Margin="0,0,4,12">
+                            <Border Style="{StaticResource Card}" Margin="0,0,0,12">
+                                <StackPanel>
+                                    <DockPanel>
+                                        <Button Content="{DynamicResource str.ports.import_rescan}" Style="{StaticResource Btn}"
+                                                DockPanel.Dock="Right" Click="OnRefreshImportDiscovery" />
+                                        <StackPanel>
+                                            <TextBlock Text="{DynamicResource str.ports.import_detected_hdr}" Style="{StaticResource Small}" Foreground="#5C6675" />
+                                            <TextBlock Text="{DynamicResource str.ports.import_detected_sub}" Style="{StaticResource Small}" Margin="0,2,0,0" />
+                                        </StackPanel>
+                                    </DockPanel>
+                                    <StackPanel x:Name="ListDetectedExternalPorts" Margin="0,10,0,0" />
+                                </StackPanel>
+                            </Border>
+
+                            <Border Style="{StaticResource Card}" Margin="0,0,0,12">
+                                <StackPanel>
+                                    <TextBlock Text="{DynamicResource str.ports.import_source_hdr}" Style="{StaticResource Small}" Foreground="#5C6675" />
+                                    <Grid Margin="0,10,0,0">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <TextBox x:Name="TxtImportSourceDir" Style="{StaticResource Field}" Margin="0,0,8,0" />
+                                        <Button Grid.Column="1" Content="{DynamicResource str.common.browse}" Style="{StaticResource Btn}" Margin="0,0,8,0" Click="OnBrowseImportSource" />
+                                        <Button x:Name="BtnInspectImportSource" Grid.Column="2" Content="{DynamicResource str.ports.import_inspect_btn}" Style="{StaticResource BtnAccent}" Click="OnInspectImportSource" />
+                                    </Grid>
+                                </StackPanel>
+                            </Border>
+
+                            <Border x:Name="BorderImportPreview" Style="{StaticResource Card}" Visibility="Collapsed">
+                                <StackPanel>
+                                    <TextBlock x:Name="TxtImportDetectedKind" Style="{StaticResource H2}" Text="—" />
+                                    <TextBlock x:Name="TxtImportDetectedSummary" Style="{StaticResource Small}" Margin="0,4,0,12" Text="—" />
+
+                                    <TextBlock Text="{DynamicResource str.ports.import_target_label}" Style="{StaticResource Small}" Margin="0,0,0,4" />
+                                    <ComboBox x:Name="CmbImportTargetPort" Margin="0,0,0,12" />
+
+                                    <TextBlock Text="{DynamicResource str.ports.import_include_hdr}" Style="{StaticResource Small}" Foreground="#5C6675" Margin="0,0,0,6" />
+                                    <WrapPanel Margin="0,0,0,10">
+                                        <CheckBox x:Name="ChkImportBinaries" Content="{DynamicResource str.ports.import_binaries}" Margin="0,4,18,4" />
+                                        <CheckBox x:Name="ChkImportRuntimes" Content="{DynamicResource str.ports.import_runtimes}" Margin="0,4,18,4" />
+                                        <CheckBox x:Name="ChkImportCache" Content="{DynamicResource str.ports.import_cache}" IsChecked="True" Margin="0,4,18,4" />
+                                        <CheckBox x:Name="ChkImportSaves" Content="{DynamicResource str.ports.import_saves}" IsChecked="True" Margin="0,4,18,4" />
+                                        <CheckBox x:Name="ChkImportMods" Content="{DynamicResource str.ports.import_mods}" IsChecked="True" Margin="0,4,0,4" />
+                                    </WrapPanel>
+
+                                    <StackPanel Orientation="Horizontal" Margin="0,0,0,12">
+                                        <RadioButton x:Name="RadImportCopy" GroupName="importMode" IsChecked="True" Foreground="{StaticResource Text}"
+                                                     Content="{DynamicResource str.ports.import_mode_copy}" Margin="0,0,18,0" />
+                                        <RadioButton x:Name="RadImportMove" GroupName="importMode" Foreground="{StaticResource Text}"
+                                                     Content="{DynamicResource str.ports.import_mode_move}" />
+                                    </StackPanel>
+
+                                    <ProgressBar x:Name="BarImportProgress" Height="6" Minimum="0" Maximum="1" Margin="0,0,0,6"
+                                                 Background="#0B0D11" Foreground="{StaticResource Scarlet}" Visibility="Collapsed" />
+                                    <TextBlock x:Name="TxtImportProgress" Style="{StaticResource Small}" Margin="0,0,0,10" Visibility="Collapsed" />
+
+                                    <StackPanel Orientation="Horizontal">
+                                        <Button x:Name="BtnStartImport" Content="{DynamicResource str.ports.import_start_btn}" Style="{StaticResource BtnAccent}"
+                                                Padding="16,9" Click="OnStartPortImport" />
+                                        <Button x:Name="BtnCancelImport" Content="{DynamicResource str.common.cancel}" Style="{StaticResource Btn}"
+                                                Margin="8,0,0,0" Visibility="Collapsed" Click="OnCancelPortImport" />
+                                    </StackPanel>
+                                </StackPanel>
+                            </Border>
+                        </StackPanel>
+                    </ScrollViewer>
                 </Grid>
 
                 <!-- MODS -->
@@ -789,10 +863,16 @@
                                                     <StackPanel Grid.Column="2" VerticalAlignment="Bottom">
                                                         <CheckBox x:Name="ChkIsolatedOnlineSave" Content="{DynamicResource str.online.isolated_save_chk}"
                                                                   Checked="OnToggleIsolatedOnlineSave" Unchecked="OnToggleIsolatedOnlineSave" Margin="0,0,0,3" />
+                                                        <CheckBox x:Name="ChkAlwaysFreshOnlineSave" Content="{DynamicResource str.online.always_fresh_save_chk}"
+                                                                  Checked="OnToggleAlwaysFreshOnlineSave" Unchecked="OnToggleAlwaysFreshOnlineSave" Margin="0,0,0,3" />
                                                         <TextBlock x:Name="TxtOnlineSaveStatus" FontSize="11" Foreground="{StaticResource Muted}" />
                                                     </StackPanel>
-                                                    <Button Grid.Column="3" x:Name="BtnPickOnlineSaveZip" Content="{DynamicResource str.online.pick_save_btn}"
-                                                            Style="{StaticResource Btn}" VerticalAlignment="Bottom" Click="OnPickOnlineSaveTemplate" />
+                                                    <StackPanel Grid.Column="3" Orientation="Horizontal" VerticalAlignment="Bottom">
+                                                        <Button x:Name="BtnPickOnlineSaveZip" Content="{DynamicResource str.online.pick_save_btn}"
+                                                                Style="{StaticResource Btn}" Margin="0,0,6,0" Click="OnPickOnlineSaveTemplate" />
+                                                        <Button x:Name="BtnResetOnlineSave" Content="{DynamicResource str.online.reset_save_btn}"
+                                                                Style="{StaticResource Btn}" Click="OnResetOnlineSave" />
+                                                    </StackPanel>
                                                 </Grid>
 
                                                 <TextBlock Text="{DynamicResource str.online.kb_hdr}" Style="{StaticResource Small}" Foreground="#8E98A8" Margin="0,12,0,6" />
@@ -1047,13 +1127,21 @@
                                    Text="{DynamicResource str.play.subtitle}" />
                     </StackPanel>
 
-                    <StackPanel Grid.Row="1" Orientation="Horizontal" Margin="0,14,0,10">
-                        <Button x:Name="BtnPlayX2" Content="▶  Series X" Style="{StaticResource BtnAccent}" Padding="14,8" Click="OnPlayX" />
-                        <Button x:Name="BtnPlayS2" Content="▶  Series S" Style="{StaticResource Btn}" Margin="8,0,0,0" Click="OnPlayS" />
-                        <Button x:Name="BtnPreload2" Content="{DynamicResource str.play.preload_short}" Style="{StaticResource Btn}" Margin="8,0,0,0" Click="OnPreload" />
-                        <Button x:Name="BtnStop2" Content="{DynamicResource str.home.stop}" Style="{StaticResource Btn}" Margin="8,0,0,0" Click="OnStop" IsEnabled="False" />
-                        <Button Content="{DynamicResource str.play.clear}" Style="{StaticResource Btn}" Margin="8,0,0,0" Click="OnClearLog" />
-                    </StackPanel>
+                    <WrapPanel Grid.Row="1" Margin="0,14,0,10" VerticalAlignment="Center">
+                        <Button x:Name="BtnPlayX2" Content="▶  Series X" Style="{StaticResource BtnAccent}" Padding="14,8" Margin="0,0,8,4" Click="OnPlayX" />
+                        <Button x:Name="BtnPlayS2" Content="▶  Series S" Style="{StaticResource Btn}" Margin="0,0,8,4" Click="OnPlayS" />
+                        <Button x:Name="BtnPreload2" Content="{DynamicResource str.play.preload_short}" Style="{StaticResource Btn}" Margin="0,0,8,4" Click="OnPreload" />
+                        <ComboBox x:Name="CmbPlayPrecompileCpu" Width="175" Margin="0,0,8,4" SelectionChanged="OnPrecompileCpuChanged"
+                                  ToolTip="{DynamicResource str.settings.precompile_cpu_tip}">
+                            <ComboBoxItem Content="{DynamicResource str.settings.cpu_max}" Tag="max" />
+                            <ComboBoxItem Content="{DynamicResource str.settings.cpu_high}" Tag="high" />
+                            <ComboBoxItem Content="{DynamicResource str.settings.cpu_medium}" Tag="medium" />
+                            <ComboBoxItem Content="{DynamicResource str.settings.cpu_low}" Tag="low" />
+                            <ComboBoxItem Content="{DynamicResource str.settings.cpu_auto}" Tag="auto" />
+                        </ComboBox>
+                        <Button x:Name="BtnStop2" Content="{DynamicResource str.home.stop}" Style="{StaticResource Btn}" Margin="0,0,8,4" Click="OnStop" IsEnabled="False" />
+                        <Button Content="{DynamicResource str.play.clear}" Style="{StaticResource Btn}" Margin="0,0,0,4" Click="OnClearLog" />
+                    </WrapPanel>
 
                     <StackPanel Grid.Row="2">
                         <StackPanel x:Name="PanelPreload" Visibility="Collapsed" Margin="0,0,0,10">
@@ -1105,6 +1193,8 @@
                                      Margin="8,0,0,0" Content="{DynamicResource str.settings.tab_controls}" Checked="OnSettingsSubTab" />
                         <RadioButton x:Name="TabSettingsPro" Style="{StaticResource SubNav}" GroupName="settingsSub"
                                      Margin="8,0,0,0" Content="{DynamicResource str.settings.tab_pro}" Checked="OnSettingsSubTab" />
+                        <RadioButton x:Name="TabSettingsSystem" Style="{StaticResource SubNav}" GroupName="settingsSub"
+                                     Margin="8,0,0,0" Content="{DynamicResource str.settings.tab_system}" Checked="OnSettingsSubTab" />
                     </StackPanel>
 
                     <ScrollViewer x:Name="PanelSettingsGeneral" Grid.Row="2" VerticalScrollBarVisibility="Auto">
@@ -1263,7 +1353,29 @@
                                         <CheckBox x:Name="ChkSkipIntro" Content="{DynamicResource str.settings.skip_intro}" IsChecked="True" Margin="0,4,18,4" />
                                         <CheckBox x:Name="ChkHdr" Content="{DynamicResource str.settings.hdr}" Margin="0,4,18,4" />
                                         <CheckBox x:Name="ChkMfg" Content="{DynamicResource str.settings.mfg}" Margin="0,4,18,4" />
+                                        <CheckBox x:Name="ChkAsyncCompute" Content="{DynamicResource str.settings.async_compute}" IsChecked="True" Margin="0,4,18,4" />
+                                        <CheckBox x:Name="ChkAllowTearing" Content="{DynamicResource str.settings.allow_tearing}" IsChecked="True" Margin="0,4,18,4" />
+                                        <CheckBox x:Name="ChkLazyPipelines" Content="{DynamicResource str.settings.lazy_pipelines}" Margin="0,4,18,4" />
                                     </WrapPanel>
+
+                                    <Grid Margin="0,10,0,0">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="260" />
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Grid.Column="0" Margin="0,0,12,0">
+                                            <TextBlock Text="{DynamicResource str.settings.precompile_cpu}" Style="{StaticResource Small}" Margin="0,0,0,4" />
+                                            <ComboBox x:Name="CmbPrecompileCpu" SelectionChanged="OnPrecompileCpuChanged">
+                                                <ComboBoxItem Content="{DynamicResource str.settings.cpu_max}" Tag="max" />
+                                                <ComboBoxItem Content="{DynamicResource str.settings.cpu_high}" Tag="high" />
+                                                <ComboBoxItem Content="{DynamicResource str.settings.cpu_medium}" Tag="medium" />
+                                                <ComboBoxItem Content="{DynamicResource str.settings.cpu_low}" Tag="low" />
+                                                <ComboBoxItem Content="{DynamicResource str.settings.cpu_auto}" Tag="auto" />
+                                            </ComboBox>
+                                        </StackPanel>
+                                        <TextBlock Grid.Column="1" Text="{DynamicResource str.settings.precompile_cpu_tip}" Style="{StaticResource Small}"
+                                                   VerticalAlignment="Bottom" TextWrapping="Wrap" Margin="0,0,0,4" />
+                                    </Grid>
 
                                     <Grid Margin="0,8,0,0">
                                         <Grid.ColumnDefinitions>
@@ -1665,6 +1777,44 @@
                                         <Button Content="{DynamicResource str.settings.save_menu_ini}" Style="{StaticResource BtnAccent}" Click="OnSaveMenuStyleIni" />
                                         <Button Content="{DynamicResource str.common.reload}" Style="{StaticResource Btn}" Margin="8,0,0,0" Click="OnReloadMenuStyleIni" />
                                     </StackPanel>
+                                </StackPanel>
+                            </Border>
+                        </StackPanel>
+                    </ScrollViewer>
+
+                    <ScrollViewer x:Name="PanelSettingsSystem" Grid.Row="2" Visibility="Collapsed" VerticalScrollBarVisibility="Auto">
+                        <StackPanel MaxWidth="820" HorizontalAlignment="Left" Margin="0,0,4,12">
+                            <Border Style="{StaticResource Card}" Margin="0,0,0,12">
+                                <StackPanel>
+                                    <DockPanel>
+                                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                                            <TextBlock x:Name="TxtSystemSummaryPill" Style="{StaticResource Small}" VerticalAlignment="Center" Margin="0,0,12,0" Text="—" />
+                                            <Button x:Name="BtnRescanSystem" Content="{DynamicResource str.system.rescan}" Style="{StaticResource BtnAccent}" Click="OnRescanSystem" />
+                                        </StackPanel>
+                                        <StackPanel>
+                                            <TextBlock Text="{DynamicResource str.system.checks_hdr}" Style="{StaticResource Small}" Foreground="#5C6675" />
+                                            <TextBlock Text="{DynamicResource str.system.checks_sub}" Style="{StaticResource Small}" Margin="0,2,0,0" />
+                                        </StackPanel>
+                                    </DockPanel>
+                                    <StackPanel x:Name="ListSystemChecks" Margin="0,12,0,0" />
+                                </StackPanel>
+                            </Border>
+
+                            <Border Style="{StaticResource Card}">
+                                <StackPanel>
+                                    <DockPanel>
+                                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                                            <Button x:Name="BtnInstallMissingComponents" Content="{DynamicResource str.system.install_missing}" Style="{StaticResource BtnAccent}" Click="OnInstallMissingComponents" />
+                                        </StackPanel>
+                                        <StackPanel>
+                                            <TextBlock Text="{DynamicResource str.system.components_hdr}" Style="{StaticResource Small}" Foreground="#5C6675" />
+                                            <TextBlock x:Name="TxtComponentsTargetDir" Style="{StaticResource Small}" Margin="0,2,0,0" Text="—" />
+                                        </StackPanel>
+                                    </DockPanel>
+                                    <ProgressBar x:Name="BarComponentsInstall" Height="5" Minimum="0" Maximum="1" Margin="0,10,0,0"
+                                                 Background="#0B0D11" Foreground="{StaticResource Scarlet}" Visibility="Collapsed" />
+                                    <TextBlock x:Name="TxtComponentsProgress" Style="{StaticResource Small}" Margin="0,4,0,0" Visibility="Collapsed" />
+                                    <StackPanel x:Name="ListRuntimeComponents" Margin="0,12,0,0" />
                                 </StackPanel>
                             </Border>
                         </StackPanel>

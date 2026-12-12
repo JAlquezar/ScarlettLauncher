@@ -67,6 +67,10 @@ public sealed class AppConfig
     public bool Hdr { get; set; }
     public bool MfgUnlocker { get; set; }
     public string ExtraArgs { get; set; } = "";
+    public string PrecompileCpuProfile { get; set; } = "max";
+    public bool AsyncCompute { get; set; } = true;
+    public bool AllowTearing { get; set; } = true;
+    public bool LazyPipelines { get; set; }
     public string Channel { get; set; } = "nvidia";
     public string ActiveRunnerId { get; set; } = "";
     public List<RunnerProfile> CustomRunners { get; set; } = new();
@@ -98,6 +102,7 @@ public sealed class AppConfig
     public Dictionary<string, string> PortCoverPaths { get; set; } = new(StringComparer.OrdinalIgnoreCase);
     public string DefaultPortCoverPath { get; set; } = "";
     public bool UseIsolatedOnlineSave { get; set; } = true;
+    public bool AlwaysFreshOnlineSave { get; set; } = true;
     public string OnlineSaveTemplateZip { get; set; } = "";
     public OnlineKeybinds Keybinds { get; set; } = new();
     public bool KeybindsMigratedV2 { get; set; }
@@ -170,6 +175,7 @@ public static class ConfigStore
         if (string.IsNullOrWhiteSpace(config.Keybinds.PadShop)) config.Keybinds.PadShop = "rb_left";
         if (string.IsNullOrWhiteSpace(config.Language))
             config.Language = "auto";
+        config.PrecompileCpuProfile = NormalizeCpuProfile(config.PrecompileCpuProfile);
         config.BackdropOpacity = config.BackdropOpacity <= 0 ? 0.78 : Math.Clamp(config.BackdropOpacity, 0.15, 1.0);
         if (string.IsNullOrWhiteSpace(config.AccentHex))
             config.AccentHex = "#E23B4E";
@@ -178,6 +184,19 @@ public static class ConfigStore
             : new Dictionary<string, string>(config.PortCoverPaths, StringComparer.OrdinalIgnoreCase);
         config.DefaultPortCoverPath ??= "";
         return config;
+    }
+
+    public static string NormalizeCpuProfile(string? raw)
+    {
+        return raw?.Trim().ToLowerInvariant() switch
+        {
+            "auto" => "auto",
+            "low" => "low",
+            "medium" or "med" => "medium",
+            "high" => "high",
+            "max" or "full" => "max",
+            _ => "max",
+        };
     }
 
     public static void Save(AppConfig config)

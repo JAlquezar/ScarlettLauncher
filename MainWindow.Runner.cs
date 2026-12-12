@@ -281,13 +281,10 @@ public partial class MainWindow
 
     private void LaunchRunner(string console, bool preload, string? dataDirOverride = null)
     {
-        if (_runner.IsRunning || _busy)
-            return;
-
+        if (_runner.IsRunning || _busy) return;
         RunnerProfile active = ActiveRunner;
-        if (!active.IsLarpCompatible)
-            preload = false;
-
+        if (!active.IsLarpCompatible) preload = false;
+        if (!preload && dataDirOverride is null) dataDirOverride = PrepareActiveSessionDataDirOverride();
         PreflightReport preflight = PreflightValidator.Validate(_config, active);
         if (!preflight.IsReadyToLaunch)
         {
@@ -296,7 +293,6 @@ public partial class MainWindow
                 MessageBoxButton.OK, MessageBoxImage.Warning);
             return;
         }
-
         _config.ConsoleMode = console;
         ConfigStore.Save(_config);
         WriteOptionsIni();
@@ -307,8 +303,12 @@ public partial class MainWindow
         _pipelineTracker.Reset();
         BarPreload.IsIndeterminate = preload;
         BarPreload.Value = 0;
+        bool headlessPrecompile = preload && LarpRunner.UsesHeadlessPrecompile(active, LarpInstaller.ExePath(active, _config));
+        string cpuLabel = ConfigStore.NormalizeCpuProfile(_config.PrecompileCpuProfile).ToUpperInvariant();
         TxtPreloadStatus.Text = preload
-            ? "Iniciando precompilado de pipelines (LARP_PRELOAD=1)…"
+            ? (headlessPrecompile
+                ? $"Precompilando shaders/pipelines en segundo plano (sin ventana · CPU: {cpuLabel})…"
+                : $"Iniciando precompilado de pipelines (LARP_PRELOAD=1 · CPU: {cpuLabel})…")
             : "Arrancando runner…";
         PanelPreload.Visibility = preload ? Visibility.Visible : Visibility.Collapsed;
 
@@ -333,8 +333,9 @@ public partial class MainWindow
 
     private void OnRunnerLine(string line)
     {
-        AppendLog(line);
-        if (_pipelineTracker.TryParseLine(line, out PipelineProgressSnapshot snapshot))
+        string clean = PipelineProgressTracker.StripAnsi(line);
+        AppendLog(clean);
+        if (_pipelineTracker.TryParseLine(clean, out PipelineProgressSnapshot snapshot))
         {
             PanelPreload.Visibility = Visibility.Visible;
             BarPreload.IsIndeterminate = snapshot.IsIndeterminate;
@@ -356,11 +357,7 @@ public partial class MainWindow
         SetStatus(diag.Title);
     }
 
-    private void HideDiagnostics()
-    {
-        BorderDiagnostic.Visibility = Visibility.Collapsed;
-        BorderHomeDiagnostic.Visibility = Visibility.Collapsed;
-    }
+    private void HideDiagnostics() { BorderDiagnostic.Visibility = Visibility.Collapsed; BorderHomeDiagnostic.Visibility = Visibility.Collapsed; }
 
     private void ShowDiagnostic(DiagnosticResult diag)
     {

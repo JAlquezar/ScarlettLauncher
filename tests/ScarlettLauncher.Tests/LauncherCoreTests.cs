@@ -628,11 +628,13 @@ public sealed class LauncherCoreTests
 
             string vodkaDir = Path.Combine(runnerDir, "Vodka");
             Directory.CreateDirectory(Path.Combine(vodkaDir, "D3D12"));
+            Directory.CreateDirectory(Path.Combine(vodkaDir, "shader-replace"));
             Directory.CreateDirectory(Path.Combine(vodkaDir, "dlss"));
             Directory.CreateDirectory(Path.Combine(vodkaDir, "fsr"));
             Directory.CreateDirectory(Path.Combine(vodkaDir, "streamline"));
             Directory.CreateDirectory(Path.Combine(vodkaDir, "mfg"));
             File.WriteAllText(Path.Combine(vodkaDir, "D3D12", "D3D12Core.dll"), "d3d12");
+            File.WriteAllText(Path.Combine(vodkaDir, "shader-replace", "s.dxil"), "sr");
             File.WriteAllText(Path.Combine(vodkaDir, "SDL3.dll"), "sdl3");
             File.WriteAllText(Path.Combine(vodkaDir, "mfg", "MFGUnlocker.dll"), "mfg");
 
@@ -646,6 +648,7 @@ public sealed class LauncherCoreTests
             Assert.Equal(Path.Combine(vodkaDir, "dlss"), vodkaPsi.Environment["LARP_DLSS_PATH"]);
             Assert.Equal(Path.Combine(vodkaDir, "fsr"), vodkaPsi.Environment["LARP_FSR_PATH"]);
             Assert.Equal(Path.Combine(vodkaDir, "streamline"), vodkaPsi.Environment["LARP_STREAMLINE_DIR"]);
+            Assert.Equal(Path.Combine(vodkaDir, "shader-replace"), vodkaPsi.Environment["LARP_SHADER_REPLACE"]);
             Assert.Equal(Path.Combine(vodkaDir, "mfg", "MFGUnlocker.dll"), vodkaPsi.Environment["LARP_MFG_UNLOCKER"]);
 
             var larpPsi = LarpRunner.BuildStartInfo(cfg, larp, gameExe);
@@ -784,6 +787,303 @@ public sealed class LauncherCoreTests
             if (Directory.Exists(larpSnapshots)) Directory.Delete(larpSnapshots, recursive: true);
             if (Directory.Exists(larpSaveBackups)) Directory.Delete(larpSaveBackups, recursive: true);
             if (Directory.Exists(vodkaSaveBackups)) Directory.Delete(vodkaSaveBackups, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void LarpRunner_BuildStartInfo_PrecompileModes_ConfigureHeadlessVodkaAndFullCpuLarpCity()
+    {
+        string tmp = Path.Combine(Path.GetTempPath(), $"scarlett-precompile-{Guid.NewGuid():N}");
+        try
+        {
+            string runnerDir = Path.Combine(tmp, "ports");
+            string gameDir = Path.Combine(tmp, "Game");
+            Directory.CreateDirectory(gameDir);
+            string gameExe = Path.Combine(gameDir, GameLocator.ExeName);
+            File.WriteAllText(gameExe, "game");
+
+            string vodkaDir = Path.Combine(runnerDir, "Vodka");
+            Directory.CreateDirectory(Path.Combine(vodkaDir, "shader-replace"));
+            File.WriteAllText(Path.Combine(vodkaDir, "vodka.exe"), "vodka");
+
+            string larpBin = Path.Combine(runnerDir, "Larp", "bin");
+            Directory.CreateDirectory(larpBin);
+            File.WriteAllText(Path.Combine(larpBin, "larp.exe"), "larp");
+
+            RunnerProfile vodka = RunnerCatalog.BuiltInRunners().First(r => r.Id == "vodka-nvidia");
+            RunnerProfile larp = RunnerCatalog.BuiltInRunners().First(r => r.Id == "larpcity-nvidia");
+            var cfg = new AppConfig
+            {
+                RunnerDir = runnerDir,
+                GameDir = gameDir,
+                PrecompileCpuProfile = "max",
+            };
+
+            ProcessStartInfo vodkaPre = LarpRunner.BuildStartInfo(cfg, vodka, gameExe, preload: true);
+            Assert.True(vodkaPre.ArgumentList.Count >= 4);
+            Assert.Equal("prepare-shaders", vodkaPre.ArgumentList[0]);
+            Assert.Equal(gameDir, vodkaPre.ArgumentList[1]);
+            Assert.Equal("--pipelines", vodkaPre.ArgumentList[2]);
+            Assert.Equal("--jobs", vodkaPre.ArgumentList[3]);
+            Assert.DoesNotContain("run", vodkaPre.ArgumentList);
+            Assert.DoesNotContain("--execute", vodkaPre.ArgumentList);
+            Assert.Equal("1", vodkaPre.Environment["NO_COLOR"]);
+            Assert.Equal(Path.Combine(vodkaDir, "cache"), vodkaPre.Environment["LARP_CACHE_DIR"]);
+            Assert.Equal(Path.Combine(vodkaDir, "shader-replace"), vodkaPre.Environment["LARP_SHADER_REPLACE"]);
+
+            ProcessStartInfo larpPre = LarpRunner.BuildStartInfo(cfg, larp, gameExe, preload: true);
+            Assert.Contains("run", larpPre.ArgumentList);
+            Assert.Contains("--execute", larpPre.ArgumentList);
+            Assert.Equal("1", larpPre.Environment["LARP_PRELOAD"]);
+            Assert.Equal("max", larpPre.Environment["LARP_PRELOAD_THREADS"]);
+            Assert.Equal("max", larpPre.Environment["LARP_PIPELINE_WORKERS"]);
+        }
+        finally
+        {
+            if (Directory.Exists(tmp)) Directory.Delete(tmp, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void PipelinePreloader_InspectCacheAndProgressTracker_SupportVodkaShadersAndProgress()
+    {
+        string tmp = Path.Combine(Path.GetTempPath(), $"scarlett-cache-trk-{Guid.NewGuid():N}");
+        try
+        {
+            string runnerDir = Path.Combine(tmp, "ports");
+            string shadersDir = Path.Combine(runnerDir, "Vodka", "cache", "shaders", "00");
+            Directory.CreateDirectory(shadersDir);
+            for (int i = 0; i < 520; i++)
+                File.WriteAllText(Path.Combine(shadersDir, $"s{i}.dxil"), "x");
+
+            RunnerProfile vodka = RunnerCatalog.BuiltInRunners().First(r => r.Id == "vodka-nvidia");
+            PipelineCacheInfo info = PipelinePreloader.InspectCache(new AppConfig { RunnerDir = runnerDir }, vodka);
+            Assert.Equal(PipelineCacheState.Warm, info.State);
+            Assert.Contains("shaders", info.Summary, StringComparison.OrdinalIgnoreCase);
+
+            var tracker = new PipelineProgressTracker();
+            Assert.True(tracker.TryParseLine("\x1B[2mcontainers scanning for shaders (files scanned: 2500, unique shaders: 1200)\x1B[0m", out var scanSnap));
+            Assert.True(scanSnap.IsIndeterminate);
+
+            Assert.True(tracker.TryParseLine("PROGRESS 57000/114000", out var progSnap));
+            Assert.False(progSnap.IsIndeterminate);
+            Assert.Equal(57000, progSnap.Done);
+            Assert.Equal(114000, progSnap.Peak);
+            Assert.False(progSnap.IsDone);
+
+            Assert.True(tracker.TryParseLine("PROGRESS 114000/114000", out var doneSnap));
+            Assert.True(doneSnap.IsDone);
+            Assert.Equal(1.0, doneSnap.Fraction);
+        }
+        finally
+        {
+            if (Directory.Exists(tmp)) Directory.Delete(tmp, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task PortImportService_InspectAndImport_HandlesSplitVodkaLayoutCleanly()
+    {
+        string tmp = Path.Combine(Path.GetTempPath(), $"scarlett-import-{Guid.NewGuid():N}");
+        try
+        {
+            string extRoaming = Path.Combine(tmp, "ext-roaming");
+            string extLocal = Path.Combine(tmp, "ext-local");
+            string portsRoot = Path.Combine(tmp, "ScarlettPorts");
+            string gameDir = Path.Combine(tmp, "Game");
+            Directory.CreateDirectory(gameDir);
+            Directory.CreateDirectory(Path.Combine(extRoaming, "cache", "shaders", "aa"));
+            Directory.CreateDirectory(Path.Combine(extRoaming, "data", "7952987A", "saves"));
+            Directory.CreateDirectory(Path.Combine(extRoaming, "webview", "EBWebView"));
+            Directory.CreateDirectory(Path.Combine(extLocal, "D3D12"));
+            Directory.CreateDirectory(Path.Combine(extLocal, "shader-replace"));
+
+            string localExe = Path.Combine(extLocal, "vodka.exe");
+            File.WriteAllText(localExe, "vodka-bin");
+            File.WriteAllText(Path.Combine(extLocal, "D3D12", "D3D12Core.dll"), "d3d12");
+            File.WriteAllText(Path.Combine(extLocal, "shader-replace", "s.dxil"), "sr");
+            File.WriteAllText(Path.Combine(extLocal, "Uninstall.exe"), "ignore-me");
+            File.WriteAllText(Path.Combine(extRoaming, "cache", "shaders", "aa", "blob1"), "shader-blob");
+            File.WriteAllText(Path.Combine(extRoaming, "data", "7952987A", "saves", "slot0"), "save-data");
+            File.WriteAllText(Path.Combine(extRoaming, "webview", "EBWebView", "big.pak"), "ignore-webview");
+
+            string cfgJson = JsonSerializer.Serialize(new
+            {
+                paths = new
+                {
+                    larpExe = localExe,
+                    cacheDir = Path.Combine(extRoaming, "cache"),
+                    dataDir = Path.Combine(extRoaming, "data"),
+                }
+            });
+            File.WriteAllText(Path.Combine(extRoaming, "launcher-config.json"), cfgJson);
+
+            IReadOnlyList<RunnerProfile> catalog = RunnerCatalog.BuiltInRunners();
+            PortImportInspection insp = await PortImportService.InspectSourceFolderAsync(extRoaming, catalog, CancellationToken.None);
+            Assert.Equal("vodka-nvidia", insp.SuggestedTargetPortId);
+            Assert.True(insp.HasBinaries);
+            Assert.True(insp.HasRuntimes);
+            Assert.Equal(1, insp.ShaderFileCount);
+            Assert.True(insp.HasSaves);
+
+            var cfg = new AppConfig { RunnerDir = portsRoot, GameDir = gameDir };
+            RunnerProfile vodka = catalog.First(r => r.Id == "vodka-nvidia");
+            PortImportResult res = await PortImportService.ImportAsync(
+                new PortImportOptions(insp, vodka, true, true, true, true, false, MoveInsteadOfCopy: false),
+                cfg,
+                new Progress<PortImportProgress>(_ => { }),
+                new Progress<string>(_ => { }),
+                CancellationToken.None);
+
+            string targetVodka = Path.Combine(portsRoot, "Vodka");
+            Assert.Equal(targetVodka, res.TargetRootDir);
+            Assert.True(File.Exists(Path.Combine(targetVodka, "vodka.exe")));
+            Assert.True(File.Exists(Path.Combine(targetVodka, "D3D12", "D3D12Core.dll")));
+            Assert.True(File.Exists(Path.Combine(targetVodka, "shader-replace", "s.dxil")));
+            Assert.True(File.Exists(Path.Combine(targetVodka, "cache", "shaders", "aa", "blob1")));
+            Assert.True(File.Exists(Path.Combine(targetVodka, "data", "7952987A", "saves", "slot0")));
+            Assert.False(File.Exists(Path.Combine(targetVodka, "Uninstall.exe")));
+            Assert.False(Directory.Exists(Path.Combine(targetVodka, "webview")));
+            Assert.True(File.Exists(Path.Combine(targetVodka, "game-dir.txt")));
+        }
+        finally
+        {
+            if (Directory.Exists(tmp)) Directory.Delete(tmp, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void SystemReadinessService_DecodesNvidiaDriverAndEvaluatesPagefile()
+    {
+        Assert.True(SystemReadinessService.TryParseNvidiaDriverVersion("32.0.15.7216", out int maj1, out int min1));
+        Assert.Equal(572, maj1);
+        Assert.Equal(16, min1);
+
+        Assert.True(SystemReadinessService.TryParseNvidiaDriverVersion("31.0.15.6636", out int maj2, out int min2));
+        Assert.Equal(566, maj2);
+        Assert.Equal(36, min2);
+
+        (ReadinessStatus badSt, _, bool badFix) = SystemReadinessService.EvaluatePagefile(null, 32L << 30, 100L << 30);
+        Assert.Equal(ReadinessStatus.Bad, badSt);
+        Assert.True(badFix);
+
+        (ReadinessStatus okSt, _, bool okFix) = SystemReadinessService.EvaluatePagefile([@"?: \pagefile.sys".Replace(" ", "")], 32L << 30, 100L << 30);
+        Assert.Equal(ReadinessStatus.Ok, okSt);
+        Assert.False(okFix);
+    }
+
+    [Fact]
+    public async Task OnlineAssetSyncAndSaveProfile_DownloadsServerTemplateAndReseedsStalePrologueSave()
+    {
+        string tmp = Path.Combine(Path.GetTempPath(), $"sl-asset-sync-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tmp);
+        string? cachedZipToClean = null;
+
+        using var sock = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
+        sock.Start();
+        int port = ((System.Net.IPEndPoint)sock.LocalEndpoint).Port;
+        sock.Stop();
+
+        byte[] templateBytes;
+        using (var ms = new MemoryStream())
+        {
+            using (var zip = new ZipArchive(ms, ZipArchiveMode.Create, leaveOpen: true))
+            {
+                ZipArchiveEntry e = zip.CreateEntry("saves/0009000000000001/00000000-0000-0000-0000-00007952987a/SARC0015/save.bin");
+                using var sw = new StreamWriter(e.Open());
+                sw.Write("clean-100-freeroam-save");
+            }
+            templateBytes = ms.ToArray();
+        }
+        string expectedSha = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(templateBytes)).ToLowerInvariant();
+
+        using var listener = new System.Net.HttpListener();
+        listener.Prefixes.Add($"http://127.0.0.1:{port}/");
+        listener.Start();
+        _ = Task.Run(async () =>
+        {
+            while (listener.IsListening)
+            {
+                try
+                {
+                    System.Net.HttpListenerContext ctx = await listener.GetContextAsync();
+                    ctx.Response.StatusCode = 200;
+                    ctx.Response.ContentType = "application/zip";
+                    ctx.Response.Headers["X-Sha256"] = expectedSha;
+                    ctx.Response.ContentLength64 = templateBytes.Length;
+                    await ctx.Response.OutputStream.WriteAsync(templateBytes);
+                    ctx.Response.Close();
+                }
+                catch { break; }
+            }
+        });
+
+        try
+        {
+            string serverAddr = $"http://127.0.0.1:{port}";
+            var profile = new RunnerProfile
+            {
+                Id = "vodka-nvidia",
+                Name = "VODKA",
+                Subfolder = "Vodka",
+                LaunchKind = "larp",
+                ExeRelativePath = "vodka.exe",
+            };
+            var cfg = new AppConfig
+            {
+                RunnerDir = tmp,
+                AlwaysFreshOnlineSave = true,
+            };
+
+            // Story Mode save must remain untouched
+            string storySave = Path.Combine(SaveBackupService.TitleDataDir(profile, cfg), "saves", "story.dat");
+            Directory.CreateDirectory(Path.GetDirectoryName(storySave)!);
+            File.WriteAllText(storySave, "story-mode-intact");
+
+            // Simulate an unseeded / stale prologue save already inside data-online
+            string dataDir = OnlineSaveProfileService.IsolatedDataDir(profile, cfg, serverAddr);
+            string stalePrologue = Path.Combine(dataDir, "7952987A", "saves", "prologue.bin");
+            Directory.CreateDirectory(Path.GetDirectoryName(stalePrologue)!);
+            File.WriteAllText(stalePrologue, "stale-prologue-state");
+
+            ResolvedSaveTemplate resolved = await OnlineAssetSyncService.ResolveOnlineSaveTemplateAsync(
+                serverAddr,
+                expectedSha,
+                "freeroam-100.zip",
+                profile,
+                cfg,
+                backendUrl: null,
+                CancellationToken.None);
+
+            Assert.Equal("server", resolved.SourceKind);
+            Assert.Equal(expectedSha, resolved.Sha256);
+            Assert.NotNull(resolved.ZipPath);
+            Assert.True(File.Exists(resolved.ZipPath));
+            cachedZipToClean = resolved.ZipPath;
+
+            OnlineSavePrepResult prep = OnlineSaveProfileService.PrepareIsolatedDataDir(
+                profile,
+                cfg,
+                serverAddr,
+                forceReseed: false,
+                explicitTemplateZip: resolved.ZipPath,
+                explicitTemplateSha256: resolved.Sha256,
+                templateSource: resolved.SourceKind);
+
+            Assert.True(prep.SeededFromTemplate);
+            Assert.Equal("server", prep.SourceKind);
+            Assert.False(prep.MissingTemplateWarning);
+            Assert.False(File.Exists(stalePrologue));
+            Assert.True(File.Exists(Path.Combine(dataDir, "7952987A", "saves", "0009000000000001", "00000000-0000-0000-0000-00007952987a", "SARC0015", "save.bin")));
+            Assert.True(File.Exists(Path.Combine(dataDir, ".scarlett_save_template.json")));
+            Assert.Equal("story-mode-intact", File.ReadAllText(storySave));
+        }
+        finally
+        {
+            listener.Stop();
+            if (!string.IsNullOrEmpty(cachedZipToClean) && File.Exists(cachedZipToClean))
+                try { File.Delete(cachedZipToClean); } catch { }
+            if (Directory.Exists(tmp)) Directory.Delete(tmp, recursive: true);
         }
     }
 }
