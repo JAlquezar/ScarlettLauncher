@@ -9,6 +9,8 @@
 #include <winhttp.h>
 
 #include "AmbientSync.h"
+#include "AobScanner.h"
+#include "CharacterStudio.h"
 #include "GameAbi.h"
 #include "InputBlocker.h"
 #include "NametagOverlay.h"
@@ -16,6 +18,7 @@
 #include "RemotePeers.h"
 #include "TickHook.h"
 #include "VoiceEngine.h"
+#include "WardrobeCatalog.h"
 
 #include <atomic>
 #include <cctype>
@@ -23,6 +26,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <map>
 #include <mutex>
 #include <string>
 #include <unordered_set>
@@ -219,6 +223,85 @@ scarlett::peers::RemotePeerManager g_remotePeers;
 scarlett::ambient::AmbientSyncManager g_ambientSync;
 scarlett::ui::NametagOverlay g_nametagOverlay;
 scarlett::voice::VoiceEngine g_voiceEngine;
+scarlett::studio::CharacterStudio g_charStudio;
+
+struct LocalAppearanceState {
+    std::string baseType = "jason";
+    std::string modelHash;
+    std::map<int, uint32_t> catItems;
+    std::vector<uint32_t> restoreQueue;
+    float dirt = 0.0f;
+    float wetness = 0.0f;
+    ULONGLONG nextRestoreMs = 0;
+    bool pendingBaseSwitch = false;
+};
+
+scarlett::studio::StudioSpot g_creatorSpawn{1752.0f, -199.9f, 52.0f, 2.6f};
+scarlett::studio::StudioSpot g_worldSpawn{1124.5f, -1480.2f, 12.4f, 0.0f};
+LocalAppearanceState g_localAppearance{};
+PendingWorldEnv g_lastServerEnv{};
+std::atomic<bool> g_studioActiveAtomic{false};
+std::atomic<bool> g_pendingOpenStudio{false};
+std::atomic<bool> g_pendingStudioIsInitial{false};
+std::atomic<bool> g_pendingSaveAppearancePost{false};
+std::atomic<bool> g_pendingBroadcastOutfit{false};
+
+std::string ExtractJsonObjectBlock(const std::string& json, const char* key) {
+    std::string pat = std::string("\"") + key + "\"";
+    size_t kPos = json.find(pat);
+    if (kPos == std::string::npos) return "";
+    size_t braceStart = json.find('{', kPos + pat.size());
+    if (braceStart == std::string::npos) return "";
+    int depth = 0;
+    bool inStr = false;
+    bool esc = false;
+    for (size_t i = braceStart; i < json.size(); ++i) {
+        char c = json[i];
+        if (esc) { esc = false; continue; }
+        if (inStr) {
+            if (c == '\\') esc = true;
+            else if (c == '"') inStr = false;
+            continue;
+        }
+        if (c == '"') { inStr = true; continue; }
+        if (c == '{') ++depth;
+        else if (c == '}') {
+            if (--depth == 0) return json.substr(braceStart, i - braceStart + 1);
+        }
+    }
+    return "";
+}
+
+std::string BuildOutfitCsvUnlocked(const LocalAppearanceState& app) {
+    std::string csv;
+    int count = 0;
+    for (const auto& kv : app.catItems) {
+        if (kv.second == 0) continue;
+        if (!csv.empty()) csv.push_back(',');
+        char buf[16];
+        std::snprintf(buf, sizeof(buf), "0x%08X", kv.second);
+        csv += buf;
+        if (++count >= 24) break;
+    }
+    return csv;
+}
+
+bool EquipLiveItemOrFallback(uintptr_t base, scarlett::abi::NativeHandle ped, uint32_t itemHash, int& outStep, uint32_t& outFillRc) {
+    outStep = 0;
+    outFillRc = 0;
+    if (!base || !ped.IsValid() || itemHash == 0) return false;
+    if (scarlett::abi::DressPedLiveItem(base, ped, itemHash, outStep, outFillRc)) return true;
+    uint32_t coll = scarlett::abi::RequestOutfitCollection(base);
+    if (!scarlett::abi::IsValidOutfitCollection(coll)) return false;
+    scarlett::abi::CopyPedOutfitToCollection(base, ped, coll);
+    bool ok = false;
+    if (scarlett::abi::InsertOutfitCollectionItem(base, coll, itemHash)) {
+        ok = scarlett::abi::ForceApplyOutfitAndOverridesFromCollection(base, coll, ped);
+        if (!ok) ok = scarlett::abi::ForceApplyOutfitFromCollection(base, coll, ped);
+    }
+    scarlett::abi::ReleaseOutfitCollection(base, coll);
+    return ok;
+}
 
 std::mutex g_statusMutex;
 std::string g_lastStatus = "ScarlettNet idle";
@@ -1640,8 +1723,8 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
         }
 
         // ScarlettSync Phase 2 & 3: apply server-authoritative population multipliers (or force 0.0
-        // when this client is an Area Host follower so native traffic stays suppressed cleanly).
-        const bool ambSuppress = g_ambientSync.ShouldSuppressLocalAmbient(now);
+        // when this client is an Area Host follower or inside Character Creator Studio).
+        const bool ambSuppress = g_ambientSync.ShouldSuppressLocalAmbient(now) || g_studioActiveAtomic.load();
         const float tDens = ambSuppress ? 0.0f : g_targetTrafficDensity.load();
         const float pDens = ambSuppress ? 0.0f : g_targetPedDensity.load();
         if (tDens < 0.999f || tDens > 1.001f) {
@@ -1783,9 +1866,9 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
             std::lock_guard<std::mutex> lock(g_stateMutex);
             srvName = g_cachedServerName;
         }
-        std::string connectedPrefix = scarlett::i18n::Tr("ScarlettNet v2.19.0 connected", "ScarlettNet v2.19.0 conectado");
+        std::string connectedPrefix = scarlett::i18n::Tr("ScarlettNet v2.21.0 connected", "ScarlettNet v2.21.0 conectado");
         g_nametagOverlay.ShowToast(
-            srvName.empty() ? connectedPrefix : ("ScarlettNet v2.19.0 -> " + srvName),
+            srvName.empty() ? connectedPrefix : ("ScarlettNet v2.21.0 -> " + srvName),
             4500);
         g_nametagOverlay.PushEvent(
             scarlett::ui::EventKind::Info,
@@ -2062,8 +2145,75 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
 
     if (!g_appliedInitialChar.exchange(true)) {
         uint64_t initHash = g_initialCharHash.load();
-        if (initHash != 0 && initHash != localPedModel) {
+        if (initHash != 0 && initHash != localPedModel && !g_pendingOpenStudio.load()) {
             StartMorphToModel(base, ped, initHash, "Preset", pos, heading, now);
+        }
+    }
+
+    if (g_pendingOpenStudio.exchange(false)) {
+        bool isInit = g_pendingStudioIsInitial.load();
+        scarlett::studio::StudioSpot cs{}, ws{};
+        std::string appBase;
+        {
+            std::lock_guard<std::mutex> lock(g_stateMutex);
+            cs = g_creatorSpawn;
+            ws = g_worldSpawn;
+            appBase = g_localAppearance.baseType;
+        }
+        bool isFem = (appBase == "lucia") || (scarlett::abi::GetPlayerCharacterHash(base) == 0xD058819FU);
+        g_charStudio.BeginStudio(isInit, cs, ws, pos, heading);
+        g_nametagOverlay.OpenCharacterStudio(isInit, isFem);
+        tickLogs.push_back(isInit ? "Opening mandatory initial Character Studio (rooftop)" : "Opening Character Studio (rooftop)");
+    }
+
+    // Apply saved base protagonist/model & queued outfit items one per tick (30 Hz) to avoid stutter.
+    {
+        std::string switchBase;
+        {
+            std::lock_guard<std::mutex> lock(g_stateMutex);
+            if (g_localAppearance.pendingBaseSwitch && g_pendingMorph.phase == PlayerMorphPhase::None) {
+                g_localAppearance.pendingBaseSwitch = false;
+                switchBase = g_localAppearance.baseType;
+                g_localAppearance.nextRestoreMs = now + 450;
+            }
+        }
+        if (switchBase == "lucia" || switchBase == "jason") {
+            uint32_t wantCh = (switchBase == "lucia") ? 0xD058819FU : 0x072B3FF4U;
+            if (scarlett::abi::GetPlayerCharacterHash(base) != wantCh) {
+                scarlett::abi::NativeHandle partner = scarlett::abi::GetPartnerPed(base);
+                if (partner.IsValid() && partner != ped && scarlett::abi::DoesEntityExist(base, partner)) {
+                    UnparkStoryProtagonist(base, partner);
+                    scarlett::abi::ChangePlayerToPed(base, partner, false, false, false);
+                } else {
+                    scarlett::abi::ChangePlayerPersCharAsync(base, wantCh);
+                }
+            }
+        }
+
+        uint32_t nextRestoreItem = 0;
+        bool applyFinishFx = false;
+        float rDirt = 0.0f, rWet = 0.0f;
+        {
+            std::lock_guard<std::mutex> lock(g_stateMutex);
+            if (!g_localAppearance.restoreQueue.empty() && g_pendingMorph.phase == PlayerMorphPhase::None && now >= g_localAppearance.nextRestoreMs) {
+                nextRestoreItem = g_localAppearance.restoreQueue.front();
+                g_localAppearance.restoreQueue.erase(g_localAppearance.restoreQueue.begin());
+                g_localAppearance.nextRestoreMs = now + 110;
+                if (g_localAppearance.restoreQueue.empty()) {
+                    applyFinishFx = true;
+                    rDirt = g_localAppearance.dirt;
+                    rWet = g_localAppearance.wetness;
+                }
+            }
+        }
+        if (nextRestoreItem != 0) {
+            int st = 0; uint32_t rc = 0;
+            EquipLiveItemOrFallback(base, ped, nextRestoreItem, st, rc);
+        }
+        if (applyFinishFx) {
+            scarlett::abi::SetOutfitDirtLevel(base, ped, rDirt);
+            scarlett::abi::SetOutfitWetnessLevel(base, ped, rWet);
+            g_pendingBroadcastOutfit.store(true);
         }
     }
 
@@ -2071,6 +2221,44 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
     g_nametagOverlay.DrainCharacterActions(charActions);
     for (const auto& act : charActions) {
         switch (act.kind) {
+            case scarlett::ui::CharActionKind::SelectBaseProtagonist: {
+                uint32_t targetChar = (act.intParam == 1) ? 0xD058819FU : 0x072B3FF4U;
+                {
+                    std::lock_guard<std::mutex> lock(g_stateMutex);
+                    g_localAppearance.baseType = (act.intParam == 1) ? "lucia" : "jason";
+                    g_localAppearance.modelHash.clear();
+                    g_overrideCharacterModel.clear();
+                }
+                if (g_originalProtagonistPed.IsValid() && g_originalProtagonistPed != ped &&
+                    scarlett::abi::DoesEntityExist(base, g_originalProtagonistPed)) {
+                    UnparkStoryProtagonist(base, g_originalProtagonistPed);
+                }
+                uint32_t curChar = scarlett::abi::GetPlayerCharacterHash(base);
+                if (curChar != targetChar) {
+                    scarlett::abi::NativeHandle partner = scarlett::abi::GetPartnerPed(base);
+                    bool usedPartner = false;
+                    if (partner.IsValid() && partner != ped && scarlett::abi::DoesEntityExist(base, partner)) {
+                        UnparkStoryProtagonist(base, partner);
+                        if (scarlett::abi::ChangePlayerToPed(base, partner, false, false, false)) {
+                            g_originalProtagonistPed = scarlett::abi::NativeHandle{};
+                            g_pendingMorph = PendingPlayerMorph{};
+                            CleanupOldMorphedTempPeds(base, partner);
+                            usedPartner = true;
+                        }
+                    }
+                    if (!usedPartner) {
+                        scarlett::abi::ChangePlayerPersCharAsync(base, targetChar);
+                        g_originalProtagonistPed = scarlett::abi::NativeHandle{};
+                        g_pendingMorph = PendingPlayerMorph{};
+                    }
+                }
+                g_nametagOverlay.ShowToast(
+                    (act.intParam == 1)
+                        ? scarlett::i18n::Tr("Selected Lucia Caminos", "Seleccionada Lucia Caminos")
+                        : scarlett::i18n::Tr("Selected Jason Duval", "Seleccionado Jason Duval"),
+                    2800);
+                break;
+            }
             case scarlett::ui::CharActionKind::SwapPartner: {
                 if (g_originalProtagonistPed.IsValid() && g_originalProtagonistPed != ped &&
                     scarlett::abi::DoesEntityExist(base, g_originalProtagonistPed)) {
@@ -2083,9 +2271,12 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
                         g_originalProtagonistPed = scarlett::abi::NativeHandle{};
                         g_pendingMorph = PendingPlayerMorph{};
                         CleanupOldMorphedTempPeds(base, partner);
+                        uint32_t newCh = scarlett::abi::GetPlayerCharacterHash(base);
                         {
                             std::lock_guard<std::mutex> lock(g_stateMutex);
                             g_overrideCharacterModel.clear();
+                            g_localAppearance.baseType = (newCh == 0xD058819FU) ? "lucia" : "jason";
+                            g_localAppearance.modelHash.clear();
                         }
                         std::string msg = scarlett::i18n::Tr("Swapped protagonist", "Protagonista cambiado");
                         g_nametagOverlay.ShowToast(msg, 3500);
@@ -2103,6 +2294,8 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
                     {
                         std::lock_guard<std::mutex> lock(g_stateMutex);
                         g_overrideCharacterModel.clear();
+                        g_localAppearance.baseType = (targetChar == 0xD058819FU) ? "lucia" : "jason";
+                        g_localAppearance.modelHash.clear();
                     }
                     tickLogs.push_back("Requested ChangePlayerPersCharAsync -> " + std::to_string(targetChar) +
                                        " (async=" + std::to_string(asyncSwap) + ")");
@@ -2149,6 +2342,13 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
                 break;
             }
             case scarlett::ui::CharActionKind::MorphModel: {
+                {
+                    std::lock_guard<std::mutex> lock(g_stateMutex);
+                    char mhBuf[32];
+                    std::snprintf(mhBuf, sizeof(mhBuf), "0x%llX", static_cast<unsigned long long>(act.modelHash));
+                    g_localAppearance.baseType = "ped";
+                    g_localAppearance.modelHash = mhBuf;
+                }
                 StartMorphToModel(base, ped, act.modelHash, act.label, pos, heading, now);
                 break;
             }
@@ -2182,45 +2382,33 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
 
                 int dressStep = 0;
                 uint32_t fillRc = 0;
-                bool ok = scarlett::abi::DressPedLiveItem(base, ped, itemHash, dressStep, fillRc);
+                bool ok = EquipLiveItemOrFallback(base, ped, itemHash, dressStep, fillRc);
                 char logBuf[224];
                 std::snprintf(
                     logBuf,
                     sizeof(logBuf),
-                    "[wardrobe] live dress item=0x%08X char=0x%08X ok=%d step=%d fillRc=0x%X label=%s",
+                    "[wardrobe] live dress item=0x%08X char=0x%08X cat=%d ok=%d step=%d fillRc=0x%X label=%s",
                     itemHash,
                     curChar,
+                    act.intParam,
                     ok ? 1 : 0,
                     dressStep,
                     fillRc,
                     act.label.c_str());
                 tickLogs.push_back(logBuf);
 
-                if (!ok) {
-                    uint32_t coll = scarlett::abi::RequestOutfitCollection(base);
-                    if (scarlett::abi::IsValidOutfitCollection(coll)) {
-                        scarlett::abi::CopyPedOutfitToCollection(base, ped, coll);
-                        if (scarlett::abi::InsertOutfitCollectionItem(base, coll, itemHash)) {
-                            ok = scarlett::abi::ForceApplyOutfitAndOverridesFromCollection(base, coll, ped);
-                            if (!ok) ok = scarlett::abi::ForceApplyOutfitFromCollection(base, coll, ped);
-                        }
-                        scarlett::abi::ReleaseOutfitCollection(base, coll);
-                    }
-                    tickLogs.push_back(std::string("[wardrobe] outfit-collection fallback ok=") + (ok ? "1" : "0"));
-                }
-
                 if (ok && itemHash != 0) {
                     std::lock_guard<std::mutex> lock(g_stateMutex);
-                    if (!g_localPlayerId.empty()) {
-                        char oPkt[96];
-                        std::snprintf(oPkt, sizeof(oPkt), "OUTFIT:%s|0x%08X", g_localPlayerId.c_str(), itemHash);
-                        g_outgoingRawUdp.push_back(oPkt);
+                    g_localAppearance.catItems[act.intParam] = itemHash;
+                    if (!g_localPlayerId.empty() && !g_studioActiveAtomic.load()) {
+                        std::string csv = BuildOutfitCsvUnlocked(g_localAppearance);
+                        if (!csv.empty()) g_outgoingRawUdp.push_back("OUTFIT:" + g_localPlayerId + "|" + csv);
                     }
                 }
 
                 g_nametagOverlay.ShowToast(ok
                     ? (std::string(scarlett::i18n::Tr("Equipped: ", "Equipado: ")) + act.label)
-                    : scarlett::i18n::Tr("Item not supported on this body", "Prenda no compatible con este cuerpo"), 3000);
+                    : scarlett::i18n::Tr("Item not supported on this body", "Prenda no compatible con este cuerpo"), 2200);
                 break;
             }
             case scarlett::ui::CharActionKind::KnockOffProp: {
@@ -2237,6 +2425,7 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
             }
             case scarlett::ui::CharActionKind::SetDirt: {
                 scarlett::abi::SetOutfitDirtLevel(base, ped, act.floatParam);
+                { std::lock_guard<std::mutex> lock(g_stateMutex); g_localAppearance.dirt = act.floatParam; }
                 tickLogs.push_back("Wardrobe action: SetOutfitDirtLevel=" + act.label);
                 g_nametagOverlay.ShowToast(
                     std::string(scarlett::i18n::Tr("Dirt: ", "Suciedad: ")) + act.label, 2500);
@@ -2244,6 +2433,7 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
             }
             case scarlett::ui::CharActionKind::SetWetness: {
                 scarlett::abi::SetOutfitWetnessLevel(base, ped, act.floatParam);
+                { std::lock_guard<std::mutex> lock(g_stateMutex); g_localAppearance.wetness = act.floatParam; }
                 tickLogs.push_back("Wardrobe action: SetOutfitWetnessLevel=" + act.label);
                 g_nametagOverlay.ShowToast(
                     std::string(scarlett::i18n::Tr("Wetness: ", "Mojado: ")) + act.label, 2500);
@@ -2253,14 +2443,99 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
                 scarlett::abi::SetOutfitDirtLevel(base, ped, 0.0f);
                 scarlett::abi::SetOutfitWetnessLevel(base, ped, 0.0f);
                 scarlett::abi::ResetAllPedPropsVisibility(base, ped);
+                {
+                    std::lock_guard<std::mutex> lock(g_stateMutex);
+                    g_localAppearance.dirt = 0.0f;
+                    g_localAppearance.wetness = 0.0f;
+                }
                 tickLogs.push_back("Wardrobe action: CleanOutfit + ResetProps");
                 g_nametagOverlay.ShowToast(scarlett::i18n::Tr("Character cleaned & refreshed", "Personaje limpio y refrescado"), 3000);
+                break;
+            }
+            case scarlett::ui::CharActionKind::RandomizeLook: {
+                uint8_t gMask = static_cast<uint8_t>(act.intParam == 2 ? 2 : 1);
+                static constexpr uint8_t kRandCats[] = {0, 1, 9, 14, 16, 20};
+                ULONGLONG seed = now ^ static_cast<ULONGLONG>(ped.lo);
+                std::lock_guard<std::mutex> lock(g_stateMutex);
+                g_localAppearance.restoreQueue.clear();
+                for (uint8_t rcId : kRandCats) {
+                    int n = scarlett::wardrobe::CountItemsInCategory(rcId, gMask);
+                    if (n <= 0) continue;
+                    seed = seed * 6364136223846793005ULL + 1442695040888963407ULL;
+                    int pick = static_cast<int>((seed >> 32) % static_cast<uint64_t>(n));
+                    const auto* e = scarlett::wardrobe::GetItemInCategory(rcId, gMask, pick);
+                    if (e && e->hash != 0) {
+                        g_localAppearance.catItems[rcId] = e->hash;
+                        g_localAppearance.restoreQueue.push_back(e->hash);
+                    }
+                }
+                g_localAppearance.nextRestoreMs = now;
+                g_nametagOverlay.ShowToast(scarlett::i18n::Tr("Applying random style...", "Aplicando estilo aleatorio..."), 2500);
+                break;
+            }
+            case scarlett::ui::CharActionKind::RotateCharacter: {
+                if (g_charStudio.IsActive()) g_charStudio.AddYawDelta(act.floatParam);
+                break;
+            }
+            case scarlett::ui::CharActionKind::CycleStudioCamera: {
+                if (g_charStudio.IsActive()) g_charStudio.CycleCamZone();
+                break;
+            }
+            case scarlett::ui::CharActionKind::SetStudioCamZone: {
+                if (g_charStudio.IsActive()) {
+                    int z = (std::max)(0, (std::min)(3, act.intParam));
+                    g_charStudio.SetCamZone(static_cast<scarlett::wardrobe::StudioCamZone>(z));
+                }
+                break;
+            }
+            case scarlett::ui::CharActionKind::EnterRooftopStudio: {
+                g_pendingStudioIsInitial.store(false);
+                g_pendingOpenStudio.store(true);
+                break;
+            }
+            case scarlett::ui::CharActionKind::ConfirmCharacterStudio:
+            case scarlett::ui::CharActionKind::SaveAppearance: {
+                bool isConfirmExit = (act.kind == scarlett::ui::CharActionKind::ConfirmCharacterStudio);
+                if (g_charStudio.IsActive()) {
+                    g_charStudio.RequestExitToWorld(isConfirmExit);
+                    g_nametagOverlay.CloseCharacterStudioOverlay();
+                }
+                g_pendingSaveAppearancePost.store(true);
+                g_pendingBroadcastOutfit.store(true);
+                g_nametagOverlay.ShowToast(
+                    scarlett::i18n::Tr("Appearance saved to server!", "\xC2\xA1" "Apariencia guardada en el servidor!"), 3500);
                 break;
             }
         }
     }
 
     TickPendingPlayerMorph(base, ped, pos, heading, activePedTaskTypeId, now, tickLogs);
+
+    if (g_charStudio.IsActive()) {
+        g_studioActiveAtomic.store(true);
+        g_remotePeers.SetStudioIsolation(true);
+        g_charStudio.Tick(base, ped, g_godMode.load(), now, tickLogs);
+        std::string curBase;
+        { std::lock_guard<std::mutex> lock(g_stateMutex); curBase = g_localAppearance.baseType; }
+        bool isFemNow = (curBase == "lucia") || (scarlett::abi::GetPlayerCharacterHash(base) == 0xD058819FU);
+        g_nametagOverlay.SetStudioOverlayState(
+            true,
+            g_charStudio.IsInitialCreation(),
+            isFemNow,
+            static_cast<int>(g_charStudio.CamZone()));
+    } else {
+        g_studioActiveAtomic.store(false);
+        g_remotePeers.SetStudioIsolation(false);
+        g_nametagOverlay.SetStudioOverlayState(
+            false,
+            false,
+            scarlett::abi::GetPlayerCharacterHash(base) == 0xD058819FU,
+            0);
+        if (g_charStudio.ConsumeWorldRestoreFlag()) {
+            std::lock_guard<std::mutex> lock(g_stateMutex);
+            if (g_lastServerEnv.dirty) g_pendingEnv = g_lastServerEnv;
+        }
+    }
 
     int32_t localWanted = scarlett::abi::GetPlayerWantedLevel(base, ped);
     const bool suppressedWanted = g_neverWanted.load() || (now < g_clearWantedGraceUntilMs.load());
@@ -2609,7 +2884,10 @@ void ApplyWorldJson(const std::string& json) {
     g_friendlyFire.store(ff);
     std::lock_guard<std::mutex> lock(g_stateMutex);
     g_gameMode = mode;
-    g_pendingEnv = PendingWorldEnv{true, weather, hour, minute, scale, mode, ff};
+    g_lastServerEnv = PendingWorldEnv{true, weather, hour, minute, scale, mode, ff};
+    if (!g_studioActiveAtomic.load()) {
+        g_pendingEnv = g_lastServerEnv;
+    }
 }
 
 bool ParseSyncPayload(const std::string& payload, scarlett::peers::PeerSyncSample& out) {
@@ -2904,9 +3182,9 @@ void DrainUdpInbox(SOCKET sock, const std::wstring& modDir) {
             size_t sep = body.find('|');
             if (sep != std::string::npos) {
                 std::string peerId = body.substr(0, sep);
-                uint32_t itemHash = static_cast<uint32_t>(std::strtoul(body.substr(sep + 1).c_str(), nullptr, 0));
-                if (!peerId.empty() && peerId != selfId && itemHash != 0) {
-                    g_remotePeers.OnOutfitPacket(peerId, itemHash);
+                std::string itemsCsv = body.substr(sep + 1);
+                if (!peerId.empty() && peerId != selfId && !itemsCsv.empty()) {
+                    g_remotePeers.OnOutfitPacket(peerId, itemsCsv);
                 }
             }
         } else if (pkt.rfind("REVIVE:", 0) == 0) {
@@ -3128,6 +3406,18 @@ void DispatchPolledCommands(const std::string& body, const std::wstring& modDir)
                     cmd.subVal = itemId;
                     cmd.intVal = (qty > 0) ? qty : 1;
                     batch.push_back(cmd);
+                } else if (type == "creator") {
+                    double cx = ExtractJsonDouble(cmdJson, "x", 0.0);
+                    double cy = ExtractJsonDouble(cmdJson, "y", 0.0);
+                    double cz = ExtractJsonDouble(cmdJson, "z", 0.0);
+                    if (std::abs(cx) + std::abs(cy) > 1.0) {
+                        std::lock_guard<std::mutex> lock(g_stateMutex);
+                        g_creatorSpawn.x = static_cast<float>(cx);
+                        g_creatorSpawn.y = static_cast<float>(cy);
+                        g_creatorSpawn.z = static_cast<float>(cz);
+                    }
+                    g_pendingStudioIsInitial.store(true);
+                    g_pendingOpenStudio.store(true);
                 }
             }
         }
@@ -3281,7 +3571,7 @@ DWORD WINAPI UdpSyncThread(LPVOID) {
                 snap = g_localState;
                 chosenModelStr = g_overrideCharacterModel;
             }
-            if (snap.valid) {
+            if (snap.valid && !g_studioActiveAtomic.load()) {
                 std::string safeName = cfg.playerName;
                 for (char& ch : safeName) {
                     if (ch == '|' || ch == '\r' || ch == '\n') ch = '_';
@@ -3323,7 +3613,7 @@ DWORD WINAPI WorkerThread(LPVOID) {
     std::wstring modDir = ResolveModsDirectory();
     scarlett::input::Install();
     g_voiceEngine.Start();
-    LogLine(modDir, "ScarlettNet.asi v2.20.0 loaded (ScarlettVoice WASAPI 3D proximity & radio + ScarlettSync)");
+    LogLine(modDir, "ScarlettNet.asi v2.21.0 loaded (Character Creator Studio + AOB Scanner + ScarlettVoice + ScarlettSync)");
     {
         std::string selfCheckDetail;
         SelfCheckSyncWire(selfCheckDetail);
@@ -3340,6 +3630,10 @@ DWORD WINAPI WorkerThread(LPVOID) {
             uintptr_t base = scarlett::hook::LocateGameBase();
             if (base != 0) {
                 g_gameBase.store(base);
+                scarlett::aob::ResolvedCoreRvas aobRvas{};
+                std::string aobSummary;
+                scarlett::aob::ResolveCoreSymbols(base, aobRvas, aobSummary);
+                LogLine(modDir, aobSummary);
                 if (g_tickHook.Install(base, OnGameTick)) {
                     g_nametagOverlay.Start();
                     LogLine(modDir, "Game Build 1.0.2.1 detected -> RAGE script_tick thunk (0x03DE2540) hooked cleanly");
@@ -3519,9 +3813,116 @@ DWORD WINAPI WorkerThread(LPVOID) {
                         static_cast<long long>(rCash), static_cast<long long>(rBank),
                         vehicles.size(), hasPos ? 1 : 0);
                     LogLine(modDir, profLog);
-                    g_nametagOverlay.ShowToast(
-                        std::string(scarlett::i18n::Tr("Profile loaded ($", "Perfil cargado ($")) +
-                        std::to_string(rCash) + scarlett::i18n::Tr(" cash)", " mano)"), 3500);
+                    bool charCreated = ExtractJsonBool(pBody, "characterCreated", true);
+                    bool reqCreator = ExtractJsonBool(pBody, "requireCreator", false);
+                    std::string cSpawnJson = ExtractJsonObjectBlock(pBody, "creatorSpawn");
+                    std::string wSpawnJson = ExtractJsonObjectBlock(pBody, "worldSpawn");
+                    std::string appJson = ExtractJsonObjectBlock(pBody, "appearance");
+                    if (!cSpawnJson.empty()) {
+                        std::lock_guard<std::mutex> lock(g_stateMutex);
+                        g_creatorSpawn.x = static_cast<float>(ExtractJsonDouble(cSpawnJson, "x", 1752.0));
+                        g_creatorSpawn.y = static_cast<float>(ExtractJsonDouble(cSpawnJson, "y", -199.9));
+                        g_creatorSpawn.z = static_cast<float>(ExtractJsonDouble(cSpawnJson, "z", 52.0));
+                        g_creatorSpawn.headingRad = static_cast<float>(ExtractJsonDouble(cSpawnJson, "heading", 2.6));
+                    }
+                    if (!wSpawnJson.empty()) {
+                        std::lock_guard<std::mutex> lock(g_stateMutex);
+                        g_worldSpawn.x = static_cast<float>(ExtractJsonDouble(wSpawnJson, "x", 1124.5));
+                        g_worldSpawn.y = static_cast<float>(ExtractJsonDouble(wSpawnJson, "y", -1480.2));
+                        g_worldSpawn.z = static_cast<float>(ExtractJsonDouble(wSpawnJson, "z", 12.4));
+                        g_worldSpawn.headingRad = static_cast<float>(ExtractJsonDouble(wSpawnJson, "heading", 0.0));
+                    }
+                    if (!appJson.empty()) {
+                        std::string bType = ToLowerCopy(TrimCopy(ExtractJsonString(appJson, "baseType")));
+                        std::string mHash = ExtractJsonString(appJson, "modelHash");
+                        std::vector<std::string> appItems = ExtractJsonStringArray(appJson, "items");
+                        float aDirt = static_cast<float>(ExtractJsonDouble(appJson, "dirt", 0.0));
+                        float aWet = static_cast<float>(ExtractJsonDouble(appJson, "wetness", 0.0));
+                        {
+                            std::lock_guard<std::mutex> lock(g_stateMutex);
+                            if (!bType.empty()) g_localAppearance.baseType = bType;
+                            g_localAppearance.modelHash = mHash;
+                            g_localAppearance.dirt = aDirt;
+                            g_localAppearance.wetness = aWet;
+                            g_localAppearance.restoreQueue.clear();
+                            g_localAppearance.catItems.clear();
+                            int slotIdx = 0;
+                            for (const std::string& hexStr : appItems) {
+                                uint32_t ih = static_cast<uint32_t>(std::strtoul(hexStr.c_str(), nullptr, 0));
+                                if (ih != 0) {
+                                    g_localAppearance.catItems[100 + slotIdx++] = ih;
+                                    g_localAppearance.restoreQueue.push_back(ih);
+                                }
+                            }
+                            if (!mHash.empty() && bType == "ped") {
+                                g_overrideCharacterModel = mHash;
+                                g_initialCharHash.store(ResolveModelHash64(mHash));
+                            } else if (charCreated && (bType == "lucia" || bType == "jason")) {
+                                g_localAppearance.pendingBaseSwitch = true;
+                            }
+                        }
+                        if (!appItems.empty()) {
+                            g_pendingBroadcastOutfit.store(true);
+                        }
+                    }
+                    if (!charCreated && reqCreator) {
+                        g_pendingStudioIsInitial.store(true);
+                        g_pendingOpenStudio.store(true);
+                        LogLine(modDir, "Profile requires initial character creation -> queued Rooftop Studio");
+                    } else {
+                        g_nametagOverlay.ShowToast(
+                            std::string(scarlett::i18n::Tr("Profile loaded ($", "Perfil cargado ($")) +
+                            std::to_string(rCash) + scarlett::i18n::Tr(" cash)", " mano)"), 3500);
+                    }
+                }
+            }
+
+            if (g_pendingSaveAppearancePost.exchange(false) && !cfg.sessionToken.empty()) {
+                std::string baseTypeCopy, modelHashCopy;
+                std::vector<uint32_t> saveItems;
+                float sDirt = 0.0f, sWet = 0.0f;
+                {
+                    std::lock_guard<std::mutex> lock(g_stateMutex);
+                    baseTypeCopy = g_localAppearance.baseType;
+                    modelHashCopy = g_localAppearance.modelHash;
+                    sDirt = g_localAppearance.dirt;
+                    sWet = g_localAppearance.wetness;
+                    for (const auto& kv : g_localAppearance.catItems) {
+                        if (kv.second != 0) saveItems.push_back(kv.second);
+                    }
+                }
+                std::string itemsJson = "[";
+                for (size_t i = 0; i < saveItems.size(); ++i) {
+                    if (i > 0) itemsJson += ",";
+                    char hbuf[24];
+                    std::snprintf(hbuf, sizeof(hbuf), "\"0x%08X\"", saveItems[i]);
+                    itemsJson += hbuf;
+                }
+                itemsJson += "]";
+                char appPost[1600];
+                std::snprintf(
+                    appPost, sizeof(appPost),
+                    "{\"sessionToken\":\"%s\",\"baseType\":\"%s\",\"modelHash\":\"%s\",\"items\":%s,\"dirt\":%.2f,\"wetness\":%.2f,\"completed\":true}",
+                    EscapeJsonSimple(cfg.sessionToken).c_str(),
+                    EscapeJsonSimple(baseTypeCopy).c_str(),
+                    EscapeJsonSimple(modelHashCopy).c_str(),
+                    itemsJson.c_str(),
+                    sDirt,
+                    sWet);
+                DWORD aStatus = 0;
+                std::string aBody;
+                if (HttpPostJsonUrl(baseUrl + "/api/player/appearance", appPost, aStatus, aBody) && aStatus == 200) {
+                    LogLine(modDir, "Saved character appearance to server (" + std::to_string(saveItems.size()) + " items)");
+                } else {
+                    LogLine(modDir, "WARNING: Failed to save appearance HTTP=" + std::to_string(aStatus));
+                }
+            }
+
+            if (g_pendingBroadcastOutfit.exchange(false)) {
+                std::lock_guard<std::mutex> lock(g_stateMutex);
+                if (!g_localPlayerId.empty()) {
+                    std::string csv = BuildOutfitCsvUnlocked(g_localAppearance);
+                    if (!csv.empty()) g_outgoingRawUdp.push_back("OUTFIT:" + g_localPlayerId + "|" + csv);
                 }
             }
 
@@ -3692,6 +4093,8 @@ DWORD WINAPI WorkerThread(LPVOID) {
         } else {
             g_hasUdpCfg.store(false);
             g_godMode.store(false);
+            g_studioActiveAtomic.store(false);
+            g_nametagOverlay.CloseCharacterStudioOverlay();
             g_voiceEngine.Configure(false, true, "V", "B", 100, 35.0, "");
             g_voiceEngine.SetServerMuted(false);
             if (g_sessionActive.exchange(false)) {
@@ -3717,7 +4120,7 @@ DWORD WINAPI WorkerThread(LPVOID) {
     g_voiceEngine.Stop();
     g_nametagOverlay.Stop();
     g_tickHook.Uninstall();
-    LogLine(modDir, "ScarlettNet.asi v2.20.0 unloaded cleanly.");
+    LogLine(modDir, "ScarlettNet.asi v2.21.0 unloaded cleanly.");
     return 0;
 }
 

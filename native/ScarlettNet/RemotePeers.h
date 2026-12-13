@@ -10,6 +10,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <deque>
 #include <map>
 #include <mutex>
 #include <string>
@@ -135,8 +136,8 @@ struct RemotePeer {
     ULONGLONG lastHitSentMs = 0;
     ULONGLONG lastModelChangeMs = 0;
     ULONGLONG lastWeaponGiveMs = 0;
-    uint32_t pendingOutfitHash = 0;
-    uint32_t appliedOutfitHash = 0;
+    std::deque<uint32_t> pendingOutfitQueue;
+    std::unordered_set<uint32_t> appliedOutfitSet;
     float renderPitch = 0.0f;
     float renderRoll = 0.0f;
     float renderYaw = 0.0f;
@@ -505,6 +506,10 @@ public:
         speakingIds_ = std::move(ids);
     }
 
+    void SetStudioIsolation(bool isolated) {
+        studioIsolated_ = isolated;
+    }
+
     void TrySubmitPendingSpawnsOnMatchingProgram(
         uintptr_t base,
         scarlett::abi::NativeHandle localPed,
@@ -622,6 +627,7 @@ public:
         ULONGLONG nowMs,
         std::vector<scarlett::ui::NametagItem>& outNametags) {
         outNametags.clear();
+        if (studioIsolated_) return;
         std::lock_guard<std::mutex> lock(mu_);
         for (auto& kv : peers_) {
             RemotePeer& peer = kv.second;
@@ -743,13 +749,27 @@ public:
         }
     }
 
-    void OnOutfitPacket(const std::string& peerId, uint32_t itemHash) {
-        if (peerId.empty() || itemHash == 0) return;
+    void OnOutfitPacket(const std::string& peerId, const std::string& itemsCsv) {
+        if (peerId.empty() || itemsCsv.empty()) return;
+        std::vector<uint32_t> parsed;
+        size_t start = 0;
+        while (start <= itemsCsv.size() && parsed.size() < 24) {
+            size_t comma = itemsCsv.find(',', start);
+            std::string tok = (comma == std::string::npos) ? itemsCsv.substr(start) : itemsCsv.substr(start, comma - start);
+            uint32_t h = static_cast<uint32_t>(std::strtoul(tok.c_str(), nullptr, 0));
+            if (h != 0) parsed.push_back(h);
+            if (comma == std::string::npos) break;
+            start = comma + 1;
+        }
+        if (parsed.empty()) return;
+
         std::lock_guard<std::mutex> lock(mu_);
         auto it = peers_.find(peerId);
         if (it == peers_.end()) return;
-        it->second.pendingOutfitHash = itemHash;
-        it->second.appliedOutfitHash = 0;
+        for (uint32_t h : parsed) {
+            if (it->second.appliedOutfitSet.count(h)) continue;
+            it->second.pendingOutfitQueue.push_back(h);
+        }
     }
 
     scarlett::abi::NativeHandle FindPeerPedById(const std::string& peerId) {
@@ -1058,17 +1078,22 @@ private:
     }
 
     static void ApplyPeerOutfit(uintptr_t base, RemotePeer& peer) {
-        if (!peer.ped.IsValid() || peer.pendingOutfitHash == 0 || peer.pendingOutfitHash == peer.appliedOutfitHash) {
+        if (!peer.ped.IsValid() || peer.pendingOutfitQueue.empty()) {
+            return;
+        }
+        uint32_t itemHash = peer.pendingOutfitQueue.front();
+        peer.pendingOutfitQueue.pop_front();
+        if (itemHash == 0 || peer.appliedOutfitSet.count(itemHash)) {
             return;
         }
         int step = 0;
         uint32_t fillRc = 0;
-        bool ok = scarlett::abi::DressPedLiveItem(base, peer.ped, peer.pendingOutfitHash, step, fillRc);
+        bool ok = scarlett::abi::DressPedLiveItem(base, peer.ped, itemHash, step, fillRc);
         if (!ok) {
             uint32_t coll = scarlett::abi::RequestOutfitCollection(base);
             if (scarlett::abi::IsValidOutfitCollection(coll)) {
                 scarlett::abi::CopyPedOutfitToCollection(base, peer.ped, coll);
-                if (scarlett::abi::InsertOutfitCollectionItem(base, coll, peer.pendingOutfitHash)) {
+                if (scarlett::abi::InsertOutfitCollectionItem(base, coll, itemHash)) {
                     ok = scarlett::abi::ForceApplyOutfitAndOverridesFromCollection(base, coll, peer.ped);
                     if (!ok) {
                         ok = scarlett::abi::ForceApplyOutfitFromCollection(base, coll, peer.ped);
@@ -1077,7 +1102,7 @@ private:
                 scarlett::abi::ReleaseOutfitCollection(base, coll);
             }
         }
-        peer.appliedOutfitHash = peer.pendingOutfitHash;
+        peer.appliedOutfitSet.insert(itemHash);
     }
 
     static void ProcessPendingShots(uintptr_t base, ULONGLONG nowMs, RemotePeer& peer, const scarlett::abi::Vec3& localPos) {
@@ -2506,6 +2531,7 @@ private:
     std::vector<scarlett::abi::NativeHandle> pendingDeleteVehicles_;
     std::unordered_set<std::string> speakingIds_;
     uint32_t remoteRelGroup_ = 0;
+    bool studioIsolated_ = false;
 };
 
 }  // namespace scarlett::peers

@@ -3,6 +3,7 @@
 #pragma once
 
 #include <atomic>
+#include <cmath>
 #include <cstdint>
 #include <cstring>
 
@@ -206,6 +207,17 @@ constexpr uintptr_t kNatSmashVehicleWindow     = 0x04A95660ULL; // h, i32 -> (3 
 constexpr uintptr_t kNatIsEntityAMissionEntity = 0x03C0D820ULL; // h -> b (2 cells)
 constexpr uintptr_t kNatIsEntityDead           = 0x03C0DDB0ULL; // h -> b (2 cells)
 constexpr uintptr_t kNatIsPedAPlayer           = 0x04BCFB50ULL; // h -> b (2 cells)
+
+// Verified Build 1.0.2.1 Scripted Camera & Ground Probe RVAs (Tanda 32 Character Studio)
+constexpr uintptr_t kNatCreateCameraWithParams = 0x03CCFEE0ULL; // u32, v3, v3, f32, b, i32 -> i32 (8 cells)
+constexpr uintptr_t kNatDestroyCam             = 0x03CD00E0ULL; // i32, b -> (2 cells)
+constexpr uintptr_t kNatDoesCamExist           = 0x03CD0250ULL; // i32 -> b (1 cell)
+constexpr uintptr_t kNatPointCamAtCoord        = 0x03CD5500ULL; // i32, v3 -> (3 cells)
+constexpr uintptr_t kNatRenderScriptCams       = 0x03CD5EE0ULL; // b, b, i32, b, b, i32 -> (6 cells)
+constexpr uintptr_t kNatSetCamActive           = 0x03CD64A0ULL; // i32, b -> (2 cells)
+constexpr uintptr_t kNatSetCamCoord            = 0x03CD6540ULL; // i32, v3, b -> (4 cells)
+constexpr uintptr_t kNatSetCamFov              = 0x03CD6640ULL; // i32, f32 -> (2 cells)
+constexpr uintptr_t kNatGetGroundZAndNormal    = 0x03E85910ULL; // v3, f32*, v3* -> b (4 cells)
 
 struct RageNativeCallCtx {
     uint64_t* args;
@@ -2509,6 +2521,113 @@ inline int EnumNearbyPeds(
     }
     if (ready < 0) return 0;
     return EnumNearbyEntitiesPodSeh(base, kRvaPedSpatialGrid, false, center, radius, outHandles, maxOut);
+}
+
+inline int32_t CreateScriptedCamera(
+    uintptr_t base,
+    float x,
+    float y,
+    float z,
+    float fov = 42.0f,
+    bool active = true) {
+    if (!base) return -1;
+    uint32_t camHash = JoaatLower("DEFAULT_SCRIPTED_CAMERA");
+    uint64_t args[8] = {
+        static_cast<uint64_t>(camHash),
+        static_cast<uint64_t>(FloatToU32(x)) | (static_cast<uint64_t>(FloatToU32(y)) << 32),
+        static_cast<uint64_t>(FloatToU32(z)),
+        0ULL,
+        0ULL,
+        static_cast<uint64_t>(FloatToU32(fov)),
+        active ? 1ULL : 0ULL,
+        2ULL,
+    };
+    uint64_t ret[4]{};
+    InvokeNative(base, kNatCreateCameraWithParams, args, 8, ret);
+    return static_cast<int32_t>(ret[0] & 0xFFFFFFFFULL);
+}
+
+inline bool DoesCamExist(uintptr_t base, int32_t cam) {
+    if (!base || cam < 0) return false;
+    uint64_t args[2] = {static_cast<uint64_t>(static_cast<uint32_t>(cam)), 0ULL};
+    uint64_t ret[4]{};
+    InvokeNative(base, kNatDoesCamExist, args, 1, ret);
+    return (ret[0] & 0xFFFFFFFFULL) != 0;
+}
+
+inline void SetCamActive(uintptr_t base, int32_t cam, bool active) {
+    if (!base || cam < 0) return;
+    uint64_t args[2] = {static_cast<uint64_t>(static_cast<uint32_t>(cam)), active ? 1ULL : 0ULL};
+    InvokeNative(base, kNatSetCamActive, args, 2, nullptr);
+}
+
+inline void SetCamCoord(uintptr_t base, int32_t cam, float x, float y, float z) {
+    if (!base || cam < 0) return;
+    uint64_t args[4] = {
+        static_cast<uint64_t>(static_cast<uint32_t>(cam)),
+        static_cast<uint64_t>(FloatToU32(x)) | (static_cast<uint64_t>(FloatToU32(y)) << 32),
+        static_cast<uint64_t>(FloatToU32(z)),
+        1ULL,
+    };
+    InvokeNative(base, kNatSetCamCoord, args, 4, nullptr);
+}
+
+inline void PointCamAtCoord(uintptr_t base, int32_t cam, float x, float y, float z) {
+    if (!base || cam < 0) return;
+    uint64_t args[3] = {
+        static_cast<uint64_t>(static_cast<uint32_t>(cam)),
+        static_cast<uint64_t>(FloatToU32(x)) | (static_cast<uint64_t>(FloatToU32(y)) << 32),
+        static_cast<uint64_t>(FloatToU32(z)),
+    };
+    InvokeNative(base, kNatPointCamAtCoord, args, 3, nullptr);
+}
+
+inline void SetCamFov(uintptr_t base, int32_t cam, float fov) {
+    if (!base || cam < 0) return;
+    uint64_t args[2] = {
+        static_cast<uint64_t>(static_cast<uint32_t>(cam)),
+        static_cast<uint64_t>(FloatToU32(fov)),
+    };
+    InvokeNative(base, kNatSetCamFov, args, 2, nullptr);
+}
+
+inline void RenderScriptCams(uintptr_t base, bool render, bool ease, int32_t easeTimeMs) {
+    if (!base) return;
+    uint64_t args[6] = {
+        render ? 1ULL : 0ULL,
+        ease ? 1ULL : 0ULL,
+        static_cast<uint64_t>(static_cast<uint32_t>(easeTimeMs)),
+        1ULL,
+        0ULL,
+        0ULL,
+    };
+    InvokeNative(base, kNatRenderScriptCams, args, 6, nullptr);
+}
+
+inline void DestroyCam(uintptr_t base, int32_t cam) {
+    if (!base || cam < 0) return;
+    uint64_t args[2] = {static_cast<uint64_t>(static_cast<uint32_t>(cam)), 0ULL};
+    InvokeNative(base, kNatDestroyCam, args, 2, nullptr);
+}
+
+inline bool GetGroundZAndNormal(uintptr_t base, float x, float y, float startZ, float& outZ) {
+    outZ = startZ;
+    if (!base) return false;
+    float zBuf = startZ;
+    alignas(16) Vec3 normal{};
+    uint64_t args[4] = {
+        static_cast<uint64_t>(FloatToU32(x)) | (static_cast<uint64_t>(FloatToU32(y)) << 32),
+        static_cast<uint64_t>(FloatToU32(startZ)),
+        reinterpret_cast<uint64_t>(&zBuf),
+        reinterpret_cast<uint64_t>(&normal),
+    };
+    uint64_t ret[4]{};
+    InvokeNative(base, kNatGetGroundZAndNormal, args, 4, ret);
+    if ((ret[0] & 0xFFFFFFFFULL) != 0 && std::isfinite(zBuf)) {
+        outZ = zBuf;
+        return true;
+    }
+    return false;
 }
 
 }  // namespace scarlett::abi
