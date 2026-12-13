@@ -205,6 +205,13 @@ struct RemotePeer {
     uint8_t appliedDoorMask = 0;
     uint8_t appliedWinMask = 0;
     ULONGLONG smoothRecoveryUntilMs = 0;
+
+    // v2.23.2: remote-driven vehicle collision protection & continuous aiming stability.
+    bool appliedVehInvincible = false;
+    ULONGLONG lastVehDmgAuditMs = 0;
+    ULONGLONG lastAimActiveMs = 0;
+    ULONGLONG lastWeaponVerifyMs = 0;
+    bool loggedFirstAim = false;
 };
 
 struct PeerSyncSample {
@@ -807,7 +814,7 @@ public:
 
         for (auto it = peers_.begin(); it != peers_.end();) {
             RemotePeer& peer = it->second;
-            if (nowMs - peer.lastPacketMs > kPeerTimeoutMs) {
+            if (scarlett::abi::ElapsedMs(nowMs, peer.lastPacketMs) > kPeerTimeoutMs) {
                 if (peer.blipHandle != 0) {
                     scarlett::abi::RemoveBlip(base, peer.blipHandle);
                 }
@@ -1151,6 +1158,13 @@ private:
             return;
         }
         if (peer.weaponHash == peer.appliedWeaponHash && scarlett::abi::HasPedGotWeapon(base, peer.ped, peer.weaponHash)) {
+            if (peer.weaponHash != 0xA2719263U &&
+                scarlett::abi::ElapsedMs(nowMs, peer.lastWeaponVerifyMs) >= 500ULL) {
+                peer.lastWeaponVerifyMs = nowMs;
+                if (scarlett::abi::GetCurrentPedWeapon(base, peer.ped) != peer.weaponHash) {
+                    scarlett::abi::SetCurrentPedWeapon(base, peer.ped, peer.weaponHash, true);
+                }
+            }
             return;
         }
         if (!scarlett::abi::IsWeaponValid(base, peer.weaponHash)) {
@@ -1161,9 +1175,12 @@ private:
             scarlett::abi::SetCurrentPedWeapon(base, peer.ped, peer.weaponHash, true);
             peer.givenWeaponHash = peer.weaponHash;
             peer.appliedWeaponHash = peer.weaponHash;
+            peer.lastWeaponVerifyMs = nowMs;
             return;
         }
-        if (pedTaskTypeId >= 0 && (peer.givenWeaponHash != peer.weaponHash || (nowMs - peer.lastWeaponGiveMs >= 1000))) {
+        if (pedTaskTypeId >= 0 &&
+            (peer.givenWeaponHash != peer.weaponHash ||
+             scarlett::abi::ElapsedMs(nowMs, peer.lastWeaponGiveMs) >= 1000ULL)) {
             uint64_t task = scarlett::abi::GiveWeaponToPedAsync(base, peer.ped, peer.weaponHash, 120, pedTaskTypeId);
             peer.lastWeaponGiveMs = nowMs;
             if (task != 0) {
@@ -1186,7 +1203,7 @@ private:
         if (!peer.ped.IsValid() || peer.pendingOutfitQueue.empty()) {
             return;
         }
-        if (peer.spawnedAtMs == 0 || nowMs < peer.spawnedAtMs || (nowMs - peer.spawnedAtMs) < 2500ULL) {
+        if (peer.spawnedAtMs == 0 || scarlett::abi::ElapsedMs(nowMs, peer.spawnedAtMs) < 2500ULL) {
             return;
         }
         if (nowMs < peer.nextOutfitApplyMs) {
@@ -1230,7 +1247,7 @@ private:
             return;
         }
         for (const PendingRemoteShot& shot : peer.pendingShots) {
-            if (nowMs > shot.rxMs && (nowMs - shot.rxMs) > 600ULL) continue;
+            if (scarlett::abi::ElapsedMs(nowMs, shot.rxMs) > 600ULL) continue;
             uint32_t wpn = (shot.weaponHash != 0) ? shot.weaponHash : peer.weaponHash;
             if (wpn == 0 || wpn == 0xA2719263U) continue;
             scarlett::abi::Vec3 start{shot.sx, shot.sy, shot.sz, 0.0f};
@@ -1312,7 +1329,7 @@ private:
                 peer.displayName.c_str(), sx, sy, distToLocal, headBone, boneDz);
             pendingLogs_.push_back(okBuf);
         }
-        if (peer.w2sDiagCount < 2 && (nowMs - peer.lastW2sDiagMs >= 3000)) {
+        if (peer.w2sDiagCount < 2 && scarlett::abi::ElapsedMs(nowMs, peer.lastW2sDiagMs) >= 3000ULL) {
             peer.lastW2sDiagMs = nowMs;
             ++peer.w2sDiagCount;
             char w2sBuf[192];
@@ -1357,7 +1374,7 @@ private:
             bool wantHighbeams = peer.hasVehDynamics && ((peer.vehFlags & kVehFlagHighbeams) != 0);
             bool wantSiren = peer.hasVehDynamics && ((peer.vehFlags & kVehFlagSiren) != 0);
 
-            bool statePeriodic = (nowMs - peer.lastVehStateApplyMs) >= 2000ULL;
+            bool statePeriodic = scarlett::abi::ElapsedMs(nowMs, peer.lastVehStateApplyMs) >= 2000ULL;
             if (statePeriodic || peer.appliedEngineOn != wantEngine) {
                 scarlett::abi::SetVehicleEngineOn(base, peer.vehicle, wantEngine, true, false);
                 peer.appliedEngineOn = wantEngine;
@@ -1377,7 +1394,7 @@ private:
             if (statePeriodic) {
                 peer.lastVehStateApplyMs = nowMs;
             }
-            if (peer.appliedHandbrake != wantHandbrake || (nowMs - peer.lastVehStateApplyMs) >= 500ULL) {
+            if (peer.appliedHandbrake != wantHandbrake || scarlett::abi::ElapsedMs(nowMs, peer.lastVehStateApplyMs) >= 500ULL) {
                 scarlett::abi::SetVehicleHandbrake(base, peer.vehicle, wantHandbrake);
                 peer.appliedHandbrake = wantHandbrake;
             }
@@ -1395,7 +1412,7 @@ private:
             peer.renderSteer += (targetSteer - peer.renderSteer) * steerAlpha;
             scarlett::abi::SetVehicleSteerBias(base, peer.vehicle, peer.renderSteer);
 
-            // 2b. Phase 4 vehicle damage / tyres / doors / windows sync (applied on delta).
+            // 2b. Phase 4 vehicle damage / tyres / doors / windows sync (delta + 500 ms live HP audit).
             if (peer.hasVehDamage) {
                 if (peer.dmgEngHp >= 990 && peer.dmgBodyHp >= 990 && peer.dmgTyreMask == 0 &&
                     (peer.appliedEngHp < 900 || peer.appliedTyreMask != 0 || peer.appliedDoorMask != 0)) {
@@ -1442,6 +1459,33 @@ private:
                         }
                         peer.appliedWinMask = peer.dmgWinMask;
                     }
+                }
+            }
+            if (!peer.vehicleIsShared && peer.seat == 0 &&
+                scarlett::abi::ElapsedMs(nowMs, peer.lastVehDmgAuditMs) >= 500ULL) {
+                peer.lastVehDmgAuditMs = nowMs;
+                float curEng = scarlett::abi::GetVehicleEngineHealth(base, peer.vehicle);
+                float curBody = scarlett::abi::GetVehicleBodyHealth(base, peer.vehicle);
+                int32_t expEng = peer.hasVehDamage ? peer.dmgEngHp : 1000;
+                int32_t expBody = peer.hasVehDamage ? peer.dmgBodyHp : 1000;
+                if ((expEng >= 850 && expBody >= 850) && (curEng < 750.0f || curBody < 750.0f)) {
+                    scarlett::abi::SetVehicleFixed(base, peer.vehicle);
+                    if (expEng < 990) {
+                        scarlett::abi::SetVehicleEngineHealth(base, peer.vehicle, static_cast<float>(expEng));
+                    }
+                    if (expBody < 990) {
+                        scarlett::abi::SetVehicleBodyHealth(base, peer.vehicle, static_cast<float>(expBody));
+                    }
+                    for (int32_t w = 0; w < 6; ++w) {
+                        if ((peer.dmgTyreMask & (1u << w)) != 0) {
+                            scarlett::abi::SetVehicleTyreBurst(base, peer.vehicle, w, true, 1000.0f);
+                        }
+                    }
+                    peer.appliedEngHp = expEng;
+                    peer.appliedBodyHp = expBody;
+                } else if (peer.hasVehDamage && std::fabs(curEng - static_cast<float>(expEng)) > 80.0f) {
+                    scarlett::abi::SetVehicleEngineHealth(base, peer.vehicle, static_cast<float>(expEng));
+                    peer.appliedEngHp = expEng;
                 }
             }
 
@@ -1642,8 +1686,9 @@ private:
 
         const bool firstSnap = !peer.hasSmoothFoot;
         const bool hardDesync = (err2d > 3.2f) || (std::fabs(errZ) > 1.8f);
-        const bool idleSnap = (speed2d < 0.15f) && (peer.idleSinceMs != 0) &&
-                              ((nowMs - peer.idleSinceMs) >= 550ULL) && (err2d > 0.55f);
+        const bool idleSnap = !peer.isAiming && !peer.isShooting &&
+                              (speed2d < 0.15f) && (peer.idleSinceMs != 0) &&
+                              (scarlett::abi::ElapsedMs(nowMs, peer.idleSinceMs) >= 550ULL) && (err2d > 0.55f);
 
         if (firstSnap || hardDesync || idleSnap) {
             scarlett::abi::SetEntityCoordsNoOffset(base, peer.ped, predX, predY, predZ);
@@ -1651,6 +1696,8 @@ private:
             peer.smoothFootY = predY;
             peer.smoothFootZ = predZ;
             peer.hasSmoothFoot = true;
+            peer.footTaskMode = FootTaskMode::Idle;
+            peer.lastAimTaskMs = 0;
             cur = scarlett::abi::Vec3{predX, predY, predZ, 0.0f};
         } else {
             peer.smoothFootX = cur.x;
@@ -1894,6 +1941,9 @@ private:
         if (peer.vehicle.IsValid()) {
             if (scarlett::abi::DoesEntityExist(base, peer.vehicle)) {
                 scarlett::abi::SetVehicleIndividualDoorsLocked(base, peer.vehicle, 0, 1);
+                if (peer.appliedVehInvincible) {
+                    scarlett::abi::SetEntityInvincible(base, peer.vehicle, false);
+                }
             }
             if (deleteOwnedVehicle && !peer.vehicleIsShared) {
                 bool pedStillIn = peer.ped.IsValid() && scarlett::abi::IsPedInAnyVehicle(base, peer.ped);
@@ -1912,6 +1962,8 @@ private:
         peer.hasRender = false;
         peer.appliedSeat = scarlett::abi::kNoSeat;
         peer.appliedDriverDoorLock = 0;
+        peer.appliedVehInvincible = false;
+        peer.lastVehDmgAuditMs = 0;
         peer.hasSmoothFoot = false;
         peer.gaitTaskActive = false;
         peer.footTaskMode = FootTaskMode::Idle;
@@ -2000,6 +2052,8 @@ private:
         peer.vehSpawnQueued = false;
         peer.appliedSeat = scarlett::abi::kNoSeat;
         peer.appliedDriverDoorLock = 0;
+        peer.appliedVehInvincible = false;
+        peer.lastVehDmgAuditMs = 0;
         peer.hasRender = false;
         peer.renderSteer = 0.0f;
         peer.appliedEngineOn = false;
@@ -2074,7 +2128,7 @@ private:
         }
 
         bool needsSeat = !skipSeatWarp && (peer.appliedSeat != peer.seat);
-        if (!needsSeat && !skipSeatWarp && (nowMs - peer.lastSeatApplyMs > 1000)) {
+        if (!needsSeat && !skipSeatWarp && scarlett::abi::ElapsedMs(nowMs, peer.lastSeatApplyMs) > 1000ULL) {
             if (peer.seat == 0 && !peer.vehicleIsShared) {
                 scarlett::abi::NativeHandle curDrv = scarlett::abi::GetPedInVehicleSeat(base, peer.vehicle, -1);
                 needsSeat = (curDrv != peer.ped && curDrv != localPed) || !scarlett::abi::IsPedInAnyVehicle(base, peer.ped);
@@ -2088,7 +2142,12 @@ private:
             peer.lastSeatApplyMs = nowMs;
         }
 
-        // Protect remote driver's seat & driver door from accidental local carjacking.
+        // Protect remote driver's seat, door & vehicle hull from ghost collisions.
+        bool wantVehInvincible = (!peer.vehicleIsShared && peer.seat == 0);
+        if (peer.appliedVehInvincible != wantVehInvincible) {
+            scarlett::abi::SetEntityInvincible(base, peer.vehicle, wantVehInvincible);
+            peer.appliedVehInvincible = wantVehInvincible;
+        }
         int32_t wantDoorLock = (!peer.vehicleIsShared && peer.seat == 0 && !(peer.vehicle == localVehicle && localNativeSeat == -1)) ? 2 : 1;
         if (peer.appliedDriverDoorLock != wantDoorLock) {
             if (wantDoorLock == 2) {
@@ -2134,6 +2193,8 @@ private:
             peer.vehicleIsShared = false;
             peer.appliedSeat = scarlett::abi::kNoSeat;
             peer.appliedDriverDoorLock = 0;
+            peer.appliedVehInvincible = false;
+            peer.lastVehDmgAuditMs = 0;
             peer.hasRender = false;
         }
 
@@ -2324,7 +2385,7 @@ private:
         RemotePeer& peer,
         bool emitDiagLogs) {
         auto logThrottled = [&](const char* msg) {
-            if (emitDiagLogs && (nowMs - peer.lastDiagLogMs >= 4000)) {
+            if (emitDiagLogs && scarlett::abi::ElapsedMs(nowMs, peer.lastDiagLogMs) >= 4000ULL) {
                 peer.lastDiagLogMs = nowMs;
                 pendingLogs_.push_back(msg);
             }
@@ -2606,7 +2667,7 @@ private:
                 return;
             }
 
-            if (nowMs - peer.spawnReqMs >= 1500) {
+            if (scarlett::abi::ElapsedMs(nowMs, peer.spawnReqMs) >= 1500ULL) {
                 scarlett::abi::NativeHandle fb{};
                 bool ok = scarlett::abi::GetClosestPed(base, peer.spawnX, peer.spawnY, peer.spawnZ, 6.0f, fb);
                 if (!ok) {
@@ -2627,7 +2688,7 @@ private:
                 }
             }
 
-            if (nowMs - peer.spawnReqMs > 10000) {
+            if (scarlett::abi::ElapsedMs(nowMs, peer.spawnReqMs) > 10000ULL) {
                 char toBuf[192];
                 std::snprintf(
                     toBuf,
@@ -2670,7 +2731,7 @@ private:
                 return;
             }
             scarlett::abi::SetEntityHealth(base, peer.ped, 0);
-            if (nowMs - peer.deadSinceMs >= 12000) {
+            if (scarlett::abi::ElapsedMs(nowMs, peer.deadSinceMs) >= 12000ULL) {
                 if (peer.blipHandle != 0) {
                     scarlett::abi::RemoveBlip(base, peer.blipHandle);
                 }
@@ -2721,7 +2782,7 @@ private:
         if (peer.requestedModel64 != 0 &&
             peer.requestedModel64 != peer.activeModel64 &&
             canSyncModel &&
-            (nowMs - peer.lastModelChangeMs >= 2500) &&
+            (scarlett::abi::ElapsedMs(nowMs, peer.lastModelChangeMs) >= 2500ULL) &&
             scarlett::abi::IsModelInCdImage64(base, peer.requestedModel64)) {
             if (peer.blipHandle != 0) scarlett::abi::RemoveBlip(base, peer.blipHandle);
             DetachPedAndReleaseVehicleUnlocked(base, peer, localVehicle, nowMs, true);
@@ -2749,7 +2810,7 @@ private:
         float cdy = pedCheckPos.y - localPos.y;
         float cdz = pedCheckPos.z - localPos.z;
         float combatDist = std::sqrt(cdx * cdx + cdy * cdy + cdz * cdz);
-        const bool postSpawnReady = (nowMs >= peer.spawnedAtMs) && ((nowMs - peer.spawnedAtMs) >= 800ULL);
+        const bool postSpawnReady = scarlett::abi::ElapsedMs(nowMs, peer.spawnedAtMs) >= 800ULL;
         bool damagedByLocal = scarlett::abi::HasEntityBeenDamagedByEntity(base, peer.ped, localPed, true, true);
         if (!damagedByLocal && localVehicle.IsValid()) {
             damagedByLocal = scarlett::abi::HasEntityBeenDamagedByEntity(base, peer.ped, localVehicle, true, true);
@@ -2759,7 +2820,7 @@ private:
         if (pvpAllowed && postSpawnReady && peer.probeBaselineHp > 1 && hp > 0 && hp < peer.lastObservedHp && combatDist <= 250.0f) {
             int32_t rawDelta = peer.lastObservedHp - hp;
             bool validCause = damagedByLocal || localShootingOrRecentFire || (localMelee && combatDist <= 3.5f);
-            if (validCause && rawDelta > 0 && (nowMs - peer.lastHitSentMs >= 65)) {
+            if (validCause && rawDelta > 0 && scarlett::abi::ElapsedMs(nowMs, peer.lastHitSentMs) >= 65ULL) {
                 bool isFirearm = localShootingOrRecentFire &&
                     localWeaponHash != 0 &&
                     localWeaponHash != 0xA2719263U &&
@@ -2805,6 +2866,24 @@ private:
                            scarlett::abi::HasPedGotWeapon(base, peer.ped, peer.weaponHash);
         const bool wantAim = armed && peer.isAiming;
         const bool wantShoot = armed && peer.isShooting;
+        if (wantAim || wantShoot) {
+            peer.lastAimActiveMs = nowMs;
+        }
+        const bool holdAim = armed &&
+                             (wantAim || wantShoot ||
+                              (peer.lastAimActiveMs != 0 &&
+                               scarlett::abi::ElapsedMs(nowMs, peer.lastAimActiveMs) < 280ULL));
+
+        auto logFirstAimOnce = [&](int modeId) {
+            if (!peer.loggedFirstAim) {
+                peer.loggedFirstAim = true;
+                char aimLog[160];
+                std::snprintf(aimLog, sizeof(aimLog),
+                    "Remote peer %s first aim/shoot task (weapon=0x%08X, mode=%d)",
+                    peer.displayName.c_str(), peer.weaponHash, modeId);
+                pendingLogs_.push_back(aimLog);
+            }
+        };
 
         scarlett::abi::Vec3 aimPt{};
         if (peer.hasAimTarget && IsFinite3(peer.aimX, peer.aimY, peer.aimZ)) {
@@ -2822,7 +2901,7 @@ private:
         float speed2d = std::hypot(peer.packetVelX, peer.packetVelY);
         float aimShift = std::hypot(aimPt.x - peer.lastAimX, std::hypot(aimPt.y - peer.lastAimY, aimPt.z - peer.lastAimZ));
 
-        if ((wantAim || wantShoot) && speed2d >= 0.25f) {
+        if (holdAim && speed2d >= 0.25f) {
             float dirX = peer.packetVelX / speed2d;
             float dirY = peer.packetVelY / speed2d;
             float dot = dirX * peer.lastGaitDirX + dirY * peer.lastGaitDirY;
@@ -2834,7 +2913,7 @@ private:
                 0.0f};
             float blend = (speed2d > 2.4f) ? 2.0f : 1.0f;
             if (peer.footTaskMode != FootTaskMode::AimMove ||
-                (nowMs - peer.lastGaitTaskMs >= 550ULL) ||
+                scarlett::abi::ElapsedMs(nowMs, peer.lastGaitTaskMs) >= 550ULL ||
                 dot < 0.90f ||
                 aimShift > 3.5f) {
                 scarlett::abi::TaskGoToCoordWhileAimingAtCoord(
@@ -2848,10 +2927,12 @@ private:
                 peer.lastAimZ = aimPt.z;
                 peer.gaitTaskActive = true;
                 peer.settleIssued = false;
+                logFirstAimOnce(static_cast<int>(FootTaskMode::AimMove));
             }
-        } else if (wantAim || wantShoot) {
+        } else if (holdAim) {
             if (wantShoot) {
-                if (peer.footTaskMode != FootTaskMode::ShootStand || (nowMs - peer.lastAimTaskMs >= 260ULL)) {
+                if (peer.footTaskMode != FootTaskMode::ShootStand ||
+                    scarlett::abi::ElapsedMs(nowMs, peer.lastAimTaskMs) >= 260ULL) {
                     scarlett::abi::TaskForceShootAtCoord(base, peer.ped, aimPt, 350, 0x5D60E4E0U, true);
                     peer.footTaskMode = FootTaskMode::ShootStand;
                     peer.lastAimTaskMs = nowMs;
@@ -2860,9 +2941,11 @@ private:
                     peer.lastAimZ = aimPt.z;
                     peer.gaitTaskActive = true;
                     peer.settleIssued = false;
+                    logFirstAimOnce(static_cast<int>(FootTaskMode::ShootStand));
                 }
             } else if (peer.footTaskMode != FootTaskMode::AimStand ||
-                       (aimShift > 1.5f && (nowMs - peer.lastAimTaskMs >= 350ULL))) {
+                       scarlett::abi::ElapsedMs(nowMs, peer.lastAimTaskMs) >= 900ULL ||
+                       (aimShift > 0.75f && scarlett::abi::ElapsedMs(nowMs, peer.lastAimTaskMs) >= 220ULL)) {
                 scarlett::abi::TaskAimGunAtCoord(base, peer.ped, aimPt, 0, 0ULL);
                 peer.footTaskMode = FootTaskMode::AimStand;
                 peer.lastAimTaskMs = nowMs;
@@ -2871,6 +2954,7 @@ private:
                 peer.lastAimZ = aimPt.z;
                 peer.gaitTaskActive = true;
                 peer.settleIssued = false;
+                logFirstAimOnce(static_cast<int>(FootTaskMode::AimStand));
             }
         } else if (speed2d >= 0.22f) {
             int newTier = 1;
@@ -2886,7 +2970,7 @@ private:
             float leadDist = (std::max)(3.0f, (std::min)(12.0f, speed2d * 2.5f));
             if (peer.footTaskMode != FootTaskMode::Move ||
                 newTier != peer.gaitTier ||
-                (nowMs - peer.lastGaitTaskMs >= 650ULL) ||
+                scarlett::abi::ElapsedMs(nowMs, peer.lastGaitTaskMs) >= 650ULL ||
                 dot < 0.92f) {
                 scarlett::abi::TaskGoStraightToCoord(
                     base, peer.ped,
@@ -2911,8 +2995,8 @@ private:
                 peer.settleIssued = true;
                 peer.lastGaitTaskMs = nowMs;
             } else if (err2d <= 0.30f ||
-                       (peer.settleIssued && (nowMs - peer.lastGaitTaskMs >= 550ULL)) ||
-                       (!peer.settleIssued && (nowMs - peer.lastPacketMs >= 150ULL))) {
+                       (peer.settleIssued && scarlett::abi::ElapsedMs(nowMs, peer.lastGaitTaskMs) >= 550ULL) ||
+                       (!peer.settleIssued && scarlett::abi::ElapsedMs(nowMs, peer.lastPacketMs) >= 150ULL)) {
                 scarlett::abi::ClearPedTasks(base, peer.ped, false);
                 peer.footTaskMode = FootTaskMode::Idle;
                 peer.gaitTier = 0;

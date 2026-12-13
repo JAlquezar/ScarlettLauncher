@@ -82,6 +82,7 @@ constexpr uintptr_t kNatSetCurrentPedWeapon  = 0x04A8ECA0ULL; // h, u32, b, i32,
 constexpr uintptr_t kNatGetGameplayCamCoord  = 0x03CD1E40ULL; // -> v3 (0 cells)
 constexpr uintptr_t kNatGetGameplayCamRot    = 0x03CD1FC0ULL; // i32 -> v3 (1 cell)
 constexpr uintptr_t kNatIsPlayerFreeAiming   = 0x04503140ULL; // i32 -> b (1 cell)
+constexpr uintptr_t kNatIsPlayerTargettingAnything = 0x045031A0ULL; // i32 -> b (1 cell, hash 0xA490FD69BDBE9F54)
 constexpr uintptr_t kNatShootSingleBulletIgn = 0x03E843B0ULL; // 16 cells ->
 constexpr uintptr_t kNatTaskForceShootCoord  = 0x044C59B0ULL; // 7 cells ->
 constexpr uintptr_t kNatTaskAimGunAtCoord    = 0x044C5010ULL; // ped, v3, aimStanceIdx (0=default), flags (6 cells); duration is hardcoded -1.0f at 0x044E9492
@@ -259,6 +260,10 @@ inline float U32ToFloat(uint64_t slot) {
     float f = 0.0f;
     std::memcpy(&f, &bits, sizeof(f));
     return f;
+}
+
+inline uint64_t ElapsedMs(uint64_t nowMs, uint64_t prevMs) noexcept {
+    return (nowMs > prevMs) ? (nowMs - prevMs) : 0ULL;
 }
 
 inline uint32_t JoaatLower(const char* s) {
@@ -993,6 +998,14 @@ inline bool IsPlayerFreeAiming(uintptr_t base, int32_t playerIdx = 0) {
     uint64_t args[2] = {static_cast<uint64_t>(static_cast<uint32_t>(playerIdx)), 0ULL};
     uint64_t ret[4]{};
     InvokeNative(base, kNatIsPlayerFreeAiming, args, 1, ret);
+    return (ret[0] & 0xFFFFFFFFULL) != 0;
+}
+
+inline bool IsPlayerTargettingAnything(uintptr_t base, int32_t playerIdx = 0) {
+    if (!base) return false;
+    uint64_t args[1] = {static_cast<uint64_t>(static_cast<uint32_t>(playerIdx))};
+    uint64_t ret[4]{};
+    InvokeNative(base, kNatIsPlayerTargettingAnything, args, 1, ret);
     return (ret[0] & 0xFFFFFFFFULL) != 0;
 }
 

@@ -440,6 +440,40 @@ static float WrapLocalRadians(float value) {
     return value;
 }
 
+static bool PollFirstXInput(ScarlettXInputState& outSt) {
+    using FnXInputGetState = DWORD(WINAPI*)(DWORD, ScarlettXInputState*);
+    static FnXInputGetState s_xiGetState = nullptr;
+    static std::atomic<bool> s_xiInit{false};
+    if (!s_xiInit.exchange(true)) {
+        HMODULE xiMod = GetModuleHandleW(L"xinput1_4.dll");
+        if (!xiMod) xiMod = LoadLibraryW(L"xinput1_4.dll");
+        if (!xiMod) xiMod = GetModuleHandleW(L"xinput9_1_0.dll");
+        if (!xiMod) xiMod = LoadLibraryW(L"xinput9_1_0.dll");
+        if (xiMod) {
+            s_xiGetState = reinterpret_cast<FnXInputGetState>(GetProcAddress(xiMod, "XInputGetState"));
+        }
+    }
+    if (!s_xiGetState) return false;
+    for (DWORD padIdx = 0; padIdx < 4; ++padIdx) {
+        ScarlettXInputState st{};
+        if (s_xiGetState(padIdx, &st) == 0) {
+            outSt = st;
+            return true;
+        }
+    }
+    return false;
+}
+
+static bool SampleLocalAimInputHeld() {
+    HWND fg = GetForegroundWindow();
+    DWORD fgPid = 0;
+    if (fg) GetWindowThreadProcessId(fg, &fgPid);
+    if (fgPid != GetCurrentProcessId()) return false;
+    if ((scarlett::input::RawGetAsyncKeyState(VK_RBUTTON) & 0x8000) != 0) return true;
+    ScarlettXInputState st{};
+    return PollFirstXInput(st) && st.Gamepad.bLeftTrigger > 60;
+}
+
 static void SampleLocalDriverInputs(
     bool canSample,
     float& outSteer,
@@ -478,36 +512,19 @@ static void SampleLocalDriverInputs(
     }
     g_prevHKeyDown = hDown;
 
-    using FnXInputGetState = DWORD(WINAPI*)(DWORD, ScarlettXInputState*);
-    static FnXInputGetState s_xiGetState = nullptr;
-    static std::atomic<bool> s_xiInit{false};
-    if (!s_xiInit.exchange(true)) {
-        HMODULE xiMod = GetModuleHandleW(L"xinput1_4.dll");
-        if (!xiMod) xiMod = LoadLibraryW(L"xinput1_4.dll");
-        if (!xiMod) xiMod = GetModuleHandleW(L"xinput9_1_0.dll");
-        if (!xiMod) xiMod = LoadLibraryW(L"xinput9_1_0.dll");
-        if (xiMod) {
-            s_xiGetState = reinterpret_cast<FnXInputGetState>(GetProcAddress(xiMod, "XInputGetState"));
-        }
-    }
-    if (s_xiGetState) {
-        for (DWORD padIdx = 0; padIdx < 4; ++padIdx) {
-            ScarlettXInputState st{};
-            if (s_xiGetState(padIdx, &st) == 0) {
-                int lxRaw = static_cast<int>(st.Gamepad.sThumbLX);
-                if (lxRaw > 7849 || lxRaw < -7849) {
-                    float padSteer = (std::max)(-1.0f, (std::min)(1.0f, -static_cast<float>(lxRaw) / 32767.0f));
-                    if (std::fabs(padSteer) > std::fabs(outSteer)) {
-                        outSteer = padSteer;
-                    }
-                }
-                if (st.Gamepad.bRightTrigger > 30) outThrottle = true;
-                if (st.Gamepad.bLeftTrigger > 30) outBrake = true;
-                if ((st.Gamepad.wButtons & 0x0200u) != 0 || (st.Gamepad.wButtons & 0x1000u) != 0) {
-                    outHandbrake = true;
-                }
-                break;
+    ScarlettXInputState st{};
+    if (PollFirstXInput(st)) {
+        int lxRaw = static_cast<int>(st.Gamepad.sThumbLX);
+        if (lxRaw > 7849 || lxRaw < -7849) {
+            float padSteer = (std::max)(-1.0f, (std::min)(1.0f, -static_cast<float>(lxRaw) / 32767.0f));
+            if (std::fabs(padSteer) > std::fabs(outSteer)) {
+                outSteer = padSteer;
             }
+        }
+        if (st.Gamepad.bRightTrigger > 30) outThrottle = true;
+        if (st.Gamepad.bLeftTrigger > 30) outBrake = true;
+        if ((st.Gamepad.wButtons & 0x0200u) != 0 || (st.Gamepad.wButtons & 0x1000u) != 0) {
+            outHandbrake = true;
         }
     }
 }
@@ -929,7 +946,7 @@ void TickPendingModelSpawn(
     if (!g_activeSpawn.active) return;
 
     if (g_activeSpawn.asyncTaskPtr == 0) {
-        if (now - g_activeSpawn.startMs > 6000) {
+        if (scarlett::abi::ElapsedMs(now, g_activeSpawn.startMs) > 6000ULL) {
             tickLogs.push_back("Spawn timeout waiting for model: " + g_activeSpawn.name);
             g_nametagOverlay.ShowToast(
                 std::string(scarlett::i18n::Tr("Spawn timeout: ", "Tiempo agotado al spawnear: ")) + g_activeSpawn.name, 3500);
@@ -1034,7 +1051,7 @@ void TickPendingModelSpawn(
         return;
     }
 
-    if (state == 6 || state == 7 || (now - g_activeSpawn.startMs > 6000)) {
+    if (state == 6 || state == 7 || scarlett::abi::ElapsedMs(now, g_activeSpawn.startMs) > 6000ULL) {
         if (g_activeSpawn.isVehicle && !g_activeSpawn.triedObjectFallback && activePedTaskTypeId >= 0) {
             g_activeSpawn.triedObjectFallback = true;
             uint64_t objTask = scarlett::abi::CreateObjectAsync(
@@ -1217,7 +1234,7 @@ void TrySubmitPendingAsyncOnMatchingProgram(
 
     if (g_pendingMorph.phase == PlayerMorphPhase::RequestingModel && g_pendingMorph.asyncTaskPtr == 0) {
         if (!scarlett::abi::HasModelLoaded64(base, g_pendingMorph.modelHash)) {
-            if (now - g_pendingMorph.lastReqModelMs >= 50) {
+            if (scarlett::abi::ElapsedMs(now, g_pendingMorph.lastReqModelMs) >= 50ULL) {
                 scarlett::abi::RequestModel64(base, g_pendingMorph.modelHash);
                 g_pendingMorph.lastReqModelMs = now;
             }
@@ -1282,7 +1299,7 @@ void TickPendingPlayerMorph(
     std::vector<std::string>& tickLogs) {
     if (g_pendingMorph.phase == PlayerMorphPhase::None) return;
 
-    if (now - g_pendingMorph.startMs > 10000) {
+    if (scarlett::abi::ElapsedMs(now, g_pendingMorph.startMs) > 10000ULL) {
         if (g_pendingMorph.isRestore && g_originalProtagonistPed.IsValid() &&
             curPed != g_originalProtagonistPed &&
             scarlett::abi::DoesEntityExist(base, g_originalProtagonistPed)) {
@@ -1743,7 +1760,8 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
         const ULONGLONG staleProgMs = urgentAsyncPending ? 400ULL : 1500ULL;
         const bool needInitial = (g_pedTaskTypeId.load() < 0);
         const bool progSwitchedLongAgo =
-            (!needInitial && curProgAddr != cachedProg && (now - g_lastMatchingProgMs.load()) >= staleProgMs);
+            (!needInitial && curProgAddr != cachedProg &&
+             scarlett::abi::ElapsedMs(now, g_lastMatchingProgMs.load()) >= staleProgMs);
         if ((needInitial || progSwitchedLongAgo) && g_lastScannedProgram.load() != curProgAddr) {
             g_lastScannedProgram.store(curProgAddr);
             scarlett::abi::PedTaskTypeInfo info{};
@@ -1846,7 +1864,8 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
             scarlett::abi::SetScenarioPedDensityMultiplierThisFrame(base, pDens);
         }
         const bool wantCops = g_randomCopsEnabled.load() && !g_neverWanted.load() && !ambSuppress;
-        if (wantCops != g_lastRandomCopsApplied.load() || (now - g_lastCopsApplyMs.load() >= 2000ULL)) {
+        if (wantCops != g_lastRandomCopsApplied.load() ||
+            scarlett::abi::ElapsedMs(now, g_lastCopsApplyMs.load()) >= 2000ULL) {
             g_lastRandomCopsApplied.store(wantCops);
             g_lastCopsApplyMs.store(now);
             scarlett::abi::SetCreateRandomCops(base, wantCops);
@@ -1857,7 +1876,7 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
 
     // Fast visual pass (~60 Hz): smooth vehicle/foot interpolation, 3D W2S nametags & carjack-to-passenger guard.
     ULONGLONG prevVis = g_lastVisualSampleMs.load();
-    if (g_gameplayReady.load() && (now - prevVis >= 14)) {
+    if (g_gameplayReady.load() && scarlett::abi::ElapsedMs(now, prevVis) >= 14ULL) {
         g_lastVisualSampleMs.store(now);
         scarlett::abi::NativeHandle fastPed = scarlett::abi::GetLocalPlayerPed(base);
         if (fastPed.IsValid()) {
@@ -1900,7 +1919,8 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
             g_remotePeers.TickVisualsFast(base, fastPos, now, fastNametags);
             g_nametagOverlay.Update(std::move(fastNametags));
 
-            if (!scarlett::abi::IsPedInAnyVehicle(base, fastPed) && (now - g_lastAutoPassMs.load() >= 1200)) {
+            if (!scarlett::abi::IsPedInAnyVehicle(base, fastPed) &&
+                scarlett::abi::ElapsedMs(now, g_lastAutoPassMs.load()) >= 1200ULL) {
                 scarlett::abi::NativeHandle enteringVeh = scarlett::abi::GetVehiclePedIsEntering(base, fastPed);
                 std::string drvName;
                 if (enteringVeh.IsValid() && g_remotePeers.FindDriverOccupiedPeerVehicle(enteringVeh, drvName)) {
@@ -1926,7 +1946,8 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
                         }
                     }
                 }
-            } else if (scarlett::abi::IsPedInAnyVehicle(base, fastPed) && (now - g_lastAutoPassMs.load() >= 600)) {
+            } else if (scarlett::abi::IsPedInAnyVehicle(base, fastPed) &&
+                       scarlett::abi::ElapsedMs(now, g_lastAutoPassMs.load()) >= 600ULL) {
                 scarlett::abi::NativeHandle curVeh = scarlett::abi::GetVehiclePedIsIn(base, fastPed);
                 if (curVeh.IsValid() && scarlett::abi::GetSeatPedIsUsing(base, fastPed) == -1) {
                     std::string drvName;
@@ -1941,7 +1962,7 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
     }
 
     ULONGLONG prev = g_lastTickSampleMs.load();
-    if (now - prev < 33) return;  // 30 Hz gameplay/telemetry bridge cadence
+    if (scarlett::abi::ElapsedMs(now, prev) < 33ULL) return;  // 30 Hz gameplay/telemetry bridge cadence
     g_lastTickSampleMs.store(now);
 
     if (scarlett::abi::IsLoadingScreenActive(base) || !scarlett::abi::IsInGameplay(base)) {
@@ -1957,7 +1978,7 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
         g_gameplayStableSinceMs.store(now);
         return;
     }
-    if (now - stableSince < 2000) return;
+    if (scarlett::abi::ElapsedMs(now, stableSince) < 2000ULL) return;
 
     if (!scarlett::abi::IsScreenFadedIn(base)) {
         g_gameplayReady.store(false);
@@ -2218,13 +2239,28 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
     }
     uint32_t localWeapon = scarlett::abi::GetCurrentPedWeapon(base, ped);
     bool localShooting = scarlett::abi::IsPedShooting(base, ped);
-    bool localAiming = (localSeat < 0) && scarlett::abi::IsPlayerFreeAiming(base, 0);
+    const bool localHasFirearm = (localWeapon != 0 && localWeapon != 0xA2719263U && localWeapon != 0x5595784FU);
+    const bool freeAim = (localSeat < 0) && scarlett::abi::IsPlayerFreeAiming(base, 0);
+    const bool targetAny = (localSeat < 0) && scarlett::abi::IsPlayerTargettingAnything(base, 0);
+    const bool aimInputHeld = (localSeat < 0) && localHasFirearm &&
+                              !g_nametagOverlay.IsInputCaptured() && SampleLocalAimInputHeld();
+    bool localAiming = freeAim || targetAny || aimInputHeld;
+    static bool s_loggedFirstLocalAim = false;
+    bool emitFirstAimLog = false;
+    char aimBuf[160]{};
+    if (localAiming && !s_loggedFirstLocalAim) {
+        s_loggedFirstLocalAim = true;
+        emitFirstAimLog = true;
+        std::snprintf(aimBuf, sizeof(aimBuf),
+            "First local aim detected (freeAim=%d, targetAny=%d, inputHeld=%d, weapon=0x%08X)",
+            freeAim ? 1 : 0, targetAny ? 1 : 0, aimInputHeld ? 1 : 0, localWeapon);
+    }
     float localSpeed2d = std::hypot(velocity.x, velocity.y);
     bool localSprinting = (localSeat < 0) && (localSpeed2d >= 4.6f);
     if (localShooting) {
         g_lastLocalFireMs = now;
     }
-    bool recentFire = localShooting || ((now - g_lastLocalFireMs) < 1500);
+    bool recentFire = localShooting || (scarlett::abi::ElapsedMs(now, g_lastLocalFireMs) < 1500ULL);
     int32_t localArmour = scarlett::abi::GetPedArmour(base, ped);
     float localAimX = 0.0f;
     float localAimY = 0.0f;
@@ -2242,7 +2278,8 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
         localAimZ = camPos.z + fz * 40.0f;
         localHasAimTarget = std::isfinite(localAimX) && std::isfinite(localAimY) && std::isfinite(localAimZ);
 
-        if (localShooting && localWeapon != 0 && localWeapon != 0xA2719263U && (now - g_lastShotPktMs.load() >= 100)) {
+        if (localShooting && localWeapon != 0 && localWeapon != 0xA2719263U &&
+            scarlett::abi::ElapsedMs(now, g_lastShotPktMs.load()) >= 100ULL) {
             g_lastShotPktMs.store(now);
             scarlett::abi::Vec3 headPos = scarlett::abi::GetPedBoneCoords(base, ped, scarlett::abi::kBoneHead, 0.0f, 0.0f, 0.0f);
             float sdx = headPos.x - pos.x;
@@ -2270,6 +2307,9 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
 
     const int32_t activePedTaskTypeId = (curProgAddr != 0 && curProgAddr == cachedPedTaskProg) ? cachedPedTaskId : -1;
     std::vector<std::string> tickLogs;
+    if (emitFirstAimLog) {
+        tickLogs.push_back(aimBuf);
+    }
     if (!g_pedCatalogReady.load()) {
         StepPedCatalogScan(base, tickLogs);
     }
@@ -2713,12 +2753,14 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
     if (localWanted == 0 && remoteWanted == 0) {
         s_lastNotifiedWanted = 0;
     }
-    if (!suppressedWanted && remoteWanted > localWanted && (now - g_lastWantedSyncMs.load()) >= 2000) {
+    if (!suppressedWanted && remoteWanted > localWanted &&
+        scarlett::abi::ElapsedMs(now, g_lastWantedSyncMs.load()) >= 2000ULL) {
         g_lastWantedSyncMs.store(now);
         scarlett::abi::SetMaxWantedLevel(base, (std::max)(5, remoteWanted));
         scarlett::abi::SetPlayerWantedLevel(base, ped, remoteWanted);
         localWanted = remoteWanted;
-        if (remoteWanted != s_lastNotifiedWanted || (now - s_lastNotifiedWantedMs) >= 15000ULL) {
+        if (remoteWanted != s_lastNotifiedWanted ||
+            scarlett::abi::ElapsedMs(now, s_lastNotifiedWantedMs) >= 15000ULL) {
             s_lastNotifiedWanted = remoteWanted;
             s_lastNotifiedWantedMs = now;
             char wLog[180];
@@ -2790,7 +2832,7 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
         !g_charStudio.IsActive() && !localAsyncBusy && !g_remotePeers.HasPendingAsyncWork();
     std::vector<std::string> outAmbUdp;
     g_ambientSync.SlowTick(
-        base, ped, localVehicle, pos, localWeapon, selfIdCopy, now,
+        base, ped, localVehicle, pos, velocity, localWeapon, selfIdCopy, now,
         activePedTaskTypeId, excludedAmbient, outAmbUdp, tickLogs, allowAmbientSpawns);
     if (!outAmbUdp.empty()) {
         std::lock_guard<std::mutex> lock(g_stateMutex);
@@ -2810,7 +2852,7 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
                           (curTyres != g_lastSentTyreMask) ||
                           (std::abs(curEng - g_lastSentEngHp) > 35) ||
                           (std::abs(curBody - g_lastSentBodyHp) > 35);
-        if (changedDmg || (now - g_lastVehDmgSentMs >= 500ULL)) {
+        if (changedDmg || scarlett::abi::ElapsedMs(now, g_lastVehDmgSentMs) >= 500ULL) {
             g_lastVehDmgSentMs = now;
             g_lastSentDmgNetId = localVehNetId;
             g_lastSentEngHp = curEng;
@@ -2853,7 +2895,7 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
             static bool s_prevE = false;
             static ULONGLONG s_lastReviveMs = 0;
             bool curE = (scarlett::input::RawGetAsyncKeyState('E') & 0x8000) != 0;
-            if (curE && !s_prevE && (now - s_lastReviveMs) >= 1500) {
+            if (curE && !s_prevE && scarlett::abi::ElapsedMs(now, s_lastReviveMs) >= 1500ULL) {
                 s_lastReviveMs = now;
                 std::string revName;
                 if (g_remotePeers.RevivePeerImmediate(base, downedId, revName)) {
@@ -2879,7 +2921,7 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
             promptSet = true;
             static bool s_prevG = false;
             bool curG = (scarlett::input::RawGetAsyncKeyState('G') & 0x8000) != 0;
-            if (curG && !s_prevG && (now - g_lastAutoPassMs.load() >= 1200)) {
+            if (curG && !s_prevG && scarlett::abi::ElapsedMs(now, g_lastAutoPassMs.load()) >= 1200ULL) {
                 g_lastAutoPassMs.store(now);
                 int32_t maxPass = scarlett::abi::GetVehicleMaxNumberOfPassengers(base, nearVeh);
                 int32_t freeSeat = scarlett::abi::kNativeNoSeat;
@@ -3830,7 +3872,7 @@ DWORD WINAPI WorkerThread(LPVOID) {
     std::wstring modDir = ResolveModsDirectory();
     scarlett::input::Install();
     g_voiceEngine.Start();
-    LogLine(modDir, "ScarlettNet.asi v2.23.1 loaded (Character Studio + Full PedCatalog + AOB 7/7 + ScarlettVoice + ScarlettSync)");
+    LogLine(modDir, "ScarlettNet.asi v2.23.2 loaded (Character Studio + Full PedCatalog + AOB 7/7 + ScarlettVoice + ScarlettSync)");
     {
         std::string selfCheckDetail;
         SelfCheckSyncWire(selfCheckDetail);
