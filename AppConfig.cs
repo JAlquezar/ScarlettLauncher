@@ -49,6 +49,8 @@ public sealed class OnlineKeybinds
     public string KeyScoreboard { get; set; } = "F2";
     public string KeyCharacter { get; set; } = "F3";
     public string KeyShop { get; set; } = "F11";
+    public string KeyVoicePtt { get; set; } = "V";
+    public string KeyVoiceRadio { get; set; } = "B";
     public string PadChat { get; set; } = "lb_up";
     public string PadScoreboard { get; set; } = "lb_down";
     public string PadCharacter { get; set; } = "rb_right";
@@ -107,6 +109,10 @@ public sealed class AppConfig
     public OnlineKeybinds Keybinds { get; set; } = new();
     public bool KeybindsMigratedV2 { get; set; }
     public bool KeybindsMigratedV3 { get; set; }
+    public bool VoiceEnabled { get; set; } = true;
+    public bool VoicePushToTalk { get; set; } = true;
+    public int VoiceVolume { get; set; } = 100;
+    public int VoiceRangeMeters { get; set; } = 35;
 }
 
 public static class ConfigStore
@@ -169,10 +175,14 @@ public static class ConfigStore
         if (string.IsNullOrWhiteSpace(config.Keybinds.KeyScoreboard)) config.Keybinds.KeyScoreboard = "F2";
         if (string.IsNullOrWhiteSpace(config.Keybinds.KeyCharacter)) config.Keybinds.KeyCharacter = "F3";
         if (string.IsNullOrWhiteSpace(config.Keybinds.KeyShop)) config.Keybinds.KeyShop = "F11";
+        if (string.IsNullOrWhiteSpace(config.Keybinds.KeyVoicePtt)) config.Keybinds.KeyVoicePtt = "V";
+        if (string.IsNullOrWhiteSpace(config.Keybinds.KeyVoiceRadio)) config.Keybinds.KeyVoiceRadio = "B";
         if (string.IsNullOrWhiteSpace(config.Keybinds.PadChat)) config.Keybinds.PadChat = "lb_up";
         if (string.IsNullOrWhiteSpace(config.Keybinds.PadScoreboard)) config.Keybinds.PadScoreboard = "lb_down";
         if (string.IsNullOrWhiteSpace(config.Keybinds.PadCharacter)) config.Keybinds.PadCharacter = "rb_right";
         if (string.IsNullOrWhiteSpace(config.Keybinds.PadShop)) config.Keybinds.PadShop = "rb_left";
+        config.VoiceVolume = Math.Clamp(config.VoiceVolume, 0, 150);
+        config.VoiceRangeMeters = config.VoiceRangeMeters <= 0 ? 35 : Math.Clamp(config.VoiceRangeMeters, 10, 120);
         if (string.IsNullOrWhiteSpace(config.Language))
             config.Language = "auto";
         config.PrecompileCpuProfile = NormalizeCpuProfile(config.PrecompileCpuProfile);

@@ -42,6 +42,7 @@ struct ScoreboardRow {
     bool isSelf = false;
     bool isBot = false;
     bool dead = false;
+    bool speaking = false;
 };
 
 enum class CharActionKind {
@@ -107,6 +108,7 @@ struct NametagItem {
     bool dead = false;
     bool shooting = false;
     int32_t armour = 0;
+    bool speaking = false;
 };
 
 class NametagOverlay {
@@ -186,6 +188,14 @@ public:
 
     void SetGameplayReady(bool ready) {
         gameplayReady_.store(ready);
+    }
+
+    void SetVoiceHudState(bool enabled, bool muted, int talkChannel, const std::string& pttLabel) {
+        std::lock_guard<std::mutex> lock(mu_);
+        voiceEnabled_ = enabled;
+        voiceMuted_ = muted;
+        voiceTalkChannel_ = talkChannel;
+        voicePttLabel_ = pttLabel.empty() ? "V" : pttLabel;
     }
 
     bool IsInputCaptured() const {
@@ -454,15 +464,16 @@ private:
 
     void DrawSingleTag(const NametagItem& item) {
         if (!dibBits_ || !scratchBits_) return;
-        char textBuf[96];
+        char textBuf[128];
+        const char* micPfx = item.speaking ? "[MIC] " : "";
         if (item.dead) {
             std::snprintf(textBuf, sizeof(textBuf), "%s [KO]", item.label.c_str());
         } else if (item.shooting) {
-            std::snprintf(textBuf, sizeof(textBuf), "%s [!] \xC2\xB7 %.0fm", item.label.c_str(), item.distMeters);
+            std::snprintf(textBuf, sizeof(textBuf), "%s%s [!] \xC2\xB7 %.0fm", micPfx, item.label.c_str(), item.distMeters);
         } else if (item.distMeters < 10.0f) {
-            std::snprintf(textBuf, sizeof(textBuf), "%s \xC2\xB7 %.1fm", item.label.c_str(), item.distMeters);
+            std::snprintf(textBuf, sizeof(textBuf), "%s%s \xC2\xB7 %.1fm", micPfx, item.label.c_str(), item.distMeters);
         } else {
-            std::snprintf(textBuf, sizeof(textBuf), "%s \xC2\xB7 %.0fm", item.label.c_str(), item.distMeters);
+            std::snprintf(textBuf, sizeof(textBuf), "%s%s \xC2\xB7 %.0fm", micPfx, item.label.c_str(), item.distMeters);
         }
         std::wstring wText = Utf8ToWide(textBuf);
         if (wText.empty()) return;
@@ -485,9 +496,9 @@ private:
         int x0 = (std::max)(4, (std::min)(dibW_ - pillW - 4, centerX - pillW / 2));
         int y0 = (std::max)(4, (std::min)(dibH_ - pillH - 4, anchorY - pillH - 8));
 
-        uint8_t brR = item.dead ? 120 : (item.shooting ? 255 : 226);
-        uint8_t brG = item.dead ? 124 : (item.shooting ? 176 : 59);
-        uint8_t brB = item.dead ? 136 : (item.shooting ? 48 : 78);
+        uint8_t brR = item.dead ? 120 : (item.speaking ? 63 : (item.shooting ? 255 : 226));
+        uint8_t brG = item.dead ? 124 : (item.speaking ? 191 : (item.shooting ? 176 : 59));
+        uint8_t brB = item.dead ? 136 : (item.speaking ? 127 : (item.shooting ? 48 : 78));
         FillRoundedPill(
             dibBits_, dibW_, dibW_, dibH_,
             x0, y0, pillW, pillH, 6,
@@ -702,11 +713,12 @@ private:
             std::string stars;
             for (int s = 0; s < r.wantedLevel && s < 5; ++s) stars += "\xE2\x98\x85";
 
-            char lineBuf[192];
+            char lineBuf[224];
+            const char* micTag = r.speaking ? " [MIC]" : "";
             if (!stars.empty()) {
-                std::snprintf(lineBuf, sizeof(lineBuf), "%s   %s   [%s]", r.name.c_str(), r.detail.c_str(), stars.c_str());
+                std::snprintf(lineBuf, sizeof(lineBuf), "%s   %s%s   [%s]", r.name.c_str(), r.detail.c_str(), micTag, stars.c_str());
             } else {
-                std::snprintf(lineBuf, sizeof(lineBuf), "%s   %s", r.name.c_str(), r.detail.c_str());
+                std::snprintf(lineBuf, sizeof(lineBuf), "%s   %s%s", r.name.c_str(), r.detail.c_str(), micTag);
             }
             int rw = 0, rh = 0;
             if (RasterizeToScratch(Utf8ToWide(lineBuf), panelW - 32, rw, rh)) {
@@ -1206,6 +1218,10 @@ private:
         bool showDmgSnap = false;
         int32_t dmgFlashSnap = 0;
         std::string dmgAttackerSnap;
+        bool voiceEnSnap = false;
+        bool voiceMutSnap = false;
+        int voiceChSnap = -1;
+        std::string voiceKeySnap = "V";
         bool shouldLogNoHwnd = false;
         {
             std::lock_guard<std::mutex> lock(mu_);
@@ -1215,6 +1231,10 @@ private:
             econBankSnap = econBank_;
             ownedVehSnap = ownedVehicles_;
             hasSavedPosSnap = hasSavedPos_;
+            voiceEnSnap = voiceEnabled_;
+            voiceMutSnap = voiceMuted_;
+            voiceChSnap = voiceTalkChannel_;
+            voiceKeySnap = voicePttLabel_;
             if (!toastText_.empty() && now < toastExpiryMs_) {
                 activeToast = toastText_;
             }
@@ -1382,7 +1402,8 @@ private:
         scarlett::input::SetCaptureActive(anyCapture);
         scarlett::input::UpdateLarpTrainerHold(anyCapture);
 
-        const bool nothingToShow = snapshot.empty() && activeToast.empty() && activeFeed.empty() && reviveSnap.empty() && !showScoreboard && !chatOpen_ && !charMenuOpen_ && !shopMenuOpen_ && !showHitSnap && !showDmgSnap;
+        const bool showVoicePill = ready && voiceEnSnap && (voiceMutSnap || voiceChSnap >= 0);
+        const bool nothingToShow = snapshot.empty() && activeToast.empty() && activeFeed.empty() && reviveSnap.empty() && !showScoreboard && !chatOpen_ && !charMenuOpen_ && !shopMenuOpen_ && !showHitSnap && !showDmgSnap && !showVoicePill;
         if (nothingToShow) {
             if (wasBlank_) return;
             std::memset(dibBits_, 0, static_cast<size_t>(w) * h * sizeof(uint32_t));
@@ -1416,6 +1437,9 @@ private:
             }
             if (!activeToast.empty()) {
                 DrawToastBanner(activeToast);
+            }
+            if (showVoicePill) {
+                DrawVoicePill(voiceMutSnap, voiceChSnap, voiceKeySnap);
             }
         }
 
@@ -1590,6 +1614,33 @@ private:
         UnregisterClassW(kWndClass, hInst);
     }
 
+    void DrawVoicePill(bool muted, int talkCh, const std::string& pttKey) {
+        if (!dibBits_ || !scratchBits_) return;
+        char buf[96];
+        uint8_t br = 63, bg = 191, bb = 127;
+        uint8_t tr = 225, tg = 255, tb = 238;
+        if (muted) {
+            std::snprintf(buf, sizeof(buf), "%s", scarlett::i18n::Tr("VOICE MUTED BY SERVER", "VOZ SILENCIADA POR SERVIDOR"));
+            br = 226; bg = 59; bb = 78;
+            tr = 255; tg = 215; tb = 220;
+        } else if (talkCh >= 1) {
+            std::snprintf(buf, sizeof(buf), "%s", scarlett::i18n::Tr("MIC \xC2\xB7 RADIO", "MIC \xC2\xB7 RADIO"));
+            br = 56; bg = 189; bb = 248;
+            tr = 220; tg = 245; tb = 255;
+        } else {
+            std::snprintf(buf, sizeof(buf), "%s [%s]", scarlett::i18n::Tr("MIC \xC2\xB7 PROXIMITY", "MIC \xC2\xB7 PROXIMIDAD"), pttKey.c_str());
+        }
+        int tw = 0, th = 0;
+        if (!RasterizeToScratch(Utf8ToWide(buf), 260, tw, th)) return;
+        int pillW = tw + 24;
+        int pillH = 26;
+        int x0 = 22;
+        int y0 = dibH_ - 46;
+        if (y0 < 10) return;
+        FillRoundedPill(dibBits_, dibW_, dibW_, dibH_, x0, y0, pillW, pillH, 7, 13, 18, 24, 215, br, bg, bb, 225, false);
+        BlitScratchText(x0 + 12, y0 + (pillH - th) / 2, tw, th, tr, tg, tb);
+    }
+
     static constexpr int kScratchW = 540;
     static constexpr int kScratchH = 32;
 
@@ -1617,6 +1668,10 @@ private:
     int64_t econBank_ = 15000;
     std::vector<std::string> ownedVehicles_;
     bool hasSavedPos_ = false;
+    bool voiceEnabled_ = true;
+    bool voiceMuted_ = false;
+    int voiceTalkChannel_ = -1;
+    std::string voicePttLabel_ = "V";
     std::atomic<bool> gameplayReady_{false};
     std::atomic<bool> chatOpenAtomic_{false};
     std::atomic<bool> charMenuOpenAtomic_{false};

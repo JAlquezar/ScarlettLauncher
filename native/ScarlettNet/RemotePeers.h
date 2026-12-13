@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Clean-room 3D remote peer ped lifecycle manager for ScarlettNet.asi v2.19.0.
+// Clean-room 3D remote peer ped lifecycle manager for ScarlettNet.asi v2.20.0.
 #pragma once
 
 #include "GameAbi.h"
@@ -13,6 +13,8 @@
 #include <map>
 #include <mutex>
 #include <string>
+#include <tuple>
+#include <unordered_set>
 #include <vector>
 
 namespace scarlett::peers {
@@ -490,6 +492,19 @@ public:
         }
     }
 
+    void CollectSpeakerPositions(std::vector<std::tuple<std::string, float, float, float>>& out) const {
+        out.clear();
+        std::lock_guard<std::mutex> lock(mu_);
+        for (const auto& kv : peers_) {
+            out.emplace_back(kv.first, kv.second.targetX, kv.second.targetY, kv.second.targetZ);
+        }
+    }
+
+    void SetSpeakingPeerIds(std::unordered_set<std::string> ids) {
+        std::lock_guard<std::mutex> lock(mu_);
+        speakingIds_ = std::move(ids);
+    }
+
     void TrySubmitPendingSpawnsOnMatchingProgram(
         uintptr_t base,
         scarlett::abi::NativeHandle localPed,
@@ -863,13 +878,15 @@ public:
         const std::string& localName,
         int32_t localWanted,
         const scarlett::abi::Vec3& localPos,
-        std::vector<scarlett::ui::ScoreboardRow>& outRows) {
+        std::vector<scarlett::ui::ScoreboardRow>& outRows,
+        bool localSpeaking = false) {
         outRows.clear();
         scarlett::ui::ScoreboardRow selfRow{};
         selfRow.name = localName.empty() ? scarlett::i18n::Tr("You", "T\xC3\xBA") : localName;
         selfRow.detail = scarlett::i18n::Tr("You (Local)", "T\xC3\xBA (Local)");
         selfRow.wantedLevel = localWanted;
         selfRow.isSelf = true;
+        selfRow.speaking = localSpeaking;
         outRows.push_back(std::move(selfRow));
 
         std::lock_guard<std::mutex> lock(mu_);
@@ -891,6 +908,7 @@ public:
             row.wantedLevel = p.wantedLevel;
             row.isBot = IsBotId(kv.first);
             row.dead = (p.stage == SpawnStage::DeadRespawnWait);
+            row.speaking = (speakingIds_.count(kv.first) != 0);
             outRows.push_back(std::move(row));
         }
     }
@@ -1402,7 +1420,8 @@ private:
                 float maxHp = static_cast<float>((std::max)(1, peer.cachedMaxHealth));
                 float hpPct = (std::max)(0.0f, (std::min)(1.0f, static_cast<float>(peer.syncedHealth) / maxHp));
                 outNametags.push_back(scarlett::ui::NametagItem{
-                    peer.displayName, sx, sy, distToLocal, hpPct, false, peer.isShooting, peer.armour});
+                    peer.displayName, sx, sy, distToLocal, hpPct, false, peer.isShooting, peer.armour,
+                    speakingIds_.count(peer.id) != 0});
             }
         }
     }
@@ -1489,7 +1508,8 @@ private:
                 float maxHp = static_cast<float>((std::max)(1, peer.cachedMaxHealth));
                 float hpPct = (std::max)(0.0f, (std::min)(1.0f, static_cast<float>(peer.syncedHealth) / maxHp));
                 outNametags.push_back(scarlett::ui::NametagItem{
-                    peer.displayName, sx, sy, distToLocal, hpPct, false, peer.isShooting, peer.armour});
+                    peer.displayName, sx, sy, distToLocal, hpPct, false, peer.isShooting, peer.armour,
+                    speakingIds_.count(peer.id) != 0});
             }
         }
     }
@@ -2484,6 +2504,7 @@ private:
     std::vector<OrphanPedTask> orphanPedTasks_;
     std::vector<OrphanVehTask> orphanVehTasks_;
     std::vector<scarlett::abi::NativeHandle> pendingDeleteVehicles_;
+    std::unordered_set<std::string> speakingIds_;
     uint32_t remoteRelGroup_ = 0;
 };
 

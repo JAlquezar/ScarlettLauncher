@@ -24,7 +24,13 @@ public sealed record ScarlettSessionFile(
     string PadChat = "lb_up",
     string PadScoreboard = "lb_down",
     string PadCharacter = "rb_right",
-    string PadShop = "rb_left");
+    string PadShop = "rb_left",
+    bool VoiceEnabled = true,
+    bool VoicePushToTalk = true,
+    string KeyVoicePtt = "V",
+    string KeyVoiceRadio = "B",
+    int VoiceVolume = 100,
+    int VoiceRangeMeters = 35);
 
 /// <summary>
 /// Clean-room bridge managing mods/scarlett_session.json and deploying the native ScarlettNet.asi

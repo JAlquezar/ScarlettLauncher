@@ -35,6 +35,11 @@ public partial class MainWindow
         PopulatePadCombo(CmbPadScoreboard, _config.Keybinds.PadScoreboard);
         PopulatePadCombo(CmbPadCharacter, _config.Keybinds.PadCharacter);
         PopulatePadCombo(CmbPadShop, _config.Keybinds.PadShop);
+        if (ChkVoiceEnabled is not null) ChkVoiceEnabled.IsChecked = _config.VoiceEnabled;
+        if (ChkVoicePtt is not null) ChkVoicePtt.IsChecked = _config.VoicePushToTalk;
+        if (SldVoiceVolume is not null) SldVoiceVolume.Value = Math.Clamp(_config.VoiceVolume, 0, 150);
+        if (SldVoiceRange is not null) SldVoiceRange.Value = Math.Clamp(_config.VoiceRangeMeters, 10, 120);
+        UpdateVoiceLabelsText();
         UpdateKeybindButtonsText();
         _suppressOnlineUi = false;
     }
@@ -61,6 +66,18 @@ public partial class MainWindow
         BtnKeyScoreboard.Content = _capturingBindSlot == "scoreboard" ? pressPrompt : _config.Keybinds.KeyScoreboard;
         BtnKeyCharacter.Content = _capturingBindSlot == "character" ? pressPrompt : _config.Keybinds.KeyCharacter;
         BtnKeyShop.Content = _capturingBindSlot == "shop" ? pressPrompt : _config.Keybinds.KeyShop;
+        if (BtnKeyVoicePtt is not null)
+            BtnKeyVoicePtt.Content = _capturingBindSlot == "voice_ptt" ? pressPrompt : _config.Keybinds.KeyVoicePtt;
+        if (BtnKeyVoiceRadio is not null)
+            BtnKeyVoiceRadio.Content = _capturingBindSlot == "voice_radio" ? pressPrompt : _config.Keybinds.KeyVoiceRadio;
+    }
+
+    private void UpdateVoiceLabelsText()
+    {
+        if (TxtVoiceVolumeVal is not null && SldVoiceVolume is not null)
+            TxtVoiceVolumeVal.Text = $"{(int)Math.Round(SldVoiceVolume.Value)}%";
+        if (TxtVoiceRangeVal is not null && SldVoiceRange is not null)
+            TxtVoiceRangeVal.Text = $"{(int)Math.Round(SldVoiceRange.Value)} m";
     }
 
     private void OnCaptureKeybindClick(object sender, RoutedEventArgs e)
@@ -97,6 +114,8 @@ public partial class MainWindow
             case "scoreboard": _config.Keybinds.KeyScoreboard = token; break;
             case "character": _config.Keybinds.KeyCharacter = token; break;
             case "shop": _config.Keybinds.KeyShop = token; break;
+            case "voice_ptt": _config.Keybinds.KeyVoicePtt = token; break;
+            case "voice_radio": _config.Keybinds.KeyVoiceRadio = token; break;
         }
         _capturingBindSlot = null;
         ConfigStore.Save(_config);
@@ -118,10 +137,36 @@ public partial class MainWindow
         SetStatus(I18n.T("str.online.kb_saved"));
     }
 
+    private void OnVoiceSettingChanged(object sender, RoutedEventArgs e)
+    {
+        if (_suppressOnlineUi || !IsLoaded)
+            return;
+        _config.VoiceEnabled = ChkVoiceEnabled?.IsChecked == true;
+        _config.VoicePushToTalk = ChkVoicePtt?.IsChecked == true;
+        ConfigStore.Save(_config);
+        RefreshActiveSessionConfig();
+        SetStatus(I18n.T("str.online.kb_saved"));
+    }
+
+    private void OnVoiceSliderChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        UpdateVoiceLabelsText();
+        if (_suppressOnlineUi || !IsLoaded)
+            return;
+        _config.VoiceVolume = Math.Clamp((int)Math.Round(SldVoiceVolume.Value), 0, 150);
+        _config.VoiceRangeMeters = Math.Clamp((int)Math.Round(SldVoiceRange.Value), 10, 120);
+        ConfigStore.Save(_config);
+        RefreshActiveSessionConfig();
+    }
+
     private void OnResetOnlineKeybinds(object sender, RoutedEventArgs e)
     {
         _capturingBindSlot = null;
         _config.Keybinds = new OnlineKeybinds();
+        _config.VoiceEnabled = true;
+        _config.VoicePushToTalk = true;
+        _config.VoiceVolume = 100;
+        _config.VoiceRangeMeters = 35;
         ConfigStore.Save(_config);
         RefreshActiveSessionConfig();
         InitializeOnlineKeybindsUi();

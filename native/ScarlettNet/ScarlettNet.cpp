@@ -15,6 +15,7 @@
 #include "NativeI18n.h"
 #include "RemotePeers.h"
 #include "TickHook.h"
+#include "VoiceEngine.h"
 
 #include <atomic>
 #include <cctype>
@@ -24,6 +25,7 @@
 #include <cstring>
 #include <mutex>
 #include <string>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -32,6 +34,7 @@
 #pragma comment(lib, "psapi.lib")
 #pragma comment(lib, "user32.lib")
 #pragma comment(lib, "gdi32.lib")
+#pragma comment(lib, "ole32.lib")
 
 namespace {
 
@@ -54,6 +57,12 @@ struct SessionConfig {
     std::string padCharacter;
     std::string padShop;
     bool allowPause = false;
+    bool voiceEnabled = true;
+    bool voicePushToTalk = true;
+    std::string keyVoicePtt = "V";
+    std::string keyVoiceRadio = "B";
+    int voiceVolume = 100;
+    double voiceRangeMeters = 35.0;
 };
 
 struct LocalSnapshot {
@@ -209,6 +218,7 @@ scarlett::hook::ScriptTickHook g_tickHook;
 scarlett::peers::RemotePeerManager g_remotePeers;
 scarlett::ambient::AmbientSyncManager g_ambientSync;
 scarlett::ui::NametagOverlay g_nametagOverlay;
+scarlett::voice::VoiceEngine g_voiceEngine;
 
 std::mutex g_statusMutex;
 std::string g_lastStatus = "ScarlettNet idle";
@@ -563,6 +573,15 @@ bool LoadSessionConfig(const std::wstring& dir, SessionConfig& outCfg) {
     outCfg.padCharacter = ExtractJsonString(raw, "padCharacter");
     outCfg.padShop = ExtractJsonString(raw, "padShop");
     outCfg.allowPause = ExtractJsonBool(raw, "allowPause", false);
+    outCfg.voiceEnabled = ExtractJsonBool(raw, "voiceEnabled", true);
+    outCfg.voicePushToTalk = ExtractJsonBool(raw, "voicePushToTalk", true);
+    outCfg.keyVoicePtt = ExtractJsonString(raw, "keyVoicePtt");
+    if (outCfg.keyVoicePtt.empty()) outCfg.keyVoicePtt = "V";
+    outCfg.keyVoiceRadio = ExtractJsonString(raw, "keyVoiceRadio");
+    if (outCfg.keyVoiceRadio.empty()) outCfg.keyVoiceRadio = "B";
+    outCfg.voiceVolume = ExtractJsonInt(raw, "voiceVolume", 100);
+    double vRange = ExtractJsonDouble(raw, "voiceRangeMeters", 35.0);
+    outCfg.voiceRangeMeters = (std::isfinite(vRange) && vRange > 0.0) ? vRange : 35.0;
     scarlett::i18n::SetLanguageFromCode(outCfg.language);
     g_nametagOverlay.SetInputBinds(
         outCfg.keyChat, outCfg.keyScoreboard, outCfg.keyCharacter, outCfg.keyShop,
@@ -2437,8 +2456,35 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
         g_nametagOverlay.SetRevivePrompt("");
     }
 
+    g_voiceEngine.SetInputCaptured(g_nametagOverlay.IsInputCaptured());
+    std::vector<std::tuple<std::string, float, float, float>> rawSpeakers;
+    g_remotePeers.CollectSpeakerPositions(rawSpeakers);
+    std::vector<scarlett::voice::SpeakerPos> voiceSpeakers;
+    std::unordered_set<std::string> speakingIds;
+    voiceSpeakers.reserve(rawSpeakers.size());
+    for (const auto& spTuple : rawSpeakers) {
+        scarlett::voice::SpeakerPos sp;
+        sp.id = std::get<0>(spTuple);
+        sp.x = std::get<1>(spTuple);
+        sp.y = std::get<2>(spTuple);
+        sp.z = std::get<3>(spTuple);
+        if (g_voiceEngine.IsPeerSpeaking(sp.id, now)) {
+            speakingIds.insert(sp.id);
+        }
+        voiceSpeakers.push_back(std::move(sp));
+    }
+    float camYawRad = scarlett::abi::GetGameplayCamRot(base, 2).z;
+    g_voiceEngine.UpdateSpatialState(pos, camYawRad, voiceSpeakers);
+    g_remotePeers.SetSpeakingPeerIds(std::move(speakingIds));
+    bool voiceHudEnabled = true;
+    bool voiceHudMuted = false;
+    int voiceTalkCh = -1;
+    std::string voicePttLabel;
+    g_voiceEngine.GetLocalHudState(now, voiceHudEnabled, voiceHudMuted, voiceTalkCh, voicePttLabel);
+    g_nametagOverlay.SetVoiceHudState(voiceHudEnabled, voiceHudMuted, voiceTalkCh, voicePttLabel);
+
     std::vector<scarlett::ui::ScoreboardRow> sbRows;
-    g_remotePeers.BuildScoreboardRows(localNameCopy, localWanted, pos, sbRows);
+    g_remotePeers.BuildScoreboardRows(localNameCopy, localWanted, pos, sbRows, voiceTalkCh >= 0);
     g_nametagOverlay.UpdateScoreboard(std::move(sbRows), serverTitleCopy);
 
     uint32_t localCash = scarlett::abi::GetPedMoney(base, ped);
@@ -2547,6 +2593,9 @@ void ApplyWorldJson(const std::string& json) {
     double rawPeds = ExtractJsonDouble(json, "pedDensity", 1.0);
     bool randomCops = ExtractJsonBool(json, "randomCops", true);
     bool sharedAmb = ExtractJsonBool(json, "sharedAmbient", true);
+    bool voiceEn = ExtractJsonBool(json, "voiceEnabled", true);
+    double rawVoiceRng = ExtractJsonDouble(json, "voiceRange", 35.0);
+    double voiceRng = (std::isfinite(rawVoiceRng) && rawVoiceRng > 0.0) ? (std::max)(10.0, (std::min)(120.0, rawVoiceRng)) : 35.0;
     if (weather.empty() || hour < 0) return;
 
     float tDens = std::isfinite(rawTraffic) ? static_cast<float>((std::max)(0.0, (std::min)(1.5, rawTraffic))) : 1.0f;
@@ -2556,6 +2605,7 @@ void ApplyWorldJson(const std::string& json) {
     g_randomCopsEnabled.store(randomCops);
     g_sharedAmbientEnabled.store(sharedAmb);
     g_ambientSync.SetSharedEnabled(sharedAmb);
+    g_voiceEngine.SetServerVoiceState(voiceEn, voiceRng);
     g_friendlyFire.store(ff);
     std::lock_guard<std::mutex> lock(g_stateMutex);
     g_gameMode = mode;
@@ -2934,6 +2984,16 @@ void DrainUdpInbox(SOCKET sock, const std::wstring& modDir) {
                 g_nametagOverlay.PushEvent(ParseFeedEventKind(kind), text, 8000);
                 LogLine(modDir, "[event:" + kind + "] " + text);
             }
+        } else if (pkt.rfind("VOICE:", 0) == 0) {
+            g_voiceEngine.OnVoicePacket(pkt.substr(6), GetTickCount64());
+        } else if (pkt.rfind("VOICEMUTE:", 0) == 0) {
+            bool muted = (pkt.substr(10) == "1");
+            g_voiceEngine.SetServerMuted(muted);
+            g_nametagOverlay.ShowToast(
+                muted
+                    ? scarlett::i18n::Tr("Voice muted by server admin.", "Voz silenciada por el admin.")
+                    : scarlett::i18n::Tr("Voice unmuted by server admin.", "Voz reactivada por el admin."),
+                3200);
         }
     }
 }
@@ -3189,6 +3249,12 @@ DWORD WINAPI UdpSyncThread(LPVOID) {
             SendUdpPacket(udpSock, cfg.relayAddress, rawPkt);
         }
 
+        std::vector<std::string> outVoice;
+        g_voiceEngine.DrainOutgoingPackets(outVoice);
+        for (const std::string& vp : outVoice) {
+            SendUdpPacket(udpSock, cfg.relayAddress, vp);
+        }
+
         std::vector<std::string> outChats;
         g_nametagOverlay.DrainOutgoingChats(outChats);
         if (!outChats.empty()) {
@@ -3256,7 +3322,8 @@ DWORD WINAPI UdpSyncThread(LPVOID) {
 DWORD WINAPI WorkerThread(LPVOID) {
     std::wstring modDir = ResolveModsDirectory();
     scarlett::input::Install();
-    LogLine(modDir, "ScarlettNet.asi v2.19.0 loaded (ScarlettSync Phase 3 & 4: Area Host traffic/ped/cop sync, fades, handoff & vehicle damage)");
+    g_voiceEngine.Start();
+    LogLine(modDir, "ScarlettNet.asi v2.20.0 loaded (ScarlettVoice WASAPI 3D proximity & radio + ScarlettSync)");
     {
         std::string selfCheckDetail;
         SelfCheckSyncWire(selfCheckDetail);
@@ -3351,6 +3418,7 @@ DWORD WINAPI WorkerThread(LPVOID) {
         std::vector<std::string> peerLogs;
         g_remotePeers.DrainLogs(peerLogs);
         g_nametagOverlay.DrainLogs(peerLogs);
+        g_voiceEngine.DrainLogs(peerLogs);
         {
             std::lock_guard<std::mutex> lock(g_stateMutex);
             if (!g_pendingTickLogs.empty()) {
@@ -3370,6 +3438,14 @@ DWORD WINAPI WorkerThread(LPVOID) {
             }
             g_hasUdpCfg.store(true);
             g_sessionActive.store(true);
+            g_voiceEngine.Configure(
+                cfg.voiceEnabled,
+                cfg.voicePushToTalk,
+                cfg.keyVoicePtt,
+                cfg.keyVoiceRadio,
+                cfg.voiceVolume,
+                cfg.voiceRangeMeters,
+                cfg.playerId);
             g_allowPause.store(cfg.allowPause);
             scarlett::input::SetAntiPauseActive(g_gameplayReady.load() && !cfg.allowPause);
             if (scarlett::input::ConsumeBlockedPauseNotify()) {
@@ -3616,6 +3692,8 @@ DWORD WINAPI WorkerThread(LPVOID) {
         } else {
             g_hasUdpCfg.store(false);
             g_godMode.store(false);
+            g_voiceEngine.Configure(false, true, "V", "B", 100, 35.0, "");
+            g_voiceEngine.SetServerMuted(false);
             if (g_sessionActive.exchange(false)) {
                 g_cleanupPeersRequested.store(true);
             }
@@ -3636,9 +3714,10 @@ DWORD WINAPI WorkerThread(LPVOID) {
         g_udpWorker = nullptr;
     }
     scarlett::input::Uninstall();
+    g_voiceEngine.Stop();
     g_nametagOverlay.Stop();
     g_tickHook.Uninstall();
-    LogLine(modDir, "ScarlettNet.asi v2.19.0 unloaded cleanly.");
+    LogLine(modDir, "ScarlettNet.asi v2.20.0 unloaded cleanly.");
     return 0;
 }
 
@@ -3673,6 +3752,7 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD reason, LPVOID) {
             g_udpWorker = nullptr;
         }
         scarlett::input::Uninstall();
+        g_voiceEngine.Stop();
         g_nametagOverlay.Stop();
         g_tickHook.Uninstall();
     }

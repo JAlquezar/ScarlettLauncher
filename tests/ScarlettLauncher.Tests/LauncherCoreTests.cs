@@ -1086,4 +1086,49 @@ public sealed class LauncherCoreTests
             if (Directory.Exists(tmp)) Directory.Delete(tmp, recursive: true);
         }
     }
+
+    [Fact]
+    public void ScarlettSessionFile_SerializesVoiceSettingsForNativeBridge()
+    {
+        string tmp = Path.Combine(Path.GetTempPath(), $"scarlett-voice-sess-{Guid.NewGuid():N}");
+        var profile = new RunnerProfile
+        {
+            Id = $"test-voice-{Guid.NewGuid():N}",
+            Name = "TestVoiceRunner",
+            Subfolder = "Larp",
+            LaunchKind = "larp",
+        };
+        try
+        {
+            var cfg = new AppConfig { RunnerDir = tmp };
+            string path = ScarlettNetBridge.WriteSessionFile(profile, cfg, new ScarlettSessionFile(
+                "http://localhost:27020",
+                "VoiceSrv",
+                "tok-voice",
+                "pid-voice",
+                "Player1",
+                "127.0.0.1:27019",
+                "ROOM",
+                "native-udp",
+                DateTimeOffset.UtcNow,
+                VoiceEnabled: false,
+                VoicePushToTalk: false,
+                KeyVoicePtt: "F5",
+                KeyVoiceRadio: "G",
+                VoiceVolume: 125,
+                VoiceRangeMeters: 60));
+
+            string json = File.ReadAllText(path);
+            Assert.Contains("\"voiceEnabled\": false", json);
+            Assert.Contains("\"voicePushToTalk\": false", json);
+            Assert.Contains("\"keyVoicePtt\": \"F5\"", json);
+            Assert.Contains("\"keyVoiceRadio\": \"G\"", json);
+            Assert.Contains("\"voiceVolume\": 125", json);
+            Assert.Contains("\"voiceRangeMeters\": 60", json);
+        }
+        finally
+        {
+            if (Directory.Exists(tmp)) Directory.Delete(tmp, recursive: true);
+        }
+    }
 }

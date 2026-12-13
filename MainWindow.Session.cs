@@ -115,7 +115,13 @@ public partial class MainWindow
                 PadChat: _config.Keybinds.PadChat,
                 PadScoreboard: _config.Keybinds.PadScoreboard,
                 PadCharacter: _config.Keybinds.PadCharacter,
-                PadShop: _config.Keybinds.PadShop);
+                PadShop: _config.Keybinds.PadShop,
+                VoiceEnabled: _config.VoiceEnabled,
+                VoicePushToTalk: _config.VoicePushToTalk,
+                KeyVoicePtt: _config.Keybinds.KeyVoicePtt,
+                KeyVoiceRadio: _config.Keybinds.KeyVoiceRadio,
+                VoiceVolume: _config.VoiceVolume,
+                VoiceRangeMeters: _config.VoiceRangeMeters);
 
             ScarlettNetBridge.WriteSessionFile(ActiveRunner, _config, _activeSessionFile);
 
@@ -184,6 +190,12 @@ public partial class MainWindow
             PadScoreboard = _config.Keybinds.PadScoreboard,
             PadCharacter = _config.Keybinds.PadCharacter,
             PadShop = _config.Keybinds.PadShop,
+            VoiceEnabled = _config.VoiceEnabled,
+            VoicePushToTalk = _config.VoicePushToTalk,
+            KeyVoicePtt = _config.Keybinds.KeyVoicePtt,
+            KeyVoiceRadio = _config.Keybinds.KeyVoiceRadio,
+            VoiceVolume = _config.VoiceVolume,
+            VoiceRangeMeters = _config.VoiceRangeMeters,
             WrittenUtc = DateTimeOffset.UtcNow,
         };
         try { ScarlettNetBridge.WriteSessionFile(ActiveRunner, _config, _activeSessionFile); }

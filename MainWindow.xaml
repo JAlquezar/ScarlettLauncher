@@ -894,6 +894,10 @@
                                                         <RowDefinition Height="Auto" />
                                                         <RowDefinition Height="6" />
                                                         <RowDefinition Height="Auto" />
+                                                        <RowDefinition Height="6" />
+                                                        <RowDefinition Height="Auto" />
+                                                        <RowDefinition Height="6" />
+                                                        <RowDefinition Height="Auto" />
                                                     </Grid.RowDefinitions>
 
                                                     <TextBlock Grid.Row="0" Grid.Column="0" Text="{DynamicResource str.online.kb_chat}" VerticalAlignment="Center" Margin="0,0,8,0" Style="{StaticResource Small}" />
@@ -916,9 +920,43 @@
                                                             Click="OnCaptureKeybindClick" PreviewKeyDown="OnKeybindButtonPreviewKeyDown" />
                                                     <ComboBox Grid.Row="2" Grid.Column="6" x:Name="CmbPadShop" SelectionChanged="OnPadBindChanged" />
 
-                                                    <TextBlock Grid.Row="4" Grid.Column="0" Grid.ColumnSpan="7" Text="{DynamicResource str.online.kb_hint}"
+                                                    <TextBlock Grid.Row="4" Grid.Column="0" Text="{DynamicResource str.online.kb_voice_ptt}" VerticalAlignment="Center" Margin="0,0,8,0" Style="{StaticResource Small}" />
+                                                    <Button Grid.Row="4" Grid.Column="1" x:Name="BtnKeyVoicePtt" Tag="voice_ptt" Style="{StaticResource Btn}" Margin="0,0,6,0" Padding="8,4"
+                                                            Click="OnCaptureKeybindClick" PreviewKeyDown="OnKeybindButtonPreviewKeyDown" />
+                                                    <CheckBox Grid.Row="4" Grid.Column="2" x:Name="ChkVoiceEnabled" Content="{DynamicResource str.online.voice_enabled}"
+                                                              VerticalAlignment="Center" Click="OnVoiceSettingChanged" />
+
+                                                    <TextBlock Grid.Row="4" Grid.Column="4" Text="{DynamicResource str.online.kb_voice_radio}" VerticalAlignment="Center" Margin="0,0,8,0" Style="{StaticResource Small}" />
+                                                    <Button Grid.Row="4" Grid.Column="5" x:Name="BtnKeyVoiceRadio" Tag="voice_radio" Style="{StaticResource Btn}" Margin="0,0,6,0" Padding="8,4"
+                                                            Click="OnCaptureKeybindClick" PreviewKeyDown="OnKeybindButtonPreviewKeyDown" />
+                                                    <CheckBox Grid.Row="4" Grid.Column="6" x:Name="ChkVoicePtt" Content="{DynamicResource str.online.voice_ptt}"
+                                                              VerticalAlignment="Center" Click="OnVoiceSettingChanged" />
+
+                                                    <TextBlock Grid.Row="6" Grid.Column="0" Text="{DynamicResource str.online.voice_volume}" VerticalAlignment="Center" Margin="0,0,8,0" Style="{StaticResource Small}" />
+                                                    <Grid Grid.Row="6" Grid.Column="1" Grid.ColumnSpan="2" VerticalAlignment="Center">
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="*" />
+                                                            <ColumnDefinition Width="46" />
+                                                        </Grid.ColumnDefinitions>
+                                                        <Slider x:Name="SldVoiceVolume" Minimum="0" Maximum="150" TickFrequency="5" IsSnapToTickEnabled="True"
+                                                                VerticalAlignment="Center" ValueChanged="OnVoiceSliderChanged" />
+                                                        <TextBlock x:Name="TxtVoiceVolumeVal" Grid.Column="1" Text="100%" HorizontalAlignment="Right" VerticalAlignment="Center" Style="{StaticResource Small}" />
+                                                    </Grid>
+
+                                                    <TextBlock Grid.Row="6" Grid.Column="4" Text="{DynamicResource str.online.voice_range}" VerticalAlignment="Center" Margin="0,0,8,0" Style="{StaticResource Small}" />
+                                                    <Grid Grid.Row="6" Grid.Column="5" Grid.ColumnSpan="2" VerticalAlignment="Center">
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="*" />
+                                                            <ColumnDefinition Width="46" />
+                                                        </Grid.ColumnDefinitions>
+                                                        <Slider x:Name="SldVoiceRange" Minimum="10" Maximum="120" TickFrequency="5" IsSnapToTickEnabled="True"
+                                                                VerticalAlignment="Center" ValueChanged="OnVoiceSliderChanged" />
+                                                        <TextBlock x:Name="TxtVoiceRangeVal" Grid.Column="1" Text="35 m" HorizontalAlignment="Right" VerticalAlignment="Center" Style="{StaticResource Small}" />
+                                                    </Grid>
+
+                                                    <TextBlock Grid.Row="8" Grid.Column="0" Grid.ColumnSpan="7" Text="{DynamicResource str.online.kb_hint}"
                                                                VerticalAlignment="Center" FontSize="11" Foreground="{StaticResource Muted}" TextWrapping="Wrap" />
-                                                    <Button Grid.Row="4" Grid.Column="8" Content="{DynamicResource str.online.kb_reset}" Style="{StaticResource Btn}" Padding="10,4" Click="OnResetOnlineKeybinds" />
+                                                    <Button Grid.Row="8" Grid.Column="8" Content="{DynamicResource str.online.kb_reset}" Style="{StaticResource Btn}" Padding="10,4" Click="OnResetOnlineKeybinds" />
                                                 </Grid>
                                             </StackPanel>
                                         </Expander>
