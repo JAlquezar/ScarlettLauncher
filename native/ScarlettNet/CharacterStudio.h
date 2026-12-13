@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Clean-room Rooftop Character Creator Studio & Scripted Framing Camera for ScarlettNet.asi v2.22.1.
+// Clean-room Rooftop Character Creator Studio & Scripted Framing Camera for ScarlettNet.asi v2.23.0.
 #pragma once
 
 #include "GameAbi.h"
@@ -15,10 +15,10 @@
 namespace scarlett::studio {
 
 struct StudioSpot {
-    float x = 1752.0f;
-    float y = -199.9f;
-    float z = 52.0f;
-    float headingRad = 2.6f;
+    float x = -822.0f;
+    float y = -676.0f;
+    float z = 82.26f;
+    float headingRad = 3.14159265f;
 };
 
 enum class StudioPhase : uint8_t {
@@ -101,26 +101,36 @@ public:
         if (!base || !ped.IsValid() || phase_ == StudioPhase::Inactive) return;
 
         if (phase_ == StudioPhase::EnteringRooftop) {
+            ULONGLONG elapsed = (nowMs >= phaseStartMs_) ? (nowMs - phaseStartMs_) : 0ULL;
             scarlett::abi::SetPlayerControl(base, false, 0);
             scarlett::abi::SetEntityInvincible(base, ped, true);
-            scarlett::abi::FreezeEntityPosition(base, ped, true);
+            // Keep unfrozen for first 220 ms across the map teleport so RAGE 9 updates drawables & collision.
+            scarlett::abi::FreezeEntityPosition(base, ped, elapsed >= 220ULL);
             scarlett::abi::SetEntityCollision(base, ped, true, true, false);
             scarlett::abi::SetEntityVisible(base, ped, true);
             scarlett::abi::ResetEntityAlpha(base, ped);
             scarlett::abi::ClearPedTasksImmediately(base, ped);
 
             float groundZ = 0.0f;
-            if (scarlett::abi::GetGroundZAndNormal(base, creatorSpot_.x, creatorSpot_.y, 240.0f, groundZ)) {
-                resolvedZ_ = groundZ + 0.04f;
-                snappedGround_ = true;
+            if (scarlett::abi::GetGroundZAndNormal(base, creatorSpot_.x, creatorSpot_.y, creatorSpot_.z + 8.0f, groundZ)) {
+                if (groundZ >= creatorSpot_.z - 3.0f && groundZ <= creatorSpot_.z + 2.0f) {
+                    resolvedZ_ = groundZ + 1.05f;
+                    snappedGround_ = true;
+                }
             }
             float targetZ = snappedGround_ ? resolvedZ_ : creatorSpot_.z;
             scarlett::abi::SetEntityCoordsNoOffset(base, ped, creatorSpot_.x, creatorSpot_.y, targetZ);
             scarlett::abi::SetEntityHeading(base, ped, studioHdg_);
 
-            ULONGLONG elapsed = (nowMs >= phaseStartMs_) ? (nowMs - phaseStartMs_) : 0ULL;
-            if ((snappedGround_ && elapsed >= 450ULL) || elapsed >= 1200ULL) {
+            if ((snappedGround_ && elapsed >= 500ULL) || elapsed >= 1200ULL) {
+                studioHdg_ += 0.002f;
+                scarlett::abi::FreezeEntityPosition(base, ped, true);
+                scarlett::abi::SetEntityVisible(base, ped, true);
+                scarlett::abi::ResetEntityAlpha(base, ped);
+                scarlett::abi::SetEntityCoordsNoOffset(base, ped, creatorSpot_.x, creatorSpot_.y, targetZ);
+                scarlett::abi::SetEntityHeading(base, ped, studioHdg_);
                 EnsureStudioCamera(base, targetZ);
+                UpdateCameraFraming(base, creatorSpot_.x, creatorSpot_.y, targetZ);
                 phase_ = StudioPhase::Active;
                 phaseStartMs_ = nowMs;
                 lastEnvApplyMs_ = 0;
@@ -141,11 +151,11 @@ public:
             scarlett::abi::ResetEntityAlpha(base, ped);
             float zUse = snappedGround_ ? resolvedZ_ : creatorSpot_.z;
 
-            // Keep golden-hour studio lighting crisp without resetting weather 30 times/sec.
+            // Keep clear midday front-lighting crisp without resetting weather 30 times/sec.
             if (lastEnvApplyMs_ == 0 || (nowMs - lastEnvApplyMs_) >= 4000ULL) {
                 lastEnvApplyMs_ = nowMs;
-                scarlett::abi::SetClockTime(base, 17, 35, 0);
-                scarlett::abi::SetWeatherType(base, "sunset");
+                scarlett::abi::SetClockTime(base, 13, 0, 0);
+                scarlett::abi::SetWeatherType(base, "clear");
             }
 
             scarlett::abi::Vec3 cur = scarlett::abi::GetEntityCoords(base, ped, true);
@@ -177,7 +187,7 @@ public:
 
         if (phase_ == StudioPhase::SettlingWorld) {
             float gz = 0.0f;
-            bool groundHit = scarlett::abi::GetGroundZAndNormal(base, exitDstX_, exitDstY_, exitDstZ_ + 25.0f, gz);
+            bool groundHit = scarlett::abi::GetGroundZAndNormal(base, exitDstX_, exitDstY_, exitDstZ_ + 12.0f, gz);
             ULONGLONG elapsed = (nowMs >= phaseStartMs_) ? (nowMs - phaseStartMs_) : 0ULL;
             if (!groundHit && elapsed < 650ULL) {
                 scarlett::abi::SetPlayerControl(base, false, 0);
@@ -186,7 +196,7 @@ public:
                 return;
             }
             if (groundHit) {
-                exitDstZ_ = gz + 0.12f;
+                exitDstZ_ = gz + 1.05f;
                 scarlett::abi::SetEntityCoordsNoOffset(base, ped, exitDstX_, exitDstY_, exitDstZ_);
             }
             scarlett::abi::SetEntityCollision(base, ped, true, true, false);
@@ -213,8 +223,8 @@ private:
     bool useWorldSpawnOnExit_ = false;
     bool snappedGround_ = false;
     bool needWorldRestore_ = false;
-    float resolvedZ_ = 52.0f;
-    float studioHdg_ = 2.6f;
+    float resolvedZ_ = 82.26f;
+    float studioHdg_ = 3.14159265f;
     float returnHdg_ = 0.0f;
     scarlett::abi::Vec3 returnPos_{};
     StudioSpot creatorSpot_{};
@@ -230,7 +240,14 @@ private:
 
     void EnsureStudioCamera(uintptr_t base, float pedZ) {
         if (camHandle_ >= 0 && scarlett::abi::DoesCamExist(base, camHandle_)) return;
-        camHandle_ = scarlett::abi::CreateScriptedCamera(base, creatorSpot_.x + 2.5f, creatorSpot_.y, pedZ + 0.4f, 42.0f, true);
+        float camYaw = creatorSpot_.headingRad;
+        float fwdX = -std::sin(camYaw);
+        float fwdY = std::cos(camYaw);
+        float camRightX = -fwdY;
+        float camRightY = fwdX;
+        float initX = creatorSpot_.x + fwdX * 2.55f - camRightX * 0.42f;
+        float initY = creatorSpot_.y + fwdY * 2.55f - camRightY * 0.42f;
+        camHandle_ = scarlett::abi::CreateScriptedCamera(base, initX, initY, pedZ + 0.28f, 42.0f, true);
         if (camHandle_ >= 0) {
             scarlett::abi::SetCamActive(base, camHandle_, true);
             scarlett::abi::RenderScriptCams(base, true, false, 0);
@@ -244,7 +261,7 @@ private:
         }
 
         // Fixed camera azimuth pointing cleanly against skyline while ped rotates inside studio;
-        // horizontal sideOffset shifts focus LEFT so the player renders cleanly to the RIGHT of left UI.
+        // shifting camera LEFT along camRight moves the ped to the RIGHT, clear of the left UI sidebar.
         float dist = 2.55f;
         float camDz = 0.28f;
         float lookDz = 0.05f;
@@ -268,15 +285,16 @@ private:
         float camYaw = creatorSpot_.headingRad;
         float fwdX = -std::sin(camYaw);
         float fwdY = std::cos(camYaw);
-        float rightX = std::cos(camYaw);
-        float rightY = std::sin(camYaw);
+        // Camera faces -fwd; in Z-up RH coordinates, camera-right is (-fwdY, fwdX).
+        float camRightX = -fwdY;
+        float camRightY = fwdX;
 
-        float camX = pedX + fwdX * dist - rightX * sideOffset;
-        float camY = pedY + fwdY * dist - rightY * sideOffset;
+        float camX = pedX + fwdX * dist - camRightX * sideOffset;
+        float camY = pedY + fwdY * dist - camRightY * sideOffset;
         float camZ = pedZ + camDz;
 
-        float lookX = pedX - rightX * sideOffset;
-        float lookY = pedY - rightY * sideOffset;
+        float lookX = pedX - camRightX * sideOffset;
+        float lookY = pedY - camRightY * sideOffset;
         float lookZ = pedZ + lookDz;
 
         scarlett::abi::SetCamCoord(base, camHandle_, camX, camY, camZ);

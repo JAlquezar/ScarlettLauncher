@@ -91,10 +91,16 @@ struct LocalSnapshot {
     float rotRoll = 0.0f;
     float rotYaw = 0.0f;
     bool isShooting = false;
+    bool isAiming = false;
+    bool isSprinting = false;
     int32_t armour = 0;
     float vehSteer = 0.0f;
     float vehFwdSpeed = 0.0f;
     uint32_t vehFlags = 0;
+    float aimX = 0.0f;
+    float aimY = 0.0f;
+    float aimZ = 0.0f;
+    bool hasAimTarget = false;
 };
 
 struct PendingWorldEnv {
@@ -237,7 +243,7 @@ struct LocalAppearanceState {
     bool pendingBaseSwitch = false;
 };
 
-scarlett::studio::StudioSpot g_creatorSpawn{1752.0f, -199.9f, 52.0f, 2.6f};
+scarlett::studio::StudioSpot g_creatorSpawn{-822.0f, -676.0f, 82.26f, 3.14159265f};
 scarlett::studio::StudioSpot g_worldSpawn{1124.5f, -1480.2f, 4.2f, 0.0f};
 LocalAppearanceState g_localAppearance{};
 PendingWorldEnv g_lastServerEnv{};
@@ -1795,7 +1801,7 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
             scarlett::abi::SetPedDensityMultiplierThisFrame(base, pDens);
             scarlett::abi::SetScenarioPedDensityMultiplierThisFrame(base, pDens);
         }
-        const bool wantCops = g_randomCopsEnabled.load() && !g_neverWanted.load();
+        const bool wantCops = g_randomCopsEnabled.load() && !g_neverWanted.load() && !ambSuppress;
         if (wantCops != g_lastRandomCopsApplied.load() || (now - g_lastCopsApplyMs.load() >= 2000ULL)) {
             g_lastRandomCopsApplied.store(wantCops);
             g_lastCopsApplyMs.store(now);
@@ -2153,39 +2159,53 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
     }
     uint32_t localWeapon = scarlett::abi::GetCurrentPedWeapon(base, ped);
     bool localShooting = scarlett::abi::IsPedShooting(base, ped);
+    bool localAiming = (localSeat < 0) && scarlett::abi::IsPlayerFreeAiming(base, 0);
+    float localSpeed2d = std::hypot(velocity.x, velocity.y);
+    bool localSprinting = (localSeat < 0) && (localSpeed2d >= 4.6f);
     if (localShooting) {
         g_lastLocalFireMs = now;
     }
     bool recentFire = localShooting || ((now - g_lastLocalFireMs) < 1500);
     int32_t localArmour = scarlett::abi::GetPedArmour(base, ped);
-    if (localShooting && localWeapon != 0 && localWeapon != 0xA2719263U && (now - g_lastShotPktMs.load() >= 100)) {
-        g_lastShotPktMs.store(now);
+    float localAimX = 0.0f;
+    float localAimY = 0.0f;
+    float localAimZ = 0.0f;
+    bool localHasAimTarget = false;
+    if (localAiming || localShooting) {
         scarlett::abi::Vec3 camPos = scarlett::abi::GetGameplayCamCoord(base);
         scarlett::abi::Vec3 camRot = scarlett::abi::GetGameplayCamRot(base, 2);
         float cp = std::cos(camRot.x);
         float fx = -std::sin(camRot.z) * cp;
         float fy = std::cos(camRot.z) * cp;
         float fz = std::sin(camRot.x);
-        scarlett::abi::Vec3 headPos = scarlett::abi::GetPedBoneCoords(base, ped, scarlett::abi::kBoneHead, 0.0f, 0.0f, 0.0f);
-        float sdx = headPos.x - pos.x;
-        float sdy = headPos.y - pos.y;
-        float sdz = headPos.z - pos.z;
-        bool headOk = std::isfinite(headPos.x) && std::isfinite(headPos.y) && std::isfinite(headPos.z) &&
-                      (sdx * sdx + sdy * sdy + sdz * sdz) < 9.0f;
-        float sx = (headOk ? headPos.x : pos.x) + fx * 0.45f;
-        float sy = (headOk ? headPos.y : pos.y) + fy * 0.45f;
-        float sz = (headOk ? headPos.z : (pos.z + 1.35f)) + fz * 0.45f;
-        float ex = camPos.x + fx * 60.0f;
-        float ey = camPos.y + fy * 60.0f;
-        float ez = camPos.z + fz * 60.0f;
-        std::lock_guard<std::mutex> lock(g_stateMutex);
-        if (!g_localPlayerId.empty()) {
-            char shotPkt[256];
-            std::snprintf(
-                shotPkt, sizeof(shotPkt),
-                "SHOT:%s|%.2f|%.2f|%.2f|%.2f|%.2f|%.2f|0x%08x",
-                g_localPlayerId.c_str(), sx, sy, sz, ex, ey, ez, localWeapon);
-            g_outgoingRawUdp.push_back(shotPkt);
+        localAimX = camPos.x + fx * 40.0f;
+        localAimY = camPos.y + fy * 40.0f;
+        localAimZ = camPos.z + fz * 40.0f;
+        localHasAimTarget = std::isfinite(localAimX) && std::isfinite(localAimY) && std::isfinite(localAimZ);
+
+        if (localShooting && localWeapon != 0 && localWeapon != 0xA2719263U && (now - g_lastShotPktMs.load() >= 100)) {
+            g_lastShotPktMs.store(now);
+            scarlett::abi::Vec3 headPos = scarlett::abi::GetPedBoneCoords(base, ped, scarlett::abi::kBoneHead, 0.0f, 0.0f, 0.0f);
+            float sdx = headPos.x - pos.x;
+            float sdy = headPos.y - pos.y;
+            float sdz = headPos.z - pos.z;
+            bool headOk = std::isfinite(headPos.x) && std::isfinite(headPos.y) && std::isfinite(headPos.z) &&
+                          (sdx * sdx + sdy * sdy + sdz * sdz) < 9.0f;
+            float sx = (headOk ? headPos.x : pos.x) + fx * 0.45f;
+            float sy = (headOk ? headPos.y : pos.y) + fy * 0.45f;
+            float sz = (headOk ? headPos.z : (pos.z + 0.55f)) + fz * 0.45f;
+            float ex = camPos.x + fx * 60.0f;
+            float ey = camPos.y + fy * 60.0f;
+            float ez = camPos.z + fz * 60.0f;
+            std::lock_guard<std::mutex> lock(g_stateMutex);
+            if (!g_localPlayerId.empty()) {
+                char shotPkt[256];
+                std::snprintf(
+                    shotPkt, sizeof(shotPkt),
+                    "SHOT:%s|%.2f|%.2f|%.2f|%.2f|%.2f|%.2f|0x%08x",
+                    g_localPlayerId.c_str(), sx, sy, sz, ex, ey, ez, localWeapon);
+                g_outgoingRawUdp.push_back(shotPkt);
+            }
         }
     }
 
@@ -2629,25 +2649,35 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
     std::string wantedSource;
     bool viaSharedVeh = false;
     int32_t remoteWanted = g_remotePeers.GetAccompliceWantedLevel(pos, localVehNetId, wantedSource, viaSharedVeh);
+    static int32_t s_lastNotifiedWanted = 0;
+    static ULONGLONG s_lastNotifiedWantedMs = 0;
+    if (localWanted == 0 && remoteWanted == 0) {
+        s_lastNotifiedWanted = 0;
+    }
     if (!suppressedWanted && remoteWanted > localWanted && (now - g_lastWantedSyncMs.load()) >= 2000) {
         g_lastWantedSyncMs.store(now);
+        scarlett::abi::SetMaxWantedLevel(base, (std::max)(5, remoteWanted));
         scarlett::abi::SetPlayerWantedLevel(base, ped, remoteWanted);
         localWanted = remoteWanted;
-        char wLog[180];
-        std::snprintf(
-            wLog,
-            sizeof(wLog),
-            "Synced shared wanted level -> %d stars (from %s, %s)",
-            remoteWanted,
-            wantedSource.empty() ? "peer" : wantedSource.c_str(),
-            viaSharedVeh ? "vehicle" : "proximity");
-        tickLogs.push_back(wLog);
-        g_nametagOverlay.ShowToast(
-            std::string(scarlett::i18n::Tr("Shared wanted: ", "B\xC3\xBAsqueda compartida: ")) + std::to_string(remoteWanted) + "\xE2\x98\x85", 3500);
-        g_nametagOverlay.PushEvent(
-            scarlett::ui::EventKind::Wanted,
-            (wantedSource.empty() ? scarlett::i18n::Tr("Peer", "Jugador") : wantedSource) +
-            std::string(scarlett::i18n::Tr(" triggered ", " activ\xC3\xB3 ")) + std::to_string(remoteWanted) + "\xE2\x98\x85");
+        if (remoteWanted != s_lastNotifiedWanted || (now - s_lastNotifiedWantedMs) >= 15000ULL) {
+            s_lastNotifiedWanted = remoteWanted;
+            s_lastNotifiedWantedMs = now;
+            char wLog[180];
+            std::snprintf(
+                wLog,
+                sizeof(wLog),
+                "Synced shared wanted level -> %d stars (from %s, %s)",
+                remoteWanted,
+                wantedSource.empty() ? "peer" : wantedSource.c_str(),
+                viaSharedVeh ? "vehicle" : "proximity");
+            tickLogs.push_back(wLog);
+            g_nametagOverlay.ShowToast(
+                std::string(scarlett::i18n::Tr("Shared wanted: ", "B\xC3\xBAsqueda compartida: ")) + std::to_string(remoteWanted) + "\xE2\x98\x85", 3500);
+            g_nametagOverlay.PushEvent(
+                scarlett::ui::EventKind::Wanted,
+                (wantedSource.empty() ? scarlett::i18n::Tr("Peer", "Jugador") : wantedSource) +
+                std::string(scarlett::i18n::Tr(" triggered ", " activ\xC3\xB3 ")) + std::to_string(remoteWanted) + "\xE2\x98\x85");
+        }
     }
 
     std::string localNameCopy;
@@ -2892,10 +2922,16 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
         rotation.y,
         rotation.z,
         localShooting,
+        localAiming,
+        localSprinting,
         localArmour,
         localVehSteer,
         localVehFwdSpeed,
-        localVehFlags};
+        localVehFlags,
+        localAimX,
+        localAimY,
+        localAimZ,
+        localHasAimTarget};
 }
 
 void SendUdpPacket(SOCKET sock, const std::string& relayAddress, const std::string& pkt) {
@@ -3038,6 +3074,8 @@ bool ParseSyncPayload(const std::string& payload, scarlett::peers::PeerSyncSampl
     if (parts.size() >= 25) {
         uint32_t flags = static_cast<uint32_t>(std::strtoul(parts[24].c_str(), nullptr, 0));
         out.isShooting = (flags & 1u) != 0;
+        out.isAiming = (flags & 2u) != 0;
+        out.isSprinting = (flags & 4u) != 0;
     }
     if (parts.size() >= 26) {
         out.armour = static_cast<int32_t>(std::strtol(parts[25].c_str(), nullptr, 10));
@@ -3048,11 +3086,17 @@ bool ParseSyncPayload(const std::string& payload, scarlett::peers::PeerSyncSampl
         out.vehFlags = static_cast<uint32_t>(std::strtoul(parts[28].c_str(), nullptr, 0));
         out.hasVehDynamics = true;
     }
+    if (parts.size() >= 32 && (out.isAiming || out.isShooting)) {
+        out.aimX = toFloat(parts[29]);
+        out.aimY = toFloat(parts[30]);
+        out.aimZ = toFloat(parts[31]);
+        out.hasAimTarget = (std::fabs(out.aimX) + std::fabs(out.aimY) + std::fabs(out.aimZ)) > 0.5f;
+    }
     out.nowMs = GetTickCount64();
     return true;
 }
 
-// ScarlettSync Phase 1 (v2.17.0): single source of truth for the SYNC v4 wire format.
+// ScarlettSync Phase 1+5: single source of truth for the SYNC v5 wire format (append-only).
 std::string BuildSyncPacket(
     const std::string& playerId,
     const std::string& safeName,
@@ -3062,12 +3106,17 @@ std::string BuildSyncPacket(
     float quatW = std::cos(halfHeading);
     float quatY = std::sin(halfHeading);
     unsigned long long tickMs = static_cast<unsigned long long>(GetTickCount64());
-    uint32_t combatFlags = snap.isShooting ? 1u : 0u;
-    char syncBuf[704];
+    uint32_t combatFlags = (snap.isShooting ? 1u : 0u) |
+                           (snap.isAiming ? 2u : 0u) |
+                           (snap.isSprinting ? 4u : 0u);
+    float outAimX = snap.hasAimTarget ? snap.aimX : 0.0f;
+    float outAimY = snap.hasAimTarget ? snap.aimY : 0.0f;
+    float outAimZ = snap.hasAimTarget ? snap.aimZ : 0.0f;
+    char syncBuf[768];
     std::snprintf(
         syncBuf,
         sizeof(syncBuf),
-        "SYNC:%s|%.2f|%.2f|%.2f|%.2f|0x%llx|0x%llx|%s|%d|%llu|%.3f|%.3f|%.3f|%.5f|0.00000|%.5f|0.00000|%d|0x%08x|0x%08x|%d|%.2f|%.2f|%.2f|%u|%d|%.3f|%.2f|%u",
+        "SYNC:%s|%.2f|%.2f|%.2f|%.2f|0x%llx|0x%llx|%s|%d|%llu|%.3f|%.3f|%.3f|%.5f|0.00000|%.5f|0.00000|%d|0x%08x|0x%08x|%d|%.2f|%.2f|%.2f|%u|%d|%.3f|%.2f|%u|%.1f|%.1f|%.1f",
         playerId.c_str(),
         snap.x,
         snap.y,
@@ -3094,7 +3143,10 @@ std::string BuildSyncPacket(
         snap.armour,
         snap.vehSteer,
         snap.vehFwdSpeed,
-        snap.vehFlags);
+        snap.vehFlags,
+        outAimX,
+        outAimY,
+        outAimZ);
     return std::string(syncBuf);
 }
 
@@ -3120,12 +3172,18 @@ bool SelfCheckSyncWire(std::string& detail) {
     probe.rotRoll = -2.25f;
     probe.rotYaw = 71.5f;
     probe.isShooting = true;
+    probe.isAiming = true;
+    probe.isSprinting = true;
     probe.armour = 64;
     probe.vehSteer = -0.45f;
     probe.vehFwdSpeed = 18.5f;
     probe.vehFlags = scarlett::peers::kVehFlagEngineOn |
                      scarlett::peers::kVehFlagBrake |
                      scarlett::peers::kVehFlagHeadlights;
+    probe.aimX = 42.5f;
+    probe.aimY = -18.5f;
+    probe.aimZ = 5.5f;
+    probe.hasAimTarget = true;
 
     std::string packet = BuildSyncPacket("self-check", "SelfCheck", probe, probe.pedModel);
     scarlett::peers::PeerSyncSample decoded{};
@@ -3141,6 +3199,8 @@ bool SelfCheckSyncWire(std::string& detail) {
          decoded.health == 173 &&
          std::fabs(decoded.rotPitch - probe.rotPitch) < 0.02f &&
          decoded.isShooting &&
+         decoded.isAiming &&
+         decoded.isSprinting &&
          decoded.armour == 64 &&
          std::fabs(decoded.vehSteer - probe.vehSteer) < 0.01f &&
          std::fabs(decoded.vehFwdSpeed - probe.vehFwdSpeed) < 0.05f &&
@@ -3148,8 +3208,12 @@ bool SelfCheckSyncWire(std::string& detail) {
          decoded.hasRot3 &&
          decoded.hasWireVelocity &&
          decoded.hasVehicleFields &&
-         decoded.hasVehDynamics;
-    detail = ok ? "SYNC v4 wire self-check OK" : "SYNC v4 wire self-check FAILED";
+         decoded.hasVehDynamics &&
+         decoded.hasAimTarget &&
+         std::fabs(decoded.aimX - probe.aimX) < 0.15f &&
+         std::fabs(decoded.aimY - probe.aimY) < 0.15f &&
+         std::fabs(decoded.aimZ - probe.aimZ) < 0.15f;
+    detail = ok ? "SYNC v5 wire self-check OK" : "SYNC v5 wire self-check FAILED";
     return ok;
 }
 
@@ -3691,7 +3755,7 @@ DWORD WINAPI WorkerThread(LPVOID) {
     std::wstring modDir = ResolveModsDirectory();
     scarlett::input::Install();
     g_voiceEngine.Start();
-    LogLine(modDir, "ScarlettNet.asi v2.22.1 loaded (Character Studio + Full PedCatalog + AOB 7/7 + ScarlettVoice + ScarlettSync)");
+    LogLine(modDir, "ScarlettNet.asi v2.23.0 loaded (Character Studio + Full PedCatalog + AOB 7/7 + ScarlettVoice + ScarlettSync)");
     {
         std::string selfCheckDetail;
         SelfCheckSyncWire(selfCheckDetail);

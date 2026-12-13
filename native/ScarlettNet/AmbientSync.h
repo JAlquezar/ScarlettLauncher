@@ -71,6 +71,7 @@ struct AmbPedSnapshot {
     int32_t hp = 200;
     uint32_t flags = 0; // bit0=dead, bit1=inVehicle, bit2=cop, bit3=shooting
     uint32_t vehAmbId = 0;
+    int32_t seat = -99; // -1=driver, 0..3=passenger, -99=unknown/on-foot
     ULONGLONG rxMs = 0;
 };
 
@@ -151,8 +152,8 @@ struct FadingCleanupEntity {
 
 class AmbientSyncManager {
 public:
-    static constexpr size_t kMaxTrackedVehs = 18;
-    static constexpr size_t kMaxTrackedPeds = 16;
+    static constexpr size_t kMaxTrackedVehs = 24;
+    static constexpr size_t kMaxTrackedPeds = 20;
     static constexpr size_t kMaxFadingVehCleanup = 24;
     static constexpr size_t kMaxFadingPedCleanup = 24;
     static constexpr size_t kMaxFadingCleanup = 48;
@@ -318,6 +319,7 @@ public:
             snap.hp = static_cast<int32_t>(std::strtol(cols[9].c_str(), nullptr, 10));
             snap.flags = static_cast<uint32_t>(std::strtoul(cols[10].c_str(), nullptr, 10));
             snap.vehAmbId = static_cast<uint32_t>(std::strtoul(cols[11].c_str(), nullptr, 16));
+            snap.seat = (cols.size() >= 13) ? static_cast<int32_t>(std::strtol(cols[12].c_str(), nullptr, 10)) : -99;
             snap.rxMs = nowMs;
             if (snap.ambId == 0 || snap.model64 == 0 ||
                 !std::isfinite(snap.x) || !std::isfinite(snap.y) || !std::isfinite(snap.z)) {
@@ -426,10 +428,14 @@ public:
 
         if (hasRoleYet_ && (nowMs - lastDiagLogMs_) >= 15000ULL) {
             lastDiagLogMs_ = nowMs;
-            char diagBuf[192];
+            size_t folSiren = 0;
+            for (const auto& kv : followerVehs_) {
+                if ((kv.second.target.flags & 2u) != 0) ++folSiren;
+            }
+            char diagBuf[240];
             std::snprintf(
                 diagBuf, sizeof(diagBuf),
-                "AreaHost diag: role=%s host=%s ep=%d fol=%d hostV=%zu hostP=%zu folV=%zu/%zu folP=%zu/%zu fade=%zu",
+                "AreaHost diag: role=%s host=%s ep=%d fol=%d hostV=%zu hostP=%zu folV=%zu/%zu folP=%zu/%zu fade=%zu siren=%zu/%zu rej=%u/%u",
                 isHost_ ? "HOST" : "FOLLOWER",
                 hostId_.empty() ? "-" : hostId_.c_str(),
                 epoch_,
@@ -440,7 +446,11 @@ public:
                 followerVehTargets_.size(),
                 followerPeds_.size(),
                 followerPedTargets_.size(),
-                fadingCleanup_.size());
+                fadingCleanup_.size(),
+                lastHostSirenCount_,
+                folSiren,
+                rejVehModels_,
+                rejPedModels_);
             outLogs.push_back(diagBuf);
         }
 
@@ -526,6 +536,10 @@ public:
         lastFadeDeleteMs_ = 0;
         loggedFirstAmbVeh_ = false;
         loggedFirstAmbPed_ = false;
+        lastHostSirenCount_ = 0;
+        rejVehModels_ = 0;
+        rejPedModels_ = 0;
+        lastUnseatMs_ = 0;
     }
 
 private:
@@ -547,6 +561,10 @@ private:
     ULONGLONG lastVehSpawnSubmitMs_ = 0;
     ULONGLONG lastPedSpawnSubmitMs_ = 0;
     ULONGLONG lastDiagLogMs_ = 0;
+    ULONGLONG lastUnseatMs_ = 0;
+    size_t lastHostSirenCount_ = 0;
+    uint32_t rejVehModels_ = 0;
+    uint32_t rejPedModels_ = 0;
     uint32_t nextAmbId_ = 0x1000u;
     uint32_t hostSeq_ = 0;
 
@@ -732,8 +750,8 @@ private:
             }
         }
 
-        scarlett::abi::NativeHandle rawVehs[48]{};
-        int vehCount = scarlett::abi::EnumNearbyVehicles(base, localPos, 155.0f, rawVehs, 48);
+        scarlett::abi::NativeHandle rawVehs[64]{};
+        int vehCount = scarlett::abi::EnumNearbyVehicles(base, localPos, 155.0f, rawVehs, 64);
 
         struct VehCandidate {
             scarlett::abi::NativeHandle h;
@@ -750,7 +768,7 @@ private:
             uint8_t tyreMask = 0;
         };
         std::vector<VehCandidate> vehCands;
-        vehCands.reserve(32);
+        vehCands.reserve(48);
 
         for (int i = 0; i < vehCount; ++i) {
             scarlett::abi::NativeHandle vh = rawVehs[i];
@@ -793,7 +811,11 @@ private:
             float dy = c.pos.y - localPos.y;
             float dz = c.pos.z - localPos.z;
             float distSq = dx * dx + dy * dy + dz * dz;
-            c.score = sirenOn ? (distSq * 0.25f) : distSq;
+            bool moving = (c.vel.x * c.vel.x + c.vel.y * c.vel.y) > 1.0f;
+            bool hasDrv = drv.IsValid();
+            // Prioritize active police/siren & moving/driver-occupied traffic over parked empty cars.
+            c.score = sirenOn ? (distSq * 0.02f)
+                              : ((hasDrv || moving) ? (distSq * 0.15f) : (distSq * 3.0f));
             vehCands.push_back(c);
         }
 
@@ -801,6 +823,10 @@ private:
             return a.score < b.score;
         });
         if (vehCands.size() > kMaxTrackedVehs) vehCands.resize(kMaxTrackedVehs);
+        lastHostSirenCount_ = 0;
+        for (const auto& vc : vehCands) {
+            if ((vc.flags & 2u) != 0) ++lastHostSirenCount_;
+        }
 
         ++hostSeq_;
         for (size_t off = 0; off < vehCands.size(); off += 6) {
@@ -831,10 +857,8 @@ private:
             outUdpPackets.push_back(std::move(pkt));
         }
 
-        // Now sample up to 16 ambient peds (prioritizing vehicle drivers & police/combat peds).
-        scarlett::abi::NativeHandle rawPeds[48]{};
-        int pedCount = scarlett::abi::EnumNearbyPeds(base, localPos, 105.0f, rawPeds, 48);
-
+        // First sample occupants of all tracked ambient vehicles so police/drivers stay matched,
+        // then add nearby on-foot peds up to kMaxTrackedPeds.
         struct PedCandidate {
             uint32_t ambId = 0;
             uint64_t model64 = 0;
@@ -845,32 +869,46 @@ private:
             int32_t hp = 200;
             uint32_t flags = 0;
             uint32_t vehAmbId = 0;
+            int32_t seat = -99;
         };
         std::vector<PedCandidate> pedCands;
-        pedCands.reserve(24);
+        pedCands.reserve(32);
+        std::unordered_set<uint64_t> addedPedKeys;
+        auto makePedKey = [](const scarlett::abi::NativeHandle& h) -> uint64_t {
+            return h.lo ^ (h.hi * 0x9e3779b97f4a7c15ULL);
+        };
 
-        for (int i = 0; i < pedCount; ++i) {
-            scarlett::abi::NativeHandle ph = rawPeds[i];
+        auto appendPedCandidate = [&](
+            scarlett::abi::NativeHandle ph,
+            uint32_t vehAmbId,
+            int32_t seat,
+            bool vehHasSiren) {
             if (!ph.IsValid() || ph == localPed || ContainsHandle(excludedHandles, ph) ||
                 IsTrackedFollowerEntityUnlocked(ph) || !scarlett::abi::DoesEntityExist(base, ph) ||
                 scarlett::abi::IsPedAPlayer(base, ph)) {
-                continue;
+                return;
             }
+            uint64_t key = makePedKey(ph);
+            if (addedPedKeys.count(key) != 0) return;
+
             uint64_t model = scarlett::abi::GetEntityModel(base, ph);
             if (model == 0 || !scarlett::abi::IsModelInCdImage64(base, model) ||
                 !scarlett::abi::IsModelAPed64(base, model)) {
-                continue;
+                return;
             }
 
-            bool inVeh = scarlett::abi::IsPedInAnyVehicle(base, ph);
-            uint32_t vehAmbId = 0;
-            if (inVeh) {
+            bool inVeh = (vehAmbId != 0);
+            if (!inVeh && scarlett::abi::IsPedInAnyVehicle(base, ph)) {
                 scarlett::abi::NativeHandle pv = scarlett::abi::GetVehiclePedIsIn(base, ph);
                 if (pv.IsValid() && (pv == localVehicle || ContainsHandle(excludedHandles, pv))) {
-                    continue;
+                    return;
                 }
-                vehAmbId = FindHostVehIdUnlocked(pv);
-                if (vehAmbId == 0) inVeh = false;
+                uint32_t foundVehId = FindHostVehIdUnlocked(pv);
+                if (foundVehId != 0) {
+                    vehAmbId = foundVehId;
+                    seat = scarlett::abi::GetSeatPedIsUsing(base, ph);
+                    inVeh = true;
+                }
             }
 
             uint32_t ambId = GetOrAssignHostPedIdUnlocked(ph, model, nowMs);
@@ -883,18 +921,37 @@ private:
             p.hp = scarlett::abi::GetEntityHealth(base, ph);
             bool dead = (p.hp <= 0) || scarlett::abi::IsPedDeadOrDying(base, ph);
             p.vehAmbId = vehAmbId;
+            p.seat = seat;
             bool shooting = !dead && scarlett::abi::IsPedShooting(base, ph);
             uint32_t relGrp = scarlett::abi::GetPedRelationshipGroupHash(base, ph);
-            bool isCop = (relGrp == scarlett::abi::JoaatLower("COP")) ||
-                         (p.vehAmbId != 0 && false);
+            bool isCop = (relGrp == scarlett::abi::JoaatLower("COP")) || vehHasSiren;
             p.flags = (dead ? 1u : 0u) | (inVeh ? 2u : 0u) | (isCop ? 4u : 0u) | (shooting ? 8u : 0u);
 
             float dx = p.pos.x - localPos.x;
             float dy = p.pos.y - localPos.y;
             float dz = p.pos.z - localPos.z;
             float distSq = dx * dx + dy * dy + dz * dz;
-            p.score = (p.vehAmbId != 0 || shooting || isCop) ? (distSq * 0.4f) : distSq;
+            p.score = inVeh
+                ? (distSq * (vehHasSiren ? 0.005f : 0.02f))
+                : ((shooting || isCop) ? (distSq * 0.25f) : distSq);
             pedCands.push_back(p);
+            addedPedKeys.insert(key);
+        };
+
+        for (const VehCandidate& vc : vehCands) {
+            bool vehHasSiren = (vc.flags & 2u) != 0;
+            for (int32_t s = -1; s <= 3; ++s) {
+                scarlett::abi::NativeHandle occ = scarlett::abi::GetPedInVehicleSeat(base, vc.h, s);
+                if (occ.IsValid()) {
+                    appendPedCandidate(occ, vc.ambId, s, vehHasSiren);
+                }
+            }
+        }
+
+        scarlett::abi::NativeHandle rawPeds[64]{};
+        int pedCount = scarlett::abi::EnumNearbyPeds(base, localPos, 105.0f, rawPeds, 64);
+        for (int i = 0; i < pedCount; ++i) {
+            appendPedCandidate(rawPeds[i], 0, -99, false);
         }
 
         std::sort(pedCands.begin(), pedCands.end(), [](const PedCandidate& a, const PedCandidate& b) {
@@ -913,9 +970,9 @@ private:
             for (size_t i = off; i < end; ++i) {
                 const PedCandidate& p = pedCands[i];
                 if (i > off) pkt.push_back(';');
-                char entry[192];
+                char entry[200];
                 std::snprintf(entry, sizeof(entry),
-                    "%x,%llx,%.1f,%.1f,%.1f,%.2f,%.1f,%.1f,%.1f,%d,%u,%x",
+                    "%x,%llx,%.1f,%.1f,%.1f,%.2f,%.1f,%.1f,%.1f,%d,%u,%x,%d",
                     p.ambId,
                     static_cast<unsigned long long>(p.model64),
                     p.pos.x, p.pos.y, p.pos.z,
@@ -923,7 +980,8 @@ private:
                     p.vel.x, p.vel.y, p.vel.z,
                     p.hp,
                     p.flags,
-                    p.vehAmbId);
+                    p.vehAmbId,
+                    p.seat);
                 pkt.append(entry);
             }
             outUdpPackets.push_back(std::move(pkt));
@@ -1004,16 +1062,46 @@ private:
         if (nowMs < followerGraceUntilMs_) return;
 
         int added = 0;
-        scarlett::abi::NativeHandle vehs[32]{};
-        int nv = scarlett::abi::EnumNearbyVehicles(base, localPos, 120.0f, vehs, 32);
+        scarlett::abi::NativeHandle vehs[40]{};
+        int nv = scarlett::abi::EnumNearbyVehicles(base, localPos, 120.0f, vehs, 40);
         for (int i = 0; i < nv && added < 4; ++i) {
             scarlett::abi::NativeHandle vh = vehs[i];
             if (!vh.IsValid() || vh == localVehicle || ContainsHandle(excludedHandles, vh) ||
                 IsTrackedFollowerEntityUnlocked(vh) || !scarlett::abi::DoesEntityExist(base, vh) ||
-                scarlett::abi::IsEntityAMissionEntity(base, vh) || HasAnySeatOccupant(base, vh)) {
+                scarlett::abi::IsEntityAMissionEntity(base, vh)) {
                 continue;
             }
-            EnqueueFadeOutCleanupUnlocked(vh, true, nowMs);
+            if (!HasAnySeatOccupant(base, vh)) {
+                EnqueueFadeOutCleanupUnlocked(vh, true, nowMs);
+                ++added;
+                continue;
+            }
+            if ((nowMs - lastUnseatMs_) < 500ULL) {
+                continue;
+            }
+            bool protectedOccupant = false;
+            std::vector<scarlett::abi::NativeHandle> aiOccupants;
+            for (int32_t s = -1; s <= 3; ++s) {
+                scarlett::abi::NativeHandle occ = scarlett::abi::GetPedInVehicleSeat(base, vh, s);
+                if (!occ.IsValid()) continue;
+                if (occ == localPed || ContainsHandle(excludedHandles, occ) ||
+                    IsTrackedFollowerEntityUnlocked(occ) || !scarlett::abi::DoesEntityExist(base, occ) ||
+                    scarlett::abi::IsPedAPlayer(base, occ) || scarlett::abi::IsEntityAMissionEntity(base, occ)) {
+                    protectedOccupant = true;
+                    break;
+                }
+                aiOccupants.push_back(occ);
+            }
+            if (protectedOccupant || aiOccupants.empty()) {
+                continue;
+            }
+            scarlett::abi::Vec3 vpos = scarlett::abi::GetEntityCoords(base, vh, true);
+            for (const scarlett::abi::NativeHandle& occ : aiOccupants) {
+                scarlett::abi::ClearPedTasksImmediately(base, occ);
+                scarlett::abi::SetEntityCoordsNoOffset(base, occ, vpos.x, vpos.y, vpos.z + 1.8f);
+                EnqueueFadeOutCleanupUnlocked(occ, false, nowMs);
+            }
+            lastUnseatMs_ = nowMs;
             ++added;
         }
 
@@ -1128,6 +1216,7 @@ private:
                 const AmbVehSnapshot& t = kv.second;
                 if (!scarlett::abi::IsModelInCdImage64(base, t.model64)) {
                     failedVehSpawnUntil_[t.ambId] = nowMs + 60000ULL;
+                    ++rejVehModels_;
                     continue;
                 }
                 scarlett::abi::RequestModel64(base, t.model64);
@@ -1163,6 +1252,7 @@ private:
                 if (!scarlett::abi::IsModelInCdImage64(base, t.model64) ||
                     !scarlett::abi::IsModelAPed64(base, t.model64)) {
                     failedPedSpawnUntil_[t.ambId] = nowMs + 60000ULL;
+                    ++rejPedModels_;
                     continue;
                 }
                 scarlett::abi::RequestModel64(base, t.model64);
@@ -1355,7 +1445,10 @@ private:
                 if (itV != followerVehs_.end() && itV->second.handle.IsValid()) {
                     if (!c.seatedInVeh || c.seatedVehAmbId != t.vehAmbId) {
                         int32_t chosenSeat = -99;
-                        if (scarlett::abi::IsVehicleSeatFree(base, itV->second.handle, -1)) {
+                        if (t.seat >= -1 && t.seat <= 3 &&
+                            scarlett::abi::IsVehicleSeatFree(base, itV->second.handle, t.seat)) {
+                            chosenSeat = t.seat;
+                        } else if (scarlett::abi::IsVehicleSeatFree(base, itV->second.handle, -1)) {
                             chosenSeat = -1;
                         } else {
                             for (int32_t s = 0; s <= 3; ++s) {
@@ -1391,16 +1484,18 @@ private:
             float dy = ty - cur.y;
             float dz = tz - cur.z;
             float distSq = dx * dx + dy * dy + dz * dz;
-            if (distSq > 25.0f) {
+            if (distSq > 16.0f) {
                 scarlett::abi::SetEntityCoordsNoOffset(base, c.handle, tx, ty, tz);
                 scarlett::abi::SetEntityHeading(base, c.handle, t.hdg);
             } else {
                 float speed2d = std::sqrt(t.vx * t.vx + t.vy * t.vy);
-                if (speed2d > 0.35f && (nowMs - c.lastGaitMs) >= 250ULL) {
-                    c.lastGaitMs = nowMs;
-                    float blend = (speed2d > 3.2f) ? 2.0f : 1.0f;
-                    scarlett::abi::TaskGoStraightToCoord(base, c.handle, tx, ty, tz, blend, 600, t.hdg);
-                } else if (distSq > 0.15f) {
+                if (speed2d > 0.35f) {
+                    if (nowMs - c.lastGaitMs >= 350ULL) {
+                        c.lastGaitMs = nowMs;
+                        float blend = (speed2d > 3.2f) ? 2.0f : 1.0f;
+                        scarlett::abi::TaskGoStraightToCoord(base, c.handle, tx, ty, tz, blend, 1200, t.hdg, false);
+                    }
+                } else if (distSq > 0.35f) {
                     scarlett::abi::SetEntityCoordsNoOffset(base, c.handle,
                         cur.x + dx * 0.25f, cur.y + dy * 0.25f, cur.z + dz * 0.25f);
                     scarlett::abi::SetEntityHeading(base, c.handle, t.hdg);

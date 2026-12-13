@@ -35,6 +35,14 @@ enum class SpawnStage {
     DeadRespawnWait,
 };
 
+enum class FootTaskMode : uint8_t {
+    Idle = 0,
+    Move = 1,
+    AimStand = 2,
+    AimMove = 3,
+    ShootStand = 4,
+};
+
 struct PendingRemoteShot {
     float sx = 0.0f;
     float sy = 0.0f;
@@ -129,6 +137,12 @@ struct RemotePeer {
     float rotYaw = 0.0f;
     bool hasRot3 = false;
     bool isShooting = false;
+    bool isAiming = false;
+    bool isSprinting = false;
+    float aimX = 0.0f;
+    float aimY = 0.0f;
+    float aimZ = 0.0f;
+    bool hasAimTarget = false;
     int32_t armour = 0;
     int32_t lastObservedHp = 200;
     int32_t probeBaselineHp = 200;
@@ -152,6 +166,14 @@ struct RemotePeer {
     bool gaitTaskActive = false;
     float lastGaitDirX = 0.0f;
     float lastGaitDirY = 0.0f;
+    FootTaskMode footTaskMode = FootTaskMode::Idle;
+    int gaitTier = 0;
+    ULONGLONG idleSinceMs = 0;
+    ULONGLONG lastAimTaskMs = 0;
+    float lastAimX = 0.0f;
+    float lastAimY = 0.0f;
+    float lastAimZ = 0.0f;
+    bool settleIssued = false;
     std::vector<PendingRemoteShot> pendingShots;
 
     // ScarlettSync Phase 1 (v2.17.0): vehicle controls, steering, wheel speed & lights.
@@ -213,6 +235,12 @@ struct PeerSyncSample {
     float rotYaw = 0.0f;
     bool hasRot3 = false;
     bool isShooting = false;
+    bool isAiming = false;
+    bool isSprinting = false;
+    float aimX = 0.0f;
+    float aimY = 0.0f;
+    float aimZ = 0.0f;
+    bool hasAimTarget = false;
     int32_t armour = 0;
     float vehSteer = 0.0f;
     float vehFwdSpeed = 0.0f;
@@ -896,6 +924,10 @@ public:
             scarlett::abi::ClearPedTasksImmediately(base, peer.ped);
             peer.hasSmoothFoot = false;
             peer.gaitTaskActive = false;
+            peer.footTaskMode = FootTaskMode::Idle;
+            peer.gaitTier = 0;
+            peer.settleIssued = false;
+            peer.idleSinceMs = 0;
             peer.stage = SpawnStage::Active;
             peer.deadSinceMs = 0;
         } else {
@@ -1033,6 +1065,16 @@ private:
             peer.syncedHealth = s.health;
         }
         peer.isShooting = s.isShooting;
+        peer.isAiming = s.isAiming;
+        peer.isSprinting = s.isSprinting;
+        if (s.hasAimTarget && IsFinite3(s.aimX, s.aimY, s.aimZ)) {
+            peer.aimX = s.aimX;
+            peer.aimY = s.aimY;
+            peer.aimZ = s.aimZ;
+            peer.hasAimTarget = true;
+        } else if (!s.isAiming && !s.isShooting) {
+            peer.hasAimTarget = false;
+        }
         peer.armour = s.armour;
         if (s.hasRot3 && IsFinite3(s.rotPitch, s.rotRoll, s.rotYaw)) {
             peer.rotPitch = s.rotPitch;
@@ -1146,7 +1188,6 @@ private:
             peer.pendingShots.clear();
             return;
         }
-        scarlett::abi::Vec3 anchor = ResolveNametagAnchor(base, peer, pedPos);
         for (const PendingRemoteShot& shot : peer.pendingShots) {
             if (nowMs > shot.rxMs && (nowMs - shot.rxMs) > 600ULL) continue;
             uint32_t wpn = (shot.weaponHash != 0) ? shot.weaponHash : peer.weaponHash;
@@ -1156,12 +1197,12 @@ private:
             float sdy = start.y - pedPos.y;
             float sdz = start.z - pedPos.z;
             if ((sdx * sdx + sdy * sdy + sdz * sdz) > 6.25f) {
-                start = scarlett::abi::Vec3{anchor.x, anchor.y, anchor.z - 0.15f, 0.0f};
+                start = scarlett::abi::Vec3{pedPos.x, pedPos.y, pedPos.z + 0.55f, 0.0f};
             }
             scarlett::abi::Vec3 end{shot.ex, shot.ey, shot.ez, 0.0f};
             scarlett::abi::ShootSingleBulletBetweenCoordsIgnore(
                 base, start, end, 0, wpn, peer.ped, peer.ped);
-            if (peer.seat < 0) {
+            if (peer.seat < 0 && !peer.isAiming && std::hypot(peer.packetVelX, peer.packetVelY) < 0.25f) {
                 scarlett::abi::TaskForceShootAtCoord(base, peer.ped, end, 250, 0x5D60E4E0U, true);
             }
         }
@@ -1191,28 +1232,43 @@ private:
     static scarlett::abi::Vec3 ResolveNametagAnchor(
         uintptr_t base,
         const RemotePeer& peer,
-        const scarlett::abi::Vec3& feet) {
+        const scarlett::abi::Vec3& feet,
+        bool* outUsedBone = nullptr,
+        float* outBoneDz = nullptr) {
         scarlett::abi::Vec3 bone = scarlett::abi::GetPedBoneCoords(
             base, peer.ped, scarlett::abi::kBoneHead, 0.0f, 0.0f, 0.0f);
+        float dz = bone.z - feet.z;
+        // Build 1.0.2.1 GetBoneMatrix falls back to pelvis/origin (dz ~= 0) if bone tag fails;
+        // require dz >= 0.45m above ped origin before trusting head bone coordinates.
         bool boneOk = IsFinite3(bone.x, bone.y, bone.z) &&
-            std::fabs(bone.x - feet.x) < 3.0f &&
-            std::fabs(bone.y - feet.y) < 3.0f &&
-            std::fabs(bone.z - feet.z) < 3.0f &&
-            bone.z > (feet.z - 0.30f);
+            std::fabs(bone.x - feet.x) < 1.5f &&
+            std::fabs(bone.y - feet.y) < 1.5f &&
+            dz >= 0.45f &&
+            dz <= 1.15f;
+        if (outUsedBone) *outUsedBone = boneOk;
+        if (outBoneDz) *outBoneDz = std::isfinite(dz) ? dz : 0.0f;
         if (boneOk) {
-            return scarlett::abi::Vec3{bone.x, bone.y, bone.z, 0.0f};
+            return scarlett::abi::Vec3{bone.x, bone.y, bone.z + 0.36f, 0.0f};
         }
-        return scarlett::abi::Vec3{feet.x, feet.y, feet.z + 1.05f, 0.0f};
+        return scarlett::abi::Vec3{feet.x, feet.y, feet.z + 1.18f, 0.0f};
     }
 
-    void RecordW2sDiagnostics(RemotePeer& peer, bool w2sOk, float sx, float sy, float distToLocal, ULONGLONG nowMs) {
+    void RecordW2sDiagnostics(
+        RemotePeer& peer,
+        bool w2sOk,
+        float sx,
+        float sy,
+        float distToLocal,
+        ULONGLONG nowMs,
+        int headBone = -1,
+        float boneDz = 0.0f) {
         if (w2sOk && !peer.loggedW2sOk) {
             peer.loggedW2sOk = true;
-            char okBuf[192];
+            char okBuf[224];
             std::snprintf(
                 okBuf, sizeof(okBuf),
-                "W2S OK for %s: sx=%.3f sy=%.3f dist=%.1fm",
-                peer.displayName.c_str(), sx, sy, distToLocal);
+                "W2S OK for %s: sx=%.3f sy=%.3f dist=%.1fm headBone=%d dz=%.2f",
+                peer.displayName.c_str(), sx, sy, distToLocal, headBone, boneDz);
             pendingLogs_.push_back(okBuf);
         }
         if (peer.w2sDiagCount < 2 && (nowMs - peer.lastW2sDiagMs >= 3000)) {
@@ -1532,37 +1588,71 @@ private:
                 peer.smoothFootHdg + WrapRadians(peer.targetHeadingRad - peer.smoothFootHdg) * alpha);
         }
 
-        float actualErr = std::sqrt(
-            (peer.smoothFootX - cur.x) * (peer.smoothFootX - cur.x) +
-            (peer.smoothFootY - cur.y) * (peer.smoothFootY - cur.y) +
-            (peer.smoothFootZ - cur.z) * (peer.smoothFootZ - cur.z));
-        if (actualErr > 0.03f || speed2d > 0.15f) {
-            scarlett::abi::SetEntityCoordsNoOffset(
-                base, peer.ped, peer.smoothFootX, peer.smoothFootY, peer.smoothFootZ);
-        }
-        if (!peer.isShooting) {
-            float curHdg = scarlett::abi::GetEntityHeading(base, peer.ped);
-            if (std::fabs(WrapRadians(peer.smoothFootHdg - curHdg)) > 0.02f) {
-                scarlett::abi::SetEntityHeading(base, peer.ped, peer.smoothFootHdg);
-            }
-        }
-        if (speed2d > 0.15f) {
-            scarlett::abi::SetEntityVelocity(
-                base, peer.ped, peer.packetVelX, peer.packetVelY, peer.packetVelZ);
+        float errX = predX - cur.x;
+        float errY = predY - cur.y;
+        float errZ = predZ - cur.z;
+        float err2d = std::sqrt(errX * errX + errY * errY);
+
+        if (speed2d < 0.18f) {
+            if (peer.idleSinceMs == 0) peer.idleSinceMs = nowMs;
+        } else {
+            peer.idleSinceMs = 0;
         }
 
-        float ldx = peer.smoothFootX - localPos.x;
-        float ldy = peer.smoothFootY - localPos.y;
-        float ldz = peer.smoothFootZ - localPos.z;
+        const bool firstSnap = !peer.hasSmoothFoot;
+        const bool hardDesync = (err2d > 3.2f) || (std::fabs(errZ) > 1.8f);
+        const bool idleSnap = (speed2d < 0.15f) && (peer.idleSinceMs != 0) &&
+                              ((nowMs - peer.idleSinceMs) >= 550ULL) && (err2d > 0.55f);
+
+        if (firstSnap || hardDesync || idleSnap) {
+            scarlett::abi::SetEntityCoordsNoOffset(base, peer.ped, predX, predY, predZ);
+            peer.smoothFootX = predX;
+            peer.smoothFootY = predY;
+            peer.smoothFootZ = predZ;
+            peer.hasSmoothFoot = true;
+            cur = scarlett::abi::Vec3{predX, predY, predZ, 0.0f};
+        } else {
+            peer.smoothFootX = cur.x;
+            peer.smoothFootY = cur.y;
+            peer.smoothFootZ = cur.z;
+            // Gentle horizontal velocity assist only when lagging > 0.65 m; never call
+            // SetEntityCoordsNoOffset during motion so RAGE locomotion/aiming animations run live.
+            if (speed2d >= 0.18f && err2d > 0.65f) {
+                scarlett::abi::Vec3 curVel = scarlett::abi::GetEntityVelocity(base, peer.ped);
+                float tgtVx = (std::max)(-9.5f, (std::min)(9.5f, peer.packetVelX + errX * 1.8f));
+                float tgtVy = (std::max)(-9.5f, (std::min)(9.5f, peer.packetVelY + errY * 1.8f));
+                float outVx = curVel.x * 0.55f + tgtVx * 0.45f;
+                float outVy = curVel.y * 0.55f + tgtVy * 0.45f;
+                float outVz = (std::fabs(errZ) < 1.5f)
+                    ? curVel.z
+                    : (std::max)(-8.0f, (std::min)(8.0f, peer.packetVelZ + errZ * 2.0f));
+                scarlett::abi::SetEntityVelocity(base, peer.ped, outVx, outVy, outVz);
+            }
+        }
+
+        if (speed2d < 0.18f && !peer.isAiming && !peer.isShooting) {
+            float curHdg = scarlett::abi::GetEntityHeading(base, peer.ped);
+            float diff = WrapRadians(peer.targetHeadingRad - curHdg);
+            if (std::fabs(diff) > 0.08f) {
+                float maxStep = 7.0f * dt;
+                float step = (std::max)(-maxStep, (std::min)(maxStep, diff));
+                scarlett::abi::SetEntityHeading(base, peer.ped, WrapRadians(curHdg + step));
+            }
+        }
+
+        float ldx = cur.x - localPos.x;
+        float ldy = cur.y - localPos.y;
+        float ldz = cur.z - localPos.z;
         float distToLocal = std::sqrt(ldx * ldx + ldy * ldy + ldz * ldz);
         if (distToLocal <= 80.0f) {
-            scarlett::abi::Vec3 renderFeet{peer.smoothFootX, peer.smoothFootY, peer.smoothFootZ, 0.0f};
-            scarlett::abi::Vec3 anchor = ResolveNametagAnchor(base, peer, renderFeet);
+            bool usedBone = false;
+            float boneDz = 0.0f;
+            scarlett::abi::Vec3 anchor = ResolveNametagAnchor(base, peer, cur, &usedBone, &boneDz);
             float sx = 0.0f;
             float sy = 0.0f;
             bool w2sOk = scarlett::abi::GetScreenCoordFromWorldCoord(
                 base, anchor.x, anchor.y, anchor.z, sx, sy);
-            RecordW2sDiagnostics(peer, w2sOk, sx, sy, distToLocal, nowMs);
+            RecordW2sDiagnostics(peer, w2sOk, sx, sy, distToLocal, nowMs, usedBone ? 1 : 0, boneDz);
             if (w2sOk) {
                 float maxHp = static_cast<float>((std::max)(1, peer.cachedMaxHealth));
                 float hpPct = (std::max)(0.0f, (std::min)(1.0f, static_cast<float>(peer.syncedHealth) / maxHp));
@@ -1693,6 +1783,10 @@ private:
         peer.appliedDriverDoorLock = 0;
         peer.hasSmoothFoot = false;
         peer.gaitTaskActive = false;
+        peer.footTaskMode = FootTaskMode::Idle;
+        peer.gaitTier = 0;
+        peer.settleIssued = false;
+        peer.idleSinceMs = 0;
         peer.renderSteer = 0.0f;
         peer.appliedEngineOn = false;
         peer.appliedBrakeLights = false;
@@ -2265,6 +2359,10 @@ private:
         peer.appliedInvincible = false;
         peer.hasSmoothFoot = false;
         peer.gaitTaskActive = false;
+        peer.footTaskMode = FootTaskMode::Idle;
+        peer.gaitTier = 0;
+        peer.settleIssued = false;
+        peer.idleSinceMs = 0;
         peer.lastModelChangeMs = nowMs;
         peer.ped = candidate;
         peer.asyncTaskPtr = 0;
@@ -2398,6 +2496,10 @@ private:
                 scarlett::abi::ClearPedTasksImmediately(base, peer.ped);
                 peer.hasSmoothFoot = false;
                 peer.gaitTaskActive = false;
+                peer.footTaskMode = FootTaskMode::Idle;
+                peer.gaitTier = 0;
+                peer.settleIssued = false;
+                peer.idleSinceMs = 0;
                 peer.deadSinceMs = 0;
                 peer.stage = SpawnStage::Active;
                 pendingLogs_.push_back("Remote peer respawned/revived (authoritative HP > 0): " + peer.displayName);
@@ -2517,6 +2619,10 @@ private:
         if (peer.seat >= 0 && peer.vehModel != 0) {
             peer.hasSmoothFoot = false;
             peer.gaitTaskActive = false;
+            peer.footTaskMode = FootTaskMode::Idle;
+            peer.gaitTier = 0;
+            peer.settleIssued = false;
+            peer.idleSinceMs = 0;
             if (EnsurePeerVehicleSpawnedAndSeated(
                     base, localPos, nowMs, pedTaskTypeId, peer, localPed, localVehicle, localVehNetId, localNativeSeat)) {
                 return;
@@ -2527,31 +2633,128 @@ private:
             DetachPedAndReleaseVehicleUnlocked(base, peer, localVehicle, nowMs, true);
         }
 
-        float speed2d = std::sqrt(peer.packetVelX * peer.packetVelX + peer.packetVelY * peer.packetVelY);
-        if (!peer.isShooting) {
-            if (speed2d >= 0.25f) {
-                float dirX = peer.packetVelX / speed2d;
-                float dirY = peer.packetVelY / speed2d;
-                float dot = dirX * peer.lastGaitDirX + dirY * peer.lastGaitDirY;
-                if (!peer.gaitTaskActive || (nowMs - peer.lastGaitTaskMs >= 650) || dot < 0.80f) {
-                    float moveBlend = (speed2d < 1.8f) ? 1.0f : ((speed2d < 4.2f) ? 2.0f : 3.0f);
-                    scarlett::abi::TaskGoStraightToCoord(
-                        base, peer.ped,
-                        peer.targetX + dirX * 25.0f,
-                        peer.targetY + dirY * 25.0f,
-                        peer.targetZ,
-                        moveBlend, 2000, peer.targetHeadingRad);
-                    peer.lastGaitTaskMs = nowMs;
-                    peer.lastGaitDirX = dirX;
-                    peer.lastGaitDirY = dirY;
-                    peer.gaitTaskActive = true;
-                }
-            } else if (peer.gaitTaskActive && (nowMs - peer.lastPacketMs >= 120)) {
-                scarlett::abi::ClearPedTasks(base, peer.ped, false);
-                peer.gaitTaskActive = false;
-            }
+        auto isFirearm = [](uint32_t w) {
+            return w != 0 && w != 0xA2719263U && w != 0x5595784FU;
+        };
+        const bool armed = isFirearm(peer.weaponHash) &&
+                           scarlett::abi::HasPedGotWeapon(base, peer.ped, peer.weaponHash);
+        const bool wantAim = armed && peer.isAiming;
+        const bool wantShoot = armed && peer.isShooting;
+
+        scarlett::abi::Vec3 aimPt{};
+        if (peer.hasAimTarget && IsFinite3(peer.aimX, peer.aimY, peer.aimZ)) {
+            aimPt = scarlett::abi::Vec3{peer.aimX, peer.aimY, peer.aimZ, 0.0f};
         } else {
-            peer.gaitTaskActive = false;
+            aimPt = scarlett::abi::Vec3{
+                peer.targetX - std::sin(peer.targetHeadingRad) * 40.0f,
+                peer.targetY + std::cos(peer.targetHeadingRad) * 40.0f,
+                peer.targetZ + 0.35f,
+                0.0f};
+        }
+
+        scarlett::abi::Vec3 curFoot = scarlett::abi::GetEntityCoords(base, peer.ped, true);
+        float err2d = std::hypot(peer.targetX - curFoot.x, peer.targetY - curFoot.y);
+        float speed2d = std::hypot(peer.packetVelX, peer.packetVelY);
+        float aimShift = std::hypot(aimPt.x - peer.lastAimX, std::hypot(aimPt.y - peer.lastAimY, aimPt.z - peer.lastAimZ));
+
+        if ((wantAim || wantShoot) && speed2d >= 0.25f) {
+            float dirX = peer.packetVelX / speed2d;
+            float dirY = peer.packetVelY / speed2d;
+            float dot = dirX * peer.lastGaitDirX + dirY * peer.lastGaitDirY;
+            float leadDist = (std::max)(2.5f, (std::min)(8.0f, speed2d * 2.0f));
+            scarlett::abi::Vec3 goal{
+                peer.targetX + dirX * leadDist,
+                peer.targetY + dirY * leadDist,
+                peer.targetZ,
+                0.0f};
+            float blend = (speed2d > 2.4f) ? 2.0f : 1.0f;
+            if (peer.footTaskMode != FootTaskMode::AimMove ||
+                (nowMs - peer.lastGaitTaskMs >= 550ULL) ||
+                dot < 0.90f ||
+                aimShift > 3.5f) {
+                scarlett::abi::TaskGoToCoordWhileAimingAtCoord(
+                    base, peer.ped, goal, aimPt, blend, wantShoot, 0x5D60E4E0U);
+                peer.footTaskMode = FootTaskMode::AimMove;
+                peer.lastGaitTaskMs = nowMs;
+                peer.lastGaitDirX = dirX;
+                peer.lastGaitDirY = dirY;
+                peer.lastAimX = aimPt.x;
+                peer.lastAimY = aimPt.y;
+                peer.lastAimZ = aimPt.z;
+                peer.gaitTaskActive = true;
+                peer.settleIssued = false;
+            }
+        } else if (wantAim || wantShoot) {
+            if (wantShoot) {
+                if (peer.footTaskMode != FootTaskMode::ShootStand || (nowMs - peer.lastAimTaskMs >= 260ULL)) {
+                    scarlett::abi::TaskForceShootAtCoord(base, peer.ped, aimPt, 350, 0x5D60E4E0U, true);
+                    peer.footTaskMode = FootTaskMode::ShootStand;
+                    peer.lastAimTaskMs = nowMs;
+                    peer.lastAimX = aimPt.x;
+                    peer.lastAimY = aimPt.y;
+                    peer.lastAimZ = aimPt.z;
+                    peer.gaitTaskActive = true;
+                    peer.settleIssued = false;
+                }
+            } else if (peer.footTaskMode != FootTaskMode::AimStand ||
+                       (nowMs - peer.lastAimTaskMs >= 650ULL) ||
+                       aimShift > 2.0f) {
+                scarlett::abi::TaskAimGunAtCoord(base, peer.ped, aimPt, 1400, 0ULL);
+                peer.footTaskMode = FootTaskMode::AimStand;
+                peer.lastAimTaskMs = nowMs;
+                peer.lastAimX = aimPt.x;
+                peer.lastAimY = aimPt.y;
+                peer.lastAimZ = aimPt.z;
+                peer.gaitTaskActive = true;
+                peer.settleIssued = false;
+            }
+        } else if (speed2d >= 0.22f) {
+            int newTier = 1;
+            if (peer.isSprinting || speed2d >= (peer.gaitTier == 3 ? 4.25f : 4.60f)) {
+                newTier = 3;
+            } else if (speed2d >= (peer.gaitTier == 2 ? 1.85f : 2.20f)) {
+                newTier = 2;
+            }
+            float blend = (newTier == 3) ? 3.0f : ((newTier == 2) ? 2.0f : 1.0f);
+            float dirX = peer.packetVelX / speed2d;
+            float dirY = peer.packetVelY / speed2d;
+            float dot = dirX * peer.lastGaitDirX + dirY * peer.lastGaitDirY;
+            float leadDist = (std::max)(3.0f, (std::min)(12.0f, speed2d * 2.5f));
+            if (peer.footTaskMode != FootTaskMode::Move ||
+                newTier != peer.gaitTier ||
+                (nowMs - peer.lastGaitTaskMs >= 650ULL) ||
+                dot < 0.92f) {
+                scarlett::abi::TaskGoStraightToCoord(
+                    base, peer.ped,
+                    peer.targetX + dirX * leadDist,
+                    peer.targetY + dirY * leadDist,
+                    peer.targetZ,
+                    blend, 2500, peer.targetHeadingRad, false);
+                peer.footTaskMode = FootTaskMode::Move;
+                peer.gaitTier = newTier;
+                peer.lastGaitTaskMs = nowMs;
+                peer.lastGaitDirX = dirX;
+                peer.lastGaitDirY = dirY;
+                peer.gaitTaskActive = true;
+                peer.settleIssued = false;
+            }
+        } else if (peer.footTaskMode != FootTaskMode::Idle) {
+            if (err2d > 0.30f && err2d < 2.2f && !peer.settleIssued) {
+                scarlett::abi::TaskGoStraightToCoord(
+                    base, peer.ped,
+                    peer.targetX, peer.targetY, peer.targetZ,
+                    1.0f, 650, peer.targetHeadingRad, true);
+                peer.settleIssued = true;
+                peer.lastGaitTaskMs = nowMs;
+            } else if (err2d <= 0.30f ||
+                       (peer.settleIssued && (nowMs - peer.lastGaitTaskMs >= 550ULL)) ||
+                       (!peer.settleIssued && (nowMs - peer.lastPacketMs >= 150ULL))) {
+                scarlett::abi::ClearPedTasks(base, peer.ped, false);
+                peer.footTaskMode = FootTaskMode::Idle;
+                peer.gaitTier = 0;
+                peer.gaitTaskActive = false;
+                peer.settleIssued = false;
+            }
         }
     }
 

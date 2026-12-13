@@ -84,6 +84,8 @@ constexpr uintptr_t kNatGetGameplayCamRot    = 0x03CD1FC0ULL; // i32 -> v3 (1 ce
 constexpr uintptr_t kNatIsPlayerFreeAiming   = 0x04503140ULL; // i32 -> b (1 cell)
 constexpr uintptr_t kNatShootSingleBulletIgn = 0x03E843B0ULL; // 16 cells ->
 constexpr uintptr_t kNatTaskForceShootCoord  = 0x044C59B0ULL; // 7 cells ->
+constexpr uintptr_t kNatTaskAimGunAtCoord    = 0x044C5010ULL; // ped, v3, duration, flags (6 cells)
+constexpr uintptr_t kNatTaskGoToCoordWhileAiming = 0x044C5C60ULL; // ped, moveTo, aimAt, blend, ... (11 cells)
 constexpr int32_t   kBoneHead                 = 0x796E;        // SKEL_Head
 constexpr int32_t   kNoSeat                   = -1;            // wire value: -1=on foot, 0=driver, 1+=passenger
 constexpr int32_t   kNativeNoSeat             = -3;            // RAGE 9 native GET_SEAT_PED_IS_USING when on foot
@@ -1044,6 +1046,52 @@ inline void TaskForceShootAtCoord(
     InvokeNative(base, kNatTaskForceShootCoord, args, 7, nullptr);
 }
 
+inline void TaskAimGunAtCoord(
+    uintptr_t base,
+    NativeHandle ped,
+    const Vec3& aimTarget,
+    int32_t durationMs = 1200,
+    uint64_t flags = 0ULL) {
+    if (!base || !ped.IsValid()) return;
+    uint64_t args[6] = {
+        ped.lo,
+        ped.hi,
+        static_cast<uint64_t>(FloatToU32(aimTarget.x)) | (static_cast<uint64_t>(FloatToU32(aimTarget.y)) << 32),
+        static_cast<uint64_t>(FloatToU32(aimTarget.z)),
+        static_cast<uint64_t>(static_cast<uint32_t>(durationMs)),
+        flags,
+    };
+    InvokeNative(base, kNatTaskAimGunAtCoord, args, 6, nullptr);
+}
+
+inline void TaskGoToCoordWhileAimingAtCoord(
+    uintptr_t base,
+    NativeHandle ped,
+    const Vec3& moveTo,
+    const Vec3& aimAt,
+    float moveBlendRatio,
+    bool shoot = false,
+    uint32_t firingPatternHash = 0x5D60E4E0U) {
+    if (!base || !ped.IsValid()) return;
+    // Verified 11-cell layout at 0x044C5C60:
+    // +0x00 Ped(16B), +0x10 moveTo(16B), +0x20 aimAt(16B), +0x30 f32 moveBlend,
+    // +0x38 f32 slowDist, +0x40 i32 p8(0), +0x48 i32 flags (bit 0x40 = shoot), +0x50 u32 firingPattern.
+    uint64_t args[11] = {
+        ped.lo,
+        ped.hi,
+        static_cast<uint64_t>(FloatToU32(moveTo.x)) | (static_cast<uint64_t>(FloatToU32(moveTo.y)) << 32),
+        static_cast<uint64_t>(FloatToU32(moveTo.z)),
+        static_cast<uint64_t>(FloatToU32(aimAt.x)) | (static_cast<uint64_t>(FloatToU32(aimAt.y)) << 32),
+        static_cast<uint64_t>(FloatToU32(aimAt.z)),
+        static_cast<uint64_t>(FloatToU32(moveBlendRatio)),
+        static_cast<uint64_t>(FloatToU32(0.5f)),
+        0ULL,
+        shoot ? 0x40ULL : 0ULL,
+        shoot ? static_cast<uint64_t>(firingPatternHash) : 0ULL,
+    };
+    InvokeNative(base, kNatTaskGoToCoordWhileAiming, args, 11, nullptr);
+}
+
 inline uint32_t GetCurrentPedWeapon(uintptr_t base, NativeHandle h) {
     if (!base || !h.IsValid()) return 0;
     uint32_t weaponHash = 0;
@@ -1545,7 +1593,8 @@ inline void TaskGoStraightToCoord(
     float z,
     float moveBlendRatio,
     int32_t timeoutMs,
-    float targetHeadingRad) {
+    float targetHeadingRad,
+    bool stopAtEnd = true) {
     if (!ped.IsValid()) return;
     GoStraightParams p{};
     p.x = x;
@@ -1553,7 +1602,7 @@ inline void TaskGoStraightToCoord(
     p.z = z;
     p.moveBlendRatio = moveBlendRatio;
     p.timeoutMs = (timeoutMs == 0) ? -1 : timeoutMs;
-    p.bStopAtEnd = 1;
+    p.bStopAtEnd = stopAtEnd ? 1 : 0;
     p.distanceToSlide = 0.5f;
     p.targetHeadingRad = targetHeadingRad;
 
