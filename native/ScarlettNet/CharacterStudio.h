@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Clean-room Rooftop Character Creator Studio & Scripted Framing Camera for ScarlettNet.asi v2.21.0.
+// Clean-room Rooftop Character Creator Studio & Scripted Framing Camera for ScarlettNet.asi v2.22.1.
 #pragma once
 
 #include "GameAbi.h"
@@ -26,6 +26,7 @@ enum class StudioPhase : uint8_t {
     EnteringRooftop = 1,
     Active = 2,
     ExitingToWorld = 3,
+    SettlingWorld = 4,
 };
 
 class CharacterStudio {
@@ -53,6 +54,7 @@ public:
         camZone_ = scarlett::wardrobe::StudioCamZone::FullBody;
         useWorldSpawnOnExit_ = initialRequired;
         phaseStartMs_ = GetTickCount64();
+        lastEnvApplyMs_ = 0;
         snappedGround_ = false;
         resolvedZ_ = creatorSpot.z;
         phase_ = StudioPhase::EnteringRooftop;
@@ -102,6 +104,9 @@ public:
             scarlett::abi::SetPlayerControl(base, false, 0);
             scarlett::abi::SetEntityInvincible(base, ped, true);
             scarlett::abi::FreezeEntityPosition(base, ped, true);
+            scarlett::abi::SetEntityCollision(base, ped, true, true, false);
+            scarlett::abi::SetEntityVisible(base, ped, true);
+            scarlett::abi::ResetEntityAlpha(base, ped);
             scarlett::abi::ClearPedTasksImmediately(base, ped);
 
             float groundZ = 0.0f;
@@ -113,10 +118,12 @@ public:
             scarlett::abi::SetEntityCoordsNoOffset(base, ped, creatorSpot_.x, creatorSpot_.y, targetZ);
             scarlett::abi::SetEntityHeading(base, ped, studioHdg_);
 
-            if (snappedGround_ || (nowMs - phaseStartMs_) >= 1200ULL) {
+            ULONGLONG elapsed = (nowMs >= phaseStartMs_) ? (nowMs - phaseStartMs_) : 0ULL;
+            if ((snappedGround_ && elapsed >= 450ULL) || elapsed >= 1200ULL) {
                 EnsureStudioCamera(base, targetZ);
                 phase_ = StudioPhase::Active;
                 phaseStartMs_ = nowMs;
+                lastEnvApplyMs_ = 0;
                 char buf[160];
                 std::snprintf(buf, sizeof(buf),
                     "CharacterStudio rooftop active at (%.1f, %.1f, %.2f) groundHit=%d cam=%d",
@@ -130,11 +137,16 @@ public:
             scarlett::abi::SetPlayerControl(base, false, 0);
             scarlett::abi::SetEntityInvincible(base, ped, true);
             scarlett::abi::FreezeEntityPosition(base, ped, true);
+            scarlett::abi::SetEntityVisible(base, ped, true);
+            scarlett::abi::ResetEntityAlpha(base, ped);
             float zUse = snappedGround_ ? resolvedZ_ : creatorSpot_.z;
 
-            // Keep golden-hour studio lighting crisp while sculpting.
-            scarlett::abi::SetClockTime(base, 17, 35, 0);
-            scarlett::abi::SetWeatherType(base, "sunset");
+            // Keep golden-hour studio lighting crisp without resetting weather 30 times/sec.
+            if (lastEnvApplyMs_ == 0 || (nowMs - lastEnvApplyMs_) >= 4000ULL) {
+                lastEnvApplyMs_ = nowMs;
+                scarlett::abi::SetClockTime(base, 17, 35, 0);
+                scarlett::abi::SetWeatherType(base, "sunset");
+            }
 
             scarlett::abi::Vec3 cur = scarlett::abi::GetEntityCoords(base, ped, true);
             if (std::fabs(cur.x - creatorSpot_.x) > 0.25f || std::fabs(cur.y - creatorSpot_.y) > 0.25f || std::fabs(cur.z - zUse) > 0.35f) {
@@ -147,27 +159,50 @@ public:
 
         if (phase_ == StudioPhase::ExitingToWorld) {
             CleanupCam(base);
-            float dstX = useWorldSpawnOnExit_ ? worldSpot_.x : returnPos_.x;
-            float dstY = useWorldSpawnOnExit_ ? worldSpot_.y : returnPos_.y;
-            float dstZ = useWorldSpawnOnExit_ ? worldSpot_.z : returnPos_.z;
-            float dstH = useWorldSpawnOnExit_ ? worldSpot_.headingRad : returnHdg_;
+            exitDstX_ = useWorldSpawnOnExit_ ? worldSpot_.x : returnPos_.x;
+            exitDstY_ = useWorldSpawnOnExit_ ? worldSpot_.y : returnPos_.y;
+            exitDstZ_ = useWorldSpawnOnExit_ ? worldSpot_.z : returnPos_.z;
+            exitDstH_ = useWorldSpawnOnExit_ ? worldSpot_.headingRad : returnHdg_;
 
+            scarlett::abi::FreezeEntityPosition(base, ped, true);
+            scarlett::abi::SetEntityCollision(base, ped, true, true, false);
+            scarlett::abi::SetEntityVisible(base, ped, true);
+            scarlett::abi::ResetEntityAlpha(base, ped);
+            scarlett::abi::SetEntityCoordsNoOffset(base, ped, exitDstX_, exitDstY_, exitDstZ_);
+            scarlett::abi::SetEntityHeading(base, ped, exitDstH_);
+            phaseStartMs_ = nowMs;
+            phase_ = StudioPhase::SettlingWorld;
+            return;
+        }
+
+        if (phase_ == StudioPhase::SettlingWorld) {
             float gz = 0.0f;
-            if (scarlett::abi::GetGroundZAndNormal(base, dstX, dstY, dstZ + 45.0f, gz)) {
-                dstZ = gz + 0.06f;
+            bool groundHit = scarlett::abi::GetGroundZAndNormal(base, exitDstX_, exitDstY_, exitDstZ_ + 25.0f, gz);
+            ULONGLONG elapsed = (nowMs >= phaseStartMs_) ? (nowMs - phaseStartMs_) : 0ULL;
+            if (!groundHit && elapsed < 650ULL) {
+                scarlett::abi::SetPlayerControl(base, false, 0);
+                scarlett::abi::FreezeEntityPosition(base, ped, true);
+                scarlett::abi::SetEntityCoordsNoOffset(base, ped, exitDstX_, exitDstY_, exitDstZ_);
+                return;
             }
+            if (groundHit) {
+                exitDstZ_ = gz + 0.12f;
+                scarlett::abi::SetEntityCoordsNoOffset(base, ped, exitDstX_, exitDstY_, exitDstZ_);
+            }
+            scarlett::abi::SetEntityCollision(base, ped, true, true, false);
+            scarlett::abi::SetEntityVisible(base, ped, true);
+            scarlett::abi::ResetEntityAlpha(base, ped);
             scarlett::abi::FreezeEntityPosition(base, ped, false);
             scarlett::abi::SetEntityInvincible(base, ped, godMode);
-            scarlett::abi::SetEntityCoordsNoOffset(base, ped, dstX, dstY, dstZ);
-            scarlett::abi::SetEntityHeading(base, ped, dstH);
+            scarlett::abi::SetEntityHeading(base, ped, exitDstH_);
             scarlett::abi::SetPlayerControl(base, true, 0);
 
             phase_ = StudioPhase::Inactive;
             needWorldRestore_ = true;
             char buf[160];
             std::snprintf(buf, sizeof(buf),
-                "CharacterStudio exited -> world (%.1f, %.1f, %.2f, worldSpawn=%d)",
-                dstX, dstY, dstZ, useWorldSpawnOnExit_ ? 1 : 0);
+                "CharacterStudio exited -> world (%.1f, %.1f, %.2f, worldSpawn=%d, groundHit=%d)",
+                exitDstX_, exitDstY_, exitDstZ_, useWorldSpawnOnExit_ ? 1 : 0, groundHit ? 1 : 0);
             logs.push_back(buf);
         }
     }
@@ -187,13 +222,18 @@ private:
     scarlett::wardrobe::StudioCamZone camZone_ = scarlett::wardrobe::StudioCamZone::FullBody;
     int32_t camHandle_ = -1;
     ULONGLONG phaseStartMs_ = 0;
+    ULONGLONG lastEnvApplyMs_ = 0;
+    float exitDstX_ = 0.0f;
+    float exitDstY_ = 0.0f;
+    float exitDstZ_ = 4.2f;
+    float exitDstH_ = 0.0f;
 
     void EnsureStudioCamera(uintptr_t base, float pedZ) {
         if (camHandle_ >= 0 && scarlett::abi::DoesCamExist(base, camHandle_)) return;
         camHandle_ = scarlett::abi::CreateScriptedCamera(base, creatorSpot_.x + 2.5f, creatorSpot_.y, pedZ + 0.4f, 42.0f, true);
         if (camHandle_ >= 0) {
             scarlett::abi::SetCamActive(base, camHandle_, true);
-            scarlett::abi::RenderScriptCams(base, true, true, 550);
+            scarlett::abi::RenderScriptCams(base, true, false, 0);
         }
     }
 
@@ -247,7 +287,7 @@ private:
     void CleanupCam(uintptr_t base) {
         if (camHandle_ >= 0) {
             if (base) {
-                scarlett::abi::RenderScriptCams(base, false, true, 500);
+                scarlett::abi::RenderScriptCams(base, false, false, 0);
                 if (scarlett::abi::DoesCamExist(base, camHandle_)) {
                     scarlett::abi::DestroyCam(base, camHandle_);
                 }

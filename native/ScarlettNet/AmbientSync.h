@@ -189,6 +189,8 @@ public:
             outLogs.push_back(logBuf);
             if (isHost || hostId.empty()) {
                 BeginFadeOutAllFollowerUnlocked(nowMs);
+            } else {
+                followerGraceUntilMs_ = (std::max)(followerGraceUntilMs_, nowMs + 3500ULL);
             }
         }
         isHost_ = isHost;
@@ -196,6 +198,11 @@ public:
         followerCount_ = followerCount;
         epoch_ = epoch;
         lastAreaHostMs_ = nowMs;
+    }
+
+    void SetGracePeriod(ULONGLONG untilMs) {
+        std::lock_guard<std::mutex> lock(mu_);
+        followerGraceUntilMs_ = (std::max)(followerGraceUntilMs_, untilMs);
     }
 
     bool ShouldSuppressLocalAmbient(ULONGLONG nowMs) const {
@@ -223,6 +230,7 @@ public:
     void TrySubmitSpawnsOnMatchingProgram(uintptr_t base, ULONGLONG nowMs, int32_t pedTaskTypeId) {
         if (!base || pedTaskTypeId < 0) return;
         std::lock_guard<std::mutex> lock(mu_);
+        if (nowMs < followerGraceUntilMs_) return;
         bool suppressLocal = !isHost_ && !hostId_.empty() &&
                              nowMs >= lastAreaHostMs_ && (nowMs - lastAreaHostMs_) < 5000ULL;
         if (!sharedEnabled_ || !suppressLocal) return;
@@ -379,7 +387,6 @@ public:
         std::lock_guard<std::mutex> lock(mu_);
 
         PollPendingSpawnUnlocked(base, nowMs);
-        TickFadeCleanupsUnlocked(base, localVehicle, nowMs);
         TickFollowerVehiclesFastUnlocked(base, localVehicle, nowMs, selfId, outUdpPackets);
         TickFollowerPedsFastUnlocked(base, nowMs);
     }
@@ -455,6 +462,16 @@ public:
 
         // Follower mode: periodically fade out excess native ambient entities, submit throttled spawns,
         // and probe follower hits on replicated entities.
+        if (!loggedFirstAmbVeh_ && !followerVehs_.empty()) {
+            loggedFirstAmbVeh_ = true;
+            outLogs.push_back("AreaHost follower spawned first synced ambient vehicle");
+        }
+        if (!loggedFirstAmbPed_ && !followerPeds_.empty()) {
+            loggedFirstAmbPed_ = true;
+            outLogs.push_back("AreaHost follower spawned first synced ambient ped");
+        }
+
+        TickFadeCleanupsUnlocked(base, localVehicle, nowMs);
         if (nowMs - lastFollowerCleanupMs_ >= 500ULL) {
             lastFollowerCleanupMs_ = nowMs;
             EnqueueExcessLocalAmbientUnlocked(base, localPed, localVehicle, localPos, excludedHandles, nowMs);
@@ -505,6 +522,10 @@ public:
         isHost_ = true;
         hostId_.clear();
         followerCount_ = 0;
+        followerGraceUntilMs_ = 0;
+        lastFadeDeleteMs_ = 0;
+        loggedFirstAmbVeh_ = false;
+        loggedFirstAmbPed_ = false;
     }
 
 private:
@@ -516,6 +537,10 @@ private:
     int followerCount_ = 0;
     int epoch_ = 1;
     ULONGLONG lastAreaHostMs_ = 0;
+    ULONGLONG followerGraceUntilMs_ = 0;
+    ULONGLONG lastFadeDeleteMs_ = 0;
+    bool loggedFirstAmbVeh_ = false;
+    bool loggedFirstAmbPed_ = false;
     ULONGLONG lastHostSampleMs_ = 0;
     ULONGLONG lastFollowerCleanupMs_ = 0;
     ULONGLONG lastFollowerDamageProbeMs_ = 0;
@@ -629,6 +654,14 @@ private:
         fadingCleanup_.push_back(FadingCleanupEntity{h, isVehicle, nowMs});
     }
 
+    static bool HasAnySeatOccupant(uintptr_t base, scarlett::abi::NativeHandle veh) {
+        for (int32_t s = -1; s <= 3; ++s) {
+            scarlett::abi::NativeHandle occ = scarlett::abi::GetPedInVehicleSeat(base, veh, s);
+            if (occ.IsValid()) return true;
+        }
+        return false;
+    }
+
     void TickFadeCleanupsUnlocked(uintptr_t base, scarlett::abi::NativeHandle localVehicle, ULONGLONG nowMs) {
         for (auto it = fadingCleanup_.begin(); it != fadingCleanup_.end();) {
             if (!it->handle.IsValid() || !scarlett::abi::DoesEntityExist(base, it->handle)) {
@@ -641,8 +674,13 @@ private:
                 continue;
             }
             if (it->isVehicle) {
-                scarlett::abi::NativeHandle drv = scarlett::abi::GetPedInVehicleSeat(base, it->handle, -1);
-                if (drv.IsValid() && scarlett::abi::IsPedAPlayer(base, drv)) {
+                if (HasAnySeatOccupant(base, it->handle)) {
+                    scarlett::abi::ResetEntityAlpha(base, it->handle);
+                    it = fadingCleanup_.erase(it);
+                    continue;
+                }
+            } else {
+                if (scarlett::abi::IsPedInAnyVehicle(base, it->handle)) {
                     scarlett::abi::ResetEntityAlpha(base, it->handle);
                     it = fadingCleanup_.erase(it);
                     continue;
@@ -650,12 +688,18 @@ private:
             }
             ULONGLONG elapsed = (nowMs >= it->startMs) ? (nowMs - it->startMs) : 0ULL;
             if (elapsed >= kFadeDurationMs) {
+                if (nowMs - lastFadeDeleteMs_ < 250ULL) {
+                    ++it;
+                    continue;
+                }
+                lastFadeDeleteMs_ = nowMs;
                 if (it->isVehicle) scarlett::abi::SafeDeleteVehicle(base, it->handle);
                 else scarlett::abi::SafeDeletePed(base, it->handle);
                 it = fadingCleanup_.erase(it);
                 continue;
             }
-            int32_t alpha = 255 - static_cast<int32_t>((elapsed * 255ULL) / kFadeDurationMs);
+            int32_t alpha = 255 - static_cast<int32_t>((elapsed * 223ULL) / kFadeDurationMs);
+            if (alpha < 32) alpha = 32;
             scarlett::abi::SetEntityAlpha(base, it->handle, alpha, false);
             ++it;
         }
@@ -957,30 +1001,34 @@ private:
         const scarlett::abi::Vec3& localPos,
         const std::vector<scarlett::abi::NativeHandle>& excludedHandles,
         ULONGLONG nowMs) {
+        if (nowMs < followerGraceUntilMs_) return;
+
+        int added = 0;
         scarlett::abi::NativeHandle vehs[32]{};
         int nv = scarlett::abi::EnumNearbyVehicles(base, localPos, 120.0f, vehs, 32);
-        for (int i = 0; i < nv; ++i) {
+        for (int i = 0; i < nv && added < 4; ++i) {
             scarlett::abi::NativeHandle vh = vehs[i];
             if (!vh.IsValid() || vh == localVehicle || ContainsHandle(excludedHandles, vh) ||
                 IsTrackedFollowerEntityUnlocked(vh) || !scarlett::abi::DoesEntityExist(base, vh) ||
-                scarlett::abi::IsEntityAMissionEntity(base, vh)) {
+                scarlett::abi::IsEntityAMissionEntity(base, vh) || HasAnySeatOccupant(base, vh)) {
                 continue;
             }
-            scarlett::abi::NativeHandle drv = scarlett::abi::GetPedInVehicleSeat(base, vh, -1);
-            if (drv.IsValid() && scarlett::abi::IsPedAPlayer(base, drv)) continue;
             EnqueueFadeOutCleanupUnlocked(vh, true, nowMs);
+            ++added;
         }
 
         scarlett::abi::NativeHandle peds[32]{};
         int np = scarlett::abi::EnumNearbyPeds(base, localPos, 90.0f, peds, 32);
-        for (int i = 0; i < np; ++i) {
+        for (int i = 0; i < np && added < 4; ++i) {
             scarlett::abi::NativeHandle ph = peds[i];
             if (!ph.IsValid() || ph == localPed || ContainsHandle(excludedHandles, ph) ||
                 IsTrackedFollowerEntityUnlocked(ph) || !scarlett::abi::DoesEntityExist(base, ph) ||
-                scarlett::abi::IsPedAPlayer(base, ph) || scarlett::abi::IsEntityAMissionEntity(base, ph)) {
+                scarlett::abi::IsPedAPlayer(base, ph) || scarlett::abi::IsEntityAMissionEntity(base, ph) ||
+                scarlett::abi::IsPedInAnyVehicle(base, ph)) {
                 continue;
             }
             EnqueueFadeOutCleanupUnlocked(ph, false, nowMs);
+            ++added;
         }
     }
 
@@ -990,7 +1038,6 @@ private:
             uint8_t state = 0;
             if (scarlett::abi::ReadCompletedPedTask(base, vehSpawn_.taskPtr, ent, state) && ent.IsValid()) {
                 scarlett::abi::SetEntityAsMissionEntity(base, ent, true, true);
-                scarlett::abi::SetEntityAlpha(base, ent, 0, false);
                 auto itT = followerVehTargets_.find(vehSpawn_.ambId);
                 if (itT != followerVehTargets_.end() && followerVehs_.size() < kMaxTrackedVehs) {
                     FollowerVehClone clone{};
@@ -1017,7 +1064,6 @@ private:
             uint8_t state = 0;
             if (scarlett::abi::ReadCompletedPedTask(base, pedSpawn_.taskPtr, ent, state) && ent.IsValid()) {
                 scarlett::abi::SetEntityAsMissionEntity(base, ent, true, true);
-                scarlett::abi::SetEntityAlpha(base, ent, 0, false);
                 scarlett::abi::SetBlockingOfNonTemporaryEvents(base, ent, true);
                 scarlett::abi::SetPedFleeAttributes(base, ent, 0, false);
                 scarlett::abi::SetPedCanRagdoll(base, ent, true);
@@ -1071,7 +1117,7 @@ private:
             else ++it;
         }
 
-        if (pedTaskTypeId < 0) return;
+        if (pedTaskTypeId < 0 || nowMs < followerGraceUntilMs_) return;
 
         // At most 1 in-flight vehicle spawn at a time, >= 120 ms spacing.
         if (!vehSpawn_.active && followerVehs_.size() < kMaxTrackedVehs && (nowMs - lastVehSpawnSubmitMs_) >= 120ULL) {
@@ -1176,7 +1222,8 @@ private:
                     it = followerVehs_.erase(it);
                     continue;
                 }
-                int32_t alpha = 255 - static_cast<int32_t>((el * 255ULL) / kFadeDurationMs);
+                int32_t alpha = 255 - static_cast<int32_t>((el * 207ULL) / kFadeDurationMs);
+                if (alpha < 48) alpha = 48;
                 scarlett::abi::SetEntityAlpha(base, c.handle, alpha, false);
                 ++it;
                 continue;
@@ -1187,8 +1234,9 @@ private:
                 if (el >= kFadeDurationMs) {
                     scarlett::abi::ResetEntityAlpha(base, c.handle);
                     c.fadeInComplete = true;
-                } else {
-                    int32_t alpha = static_cast<int32_t>((el * 255ULL) / kFadeDurationMs);
+                } else if (el >= 50ULL) {
+                    int32_t alpha = 64 + static_cast<int32_t>(((el - 50ULL) * 191ULL) / (kFadeDurationMs - 50ULL));
+                    if (alpha > 255) alpha = 255;
                     scarlett::abi::SetEntityAlpha(base, c.handle, alpha, false);
                 }
             }
@@ -1274,7 +1322,8 @@ private:
                     it = followerPeds_.erase(it);
                     continue;
                 }
-                int32_t alpha = 255 - static_cast<int32_t>((el * 255ULL) / kFadeDurationMs);
+                int32_t alpha = 255 - static_cast<int32_t>((el * 207ULL) / kFadeDurationMs);
+                if (alpha < 48) alpha = 48;
                 scarlett::abi::SetEntityAlpha(base, c.handle, alpha, false);
                 ++it;
                 continue;
@@ -1284,8 +1333,9 @@ private:
                 if (el >= kFadeDurationMs) {
                     scarlett::abi::ResetEntityAlpha(base, c.handle);
                     c.fadeInComplete = true;
-                } else {
-                    int32_t alpha = static_cast<int32_t>((el * 255ULL) / kFadeDurationMs);
+                } else if (el >= 50ULL) {
+                    int32_t alpha = 64 + static_cast<int32_t>(((el - 50ULL) * 191ULL) / (kFadeDurationMs - 50ULL));
+                    if (alpha > 255) alpha = 255;
                     scarlett::abi::SetEntityAlpha(base, c.handle, alpha, false);
                 }
             }

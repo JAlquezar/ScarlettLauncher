@@ -2020,7 +2020,7 @@ inline int DressPedLiveItemSeh(
 
         uint32_t idx = static_cast<uint32_t>((cped - poolBase) / stride) & 0x1FFFFU;
         uint32_t pedHandle =
-            (*reinterpret_cast<const uint32_t*>(flags + static_cast<uintptr_t>(idx) * 4ULL) & 0xFFFE0000U) | idx;
+            (*reinterpret_cast<const uint32_t*>(flags + static_cast<uintptr_t>(idx) * 4ULL) & 0x07FE0000U) | idx;
 
         if (outStep) *outStep = 1;
         uint32_t invId = 0xFFFFFFFFU;

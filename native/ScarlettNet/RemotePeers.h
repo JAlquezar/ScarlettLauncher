@@ -136,6 +136,8 @@ struct RemotePeer {
     ULONGLONG lastHitSentMs = 0;
     ULONGLONG lastModelChangeMs = 0;
     ULONGLONG lastWeaponGiveMs = 0;
+    ULONGLONG nextOutfitApplyMs = 0;
+    bool loggedOutfitApply = false;
     std::deque<uint32_t> pendingOutfitQueue;
     std::unordered_set<uint32_t> appliedOutfitSet;
     float renderPitch = 0.0f;
@@ -1087,8 +1089,28 @@ private:
         }
     }
 
-    static void ApplyPeerOutfit(uintptr_t base, RemotePeer& peer) {
+    static bool IsProtagonistModel64(uint64_t m) {
+        static const uint64_t kPlayerZero = scarlett::abi::MurmurHash3_x64_128_Lo("player_zero");
+        static const uint64_t kPlayerOne = scarlett::abi::MurmurHash3_x64_128_Lo("player_one");
+        return m != 0 && (m == kProtagonistJasonModel || m == kPlayerZero || m == kPlayerOne);
+    }
+
+    static void ApplyPeerOutfit(
+        uintptr_t base,
+        ULONGLONG nowMs,
+        RemotePeer& peer,
+        std::vector<std::string>& logs) {
         if (!peer.ped.IsValid() || peer.pendingOutfitQueue.empty()) {
+            return;
+        }
+        if (peer.spawnedAtMs == 0 || nowMs < peer.spawnedAtMs || (nowMs - peer.spawnedAtMs) < 2500ULL) {
+            return;
+        }
+        if (nowMs < peer.nextOutfitApplyMs) {
+            return;
+        }
+        if (!IsProtagonistModel64(peer.activeModel64)) {
+            peer.pendingOutfitQueue.clear();
             return;
         }
         uint32_t itemHash = peer.pendingOutfitQueue.front();
@@ -1099,20 +1121,16 @@ private:
         int step = 0;
         uint32_t fillRc = 0;
         bool ok = scarlett::abi::DressPedLiveItem(base, peer.ped, itemHash, step, fillRc);
-        if (!ok) {
-            uint32_t coll = scarlett::abi::RequestOutfitCollection(base);
-            if (scarlett::abi::IsValidOutfitCollection(coll)) {
-                scarlett::abi::CopyPedOutfitToCollection(base, peer.ped, coll);
-                if (scarlett::abi::InsertOutfitCollectionItem(base, coll, itemHash)) {
-                    ok = scarlett::abi::ForceApplyOutfitAndOverridesFromCollection(base, coll, peer.ped);
-                    if (!ok) {
-                        ok = scarlett::abi::ForceApplyOutfitFromCollection(base, coll, peer.ped);
-                    }
-                }
-                scarlett::abi::ReleaseOutfitCollection(base, coll);
-            }
-        }
+        peer.nextOutfitApplyMs = nowMs + 500ULL;
         peer.appliedOutfitSet.insert(itemHash);
+        if (!peer.loggedOutfitApply || !ok) {
+            peer.loggedOutfitApply = true;
+            char buf[192];
+            std::snprintf(buf, sizeof(buf),
+                "[peer-outfit] applied item=0x%08X to %s ok=%d step=%d fillRc=0x%X",
+                itemHash, peer.displayName.c_str(), ok ? 1 : 0, step, fillRc);
+            logs.push_back(buf);
+        }
     }
 
     static void ProcessPendingShots(uintptr_t base, ULONGLONG nowMs, RemotePeer& peer, const scarlett::abi::Vec3& localPos) {
@@ -2493,7 +2511,7 @@ private:
         }
 
         ApplyPeerWeapon(base, pedTaskTypeId, nowMs, peer);
-        ApplyPeerOutfit(base, peer);
+        ApplyPeerOutfit(base, nowMs, peer, pendingLogs_);
         ProcessPendingShots(base, nowMs, peer, localPos);
 
         if (peer.seat >= 0 && peer.vehModel != 0) {

@@ -238,7 +238,7 @@ struct LocalAppearanceState {
 };
 
 scarlett::studio::StudioSpot g_creatorSpawn{1752.0f, -199.9f, 52.0f, 2.6f};
-scarlett::studio::StudioSpot g_worldSpawn{1124.5f, -1480.2f, 12.4f, 0.0f};
+scarlett::studio::StudioSpot g_worldSpawn{1124.5f, -1480.2f, 4.2f, 0.0f};
 LocalAppearanceState g_localAppearance{};
 PendingWorldEnv g_lastServerEnv{};
 std::atomic<bool> g_studioActiveAtomic{false};
@@ -260,6 +260,11 @@ void StepPedCatalogScan(uintptr_t base, std::vector<std::string>& tickLogs) {
     const size_t end = (std::min)(total, g_pedScanCursor + 256);
     for (size_t i = g_pedScanCursor; i < end; ++i) {
         const auto& raw = scarlett::peds::kRawPedCatalog[i];
+        if (std::strncmp(raw.modelName, "ag_beu_", 7) == 0 ||
+            std::strncmp(raw.modelName, "ag_tss_", 7) == 0 ||
+            std::strncmp(raw.modelName, "player_story000", 15) == 0) {
+            continue;
+        }
         uint64_t h = scarlett::abi::MurmurHash3_x64_128_Lo(raw.modelName);
         if (h != 0 &&
             scarlett::abi::IsModelInCdImage64(base, h) &&
@@ -323,11 +328,18 @@ std::string BuildOutfitCsvUnlocked(const LocalAppearanceState& app) {
     return csv;
 }
 
-bool EquipLiveItemOrFallback(uintptr_t base, scarlett::abi::NativeHandle ped, uint32_t itemHash, int& outStep, uint32_t& outFillRc) {
+bool EquipLiveItemOrFallback(
+    uintptr_t base,
+    scarlett::abi::NativeHandle ped,
+    uint32_t itemHash,
+    int& outStep,
+    uint32_t& outFillRc,
+    bool allowCollectionFallback = true) {
     outStep = 0;
     outFillRc = 0;
     if (!base || !ped.IsValid() || itemHash == 0) return false;
     if (scarlett::abi::DressPedLiveItem(base, ped, itemHash, outStep, outFillRc)) return true;
+    if (!allowCollectionFallback) return false;
     uint32_t coll = scarlett::abi::RequestOutfitCollection(base);
     if (!scarlett::abi::IsValidOutfitCollection(coll)) return false;
     scarlett::abi::CopyPedOutfitToCollection(base, ped, coll);
@@ -378,7 +390,7 @@ std::atomic<uint32_t> g_localVehNetCounter{0};
 uint32_t g_localVehNetId = 0;
 uint64_t g_lastLocalVehLo = 0;
 uint64_t g_lastLocalVehHi = 0;
-uint64_t g_lastGodPedLo = 0;
+scarlett::abi::NativeHandle g_lastGodPed{};
 ULONGLONG g_lastLocalFireMs = 0;
 ULONGLONG g_prevVehSampleMs = 0;
 float g_prevVehHeading = 0.0f;
@@ -390,7 +402,6 @@ std::atomic<int32_t> g_currentWorldHour{12};
 std::atomic<float> g_targetTrafficDensity{1.0f};
 std::atomic<float> g_targetPedDensity{1.0f};
 std::atomic<bool> g_randomCopsEnabled{true};
-std::atomic<bool> g_roadPopDisabled{false};
 std::atomic<bool> g_lastRandomCopsApplied{true};
 std::atomic<ULONGLONG> g_lastCopsApplyMs{0};
 std::atomic<bool> g_sharedAmbientEnabled{true};
@@ -1358,8 +1369,9 @@ void TickPendingPlayerMorph(
         scarlett::abi::SetEntityHeading(base, curPed, g_pendingMorph.targetHeading);
         if (!g_charStudio.IsActive()) {
             scarlett::abi::FreezeEntityPosition(base, curPed, false);
-            scarlett::abi::SetEntityCollision(base, curPed, true, true, false);
         }
+        scarlett::abi::SetEntityCollision(base, curPed, true, true, false);
+        scarlett::abi::ResetEntityAlpha(base, curPed);
         scarlett::abi::SetEntityVisible(base, curPed, true);
         CleanupOldMorphedTempPeds(base, curPed);
 
@@ -1412,6 +1424,7 @@ void ExecuteAdminCommandsOnTick(
                     : ped;
                 if (!target.IsValid()) target = ped;
                 scarlett::abi::SetEntityCoordsNoOffset(base, target, cmd.x, cmd.y, cmd.z);
+                g_ambientSync.SetGracePeriod(now + 4000ULL);
                 char buf[160];
                 std::snprintf(buf, sizeof(buf), "Executed teleport -> (%.1f, %.1f, %.1f)", cmd.x, cmd.y, cmd.z);
                 tickLogs.push_back(buf);
@@ -1515,7 +1528,7 @@ void ExecuteAdminCommandsOnTick(
             }
             case CmdKind::GodMode: {
                 g_godMode.store(cmd.flagVal);
-                g_lastGodPedLo = ped.lo;
+                g_lastGodPed = ped;
                 scarlett::abi::SetEntityInvincible(base, ped, cmd.flagVal);
                 tickLogs.push_back(cmd.flagVal ? "God Mode ON" : "God Mode OFF");
                 g_nametagOverlay.ShowToast(cmd.flagVal
@@ -1738,7 +1751,12 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
             g_remotePeers.TrySubmitPendingSpawnsOnMatchingProgram(
                 base, fastPed, fastPos, fastModel, now, cachedPedTaskId);
         }
-        g_ambientSync.TrySubmitSpawnsOnMatchingProgram(base, now, cachedPedTaskId);
+        if (!g_charStudio.IsActive() &&
+            g_pendingMorph.phase == PlayerMorphPhase::None &&
+            !g_activeSpawn.active &&
+            !g_remotePeers.HasPendingAsyncWork()) {
+            g_ambientSync.TrySubmitSpawnsOnMatchingProgram(base, now, cachedPedTaskId);
+        }
         if (!fastLogs.empty()) {
             std::unique_lock<std::mutex> lock(g_stateMutex, std::try_to_lock);
             if (lock.owns_lock()) {
@@ -1776,12 +1794,6 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
         if (pDens < 0.999f || pDens > 1.001f) {
             scarlett::abi::SetPedDensityMultiplierThisFrame(base, pDens);
             scarlett::abi::SetScenarioPedDensityMultiplierThisFrame(base, pDens);
-        }
-        const bool wantRoadOff = (tDens <= 0.01f);
-        if (wantRoadOff && !g_roadPopDisabled.exchange(true)) {
-            scarlett::abi::DisableAmbientRoadPopulation(base, true, pDens <= 0.01f);
-        } else if (!wantRoadOff && g_roadPopDisabled.exchange(false)) {
-            scarlett::abi::EnableAmbientRoadPopulation(base);
         }
         const bool wantCops = g_randomCopsEnabled.load() && !g_neverWanted.load();
         if (wantCops != g_lastRandomCopsApplied.load() || (now - g_lastCopsApplyMs.load() >= 2000ULL)) {
@@ -1907,9 +1919,9 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
             std::lock_guard<std::mutex> lock(g_stateMutex);
             srvName = g_cachedServerName;
         }
-        std::string connectedPrefix = scarlett::i18n::Tr("ScarlettNet v2.22.0 connected", "ScarlettNet v2.22.0 conectado");
+        std::string connectedPrefix = scarlett::i18n::Tr("ScarlettNet v2.22.1 connected", "ScarlettNet v2.22.1 conectado");
         g_nametagOverlay.ShowToast(
-            srvName.empty() ? connectedPrefix : ("ScarlettNet v2.22.0 -> " + srvName),
+            srvName.empty() ? connectedPrefix : ("ScarlettNet v2.22.1 -> " + srvName),
             4500);
         g_nametagOverlay.PushEvent(
             scarlett::ui::EventKind::Info,
@@ -1925,9 +1937,9 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
     scarlett::abi::NativeHandle ped = scarlett::abi::GetLocalPlayerPed(base);
     if (!ped.IsValid()) return;
 
-    if (g_godMode.load() && ped.lo != g_lastGodPedLo) {
+    if (g_godMode.load() && ped != g_lastGodPed) {
         scarlett::abi::SetEntityInvincible(base, ped, true);
-        g_lastGodPedLo = ped.lo;
+        g_lastGodPed = ped;
     }
 
     if (g_pendingCashRestore.exchange(false)) {
@@ -2236,23 +2248,37 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
 
         uint32_t nextRestoreItem = 0;
         bool applyFinishFx = false;
+        bool skipQueueForMorph = false;
         float rDirt = 0.0f, rWet = 0.0f;
         {
             std::lock_guard<std::mutex> lock(g_stateMutex);
             if (!g_localAppearance.restoreQueue.empty() && g_pendingMorph.phase == PlayerMorphPhase::None && now >= g_localAppearance.nextRestoreMs) {
-                nextRestoreItem = g_localAppearance.restoreQueue.front();
-                g_localAppearance.restoreQueue.erase(g_localAppearance.restoreQueue.begin());
-                g_localAppearance.nextRestoreMs = now + 110;
-                if (g_localAppearance.restoreQueue.empty()) {
-                    applyFinishFx = true;
-                    rDirt = g_localAppearance.dirt;
-                    rWet = g_localAppearance.wetness;
+                if (!g_overrideCharacterModel.empty()) {
+                    g_localAppearance.restoreQueue.clear();
+                    skipQueueForMorph = true;
+                } else {
+                    nextRestoreItem = g_localAppearance.restoreQueue.front();
+                    g_localAppearance.restoreQueue.erase(g_localAppearance.restoreQueue.begin());
+                    g_localAppearance.nextRestoreMs = now + 450;
+                    if (g_localAppearance.restoreQueue.empty()) {
+                        applyFinishFx = true;
+                        rDirt = g_localAppearance.dirt;
+                        rWet = g_localAppearance.wetness;
+                    }
                 }
             }
         }
+        (void)skipQueueForMorph;
         if (nextRestoreItem != 0) {
+            uint32_t curChar = scarlett::abi::GetPlayerCharacterHash(base);
+            bool isProtag = (curChar == 0x072B3FF4U || curChar == 0xD058819FU);
             int st = 0; uint32_t rc = 0;
-            EquipLiveItemOrFallback(base, ped, nextRestoreItem, st, rc);
+            bool ok = EquipLiveItemOrFallback(base, ped, nextRestoreItem, st, rc, !isProtag);
+            char qLog[160];
+            std::snprintf(qLog, sizeof(qLog),
+                "[wardrobe] queue item=0x%08X char=0x%08X ok=%d step=%d fillRc=0x%X",
+                nextRestoreItem, curChar, ok ? 1 : 0, st, rc);
+            tickLogs.push_back(qLog);
         }
         if (applyFinishFx) {
             scarlett::abi::SetOutfitDirtLevel(base, ped, rDirt);
@@ -2426,7 +2452,8 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
 
                 int dressStep = 0;
                 uint32_t fillRc = 0;
-                bool ok = EquipLiveItemOrFallback(base, ped, itemHash, dressStep, fillRc);
+                bool isProtag = (curChar == 0x072B3FF4U || curChar == 0xD058819FU);
+                bool ok = EquipLiveItemOrFallback(base, ped, itemHash, dressStep, fillRc, !isProtag);
                 char logBuf[224];
                 std::snprintf(
                     logBuf,
@@ -2576,6 +2603,7 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
             scarlett::abi::GetPlayerCharacterHash(base) == 0xD058819FU,
             0);
         if (g_charStudio.ConsumeWorldRestoreFlag()) {
+            g_ambientSync.SetGracePeriod(now + 5000ULL);
             std::lock_guard<std::mutex> lock(g_stateMutex);
             if (g_lastServerEnv.dirty) g_pendingEnv = g_lastServerEnv;
         }
@@ -2649,6 +2677,12 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
     std::vector<scarlett::abi::NativeHandle> excludedAmbient;
     g_remotePeers.CollectActiveEntityHandles(excludedAmbient);
     excludedAmbient.insert(excludedAmbient.end(), g_spawnedVehicles.begin(), g_spawnedVehicles.end());
+    if (g_originalProtagonistPed.IsValid()) excludedAmbient.push_back(g_originalProtagonistPed);
+    for (const auto& tp : g_morphedTempPeds) {
+        if (tp.IsValid()) excludedAmbient.push_back(tp);
+    }
+    scarlett::abi::NativeHandle partnerEx = scarlett::abi::GetPartnerPed(base);
+    if (partnerEx.IsValid()) excludedAmbient.push_back(partnerEx);
     std::vector<std::string> outAmbUdp;
     g_ambientSync.SlowTick(
         base, ped, localVehicle, pos, localWeapon, selfIdCopy, now,
@@ -3657,7 +3691,7 @@ DWORD WINAPI WorkerThread(LPVOID) {
     std::wstring modDir = ResolveModsDirectory();
     scarlett::input::Install();
     g_voiceEngine.Start();
-    LogLine(modDir, "ScarlettNet.asi v2.22.0 loaded (Character Studio + Full PedCatalog + AOB 7/7 + ScarlettVoice + ScarlettSync)");
+    LogLine(modDir, "ScarlettNet.asi v2.22.1 loaded (Character Studio + Full PedCatalog + AOB 7/7 + ScarlettVoice + ScarlettSync)");
     {
         std::string selfCheckDetail;
         SelfCheckSyncWire(selfCheckDetail);
@@ -3753,20 +3787,23 @@ DWORD WINAPI WorkerThread(LPVOID) {
             }
         }
 
-        std::vector<std::string> peerLogs;
-        g_remotePeers.DrainLogs(peerLogs);
-        g_nametagOverlay.DrainLogs(peerLogs);
-        g_voiceEngine.DrainLogs(peerLogs);
-        {
-            std::lock_guard<std::mutex> lock(g_stateMutex);
-            if (!g_pendingTickLogs.empty()) {
-                peerLogs.insert(peerLogs.end(), g_pendingTickLogs.begin(), g_pendingTickLogs.end());
-                g_pendingTickLogs.clear();
+        auto drainAllLogs = [&]() {
+            std::vector<std::string> drained;
+            g_remotePeers.DrainLogs(drained);
+            g_nametagOverlay.DrainLogs(drained);
+            g_voiceEngine.DrainLogs(drained);
+            {
+                std::lock_guard<std::mutex> lock(g_stateMutex);
+                if (!g_pendingTickLogs.empty()) {
+                    drained.insert(drained.end(), g_pendingTickLogs.begin(), g_pendingTickLogs.end());
+                    g_pendingTickLogs.clear();
+                }
             }
-        }
-        for (const std::string& line : peerLogs) {
-            LogLine(modDir, line);
-        }
+            for (const std::string& line : drained) {
+                LogLine(modDir, line);
+            }
+        };
+        drainAllLogs();
 
         SessionConfig cfg{};
         if (LoadSessionConfig(modDir, cfg)) {
@@ -3885,7 +3922,7 @@ DWORD WINAPI WorkerThread(LPVOID) {
                         std::lock_guard<std::mutex> lock(g_stateMutex);
                         g_worldSpawn.x = static_cast<float>(ExtractJsonDouble(wSpawnJson, "x", 1124.5));
                         g_worldSpawn.y = static_cast<float>(ExtractJsonDouble(wSpawnJson, "y", -1480.2));
-                        g_worldSpawn.z = static_cast<float>(ExtractJsonDouble(wSpawnJson, "z", 12.4));
+                        g_worldSpawn.z = static_cast<float>(ExtractJsonDouble(wSpawnJson, "z", 4.2));
                         g_worldSpawn.headingRad = static_cast<float>(ExtractJsonDouble(wSpawnJson, "heading", 0.0));
                     }
                     if (!appJson.empty()) {
@@ -4146,6 +4183,7 @@ DWORD WINAPI WorkerThread(LPVOID) {
                 }
             }
             ++tick;
+            drainAllLogs();
         } else {
             g_hasUdpCfg.store(false);
             g_godMode.store(false);
@@ -4176,7 +4214,7 @@ DWORD WINAPI WorkerThread(LPVOID) {
     g_voiceEngine.Stop();
     g_nametagOverlay.Stop();
     g_tickHook.Uninstall();
-    LogLine(modDir, "ScarlettNet.asi v2.22.0 unloaded cleanly.");
+    LogLine(modDir, "ScarlettNet.asi v2.22.1 unloaded cleanly.");
     return 0;
 }
 

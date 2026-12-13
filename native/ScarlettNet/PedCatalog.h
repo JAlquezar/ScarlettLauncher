@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Clean-room full game ped model catalog for ScarlettNet.asi v2.22.0.
+// Clean-room full game ped model catalog for ScarlettNet.asi v2.22.1.
 // Factual Build 1.0.2.1 ped model names derived from MIT-licensed ACDevkit/Kerosene (data/peds.txt);
 // verified live in-game via STREAMING::IS_MODEL_IN_CDIMAGE + STREAMING::IS_MODEL_A_PED.
 #pragma once

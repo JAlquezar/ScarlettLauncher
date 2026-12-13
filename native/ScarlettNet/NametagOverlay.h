@@ -1488,14 +1488,15 @@ private:
         HWND fg = GetForegroundWindow();
         DWORD fgPid = 0;
         if (fg) GetWindowThreadProcessId(fg, &fgPid);
+        bool gameVisible = (search.best != nullptr) && IsWindowVisible(search.best) && !IsIconic(search.best);
         bool inOurProc = (fg != nullptr) && (fg == search.best || fg == chatHwnd_ || fg == chatEdit_ || fgPid == GetCurrentProcessId());
-        bool gameActive = (search.best != nullptr) && inOurProc;
+        bool gameActive = gameVisible && inOurProc;
 
         if (chatOpen_ && (!gameActive || (fg != chatHwnd_ && fg != chatEdit_))) {
             CloseChatInput();
         }
 
-        if (!search.best || !gameActive || IsIconic(search.best)) {
+        if (!gameVisible) {
             if (chatOpen_) CloseChatInput();
             if (charMenuOpen_) { charMenuOpen_ = false; charMenuOpenAtomic_.store(false); }
             if (shopMenuOpen_) { shopMenuOpen_ = false; shopMenuOpenAtomic_.store(false); }
@@ -1504,11 +1505,25 @@ private:
             scarlett::input::UpdateLarpTrainerHold(false);
             if (IsWindowVisible(hwnd_)) ShowWindow(hwnd_, SW_HIDE);
             wasBlank_ = true;
+            lastWasTopmost_ = false;
             prevChatTrig_ = false;
             prevCharTrig_ = false;
             prevShopTrig_ = false;
             prevPadMask_ = 0;
             return;
+        }
+
+        if (!gameActive) {
+            if (chatOpen_) CloseChatInput();
+            if (shopMenuOpen_) { shopMenuOpen_ = false; shopMenuOpenAtomic_.store(false); }
+            if (charMenuOpen_ && !studioReqSnap) { charMenuOpen_ = false; charMenuOpenAtomic_.store(false); }
+            scoreboardOpenAtomic_.store(false);
+            scarlett::input::SetCaptureActive(false);
+            scarlett::input::UpdateLarpTrainerHold(false);
+            prevChatTrig_ = false;
+            prevCharTrig_ = false;
+            prevShopTrig_ = false;
+            prevPadMask_ = 0;
         }
 
         if (search.best != ownerHwnd_) {
@@ -1542,37 +1557,39 @@ private:
 
         bool ctrlAltDown = ((scarlett::input::RawGetAsyncKeyState(VK_CONTROL) & 0x8000) != 0) ||
                            ((scarlett::input::RawGetAsyncKeyState(VK_MENU) & 0x8000) != 0);
-        uint32_t padMask = (ready && (fg == search.best)) ? padReader_.PollMask() : 0;
+        uint32_t padMask = (ready && gameActive && (fg == search.best)) ? padReader_.PollMask() : 0;
 
-        bool keyChatDown = !ctrlAltDown && bindsSnap.vkChat > 0 && ((scarlett::input::RawGetAsyncKeyState(bindsSnap.vkChat) & 0x8000) != 0);
-        bool padChatDown = bindsSnap.padChat != 0 && ((padMask & bindsSnap.padChat) == bindsSnap.padChat);
-        bool chatTrig = (keyChatDown || padChatDown);
-        if (ready && !studioReqSnap && !chatOpen_ && !charMenuOpen_ && !shopMenuOpen_ && chatTrig && !prevChatTrig_ && fg == search.best) {
-            OpenChatInput(search.best, origin, w, h);
+        if (gameActive) {
+            bool keyChatDown = !ctrlAltDown && bindsSnap.vkChat > 0 && ((scarlett::input::RawGetAsyncKeyState(bindsSnap.vkChat) & 0x8000) != 0);
+            bool padChatDown = bindsSnap.padChat != 0 && ((padMask & bindsSnap.padChat) == bindsSnap.padChat);
+            bool chatTrig = (keyChatDown || padChatDown);
+            if (ready && !studioReqSnap && !chatOpen_ && !charMenuOpen_ && !shopMenuOpen_ && chatTrig && !prevChatTrig_ && fg == search.best) {
+                OpenChatInput(search.best, origin, w, h);
+            }
+            prevChatTrig_ = chatTrig;
+
+            bool keyCharDown = !ctrlAltDown && bindsSnap.vkCharacter > 0 && ((scarlett::input::RawGetAsyncKeyState(bindsSnap.vkCharacter) & 0x8000) != 0);
+            bool padCharDown = bindsSnap.padCharacter != 0 && ((padMask & bindsSnap.padCharacter) == bindsSnap.padCharacter);
+            bool charTrig = (keyCharDown || padCharDown);
+            if (ready && !studioInitSnap && !chatOpen_ && charTrig && !prevCharTrig_ && fg == search.best) {
+                if (shopMenuOpen_) { shopMenuOpen_ = false; shopMenuOpenAtomic_.store(false); }
+                charMenuOpen_ = !charMenuOpen_;
+                charMenuOpenAtomic_.store(charMenuOpen_);
+            }
+            prevCharTrig_ = charTrig;
+
+            bool keyShopDown = !ctrlAltDown && bindsSnap.vkShop > 0 && ((scarlett::input::RawGetAsyncKeyState(bindsSnap.vkShop) & 0x8000) != 0);
+            bool padShopDown = bindsSnap.padShop != 0 && ((padMask & bindsSnap.padShop) == bindsSnap.padShop);
+            bool shopTrig = (keyShopDown || padShopDown);
+            if (ready && !studioReqSnap && !chatOpen_ && shopTrig && !prevShopTrig_ && fg == search.best) {
+                if (charMenuOpen_) { charMenuOpen_ = false; charMenuOpenAtomic_.store(false); }
+                shopMenuOpen_ = !shopMenuOpen_;
+                shopMenuOpenAtomic_.store(shopMenuOpen_);
+            }
+            prevShopTrig_ = shopTrig;
         }
-        prevChatTrig_ = chatTrig;
 
-        bool keyCharDown = !ctrlAltDown && bindsSnap.vkCharacter > 0 && ((scarlett::input::RawGetAsyncKeyState(bindsSnap.vkCharacter) & 0x8000) != 0);
-        bool padCharDown = bindsSnap.padCharacter != 0 && ((padMask & bindsSnap.padCharacter) == bindsSnap.padCharacter);
-        bool charTrig = (keyCharDown || padCharDown);
-        if (ready && !studioInitSnap && !chatOpen_ && charTrig && !prevCharTrig_ && fg == search.best) {
-            if (shopMenuOpen_) { shopMenuOpen_ = false; shopMenuOpenAtomic_.store(false); }
-            charMenuOpen_ = !charMenuOpen_;
-            charMenuOpenAtomic_.store(charMenuOpen_);
-        }
-        prevCharTrig_ = charTrig;
-
-        bool keyShopDown = !ctrlAltDown && bindsSnap.vkShop > 0 && ((scarlett::input::RawGetAsyncKeyState(bindsSnap.vkShop) & 0x8000) != 0);
-        bool padShopDown = bindsSnap.padShop != 0 && ((padMask & bindsSnap.padShop) == bindsSnap.padShop);
-        bool shopTrig = (keyShopDown || padShopDown);
-        if (ready && !studioReqSnap && !chatOpen_ && shopTrig && !prevShopTrig_ && fg == search.best) {
-            if (charMenuOpen_) { charMenuOpen_ = false; charMenuOpenAtomic_.store(false); }
-            shopMenuOpen_ = !shopMenuOpen_;
-            shopMenuOpenAtomic_.store(shopMenuOpen_);
-        }
-        prevShopTrig_ = shopTrig;
-
-        if ((charMenuOpen_ || shopMenuOpen_) && ready && fg == search.best) {
+        if ((charMenuOpen_ || shopMenuOpen_) && ready && gameActive && fg == search.best) {
             bool upKey = (scarlett::input::RawGetAsyncKeyState(VK_UP) & 0x8000) != 0;
             bool downKey = (scarlett::input::RawGetAsyncKeyState(VK_DOWN) & 0x8000) != 0;
             bool leftKey = (scarlett::input::RawGetAsyncKeyState(VK_LEFT) & 0x8000) != 0;
@@ -1693,10 +1710,10 @@ private:
 
         bool keySbDown = !ctrlAltDown && bindsSnap.vkScoreboard > 0 && ((scarlett::input::RawGetAsyncKeyState(bindsSnap.vkScoreboard) & 0x8000) != 0);
         bool padSbDown = bindsSnap.padScoreboard != 0 && ((padMask & bindsSnap.padScoreboard) == bindsSnap.padScoreboard);
-        bool showScoreboard = ready && !chatOpen_ && !charMenuOpen_ && !shopMenuOpen_ && (fg == search.best) && (keySbDown || padSbDown);
+        bool showScoreboard = ready && gameActive && !chatOpen_ && !charMenuOpen_ && !shopMenuOpen_ && (fg == search.best) && (keySbDown || padSbDown);
         scoreboardOpenAtomic_.store(showScoreboard);
 
-        bool anyCapture = ready && (chatOpen_ || charMenuOpen_ || shopMenuOpen_ || showScoreboard);
+        bool anyCapture = ready && gameActive && (chatOpen_ || charMenuOpen_ || shopMenuOpen_ || showScoreboard);
         scarlett::input::SetCaptureActive(anyCapture);
         scarlett::input::UpdateLarpTrainerHold(anyCapture);
 
@@ -1753,13 +1770,29 @@ private:
         DWORD ulwErr = ulwOk ? 0 : GetLastError();
         ReleaseDC(nullptr, screenDc);
         if (!nothingToShow) {
-            if (GetWindow(search.best, GW_HWNDPREV) != hwnd_ ||
-                origin.x != lastOriginX_ || origin.y != lastOriginY_ || w != lastW_ || h != lastH_) {
-                SetWindowPos(hwnd_, HWND_TOPMOST, origin.x, origin.y, w, h, SWP_NOACTIVATE | SWP_SHOWWINDOW);
-                lastOriginX_ = origin.x;
-                lastOriginY_ = origin.y;
-                lastW_ = w;
-                lastH_ = h;
+            bool rectChanged = (origin.x != lastOriginX_ || origin.y != lastOriginY_ || w != lastW_ || h != lastH_);
+            if (gameActive) {
+                if (!lastWasTopmost_ || GetWindow(search.best, GW_HWNDPREV) != hwnd_ || rectChanged) {
+                    SetWindowPos(hwnd_, HWND_TOPMOST, origin.x, origin.y, w, h, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+                    lastWasTopmost_ = true;
+                    lastOriginX_ = origin.x;
+                    lastOriginY_ = origin.y;
+                    lastW_ = w;
+                    lastH_ = h;
+                }
+            } else {
+                if (lastWasTopmost_) {
+                    SetWindowPos(hwnd_, HWND_NOTOPMOST, origin.x, origin.y, w, h, SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE);
+                    lastWasTopmost_ = false;
+                }
+                HWND aboveGame = GetWindow(search.best, GW_HWNDPREV);
+                if (aboveGame != hwnd_ || rectChanged) {
+                    SetWindowPos(hwnd_, aboveGame ? aboveGame : HWND_TOP, origin.x, origin.y, w, h, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+                    lastOriginX_ = origin.x;
+                    lastOriginY_ = origin.y;
+                    lastW_ = w;
+                    lastH_ = h;
+                }
             }
         }
 
@@ -1803,7 +1836,7 @@ private:
         RegisterClassExW(&wc);
 
         hwnd_ = CreateWindowExW(
-            WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW,
+            WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW,
             kWndClass, L"ScarlettNametags", WS_POPUP,
             0, 0, 1, 1, nullptr, nullptr, hInst, nullptr);
 
@@ -2023,6 +2056,7 @@ private:
     std::vector<VerifiedPedEntry> verifiedPeds_;
     uint32_t prevPadMask_ = 0;
     bool wasBlank_ = true;
+    bool lastWasTopmost_ = false;
     int lastOriginX_ = 0;
     int lastOriginY_ = 0;
     int lastW_ = 0;
