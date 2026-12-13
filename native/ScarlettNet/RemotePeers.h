@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Clean-room 3D remote peer ped lifecycle manager for ScarlettNet.asi v2.17.0.
+// Clean-room 3D remote peer ped lifecycle manager for ScarlettNet.asi v2.19.0.
 #pragma once
 
 #include "GameAbi.h"
@@ -164,6 +164,19 @@ struct RemotePeer {
     bool appliedHighbeams = false;
     bool appliedSiren = false;
     ULONGLONG lastVehStateApplyMs = 0;
+
+    // ScarlettSync Phase 4 (v2.19.0): remote vehicle damage, tyres, doors & windows sync.
+    int32_t dmgEngHp = 1000;
+    int32_t dmgBodyHp = 1000;
+    uint8_t dmgTyreMask = 0;
+    uint8_t dmgDoorMask = 0;
+    uint8_t dmgWinMask = 0;
+    bool hasVehDamage = false;
+    int32_t appliedEngHp = 1000;
+    int32_t appliedBodyHp = 1000;
+    uint8_t appliedTyreMask = 0;
+    uint8_t appliedDoorMask = 0;
+    uint8_t appliedWinMask = 0;
 };
 
 struct PeerSyncSample {
@@ -377,6 +390,53 @@ public:
         return bestAny;
     }
 
+    int32_t GetAccompliceWantedLevel(
+        const scarlett::abi::Vec3& localPos,
+        uint32_t localVehNetId,
+        std::string& outSourceName,
+        bool& outSharedVehicle) {
+        std::lock_guard<std::mutex> lock(mu_);
+        int32_t bestNonBot = 0;
+        std::string bestNonBotName;
+        bool bestNonBotSameVeh = false;
+        int32_t bestAny = 0;
+        std::string bestAnyName;
+        bool bestAnySameVeh = false;
+
+        for (const auto& kv : peers_) {
+            const RemotePeer& p = kv.second;
+            if (p.wantedLevel <= 0) continue;
+
+            const bool sameVeh = (localVehNetId != 0 && p.vehNetId == localVehNetId && p.seat >= 0);
+            const float dx = p.targetX - localPos.x;
+            const float dy = p.targetY - localPos.y;
+            const float dz = p.targetZ - localPos.z;
+            const float dist = std::sqrt(dx * dx + dy * dy + dz * dz);
+            const bool isBot = IsBotId(kv.first);
+            const float maxRange = isBot ? 35.0f : 60.0f;
+            if (!sameVeh && dist > maxRange) continue;
+
+            if (!isBot && p.wantedLevel > bestNonBot) {
+                bestNonBot = p.wantedLevel;
+                bestNonBotName = p.displayName;
+                bestNonBotSameVeh = sameVeh;
+            }
+            if (p.wantedLevel > bestAny) {
+                bestAny = p.wantedLevel;
+                bestAnyName = p.displayName;
+                bestAnySameVeh = sameVeh;
+            }
+        }
+        if (bestNonBot > 0) {
+            outSourceName = bestNonBotName;
+            outSharedVehicle = bestNonBotSameVeh;
+            return bestNonBot;
+        }
+        outSourceName = bestAnyName;
+        outSharedVehicle = bestAnySameVeh;
+        return bestAny;
+    }
+
     bool HasPendingAsyncWork() {
         std::lock_guard<std::mutex> lock(mu_);
         for (const auto& kv : peers_) {
@@ -398,6 +458,36 @@ public:
 
     bool HasPendingSpawns() {
         return HasPendingAsyncWork();
+    }
+
+    void OnVehicleDamagePacket(
+        const std::string& peerId,
+        uint32_t vehNetId,
+        int32_t engHp,
+        int32_t bodyHp,
+        uint8_t tyreMask,
+        uint8_t doorMask,
+        uint8_t winMask) {
+        if (peerId.empty()) return;
+        std::lock_guard<std::mutex> lock(mu_);
+        auto it = peers_.find(peerId);
+        if (it == peers_.end()) return;
+        RemotePeer& p = it->second;
+        if (vehNetId != 0 && p.vehNetId != 0 && vehNetId != p.vehNetId) return;
+        p.dmgEngHp = engHp;
+        p.dmgBodyHp = bodyHp;
+        p.dmgTyreMask = tyreMask;
+        p.dmgDoorMask = doorMask;
+        p.dmgWinMask = winMask;
+        p.hasVehDamage = true;
+    }
+
+    void CollectActiveEntityHandles(std::vector<scarlett::abi::NativeHandle>& outHandles) const {
+        std::lock_guard<std::mutex> lock(mu_);
+        for (const auto& kv : peers_) {
+            if (kv.second.ped.IsValid()) outHandles.push_back(kv.second.ped);
+            if (kv.second.vehicle.IsValid()) outHandles.push_back(kv.second.vehicle);
+        }
     }
 
     void TrySubmitPendingSpawnsOnMatchingProgram(
@@ -1136,6 +1226,56 @@ private:
             peer.renderSteer += (targetSteer - peer.renderSteer) * steerAlpha;
             scarlett::abi::SetVehicleSteerBias(base, peer.vehicle, peer.renderSteer);
 
+            // 2b. Phase 4 vehicle damage / tyres / doors / windows sync (applied on delta).
+            if (peer.hasVehDamage) {
+                if (peer.dmgEngHp >= 990 && peer.dmgBodyHp >= 990 && peer.dmgTyreMask == 0 &&
+                    (peer.appliedEngHp < 900 || peer.appliedTyreMask != 0 || peer.appliedDoorMask != 0)) {
+                    scarlett::abi::SetVehicleFixed(base, peer.vehicle);
+                    peer.appliedEngHp = 1000;
+                    peer.appliedBodyHp = 1000;
+                    peer.appliedTyreMask = 0;
+                    peer.appliedDoorMask = 0;
+                    peer.appliedWinMask = 0;
+                } else {
+                    if (std::abs(peer.appliedEngHp - peer.dmgEngHp) > 25) {
+                        scarlett::abi::SetVehicleEngineHealth(base, peer.vehicle, static_cast<float>(peer.dmgEngHp));
+                        peer.appliedEngHp = peer.dmgEngHp;
+                    }
+                    if (std::abs(peer.appliedBodyHp - peer.dmgBodyHp) > 25) {
+                        scarlett::abi::SetVehicleBodyHealth(base, peer.vehicle, static_cast<float>(peer.dmgBodyHp));
+                        peer.appliedBodyHp = peer.dmgBodyHp;
+                    }
+                    if (peer.appliedTyreMask != peer.dmgTyreMask) {
+                        for (int32_t w = 0; w < 6; ++w) {
+                            uint8_t bit = static_cast<uint8_t>(1u << w);
+                            bool wantB = (peer.dmgTyreMask & bit) != 0;
+                            bool hadB = (peer.appliedTyreMask & bit) != 0;
+                            if (wantB && !hadB) scarlett::abi::SetVehicleTyreBurst(base, peer.vehicle, w, true, 1000.0f);
+                            else if (!wantB && hadB) scarlett::abi::SetVehicleTyreFixed(base, peer.vehicle, w);
+                        }
+                        peer.appliedTyreMask = peer.dmgTyreMask;
+                    }
+                    if (peer.appliedDoorMask != peer.dmgDoorMask) {
+                        for (int32_t d = 0; d < 6; ++d) {
+                            uint8_t bit = static_cast<uint8_t>(1u << d);
+                            if ((peer.dmgDoorMask & bit) != 0 && (peer.appliedDoorMask & bit) == 0) {
+                                scarlett::abi::SetVehicleDoorBroken(base, peer.vehicle, d, false);
+                            }
+                        }
+                        peer.appliedDoorMask = peer.dmgDoorMask;
+                    }
+                    if (peer.appliedWinMask != peer.dmgWinMask) {
+                        for (int32_t w = 0; w < 6; ++w) {
+                            uint8_t bit = static_cast<uint8_t>(1u << w);
+                            if ((peer.dmgWinMask & bit) != 0 && (peer.appliedWinMask & bit) == 0) {
+                                scarlett::abi::SmashVehicleWindow(base, peer.vehicle, w);
+                            }
+                        }
+                        peer.appliedWinMask = peer.dmgWinMask;
+                    }
+                }
+            }
+
             // 3. Physics-assisted position + wheel spin + angular velocity servo.
             float age = (nowMs >= peer.lastPacketMs)
                 ? (std::max)(0.0f, (std::min)(0.16f, static_cast<float>(nowMs - peer.lastPacketMs) / 1000.0f))
@@ -1565,6 +1705,11 @@ private:
         peer.appliedHighbeams = false;
         peer.appliedSiren = false;
         peer.lastVehStateApplyMs = 0;
+        peer.appliedEngHp = 1000;
+        peer.appliedBodyHp = 1000;
+        peer.appliedTyreMask = 0;
+        peer.appliedDoorMask = 0;
+        peer.appliedWinMask = 0;
         char okBuf[240];
         std::snprintf(
             okBuf,
@@ -2331,7 +2476,7 @@ private:
         }
     }
 
-    std::mutex mu_;
+    mutable std::mutex mu_;
     std::map<std::string, RemotePeer> peers_;
     std::vector<std::string> pendingLogs_;
     std::vector<PeerEvent> pendingEvents_;

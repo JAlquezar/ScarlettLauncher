@@ -1,0 +1,1355 @@
+// SPDX-License-Identifier: Apache-2.0
+// Clean-room ScarlettSync Phase 3 & 4 manager:
+// Area Host traffic/ped/police replication, alpha fades, ownership hand-off, and mutual damage.
+#pragma once
+
+#include "GameAbi.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <deque>
+#include <mutex>
+#include <string>
+#include <unordered_map>
+#include <unordered_set>
+#include <vector>
+
+namespace scarlett::ambient {
+
+constexpr float kTwoPi = 6.28318530718f;
+constexpr float kPi = 3.14159265359f;
+constexpr ULONGLONG kFadeDurationMs = 400ULL;
+constexpr ULONGLONG kStaleDespawnMs = 2500ULL;
+
+inline float WrapRad(float a) {
+    if (!std::isfinite(a)) return 0.0f;
+    while (a > kPi) a -= kTwoPi;
+    while (a < -kPi) a += kTwoPi;
+    return a;
+}
+
+inline bool ContainsHandle(const std::vector<scarlett::abi::NativeHandle>& list, const scarlett::abi::NativeHandle& h) {
+    if (!h.IsValid()) return false;
+    for (const auto& item : list) {
+        if (item == h) return true;
+    }
+    return false;
+}
+
+struct AmbVehSnapshot {
+    uint32_t ambId = 0;
+    uint64_t model64 = 0;
+    float x = 0.0f;
+    float y = 0.0f;
+    float z = 0.0f;
+    float hdg = 0.0f;
+    float vx = 0.0f;
+    float vy = 0.0f;
+    float vz = 0.0f;
+    float pitch = 0.0f;
+    float roll = 0.0f;
+    uint32_t flags = 0; // bit0=engineOn, bit1=sirenOn, bit2=hasDriver, bit3=dead
+    int32_t engHp = 1000;
+    int32_t bodyHp = 1000;
+    uint8_t tyreMask = 0;
+    ULONGLONG rxMs = 0;
+};
+
+struct AmbPedSnapshot {
+    uint32_t ambId = 0;
+    uint64_t model64 = 0;
+    float x = 0.0f;
+    float y = 0.0f;
+    float z = 0.0f;
+    float hdg = 0.0f;
+    float vx = 0.0f;
+    float vy = 0.0f;
+    float vz = 0.0f;
+    int32_t hp = 200;
+    uint32_t flags = 0; // bit0=dead, bit1=inVehicle, bit2=cop, bit3=shooting
+    uint32_t vehAmbId = 0;
+    ULONGLONG rxMs = 0;
+};
+
+struct IncomingAmbHit {
+    std::string attackerId;
+    char kind = 'P'; // 'P' or 'V'
+    uint32_t ambId = 0;
+    int32_t dmg = 0;
+    uint32_t weaponOrPart = 0;
+    uint32_t extraMask = 0;
+};
+
+struct HostTrackedVeh {
+    uint32_t ambId = 0;
+    scarlett::abi::NativeHandle handle{};
+    uint64_t model64 = 0;
+    ULONGLONG lastSeenMs = 0;
+};
+
+struct HostTrackedPed {
+    uint32_t ambId = 0;
+    scarlett::abi::NativeHandle handle{};
+    uint64_t model64 = 0;
+    ULONGLONG lastSeenMs = 0;
+};
+
+struct FollowerVehClone {
+    AmbVehSnapshot target{};
+    scarlett::abi::NativeHandle handle{};
+    ULONGLONG spawnMs = 0;
+    ULONGLONG fadeOutStartMs = 0;
+    bool fadeInComplete = false;
+    bool fadingOut = false;
+    bool hasRender = false;
+    bool appliedEngineOn = false;
+    bool appliedSirenOn = false;
+    int32_t appliedEngHp = 1000;
+    int32_t appliedBodyHp = 1000;
+    uint8_t appliedTyreMask = 0;
+    int32_t probeEngHp = 1000;
+    uint8_t probeTyreMask = 0;
+    ULONGLONG lastDamageProbeMs = 0;
+};
+
+struct FollowerPedClone {
+    AmbPedSnapshot target{};
+    scarlett::abi::NativeHandle handle{};
+    ULONGLONG spawnMs = 0;
+    ULONGLONG fadeOutStartMs = 0;
+    bool fadeInComplete = false;
+    bool fadingOut = false;
+    bool seatedInVeh = false;
+    uint32_t seatedVehAmbId = 0;
+    bool deadApplied = false;
+    int32_t lastObservedHp = 200;
+    ULONGLONG lastGaitMs = 0;
+    ULONGLONG lastDamageProbeMs = 0;
+};
+
+struct PendingAmbSpawn {
+    bool active = false;
+    bool isVehicle = false;
+    uint32_t ambId = 0;
+    uint64_t model64 = 0;
+    float x = 0.0f;
+    float y = 0.0f;
+    float z = 0.0f;
+    float hdg = 0.0f;
+    uint64_t taskPtr = 0;
+    ULONGLONG startedMs = 0;
+};
+
+struct FadingCleanupEntity {
+    scarlett::abi::NativeHandle handle{};
+    bool isVehicle = false;
+    ULONGLONG startMs = 0;
+};
+
+class AmbientSyncManager {
+public:
+    static constexpr size_t kMaxTrackedVehs = 18;
+    static constexpr size_t kMaxTrackedPeds = 16;
+    static constexpr size_t kMaxFadingCleanup = 24;
+
+    void SetSharedEnabled(bool enabled) {
+        std::lock_guard<std::mutex> lock(mu_);
+        if (sharedEnabled_ != enabled) {
+            sharedEnabled_ = enabled;
+            if (!enabled) {
+                BeginFadeOutAllFollowerUnlocked(GetTickCount64());
+            }
+        }
+    }
+
+    void OnAreaHostPacket(
+        bool isHost,
+        const std::string& hostId,
+        int followerCount,
+        int epoch,
+        ULONGLONG nowMs,
+        std::vector<std::string>& outLogs) {
+        std::lock_guard<std::mutex> lock(mu_);
+        bool roleChanged = (isHost_ != isHost) || (hostId_ != hostId);
+        if (roleChanged || !hasRoleYet_) {
+            hasRoleYet_ = true;
+            char logBuf[192];
+            if (isHost) {
+                std::snprintf(logBuf, sizeof(logBuf),
+                    "Area Host role -> HOST (followers=%d, epoch=%d)", followerCount, epoch);
+            } else {
+                std::snprintf(logBuf, sizeof(logBuf),
+                    "Area Host role -> FOLLOWER of %s (epoch=%d)", hostId.c_str(), epoch);
+            }
+            outLogs.push_back(logBuf);
+            if (isHost || hostId.empty()) {
+                BeginFadeOutAllFollowerUnlocked(nowMs);
+            }
+        }
+        isHost_ = isHost;
+        hostId_ = hostId;
+        followerCount_ = followerCount;
+        epoch_ = epoch;
+        lastAreaHostMs_ = nowMs;
+    }
+
+    bool ShouldSuppressLocalAmbient(ULONGLONG nowMs) const {
+        std::lock_guard<std::mutex> lock(mu_);
+        return sharedEnabled_ && !isHost_ && !hostId_.empty() &&
+               nowMs >= lastAreaHostMs_ && (nowMs - lastAreaHostMs_) < 5000ULL;
+    }
+
+    bool HasPendingSpawns() const {
+        std::lock_guard<std::mutex> lock(mu_);
+        if (!sharedEnabled_ || isHost_ || hostId_.empty()) return false;
+        if (!vehSpawn_.active && followerVehs_.size() < kMaxTrackedVehs) {
+            for (const auto& kv : followerVehTargets_) {
+                if (followerVehs_.count(kv.first) == 0) return true;
+            }
+        }
+        if (!pedSpawn_.active && followerPeds_.size() < kMaxTrackedPeds) {
+            for (const auto& kv : followerPedTargets_) {
+                if (followerPeds_.count(kv.first) == 0) return true;
+            }
+        }
+        return false;
+    }
+
+    void TrySubmitSpawnsOnMatchingProgram(uintptr_t base, ULONGLONG nowMs, int32_t pedTaskTypeId) {
+        if (!base || pedTaskTypeId < 0) return;
+        std::lock_guard<std::mutex> lock(mu_);
+        bool suppressLocal = !isHost_ && !hostId_.empty() &&
+                             nowMs >= lastAreaHostMs_ && (nowMs - lastAreaHostMs_) < 5000ULL;
+        if (!sharedEnabled_ || !suppressLocal) return;
+        SyncFollowerSpawnsAndDespawnsUnlocked(base, nowMs, pedTaskTypeId);
+    }
+
+    void OnAmbVehPacket(const std::string& payload, ULONGLONG nowMs) {
+        std::vector<std::string> fields;
+        SplitChar(payload, '|', fields);
+        if (fields.size() < 5) return;
+
+        std::string senderId = fields[0];
+        std::vector<std::string> items;
+        SplitChar(fields[4], ';', items);
+
+        std::lock_guard<std::mutex> lock(mu_);
+        if (!sharedEnabled_ || isHost_ || (!hostId_.empty() && senderId != hostId_)) {
+            return;
+        }
+        for (const std::string& item : items) {
+            if (item.empty()) continue;
+            std::vector<std::string> cols;
+            SplitChar(item, ',', cols);
+            if (cols.size() < 14) continue;
+
+            AmbVehSnapshot snap{};
+            snap.ambId = static_cast<uint32_t>(std::strtoul(cols[0].c_str(), nullptr, 16));
+            snap.model64 = std::strtoull(cols[1].c_str(), nullptr, 16);
+            snap.x = static_cast<float>(std::strtod(cols[2].c_str(), nullptr));
+            snap.y = static_cast<float>(std::strtod(cols[3].c_str(), nullptr));
+            snap.z = static_cast<float>(std::strtod(cols[4].c_str(), nullptr));
+            snap.hdg = static_cast<float>(std::strtod(cols[5].c_str(), nullptr));
+            snap.vx = static_cast<float>(std::strtod(cols[6].c_str(), nullptr));
+            snap.vy = static_cast<float>(std::strtod(cols[7].c_str(), nullptr));
+            snap.vz = static_cast<float>(std::strtod(cols[8].c_str(), nullptr));
+            snap.pitch = static_cast<float>(std::strtod(cols[9].c_str(), nullptr));
+            snap.roll = static_cast<float>(std::strtod(cols[10].c_str(), nullptr));
+            snap.flags = static_cast<uint32_t>(std::strtoul(cols[11].c_str(), nullptr, 10));
+            snap.engHp = static_cast<int32_t>(std::strtol(cols[12].c_str(), nullptr, 10));
+            snap.bodyHp = static_cast<int32_t>(std::strtol(cols[13].c_str(), nullptr, 10));
+            snap.tyreMask = (cols.size() >= 15)
+                ? static_cast<uint8_t>(std::strtoul(cols[14].c_str(), nullptr, 10) & 0xFFu)
+                : 0;
+            snap.rxMs = nowMs;
+            if (snap.ambId == 0 || snap.model64 == 0 ||
+                !std::isfinite(snap.x) || !std::isfinite(snap.y) || !std::isfinite(snap.z)) {
+                continue;
+            }
+            if (followerVehTargets_.size() < kMaxTrackedVehs * 2 ||
+                followerVehTargets_.count(snap.ambId) != 0) {
+                followerVehTargets_[snap.ambId] = snap;
+            }
+        }
+    }
+
+    void OnAmbPedPacket(const std::string& payload, ULONGLONG nowMs) {
+        std::vector<std::string> fields;
+        SplitChar(payload, '|', fields);
+        if (fields.size() < 5) return;
+
+        std::string senderId = fields[0];
+        std::vector<std::string> items;
+        SplitChar(fields[4], ';', items);
+
+        std::lock_guard<std::mutex> lock(mu_);
+        if (!sharedEnabled_ || isHost_ || (!hostId_.empty() && senderId != hostId_)) {
+            return;
+        }
+        for (const std::string& item : items) {
+            if (item.empty()) continue;
+            std::vector<std::string> cols;
+            SplitChar(item, ',', cols);
+            if (cols.size() < 12) continue;
+
+            AmbPedSnapshot snap{};
+            snap.ambId = static_cast<uint32_t>(std::strtoul(cols[0].c_str(), nullptr, 16));
+            snap.model64 = std::strtoull(cols[1].c_str(), nullptr, 16);
+            snap.x = static_cast<float>(std::strtod(cols[2].c_str(), nullptr));
+            snap.y = static_cast<float>(std::strtod(cols[3].c_str(), nullptr));
+            snap.z = static_cast<float>(std::strtod(cols[4].c_str(), nullptr));
+            snap.hdg = static_cast<float>(std::strtod(cols[5].c_str(), nullptr));
+            snap.vx = static_cast<float>(std::strtod(cols[6].c_str(), nullptr));
+            snap.vy = static_cast<float>(std::strtod(cols[7].c_str(), nullptr));
+            snap.vz = static_cast<float>(std::strtod(cols[8].c_str(), nullptr));
+            snap.hp = static_cast<int32_t>(std::strtol(cols[9].c_str(), nullptr, 10));
+            snap.flags = static_cast<uint32_t>(std::strtoul(cols[10].c_str(), nullptr, 10));
+            snap.vehAmbId = static_cast<uint32_t>(std::strtoul(cols[11].c_str(), nullptr, 16));
+            snap.rxMs = nowMs;
+            if (snap.ambId == 0 || snap.model64 == 0 ||
+                !std::isfinite(snap.x) || !std::isfinite(snap.y) || !std::isfinite(snap.z)) {
+                continue;
+            }
+            if (followerPedTargets_.size() < kMaxTrackedPeds * 2 ||
+                followerPedTargets_.count(snap.ambId) != 0) {
+                followerPedTargets_[snap.ambId] = snap;
+            }
+        }
+    }
+
+    void OnAmbHitPacket(const std::string& payload) {
+        std::vector<std::string> parts;
+        SplitChar(payload, '|', parts);
+        if (parts.size() < 5) return;
+
+        IncomingAmbHit hit{};
+        hit.attackerId = parts[0];
+        hit.kind = (parts[1].empty()) ? 'P' : parts[1][0];
+        hit.ambId = static_cast<uint32_t>(std::strtoul(parts[2].c_str(), nullptr, 16));
+        hit.dmg = static_cast<int32_t>(std::strtol(parts[3].c_str(), nullptr, 10));
+        hit.weaponOrPart = static_cast<uint32_t>(std::strtoul(parts[4].c_str(), nullptr, 16));
+        hit.extraMask = (parts.size() >= 6) ? static_cast<uint32_t>(std::strtoul(parts[5].c_str(), nullptr, 10)) : 0;
+        if (hit.ambId == 0) return;
+
+        std::lock_guard<std::mutex> lock(mu_);
+        if (incomingHits_.size() < 64) {
+            incomingHits_.push_back(hit);
+        }
+    }
+
+    void OnAmbClaimPacket(const std::string& payload, ULONGLONG nowMs) {
+        std::vector<std::string> parts;
+        SplitChar(payload, '|', parts);
+        if (parts.size() < 2) return;
+        uint32_t ambId = static_cast<uint32_t>(std::strtoul(parts[1].c_str(), nullptr, 16));
+        if (ambId == 0) return;
+
+        std::lock_guard<std::mutex> lock(mu_);
+        incomingClaims_.push_back({ambId, nowMs});
+    }
+
+    bool IsManagedAmbientEntity(const scarlett::abi::NativeHandle& h) const {
+        if (!h.IsValid()) return false;
+        std::lock_guard<std::mutex> lock(mu_);
+        for (const auto& kv : followerVehs_) {
+            if (kv.second.handle == h) return true;
+        }
+        for (const auto& kv : followerPeds_) {
+            if (kv.second.handle == h) return true;
+        }
+        for (const auto& f : fadingCleanup_) {
+            if (f.handle == h) return true;
+        }
+        return false;
+    }
+
+    void FastTick(
+        uintptr_t base,
+        scarlett::abi::NativeHandle localPed,
+        scarlett::abi::NativeHandle localVehicle,
+        ULONGLONG nowMs,
+        const std::string& selfId,
+        std::vector<std::string>& outUdpPackets) {
+        if (!base || !localPed.IsValid()) return;
+        std::lock_guard<std::mutex> lock(mu_);
+
+        PollPendingSpawnUnlocked(base, nowMs);
+        TickFadeCleanupsUnlocked(base, localVehicle, nowMs);
+        TickFollowerVehiclesFastUnlocked(base, localVehicle, nowMs, selfId, outUdpPackets);
+        TickFollowerPedsFastUnlocked(base, nowMs);
+    }
+
+    void SlowTick(
+        uintptr_t base,
+        scarlett::abi::NativeHandle localPed,
+        scarlett::abi::NativeHandle localVehicle,
+        const scarlett::abi::Vec3& localPos,
+        uint32_t localWeaponHash,
+        const std::string& selfId,
+        ULONGLONG nowMs,
+        int32_t pedTaskTypeId,
+        const std::vector<scarlett::abi::NativeHandle>& excludedHandles,
+        std::vector<std::string>& outUdpPackets,
+        std::vector<std::string>& outLogs) {
+        if (!base || !localPed.IsValid()) return;
+        std::lock_guard<std::mutex> lock(mu_);
+
+        // Process incoming ownership claims and mutual damage hits regardless of role.
+        ApplyIncomingClaimsUnlocked(nowMs, outLogs);
+        ApplyIncomingHitsUnlocked(base, localPed, outLogs);
+
+        // Expire old claimed IDs (> 30 s) and stale targets (> 2.5 s).
+        for (auto it = claimedAmbIds_.begin(); it != claimedAmbIds_.end();) {
+            if (nowMs >= it->second && (nowMs - it->second) > 30000ULL) it = claimedAmbIds_.erase(it);
+            else ++it;
+        }
+
+        if (!sharedEnabled_) return;
+
+        bool suppressLocal = !isHost_ && !hostId_.empty() &&
+                             nowMs >= lastAreaHostMs_ && (nowMs - lastAreaHostMs_) < 5000ULL;
+
+        if (isHost_ && followerCount_ > 0 && !selfId.empty()) {
+            if (nowMs - lastHostSampleMs_ >= 120ULL) {
+                lastHostSampleMs_ = nowMs;
+                HostSampleAndBroadcastUnlocked(
+                    base, localPed, localVehicle, localPos, selfId, nowMs, excludedHandles, outUdpPackets);
+            }
+            return;
+        }
+
+        if (!suppressLocal) return;
+
+        // Follower mode: periodically fade out excess native ambient entities, submit throttled spawns,
+        // and probe follower hits on replicated entities.
+        if (nowMs - lastFollowerCleanupMs_ >= 500ULL) {
+            lastFollowerCleanupMs_ = nowMs;
+            EnqueueExcessLocalAmbientUnlocked(base, localPed, localVehicle, localPos, excludedHandles, nowMs);
+        }
+
+        SyncFollowerSpawnsAndDespawnsUnlocked(base, nowMs, pedTaskTypeId);
+
+        if (!selfId.empty() && nowMs - lastFollowerDamageProbeMs_ >= 200ULL) {
+            lastFollowerDamageProbeMs_ = nowMs;
+            ProbeFollowerHitsUnlocked(base, localPed, localVehicle, localWeaponHash, selfId, nowMs, outUdpPackets);
+        }
+    }
+
+    void CleanupAll(uintptr_t base) {
+        std::lock_guard<std::mutex> lock(mu_);
+        if (base) {
+            for (auto& kv : followerPeds_) {
+                if (kv.second.handle.IsValid() && scarlett::abi::DoesEntityExist(base, kv.second.handle)) {
+                    scarlett::abi::SafeDeletePed(base, kv.second.handle);
+                }
+            }
+            for (auto& kv : followerVehs_) {
+                if (kv.second.handle.IsValid() && scarlett::abi::DoesEntityExist(base, kv.second.handle)) {
+                    scarlett::abi::SafeDeleteVehicle(base, kv.second.handle);
+                }
+            }
+            for (auto& f : fadingCleanup_) {
+                if (!f.handle.IsValid() || !scarlett::abi::DoesEntityExist(base, f.handle)) continue;
+                if (f.isVehicle) scarlett::abi::SafeDeleteVehicle(base, f.handle);
+                else scarlett::abi::SafeDeletePed(base, f.handle);
+            }
+        }
+        followerPeds_.clear();
+        followerVehs_.clear();
+        followerPedTargets_.clear();
+        followerVehTargets_.clear();
+        fadingCleanup_.clear();
+        hostVehs_.clear();
+        hostPeds_.clear();
+        claimedAmbIds_.clear();
+        incomingHits_.clear();
+        incomingClaims_.clear();
+        vehSpawn_ = PendingAmbSpawn{};
+        pedSpawn_ = PendingAmbSpawn{};
+        hasRoleYet_ = false;
+        isHost_ = true;
+        hostId_.clear();
+        followerCount_ = 0;
+    }
+
+private:
+    mutable std::mutex mu_;
+    bool sharedEnabled_ = true;
+    bool hasRoleYet_ = false;
+    bool isHost_ = true;
+    std::string hostId_;
+    int followerCount_ = 0;
+    int epoch_ = 1;
+    ULONGLONG lastAreaHostMs_ = 0;
+    ULONGLONG lastHostSampleMs_ = 0;
+    ULONGLONG lastFollowerCleanupMs_ = 0;
+    ULONGLONG lastFollowerDamageProbeMs_ = 0;
+    ULONGLONG lastVehSpawnSubmitMs_ = 0;
+    ULONGLONG lastPedSpawnSubmitMs_ = 0;
+    uint32_t nextAmbId_ = 0x1000u;
+    uint32_t hostSeq_ = 0;
+
+    std::vector<HostTrackedVeh> hostVehs_;
+    std::vector<HostTrackedPed> hostPeds_;
+    std::unordered_map<uint32_t, ULONGLONG> claimedAmbIds_;
+    std::vector<IncomingAmbHit> incomingHits_;
+    std::vector<std::pair<uint32_t, ULONGLONG>> incomingClaims_;
+
+    std::unordered_map<uint32_t, AmbVehSnapshot> followerVehTargets_;
+    std::unordered_map<uint32_t, AmbPedSnapshot> followerPedTargets_;
+    std::unordered_map<uint32_t, FollowerVehClone> followerVehs_;
+    std::unordered_map<uint32_t, FollowerPedClone> followerPeds_;
+    std::deque<FadingCleanupEntity> fadingCleanup_;
+
+    PendingAmbSpawn vehSpawn_{};
+    PendingAmbSpawn pedSpawn_{};
+
+    static void SplitChar(const std::string& s, char delim, std::vector<std::string>& out) {
+        out.clear();
+        size_t start = 0;
+        while (start <= s.size()) {
+            size_t sep = s.find(delim, start);
+            if (sep == std::string::npos) {
+                out.push_back(s.substr(start));
+                break;
+            }
+            out.push_back(s.substr(start, sep - start));
+            start = sep + 1;
+        }
+    }
+
+    uint32_t GetOrAssignHostVehIdUnlocked(const scarlett::abi::NativeHandle& h, uint64_t model64, ULONGLONG nowMs) {
+        for (auto& e : hostVehs_) {
+            if (e.handle == h) {
+                e.lastSeenMs = nowMs;
+                return e.ambId;
+            }
+        }
+        uint32_t id = nextAmbId_++;
+        if (nextAmbId_ == 0) nextAmbId_ = 0x1000u;
+        hostVehs_.push_back(HostTrackedVeh{id, h, model64, nowMs});
+        return id;
+    }
+
+    uint32_t FindHostVehIdUnlocked(const scarlett::abi::NativeHandle& h) const {
+        if (!h.IsValid()) return 0;
+        for (const auto& e : hostVehs_) {
+            if (e.handle == h) return e.ambId;
+        }
+        return 0;
+    }
+
+    uint32_t GetOrAssignHostPedIdUnlocked(const scarlett::abi::NativeHandle& h, uint64_t model64, ULONGLONG nowMs) {
+        for (auto& e : hostPeds_) {
+            if (e.handle == h) {
+                e.lastSeenMs = nowMs;
+                return e.ambId;
+            }
+        }
+        uint32_t id = nextAmbId_++;
+        if (nextAmbId_ == 0) nextAmbId_ = 0x1000u;
+        hostPeds_.push_back(HostTrackedPed{id, h, model64, nowMs});
+        return id;
+    }
+
+    bool IsTrackedFollowerEntityUnlocked(const scarlett::abi::NativeHandle& h) const {
+        for (const auto& kv : followerVehs_) {
+            if (kv.second.handle == h) return true;
+        }
+        for (const auto& kv : followerPeds_) {
+            if (kv.second.handle == h) return true;
+        }
+        for (const auto& f : fadingCleanup_) {
+            if (f.handle == h) return true;
+        }
+        return false;
+    }
+
+    void BeginFadeOutAllFollowerUnlocked(ULONGLONG nowMs) {
+        for (auto& kv : followerVehs_) {
+            if (!kv.second.fadingOut) {
+                kv.second.fadingOut = true;
+                kv.second.fadeOutStartMs = nowMs;
+            }
+        }
+        for (auto& kv : followerPeds_) {
+            if (!kv.second.fadingOut) {
+                kv.second.fadingOut = true;
+                kv.second.fadeOutStartMs = nowMs;
+            }
+        }
+    }
+
+    void EnqueueFadeOutCleanupUnlocked(const scarlett::abi::NativeHandle& h, bool isVehicle, ULONGLONG nowMs) {
+        if (!h.IsValid() || fadingCleanup_.size() >= kMaxFadingCleanup) return;
+        for (const auto& f : fadingCleanup_) {
+            if (f.handle == h) return;
+        }
+        fadingCleanup_.push_back(FadingCleanupEntity{h, isVehicle, nowMs});
+    }
+
+    void TickFadeCleanupsUnlocked(uintptr_t base, scarlett::abi::NativeHandle localVehicle, ULONGLONG nowMs) {
+        for (auto it = fadingCleanup_.begin(); it != fadingCleanup_.end();) {
+            if (!it->handle.IsValid() || !scarlett::abi::DoesEntityExist(base, it->handle)) {
+                it = fadingCleanup_.erase(it);
+                continue;
+            }
+            if (it->isVehicle && localVehicle.IsValid() && it->handle == localVehicle) {
+                scarlett::abi::ResetEntityAlpha(base, it->handle);
+                it = fadingCleanup_.erase(it);
+                continue;
+            }
+            if (it->isVehicle) {
+                scarlett::abi::NativeHandle drv = scarlett::abi::GetPedInVehicleSeat(base, it->handle, -1);
+                if (drv.IsValid() && scarlett::abi::IsPedAPlayer(base, drv)) {
+                    scarlett::abi::ResetEntityAlpha(base, it->handle);
+                    it = fadingCleanup_.erase(it);
+                    continue;
+                }
+            }
+            ULONGLONG elapsed = (nowMs >= it->startMs) ? (nowMs - it->startMs) : 0ULL;
+            if (elapsed >= kFadeDurationMs) {
+                if (it->isVehicle) scarlett::abi::SafeDeleteVehicle(base, it->handle);
+                else scarlett::abi::SafeDeletePed(base, it->handle);
+                it = fadingCleanup_.erase(it);
+                continue;
+            }
+            int32_t alpha = 255 - static_cast<int32_t>((elapsed * 255ULL) / kFadeDurationMs);
+            scarlett::abi::SetEntityAlpha(base, it->handle, alpha, false);
+            ++it;
+        }
+    }
+
+    void HostSampleAndBroadcastUnlocked(
+        uintptr_t base,
+        scarlett::abi::NativeHandle localPed,
+        scarlett::abi::NativeHandle localVehicle,
+        const scarlett::abi::Vec3& localPos,
+        const std::string& selfId,
+        ULONGLONG nowMs,
+        const std::vector<scarlett::abi::NativeHandle>& excludedHandles,
+        std::vector<std::string>& outUdpPackets) {
+        // Prune host tables that haven't been observed for 5 s.
+        for (auto it = hostVehs_.begin(); it != hostVehs_.end();) {
+            if (!it->handle.IsValid() || (nowMs - it->lastSeenMs) > 5000ULL ||
+                !scarlett::abi::DoesEntityExist(base, it->handle)) {
+                it = hostVehs_.erase(it);
+            } else {
+                ++it;
+            }
+        }
+        for (auto it = hostPeds_.begin(); it != hostPeds_.end();) {
+            if (!it->handle.IsValid() || (nowMs - it->lastSeenMs) > 5000ULL ||
+                !scarlett::abi::DoesEntityExist(base, it->handle)) {
+                it = hostPeds_.erase(it);
+            } else {
+                ++it;
+            }
+        }
+
+        scarlett::abi::NativeHandle rawVehs[48]{};
+        int vehCount = scarlett::abi::EnumNearbyVehicles(base, localPos, 155.0f, rawVehs, 48);
+
+        struct VehCandidate {
+            scarlett::abi::NativeHandle h;
+            uint32_t ambId = 0;
+            uint64_t model64 = 0;
+            float score = 0.0f;
+            scarlett::abi::Vec3 pos{};
+            scarlett::abi::Vec3 vel{};
+            scarlett::abi::Vec3 rot{};
+            float hdg = 0.0f;
+            uint32_t flags = 0;
+            int32_t engHp = 1000;
+            int32_t bodyHp = 1000;
+            uint8_t tyreMask = 0;
+        };
+        std::vector<VehCandidate> vehCands;
+        vehCands.reserve(32);
+
+        for (int i = 0; i < vehCount; ++i) {
+            scarlett::abi::NativeHandle vh = rawVehs[i];
+            if (!vh.IsValid() || vh == localVehicle || ContainsHandle(excludedHandles, vh) ||
+                IsTrackedFollowerEntityUnlocked(vh) || !scarlett::abi::DoesEntityExist(base, vh)) {
+                continue;
+            }
+            scarlett::abi::NativeHandle drv = scarlett::abi::GetPedInVehicleSeat(base, vh, -1);
+            if (drv.IsValid() && scarlett::abi::IsPedAPlayer(base, drv)) continue;
+
+            uint64_t model = scarlett::abi::GetEntityModel(base, vh);
+            if (model == 0) continue;
+
+            uint32_t ambId = GetOrAssignHostVehIdUnlocked(vh, model, nowMs);
+            if (claimedAmbIds_.count(ambId) != 0) continue;
+
+            VehCandidate c{};
+            c.h = vh;
+            c.ambId = ambId;
+            c.model64 = model;
+            c.pos = scarlett::abi::GetEntityCoords(base, vh, true);
+            c.vel = scarlett::abi::GetEntityVelocity(base, vh);
+            c.rot = scarlett::abi::GetEntityRotation(base, vh, 2);
+            c.hdg = scarlett::abi::GetEntityHeading(base, vh);
+            bool engOn = scarlett::abi::GetIsVehicleEngineRunning(base, vh);
+            bool sirenOn = scarlett::abi::IsVehicleSirenOn(base, vh);
+            bool dead = scarlett::abi::IsEntityDead(base, vh);
+            c.flags = (engOn ? 1u : 0u) | (sirenOn ? 2u : 0u) | (drv.IsValid() ? 4u : 0u) | (dead ? 8u : 0u);
+            c.engHp = static_cast<int32_t>(scarlett::abi::GetVehicleEngineHealth(base, vh));
+            c.bodyHp = static_cast<int32_t>(scarlett::abi::GetVehicleBodyHealth(base, vh));
+            uint8_t tMask = 0;
+            for (int32_t w = 0; w < 6; ++w) {
+                if (scarlett::abi::IsVehicleTyreBurst(base, vh, w, false)) {
+                    tMask |= static_cast<uint8_t>(1u << w);
+                }
+            }
+            c.tyreMask = tMask;
+
+            float dx = c.pos.x - localPos.x;
+            float dy = c.pos.y - localPos.y;
+            float dz = c.pos.z - localPos.z;
+            float distSq = dx * dx + dy * dy + dz * dz;
+            c.score = sirenOn ? (distSq * 0.25f) : distSq;
+            vehCands.push_back(c);
+        }
+
+        std::sort(vehCands.begin(), vehCands.end(), [](const VehCandidate& a, const VehCandidate& b) {
+            return a.score < b.score;
+        });
+        if (vehCands.size() > kMaxTrackedVehs) vehCands.resize(kMaxTrackedVehs);
+
+        ++hostSeq_;
+        for (size_t off = 0; off < vehCands.size(); off += 6) {
+            size_t end = (std::min)(vehCands.size(), off + 6);
+            std::string pkt;
+            pkt.reserve(1150);
+            char hdr[96];
+            std::snprintf(hdr, sizeof(hdr), "AMB_VEH:%s|%d|%u|%zu|",
+                selfId.c_str(), epoch_, hostSeq_, end - off);
+            pkt.append(hdr);
+            for (size_t i = off; i < end; ++i) {
+                const VehCandidate& v = vehCands[i];
+                if (i > off) pkt.push_back(';');
+                char entry[224];
+                std::snprintf(entry, sizeof(entry),
+                    "%x,%llx,%.1f,%.1f,%.1f,%.2f,%.1f,%.1f,%.1f,%.2f,%.2f,%u,%d,%d,%u",
+                    v.ambId,
+                    static_cast<unsigned long long>(v.model64),
+                    v.pos.x, v.pos.y, v.pos.z,
+                    v.hdg,
+                    v.vel.x, v.vel.y, v.vel.z,
+                    v.rot.x, v.rot.y,
+                    v.flags,
+                    v.engHp, v.bodyHp,
+                    static_cast<unsigned int>(v.tyreMask));
+                pkt.append(entry);
+            }
+            outUdpPackets.push_back(std::move(pkt));
+        }
+
+        // Now sample up to 16 ambient peds (prioritizing vehicle drivers & police/combat peds).
+        scarlett::abi::NativeHandle rawPeds[48]{};
+        int pedCount = scarlett::abi::EnumNearbyPeds(base, localPos, 105.0f, rawPeds, 48);
+
+        struct PedCandidate {
+            uint32_t ambId = 0;
+            uint64_t model64 = 0;
+            float score = 0.0f;
+            scarlett::abi::Vec3 pos{};
+            scarlett::abi::Vec3 vel{};
+            float hdg = 0.0f;
+            int32_t hp = 200;
+            uint32_t flags = 0;
+            uint32_t vehAmbId = 0;
+        };
+        std::vector<PedCandidate> pedCands;
+        pedCands.reserve(24);
+
+        for (int i = 0; i < pedCount; ++i) {
+            scarlett::abi::NativeHandle ph = rawPeds[i];
+            if (!ph.IsValid() || ph == localPed || ContainsHandle(excludedHandles, ph) ||
+                IsTrackedFollowerEntityUnlocked(ph) || !scarlett::abi::DoesEntityExist(base, ph) ||
+                scarlett::abi::IsPedAPlayer(base, ph)) {
+                continue;
+            }
+            uint64_t model = scarlett::abi::GetEntityModel(base, ph);
+            if (model == 0) continue;
+
+            uint32_t ambId = GetOrAssignHostPedIdUnlocked(ph, model, nowMs);
+            PedCandidate p{};
+            p.ambId = ambId;
+            p.model64 = model;
+            p.pos = scarlett::abi::GetEntityCoords(base, ph, false);
+            p.vel = scarlett::abi::GetEntityVelocity(base, ph);
+            p.hdg = scarlett::abi::GetEntityHeading(base, ph);
+            p.hp = scarlett::abi::GetEntityHealth(base, ph);
+            bool dead = (p.hp <= 0) || scarlett::abi::IsPedDeadOrDying(base, ph);
+            bool inVeh = scarlett::abi::IsPedInAnyVehicle(base, ph);
+            if (inVeh) {
+                scarlett::abi::NativeHandle pv = scarlett::abi::GetVehiclePedIsIn(base, ph);
+                p.vehAmbId = FindHostVehIdUnlocked(pv);
+            }
+            bool shooting = !dead && scarlett::abi::IsPedShooting(base, ph);
+            uint32_t relGrp = scarlett::abi::GetPedRelationshipGroupHash(base, ph);
+            bool isCop = (relGrp == scarlett::abi::JoaatLower("COP")) ||
+                         (p.vehAmbId != 0 && false);
+            p.flags = (dead ? 1u : 0u) | (inVeh ? 2u : 0u) | (isCop ? 4u : 0u) | (shooting ? 8u : 0u);
+
+            float dx = p.pos.x - localPos.x;
+            float dy = p.pos.y - localPos.y;
+            float dz = p.pos.z - localPos.z;
+            float distSq = dx * dx + dy * dy + dz * dz;
+            p.score = (p.vehAmbId != 0 || shooting || isCop) ? (distSq * 0.4f) : distSq;
+            pedCands.push_back(p);
+        }
+
+        std::sort(pedCands.begin(), pedCands.end(), [](const PedCandidate& a, const PedCandidate& b) {
+            return a.score < b.score;
+        });
+        if (pedCands.size() > kMaxTrackedPeds) pedCands.resize(kMaxTrackedPeds);
+
+        for (size_t off = 0; off < pedCands.size(); off += 8) {
+            size_t end = (std::min)(pedCands.size(), off + 8);
+            std::string pkt;
+            pkt.reserve(1150);
+            char hdr[96];
+            std::snprintf(hdr, sizeof(hdr), "AMB_PED:%s|%d|%u|%zu|",
+                selfId.c_str(), epoch_, hostSeq_, end - off);
+            pkt.append(hdr);
+            for (size_t i = off; i < end; ++i) {
+                const PedCandidate& p = pedCands[i];
+                if (i > off) pkt.push_back(';');
+                char entry[192];
+                std::snprintf(entry, sizeof(entry),
+                    "%x,%llx,%.1f,%.1f,%.1f,%.2f,%.1f,%.1f,%.1f,%d,%u,%x",
+                    p.ambId,
+                    static_cast<unsigned long long>(p.model64),
+                    p.pos.x, p.pos.y, p.pos.z,
+                    p.hdg,
+                    p.vel.x, p.vel.y, p.vel.z,
+                    p.hp,
+                    p.flags,
+                    p.vehAmbId);
+                pkt.append(entry);
+            }
+            outUdpPackets.push_back(std::move(pkt));
+        }
+    }
+
+    void ApplyIncomingClaimsUnlocked(ULONGLONG nowMs, std::vector<std::string>& outLogs) {
+        for (const auto& cl : incomingClaims_) {
+            claimedAmbIds_[cl.first] = nowMs;
+            for (auto it = hostVehs_.begin(); it != hostVehs_.end(); ++it) {
+                if (it->ambId == cl.first) {
+                    hostVehs_.erase(it);
+                    char logBuf[96];
+                    std::snprintf(logBuf, sizeof(logBuf), "Ambient vehicle 0x%x handed off via AMB_CLAIM", cl.first);
+                    outLogs.push_back(logBuf);
+                    break;
+                }
+            }
+        }
+        incomingClaims_.clear();
+    }
+
+    void ApplyIncomingHitsUnlocked(
+        uintptr_t base,
+        scarlett::abi::NativeHandle localPed,
+        std::vector<std::string>& outLogs) {
+        for (const IncomingAmbHit& hit : incomingHits_) {
+            if (hit.kind == 'P') {
+                for (const HostTrackedPed& tp : hostPeds_) {
+                    if (tp.ambId != hit.ambId || !tp.handle.IsValid() ||
+                        !scarlett::abi::DoesEntityExist(base, tp.handle)) {
+                        continue;
+                    }
+                    int32_t curHp = scarlett::abi::GetEntityHealth(base, tp.handle);
+                    if ((hit.extraMask & 1u) != 0 || curHp <= hit.dmg) {
+                        scarlett::abi::SetEntityHealth(base, tp.handle, 0);
+                    } else if (hit.dmg > 0) {
+                        scarlett::abi::ApplyDamageToPed(base, tp.handle, hit.dmg, localPed, hit.weaponOrPart);
+                    }
+                    break;
+                }
+            } else if (hit.kind == 'V') {
+                for (const HostTrackedVeh& tv : hostVehs_) {
+                    if (tv.ambId != hit.ambId || !tv.handle.IsValid() ||
+                        !scarlett::abi::DoesEntityExist(base, tv.handle)) {
+                        continue;
+                    }
+                    if (hit.dmg > 0) {
+                        float curEng = scarlett::abi::GetVehicleEngineHealth(base, tv.handle);
+                        scarlett::abi::SetVehicleEngineHealth(base, tv.handle, curEng - static_cast<float>(hit.dmg));
+                    }
+                    for (int32_t w = 0; w < 6; ++w) {
+                        if ((hit.extraMask & (1u << w)) != 0 &&
+                            !scarlett::abi::IsVehicleTyreBurst(base, tv.handle, w, false)) {
+                            scarlett::abi::SetVehicleTyreBurst(base, tv.handle, w, true, 1000.0f);
+                        }
+                    }
+                    if (hit.weaponOrPart >= 1 && hit.weaponOrPart <= 6) {
+                        scarlett::abi::SmashVehicleWindow(base, tv.handle, static_cast<int32_t>(hit.weaponOrPart - 1));
+                    }
+                    break;
+                }
+            }
+        }
+        if (!incomingHits_.empty()) {
+            outLogs.push_back("Applied " + std::to_string(incomingHits_.size()) + " ambient AMB_HIT updates");
+            incomingHits_.clear();
+        }
+    }
+
+    void EnqueueExcessLocalAmbientUnlocked(
+        uintptr_t base,
+        scarlett::abi::NativeHandle localPed,
+        scarlett::abi::NativeHandle localVehicle,
+        const scarlett::abi::Vec3& localPos,
+        const std::vector<scarlett::abi::NativeHandle>& excludedHandles,
+        ULONGLONG nowMs) {
+        scarlett::abi::NativeHandle vehs[32]{};
+        int nv = scarlett::abi::EnumNearbyVehicles(base, localPos, 120.0f, vehs, 32);
+        for (int i = 0; i < nv; ++i) {
+            scarlett::abi::NativeHandle vh = vehs[i];
+            if (!vh.IsValid() || vh == localVehicle || ContainsHandle(excludedHandles, vh) ||
+                IsTrackedFollowerEntityUnlocked(vh) || !scarlett::abi::DoesEntityExist(base, vh) ||
+                scarlett::abi::IsEntityAMissionEntity(base, vh)) {
+                continue;
+            }
+            scarlett::abi::NativeHandle drv = scarlett::abi::GetPedInVehicleSeat(base, vh, -1);
+            if (drv.IsValid() && scarlett::abi::IsPedAPlayer(base, drv)) continue;
+            EnqueueFadeOutCleanupUnlocked(vh, true, nowMs);
+        }
+
+        scarlett::abi::NativeHandle peds[32]{};
+        int np = scarlett::abi::EnumNearbyPeds(base, localPos, 90.0f, peds, 32);
+        for (int i = 0; i < np; ++i) {
+            scarlett::abi::NativeHandle ph = peds[i];
+            if (!ph.IsValid() || ph == localPed || ContainsHandle(excludedHandles, ph) ||
+                IsTrackedFollowerEntityUnlocked(ph) || !scarlett::abi::DoesEntityExist(base, ph) ||
+                scarlett::abi::IsPedAPlayer(base, ph) || scarlett::abi::IsEntityAMissionEntity(base, ph)) {
+                continue;
+            }
+            EnqueueFadeOutCleanupUnlocked(ph, false, nowMs);
+        }
+    }
+
+    void PollPendingSpawnUnlocked(uintptr_t base, ULONGLONG nowMs) {
+        if (vehSpawn_.active && vehSpawn_.taskPtr != 0) {
+            scarlett::abi::NativeHandle ent{};
+            uint8_t state = 0;
+            if (scarlett::abi::ReadCompletedPedTask(base, vehSpawn_.taskPtr, ent, state) && ent.IsValid()) {
+                scarlett::abi::SetEntityAsMissionEntity(base, ent, true, true);
+                scarlett::abi::SetEntityAlpha(base, ent, 0, false);
+                auto itT = followerVehTargets_.find(vehSpawn_.ambId);
+                if (itT != followerVehTargets_.end() && followerVehs_.size() < kMaxTrackedVehs) {
+                    FollowerVehClone clone{};
+                    clone.target = itT->second;
+                    clone.handle = ent;
+                    clone.spawnMs = nowMs;
+                    clone.appliedEngHp = itT->second.engHp;
+                    clone.appliedBodyHp = itT->second.bodyHp;
+                    clone.probeEngHp = itT->second.engHp;
+                    clone.appliedTyreMask = itT->second.tyreMask;
+                    clone.probeTyreMask = itT->second.tyreMask;
+                    followerVehs_[vehSpawn_.ambId] = clone;
+                } else {
+                    scarlett::abi::SafeDeleteVehicle(base, ent);
+                }
+                vehSpawn_ = PendingAmbSpawn{};
+            } else if (state == 6 || state == 7 || (nowMs - vehSpawn_.startedMs) > 6000ULL) {
+                vehSpawn_ = PendingAmbSpawn{};
+            }
+        }
+
+        if (pedSpawn_.active && pedSpawn_.taskPtr != 0) {
+            scarlett::abi::NativeHandle ent{};
+            uint8_t state = 0;
+            if (scarlett::abi::ReadCompletedPedTask(base, pedSpawn_.taskPtr, ent, state) && ent.IsValid()) {
+                scarlett::abi::SetEntityAsMissionEntity(base, ent, true, true);
+                scarlett::abi::SetEntityAlpha(base, ent, 0, false);
+                scarlett::abi::SetBlockingOfNonTemporaryEvents(base, ent, true);
+                scarlett::abi::SetPedFleeAttributes(base, ent, 0, false);
+                scarlett::abi::SetPedCanRagdoll(base, ent, true);
+                auto itT = followerPedTargets_.find(pedSpawn_.ambId);
+                if (itT != followerPedTargets_.end() && followerPeds_.size() < kMaxTrackedPeds) {
+                    FollowerPedClone clone{};
+                    clone.target = itT->second;
+                    clone.handle = ent;
+                    clone.spawnMs = nowMs;
+                    clone.lastObservedHp = itT->second.hp > 0 ? itT->second.hp : 200;
+                    followerPeds_[pedSpawn_.ambId] = clone;
+                } else {
+                    scarlett::abi::SafeDeletePed(base, ent);
+                }
+                pedSpawn_ = PendingAmbSpawn{};
+            } else if (state == 6 || state == 7 || (nowMs - pedSpawn_.startedMs) > 6000ULL) {
+                pedSpawn_ = PendingAmbSpawn{};
+            }
+        }
+    }
+
+    void SyncFollowerSpawnsAndDespawnsUnlocked(uintptr_t base, ULONGLONG nowMs, int32_t pedTaskTypeId) {
+        // Update target snapshots on existing clones & mark stale clones for graceful fade-out.
+        for (auto& kv : followerVehs_) {
+            auto itT = followerVehTargets_.find(kv.first);
+            if (itT != followerVehTargets_.end()) {
+                kv.second.target = itT->second;
+            }
+            if (!kv.second.fadingOut && (nowMs - kv.second.target.rxMs) > kStaleDespawnMs) {
+                kv.second.fadingOut = true;
+                kv.second.fadeOutStartMs = nowMs;
+            }
+        }
+        for (auto& kv : followerPeds_) {
+            auto itT = followerPedTargets_.find(kv.first);
+            if (itT != followerPedTargets_.end()) {
+                kv.second.target = itT->second;
+            }
+            if (!kv.second.fadingOut && (nowMs - kv.second.target.rxMs) > kStaleDespawnMs) {
+                kv.second.fadingOut = true;
+                kv.second.fadeOutStartMs = nowMs;
+            }
+        }
+        // Clean stale unspawned targets.
+        for (auto it = followerVehTargets_.begin(); it != followerVehTargets_.end();) {
+            if ((nowMs - it->second.rxMs) > kStaleDespawnMs) it = followerVehTargets_.erase(it);
+            else ++it;
+        }
+        for (auto it = followerPedTargets_.begin(); it != followerPedTargets_.end();) {
+            if ((nowMs - it->second.rxMs) > kStaleDespawnMs) it = followerPedTargets_.erase(it);
+            else ++it;
+        }
+
+        if (pedTaskTypeId < 0) return;
+
+        // At most 1 in-flight vehicle spawn at a time, >= 120 ms spacing.
+        if (!vehSpawn_.active && followerVehs_.size() < kMaxTrackedVehs && (nowMs - lastVehSpawnSubmitMs_) >= 120ULL) {
+            for (const auto& kv : followerVehTargets_) {
+                if (followerVehs_.count(kv.first) != 0) continue;
+                const AmbVehSnapshot& t = kv.second;
+                if (!scarlett::abi::IsModelInCdImage64(base, t.model64)) continue;
+                scarlett::abi::RequestModel64(base, t.model64);
+                if (!scarlett::abi::HasModelLoaded64(base, t.model64)) continue;
+
+                uint64_t task = scarlett::abi::CreateVehicleAsync(
+                    base, t.model64, t.x, t.y, t.z, t.hdg, pedTaskTypeId);
+                if (task != 0) {
+                    vehSpawn_.active = true;
+                    vehSpawn_.isVehicle = true;
+                    vehSpawn_.ambId = t.ambId;
+                    vehSpawn_.model64 = t.model64;
+                    vehSpawn_.x = t.x;
+                    vehSpawn_.y = t.y;
+                    vehSpawn_.z = t.z;
+                    vehSpawn_.hdg = t.hdg;
+                    vehSpawn_.taskPtr = task;
+                    vehSpawn_.startedMs = nowMs;
+                    lastVehSpawnSubmitMs_ = nowMs;
+                }
+                break;
+            }
+        }
+
+        // At most 1 in-flight ped spawn at a time, >= 150 ms spacing.
+        if (!pedSpawn_.active && followerPeds_.size() < kMaxTrackedPeds && (nowMs - lastPedSpawnSubmitMs_) >= 150ULL) {
+            for (const auto& kv : followerPedTargets_) {
+                if (followerPeds_.count(kv.first) != 0) continue;
+                const AmbPedSnapshot& t = kv.second;
+                if (!scarlett::abi::IsModelInCdImage64(base, t.model64)) continue;
+                scarlett::abi::RequestModel64(base, t.model64);
+                if (!scarlett::abi::HasModelLoaded64(base, t.model64)) continue;
+
+                uint64_t task = scarlett::abi::CreatePedOutfitAsync(
+                    base, t.model64, t.x, t.y, t.z, t.hdg, pedTaskTypeId);
+                if (task != 0) {
+                    pedSpawn_.active = true;
+                    pedSpawn_.isVehicle = false;
+                    pedSpawn_.ambId = t.ambId;
+                    pedSpawn_.model64 = t.model64;
+                    pedSpawn_.x = t.x;
+                    pedSpawn_.y = t.y;
+                    pedSpawn_.z = t.z;
+                    pedSpawn_.hdg = t.hdg;
+                    pedSpawn_.taskPtr = task;
+                    pedSpawn_.startedMs = nowMs;
+                    lastPedSpawnSubmitMs_ = nowMs;
+                }
+                break;
+            }
+        }
+    }
+
+    void TickFollowerVehiclesFastUnlocked(
+        uintptr_t base,
+        scarlett::abi::NativeHandle localVehicle,
+        ULONGLONG nowMs,
+        const std::string& selfId,
+        std::vector<std::string>& outUdpPackets) {
+        for (auto it = followerVehs_.begin(); it != followerVehs_.end();) {
+            FollowerVehClone& c = it->second;
+            if (!c.handle.IsValid() || !scarlett::abi::DoesEntityExist(base, c.handle)) {
+                it = followerVehs_.erase(it);
+                continue;
+            }
+
+            // Ownership hand-off: local player entered this ambient vehicle!
+            if (localVehicle.IsValid() && localVehicle == c.handle) {
+                scarlett::abi::ResetEntityAlpha(base, c.handle);
+                if (!selfId.empty()) {
+                    char claim[64];
+                    std::snprintf(claim, sizeof(claim), "AMB_CLAIM:%s|%x", selfId.c_str(), c.target.ambId);
+                    outUdpPackets.push_back(claim);
+                }
+                followerVehTargets_.erase(it->first);
+                it = followerVehs_.erase(it);
+                continue;
+            }
+
+            if (c.fadingOut) {
+                ULONGLONG el = (nowMs >= c.fadeOutStartMs) ? (nowMs - c.fadeOutStartMs) : 0ULL;
+                if (el >= kFadeDurationMs) {
+                    scarlett::abi::SafeDeleteVehicle(base, c.handle);
+                    it = followerVehs_.erase(it);
+                    continue;
+                }
+                int32_t alpha = 255 - static_cast<int32_t>((el * 255ULL) / kFadeDurationMs);
+                scarlett::abi::SetEntityAlpha(base, c.handle, alpha, false);
+                ++it;
+                continue;
+            }
+
+            if (!c.fadeInComplete) {
+                ULONGLONG el = (nowMs >= c.spawnMs) ? (nowMs - c.spawnMs) : 0ULL;
+                if (el >= kFadeDurationMs) {
+                    scarlett::abi::ResetEntityAlpha(base, c.handle);
+                    c.fadeInComplete = true;
+                } else {
+                    int32_t alpha = static_cast<int32_t>((el * 255ULL) / kFadeDurationMs);
+                    scarlett::abi::SetEntityAlpha(base, c.handle, alpha, false);
+                }
+            }
+
+            const AmbVehSnapshot& t = c.target;
+            float dtRx = (nowMs >= t.rxMs)
+                ? (std::max)(0.0f, (std::min)(0.25f, static_cast<float>(nowMs - t.rxMs) / 1000.0f))
+                : 0.0f;
+            float predX = t.x + t.vx * dtRx;
+            float predY = t.y + t.vy * dtRx;
+            float predZ = t.z + t.vz * dtRx;
+
+            scarlett::abi::Vec3 actual = scarlett::abi::GetEntityCoords(base, c.handle, true);
+            float errX = predX - actual.x;
+            float errY = predY - actual.y;
+            float errZ = predZ - actual.z;
+            float distSq = errX * errX + errY * errY + errZ * errZ;
+
+            if (!c.hasRender || distSq > 64.0f) {
+                scarlett::abi::SetEntityCoordsNoOffset(base, c.handle, predX, predY, predZ);
+                scarlett::abi::SetEntityRotation(base, c.handle, t.pitch, t.roll, t.hdg, 2);
+                scarlett::abi::SetEntityVelocity(base, c.handle, t.vx, t.vy, t.vz);
+                c.hasRender = true;
+            } else {
+                float vx = (std::max)(-55.0f, (std::min)(55.0f, t.vx + errX * 4.5f));
+                float vy = (std::max)(-55.0f, (std::min)(55.0f, t.vy + errY * 4.5f));
+                float vz = (std::max)(-20.0f, (std::min)(20.0f, t.vz + errZ * 4.5f));
+                scarlett::abi::SetEntityVelocity(base, c.handle, vx, vy, vz);
+                float fwd = -std::sin(t.hdg) * vx + std::cos(t.hdg) * vy;
+                if (std::fabs(fwd) > 0.35f) {
+                    scarlett::abi::SetVehicleForwardSpeed(base, c.handle, fwd, false);
+                }
+                scarlett::abi::Vec3 curRot = scarlett::abi::GetEntityRotation(base, c.handle, 2);
+                float nextP = WrapRad(curRot.x + WrapRad(t.pitch - curRot.x) * 0.35f);
+                float nextR = WrapRad(curRot.y + WrapRad(t.roll - curRot.y) * 0.35f);
+                float nextY = WrapRad(curRot.z + WrapRad(t.hdg - curRot.z) * 0.35f);
+                scarlett::abi::SetEntityRotation(base, c.handle, nextP, nextR, nextY, 2);
+            }
+
+            bool wantEng = (t.flags & 1u) != 0;
+            bool wantSiren = (t.flags & 2u) != 0;
+            if (c.appliedEngineOn != wantEng) {
+                scarlett::abi::SetVehicleEngineOn(base, c.handle, wantEng, true, false);
+                c.appliedEngineOn = wantEng;
+            }
+            if (c.appliedSirenOn != wantSiren) {
+                scarlett::abi::SetVehicleSiren(base, c.handle, wantSiren);
+                c.appliedSirenOn = wantSiren;
+            }
+            if (std::abs(c.appliedEngHp - t.engHp) > 40) {
+                scarlett::abi::SetVehicleEngineHealth(base, c.handle, static_cast<float>(t.engHp));
+                c.appliedEngHp = t.engHp;
+            }
+            if (std::abs(c.appliedBodyHp - t.bodyHp) > 40) {
+                scarlett::abi::SetVehicleBodyHealth(base, c.handle, static_cast<float>(t.bodyHp));
+                c.appliedBodyHp = t.bodyHp;
+            }
+            if (c.appliedTyreMask != t.tyreMask) {
+                for (int32_t w = 0; w < 6; ++w) {
+                    uint8_t bit = static_cast<uint8_t>(1u << w);
+                    bool wantBurst = (t.tyreMask & bit) != 0;
+                    bool hadBurst = (c.appliedTyreMask & bit) != 0;
+                    if (wantBurst && !hadBurst) scarlett::abi::SetVehicleTyreBurst(base, c.handle, w, true, 1000.0f);
+                    else if (!wantBurst && hadBurst) scarlett::abi::SetVehicleTyreFixed(base, c.handle, w);
+                }
+                c.appliedTyreMask = t.tyreMask;
+            }
+            ++it;
+        }
+    }
+
+    void TickFollowerPedsFastUnlocked(uintptr_t base, ULONGLONG nowMs) {
+        for (auto it = followerPeds_.begin(); it != followerPeds_.end();) {
+            FollowerPedClone& c = it->second;
+            if (!c.handle.IsValid() || !scarlett::abi::DoesEntityExist(base, c.handle)) {
+                it = followerPeds_.erase(it);
+                continue;
+            }
+            if (c.fadingOut) {
+                ULONGLONG el = (nowMs >= c.fadeOutStartMs) ? (nowMs - c.fadeOutStartMs) : 0ULL;
+                if (el >= kFadeDurationMs) {
+                    scarlett::abi::SafeDeletePed(base, c.handle);
+                    it = followerPeds_.erase(it);
+                    continue;
+                }
+                int32_t alpha = 255 - static_cast<int32_t>((el * 255ULL) / kFadeDurationMs);
+                scarlett::abi::SetEntityAlpha(base, c.handle, alpha, false);
+                ++it;
+                continue;
+            }
+            if (!c.fadeInComplete) {
+                ULONGLONG el = (nowMs >= c.spawnMs) ? (nowMs - c.spawnMs) : 0ULL;
+                if (el >= kFadeDurationMs) {
+                    scarlett::abi::ResetEntityAlpha(base, c.handle);
+                    c.fadeInComplete = true;
+                } else {
+                    int32_t alpha = static_cast<int32_t>((el * 255ULL) / kFadeDurationMs);
+                    scarlett::abi::SetEntityAlpha(base, c.handle, alpha, false);
+                }
+            }
+
+            const AmbPedSnapshot& t = c.target;
+            if ((t.flags & 1u) != 0) {
+                if (!c.deadApplied) {
+                    scarlett::abi::SetEntityHealth(base, c.handle, 0);
+                    c.deadApplied = true;
+                }
+                ++it;
+                continue;
+            }
+
+            if ((t.flags & 2u) != 0 && t.vehAmbId != 0) {
+                auto itV = followerVehs_.find(t.vehAmbId);
+                if (itV != followerVehs_.end() && itV->second.handle.IsValid() &&
+                    (!c.seatedInVeh || c.seatedVehAmbId != t.vehAmbId)) {
+                    scarlett::abi::SetPedIntoVehicle(base, c.handle, itV->second.handle, -1);
+                    c.seatedInVeh = true;
+                    c.seatedVehAmbId = t.vehAmbId;
+                }
+                ++it;
+                continue;
+            }
+
+            c.seatedInVeh = false;
+            c.seatedVehAmbId = 0;
+
+            float dtRx = (nowMs >= t.rxMs)
+                ? (std::max)(0.0f, (std::min)(0.25f, static_cast<float>(nowMs - t.rxMs) / 1000.0f))
+                : 0.0f;
+            float tx = t.x + t.vx * dtRx;
+            float ty = t.y + t.vy * dtRx;
+            float tz = t.z + t.vz * dtRx;
+
+            scarlett::abi::Vec3 cur = scarlett::abi::GetEntityCoords(base, c.handle, false);
+            float dx = tx - cur.x;
+            float dy = ty - cur.y;
+            float dz = tz - cur.z;
+            float distSq = dx * dx + dy * dy + dz * dz;
+            if (distSq > 25.0f) {
+                scarlett::abi::SetEntityCoordsNoOffset(base, c.handle, tx, ty, tz);
+                scarlett::abi::SetEntityHeading(base, c.handle, t.hdg);
+            } else {
+                float speed2d = std::sqrt(t.vx * t.vx + t.vy * t.vy);
+                if (speed2d > 0.35f && (nowMs - c.lastGaitMs) >= 250ULL) {
+                    c.lastGaitMs = nowMs;
+                    float blend = (speed2d > 3.2f) ? 2.0f : 1.0f;
+                    scarlett::abi::TaskGoStraightToCoord(base, c.handle, tx, ty, tz, blend, 600, t.hdg);
+                } else if (distSq > 0.15f) {
+                    scarlett::abi::SetEntityCoordsNoOffset(base, c.handle,
+                        cur.x + dx * 0.25f, cur.y + dy * 0.25f, cur.z + dz * 0.25f);
+                    scarlett::abi::SetEntityHeading(base, c.handle, t.hdg);
+                }
+            }
+            ++it;
+        }
+    }
+
+    void ProbeFollowerHitsUnlocked(
+        uintptr_t base,
+        scarlett::abi::NativeHandle localPed,
+        scarlett::abi::NativeHandle localVehicle,
+        uint32_t localWeaponHash,
+        const std::string& selfId,
+        ULONGLONG nowMs,
+        std::vector<std::string>& outUdpPackets) {
+        (void)nowMs;
+        for (auto& kv : followerPeds_) {
+            FollowerPedClone& c = kv.second;
+            if (c.fadingOut || c.deadApplied || !c.handle.IsValid() ||
+                !scarlett::abi::DoesEntityExist(base, c.handle)) {
+                continue;
+            }
+            bool hitByPed = scarlett::abi::HasEntityBeenDamagedByEntity(base, c.handle, localPed, true, true);
+            bool hitByVeh = localVehicle.IsValid() &&
+                scarlett::abi::HasEntityBeenDamagedByEntity(base, c.handle, localVehicle, true, true);
+            if (!hitByPed && !hitByVeh) continue;
+
+            scarlett::abi::ClearEntityLastDamageEntity(base, c.handle);
+            int32_t curHp = scarlett::abi::GetEntityHealth(base, c.handle);
+            bool deadNow = (curHp <= 0) || scarlett::abi::IsPedDeadOrDying(base, c.handle);
+            int32_t dmg = (c.lastObservedHp > curHp) ? (c.lastObservedHp - (std::max)(0, curHp)) : 35;
+            if (dmg < 10) dmg = 25;
+            c.lastObservedHp = (std::max)(0, curHp);
+            if (deadNow) c.deadApplied = true;
+
+            char pkt[128];
+            std::snprintf(pkt, sizeof(pkt), "AMB_HIT:%s|P|%x|%d|0x%08x|%u",
+                selfId.c_str(), c.target.ambId, dmg, localWeaponHash, deadNow ? 1u : 0u);
+            outUdpPackets.push_back(pkt);
+        }
+
+        for (auto& kv : followerVehs_) {
+            FollowerVehClone& v = kv.second;
+            if (v.fadingOut || !v.handle.IsValid() || !scarlett::abi::DoesEntityExist(base, v.handle)) {
+                continue;
+            }
+            bool hitByLocal = scarlett::abi::HasEntityBeenDamagedByEntity(base, v.handle, localPed, true, true) ||
+                (localVehicle.IsValid() && scarlett::abi::HasEntityBeenDamagedByEntity(base, v.handle, localVehicle, true, true));
+
+            uint8_t curTyres = 0;
+            for (int32_t w = 0; w < 6; ++w) {
+                if (scarlett::abi::IsVehicleTyreBurst(base, v.handle, w, false)) {
+                    curTyres |= static_cast<uint8_t>(1u << w);
+                }
+            }
+            uint8_t newTyres = static_cast<uint8_t>(curTyres & ~v.probeTyreMask);
+            int32_t curEng = static_cast<int32_t>(scarlett::abi::GetVehicleEngineHealth(base, v.handle));
+            int32_t engDrop = (v.probeEngHp > curEng + 60) ? (v.probeEngHp - curEng) : 0;
+
+            if ((hitByLocal && (engDrop > 0 || newTyres != 0)) || newTyres != 0) {
+                scarlett::abi::ClearEntityLastDamageEntity(base, v.handle);
+                v.probeTyreMask = curTyres;
+                v.probeEngHp = curEng;
+                char pkt[128];
+                std::snprintf(pkt, sizeof(pkt), "AMB_HIT:%s|V|%x|%d|0|%u",
+                    selfId.c_str(), v.target.ambId, engDrop, static_cast<unsigned int>(newTyres));
+                outUdpPackets.push_back(pkt);
+            } else if (hitByLocal) {
+                scarlett::abi::ClearEntityLastDamageEntity(base, v.handle);
+            }
+        }
+    }
+};
+
+}  // namespace scarlett::ambient

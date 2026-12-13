@@ -44,6 +44,8 @@ constexpr uintptr_t kNatSetEntityCoordsNoOff = 0x03C136D0ULL; // h, v3, b, b, b,
 constexpr uintptr_t kNatSetEntityHeading     = 0x03C13B80ULL; // h, f32(rad) ->
 constexpr uintptr_t kNatSetEntityHealth      = 0x03C13BE0ULL; // h, i32, h, b, b ->
 constexpr uintptr_t kNatSetEntityInvincible  = 0x03C14370ULL; // h, b ->
+constexpr uintptr_t kNatSetEntityAlpha       = 0x03C12E30ULL; // h, i32, b -> (4 cells)
+constexpr uintptr_t kNatResetEntityAlpha     = 0x03C11D20ULL; // h -> (2 cells)
 constexpr uintptr_t kNatFreezeEntityPosition = 0x03C08A00ULL; // h, b ->
 constexpr uintptr_t kNatSetEntityAsMission   = 0x03C12F00ULL; // h, b, b ->
 constexpr uintptr_t kNatIsPedInAnyVehicle    = 0x04BF5E90ULL; // h, b, b, b -> b
@@ -157,6 +159,14 @@ constexpr uintptr_t kRvaLookCopy20              = 0x02FA9450ULL;
 constexpr uintptr_t kRvaLookOnFailedFree        = 0x02799220ULL;
 constexpr uintptr_t kRvaLookCopy4               = 0x013B41F0ULL;
 constexpr uintptr_t kRvaLookDestroyNop          = 0x00004380ULL;
+constexpr uintptr_t kNatSetCreateRandomCops  = 0x04BD5F60ULL; // b -> (1 cell)
+constexpr uintptr_t kNatDisableAmbientRoadPop = 0x044FE260ULL; // b, b -> (2 cells)
+constexpr uintptr_t kNatEnableAmbientRoadPop  = 0x044FE670ULL; // -> (0 cells)
+constexpr uintptr_t kNatSetVehDensityMult     = 0x04A92990ULL; // f32 -> (1 cell)
+constexpr uintptr_t kNatSetRandomVehDensity   = 0x04A90FD0ULL; // f32 -> (1 cell)
+constexpr uintptr_t kNatSetParkedVehDensity   = 0x04A908C0ULL; // f32 -> (1 cell)
+constexpr uintptr_t kNatSetPedDensityMult     = 0x04BD8960ULL; // f32 -> (1 cell)
+constexpr uintptr_t kNatSetScenarioPedDensity = 0x04BDB5E0ULL; // f32 -> (1 cell)
 constexpr uintptr_t kNatSetPlayerWantedLevel  = 0x03E91DB0ULL; // h, i32 ->
 constexpr uintptr_t kNatSetClockTime          = 0x03CD69A0ULL; // i32, i32, i32, b ->
 constexpr uintptr_t kNatPauseClock            = 0x03CD53C0ULL; // b ->
@@ -170,6 +180,32 @@ constexpr uintptr_t kNatIsWeaponValid        = 0x04A8BA90ULL; // u32 -> b
 constexpr uintptr_t kNatRefillAmmoCurrentWeapon = 0x04A8CA20ULL; // h -> b
 constexpr uintptr_t kNatSetPedInfiniteAmmoAll = 0x04A90BD0ULL; // h, b ->
 constexpr uint32_t  kBlipStyleDebugPink      = 0x9A7FB0BFU;
+
+// Verified Build 1.0.2.1 spatial grid enumeration & lock RVAs (ScarlettSync Phase 3)
+constexpr uintptr_t kRvaScriptEntityMutex    = 0x0AAD44E0ULL;
+constexpr uintptr_t kRvaScriptMutexLock      = 0x00004B40ULL;
+constexpr uintptr_t kRvaScriptMutexUnlock    = 0x04D9DAB0ULL;
+constexpr uintptr_t kRvaVehicleSpatialGrid   = 0x0A9EC940ULL;
+constexpr uintptr_t kRvaPedSpatialGrid       = 0x0AB72E08ULL;
+constexpr uintptr_t kRvaSpatialFindInSphere  = 0x04F8D270ULL;
+constexpr uintptr_t kRvaCreateVehHandle      = 0x01FBBAC0ULL;
+constexpr uintptr_t kRvaCreatePedHandle      = 0x002A6520ULL;
+
+// Verified Build 1.0.2.1 vehicle damage & ambient inspection native RVAs (ScarlettSync Phase 4)
+constexpr uintptr_t kNatGetVehicleBodyHealth   = 0x04A86150ULL; // h -> f32 (2 cells)
+constexpr uintptr_t kNatGetVehicleEngineHealth = 0x04A865D0ULL; // h -> f32 (2 cells)
+constexpr uintptr_t kNatSetVehicleBodyHealth   = 0x04A91FD0ULL; // h, f32 -> (3 cells)
+constexpr uintptr_t kNatSetVehicleEngineHealth = 0x04A90D90ULL; // h, f32 -> (3 cells)
+constexpr uintptr_t kNatIsVehicleTyreBurst     = 0x04A8AAF0ULL; // h, i32, b -> b (4 cells)
+constexpr uintptr_t kNatSetVehicleTyreBurst    = 0x04A94C70ULL; // h, i32, b, f32 -> (5 cells)
+constexpr uintptr_t kNatSetVehicleTyreFixed    = 0x04A94CE0ULL; // h, i32 -> (3 cells)
+constexpr uintptr_t kNatSetVehicleDoorBroken   = 0x04A92BC0ULL; // h, i32, b -> (4 cells)
+constexpr uintptr_t kNatSetVehicleDoorOpen     = 0x04A92E20ULL; // h, i32, b, b -> (5 cells)
+constexpr uintptr_t kNatSetVehicleDoorsShut    = 0x04A93040ULL; // h, b -> (3 cells)
+constexpr uintptr_t kNatSmashVehicleWindow     = 0x04A95660ULL; // h, i32 -> (3 cells)
+constexpr uintptr_t kNatIsEntityAMissionEntity = 0x03C0D820ULL; // h -> b (2 cells)
+constexpr uintptr_t kNatIsEntityDead           = 0x03C0DDB0ULL; // h -> b (2 cells)
+constexpr uintptr_t kNatIsPedAPlayer           = 0x04BCFB50ULL; // h -> b (2 cells)
 
 struct RageNativeCallCtx {
     uint64_t* args;
@@ -1189,6 +1225,78 @@ inline void SetEntityInvincible(uintptr_t base, NativeHandle h, bool invincible)
     InvokeNative(base, kNatSetEntityInvincible, args, 3, nullptr);
 }
 
+inline void SetEntityAlpha(uintptr_t base, NativeHandle h, int32_t alphaLevel, bool skin = false) {
+    if (!base || !h.IsValid()) return;
+    int32_t a = (alphaLevel < 0) ? 0 : ((alphaLevel > 255) ? 255 : alphaLevel);
+    uint64_t args[4] = {
+        h.lo,
+        h.hi,
+        static_cast<uint64_t>(static_cast<uint32_t>(a)),
+        skin ? 1ULL : 0ULL,
+    };
+    InvokeNative(base, kNatSetEntityAlpha, args, 4, nullptr);
+}
+
+inline void ResetEntityAlpha(uintptr_t base, NativeHandle h) {
+    if (!base || !h.IsValid()) return;
+    uint64_t args[2] = {h.lo, h.hi};
+    InvokeNative(base, kNatResetEntityAlpha, args, 2, nullptr);
+}
+
+inline float ClampDensityMult(float mult) {
+    float v = (mult == mult) ? mult : 1.0f;
+    if (v < 0.0f) v = 0.0f;
+    if (v > 1.5f) v = 1.5f;
+    return v;
+}
+
+inline void DisableAmbientRoadPopulation(uintptr_t base, bool disableVehicles = true, bool disablePeds = true) {
+    if (!base) return;
+    uint64_t args[2] = {disableVehicles ? 1ULL : 0ULL, disablePeds ? 1ULL : 0ULL};
+    InvokeNative(base, kNatDisableAmbientRoadPop, args, 2, nullptr);
+}
+
+inline void EnableAmbientRoadPopulation(uintptr_t base) {
+    if (!base) return;
+    InvokeNative(base, kNatEnableAmbientRoadPop, nullptr, 0, nullptr);
+}
+
+inline void SetVehicleDensityMultiplierThisFrame(uintptr_t base, float mult) {
+    if (!base) return;
+    uint64_t args[1] = {static_cast<uint64_t>(FloatToU32(ClampDensityMult(mult)))};
+    InvokeNative(base, kNatSetVehDensityMult, args, 1, nullptr);
+}
+
+inline void SetRandomVehicleDensityMultiplierThisFrame(uintptr_t base, float mult) {
+    if (!base) return;
+    uint64_t args[1] = {static_cast<uint64_t>(FloatToU32(ClampDensityMult(mult)))};
+    InvokeNative(base, kNatSetRandomVehDensity, args, 1, nullptr);
+}
+
+inline void SetParkedVehicleDensityMultiplierThisFrame(uintptr_t base, float mult) {
+    if (!base) return;
+    uint64_t args[1] = {static_cast<uint64_t>(FloatToU32(ClampDensityMult(mult)))};
+    InvokeNative(base, kNatSetParkedVehDensity, args, 1, nullptr);
+}
+
+inline void SetPedDensityMultiplierThisFrame(uintptr_t base, float mult) {
+    if (!base) return;
+    uint64_t args[1] = {static_cast<uint64_t>(FloatToU32(ClampDensityMult(mult)))};
+    InvokeNative(base, kNatSetPedDensityMult, args, 1, nullptr);
+}
+
+inline void SetScenarioPedDensityMultiplierThisFrame(uintptr_t base, float mult) {
+    if (!base) return;
+    uint64_t args[1] = {static_cast<uint64_t>(FloatToU32(ClampDensityMult(mult)))};
+    InvokeNative(base, kNatSetScenarioPedDensity, args, 1, nullptr);
+}
+
+inline void SetCreateRandomCops(uintptr_t base, bool enable) {
+    if (!base) return;
+    uint64_t args[1] = {enable ? 1ULL : 0ULL};
+    InvokeNative(base, kNatSetCreateRandomCops, args, 1, nullptr);
+}
+
 inline void FreezeEntityPosition(uintptr_t base, NativeHandle h, bool freeze) {
     uint64_t args[3] = {h.lo, h.hi, freeze ? 1ULL : 0ULL};
     InvokeNative(base, kNatFreezeEntityPosition, args, 3, nullptr);
@@ -2125,6 +2233,282 @@ inline void SetPedIntoVehicle(uintptr_t base, NativeHandle ped, NativeHandle veh
         static_cast<uint64_t>(static_cast<uint32_t>(seatIdx)),
     };
     InvokeNative(base, kNatSetPedIntoVehicle, args, 5, nullptr);
+}
+
+inline float GetVehicleBodyHealth(uintptr_t base, NativeHandle veh) {
+    if (!base || !veh.IsValid()) return 1000.0f;
+    uint64_t args[2] = {veh.lo, veh.hi};
+    uint64_t ret[4]{};
+    InvokeNative(base, kNatGetVehicleBodyHealth, args, 2, ret);
+    float v = U32ToFloat(ret[0]);
+    return (v == v) ? v : 1000.0f;
+}
+
+inline float GetVehicleEngineHealth(uintptr_t base, NativeHandle veh) {
+    if (!base || !veh.IsValid()) return 1000.0f;
+    uint64_t args[2] = {veh.lo, veh.hi};
+    uint64_t ret[4]{};
+    InvokeNative(base, kNatGetVehicleEngineHealth, args, 2, ret);
+    float v = U32ToFloat(ret[0]);
+    return (v == v) ? v : 1000.0f;
+}
+
+inline void SetVehicleBodyHealth(uintptr_t base, NativeHandle veh, float value) {
+    if (!base || !veh.IsValid()) return;
+    float v = (value == value) ? value : 1000.0f;
+    if (v < -4000.0f) v = -4000.0f;
+    if (v > 2000.0f) v = 2000.0f;
+    uint64_t args[3] = {veh.lo, veh.hi, static_cast<uint64_t>(FloatToU32(v))};
+    InvokeNative(base, kNatSetVehicleBodyHealth, args, 3, nullptr);
+}
+
+inline void SetVehicleEngineHealth(uintptr_t base, NativeHandle veh, float value) {
+    if (!base || !veh.IsValid()) return;
+    float v = (value == value) ? value : 1000.0f;
+    if (v < -4000.0f) v = -4000.0f;
+    if (v > 2000.0f) v = 2000.0f;
+    uint64_t args[3] = {veh.lo, veh.hi, static_cast<uint64_t>(FloatToU32(v))};
+    InvokeNative(base, kNatSetVehicleEngineHealth, args, 3, nullptr);
+}
+
+inline bool IsVehicleTyreBurst(uintptr_t base, NativeHandle veh, int32_t wheelIdx, bool completely = false) {
+    if (!base || !veh.IsValid()) return false;
+    uint64_t args[4] = {
+        veh.lo,
+        veh.hi,
+        static_cast<uint64_t>(static_cast<uint32_t>(wheelIdx)),
+        completely ? 1ULL : 0ULL,
+    };
+    uint64_t ret[4]{};
+    InvokeNative(base, kNatIsVehicleTyreBurst, args, 4, ret);
+    return (ret[0] & 0xFFFFFFFFULL) != 0;
+}
+
+inline void SetVehicleTyreBurst(
+    uintptr_t base,
+    NativeHandle veh,
+    int32_t wheelIdx,
+    bool onRim = true,
+    float damage = 1000.0f) {
+    if (!base || !veh.IsValid()) return;
+    float d = (damage == damage) ? damage : 1000.0f;
+    uint64_t args[5] = {
+        veh.lo,
+        veh.hi,
+        static_cast<uint64_t>(static_cast<uint32_t>(wheelIdx)),
+        onRim ? 1ULL : 0ULL,
+        static_cast<uint64_t>(FloatToU32(d)),
+    };
+    InvokeNative(base, kNatSetVehicleTyreBurst, args, 5, nullptr);
+}
+
+inline void SetVehicleTyreFixed(uintptr_t base, NativeHandle veh, int32_t wheelIdx) {
+    if (!base || !veh.IsValid()) return;
+    uint64_t args[3] = {
+        veh.lo,
+        veh.hi,
+        static_cast<uint64_t>(static_cast<uint32_t>(wheelIdx)),
+    };
+    InvokeNative(base, kNatSetVehicleTyreFixed, args, 3, nullptr);
+}
+
+inline void SetVehicleDoorBroken(uintptr_t base, NativeHandle veh, int32_t doorIdx, bool deleteDoor = false) {
+    if (!base || !veh.IsValid()) return;
+    uint64_t args[4] = {
+        veh.lo,
+        veh.hi,
+        static_cast<uint64_t>(static_cast<uint32_t>(doorIdx)),
+        deleteDoor ? 1ULL : 0ULL,
+    };
+    InvokeNative(base, kNatSetVehicleDoorBroken, args, 4, nullptr);
+}
+
+inline void SetVehicleDoorOpen(
+    uintptr_t base,
+    NativeHandle veh,
+    int32_t doorIdx,
+    bool loose = false,
+    bool instant = false) {
+    if (!base || !veh.IsValid()) return;
+    uint64_t args[5] = {
+        veh.lo,
+        veh.hi,
+        static_cast<uint64_t>(static_cast<uint32_t>(doorIdx)),
+        loose ? 1ULL : 0ULL,
+        instant ? 1ULL : 0ULL,
+    };
+    InvokeNative(base, kNatSetVehicleDoorOpen, args, 5, nullptr);
+}
+
+inline void SetVehicleDoorsShut(uintptr_t base, NativeHandle veh, bool instant = false) {
+    if (!base || !veh.IsValid()) return;
+    uint64_t args[3] = {veh.lo, veh.hi, instant ? 1ULL : 0ULL};
+    InvokeNative(base, kNatSetVehicleDoorsShut, args, 3, nullptr);
+}
+
+inline void SmashVehicleWindow(uintptr_t base, NativeHandle veh, int32_t windowIdx) {
+    if (!base || !veh.IsValid()) return;
+    uint64_t args[3] = {
+        veh.lo,
+        veh.hi,
+        static_cast<uint64_t>(static_cast<uint32_t>(windowIdx)),
+    };
+    InvokeNative(base, kNatSmashVehicleWindow, args, 3, nullptr);
+}
+
+inline bool IsEntityAMissionEntity(uintptr_t base, NativeHandle h) {
+    if (!base || !h.IsValid()) return false;
+    uint64_t args[2] = {h.lo, h.hi};
+    uint64_t ret[4]{};
+    InvokeNative(base, kNatIsEntityAMissionEntity, args, 2, ret);
+    return (ret[0] & 0xFFFFFFFFULL) != 0;
+}
+
+inline bool IsEntityDead(uintptr_t base, NativeHandle h) {
+    if (!base || !h.IsValid()) return false;
+    uint64_t args[2] = {h.lo, h.hi};
+    uint64_t ret[4]{};
+    InvokeNative(base, kNatIsEntityDead, args, 2, ret);
+    return (ret[0] & 0xFFFFFFFFULL) != 0;
+}
+
+inline bool IsPedAPlayer(uintptr_t base, NativeHandle ped) {
+    if (!base || !ped.IsValid()) return false;
+    uint64_t args[2] = {ped.lo, ped.hi};
+    uint64_t ret[4]{};
+    InvokeNative(base, kNatIsPedAPlayer, args, 2, ret);
+    return (ret[0] & 0xFFFFFFFFULL) != 0;
+}
+
+struct SpatialHit {
+    uintptr_t nodePtr;
+    float distSq;
+    uint32_t pad;
+};
+static_assert(sizeof(SpatialHit) == 16, "SpatialHit must match 16-byte spatial search output");
+
+inline bool VerifySpatialEnumPrologues(uintptr_t base) noexcept {
+    static constexpr uint8_t kLockSig[]     = {0x41, 0x57, 0x41, 0x56, 0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xEC, 0x28};
+    static constexpr uint8_t kUnlockSig[]   = {0x48, 0x8B, 0x01, 0xFF, 0x49, 0x10};
+    static constexpr uint8_t kFindSig[]     = {0x48, 0x83, 0xEC, 0x58, 0xC4, 0xE2, 0x79, 0x18, 0xC2};
+    static constexpr uint8_t kVehHandleSig[] = {0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x20, 0xC5, 0xF8, 0x57, 0xC0};
+    static constexpr uint8_t kPedHandleSig[] = {0x41, 0x56, 0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x38, 0xC5, 0xF8, 0x57, 0xC0};
+
+    return MatchesPrologue(base, kRvaScriptMutexLock, kLockSig, sizeof(kLockSig)) &&
+           MatchesPrologue(base, kRvaScriptMutexUnlock, kUnlockSig, sizeof(kUnlockSig)) &&
+           MatchesPrologue(base, kRvaSpatialFindInSphere, kFindSig, sizeof(kFindSig)) &&
+           MatchesPrologue(base, kRvaCreateVehHandle, kVehHandleSig, sizeof(kVehHandleSig)) &&
+           MatchesPrologue(base, kRvaCreatePedHandle, kPedHandleSig, sizeof(kPedHandleSig));
+}
+
+inline std::atomic<int>& SpatialEnumReadyFlag() noexcept {
+    static std::atomic<int> sReady{0};
+    return sReady;
+}
+
+inline int EnumNearbyEntitiesPodSeh(
+    uintptr_t base,
+    uintptr_t gridPtrRva,
+    bool isVehicle,
+    const Vec3& center,
+    float radius,
+    NativeHandle* outHandles,
+    int maxOut) noexcept {
+    if (!base || !outHandles || maxOut <= 0 || radius <= 0.0f) return 0;
+
+    SpatialHit hits[256]{};
+    alignas(16) Vec3 alignedCenter{center.x, center.y, center.z, 0.0f};
+    int written = 0;
+
+    __try {
+        void* grid = *reinterpret_cast<void* const*>(base + gridPtrRva);
+        if (reinterpret_cast<uintptr_t>(grid) < 0x10000ULL) return 0;
+
+        auto lockFn = reinterpret_cast<void(__fastcall*)(void*)>(base + kRvaScriptMutexLock);
+        auto unlockFn = reinterpret_cast<void(__fastcall*)(void*)>(base + kRvaScriptMutexUnlock);
+        auto findFn = reinterpret_cast<int32_t(__fastcall*)(
+            void*, const Vec3*, float, SpatialHit*, int32_t, uint8_t)>(base + kRvaSpatialFindInSphere);
+        auto makeVeh = reinterpret_cast<void(__fastcall*)(uintptr_t, NativeHandle*, int32_t)>(base + kRvaCreateVehHandle);
+        auto makePed = reinterpret_cast<void(__fastcall*)(uintptr_t, NativeHandle*, int32_t)>(base + kRvaCreatePedHandle);
+        void* mtx = reinterpret_cast<void*>(base + kRvaScriptEntityMutex);
+
+        lockFn(mtx);
+        __try {
+            int32_t count = findFn(grid, &alignedCenter, radius, hits, 256, 0);
+            if (count > 256) count = 256;
+            if (count <= 0) return 0;
+
+            for (int32_t i = 0; i < count; ++i) {
+                for (int32_t j = i + 1; j < count; ++j) {
+                    if (hits[j].distSq < hits[i].distSq) {
+                        SpatialHit tmp = hits[i];
+                        hits[i] = hits[j];
+                        hits[j] = tmp;
+                    }
+                }
+            }
+
+            for (int32_t i = 0; i < count && written < maxOut; ++i) {
+                uintptr_t node = hits[i].nodePtr;
+                if (node < 0x10000ULL) continue;
+                uintptr_t rawEnt = *reinterpret_cast<const uintptr_t*>(node - (isVehicle ? 0x6F4ULL : 0x20ULL));
+                uintptr_t ent = rawEnt & ~0xFULL;
+                if (ent < 0x10000ULL) continue;
+                if (!isVehicle && *reinterpret_cast<const uint8_t*>(ent + 0x30ULL) != 3U) continue;
+
+                alignas(16) NativeHandle h{};
+                if (isVehicle) makeVeh(ent, &h, 2);
+                else makePed(ent, &h, 2);
+                if (!h.IsValid()) continue;
+
+                bool dup = false;
+                for (int k = 0; k < written; ++k) {
+                    if (outHandles[k] == h) { dup = true; break; }
+                }
+                if (!dup) outHandles[written++] = h;
+            }
+        } __finally {
+            unlockFn(mtx);
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        SpatialEnumReadyFlag().store(-1, std::memory_order_release);
+        return 0;
+    }
+    return written;
+}
+
+inline int EnumNearbyVehicles(
+    uintptr_t base,
+    const Vec3& center,
+    float radius,
+    NativeHandle* outHandles,
+    int maxOut) noexcept {
+    if (!base) return 0;
+    std::atomic<int>& flag = SpatialEnumReadyFlag();
+    int ready = flag.load(std::memory_order_acquire);
+    if (ready == 0) {
+        ready = VerifySpatialEnumPrologues(base) ? 1 : -1;
+        flag.store(ready, std::memory_order_release);
+    }
+    if (ready < 0) return 0;
+    return EnumNearbyEntitiesPodSeh(base, kRvaVehicleSpatialGrid, true, center, radius, outHandles, maxOut);
+}
+
+inline int EnumNearbyPeds(
+    uintptr_t base,
+    const Vec3& center,
+    float radius,
+    NativeHandle* outHandles,
+    int maxOut) noexcept {
+    if (!base) return 0;
+    std::atomic<int>& flag = SpatialEnumReadyFlag();
+    int ready = flag.load(std::memory_order_acquire);
+    if (ready == 0) {
+        ready = VerifySpatialEnumPrologues(base) ? 1 : -1;
+        flag.store(ready, std::memory_order_release);
+    }
+    if (ready < 0) return 0;
+    return EnumNearbyEntitiesPodSeh(base, kRvaPedSpatialGrid, false, center, radius, outHandles, maxOut);
 }
 
 }  // namespace scarlett::abi

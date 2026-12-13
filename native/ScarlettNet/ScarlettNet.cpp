@@ -8,6 +8,7 @@
 #include <windows.h>
 #include <winhttp.h>
 
+#include "AmbientSync.h"
 #include "GameAbi.h"
 #include "InputBlocker.h"
 #include "NametagOverlay.h"
@@ -206,6 +207,7 @@ std::atomic<bool> g_hasSavedPos{false};
 
 scarlett::hook::ScriptTickHook g_tickHook;
 scarlett::peers::RemotePeerManager g_remotePeers;
+scarlett::ambient::AmbientSyncManager g_ambientSync;
 scarlett::ui::NametagOverlay g_nametagOverlay;
 
 std::mutex g_statusMutex;
@@ -255,6 +257,19 @@ float g_smoothLocalSteer = 0.0f;
 int32_t g_localLightMode = 0;  // 0=auto, 1=on, 2=highbeam
 bool g_prevHKeyDown = false;
 std::atomic<int32_t> g_currentWorldHour{12};
+std::atomic<float> g_targetTrafficDensity{1.0f};
+std::atomic<float> g_targetPedDensity{1.0f};
+std::atomic<bool> g_randomCopsEnabled{true};
+std::atomic<bool> g_roadPopDisabled{false};
+std::atomic<bool> g_lastRandomCopsApplied{true};
+std::atomic<ULONGLONG> g_lastCopsApplyMs{0};
+std::atomic<bool> g_sharedAmbientEnabled{true};
+std::atomic<bool> g_loggedSpatialStatus{false};
+ULONGLONG g_lastVehDmgSentMs = 0;
+int32_t g_lastSentEngHp = 1000;
+int32_t g_lastSentBodyHp = 1000;
+uint8_t g_lastSentTyreMask = 0;
+uint32_t g_lastSentDmgNetId = 0;
 
 struct ScarlettXInputGamepad {
     uint16_t wButtons;
@@ -1523,7 +1538,8 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
         const bool urgentAsyncPending =
             (g_pendingMorph.phase == PlayerMorphPhase::RequestingModel) ||
             (g_activeSpawn.active && g_activeSpawn.asyncTaskPtr == 0) ||
-            g_remotePeers.HasPendingAsyncWork();
+            g_remotePeers.HasPendingAsyncWork() ||
+            g_ambientSync.HasPendingSpawns();
         const ULONGLONG staleProgMs = urgentAsyncPending ? 400ULL : 1500ULL;
         const bool needInitial = (g_pedTaskTypeId.load() < 0);
         const bool progSwitchedLongAgo =
@@ -1579,6 +1595,7 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
             g_remotePeers.TrySubmitPendingSpawnsOnMatchingProgram(
                 base, fastPed, fastPos, fastModel, now, cachedPedTaskId);
         }
+        g_ambientSync.TrySubmitSpawnsOnMatchingProgram(base, now, cachedPedTaskId);
         if (!fastLogs.empty()) {
             std::unique_lock<std::mutex> lock(g_stateMutex, std::try_to_lock);
             if (lock.owns_lock()) {
@@ -1602,6 +1619,33 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
                 scarlett::abi::ClearPauseFlags(base);
             }
         }
+
+        // ScarlettSync Phase 2 & 3: apply server-authoritative population multipliers (or force 0.0
+        // when this client is an Area Host follower so native traffic stays suppressed cleanly).
+        const bool ambSuppress = g_ambientSync.ShouldSuppressLocalAmbient(now);
+        const float tDens = ambSuppress ? 0.0f : g_targetTrafficDensity.load();
+        const float pDens = ambSuppress ? 0.0f : g_targetPedDensity.load();
+        if (tDens < 0.999f || tDens > 1.001f) {
+            scarlett::abi::SetVehicleDensityMultiplierThisFrame(base, tDens);
+            scarlett::abi::SetRandomVehicleDensityMultiplierThisFrame(base, tDens);
+            scarlett::abi::SetParkedVehicleDensityMultiplierThisFrame(base, tDens);
+        }
+        if (pDens < 0.999f || pDens > 1.001f) {
+            scarlett::abi::SetPedDensityMultiplierThisFrame(base, pDens);
+            scarlett::abi::SetScenarioPedDensityMultiplierThisFrame(base, pDens);
+        }
+        const bool wantRoadOff = (tDens <= 0.01f);
+        if (wantRoadOff && !g_roadPopDisabled.exchange(true)) {
+            scarlett::abi::DisableAmbientRoadPopulation(base, true, pDens <= 0.01f);
+        } else if (!wantRoadOff && g_roadPopDisabled.exchange(false)) {
+            scarlett::abi::EnableAmbientRoadPopulation(base);
+        }
+        const bool wantCops = g_randomCopsEnabled.load() && !g_neverWanted.load();
+        if (wantCops != g_lastRandomCopsApplied.load() || (now - g_lastCopsApplyMs.load() >= 2000ULL)) {
+            g_lastRandomCopsApplied.store(wantCops);
+            g_lastCopsApplyMs.store(now);
+            scarlett::abi::SetCreateRandomCops(base, wantCops);
+        }
     } else if (g_controlsLocked.exchange(false)) {
         scarlett::abi::SetPlayerControl(base, true, 0);
     }
@@ -1621,6 +1665,17 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
                 fastNativeSeat = scarlett::abi::GetSeatPedIsUsing(base, fastPed);
             }
             g_remotePeers.PollPendingAsyncFast(base, fastPed, fastVeh, fastModel64, fastNativeSeat, now);
+            std::string fastSelfId;
+            {
+                std::lock_guard<std::mutex> lock(g_stateMutex);
+                fastSelfId = g_localPlayerId;
+            }
+            std::vector<std::string> fastAmbUdp;
+            g_ambientSync.FastTick(base, fastPed, fastVeh, now, fastSelfId, fastAmbUdp);
+            if (!fastAmbUdp.empty()) {
+                std::lock_guard<std::mutex> lock(g_stateMutex);
+                g_outgoingRawUdp.insert(g_outgoingRawUdp.end(), fastAmbUdp.begin(), fastAmbUdp.end());
+            }
             std::vector<scarlett::ui::NametagItem> fastNametags;
             g_remotePeers.TickVisualsFast(base, fastPos, now, fastNametags);
             g_nametagOverlay.Update(std::move(fastNametags));
@@ -1696,6 +1751,7 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
 
     if (g_cleanupPeersRequested.exchange(false)) {
         g_remotePeers.CleanupAll(base);
+        g_ambientSync.CleanupAll(base);
         CleanupOldMorphedTempPeds(base, scarlett::abi::GetLocalPlayerPed(base));
         g_pendingMorph = PendingPlayerMorph{};
         g_spawnedVehicles.clear();
@@ -1708,9 +1764,9 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
             std::lock_guard<std::mutex> lock(g_stateMutex);
             srvName = g_cachedServerName;
         }
-        std::string connectedPrefix = scarlett::i18n::Tr("ScarlettNet v2.17.0 connected", "ScarlettNet v2.17.0 conectado");
+        std::string connectedPrefix = scarlett::i18n::Tr("ScarlettNet v2.19.0 connected", "ScarlettNet v2.19.0 conectado");
         g_nametagOverlay.ShowToast(
-            srvName.empty() ? connectedPrefix : ("ScarlettNet v2.17.0 -> " + srvName),
+            srvName.empty() ? connectedPrefix : ("ScarlettNet v2.19.0 -> " + srvName),
             4500);
         g_nametagOverlay.PushEvent(
             scarlett::ui::EventKind::Info,
@@ -2205,18 +2261,20 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
     }
 
     std::string wantedSource;
-    int32_t remoteWanted = g_remotePeers.GetMaxRemoteWantedLevel(wantedSource);
+    bool viaSharedVeh = false;
+    int32_t remoteWanted = g_remotePeers.GetAccompliceWantedLevel(pos, localVehNetId, wantedSource, viaSharedVeh);
     if (!suppressedWanted && remoteWanted > localWanted && (now - g_lastWantedSyncMs.load()) >= 2000) {
         g_lastWantedSyncMs.store(now);
         scarlett::abi::SetPlayerWantedLevel(base, ped, remoteWanted);
         localWanted = remoteWanted;
-        char wLog[160];
+        char wLog[180];
         std::snprintf(
             wLog,
             sizeof(wLog),
-            "Synced shared wanted level -> %d stars (from %s)",
+            "Synced shared wanted level -> %d stars (from %s, %s)",
             remoteWanted,
-            wantedSource.empty() ? "peer" : wantedSource.c_str());
+            wantedSource.empty() ? "peer" : wantedSource.c_str(),
+            viaSharedVeh ? "vehicle" : "proximity");
         tickLogs.push_back(wLog);
         g_nametagOverlay.ShowToast(
             std::string(scarlett::i18n::Tr("Shared wanted: ", "B\xC3\xBAsqueda compartida: ")) + std::to_string(remoteWanted) + "\xE2\x98\x85", 3500);
@@ -2242,6 +2300,52 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
     g_remotePeers.Tick(
         base, ped, pos, localNameCopy, localPedModel, now, activePedTaskTypeId,
         pvpAllowed, localVehicle, localVehNetId, localWeapon, recentFire, localNativeSeat);
+
+    if (!g_loggedSpatialStatus.exchange(true)) {
+        bool spOk = scarlett::abi::VerifySpatialEnumPrologues(base);
+        tickLogs.push_back(spOk
+            ? "Spatial enumeration verified (vehicles + peds ready for Area Host)"
+            : "Spatial enumeration disabled (prologue mismatch)");
+    }
+
+    std::vector<scarlett::abi::NativeHandle> excludedAmbient;
+    g_remotePeers.CollectActiveEntityHandles(excludedAmbient);
+    excludedAmbient.insert(excludedAmbient.end(), g_spawnedVehicles.begin(), g_spawnedVehicles.end());
+    std::vector<std::string> outAmbUdp;
+    g_ambientSync.SlowTick(
+        base, ped, localVehicle, pos, localWeapon, selfIdCopy, now,
+        activePedTaskTypeId, excludedAmbient, outAmbUdp, tickLogs);
+    if (!outAmbUdp.empty()) {
+        std::lock_guard<std::mutex> lock(g_stateMutex);
+        g_outgoingRawUdp.insert(g_outgoingRawUdp.end(), outAmbUdp.begin(), outAmbUdp.end());
+    }
+
+    if (localVehicle.IsValid() && localSeat == 0 && localVehNetId != 0 && !selfIdCopy.empty()) {
+        int32_t curEng = static_cast<int32_t>(scarlett::abi::GetVehicleEngineHealth(base, localVehicle));
+        int32_t curBody = static_cast<int32_t>(scarlett::abi::GetVehicleBodyHealth(base, localVehicle));
+        uint8_t curTyres = 0;
+        for (int32_t w = 0; w < 6; ++w) {
+            if (scarlett::abi::IsVehicleTyreBurst(base, localVehicle, w, false)) {
+                curTyres |= static_cast<uint8_t>(1u << w);
+            }
+        }
+        bool changedDmg = (localVehNetId != g_lastSentDmgNetId) ||
+                          (curTyres != g_lastSentTyreMask) ||
+                          (std::abs(curEng - g_lastSentEngHp) > 35) ||
+                          (std::abs(curBody - g_lastSentBodyHp) > 35);
+        if (changedDmg || (now - g_lastVehDmgSentMs >= 500ULL)) {
+            g_lastVehDmgSentMs = now;
+            g_lastSentDmgNetId = localVehNetId;
+            g_lastSentEngHp = curEng;
+            g_lastSentBodyHp = curBody;
+            g_lastSentTyreMask = curTyres;
+            char dmgPkt[128];
+            std::snprintf(dmgPkt, sizeof(dmgPkt), "VEHDMG:%s|0x%08x|%d|%d|%u|0|0",
+                selfIdCopy.c_str(), localVehNetId, curEng, curBody, static_cast<unsigned int>(curTyres));
+            std::lock_guard<std::mutex> lock(g_stateMutex);
+            g_outgoingRawUdp.push_back(dmgPkt);
+        }
+    }
 
     std::vector<scarlett::peers::PeerHitOut> outgoingHits;
     g_remotePeers.DrainOutgoingHits(outgoingHits);
@@ -2439,8 +2543,19 @@ void ApplyWorldJson(const std::string& json) {
     std::string mode = ToLowerCopy(TrimCopy(ExtractJsonString(json, "gameMode")));
     if (mode.empty()) mode = "freeroam";
     bool ff = ExtractJsonBool(json, "friendlyFire", true);
+    double rawTraffic = ExtractJsonDouble(json, "trafficDensity", 1.0);
+    double rawPeds = ExtractJsonDouble(json, "pedDensity", 1.0);
+    bool randomCops = ExtractJsonBool(json, "randomCops", true);
+    bool sharedAmb = ExtractJsonBool(json, "sharedAmbient", true);
     if (weather.empty() || hour < 0) return;
 
+    float tDens = std::isfinite(rawTraffic) ? static_cast<float>((std::max)(0.0, (std::min)(1.5, rawTraffic))) : 1.0f;
+    float pDens = std::isfinite(rawPeds) ? static_cast<float>((std::max)(0.0, (std::min)(1.5, rawPeds))) : 1.0f;
+    g_targetTrafficDensity.store(tDens);
+    g_targetPedDensity.store(pDens);
+    g_randomCopsEnabled.store(randomCops);
+    g_sharedAmbientEnabled.store(sharedAmb);
+    g_ambientSync.SetSharedEnabled(sharedAmb);
     g_friendlyFire.store(ff);
     std::lock_guard<std::mutex> lock(g_stateMutex);
     g_gameMode = mode;
@@ -2677,7 +2792,7 @@ void DrainUdpInbox(SOCKET sock, const std::wstring& modDir) {
     }
 
     char buf[2048];
-    for (int i = 0; i < 64; ++i) {
+    for (int i = 0; i < 128; ++i) {
         sockaddr_in from{};
         int fromLen = sizeof(from);
         int r = recvfrom(sock, buf, sizeof(buf) - 1, 0, reinterpret_cast<sockaddr*>(&from), &fromLen);
@@ -2767,6 +2882,47 @@ void DrainUdpInbox(SOCKET sock, const std::wstring& modDir) {
             if (!formatted.empty()) {
                 g_nametagOverlay.PushEvent(scarlett::ui::EventKind::Chat, formatted, 9000);
                 LogLine(modDir, "[chat] " + formatted);
+            }
+        } else if (pkt.rfind("AREAHOST:", 0) == 0) {
+            std::string body = pkt.substr(9);
+            size_t p1 = body.find('|');
+            size_t p2 = (p1 != std::string::npos) ? body.find('|', p1 + 1) : std::string::npos;
+            size_t p3 = (p2 != std::string::npos) ? body.find('|', p2 + 1) : std::string::npos;
+            if (p1 != std::string::npos && p2 != std::string::npos && p3 != std::string::npos) {
+                bool isHost = (std::strtol(body.substr(0, p1).c_str(), nullptr, 10) != 0);
+                std::string hostId = body.substr(p1 + 1, p2 - p1 - 1);
+                int followers = static_cast<int>(std::strtol(body.substr(p2 + 1, p3 - p2 - 1).c_str(), nullptr, 10));
+                int epoch = static_cast<int>(std::strtol(body.substr(p3 + 1).c_str(), nullptr, 10));
+                std::vector<std::string> roleLogs;
+                g_ambientSync.OnAreaHostPacket(isHost, hostId, followers, epoch, GetTickCount64(), roleLogs);
+                for (const std::string& l : roleLogs) LogLine(modDir, l);
+            }
+        } else if (pkt.rfind("AMB_VEH:", 0) == 0) {
+            g_ambientSync.OnAmbVehPacket(pkt.substr(8), GetTickCount64());
+        } else if (pkt.rfind("AMB_PED:", 0) == 0) {
+            g_ambientSync.OnAmbPedPacket(pkt.substr(8), GetTickCount64());
+        } else if (pkt.rfind("AMB_HIT:", 0) == 0) {
+            g_ambientSync.OnAmbHitPacket(pkt.substr(8));
+        } else if (pkt.rfind("AMB_CLAIM:", 0) == 0) {
+            g_ambientSync.OnAmbClaimPacket(pkt.substr(10), GetTickCount64());
+        } else if (pkt.rfind("VEHDMG:", 0) == 0) {
+            std::string body = pkt.substr(7);
+            std::vector<std::string> parts;
+            size_t st = 0;
+            while (st <= body.size()) {
+                size_t sp = body.find('|', st);
+                if (sp == std::string::npos) { parts.push_back(body.substr(st)); break; }
+                parts.push_back(body.substr(st, sp - st));
+                st = sp + 1;
+            }
+            if (parts.size() >= 7 && !parts[0].empty() && parts[0] != selfId) {
+                uint32_t netId = static_cast<uint32_t>(std::strtoul(parts[1].c_str(), nullptr, 0));
+                int32_t engHp = static_cast<int32_t>(std::strtol(parts[2].c_str(), nullptr, 10));
+                int32_t bodyHp = static_cast<int32_t>(std::strtol(parts[3].c_str(), nullptr, 10));
+                uint8_t tMask = static_cast<uint8_t>(std::strtoul(parts[4].c_str(), nullptr, 10) & 0xFFu);
+                uint8_t dMask = static_cast<uint8_t>(std::strtoul(parts[5].c_str(), nullptr, 10) & 0xFFu);
+                uint8_t wMask = static_cast<uint8_t>(std::strtoul(parts[6].c_str(), nullptr, 10) & 0xFFu);
+                g_remotePeers.OnVehicleDamagePacket(parts[0], netId, engHp, bodyHp, tMask, dMask, wMask);
             }
         } else if (pkt.rfind("EVENT:", 0) == 0) {
             std::string body = pkt.substr(6);
@@ -3100,7 +3256,7 @@ DWORD WINAPI UdpSyncThread(LPVOID) {
 DWORD WINAPI WorkerThread(LPVOID) {
     std::wstring modDir = ResolveModsDirectory();
     scarlett::input::Install();
-    LogLine(modDir, "ScarlettNet.asi v2.17.0 loaded (ScarlettSync Phase 1: physics-assisted vehicles, steering, wheel speed, brake/headlights, SYNC v4)");
+    LogLine(modDir, "ScarlettNet.asi v2.19.0 loaded (ScarlettSync Phase 3 & 4: Area Host traffic/ped/cop sync, fades, handoff & vehicle damage)");
     {
         std::string selfCheckDetail;
         SelfCheckSyncWire(selfCheckDetail);
@@ -3482,7 +3638,7 @@ DWORD WINAPI WorkerThread(LPVOID) {
     scarlett::input::Uninstall();
     g_nametagOverlay.Stop();
     g_tickHook.Uninstall();
-    LogLine(modDir, "ScarlettNet.asi v2.17.0 unloaded cleanly.");
+    LogLine(modDir, "ScarlettNet.asi v2.19.0 unloaded cleanly.");
     return 0;
 }
 
