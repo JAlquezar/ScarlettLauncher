@@ -264,11 +264,13 @@ struct PeerEvent {
 struct OrphanPedTask {
     uint64_t taskPtr = 0;
     ULONGLONG queuedMs = 0;
+    uint64_t expectedModel64 = 0;
 };
 
 struct OrphanVehTask {
     uint64_t taskPtr = 0;
     ULONGLONG queuedMs = 0;
+    uint64_t expectedModel64 = 0;
 };
 
 class RemotePeerManager {
@@ -478,11 +480,16 @@ public:
         std::lock_guard<std::mutex> lock(mu_);
         for (const auto& kv : peers_) {
             const RemotePeer& p = kv.second;
-            if (p.stage == SpawnStage::Idle) return true;
+            if (p.stage == SpawnStage::Idle ||
+                p.stage == SpawnStage::WaitingSpawn ||
+                p.asyncTaskPtr != 0 ||
+                p.vehSpawnTask != 0 ||
+                p.vehSpawnQueued) {
+                return true;
+            }
             if (p.stage == SpawnStage::Active && p.ped.IsValid()) {
-                if (p.seat >= 0 && p.vehModel != 0 && !p.vehicle.IsValid() &&
-                    !p.vehicleIsShared && p.vehSpawnTask == 0 &&
-                    (p.vehModelRejectedFor == 0 || p.vehModelRejectedFor != p.vehModel)) {
+                if (p.seat >= 0 && p.vehModel != 0 && !peerNeedsNoVehicle(p) &&
+                    !p.vehicle.IsValid() && !p.vehicleIsShared) {
                     return true;
                 }
                 if (p.weaponHash != 0 && p.weaponHash != p.appliedWeaponHash && p.weaponHash != p.givenWeaponHash) {
@@ -491,6 +498,10 @@ public:
             }
         }
         return false;
+    }
+
+    static bool peerNeedsNoVehicle(const RemotePeer& p) {
+        return p.vehModelRejectedFor != 0 && p.vehModelRejectedFor == p.vehModel;
     }
 
     bool HasPendingSpawns() {
@@ -550,7 +561,8 @@ public:
         const scarlett::abi::Vec3& localPos,
         uint64_t fallbackPedModel64,
         ULONGLONG nowMs,
-        int32_t pedTaskTypeId) {
+        int32_t pedTaskTypeId,
+        bool allowNewSpawns = true) {
         if (!base || !localPed.IsValid() || pedTaskTypeId < 0) return;
         std::lock_guard<std::mutex> lock(mu_);
         for (auto& kv : peers_) {
@@ -559,11 +571,13 @@ public:
                 float dx = peer.targetX - localPos.x;
                 float dy = peer.targetY - localPos.y;
                 float dist2d = std::sqrt(dx * dx + dy * dy);
-                if (dist2d <= kSpawnRangeMeters && nowMs >= peer.nextRetryMs) {
+                if (allowNewSpawns && !HasInFlightSpawnTaskUnlocked() &&
+                    dist2d <= kSpawnRangeMeters && nowMs >= peer.nextRetryMs) {
                     TryQueuePedSpawnUnlocked(base, localPos, fallbackPedModel64, nowMs, pedTaskTypeId, peer, false);
                 }
             } else if (peer.stage == SpawnStage::Active && peer.ped.IsValid()) {
-                if (peer.seat >= 0 && peer.vehModel != 0 && !peer.vehicle.IsValid() &&
+                if (allowNewSpawns && !HasInFlightSpawnTaskUnlocked() &&
+                    peer.seat >= 0 && peer.vehModel != 0 && !peer.vehicle.IsValid() &&
                     !peer.vehicleIsShared && !peer.vehicleNeedsRespawn &&
                     peer.vehSpawnTask == 0 && nowMs >= peer.nextRetryMs &&
                     (peer.vehModelRejectedFor == 0 || peer.vehModelRejectedFor != peer.vehModel)) {
@@ -588,6 +602,15 @@ public:
         return false;
     }
 
+    bool OwnsEntity(const scarlett::abi::NativeHandle& h) const {
+        if (!h.IsValid()) return false;
+        std::lock_guard<std::mutex> lock(mu_);
+        for (const auto& kv : peers_) {
+            if (kv.second.ped == h || kv.second.vehicle == h) return true;
+        }
+        return false;
+    }
+
     // Executes strictly on the RAGE 9 script thread (inside SEH RunGuarded), ~60 Hz.
     void PollPendingAsyncFast(
         uintptr_t base,
@@ -595,10 +618,11 @@ public:
         scarlett::abi::NativeHandle localVehicle,
         uint64_t fallbackPedModel64,
         int32_t localNativeSeat,
-        ULONGLONG nowMs) {
+        ULONGLONG nowMs,
+        const std::vector<scarlett::abi::NativeHandle>& excludedHandles = {}) {
         if (!base || !localPed.IsValid()) return;
         std::lock_guard<std::mutex> lock(mu_);
-        PumpOrphanVehiclesUnlocked(base, nowMs, localPed, localVehicle);
+        PumpOrphanVehiclesUnlocked(base, nowMs, localPed, localVehicle, excludedHandles);
 
         for (auto& kv : peers_) {
             RemotePeer& peer = kv.second;
@@ -608,11 +632,20 @@ public:
                 if (scarlett::abi::ReadCompletedPedTask(base, peer.asyncTaskPtr, candidate, taskState)) {
                     if (candidate.IsValid() &&
                         candidate != localPed &&
+                        candidate != localVehicle &&
+                        !ContainsHandle(excludedHandles, candidate) &&
                         !IsHandleOwnedUnlocked(candidate, peer.id) &&
+                        !IsVehicleOwnedUnlocked(candidate, peer.id) &&
                         scarlett::abi::DoesEntityExist(base, candidate)) {
-                        BindSpawnedPed(base, localPed, candidate, "Task<Ped>@60Hz", fallbackPedModel64, nowMs, peer);
-                        continue;
+                        if (ValidateSpawnedPedCandidateUnlocked(base, candidate, peer, nowMs)) {
+                            BindSpawnedPed(base, localPed, candidate, "Task<Ped>@60Hz", fallbackPedModel64, nowMs, peer);
+                        }
+                    } else {
+                        peer.asyncTaskPtr = 0;
+                        peer.stage = SpawnStage::Idle;
+                        peer.nextRetryMs = nowMs + 350;
                     }
+                    continue;
                 }
                 if (taskState == 6 || taskState == 7) {
                     char failBuf[192];
@@ -637,13 +670,19 @@ public:
                 uint8_t state = 0;
                 if (scarlett::abi::ReadCompletedPedTask(base, peer.vehSpawnTask, ent, state) && ent.IsValid()) {
                     if (ent != localVehicle &&
+                        ent != localPed &&
+                        !ContainsHandle(excludedHandles, ent) &&
                         !IsVehicleOwnedUnlocked(ent, peer.id) &&
+                        !IsHandleOwnedUnlocked(ent, peer.id) &&
                         scarlett::abi::DoesEntityExist(base, ent)) {
-                        CompleteVehicleSpawnUnlocked(base, peer, ent, "Task<Vehicle>@60Hz");
-                        ApplyVehicleSeatingAndProtectionUnlocked(base, nowMs, peer, localPed, localVehicle, localNativeSeat);
+                        if (ValidateSpawnedVehicleCandidateUnlocked(base, ent, peer, nowMs)) {
+                            CompleteVehicleSpawnUnlocked(base, peer, ent, "Task<Vehicle>@60Hz");
+                            ApplyVehicleSeatingAndProtectionUnlocked(base, nowMs, peer, localPed, localVehicle, localNativeSeat);
+                        }
                     } else {
                         peer.vehSpawnTask = 0;
                         peer.vehSpawnQueued = false;
+                        peer.nextRetryMs = nowMs + 350;
                     }
                 } else if (state == 6 || state == 7) {
                     AbandonVehSpawnTaskUnlocked(peer, nowMs);
@@ -753,7 +792,9 @@ public:
         uint32_t localVehNetId = 0,
         uint32_t localWeaponHash = 0,
         bool localShootingOrRecentFire = false,
-        int32_t localNativeSeat = scarlett::abi::kNativeNoSeat) {
+        int32_t localNativeSeat = scarlett::abi::kNativeNoSeat,
+        bool allowNewSpawns = true,
+        const std::vector<scarlett::abi::NativeHandle>& excludedHandles = {}) {
         std::lock_guard<std::mutex> lock(mu_);
 
         if (prevLocalVehicle_.IsValid() && !localVehicle.IsValid()) {
@@ -762,7 +803,7 @@ public:
         }
         prevLocalVehicle_ = localVehicle;
 
-        PumpOrphanVehiclesUnlocked(base, nowMs, localPed, localVehicle);
+        PumpOrphanVehiclesUnlocked(base, nowMs, localPed, localVehicle, excludedHandles);
 
         for (auto it = peers_.begin(); it != peers_.end();) {
             RemotePeer& peer = it->second;
@@ -784,7 +825,7 @@ public:
             TickSinglePeer(
                 base, localPed, localPos, localPlayerName, fallbackPedModel64, nowMs, pedTaskTypeId,
                 peer, pvpAllowed, localVehicle, localVehNetId, localWeaponHash, localShootingOrRecentFire,
-                localNativeSeat);
+                localNativeSeat, allowNewSpawns, excludedHandles);
             ++it;
         }
     }
@@ -1663,16 +1704,89 @@ private:
         }
     }
 
+    static bool ContainsHandle(
+        const std::vector<scarlett::abi::NativeHandle>& list,
+        const scarlett::abi::NativeHandle& h) {
+        for (const auto& item : list) {
+            if (item == h) return true;
+        }
+        return false;
+    }
+
+    bool HasInFlightSpawnTaskUnlocked() const {
+        for (const auto& kv : peers_) {
+            const RemotePeer& p = kv.second;
+            if (p.asyncTaskPtr != 0 || p.vehSpawnTask != 0) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    bool ValidateSpawnedPedCandidateUnlocked(
+        uintptr_t base,
+        scarlett::abi::NativeHandle candidate,
+        RemotePeer& peer,
+        ULONGLONG nowMs) {
+        uint64_t actualModel = scarlett::abi::GetEntityModel(base, candidate);
+        bool isPed = (actualModel != 0) && scarlett::abi::IsModelAPed64(base, actualModel);
+        bool modelOk = (peer.activeModel64 == 0) || (actualModel == peer.activeModel64);
+        if (actualModel != 0 && isPed && modelOk) {
+            return true;
+        }
+        char logBuf[256];
+        std::snprintf(
+            logBuf,
+            sizeof(logBuf),
+            "[async-guard] Ignored recycled/mismatched ped handle for %s (got model=0x%llX isPed=%d, expected=0x%llX)",
+            peer.displayName.c_str(),
+            static_cast<unsigned long long>(actualModel),
+            isPed ? 1 : 0,
+            static_cast<unsigned long long>(peer.activeModel64));
+        pendingLogs_.push_back(logBuf);
+        peer.asyncTaskPtr = 0;
+        peer.stage = SpawnStage::Idle;
+        peer.nextRetryMs = nowMs + 350;
+        return false;
+    }
+
+    bool ValidateSpawnedVehicleCandidateUnlocked(
+        uintptr_t base,
+        scarlett::abi::NativeHandle ent,
+        RemotePeer& peer,
+        ULONGLONG nowMs) {
+        uint64_t actualModel = scarlett::abi::GetEntityModel(base, ent);
+        bool isVeh = (actualModel != 0) && scarlett::abi::IsModelAVehicle64(base, actualModel);
+        bool modelOk = (peer.vehModel == 0) || (actualModel == peer.vehModel);
+        if (actualModel != 0 && isVeh && modelOk) {
+            return true;
+        }
+        char logBuf[256];
+        std::snprintf(
+            logBuf,
+            sizeof(logBuf),
+            "[async-guard] Ignored recycled/mismatched vehicle handle for %s (got model=0x%llX isVeh=%d, expected=0x%llX)",
+            peer.displayName.c_str(),
+            static_cast<unsigned long long>(actualModel),
+            isVeh ? 1 : 0,
+            static_cast<unsigned long long>(peer.vehModel));
+        pendingLogs_.push_back(logBuf);
+        peer.vehSpawnTask = 0;
+        peer.vehSpawnQueued = false;
+        peer.nextRetryMs = nowMs + 350;
+        return false;
+    }
+
     void AbandonPedSpawnTaskUnlocked(RemotePeer& peer, ULONGLONG nowMs) {
         if (peer.asyncTaskPtr != 0) {
-            orphanPedTasks_.push_back(OrphanPedTask{peer.asyncTaskPtr, nowMs});
+            orphanPedTasks_.push_back(OrphanPedTask{peer.asyncTaskPtr, nowMs, peer.activeModel64});
             peer.asyncTaskPtr = 0;
         }
     }
 
     void AbandonVehSpawnTaskUnlocked(RemotePeer& peer, ULONGLONG nowMs) {
         if (peer.vehSpawnTask != 0) {
-            orphanVehTasks_.push_back(OrphanVehTask{peer.vehSpawnTask, nowMs});
+            orphanVehTasks_.push_back(OrphanVehTask{peer.vehSpawnTask, nowMs, peer.vehModel});
             peer.vehSpawnTask = 0;
         }
         peer.vehSpawnQueued = false;
@@ -1682,17 +1796,26 @@ private:
         uintptr_t base,
         ULONGLONG nowMs,
         scarlett::abi::NativeHandle localPed,
-        scarlett::abi::NativeHandle localVehicle) {
+        scarlett::abi::NativeHandle localVehicle,
+        const std::vector<scarlett::abi::NativeHandle>& excludedHandles = {}) {
         if (!base) return;
         for (auto it = orphanPedTasks_.begin(); it != orphanPedTasks_.end();) {
             scarlett::abi::NativeHandle ent{};
             uint8_t state = 0;
             if (scarlett::abi::ReadCompletedPedTask(base, it->taskPtr, ent, state) && ent.IsValid()) {
                 if (ent != localPed &&
+                    ent != localVehicle &&
+                    !ContainsHandle(excludedHandles, ent) &&
                     !IsHandleOwnedUnlocked(ent, "") &&
+                    !IsVehicleOwnedUnlocked(ent, "") &&
                     scarlett::abi::DoesEntityExist(base, ent)) {
-                    scarlett::abi::SafeDeletePed(base, ent);
-                    pendingLogs_.push_back("Cleaned up orphan remote ped");
+                    uint64_t actualModel = scarlett::abi::GetEntityModel(base, ent);
+                    if (actualModel != 0 &&
+                        scarlett::abi::IsModelAPed64(base, actualModel) &&
+                        (it->expectedModel64 == 0 || actualModel == it->expectedModel64)) {
+                        scarlett::abi::SafeDeletePed(base, ent);
+                        pendingLogs_.push_back("Cleaned up orphan remote ped");
+                    }
                 }
                 it = orphanPedTasks_.erase(it);
                 continue;
@@ -1708,10 +1831,18 @@ private:
             uint8_t state = 0;
             if (scarlett::abi::ReadCompletedPedTask(base, it->taskPtr, ent, state) && ent.IsValid()) {
                 if (ent != localVehicle &&
+                    ent != localPed &&
+                    !ContainsHandle(excludedHandles, ent) &&
                     !IsVehicleOwnedUnlocked(ent, "") &&
+                    !IsHandleOwnedUnlocked(ent, "") &&
                     scarlett::abi::DoesEntityExist(base, ent)) {
-                    scarlett::abi::SafeDeleteVehicle(base, ent);
-                    pendingLogs_.push_back("Cleaned up orphan remote vehicle");
+                    uint64_t actualModel = scarlett::abi::GetEntityModel(base, ent);
+                    if (actualModel != 0 &&
+                        scarlett::abi::IsModelAVehicle64(base, actualModel) &&
+                        (it->expectedModel64 == 0 || actualModel == it->expectedModel64)) {
+                        scarlett::abi::SafeDeleteVehicle(base, ent);
+                        pendingLogs_.push_back("Cleaned up orphan remote vehicle");
+                    }
                 }
                 it = orphanVehTasks_.erase(it);
                 continue;
@@ -1728,7 +1859,7 @@ private:
                 it = pendingDeleteVehicles_.erase(it);
                 continue;
             }
-            if (v != localVehicle && !IsVehicleOwnedUnlocked(v, "")) {
+            if (v != localVehicle && !ContainsHandle(excludedHandles, v) && !IsVehicleOwnedUnlocked(v, "")) {
                 scarlett::abi::NativeHandle drv = scarlett::abi::GetPedInVehicleSeat(base, v, -1);
                 if (!drv.IsValid() || !IsHandleOwnedUnlocked(drv, "")) {
                     scarlett::abi::SafeDeleteVehicle(base, v);
@@ -1978,7 +2109,9 @@ private:
         scarlett::abi::NativeHandle localPed,
         scarlett::abi::NativeHandle localVehicle,
         uint32_t localVehNetId,
-        int32_t localNativeSeat) {
+        int32_t localNativeSeat,
+        bool allowNewSpawns,
+        const std::vector<scarlett::abi::NativeHandle>& excludedHandles) {
         if (peer.seat < 0 || peer.vehModel == 0) {
             DetachPedAndReleaseVehicleUnlocked(base, peer, localVehicle, nowMs, true);
             return false;
@@ -2025,12 +2158,18 @@ private:
                 uint8_t state = 0;
                 if (scarlett::abi::ReadCompletedPedTask(base, peer.vehSpawnTask, ent, state) && ent.IsValid()) {
                     if (ent != localVehicle &&
+                        ent != localPed &&
+                        !ContainsHandle(excludedHandles, ent) &&
                         !IsVehicleOwnedUnlocked(ent, peer.id) &&
+                        !IsHandleOwnedUnlocked(ent, peer.id) &&
                         scarlett::abi::DoesEntityExist(base, ent)) {
-                        CompleteVehicleSpawnUnlocked(base, peer, ent, "Task<Vehicle>");
+                        if (ValidateSpawnedVehicleCandidateUnlocked(base, ent, peer, nowMs)) {
+                            CompleteVehicleSpawnUnlocked(base, peer, ent, "Task<Vehicle>");
+                        }
                     } else {
                         peer.vehSpawnTask = 0;
                         peer.vehSpawnQueued = false;
+                        peer.nextRetryMs = nowMs + 350;
                     }
                 } else if (state == 6 || state == 7) {
                     AbandonVehSpawnTaskUnlocked(peer, nowMs);
@@ -2046,8 +2185,12 @@ private:
                     }
                     if (nearbyVeh.IsValid() &&
                         nearbyVeh != localVehicle &&
+                        nearbyVeh != localPed &&
+                        !ContainsHandle(excludedHandles, nearbyVeh) &&
                         !IsVehicleOwnedUnlocked(nearbyVeh, peer.id) &&
+                        !IsHandleOwnedUnlocked(nearbyVeh, peer.id) &&
                         scarlett::abi::DoesEntityExist(base, nearbyVeh) &&
+                        scarlett::abi::IsModelAVehicle64(base, peer.vehModel) &&
                         scarlett::abi::GetEntityModel(base, nearbyVeh) == peer.vehModel) {
                         scarlett::abi::NativeHandle curDrv = scarlett::abi::GetPedInVehicleSeat(base, nearbyVeh, -1);
                         if (!curDrv.IsValid() || !IsHandleOwnedUnlocked(curDrv, peer.id)) {
@@ -2071,7 +2214,8 @@ private:
                 float dx = peer.targetX - localPos.x;
                 float dy = peer.targetY - localPos.y;
                 float dist2d = std::sqrt(dx * dx + dy * dy);
-                if (dist2d > kSpawnRangeMeters || pedTaskTypeId < 0) {
+                if (!allowNewSpawns || HasInFlightSpawnTaskUnlocked() ||
+                    dist2d > kSpawnRangeMeters || pedTaskTypeId < 0) {
                     return true;
                 }
                 return TryQueueVehicleSpawnUnlocked(base, nowMs, pedTaskTypeId, peer);
@@ -2313,6 +2457,9 @@ private:
         uint64_t localModel64,
         ULONGLONG nowMs,
         RemotePeer& peer) {
+        if (!ValidateSpawnedPedCandidateUnlocked(base, candidate, peer, nowMs)) {
+            return;
+        }
         int32_t maxHp = scarlett::abi::GetPedMaxHealth(base, candidate);
         uint64_t actualModel = scarlett::abi::GetEntityModel(base, candidate);
         bool isBot = IsBotId(peer.id);
@@ -2413,9 +2560,13 @@ private:
         uint32_t localVehNetId,
         uint32_t localWeaponHash,
         bool localShootingOrRecentFire,
-        int32_t localNativeSeat) {
+        int32_t localNativeSeat,
+        bool allowNewSpawns,
+        const std::vector<scarlett::abi::NativeHandle>& excludedHandles) {
         if (peer.stage == SpawnStage::Idle) {
-            TryQueuePedSpawnUnlocked(base, localPos, fallbackPedModel64, nowMs, pedTaskTypeId, peer, true);
+            if (allowNewSpawns && !HasInFlightSpawnTaskUnlocked()) {
+                TryQueuePedSpawnUnlocked(base, localPos, fallbackPedModel64, nowMs, pedTaskTypeId, peer, true);
+            }
             return;
         }
 
@@ -2425,11 +2576,20 @@ private:
             if (scarlett::abi::ReadCompletedPedTask(base, peer.asyncTaskPtr, candidate, taskState)) {
                 if (candidate.IsValid() &&
                     candidate != localPed &&
+                    candidate != localVehicle &&
+                    !ContainsHandle(excludedHandles, candidate) &&
                     !IsHandleOwnedUnlocked(candidate, peer.id) &&
+                    !IsVehicleOwnedUnlocked(candidate, peer.id) &&
                     scarlett::abi::DoesEntityExist(base, candidate)) {
-                    BindSpawnedPed(base, localPed, candidate, "Task<Ped>", fallbackPedModel64, nowMs, peer);
-                    return;
+                    if (ValidateSpawnedPedCandidateUnlocked(base, candidate, peer, nowMs)) {
+                        BindSpawnedPed(base, localPed, candidate, "Task<Ped>", fallbackPedModel64, nowMs, peer);
+                    }
+                } else {
+                    peer.asyncTaskPtr = 0;
+                    peer.stage = SpawnStage::Idle;
+                    peer.nextRetryMs = nowMs + 350;
                 }
+                return;
             }
             if (taskState == 6 || taskState == 7) {
                 char failBuf[192];
@@ -2455,7 +2615,11 @@ private:
                 if (ok &&
                     fb.IsValid() &&
                     fb != localPed &&
+                    fb != localVehicle &&
+                    !ContainsHandle(excludedHandles, fb) &&
                     !IsHandleOwnedUnlocked(fb, peer.id) &&
+                    !IsVehicleOwnedUnlocked(fb, peer.id) &&
+                    scarlett::abi::IsModelAPed64(base, peer.activeModel64) &&
                     scarlett::abi::GetEntityModel(base, fb) == peer.activeModel64) {
                     AbandonPedSpawnTaskUnlocked(peer, nowMs);
                     BindSpawnedPed(base, localPed, fb, "GetClosestPed", fallbackPedModel64, nowMs, peer);
@@ -2624,7 +2788,8 @@ private:
             peer.settleIssued = false;
             peer.idleSinceMs = 0;
             if (EnsurePeerVehicleSpawnedAndSeated(
-                    base, localPos, nowMs, pedTaskTypeId, peer, localPed, localVehicle, localVehNetId, localNativeSeat)) {
+                    base, localPos, nowMs, pedTaskTypeId, peer, localPed, localVehicle, localVehNetId, localNativeSeat,
+                    allowNewSpawns, excludedHandles)) {
                 return;
             }
         }
@@ -2697,9 +2862,8 @@ private:
                     peer.settleIssued = false;
                 }
             } else if (peer.footTaskMode != FootTaskMode::AimStand ||
-                       (nowMs - peer.lastAimTaskMs >= 650ULL) ||
-                       aimShift > 2.0f) {
-                scarlett::abi::TaskAimGunAtCoord(base, peer.ped, aimPt, 1400, 0ULL);
+                       (aimShift > 1.5f && (nowMs - peer.lastAimTaskMs >= 350ULL))) {
+                scarlett::abi::TaskAimGunAtCoord(base, peer.ped, aimPt, 0, 0ULL);
                 peer.footTaskMode = FootTaskMode::AimStand;
                 peer.lastAimTaskMs = nowMs;
                 peer.lastAimX = aimPt.x;

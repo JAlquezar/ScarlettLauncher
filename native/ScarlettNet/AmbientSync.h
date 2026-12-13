@@ -228,14 +228,23 @@ public:
         return false;
     }
 
-    void TrySubmitSpawnsOnMatchingProgram(uintptr_t base, ULONGLONG nowMs, int32_t pedTaskTypeId) {
-        if (!base || pedTaskTypeId < 0) return;
+    bool HasActiveSpawnTask() const {
+        std::lock_guard<std::mutex> lock(mu_);
+        return vehSpawn_.active || pedSpawn_.active;
+    }
+
+    void TrySubmitSpawnsOnMatchingProgram(
+        uintptr_t base,
+        ULONGLONG nowMs,
+        int32_t pedTaskTypeId,
+        bool allowNewSpawns = true) {
+        if (!base || pedTaskTypeId < 0 || !allowNewSpawns) return;
         std::lock_guard<std::mutex> lock(mu_);
         if (nowMs < followerGraceUntilMs_) return;
         bool suppressLocal = !isHost_ && !hostId_.empty() &&
                              nowMs >= lastAreaHostMs_ && (nowMs - lastAreaHostMs_) < 5000ULL;
         if (!sharedEnabled_ || !suppressLocal) return;
-        SyncFollowerSpawnsAndDespawnsUnlocked(base, nowMs, pedTaskTypeId);
+        SyncFollowerSpawnsAndDespawnsUnlocked(base, nowMs, pedTaskTypeId, allowNewSpawns);
     }
 
     void OnAmbVehPacket(const std::string& payload, ULONGLONG nowMs) {
@@ -378,17 +387,31 @@ public:
         return false;
     }
 
+    void CollectManagedEntityHandles(std::vector<scarlett::abi::NativeHandle>& outHandles) const {
+        std::lock_guard<std::mutex> lock(mu_);
+        for (const auto& kv : followerVehs_) {
+            if (kv.second.handle.IsValid()) outHandles.push_back(kv.second.handle);
+        }
+        for (const auto& kv : followerPeds_) {
+            if (kv.second.handle.IsValid()) outHandles.push_back(kv.second.handle);
+        }
+        for (const auto& f : fadingCleanup_) {
+            if (f.handle.IsValid()) outHandles.push_back(f.handle);
+        }
+    }
+
     void FastTick(
         uintptr_t base,
         scarlett::abi::NativeHandle localPed,
         scarlett::abi::NativeHandle localVehicle,
         ULONGLONG nowMs,
         const std::string& selfId,
-        std::vector<std::string>& outUdpPackets) {
+        std::vector<std::string>& outUdpPackets,
+        const std::vector<scarlett::abi::NativeHandle>& excludedHandles = {}) {
         if (!base || !localPed.IsValid()) return;
         std::lock_guard<std::mutex> lock(mu_);
 
-        PollPendingSpawnUnlocked(base, nowMs);
+        PollPendingSpawnUnlocked(base, localPed, localVehicle, excludedHandles, nowMs);
         TickFollowerVehiclesFastUnlocked(base, localVehicle, nowMs, selfId, outUdpPackets);
         TickFollowerPedsFastUnlocked(base, nowMs);
     }
@@ -404,7 +427,8 @@ public:
         int32_t pedTaskTypeId,
         const std::vector<scarlett::abi::NativeHandle>& excludedHandles,
         std::vector<std::string>& outUdpPackets,
-        std::vector<std::string>& outLogs) {
+        std::vector<std::string>& outLogs,
+        bool allowNewSpawns = true) {
         if (!base || !localPed.IsValid()) return;
         std::lock_guard<std::mutex> lock(mu_);
 
@@ -487,7 +511,7 @@ public:
             EnqueueExcessLocalAmbientUnlocked(base, localPed, localVehicle, localPos, excludedHandles, nowMs);
         }
 
-        SyncFollowerSpawnsAndDespawnsUnlocked(base, nowMs, pedTaskTypeId);
+        SyncFollowerSpawnsAndDespawnsUnlocked(base, nowMs, pedTaskTypeId, allowNewSpawns);
 
         if (!selfId.empty() && nowMs - lastFollowerDamageProbeMs_ >= 200ULL) {
             lastFollowerDamageProbeMs_ = nowMs;
@@ -1120,27 +1144,45 @@ private:
         }
     }
 
-    void PollPendingSpawnUnlocked(uintptr_t base, ULONGLONG nowMs) {
+    void PollPendingSpawnUnlocked(
+        uintptr_t base,
+        scarlett::abi::NativeHandle localPed,
+        scarlett::abi::NativeHandle localVehicle,
+        const std::vector<scarlett::abi::NativeHandle>& excludedHandles,
+        ULONGLONG nowMs) {
         if (vehSpawn_.active && vehSpawn_.taskPtr != 0) {
             scarlett::abi::NativeHandle ent{};
             uint8_t state = 0;
             if (scarlett::abi::ReadCompletedPedTask(base, vehSpawn_.taskPtr, ent, state) && ent.IsValid()) {
-                scarlett::abi::SetEntityAsMissionEntity(base, ent, true, true);
-                auto itT = followerVehTargets_.find(vehSpawn_.ambId);
-                if (itT != followerVehTargets_.end() && followerVehs_.size() < kMaxTrackedVehs) {
-                    FollowerVehClone clone{};
-                    clone.target = itT->second;
-                    clone.handle = ent;
-                    clone.spawnMs = nowMs;
-                    clone.appliedEngHp = itT->second.engHp;
-                    clone.appliedBodyHp = itT->second.bodyHp;
-                    clone.probeEngHp = itT->second.engHp;
-                    clone.appliedTyreMask = itT->second.tyreMask;
-                    clone.probeTyreMask = itT->second.tyreMask;
-                    followerVehs_[vehSpawn_.ambId] = clone;
-                } else {
-                    scarlett::abi::SafeDeleteVehicle(base, ent);
+                uint64_t actualModel = scarlett::abi::DoesEntityExist(base, ent)
+                    ? scarlett::abi::GetEntityModel(base, ent)
+                    : 0ULL;
+                bool validVeh = actualModel != 0 &&
+                                ent != localPed &&
+                                ent != localVehicle &&
+                                !ContainsHandle(excludedHandles, ent) &&
+                                !IsTrackedFollowerEntityUnlocked(ent) &&
+                                scarlett::abi::IsModelAVehicle64(base, actualModel) &&
+                                actualModel == vehSpawn_.model64;
+                if (validVeh) {
+                    scarlett::abi::SetEntityAsMissionEntity(base, ent, true, true);
+                    auto itT = followerVehTargets_.find(vehSpawn_.ambId);
+                    if (itT != followerVehTargets_.end() && followerVehs_.size() < kMaxTrackedVehs) {
+                        FollowerVehClone clone{};
+                        clone.target = itT->second;
+                        clone.handle = ent;
+                        clone.spawnMs = nowMs;
+                        clone.appliedEngHp = itT->second.engHp;
+                        clone.appliedBodyHp = itT->second.bodyHp;
+                        clone.probeEngHp = itT->second.engHp;
+                        clone.appliedTyreMask = itT->second.tyreMask;
+                        clone.probeTyreMask = itT->second.tyreMask;
+                        followerVehs_[vehSpawn_.ambId] = clone;
+                    } else {
+                        scarlett::abi::SafeDeleteVehicle(base, ent);
+                    }
                 }
+                // Never delete on mismatch: another subsystem owns recycled GC task slots.
                 vehSpawn_ = PendingAmbSpawn{};
             } else if (state == 6 || state == 7 || (nowMs - vehSpawn_.startedMs) > 6000ULL) {
                 vehSpawn_ = PendingAmbSpawn{};
@@ -1151,21 +1193,34 @@ private:
             scarlett::abi::NativeHandle ent{};
             uint8_t state = 0;
             if (scarlett::abi::ReadCompletedPedTask(base, pedSpawn_.taskPtr, ent, state) && ent.IsValid()) {
-                scarlett::abi::SetEntityAsMissionEntity(base, ent, true, true);
-                scarlett::abi::SetBlockingOfNonTemporaryEvents(base, ent, true);
-                scarlett::abi::SetPedFleeAttributes(base, ent, 0, false);
-                scarlett::abi::SetPedCanRagdoll(base, ent, true);
-                auto itT = followerPedTargets_.find(pedSpawn_.ambId);
-                if (itT != followerPedTargets_.end() && followerPeds_.size() < kMaxTrackedPeds) {
-                    FollowerPedClone clone{};
-                    clone.target = itT->second;
-                    clone.handle = ent;
-                    clone.spawnMs = nowMs;
-                    clone.lastObservedHp = itT->second.hp > 0 ? itT->second.hp : 200;
-                    followerPeds_[pedSpawn_.ambId] = clone;
-                } else {
-                    scarlett::abi::SafeDeletePed(base, ent);
+                uint64_t actualModel = scarlett::abi::DoesEntityExist(base, ent)
+                    ? scarlett::abi::GetEntityModel(base, ent)
+                    : 0ULL;
+                bool validPed = actualModel != 0 &&
+                                ent != localPed &&
+                                ent != localVehicle &&
+                                !ContainsHandle(excludedHandles, ent) &&
+                                !IsTrackedFollowerEntityUnlocked(ent) &&
+                                scarlett::abi::IsModelAPed64(base, actualModel) &&
+                                actualModel == pedSpawn_.model64;
+                if (validPed) {
+                    scarlett::abi::SetEntityAsMissionEntity(base, ent, true, true);
+                    scarlett::abi::SetBlockingOfNonTemporaryEvents(base, ent, true);
+                    scarlett::abi::SetPedFleeAttributes(base, ent, 0, false);
+                    scarlett::abi::SetPedCanRagdoll(base, ent, true);
+                    auto itT = followerPedTargets_.find(pedSpawn_.ambId);
+                    if (itT != followerPedTargets_.end() && followerPeds_.size() < kMaxTrackedPeds) {
+                        FollowerPedClone clone{};
+                        clone.target = itT->second;
+                        clone.handle = ent;
+                        clone.spawnMs = nowMs;
+                        clone.lastObservedHp = itT->second.hp > 0 ? itT->second.hp : 200;
+                        followerPeds_[pedSpawn_.ambId] = clone;
+                    } else {
+                        scarlett::abi::SafeDeletePed(base, ent);
+                    }
                 }
+                // Never delete on mismatch: another subsystem owns recycled GC task slots.
                 pedSpawn_ = PendingAmbSpawn{};
             } else if (state == 6 || state == 7 || (nowMs - pedSpawn_.startedMs) > 6000ULL) {
                 pedSpawn_ = PendingAmbSpawn{};
@@ -1173,7 +1228,11 @@ private:
         }
     }
 
-    void SyncFollowerSpawnsAndDespawnsUnlocked(uintptr_t base, ULONGLONG nowMs, int32_t pedTaskTypeId) {
+    void SyncFollowerSpawnsAndDespawnsUnlocked(
+        uintptr_t base,
+        ULONGLONG nowMs,
+        int32_t pedTaskTypeId,
+        bool allowNewSpawns) {
         // Update target snapshots on existing clones & mark stale clones for graceful fade-out.
         for (auto& kv : followerVehs_) {
             auto itT = followerVehTargets_.find(kv.first);
@@ -1205,16 +1264,18 @@ private:
             else ++it;
         }
 
-        if (pedTaskTypeId < 0 || nowMs < followerGraceUntilMs_) return;
+        if (!allowNewSpawns || pedTaskTypeId < 0 || nowMs < followerGraceUntilMs_) return;
 
-        // At most 1 in-flight vehicle spawn at a time, >= 120 ms spacing.
-        if (!vehSpawn_.active && followerVehs_.size() < kMaxTrackedVehs && (nowMs - lastVehSpawnSubmitMs_) >= 120ULL) {
+        // At most 1 in-flight spawn across vehicles and peds at a time, >= 120 ms spacing.
+        if (!vehSpawn_.active && !pedSpawn_.active && followerVehs_.size() < kMaxTrackedVehs &&
+            (nowMs - lastVehSpawnSubmitMs_) >= 120ULL) {
             for (const auto& kv : followerVehTargets_) {
                 if (followerVehs_.count(kv.first) != 0) continue;
                 auto itFail = failedVehSpawnUntil_.find(kv.first);
                 if (itFail != failedVehSpawnUntil_.end() && nowMs < itFail->second) continue;
                 const AmbVehSnapshot& t = kv.second;
-                if (!scarlett::abi::IsModelInCdImage64(base, t.model64)) {
+                if (!scarlett::abi::IsModelInCdImage64(base, t.model64) ||
+                    !scarlett::abi::IsModelAVehicle64(base, t.model64)) {
                     failedVehSpawnUntil_[t.ambId] = nowMs + 60000ULL;
                     ++rejVehModels_;
                     continue;
@@ -1242,8 +1303,9 @@ private:
             }
         }
 
-        // At most 1 in-flight ped spawn at a time, >= 150 ms spacing.
-        if (!pedSpawn_.active && followerPeds_.size() < kMaxTrackedPeds && (nowMs - lastPedSpawnSubmitMs_) >= 150ULL) {
+        // At most 1 in-flight spawn across vehicles and peds at a time, >= 150 ms spacing.
+        if (!pedSpawn_.active && !vehSpawn_.active && followerPeds_.size() < kMaxTrackedPeds &&
+            (nowMs - lastPedSpawnSubmitMs_) >= 150ULL) {
             for (const auto& kv : followerPedTargets_) {
                 if (followerPeds_.count(kv.first) != 0) continue;
                 auto itFail = failedPedSpawnUntil_.find(kv.first);

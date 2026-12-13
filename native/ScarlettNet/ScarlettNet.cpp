@@ -986,6 +986,26 @@ void TickPendingModelSpawn(
     uint8_t state = 0;
     bool done = scarlett::abi::ReadCompletedPedTask(base, g_activeSpawn.asyncTaskPtr, ent, state);
     if (done && ent.IsValid()) {
+        bool ownedElsewhere = (ent == localPed) ||
+                              g_remotePeers.OwnsEntity(ent) ||
+                              g_ambientSync.IsManagedAmbientEntity(ent);
+        uint64_t actualModel = (!ownedElsewhere && scarlett::abi::DoesEntityExist(base, ent))
+            ? scarlett::abi::GetEntityModel(base, ent)
+            : 0ULL;
+        bool typeOk = !g_activeSpawn.isVehicle || scarlett::abi::IsModelAVehicle64(base, actualModel);
+        if (ownedElsewhere || actualModel == 0 || !typeOk || actualModel != g_activeSpawn.modelHash) {
+            char guardBuf[224];
+            std::snprintf(
+                guardBuf, sizeof(guardBuf),
+                "[async-guard] Ignored recycled/mismatched admin spawn handle for '%s' (got=0x%llX isVeh=%d, expected=0x%llX)",
+                g_activeSpawn.name.c_str(),
+                static_cast<unsigned long long>(actualModel),
+                g_activeSpawn.isVehicle ? 1 : 0,
+                static_cast<unsigned long long>(g_activeSpawn.modelHash));
+            tickLogs.push_back(guardBuf);
+            g_activeSpawn.asyncTaskPtr = 0;
+            return;
+        }
         scarlett::abi::SetEntityAsMissionEntity(base, ent, true, true);
         if (g_activeSpawn.isVehicle) {
             if (g_spawnedVehicles.size() >= 16) {
@@ -1313,11 +1333,29 @@ void TickPendingPlayerMorph(
             }
             return;
         }
-        if (!newPed.IsValid() || newPed == curPed || !scarlett::abi::DoesEntityExist(base, newPed)) {
-            g_nametagOverlay.ShowToast(
-                scarlett::i18n::Tr("Character spawn rejected", "Spawn de personaje rechazado"), 3500);
-            tickLogs.push_back("Spawned morph ped invalid or matched current ped -> " + g_pendingMorph.label);
-            g_pendingMorph = PendingPlayerMorph{};
+        if (!newPed.IsValid() ||
+            newPed == curPed ||
+            !scarlett::abi::DoesEntityExist(base, newPed) ||
+            g_remotePeers.OwnsEntity(newPed) ||
+            g_ambientSync.IsManagedAmbientEntity(newPed)) {
+            tickLogs.push_back("[async-guard] Ignored invalid/owned ped handle during morph -> " + g_pendingMorph.label);
+            g_pendingMorph.asyncTaskPtr = 0;
+            g_pendingMorph.phase = PlayerMorphPhase::RequestingModel;
+            return;
+        }
+        uint64_t actualMorphModel = scarlett::abi::GetEntityModel(base, newPed);
+        if (actualMorphModel == 0 ||
+            !scarlett::abi::IsModelAPed64(base, actualMorphModel) ||
+            actualMorphModel != g_pendingMorph.modelHash) {
+            char mBuf[224];
+            std::snprintf(
+                mBuf, sizeof(mBuf),
+                "[async-guard] Ignored recycled/mismatched morph ped handle (got=0x%llX, expected=0x%llX)",
+                static_cast<unsigned long long>(actualMorphModel),
+                static_cast<unsigned long long>(g_pendingMorph.modelHash));
+            tickLogs.push_back(mBuf);
+            g_pendingMorph.asyncTaskPtr = 0;
+            g_pendingMorph.phase = PlayerMorphPhase::RequestingModel;
             return;
         }
 
@@ -1749,19 +1787,25 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
     // before the 50 ms gameplay cadence throttle, so morphs and spawns never miss their host script.
     if (g_gameplayReady.load() && curProgAddr != 0 && curProgAddr == cachedPedTaskProg && cachedPedTaskId >= 0) {
         std::vector<std::string> fastLogs;
-        TrySubmitPendingAsyncOnMatchingProgram(base, cachedPedTaskId, now, fastLogs);
+        if (!g_ambientSync.HasActiveSpawnTask()) {
+            TrySubmitPendingAsyncOnMatchingProgram(base, cachedPedTaskId, now, fastLogs);
+        }
+        const bool localAsyncBusy =
+            (g_pendingMorph.phase == PlayerMorphPhase::RequestingModel ||
+             g_pendingMorph.phase == PlayerMorphPhase::WaitingSpawn) ||
+            g_activeSpawn.active;
+        const bool allowPeerSpawns = !localAsyncBusy && !g_ambientSync.HasActiveSpawnTask();
         scarlett::abi::NativeHandle fastPed = scarlett::abi::GetLocalPlayerPed(base);
         if (fastPed.IsValid()) {
             scarlett::abi::Vec3 fastPos = scarlett::abi::GetEntityCoords(base, fastPed, true);
             uint64_t fastModel = scarlett::abi::GetEntityModel(base, fastPed);
             g_remotePeers.TrySubmitPendingSpawnsOnMatchingProgram(
-                base, fastPed, fastPos, fastModel, now, cachedPedTaskId);
+                base, fastPed, fastPos, fastModel, now, cachedPedTaskId, allowPeerSpawns);
         }
-        if (!g_charStudio.IsActive() &&
-            g_pendingMorph.phase == PlayerMorphPhase::None &&
-            !g_activeSpawn.active &&
-            !g_remotePeers.HasPendingAsyncWork()) {
-            g_ambientSync.TrySubmitSpawnsOnMatchingProgram(base, now, cachedPedTaskId);
+        const bool allowAmbientSpawns =
+            !g_charStudio.IsActive() && !localAsyncBusy && !g_remotePeers.HasPendingAsyncWork();
+        if (allowAmbientSpawns) {
+            g_ambientSync.TrySubmitSpawnsOnMatchingProgram(base, now, cachedPedTaskId, allowAmbientSpawns);
         }
         if (!fastLogs.empty()) {
             std::unique_lock<std::mutex> lock(g_stateMutex, std::try_to_lock);
@@ -1825,14 +1869,29 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
                 fastVeh = scarlett::abi::GetVehiclePedIsIn(base, fastPed);
                 fastNativeSeat = scarlett::abi::GetSeatPedIsUsing(base, fastPed);
             }
-            g_remotePeers.PollPendingAsyncFast(base, fastPed, fastVeh, fastModel64, fastNativeSeat, now);
+            std::vector<scarlett::abi::NativeHandle> ambExcludedForPeers;
+            g_ambientSync.CollectManagedEntityHandles(ambExcludedForPeers);
+            ambExcludedForPeers.insert(ambExcludedForPeers.end(), g_spawnedVehicles.begin(), g_spawnedVehicles.end());
+            if (g_originalProtagonistPed.IsValid()) ambExcludedForPeers.push_back(g_originalProtagonistPed);
+            for (const auto& tp : g_morphedTempPeds) {
+                if (tp.IsValid()) ambExcludedForPeers.push_back(tp);
+            }
+            g_remotePeers.PollPendingAsyncFast(
+                base, fastPed, fastVeh, fastModel64, fastNativeSeat, now, ambExcludedForPeers);
             std::string fastSelfId;
             {
                 std::lock_guard<std::mutex> lock(g_stateMutex);
                 fastSelfId = g_localPlayerId;
             }
+            std::vector<scarlett::abi::NativeHandle> fastExcluded;
+            g_remotePeers.CollectActiveEntityHandles(fastExcluded);
+            fastExcluded.insert(fastExcluded.end(), g_spawnedVehicles.begin(), g_spawnedVehicles.end());
+            if (g_originalProtagonistPed.IsValid()) fastExcluded.push_back(g_originalProtagonistPed);
+            for (const auto& tp : g_morphedTempPeds) {
+                if (tp.IsValid()) fastExcluded.push_back(tp);
+            }
             std::vector<std::string> fastAmbUdp;
-            g_ambientSync.FastTick(base, fastPed, fastVeh, now, fastSelfId, fastAmbUdp);
+            g_ambientSync.FastTick(base, fastPed, fastVeh, now, fastSelfId, fastAmbUdp, fastExcluded);
             if (!fastAmbUdp.empty()) {
                 std::lock_guard<std::mutex> lock(g_stateMutex);
                 g_outgoingRawUdp.insert(g_outgoingRawUdp.end(), fastAmbUdp.begin(), fastAmbUdp.end());
@@ -2693,9 +2752,23 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
     }
     const bool pvpAllowed = g_friendlyFire.load() || (modeCopy == "deathmatch");
 
+    const bool localAsyncBusy =
+        (g_pendingMorph.phase == PlayerMorphPhase::RequestingModel ||
+         g_pendingMorph.phase == PlayerMorphPhase::WaitingSpawn) ||
+        g_activeSpawn.active;
+    const bool allowPeerSpawns = !localAsyncBusy && !g_ambientSync.HasActiveSpawnTask();
+    std::vector<scarlett::abi::NativeHandle> peerExcluded;
+    g_ambientSync.CollectManagedEntityHandles(peerExcluded);
+    peerExcluded.insert(peerExcluded.end(), g_spawnedVehicles.begin(), g_spawnedVehicles.end());
+    if (g_originalProtagonistPed.IsValid()) peerExcluded.push_back(g_originalProtagonistPed);
+    for (const auto& tp : g_morphedTempPeds) {
+        if (tp.IsValid()) peerExcluded.push_back(tp);
+    }
+
     g_remotePeers.Tick(
         base, ped, pos, localNameCopy, localPedModel, now, activePedTaskTypeId,
-        pvpAllowed, localVehicle, localVehNetId, localWeapon, recentFire, localNativeSeat);
+        pvpAllowed, localVehicle, localVehNetId, localWeapon, recentFire, localNativeSeat,
+        allowPeerSpawns, peerExcluded);
 
     if (!g_loggedSpatialStatus.exchange(true)) {
         bool spOk = scarlett::abi::VerifySpatialEnumPrologues(base);
@@ -2713,10 +2786,12 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
     }
     scarlett::abi::NativeHandle partnerEx = scarlett::abi::GetPartnerPed(base);
     if (partnerEx.IsValid()) excludedAmbient.push_back(partnerEx);
+    const bool allowAmbientSpawns =
+        !g_charStudio.IsActive() && !localAsyncBusy && !g_remotePeers.HasPendingAsyncWork();
     std::vector<std::string> outAmbUdp;
     g_ambientSync.SlowTick(
         base, ped, localVehicle, pos, localWeapon, selfIdCopy, now,
-        activePedTaskTypeId, excludedAmbient, outAmbUdp, tickLogs);
+        activePedTaskTypeId, excludedAmbient, outAmbUdp, tickLogs, allowAmbientSpawns);
     if (!outAmbUdp.empty()) {
         std::lock_guard<std::mutex> lock(g_stateMutex);
         g_outgoingRawUdp.insert(g_outgoingRawUdp.end(), outAmbUdp.begin(), outAmbUdp.end());
@@ -3755,7 +3830,7 @@ DWORD WINAPI WorkerThread(LPVOID) {
     std::wstring modDir = ResolveModsDirectory();
     scarlett::input::Install();
     g_voiceEngine.Start();
-    LogLine(modDir, "ScarlettNet.asi v2.23.0 loaded (Character Studio + Full PedCatalog + AOB 7/7 + ScarlettVoice + ScarlettSync)");
+    LogLine(modDir, "ScarlettNet.asi v2.23.1 loaded (Character Studio + Full PedCatalog + AOB 7/7 + ScarlettVoice + ScarlettSync)");
     {
         std::string selfCheckDetail;
         SelfCheckSyncWire(selfCheckDetail);

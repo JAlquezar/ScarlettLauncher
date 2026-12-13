@@ -84,7 +84,7 @@ constexpr uintptr_t kNatGetGameplayCamRot    = 0x03CD1FC0ULL; // i32 -> v3 (1 ce
 constexpr uintptr_t kNatIsPlayerFreeAiming   = 0x04503140ULL; // i32 -> b (1 cell)
 constexpr uintptr_t kNatShootSingleBulletIgn = 0x03E843B0ULL; // 16 cells ->
 constexpr uintptr_t kNatTaskForceShootCoord  = 0x044C59B0ULL; // 7 cells ->
-constexpr uintptr_t kNatTaskAimGunAtCoord    = 0x044C5010ULL; // ped, v3, duration, flags (6 cells)
+constexpr uintptr_t kNatTaskAimGunAtCoord    = 0x044C5010ULL; // ped, v3, aimStanceIdx (0=default), flags (6 cells); duration is hardcoded -1.0f at 0x044E9492
 constexpr uintptr_t kNatTaskGoToCoordWhileAiming = 0x044C5C60ULL; // ped, moveTo, aimAt, blend, ... (11 cells)
 constexpr int32_t   kBoneHead                 = 0x796E;        // SKEL_Head
 constexpr int32_t   kNoSeat                   = -1;            // wire value: -1=on foot, 0=driver, 1+=passenger
@@ -1050,15 +1050,16 @@ inline void TaskAimGunAtCoord(
     uintptr_t base,
     NativeHandle ped,
     const Vec3& aimTarget,
-    int32_t durationMs = 1200,
+    int32_t aimStanceIdx = 0,
     uint64_t flags = 0ULL) {
     if (!base || !ped.IsValid()) return;
+    const int32_t safeStance = (aimStanceIdx >= 0 && aimStanceIdx <= 1) ? aimStanceIdx : 0;
     uint64_t args[6] = {
         ped.lo,
         ped.hi,
         static_cast<uint64_t>(FloatToU32(aimTarget.x)) | (static_cast<uint64_t>(FloatToU32(aimTarget.y)) << 32),
         static_cast<uint64_t>(FloatToU32(aimTarget.z)),
-        static_cast<uint64_t>(static_cast<uint32_t>(durationMs)),
+        static_cast<uint64_t>(static_cast<uint32_t>(safeStance)),
         flags,
     };
     InvokeNative(base, kNatTaskAimGunAtCoord, args, 6, nullptr);
