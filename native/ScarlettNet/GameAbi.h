@@ -89,6 +89,9 @@ constexpr int32_t   kNoSeat                   = -1;            // wire value: -1
 constexpr int32_t   kNativeNoSeat             = -3;            // RAGE 9 native GET_SEAT_PED_IS_USING when on foot
 constexpr uintptr_t kNatRequestModel         = 0x04461060ULL; // u64 ->
 constexpr uintptr_t kNatHasModelLoaded       = 0x044695E0ULL; // u64 -> b
+constexpr uintptr_t kNatIsModelValid         = 0x0445F9B0ULL; // u64 -> b
+constexpr uintptr_t kNatIsModelAPed          = 0x044604E0ULL; // u64 -> b
+constexpr uintptr_t kNatIsModelAVehicle      = 0x04460540ULL; // u64 -> b
 constexpr uintptr_t kNatIsModelInCdImage     = 0x044699E0ULL; // u64 -> b
 constexpr uintptr_t kNatBlipAddForCoords     = 0x044BBFE0ULL; // u32, v3 -> i32
 constexpr uintptr_t kNatBlipAddForEntity     = 0x044BC040ULL; // u32, h, u32, i32, v3, b -> i32
@@ -1605,6 +1608,30 @@ inline bool IsModelInCdImage64(uintptr_t base, uint64_t modelHash64) {
     uint64_t ret[4]{};
     InvokeNative(base, kNatIsModelInCdImage, args, 1, ret);
     return (ret[0] & 0xFFFFFFFFULL) != 0;
+}
+
+inline bool IsModelValid64(uintptr_t base, uint64_t modelHash64) {
+    if (!base || modelHash64 == 0) return false;
+    uint64_t args[2] = {modelHash64, 0ULL};
+    uint64_t ret[4]{};
+    InvokeNative(base, kNatIsModelValid, args, 1, ret);
+    return (ret[0] & 0xFFULL) != 0;
+}
+
+inline bool IsModelAPed64(uintptr_t base, uint64_t modelHash64) {
+    if (!base || modelHash64 == 0) return false;
+    uint64_t args[2] = {modelHash64, 0ULL};
+    uint64_t ret[4]{};
+    InvokeNative(base, kNatIsModelAPed, args, 1, ret);
+    return (ret[0] & 0xFFULL) != 0;
+}
+
+inline bool IsModelAVehicle64(uintptr_t base, uint64_t modelHash64) {
+    if (!base || modelHash64 == 0) return false;
+    uint64_t args[2] = {modelHash64, 0ULL};
+    uint64_t ret[4]{};
+    InvokeNative(base, kNatIsModelAVehicle, args, 1, ret);
+    return (ret[0] & 0xFFULL) != 0;
 }
 
 inline int32_t BlipAddForEntity(uintptr_t base, uint32_t styleHash, NativeHandle entity) {

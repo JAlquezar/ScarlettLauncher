@@ -32,6 +32,8 @@ public sealed class ServerEndpoint
     [JsonIgnore] public int RequiredModsCount { get; set; }
     [JsonIgnore] public string TransportMode { get; set; } = "";
     [JsonIgnore] public string LiveHostName { get; set; } = "";
+    [JsonIgnore] public string ServerVersion { get; set; } = "";
+    [JsonIgnore] public int ProtocolVersion { get; set; } = -1;
 }
 
 internal sealed class ServerCatalogDocument

@@ -54,7 +54,10 @@ public partial class MainWindow
                 ServerBrowserTools.ApplyLiveInfo(srv, info);
                 TxtDetailTitle.Text = info.Name;
                 string transport = string.IsNullOrWhiteSpace(info.TransportMode) ? "native-udp" : info.TransportMode;
-                TxtDetailMeta.Text = $"{srv.Address} · {info.PlayersOnline}/{info.MaxPlayers} · {info.Region} · {transport}";
+                string verLabel = string.IsNullOrWhiteSpace(info.ServerVersion)
+                    ? (info.ProtocolVersion < ScarlettServerClient.RecommendedServerProtocolVersion ? I18n.T("str.online.outdated_badge") : "v1.17+")
+                    : $"v{info.ServerVersion}";
+                TxtDetailMeta.Text = $"{srv.Address} · {info.PlayersOnline}/{info.MaxPlayers} · {info.Region} · {transport} · {I18n.F("str.online.server_version_fmt", verLabel)}";
                 if (!string.IsNullOrWhiteSpace(info.Motd)) TxtDetailMotd.Text = info.Motd;
                 else if (!string.IsNullOrWhiteSpace(info.Description)) TxtDetailMotd.Text = info.Description;
                 _detailMods = info.RequiredMods ?? Array.Empty<RemoteServerMod>();

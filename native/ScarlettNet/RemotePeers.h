@@ -180,6 +180,7 @@ struct RemotePeer {
     uint8_t appliedTyreMask = 0;
     uint8_t appliedDoorMask = 0;
     uint8_t appliedWinMask = 0;
+    ULONGLONG smoothRecoveryUntilMs = 0;
 };
 
 struct PeerSyncSample {
@@ -244,7 +245,7 @@ class RemotePeerManager {
 public:
     static constexpr size_t kMaxRemotePeers = 32;
     static constexpr ULONGLONG kPeerTimeoutMs = 30000;
-    static constexpr float kSpawnRangeMeters = 250.0f;
+    static constexpr float kSpawnRangeMeters = 340.0f;
     static constexpr int32_t kDamageProbeHealth = 1000;
 
     static bool IsBotId(const std::string& id) {
@@ -296,6 +297,9 @@ public:
         }
 
         RemotePeer& existing = it->second;
+        if (existing.lastPacketMs != 0 && s.nowMs > existing.lastPacketMs && (s.nowMs - existing.lastPacketMs) >= 220ULL) {
+            existing.smoothRecoveryUntilMs = s.nowMs + 320ULL;
+        }
         if (!s.displayName.empty()) {
             existing.displayName = s.displayName;
         }
@@ -721,6 +725,12 @@ public:
         bool localShootingOrRecentFire = false,
         int32_t localNativeSeat = scarlett::abi::kNativeNoSeat) {
         std::lock_guard<std::mutex> lock(mu_);
+
+        if (prevLocalVehicle_.IsValid() && !localVehicle.IsValid()) {
+            recentLocalExitVeh_ = prevLocalVehicle_;
+            localExitGraceUntilMs_ = nowMs + 250ULL;
+        }
+        prevLocalVehicle_ = localVehicle;
 
         PumpOrphanVehiclesUnlocked(base, nowMs, localPed, localVehicle);
 
@@ -1210,7 +1220,8 @@ private:
         ULONGLONG nowMs,
         RemotePeer& peer,
         std::vector<scarlett::ui::NametagItem>& outNametags) {
-        if (peer.vehicleIsShared) {
+        if (peer.vehicleIsShared ||
+            (recentLocalExitVeh_.IsValid() && peer.vehicle == recentLocalExitVeh_ && nowMs < localExitGraceUntilMs_)) {
             scarlett::abi::Vec3 vehPos = scarlett::abi::GetEntityCoords(base, peer.vehicle, true);
             peer.renderX = vehPos.x;
             peer.renderY = vehPos.y;
@@ -1366,7 +1377,9 @@ private:
             float dy = peer.hasRot3 ? WrapRadians(peer.renderYaw - actualRot.z) : WrapRadians(peer.renderHdg - actualHdg);
             float maxRotErr = (std::max)(std::fabs(dp), (std::max)(std::fabs(dr), std::fabs(dy)));
 
-            if (!peer.hasRender || posErr >= 2.8f || std::fabs(errZ) >= 1.25f) {
+            bool inSmoothRecovery = (nowMs < peer.smoothRecoveryUntilMs) && peer.hasRender && (posErr < 8.5f);
+            if (!peer.hasRender || (!inSmoothRecovery && (posErr >= 2.8f || std::fabs(errZ) >= 1.25f)) ||
+                (inSmoothRecovery && posErr >= 8.5f)) {
                 // Hard snap only on initial spawn, teleport, or major collision divergence.
                 scarlett::abi::SetEntityCoordsNoOffset(base, peer.vehicle, targetX, targetY, targetZ);
                 if (peer.hasRot3) {
@@ -1382,11 +1395,14 @@ private:
                 peer.renderY = targetY;
                 peer.renderZ = targetZ;
                 peer.hasRender = true;
-            } else if (speed3d > 0.30f || std::fabs(fwdSpeed) > 0.30f || posErr > 0.35f) {
-                // Physics-assisted driving: PD velocity + wheel spin so suspension & wheels simulate live.
-                float corrX = (std::max)(-16.0f, (std::min)(16.0f, errX * 5.5f));
-                float corrY = (std::max)(-16.0f, (std::min)(16.0f, errY * 5.5f));
-                float gainZ = (std::fabs(errZ) < 0.40f) ? 2.5f : 5.5f;
+            } else if (speed3d > 0.30f || std::fabs(fwdSpeed) > 0.30f || posErr > 0.35f || inSmoothRecovery) {
+                // Physics-assisted driving: PD velocity + wheel spin so suspension & wheels simulate live,
+                // using smooth exponential recovery after packet stalls to avoid backward snapback.
+                float gain = inSmoothRecovery ? 7.5f : 5.5f;
+                float corrCap = inSmoothRecovery ? 24.0f : 16.0f;
+                float corrX = (std::max)(-corrCap, (std::min)(corrCap, errX * gain));
+                float corrY = (std::max)(-corrCap, (std::min)(corrCap, errY * gain));
+                float gainZ = (std::fabs(errZ) < 0.40f) ? 2.5f : gain;
                 float corrZ = (std::max)(-10.0f, (std::min)(10.0f, errZ * gainZ));
                 float cmdVx = peer.packetVelX + corrX;
                 float cmdVy = peer.packetVelY + corrY;
@@ -2532,6 +2548,9 @@ private:
     std::unordered_set<std::string> speakingIds_;
     uint32_t remoteRelGroup_ = 0;
     bool studioIsolated_ = false;
+    scarlett::abi::NativeHandle prevLocalVehicle_{};
+    scarlett::abi::NativeHandle recentLocalExitVeh_{};
+    ULONGLONG localExitGraceUntilMs_ = 0;
 };
 
 }  // namespace scarlett::peers

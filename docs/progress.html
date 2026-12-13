@@ -134,7 +134,7 @@
         <h1><span>SCARLETT</span> LAUNCHER</h1>
         <p class="subtitle">Panel interno de progreso · .NET 8 WPF · Clean-Room · Sin dependencias NuGet</p>
         <div class="badges">
-          <span class="pill scarlet">Actual: v1.16.0 · ScarlettNet v2.19.0 · Server v1.14.0 · Backend v0.3.0</span>
+          <span class="pill scarlet">Actual: v1.19.0 · ScarlettNet v2.22.0 · Server v1.17.0 · Backend v0.3.0</span>
           <span class="pill ok">Apache-2.0 + NOTICE.md</span>
           <a class="pill" href="https://github.com/JAlquezar/ScarlettLauncher" target="_blank" rel="noreferrer">GitHub: JAlquezar/ScarlettLauncher</a>
           <a class="pill" href="../../ScarlettServer/docs/progress.html">Tracker: Scarlett Server Host →</a>
@@ -172,7 +172,7 @@
     </section>
 
     <footer>
-      <span>Actualizado automáticamente con cada tanda · Última revisión: v1.16.0 / ScarlettNet v2.19.0 · Server v1.14.0 · Backend v0.3.0 (2026-12-13)</span>
+      <span>Actualizado automáticamente con cada tanda · Última revisión: v1.19.0 / ScarlettNet v2.22.0 · Server v1.17.0 · Backend v0.3.0 (2026-12-13)</span>
       <span>Archivo local: <code>docs/progress.html</code></span>
     </footer>
   </div>
@@ -600,10 +600,22 @@
       },
       {
         id: 33,
+        status: "done",
+        badge: "Completada",
+        version: "v1.19.0 · Net v2.22.0 · Server v1.17.0",
+        title: "Tanda 33 · Handshake de Protocolo v6, Catálogo Completo de Personajes, AOB 7/7 y Pulido Ambient/Sync",
+        tasks: [
+          { done: true, text: "Handshake serverVersion + protocolVersion (6) en /api/info, /api/player/profile, tarjetas del Launcher y aviso in-game si el servidor es antiguo (< v1.17.0)" },
+          { done: true, text: "PedCatalog.h (2.535 peds MIT filtrados en vivo por IsModelInCdImage64 + IsModelAPed64) con selector de Categoría + Carrusel ±1/PgUp-PgDn ±10 + aleatorio en F3, y Studio estable al cambiar de personaje" },
+          { done: true, text: "AobScanner.h 7/7 único en binario + AmbientSync.h sin head-of-line starvation ni saturación de limpieza + RemotePeers.h recuperación dead-reckoning suave, gracia de salida 250 ms y scope 340 m" }
+        ]
+      },
+      {
+        id: 34,
         status: "next",
         badge: "Siguiente",
         version: "v2.0.0 · Server v2.0.0",
-        title: "Tanda 33 · Plataforma Modular FiveM-Rival (Scripting Sandbox, StateBags y Overlays NUI)",
+        title: "Tanda 34 · Plataforma Modular FiveM-Rival (Scripting Sandbox, StateBags y Overlays NUI)",
         tasks: [
           { done: false, text: "Motor de recursos programables en sandbox (Lua/JS) con manifiesto declarativo, eventos cliente↔servidor y bridge básico de nativos/eventos" },
           { done: false, text: "StateBags autoritativos por entidad y jugador + sistema de overlays HTML/CSS/JS interactivos para trabajos, tiendas y garajes" }

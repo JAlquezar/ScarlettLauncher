@@ -71,7 +71,9 @@ public sealed record RemoteServerInfo(
     string? WebsiteUrl = null,
     string? SaveTemplateSha256 = null,
     long SaveTemplateSize = 0,
-    string? SaveTemplateName = null);
+    string? SaveTemplateName = null,
+    string? ServerVersion = null,
+    int ProtocolVersion = 0);
 
 public sealed record JoinServerResult(
     bool Ok,
@@ -95,7 +97,11 @@ public sealed record JoinServerResult(
 /// </summary>
 public static class ScarlettServerClient
 {
+    public const int RecommendedServerProtocolVersion = 6;
     private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(5) };
+
+    public static bool IsOutdatedServer(RemoteServerInfo? info) =>
+        info is not null && info.ProtocolVersion < RecommendedServerProtocolVersion;
     private static readonly JsonSerializerOptions JsonOptions = new() { PropertyNameCaseInsensitive = true };
 
     static ScarlettServerClient()

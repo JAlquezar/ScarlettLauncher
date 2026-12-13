@@ -446,6 +446,9 @@
     "str.online.always_fresh_save_chk": "Empezar siempre con save 100% limpio (sin historia)",
     "str.online.reset_save_btn": "Resetear Save",
     "str.online.reset_save_no_session": "Conéctate primero a un servidor para resetear su save online.",
-    "str.online.reset_save_done": "Save online aislado borrado; se resembrará el 100% limpio al jugar."
+    "str.online.reset_save_done": "Save online aislado borrado; se resembrará el 100% limpio al jugar.",
+    "str.online.outdated_badge": "Host antiguo",
+    "str.online.server_version_fmt": "Servidor {0}",
+    "str.online.outdated_server_warn_fmt": "El servidor ({0}) está desactualizado. Actualiza a ScarlettServer v1.17.0+ para Creador inicial, sync de NPCs y Voz."
   }
 }

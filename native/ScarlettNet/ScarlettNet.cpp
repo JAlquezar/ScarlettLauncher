@@ -15,6 +15,7 @@
 #include "InputBlocker.h"
 #include "NametagOverlay.h"
 #include "NativeI18n.h"
+#include "PedCatalog.h"
 #include "RemotePeers.h"
 #include "TickHook.h"
 #include "VoiceEngine.h"
@@ -245,6 +246,42 @@ std::atomic<bool> g_pendingOpenStudio{false};
 std::atomic<bool> g_pendingStudioIsInitial{false};
 std::atomic<bool> g_pendingSaveAppearancePost{false};
 std::atomic<bool> g_pendingBroadcastOutfit{false};
+std::atomic<bool> g_pedCatalogReady{false};
+size_t g_pedScanCursor = 0;
+std::vector<scarlett::ui::VerifiedPedEntry> g_pedScanVerified;
+
+void StepPedCatalogScan(uintptr_t base, std::vector<std::string>& tickLogs) {
+    if (!base || g_pedCatalogReady.load()) return;
+    if (g_pedScanCursor == 0) {
+        g_pedScanVerified.clear();
+        g_pedScanVerified.reserve(1600);
+    }
+    const size_t total = scarlett::peds::kRawPedCatalogCount;
+    const size_t end = (std::min)(total, g_pedScanCursor + 256);
+    for (size_t i = g_pedScanCursor; i < end; ++i) {
+        const auto& raw = scarlett::peds::kRawPedCatalog[i];
+        uint64_t h = scarlett::abi::MurmurHash3_x64_128_Lo(raw.modelName);
+        if (h != 0 &&
+            scarlett::abi::IsModelInCdImage64(base, h) &&
+            scarlett::abi::IsModelAPed64(base, h)) {
+            g_pedScanVerified.push_back(scarlett::ui::VerifiedPedEntry{
+                raw.catId, h, std::string(raw.displayName)});
+        }
+    }
+    g_pedScanCursor = end;
+    if (g_pedScanCursor >= total) {
+        g_pedCatalogReady.store(true);
+        size_t kept = g_pedScanVerified.size();
+        g_nametagOverlay.SetVerifiedPedCatalog(std::move(g_pedScanVerified));
+        g_pedScanVerified.clear();
+        char pBuf[160];
+        std::snprintf(
+            pBuf, sizeof(pBuf),
+            "PedCatalog verified live: %zu/%zu spawnable game models across %zu categories",
+            kept, total, scarlett::peds::kPedCategoryCount);
+        tickLogs.push_back(pBuf);
+    }
+}
 
 std::string ExtractJsonObjectBlock(const std::string& json, const char* key) {
     std::string pat = std::string("\"") + key + "\"";
@@ -1102,7 +1139,9 @@ void StartMorphToModel(
             scarlett::i18n::Tr("Exit vehicle first to swap character", "Baja del veh\xC3\xAD" "culo para cambiar de personaje"), 3500);
         return;
     }
-    if (modelHash == 0 || !scarlett::abi::IsModelInCdImage64(base, modelHash)) {
+    if (modelHash == 0 ||
+        !scarlett::abi::IsModelInCdImage64(base, modelHash) ||
+        !scarlett::abi::IsModelAPed64(base, modelHash)) {
         g_nametagOverlay.ShowToast(
             scarlett::i18n::Tr("Character model not found", "Modelo de personaje no encontrado"), 3500);
         return;
@@ -1317,8 +1356,10 @@ void TickPendingPlayerMorph(
         scarlett::abi::SetEntityCoordsNoOffset(
             base, curPed, g_pendingMorph.targetPos.x, g_pendingMorph.targetPos.y, g_pendingMorph.targetPos.z);
         scarlett::abi::SetEntityHeading(base, curPed, g_pendingMorph.targetHeading);
-        scarlett::abi::FreezeEntityPosition(base, curPed, false);
-        scarlett::abi::SetEntityCollision(base, curPed, true, true, false);
+        if (!g_charStudio.IsActive()) {
+            scarlett::abi::FreezeEntityPosition(base, curPed, false);
+            scarlett::abi::SetEntityCollision(base, curPed, true, true, false);
+        }
         scarlett::abi::SetEntityVisible(base, curPed, true);
         CleanupOldMorphedTempPeds(base, curPed);
 
@@ -1866,9 +1907,9 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
             std::lock_guard<std::mutex> lock(g_stateMutex);
             srvName = g_cachedServerName;
         }
-        std::string connectedPrefix = scarlett::i18n::Tr("ScarlettNet v2.21.0 connected", "ScarlettNet v2.21.0 conectado");
+        std::string connectedPrefix = scarlett::i18n::Tr("ScarlettNet v2.22.0 connected", "ScarlettNet v2.22.0 conectado");
         g_nametagOverlay.ShowToast(
-            srvName.empty() ? connectedPrefix : ("ScarlettNet v2.21.0 -> " + srvName),
+            srvName.empty() ? connectedPrefix : ("ScarlettNet v2.22.0 -> " + srvName),
             4500);
         g_nametagOverlay.PushEvent(
             scarlett::ui::EventKind::Info,
@@ -2138,6 +2179,9 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
 
     const int32_t activePedTaskTypeId = (curProgAddr != 0 && curProgAddr == cachedPedTaskProg) ? cachedPedTaskId : -1;
     std::vector<std::string> tickLogs;
+    if (!g_pedCatalogReady.load()) {
+        StepPedCatalogScan(base, tickLogs);
+    }
     if (!cmds.empty()) {
         ExecuteAdminCommandsOnTick(base, ped, pos, heading, activePedTaskTypeId, now, cmds, tickLogs);
     }
@@ -3613,7 +3657,7 @@ DWORD WINAPI WorkerThread(LPVOID) {
     std::wstring modDir = ResolveModsDirectory();
     scarlett::input::Install();
     g_voiceEngine.Start();
-    LogLine(modDir, "ScarlettNet.asi v2.21.0 loaded (Character Creator Studio + AOB Scanner + ScarlettVoice + ScarlettSync)");
+    LogLine(modDir, "ScarlettNet.asi v2.22.0 loaded (Character Studio + Full PedCatalog + AOB 7/7 + ScarlettVoice + ScarlettSync)");
     {
         std::string selfCheckDetail;
         SelfCheckSyncWire(selfCheckDetail);
@@ -3813,6 +3857,18 @@ DWORD WINAPI WorkerThread(LPVOID) {
                         static_cast<long long>(rCash), static_cast<long long>(rBank),
                         vehicles.size(), hasPos ? 1 : 0);
                     LogLine(modDir, profLog);
+                    int srvProto = ExtractJsonInt(pBody, "protocolVersion", 0);
+                    std::string srvVer = ExtractJsonString(pBody, "serverVersion");
+                    if (srvProto < 6) {
+                        std::string vLabel = srvVer.empty() ? "<v1.17.0" : ("v" + srvVer);
+                        LogLine(modDir, "WARNING: Server is outdated (" + vLabel + ", protocolVersion=" +
+                                        std::to_string(srvProto) + " < 6). Update ScarlettServer to v1.17.0+ for Initial Creator, AreaHost NPC sync & Voice.");
+                        g_nametagOverlay.ShowToast(
+                            scarlett::i18n::Tr(
+                                "Outdated server host (<v1.17): update ScarlettServer!",
+                                "\xC2\xA1Host antiguo (<v1.17): actualiza ScarlettServer!"),
+                            7000);
+                    }
                     bool charCreated = ExtractJsonBool(pBody, "characterCreated", true);
                     bool reqCreator = ExtractJsonBool(pBody, "requireCreator", false);
                     std::string cSpawnJson = ExtractJsonObjectBlock(pBody, "creatorSpawn");
@@ -4120,7 +4176,7 @@ DWORD WINAPI WorkerThread(LPVOID) {
     g_voiceEngine.Stop();
     g_nametagOverlay.Stop();
     g_tickHook.Uninstall();
-    LogLine(modDir, "ScarlettNet.asi v2.21.0 unloaded cleanly.");
+    LogLine(modDir, "ScarlettNet.asi v2.22.0 unloaded cleanly.");
     return 0;
 }
 

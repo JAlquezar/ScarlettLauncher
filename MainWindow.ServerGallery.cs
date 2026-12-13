@@ -151,6 +151,12 @@ public partial class MainWindow
             leftTop.Children.Add(MakeGlassBadge("🔒", FindBrush("Warn"), 4));
         if (srv.WhitelistEnabled)
             leftTop.Children.Add(MakeGlassBadge(I18n.T("str.online.whitelist_badge"), FindBrush("Muted"), 4));
+        if (srv.ProviderKind.Equals("scarlett-server", StringComparison.OrdinalIgnoreCase)
+            && srv.ProtocolVersion >= 0
+            && srv.ProtocolVersion < ScarlettServerClient.RecommendedServerProtocolVersion)
+        {
+            leftTop.Children.Add(MakeGlassBadge(I18n.T("str.online.outdated_badge"), FindBrush("Warn"), 4));
+        }
         topBar.Children.Add(leftTop);
         grid.Children.Add(topBar);
 

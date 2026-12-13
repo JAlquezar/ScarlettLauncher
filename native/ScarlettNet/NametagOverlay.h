@@ -7,6 +7,7 @@
 #include "NativeI18n.h"
 #include "GamepadInput.h"
 #include "InputBlocker.h"
+#include "PedCatalog.h"
 #include "WardrobeCatalog.h"
 
 #include <algorithm>
@@ -44,6 +45,12 @@ struct ScoreboardRow {
     bool isBot = false;
     bool dead = false;
     bool speaking = false;
+};
+
+struct VerifiedPedEntry {
+    uint8_t catId = 0;
+    uint64_t hash = 0;
+    std::string displayName;
 };
 
 enum class CharActionKind {
@@ -228,6 +235,12 @@ public:
         studioInitialReq_ = active && initialRequired;
         charIsFemale_ = isFemale;
         studioCamZoneLabel_ = camZone;
+    }
+
+    void SetVerifiedPedCatalog(std::vector<VerifiedPedEntry> list) {
+        if (list.empty()) return;
+        std::lock_guard<std::mutex> lock(mu_);
+        verifiedPeds_ = std::move(list);
     }
 
     bool IsInputCaptured() const {
@@ -777,10 +790,32 @@ private:
     }
 
     int GetCharTabItemCount(int tab) const {
-        if (tab == 0) return 14;
+        if (tab == 0) return 11;
         if (tab == 1) return 10;  // 9 Face & Hair categories + Confirm CTA
         if (tab == 2) return 10;  // 9 Clothing categories + Confirm CTA
         return 14;                // 7 Accessories categories + 6 FX/Props + Confirm CTA
+    }
+
+    std::vector<VerifiedPedEntry> SnapshotCategoryPeds(int catFilter) {
+        std::vector<VerifiedPedEntry> allCopy;
+        {
+            std::lock_guard<std::mutex> lock(mu_);
+            allCopy = verifiedPeds_;
+        }
+        if (allCopy.empty()) {
+            allCopy = {
+                {0, 0x3B629271B16A085EULL, "Dante (Story)"},
+                {0, 0xAC9A0A25B567AAB7ULL, "Elena (Story)"},
+                {0, 0x3D4B2FC9141785F8ULL, "Marcus (Story)"},
+            };
+        }
+        if (catFilter <= 0) return allCopy;
+        uint8_t wantCat = static_cast<uint8_t>(catFilter - 1);
+        std::vector<VerifiedPedEntry> filtered;
+        for (const auto& e : allCopy) {
+            if (e.catId == wantCat) filtered.push_back(e);
+        }
+        return filtered.empty() ? allCopy : filtered;
     }
 
     uint8_t GetCategoryIdForRow(int tab, int row) const {
@@ -796,7 +831,7 @@ private:
         const int rowH = 25;
         const int hdrH = 74;
         const int footH = 40;
-        const int panelW = (std::min)(448, dibW_ - 48);
+        const int panelW = (std::min)(468, dibW_ - 48);
         const int panelH = hdrH + itemCount * rowH + footH + 10;
         const int x0 = 24;
         const int y0 = 34;
@@ -858,22 +893,40 @@ private:
             ? scarlett::i18n::Tr("\xE2\x9C\x93 CONFIRM & ENTER VICE CITY", "\xE2\x9C\x93 CONFIRMAR Y ENTRAR A VICE CITY")
             : scarlett::i18n::Tr("\xE2\x9C\x93 SAVE APPEARANCE TO SERVER", "\xE2\x9C\x93 GUARDAR APARIENCIA EN SERVIDOR");
 
-        const char* tab0[14] = {
+        std::vector<VerifiedPedEntry> catPeds = SnapshotCategoryPeds(pedCategoryIdx_);
+        int pedTotal = static_cast<int>(catPeds.size());
+        int pedIdx = (pedTotal > 0) ? ((pedModelIdx_ % pedTotal + pedTotal) % pedTotal) : 0;
+        const char* catNameStr = (pedCategoryIdx_ == 0)
+            ? scarlett::i18n::Tr("All Verified Models", "Todos Verificados")
+            : (scarlett::i18n::IsEs()
+                ? scarlett::peds::kPedCategoryNamesEs[pedCategoryIdx_ - 1]
+                : scarlett::peds::kPedCategoryNamesEn[pedCategoryIdx_ - 1]);
+        char catRowBuf[160];
+        std::snprintf(catRowBuf, sizeof(catRowBuf), "%s: \xE2\x97\x84 %d/9 \xE2\x96\xBA %s (%d)",
+            scarlett::i18n::Tr("Category", "Categor\xC3\xAD" "a"),
+            pedCategoryIdx_ + 1, catNameStr, pedTotal);
+        char pedRowBuf[180];
+        if (pedTotal > 0) {
+            std::snprintf(pedRowBuf, sizeof(pedRowBuf), "%s: \xE2\x97\x84 %d/%d \xE2\x96\xBA %s",
+                scarlett::i18n::Tr("Model [Enter]", "Modelo [Enter]"),
+                pedIdx + 1, pedTotal, catPeds[static_cast<size_t>(pedIdx)].displayName.c_str());
+        } else {
+            std::snprintf(pedRowBuf, sizeof(pedRowBuf), "%s: --", scarlett::i18n::Tr("Model", "Modelo"));
+        }
+
+        const char* tab0[11] = {
             scarlett::i18n::Tr("Base: Jason Duval (Male)", "Base: Jason Duval (Hombre)"),
             scarlett::i18n::Tr("Base: Lucia Caminos (Female)", "Base: Lucia Caminos (Mujer)"),
             scarlett::i18n::Tr("Swap Protagonist (Jason <-> Lucia)", "Cambiar Protagonista (Jason <-> Lucia)"),
             scarlett::i18n::Tr("Restore Original Protagonist", "Restaurar Protagonista Original"),
-            scarlett::i18n::Tr("Preset: Dante (Casual)", "Preset: Dante (Casual)"),
-            scarlett::i18n::Tr("Preset: Elena (Vice)", "Preset: Elena (Vice)"),
-            scarlett::i18n::Tr("Preset: Marcus (Street)", "Preset: Marcus (Urbano)"),
-            scarlett::i18n::Tr("Preset: Camila (City)", "Preset: Camila (Ciudad)"),
-            scarlett::i18n::Tr("Preset: Police Officer", "Preset: Polic\xC3\xAD" "a"),
-            scarlett::i18n::Tr("Preset: Beachwear", "Preset: Ropa de Playa"),
+            catRowBuf,
+            pedRowBuf,
+            scarlett::i18n::Tr("Random Character from Category", "Personaje Aleatorio de Categor\xC3\xAD" "a"),
             scarlett::i18n::Tr("Copy Nearby NPC (Model + Look)", "Copiar NPC cercano (Modelo + Ropa)"),
             studioModeOverlay_
                 ? scarlett::i18n::Tr("Studio Mode Active (Rooftop)", "Modo Estudio Activo (Azotea)")
                 : scarlett::i18n::Tr("Enter Rooftop Creator Studio", "Ir al Estudio en Azotea"),
-            scarlett::i18n::Tr("Randomize Full Look [R]", "Look Aleatorio Completo [R]"),
+            scarlett::i18n::Tr("Randomize Full Outfit [R]", "Look Aleatorio Completo [R]"),
             ctaLabel,
         };
         const char* tab3Fx[6] = {
@@ -934,8 +987,8 @@ private:
         }
 
         const char* foot1 = scarlett::i18n::Tr(
-            "Tab/LB-RB: Section  \xC2\xB7  \xE2\x86\x90\xE2\x86\x92: Change Item  \xC2\xB7  \xE2\x86\x91\xE2\x86\x93: Row",
-            "Tab/LB-RB: Pesta\xC3\xB1" "a  \xC2\xB7  \xE2\x86\x90\xE2\x86\x92: Cambiar  \xC2\xB7  \xE2\x86\x91\xE2\x86\x93: Fila");
+            "Tab/LB-RB: Section  \xC2\xB7  \xE2\x86\x90\xE2\x86\x92: Change  \xC2\xB7  PgUp/PgDn: \xC2\xB1" "10",
+            "Tab/LB-RB: Pesta\xC3\xB1" "a  \xC2\xB7  \xE2\x86\x90\xE2\x86\x92: Cambiar  \xC2\xB7  ReP\xC3\xA1g/AvP\xC3\xA1g: \xC2\xB1" "10");
         const char* foot2 = scarlett::i18n::Tr(
             "Q/E: Rotate  \xC2\xB7  C: Camera  \xC2\xB7  R: Random  \xC2\xB7  Enter: Apply",
             "Q/E: Rotar  \xC2\xB7  C: C\xC3\xA1mara  \xC2\xB7  R: Aleatorio  \xC2\xB7  Enter: Aplicar");
@@ -1006,18 +1059,46 @@ private:
                 case 1: req.kind = CharActionKind::SelectBaseProtagonist; req.intParam = 1; req.label = "Lucia"; charIsFemale_ = true; break;
                 case 2: req.kind = CharActionKind::SwapPartner; req.label = "Partner"; break;
                 case 3: req.kind = CharActionKind::RestoreOriginal; req.label = "Original"; break;
-                case 4: req.kind = CharActionKind::MorphModel; req.modelHash = 0x3B629271B16A085EULL; req.label = "Dante"; break;
-                case 5: req.kind = CharActionKind::MorphModel; req.modelHash = 0xAC9A0A25B567AAB7ULL; req.label = "Elena"; break;
-                case 6: req.kind = CharActionKind::MorphModel; req.modelHash = 0x3D4B2FC9141785F8ULL; req.label = "Marcus"; break;
-                case 7: req.kind = CharActionKind::MorphModel; req.modelHash = 0x7AD98A5B8D2C6450ULL; req.label = "Camila"; break;
-                case 8: req.kind = CharActionKind::MorphModel; req.modelHash = 0x458043188BF8A44EULL; req.label = "Officer"; break;
-                case 9: req.kind = CharActionKind::MorphModel; req.modelHash = 0xAE83E7D70727164CULL; req.label = "Beachwear"; break;
-                case 10: req.kind = CharActionKind::MorphNearbyCitizen; req.label = "NPC"; break;
-                case 11:
+                case 4: {
+                    pedCategoryIdx_ = (pedCategoryIdx_ + 1) % 9;
+                    pedModelIdx_ = 0;
+                    push = false;
+                    break;
+                }
+                case 5: {
+                    std::vector<VerifiedPedEntry> list = SnapshotCategoryPeds(pedCategoryIdx_);
+                    if (!list.empty()) {
+                        int idx = (pedModelIdx_ % static_cast<int>(list.size()) + static_cast<int>(list.size())) % static_cast<int>(list.size());
+                        const VerifiedPedEntry& pick = list[static_cast<size_t>(idx)];
+                        req.kind = CharActionKind::MorphModel;
+                        req.modelHash = pick.hash;
+                        req.label = pick.displayName;
+                    } else {
+                        push = false;
+                    }
+                    break;
+                }
+                case 6: {
+                    std::vector<VerifiedPedEntry> list = SnapshotCategoryPeds(pedCategoryIdx_);
+                    if (!list.empty()) {
+                        ULONGLONG seed = GetTickCount64() * 6364136223846793005ULL + 1442695040888963407ULL;
+                        int idx = static_cast<int>((seed >> 32) % static_cast<uint64_t>(list.size()));
+                        pedModelIdx_ = idx;
+                        const VerifiedPedEntry& pick = list[static_cast<size_t>(idx)];
+                        req.kind = CharActionKind::MorphModel;
+                        req.modelHash = pick.hash;
+                        req.label = pick.displayName;
+                    } else {
+                        push = false;
+                    }
+                    break;
+                }
+                case 7: req.kind = CharActionKind::MorphNearbyCitizen; req.label = "NPC"; break;
+                case 8:
                     if (studioModeOverlay_) push = false;
                     else { req.kind = CharActionKind::EnterRooftopStudio; req.label = "Studio"; }
                     break;
-                case 12:
+                case 9:
                     req.kind = CharActionKind::RandomizeLook;
                     req.intParam = charIsFemale_ ? 2 : 1;
                     req.label = "Random";
@@ -1496,6 +1577,8 @@ private:
             bool downKey = (scarlett::input::RawGetAsyncKeyState(VK_DOWN) & 0x8000) != 0;
             bool leftKey = (scarlett::input::RawGetAsyncKeyState(VK_LEFT) & 0x8000) != 0;
             bool rightKey = (scarlett::input::RawGetAsyncKeyState(VK_RIGHT) & 0x8000) != 0;
+            bool pgUpKey = (scarlett::input::RawGetAsyncKeyState(VK_PRIOR) & 0x8000) != 0;
+            bool pgDnKey = (scarlett::input::RawGetAsyncKeyState(VK_NEXT) & 0x8000) != 0;
             bool tabKey = (scarlett::input::RawGetAsyncKeyState(VK_TAB) & 0x8000) != 0;
             bool enterKey = (scarlett::input::RawGetAsyncKeyState(VK_RETURN) & 0x8000) != 0;
             bool escKey = (scarlett::input::RawGetAsyncKeyState(VK_ESCAPE) & 0x8000) != 0;
@@ -1520,15 +1603,31 @@ private:
                 if (rbTrig && !prevTabR_) { charTab_ = (charTab_ + 1) % 4; charMenuSel_ = 0; }
                 if (upTrig && !prevMenuUp_) charMenuSel_ = (charMenuSel_ + cnt - 1) % cnt;
                 if (downTrig && !prevMenuDown_) charMenuSel_ = (charMenuSel_ + 1) % cnt;
-                if (leftTrig && !prevMenuLeft_) {
-                    uint8_t cId = GetCategoryIdForRow(charTab_, charMenuSel_);
-                    if (cId != 0xFF) EmitWardrobeSlotItem(cId, -1);
-                    else { charTab_ = (charTab_ + 3) % 4; charMenuSel_ = 0; }
-                }
-                if (rightTrig && !prevMenuRight_) {
-                    uint8_t cId = GetCategoryIdForRow(charTab_, charMenuSel_);
-                    if (cId != 0xFF) EmitWardrobeSlotItem(cId, 1);
-                    else { charTab_ = (charTab_ + 1) % 4; charMenuSel_ = 0; }
+
+                int stepDelta = 0;
+                if (leftTrig && !prevMenuLeft_) stepDelta = -1;
+                else if (rightTrig && !prevMenuRight_) stepDelta = 1;
+                else if (pgUpKey && !prevPageUp_) stepDelta = -10;
+                else if (pgDnKey && !prevPageDown_) stepDelta = 10;
+
+                if (stepDelta != 0) {
+                    if (charTab_ == 0 && charMenuSel_ == 4) {
+                        int dCat = (stepDelta < 0) ? -1 : 1;
+                        pedCategoryIdx_ = (pedCategoryIdx_ + dCat + 9) % 9;
+                        pedModelIdx_ = 0;
+                    } else if (charTab_ == 0 && charMenuSel_ == 5) {
+                        int total = static_cast<int>(SnapshotCategoryPeds(pedCategoryIdx_).size());
+                        if (total > 0) {
+                            pedModelIdx_ = ((pedModelIdx_ + stepDelta) % total + total) % total;
+                        }
+                    } else {
+                        uint8_t cId = GetCategoryIdForRow(charTab_, charMenuSel_);
+                        if (cId != 0xFF) EmitWardrobeSlotItem(cId, stepDelta);
+                        else if (leftTrig || rightTrig) {
+                            charTab_ = (charTab_ + (stepDelta < 0 ? 3 : 1)) % 4;
+                            charMenuSel_ = 0;
+                        }
+                    }
                 }
                 if (camKey && !prevCamKey_) {
                     std::lock_guard<std::mutex> lock(mu_);
@@ -1561,6 +1660,8 @@ private:
                 prevTabR_ = rbTrig;
                 prevCamKey_ = camKey;
                 prevRandKey_ = randKey;
+                prevPageUp_ = pgUpKey;
+                prevPageDown_ = pgDnKey;
             } else {
                 if (upTrig && !prevMenuUp_) shopMenuSel_ = (shopMenuSel_ + 11) % 12;
                 if (downTrig && !prevMenuDown_) shopMenuSel_ = (shopMenuSel_ + 1) % 12;
@@ -1585,6 +1686,8 @@ private:
             prevTabR_ = false;
             prevCamKey_ = false;
             prevRandKey_ = false;
+            prevPageUp_ = false;
+            prevPageDown_ = false;
         }
         prevPadMask_ = padMask;
 
@@ -1906,13 +2009,18 @@ private:
     bool prevTabR_ = false;
     bool prevCamKey_ = false;
     bool prevRandKey_ = false;
+    bool prevPageUp_ = false;
+    bool prevPageDown_ = false;
     bool studioOpenReq_ = false;
     bool studioInitialReq_ = false;
     bool studioModeOverlay_ = false;
     bool charIsFemale_ = false;
     int studioCamZoneLabel_ = 0;
     int charMenuRequested_ = 0;
+    int pedCategoryIdx_ = 0;
+    int pedModelIdx_ = 0;
     int catSelections_[26]{};
+    std::vector<VerifiedPedEntry> verifiedPeds_;
     uint32_t prevPadMask_ = 0;
     bool wasBlank_ = true;
     int lastOriginX_ = 0;

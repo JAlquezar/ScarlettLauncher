@@ -446,6 +446,9 @@
     "str.online.always_fresh_save_chk": "Always start from clean 100% save (no story interference)",
     "str.online.reset_save_btn": "Reset Save",
     "str.online.reset_save_no_session": "Connect to a server first to reset its isolated online save.",
-    "str.online.reset_save_done": "Isolated online save cleared; clean 100% template will re-seed on launch."
+    "str.online.reset_save_done": "Isolated online save cleared; clean 100% template will re-seed on launch.",
+    "str.online.outdated_badge": "Outdated host",
+    "str.online.server_version_fmt": "Server {0}",
+    "str.online.outdated_server_warn_fmt": "Server host ({0}) is outdated. Update to ScarlettServer v1.17.0+ for Character Studio, NPC sync & Voice."
   }
 }

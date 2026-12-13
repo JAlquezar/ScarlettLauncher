@@ -245,6 +245,15 @@ public partial class MainWindow
             SetStatus(I18n.F("str.online.connected_status_fmt", res.ServerName));
             RenderServerCards();
             await OnServerSessionJoinedAsync(address, res, launchGameAfter);
+            if (ScarlettServerClient.IsOutdatedServer(info))
+            {
+                string verText = string.IsNullOrWhiteSpace(info?.ServerVersion) ? "< v1.17.0" : $"v{info!.ServerVersion}";
+                string outdatedWarn = I18n.F("str.online.outdated_server_warn_fmt", verText);
+                TxtActiveSessionNotice.Text = outdatedWarn;
+                TxtActiveSessionNotice.Foreground = FindBrush("Warn");
+                SetStatus(outdatedWarn);
+                AppendLog($"[scarlett-net] WARNING: {outdatedWarn}");
+            }
             if (!launchGameAfter)
                 MessageBox.Show(this, summary, res.ServerName, MessageBoxButton.OK, MessageBoxImage.Information);
         }

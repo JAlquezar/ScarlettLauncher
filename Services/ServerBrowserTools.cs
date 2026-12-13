@@ -33,6 +33,8 @@ public static class ServerBrowserTools
         server.RequiredModsCount = info.RequiredModsCount;
         server.TransportMode = string.IsNullOrWhiteSpace(info.TransportMode) ? "native-udp" : info.TransportMode;
         server.LiveHostName = info.Name ?? "";
+        server.ServerVersion = info.ServerVersion ?? "";
+        server.ProtocolVersion = info.ProtocolVersion;
         if (!string.IsNullOrWhiteSpace(info.Description))
             server.Description = info.Description;
         if (!string.IsNullOrWhiteSpace(info.Region))
