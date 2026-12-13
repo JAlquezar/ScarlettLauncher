@@ -638,9 +638,10 @@
         id: 36,
         status: "planned",
         badge: "Planificada",
-        version: "v2.1.0 · Server v2.0.x",
-        title: "Tanda 36 · Separar economía + panel Essentials",
+        version: "v2.1.0 · Server v2.0.x–2.1.0",
+        title: "Tanda 36 · Server Headless Multiplataforma (Linux/Windows/macOS), Panel Essentials y Economía",
         tasks: [
+          { done: false, text: "Separar ScarlettServer.Core + ScarlettServer.Headless sin dependencias WPF/Win32 (Linux x64/arm64, Windows x64, macOS arm64/x64) con panel web /admin universal, GUI WPF opcional en Windows, Dockerfile y egg de Pterodactyl" },
           { done: false, text: "Limitar el panel a Essentials: jugadores, kick/ban/warn, TP/bring, spawns, hora/clima, anuncios, consola, start/stop de recursos, logs y rendimiento" },
           { done: false, text: "Extraer la economía actual (ServerApiHost.Economy.cs) al recurso por defecto scarlett-core (Apache-2.0); el núcleo conserva identidad, save online aislado, ACE y APIs de persistencia (KVP/BD) + StateBags" }
         ]
@@ -649,11 +650,11 @@
         id: 37,
         status: "planned",
         badge: "Planificada",
-        version: "v2.2.0 · Server v2.1.0",
+        version: "v2.2.0 · Server v2.2.0",
         title: "Tanda 37 · Capas 2–4: Resource Manager, Runtimes (CfxLua / QuickJS) y Runtime Core IPC",
         tasks: [
           { done: false, text: "Capa 2 (Resource Manager): manifiestos declarativos, grafo de dependencias, 1 VM aislada (lua_State*) por recurso con sandbox estricto en cliente, file watcher para hot-reload y descarga/caché cliente verificada por SHA-256" },
-          { done: false, text: "Capa 3 (Scripting Runtimes): interfaz IScriptRuntime con CfxLua (citizenfx/lua, MIT) embebido en ScarlettNet y vía lua54.dll P/Invoke en el server (0 NuGet); preparado para añadir QuickJS (MIT) para JS/TypeScript sin el peso de V8" },
+          { done: false, text: "Capa 3 (Scripting Runtimes): interfaz IScriptRuntime con CfxLua (citizenfx/lua, MIT) embebido en ScarlettNet y librería nativa multiplataforma scarlett_script (.dll/.so/.dylib) con frontera P/Invoke mínima por tick/evento en el server (0 NuGet); preparado para QuickJS (MIT, JS/TS) sin el peso de V8" },
           { done: false, text: "Capa 4 (Runtime Core & IPC): scheduler cooperativo de corutinas (CreateThread/Wait/SetTimeout) con watchdog anti-bucle infinito, serialización MessagePack clean-room (con vector2/3/4 y quat) para exports, eventos cliente↔servidor y StateBags; ACE, rate-limits limpios y scarlett-core en Lua" }
         ]
       },
