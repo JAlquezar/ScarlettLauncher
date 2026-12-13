@@ -615,29 +615,76 @@
         status: "next",
         badge: "Siguiente",
         version: "v2.0.0 · Server v2.0.0",
-        title: "Tanda 34 · Plataforma Modular FiveM-Rival (Scripting Sandbox, StateBags y Overlays NUI)",
+        title: "Tanda 34 · Núcleo de red v2 + banco de tests",
         tasks: [
-          { done: false, text: "Motor de recursos programables en sandbox (Lua/JS) con manifiesto declarativo, eventos cliente↔servidor y bridge básico de nativos/eventos" },
-          { done: false, text: "StateBags autoritativos por entidad y jugador + sistema de overlays HTML/CSS/JS interactivos para trabajos, tiendas y garajes" }
-        ]
-      },
-      {
-        id: 34,
-        status: "planned",
-        badge: "Planificada",
-        version: "v2.1.0 · Server v2.1.0",
-        title: "Tanda 34 · Seguridad Avanzada, Transporte UDP Cifrado y Anti-Cheat",
-        tasks: [
-          { done: false, text: "Identidades criptográficas / tokens HMAC por sesión, cifrado autenticado en relay UDP y firma de peticiones de economía (/api/economy/*)" },
-          { done: false, text: "Validación física de límites de velocidad/posición (anti-TP) y comprobaciones anti-godmode directamente en ScarlettUdpRelay" }
+          { done: false, text: "Canal fiable con seq/ack/reenvío, reloj compartido PING/PONG con contador de rendimiento, timeline con delay adaptativo y jitter buffer" },
+          { done: false, text: "Nodos con frecuencia y fiabilidad propias (movement, appearance, weapon, vehicle, health, events) con último estado guardado en servidor para late-joiners" },
+          { done: false, text: "Banco de tests de red: red simulada (pérdida/jitter/reordenación/duplicación), modo mirror in-game con métricas cada 10 s y grabar/reproducir con bots" }
         ]
       },
       {
         id: 35,
         status: "planned",
         badge: "Planificada",
+        version: "v2.0.x · Net v2.24",
+        title: "Tanda 35 · Capa 1: Abstracción del Juego (IGameBackend / Native Invoker) + Pausa Online",
+        tasks: [
+          { done: false, text: "Mantener vivo el hilo de script durante el menú de pausa y bloquear que la pausa congele el mundo en sesiones online" },
+          { done: false, text: "Aislar GameAbi.h, AobScanner.h y TickHook.h tras una interfaz C++ abstracta enchufable (IGameBackend / INativeInvoker): Backend_Scarlett1021 hoy y preparada para el ejecutable oficial de PC sin reescribir la capa de scripting (100% autónomo, sin depender de ViceHook.dll)" },
+          { done: false, text: "Mapeador de handles GUID 128-bit ↔ int32 para scripts y Native Invoker dinámico alimentado con los datos de nombres/hashes de NativeDB (CC BY 4.0, con atribución en NOTICE.md)" }
+        ]
+      },
+      {
+        id: 36,
+        status: "planned",
+        badge: "Planificada",
+        version: "v2.1.0 · Server v2.0.x",
+        title: "Tanda 36 · Separar economía + panel Essentials",
+        tasks: [
+          { done: false, text: "Limitar el panel a Essentials: jugadores, kick/ban/warn, TP/bring, spawns, hora/clima, anuncios, consola, start/stop de recursos, logs y rendimiento" },
+          { done: false, text: "Extraer la economía actual (ServerApiHost.Economy.cs) al recurso por defecto scarlett-core (Apache-2.0); el núcleo conserva identidad, save online aislado, ACE y APIs de persistencia (KVP/BD) + StateBags" }
+        ]
+      },
+      {
+        id: 37,
+        status: "planned",
+        badge: "Planificada",
+        version: "v2.2.0 · Server v2.1.0",
+        title: "Tanda 37 · Capas 2–4: Resource Manager, Runtimes (CfxLua / QuickJS) y Runtime Core IPC",
+        tasks: [
+          { done: false, text: "Capa 2 (Resource Manager): manifiestos declarativos, grafo de dependencias, 1 VM aislada (lua_State*) por recurso con sandbox estricto en cliente, file watcher para hot-reload y descarga/caché cliente verificada por SHA-256" },
+          { done: false, text: "Capa 3 (Scripting Runtimes): interfaz IScriptRuntime con CfxLua (citizenfx/lua, MIT) embebido en ScarlettNet y vía lua54.dll P/Invoke en el server (0 NuGet); preparado para añadir QuickJS (MIT) para JS/TypeScript sin el peso de V8" },
+          { done: false, text: "Capa 4 (Runtime Core & IPC): scheduler cooperativo de corutinas (CreateThread/Wait/SetTimeout) con watchdog anti-bucle infinito, serialización MessagePack clean-room (con vector2/3/4 y quat) para exports, eventos cliente↔servidor y StateBags; ACE, rate-limits limpios y scarlett-core en Lua" }
+        ]
+      },
+      {
+        id: 38,
+        status: "planned",
+        badge: "Planificada",
+        version: "v2.3.0 · Server v2.2.0",
+        title: "Tanda 38 · Capa 5: UI Layer (NUI WebView2) + Voz Opus",
+        tasks: [
+          { done: false, text: "Capa 5 (NUI): overlays web WebView2 mediante loader COM C++ (0 NuGet en .NET, compatible con React/Vue/HTML/CSS/JS; evitando CEF por peso y Ultralight por licencia) con host virtual local + CSP (sin file://), SetNuiFocus y bridge SendNUIMessage/RegisterNUICallback" },
+          { done: false, text: "Motor de voz con libopus (BSD), VAD/PTT y selección de dispositivos de audio" }
+        ]
+      },
+      {
+        id: 39,
+        status: "planned",
+        badge: "Planificada",
+        version: "v2.4.0 · Server v2.3.0",
+        title: "Tanda 39 · Seguridad Avanzada, Transporte UDP Cifrado y Anti-Cheat",
+        tasks: [
+          { done: false, text: "Identidades criptográficas / tokens HMAC por sesión, cifrado autenticado en relay UDP y firma de peticiones de economía (/api/economy/*)" },
+          { done: false, text: "Validación física de límites de velocidad/posición (anti-TP) y comprobaciones anti-godmode directamente en ScarlettUdpRelay" }
+        ]
+      },
+      {
+        id: 40,
+        status: "planned",
+        badge: "Planificada",
         version: "Backend v0.4.0+",
-        title: "Tanda 35 · Expansión de ScarlettBackend Hub Global (Auth, Banlist, Updates y Telemetría)",
+        title: "Tanda 40 · Expansión de ScarlettBackend Hub Global (Auth, Banlist, Updates y Telemetría)",
         tasks: [
           { done: false, text: "Identidad global entre servidores (Cross-Server Profile / Auth firmada por el Hub estilo CFX/Social Club) para evitar suplantación de PlayerId" },
           { done: false, text: "Banlist global compartida (Cheater/Griefer feed) consultable opcionalmente por cada ScarlettServer" },
