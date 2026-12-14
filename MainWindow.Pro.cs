@@ -26,6 +26,7 @@ public partial class MainWindow
         RefreshLastServerCard();
         UpdateIdleTelemetryLabel();
         _ = UpdateDiscordPresenceAsync("Scarlett Launcher", I18n.T("str.discord.idle"));
+        InitializeUxProFeatures();
     }
 
     private void StopProTelemetry()
@@ -52,7 +53,8 @@ public partial class MainWindow
 
         BorderLastServer.Visibility = Visibility.Visible;
         TxtLastServerName.Text = recent.Name;
-        TxtLastServerMeta.Text = $"{recent.Address} · {recent.Region} · {recent.LastJoinedUtc.LocalDateTime:g}";
+        string displayAddress = StreamerPrivacyService.MaskServerAddress(recent.Address, _config.StreamerPrivacyMode);
+        TxtLastServerMeta.Text = $"{displayAddress} · {recent.Region} · {recent.LastJoinedUtc.LocalDateTime:g}";
     }
 
     private async void OnReconnectLastServer(object sender, RoutedEventArgs e)

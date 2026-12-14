@@ -113,6 +113,7 @@ public sealed class AppConfig
     public bool VoicePushToTalk { get; set; } = true;
     public int VoiceVolume { get; set; } = 100;
     public int VoiceRangeMeters { get; set; } = 35;
+    public bool StreamerPrivacyMode { get; set; }
 }
 
 public static class ConfigStore

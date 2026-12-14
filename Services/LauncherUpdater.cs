@@ -35,7 +35,8 @@ public static class LauncherUpdater
 
     public static async Task<LauncherUpdateInfo?> CheckForUpdateAsync(CancellationToken ct)
     {
-        ReleaseInfo? release = await GitHubReleases.GetLatestReleaseAsync(RepoOwner, RepoName, ct);
+        string hubUrl = BackendDiscoveryService.DefaultMasterBackendUrl;
+        ReleaseInfo? release = await SignedUpdateService.FetchReleaseWithHubFallbackAsync(RepoOwner, RepoName, hubUrl, ct: ct);
         if (release is null)
             return null;
 

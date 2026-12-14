@@ -99,7 +99,7 @@ public sealed record JoinServerResult(
 /// HTTP client for ScarlettServer instances (metadata, password auth, player profile/stats sync,
 /// required mod discovery/download, and Master Directory fetching).
 /// </summary>
-public static class ScarlettServerClient
+public static partial class ScarlettServerClient
 {
     public const int RecommendedServerProtocolVersion = 7;
     private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(5) };

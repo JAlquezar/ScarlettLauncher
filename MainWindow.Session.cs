@@ -121,7 +121,8 @@ public partial class MainWindow
                 KeyVoicePtt: _config.Keybinds.KeyVoicePtt,
                 KeyVoiceRadio: _config.Keybinds.KeyVoiceRadio,
                 VoiceVolume: _config.VoiceVolume,
-                VoiceRangeMeters: _config.VoiceRangeMeters);
+                VoiceRangeMeters: _config.VoiceRangeMeters,
+                StreamerPrivacy: _config.StreamerPrivacyMode);
 
             ScarlettNetBridge.WriteSessionFile(ActiveRunner, _config, _activeSessionFile);
 

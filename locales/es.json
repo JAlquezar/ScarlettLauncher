@@ -449,6 +449,23 @@
     "str.online.reset_save_done": "Save online aislado borrado; se resembrará el 100% limpio al jugar.",
     "str.online.outdated_badge": "Host antiguo",
     "str.online.server_version_fmt": "Servidor {0}",
-    "str.online.outdated_server_warn_fmt": "El servidor ({0}) está desactualizado. Actualiza a ScarlettServer v1.17.0+ para Creador inicial, sync de NPCs y Voz."
+    "str.online.outdated_server_warn_fmt": "El servidor ({0}) está desactualizado. Actualiza a ScarlettServer v1.17.0+ para Creador inicial, sync de NPCs y Voz.",
+    "str.ux.deeplink_connecting_fmt": "Abriendo enlace directo hacia {0}...",
+    "str.ux.deeplink_invalid": "Enlace scarlett:// no válido.",
+    "str.ux.crash_bundle_saved_fmt": "Paquete diagnóstico redactado guardado ({0} archivos): {1}",
+    "str.ux.crash_bundle_failed_fmt": "No se pudo exportar el paquete de diagnóstico: {0}",
+    "str.ux.identity_backup_saved_fmt": "Copia firmada de identidad exportada: {0}",
+    "str.ux.identity_restore_ok_fmt": "Identidad verificada y restaurada para {0}.",
+    "str.ux.identity_restore_failed_fmt": "Error al restaurar identidad: {0}",
+    "str.ux.streamer_mode_on": "Modo Streamer activado: IPs, puertos y códigos ocultos.",
+    "str.ux.streamer_mode_off": "Modo Streamer desactivado.",
+    "str.ux.whitelist_prompt_fmt": "{0}\n\n{1}\n\n¿Enviar una solicitud automática de whitelist a los administradores?",
+    "str.ux.whitelist_sent_fmt": "Solicitud de whitelist registrada (estado: {0}, ID: {1}).",
+    "str.ux.whitelist_already_ok": "Tu Player ID ya está en la whitelist. Vuelve a intentar la conexión.",
+    "str.ux.card_title": "SEGURIDAD, IDENTIDAD Y DIAGNÓSTICO",
+    "str.ux.streamer_toggle": "Modo Streamer (ocultar IPs, URLs y códigos de sala)",
+    "str.ux.btn_crash_bundle": "Exportar paquete diagnóstico redactado (.zip)",
+    "str.ux.btn_identity_backup": "Respaldar identidad Ed25519",
+    "str.ux.btn_identity_restore": "Restaurar identidad Ed25519"
   }
 }

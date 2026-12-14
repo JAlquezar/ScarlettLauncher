@@ -449,6 +449,23 @@
     "str.online.reset_save_done": "Isolated online save cleared; clean 100% template will re-seed on launch.",
     "str.online.outdated_badge": "Outdated host",
     "str.online.server_version_fmt": "Server {0}",
-    "str.online.outdated_server_warn_fmt": "Server host ({0}) is outdated. Update to ScarlettServer v1.17.0+ for Character Studio, NPC sync & Voice."
+    "str.online.outdated_server_warn_fmt": "Server host ({0}) is outdated. Update to ScarlettServer v1.17.0+ for Character Studio, NPC sync & Voice.",
+    "str.ux.deeplink_connecting_fmt": "Opening deep link to {0}...",
+    "str.ux.deeplink_invalid": "Invalid scarlett:// link.",
+    "str.ux.crash_bundle_saved_fmt": "Redacted diagnostic bundle saved ({0} files): {1}",
+    "str.ux.crash_bundle_failed_fmt": "Could not export crash bundle: {0}",
+    "str.ux.identity_backup_saved_fmt": "Signed identity backup exported: {0}",
+    "str.ux.identity_restore_ok_fmt": "Identity verified & restored for {0}.",
+    "str.ux.identity_restore_failed_fmt": "Identity restore failed: {0}",
+    "str.ux.streamer_mode_on": "Streamer Privacy Mode enabled: IPs, ports & room codes hidden.",
+    "str.ux.streamer_mode_off": "Streamer Privacy Mode disabled.",
+    "str.ux.whitelist_prompt_fmt": "{0}\n\n{1}\n\nSend an automatic whitelist access request to the server admins?",
+    "str.ux.whitelist_sent_fmt": "Whitelist request registered (status: {0}, ID: {1}).",
+    "str.ux.whitelist_already_ok": "Your Player ID is already whitelisted. Try connecting again.",
+    "str.ux.card_title": "SECURITY, IDENTITY & DIAGNOSTICS",
+    "str.ux.streamer_toggle": "Streamer Privacy Mode (mask IPs, URLs & room codes)",
+    "str.ux.btn_crash_bundle": "Export redacted crash bundle (.zip)",
+    "str.ux.btn_identity_backup": "Backup Ed25519 identity",
+    "str.ux.btn_identity_restore": "Restore Ed25519 identity"
   }
 }

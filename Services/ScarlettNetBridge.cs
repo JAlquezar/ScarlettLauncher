@@ -30,7 +30,8 @@ public sealed record ScarlettSessionFile(
     string KeyVoicePtt = "V",
     string KeyVoiceRadio = "B",
     int VoiceVolume = 100,
-    int VoiceRangeMeters = 35);
+    int VoiceRangeMeters = 35,
+    bool StreamerPrivacy = false);
 
 /// <summary>
 /// Clean-room bridge managing mods/scarlett_session.json, external AOB/NativeDB profiles,

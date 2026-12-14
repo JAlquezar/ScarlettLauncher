@@ -8,6 +8,7 @@ public partial class App : Application
 {
     private Mutex? _instanceMutex;
     private bool _ownsMutex;
+    private CancellationTokenSource? _deepLinkPipeCts;
 
     protected override void OnStartup(StartupEventArgs e)
     {
@@ -20,9 +21,17 @@ public partial class App : Application
         if (e.Args.Any(a => string.Equals(a, "--software-render", StringComparison.OrdinalIgnoreCase)))
             System.Windows.Media.RenderOptions.ProcessRenderMode = System.Windows.Interop.RenderMode.SoftwareOnly;
 
+        DeepLinkService.TryFindDeepLinkArg(e.Args, out string initialDeepLink);
+
         _instanceMutex = new Mutex(true, @"Local\ScarlettLauncher.SingleInstance", out _ownsMutex);
         if (!_ownsMutex)
         {
+            if (!string.IsNullOrWhiteSpace(initialDeepLink) &&
+                DeepLinkService.TryForwardToRunningInstance(initialDeepLink))
+            {
+                Shutdown();
+                return;
+            }
             MessageBox.Show(
                 I18n.T("str.app.already_running"),
                 "Scarlett Launcher",
@@ -31,6 +40,14 @@ public partial class App : Application
             Shutdown();
             return;
         }
+
+        try
+        {
+            string? exePath = Environment.ProcessPath;
+            if (!string.IsNullOrWhiteSpace(exePath))
+                DeepLinkService.RegisterCurrentUserProtocol(exePath);
+        }
+        catch { /* non-fatal registry check */ }
 
         base.OnStartup(e);
 
@@ -48,6 +65,12 @@ public partial class App : Application
             var win = new MainWindow();
             MainWindow = win;
             win.Show();
+
+            _deepLinkPipeCts = DeepLinkService.StartPipeListener(uri =>
+                Dispatcher.BeginInvoke(() => win.HandleIncomingDeepLink(uri)));
+
+            if (!string.IsNullOrWhiteSpace(initialDeepLink))
+                Dispatcher.BeginInvoke(() => win.HandleIncomingDeepLink(initialDeepLink));
         }
         catch (Exception ex)
         {
@@ -63,6 +86,10 @@ public partial class App : Application
 
     protected override void OnExit(ExitEventArgs e)
     {
+        try { _deepLinkPipeCts?.Cancel(); } catch { }
+        _deepLinkPipeCts?.Dispose();
+        _deepLinkPipeCts = null;
+
         if (_ownsMutex && _instanceMutex is not null)
         {
             try { _instanceMutex.ReleaseMutex(); }

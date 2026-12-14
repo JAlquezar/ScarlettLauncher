@@ -1,0 +1,187 @@
+using System.IO;
+using System.Windows;
+using Microsoft.Win32;
+using ScarlettLauncher.Services;
+
+namespace ScarlettLauncher;
+
+public partial class MainWindow
+{
+    private bool _suppressUxProEvents;
+
+    private void InitializeUxProFeatures()
+    {
+        _suppressUxProEvents = true;
+        try
+        {
+            if (ChkStreamerPrivacyMode is not null)
+                ChkStreamerPrivacyMode.IsChecked = _config.StreamerPrivacyMode;
+
+            if (TxtDirectIp is not null && !string.IsNullOrWhiteSpace(_config.CoopRelayAddress) && _config.StreamerPrivacyMode)
+                TxtDirectIp.Text = StreamerPrivacyService.MaskServerAddress(_config.CoopRelayAddress, true);
+        }
+        finally
+        {
+            _suppressUxProEvents = false;
+        }
+    }
+
+    private void OnStreamerPrivacyChanged(object sender, RoutedEventArgs e)
+    {
+        if (_suppressUxProEvents) return;
+        bool next = ChkStreamerPrivacyMode?.IsChecked == true;
+        if (_config.StreamerPrivacyMode != next)
+        {
+            _config.StreamerPrivacyMode = next;
+            ConfigStore.Save(_config);
+            RefreshLastServerCard();
+            SetStatus(I18n.T(_config.StreamerPrivacyMode ? "str.ux.streamer_mode_on" : "str.ux.streamer_mode_off"));
+        }
+    }
+
+    private void OnExportCrashBundle(object sender, RoutedEventArgs e) => ExportCrashBundleOneClick();
+    private void OnBackupIdentityKey(object sender, RoutedEventArgs e) => BackupIdentityKeyOneClick();
+    private void OnRestoreIdentityKey(object sender, RoutedEventArgs e) => RestoreIdentityKeyOneClick();
+
+    public async void HandleIncomingDeepLink(string? rawUri)
+    {
+        if (string.IsNullOrWhiteSpace(rawUri)) return;
+
+        if (!DeepLinkService.TryParseConnectUri(rawUri, out DeepLinkConnectTarget? target) || target is null)
+        {
+            SetStatus(I18n.T("str.ux.deeplink_invalid"));
+            return;
+        }
+
+        if (WindowState == WindowState.Minimized)
+            WindowState = WindowState.Normal;
+        Activate();
+
+        string shownAddr = StreamerPrivacyService.MaskServerAddress(target.ServerAddress, _config.StreamerPrivacyMode);
+        SetStatus(I18n.F("str.ux.deeplink_connecting_fmt", target.ServerName ?? shownAddr));
+
+        await ConnectToScarlettServerAsync(
+            target.ServerAddress,
+            password: null,
+            endpoint: new ServerEndpoint
+            {
+                Id = target.ServerAddress,
+                Name = target.ServerName ?? shownAddr,
+                Address = target.ServerAddress,
+                ProviderKind = "scarlett-server",
+            });
+    }
+
+    public void ToggleStreamerPrivacyMode()
+    {
+        _config.StreamerPrivacyMode = !_config.StreamerPrivacyMode;
+        ConfigStore.Save(_config);
+        RefreshLastServerCard();
+        SetStatus(I18n.T(_config.StreamerPrivacyMode ? "str.ux.streamer_mode_on" : "str.ux.streamer_mode_off"));
+    }
+
+    public void ExportCrashBundleOneClick()
+    {
+        string defaultName = $"scarlett-crash-bundle-{DateTime.UtcNow:yyyyMMdd-HHmmss}.zip";
+        var dlg = new SaveFileDialog
+        {
+            Title = "Scarlett Diagnostic Crash Bundle",
+            Filter = "ZIP Archive (*.zip)|*.zip",
+            FileName = defaultName,
+            InitialDirectory = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory),
+        };
+        if (dlg.ShowDialog(this) != true) return;
+
+        string? installRoot = LarpInstaller.IsInstalled(ActiveRunner, _config)
+            ? LarpInstaller.RunnerRootDir(ActiveRunner, _config)
+            : null;
+        string launcherLog = Path.Combine(ConfigStore.Dir, "launcher.log");
+        CrashBundleResult result = CrashBundleService.ExportRedactedBundle(_config, installRoot, dlg.FileName, launcherLog);
+        if (result.Ok)
+        {
+            SetStatus(I18n.F("str.ux.crash_bundle_saved_fmt", result.IncludedFileCount, result.BundlePath));
+            MessageBox.Show(this, I18n.F("str.ux.crash_bundle_saved_fmt", result.IncludedFileCount, result.BundlePath), "Scarlett Launcher", MessageBoxButton.OK, MessageBoxImage.Information);
+        }
+        else
+        {
+            SetStatus(I18n.F("str.ux.crash_bundle_failed_fmt", result.Message));
+            MessageBox.Show(this, I18n.F("str.ux.crash_bundle_failed_fmt", result.Message), "Scarlett Launcher", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+    }
+
+    public void BackupIdentityKeyOneClick()
+    {
+        var dlg = new SaveFileDialog
+        {
+            Title = "Backup Scarlett Ed25519 Identity",
+            Filter = "Scarlett Identity (*.scid.json)|*.scid.json|JSON (*.json)|*.json",
+            FileName = $"scarlett-identity-{_config.Profile.Nickname}.scid.json",
+        };
+        if (dlg.ShowDialog(this) != true) return;
+
+        bool ok = IdentityBackupService.ExportIdentityBackup(
+            IdentityBackupService.DefaultKeyPath,
+            dlg.FileName,
+            _config.Profile.PlayerId,
+            _config.Profile.Nickname);
+        if (ok)
+        {
+            SetStatus(I18n.F("str.ux.identity_backup_saved_fmt", dlg.FileName));
+            MessageBox.Show(this, I18n.F("str.ux.identity_backup_saved_fmt", dlg.FileName), "Scarlett Launcher", MessageBoxButton.OK, MessageBoxImage.Information);
+        }
+    }
+
+    public void RestoreIdentityKeyOneClick()
+    {
+        var dlg = new OpenFileDialog
+        {
+            Title = "Restore Scarlett Ed25519 Identity",
+            Filter = "Scarlett Identity (*.scid.json;*.json)|*.scid.json;*.json",
+        };
+        if (dlg.ShowDialog(this) != true) return;
+
+        IdentityRestoreResult res = IdentityBackupService.RestoreIdentityBackup(dlg.FileName, IdentityBackupService.DefaultKeyPath);
+        if (res.Ok)
+        {
+            if (!string.IsNullOrWhiteSpace(res.PlayerId)) _config.Profile.PlayerId = res.PlayerId;
+            if (!string.IsNullOrWhiteSpace(res.Nickname)) _config.Profile.Nickname = res.Nickname;
+            ConfigStore.Save(_config);
+            SetStatus(I18n.F("str.ux.identity_restore_ok_fmt", res.Nickname));
+            MessageBox.Show(this, I18n.F("str.ux.identity_restore_ok_fmt", res.Nickname), "Scarlett Launcher", MessageBoxButton.OK, MessageBoxImage.Information);
+        }
+        else
+        {
+            SetStatus(I18n.F("str.ux.identity_restore_failed_fmt", res.Message));
+            MessageBox.Show(this, I18n.F("str.ux.identity_restore_failed_fmt", res.Message), "Scarlett Launcher", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+    }
+
+    private async Task OfferWhitelistRequestAsync(string address, string serverName, string serverMessage)
+    {
+        MessageBoxResult choice = MessageBox.Show(
+            this,
+            I18n.F("str.ux.whitelist_prompt_fmt", serverName, serverMessage),
+            "Scarlett Launcher",
+            MessageBoxButton.YesNo,
+            MessageBoxImage.Question);
+
+        if (choice != MessageBoxResult.Yes) return;
+
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(6));
+        WhitelistRequestStatusPayload? status = await ScarlettServerClient.SubmitWhitelistRequestAsync(
+            address,
+            _config.Profile.PlayerId,
+            _config.Profile.Nickname,
+            note: "Requested from Scarlett Launcher",
+            ct: cts.Token);
+
+        if (status?.Whitelisted == true)
+        {
+            MessageBox.Show(this, I18n.T("str.ux.whitelist_already_ok"), "Scarlett Launcher", MessageBoxButton.OK, MessageBoxImage.Information);
+        }
+        else if (status?.Ok == true)
+        {
+            MessageBox.Show(this, I18n.F("str.ux.whitelist_sent_fmt", status.Status, status.Request?.Id ?? "—"), "Scarlett Launcher", MessageBoxButton.OK, MessageBoxImage.Information);
+        }
+    }
+}

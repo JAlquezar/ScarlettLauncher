@@ -159,7 +159,7 @@ public partial class MainWindow
         bool launchGameAfter = false)
     {
         BtnDirectConnect.IsEnabled = false;
-        SetStatus(I18n.F("str.online.connecting_fmt", address));
+        SetStatus(I18n.F("str.online.connecting_fmt", StreamerPrivacyService.MaskServerAddress(address, _config.StreamerPrivacyMode)));
         try
         {
             FavoriteServerEntry? fav = FindFavorite(endpoint, address);
@@ -218,6 +218,12 @@ public partial class MainWindow
                         ProviderKind = "scarlett-server",
                     });
                 }
+                if (res.Message.Contains("whitelist", StringComparison.OrdinalIgnoreCase))
+                {
+                    await OfferWhitelistRequestAsync(address, info?.Name ?? address, res.Message);
+                    SetStatus(res.Message);
+                    return;
+                }
                 MessageBox.Show(this, res.Message, "Scarlett Launcher", MessageBoxButton.OK, MessageBoxImage.Warning);
                 SetStatus(res.Message);
                 return;
@@ -253,9 +259,11 @@ public partial class MainWindow
             }
 
             if (!string.IsNullOrWhiteSpace(res.RoomCode)) TrySetClipboardText(res.RoomCode);
+            string shownRelay = StreamerPrivacyService.MaskServerAddress(res.RelayAddress, _config.StreamerPrivacyMode);
+            string shownRoom = string.IsNullOrWhiteSpace(res.RoomCode) ? "—" : StreamerPrivacyService.MaskRoomCode(res.RoomCode, _config.StreamerPrivacyMode);
             string statsLine = res.Stats is not null ? $"Nv.{res.Stats.Level} · ${res.Stats.Money:N0} (Banco ${res.Stats.Bank:N0})" : "—";
             string summary = I18n.F("str.online.connected_body_fmt", res.ServerName, res.TransportMode ?? "native-udp",
-                res.RelayAddress, string.IsNullOrWhiteSpace(res.RoomCode) ? "—" : res.RoomCode,
+                shownRelay, shownRoom,
                 statsLine, string.IsNullOrWhiteSpace(res.Motd) ? "—" : res.Motd);
             SetStatus(I18n.F("str.online.connected_status_fmt", res.ServerName));
             RenderServerCards();
