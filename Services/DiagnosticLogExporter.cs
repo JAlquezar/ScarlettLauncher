@@ -1,0 +1,285 @@
+using System.IO;
+using System.IO.Compression;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
+
+namespace ScarlettLauncher.Services;
+
+public sealed record SessionLogExportResult(bool Ok, string ZipPath, int FileCount, string Message);
+
+/// <summary>
+/// Exports a 1-click timestamped ZIP with recent client/ScarlettNet session diagnostics and binary
+/// inventory while strictly excluding private Ed25519 keys and raw session/bearer tokens.
+/// </summary>
+public static class DiagnosticLogExporter
+{
+    private const int MaxTailBytes = 6 * 1024 * 1024;
+
+    private static readonly JsonSerializerOptions PrettyJson = new()
+    {
+        WriteIndented = true,
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+    };
+
+    private static readonly Regex TokenSecretRegex = new(
+        @"(?i)(""(?:sessionToken|adminApiKey|adminKey|password|token|authorization)""\s*:\s*"")[^""]*("")|((?:Bearer\s+))[A-Za-z0-9\-_\.=]{8,}",
+        RegexOptions.CultureInvariant | RegexOptions.Compiled);
+
+    public static SessionLogExportResult ExportSessionLogsZip(
+        AppConfig config,
+        RunnerProfile? runner,
+        string? uiLogText = null,
+        string? outputDir = null,
+        string? runnerRootOverride = null,
+        string? bundledPluginOverride = null,
+        string? hubCacheOverride = null)
+    {
+        try
+        {
+            string targetDir = ResolveOutputDirectory(outputDir);
+            Directory.CreateDirectory(targetDir);
+            string nickSlug = SanitizeSlug(config.Profile.Nickname, "player");
+            string fileName = $"scarlett-client-logs-{nickSlug}-{DateTime.UtcNow:yyyyMMdd-HHmmss}.zip";
+            string zipPath = Path.Combine(targetDir, fileName);
+            if (File.Exists(zipPath))
+                File.Delete(zipPath);
+
+            string? runnerRoot = !string.IsNullOrWhiteSpace(runnerRootOverride)
+                ? runnerRootOverride
+                : (runner is not null && LarpInstaller.IsInstalled(runner, config)
+                    ? LarpInstaller.RunnerRootDir(runner, config)
+                    : null);
+            string? modsDir = string.IsNullOrWhiteSpace(runnerRoot) ? null : Path.Combine(runnerRoot, "mods");
+
+            string bundledPath = string.IsNullOrWhiteSpace(bundledPluginOverride)
+                ? Path.Combine(AppContext.BaseDirectory, "plugins", "ScarlettNet.asi")
+                : bundledPluginOverride;
+            string hubCachePath = string.IsNullOrWhiteSpace(hubCacheOverride)
+                ? OnlineAssetSyncService.CachedPluginPath
+                : hubCacheOverride;
+            string modsPluginPath = string.IsNullOrWhiteSpace(modsDir)
+                ? ""
+                : Path.Combine(modsDir, "ScarlettNet.asi");
+
+            int count = 0;
+            using var zip = ZipFile.Open(zipPath, ZipArchiveMode.Create);
+
+            var manifest = new
+            {
+                exportedUtc = DateTimeOffset.UtcNow,
+                launcherVersion = typeof(DiagnosticLogExporter).Assembly.GetName().Version?.ToString(3) ?? "2.5.4",
+                os = Environment.OSVersion.ToString(),
+                is64Bit = Environment.Is64BitProcess,
+                activeRunnerId = config.ActiveRunnerId,
+                activeRunnerName = runner?.Name ?? "",
+                plugins = new
+                {
+                    modsScarlettNet = InspectBinary(modsPluginPath),
+                    bundledScarlettNet = InspectBinary(bundledPath),
+                    hubCacheScarlettNet = InspectBinary(hubCachePath),
+                    modsScriptRuntime = InspectSimpleBinary(string.IsNullOrWhiteSpace(modsDir) ? "" : Path.Combine(modsDir, "scarlett_script.dll")),
+                    modsOpusRuntime = InspectSimpleBinary(string.IsNullOrWhiteSpace(modsDir) ? "" : Path.Combine(modsDir, "scarlett_opus.dll")),
+                },
+            };
+            WriteTextEntry(zip, "manifest.json", JsonSerializer.Serialize(manifest, PrettyJson));
+            count++;
+
+            var cfgSummary = new
+            {
+                config.Language,
+                config.ActiveRunnerId,
+                nickname = config.Profile.Nickname,
+                playerId = config.Profile.PlayerId,
+                characterModel = config.Profile.CharacterModel,
+                config.MasterServerUrl,
+                config.CoopRelayAddress,
+                config.StreamerPrivacyMode,
+                config.VoiceEnabled,
+                config.VoicePushToTalk,
+                config.VoiceRangeMeters,
+                favoritesCount = config.FavoriteServers.Count,
+            };
+            WriteTextEntry(zip, "config-redacted.json", JsonSerializer.Serialize(cfgSummary, PrettyJson));
+            count++;
+
+            if (!string.IsNullOrWhiteSpace(modsDir) && Directory.Exists(modsDir))
+            {
+                count += TryAddSharedText(zip, Path.Combine(modsDir, "scarlett_net.log"), "mods/scarlett_net.log");
+                count += TryAddSharedText(zip, Path.Combine(modsDir, "scarlett_sync_trace.jsonl"), "mods/scarlett_sync_trace.jsonl");
+                count += TryAddRecentSharedText(zip, Path.Combine(modsDir, "scarlett_sync_trace.jsonl.1"), "mods/scarlett_sync_trace.jsonl.1", TimeSpan.FromHours(48));
+                count += TryAddSharedText(zip, Path.Combine(modsDir, "scarlett_events.jsonl"), "mods/scarlett_events.jsonl");
+                count += TryAddSharedText(zip, Path.Combine(modsDir, "scarlett_known_servers.json"), "mods/scarlett_known_servers.json");
+                count += TryAddSharedText(zip, Path.Combine(modsDir, "scarlett-signatures.json"), "mods/scarlett-signatures.json");
+                count += TryAddSharedText(zip, Path.Combine(modsDir, "ScarlettNet_crashes.log"), "mods/ScarlettNet_crashes.log");
+                count += TryAddRedactedSessionJson(zip, Path.Combine(modsDir, "scarlett_session.json"), "mods/scarlett_session.redacted.json");
+            }
+
+            if (!string.IsNullOrWhiteSpace(uiLogText))
+            {
+                WriteTextEntry(zip, "launcher-ui.log", ScrubTokens(uiLogText));
+                count++;
+            }
+
+            string diskLauncherLog = Path.Combine(ConfigStore.Dir, "launcher.log");
+            count += TryAddSharedText(zip, diskLauncherLog, "launcher.log");
+
+            return new SessionLogExportResult(true, zipPath, count, "OK");
+        }
+        catch (Exception ex)
+        {
+            return new SessionLogExportResult(false, "", 0, ex.Message);
+        }
+    }
+
+    private static object InspectBinary(string path)
+    {
+        if (string.IsNullOrWhiteSpace(path) || !File.Exists(path))
+            return new { exists = false, version = "", sizeBytes = 0L, sha256 = "" };
+
+        try
+        {
+            var fi = new FileInfo(path);
+            Version? ver = ScarlettNetBridge.ExtractEmbeddedPluginVersion(path);
+            return new
+            {
+                exists = true,
+                version = ver is null ? "unknown" : $"v{ver.Major}.{ver.Minor}.{ver.Build}",
+                sizeBytes = fi.Length,
+                sha256 = OnlineAssetSyncService.ComputeSha256(path),
+            };
+        }
+        catch
+        {
+            return new { exists = true, version = "unreadable", sizeBytes = 0L, sha256 = "" };
+        }
+    }
+
+    private static object InspectSimpleBinary(string path)
+    {
+        if (string.IsNullOrWhiteSpace(path) || !File.Exists(path))
+            return new { exists = false, sizeBytes = 0L };
+        try { return new { exists = true, sizeBytes = new FileInfo(path).Length }; }
+        catch { return new { exists = true, sizeBytes = 0L }; }
+    }
+
+    private static int TryAddRecentSharedText(ZipArchive zip, string sourcePath, string entryName, TimeSpan maxAge)
+    {
+        if (!File.Exists(sourcePath))
+            return 0;
+        try
+        {
+            DateTime writeUtc = File.GetLastWriteTimeUtc(sourcePath);
+            if (DateTime.UtcNow - writeUtc > maxAge)
+                return 0;
+        }
+        catch { return 0; }
+        return TryAddSharedText(zip, sourcePath, entryName);
+    }
+
+    private static int TryAddSharedText(ZipArchive zip, string sourcePath, string entryName)
+    {
+        if (!File.Exists(sourcePath))
+            return 0;
+        try
+        {
+            string content = ReadTailTextShared(sourcePath, MaxTailBytes);
+            WriteTextEntry(zip, entryName, ScrubTokens(content));
+            return 1;
+        }
+        catch
+        {
+            return 0;
+        }
+    }
+
+    private static int TryAddRedactedSessionJson(ZipArchive zip, string sourcePath, string entryName)
+    {
+        if (!File.Exists(sourcePath))
+            return 0;
+        try
+        {
+            string raw = ReadTailTextShared(sourcePath, 256 * 1024);
+            JsonNode? node = JsonNode.Parse(raw);
+            if (node is JsonObject obj)
+            {
+                foreach (string key in new[] { "sessionToken", "SessionToken", "adminToken", "AdminToken" })
+                {
+                    if (obj.ContainsKey(key))
+                        obj[key] = "[redacted]";
+                }
+                WriteTextEntry(zip, entryName, obj.ToJsonString(PrettyJson));
+                return 1;
+            }
+            WriteTextEntry(zip, entryName, ScrubTokens(raw));
+            return 1;
+        }
+        catch
+        {
+            return 0;
+        }
+    }
+
+    private static string ReadTailTextShared(string path, int maxBytes)
+    {
+        using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        bool truncated = false;
+        if (fs.Length > maxBytes)
+        {
+            fs.Seek(fs.Length - maxBytes, SeekOrigin.Begin);
+            truncated = true;
+        }
+        using var reader = new StreamReader(fs, Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
+        if (truncated)
+            reader.ReadLine(); // drop partial first UTF-8 line
+        string body = reader.ReadToEnd();
+        return truncated ? $"[truncated to last {maxBytes / (1024 * 1024)} MB]\n{body}" : body;
+    }
+
+    private static string ScrubTokens(string text)
+    {
+        if (string.IsNullOrEmpty(text))
+            return "";
+        return TokenSecretRegex.Replace(text, m =>
+            m.Groups[1].Success
+                ? $"{m.Groups[1].Value}[redacted]{m.Groups[2].Value}"
+                : $"{m.Groups[3].Value}[redacted]");
+    }
+
+    private static string ResolveOutputDirectory(string? outputDir)
+    {
+        if (!string.IsNullOrWhiteSpace(outputDir))
+            return outputDir;
+
+        string downloads = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
+            "Downloads");
+        if (Directory.Exists(downloads))
+            return downloads;
+
+        string desktop = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
+        return !string.IsNullOrWhiteSpace(desktop) ? desktop : ConfigStore.Dir;
+    }
+
+    private static string SanitizeSlug(string? raw, string fallback)
+    {
+        if (string.IsNullOrWhiteSpace(raw))
+            return fallback;
+        var sb = new StringBuilder(raw.Length);
+        foreach (char c in raw.Trim())
+        {
+            if (char.IsLetterOrDigit(c) || c is '-' or '_')
+                sb.Append(c);
+        }
+        return sb.Length > 0 ? sb.ToString()[..Math.Min(24, sb.Length)] : fallback;
+    }
+
+    private static void WriteTextEntry(ZipArchive zip, string entryName, string content)
+    {
+        ZipArchiveEntry entry = zip.CreateEntry(entryName, CompressionLevel.Optimal);
+        using var writer = new StreamWriter(entry.Open(), new UTF8Encoding(false));
+        writer.Write(content);
+    }
+}

@@ -154,6 +154,72 @@ public:
         items_ = std::move(items);
     }
 
+    void SetExternalD3dCompositing(bool active, int canvasW, int canvasH) {
+        externalD3dActive_.store(active, std::memory_order_release);
+        if (active && canvasW > 0 && canvasH > 0) {
+            externalD3dW_.store(canvasW, std::memory_order_release);
+            externalD3dH_.store(canvasH, std::memory_order_release);
+        }
+        if (!active) {
+            std::lock_guard<std::mutex> lock(d3dSnapMu_);
+            d3dSnapHasContent_ = false;
+        }
+    }
+
+    bool CompositeOntoRgba(uint8_t* dstRgba, int dstW, int dstH) {
+        if (!dstRgba || dstW <= 0 || dstH <= 0) return false;
+        std::lock_guard<std::mutex> lock(d3dSnapMu_);
+        if (!d3dSnapHasContent_ || d3dSnapW_ <= 0 || d3dSnapH_ <= 0 ||
+            d3dSnapBgra_.size() < static_cast<size_t>(d3dSnapW_) * static_cast<size_t>(d3dSnapH_)) {
+            return false;
+        }
+        const bool sameDims = (d3dSnapW_ == dstW && d3dSnapH_ == dstH);
+        for (int y = 0; y < dstH; ++y) {
+            const int sy = sameDims ? y : (y * d3dSnapH_) / dstH;
+            const uint32_t* srcRow = d3dSnapBgra_.data() + static_cast<size_t>(sy) * static_cast<size_t>(d3dSnapW_);
+            uint8_t* dstRow = dstRgba + static_cast<size_t>(y) * static_cast<size_t>(dstW) * 4ULL;
+            for (int x = 0; x < dstW; ++x) {
+                const int sx = sameDims ? x : (x * d3dSnapW_) / dstW;
+                const uint32_t px = srcRow[sx];
+                if (px == 0) continue;
+                const uint32_t sa = (px >> 24) & 0xFFU;
+                if (sa == 0) continue;
+                uint32_t sr = (px >> 16) & 0xFFU;
+                uint32_t sg = (px >> 8) & 0xFFU;
+                uint32_t sb = px & 0xFFU;
+                if (sa < 255U) {
+                    const uint32_t half = sa / 2U;
+                    sr = (std::min)(255U, (sr * 255U + half) / sa);
+                    sg = (std::min)(255U, (sg * 255U + half) / sa);
+                    sb = (std::min)(255U, (sb * 255U + half) / sa);
+                }
+                uint8_t* dst = dstRow + static_cast<size_t>(x) * 4ULL;
+                const uint32_t da = dst[3];
+                if (sa == 255U || da == 0U) {
+                    dst[0] = static_cast<uint8_t>(sr);
+                    dst[1] = static_cast<uint8_t>(sg);
+                    dst[2] = static_cast<uint8_t>(sb);
+                    dst[3] = static_cast<uint8_t>(sa);
+                } else {
+                    const uint32_t inv = 255U - sa;
+                    const uint32_t numA = sa * 255U + da * inv;
+                    const uint32_t outA = (numA + 127U) / 255U;
+                    if (outA > 0U) {
+                        const uint32_t numR = sr * sa * 255U + static_cast<uint32_t>(dst[0]) * da * inv;
+                        const uint32_t numG = sg * sa * 255U + static_cast<uint32_t>(dst[1]) * da * inv;
+                        const uint32_t numB = sb * sa * 255U + static_cast<uint32_t>(dst[2]) * da * inv;
+                        const uint32_t den = outA * 255U;
+                        dst[0] = static_cast<uint8_t>((std::min)(255U, (numR + den / 2U) / den));
+                        dst[1] = static_cast<uint8_t>((std::min)(255U, (numG + den / 2U) / den));
+                        dst[2] = static_cast<uint8_t>((std::min)(255U, (numB + den / 2U) / den));
+                        dst[3] = static_cast<uint8_t>((std::min)(255U, outA));
+                    }
+                }
+            }
+        }
+        return true;
+    }
+
     void ShowToast(const std::string& text, ULONGLONG durationMs = 4500) {
         if (text.empty()) return;
         std::lock_guard<std::mutex> lock(mu_);
@@ -1358,6 +1424,27 @@ private:
             56, 189, 248, 170,
             true, 56, 189, 248);
         BlitScratchText(x0 + 12, y0 + (pillH - th) / 2, tw, th, 200, 235, 255);
+
+        wchar_t wbuf[192] = {};
+        if (chatEdit_) {
+            GetWindowTextW(chatEdit_, wbuf, 180);
+        }
+        std::wstring inputLine = std::wstring(L"> ") + wbuf + L"_";
+        int itw = 0, ith = 0;
+        if (RasterizeToScratch(inputLine, 400, itw, ith)) {
+            int boxW = (std::max)(pillW, (std::min)(420, itw + 26));
+            int boxH = 26;
+            int by = y0 + pillH + 4;
+            if (by + boxH < dibH_ - 6) {
+                FillRoundedPill(
+                    dibBits_, dibW_, dibW_, dibH_,
+                    x0, by, boxW, boxH, 5,
+                    16, 19, 27, 238,
+                    56, 189, 248, 210,
+                    false);
+                BlitScratchText(x0 + 10, by + (boxH - ith) / 2, itw, ith, 248, 250, 252);
+            }
+        }
     }
 
     void DrawCombatFeedback(bool showHit, int32_t hitDmg, bool hitKill, bool showDmgFlash, int32_t dmgFlash, const std::string& attacker) {
@@ -1488,9 +1575,14 @@ private:
         HWND fg = GetForegroundWindow();
         DWORD fgPid = 0;
         if (fg) GetWindowThreadProcessId(fg, &fgPid);
+        if (!search.best && fg && fg != hwnd_ && fg != chatHwnd_ && fg != chatEdit_ &&
+            fgPid == GetCurrentProcessId() && IsWindowVisible(fg) && !IsIconic(fg)) {
+            search.best = fg;
+        }
         bool gameVisible = (search.best != nullptr) && IsWindowVisible(search.best) && !IsIconic(search.best);
         bool inOurProc = (fg != nullptr) && (fg == search.best || fg == chatHwnd_ || fg == chatEdit_ || fgPid == GetCurrentProcessId());
         bool gameActive = gameVisible && inOurProc;
+        bool gameFocused = gameActive && (fg == search.best || (fgPid == GetCurrentProcessId() && fg != chatHwnd_ && fg != chatEdit_));
 
         if (chatOpen_ && (!gameActive || (fg != chatHwnd_ && fg != chatEdit_))) {
             CloseChatInput();
@@ -1538,11 +1630,38 @@ private:
             wasBlank_ = true;
             return;
         }
-        int w = (std::min)(kMaxW, static_cast<int>(rc.right - rc.left));
-        int h = (std::min)(kMaxH, static_cast<int>(rc.bottom - rc.top));
+        int winW = (std::min)(kMaxW, static_cast<int>(rc.right - rc.left));
+        int winH = (std::min)(kMaxH, static_cast<int>(rc.bottom - rc.top));
+        const bool d3dActive = externalD3dActive_.load(std::memory_order_acquire);
+        const int extW = externalD3dW_.load(std::memory_order_acquire);
+        const int extH = externalD3dH_.load(std::memory_order_acquire);
+        int w = (d3dActive && extW > 64 && extH > 64) ? (std::min)(kMaxW, extW) : winW;
+        int h = (d3dActive && extW > 64 && extH > 64) ? (std::min)(kMaxH, extH) : winH;
         if (!EnsureMainDib(w, h)) return;
 
         bool ready = gameplayReady_.load();
+        if (ready && !loggedUiReady_) {
+            loggedUiReady_ = true;
+            char uiBuf[256];
+            std::snprintf(
+                uiBuf,
+                sizeof(uiBuf),
+                "NametagOverlay ready: d3d12=%d gameHwnd=0x%p fg=0x%p samePid=%d binds=(chat=%s/0x%X sb=%s/0x%X char=%s/0x%X shop=%s/0x%X)",
+                d3dActive ? 1 : 0,
+                search.best,
+                fg,
+                (fgPid == GetCurrentProcessId()) ? 1 : 0,
+                bindsSnap.keyChatLabel.c_str(),
+                bindsSnap.vkChat,
+                bindsSnap.keyScoreboardLabel.c_str(),
+                bindsSnap.vkScoreboard,
+                bindsSnap.keyCharacterLabel.c_str(),
+                bindsSnap.vkCharacter,
+                bindsSnap.keyShopLabel.c_str(),
+                bindsSnap.vkShop);
+            std::lock_guard<std::mutex> lock(mu_);
+            pendingLogs_.push_back(uiBuf);
+        }
         studioModeOverlay_ = studioReqSnap;
         if (ready && charReqSnap > 0) {
             if (shopMenuOpen_) { shopMenuOpen_ = false; shopMenuOpenAtomic_.store(false); }
@@ -1557,21 +1676,21 @@ private:
 
         bool ctrlAltDown = ((scarlett::input::RawGetAsyncKeyState(VK_CONTROL) & 0x8000) != 0) ||
                            ((scarlett::input::RawGetAsyncKeyState(VK_MENU) & 0x8000) != 0);
-        uint32_t padMask = (ready && gameActive && (fg == search.best)) ? padReader_.PollMask() : 0;
+        uint32_t padMask = (ready && gameFocused) ? padReader_.PollMask() : 0;
 
         if (gameActive) {
             bool keyChatDown = !ctrlAltDown && bindsSnap.vkChat > 0 && ((scarlett::input::RawGetAsyncKeyState(bindsSnap.vkChat) & 0x8000) != 0);
             bool padChatDown = bindsSnap.padChat != 0 && ((padMask & bindsSnap.padChat) == bindsSnap.padChat);
             bool chatTrig = (keyChatDown || padChatDown);
-            if (ready && !studioReqSnap && !chatOpen_ && !charMenuOpen_ && !shopMenuOpen_ && chatTrig && !prevChatTrig_ && fg == search.best) {
-                OpenChatInput(search.best, origin, w, h);
+            if (ready && !studioReqSnap && !chatOpen_ && !charMenuOpen_ && !shopMenuOpen_ && chatTrig && !prevChatTrig_ && gameFocused) {
+                OpenChatInput(search.best, origin, winW, winH);
             }
             prevChatTrig_ = chatTrig;
 
             bool keyCharDown = !ctrlAltDown && bindsSnap.vkCharacter > 0 && ((scarlett::input::RawGetAsyncKeyState(bindsSnap.vkCharacter) & 0x8000) != 0);
             bool padCharDown = bindsSnap.padCharacter != 0 && ((padMask & bindsSnap.padCharacter) == bindsSnap.padCharacter);
             bool charTrig = (keyCharDown || padCharDown);
-            if (ready && !studioInitSnap && !chatOpen_ && charTrig && !prevCharTrig_ && fg == search.best) {
+            if (ready && !studioInitSnap && !chatOpen_ && charTrig && !prevCharTrig_ && gameFocused) {
                 if (shopMenuOpen_) { shopMenuOpen_ = false; shopMenuOpenAtomic_.store(false); }
                 charMenuOpen_ = !charMenuOpen_;
                 charMenuOpenAtomic_.store(charMenuOpen_);
@@ -1581,7 +1700,7 @@ private:
             bool keyShopDown = !ctrlAltDown && bindsSnap.vkShop > 0 && ((scarlett::input::RawGetAsyncKeyState(bindsSnap.vkShop) & 0x8000) != 0);
             bool padShopDown = bindsSnap.padShop != 0 && ((padMask & bindsSnap.padShop) == bindsSnap.padShop);
             bool shopTrig = (keyShopDown || padShopDown);
-            if (ready && !studioReqSnap && !chatOpen_ && shopTrig && !prevShopTrig_ && fg == search.best) {
+            if (ready && !studioReqSnap && !chatOpen_ && shopTrig && !prevShopTrig_ && gameFocused) {
                 if (charMenuOpen_) { charMenuOpen_ = false; charMenuOpenAtomic_.store(false); }
                 shopMenuOpen_ = !shopMenuOpen_;
                 shopMenuOpenAtomic_.store(shopMenuOpen_);
@@ -1589,7 +1708,7 @@ private:
             prevShopTrig_ = shopTrig;
         }
 
-        if ((charMenuOpen_ || shopMenuOpen_) && ready && gameActive && fg == search.best) {
+        if ((charMenuOpen_ || shopMenuOpen_) && ready && gameFocused) {
             bool upKey = (scarlett::input::RawGetAsyncKeyState(VK_UP) & 0x8000) != 0;
             bool downKey = (scarlett::input::RawGetAsyncKeyState(VK_DOWN) & 0x8000) != 0;
             bool leftKey = (scarlett::input::RawGetAsyncKeyState(VK_LEFT) & 0x8000) != 0;
@@ -1710,8 +1829,23 @@ private:
 
         bool keySbDown = !ctrlAltDown && bindsSnap.vkScoreboard > 0 && ((scarlett::input::RawGetAsyncKeyState(bindsSnap.vkScoreboard) & 0x8000) != 0);
         bool padSbDown = bindsSnap.padScoreboard != 0 && ((padMask & bindsSnap.padScoreboard) == bindsSnap.padScoreboard);
-        bool showScoreboard = ready && gameActive && !chatOpen_ && !charMenuOpen_ && !shopMenuOpen_ && (fg == search.best) && (keySbDown || padSbDown);
+        bool showScoreboard = ready && gameFocused && !chatOpen_ && !charMenuOpen_ && !shopMenuOpen_ && (keySbDown || padSbDown);
         scoreboardOpenAtomic_.store(showScoreboard);
+
+        auto logMenuToggle = [&](const char* name, bool nowState, bool& prevState) {
+            if (nowState != prevState) {
+                prevState = nowState;
+                char tgBuf[128];
+                std::snprintf(tgBuf, sizeof(tgBuf), "[ui] %s -> %s (d3d12=%d, w=%d, h=%d)",
+                    name, nowState ? "OPEN" : "CLOSED", d3dActive ? 1 : 0, w, h);
+                std::lock_guard<std::mutex> lock(mu_);
+                pendingLogs_.push_back(tgBuf);
+            }
+        };
+        logMenuToggle("Character", charMenuOpen_, prevLogCharOpen_);
+        logMenuToggle("Shop", shopMenuOpen_, prevLogShopOpen_);
+        logMenuToggle("Chat", chatOpen_, prevLogChatOpen_);
+        logMenuToggle("Scoreboard", showScoreboard, prevLogSbOpen_);
 
         bool anyCapture = ready && gameActive && (chatOpen_ || charMenuOpen_ || shopMenuOpen_ || showScoreboard);
         scarlett::input::SetCaptureActive(anyCapture);
@@ -1719,6 +1853,63 @@ private:
 
         const bool showVoicePill = ready && voiceEnSnap && (voiceMutSnap || voiceChSnap >= 0);
         const bool nothingToShow = snapshot.empty() && activeToast.empty() && activeFeed.empty() && reviveSnap.empty() && !showScoreboard && !chatOpen_ && !charMenuOpen_ && !shopMenuOpen_ && !showHitSnap && !showDmgSnap && !showVoicePill;
+        if (d3dActive) {
+            if (nothingToShow) {
+                {
+                    std::lock_guard<std::mutex> lock(d3dSnapMu_);
+                    d3dSnapHasContent_ = false;
+                }
+                if (IsWindowVisible(hwnd_)) ShowWindow(hwnd_, SW_HIDE);
+                if (!wasBlank_) {
+                    std::memset(dibBits_, 0, static_cast<size_t>(w) * h * sizeof(uint32_t));
+                    wasBlank_ = true;
+                }
+                return;
+            }
+            wasBlank_ = false;
+            std::memset(dibBits_, 0, static_cast<size_t>(w) * h * sizeof(uint32_t));
+            for (const auto& item : snapshot) {
+                DrawSingleTag(item);
+            }
+            if (showHitSnap || showDmgSnap) {
+                DrawCombatFeedback(showHitSnap, hitDmgSnap, hitKillSnap, showDmgSnap, dmgFlashSnap, dmgAttackerSnap);
+            }
+            if (!activeFeed.empty() && !charMenuOpen_ && !shopMenuOpen_) {
+                DrawEventFeed(activeFeed);
+            }
+            if (chatOpen_) {
+                DrawChatPromptHeader();
+            }
+            if (charMenuOpen_) {
+                DrawCharacterMenu(bindsSnap);
+            }
+            if (shopMenuOpen_) {
+                DrawShopMenu(econCashSnap, econBankSnap, ownedVehSnap, hasSavedPosSnap);
+            }
+            if (showScoreboard) {
+                DrawScoreboard(scoreboardSnap, scoreboardTitle, modeSnap, ffSnap, bindsSnap);
+            }
+            if (!reviveSnap.empty() && !chatOpen_ && !charMenuOpen_ && !shopMenuOpen_) {
+                DrawRevivePrompt(reviveSnap);
+            }
+            if (!activeToast.empty()) {
+                DrawToastBanner(activeToast);
+            }
+            if (showVoicePill) {
+                DrawVoicePill(voiceMutSnap, voiceChSnap, voiceKeySnap);
+            }
+            {
+                std::lock_guard<std::mutex> lock(d3dSnapMu_);
+                d3dSnapBgra_.assign(dibBits_, dibBits_ + static_cast<size_t>(w) * static_cast<size_t>(h));
+                d3dSnapW_ = w;
+                d3dSnapH_ = h;
+                d3dSnapHasContent_ = true;
+            }
+            if (IsWindowVisible(hwnd_)) {
+                ShowWindow(hwnd_, SW_HIDE);
+            }
+            return;
+        }
         if (nothingToShow) {
             if (wasBlank_) return;
             std::memset(dibBits_, 0, static_cast<size_t>(w) * h * sizeof(uint32_t));
@@ -2012,6 +2203,19 @@ private:
     ULONGLONG startMs_ = 0;
     bool loggedFirstRender_ = false;
     bool loggedNoHwnd_ = false;
+    bool loggedUiReady_ = false;
+    bool prevLogCharOpen_ = false;
+    bool prevLogShopOpen_ = false;
+    bool prevLogChatOpen_ = false;
+    bool prevLogSbOpen_ = false;
+    std::atomic<bool> externalD3dActive_{false};
+    std::atomic<int> externalD3dW_{0};
+    std::atomic<int> externalD3dH_{0};
+    std::mutex d3dSnapMu_;
+    std::vector<uint32_t> d3dSnapBgra_;
+    int d3dSnapW_ = 0;
+    int d3dSnapH_ = 0;
+    bool d3dSnapHasContent_ = false;
     std::vector<std::string> pendingLogs_;
     std::atomic<bool> running_{false};
     HANDLE thread_ = nullptr;

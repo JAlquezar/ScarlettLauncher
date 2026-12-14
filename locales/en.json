@@ -495,6 +495,10 @@
     "str.tour.step7_title": "7. PC Health Check & Runtimes",
     "str.tour.step7_body": "Scan your GPU, pagefile, VC++ runtime, and Defender exclusions — and apply 1-click fixes if anything is missing.",
     "str.tour.step8_title": "8. Settings, Auto-Updates & Replay Guide",
-    "str.tour.step8_body": "Adjust graphics, language, and automatic updates here. Click this button anytime to replay this interactive guide."
+    "str.tour.step8_body": "Adjust graphics, language, and automatic updates here. Click this button anytime to replay this interactive guide.",
+    "str.header.export_logs": "Export Logs (.zip)",
+    "str.header.export_logs_tip": "Create a ZIP archive with recent game & ScarlettNet logs (keys & tokens excluded) ready to share",
+    "str.ux.logs_zip_saved_fmt": "Exported {0} log files to {1}",
+    "str.ux.logs_zip_failed_fmt": "Failed to export logs: {0}"
   }
 }

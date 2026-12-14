@@ -63,6 +63,7 @@ public:
     int Width() const noexcept { return width_; }
     int Height() const noexcept { return height_; }
     const uint8_t* Data() const noexcept { return pixels_.data(); }
+    uint8_t* MutableData() noexcept { return pixels_.data(); }
     size_t ByteSize() const noexcept { return pixels_.size(); }
 
     void BlendPixel(int x, int y, ColorRgba c) noexcept {
@@ -319,6 +320,8 @@ public:
     }
 
     bool IsInstalled() const noexcept { return installed_; }
+    int CanvasWidth() const noexcept { return canvasW_.load(std::memory_order_acquire); }
+    int CanvasHeight() const noexcept { return canvasH_.load(std::memory_order_acquire); }
     bool IsActivelyCompositing() const noexcept {
         if (!activelyCompositing_.load()) return false;
         ULONGLONG now = GetTickCount64();
@@ -380,6 +383,8 @@ private:
     std::vector<FrameCtx> frames_;
     int texW_ = 0;
     int texH_ = 0;
+    std::atomic<int> canvasW_{0};
+    std::atomic<int> canvasH_{0};
     int backW_ = 0;
     int backH_ = 0;
     DXGI_FORMAT backFmt_ = DXGI_FORMAT_R8G8B8A8_UNORM;
@@ -528,7 +533,7 @@ private:
             }
             cmdList_->Close();
         }
-        return EnsureCanvasTexture((std::min)(1280, backW_), (std::min)(720, backH_));
+        return EnsureCanvasTexture((std::min)(1920, backW_), (std::min)(1080, backH_));
     }
 
     bool CreatePipeline() {
@@ -629,6 +634,8 @@ private:
 
         texW_ = w;
         texH_ = h;
+        canvasW_.store(w, std::memory_order_release);
+        canvasH_.store(h, std::memory_order_release);
         D3D12_HEAP_PROPERTIES hpDefault{D3D12_HEAP_TYPE_DEFAULT};
         D3D12_RESOURCE_DESC td{};
         td.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
@@ -692,14 +699,18 @@ private:
                 if (!viewport::ProjectWorldToScreen(snap, t.wx, t.wy, t.wz, nx, ny)) continue;
                 int sx = static_cast<int>(nx * float(canvas_.Width()));
                 int sy = static_cast<int>(ny * float(canvas_.Height()));
-                int tw = static_cast<int>(t.label.size()) * 12 + 16;
-                int bx = sx - tw / 2;
-                int by = sy - 34;
+                int tw = (std::max)(74, static_cast<int>(t.label.size()) * 12 + 16);
+                int bx = (std::max)(4, (std::min)(canvas_.Width() - tw - 4, sx - tw / 2));
+                int by = (std::max)(4, (std::min)(canvas_.Height() - 38, sy - 34));
                 canvas_.FillRect(bx, by, tw, 24, ColorRgba{15, 16, 22, 195});
                 canvas_.DrawRectBorder(bx, by, tw, 24, t.speaking ? ColorRgba{46, 160, 67, 255} : ColorRgba{226, 59, 78, 220});
                 canvas_.DrawText(bx + 8, by + 4, t.label, ColorRgba{245, 245, 250, 255}, 2);
                 canvas_.DrawProgressBar(bx, by + 25, tw, 5, t.dead ? 0.0f : t.healthFrac,
                     ColorRgba{20, 20, 26, 200}, ColorRgba{46, 204, 113, 255}, ColorRgba{60, 64, 78, 200});
+                if (!t.dead && t.armourFrac > 0.01f) {
+                    canvas_.DrawProgressBar(bx, by + 31, tw, 4, t.armourFrac,
+                        ColorRgba{20, 22, 30, 200}, ColorRgba{56, 189, 248, 255}, ColorRgba{60, 64, 78, 180});
+                }
             }
         }
 

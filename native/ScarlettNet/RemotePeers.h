@@ -103,19 +103,30 @@ public:
         if (existing.lastPacketMs != 0 && s.nowMs > existing.lastPacketMs && (s.nowMs - existing.lastPacketMs) >= 220ULL) {
             existing.smoothRecoveryUntilMs = s.nowMs + 320ULL;
         }
+        const float jumpDist2d = std::hypot(s.x - existing.targetX, s.y - existing.targetY);
+        const float jumpDistZ = std::fabs(s.z - existing.targetZ);
+        const bool isTeleportJump = (jumpDist2d > 10.0f || jumpDistZ > 5.0f);
+        if (isTeleportJump) {
+            existing.packetVelX = 0.0f;
+            existing.packetVelY = 0.0f;
+            existing.packetVelZ = 0.0f;
+            existing.hasSmoothFoot = false;
+            existing.needsImmediateTaskClear = true;
+            existing.idleSinceMs = s.nowMs;
+        }
         if (!s.displayName.empty()) {
             existing.displayName = s.displayName;
         }
         if (s.pedModel != 0) {
             existing.requestedModel64 = s.pedModel;
         }
-        if (s.hasWireVelocity) {
+        if (s.hasWireVelocity && !isTeleportJump) {
             existing.packetVelX = s.velX;
             existing.packetVelY = s.velY;
             existing.packetVelZ = s.velZ;
             existing.hasWireVelocity = true;
             ClampPeerVelocity(existing);
-        } else if (s.nowMs > existing.lastPacketMs) {
+        } else if (!isTeleportJump && s.nowMs > existing.lastPacketMs) {
             float dt = static_cast<float>(s.nowMs - existing.lastPacketMs) / 1000.0f;
             if (dt >= 0.015f && dt <= 1.0f) {
                 float vx = (s.x - existing.targetX) / dt;
@@ -350,11 +361,85 @@ public:
         }
     }
 
+    static std::string FormatWorldTagLabel(
+        const std::string& displayName,
+        float distToLocal,
+        bool dead,
+        bool shooting,
+        bool speaking) {
+        std::string safeName = displayName.empty() ? "Player" : displayName;
+        char buf[96];
+        const char* micPfx = speaking ? "[MIC] " : "";
+        const char* shootSfx = shooting ? " [!]" : "";
+        if (dead) {
+            std::snprintf(buf, sizeof(buf), "%s [KO]", safeName.c_str());
+        } else if (distToLocal < 10.0f) {
+            std::snprintf(buf, sizeof(buf), "%s%s %.1fm%s", micPfx, safeName.c_str(), distToLocal, shootSfx);
+        } else {
+            std::snprintf(buf, sizeof(buf), "%s%s %.0fm%s", micPfx, safeName.c_str(), distToLocal, shootSfx);
+        }
+        return std::string(buf);
+    }
+
     void CollectSpeakerPositions(std::vector<std::tuple<std::string, float, float, float>>& out) const {
         out.clear();
         std::lock_guard<std::mutex> lock(mu_);
         for (const auto& kv : peers_) {
             out.emplace_back(kv.first, kv.second.targetX, kv.second.targetY, kv.second.targetZ);
+        }
+    }
+
+    void CollectWorldTagSnapshots(
+        uintptr_t base,
+        const scarlett::abi::Vec3& localPos,
+        const std::unordered_set<std::string>& speakingIds,
+        std::vector<WorldTagSnapshot>& out) const {
+        out.clear();
+        if (studioIsolated_) return;
+        std::lock_guard<std::mutex> lock(mu_);
+        for (const auto& kv : peers_) {
+            const RemotePeer& p = kv.second;
+            const bool inVeh = (p.seat >= 0 && p.vehicle.IsValid() && scarlett::abi::DoesEntityExist(base, p.vehicle));
+            const float maxRange = inVeh ? 120.0f : 80.0f;
+            float wx = p.targetX;
+            float wy = p.targetY;
+            float wz = p.targetZ + 1.15f;
+            if (inVeh && p.hasRender) {
+                wx = p.renderX;
+                wy = p.renderY;
+                wz = p.renderZ + (p.seat == 0 ? 1.6f : 1.5f);
+            } else if (p.stage == SpawnStage::Active && p.ped.IsValid() && scarlett::abi::DoesEntityExist(base, p.ped)) {
+                scarlett::abi::Vec3 feet = scarlett::abi::GetEntityCoords(base, p.ped, true);
+                scarlett::abi::Vec3 anchor = ResolveNametagAnchor(base, p, feet);
+                wx = anchor.x;
+                wy = anchor.y;
+                wz = anchor.z;
+            } else if (p.stage == SpawnStage::DeadRespawnWait && p.ped.IsValid() && scarlett::abi::DoesEntityExist(base, p.ped)) {
+                scarlett::abi::Vec3 cur = scarlett::abi::GetEntityCoords(base, p.ped, false);
+                wx = cur.x;
+                wy = cur.y;
+                wz = cur.z + 0.7f;
+            }
+            const float distToLocal = std::sqrt(
+                (wx - localPos.x) * (wx - localPos.x) +
+                (wy - localPos.y) * (wy - localPos.y) +
+                (wz - localPos.z) * (wz - localPos.z));
+            if (distToLocal > maxRange) continue;
+
+            const bool isDead = (p.stage == SpawnStage::DeadRespawnWait) || (p.syncedHealth <= 0);
+            const bool isSpeaking = speakingIds.count(p.id) != 0;
+            const float maxHp = static_cast<float>((std::max)(1, p.cachedMaxHealth));
+            WorldTagSnapshot tag{};
+            tag.id = p.id;
+            tag.label = FormatWorldTagLabel(p.displayName, distToLocal, isDead, p.isShooting, isSpeaking);
+            tag.wx = wx;
+            tag.wy = wy;
+            tag.wz = wz;
+            tag.healthFrac = isDead ? 0.0f : (std::max)(0.0f, (std::min)(1.0f, static_cast<float>(p.syncedHealth) / maxHp));
+            tag.armourFrac = isDead ? 0.0f : (std::max)(0.0f, (std::min)(1.0f, static_cast<float>(p.armour) / 100.0f));
+            tag.dead = isDead;
+            tag.speaking = isSpeaking;
+            out.push_back(std::move(tag));
         }
     }
 
@@ -1422,6 +1507,12 @@ private:
         dt = (std::max)(0.001f, (std::min)(0.10f, dt));
         peer.lastFootNudgeMs = nowMs;
 
+        if (peer.lastPacketMs != 0 && scarlett::abi::ElapsedMs(nowMs, peer.lastPacketMs) >= 350ULL) {
+            peer.packetVelX = 0.0f;
+            peer.packetVelY = 0.0f;
+            peer.packetVelZ = 0.0f;
+        }
+
         float maxExtrap = adaptiveExtrapMaxSec_.load(std::memory_order_relaxed);
         float age = (nowMs >= peer.lastPacketMs)
             ? (std::max)(0.0f, (std::min)(maxExtrap, static_cast<float>(nowMs - peer.lastPacketMs) / 1000.0f))
@@ -1470,14 +1561,33 @@ private:
                               (speed2d < 0.15f) && (peer.idleSinceMs != 0) &&
                               (scarlett::abi::ElapsedMs(nowMs, peer.idleSinceMs) >= 550ULL) && (err2d > 0.55f);
 
-        if (firstSnap || hardDesync || idleSnap) {
+        if (firstSnap || hardDesync || idleSnap || peer.needsImmediateTaskClear) {
+            if (firstSnap || peer.needsImmediateTaskClear || hardDesync || (!peer.isAiming && !peer.isShooting)) {
+                scarlett::abi::ClearPedTasksImmediately(base, peer.ped);
+            }
+            scarlett::abi::SetEntityVelocity(base, peer.ped, 0.0f, 0.0f, 0.0f);
             scarlett::abi::SetEntityCoordsNoOffset(base, peer.ped, predX, predY, predZ);
             peer.smoothFootX = predX;
             peer.smoothFootY = predY;
             peer.smoothFootZ = predZ;
             peer.hasSmoothFoot = true;
             peer.footTaskMode = FootTaskMode::Idle;
+            peer.gaitTier = 0;
+            peer.gaitTaskActive = false;
+            peer.settleIssued = false;
+            peer.needsImmediateTaskClear = false;
             peer.lastAimTaskMs = 0;
+            if ((hardDesync || idleSnap) && scarlett::abi::ElapsedMs(nowMs, peer.lastRunawayLogMs) >= 2000ULL) {
+                peer.lastRunawayLogMs = nowMs;
+                const char* why = hardDesync ? "hardDesync" : "idleSnap";
+                char snapBuf[192];
+                std::snprintf(snapBuf, sizeof(snapBuf),
+                    "[peer-foot] snap %s reason=%s err=%.2fm spd=%.2f",
+                    peer.displayName.c_str(), why, err2d, speed2d);
+                pendingLogs_.push_back(snapBuf);
+                scarlett::trace::GlobalSyncTrace().Emit(
+                    "peer_foot", "snap", peer.id, peer.activeModel64, 0U, predX, predY, predZ, snapBuf);
+            }
             cur = scarlett::abi::Vec3{predX, predY, predZ, 0.0f};
         } else {
             peer.smoothFootX = cur.x;
@@ -2381,6 +2491,8 @@ private:
         scarlett::abi::SetEntityInvincible(base, candidate, false);
         scarlett::abi::SetEntityCanBeDamaged(base, candidate, true);
         scarlett::abi::SetBlockingOfNonTemporaryEvents(base, candidate, true);
+        scarlett::abi::ClearPedTasksImmediately(base, candidate);
+        scarlett::abi::SetEntityVelocity(base, candidate, 0.0f, 0.0f, 0.0f);
         scarlett::abi::SetPedFleeAttributes(base, candidate, 0, false);
         scarlett::abi::SetPedDiesWhenInjured(base, candidate, false);
         if (remoteRelGroup_ != 0) {
@@ -2397,6 +2509,8 @@ private:
         peer.gaitTier = 0;
         peer.settleIssued = false;
         peer.idleSinceMs = 0;
+        peer.needsImmediateTaskClear = false;
+        peer.lastRunawayStopMs = 0;
         peer.lastModelChangeMs = nowMs;
         peer.ped = candidate;
         peer.asyncTaskPtr = 0;
@@ -2724,7 +2838,8 @@ private:
 
         scarlett::abi::Vec3 curFoot = scarlett::abi::GetEntityCoords(base, peer.ped, true);
         float err2d = std::hypot(peer.targetX - curFoot.x, peer.targetY - curFoot.y);
-        float speed2d = std::hypot(peer.packetVelX, peer.packetVelY);
+        const bool stalePkt = (peer.lastPacketMs != 0 && scarlett::abi::ElapsedMs(nowMs, peer.lastPacketMs) >= 350ULL);
+        float speed2d = stalePkt ? 0.0f : std::hypot(peer.packetVelX, peer.packetVelY);
         float aimShift = std::hypot(aimPt.x - peer.lastAimX, std::hypot(aimPt.y - peer.lastAimY, aimPt.z - peer.lastAimZ));
 
         if (holdAim && speed2d >= 0.25f) {
@@ -2793,17 +2908,17 @@ private:
             float dirX = peer.packetVelX / speed2d;
             float dirY = peer.packetVelY / speed2d;
             float dot = dirX * peer.lastGaitDirX + dirY * peer.lastGaitDirY;
-            float leadDist = (std::max)(3.0f, (std::min)(12.0f, speed2d * 2.5f));
+            float leadDist = (std::max)(1.8f, (std::min)(6.5f, speed2d * 1.4f));
             if (peer.footTaskMode != FootTaskMode::Move ||
                 newTier != peer.gaitTier ||
-                scarlett::abi::ElapsedMs(nowMs, peer.lastGaitTaskMs) >= 650ULL ||
+                scarlett::abi::ElapsedMs(nowMs, peer.lastGaitTaskMs) >= 450ULL ||
                 dot < 0.92f) {
                 scarlett::abi::TaskGoStraightToCoord(
                     base, peer.ped,
                     peer.targetX + dirX * leadDist,
                     peer.targetY + dirY * leadDist,
                     peer.targetZ,
-                    blend, 2500, peer.targetHeadingRad, false);
+                    blend, 1200, peer.targetHeadingRad, false);
                 peer.footTaskMode = FootTaskMode::Move;
                 peer.gaitTier = newTier;
                 peer.lastGaitTaskMs = nowMs;
@@ -2813,21 +2928,49 @@ private:
                 peer.settleIssued = false;
             }
         } else if (peer.footTaskMode != FootTaskMode::Idle) {
-            if (err2d > 0.30f && err2d < 2.2f && !peer.settleIssued) {
+            if (err2d > 0.35f && err2d < 1.8f && !peer.settleIssued) {
                 scarlett::abi::TaskGoStraightToCoord(
                     base, peer.ped,
                     peer.targetX, peer.targetY, peer.targetZ,
-                    1.0f, 650, peer.targetHeadingRad, true);
+                    1.0f, 450, peer.targetHeadingRad, true);
                 peer.settleIssued = true;
                 peer.lastGaitTaskMs = nowMs;
-            } else if (err2d <= 0.30f ||
-                       (peer.settleIssued && scarlett::abi::ElapsedMs(nowMs, peer.lastGaitTaskMs) >= 550ULL) ||
+            } else if (err2d <= 0.35f ||
+                       (peer.settleIssued && scarlett::abi::ElapsedMs(nowMs, peer.lastGaitTaskMs) >= 450ULL) ||
                        (!peer.settleIssued && scarlett::abi::ElapsedMs(nowMs, peer.lastPacketMs) >= 150ULL)) {
-                scarlett::abi::ClearPedTasks(base, peer.ped, false);
+                scarlett::abi::Vec3 curVel = scarlett::abi::GetEntityVelocity(base, peer.ped);
+                if (std::hypot(curVel.x, curVel.y) > 0.6f) {
+                    scarlett::abi::ClearPedTasksImmediately(base, peer.ped);
+                } else {
+                    scarlett::abi::ClearPedTasks(base, peer.ped, false);
+                }
+                scarlett::abi::SetEntityVelocity(base, peer.ped, 0.0f, 0.0f, curVel.z);
                 peer.footTaskMode = FootTaskMode::Idle;
                 peer.gaitTier = 0;
                 peer.gaitTaskActive = false;
                 peer.settleIssued = false;
+            }
+        } else {
+            scarlett::abi::Vec3 curVel = scarlett::abi::GetEntityVelocity(base, peer.ped);
+            float curSpd2d = std::hypot(curVel.x, curVel.y);
+            if (curSpd2d > 0.35f &&
+                peer.idleSinceMs != 0 &&
+                scarlett::abi::ElapsedMs(nowMs, peer.idleSinceMs) >= 200ULL &&
+                scarlett::abi::ElapsedMs(nowMs, peer.lastRunawayStopMs) >= 300ULL) {
+                scarlett::abi::ClearPedTasksImmediately(base, peer.ped);
+                scarlett::abi::SetEntityVelocity(base, peer.ped, 0.0f, 0.0f, curVel.z);
+                peer.lastRunawayStopMs = nowMs;
+                if (scarlett::abi::ElapsedMs(nowMs, peer.lastRunawayLogMs) >= 2000ULL) {
+                    peer.lastRunawayLogMs = nowMs;
+                    char stopBuf[192];
+                    std::snprintf(stopBuf, sizeof(stopBuf),
+                        "[peer-foot] runaway-stop %s curSpd=%.2f err=%.2f",
+                        peer.displayName.c_str(), curSpd2d, err2d);
+                    pendingLogs_.push_back(stopBuf);
+                    scarlett::trace::GlobalSyncTrace().Emit(
+                        "peer_foot", "runaway_stop", peer.id, peer.activeModel64, 0U,
+                        curFoot.x, curFoot.y, curFoot.z, stopBuf);
+                }
             }
         }
     }

@@ -113,6 +113,15 @@ public static class OnlineAssetSyncService
             if (st is not { ScarlettNetAvailable: true } || string.IsNullOrEmpty(expectedSha))
                 return (false, "hub has no ScarlettNet binary");
 
+            string bundledPath = Path.Combine(AppContext.BaseDirectory, "plugins", "ScarlettNet.asi");
+            Version? bundledVer = File.Exists(bundledPath) ? ScarlettNetBridge.ExtractEmbeddedPluginVersion(bundledPath) : null;
+            Version? hubVer = TryParseSemVer(st.ScarlettNetVersion);
+            if (bundledVer is not null && hubVer is not null && bundledVer > hubVer)
+            {
+                CleanStaleCacheIfOlderThan(bundledVer);
+                return (false, $"local bundled ScarlettNet.asi (v{bundledVer.ToString(3)}) is newer than hub ({st.ScarlettNetVersion})");
+            }
+
             if (MatchesSha256(CachedPluginPath, expectedSha) && IsValidPeBinary(CachedPluginPath))
                 return (false, $"hub ScarlettNet.asi ({st.ScarlettNetVersion}) up to date");
 
@@ -123,6 +132,12 @@ public static class OnlineAssetSyncService
                 {
                     File.Delete(tmp);
                     return (false, "rejected invalid PE from hub");
+                }
+                Version? dlVer = ScarlettNetBridge.ExtractEmbeddedPluginVersion(tmp);
+                if (bundledVer is not null && dlVer is not null && bundledVer > dlVer)
+                {
+                    File.Delete(tmp);
+                    return (false, $"skipped hub ScarlettNet.asi (v{dlVer.ToString(3)}) older than bundled v{bundledVer.ToString(3)}");
                 }
                 Directory.CreateDirectory(PluginsCacheDir);
                 File.Move(tmp, CachedPluginPath, overwrite: true);
@@ -184,6 +199,27 @@ public static class OnlineAssetSyncService
         if (string.IsNullOrWhiteSpace(sha)) return null;
         string clean = sha.Trim().ToLowerInvariant();
         return clean.Length == 64 ? clean : null;
+    }
+
+    private static void CleanStaleCacheIfOlderThan(Version bundledVer)
+    {
+        try
+        {
+            if (!File.Exists(CachedPluginPath)) return;
+            Version? cachedVer = ScarlettNetBridge.ExtractEmbeddedPluginVersion(CachedPluginPath);
+            if (cachedVer is not null && cachedVer < bundledVer)
+                File.Delete(CachedPluginPath);
+        }
+        catch { }
+    }
+
+    private static Version? TryParseSemVer(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return null;
+        string s = raw.Trim().TrimStart('v', 'V');
+        int dash = s.IndexOf('-');
+        if (dash >= 0) s = s[..dash];
+        return Version.TryParse(s, out Version? v) ? v : null;
     }
 
     private static bool IsValidPeBinary(string path)

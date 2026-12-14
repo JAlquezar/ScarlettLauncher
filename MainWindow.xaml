@@ -141,6 +141,13 @@
                                 shell:WindowChrome.IsHitTestVisibleInChrome="True">
                         <Button x:Name="BtnHeaderUpdate" Style="{StaticResource BtnAccent}" Padding="10,4" FontSize="11.5"
                                 Margin="0,0,8,0" Visibility="Collapsed" Click="OnApplyLauncherUpdate" />
+                        <Button x:Name="BtnHeaderExportLogs" Style="{StaticResource HeaderPillBtn}" Margin="0,0,6,0"
+                                ToolTip="{DynamicResource str.header.export_logs_tip}" Click="OnExportSessionLogsZip">
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock FontFamily="Segoe MDL2 Assets" Text="&#xE896;" FontSize="11" VerticalAlignment="Center" Margin="0,0,6,0" />
+                                <TextBlock Text="{DynamicResource str.header.export_logs}" FontSize="11.5" FontWeight="SemiBold" VerticalAlignment="Center" />
+                            </StackPanel>
+                        </Button>
                         <Button x:Name="BtnHeaderLang" Style="{StaticResource HeaderPillBtn}" Margin="0,0,6,0"
                                 ToolTip="{DynamicResource str.header.lang_tip}" Click="OnToggleQuickLanguage">
                             <StackPanel Orientation="Horizontal">

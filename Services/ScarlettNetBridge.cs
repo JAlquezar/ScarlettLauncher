@@ -1,6 +1,8 @@
 using System.IO;
 using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 
 namespace ScarlettLauncher.Services;
 
@@ -84,14 +86,51 @@ public static class ScarlettNetBridge
     public static string MpMarkerPath(RunnerProfile runner, AppConfig config) =>
         Path.Combine(LarpInstaller.RunnerRootDir(runner, config), "scarlett-mp.enabled");
 
+    private static readonly Regex EmbeddedVersionRegex = new(
+        @"ScarlettNet v(\d+)\.(\d+)\.(\d+)",
+        RegexOptions.CultureInvariant | RegexOptions.Compiled);
+
     public static string? FindBundledPluginPath()
     {
         string? hubCached = OnlineAssetSyncService.GetCachedBackendPluginPath();
-        if (hubCached is not null)
-            return hubCached;
-
         string candidate = Path.Combine(AppContext.BaseDirectory, "plugins", "ScarlettNet.asi");
-        return File.Exists(candidate) ? candidate : null;
+        return SelectPreferredPluginPath(hubCached, File.Exists(candidate) ? candidate : null);
+    }
+
+    public static string? SelectPreferredPluginPath(string? hubCachedPath, string? bundledPath)
+    {
+        bool hasHub = !string.IsNullOrWhiteSpace(hubCachedPath) && File.Exists(hubCachedPath);
+        bool hasBundled = !string.IsNullOrWhiteSpace(bundledPath) && File.Exists(bundledPath);
+        if (!hasBundled)
+            return hasHub ? hubCachedPath : null;
+        if (!hasHub)
+            return bundledPath;
+
+        Version? hubVer = ExtractEmbeddedPluginVersion(hubCachedPath!);
+        Version? bundledVer = ExtractEmbeddedPluginVersion(bundledPath!);
+        if (hubVer is not null && bundledVer is not null && hubVer > bundledVer)
+            return hubCachedPath;
+        return bundledPath;
+    }
+
+    public static Version? ExtractEmbeddedPluginVersion(string path)
+    {
+        try
+        {
+            byte[] bytes = File.ReadAllBytes(path);
+            string ascii = Encoding.ASCII.GetString(bytes);
+            Match m = EmbeddedVersionRegex.Match(ascii);
+            if (!m.Success)
+                return null;
+            return new Version(
+                int.Parse(m.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture),
+                int.Parse(m.Groups[2].Value, System.Globalization.CultureInfo.InvariantCulture),
+                int.Parse(m.Groups[3].Value, System.Globalization.CultureInfo.InvariantCulture));
+        }
+        catch
+        {
+            return null;
+        }
     }
 
     public static string? FindBundledCatalogFile(string fileName)

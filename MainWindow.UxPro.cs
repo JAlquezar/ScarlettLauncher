@@ -80,6 +80,7 @@ public partial class MainWindow
     }
 
     private void OnExportCrashBundle(object sender, RoutedEventArgs e) => ExportCrashBundleOneClick();
+    private async void OnExportSessionLogsZip(object sender, RoutedEventArgs e) => await ExportSessionLogsZipOneClickAsync();
     private void OnBackupIdentityKey(object sender, RoutedEventArgs e) => BackupIdentityKeyOneClick();
     private void OnRestoreIdentityKey(object sender, RoutedEventArgs e) => RestoreIdentityKeyOneClick();
 
@@ -146,6 +147,42 @@ public partial class MainWindow
         {
             SetStatus(I18n.F("str.ux.crash_bundle_failed_fmt", result.Message));
             MessageBox.Show(this, I18n.F("str.ux.crash_bundle_failed_fmt", result.Message), "Scarlett Launcher", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+    }
+
+    public async Task ExportSessionLogsZipOneClickAsync()
+    {
+        if (BtnHeaderExportLogs is not null)
+            BtnHeaderExportLogs.IsEnabled = false;
+        try
+        {
+            RunnerProfile runner = ActiveRunner;
+            string uiLog = _log.ToString();
+            SessionLogExportResult res = await Task.Run(() =>
+                DiagnosticLogExporter.ExportSessionLogsZip(_config, runner, uiLog));
+
+            if (res.Ok)
+            {
+                SetStatus(I18n.F("str.ux.logs_zip_saved_fmt", res.FileCount, Path.GetFileName(res.ZipPath)));
+                try
+                {
+                    System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(
+                        "explorer.exe", $"/select,\"{res.ZipPath}\"")
+                    { UseShellExecute = true });
+                }
+                catch { }
+            }
+            else
+            {
+                string msg = I18n.F("str.ux.logs_zip_failed_fmt", res.Message);
+                SetStatus(msg);
+                MessageBox.Show(this, msg, "Scarlett Launcher", MessageBoxButton.OK, MessageBoxImage.Warning);
+            }
+        }
+        finally
+        {
+            if (BtnHeaderExportLogs is not null)
+                BtnHeaderExportLogs.IsEnabled = true;
         }
     }
 

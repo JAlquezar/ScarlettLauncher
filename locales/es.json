@@ -495,6 +495,10 @@
     "str.tour.step7_title": "7. Revisión de PC y Componentes",
     "str.tour.step7_body": "Analiza tu GPU, memoria virtual, Visual C++ y exclusiones de Defender, y repara cualquier problema con un solo clic.",
     "str.tour.step8_title": "8. Ajustes, auto-updates y repetir guía",
-    "str.tour.step8_body": "Personaliza gráficos, idioma, actualizaciones automáticas y vuelve a abrir esta guía interactiva cuando quieras pulsando este botón."
+    "str.tour.step8_body": "Personaliza gráficos, idioma, actualizaciones automáticas y vuelve a abrir esta guía interactiva cuando quieras pulsando este botón.",
+    "str.header.export_logs": "Exportar Logs (.zip)",
+    "str.header.export_logs_tip": "Crea un ZIP con los logs recientes del juego y ScarlettNet (sin claves ni tokens) listo para enviar",
+    "str.ux.logs_zip_saved_fmt": "Exportados {0} archivos de log a {1}",
+    "str.ux.logs_zip_failed_fmt": "No se pudieron exportar los logs: {0}"
   }
 }

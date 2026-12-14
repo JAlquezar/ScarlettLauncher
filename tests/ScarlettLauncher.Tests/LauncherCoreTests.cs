@@ -1498,4 +1498,90 @@ public sealed class LauncherCoreTests
         Assert.Contains("GrcViewportSlotTable", names);
         Assert.Contains("GrcScreenResolution", names);
     }
+
+    [Fact]
+    public void ScarlettNetBridge_NeverDowngradesBundledPluginWithOlderHubCache()
+    {
+        string tmp = Path.Combine(Path.GetTempPath(), $"scarlett-asi-ver-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tmp);
+        try
+        {
+            string hubOld = Path.Combine(tmp, "hub_old.asi");
+            string bundledCur = Path.Combine(tmp, "bundled_cur.asi");
+            string hubEqual = Path.Combine(tmp, "hub_eq.asi");
+            string hubNew = Path.Combine(tmp, "hub_new.asi");
+            File.WriteAllText(hubOld, "MZ...ScarlettNet v2.26.0 loaded");
+            File.WriteAllText(bundledCur, "MZ...ScarlettNet v2.26.2 loaded");
+            File.WriteAllText(hubEqual, "MZ...ScarlettNet v2.26.2 loaded");
+            File.WriteAllText(hubNew, "MZ...ScarlettNet v2.27.0 loaded");
+
+            Assert.Equal(new Version(2, 26, 0), ScarlettNetBridge.ExtractEmbeddedPluginVersion(hubOld));
+            Assert.Equal(new Version(2, 26, 2), ScarlettNetBridge.ExtractEmbeddedPluginVersion(bundledCur));
+            Assert.Equal(bundledCur, ScarlettNetBridge.SelectPreferredPluginPath(hubOld, bundledCur));
+            Assert.Equal(bundledCur, ScarlettNetBridge.SelectPreferredPluginPath(hubEqual, bundledCur));
+            Assert.Equal(hubNew, ScarlettNetBridge.SelectPreferredPluginPath(hubNew, bundledCur));
+            Assert.Equal(hubOld, ScarlettNetBridge.SelectPreferredPluginPath(hubOld, null));
+        }
+        finally
+        {
+            if (Directory.Exists(tmp)) Directory.Delete(tmp, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void DiagnosticLogExporter_IncludesRecentLogsAndManifest_AndExcludesIdentityKeyAndSessionToken()
+    {
+        string tmp = Path.Combine(Path.GetTempPath(), $"scarlett-logexp-{Guid.NewGuid():N}");
+        string runnerRoot = Path.Combine(tmp, "Vodka");
+        string modsDir = Path.Combine(runnerRoot, "mods");
+        string outDir = Path.Combine(tmp, "out");
+        Directory.CreateDirectory(modsDir);
+        Directory.CreateDirectory(outDir);
+        try
+        {
+            string netLogPath = Path.Combine(modsDir, "scarlett_net.log");
+            File.WriteAllText(netLogPath, "[net] ScarlettNet v2.26.2 started\n");
+            File.WriteAllText(Path.Combine(modsDir, "scarlett_sync_trace.jsonl"), "{\"ts\":1}\n");
+            File.WriteAllText(Path.Combine(modsDir, "scarlett_events.jsonl"), "{\"ev\":\"join\"}\n");
+            File.WriteAllText(Path.Combine(modsDir, "scarlett_known_servers.json"), "[{\"name\":\"Test\"}]");
+            File.WriteAllText(Path.Combine(modsDir, "scarlett_identity.key"), "SUPER-SECRET-PRIVATE-ED25519-KEY");
+            File.WriteAllText(Path.Combine(modsDir, "scarlett_session.json"),
+                "{\"serverUrl\":\"http://1.2.3.4:27020\",\"sessionToken\":\"SECRET-SESSION-TOKEN-999\",\"playerName\":\"Jorge\"}");
+
+            var cfg = new AppConfig { RunnerDir = tmp, ActiveRunnerId = "vodka" };
+            cfg.Profile.Nickname = "Jorge Host";
+            var runner = new RunnerProfile { Id = "vodka", Name = "Vodka", Subfolder = "Vodka" };
+
+            // Keep scarlett_net.log open with FileShare.ReadWrite to simulate live game session lock
+            using var lockStream = new FileStream(netLogPath, FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite);
+            SessionLogExportResult res = DiagnosticLogExporter.ExportSessionLogsZip(
+                cfg, runner, uiLogText: "Bearer SECRET-BEARER-TOKEN-XYZ\n[ui] ok", outputDir: outDir, runnerRootOverride: runnerRoot);
+
+            Assert.True(res.Ok);
+            Assert.True(File.Exists(res.ZipPath));
+            using var zip = System.IO.Compression.ZipFile.OpenRead(res.ZipPath);
+            var names = zip.Entries.Select(e => e.FullName).ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+            Assert.Contains("manifest.json", names);
+            Assert.Contains("mods/scarlett_net.log", names);
+            Assert.Contains("mods/scarlett_sync_trace.jsonl", names);
+            Assert.Contains("mods/scarlett_events.jsonl", names);
+            Assert.Contains("mods/scarlett_session.redacted.json", names);
+            Assert.DoesNotContain("mods/scarlett_identity.key", names);
+            Assert.DoesNotContain("mods/scarlett_session.json", names);
+
+            using var sessionReader = new StreamReader(zip.GetEntry("mods/scarlett_session.redacted.json")!.Open());
+            string sessionContent = sessionReader.ReadToEnd();
+            Assert.DoesNotContain("SECRET-SESSION-TOKEN-999", sessionContent);
+            Assert.Contains("[redacted]", sessionContent);
+
+            using var uiReader = new StreamReader(zip.GetEntry("launcher-ui.log")!.Open());
+            string uiContent = uiReader.ReadToEnd();
+            Assert.DoesNotContain("SECRET-BEARER-TOKEN-XYZ", uiContent);
+        }
+        finally
+        {
+            if (Directory.Exists(tmp)) Directory.Delete(tmp, recursive: true);
+        }
+    }
 }

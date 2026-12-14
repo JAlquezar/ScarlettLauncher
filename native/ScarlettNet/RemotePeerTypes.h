@@ -207,6 +207,9 @@ struct RemotePeer {
     ULONGLONG lastAimActiveMs = 0;
     ULONGLONG lastWeaponVerifyMs = 0;
     bool loggedFirstAim = false;
+    bool needsImmediateTaskClear = false;
+    ULONGLONG lastRunawayStopMs = 0;
+    ULONGLONG lastRunawayLogMs = 0;
 };
 
 struct PeerSyncSample {
@@ -273,6 +276,18 @@ struct OrphanVehTask {
     uint64_t taskPtr = 0;
     ULONGLONG queuedMs = 0;
     uint64_t expectedModel64 = 0;
+};
+
+struct WorldTagSnapshot {
+    std::string id;
+    std::string label;
+    float wx = 0.0f;
+    float wy = 0.0f;
+    float wz = 0.0f;
+    float healthFrac = 1.0f;
+    float armourFrac = 0.0f;
+    bool dead = false;
+    bool speaking = false;
 };
 
 }  // namespace scarlett::peers

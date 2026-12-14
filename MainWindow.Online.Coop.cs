@@ -61,6 +61,9 @@ public partial class MainWindow
                 BackendStatusInfo? st = await BackendDiscoveryService.FetchBackendStatusAsync(effectiveMaster, ct);
                 if (!string.IsNullOrWhiteSpace(st?.GlobalNotice))
                     SetStatus(st!.GlobalNotice);
+                (bool netSynced, string netSyncMsg) = await OnlineAssetSyncService.SyncScarlettNetPluginFromBackendAsync(effectiveMaster, ct);
+                if (netSynced)
+                    AppendLog($"[scarlett-net] {netSyncMsg}");
             }
             RenderServerCards();
 

@@ -137,8 +137,12 @@ inline bool WriteIatSlot(uintptr_t* slot, uintptr_t newVal, uintptr_t& outOld) {
 }  // namespace detail
 
 inline SHORT RawGetAsyncKeyState(int vKey) {
-    detail::GetAsyncKeyStateFn orig = detail::g_origGetAsyncKeyState.load(std::memory_order_acquire);
-    return orig ? orig(vKey) : ::GetAsyncKeyState(vKey);
+    static detail::GetAsyncKeyStateFn s_user32Fn = []() -> detail::GetAsyncKeyStateFn {
+        HMODULE u32 = GetModuleHandleW(L"user32.dll");
+        if (!u32) u32 = LoadLibraryW(L"user32.dll");
+        return u32 ? reinterpret_cast<detail::GetAsyncKeyStateFn>(GetProcAddress(u32, "GetAsyncKeyState")) : nullptr;
+    }();
+    return s_user32Fn ? s_user32Fn(vKey) : ::GetAsyncKeyState(vKey);
 }
 
 inline void SetCaptureActive(bool active) {
