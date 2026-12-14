@@ -1,6 +1,9 @@
+using System.IO;
+using System.Text;
 using System.Text.Json;
 using System.Windows;
 using ScarlettLauncher;
+using ScarlettLauncher.Services;
 using Xunit;
 
 namespace ScarlettLauncher.Tests;
@@ -46,5 +49,38 @@ public sealed class OnboardingTourTests
         Assert.True(corner.Y >= 16);
         Assert.True(corner.X + card.Width <= viewport.Width - 15);
         Assert.True(corner.Y + card.Height <= viewport.Height - 15);
+    }
+
+    [Fact]
+    public void I18n_PartialDiskLocale_MergesWithEmbeddedTourKeys()
+    {
+        string tempDir = Path.Combine(Path.GetTempPath(), $"scarlett-lnch-i18n-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+
+        try
+        {
+            File.WriteAllText(
+                Path.Combine(tempDir, "es.json"),
+                """
+                {
+                  "_meta": { "code": "es", "name": "Spanish", "nativeName": "Español", "authors": "OldDisk" },
+                  "strings": {
+                    "str.status.ready": "Listo custom"
+                  }
+                }
+                """,
+                Encoding.UTF8);
+
+            I18n.Apply("es", tempDir);
+
+            Assert.Equal("Listo custom", I18n.T("str.status.ready"));
+            Assert.NotEqual("str.tour.step1_title", I18n.T("str.tour.step1_title"));
+            Assert.NotEqual("str.tour.skip", I18n.T("str.tour.skip"));
+        }
+        finally
+        {
+            I18n.Apply("es");
+            try { Directory.Delete(tempDir, recursive: true); } catch { }
+        }
     }
 }

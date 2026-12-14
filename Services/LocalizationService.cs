@@ -236,7 +236,22 @@ public static class I18n
         string native = string.IsNullOrWhiteSpace(pack._meta?.NativeName) ? name : pack._meta.NativeName.Trim();
         string authors = pack._meta?.Authors?.Trim() ?? "Community";
 
-        map[code] = (new LocaleDescriptor(code, name, native, authors, source), pack);
+        LocalePack mergedPack = pack;
+        if (map.TryGetValue(code, out var existing) && existing.Pack.Strings is not null)
+        {
+            var merged = new Dictionary<string, string>(existing.Pack.Strings, StringComparer.OrdinalIgnoreCase);
+            if (pack.Strings is not null)
+            {
+                foreach (var kv in pack.Strings)
+                {
+                    if (!string.IsNullOrEmpty(kv.Value))
+                        merged[kv.Key] = kv.Value;
+                }
+            }
+            mergedPack = new LocalePack { _meta = pack._meta ?? existing.Pack._meta, Strings = merged };
+        }
+
+        map[code] = (new LocaleDescriptor(code, name, native, authors, source), mergedPack);
     }
 
     private static bool TryLoadEmbedded(string code, out LocalePack? pack)

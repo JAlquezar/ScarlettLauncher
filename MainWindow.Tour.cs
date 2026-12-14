@@ -177,8 +177,13 @@ public partial class MainWindow
             TxtTourTitle.Text = I18n.T(step.TitleKey);
         if (TxtTourBody is not null)
             TxtTourBody.Text = I18n.T(step.BodyKey);
+        if (BtnTourSkip is not null)
+            BtnTourSkip.Content = I18n.T("str.tour.skip");
         if (BtnTourPrev is not null)
+        {
+            BtnTourPrev.Content = I18n.T("str.tour.prev");
             BtnTourPrev.Visibility = _tourIndex > 0 ? Visibility.Visible : Visibility.Collapsed;
+        }
         if (BtnTourNext is not null)
             BtnTourNext.Content = I18n.T(_tourIndex + 1 >= steps.Count ? "str.tour.finish" : "str.tour.next");
 
