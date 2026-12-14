@@ -1344,4 +1344,139 @@ public sealed class LauncherCoreTests
             await serverTask;
         }
     }
+
+    [Fact]
+    public async Task ResourceCacheService_DownloadsVerifiesShaAndEnforcesLruQuota()
+    {
+        using var portSock = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
+        portSock.Start();
+        int port = ((System.Net.IPEndPoint)portSock.LocalEndpoint).Port;
+        portSock.Stop();
+
+        byte[] clientLua = Encoding.UTF8.GetBytes("print('hello client')");
+        byte[] streamZdr = new byte[256];
+        Array.Fill(streamZdr, (byte)0x5A);
+        string shaLua = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(clientLua)).ToLowerInvariant();
+        string shaZdr = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(streamZdr)).ToLowerInvariant();
+        bool serveCorrupt = false;
+
+        string baseUrl = $"http://localhost:{port}/";
+        using var listener = new System.Net.HttpListener();
+        listener.Prefixes.Add(baseUrl);
+        listener.Start();
+
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        Task serverTask = Task.Run(async () =>
+        {
+            while (!cts.IsCancellationRequested)
+            {
+                System.Net.HttpListenerContext ctx;
+                try { ctx = await listener.GetContextAsync(); }
+                catch { break; }
+                string path = ctx.Request.Url?.AbsolutePath ?? "/";
+                byte[] body;
+                if (path == "/api/resources/manifest")
+                {
+                    ctx.Response.ContentType = "application/json";
+                    string json = $$"""
+                        {
+                          "ok": true,
+                          "resources": [{
+                            "id": "demo",
+                            "name": "Demo",
+                            "version": "1.0.0",
+                            "uiPage": "",
+                            "exports": [],
+                            "assets": [
+                              { "path": "client.lua", "kind": "client", "sha256": "{{shaLua}}", "sizeBytes": {{clientLua.Length}} },
+                              { "path": "stream/prop.zdr", "kind": "stream", "sha256": "{{shaZdr}}", "sizeBytes": {{streamZdr.Length}} }
+                            ]
+                          }]
+                        }
+                        """;
+                    body = Encoding.UTF8.GetBytes(json);
+                }
+                else if (path == "/api/resources/file/demo/client.lua")
+                {
+                    ctx.Response.ContentType = "application/octet-stream";
+                    body = serveCorrupt ? Encoding.UTF8.GetBytes("TAMPERED") : clientLua;
+                }
+                else
+                {
+                    ctx.Response.ContentType = "application/octet-stream";
+                    body = streamZdr;
+                }
+                ctx.Response.StatusCode = 200;
+                ctx.Response.ContentLength64 = body.Length;
+                await ctx.Response.OutputStream.WriteAsync(body);
+                ctx.Response.Close();
+            }
+        }, cts.Token);
+
+        string tmp = Path.Combine(Path.GetTempPath(), $"scarlett-rcache-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tmp);
+        try
+        {
+            var svc = new ResourceCacheService();
+            string cacheRoot = Path.Combine(tmp, "cache");
+            string vfsPath = Path.Combine(tmp, "mods", "vfs-manifest.json");
+
+            // Seed stale unpinned entry to test LRU eviction
+            string staleSha = new string('a', 64);
+            string stalePath = Path.Combine(cacheRoot, "objects", "aa", staleSha);
+            Directory.CreateDirectory(Path.GetDirectoryName(stalePath)!);
+            File.WriteAllBytes(stalePath, new byte[400]);
+            File.WriteAllText(Path.Combine(cacheRoot, "cache-index.json"),
+                $$"""[{"Sha256":"{{staleSha}}","SizeBytes":400,"LastAccessUtc":"2020-01-01T00:00:00Z"}]""");
+
+            ResourceSyncSummary s1 = await svc.SyncFromServerAsync($"localhost:{port}", cacheRoot, vfsPath, maxCacheBytes: 350, cts.Token);
+            Assert.Equal(1, s1.ResourceCount);
+            Assert.Equal(2, s1.DownloadedCount);
+            Assert.Equal(0, s1.CacheHitCount);
+            Assert.Equal(1, s1.EvictedCount);
+            Assert.False(File.Exists(stalePath));
+            Assert.True(File.Exists(vfsPath));
+
+            ResourceSyncSummary s2 = await svc.SyncFromServerAsync($"localhost:{port}", cacheRoot, vfsPath, maxCacheBytes: 1024, cts.Token);
+            Assert.Equal(0, s2.DownloadedCount);
+            Assert.Equal(2, s2.CacheHitCount);
+
+            // Tampered payload rejected strictly without corrupting objects dir
+            string cacheRootBad = Path.Combine(tmp, "cache-bad");
+            serveCorrupt = true;
+            await Assert.ThrowsAsync<InvalidDataException>(() =>
+                svc.SyncFromServerAsync($"localhost:{port}", cacheRootBad, Path.Combine(tmp, "bad-vfs.json"), ct: cts.Token));
+            Assert.False(File.Exists(Path.Combine(cacheRootBad, "objects", shaLua[..2], shaLua)));
+        }
+        finally
+        {
+            cts.Cancel();
+            listener.Stop();
+            await serverTask;
+            if (Directory.Exists(tmp)) Directory.Delete(tmp, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void ScarlettNetBridge_DeploysBundledScriptRuntimeDllWhenPresent()
+    {
+        string? bundledScript = ScarlettNetBridge.FindBundledScriptRuntimePath();
+        Assert.NotNull(bundledScript);
+
+        string tmp = Path.Combine(Path.GetTempPath(), $"scarlett-script-deploy-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tmp);
+        try
+        {
+            var profile = new RunnerProfile { Id = "vodka-test", Subfolder = "Vodka", LaunchKind = "vodka" };
+            var cfg = new AppConfig { RunnerDir = tmp };
+            var (deployed, _) = ScarlettNetBridge.EnsurePluginDeployed(profile, cfg);
+            Assert.True(deployed);
+            Assert.True(File.Exists(ScarlettNetBridge.PluginTargetPath(profile, cfg)));
+            Assert.True(File.Exists(ScarlettNetBridge.ScriptRuntimeTargetPath(profile, cfg)));
+        }
+        finally
+        {
+            if (Directory.Exists(tmp)) Directory.Delete(tmp, recursive: true);
+        }
+    }
 }

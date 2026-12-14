@@ -59,6 +59,15 @@ public static class ScarlettNetBridge
     public static string NativeDbTargetPath(RunnerProfile runner, AppConfig config) =>
         Path.Combine(ModsDirectory(runner, config), "scarlett-nativedb.json");
 
+    public static string ScriptRuntimeTargetPath(RunnerProfile runner, AppConfig config) =>
+        Path.Combine(ModsDirectory(runner, config), "scarlett_script.dll");
+
+    public static string? FindBundledScriptRuntimePath()
+    {
+        string candidate = Path.Combine(AppContext.BaseDirectory, "plugins", "scarlett_script.dll");
+        return File.Exists(candidate) ? candidate : null;
+    }
+
     public static string ProxyTargetPath(RunnerProfile runner, AppConfig config, string proxyName = "version.dll") =>
         Path.Combine(LarpInstaller.RunnerRootDir(runner, config), proxyName);
 
@@ -117,6 +126,9 @@ public static class ScarlettNetBridge
 
         DeployOptionalCatalogFile("scarlett-signatures.json", SignaturesTargetPath(runner, config));
         DeployOptionalCatalogFile("scarlett-nativedb.json", NativeDbTargetPath(runner, config));
+        string? scriptDll = FindBundledScriptRuntimePath();
+        if (scriptDll is not null)
+            CopyIfShaDiffers(scriptDll, ScriptRuntimeTargetPath(runner, config));
 
         if (!runner.IsLarpCompatible)
             EnsureProxyDeployed(runner, config, enableMultiplayer: true);

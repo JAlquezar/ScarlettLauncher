@@ -19,6 +19,7 @@
 #include "NetTransport.h"
 #include "PedCatalog.h"
 #include "RemotePeers.h"
+#include "ScriptHostClient.h"
 #include "Snet2Protocol.h"
 #include "VoiceEngine.h"
 #include "WardrobeCatalog.h"
@@ -162,6 +163,7 @@ std::atomic<int64_t> g_econBank{15000};
 std::atomic<bool> g_hasSavedPos{false};
 
 scarlett::backend::Backend_Scarlett1021 g_backend;
+scarlett::scripts::ClientScriptHost g_scriptHost;
 scarlett::peers::RemotePeerManager g_remotePeers;
 scarlett::ambient::AmbientSyncManager g_ambientSync;
 scarlett::ui::NametagOverlay g_nametagOverlay;
@@ -1484,6 +1486,7 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
             scarlett::abi::SetPlayerControl(base, true, 0);
         }
         g_backend.Invoker().DrainTick(base);
+        g_scriptHost.Tick(base, &g_backend, now);
         {
             bool pauseNotice = false;
             const ULONGLONG swapUntil = g_allowPartnerSwapUntilMs.load(std::memory_order_acquire);
@@ -1661,9 +1664,9 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
             std::lock_guard<std::mutex> lock(g_stateMutex);
             srvName = g_cachedServerName;
         }
-        std::string connectedPrefix = scarlett::i18n::Tr("ScarlettNet v2.25.0 connected", "ScarlettNet v2.25.0 conectado");
+        std::string connectedPrefix = scarlett::i18n::Tr("ScarlettNet v2.25.1 connected", "ScarlettNet v2.25.1 conectado");
         g_nametagOverlay.ShowToast(
-            srvName.empty() ? connectedPrefix : ("ScarlettNet v2.25.0 -> " + srvName),
+            srvName.empty() ? connectedPrefix : ("ScarlettNet v2.25.1 -> " + srvName),
             4500);
         g_nametagOverlay.PushEvent(
             scarlett::ui::EventKind::Info,
@@ -3443,7 +3446,8 @@ DWORD WINAPI WorkerThread(LPVOID) {
     scarlett::input::Install();
     g_remotePeers.SetGameBackend(&g_backend);
     g_voiceEngine.Start();
-    LogLine(modDir, "ScarlettNet.asi v2.25.0 loaded (Layer 1 IGameBackend + W^X Hook + External AOB + StoryPurge + SNET2)");
+    LogLine(modDir, "ScarlettNet.asi v2.25.1 loaded (Layer 1 IGameBackend + Layer 2-4 ScriptHost + W^X Hook + StoryPurge + SNET2)");
+    g_scriptHost.TryLoadRuntime(modDir);
     {
         std::string selfCheckDetail;
         SelfCheckSyncWire(selfCheckDetail);
@@ -3971,7 +3975,7 @@ DWORD WINAPI WorkerThread(LPVOID) {
     g_nametagOverlay.Stop();
     g_remotePeers.SetGameBackend(nullptr);
     g_backend.Shutdown();
-    LogLine(modDir, "ScarlettNet.asi v2.25.0 unloaded cleanly.");
+    LogLine(modDir, "ScarlettNet.asi v2.25.1 unloaded cleanly.");
     return 0;
 }
 
@@ -4008,6 +4012,7 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD reason, LPVOID) {
         scarlett::input::Uninstall();
         g_voiceEngine.Stop();
         g_nametagOverlay.Stop();
+        g_scriptHost.Shutdown();
         g_remotePeers.SetGameBackend(nullptr);
         g_backend.Shutdown();
     }

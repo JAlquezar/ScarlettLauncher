@@ -8,7 +8,7 @@
     <UseWPF>true</UseWPF>
     <AssemblyName>ScarlettLauncher</AssemblyName>
     <RootNamespace>ScarlettLauncher</RootNamespace>
-    <Version>2.1.0</Version>
+    <Version>2.2.0</Version>
     <DefaultItemExcludes>$(DefaultItemExcludes);tests\**;native\**</DefaultItemExcludes>
     <Authors>JAlquezar</Authors>
     <Company>Scarlett</Company>
@@ -34,6 +34,7 @@
     <None Include="locales\*.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="locales\README.md" CopyToOutputDirectory="PreserveNewest" />
     <None Include="plugins\ScarlettNet.asi" CopyToOutputDirectory="PreserveNewest" ExcludeFromSingleFile="true" Condition="Exists('plugins\ScarlettNet.asi')" />
+    <None Include="plugins\scarlett_script.dll" CopyToOutputDirectory="PreserveNewest" ExcludeFromSingleFile="true" Condition="Exists('plugins\scarlett_script.dll')" />
     <None Include="plugins\proxy\*.dll" CopyToOutputDirectory="PreserveNewest" ExcludeFromSingleFile="true" Condition="Exists('plugins\proxy\version.dll')" />
   </ItemGroup>
 
