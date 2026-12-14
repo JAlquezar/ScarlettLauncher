@@ -73,7 +73,8 @@ public sealed record RemoteServerInfo(
     long SaveTemplateSize = 0,
     string? SaveTemplateName = null,
     string? ServerVersion = null,
-    int ProtocolVersion = 0);
+    int ProtocolVersion = 0,
+    bool RequireRulesAcceptance = false);
 
 public sealed record JoinServerResult(
     bool Ok,
@@ -89,7 +90,10 @@ public sealed record JoinServerResult(
     string? SaveTemplateSha256 = null,
     long SaveTemplateSize = 0,
     string? SaveTemplateName = null,
-    bool AuthoritativeEconomy = false);
+    bool AuthoritativeEconomy = false,
+    bool RulesRequired = false,
+    string? RulesVersion = null,
+    string? RulesText = null);
 
 /// <summary>
 /// HTTP client for ScarlettServer instances (metadata, password auth, player profile/stats sync,
@@ -238,7 +242,8 @@ public static class ScarlettServerClient
         UserProfile profile,
         string? password,
         string[] installedModIds,
-        CancellationToken ct)
+        CancellationToken ct,
+        string? rulesAcceptedVersion = null)
     {
         string baseUrl = NormalizeBaseUrl(address);
         if (string.IsNullOrEmpty(baseUrl))
@@ -253,6 +258,7 @@ public static class ScarlettServerClient
             characterModel = CharacterCatalog.NormalizeModelSelection(profile.CharacterModel),
             password = password ?? string.Empty,
             installedModIds,
+            rulesAcceptedVersion,
         };
 
         try
@@ -270,6 +276,24 @@ public static class ScarlettServerClient
         {
             return new JoinServerResult(false, $"No se pudo conectar: {ex.Message}", "", "", "", "");
         }
+    }
+
+    public static async Task<bool> AcceptRulesAsync(string address, string playerId, string rulesVersion, CancellationToken ct)
+    {
+        string baseUrl = NormalizeBaseUrl(address);
+        if (string.IsNullOrEmpty(baseUrl) || string.IsNullOrWhiteSpace(playerId) || string.IsNullOrWhiteSpace(rulesVersion))
+            return false;
+
+        try
+        {
+            using var res = await Http.PostAsJsonAsync(
+                $"{baseUrl}/api/rules/accept",
+                new { playerId = playerId.Trim(), rulesVersion = rulesVersion.Trim() },
+                ct);
+            return res.IsSuccessStatusCode;
+        }
+        catch (OperationCanceledException) { throw; }
+        catch { return false; }
     }
 
     public static async Task<IReadOnlyList<ServerEndpoint>> FetchMasterDirectoryAsync(string masterUrl, CancellationToken ct)

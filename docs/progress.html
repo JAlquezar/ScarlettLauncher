@@ -652,21 +652,21 @@
       },
       {
         id: 36,
-        status: "next",
-        badge: "Siguiente",
+        status: "done",
+        badge: "Completada",
         version: "v2.1.0 · Server v2.1.0",
         title: "Tanda 36 · Server Headless Multiplataforma, Anti-Cheat v2, Persistencia y Panel Essentials",
         tasks: [
-          { done: false, text: "Separar ScarlettServer.Core + ScarlettServer.Headless en .NET 8 puro (Linux x64/arm64, Windows x64, macOS arm64/x64) con /admin universal (CSP estricto), WPF opcional solo Windows, Dockerfile multi-arch, systemd y egg de Pterodactyl" },
-          { done: false, text: "Anti-Cheat v2 + Lag Compensation: envolventes OnFoot/Vehicle (gracia 2 s solo al salir), PendingSnapBack ante TP/respawn/Studio, timestamps por vehículo, protección de coches aparcados con observadores cercanos (<= 160 m) y anti-godmode" },
-          { done: false, text: "Panel Essentials + operaciones pro: presets de mundo (freeroam/rp-starter/sandbox), puerta de reglas interactiva, consola/RCON, webhooks duraderos con reintentos y turnos/aprobaciones opcionales de staff" },
-          { done: false, text: "Extraer la economía actual (ServerApiHost.Economy.cs) al recurso scarlett-core (Apache-2.0); el núcleo conserva identidad, save online aislado, StateBags, KVP y persistencia SQLite estructurada" }
+          { done: true, text: "Separados ScarlettServer.Core + ScarlettServer.Headless en .NET 8 puro (Linux x64/arm64, Windows x64, macOS arm64/x64) con /admin universal (CSP estricto default-src 'self'), WPF opcional con modo Esencial, Dockerfile multi-arch, systemd y egg de Pterodactyl" },
+          { done: true, text: "Anti-Cheat v2 + Lag Compensation: envolventes OnFoot/GroundVehicle/Air (gracia 2 s solo al salir), PendingSnapBack ante TP/respawn/Studio, timestamps por vehículo, protección de coches aparcados con observadores cercanos (<= 160 m) y anti-godmode" },
+          { done: true, text: "Panel Essentials + operaciones pro: presets de mundo (freeroam/rp-starter/sandbox), puerta de reglas interactiva integrada en Server y Launcher (/api/rules/accept), consola/RCON TCP+HTTP, webhooks duraderos con reintentos y turnos/aprobaciones opcionales de staff" },
+          { done: true, text: "Economía extraída al recurso resources/scarlett-core/ (Apache-2.0); núcleo conserva identidad, save online aislado, StateBags, KVP y persistencia SQLite3 WAL estructurada (0 NuGet, fallback JSON)" }
         ]
       },
       {
         id: 37,
-        status: "planned",
-        badge: "Planificada",
+        status: "next",
+        badge: "Siguiente",
         version: "v2.2.0 · Server v2.2.0",
         title: "Tanda 37 · Capas 2–4: Resource Manager, CfxLua + QuickJS, ACE y Compatibilidad FiveM Limpia",
         tasks: [

@@ -1271,4 +1271,77 @@ public sealed class LauncherCoreTests
             if (Directory.Exists(tmp)) Directory.Delete(tmp, recursive: true);
         }
     }
+
+    [Fact]
+    public async Task ScarlettServerClient_HandlesRulesGate428AndAcceptFlow()
+    {
+        using var portSock = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
+        portSock.Start();
+        int port = ((System.Net.IPEndPoint)portSock.LocalEndpoint).Port;
+        portSock.Stop();
+
+        string baseUrl = $"http://127.0.0.1:{port}/";
+        using var listener = new System.Net.HttpListener();
+        listener.Prefixes.Add(baseUrl);
+        listener.Start();
+
+        var acceptedPlayers = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        Task serverTask = Task.Run(async () =>
+        {
+            while (!cts.IsCancellationRequested)
+            {
+                System.Net.HttpListenerContext ctx;
+                try { ctx = await listener.GetContextAsync(); }
+                catch { break; }
+                string path = ctx.Request.Url?.AbsolutePath ?? "/";
+                using var reader = new StreamReader(ctx.Request.InputStream);
+                string body = await reader.ReadToEndAsync();
+                byte[] respBytes;
+                if (path == "/api/rules/accept")
+                {
+                    acceptedPlayers.Add("p-rules");
+                    ctx.Response.StatusCode = 200;
+                    respBytes = System.Text.Encoding.UTF8.GetBytes("{\"ok\":true,\"rulesVersion\":\"abc123\"}");
+                }
+                else if (path == "/api/join" && !acceptedPlayers.Contains("p-rules") && !body.Contains("abc123", StringComparison.Ordinal))
+                {
+                    ctx.Response.StatusCode = 428;
+                    respBytes = System.Text.Encoding.UTF8.GetBytes("{\"ok\":false,\"rulesRequired\":true,\"rulesVersion\":\"abc123\",\"rulesText\":\"1. No RDM\",\"message\":\"Accept rules\"}");
+                }
+                else
+                {
+                    ctx.Response.StatusCode = 200;
+                    respBytes = System.Text.Encoding.UTF8.GetBytes("{\"ok\":true,\"message\":\"OK\",\"relayAddress\":\"127.0.0.1:27019\",\"roomCode\":\"ABC-123\",\"motd\":\"Hi\",\"serverName\":\"Test\",\"sessionToken\":\"tok1\"}");
+                }
+                ctx.Response.ContentType = "application/json";
+                ctx.Response.ContentLength64 = respBytes.Length;
+                await ctx.Response.OutputStream.WriteAsync(respBytes);
+                ctx.Response.Close();
+            }
+        }, cts.Token);
+
+        try
+        {
+            var profile = new UserProfile { PlayerId = "p-rules", Nickname = "RulesTester" };
+            JoinServerResult gate = await ScarlettServerClient.JoinServerAsync($"127.0.0.1:{port}", profile, null, [], cts.Token);
+            Assert.False(gate.Ok);
+            Assert.True(gate.RulesRequired);
+            Assert.Equal("abc123", gate.RulesVersion);
+            Assert.Equal("1. No RDM", gate.RulesText);
+
+            bool accepted = await ScarlettServerClient.AcceptRulesAsync($"127.0.0.1:{port}", profile.PlayerId, gate.RulesVersion!, cts.Token);
+            Assert.True(accepted);
+
+            JoinServerResult joined = await ScarlettServerClient.JoinServerAsync($"127.0.0.1:{port}", profile, null, [], cts.Token, gate.RulesVersion);
+            Assert.True(joined.Ok);
+            Assert.Equal("tok1", joined.SessionToken);
+        }
+        finally
+        {
+            cts.Cancel();
+            listener.Stop();
+            await serverTask;
+        }
+    }
 }

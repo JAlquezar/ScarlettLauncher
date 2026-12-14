@@ -191,6 +191,21 @@ public partial class MainWindow
             }
 
             JoinServerResult res = await ScarlettServerClient.JoinServerAsync(address, _config.Profile, password, InstalledModTokens(), cts.Token);
+            if (!res.Ok && res.RulesRequired && !string.IsNullOrWhiteSpace(res.RulesVersion))
+            {
+                string? promptRules = string.IsNullOrWhiteSpace(res.RulesText) ? rules : res.RulesText;
+                if (MessageBox.Show(this, $"{promptRules}\n\n{I18n.T("str.online.rules_accept_prompt")}",
+                        info?.Name ?? endpoint?.Name ?? address, MessageBoxButton.YesNo, MessageBoxImage.Information) == MessageBoxResult.Yes)
+                {
+                    await ScarlettServerClient.AcceptRulesAsync(address, _config.Profile.PlayerId, res.RulesVersion, cts.Token);
+                    res = await ScarlettServerClient.JoinServerAsync(address, _config.Profile, password, InstalledModTokens(), cts.Token, res.RulesVersion);
+                }
+                else
+                {
+                    SetStatus(I18n.T("str.online.connect_cancelled"));
+                    return;
+                }
+            }
             if (!res.Ok)
             {
                 if (res.MissingMods is { Length: > 0 })
