@@ -9,3 +9,4 @@ Thumbs.db
 plugins/*.asi
 CONTEXT.md
 CHECKPOINTS.md
+.agents/
