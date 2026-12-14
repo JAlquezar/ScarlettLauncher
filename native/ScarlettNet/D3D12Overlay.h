@@ -58,16 +58,19 @@ public:
         } else {
             std::memset(pixels_.data(), 0, pixels_.size());
         }
+        dirty_ = false;
     }
 
     int Width() const noexcept { return width_; }
     int Height() const noexcept { return height_; }
+    bool IsDirty() const noexcept { return dirty_; }
     const uint8_t* Data() const noexcept { return pixels_.data(); }
     uint8_t* MutableData() noexcept { return pixels_.data(); }
     size_t ByteSize() const noexcept { return pixels_.size(); }
 
     void BlendPixel(int x, int y, ColorRgba c) noexcept {
         if (x < 0 || y < 0 || x >= width_ || y >= height_ || c.a == 0) return;
+        dirty_ = true;
         uint8_t* dst = &pixels_[(size_t(y) * size_t(width_) + size_t(x)) * 4ULL];
         if (c.a == 255) {
             dst[0] = c.r; dst[1] = c.g; dst[2] = c.b; dst[3] = 255;
@@ -190,12 +193,13 @@ private:
 
     int width_ = 0;
     int height_ = 0;
+    bool dirty_ = false;
     std::vector<uint8_t> pixels_;
 };
 
 class D3D12OverlayHost {
 public:
-    using RenderCallback = void (*)(void* userData, OverlayCanvas& canvas, int backbufferW, int backbufferH);
+    using RenderCallback = bool (*)(void* userData, OverlayCanvas& canvas, int backbufferW, int backbufferH);
 
     D3D12OverlayHost() { s_instance_ = this; }
     ~D3D12OverlayHost() {
@@ -284,14 +288,32 @@ public:
                 if (SUCCEEDED(factory->CreateSwapChainForHwnd(queue, dummyWnd, &sd, nullptr, nullptr, &sc1))) {
                     void** scVtbl = *reinterpret_cast<void***>(sc1);
                     void** cqVtbl = *reinterpret_cast<void***>(queue);
-                    if (PatchVtableSlot(scVtbl, 8, reinterpret_cast<void*>(&HookPresent), reinterpret_cast<void**>(&origPresent_)) &&
+                    IDXGISwapChain3* sc3Temp = nullptr;
+                    void** sc3Vtbl = nullptr;
+                    if (SUCCEEDED(sc1->QueryInterface(__uuidof(IDXGISwapChain3), reinterpret_cast<void**>(&sc3Temp))) && sc3Temp) {
+                        sc3Vtbl = *reinterpret_cast<void***>(sc3Temp);
+                    }
+
+                    bool patchedAll =
+                        PatchVtableSlot(scVtbl, 8, reinterpret_cast<void*>(&HookPresent), reinterpret_cast<void**>(&origPresent_)) &&
+                        PatchVtableSlot(scVtbl, 10, reinterpret_cast<void*>(&HookSetFullscreenState), reinterpret_cast<void**>(&origSetFullscreen_)) &&
                         PatchVtableSlot(scVtbl, 13, reinterpret_cast<void*>(&HookResizeBuffers), reinterpret_cast<void**>(&origResize_)) &&
-                        PatchVtableSlot(cqVtbl, 10, reinterpret_cast<void*>(&HookExecuteCommandLists), reinterpret_cast<void**>(&origExecCmdLists_))) {
+                        PatchVtableSlot(scVtbl, 22, reinterpret_cast<void*>(&HookPresent1), reinterpret_cast<void**>(&origPresent1_)) &&
+                        PatchVtableSlot(cqVtbl, 10, reinterpret_cast<void*>(&HookExecuteCommandLists), reinterpret_cast<void**>(&origExecCmdLists_));
+
+                    if (patchedAll && sc3Vtbl) {
+                        if (PatchVtableSlot(sc3Vtbl, 39, reinterpret_cast<void*>(&HookResizeBuffers1), reinterpret_cast<void**>(&origResize1_))) {
+                            patchedSc3Vtbl_ = sc3Vtbl;
+                        }
+                    }
+                    if (sc3Temp) sc3Temp->Release();
+
+                    if (patchedAll) {
                         patchedScVtbl_ = scVtbl;
                         patchedCqVtbl_ = cqVtbl;
                         installed_ = true;
                         ok = true;
-                        lastStatus_ = "D3D12 dynamic COM vtable hooks installed (Present/ResizeBuffers/Exec)";
+                        lastStatus_ = "D3D12 dynamic COM vtable hooks installed (Present/Present1/SetFullscreen/Resize/Resize1/Exec)";
                     }
                 }
             }
@@ -311,8 +333,14 @@ public:
         if (installed_) {
             void* ignored = nullptr;
             if (patchedScVtbl_ && origPresent_) PatchVtableSlot(patchedScVtbl_, 8, reinterpret_cast<void*>(origPresent_), &ignored);
+            if (patchedScVtbl_ && origSetFullscreen_) PatchVtableSlot(patchedScVtbl_, 10, reinterpret_cast<void*>(origSetFullscreen_), &ignored);
             if (patchedScVtbl_ && origResize_) PatchVtableSlot(patchedScVtbl_, 13, reinterpret_cast<void*>(origResize_), &ignored);
+            if (patchedScVtbl_ && origPresent1_) PatchVtableSlot(patchedScVtbl_, 22, reinterpret_cast<void*>(origPresent1_), &ignored);
+            if (patchedSc3Vtbl_ && origResize1_) PatchVtableSlot(patchedSc3Vtbl_, 39, reinterpret_cast<void*>(origResize1_), &ignored);
             if (patchedCqVtbl_ && origExecCmdLists_) PatchVtableSlot(patchedCqVtbl_, 10, reinterpret_cast<void*>(origExecCmdLists_), &ignored);
+            patchedScVtbl_ = nullptr;
+            patchedSc3Vtbl_ = nullptr;
+            patchedCqVtbl_ = nullptr;
             installed_ = false;
         }
         ReleaseGpuResources();
@@ -335,14 +363,20 @@ public:
 
 private:
     using FnPresent = HRESULT(STDMETHODCALLTYPE*)(IDXGISwapChain*, UINT, UINT);
+    using FnPresent1 = HRESULT(STDMETHODCALLTYPE*)(IDXGISwapChain1*, UINT, UINT, const DXGI_PRESENT_PARAMETERS*);
+    using FnSetFullscreen = HRESULT(STDMETHODCALLTYPE*)(IDXGISwapChain*, BOOL, IDXGIOutput*);
     using FnResize = HRESULT(STDMETHODCALLTYPE*)(IDXGISwapChain*, UINT, UINT, UINT, DXGI_FORMAT, UINT);
+    using FnResize1 = HRESULT(STDMETHODCALLTYPE*)(IDXGISwapChain3*, UINT, UINT, UINT, DXGI_FORMAT, UINT, const UINT*, IUnknown* const*);
     using FnExecCmdLists = void(STDMETHODCALLTYPE*)(ID3D12CommandQueue*, UINT, ID3D12CommandList* const*);
     using FnD3DCompile = HRESULT(WINAPI*)(LPCVOID, SIZE_T, LPCSTR, const D3D_SHADER_MACRO*, ID3DInclude*, LPCSTR, LPCSTR, UINT, UINT, ID3DBlob**, ID3DBlob**);
 
-    struct FrameCtx {
-        ID3D12CommandAllocator* alloc = nullptr;
-        ID3D12Resource* backbuffer = nullptr;
-        D3D12_CPU_DESCRIPTOR_HANDLE rtv{};
+    template <typename T>
+    struct ComPtrGuard {
+        T* ptr = nullptr;
+        ~ComPtrGuard() { if (ptr) ptr->Release(); }
+        ComPtrGuard(const ComPtrGuard&) = delete;
+        ComPtrGuard& operator=(const ComPtrGuard&) = delete;
+        explicit ComPtrGuard(T* p = nullptr) noexcept : ptr(p) {}
     };
 
     static inline D3D12OverlayHost* s_instance_ = nullptr;
@@ -357,30 +391,34 @@ private:
     FnD3DCompile fnD3DCompile_ = nullptr;
 
     void** patchedScVtbl_ = nullptr;
+    void** patchedSc3Vtbl_ = nullptr;
     void** patchedCqVtbl_ = nullptr;
     FnPresent origPresent_ = nullptr;
+    FnPresent1 origPresent1_ = nullptr;
+    FnSetFullscreen origSetFullscreen_ = nullptr;
     FnResize origResize_ = nullptr;
+    FnResize1 origResize1_ = nullptr;
     FnExecCmdLists origExecCmdLists_ = nullptr;
     bool installed_ = false;
     std::atomic<bool> activelyCompositing_{false};
     std::atomic<ULONGLONG> lastCompositeMs_{0};
     std::string lastStatus_ = "uninitialized";
 
-    // Captured live D3D12 swapchain & queue state
+    // Captured live D3D12 device/queue & reusable overlay GPU state (zero retained SwapChain/BackBuffer refs)
     ID3D12Device* dev_ = nullptr;
     ID3D12CommandQueue* queue_ = nullptr;
-    IDXGISwapChain3* sc3_ = nullptr;
     ID3D12DescriptorHeap* rtvHeap_ = nullptr;
     ID3D12DescriptorHeap* srvHeap_ = nullptr;
     ID3D12RootSignature* rootSig_ = nullptr;
     ID3D12PipelineState* pso_ = nullptr;
+    DXGI_FORMAT psoFmt_ = DXGI_FORMAT_UNKNOWN;
+    ID3D12CommandAllocator* cmdAlloc_ = nullptr;
     ID3D12GraphicsCommandList* cmdList_ = nullptr;
     ID3D12Fence* fence_ = nullptr;
     HANDLE fenceEvent_ = nullptr;
     uint64_t fenceVal_ = 0;
     ID3D12Resource* tex_ = nullptr;
     ID3D12Resource* uploadBuf_ = nullptr;
-    std::vector<FrameCtx> frames_;
     int texW_ = 0;
     int texH_ = 0;
     std::atomic<int> canvasW_{0};
@@ -422,10 +460,32 @@ private:
     }
 
     static HRESULT STDMETHODCALLTYPE HookPresent(IDXGISwapChain* sc, UINT syncInterval, UINT flags) {
-        if (s_instance_ && sc && (flags & DXGI_PRESENT_TEST) == 0) {
+        thread_local bool t_inPresent = false;
+        if (!t_inPresent && s_instance_ && sc && (flags & DXGI_PRESENT_TEST) == 0) {
+            t_inPresent = true;
             s_instance_->OnPresent(sc);
+            t_inPresent = false;
         }
         return (s_instance_ && s_instance_->origPresent_) ? s_instance_->origPresent_(sc, syncInterval, flags) : S_OK;
+    }
+
+    static HRESULT STDMETHODCALLTYPE HookPresent1(IDXGISwapChain1* sc, UINT syncInterval, UINT flags, const DXGI_PRESENT_PARAMETERS* params) {
+        thread_local bool t_inPresent1 = false;
+        if (!t_inPresent1 && s_instance_ && sc && (flags & DXGI_PRESENT_TEST) == 0) {
+            t_inPresent1 = true;
+            s_instance_->OnPresent(sc);
+            t_inPresent1 = false;
+        }
+        return (s_instance_ && s_instance_->origPresent1_) ? s_instance_->origPresent1_(sc, syncInterval, flags, params) : S_OK;
+    }
+
+    static HRESULT STDMETHODCALLTYPE HookSetFullscreenState(IDXGISwapChain* sc, BOOL fullscreen, IDXGIOutput* target) {
+        if (s_instance_) {
+            s_instance_->OnResizeBuffers();
+        }
+        return (s_instance_ && s_instance_->origSetFullscreen_)
+            ? s_instance_->origSetFullscreen_(sc, fullscreen, target)
+            : S_OK;
     }
 
     static HRESULT STDMETHODCALLTYPE HookResizeBuffers(IDXGISwapChain* sc, UINT bufCount, UINT w, UINT h, DXGI_FORMAT fmt, UINT flags) {
@@ -437,8 +497,19 @@ private:
             : S_OK;
     }
 
+    static HRESULT STDMETHODCALLTYPE HookResizeBuffers1(
+        IDXGISwapChain3* sc, UINT bufCount, UINT w, UINT h, DXGI_FORMAT fmt, UINT flags,
+        const UINT* nodeMask, IUnknown* const* presentQueues) {
+        if (s_instance_) {
+            s_instance_->OnResizeBuffers();
+        }
+        return (s_instance_ && s_instance_->origResize1_)
+            ? s_instance_->origResize1_(sc, bufCount, w, h, fmt, flags, nodeMask, presentQueues)
+            : S_OK;
+    }
+
     void TryCaptureQueue(ID3D12CommandQueue* q) {
-        if (queue_ || !sc3_) return;
+        if (queue_ || !dev_) return;
         ID3D12Device* qDev = nullptr;
         if (SUCCEEDED(q->GetDevice(__uuidof(ID3D12Device), reinterpret_cast<void**>(&qDev)))) {
             if (qDev == dev_) {
@@ -464,18 +535,14 @@ private:
     }
 
     void ReleaseSwapchainOnly() {
-        for (auto& f : frames_) {
-            if (f.backbuffer) f.backbuffer->Release();
-            if (f.alloc) f.alloc->Release();
-        }
-        frames_.clear();
-        if (rtvHeap_) { rtvHeap_->Release(); rtvHeap_ = nullptr; }
         if (cmdList_) { cmdList_->Release(); cmdList_ = nullptr; }
+        if (cmdAlloc_) { cmdAlloc_->Release(); cmdAlloc_ = nullptr; }
+        if (rtvHeap_) { rtvHeap_->Release(); rtvHeap_ = nullptr; }
         if (pso_) { pso_->Release(); pso_ = nullptr; }
+        psoFmt_ = DXGI_FORMAT_UNKNOWN;
     }
 
-    void ReleaseGpuResources() {
-        std::lock_guard<std::mutex> lock(gpuMu_);
+    void ReleaseGpuResourcesUnlocked() {
         WaitForGpu();
         ReleaseSwapchainOnly();
         if (tex_) { tex_->Release(); tex_ = nullptr; }
@@ -484,22 +551,32 @@ private:
         if (rootSig_) { rootSig_->Release(); rootSig_ = nullptr; }
         if (fence_) { fence_->Release(); fence_ = nullptr; }
         if (fenceEvent_) { CloseHandle(fenceEvent_); fenceEvent_ = nullptr; }
-        if (sc3_) { sc3_->Release(); sc3_ = nullptr; }
         if (dev_) { dev_->Release(); dev_ = nullptr; }
         queue_ = nullptr;
+        texW_ = 0;
+        texH_ = 0;
     }
 
-    bool EnsureGpuInitialized(IDXGISwapChain* sc) {
-        if (!sc3_) {
-            if (FAILED(sc->QueryInterface(__uuidof(IDXGISwapChain3), reinterpret_cast<void**>(&sc3_)))) return false;
+    void ReleaseGpuResources() {
+        std::lock_guard<std::mutex> lock(gpuMu_);
+        ReleaseGpuResourcesUnlocked();
+    }
+
+    bool EnsureGpuInitialized(IDXGISwapChain3* sc3) {
+        ID3D12Device* curDev = nullptr;
+        if (FAILED(sc3->GetDevice(__uuidof(ID3D12Device), reinterpret_cast<void**>(&curDev))) || !curDev)
+            return false;
+
+        if (dev_ != curDev) {
+            ReleaseGpuResourcesUnlocked();
+            dev_ = curDev; // transfer reference ownership
+            return false;  // queue will be captured on next ExecuteCommandLists
         }
-        if (!dev_) {
-            if (FAILED(sc3_->GetDevice(__uuidof(ID3D12Device), reinterpret_cast<void**>(&dev_)))) return false;
-        }
+        curDev->Release();
         if (!queue_) return false;
 
         DXGI_SWAP_CHAIN_DESC desc{};
-        if (FAILED(sc3_->GetDesc(&desc))) return false;
+        if (FAILED(sc3->GetDesc(&desc))) return false;
         backW_ = (std::max)(1, static_cast<int>(desc.BufferDesc.Width));
         backH_ = (std::max)(1, static_cast<int>(desc.BufferDesc.Height));
         backFmt_ = desc.BufferDesc.Format;
@@ -509,37 +586,30 @@ private:
             fenceEvent_ = CreateEventW(nullptr, FALSE, FALSE, nullptr);
         }
 
-        if (!rootSig_ && !CreatePipeline()) return false;
+        if (!EnsureRootSignature() || !EnsurePsoForFormat(backFmt_))
+            return false;
 
-        if (frames_.empty()) {
-            const UINT count = desc.BufferCount;
+        if (!rtvHeap_) {
             D3D12_DESCRIPTOR_HEAP_DESC hd{};
             hd.Type = D3D12_DESCRIPTOR_HEAP_TYPE_RTV;
-            hd.NumDescriptors = count;
+            hd.NumDescriptors = 1;
             if (FAILED(dev_->CreateDescriptorHeap(&hd, __uuidof(ID3D12DescriptorHeap), reinterpret_cast<void**>(&rtvHeap_)))) return false;
-
-            const UINT step = dev_->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_RTV);
-            D3D12_CPU_DESCRIPTOR_HANDLE handle = rtvHeap_->GetCPUDescriptorHandleForHeapStart();
-            frames_.resize(count);
-            for (UINT i = 0; i < count; ++i) {
-                sc3_->GetBuffer(i, __uuidof(ID3D12Resource), reinterpret_cast<void**>(&frames_[i].backbuffer));
-                dev_->CreateRenderTargetView(frames_[i].backbuffer, nullptr, handle);
-                frames_[i].rtv = handle;
-                handle.ptr += step;
-                dev_->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, __uuidof(ID3D12CommandAllocator), reinterpret_cast<void**>(&frames_[i].alloc));
-            }
-            if (!frames_[0].alloc || FAILED(dev_->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, frames_[0].alloc, nullptr, __uuidof(ID3D12GraphicsCommandList), reinterpret_cast<void**>(&cmdList_)))) {
-                return false;
-            }
+        }
+        if (!cmdAlloc_) {
+            if (FAILED(dev_->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, __uuidof(ID3D12CommandAllocator), reinterpret_cast<void**>(&cmdAlloc_)))) return false;
+        }
+        if (!cmdList_) {
+            if (FAILED(dev_->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, cmdAlloc_, nullptr, __uuidof(ID3D12GraphicsCommandList), reinterpret_cast<void**>(&cmdList_)))) return false;
             cmdList_->Close();
         }
         return EnsureCanvasTexture((std::min)(1920, backW_), (std::min)(1080, backH_));
     }
 
-    bool CreatePipeline() {
+    bool EnsureRootSignature() {
+        if (rootSig_) return true;
         using FnSerializeRoot = HRESULT(WINAPI*)(const D3D12_ROOT_SIGNATURE_DESC*, D3D_ROOT_SIGNATURE_VERSION, ID3DBlob**, ID3DBlob**);
         auto fnSer = reinterpret_cast<FnSerializeRoot>(GetProcAddress(modD3d12_, "D3D12SerializeRootSignature"));
-        if (!fnSer || !fnD3DCompile_) return false;
+        if (!fnSer) return false;
 
         D3D12_DESCRIPTOR_RANGE range{};
         range.RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SRV;
@@ -568,7 +638,13 @@ private:
         if (FAILED(hr) || !sigBlob) return false;
         hr = dev_->CreateRootSignature(0, sigBlob->GetBufferPointer(), sigBlob->GetBufferSize(), __uuidof(ID3D12RootSignature), reinterpret_cast<void**>(&rootSig_));
         sigBlob->Release();
-        if (FAILED(hr)) return false;
+        return SUCCEEDED(hr);
+    }
+
+    bool EnsurePsoForFormat(DXGI_FORMAT fmt) {
+        if (pso_ && psoFmt_ == fmt) return true;
+        if (pso_) { pso_->Release(); pso_ = nullptr; psoFmt_ = DXGI_FORMAT_UNKNOWN; }
+        if (!rootSig_ || !fnD3DCompile_) return false;
 
         static const char* kHlsl = R"(
             Texture2D tex0 : register(t0);
@@ -611,13 +687,17 @@ private:
         psoDesc.RasterizerState.CullMode = D3D12_CULL_MODE_NONE;
         psoDesc.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
         psoDesc.NumRenderTargets = 1;
-        psoDesc.RTVFormats[0] = backFmt_;
+        psoDesc.RTVFormats[0] = fmt;
         psoDesc.SampleDesc.Count = 1;
 
-        hr = dev_->CreateGraphicsPipelineState(&psoDesc, __uuidof(ID3D12PipelineState), reinterpret_cast<void**>(&pso_));
+        HRESULT hr = dev_->CreateGraphicsPipelineState(&psoDesc, __uuidof(ID3D12PipelineState), reinterpret_cast<void**>(&pso_));
         vs->Release();
         ps->Release();
-        return SUCCEEDED(hr);
+        if (SUCCEEDED(hr) && pso_) {
+            psoFmt_ = fmt;
+            return true;
+        }
+        return false;
     }
 
     bool EnsureCanvasTexture(int w, int h) {
@@ -672,7 +752,7 @@ private:
         return true;
     }
 
-    void ComposeCanvasFrame() {
+    bool ComposeCanvasFrame() {
         canvas_.Resize(texW_, texH_);
         uintptr_t base = 0;
         aob::ResolvedCoreRvas rvas{};
@@ -728,21 +808,37 @@ private:
             canvas_.DrawRectBorder(16, y, w, 24, ColorRgba{46, 160, 67, 255});
             canvas_.DrawText(25, y + 5, voice, ColorRgba{230, 255, 235, 255}, 2);
         }
+        bool customDrew = false;
         if (cb) {
-            cb(user, canvas_, backW_, backH_);
+            customDrew = cb(user, canvas_, backW_, backH_);
         }
+        return canvas_.IsDirty() || customDrew;
     }
 
     void OnPresent(IDXGISwapChain* sc) {
         std::lock_guard<std::mutex> lock(gpuMu_);
-        if (!EnsureGpuInitialized(sc)) return;
+        IDXGISwapChain3* rawSc3 = nullptr;
+        if (FAILED(sc->QueryInterface(__uuidof(IDXGISwapChain3), reinterpret_cast<void**>(&rawSc3))) || !rawSc3)
+            return;
+        ComPtrGuard<IDXGISwapChain3> sc3Guard(rawSc3);
 
-        UINT idx = sc3_->GetCurrentBackBufferIndex();
-        if (idx >= frames_.size()) return;
-        FrameCtx& f = frames_[idx];
-        if (!f.alloc || !f.backbuffer) return;
+        if (!EnsureGpuInitialized(rawSc3)) return;
 
-        ComposeCanvasFrame();
+        activelyCompositing_.store(true);
+        lastCompositeMs_.store(GetTickCount64());
+
+        if (!ComposeCanvasFrame()) {
+            return; // Nothing visible to overlay — skip backbuffer lock & GPU draw completely
+        }
+
+        const UINT idx = rawSc3->GetCurrentBackBufferIndex();
+        ID3D12Resource* rawBb = nullptr;
+        if (FAILED(rawSc3->GetBuffer(idx, __uuidof(ID3D12Resource), reinterpret_cast<void**>(&rawBb))) || !rawBb)
+            return;
+        ComPtrGuard<ID3D12Resource> bbGuard(rawBb);
+
+        D3D12_CPU_DESCRIPTOR_HANDLE rtvHandle = rtvHeap_->GetCPUDescriptorHandleForHeapStart();
+        dev_->CreateRenderTargetView(rawBb, nullptr, rtvHandle);
 
         // Upload RGBA canvas bytes into upload heap
         const UINT rowBytes = UINT(texW_) * 4U;
@@ -756,14 +852,14 @@ private:
         uploadBuf_->Unmap(0, nullptr);
 
         WaitForGpu();
-        f.alloc->Reset();
-        cmdList_->Reset(f.alloc, pso_);
+        cmdAlloc_->Reset();
+        cmdList_->Reset(cmdAlloc_, pso_);
 
         D3D12_RESOURCE_BARRIER copyTo[2]{};
         copyTo[0].Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
         copyTo[0].Transition = {tex_, D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_COPY_DEST};
         copyTo[1].Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
-        copyTo[1].Transition = {f.backbuffer, D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES, D3D12_RESOURCE_STATE_PRESENT, D3D12_RESOURCE_STATE_RENDER_TARGET};
+        copyTo[1].Transition = {rawBb, D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES, D3D12_RESOURCE_STATE_PRESENT, D3D12_RESOURCE_STATE_RENDER_TARGET};
         cmdList_->ResourceBarrier(2, copyTo);
 
         D3D12_TEXTURE_COPY_LOCATION dstLoc{tex_, D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX, 0};
@@ -782,7 +878,7 @@ private:
         D3D12_RECT scissor{0, 0, backW_, backH_};
         cmdList_->RSSetViewports(1, &vp);
         cmdList_->RSSetScissorRects(1, &scissor);
-        cmdList_->OMSetRenderTargets(1, &f.rtv, FALSE, nullptr);
+        cmdList_->OMSetRenderTargets(1, &rtvHandle, FALSE, nullptr);
         cmdList_->SetGraphicsRootSignature(rootSig_);
         cmdList_->SetDescriptorHeaps(1, &srvHeap_);
         cmdList_->SetGraphicsRootDescriptorTable(0, srvHeap_->GetGPUDescriptorHandleForHeapStart());
@@ -791,14 +887,13 @@ private:
 
         D3D12_RESOURCE_BARRIER toPresent{};
         toPresent.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
-        toPresent.Transition = {f.backbuffer, D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES, D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_PRESENT};
+        toPresent.Transition = {rawBb, D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES, D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_PRESENT};
         cmdList_->ResourceBarrier(1, &toPresent);
         cmdList_->Close();
 
         ID3D12CommandList* lists[] = {cmdList_};
         origExecCmdLists_(queue_, 1, lists);
-        activelyCompositing_.store(true);
-        lastCompositeMs_.store(GetTickCount64());
+        WaitForGpu();
     }
 };
 

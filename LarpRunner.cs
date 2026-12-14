@@ -222,8 +222,9 @@ public sealed class LarpRunner : IDisposable
         }
         if (!string.IsNullOrWhiteSpace(config.ResolutionOverride))
             info.Environment["LARP_RESOLUTION"] = config.ResolutionOverride.Trim();
-        if (string.Equals(config.DisplayMode, "borderless", StringComparison.OrdinalIgnoreCase))
-            info.Environment["LARP_DISPLAY_MODE"] = "borderless";
+        info.Environment["LARP_DISPLAY_MODE"] = string.Equals(config.DisplayMode, "windowed", StringComparison.OrdinalIgnoreCase)
+            ? "windowed"
+            : "borderless";
         if (config.MfgUnlocker)
         {
             string mfgDll = Path.Combine(exeDir, "mfg", "MFGUnlocker.dll");

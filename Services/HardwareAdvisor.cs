@@ -32,6 +32,8 @@ public sealed record DxgiDisplayInfo(
 
 public sealed record HardwarePreset(string NameKey, string ConsoleMode, string StreamBudget, int FrameRate);
 
+public readonly record struct WindowPlacementRect(int X, int Y, int Width, int Height);
+
 /// <summary>
 /// Direct DXGI 1.6 COM P/Invoke inspector for GPU VRAM, per-display HDR peak luminance
 /// (<c>IDXGIOutput6</c>), VRAM launch presets, and target-monitor window placement.
@@ -40,9 +42,16 @@ public static class HardwareAdvisor
 {
     private const uint DxgiAdapterFlagSoftware = 2;
     private const int DxgiColorSpaceRgbFullG2084 = 12;
-    private const uint SwpNosize = 0x0001;
     private const uint SwpNozorder = 0x0004;
     private const uint SwpNoactivate = 0x0010;
+    private const uint SwpFrameChanged = 0x0020;
+    private const uint GwOwner = 4;
+    private const int GwlStyle = -16;
+    private const int GwlExStyle = -20;
+    private const long WsCaption = 0x00C00000L;
+    private const long WsExToolWindow = 0x00000080L;
+    private const long WsExLayered = 0x00080000L;
+    private const uint MonitorDefaultToNearest = 2;
 
     public static (GpuInfo? PrimaryGpu, IReadOnlyList<DxgiDisplayInfo> Displays) DetectHardware()
     {
@@ -100,23 +109,101 @@ public static class HardwareAdvisor
         return new HardwarePreset("str.settings.preset_vram_high", "series-x", "default", 60);
     }
 
-    public static bool MoveProcessWindowToDisplay(int pid, DxgiDisplayInfo display)
+    public static WindowPlacementRect ComputeWindowPlacement(
+        DxgiDisplayInfo display,
+        int workLeft,
+        int workTop,
+        int workWidth,
+        int workHeight,
+        int currentWidth,
+        int currentHeight,
+        bool borderlessOrFullscreen)
+    {
+        if (borderlessOrFullscreen)
+        {
+            return new WindowPlacementRect(display.Left, display.Top, Math.Max(320, display.Width), Math.Max(240, display.Height));
+        }
+
+        int safeWorkW = workWidth > 0 ? workWidth : Math.Max(320, display.Width);
+        int safeWorkH = workHeight > 0 ? workHeight : Math.Max(240, display.Height);
+        int w = currentWidth > 0 ? currentWidth : safeWorkW;
+        int h = currentHeight > 0 ? currentHeight : safeWorkH;
+
+        if (w > safeWorkW || h > safeWorkH)
+        {
+            double scale = Math.Min((double)safeWorkW / w, (double)safeWorkH / h);
+            w = Math.Max(320, (int)Math.Floor(w * scale));
+            h = Math.Max(240, (int)Math.Floor(h * scale));
+        }
+
+        int x = workLeft + Math.Max(0, (safeWorkW - w) / 2);
+        int y = workTop + Math.Max(0, (safeWorkH - h) / 2);
+        return new WindowPlacementRect(x, y, Math.Max(320, w), Math.Max(240, h));
+    }
+
+    public static bool MoveProcessWindowToDisplay(int pid, DxgiDisplayInfo display, string? displayMode = null)
     {
         if (pid <= 0)
             return false;
 
-        bool moved = false;
+        IntPtr bestHwnd = IntPtr.Zero;
+        long bestArea = 0;
+        int curW = 0, curH = 0;
+
         EnumWindows((hWnd, _) =>
         {
             GetWindowThreadProcessId(hWnd, out uint winPid);
-            if (winPid != (uint)pid || !IsWindowVisible(hWnd))
+            if (winPid != (uint)pid || !IsWindowVisible(hWnd) || GetWindow(hWnd, GwOwner) != IntPtr.Zero)
                 return true;
 
-            if (SetWindowPos(hWnd, IntPtr.Zero, display.Left + 40, display.Top + 40, 0, 0, SwpNosize | SwpNozorder | SwpNoactivate))
-                moved = true;
-            return !moved;
+            long exStyle = GetWindowLongPtr(hWnd, GwlExStyle).ToInt64();
+            if ((exStyle & (WsExToolWindow | WsExLayered)) != 0)
+                return true;
+
+            if (!GetWindowRect(hWnd, out Rect r))
+                return true;
+
+            int w = r.Right - r.Left;
+            int h = r.Bottom - r.Top;
+            if (w < 320 || h < 240)
+                return true;
+
+            long area = (long)w * h;
+            if (area > bestArea)
+            {
+                bestArea = area;
+                bestHwnd = hWnd;
+                curW = w;
+                curH = h;
+            }
+            return true;
         }, IntPtr.Zero);
-        return moved;
+
+        if (bestHwnd == IntPtr.Zero)
+            return false;
+
+        long style = GetWindowLongPtr(bestHwnd, GwlStyle).ToInt64();
+        bool isBorderlessWindow =
+            string.Equals(displayMode, "borderless", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(displayMode, "fullscreen", StringComparison.OrdinalIgnoreCase)
+            || (style & WsCaption) == 0;
+
+        int workLeft = display.Left, workTop = display.Top, workW = display.Width, workH = display.Height;
+        IntPtr hMon = MonitorFromPoint(new Win32Point { X = display.Left + 16, Y = display.Top + 16 }, MonitorDefaultToNearest);
+        if (hMon != IntPtr.Zero)
+        {
+            var mi = new MonitorInfoEx { CbSize = Marshal.SizeOf<MonitorInfoEx>() };
+            if (GetMonitorInfoW(hMon, ref mi))
+            {
+                workLeft = mi.Work.Left;
+                workTop = mi.Work.Top;
+                workW = mi.Work.Right - mi.Work.Left;
+                workH = mi.Work.Bottom - mi.Work.Top;
+            }
+        }
+
+        WindowPlacementRect target = ComputeWindowPlacement(display, workLeft, workTop, workW, workH, curW, curH, isBorderlessWindow);
+        return SetWindowPos(bestHwnd, IntPtr.Zero, target.X, target.Y, target.Width, target.Height, SwpNozorder | SwpNoactivate | SwpFrameChanged);
     }
 
     private static void EnumOutputsForAdapter(
@@ -170,6 +257,35 @@ public static class HardwareAdvisor
 
     [DllImport("user32.dll")]
     private static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int x, int y, int cx, int cy, uint flags);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetWindow(IntPtr hWnd, uint uCmd);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetWindowLongPtr(IntPtr hWnd, int nIndex);
+
+    [DllImport("user32.dll")]
+    private static extern bool GetWindowRect(IntPtr hWnd, out Rect lpRect);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr MonitorFromPoint(Win32Point pt, uint dwFlags);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern bool GetMonitorInfoW(IntPtr hMonitor, ref MonitorInfoEx lpmi);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct Win32Point { public int X, Y; }
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct MonitorInfoEx
+    {
+        public int CbSize;
+        public Rect Monitor;
+        public Rect Work;
+        public uint Flags;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)]
+        public string DeviceName;
+    }
 
     [ComImport, Guid("770aae78-f26f-4dba-a829-253c83d1b387"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
     private interface IDXGIFactory1

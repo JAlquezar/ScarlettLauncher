@@ -1584,4 +1584,63 @@ public sealed class LauncherCoreTests
             if (Directory.Exists(tmp)) Directory.Delete(tmp, recursive: true);
         }
     }
+
+    [Fact]
+    public void HardwareAdvisor_ComputeWindowPlacement_HandlesBorderlessAndClampsOversizedWindowed()
+    {
+        var display2 = new DxgiDisplayInfo(@"\\.\DISPLAY2", 2560, 173, 1920, 1080, 60, false, false, 0, 0);
+
+        // Borderless fills target monitor cleanly with zero +40 offset or clipping
+        WindowPlacementRect borderless = HardwareAdvisor.ComputeWindowPlacement(
+            display2, workLeft: 2560, workTop: 173, workWidth: 1920, workHeight: 1040,
+            currentWidth: 2560, currentHeight: 1440, borderlessOrFullscreen: true);
+        Assert.Equal(new WindowPlacementRect(2560, 173, 1920, 1080), borderless);
+
+        // Oversized 2472x1361 window moving onto 1920x1040 work area scales down and centers cleanly
+        WindowPlacementRect windowed = HardwareAdvisor.ComputeWindowPlacement(
+            display2, workLeft: 2560, workTop: 173, workWidth: 1920, workHeight: 1040,
+            currentWidth: 2472, currentHeight: 1361, borderlessOrFullscreen: false);
+        Assert.True(windowed.Width <= 1920);
+        Assert.True(windowed.Height <= 1040);
+        Assert.InRange(windowed.X, 2560, 2560 + 1920 - windowed.Width);
+        Assert.InRange(windowed.Y, 173, 173 + 1040 - windowed.Height);
+    }
+
+    [Fact]
+    public void LarpRunner_BuildStartInfo_SetsLarpDisplayModeForWindowedAndBorderless()
+    {
+        string tmp = Path.Combine(Path.GetTempPath(), $"scarlett-dispmode-{Guid.NewGuid():N}");
+        string runnerRoot = Path.Combine(tmp, "Vodka");
+        string gameDir = Path.Combine(tmp, "Game");
+        Directory.CreateDirectory(runnerRoot);
+        Directory.CreateDirectory(gameDir);
+        try
+        {
+            string vodkaExe = Path.Combine(runnerRoot, "vodka.exe");
+            string gameExe = Path.Combine(gameDir, "game_scarlett_master.exe");
+            File.WriteAllBytes(vodkaExe, [1, 2]);
+            File.WriteAllBytes(gameExe, [1, 2]);
+
+            var runner = new RunnerProfile
+            {
+                Id = "vodka-nvidia",
+                Name = "VODKA",
+                Subfolder = "Vodka",
+                ExeRelativePath = "vodka.exe",
+                LaunchKind = "larp",
+            };
+
+            var cfgWindowed = new AppConfig { RunnerDir = tmp, GameDir = gameDir, DisplayMode = "windowed" };
+            var psiWin = LarpRunner.BuildStartInfo(cfgWindowed, runner, gameExe);
+            Assert.Equal("windowed", psiWin.Environment["LARP_DISPLAY_MODE"]);
+
+            var cfgBorderless = new AppConfig { RunnerDir = tmp, GameDir = gameDir, DisplayMode = "borderless" };
+            var psiBdr = LarpRunner.BuildStartInfo(cfgBorderless, runner, gameExe);
+            Assert.Equal("borderless", psiBdr.Environment["LARP_DISPLAY_MODE"]);
+        }
+        finally
+        {
+            if (Directory.Exists(tmp)) Directory.Delete(tmp, recursive: true);
+        }
+    }
 }

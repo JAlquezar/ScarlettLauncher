@@ -114,7 +114,7 @@ public partial class MainWindow
         {
             DxgiDisplayInfo? target = _dxgiDisplays.FirstOrDefault(d =>
                 d.DeviceName.Equals(_config.TargetMonitorDevice, StringComparison.OrdinalIgnoreCase));
-            if (target is not null && HardwareAdvisor.MoveProcessWindowToDisplay(pid.Value, target))
+            if (target is not null && HardwareAdvisor.MoveProcessWindowToDisplay(pid.Value, target, _config.DisplayMode))
                 _windowMovedThisSession = true;
         }
 

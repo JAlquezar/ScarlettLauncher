@@ -1677,9 +1677,9 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
             std::lock_guard<std::mutex> lock(g_stateMutex);
             srvName = g_cachedServerName;
         }
-        std::string connectedPrefix = scarlett::i18n::Tr("ScarlettNet v2.26.2 connected", "ScarlettNet v2.26.2 conectado");
+        std::string connectedPrefix = scarlett::i18n::Tr("ScarlettNet v2.26.3 connected", "ScarlettNet v2.26.3 conectado");
         g_nametagOverlay.ShowToast(
-            srvName.empty() ? connectedPrefix : ("ScarlettNet v2.26.2 -> " + srvName),
+            srvName.empty() ? connectedPrefix : ("ScarlettNet v2.26.3 -> " + srvName),
             4500);
         g_nametagOverlay.PushEvent(
             scarlett::ui::EventKind::Info,
@@ -3605,13 +3605,14 @@ DWORD WINAPI WorkerThread(LPVOID) {
     g_inGameBrowser.SetModDir(modDir);
     g_nuiHost.InitializeRuntime(nullptr, modDir + L"\\nui_cache");
     g_d3d12Overlay.SetCustomRenderer([](void*, scarlett::d3d12::OverlayCanvas& c, int, int) {
-        g_nametagOverlay.CompositeOntoRgba(c.MutableData(), c.Width(), c.Height());
+        const bool hud = g_nametagOverlay.CompositeOntoRgba(c.MutableData(), c.Width(), c.Height());
         g_inGameBrowser.RenderToCanvas(c);
         g_nuiHost.RenderFallbackToCanvas(c, GetTickCount64());
+        return hud || c.IsDirty();
     }, nullptr);
     g_d3d12Overlay.Install();
     g_voiceEngine.Start();
-    LogLine(modDir, "ScarlettNet.asi v2.26.2 loaded (Layer 1-5 D3D12 + grcViewport + NUI + libopus 48kHz + SNET2 + AmbientFix)");
+    LogLine(modDir, "ScarlettNet.asi v2.26.3 loaded (Layer 1-5 D3D12 + grcViewport + NUI + libopus 48kHz + SNET2 + AmbientFix)");
     g_scriptHost.TryLoadRuntime(modDir);
     {
         std::string selfCheckDetail;
@@ -4144,7 +4145,7 @@ DWORD WINAPI WorkerThread(LPVOID) {
     g_remotePeers.SetAmbientBridge(nullptr, nullptr);
     g_remotePeers.SetGameBackend(nullptr);
     g_backend.Shutdown();
-    LogLine(modDir, "ScarlettNet.asi v2.26.2 unloaded cleanly.");
+    LogLine(modDir, "ScarlettNet.asi v2.26.3 unloaded cleanly.");
     return 0;
 }
 
