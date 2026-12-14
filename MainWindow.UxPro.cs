@@ -16,6 +16,8 @@ public partial class MainWindow
         {
             if (ChkStreamerPrivacyMode is not null)
                 ChkStreamerPrivacyMode.IsChecked = _config.StreamerPrivacyMode;
+            if (ChkAnonymousTelemetry is not null)
+                ChkAnonymousTelemetry.IsChecked = _config.EnableAnonymousTelemetry;
 
             if (TxtDirectIp is not null && !string.IsNullOrWhiteSpace(_config.CoopRelayAddress) && _config.StreamerPrivacyMode)
                 TxtDirectIp.Text = StreamerPrivacyService.MaskServerAddress(_config.CoopRelayAddress, true);
@@ -36,6 +38,44 @@ public partial class MainWindow
             ConfigStore.Save(_config);
             RefreshLastServerCard();
             SetStatus(I18n.T(_config.StreamerPrivacyMode ? "str.ux.streamer_mode_on" : "str.ux.streamer_mode_off"));
+        }
+    }
+
+    private void OnAnonymousTelemetryChanged(object sender, RoutedEventArgs e)
+    {
+        if (_suppressUxProEvents) return;
+        bool next = ChkAnonymousTelemetry?.IsChecked == true;
+        if (_config.EnableAnonymousTelemetry != next)
+        {
+            _config.EnableAnonymousTelemetry = next;
+            ConfigStore.Save(_config);
+            SetStatus(I18n.T(next ? "str.ux.telemetry_on" : "str.ux.telemetry_off"));
+        }
+    }
+
+    private async void OnScanLanServers(object sender, RoutedEventArgs e)
+    {
+        if (BtnScanLan is not null) BtnScanLan.IsEnabled = false;
+        try
+        {
+            using var cts = new CancellationTokenSource(TimeSpan.FromMilliseconds(1500));
+            IReadOnlyList<ServerEndpoint> found = await LanDiscoveryClient.DiscoverAsync(ct: cts.Token);
+            if (found.Count == 0)
+            {
+                SetStatus(I18n.T("str.ux.lan_none"));
+                return;
+            }
+            List<ServerEndpoint> merged = _masterServers
+                .Where(s => !string.Equals(s.ProviderKind, "scarlett-lan", StringComparison.OrdinalIgnoreCase))
+                .ToList();
+            merged.InsertRange(0, found);
+            _masterServers = merged;
+            RenderServerCards();
+            SetStatus(I18n.F("str.ux.lan_found_fmt", found.Count));
+        }
+        finally
+        {
+            if (BtnScanLan is not null) BtnScanLan.IsEnabled = true;
         }
     }
 

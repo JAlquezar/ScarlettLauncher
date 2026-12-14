@@ -466,6 +466,12 @@
     "str.ux.streamer_toggle": "Streamer Privacy Mode (mask IPs, URLs & room codes)",
     "str.ux.btn_crash_bundle": "Export redacted crash bundle (.zip)",
     "str.ux.btn_identity_backup": "Backup Ed25519 identity",
-    "str.ux.btn_identity_restore": "Restore Ed25519 identity"
+    "str.ux.btn_identity_restore": "Restore Ed25519 identity",
+    "str.ux.telemetry_toggle": "Share anonymous FPS & crash telemetry per Port + GPU (opt-in)",
+    "str.ux.telemetry_on": "Anonymous Port + GPU telemetry enabled (opt-in).",
+    "str.ux.telemetry_off": "Anonymous telemetry disabled.",
+    "str.ux.btn_scan_lan": "Scan LAN servers (UDP)",
+    "str.ux.lan_found_fmt": "{0} LAN server(s) discovered.",
+    "str.ux.lan_none": "No Scarlett servers responded on local LAN."
   }
 }

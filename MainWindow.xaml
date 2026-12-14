@@ -1753,16 +1753,21 @@
                             <Border Style="{StaticResource Card}" Margin="0,0,0,12">
                                 <StackPanel>
                                     <TextBlock Text="{DynamicResource str.ux.card_title}" Style="{StaticResource Small}" Foreground="#5C6675" Margin="0,0,0,8" />
-                                    <CheckBox x:Name="ChkStreamerPrivacyMode" Margin="0,0,0,10"
+                                    <CheckBox x:Name="ChkStreamerPrivacyMode" Margin="0,0,0,8"
                                               Content="{DynamicResource str.ux.streamer_toggle}"
                                               Checked="OnStreamerPrivacyChanged" Unchecked="OnStreamerPrivacyChanged" />
+                                    <CheckBox x:Name="ChkAnonymousTelemetry" Margin="0,0,0,10"
+                                              Content="{DynamicResource str.ux.telemetry_toggle}"
+                                              Checked="OnAnonymousTelemetryChanged" Unchecked="OnAnonymousTelemetryChanged" />
                                     <WrapPanel>
                                         <Button x:Name="BtnExportCrashBundle" Content="{DynamicResource str.ux.btn_crash_bundle}"
                                                 Style="{StaticResource Btn}" Margin="0,0,8,6" Click="OnExportCrashBundle" />
                                         <Button x:Name="BtnBackupIdentity" Content="{DynamicResource str.ux.btn_identity_backup}"
                                                 Style="{StaticResource Btn}" Margin="0,0,8,6" Click="OnBackupIdentityKey" />
                                         <Button x:Name="BtnRestoreIdentity" Content="{DynamicResource str.ux.btn_identity_restore}"
-                                                Style="{StaticResource Btn}" Margin="0,0,0,6" Click="OnRestoreIdentityKey" />
+                                                Style="{StaticResource Btn}" Margin="0,0,8,6" Click="OnRestoreIdentityKey" />
+                                        <Button x:Name="BtnScanLan" Content="{DynamicResource str.ux.btn_scan_lan}"
+                                                Style="{StaticResource Btn}" Margin="0,0,0,6" Click="OnScanLanServers" />
                                     </WrapPanel>
                                 </StackPanel>
                             </Border>

@@ -5,7 +5,7 @@ Desktop launcher for Windows that installs, updates, and launches open-source co
 - **Platform:** Windows 10 / 11 x64
 - **Stack:** .NET 8 (`net8.0-windows`), WPF, zero external NuGet packages
 - **License:** **Apache-2.0** (see [`LICENSE`](LICENSE) and [`NOTICE.md`](NOTICE.md) for required attribution on forks and derivative works)
-- **Version:** `2.4.0` (with `ScarlettNet.asi v2.26.0` + `scarlett_script.dll` + `scarlett_opus.dll`, RFC 8032 Ed25519 signed delta updates, `scarlett://` deep links, redacted crash bundle & Streamer Privacy Mode)
+- **Version:** `2.4.1` (with `ScarlettNet.asi v2.26.0` + `scarlett_script.dll` + `scarlett_opus.dll`, RFC 8032 Ed25519 signed delta updates, `scarlett://` deep links, redacted crash bundle, Streamer Privacy, LAN UDP discovery & `ScarlettBackend v0.4.0` Hub integration)
 
 ---
 

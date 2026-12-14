@@ -466,6 +466,12 @@
     "str.ux.streamer_toggle": "Modo Streamer (ocultar IPs, URLs y códigos de sala)",
     "str.ux.btn_crash_bundle": "Exportar paquete diagnóstico redactado (.zip)",
     "str.ux.btn_identity_backup": "Respaldar identidad Ed25519",
-    "str.ux.btn_identity_restore": "Restaurar identidad Ed25519"
+    "str.ux.btn_identity_restore": "Restaurar identidad Ed25519",
+    "str.ux.telemetry_toggle": "Compartir telemetría anónima de FPS y crashes por Port + GPU (opcional)",
+    "str.ux.telemetry_on": "Telemetría anónima Port + GPU activada.",
+    "str.ux.telemetry_off": "Telemetría anónima desactivada.",
+    "str.ux.btn_scan_lan": "Buscar servidores LAN (UDP)",
+    "str.ux.lan_found_fmt": "{0} servidor(es) LAN detectado(s).",
+    "str.ux.lan_none": "No respondió ningún servidor Scarlett en la red LAN."
   }
 }
