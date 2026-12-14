@@ -85,7 +85,7 @@ public:
         outState.bodyHp = static_cast<int32_t>(abi::GetVehicleBodyHealth(gameBase_, veh));
 
         uint8_t tyres = 0;
-        for (int32_t w = 0; w < 6; ++w) {
+        for (int32_t w = 0; w < 8; ++w) {
             if (abi::IsVehicleTyreBurst(gameBase_, veh, w, false)) {
                 tyres |= static_cast<uint8_t>(1u << w);
             }
@@ -156,7 +156,7 @@ public:
             applied.bodyHp = target.bodyHp;
         }
         if (applied.tyreMask != target.tyreMask) {
-            for (int32_t w = 0; w < 6; ++w) {
+            for (int32_t w = 0; w < 8; ++w) {
                 uint8_t bit = static_cast<uint8_t>(1u << w);
                 bool wantB = (target.tyreMask & bit) != 0;
                 bool hadB = (applied.tyreMask & bit) != 0;

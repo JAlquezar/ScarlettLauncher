@@ -5,16 +5,32 @@
 #include "GameAbi.h"
 #include "GameBackend.h"
 #include "RemotePeerTypes.h"
+#include "SyncTraceLog.h"
 
 #include <cmath>
+#include <cstdio>
 #include <cstring>
+#include <string>
+#include <vector>
 
 namespace scarlett::peers::detail {
+
+inline uint8_t ReadActualTyreMask(uintptr_t base, scarlett::abi::NativeHandle veh) {
+    if (!base || !veh.IsValid()) return 0;
+    uint8_t mask = 0;
+    for (int32_t w = 0; w < 8; ++w) {
+        if (scarlett::abi::IsVehicleTyreBurst(base, veh, w, false)) {
+            mask |= static_cast<uint8_t>(1u << w);
+        }
+    }
+    return mask;
+}
 
 inline void ApplyRemoteVehicleDamageUnlocked(
     uintptr_t base,
     RemotePeer& peer,
-    scarlett::backend::IGameBackend* backend) {
+    scarlett::backend::IGameBackend* backend,
+    std::vector<std::string>* outLogs = nullptr) {
     if (!peer.hasVehDamage || !peer.vehicle.IsValid()) return;
 
     scarlett::backend::VehicleVisualDamageState target{};
@@ -33,12 +49,36 @@ inline void ApplyRemoteVehicleDamageUnlocked(
     applied.winMask = peer.appliedWinMask;
     std::memcpy(applied.deformZones, peer.appliedDeformZones, sizeof(applied.deformZones));
 
+    const bool wantsReset =
+        (target.engHp >= 990 && target.bodyHp >= 990 &&
+         target.tyreMask == 0 && target.doorMask == 0 && target.winMask == 0 &&
+         (applied.engHp < 900 || applied.tyreMask != 0 || applied.doorMask != 0 || applied.winMask != 0 ||
+          applied.deformZones[3] > 20 || applied.deformZones[4] > 20));
+    const bool maskOrResetChanged =
+        wantsReset ||
+        (applied.tyreMask != target.tyreMask) ||
+        (applied.doorMask != target.doorMask) ||
+        (applied.winMask != target.winMask);
+    const bool pendingChange =
+        maskOrResetChanged ||
+        (std::abs(applied.engHp - target.engHp) > 25) ||
+        (std::abs(applied.bodyHp - target.bodyHp) > 25) ||
+        (std::abs(int(target.deformZones[3]) - int(applied.deformZones[3])) > 12) ||
+        (std::abs(int(target.deformZones[4]) - int(applied.deformZones[4])) > 12) ||
+        (std::abs(int(target.deformZones[5]) - int(applied.deformZones[5])) > 12);
+    if (!pendingChange) return;
+
+    // RAGE 9 ignores SetVehicleTyreBurst / DoorBroken / SmashWindow / PartGroupDamage while
+    // SetEntityInvincible(true) is active; temporarily drop invincibility for damage mutation.
+    if (peer.appliedVehInvincible) {
+        scarlett::abi::SetEntityInvincible(base, peer.vehicle, false);
+        scarlett::abi::SetEntityCanBeDamaged(base, peer.vehicle, true);
+    }
+
     if (backend != nullptr) {
         backend->ApplyVehicleVisualDamageIncremental(peer.vehicle, target, applied);
     } else {
-        if (target.engHp >= 990 && target.bodyHp >= 990 &&
-            target.tyreMask == 0 && target.doorMask == 0 && target.winMask == 0 &&
-            (applied.engHp < 900 || applied.tyreMask != 0 || applied.doorMask != 0 || applied.winMask != 0)) {
+        if (wantsReset) {
             scarlett::abi::SetVehicleFixed(base, peer.vehicle);
             scarlett::abi::ClearVehicleDamage(base, peer.vehicle);
             applied = scarlett::backend::VehicleVisualDamageState{};
@@ -52,7 +92,7 @@ inline void ApplyRemoteVehicleDamageUnlocked(
                 applied.bodyHp = target.bodyHp;
             }
             if (applied.tyreMask != target.tyreMask) {
-                for (int32_t w = 0; w < 6; ++w) {
+                for (int32_t w = 0; w < 8; ++w) {
                     uint8_t bit = static_cast<uint8_t>(1u << w);
                     bool wantB = (target.tyreMask & bit) != 0;
                     bool hadB = (applied.tyreMask & bit) != 0;
@@ -82,19 +122,60 @@ inline void ApplyRemoteVehicleDamageUnlocked(
         }
     }
 
+    if (peer.appliedVehInvincible) {
+        scarlett::abi::SetEntityInvincible(base, peer.vehicle, true);
+    }
+
     peer.appliedEngHp = applied.engHp;
     peer.appliedBodyHp = applied.bodyHp;
     peer.appliedTyreMask = applied.tyreMask;
     peer.appliedDoorMask = applied.doorMask;
     peer.appliedWinMask = applied.winMask;
     std::memcpy(peer.appliedDeformZones, applied.deformZones, sizeof(peer.appliedDeformZones));
+
+    if (maskOrResetChanged) {
+        uint8_t actualTyres = ReadActualTyreMask(base, peer.vehicle);
+        char logBuf[224];
+        std::snprintf(
+            logBuf,
+            sizeof(logBuf),
+            "[veh-dmg-apply] peer=%s netId=0x%08X eng=%d body=%d wantTyres=0x%02X actualTyres=0x%02X doors=0x%02X wins=0x%02X invinc=%d",
+            peer.displayName.c_str(),
+            peer.vehNetId,
+            target.engHp,
+            target.bodyHp,
+            static_cast<unsigned int>(target.tyreMask),
+            static_cast<unsigned int>(actualTyres),
+            static_cast<unsigned int>(target.doorMask),
+            static_cast<unsigned int>(target.winMask),
+            peer.appliedVehInvincible ? 1 : 0);
+        if (outLogs != nullptr) {
+            outLogs->push_back(logBuf);
+        }
+        char extraBuf[160];
+        std::snprintf(
+            extraBuf,
+            sizeof(extraBuf),
+            "eng=%d body=%d wantT=0x%02X actT=0x%02X d=0x%02X w=0x%02X inv=%d",
+            target.engHp,
+            target.bodyHp,
+            static_cast<unsigned int>(target.tyreMask),
+            static_cast<unsigned int>(actualTyres),
+            static_cast<unsigned int>(target.doorMask),
+            static_cast<unsigned int>(target.winMask),
+            peer.appliedVehInvincible ? 1 : 0);
+        scarlett::trace::GlobalSyncTrace().Emit(
+            "veh_dmg", "apply", peer.id, peer.vehModel, peer.vehNetId,
+            peer.targetX, peer.targetY, peer.targetZ, extraBuf);
+    }
 }
 
 inline void AuditRemoteVehicleHealthUnlocked(
     uintptr_t base,
     RemotePeer& peer,
     ULONGLONG nowMs,
-    scarlett::backend::IGameBackend* backend) {
+    scarlett::backend::IGameBackend* backend,
+    std::vector<std::string>* outLogs = nullptr) {
     if (peer.vehicleIsShared || peer.seat != 0 || !peer.vehicle.IsValid()) return;
     if (scarlett::abi::ElapsedMs(nowMs, peer.lastVehDmgAuditMs) < 500ULL) return;
     peer.lastVehDmgAuditMs = nowMs;
@@ -104,6 +185,10 @@ inline void AuditRemoteVehicleHealthUnlocked(
     int32_t expEng = peer.hasVehDamage ? peer.dmgEngHp : 1000;
     int32_t expBody = peer.hasVehDamage ? peer.dmgBodyHp : 1000;
     if ((expEng >= 850 && expBody >= 850) && (curEng < 750.0f || curBody < 750.0f)) {
+        if (peer.appliedVehInvincible) {
+            scarlett::abi::SetEntityInvincible(base, peer.vehicle, false);
+            scarlett::abi::SetEntityCanBeDamaged(base, peer.vehicle, true);
+        }
         if (backend != nullptr) {
             scarlett::backend::VehicleVisualDamageState resetApplied{};
             backend->ResetVehicleVisualDamage(peer.vehicle, resetApplied);
@@ -122,16 +207,94 @@ inline void AuditRemoteVehicleHealthUnlocked(
         if (expBody < 990) {
             scarlett::abi::SetVehicleBodyHealth(base, peer.vehicle, static_cast<float>(expBody));
         }
-        for (int32_t w = 0; w < 6; ++w) {
+        for (int32_t w = 0; w < 8; ++w) {
             if ((peer.dmgTyreMask & (1u << w)) != 0) {
                 scarlett::abi::SetVehicleTyreBurst(base, peer.vehicle, w, true, 1000.0f);
             }
         }
+        for (int32_t d = 0; d < 6; ++d) {
+            if ((peer.dmgDoorMask & (1u << d)) != 0) {
+                scarlett::abi::SetVehicleDoorBroken(base, peer.vehicle, d, false);
+            }
+        }
+        for (int32_t wi = 0; wi < 6; ++wi) {
+            if ((peer.dmgWinMask & (1u << wi)) != 0) {
+                scarlett::abi::SmashVehicleWindow(base, peer.vehicle, wi);
+            }
+        }
+        if (peer.appliedVehInvincible) {
+            scarlett::abi::SetEntityInvincible(base, peer.vehicle, true);
+        }
         peer.appliedEngHp = expEng;
         peer.appliedBodyHp = expBody;
+        peer.appliedTyreMask = peer.dmgTyreMask;
+        peer.appliedDoorMask = peer.dmgDoorMask;
+        peer.appliedWinMask = peer.dmgWinMask;
     } else if (peer.hasVehDamage && std::fabs(curEng - static_cast<float>(expEng)) > 80.0f) {
+        if (peer.appliedVehInvincible) {
+            scarlett::abi::SetEntityInvincible(base, peer.vehicle, false);
+            scarlett::abi::SetEntityCanBeDamaged(base, peer.vehicle, true);
+        }
         scarlett::abi::SetVehicleEngineHealth(base, peer.vehicle, static_cast<float>(expEng));
+        if (peer.appliedVehInvincible) {
+            scarlett::abi::SetEntityInvincible(base, peer.vehicle, true);
+        }
         peer.appliedEngHp = expEng;
+    }
+
+    if (peer.hasVehDamage) {
+        uint8_t actualTyres = ReadActualTyreMask(base, peer.vehicle);
+        if (actualTyres != peer.dmgTyreMask) {
+            if (peer.appliedVehInvincible) {
+                scarlett::abi::SetEntityInvincible(base, peer.vehicle, false);
+                scarlett::abi::SetEntityCanBeDamaged(base, peer.vehicle, true);
+            }
+            for (int32_t w = 0; w < 8; ++w) {
+                uint8_t bit = static_cast<uint8_t>(1u << w);
+                bool wantB = (peer.dmgTyreMask & bit) != 0;
+                bool hasB = (actualTyres & bit) != 0;
+                if (wantB && !hasB) {
+                    scarlett::abi::SetVehicleTyreBurst(base, peer.vehicle, w, true, 1000.0f);
+                } else if (!wantB && hasB) {
+                    scarlett::abi::SetVehicleTyreFixed(base, peer.vehicle, w);
+                }
+            }
+            if (peer.appliedVehInvincible) {
+                scarlett::abi::SetEntityInvincible(base, peer.vehicle, true);
+            }
+            uint8_t afterTyres = ReadActualTyreMask(base, peer.vehicle);
+            peer.appliedTyreMask = afterTyres;
+
+            if (scarlett::abi::ElapsedMs(nowMs, peer.lastVehDmgAuditLogMs) >= 3000ULL) {
+                peer.lastVehDmgAuditLogMs = nowMs;
+                char auditBuf[200];
+                std::snprintf(
+                    auditBuf,
+                    sizeof(auditBuf),
+                    "[veh-dmg-audit] peer=%s netId=0x%08X wantTyres=0x%02X before=0x%02X after=0x%02X invinc=%d",
+                    peer.displayName.c_str(),
+                    peer.vehNetId,
+                    static_cast<unsigned int>(peer.dmgTyreMask),
+                    static_cast<unsigned int>(actualTyres),
+                    static_cast<unsigned int>(afterTyres),
+                    peer.appliedVehInvincible ? 1 : 0);
+                if (outLogs != nullptr) {
+                    outLogs->push_back(auditBuf);
+                }
+                char extraBuf[128];
+                std::snprintf(
+                    extraBuf,
+                    sizeof(extraBuf),
+                    "wantT=0x%02X before=0x%02X after=0x%02X inv=%d",
+                    static_cast<unsigned int>(peer.dmgTyreMask),
+                    static_cast<unsigned int>(actualTyres),
+                    static_cast<unsigned int>(afterTyres),
+                    peer.appliedVehInvincible ? 1 : 0);
+                scarlett::trace::GlobalSyncTrace().Emit(
+                    "veh_dmg", "audit", peer.id, peer.vehModel, peer.vehNetId,
+                    peer.targetX, peer.targetY, peer.targetZ, extraBuf);
+            }
+        }
     }
 }
 

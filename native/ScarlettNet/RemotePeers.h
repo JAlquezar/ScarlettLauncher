@@ -8,6 +8,7 @@
 #include "NativeI18n.h"
 #include "RemotePeerDamage.h"
 #include "RemotePeerTypes.h"
+#include "SyncTraceLog.h"
 
 #include <algorithm>
 #include <atomic>
@@ -15,6 +16,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <deque>
+#include <functional>
 #include <map>
 #include <mutex>
 #include <string>
@@ -31,8 +33,17 @@ public:
     static constexpr float kSpawnRangeMeters = 340.0f;
     static constexpr int32_t kDamageProbeHealth = 1000;
 
+    using AdoptAmbientVehFn = std::function<bool(uintptr_t, uint64_t, float, float, float, scarlett::abi::NativeHandle&, uint32_t&)>;
+    using EvictDupAmbientFn = std::function<void(uintptr_t, uint64_t, float, float, float, scarlett::abi::NativeHandle, ULONGLONG)>;
+
     void SetGameBackend(scarlett::backend::IGameBackend* backend) noexcept {
         backend_.store(backend, std::memory_order_release);
+    }
+
+    void SetAmbientBridge(AdoptAmbientVehFn adoptFn, EvictDupAmbientFn evictFn) {
+        std::lock_guard<std::mutex> lock(mu_);
+        adoptAmbientFn_ = std::move(adoptFn);
+        evictDupAmbientFn_ = std::move(evictFn);
     }
 
     static bool IsBotId(const std::string& id) {
@@ -72,7 +83,7 @@ public:
                 peer.hasWireVelocity = true;
                 ClampPeerVelocity(peer);
             }
-            ApplyExtraFields(peer, s);
+            ApplyExtraFields(peer, s, pendingLogs_);
             peers_.emplace(s.id, peer);
             pendingEvents_.push_back(PeerEvent{"join", peer.displayName, false});
             char syncLog[224];
@@ -125,7 +136,7 @@ public:
         existing.targetY = s.y;
         existing.targetZ = s.z;
         existing.targetHeadingRad = std::isfinite(s.headingRad) ? s.headingRad : existing.targetHeadingRad;
-        ApplyExtraFields(existing, s);
+        ApplyExtraFields(existing, s, pendingLogs_);
         existing.lastPacketMs = s.nowMs;
     }
 
@@ -276,11 +287,18 @@ public:
         uint8_t tyreMask,
         uint8_t doorMask,
         uint8_t winMask,
-        const uint8_t* deformZones = nullptr) {
+        const uint8_t* deformZones = nullptr,
+        const char* src = "legacy") {
         if (peerId.empty()) return;
         std::lock_guard<std::mutex> lock(mu_);
         auto apply = [&](RemotePeer& p) {
             if (vehNetId != 0 && p.vehNetId != 0 && vehNetId != p.vehNetId) return;
+            bool significant = !p.hasVehDamage ||
+                p.dmgTyreMask != tyreMask ||
+                p.dmgDoorMask != doorMask ||
+                p.dmgWinMask != winMask ||
+                std::abs(p.dmgEngHp - engHp) > 100 ||
+                std::abs(p.dmgBodyHp - bodyHp) > 100;
             p.dmgEngHp = engHp;
             p.dmgBodyHp = bodyHp;
             p.dmgTyreMask = tyreMask;
@@ -290,6 +308,25 @@ public:
                 std::memcpy(p.dmgDeformZones, deformZones, sizeof(p.dmgDeformZones));
             }
             p.hasVehDamage = true;
+            if (significant) {
+                char rxBuf[200];
+                std::snprintf(
+                    rxBuf,
+                    sizeof(rxBuf),
+                    "[veh-dmg-rx] src=%s peer=%s netId=0x%08X eng=%d body=%d tyres=0x%02X doors=0x%02X wins=0x%02X",
+                    src ? src : "legacy",
+                    p.displayName.c_str(),
+                    vehNetId != 0 ? vehNetId : p.vehNetId,
+                    engHp,
+                    bodyHp,
+                    static_cast<unsigned int>(tyreMask),
+                    static_cast<unsigned int>(doorMask),
+                    static_cast<unsigned int>(winMask));
+                pendingLogs_.push_back(rxBuf);
+                scarlett::trace::GlobalSyncTrace().Emit(
+                    "veh_dmg", "rx", p.id, p.vehModel, vehNetId != 0 ? vehNetId : p.vehNetId,
+                    p.targetX, p.targetY, p.targetZ, rxBuf);
+            }
         };
         auto it = peers_.find(peerId);
         if (it != peers_.end()) {
@@ -360,7 +397,23 @@ public:
                     float dy = peer.targetY - localPos.y;
                     float dist2d = std::sqrt(dx * dx + dy * dy);
                     if (dist2d <= kSpawnRangeMeters) {
-                        TryQueueVehicleSpawnUnlocked(base, nowMs, pedTaskTypeId, peer);
+                        scarlett::abi::NativeHandle adopted{};
+                        uint32_t adoptedAmbId = 0;
+                        if (adoptAmbientFn_ &&
+                            adoptAmbientFn_(base, peer.vehModel, peer.targetX, peer.targetY, peer.targetZ, adopted, adoptedAmbId) &&
+                            adopted.IsValid()) {
+                            (void)adoptedAmbId;
+                            CompleteVehicleSpawnUnlocked(base, peer, adopted, "AmbientAdopt");
+                            scarlett::abi::NativeHandle curLocalVeh{};
+                            int32_t curLocalSeat = scarlett::abi::kNativeNoSeat;
+                            if (scarlett::abi::IsPedInAnyVehicle(base, localPed)) {
+                                curLocalVeh = scarlett::abi::GetVehiclePedIsIn(base, localPed);
+                                curLocalSeat = scarlett::abi::GetSeatPedIsUsing(base, localPed);
+                            }
+                            ApplyVehicleSeatingAndProtectionUnlocked(base, nowMs, peer, localPed, curLocalVeh, curLocalSeat);
+                        } else {
+                            TryQueueVehicleSpawnUnlocked(base, nowMs, pedTaskTypeId, peer);
+                        }
                     }
                 }
                 ApplyPeerWeapon(base, pedTaskTypeId, nowMs, peer);
@@ -642,6 +695,11 @@ public:
                 return kv.second.vehNetId;
             }
         }
+        for (const auto& kv : peers_) {
+            if (kv.second.vehNetId != 0 && kv.second.vehicle == veh) {
+                return kv.second.vehNetId;
+            }
+        }
         return 0;
     }
 
@@ -869,7 +927,7 @@ private:
         }
     }
 
-    static void ApplyExtraFields(RemotePeer& peer, const PeerSyncSample& s) {
+    static void ApplyExtraFields(RemotePeer& peer, const PeerSyncSample& s, std::vector<std::string>& outLogs) {
         if (IsFinite3(s.quatX, s.quatY, s.quatZ) && std::isfinite(s.quatW)) {
             peer.quatW = s.quatW;
             peer.quatX = s.quatX;
@@ -903,6 +961,22 @@ private:
         }
         if ((peer.vehicle.IsValid() || peer.vehSpawnTask != 0) &&
             (s.vehModel != peer.vehModel || s.vehNetId != peer.vehNetId)) {
+            if (!peer.vehicleNeedsRespawn) {
+                char rspBuf[224];
+                std::snprintf(
+                    rspBuf,
+                    sizeof(rspBuf),
+                    "[peer-veh] Respawn triggered for %s (oldModel=0x%llX oldNet=0x%08X -> newModel=0x%llX newNet=0x%08X)",
+                    peer.displayName.c_str(),
+                    static_cast<unsigned long long>(peer.vehModel),
+                    peer.vehNetId,
+                    static_cast<unsigned long long>(s.vehModel),
+                    s.vehNetId);
+                outLogs.push_back(rspBuf);
+                scarlett::trace::GlobalSyncTrace().Emit(
+                    "peer_veh", "respawn_req", peer.id, s.vehModel, s.vehNetId,
+                    s.x, s.y, s.z, rspBuf);
+            }
             peer.vehicleNeedsRespawn = true;
         }
         if (s.seat != peer.seat) {
@@ -1036,19 +1110,27 @@ private:
     }
 
     scarlett::abi::NativeHandle FindSharedVehicleUnlocked(
+        uintptr_t base,
         uint32_t vehNetId,
+        uint64_t expectedModel64,
         const std::string& excludeId,
         scarlett::abi::NativeHandle localVehicle,
         uint32_t localVehNetId) const {
         if (vehNetId == 0) return scarlett::abi::NativeHandle{};
-        if (localVehicle.IsValid() && localVehNetId == vehNetId) {
+        auto matchesModel = [&](const scarlett::abi::NativeHandle& cand) -> bool {
+            if (!cand.IsValid() || !scarlett::abi::DoesEntityExist(base, cand)) return false;
+            if (expectedModel64 == 0) return true;
+            return scarlett::abi::GetEntityModel(base, cand) == expectedModel64;
+        };
+        if (localVehicle.IsValid() && localVehNetId == vehNetId && matchesModel(localVehicle)) {
             return localVehicle;
         }
         for (const auto& kv : peers_) {
             if (kv.first != excludeId &&
                 kv.second.vehNetId == vehNetId &&
                 kv.second.vehicle.IsValid() &&
-                !kv.second.vehicleIsShared) {
+                !kv.second.vehicleIsShared &&
+                matchesModel(kv.second.vehicle)) {
                 return kv.second.vehicle;
             }
         }
@@ -1182,8 +1264,8 @@ private:
 
             // 2b. Phase 4 + Layer 1 vehicle damage / tyres / doors / windows / deformation sync.
             scarlett::backend::IGameBackend* curBackend = backend_.load(std::memory_order_acquire);
-            detail::ApplyRemoteVehicleDamageUnlocked(base, peer, curBackend);
-            detail::AuditRemoteVehicleHealthUnlocked(base, peer, nowMs, curBackend);
+            detail::ApplyRemoteVehicleDamageUnlocked(base, peer, curBackend, &pendingLogs_);
+            detail::AuditRemoteVehicleHealthUnlocked(base, peer, nowMs, curBackend, &pendingLogs_);
 
             // 3. Physics-assisted position + wheel spin + angular velocity servo.
             float age = (nowMs >= peer.lastPacketMs)
@@ -1233,7 +1315,8 @@ private:
             float maxRotErr = (std::max)(std::fabs(dp), (std::max)(std::fabs(dr), std::fabs(dy)));
 
             bool inSmoothRecovery = (nowMs < peer.smoothRecoveryUntilMs) && peer.hasRender && (posErr < 8.5f);
-            if (!peer.hasRender || (!inSmoothRecovery && (posErr >= 2.8f || std::fabs(errZ) >= 1.25f)) ||
+            float snapDist = (std::max)(2.8f, (std::min)(6.5f, 2.5f + speed3d * 0.10f));
+            if (!peer.hasRender || (!inSmoothRecovery && (posErr >= snapDist || std::fabs(errZ) >= 1.25f)) ||
                 (inSmoothRecovery && posErr >= 8.5f)) {
                 // Hard snap only on initial spawn, teleport, or major collision divergence.
                 scarlett::abi::SetEntityCoordsNoOffset(base, peer.vehicle, targetX, targetY, targetZ);
@@ -1607,6 +1690,7 @@ private:
                 scarlett::abi::NativeHandle drv = scarlett::abi::GetPedInVehicleSeat(base, v, -1);
                 if (!drv.IsValid() || !IsHandleOwnedUnlocked(drv, "")) {
                     scarlett::abi::SafeDeleteVehicle(base, v);
+                    pendingLogs_.push_back("Deleted deferred remote vehicle");
                     it = pendingDeleteVehicles_.erase(it);
                     continue;
                 }
@@ -1650,6 +1734,7 @@ private:
                     pendingLogs_.push_back("Despawned remote vehicle for " + peer.displayName);
                 } else if (scarlett::abi::DoesEntityExist(base, peer.vehicle)) {
                     pendingDeleteVehicles_.push_back(peer.vehicle);
+                    pendingLogs_.push_back("Deferred delete remote vehicle for " + peer.displayName);
                 }
             }
         }
@@ -1743,6 +1828,9 @@ private:
         RemotePeer& peer,
         scarlett::abi::NativeHandle ent,
         const char* viaMethod) {
+        if (evictDupAmbientFn_) {
+            evictDupAmbientFn_(base, peer.vehModel, peer.targetX, peer.targetY, peer.targetZ, ent, GetTickCount64());
+        }
         scarlett::abi::SetEntityAsMissionEntity(base, ent, true, true);
         peer.vehicle = ent;
         peer.vehSpawnTask = 0;
@@ -1765,18 +1853,25 @@ private:
         peer.appliedTyreMask = 0;
         peer.appliedDoorMask = 0;
         peer.appliedWinMask = 0;
-        char okBuf[240];
+        char okBuf[280];
         std::snprintf(
             okBuf,
             sizeof(okBuf),
-            "Spawned remote vehicle for %s via %s (model=0x%llX, handle=0x%llX:0x%llX, seat=%d)",
+            "Spawned remote vehicle for %s via %s (model=0x%llX, netId=0x%08X, handle=0x%llX:0x%llX, seat=%d, pos=(%.1f,%.1f,%.1f))",
             peer.displayName.c_str(),
             viaMethod,
             static_cast<unsigned long long>(peer.vehModel),
+            peer.vehNetId,
             static_cast<unsigned long long>(ent.lo),
             static_cast<unsigned long long>(ent.hi),
-            peer.seat);
+            peer.seat,
+            peer.targetX,
+            peer.targetY,
+            peer.targetZ);
         pendingLogs_.push_back(okBuf);
+        scarlett::trace::GlobalSyncTrace().Emit(
+            "peer_veh", "spawn", peer.id, peer.vehModel, peer.vehNetId,
+            peer.targetX, peer.targetY, peer.targetZ, viaMethod ? viaMethod : "");
     }
 
     void ApplyVehicleSeatingAndProtectionUnlocked(
@@ -1897,14 +1992,38 @@ private:
 
         if (!peer.vehicle.IsValid() && peer.seat >= 0 && peer.vehNetId != 0) {
             scarlett::abi::NativeHandle sharedVeh = FindSharedVehicleUnlocked(
-                peer.vehNetId, peer.id, localVehicle, localVehNetId);
+                base, peer.vehNetId, peer.vehModel, peer.id, localVehicle, localVehNetId);
             if (sharedVeh.IsValid() && scarlett::abi::DoesEntityExist(base, sharedVeh)) {
                 AbandonVehSpawnTaskUnlocked(peer, nowMs);
+                for (auto pdIt = pendingDeleteVehicles_.begin(); pdIt != pendingDeleteVehicles_.end();) {
+                    if (*pdIt == sharedVeh) pdIt = pendingDeleteVehicles_.erase(pdIt);
+                    else ++pdIt;
+                }
+                bool isShared = (localVehicle.IsValid() && sharedVeh == localVehicle)
+                    ? ((peer.seat != 0) || (localNativeSeat == -1))
+                    : true;
                 peer.vehicle = sharedVeh;
-                peer.vehicleIsShared = true;
+                peer.vehicleIsShared = isShared;
                 peer.appliedSeat = scarlett::abi::kNoSeat;
                 peer.appliedDriverDoorLock = 0;
+                peer.appliedVehInvincible = false;
+                peer.lastVehDmgAuditMs = 0;
                 peer.hasRender = false;
+                char bindBuf[240];
+                std::snprintf(
+                    bindBuf,
+                    sizeof(bindBuf),
+                    "[peer-veh] Bound vehicle for %s (shared=%d, peerSeat=%d, localSeat=%d, model=0x%llX, netId=0x%08X)",
+                    peer.displayName.c_str(),
+                    isShared ? 1 : 0,
+                    peer.seat,
+                    localNativeSeat,
+                    static_cast<unsigned long long>(peer.vehModel),
+                    peer.vehNetId);
+                pendingLogs_.push_back(bindBuf);
+                scarlett::trace::GlobalSyncTrace().Emit(
+                    "peer_veh", "bind_shared", peer.id, peer.vehModel, peer.vehNetId,
+                    peer.targetX, peer.targetY, peer.targetZ, bindBuf);
             }
         }
 
@@ -1974,6 +2093,16 @@ private:
                 float dist2d = std::sqrt(dx * dx + dy * dy);
                 if (!allowNewSpawns || HasInFlightSpawnTaskUnlocked() ||
                     dist2d > kSpawnRangeMeters || pedTaskTypeId < 0) {
+                    return true;
+                }
+                scarlett::abi::NativeHandle adopted{};
+                uint32_t adoptedAmbId = 0;
+                if (adoptAmbientFn_ &&
+                    adoptAmbientFn_(base, peer.vehModel, peer.targetX, peer.targetY, peer.targetZ, adopted, adoptedAmbId) &&
+                    adopted.IsValid()) {
+                    (void)adoptedAmbId;
+                    CompleteVehicleSpawnUnlocked(base, peer, adopted, "AmbientAdopt");
+                    ApplyVehicleSeatingAndProtectionUnlocked(base, nowMs, peer, localPed, localVehicle, localNativeSeat);
                     return true;
                 }
                 return TryQueueVehicleSpawnUnlocked(base, nowMs, pedTaskTypeId, peer);
@@ -2705,6 +2834,8 @@ private:
 
     mutable std::mutex mu_;
     std::atomic<scarlett::backend::IGameBackend*> backend_{nullptr};
+    AdoptAmbientVehFn adoptAmbientFn_;
+    EvictDupAmbientFn evictDupAmbientFn_;
     std::atomic<float> adaptiveExtrapMaxSec_{0.14f};
     std::map<std::string, RemotePeer> peers_;
     std::vector<std::string> pendingLogs_;

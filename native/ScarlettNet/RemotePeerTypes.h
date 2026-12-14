@@ -203,6 +203,7 @@ struct RemotePeer {
     // v2.23.2: remote-driven vehicle collision protection & continuous aiming stability.
     bool appliedVehInvincible = false;
     ULONGLONG lastVehDmgAuditMs = 0;
+    ULONGLONG lastVehDmgAuditLogMs = 0;
     ULONGLONG lastAimActiveMs = 0;
     ULONGLONG lastWeaponVerifyMs = 0;
     bool loggedFirstAim = false;

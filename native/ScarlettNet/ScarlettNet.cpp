@@ -24,6 +24,7 @@
 #include "RemotePeers.h"
 #include "ScriptHostClient.h"
 #include "Snet2Protocol.h"
+#include "SyncTraceLog.h"
 #include "ViewportProjection.h"
 #include "VoiceEngine.h"
 #include "WardrobeCatalog.h"
@@ -269,6 +270,9 @@ std::atomic<uint32_t> g_localVehNetCounter{0};
 uint32_t g_localVehNetId = 0;
 uint64_t g_lastLocalVehLo = 0;
 uint64_t g_lastLocalVehHi = 0;
+int32_t g_lastLocalRawSeat = scarlett::abi::kNativeNoSeat;
+std::atomic<bool> g_localIsDriver{false};
+std::atomic<bool> g_localDrivingFast{false};
 scarlett::abi::NativeHandle g_lastGodPed{};
 ULONGLONG g_lastLocalFireMs = 0;
 ULONGLONG g_prevVehSampleMs = 0;
@@ -467,13 +471,10 @@ void SetStatus(const std::string& status) {
 }
 
 void LogLine(const std::wstring& dir, const std::string& msg) {
-    SYSTEMTIME st{};
-    GetLocalTime(&st);
-    char buf[64];
-    std::snprintf(buf, sizeof(buf), "[%02u:%02u:%02u] ", st.wHour, st.wMinute, st.wSecond);
+    std::string prefix = scarlett::trace::FormatUtcPrefix(GetTickCount64());
     {
         std::lock_guard<std::mutex> lock(g_logMutex);
-        AppendFileLine(dir + L"\\scarlett_net.log", std::string(buf) + msg);
+        AppendFileLine(dir + L"\\scarlett_net.log", prefix + msg);
     }
     SetStatus(msg);
 }
@@ -1135,7 +1136,7 @@ void ExecuteAdminCommandsOnTick(
                     : ped;
                 if (!target.IsValid()) target = ped;
                 scarlett::abi::SetEntityCoordsNoOffset(base, target, cmd.x, cmd.y, cmd.z);
-                g_ambientSync.SetGracePeriod(now + 4000ULL);
+                g_ambientSync.SetGracePeriod(now + 1500ULL);
                 char buf[160];
                 std::snprintf(buf, sizeof(buf), "Executed teleport -> (%.1f, %.1f, %.1f)", cmd.x, cmd.y, cmd.z);
                 tickLogs.push_back(buf);
@@ -1673,9 +1674,9 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
             std::lock_guard<std::mutex> lock(g_stateMutex);
             srvName = g_cachedServerName;
         }
-        std::string connectedPrefix = scarlett::i18n::Tr("ScarlettNet v2.26.0 connected", "ScarlettNet v2.26.0 conectado");
+        std::string connectedPrefix = scarlett::i18n::Tr("ScarlettNet v2.26.1 connected", "ScarlettNet v2.26.1 conectado");
         g_nametagOverlay.ShowToast(
-            srvName.empty() ? connectedPrefix : ("ScarlettNet v2.26.0 -> " + srvName),
+            srvName.empty() ? connectedPrefix : ("ScarlettNet v2.26.1 -> " + srvName),
             4500);
         g_nametagOverlay.PushEvent(
             scarlett::ui::EventKind::Info,
@@ -1769,6 +1770,7 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
         }
     }
 
+    std::vector<std::string> tickLogs;
     scarlett::abi::Vec3 pos = scarlett::abi::GetEntityCoords(base, ped, true);
     float heading = scarlett::abi::GetEntityHeading(base, ped);
     uint64_t localPedModel = scarlett::abi::GetEntityModel(base, ped);
@@ -1801,6 +1803,7 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
             if (veh.lo != g_lastLocalVehLo || veh.hi != g_lastLocalVehHi) {
                 g_lastLocalVehLo = veh.lo;
                 g_lastLocalVehHi = veh.hi;
+                g_lastLocalRawSeat = rawSeat;
                 g_prevVehSampleMs = 0;
                 g_smoothLocalSteer = 0.0f;
                 uint32_t adoptedNetId = g_remotePeers.TryFindOwnedVehicleNetId(veh);
@@ -1821,6 +1824,46 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
                         if (h16 != 0) peerTag = h16;
                     }
                     g_localVehNetId = (static_cast<uint32_t>(peerTag) << 16) | next;
+                }
+                char enterBuf[240];
+                std::snprintf(
+                    enterBuf,
+                    sizeof(enterBuf),
+                    "[local-veh] ENTER handle=0x%llX:0x%llX model=0x%llX seat=%d netId=0x%08X adopted=%d pos=(%.1f,%.1f,%.1f)",
+                    static_cast<unsigned long long>(veh.lo),
+                    static_cast<unsigned long long>(veh.hi),
+                    static_cast<unsigned long long>(vehModel),
+                    rawSeat,
+                    g_localVehNetId,
+                    adoptedNetId != 0 ? 1 : 0,
+                    telemetryPos.x,
+                    telemetryPos.y,
+                    telemetryPos.z);
+                tickLogs.push_back(enterBuf);
+                scarlett::trace::GlobalSyncTrace().Emit(
+                    "local_veh", "enter", "", vehModel, g_localVehNetId,
+                    telemetryPos.x, telemetryPos.y, telemetryPos.z, enterBuf);
+            } else {
+                if (rawSeat >= 0) {
+                    uint32_t adoptedNow = g_remotePeers.TryFindOwnedVehicleNetId(veh);
+                    if (adoptedNow != 0 && adoptedNow != g_localVehNetId) {
+                        g_localVehNetId = adoptedNow;
+                    }
+                }
+                if (rawSeat != g_lastLocalRawSeat) {
+                    char seatBuf[128];
+                    std::snprintf(
+                        seatBuf,
+                        sizeof(seatBuf),
+                        "[local-veh] SEAT seat=%d->%d netId=0x%08X",
+                        g_lastLocalRawSeat,
+                        rawSeat,
+                        g_localVehNetId);
+                    tickLogs.push_back(seatBuf);
+                    scarlett::trace::GlobalSyncTrace().Emit(
+                        "local_veh", "seat", "", vehModel, g_localVehNetId,
+                        telemetryPos.x, telemetryPos.y, telemetryPos.z, seatBuf);
+                    g_lastLocalRawSeat = rawSeat;
                 }
             }
             localVehNetId = g_localVehNetId;
@@ -1899,9 +1942,25 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
         }
     }
     if (resetVehTracking) {
+        if (g_lastLocalVehLo != 0 || g_lastLocalVehHi != 0 || g_localVehNetId != 0) {
+            char exitBuf[128];
+            std::snprintf(
+                exitBuf,
+                sizeof(exitBuf),
+                "[local-veh] EXIT prevNetId=0x%08X pos=(%.1f,%.1f,%.1f)",
+                g_localVehNetId,
+                pos.x,
+                pos.y,
+                pos.z);
+            tickLogs.push_back(exitBuf);
+            scarlett::trace::GlobalSyncTrace().Emit(
+                "local_veh", "exit", "", 0ULL, g_localVehNetId,
+                pos.x, pos.y, pos.z, "");
+        }
         g_lastLocalVehLo = 0;
         g_lastLocalVehHi = 0;
         g_localVehNetId = 0;
+        g_lastLocalRawSeat = scarlett::abi::kNativeNoSeat;
         g_prevVehSampleMs = 0;
         g_smoothLocalSteer = 0.0f;
     }
@@ -1974,7 +2033,6 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
     }
 
     const int32_t activePedTaskTypeId = (curProgAddr != 0 && curProgAddr == cachedPedTaskProg) ? cachedPedTaskId : -1;
-    std::vector<std::string> tickLogs;
     if (emitFirstAimLog) {
         tickLogs.push_back(aimBuf);
     }
@@ -2393,7 +2451,7 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
             scarlett::abi::GetPlayerCharacterHash(base) == 0xD058819FU,
             0);
         if (g_charStudio.ConsumeWorldRestoreFlag()) {
-            g_ambientSync.SetGracePeriod(now + 5000ULL);
+            g_ambientSync.SetGracePeriod(now + 2000ULL);
             std::lock_guard<std::mutex> lock(g_stateMutex);
             if (g_lastServerEnv.dirty) g_pendingEnv = g_lastServerEnv;
         }
@@ -2523,6 +2581,29 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
                           (std::abs(curDmg.bodyHp - g_lastSentBodyHp) > 35) ||
                           (std::abs(static_cast<int32_t>(deformSum) - static_cast<int32_t>(g_lastSentDeformSum)) > 24);
         if (changedDmg || scarlett::abi::ElapsedMs(now, g_lastVehDmgSentMs) >= 500ULL) {
+            bool sigDmgLog = (localVehNetId != g_lastSentDmgNetId) ||
+                             (curDmg.tyreMask != g_lastSentTyreMask) ||
+                             (curDmg.doorMask != g_lastSentDoorMask) ||
+                             (curDmg.winMask != g_lastSentWinMask) ||
+                             (std::abs(curDmg.engHp - g_lastSentEngHp) > 100) ||
+                             (std::abs(curDmg.bodyHp - g_lastSentBodyHp) > 100);
+            if (sigDmgLog) {
+                char txBuf[200];
+                std::snprintf(
+                    txBuf,
+                    sizeof(txBuf),
+                    "[veh-dmg-tx] netId=0x%08X eng=%d body=%d tyres=0x%02X doors=0x%02X wins=0x%02X",
+                    localVehNetId,
+                    curDmg.engHp,
+                    curDmg.bodyHp,
+                    static_cast<unsigned int>(curDmg.tyreMask),
+                    static_cast<unsigned int>(curDmg.doorMask),
+                    static_cast<unsigned int>(curDmg.winMask));
+                tickLogs.push_back(txBuf);
+                scarlett::trace::GlobalSyncTrace().Emit(
+                    "veh_dmg", "tx", selfIdCopy, vehModel, localVehNetId,
+                    telemetryPos.x, telemetryPos.y, telemetryPos.z, txBuf);
+            }
             g_lastVehDmgSentMs = now;
             g_lastSentDmgNetId = localVehNetId;
             g_lastSentEngHp = curDmg.engHp;
@@ -2531,25 +2612,29 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
             g_lastSentDoorMask = curDmg.doorMask;
             g_lastSentWinMask = curDmg.winMask;
             g_lastSentDeformSum = deformSum;
-            char dmgPkt[160];
-            std::snprintf(
-                dmgPkt, sizeof(dmgPkt), "VEHDMG:%s|0x%08x|%d|%d|%u|%u|%u",
-                selfIdCopy.c_str(), localVehNetId, curDmg.engHp, curDmg.bodyHp,
-                static_cast<unsigned int>(curDmg.tyreMask),
-                static_cast<unsigned int>(curDmg.doorMask),
-                static_cast<unsigned int>(curDmg.winMask));
-            scarlett::net::VehicleDamageNode vdNode{};
-            vdNode.vehNetId = localVehNetId;
-            vdNode.engHp = static_cast<int16_t>((std::max)(-32000, (std::min)(32000, curDmg.engHp)));
-            vdNode.bodyHp = static_cast<int16_t>((std::max)(-32000, (std::min)(32000, curDmg.bodyHp)));
-            vdNode.tyreMask = curDmg.tyreMask;
-            vdNode.doorMask = curDmg.doorMask;
-            vdNode.winMask = curDmg.winMask;
-            std::memcpy(vdNode.deformZones, curDmg.deformZones, sizeof(vdNode.deformZones));
-            std::lock_guard<std::mutex> lock(g_stateMutex);
-            g_outgoingRawUdp.push_back(dmgPkt);
-            if (g_outgoingSnet2VehDmg.size() < 8) {
-                g_outgoingSnet2VehDmg.push_back(vdNode);
+            if (g_snet2.IsConnected()) {
+                scarlett::net::VehicleDamageNode vdNode{};
+                vdNode.vehNetId = localVehNetId;
+                vdNode.engHp = static_cast<int16_t>((std::max)(-32000, (std::min)(32000, curDmg.engHp)));
+                vdNode.bodyHp = static_cast<int16_t>((std::max)(-32000, (std::min)(32000, curDmg.bodyHp)));
+                vdNode.tyreMask = curDmg.tyreMask;
+                vdNode.doorMask = curDmg.doorMask;
+                vdNode.winMask = curDmg.winMask;
+                std::memcpy(vdNode.deformZones, curDmg.deformZones, sizeof(vdNode.deformZones));
+                std::lock_guard<std::mutex> lock(g_stateMutex);
+                if (g_outgoingSnet2VehDmg.size() < 8) {
+                    g_outgoingSnet2VehDmg.push_back(vdNode);
+                }
+            } else {
+                char dmgPkt[160];
+                std::snprintf(
+                    dmgPkt, sizeof(dmgPkt), "VEHDMG:%s|0x%08x|%d|%d|%u|%u|%u",
+                    selfIdCopy.c_str(), localVehNetId, curDmg.engHp, curDmg.bodyHp,
+                    static_cast<unsigned int>(curDmg.tyreMask),
+                    static_cast<unsigned int>(curDmg.doorMask),
+                    static_cast<unsigned int>(curDmg.winMask));
+                std::lock_guard<std::mutex> lock(g_stateMutex);
+                g_outgoingRawUdp.push_back(dmgPkt);
             }
         }
     }
@@ -2713,6 +2798,11 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
         }
     }
     s_wasLocalDead = isDeadNow;
+
+    g_localIsDriver.store(localSeat == 0, std::memory_order_relaxed);
+    g_localDrivingFast.store(
+        localSeat == 0 && (velocity.x * velocity.x + velocity.y * velocity.y) > 1.0f,
+        std::memory_order_relaxed);
 
     std::lock_guard<std::mutex> lock(g_stateMutex);
     if (!tickLogs.empty()) {
@@ -2947,7 +3037,7 @@ void ProcessTextDatagram(
                 uint8_t tMask = static_cast<uint8_t>(std::strtoul(parts[4].c_str(), nullptr, 10) & 0xFFu);
                 uint8_t dMask = static_cast<uint8_t>(std::strtoul(parts[5].c_str(), nullptr, 10) & 0xFFu);
                 uint8_t wMask = static_cast<uint8_t>(std::strtoul(parts[6].c_str(), nullptr, 10) & 0xFFu);
-                g_remotePeers.OnVehicleDamagePacket(parts[0], netId, engHp, bodyHp, tMask, dMask, wMask);
+                g_remotePeers.OnVehicleDamagePacket(parts[0], netId, engHp, bodyHp, tMask, dMask, wMask, nullptr, "legacy");
             }
         } else if (pkt.rfind("EVENT:", 0) == 0) {
             std::string body = pkt.substr(6);
@@ -3011,7 +3101,7 @@ void DrainUdpInbox(SOCKET sock, const std::wstring& modDir, const std::string& r
                 g_remotePeers.OnSyncPacket(MovementNodeToPeerSample(mv));
             }
             for (const auto& vd : res.vehDamages) {
-                g_remotePeers.OnVehicleDamagePacket("snet2", vd.vehNetId, vd.engHp, vd.bodyHp, vd.tyreMask, vd.doorMask, vd.winMask, vd.deformZones);
+                g_remotePeers.OnVehicleDamagePacket("snet2", vd.vehNetId, vd.engHp, vd.bodyHp, vd.tyreMask, vd.doorMask, vd.winMask, vd.deformZones, "snet2");
             }
             for (const auto& ap : res.appearances) {
                 if (ap.pid.empty() || ap.pid == selfId || ap.items.empty()) continue;
@@ -3386,7 +3476,8 @@ DWORD WINAPI UdpSyncThread(LPVOID) {
             }
         }
 
-        if (now - lastSyncSendMs >= 30) {
+        ULONGLONG syncInterval = g_localDrivingFast.load(std::memory_order_relaxed) ? 22ULL : 30ULL;
+        if (now - lastSyncSendMs >= syncInterval) {
             lastSyncSendMs = now;
             LocalSnapshot snap{};
             std::string chosenModelStr;
@@ -3481,7 +3572,7 @@ DWORD WINAPI UdpSyncThread(LPVOID) {
         }
 
         DrainUdpInbox(udpSock, modDir, cfg.relayAddress);
-        Sleep(8);
+        Sleep(g_localIsDriver.load(std::memory_order_relaxed) ? 5 : 8);
     }
 
     if (udpSock != INVALID_SOCKET) closesocket(udpSock);
@@ -3491,8 +3582,16 @@ DWORD WINAPI UdpSyncThread(LPVOID) {
 
 DWORD WINAPI WorkerThread(LPVOID) {
     std::wstring modDir = ResolveModsDirectory();
+    scarlett::trace::GlobalSyncTrace().Configure(modDir);
     scarlett::input::Install();
     g_remotePeers.SetGameBackend(&g_backend);
+    g_remotePeers.SetAmbientBridge(
+        [](uintptr_t b, uint64_t m, float x, float y, float z, scarlett::abi::NativeHandle& outH, uint32_t& outId) {
+            return g_ambientSync.TryAdoptVehicleForPeer(b, m, x, y, z, 12.0f, outH, outId);
+        },
+        [](uintptr_t b, uint64_t m, float x, float y, float z, scarlett::abi::NativeHandle keepH, ULONGLONG tNow) {
+            g_ambientSync.EvictDuplicateAmbientNear(b, m, x, y, z, 6.5f, keepH, tNow);
+        });
     g_voiceEngine.SetModDir(modDir);
     g_inGameBrowser.SetModDir(modDir);
     g_nuiHost.InitializeRuntime(nullptr, modDir + L"\\nui_cache");
@@ -3502,7 +3601,7 @@ DWORD WINAPI WorkerThread(LPVOID) {
     }, nullptr);
     g_d3d12Overlay.Install();
     g_voiceEngine.Start();
-    LogLine(modDir, "ScarlettNet.asi v2.26.0 loaded (Layer 1-5 D3D12 + grcViewport + NUI + libopus 48kHz + SNET2)");
+    LogLine(modDir, "ScarlettNet.asi v2.26.1 loaded (Layer 1-5 D3D12 + grcViewport + NUI + libopus 48kHz + SNET2 + AmbientFix)");
     g_scriptHost.TryLoadRuntime(modDir);
     {
         std::string selfCheckDetail;
@@ -4032,9 +4131,10 @@ DWORD WINAPI WorkerThread(LPVOID) {
     g_d3d12Overlay.Shutdown();
     g_nuiHost.Shutdown();
     g_nametagOverlay.Stop();
+    g_remotePeers.SetAmbientBridge(nullptr, nullptr);
     g_remotePeers.SetGameBackend(nullptr);
     g_backend.Shutdown();
-    LogLine(modDir, "ScarlettNet.asi v2.26.0 unloaded cleanly.");
+    LogLine(modDir, "ScarlettNet.asi v2.26.1 unloaded cleanly.");
     return 0;
 }
 
