@@ -1131,4 +1131,144 @@ public sealed class LauncherCoreTests
             if (Directory.Exists(tmp)) Directory.Delete(tmp, recursive: true);
         }
     }
+
+    [Fact]
+    public void ScarlettSignaturesProfile_HasValidSchemaAndAllThreeResolutionModes()
+    {
+        string repo = LocateRepoRoot();
+        string sigPath = Path.Combine(repo, "catalog", "scarlett-signatures.json");
+        Assert.True(File.Exists(sigPath));
+
+        using JsonDocument doc = JsonDocument.Parse(File.ReadAllText(sigPath));
+        JsonElement root = doc.RootElement;
+        Assert.Equal(1, root.GetProperty("schemaVersion").GetInt32());
+        Assert.Equal("1.0.2.1", root.GetProperty("build").GetString());
+
+        JsonElement sigs = root.GetProperty("signatures");
+        Assert.True(sigs.GetArrayLength() >= 12);
+
+        var modes = new HashSet<string>(StringComparer.Ordinal);
+        foreach (JsonElement entry in sigs.EnumerateArray())
+        {
+            string? name = entry.GetProperty("name").GetString();
+            string? mode = entry.GetProperty("mode").GetString();
+            string? fallback = entry.GetProperty("fallbackRva").GetString();
+            string? pattern = entry.GetProperty("pattern").GetString();
+
+            Assert.False(string.IsNullOrWhiteSpace(name));
+            Assert.False(string.IsNullOrWhiteSpace(mode));
+            Assert.StartsWith("0x", fallback, StringComparison.OrdinalIgnoreCase);
+            Assert.False(string.IsNullOrWhiteSpace(pattern));
+            modes.Add(mode!);
+        }
+
+        Assert.Contains("direct", modes);
+        Assert.Contains("rip_rel32", modes);
+        Assert.Contains("call_rel32", modes);
+    }
+
+    [Fact]
+    public void ScarlettNativeDb_ContainsVerifiedBuild1021VisualDamageAndStoryPurgeNatives()
+    {
+        string repo = LocateRepoRoot();
+        string dbPath = Path.Combine(repo, "catalog", "scarlett-nativedb.json");
+        Assert.True(File.Exists(dbPath));
+
+        using JsonDocument doc = JsonDocument.Parse(File.ReadAllText(dbPath));
+        JsonElement root = doc.RootElement;
+        Assert.Equal(1, root.GetProperty("schemaVersion").GetInt32());
+        Assert.Equal("1.0.2.1", root.GetProperty("build").GetString());
+
+        var byName = new Dictionary<string, (string Rva, string PrologueHash)>(StringComparer.Ordinal);
+        foreach (JsonElement item in root.GetProperty("natives").EnumerateArray())
+        {
+            string name = item.GetProperty("name").GetString()!;
+            string rva = item.GetProperty("rva").GetString()!;
+            string pro = item.GetProperty("prologueHash").GetString()!;
+            Assert.StartsWith("0x", item.GetProperty("hash").GetString(), StringComparison.OrdinalIgnoreCase);
+            Assert.StartsWith("0x", pro, StringComparison.OrdinalIgnoreCase);
+            byName[name] = (rva, pro);
+        }
+
+        Assert.True(byName.Count >= 180);
+        Assert.Equal("0x04A89F80", byName["VEHICLE::IS_VEHICLE_DOOR_DAMAGED"].Rva);
+        Assert.Equal("0x04A8ABD0", byName["VEHICLE::IS_VEHICLE_WINDOW_INTACT"].Rva);
+        Assert.Equal("0x04A93100", byName["VEHICLE::SET_VEHICLE_ENGINE_HEALTH"].Rva);
+        Assert.Equal("0x04464E70", byName["STREAMING::STOP_PLAYER_SWITCH"].Rva);
+        Assert.Equal("0x044CDFC0", byName["HUD::_SET_MISSION_HUD_TRACKER_ENABLED"].Rva);
+    }
+
+    [Fact]
+    public void ScarlettNetBridge_DeploysProfilesAndProxyForNonLarpRunnersAndCleansMarker()
+    {
+        string tmp = Path.Combine(Path.GetTempPath(), $"scarlett-proxy-bridge-{Guid.NewGuid():N}");
+        var genericProfile = new RunnerProfile
+        {
+            Id = $"generic-{Guid.NewGuid():N}",
+            Name = "OceanDriveGeneric",
+            Subfolder = "OceanDrive",
+            LaunchKind = "generic",
+        };
+        try
+        {
+            var cfg = new AppConfig { RunnerDir = tmp };
+            Directory.CreateDirectory(LarpInstaller.RunnerRootDir(genericProfile, cfg));
+
+            ScarlettNetBridge.WriteSessionFile(genericProfile, cfg, new ScarlettSessionFile(
+                "http://localhost:27020", "Srv", "tok", "pid", "P1", "127.0.0.1:27019", "R1", "snet2", DateTimeOffset.UtcNow));
+
+            (bool deployed, _) = ScarlettNetBridge.EnsurePluginDeployed(genericProfile, cfg);
+            Assert.True(deployed);
+            Assert.True(File.Exists(ScarlettNetBridge.PluginTargetPath(genericProfile, cfg)));
+            Assert.True(File.Exists(ScarlettNetBridge.SignaturesTargetPath(genericProfile, cfg)));
+            Assert.True(File.Exists(ScarlettNetBridge.NativeDbTargetPath(genericProfile, cfg)));
+            Assert.True(File.Exists(ScarlettNetBridge.ProxyTargetPath(genericProfile, cfg, "version.dll")));
+            Assert.True(File.Exists(ScarlettNetBridge.MpMarkerPath(genericProfile, cfg)));
+
+            ScarlettNetBridge.ClearSessionFile(genericProfile, cfg);
+            Assert.False(File.Exists(ScarlettNetBridge.SessionFilePath(genericProfile, cfg)));
+            Assert.False(File.Exists(ScarlettNetBridge.MpMarkerPath(genericProfile, cfg)));
+        }
+        finally
+        {
+            if (Directory.Exists(tmp)) Directory.Delete(tmp, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void LarpRunner_BuildStartInfo_SetsScarlettMpOnlyForOnlineSessions()
+    {
+        string tmp = Path.Combine(Path.GetTempPath(), $"scarlett-mp-env-{Guid.NewGuid():N}");
+        var profile = new RunnerProfile
+        {
+            Id = $"env-{Guid.NewGuid():N}",
+            Name = "TestVodka",
+            Subfolder = "Vodka",
+            LaunchKind = "larp",
+            ExeRelativePath = "vodka.exe",
+        };
+        try
+        {
+            string runnerRoot = Path.Combine(tmp, "Vodka");
+            Directory.CreateDirectory(runnerRoot);
+            string runnerExe = Path.Combine(runnerRoot, "vodka.exe");
+            string gameExe = Path.Combine(tmp, "game_scarlett_master.exe");
+            File.WriteAllText(runnerExe, string.Empty);
+            File.WriteAllText(gameExe, string.Empty);
+
+            var cfg = new AppConfig { RunnerDir = tmp, GameDir = tmp };
+
+            ProcessStartInfo spInfo = LarpRunner.BuildStartInfo(cfg, profile, gameExe, preload: false, dataDirOverride: null);
+            Assert.False(spInfo.Environment.ContainsKey("SCARLETT_MP"));
+
+            string onlineData = Path.Combine(runnerRoot, "data-online");
+            ProcessStartInfo mpInfo = LarpRunner.BuildStartInfo(cfg, profile, gameExe, preload: false, dataDirOverride: onlineData);
+            Assert.True(mpInfo.Environment.TryGetValue("SCARLETT_MP", out string? mpFlag));
+            Assert.Equal("1", mpFlag);
+        }
+        finally
+        {
+            if (Directory.Exists(tmp)) Directory.Delete(tmp, recursive: true);
+        }
+    }
 }

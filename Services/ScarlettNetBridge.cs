@@ -33,8 +33,8 @@ public sealed record ScarlettSessionFile(
     int VoiceRangeMeters = 35);
 
 /// <summary>
-/// Clean-room bridge managing mods/scarlett_session.json and deploying the native ScarlettNet.asi
-/// runtime plugin into the active runner mods folder.
+/// Clean-room bridge managing mods/scarlett_session.json, external AOB/NativeDB profiles,
+/// optional ScarlettProxy DLLs, and deploying ScarlettNet.asi into the active runner folder.
 /// </summary>
 public static class ScarlettNetBridge
 {
@@ -53,6 +53,18 @@ public static class ScarlettNetBridge
     public static string PluginTargetPath(RunnerProfile runner, AppConfig config) =>
         Path.Combine(ModsDirectory(runner, config), "ScarlettNet.asi");
 
+    public static string SignaturesTargetPath(RunnerProfile runner, AppConfig config) =>
+        Path.Combine(ModsDirectory(runner, config), "scarlett-signatures.json");
+
+    public static string NativeDbTargetPath(RunnerProfile runner, AppConfig config) =>
+        Path.Combine(ModsDirectory(runner, config), "scarlett-nativedb.json");
+
+    public static string ProxyTargetPath(RunnerProfile runner, AppConfig config, string proxyName = "version.dll") =>
+        Path.Combine(LarpInstaller.RunnerRootDir(runner, config), proxyName);
+
+    public static string MpMarkerPath(RunnerProfile runner, AppConfig config) =>
+        Path.Combine(LarpInstaller.RunnerRootDir(runner, config), "scarlett-mp.enabled");
+
     public static string? FindBundledPluginPath()
     {
         string? hubCached = OnlineAssetSyncService.GetCachedBackendPluginPath();
@@ -60,6 +72,18 @@ public static class ScarlettNetBridge
             return hubCached;
 
         string candidate = Path.Combine(AppContext.BaseDirectory, "plugins", "ScarlettNet.asi");
+        return File.Exists(candidate) ? candidate : null;
+    }
+
+    public static string? FindBundledCatalogFile(string fileName)
+    {
+        string candidate = Path.Combine(AppContext.BaseDirectory, "catalog", fileName);
+        return File.Exists(candidate) ? candidate : null;
+    }
+
+    public static string? FindBundledProxyPath(string proxyName = "version.dll")
+    {
+        string candidate = Path.Combine(AppContext.BaseDirectory, "plugins", "proxy", proxyName);
         return File.Exists(candidate) ? candidate : null;
     }
 
@@ -78,16 +102,8 @@ public static class ScarlettNetBridge
 
     public static void ClearSessionFile(RunnerProfile runner, AppConfig config)
     {
-        try
-        {
-            string path = SessionFilePath(runner, config);
-            if (File.Exists(path))
-                File.Delete(path);
-        }
-        catch
-        {
-            // Ignore locked session file during exit/disconnect.
-        }
+        TryDeleteFile(SessionFilePath(runner, config));
+        TryDeleteFile(MpMarkerPath(runner, config));
     }
 
     public static (bool Deployed, string StatusText) EnsurePluginDeployed(RunnerProfile runner, AppConfig config)
@@ -97,15 +113,73 @@ public static class ScarlettNetBridge
             return (false, "ScarlettNet.asi not bundled");
 
         string target = PluginTargetPath(runner, config);
-        string? dir = Path.GetDirectoryName(target);
+        bool copyNeeded = CopyIfShaDiffers(bundled, target);
+
+        DeployOptionalCatalogFile("scarlett-signatures.json", SignaturesTargetPath(runner, config));
+        DeployOptionalCatalogFile("scarlett-nativedb.json", NativeDbTargetPath(runner, config));
+
+        if (!runner.IsLarpCompatible)
+            EnsureProxyDeployed(runner, config, enableMultiplayer: true);
+
+        return (true, copyNeeded ? "ScarlettNet.asi deployed" : "ScarlettNet.asi active");
+    }
+
+    public static bool EnsureProxyDeployed(
+        RunnerProfile runner,
+        AppConfig config,
+        bool enableMultiplayer,
+        string proxyName = "version.dll")
+    {
+        string? bundledProxy = FindBundledProxyPath(proxyName);
+        if (bundledProxy is not null)
+            CopyIfShaDiffers(bundledProxy, ProxyTargetPath(runner, config, proxyName));
+
+        string marker = MpMarkerPath(runner, config);
+        if (enableMultiplayer)
+        {
+            string? dir = Path.GetDirectoryName(marker);
+            if (!string.IsNullOrEmpty(dir))
+                Directory.CreateDirectory(dir);
+            File.WriteAllText(marker, "1\n");
+        }
+        else
+        {
+            TryDeleteFile(marker);
+        }
+
+        return bundledProxy is not null;
+    }
+
+    private static void DeployOptionalCatalogFile(string fileName, string targetPath)
+    {
+        string? bundled = FindBundledCatalogFile(fileName);
+        if (bundled is not null)
+            CopyIfShaDiffers(bundled, targetPath);
+    }
+
+    private static bool CopyIfShaDiffers(string sourcePath, string targetPath)
+    {
+        string? dir = Path.GetDirectoryName(targetPath);
         if (!string.IsNullOrEmpty(dir))
             Directory.CreateDirectory(dir);
 
-        bool copyNeeded = !File.Exists(target) || !FilesMatchSha256(bundled, target);
+        bool copyNeeded = !File.Exists(targetPath) || !FilesMatchSha256(sourcePath, targetPath);
         if (copyNeeded)
-            File.Copy(bundled, target, overwrite: true);
+            File.Copy(sourcePath, targetPath, overwrite: true);
+        return copyNeeded;
+    }
 
-        return (true, copyNeeded ? "ScarlettNet.asi deployed" : "ScarlettNet.asi active");
+    private static void TryDeleteFile(string path)
+    {
+        try
+        {
+            if (File.Exists(path))
+                File.Delete(path);
+        }
+        catch
+        {
+            // Ignore locked session/marker files during exit/disconnect.
+        }
     }
 
     private static bool FilesMatchSha256(string pathA, string pathB)

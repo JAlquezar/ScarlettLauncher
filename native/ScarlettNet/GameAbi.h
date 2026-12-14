@@ -198,21 +198,51 @@ constexpr uintptr_t kRvaSpatialFindInSphere  = 0x04F8D270ULL;
 constexpr uintptr_t kRvaCreateVehHandle      = 0x01FBBAC0ULL;
 constexpr uintptr_t kRvaCreatePedHandle      = 0x002A6520ULL;
 
-// Verified Build 1.0.2.1 vehicle damage & ambient inspection native RVAs (ScarlettSync Phase 4)
-constexpr uintptr_t kNatGetVehicleBodyHealth   = 0x04A86150ULL; // h -> f32 (2 cells)
-constexpr uintptr_t kNatGetVehicleEngineHealth = 0x04A865D0ULL; // h -> f32 (2 cells)
-constexpr uintptr_t kNatSetVehicleBodyHealth   = 0x04A91FD0ULL; // h, f32 -> (3 cells)
-constexpr uintptr_t kNatSetVehicleEngineHealth = 0x04A90D90ULL; // h, f32 -> (3 cells)
-constexpr uintptr_t kNatIsVehicleTyreBurst     = 0x04A8AAF0ULL; // h, i32, b -> b (4 cells)
-constexpr uintptr_t kNatSetVehicleTyreBurst    = 0x04A94C70ULL; // h, i32, b, f32 -> (5 cells)
-constexpr uintptr_t kNatSetVehicleTyreFixed    = 0x04A94CE0ULL; // h, i32 -> (3 cells)
-constexpr uintptr_t kNatSetVehicleDoorBroken   = 0x04A92BC0ULL; // h, i32, b -> (4 cells)
-constexpr uintptr_t kNatSetVehicleDoorOpen     = 0x04A92E20ULL; // h, i32, b, b -> (5 cells)
-constexpr uintptr_t kNatSetVehicleDoorsShut    = 0x04A93040ULL; // h, b -> (3 cells)
-constexpr uintptr_t kNatSmashVehicleWindow     = 0x04A95660ULL; // h, i32 -> (3 cells)
-constexpr uintptr_t kNatIsEntityAMissionEntity = 0x03C0D820ULL; // h -> b (2 cells)
-constexpr uintptr_t kNatIsEntityDead           = 0x03C0DDB0ULL; // h -> b (2 cells)
-constexpr uintptr_t kNatIsPedAPlayer           = 0x04BCFB50ULL; // h -> b (2 cells)
+// Verified Build 1.0.2.1 vehicle damage & ambient inspection native RVAs (ScarlettSync Phase 4 + Capa 1)
+constexpr uintptr_t kNatGetVehicleBodyHealth       = 0x04A86150ULL; // h -> f32 (2 cells)
+constexpr uintptr_t kNatGetVehicleEngineHealth     = 0x04A865D0ULL; // h -> f32 (2 cells)
+constexpr uintptr_t kNatSetVehicleBodyHealth       = 0x04A91FD0ULL; // h, f32 -> (3 cells)
+constexpr uintptr_t kNatSetVehicleEngineHealth     = 0x04A93100ULL; // h, f32 -> (3 cells; 0x04A90D90 was _SET_PETROL_LEVEL_FRACTION)
+constexpr uintptr_t kNatIsVehicleTyreBurst         = 0x04A8AAF0ULL; // h, i32, b -> b (4 cells)
+constexpr uintptr_t kNatSetVehicleTyreBurst        = 0x04A94C70ULL; // h, i32, b, f32 -> (5 cells)
+constexpr uintptr_t kNatSetVehicleTyreFixed        = 0x04A94CE0ULL; // h, i32 -> (3 cells)
+constexpr uintptr_t kNatSetVehicleDoorBroken       = 0x04A92BC0ULL; // h, i32, b -> (4 cells)
+constexpr uintptr_t kNatSetVehicleDoorOpen         = 0x04A92E20ULL; // h, i32, b, b -> (5 cells)
+constexpr uintptr_t kNatSetVehicleDoorsShut        = 0x04A93040ULL; // h, b -> (3 cells)
+constexpr uintptr_t kNatSmashVehicleWindow         = 0x04A95660ULL; // h, i32 -> (3 cells)
+constexpr uintptr_t kNatIsVehicleDoorDamaged       = 0x04A89F80ULL; // h, i32 -> b (3 cells)
+constexpr uintptr_t kNatIsVehicleWindowIntact      = 0x04A8ABD0ULL; // h, i32 -> b (3 cells)
+constexpr uintptr_t kNatGetVehiclePermanentDeform  = 0x04A86F50ULL; // h -> f32 (2 cells)
+constexpr uintptr_t kNatGetVehicleBodyDamageLevel  = 0x02B78CE0ULL; // h -> f32 (2 cells)
+constexpr uintptr_t kNatGetVehicleEngineDamageLevel= 0x02B78D50ULL; // h -> f32 (2 cells)
+constexpr uintptr_t kNatGetVehiclePartGroupDamage  = 0x02B78DC0ULL; // h, u32 group -> f32 (3 cells)
+constexpr uintptr_t kNatSetVehiclePartGroupDamage  = 0x02B79510ULL; // h, u32 group, f32 dmg, b, b, h instigator, i32 -> (9 cells)
+constexpr uintptr_t kNatGetVehiclePartRelDamage    = 0x02B79000ULL; // h, u32 part -> f32 (3 cells)
+constexpr uintptr_t kNatSetVehiclePartDamage       = 0x02B79400ULL; // h, u32 part, f32 dmg, b, b, h instigator, i32 -> (9 cells)
+constexpr uintptr_t kNatSetClearVehicleDamage      = 0x04A8EAB0ULL; // h -> (2 cells)
+constexpr uintptr_t kNatGetIsLeftHeadlightDamaged  = 0x04A838A0ULL; // h -> b (2 cells)
+constexpr uintptr_t kNatGetIsRightHeadlightDamaged = 0x04A83900ULL; // h -> b (2 cells)
+constexpr uint32_t  kVehDmgGroupEngine             = 0xC647B0E0U;
+constexpr uint32_t  kVehDmgGroupBody               = 0x7570E9F7U;
+constexpr uint32_t  kVehDmgGroupPetrolTank         = 0x1A5B72CCU;
+constexpr uintptr_t kNatIsEntityAMissionEntity     = 0x03C0D820ULL; // h -> b (2 cells)
+constexpr uintptr_t kNatIsEntityDead               = 0x03C0DDB0ULL; // h -> b (2 cells)
+constexpr uintptr_t kNatIsPedAPlayer               = 0x04BCFB50ULL; // h -> b (2 cells)
+
+// Verified Build 1.0.2.1 Online Pause & Story Purge native RVAs (Tanda 35)
+constexpr uintptr_t kNatIsPlayerSwitchInProgress   = 0x0445FE00ULL; // -> b (0 cells)
+constexpr uintptr_t kNatStopPlayerSwitch           = 0x04464E70ULL; // -> (0 cells)
+constexpr uintptr_t kNatIsSwitchPartnerActive      = 0x04503D50ULL; // -> b (0 cells)
+constexpr uintptr_t kNatSetIsSwitchPartnerActive   = 0x04506590ULL; // b -> (1 cell)
+constexpr uintptr_t kNatDisableControlAction       = 0x04BC94F0ULL; // i32, u32, b -> (3 cells)
+constexpr uintptr_t kNatSetMissionHudTrackerEnabled= 0x044CDFC0ULL; // b -> (1 cell)
+constexpr uintptr_t kNatSetMissionHudObjectiveVis  = 0x044CDBF0ULL; // b -> (1 cell)
+constexpr uintptr_t kNatSetMissionHudNotifVisible  = 0x044CDBA0ULL; // b -> (1 cell)
+constexpr uintptr_t kNatSetMissionHudListVisible   = 0x044CDB00ULL; // b -> (1 cell)
+constexpr uintptr_t kNatDisablePendingItemsFrame   = 0x03E83BE0ULL; // -> (0 cells)
+constexpr uintptr_t kNatPauseAllPerscharSpawning   = 0x04BD2BA0ULL; // -> (0 cells)
+constexpr uintptr_t kNatIsCutscenePlaying          = 0x04BF56C0ULL; // -> b (0 cells)
+constexpr uintptr_t kNatCloseAllUiApps             = 0x044BC860ULL; // -> b (0 cells)
 
 // Verified Build 1.0.2.1 Scripted Camera & Ground Probe RVAs (Tanda 32 Character Studio)
 constexpr uintptr_t kNatCreateCameraWithParams = 0x03CCFEE0ULL; // u32, v3, v3, f32, b, i32 -> i32 (8 cells)
@@ -2456,6 +2486,222 @@ inline void SmashVehicleWindow(uintptr_t base, NativeHandle veh, int32_t windowI
         static_cast<uint64_t>(static_cast<uint32_t>(windowIdx)),
     };
     InvokeNative(base, kNatSmashVehicleWindow, args, 3, nullptr);
+}
+
+inline bool IsVehicleDoorDamaged(uintptr_t base, NativeHandle veh, int32_t doorIdx) {
+    if (!base || !veh.IsValid()) return false;
+    uint64_t args[3] = {veh.lo, veh.hi, static_cast<uint64_t>(static_cast<uint32_t>(doorIdx))};
+    uint64_t ret[4]{};
+    InvokeNative(base, kNatIsVehicleDoorDamaged, args, 3, ret);
+    return (ret[0] & 0xFFFFFFFFULL) != 0;
+}
+
+inline bool IsVehicleWindowIntact(uintptr_t base, NativeHandle veh, int32_t windowIdx) {
+    if (!base || !veh.IsValid()) return true;
+    uint64_t args[3] = {veh.lo, veh.hi, static_cast<uint64_t>(static_cast<uint32_t>(windowIdx))};
+    uint64_t ret[4]{};
+    InvokeNative(base, kNatIsVehicleWindowIntact, args, 3, ret);
+    return (ret[0] & 0xFFFFFFFFULL) != 0;
+}
+
+inline float GetVehiclePermanentDeformation(uintptr_t base, NativeHandle veh) {
+    if (!base || !veh.IsValid()) return 0.0f;
+    uint64_t args[2] = {veh.lo, veh.hi};
+    uint64_t ret[4]{};
+    InvokeNative(base, kNatGetVehiclePermanentDeform, args, 2, ret);
+    float v = U32ToFloat(ret[0]);
+    return std::isfinite(v) ? v : 0.0f;
+}
+
+inline float GetVehicleBodyDamageLevel(uintptr_t base, NativeHandle veh) {
+    if (!base || !veh.IsValid()) return 0.0f;
+    uint64_t args[2] = {veh.lo, veh.hi};
+    uint64_t ret[4]{};
+    InvokeNative(base, kNatGetVehicleBodyDamageLevel, args, 2, ret);
+    float v = U32ToFloat(ret[0]);
+    return std::isfinite(v) ? v : 0.0f;
+}
+
+inline float GetVehicleEngineDamageLevel(uintptr_t base, NativeHandle veh) {
+    if (!base || !veh.IsValid()) return 0.0f;
+    uint64_t args[2] = {veh.lo, veh.hi};
+    uint64_t ret[4]{};
+    InvokeNative(base, kNatGetVehicleEngineDamageLevel, args, 2, ret);
+    float v = U32ToFloat(ret[0]);
+    return std::isfinite(v) ? v : 0.0f;
+}
+
+inline float GetVehiclePartGroupDamage(uintptr_t base, NativeHandle veh, uint32_t groupHash) {
+    if (!base || !veh.IsValid() || groupHash == 0) return 0.0f;
+    uint64_t args[3] = {veh.lo, veh.hi, static_cast<uint64_t>(groupHash)};
+    uint64_t ret[4]{};
+    InvokeNative(base, kNatGetVehiclePartGroupDamage, args, 3, ret);
+    float v = U32ToFloat(ret[0]);
+    return std::isfinite(v) ? v : 0.0f;
+}
+
+inline void SetVehiclePartGroupDamage(
+    uintptr_t base,
+    NativeHandle veh,
+    uint32_t groupHash,
+    float damage,
+    bool b1 = true,
+    bool b2 = false) {
+    if (!base || !veh.IsValid() || groupHash == 0) return;
+    float d = std::isfinite(damage) ? damage : 0.0f;
+    if (d < 0.0f) d = 0.0f;
+    if (d > 2000.0f) d = 2000.0f;
+    uint64_t args[9] = {
+        veh.lo,
+        veh.hi,
+        static_cast<uint64_t>(groupHash),
+        static_cast<uint64_t>(FloatToU32(d)),
+        b1 ? 1ULL : 0ULL,
+        b2 ? 1ULL : 0ULL,
+        0ULL,
+        0ULL,
+        0ULL,
+    };
+    InvokeNative(base, kNatSetVehiclePartGroupDamage, args, 9, nullptr);
+}
+
+inline float GetVehiclePartRelativeDamage(uintptr_t base, NativeHandle veh, uint32_t partHash) {
+    if (!base || !veh.IsValid() || partHash == 0) return 0.0f;
+    uint64_t args[3] = {veh.lo, veh.hi, static_cast<uint64_t>(partHash)};
+    uint64_t ret[4]{};
+    InvokeNative(base, kNatGetVehiclePartRelDamage, args, 3, ret);
+    float v = U32ToFloat(ret[0]);
+    return std::isfinite(v) ? v : 0.0f;
+}
+
+inline void SetVehiclePartDamage(
+    uintptr_t base,
+    NativeHandle veh,
+    uint32_t partHash,
+    float damage,
+    bool b1 = true,
+    bool b2 = false) {
+    if (!base || !veh.IsValid() || partHash == 0) return;
+    float d = std::isfinite(damage) ? damage : 0.0f;
+    if (d < 0.0f) d = 0.0f;
+    if (d > 2000.0f) d = 2000.0f;
+    uint64_t args[9] = {
+        veh.lo,
+        veh.hi,
+        static_cast<uint64_t>(partHash),
+        static_cast<uint64_t>(FloatToU32(d)),
+        b1 ? 1ULL : 0ULL,
+        b2 ? 1ULL : 0ULL,
+        0ULL,
+        0ULL,
+        0ULL,
+    };
+    InvokeNative(base, kNatSetVehiclePartDamage, args, 9, nullptr);
+}
+
+inline void ClearVehicleDamage(uintptr_t base, NativeHandle veh) {
+    if (!base || !veh.IsValid()) return;
+    uint64_t args[2] = {veh.lo, veh.hi};
+    InvokeNative(base, kNatSetClearVehicleDamage, args, 2, nullptr);
+}
+
+inline bool IsLeftHeadlightDamaged(uintptr_t base, NativeHandle veh) {
+    if (!base || !veh.IsValid()) return false;
+    uint64_t args[2] = {veh.lo, veh.hi};
+    uint64_t ret[4]{};
+    InvokeNative(base, kNatGetIsLeftHeadlightDamaged, args, 2, ret);
+    return (ret[0] & 0xFFFFFFFFULL) != 0;
+}
+
+inline bool IsRightHeadlightDamaged(uintptr_t base, NativeHandle veh) {
+    if (!base || !veh.IsValid()) return false;
+    uint64_t args[2] = {veh.lo, veh.hi};
+    uint64_t ret[4]{};
+    InvokeNative(base, kNatGetIsRightHeadlightDamaged, args, 2, ret);
+    return (ret[0] & 0xFFFFFFFFULL) != 0;
+}
+
+inline bool IsPlayerSwitchInProgress(uintptr_t base) {
+    if (!base) return false;
+    uint64_t ret[4]{};
+    InvokeNative(base, kNatIsPlayerSwitchInProgress, nullptr, 0, ret);
+    return (ret[0] & 0xFFFFFFFFULL) != 0;
+}
+
+inline void StopPlayerSwitch(uintptr_t base) {
+    if (!base) return;
+    InvokeNative(base, kNatStopPlayerSwitch, nullptr, 0, nullptr);
+}
+
+inline bool IsSwitchPartnerActive(uintptr_t base) {
+    if (!base) return false;
+    uint64_t ret[4]{};
+    InvokeNative(base, kNatIsSwitchPartnerActive, nullptr, 0, ret);
+    return (ret[0] & 0xFFFFFFFFULL) != 0;
+}
+
+inline void SetIsSwitchPartnerActive(uintptr_t base, bool active) {
+    if (!base) return;
+    uint64_t args[2] = {active ? 1ULL : 0ULL, 0ULL};
+    InvokeNative(base, kNatSetIsSwitchPartnerActive, args, 1, nullptr);
+}
+
+inline void DisableControlAction(uintptr_t base, int32_t padGroup, uint32_t controlHash, bool disableRelated = true) {
+    if (!base || controlHash == 0) return;
+    uint64_t args[3] = {
+        static_cast<uint64_t>(static_cast<uint32_t>(padGroup)),
+        static_cast<uint64_t>(controlHash),
+        disableRelated ? 1ULL : 0ULL,
+    };
+    InvokeNative(base, kNatDisableControlAction, args, 3, nullptr);
+}
+
+inline void SetMissionHudTrackerEnabled(uintptr_t base, bool enabled) {
+    if (!base) return;
+    uint64_t args[2] = {enabled ? 1ULL : 0ULL, 0ULL};
+    InvokeNative(base, kNatSetMissionHudTrackerEnabled, args, 1, nullptr);
+}
+
+inline void SetMissionHudObjectiveVisible(uintptr_t base, bool visible) {
+    if (!base) return;
+    uint64_t args[2] = {visible ? 1ULL : 0ULL, 0ULL};
+    InvokeNative(base, kNatSetMissionHudObjectiveVis, args, 1, nullptr);
+}
+
+inline void SetMissionHudNotifVisible(uintptr_t base, bool visible) {
+    if (!base) return;
+    uint64_t args[2] = {visible ? 1ULL : 0ULL, 0ULL};
+    InvokeNative(base, kNatSetMissionHudNotifVisible, args, 1, nullptr);
+}
+
+inline void SetMissionHudListVisible(uintptr_t base, bool visible) {
+    if (!base) return;
+    uint64_t args[2] = {visible ? 1ULL : 0ULL, 0ULL};
+    InvokeNative(base, kNatSetMissionHudListVisible, args, 1, nullptr);
+}
+
+inline void DisablePendingItemsThisFrame(uintptr_t base) {
+    if (!base) return;
+    InvokeNative(base, kNatDisablePendingItemsFrame, nullptr, 0, nullptr);
+}
+
+inline void PauseAllPerscharSpawning(uintptr_t base) {
+    if (!base) return;
+    InvokeNative(base, kNatPauseAllPerscharSpawning, nullptr, 0, nullptr);
+}
+
+inline bool IsCutscenePlaying(uintptr_t base) {
+    if (!base) return false;
+    uint64_t ret[4]{};
+    InvokeNative(base, kNatIsCutscenePlaying, nullptr, 0, ret);
+    return (ret[0] & 0xFFFFFFFFULL) != 0;
+}
+
+inline bool CloseAllUiApps(uintptr_t base) {
+    if (!base) return false;
+    uint64_t ret[4]{};
+    InvokeNative(base, kNatCloseAllUiApps, nullptr, 0, ret);
+    return (ret[0] & 0xFFFFFFFFULL) != 0;
 }
 
 inline bool IsEntityAMissionEntity(uintptr_t base, NativeHandle h) {

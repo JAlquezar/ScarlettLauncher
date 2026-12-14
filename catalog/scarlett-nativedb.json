@@ -1,0 +1,1295 @@
+{
+  "schemaVersion": 1,
+  "build": "1.0.2.1",
+  "attribution": "NativeDB (CC BY 4.0) / Build 1.0.2.1 factual RVA & prologue verification",
+  "natives": [
+    {
+      "hash": "0x6471F11FF69D8A77",
+      "name": "PLAYER::PLAYER_PED_ID",
+      "rva": "0x04504480",
+      "cells": 0,
+      "prologueHash": "0x8D2B2FD8959FFB53"
+    },
+    {
+      "hash": "0x6C660BB25792A0F9",
+      "name": "ENTITY::GET_ENTITY_COORDS",
+      "rva": "0x03C09D00",
+      "cells": 3,
+      "prologueHash": "0x8E3B0FD89686F823"
+    },
+    {
+      "hash": "0x91D0AAF83DCF226A",
+      "name": "ENTITY::GET_ENTITY_HEADING",
+      "rva": "0x03C09ED0",
+      "cells": 2,
+      "prologueHash": "0xEBE54C7C894FEEB4"
+    },
+    {
+      "hash": "0x5ACC207E04945AEF",
+      "name": "ENTITY::GET_ENTITY_SPEED",
+      "rva": "0x03C0A900",
+      "cells": 2,
+      "prologueHash": "0x4F1CE1777766AD4B"
+    },
+    {
+      "hash": "0x27306B56B7FA2D4E",
+      "name": "ENTITY::GET_ENTITY_VELOCITY",
+      "rva": "0x03C0AAB0",
+      "cells": 3,
+      "prologueHash": "0x8E3B0FD89686F823"
+    },
+    {
+      "hash": "0x95BE623A0D24F67E",
+      "name": "ENTITY::GET_ENTITY_SPEED_VECTOR",
+      "rva": "0x03C0A880",
+      "cells": 3,
+      "prologueHash": "0x8E3B0FD89686F823"
+    },
+    {
+      "hash": "0x3CD34B701F635079",
+      "name": "ENTITY::GET_ENTITY_ROTATION",
+      "rva": "0x03C0A7B0",
+      "cells": 3,
+      "prologueHash": "0x8E3B0FD89686F823"
+    },
+    {
+      "hash": "0x91692E90E3664484",
+      "name": "ENTITY::SET_ENTITY_VELOCITY",
+      "rva": "0x03C14F10",
+      "cells": 4,
+      "prologueHash": "0x9A271175EEE827BB"
+    },
+    {
+      "hash": "0x6C024422F1CAC1EA",
+      "name": "ENTITY::SET_ENTITY_ANGULAR_VELOCITY",
+      "rva": "0x03C12E90",
+      "cells": 4,
+      "prologueHash": "0x9A271175EEE827BB"
+    },
+    {
+      "hash": "0x0121BBE16337CEB2",
+      "name": "ENTITY::SET_ENTITY_ROTATION",
+      "rva": "0x03C14D00",
+      "cells": 6,
+      "prologueHash": "0x9A271175EEE827BB"
+    },
+    {
+      "hash": "0x46F179E0F2F92ADD",
+      "name": "ENTITY::SET_ENTITY_CAN_BE_DAMAGED",
+      "rva": "0x03C13310",
+      "cells": 3,
+      "prologueHash": "0x4F1CE1777766AD4B"
+    },
+    {
+      "hash": "0x6DEF2C9A2589560C",
+      "name": "ENTITY::GET_ENTITY_MODEL",
+      "rva": "0x03C0A460",
+      "cells": 2,
+      "prologueHash": "0x4F1CE1777766AD4B"
+    },
+    {
+      "hash": "0x158C3F087DC97878",
+      "name": "ENTITY::GET_ENTITY_HEALTH",
+      "rva": "0x03C09F50",
+      "cells": 2,
+      "prologueHash": "0x4F1CE1777766AD4B"
+    },
+    {
+      "hash": "0xD1F0E9882BD42914",
+      "name": "ENTITY::DOES_ENTITY_EXIST",
+      "rva": "0x03C07510",
+      "cells": 2,
+      "prologueHash": "0x4F1CE1777766AD4B"
+    },
+    {
+      "hash": "0xF6BAC47309907DF6",
+      "name": "ENTITY::SET_ENTITY_COLLISION",
+      "rva": "0x03C134D0",
+      "cells": 5,
+      "prologueHash": "0x4F1CE1777766AD4B"
+    },
+    {
+      "hash": "0x37B27ED0E86B4B03",
+      "name": "ENTITY::SET_ENTITY_VISIBLE",
+      "rva": "0x03C14F80",
+      "cells": 3,
+      "prologueHash": "0x4F1CE1777766AD4B"
+    },
+    {
+      "hash": "0x3374F13934AF2850",
+      "name": "GRAPHICS::GET_SCREEN_COORD_FROM_WORLD_COORD",
+      "rva": "0x03C0C570",
+      "cells": 5,
+      "prologueHash": "0x4F1CE1777766AD4B"
+    },
+    {
+      "hash": "0x53E25C7ADC65CCAE",
+      "name": "ENTITY::SET_ENTITY_COORDS_NO_OFFSET",
+      "rva": "0x03C136D0",
+      "cells": 7,
+      "prologueHash": "0x0F8F8175A068736B"
+    },
+    {
+      "hash": "0xBA3B9AE430D463F9",
+      "name": "ENTITY::SET_ENTITY_HEADING",
+      "rva": "0x03C13B80",
+      "cells": 3,
+      "prologueHash": "0x4F1CE1777766AD4B"
+    },
+    {
+      "hash": "0x742054EA53D89812",
+      "name": "ENTITY::SET_ENTITY_HEALTH",
+      "rva": "0x03C13BE0",
+      "cells": 6,
+      "prologueHash": "0x0F8F8175A068736B"
+    },
+    {
+      "hash": "0x3BD903475A3C78C9",
+      "name": "ENTITY::SET_ENTITY_INVINCIBLE",
+      "rva": "0x03C14370",
+      "cells": 3,
+      "prologueHash": "0x4F1CE1777766AD4B"
+    },
+    {
+      "hash": "0xE2618458F20896D4",
+      "name": "ENTITY::SET_ENTITY_ALPHA",
+      "rva": "0x03C12E30",
+      "cells": 4,
+      "prologueHash": "0x4F1CE1777766AD4B"
+    },
+    {
+      "hash": "0xB88626548BB4610B",
+      "name": "ENTITY::RESET_ENTITY_ALPHA",
+      "rva": "0x03C11D20",
+      "cells": 2,
+      "prologueHash": "0x4F1CE1777766AD4B"
+    },
+    {
+      "hash": "0x294E68AB82610485",
+      "name": "ENTITY::FREEZE_ENTITY_POSITION",
+      "rva": "0x03C08A00",
+      "cells": 3,
+      "prologueHash": "0x4F1CE1777766AD4B"
+    },
+    {
+      "hash": "0xF7D1A79123E63D77",
+      "name": "ENTITY::SET_ENTITY_AS_MISSION_ENTITY",
+      "rva": "0x03C12F00",
+      "cells": 4,
+      "prologueHash": "0x4F1CE1777766AD4B"
+    },
+    {
+      "hash": "0xE2DA35F466854298",
+      "name": "PED::IS_PED_IN_ANY_VEHICLE",
+      "rva": "0x04BF5E90",
+      "cells": 5,
+      "prologueHash": "0x4F1CE1777766AD4B"
+    },
+    {
+      "hash": "0xE5D157829F6B52FE",
+      "name": "PED::GET_VEHICLE_PED_IS_USING",
+      "rva": "0x04BF5050",
+      "cells": 3,
+      "prologueHash": "0x4F1CE1777766AD4B"
+    },
+    {
+      "hash": "0x61E3F9C208A4F29D",
+      "name": "PED::SET_PED_INTO_VEHICLE",
+      "rva": "0x04BF8EA0",
+      "cells": 5,
+      "prologueHash": "0xEC4929E1976F9BA4"
+    },
+    {
+      "hash": "0xDDD5FF1AB18934A8",
+      "name": "PED::GET_SEAT_PED_IS_USING",
+      "rva": "0x04BF4CF0",
+      "cells": 2,
+      "prologueHash": "0xEBE54C7C894FEEB4"
+    },
+    {
+      "hash": "0x8F49AC9944BF22DD",
+      "name": "VEHICLE::GET_PED_IN_VEHICLE_SEAT",
+      "rva": "0x04A85110",
+      "cells": 3,
+      "prologueHash": "0x8E3B0FD89686F823"
+    },
+    {
+      "hash": "0xC9BAE7E4AD0BA2FC",
+      "name": "VEHICLE::GET_CLOSEST_VEHICLE",
+      "rva": "0x04A824C0",
+      "cells": 5,
+      "prologueHash": "0x8E706FD896B377B3"
+    },
+    {
+      "hash": "0x355B131B1FAD3E4E",
+      "name": "VEHICLE::IS_VEHICLE_SEAT_FREE",
+      "rva": "0x04A8A720",
+      "cells": 3,
+      "prologueHash": "0x4F1CE1777766AD4B"
+    },
+    {
+      "hash": "0xEA19D1F9563AA0E3",
+      "name": "VEHICLE::GET_VEHICLE_MAX_NUMBER_OF_PASSENGERS",
+      "rva": "0x04A84370",
+      "cells": 2,
+      "prologueHash": "0x4F1CE1777766AD4B"
+    },
+    {
+      "hash": "0x27C85A0306D96E51",
+      "name": "PED::GET_VEHICLE_PED_IS_ENTERING",
+      "rva": "0x04BF4FC0",
+      "cells": 3,
+      "prologueHash": "0x4F1CE1777766AD4B"
+    },
+    {
+      "hash": "0x29BE432D90B37A53",
+      "name": "PED::GET_SEAT_PED_IS_TRYING_TO_ENTER",
+      "rva": "0x04BCE880",
+      "cells": 2,
+      "prologueHash": "0x4F1CE1777766AD4B"
+    },
+    {
+      "hash": "0xC46B9C49394640ED",
+      "name": "VEHICLE::SET_VEHICLE_EXCLUSIVE_DRIVER",
+      "rva": "0x04A931D0",
+      "cells": 5,
+      "prologueHash": "0x9A271175EEE827BB"
+    },
+    {
+      "hash": "0x6A33BF09560E28AE",
+      "name": "VEHICLE::SET_VEHICLE_INDIVIDUAL_DOORS_LOCKED",
+      "rva": "0x04A93910",
+      "cells": 4,
+      "prologueHash": "0x4F1CE1777766AD4B"
+    },
+    {
+      "hash": "0xD33613CFE552CF8A",
+      "name": "VEHICLE::GET_IS_VEHICLE_ENGINE_RUNNING",
+      "rva": "0x04A839C0",
+      "cells": 2,
+      "prologueHash": "0x4F1CE1777766AD4B"
+    },
+    {
+      "hash": "0x2BD8340A7E0612F6",
+      "name": "VEHICLE::IS_VEHICLE_SIREN_ON",
+      "rva": "0x04A8A7E0",
+      "cells": 2,
+      "prologueHash": "0x4F1CE1777766AD4B"
+    },
+    {
+      "hash": "0x50DA6AD7E0691AF6",
+      "name": "VEHICLE::SET_VEHICLE_BRAKE_LIGHTS",
+      "rva": "0x04A92030",
+      "cells": 3,
+      "prologueHash": "0x4F1CE1777766AD4B"
+    },
+    {
+      "hash": "0x3465D18749B305EB",
+      "name": "VEHICLE::SET_VEHICLE_ENGINE_ON",
+      "rva": "0x04A93160",
+      "cells": 5,
+      "prologueHash": "0x4F1CE1777766AD4B"
+    },
+    {
+      "hash": "0x60ED09180606D50B",
+      "name": "VEHICLE::SET_VEHICLE_FORWARD_SPEED",
+      "rva": "0x04A933C0",
+      "cells": 4,
+      "prologueHash": "0x4F1CE1777766AD4B"
+    },
+    {
+      "hash": "0x9408EC238C9C66B2",
+      "name": "VEHICLE::SET_VEHICLE_FULLBEAM",
+      "rva": "0x04A93480",
+      "cells": 3,
+      "prologueHash": "0x4F1CE1777766AD4B"
+    },
+    {
+      "hash": "0x3B1668EF6E41AE51",
+      "name": "VEHICLE::SET_VEHICLE_HANDBRAKE",
+      "rva": "0x04A93540",
+      "cells": 3,
+      "prologueHash": "0x4F1CE1777766AD4B"
+    },
+    {
+      "hash": "0x1561A233A564614A",
+      "name": "VEHICLE::SET_VEHICLE_INDICATOR_LIGHTS",
+      "rva": "0x04A938A0",
+      "cells": 4,
+      "prologueHash": "0x4F1CE1777766AD4B"
+    },
+    {
+      "hash": "0x6AD351829D60F5F1",
+      "name": "VEHICLE::SET_VEHICLE_LIGHTS",
+      "rva": "0x04A93C10",
+      "cells": 3,
+      "prologueHash": "0x4F1CE1777766AD4B"
+    },
+    {
+      "hash": "0x1B9107B9A2DDFF65",
+      "name": "VEHICLE::_SET_VEHICLE_SPECIAL_LIGHTS",
+      "rva": "0x04A94780",
+      "cells": 3,
+      "prologueHash": "0x4F1CE1777766AD4B"
+    },
+    {
+      "hash": "0x1611B03C7B2551EE",
+      "name": "VEHICLE::SET_VEHICLE_STEER_BIAS",
+      "rva": "0x04A94900",
+      "cells": 3,
+      "prologueHash": "0x4F1CE1777766AD4B"
+    },
+    {
+      "hash": "0xB92F63573DF1AF55",
+      "name": "TASK::TASK_ENTER_VEHICLE",
+      "rva": "0x04BFA020",
+      "cells": 8,
+      "prologueHash": "0x0F8F8175A068736B"
+    },
+    {
+      "hash": "0xEE3A097B6582F6EB",
+      "name": "TASK::TASK_WARP_PED_INTO_VEHICLE",
+      "rva": "0x04BFA240",
+      "cells": 5,
+      "prologueHash": "0x9A271175EEE827BB"
+    },
+    {
+      "hash": "0xBF1794B1E83F8039",
+      "name": "PED::GET_PED_BONE_COORDS",
+      "rva": "0x04BCBF70",
+      "cells": 5,
+      "prologueHash": "0x8E706FD896B377B3"
+    },
+    {
+      "hash": "0x465FE2ABC5781BB4",
+      "name": "WEAPON::GET_CURRENT_PED_WEAPON",
+      "rva": "0x04A82950",
+      "cells": 5,
+      "prologueHash": "0x4F1CE1777766AD4B"
+    },
+    {
+      "hash": "0xA8FED2547BDA3A0F",
+      "name": "WEAPON::GET_SELECTED_PED_WEAPON",
+      "rva": "0x04A85C40",
+      "cells": 2,
+      "prologueHash": "0xEBE54C7C894FEEB4"
+    },
+    {
+      "hash": "0x770BD74372134FD0",
+      "name": "WEAPON::HAS_PED_GOT_WEAPON",
+      "rva": "0x04A881D0",
+      "cells": 5,
+      "prologueHash": "0x4F1CE1777766AD4B"
+    },
+    {
+      "hash": "0xAB6883F352096D4D",
+      "name": "WEAPON::SET_CURRENT_PED_WEAPON",
+      "rva": "0x04A8ECA0",
+      "cells": 8,
+      "prologueHash": "0x98A981F660ACE64D"
+    },
+    {
+      "hash": "0xF467A691A6ACDFDF",
+      "name": "CAMERA::GET_GAMEPLAY_CAM_COORD",
+      "rva": "0x03CD1E40",
+      "cells": 0,
+      "prologueHash": "0x8D2B2FD8959FFB53"
+    },
+    {
+      "hash": "0xA7D6A859FDAD2D4A",
+      "name": "CAMERA::GET_GAMEPLAY_CAM_ROT",
+      "rva": "0x03CD1FC0",
+      "cells": 1,
+      "prologueHash": "0x8D2B2FD8959FFB53"
+    },
+    {
+      "hash": "0xB41E31626C906982",
+      "name": "PLAYER::IS_PLAYER_FREE_AIMING",
+      "rva": "0x04503140",
+      "cells": 1,
+      "prologueHash": "0xD64F7177C304EB9B"
+    },
+    {
+      "hash": "0xA490FD69BDBE9F54",
+      "name": "PLAYER::IS_PLAYER_FREE_FOR_AMBIENT_TASK",
+      "rva": "0x045031A0",
+      "cells": 1,
+      "prologueHash": "0xD64F7177C304EB9B"
+    },
+    {
+      "hash": "0xF485D0741C588BD1",
+      "name": "MISC::SHOOT_SINGLE_BULLET_BETWEEN_COORDS_IGNORE_ENTITY",
+      "rva": "0x03E843B0",
+      "cells": 16,
+      "prologueHash": "0xB4918BC00B2419E1"
+    },
+    {
+      "hash": "0xF3B516B4BECDC0B1",
+      "name": "TASK::_TASK_FORCE_SHOOT_AT_COORD_WHILE_AIMING",
+      "rva": "0x044C59B0",
+      "cells": 7,
+      "prologueHash": "0x8E706FD896B377B3"
+    },
+    {
+      "hash": "0x40B49B1BA7BD7DB7",
+      "name": "TASK::TASK_FLEE_COORD",
+      "rva": "0x044C5010",
+      "cells": 6,
+      "prologueHash": "0x9A271175EEE827BB"
+    },
+    {
+      "hash": "0xE14CCE035AAAB87F",
+      "name": "TASK::TASK_GO_TO_COORD_AND_AIM_AT_HATED_ENTITIES_NEAR_COORD",
+      "rva": "0x044C5C60",
+      "cells": 11,
+      "prologueHash": "0x2158A1763A84B30B"
+    },
+    {
+      "hash": "0x9DB903CF05D701C5",
+      "name": "STREAMING::REQUEST_MODEL",
+      "rva": "0x04461060",
+      "cells": 1,
+      "prologueHash": "0xD64F7177C304EB9B"
+    },
+    {
+      "hash": "0x622A2E49ED7C4747",
+      "name": "STREAMING::HAS_MODEL_LOADED",
+      "rva": "0x044695E0",
+      "cells": 1,
+      "prologueHash": "0xD64F7177C304EB9B"
+    },
+    {
+      "hash": "0xF848F103C6D37271",
+      "name": "STREAMING::IS_MODEL_VALID",
+      "rva": "0x0445F9B0",
+      "cells": 1,
+      "prologueHash": "0xD64F7177C304EB9B"
+    },
+    {
+      "hash": "0x292E82253C0F6216",
+      "name": "STREAMING::IS_MODEL_A_PED",
+      "rva": "0x044604E0",
+      "cells": 1,
+      "prologueHash": "0xD64F7177C304EB9B"
+    },
+    {
+      "hash": "0xD21824F5CAB09D98",
+      "name": "STREAMING::IS_MODEL_A_VEHICLE",
+      "rva": "0x04460540",
+      "cells": 1,
+      "prologueHash": "0xD64F7177C304EB9B"
+    },
+    {
+      "hash": "0x8E930071290C4928",
+      "name": "STREAMING::IS_MODEL_IN_CDIMAGE",
+      "rva": "0x044699E0",
+      "cells": 1,
+      "prologueHash": "0xD64F7177C304EB9B"
+    },
+    {
+      "hash": "0x09692FFDAAB262AC",
+      "name": "MAP::BLIP_ADD_FOR_COORDS",
+      "rva": "0x044BBFE0",
+      "cells": 3,
+      "prologueHash": "0x4F1CE1777766AD4B"
+    },
+    {
+      "hash": "0x2591839EDC08B3D0",
+      "name": "MAP::BLIP_ADD_FOR_ENTITY",
+      "rva": "0x044BC040",
+      "cells": 7,
+      "prologueHash": "0x0F8F8175A068736B"
+    },
+    {
+      "hash": "0xB8555AB50D3C3625",
+      "name": "MAP::REMOVE_BLIP",
+      "rva": "0x044C2080",
+      "cells": 1,
+      "prologueHash": "0xD64F7177C304EB9B"
+    },
+    {
+      "hash": "0x1DC2B631B0098B0A",
+      "name": "MAP::SET_BLIP_COORDS",
+      "rva": "0x044C28C0",
+      "cells": 3,
+      "prologueHash": "0x4F1CE1777766AD4B"
+    },
+    {
+      "hash": "0xC3A8018F37C83A00",
+      "name": "PED::_CREATE_PED_OUTFIT",
+      "rva": "0x04BC8DC0",
+      "cells": 13,
+      "prologueHash": "0x8E04AFD89658C593"
+    },
+    {
+      "hash": "0x58807E9B3CC54789",
+      "name": "PED::GET_CLOSEST_PED",
+      "rva": "0x04BCA8C0",
+      "cells": 10,
+      "prologueHash": "0x044AFD0807D12B59"
+    },
+    {
+      "hash": "0x066C9A3A33F10EBF",
+      "name": "PED::DELETE_PED",
+      "rva": "0x04BC9280",
+      "cells": 1,
+      "prologueHash": "0xD64F7177C304EB9B"
+    },
+    {
+      "hash": "0x834CDF67555CB075",
+      "name": "TASK::CLEAR_PED_TASKS_IMMEDIATELY",
+      "rva": "0x044BD5C0",
+      "cells": 4,
+      "prologueHash": "0x4F1CE1777766AD4B"
+    },
+    {
+      "hash": "0xE9500D321E10C3ED",
+      "name": "TASK::CLEAR_PED_TASKS",
+      "rva": "0x044BD630",
+      "cells": 3,
+      "prologueHash": "0x4F1CE1777766AD4B"
+    },
+    {
+      "hash": "0x74639FCA8E43717C",
+      "name": "PED::RESURRECT_PED",
+      "rva": "0x04BD5550",
+      "cells": 2,
+      "prologueHash": "0x4F1CE1777766AD4B"
+    },
+    {
+      "hash": "0x17CDB10CB8FF5BE9",
+      "name": "PED::GET_PED_MAX_HEALTH",
+      "rva": "0x04BCD2C0",
+      "cells": 2,
+      "prologueHash": "0xEBE54C7C894FEEB4"
+    },
+    {
+      "hash": "0xB0CBE62C0A09C873",
+      "name": "PED::SET_PED_MAX_HEALTH",
+      "rva": "0x04BD9830",
+      "cells": 3,
+      "prologueHash": "0xEBE54C7C894FEEB4"
+    },
+    {
+      "hash": "0xEEBC537984918413",
+      "name": "ENTITY::HAS_ENTITY_BEEN_DAMAGED_BY_ENTITY",
+      "rva": "0x03C0D1A0",
+      "cells": 6,
+      "prologueHash": "0x9A271175EEE827BB"
+    },
+    {
+      "hash": "0xB23102F044E65382",
+      "name": "ENTITY::CLEAR_ENTITY_LAST_DAMAGE_ENTITY",
+      "rva": "0x03C063A0",
+      "cells": 2,
+      "prologueHash": "0x4F1CE1777766AD4B"
+    },
+    {
+      "hash": "0xE152AEA6B1DF64D3",
+      "name": "PED::IS_PED_IN_MELEE_COMBAT",
+      "rva": "0x04BD0AF0",
+      "cells": 2,
+      "prologueHash": "0xEBE54C7C894FEEB4"
+    },
+    {
+      "hash": "0x45784518C096EBA4",
+      "name": "PED::GET_PED_MONEY",
+      "rva": "0x04BCD440",
+      "cells": 2,
+      "prologueHash": "0xEBE54C7C894FEEB4"
+    },
+    {
+      "hash": "0x7736AFC7CCE82124",
+      "name": "PED::IS_PED_DEAD_OR_DYING",
+      "rva": "0x04BD0030",
+      "cells": 3,
+      "prologueHash": "0x4F1CE1777766AD4B"
+    },
+    {
+      "hash": "0x32F80E5ECB9E97D7",
+      "name": "PED::IS_PED_SHOOTING",
+      "rva": "0x04BD1930",
+      "cells": 2,
+      "prologueHash": "0xEBE54C7C894FEEB4"
+    },
+    {
+      "hash": "0x29C0E72B968EA831",
+      "name": "PED::APPLY_DAMAGE_TO_PED",
+      "rva": "0x04BD88B0",
+      "cells": 8,
+      "prologueHash": "0x0C00DE7FC02AE493"
+    },
+    {
+      "hash": "0x837128368F5D2EEC",
+      "name": "PED::SET_PED_FLEE_ATTRIBUTES",
+      "rva": "0x04BD8D60",
+      "cells": 4,
+      "prologueHash": "0x4F1CE1777766AD4B"
+    },
+    {
+      "hash": "0xF86A1FE660886B8C",
+      "name": "PED::SET_PED_COMBAT_ATTRIBUTES",
+      "rva": "0x03CD7A40",
+      "cells": 4,
+      "prologueHash": "0x4F1CE1777766AD4B"
+    },
+    {
+      "hash": "0x3AF3ADE13DC2D490",
+      "name": "PED::SET_PED_DIES_WHEN_INJURED",
+      "rva": "0x04BD8AC0",
+      "cells": 3,
+      "prologueHash": "0xEBE54C7C894FEEB4"
+    },
+    {
+      "hash": "0xA95AB1D54ED7C88F",
+      "name": "PED::SET_PED_CAN_RAGDOLL",
+      "rva": "0x04BD83B0",
+      "cells": 3,
+      "prologueHash": "0xEBE54C7C894FEEB4"
+    },
+    {
+      "hash": "0xD6A6DBC9C781CF9A",
+      "name": "PED::ADD_RELATIONSHIP_GROUP",
+      "rva": "0x04BC66A0",
+      "cells": 2,
+      "prologueHash": "0xD64F7177C304EB9B"
+    },
+    {
+      "hash": "0x9D26A0FB82422FB7",
+      "name": "PED::GET_PED_RELATIONSHIP_GROUP_HASH",
+      "rva": "0x04BCD6A0",
+      "cells": 2,
+      "prologueHash": "0x4F1CE1777766AD4B"
+    },
+    {
+      "hash": "0x7D62226D37F58B53",
+      "name": "PED::SET_PED_RELATIONSHIP_GROUP_HASH",
+      "rva": "0x04BDA5D0",
+      "cells": 3,
+      "prologueHash": "0x4F1CE1777766AD4B"
+    },
+    {
+      "hash": "0xC8A5C85240DA1476",
+      "name": "PED::SET_RELATIONSHIP_BETWEEN_GROUPS",
+      "rva": "0x04BDB410",
+      "cells": 3,
+      "prologueHash": "0xD64F7177C304EB9B"
+    },
+    {
+      "hash": "0x9268240B607556B2",
+      "name": "PED::SET_BLOCKING_OF_NON_TEMPORARY_EVENTS",
+      "rva": "0x04BD5CB0",
+      "cells": 3,
+      "prologueHash": "0x4F1CE1777766AD4B"
+    },
+    {
+      "hash": "0x8A0D044446E8FB87",
+      "name": "PED::_GET_PED_ARMOUR_ON_BODY_PART",
+      "rva": "0x04BCB960",
+      "cells": 3,
+      "prologueHash": "0x4F1CE1777766AD4B"
+    },
+    {
+      "hash": "0xC3357AF4A6E5DEC9",
+      "name": "PED::_SET_PED_ARMOUR_ZONE_HEALTH",
+      "rva": "0x04BD79E0",
+      "cells": 4,
+      "prologueHash": "0x8BD514E03E34B7F0"
+    },
+    {
+      "hash": "0x797B3E4A563769F1",
+      "name": "PED::SET_PED_MONEY",
+      "rva": "0x04BDA140",
+      "cells": 3,
+      "prologueHash": "0xEBE54C7C894FEEB4"
+    },
+    {
+      "hash": "0xB0E190742894A84B",
+      "name": "TASK::TASK_GO_STRAIGHT_TO_COORD",
+      "rva": "0x044C5BE0",
+      "cells": 10,
+      "prologueHash": "0x29F9DBBFBCA42F31"
+    },
+    {
+      "hash": "0x0430B50DC8065BD9",
+      "name": "CAMERA::IS_SCREEN_FADED_IN",
+      "rva": "0x03CD48C0",
+      "cells": 0,
+      "prologueHash": "0xD64F7177C304EB9B"
+    },
+    {
+      "hash": "0x720E1FEEB8C2F549",
+      "name": "MISC::_GET_PAUSE_STATE_FLAGS",
+      "rva": "0x03E86BE0",
+      "cells": 0,
+      "prologueHash": "0xD64F7177C304EB9B"
+    },
+    {
+      "hash": "0x6D738559B1B46693",
+      "name": "PLAYER::CLEAR_PLAYER_WANTED_LEVEL",
+      "rva": "0x03E83400",
+      "cells": 2,
+      "prologueHash": "0xEBE54C7C894FEEB4"
+    },
+    {
+      "hash": "0xF6740262543ACD06",
+      "name": "PLAYER::GET_PLAYER_WANTED_LEVEL",
+      "rva": "0x03E885A0",
+      "cells": 2,
+      "prologueHash": "0xEBE54C7C894FEEB4"
+    },
+    {
+      "hash": "0xD74E21B50513F772",
+      "name": "MISC::SET_GAME_PAUSED",
+      "rva": "0x03E906E0",
+      "cells": 1,
+      "prologueHash": "0xD64F7177C304EB9B"
+    },
+    {
+      "hash": "0x11DC91E6D75B42D3",
+      "name": "PLAYER::SET_MAX_WANTED_LEVEL",
+      "rva": "0x03E90B70",
+      "cells": 1,
+      "prologueHash": "0xD64F7177C304EB9B"
+    },
+    {
+      "hash": "0x3CDC5451252F7504",
+      "name": "PLAYER::SET_POLICE_IGNORE_PLAYER",
+      "rva": "0x03E90FF0",
+      "cells": 3,
+      "prologueHash": "0xEBE54C7C894FEEB4"
+    },
+    {
+      "hash": "0xD9EE36D7A7D55161",
+      "name": "PLAYER::SET_PLAYER_CONTROL",
+      "rva": "0x04507D60",
+      "cells": 3,
+      "prologueHash": "0xD64F7177C304EB9B"
+    },
+    {
+      "hash": "0x0AB768C90340657C",
+      "name": "PLAYER::_CHANGE_PLAYER_TO_PED",
+      "rva": "0x044FCEA0",
+      "cells": 6,
+      "prologueHash": "0x9A271175EEE827BB"
+    },
+    {
+      "hash": "0xA0A1CFBB9A79C349",
+      "name": "PLAYER::_CHANGE_PLAYER_PERSCHAR_ASYNC",
+      "rva": "0x044FCE20",
+      "cells": 6,
+      "prologueHash": "0x4F1CE1777766AD4B"
+    },
+    {
+      "hash": "0x6BB683FC651CCE47",
+      "name": "PLAYER::_GET_PLAYER_CHARACTER_HASH",
+      "rva": "0x04500A90",
+      "cells": 1,
+      "prologueHash": "0xD64F7177C304EB9B"
+    },
+    {
+      "hash": "0xDA47D31E9BE29968",
+      "name": "PLAYER::_GET_PARTNER_PED",
+      "rva": "0x04500980",
+      "cells": 0,
+      "prologueHash": "0x8D2B2FD8959FFB53"
+    },
+    {
+      "hash": "0x860915E7CDEAC891",
+      "name": "MISC::SET_THIS_SCRIPT_CAN_BE_PAUSED",
+      "rva": "0x03E82970",
+      "cells": 1,
+      "prologueHash": "0xD64F7177C304EB9B"
+    },
+    {
+      "hash": "0x93CA7214A2F6FBF2",
+      "name": "PED::_SET_OUTFIT_DIRT_LEVEL",
+      "rva": "0x04BD7530",
+      "cells": 3,
+      "prologueHash": "0x8BD514E03E34B7F0"
+    },
+    {
+      "hash": "0xF035151831499B64",
+      "name": "PED::_SET_OUTFIT_WETNESS_LEVEL",
+      "rva": "0x04BD75C0",
+      "cells": 3,
+      "prologueHash": "0x8BD514E03E34B7F0"
+    },
+    {
+      "hash": "0xFDB2AC92EFD1974D",
+      "name": "PED::SET_CREATE_RANDOM_COPS",
+      "rva": "0x04BD5F60",
+      "cells": 1,
+      "prologueHash": "0xD64F7177C304EB9B"
+    },
+    {
+      "hash": "0x577DA37A39233D5C",
+      "name": "POPULATION::DISABLE_AMBIENT_ROAD_POPULATION",
+      "rva": "0x044FE260",
+      "cells": 2,
+      "prologueHash": "0xD64F7177C304EB9B"
+    },
+    {
+      "hash": "0x1ADD715E436F420B",
+      "name": "POPULATION::ENABLE_AMBIENT_ROAD_POPULATION",
+      "rva": "0x044FE670",
+      "cells": 0,
+      "prologueHash": "0x949E2D06D44DC744"
+    },
+    {
+      "hash": "0x03D84ECC9F9C8B14",
+      "name": "VEHICLE::SET_VEHICLE_DENSITY_MULTIPLIER_THIS_FRAME",
+      "rva": "0x04A92990",
+      "cells": 1,
+      "prologueHash": "0xD64F7177C304EB9B"
+    },
+    {
+      "hash": "0x6F1E15F3E06E2BBB",
+      "name": "VEHICLE::SET_RANDOM_VEHICLE_DENSITY_MULTIPLIER_THIS_FRAME",
+      "rva": "0x04A90FD0",
+      "cells": 1,
+      "prologueHash": "0xD64F7177C304EB9B"
+    },
+    {
+      "hash": "0xC729E2B501205689",
+      "name": "VEHICLE::SET_PARKED_VEHICLE_DENSITY_MULTIPLIER_THIS_FRAME",
+      "rva": "0x04A908C0",
+      "cells": 1,
+      "prologueHash": "0xD64F7177C304EB9B"
+    },
+    {
+      "hash": "0x20E10293D13ADD21",
+      "name": "PED::SET_PED_DENSITY_MULTIPLIER_THIS_FRAME",
+      "rva": "0x04BD8960",
+      "cells": 1,
+      "prologueHash": "0xD64F7177C304EB9B"
+    },
+    {
+      "hash": "0x5E3FC76785AA9EBC",
+      "name": "PED::SET_SCENARIO_PED_DENSITY_MULTIPLIER_THIS_FRAME",
+      "rva": "0x04BDB5E0",
+      "cells": 1,
+      "prologueHash": "0xD64F7177C304EB9B"
+    },
+    {
+      "hash": "0x88C97E5E37D82C5F",
+      "name": "PLAYER::SET_PLAYER_WANTED_LEVEL",
+      "rva": "0x03E91DB0",
+      "cells": 3,
+      "prologueHash": "0xEBE54C7C894FEEB4"
+    },
+    {
+      "hash": "0x04D21127C5AD3A60",
+      "name": "CLOCK::SET_CLOCK_TIME",
+      "rva": "0x03CD69A0",
+      "cells": 4,
+      "prologueHash": "0xD64F7177C304EB9B"
+    },
+    {
+      "hash": "0x6D40C881B2E5A6F3",
+      "name": "CLOCK::PAUSE_CLOCK",
+      "rva": "0x03CD53C0",
+      "cells": 1,
+      "prologueHash": "0xD64F7177C304EB9B"
+    },
+    {
+      "hash": "0x01F6A4A5A6E8B0E5",
+      "name": "MISC::SET_WEATHER_TYPE",
+      "rva": "0x03E920D0",
+      "cells": 7,
+      "prologueHash": "0x4F1CE1777766AD4B"
+    },
+    {
+      "hash": "0xE964952958DEF7B3",
+      "name": "VEHICLE::_CREATE_VEHICLE_FROM_SETUP_ASYNC",
+      "rva": "0x04A80260",
+      "cells": 14,
+      "prologueHash": "0x29F9DBBFBCA42F31"
+    },
+    {
+      "hash": "0x73B58F071DF56F62",
+      "name": "VEHICLE::DELETE_VEHICLE",
+      "rva": "0x04A80530",
+      "cells": 1,
+      "prologueHash": "0xD64F7177C304EB9B"
+    },
+    {
+      "hash": "0x562E51A9867EED7D",
+      "name": "VEHICLE::SET_VEHICLE_FIXED",
+      "rva": "0x04A93300",
+      "cells": 2,
+      "prologueHash": "0x4F1CE1777766AD4B"
+    },
+    {
+      "hash": "0xB5D931480F975EE7",
+      "name": "OBJECT::CREATE_OBJECT_NO_OFFSET",
+      "rva": "0x04C129C0",
+      "cells": 11,
+      "prologueHash": "0x824C6CD8FA654998"
+    },
+    {
+      "hash": "0xF6B90B9A3B4F8493",
+      "name": "WEAPON::_GIVE_WEAPON_TO_PED_WITH_OPTIONS",
+      "rva": "0x04A87F20",
+      "cells": 8,
+      "prologueHash": "0xABF031768904675B"
+    },
+    {
+      "hash": "0xA30CCB4C6C838EE9",
+      "name": "WEAPON::IS_WEAPON_VALID",
+      "rva": "0x04A8BA90",
+      "cells": 1,
+      "prologueHash": "0xD64F7177C304EB9B"
+    },
+    {
+      "hash": "0x543FAA0BF5D54848",
+      "name": "WEAPON::_REFILL_AMMO_IN_CURRENT_PED_WEAPON",
+      "rva": "0x04A8CA20",
+      "cells": 2,
+      "prologueHash": "0xEBE54C7C894FEEB4"
+    },
+    {
+      "hash": "0xB97496400434A90C",
+      "name": "WEAPON::_SET_PED_INFINITE_AMMO_ALL",
+      "rva": "0x04A90BD0",
+      "cells": 3,
+      "prologueHash": "0x4F1CE1777766AD4B"
+    },
+    {
+      "hash": "0x81CC3E91BDEEC47A",
+      "name": "VEHICLE::GET_VEHICLE_BODY_HEALTH",
+      "rva": "0x04A86150",
+      "cells": 2,
+      "prologueHash": "0x4F1CE1777766AD4B"
+    },
+    {
+      "hash": "0xBC4DDF7E6F240053",
+      "name": "VEHICLE::GET_VEHICLE_ENGINE_HEALTH",
+      "rva": "0x04A865D0",
+      "cells": 2,
+      "prologueHash": "0x4F1CE1777766AD4B"
+    },
+    {
+      "hash": "0x0D73985FAA33551B",
+      "name": "VEHICLE::SET_VEHICLE_BODY_HEALTH",
+      "rva": "0x04A91FD0",
+      "cells": 3,
+      "prologueHash": "0x4F1CE1777766AD4B"
+    },
+    {
+      "hash": "0x74B9AB107423A466",
+      "name": "VEHICLE::SET_VEHICLE_ENGINE_HEALTH",
+      "rva": "0x04A93100",
+      "cells": 3,
+      "prologueHash": "0x4F1CE1777766AD4B"
+    },
+    {
+      "hash": "0x0522993D57192214",
+      "name": "VEHICLE::IS_VEHICLE_TYRE_BURST",
+      "rva": "0x04A8AAF0",
+      "cells": 4,
+      "prologueHash": "0x4F1CE1777766AD4B"
+    },
+    {
+      "hash": "0x7EBEF0D1E7E88C8D",
+      "name": "VEHICLE::SET_VEHICLE_TYRE_BURST",
+      "rva": "0x04A94C70",
+      "cells": 5,
+      "prologueHash": "0x4F1CE1777766AD4B"
+    },
+    {
+      "hash": "0xE96DF8FD94B93678",
+      "name": "VEHICLE::SET_VEHICLE_TYRE_FIXED",
+      "rva": "0x04A94CE0",
+      "cells": 3,
+      "prologueHash": "0x4F1CE1777766AD4B"
+    },
+    {
+      "hash": "0x5E39287F699930DF",
+      "name": "VEHICLE::SET_VEHICLE_DOOR_BROKEN",
+      "rva": "0x04A92BC0",
+      "cells": 4,
+      "prologueHash": "0x4F1CE1777766AD4B"
+    },
+    {
+      "hash": "0x5B98DBEDAAF31C6D",
+      "name": "VEHICLE::SET_VEHICLE_DOOR_OPEN",
+      "rva": "0x04A92E20",
+      "cells": 5,
+      "prologueHash": "0x4F1CE1777766AD4B"
+    },
+    {
+      "hash": "0xA4EE0DA55B00329B",
+      "name": "VEHICLE::SET_VEHICLE_DOORS_SHUT",
+      "rva": "0x04A93040",
+      "cells": 3,
+      "prologueHash": "0x4F1CE1777766AD4B"
+    },
+    {
+      "hash": "0x6E20D1C36CF323AE",
+      "name": "VEHICLE::SMASH_VEHICLE_WINDOW",
+      "rva": "0x04A95660",
+      "cells": 3,
+      "prologueHash": "0x4F1CE1777766AD4B"
+    },
+    {
+      "hash": "0xB24B442EEC7E6F09",
+      "name": "ENTITY::IS_ENTITY_A_MISSION_ENTITY",
+      "rva": "0x03C0D820",
+      "cells": 2,
+      "prologueHash": "0x4F1CE1777766AD4B"
+    },
+    {
+      "hash": "0x18AFB44582A4E077",
+      "name": "ENTITY::IS_ENTITY_DEAD",
+      "rva": "0x03C0DDB0",
+      "cells": 2,
+      "prologueHash": "0x4F1CE1777766AD4B"
+    },
+    {
+      "hash": "0x73934974EDACB3CB",
+      "name": "PED::IS_PED_A_PLAYER",
+      "rva": "0x04BCFB50",
+      "cells": 2,
+      "prologueHash": "0x4F1CE1777766AD4B"
+    },
+    {
+      "hash": "0xD81D29F467466460",
+      "name": "CAMERA::CREATE_CAMERA_WITH_PARAMS",
+      "rva": "0x03CCFEE0",
+      "cells": 8,
+      "prologueHash": "0x0F8F8175A068736B"
+    },
+    {
+      "hash": "0x2802AEBAB1981F49",
+      "name": "CAMERA::DESTROY_CAM",
+      "rva": "0x03CD00E0",
+      "cells": 2,
+      "prologueHash": "0xD64F7177C304EB9B"
+    },
+    {
+      "hash": "0x89B028FBEAC52BA8",
+      "name": "CAMERA::DOES_CAM_EXIST",
+      "rva": "0x03CD0250",
+      "cells": 1,
+      "prologueHash": "0xD64F7177C304EB9B"
+    },
+    {
+      "hash": "0xE3C5BF3D6B74C6CB",
+      "name": "CAMERA::POINT_CAM_AT_COORD",
+      "rva": "0x03CD5500",
+      "cells": 3,
+      "prologueHash": "0x4F1CE1777766AD4B"
+    },
+    {
+      "hash": "0x1B6BD1B0CCD7EE98",
+      "name": "CAMERA::RENDER_SCRIPT_CAMS",
+      "rva": "0x03CD5EE0",
+      "cells": 6,
+      "prologueHash": "0x4F1CE1777766AD4B"
+    },
+    {
+      "hash": "0x9EC7FF3778D6A435",
+      "name": "CAMERA::SET_CAM_ACTIVE",
+      "rva": "0x03CD64A0",
+      "cells": 2,
+      "prologueHash": "0xD64F7177C304EB9B"
+    },
+    {
+      "hash": "0x611B6219061182BE",
+      "name": "CAMERA::SET_CAM_COORD",
+      "rva": "0x03CD6540",
+      "cells": 4,
+      "prologueHash": "0x4F1CE1777766AD4B"
+    },
+    {
+      "hash": "0x77262BD6D89991A6",
+      "name": "CAMERA::SET_CAM_FOV",
+      "rva": "0x03CD6640",
+      "cells": 2,
+      "prologueHash": "0xD64F7177C304EB9B"
+    },
+    {
+      "hash": "0x9CE61954D5D63565",
+      "name": "MISC::GET_GROUND_Z_AND_NORMAL_FOR_3D_COORD",
+      "rva": "0x03E85910",
+      "cells": 4,
+      "prologueHash": "0xEBE54C7C894FEEB4"
+    },
+    {
+      "hash": "0x1CCF9BB8A9653CFA",
+      "name": "VEHICLE::IS_VEHICLE_DOOR_DAMAGED",
+      "rva": "0x04A89F80",
+      "cells": 3,
+      "prologueHash": "0x4F1CE1777766AD4B"
+    },
+    {
+      "hash": "0xC1FA4ED3F186EF59",
+      "name": "VEHICLE::IS_VEHICLE_WINDOW_INTACT",
+      "rva": "0x04A8ABD0",
+      "cells": 3,
+      "prologueHash": "0x4F1CE1777766AD4B"
+    },
+    {
+      "hash": "0x67DBA2EBEC606795",
+      "name": "VEHICLE::_GET_VEHICLE_PERMANENT_DEFORMATION",
+      "rva": "0x04A86F50",
+      "cells": 2,
+      "prologueHash": "0x4F1CE1777766AD4B"
+    },
+    {
+      "hash": "0xC2A9EC39C422A806",
+      "name": "VEHICLE::_GET_VEHICLE_BODY_DAMAGE_LEVEL",
+      "rva": "0x02B78CE0",
+      "cells": 2,
+      "prologueHash": "0x4F1CE1777766AD4B"
+    },
+    {
+      "hash": "0xC26C7E69CF94CBB1",
+      "name": "VEHICLE::_GET_VEHICLE_ENGINE_DAMAGE_LEVEL",
+      "rva": "0x02B78D50",
+      "cells": 2,
+      "prologueHash": "0x4F1CE1777766AD4B"
+    },
+    {
+      "hash": "0x93C629215C54A852",
+      "name": "VEHICLE::_GET_VEHICLE_PART_GROUP_DAMAGE",
+      "rva": "0x02B78DC0",
+      "cells": 3,
+      "prologueHash": "0x4F1CE1777766AD4B"
+    },
+    {
+      "hash": "0xAE3C5DD8D5A27CA5",
+      "name": "VEHICLE::_SET_VEHICLE_PART_GROUP_DAMAGE",
+      "rva": "0x02B79510",
+      "cells": 9,
+      "prologueHash": "0xABF031768904675B"
+    },
+    {
+      "hash": "0x5D3957FD8E8CFC2D",
+      "name": "VEHICLE::_GET_VEHICLE_PART_RELATIVE_DAMAGE",
+      "rva": "0x02B79000",
+      "cells": 3,
+      "prologueHash": "0x4F1CE1777766AD4B"
+    },
+    {
+      "hash": "0x7D6D6C67FD875D32",
+      "name": "VEHICLE::_SET_VEHICLE_PART_DAMAGE",
+      "rva": "0x02B79400",
+      "cells": 9,
+      "prologueHash": "0xABF031768904675B"
+    },
+    {
+      "hash": "0x46E0930180CA6E6F",
+      "name": "VEHICLE::_SET_CLEAR_VEHICLE_DAMAGE",
+      "rva": "0x04A8EAB0",
+      "cells": 2,
+      "prologueHash": "0x4F1CE1777766AD4B"
+    },
+    {
+      "hash": "0x91C3DD274DB23C2B",
+      "name": "VEHICLE::GET_IS_LEFT_VEHICLE_HEADLIGHT_DAMAGED",
+      "rva": "0x04A838A0",
+      "cells": 2,
+      "prologueHash": "0x4F1CE1777766AD4B"
+    },
+    {
+      "hash": "0xBC956B2BF73179A5",
+      "name": "VEHICLE::GET_IS_RIGHT_VEHICLE_HEADLIGHT_DAMAGED",
+      "rva": "0x04A83900",
+      "cells": 2,
+      "prologueHash": "0x4F1CE1777766AD4B"
+    },
+    {
+      "hash": "0xAD6886E212DF34E0",
+      "name": "STREAMING::IS_PLAYER_SWITCH_IN_PROGRESS",
+      "rva": "0x0445FE00",
+      "cells": 0,
+      "prologueHash": "0xD64F7177C304EB9B"
+    },
+    {
+      "hash": "0xF96536DD12A0B022",
+      "name": "STREAMING::STOP_PLAYER_SWITCH",
+      "rva": "0x04464E70",
+      "cells": 0,
+      "prologueHash": "0x949E2D06D44DC744"
+    },
+    {
+      "hash": "0x11826210DD9800F0",
+      "name": "PLAYER::_IS_SWITCH_PARTNER_ACTIVE",
+      "rva": "0x04503D50",
+      "cells": 0,
+      "prologueHash": "0xD64F7177C304EB9B"
+    },
+    {
+      "hash": "0x9A6A856B3A41D3AB",
+      "name": "PLAYER::_SET_IS_SWITCH_PARTNER_ACTIVE",
+      "rva": "0x04506590",
+      "cells": 1,
+      "prologueHash": "0xD64F7177C304EB9B"
+    },
+    {
+      "hash": "0xF863094301664992",
+      "name": "PAD::DISABLE_CONTROL_ACTION",
+      "rva": "0x04BC94F0",
+      "cells": 3,
+      "prologueHash": "0xD64F7177C304EB9B"
+    },
+    {
+      "hash": "0x9C03F8DA7678F4D7",
+      "name": "HUD::_SET_MISSION_HUD_TRACKER_ENABLED",
+      "rva": "0x044CDFC0",
+      "cells": 1,
+      "prologueHash": "0xD64F7177C304EB9B"
+    },
+    {
+      "hash": "0xCFD6BFD1A35A78BB",
+      "name": "HUD::_SET_MISSION_HUD_OBJECTIVE_VISIBLE",
+      "rva": "0x044CDBF0",
+      "cells": 1,
+      "prologueHash": "0xD64F7177C304EB9B"
+    },
+    {
+      "hash": "0x63DCA37ACEEB4F2E",
+      "name": "HUD::_SET_MISSION_HUD_NOTIFICATION_VISIBLE",
+      "rva": "0x044CDBA0",
+      "cells": 1,
+      "prologueHash": "0xD64F7177C304EB9B"
+    },
+    {
+      "hash": "0x17C0A88F751A05B8",
+      "name": "HUD::_SET_MISSION_HUD_LIST_VISIBLE",
+      "rva": "0x044CDB00",
+      "cells": 1,
+      "prologueHash": "0xD64F7177C304EB9B"
+    },
+    {
+      "hash": "0xAEB8E37D5C576D96",
+      "name": "HUD::_DISABLE_PENDING_ITEMS_THIS_FRAME",
+      "rva": "0x03E83BE0",
+      "cells": 0,
+      "prologueHash": "0x949E2D06D44DC744"
+    },
+    {
+      "hash": "0xF1F46645103A3998",
+      "name": "PERSCHAR::_PAUSE_ALL_PERSCHAR_SPAWNING",
+      "rva": "0x04BD2BA0",
+      "cells": 0,
+      "prologueHash": "0x949E2D06D44DC744"
+    },
+    {
+      "hash": "0x5729033625EDA6F2",
+      "name": "ANIMSCENE::_IS_CUTSCENE_PLAYING",
+      "rva": "0x04BF56C0",
+      "cells": 0,
+      "prologueHash": "0xD64F7177C304EB9B"
+    },
+    {
+      "hash": "0xDCF3A5ED52848F08",
+      "name": "UIAPPS::_CLOSE_ALL_UIAPPS",
+      "rva": "0x044BC860",
+      "cells": 0,
+      "prologueHash": "0xD64F7177C304EB9B"
+    }
+  ]
+}

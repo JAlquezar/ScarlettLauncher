@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Clean-room x64 thunk-chained hook for Build 1.0.2.1 (leaves 0x03DE2550 prologue untouched for VISE).
+// Clean-room x64 W^X thunk-chained hook for Build 1.0.2.1 (leaves 0x03DE2550 prologue untouched for VISE).
 #pragma once
 
 #include "GameAbi.h"
@@ -23,6 +23,70 @@ inline constexpr uint8_t kScriptTickCallBytes[5] = {
     0xE8, 0xEC, 0x04, 0x00, 0x00,
 };
 
+// Strict W^X trampoline allocator: writes into PAGE_READWRITE, then flips to PAGE_EXECUTE_READ
+// and flushes instruction cache. Never leaves permanent PAGE_EXECUTE_READWRITE pages.
+class WxTrampoline {
+public:
+    WxTrampoline() = default;
+    ~WxTrampoline() { Release(); }
+
+    WxTrampoline(const WxTrampoline&) = delete;
+    WxTrampoline& operator=(const WxTrampoline&) = delete;
+
+    bool AllocateAndSeal(const uint8_t* code, size_t len) noexcept {
+        Release();
+        if (!code || len == 0 || len > 4096) return false;
+        void* mem = VirtualAlloc(nullptr, 4096, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+        if (!mem) return false;
+
+        if (!CopyBytesSeh(mem, code, len)) {
+            VirtualFree(mem, 0, MEM_RELEASE);
+            return false;
+        }
+        DWORD oldProt = 0;
+        if (!VirtualProtect(mem, 4096, PAGE_EXECUTE_READ, &oldProt)) {
+            VirtualFree(mem, 0, MEM_RELEASE);
+            return false;
+        }
+        FlushInstructionCache(GetCurrentProcess(), mem, len);
+        page_ = static_cast<uint8_t*>(mem);
+        size_ = len;
+        return VerifyWxProtection();
+    }
+
+    void Release() noexcept {
+        if (page_) {
+            VirtualFree(page_, 0, MEM_RELEASE);
+            page_ = nullptr;
+            size_ = 0;
+        }
+    }
+
+    bool VerifyWxProtection() const noexcept {
+        if (!page_) return false;
+        MEMORY_BASIC_INFORMATION mbi{};
+        if (VirtualQuery(page_, &mbi, sizeof(mbi)) != sizeof(mbi)) return false;
+        return mbi.State == MEM_COMMIT && mbi.Protect == PAGE_EXECUTE_READ;
+    }
+
+    uintptr_t Address() const noexcept {
+        return reinterpret_cast<uintptr_t>(page_);
+    }
+
+private:
+    static bool CopyBytesSeh(void* dst, const uint8_t* src, size_t len) noexcept {
+        __try {
+            std::memcpy(dst, src, len);
+            return true;
+        } __except (EXCEPTION_EXECUTE_HANDLER) {
+            return false;
+        }
+    }
+
+    uint8_t* page_ = nullptr;
+    size_t size_ = 0;
+};
+
 inline bool IsReadableExec(const uint8_t* ptr) {
     MEMORY_BASIC_INFORMATION mbi{};
     if (VirtualQuery(ptr, &mbi, sizeof(mbi)) != sizeof(mbi)) return false;
@@ -30,13 +94,21 @@ inline bool IsReadableExec(const uint8_t* ptr) {
     return (mbi.Protect & (PAGE_EXECUTE | PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY)) != 0;
 }
 
+inline bool MatchesScriptTickThunkAt(uintptr_t candidateBase, uintptr_t thunkRva) {
+    if (candidateBase < 0x10000 || thunkRva == 0) return false;
+    const uint8_t* thunkPtr = reinterpret_cast<const uint8_t*>(candidateBase + thunkRva);
+    if (!IsReadableExec(thunkPtr)) return false;
+    if (thunkRva == abi::kRvaScriptTickThunk) {
+        const uint8_t* callPtr = reinterpret_cast<const uint8_t*>(candidateBase + abi::kRvaScriptTickCallSite);
+        if (!IsReadableExec(callPtr)) return false;
+        return std::memcmp(thunkPtr, kScriptTickThunkBytes, kThunkBytes) == 0 &&
+               std::memcmp(callPtr, kScriptTickCallBytes, sizeof(kScriptTickCallBytes)) == 0;
+    }
+    return std::memcmp(thunkPtr, kScriptTickThunkBytes, kThunkBytes) == 0;
+}
+
 inline bool MatchesScriptTickThunk(uintptr_t candidateBase) {
-    if (candidateBase < 0x10000) return false;
-    const uint8_t* thunkPtr = reinterpret_cast<const uint8_t*>(candidateBase + abi::kRvaScriptTickThunk);
-    const uint8_t* callPtr = reinterpret_cast<const uint8_t*>(candidateBase + abi::kRvaScriptTickCallSite);
-    if (!IsReadableExec(thunkPtr) || !IsReadableExec(callPtr)) return false;
-    return std::memcmp(thunkPtr, kScriptTickThunkBytes, kThunkBytes) == 0 &&
-           std::memcmp(callPtr, kScriptTickCallBytes, sizeof(kScriptTickCallBytes)) == 0;
+    return MatchesScriptTickThunkAt(candidateBase, abi::kRvaScriptTickThunk);
 }
 
 inline uintptr_t LocateGameBase() {
@@ -67,26 +139,37 @@ inline uintptr_t LocateGameBase() {
 
 class ScriptTickHook {
 public:
-    bool Install(uintptr_t gameBase, TickCallbackFn callback) {
+    bool Install(
+        uintptr_t gameBase,
+        TickCallbackFn callback,
+        uintptr_t resolvedThunkRva = abi::kRvaScriptTickThunk) {
         if (installed_ || !gameBase || !callback) return false;
-        if (!MatchesScriptTickThunk(gameBase)) return false;
+        const uintptr_t thunkRva = resolvedThunkRva ? resolvedThunkRva : abi::kRvaScriptTickThunk;
+        if (!MatchesScriptTickThunkAt(gameBase, thunkRva)) return false;
+
+        uint8_t stub[14]{};
+        BuildAbsJumpBytes(stub, reinterpret_cast<uintptr_t>(&Detour));
+        if (!relay_.AllocateAndSeal(stub, sizeof(stub))) {
+            return false;
+        }
 
         gameBase_ = gameBase;
+        thunkRva_ = thunkRva;
         callback_ = callback;
-        target_ = reinterpret_cast<uint8_t*>(gameBase + abi::kRvaScriptTickThunk);
+        target_ = reinterpret_cast<uint8_t*>(gameBase + thunkRva);
         std::memcpy(saved_, target_, kThunkBytes);
         s_instance_ = this;
 
-        DWORD oldProtect = 0;
-        if (!VirtualProtect(target_, kThunkBytes, PAGE_EXECUTE_READWRITE, &oldProtect)) {
+        uint8_t patchBytes[kThunkBytes]{};
+        std::memcpy(patchBytes, saved_, kThunkBytes);
+        BuildAbsJumpBytes(patchBytes, relay_.Address());
+
+        if (!WriteThunkPatchSeh(target_, patchBytes, kThunkBytes)) {
+            relay_.Release();
             s_instance_ = nullptr;
             target_ = nullptr;
             return false;
         }
-
-        WriteAbsJump(target_, reinterpret_cast<uintptr_t>(&Detour));
-        VirtualProtect(target_, kThunkBytes, oldProtect, &oldProtect);
-        FlushInstructionCache(GetCurrentProcess(), target_, kThunkBytes);
 
         installed_ = true;
         return true;
@@ -94,18 +177,17 @@ public:
 
     void Uninstall() {
         if (!installed_) return;
-        DWORD oldProtect = 0;
-        if (target_ && VirtualProtect(target_, kThunkBytes, PAGE_EXECUTE_READWRITE, &oldProtect)) {
-            std::memcpy(target_, saved_, kThunkBytes);
-            VirtualProtect(target_, kThunkBytes, oldProtect, &oldProtect);
-            FlushInstructionCache(GetCurrentProcess(), target_, kThunkBytes);
+        if (target_) {
+            WriteThunkPatchSeh(target_, saved_, kThunkBytes);
         }
+        relay_.Release();
         target_ = nullptr;
         s_instance_ = nullptr;
         installed_ = false;
     }
 
     bool IsInstalled() const { return installed_; }
+    bool IsRelayWxProtected() const { return relay_.VerifyWxProtection(); }
 
     bool ConsumeException(DWORD& outCode, uintptr_t& outRva) {
         DWORD code = lastException_.exchange(0);
@@ -127,7 +209,7 @@ private:
         return *reinterpret_cast<void* const volatile*>(ownerAddr + 0x378) != nullptr;
     }
 
-    static void WriteAbsJump(uint8_t* dst, uintptr_t addr) {
+    static void BuildAbsJumpBytes(uint8_t* dst, uintptr_t addr) noexcept {
         dst[0] = 0xFF;
         dst[1] = 0x25;
         dst[2] = 0x00;
@@ -135,6 +217,24 @@ private:
         dst[4] = 0x00;
         dst[5] = 0x00;
         std::memcpy(dst + 6, &addr, sizeof(addr));
+    }
+
+    static bool WriteThunkPatchSeh(uint8_t* dst, const uint8_t* bytes, size_t len) noexcept {
+        DWORD oldProtect = 0;
+        if (!VirtualProtect(dst, len, PAGE_EXECUTE_READWRITE, &oldProtect)) {
+            return false;
+        }
+        bool copied = false;
+        __try {
+            std::memcpy(dst, bytes, len);
+            copied = true;
+        } __except (EXCEPTION_EXECUTE_HANDLER) {
+            copied = false;
+        }
+        DWORD dummy = 0;
+        VirtualProtect(dst, len, oldProtect, &dummy);
+        FlushInstructionCache(GetCurrentProcess(), dst, len);
+        return copied;
     }
 
     static DWORD CaptureExceptionRva(EXCEPTION_POINTERS* ep, uintptr_t base, DWORD& outCode, uintptr_t& outRva) {
@@ -178,15 +278,20 @@ private:
             inDetour = false;
         }
         if (self && self->gameBase_) {
-            auto nextFn = reinterpret_cast<ScriptTickFn>(self->gameBase_ + abi::kRvaScriptTick);
+            const uintptr_t nextRva = (self->thunkRva_ == abi::kRvaScriptTickThunk)
+                ? abi::kRvaScriptTick
+                : (self->thunkRva_ + 16ULL);
+            auto nextFn = reinterpret_cast<ScriptTickFn>(self->gameBase_ + nextRva);
             nextFn(a1, a2, a3, a4);
         }
     }
 
     static inline ScriptTickHook* s_instance_ = nullptr;
     uintptr_t gameBase_ = 0;
+    uintptr_t thunkRva_ = abi::kRvaScriptTickThunk;
     uint8_t* target_ = nullptr;
     uint8_t saved_[kThunkBytes]{};
+    WxTrampoline relay_{};
     TickCallbackFn callback_ = nullptr;
     bool installed_ = false;
     std::atomic<bool> faulted_{false};

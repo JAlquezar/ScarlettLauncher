@@ -1,0 +1,127 @@
+{
+  "schemaVersion": 1,
+  "build": "1.0.2.1",
+  "description": "External AOB signature profile for ScarlettNet (direct, rip_rel32, call_rel32, TLS-safe wildcards)",
+  "signatures": [
+    {
+      "name": "ScriptTickThunk",
+      "mode": "direct",
+      "offset": 0,
+      "dispOffset": 0,
+      "instrLen": 0,
+      "required": true,
+      "fallbackRva": "0x03DE2540",
+      "pattern": "E9 0B 00 00 00 CC CC CC CC CC CC CC CC CC CC CC 41 57 41 56 41 55 41 54 56 57 55 53 48 81 EC D8 04 00 00 C5 F9 7F B4 24"
+    },
+    {
+      "name": "ScriptTickCallTarget",
+      "mode": "call_rel32",
+      "offset": 14,
+      "dispOffset": 1,
+      "instrLen": 5,
+      "required": false,
+      "fallbackRva": "0x03DE2540",
+      "pattern": "4D 8B A6 78 14 00 00 49 89 B6 78 14 00 00 E8 ?? ?? ?? ?? 4D 89 A6 78 14 00 00 48 89 5E 50"
+    },
+    {
+      "name": "LockScriptHeap",
+      "mode": "direct",
+      "offset": 0,
+      "dispOffset": 0,
+      "instrLen": 0,
+      "required": true,
+      "fallbackRva": "0x00671590",
+      "pattern": "41 57 41 56 41 54 56 57 53 48 83 EC 28 8B 05 ?? ?? ?? ?? 65 48 8B 0C 25 58 00 00 00 48 8B 04 C1 80 B8 08 00 00 00 00 74 15 65 48 8B 04 25 58 00 00 00 48 8B 00 4C 8B B0 70 14 00 00 EB 30"
+    },
+    {
+      "name": "UnlockScriptHeap",
+      "mode": "direct",
+      "offset": 0,
+      "dispOffset": 0,
+      "instrLen": 0,
+      "required": true,
+      "fallbackRva": "0x00671B00",
+      "pattern": "41 57 41 56 56 57 55 53 48 83 EC 28 8B 05 ?? ?? ?? ?? 65 48 8B 0C 25 58 00 00 00 48 8B 04 C1 80 B8 08 00 00 00 00 74 15 65 48 8B 04 25 58 00 00 00 48 8B 00 48 8B B0 70 14 00 00 EB 2B E8 ?? ?? ?? ?? 8B 05 ?? ?? ?? ?? 65 48 8B 0C 25 58 00 00 00 48 8B 04 C1 48 8B 09 80 B8 08 00 00 00 00 48 8B B1 70 14 00 00 74 44"
+    },
+    {
+      "name": "GetCurrentScriptHandler",
+      "mode": "direct",
+      "offset": 0,
+      "dispOffset": 0,
+      "instrLen": 0,
+      "required": true,
+      "fallbackRva": "0x00A54D90",
+      "pattern": "56 48 83 EC 30 48 8D 74 24 2C 48 89 F1 E8 ?? ?? ?? ?? 8B 0E E8 ?? ?? ?? ?? 48 85 C0 74 0D 48 8B 80 78 03 00 00 48 83 C4 30 5E C3"
+    },
+    {
+      "name": "ResolveRedirectedScrType",
+      "mode": "direct",
+      "offset": 0,
+      "dispOffset": 0,
+      "instrLen": 0,
+      "required": true,
+      "fallbackRva": "0x03345820",
+      "pattern": "56 53 8B 05 ?? ?? ?? ?? 85 C0 0F 94 C2 48 85 C9 41 0F 94 C0 41 08 D0 0F"
+    },
+    {
+      "name": "PedResolve",
+      "mode": "direct",
+      "offset": 0,
+      "dispOffset": 0,
+      "instrLen": 0,
+      "required": false,
+      "fallbackRva": "0x0526E340",
+      "pattern": "56 48 83 EC 20 E8 ?? ?? ?? ?? 48 85 C0 74 1E 48 89 C6 48 8B 00 BA 59 16"
+    },
+    {
+      "name": "SpatialFindInSphere",
+      "mode": "direct",
+      "offset": 0,
+      "dispOffset": 0,
+      "instrLen": 0,
+      "required": false,
+      "fallbackRva": "0x04F8D270",
+      "pattern": "48 83 EC 58 C4 E2 79 18 C2 4C 8D 44 24 40 8B 84 24 80 00 00 00 44 8A 94"
+    },
+    {
+      "name": "ScriptEntityMutex",
+      "mode": "rip_rel32",
+      "offset": 15,
+      "dispOffset": 3,
+      "instrLen": 7,
+      "required": false,
+      "fallbackRva": "0x0AAD44E0",
+      "pattern": "56 57 48 83 EC 38 83 79 10 00 48 89 CE 78 3F 48 8D 3D ?? ?? ?? ?? 48 89 F9 E8 ?? ?? ?? ?? 48 8B 06 48 8D 4C 24 20 C5 F8 10 00 8B 50 10 C5 F8 29 01 E8 EA D9 01 00"
+    },
+    {
+      "name": "ScriptMutexLock",
+      "mode": "call_rel32",
+      "offset": 25,
+      "dispOffset": 1,
+      "instrLen": 5,
+      "required": false,
+      "fallbackRva": "0x00004B40",
+      "pattern": "56 57 48 83 EC 38 83 79 10 00 48 89 CE 78 3F 48 8D 3D ?? ?? ?? ?? 48 89 F9 E8 ?? ?? ?? ?? 48 8B 06 48 8D 4C 24 20 C5 F8 10 00 8B 50 10 C5 F8 29 01 E8 EA D9 01 00"
+    },
+    {
+      "name": "PedPoolPtr",
+      "mode": "rip_rel32",
+      "offset": 22,
+      "dispOffset": 3,
+      "instrLen": 7,
+      "required": false,
+      "fallbackRva": "0x0ABB6918",
+      "pattern": "56 57 48 83 EC 78 44 8B 01 49 81 F8 FF FF 01 00 0F 84 ?? ?? ?? ?? 48 8B 15 ?? ?? ?? ?? 44 89 C0 25 FF FF 01 00 4C 8B 4A 28 45 8B 0C 81 C4 62 30 F2 52 30 0F 85 ?? ?? ?? ?? 41 81 E0 00 00 FE FF 41 81 E1 00 00 FE 07 45 39 C1 0F 85 A0 00 00 00"
+    },
+    {
+      "name": "SysPause",
+      "mode": "rip_rel32",
+      "offset": 16,
+      "dispOffset": 2,
+      "instrLen": 7,
+      "required": false,
+      "fallbackRva": "0x07446278",
+      "pattern": "E2 78 F7 C6 EB EE CC CC CC CC CC CC CC CC CC CC 80 3D ?? ?? ?? ?? 00 0F 95 C0 C3 CC CC CC CC CC"
+    }
+  ]
+}

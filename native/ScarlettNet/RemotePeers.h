@@ -1,10 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
-// Clean-room 3D remote peer ped lifecycle manager for ScarlettNet.asi v2.20.0.
+// Clean-room 3D remote peer ped lifecycle manager for ScarlettNet.asi v2.25.0.
 #pragma once
 
 #include "GameAbi.h"
+#include "GameBackend.h"
 #include "NametagOverlay.h"
 #include "NativeI18n.h"
+#include "RemotePeerDamage.h"
+#include "RemotePeerTypes.h"
 
 #include <algorithm>
 #include <atomic>
@@ -21,272 +24,16 @@
 
 namespace scarlett::peers {
 
-constexpr uint32_t kVehFlagEngineOn   = 1u << 0;
-constexpr uint32_t kVehFlagBrake      = 1u << 1;
-constexpr uint32_t kVehFlagHandbrake  = 1u << 2;
-constexpr uint32_t kVehFlagHeadlights = 1u << 3;
-constexpr uint32_t kVehFlagHighbeams  = 1u << 4;
-constexpr uint32_t kVehFlagSiren      = 1u << 5;
-constexpr uint32_t kVehFlagThrottle   = 1u << 6;
-
-enum class SpawnStage {
-    Idle,
-    WaitingSpawn,
-    Active,
-    DeadRespawnWait,
-};
-
-enum class FootTaskMode : uint8_t {
-    Idle = 0,
-    Move = 1,
-    AimStand = 2,
-    AimMove = 3,
-    ShootStand = 4,
-};
-
-struct PendingRemoteShot {
-    float sx = 0.0f;
-    float sy = 0.0f;
-    float sz = 0.0f;
-    float ex = 0.0f;
-    float ey = 0.0f;
-    float ez = 0.0f;
-    uint32_t weaponHash = 0;
-    ULONGLONG rxMs = 0;
-};
-
-struct RemotePeer {
-    std::string id;
-    std::string displayName;
-    float targetX = 0.0f;
-    float targetY = 0.0f;
-    float targetZ = 0.0f;
-    float targetHeadingRad = 0.0f;
-    float velX = 0.0f;
-    float velY = 0.0f;
-    float velZ = 0.0f;
-    uint64_t vehModel = 0;
-    uint64_t requestedModel64 = 0;
-    uint64_t activeModel64 = 0;
-    int32_t wantedLevel = 0;
-    ULONGLONG lastPacketMs = 0;
-
-    SpawnStage stage = SpawnStage::Idle;
-    uint64_t asyncTaskPtr = 0;
-    float spawnX = 0.0f;
-    float spawnY = 0.0f;
-    float spawnZ = 0.0f;
-    ULONGLONG spawnReqMs = 0;
-    ULONGLONG deadSinceMs = 0;
-    ULONGLONG lastTaskMs = 0;
-    ULONGLONG nextRetryMs = 0;
-    ULONGLONG lastDiagLogMs = 0;
-    ULONGLONG lastW2sDiagMs = 0;
-    int w2sDiagCount = 0;
-    bool loggedW2sOk = false;
-    float lastTaskTargetX = 0.0f;
-    float lastTaskTargetY = 0.0f;
-    float lastTaskTargetZ = 0.0f;
-    int32_t cachedMaxHealth = 200;
-    int32_t blipHandle = 0;
-    bool blipIsCoord = false;
-    bool avoidSampling = false;
-    scarlett::abi::NativeHandle ped{};
-
-    // Phase 5+7: OneSync-style prediction, vehicles, driver protection and weapon sync.
-    float packetVelX = 0.0f;
-    float packetVelY = 0.0f;
-    float packetVelZ = 0.0f;
-    bool hasWireVelocity = false;
-    float quatW = 1.0f;
-    float quatX = 0.0f;
-    float quatY = 0.0f;
-    float quatZ = 0.0f;
-    int32_t seat = scarlett::abi::kNoSeat;
-    uint32_t vehNetId = 0;
-    uint32_t weaponHash = 0;
-    uint32_t givenWeaponHash = 0;
-    uint32_t appliedWeaponHash = 0;
-    int32_t syncedHealth = 200;
-    scarlett::abi::NativeHandle vehicle{};
-    bool vehicleIsShared = false;
-    uint64_t vehicleModel = 0;
-    uint64_t vehSpawnTask = 0;
-    float vehSpawnX = 0.0f;
-    float vehSpawnY = 0.0f;
-    float vehSpawnZ = 0.0f;
-    ULONGLONG vehSpawnMs = 0;
-    bool vehSpawnQueued = false;
-    int32_t appliedSeat = scarlett::abi::kNoSeat;
-    ULONGLONG lastSeatApplyMs = 0;
-    int32_t appliedDriverDoorLock = 0;
-    ULONGLONG lastFootNudgeMs = 0;
-    float renderX = 0.0f;
-    float renderY = 0.0f;
-    float renderZ = 0.0f;
-    float renderHdg = 0.0f;
-    float lastRenderMs = 0.0f;
-    bool hasRender = false;
-    bool vehicleNeedsRespawn = false;
-    bool vehModelRejected = false;
-    uint64_t vehModelRejectedFor = 0;
-    bool appliedInvincible = false;
-
-    // Phase 6+7: Full rotation/velocity, authoritative PvP combat sync, armor & outfit sync.
-    float rotPitch = 0.0f;
-    float rotRoll = 0.0f;
-    float rotYaw = 0.0f;
-    bool hasRot3 = false;
-    bool isShooting = false;
-    bool isAiming = false;
-    bool isSprinting = false;
-    float aimX = 0.0f;
-    float aimY = 0.0f;
-    float aimZ = 0.0f;
-    bool hasAimTarget = false;
-    int32_t armour = 0;
-    int32_t lastObservedHp = 200;
-    int32_t probeBaselineHp = 200;
-    ULONGLONG spawnedAtMs = 0;
-    ULONGLONG lastHitSentMs = 0;
-    ULONGLONG lastModelChangeMs = 0;
-    ULONGLONG lastWeaponGiveMs = 0;
-    ULONGLONG nextOutfitApplyMs = 0;
-    bool loggedOutfitApply = false;
-    std::deque<uint32_t> pendingOutfitQueue;
-    std::unordered_set<uint32_t> appliedOutfitSet;
-    float renderPitch = 0.0f;
-    float renderRoll = 0.0f;
-    float renderYaw = 0.0f;
-    float smoothFootX = 0.0f;
-    float smoothFootY = 0.0f;
-    float smoothFootZ = 0.0f;
-    float smoothFootHdg = 0.0f;
-    bool hasSmoothFoot = false;
-    ULONGLONG lastGaitTaskMs = 0;
-    bool gaitTaskActive = false;
-    float lastGaitDirX = 0.0f;
-    float lastGaitDirY = 0.0f;
-    FootTaskMode footTaskMode = FootTaskMode::Idle;
-    int gaitTier = 0;
-    ULONGLONG idleSinceMs = 0;
-    ULONGLONG lastAimTaskMs = 0;
-    float lastAimX = 0.0f;
-    float lastAimY = 0.0f;
-    float lastAimZ = 0.0f;
-    bool settleIssued = false;
-    std::vector<PendingRemoteShot> pendingShots;
-
-    // ScarlettSync Phase 1 (v2.17.0): vehicle controls, steering, wheel speed & lights.
-    float vehSteer = 0.0f;
-    float vehFwdSpeed = 0.0f;
-    uint32_t vehFlags = 0;
-    bool hasVehDynamics = false;
-    float renderSteer = 0.0f;
-    float prevTargetHdg = 0.0f;
-    ULONGLONG prevTargetHdgMs = 0;
-    bool appliedEngineOn = false;
-    bool appliedBrakeLights = false;
-    bool appliedHandbrake = false;
-    int32_t appliedLightMode = -1;
-    bool appliedHighbeams = false;
-    bool appliedSiren = false;
-    ULONGLONG lastVehStateApplyMs = 0;
-
-    // ScarlettSync Phase 4 (v2.19.0): remote vehicle damage, tyres, doors & windows sync.
-    int32_t dmgEngHp = 1000;
-    int32_t dmgBodyHp = 1000;
-    uint8_t dmgTyreMask = 0;
-    uint8_t dmgDoorMask = 0;
-    uint8_t dmgWinMask = 0;
-    bool hasVehDamage = false;
-    int32_t appliedEngHp = 1000;
-    int32_t appliedBodyHp = 1000;
-    uint8_t appliedTyreMask = 0;
-    uint8_t appliedDoorMask = 0;
-    uint8_t appliedWinMask = 0;
-    ULONGLONG smoothRecoveryUntilMs = 0;
-
-    // v2.23.2: remote-driven vehicle collision protection & continuous aiming stability.
-    bool appliedVehInvincible = false;
-    ULONGLONG lastVehDmgAuditMs = 0;
-    ULONGLONG lastAimActiveMs = 0;
-    ULONGLONG lastWeaponVerifyMs = 0;
-    bool loggedFirstAim = false;
-};
-
-struct PeerSyncSample {
-    std::string id;
-    std::string displayName;
-    float x = 0.0f;
-    float y = 0.0f;
-    float z = 0.0f;
-    float headingRad = 0.0f;
-    float velX = 0.0f;
-    float velY = 0.0f;
-    float velZ = 0.0f;
-    float quatW = 1.0f;
-    float quatX = 0.0f;
-    float quatY = 0.0f;
-    float quatZ = 0.0f;
-    uint64_t vehModel = 0;
-    uint64_t pedModel = 0;
-    int32_t wantedLevel = 0;
-    int32_t seat = scarlett::abi::kNoSeat;
-    uint32_t vehNetId = 0;
-    uint32_t weaponHash = 0;
-    int32_t health = 200;
-    bool hasWireVelocity = false;
-    bool hasVehicleFields = false;
-    float rotPitch = 0.0f;
-    float rotRoll = 0.0f;
-    float rotYaw = 0.0f;
-    bool hasRot3 = false;
-    bool isShooting = false;
-    bool isAiming = false;
-    bool isSprinting = false;
-    float aimX = 0.0f;
-    float aimY = 0.0f;
-    float aimZ = 0.0f;
-    bool hasAimTarget = false;
-    int32_t armour = 0;
-    float vehSteer = 0.0f;
-    float vehFwdSpeed = 0.0f;
-    uint32_t vehFlags = 0;
-    bool hasVehDynamics = false;
-    ULONGLONG nowMs = 0;
-};
-
-struct PeerHitOut {
-    std::string victimId;
-    uint32_t weaponHash = 0;
-    int32_t damage = 0;
-};
-
-struct PeerEvent {
-    std::string kind;
-    std::string text;
-    bool broadcastUdp = false;
-};
-
-struct OrphanPedTask {
-    uint64_t taskPtr = 0;
-    ULONGLONG queuedMs = 0;
-    uint64_t expectedModel64 = 0;
-};
-
-struct OrphanVehTask {
-    uint64_t taskPtr = 0;
-    ULONGLONG queuedMs = 0;
-    uint64_t expectedModel64 = 0;
-};
-
 class RemotePeerManager {
 public:
     static constexpr size_t kMaxRemotePeers = 32;
     static constexpr ULONGLONG kPeerTimeoutMs = 30000;
     static constexpr float kSpawnRangeMeters = 340.0f;
     static constexpr int32_t kDamageProbeHealth = 1000;
+
+    void SetGameBackend(scarlett::backend::IGameBackend* backend) noexcept {
+        backend_.store(backend, std::memory_order_release);
+    }
 
     static bool IsBotId(const std::string& id) {
         return id.rfind("scarlett-bot", 0) == 0;
@@ -528,7 +275,8 @@ public:
         int32_t bodyHp,
         uint8_t tyreMask,
         uint8_t doorMask,
-        uint8_t winMask) {
+        uint8_t winMask,
+        const uint8_t* deformZones = nullptr) {
         if (peerId.empty()) return;
         std::lock_guard<std::mutex> lock(mu_);
         auto apply = [&](RemotePeer& p) {
@@ -538,6 +286,9 @@ public:
             p.dmgTyreMask = tyreMask;
             p.dmgDoorMask = doorMask;
             p.dmgWinMask = winMask;
+            if (deformZones != nullptr) {
+                std::memcpy(p.dmgDeformZones, deformZones, sizeof(p.dmgDeformZones));
+            }
             p.hasVehDamage = true;
         };
         auto it = peers_.find(peerId);
@@ -1429,82 +1180,10 @@ private:
             peer.renderSteer += (targetSteer - peer.renderSteer) * steerAlpha;
             scarlett::abi::SetVehicleSteerBias(base, peer.vehicle, peer.renderSteer);
 
-            // 2b. Phase 4 vehicle damage / tyres / doors / windows sync (delta + 500 ms live HP audit).
-            if (peer.hasVehDamage) {
-                if (peer.dmgEngHp >= 990 && peer.dmgBodyHp >= 990 && peer.dmgTyreMask == 0 &&
-                    (peer.appliedEngHp < 900 || peer.appliedTyreMask != 0 || peer.appliedDoorMask != 0)) {
-                    scarlett::abi::SetVehicleFixed(base, peer.vehicle);
-                    peer.appliedEngHp = 1000;
-                    peer.appliedBodyHp = 1000;
-                    peer.appliedTyreMask = 0;
-                    peer.appliedDoorMask = 0;
-                    peer.appliedWinMask = 0;
-                } else {
-                    if (std::abs(peer.appliedEngHp - peer.dmgEngHp) > 25) {
-                        scarlett::abi::SetVehicleEngineHealth(base, peer.vehicle, static_cast<float>(peer.dmgEngHp));
-                        peer.appliedEngHp = peer.dmgEngHp;
-                    }
-                    if (std::abs(peer.appliedBodyHp - peer.dmgBodyHp) > 25) {
-                        scarlett::abi::SetVehicleBodyHealth(base, peer.vehicle, static_cast<float>(peer.dmgBodyHp));
-                        peer.appliedBodyHp = peer.dmgBodyHp;
-                    }
-                    if (peer.appliedTyreMask != peer.dmgTyreMask) {
-                        for (int32_t w = 0; w < 6; ++w) {
-                            uint8_t bit = static_cast<uint8_t>(1u << w);
-                            bool wantB = (peer.dmgTyreMask & bit) != 0;
-                            bool hadB = (peer.appliedTyreMask & bit) != 0;
-                            if (wantB && !hadB) scarlett::abi::SetVehicleTyreBurst(base, peer.vehicle, w, true, 1000.0f);
-                            else if (!wantB && hadB) scarlett::abi::SetVehicleTyreFixed(base, peer.vehicle, w);
-                        }
-                        peer.appliedTyreMask = peer.dmgTyreMask;
-                    }
-                    if (peer.appliedDoorMask != peer.dmgDoorMask) {
-                        for (int32_t d = 0; d < 6; ++d) {
-                            uint8_t bit = static_cast<uint8_t>(1u << d);
-                            if ((peer.dmgDoorMask & bit) != 0 && (peer.appliedDoorMask & bit) == 0) {
-                                scarlett::abi::SetVehicleDoorBroken(base, peer.vehicle, d, false);
-                            }
-                        }
-                        peer.appliedDoorMask = peer.dmgDoorMask;
-                    }
-                    if (peer.appliedWinMask != peer.dmgWinMask) {
-                        for (int32_t w = 0; w < 6; ++w) {
-                            uint8_t bit = static_cast<uint8_t>(1u << w);
-                            if ((peer.dmgWinMask & bit) != 0 && (peer.appliedWinMask & bit) == 0) {
-                                scarlett::abi::SmashVehicleWindow(base, peer.vehicle, w);
-                            }
-                        }
-                        peer.appliedWinMask = peer.dmgWinMask;
-                    }
-                }
-            }
-            if (!peer.vehicleIsShared && peer.seat == 0 &&
-                scarlett::abi::ElapsedMs(nowMs, peer.lastVehDmgAuditMs) >= 500ULL) {
-                peer.lastVehDmgAuditMs = nowMs;
-                float curEng = scarlett::abi::GetVehicleEngineHealth(base, peer.vehicle);
-                float curBody = scarlett::abi::GetVehicleBodyHealth(base, peer.vehicle);
-                int32_t expEng = peer.hasVehDamage ? peer.dmgEngHp : 1000;
-                int32_t expBody = peer.hasVehDamage ? peer.dmgBodyHp : 1000;
-                if ((expEng >= 850 && expBody >= 850) && (curEng < 750.0f || curBody < 750.0f)) {
-                    scarlett::abi::SetVehicleFixed(base, peer.vehicle);
-                    if (expEng < 990) {
-                        scarlett::abi::SetVehicleEngineHealth(base, peer.vehicle, static_cast<float>(expEng));
-                    }
-                    if (expBody < 990) {
-                        scarlett::abi::SetVehicleBodyHealth(base, peer.vehicle, static_cast<float>(expBody));
-                    }
-                    for (int32_t w = 0; w < 6; ++w) {
-                        if ((peer.dmgTyreMask & (1u << w)) != 0) {
-                            scarlett::abi::SetVehicleTyreBurst(base, peer.vehicle, w, true, 1000.0f);
-                        }
-                    }
-                    peer.appliedEngHp = expEng;
-                    peer.appliedBodyHp = expBody;
-                } else if (peer.hasVehDamage && std::fabs(curEng - static_cast<float>(expEng)) > 80.0f) {
-                    scarlett::abi::SetVehicleEngineHealth(base, peer.vehicle, static_cast<float>(expEng));
-                    peer.appliedEngHp = expEng;
-                }
-            }
+            // 2b. Phase 4 + Layer 1 vehicle damage / tyres / doors / windows / deformation sync.
+            scarlett::backend::IGameBackend* curBackend = backend_.load(std::memory_order_acquire);
+            detail::ApplyRemoteVehicleDamageUnlocked(base, peer, curBackend);
+            detail::AuditRemoteVehicleHealthUnlocked(base, peer, nowMs, curBackend);
 
             // 3. Physics-assisted position + wheel spin + angular velocity servo.
             float age = (nowMs >= peer.lastPacketMs)
@@ -3025,6 +2704,7 @@ private:
     }
 
     mutable std::mutex mu_;
+    std::atomic<scarlett::backend::IGameBackend*> backend_{nullptr};
     std::atomic<float> adaptiveExtrapMaxSec_{0.14f};
     std::map<std::string, RemotePeer> peers_;
     std::vector<std::string> pendingLogs_;

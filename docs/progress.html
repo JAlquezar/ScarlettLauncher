@@ -134,7 +134,7 @@
         <h1><span>SCARLETT</span> LAUNCHER</h1>
         <p class="subtitle">Panel interno de progreso · .NET 8 WPF · Clean-Room · Sin dependencias NuGet</p>
         <div class="badges">
-          <span class="pill scarlet">Actual: v2.0.0 · ScarlettNet v2.24.0 · Server v2.0.0 · Backend v0.3.0</span>
+          <span class="pill scarlet">Actual: v2.0.1 · ScarlettNet v2.25.0 · Server v2.0.0 · Backend v0.3.0</span>
           <span class="pill ok">Apache-2.0 + NOTICE.md</span>
           <a class="pill" href="https://github.com/JAlquezar/ScarlettLauncher" target="_blank" rel="noreferrer">GitHub: JAlquezar/ScarlettLauncher</a>
           <a class="pill" href="../../ScarlettServer/docs/progress.html">Tracker: Scarlett Server Host →</a>
@@ -172,7 +172,7 @@
     </section>
 
     <footer>
-      <span>Actualizado automáticamente con cada tanda · Última revisión: v2.0.0 / ScarlettNet v2.24.0 · Server v2.0.0 · Backend v0.3.0 · Roadmap v2 "Lo Mejor de Ambos Mundos" (2026-12-14)</span>
+      <span>Actualizado automáticamente con cada tanda · Última revisión: v2.0.1 / ScarlettNet v2.25.0 · Server v2.0.0 · Backend v0.3.0 · Tanda 35 Capa 1 (2026-12-14)</span>
       <span>Archivo local: <code>docs/progress.html</code></span>
     </footer>
   </div>
@@ -638,22 +638,22 @@
       },
       {
         id: 35,
-        status: "next",
-        badge: "Siguiente",
-        version: "v2.0.x · Net v2.25",
+        status: "done",
+        badge: "Completada",
+        version: "v2.0.1 · Net v2.25.0",
         title: "Tanda 35 · Capa 1: IGameBackend, Perfil AOB Externo, Proxy DLL y Pausa/Story Purge",
         tasks: [
-          { done: false, text: "Aislar GameAbi.h, AobScanner.h y TickHook.h tras interfaz C++ enchufable (IGameBackend / INativeInvoker, lista para el PC oficial sin ViceHook.dll), modularizar ScarlettNet.cpp / RemotePeers.h e implementar en Backend_Scarlett1021 las nativas verificadas de daño visual vehicular (IS_VEHICLE_DOOR_DAMAGED, IS_VEHICLE_WINDOW_INTACT, GET_VEHICLE_DEFORMATION_AT_POS y SET_VEHICLE_DAMAGE incremental con reset en SetVehicleFixed)" },
-          { done: false, text: "Perfil de firmas AOB externo (scarlett-signatures) con resolución direct/rip_rel32/call_rel32, wildcards TLS-safe, validación 1-hit y trampolines W^X sin páginas RWX" },
-          { done: false, text: "Native Invoker acotado en hilo de script (máx. 16 nativas/tick) con verificación de hash de prólogo y mapeador GUID 128-bit ↔ int32 alimentado por NativeDB (CC BY 4.0)" },
-          { done: false, text: "Cargador opcional Proxy DLL (version.dll / xinput1_4.dll, passthrough puro en SP sin Loader Lock) para cargar ScarlettNet.asi en forks sin mod loader .asi (OceanDrive/PortWatch)" },
-          { done: false, text: "Pausa Online viva sin congelar el mundo + recorte de menú de pausa (Mapa/Ajustes) + Story Purge (ocultar monedero SP, cambio protagonista y tutoriales de campaña)" }
+          { done: true, text: "Aislados GameAbi.h, AobScanner.h y TickHook.h tras IGameBackend / INativeInvoker (Backend_Scarlett1021 autónomo sin ViceHook.dll), modularizados ScarlettNet.cpp (NetTransport.h, LocalPlayerMorph.h) y RemotePeers.h (RemotePeerTypes.h, RemotePeerDamage.h), corregido SET_VEHICLE_ENGINE_HEALTH (0x04A93100) e implementadas nativas verificadas de daño visual/partes/ventanas/puertas/faros" },
+          { done: true, text: "Perfil AOB externo catalog/scarlett-signatures.json (12/12 1-hit en game_scarlett_master.exe) con direct/rip_rel32/call_rel32, wildcards TLS-safe, degradación segura y trampolines W^X (PAGE_READWRITE -> PAGE_EXECUTE_READ sin páginas RWX)" },
+          { done: true, text: "BoundedNativeInvoker (máx. 16 nativas/tick) con verificación de hash de prólogo FNV-1a, mapeador bidireccional GUID 128-bit ↔ int32 y catalog/scarlett-nativedb.json (184 nativas Build 1.0.2.1, CC BY 4.0)" },
+          { done: true, text: "Cargador opcional Proxy DLL (native/ScarlettProxy -> version.dll / xinput1_4.dll, passthrough puro en SP off Loader Lock vía threadpool) integrado en ScarlettNetBridge y LarpRunner (SCARLETT_MP=1)" },
+          { done: true, text: "Pausa Online viva sin congelar el mundo + Story Purge (bloqueo rueda de personaje SP, HUD de misión, perschar spawning, cutscenes y alineación de monedero con servidor)" }
         ]
       },
       {
         id: 36,
-        status: "planned",
-        badge: "Planificada",
+        status: "next",
+        badge: "Siguiente",
         version: "v2.1.0 · Server v2.1.0",
         title: "Tanda 36 · Server Headless Multiplataforma, Anti-Cheat v2, Persistencia y Panel Essentials",
         tasks: [

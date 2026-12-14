@@ -1,0 +1,9 @@
+EXPORTS
+  XInputEnable=Proxy_XInputEnable
+  XInputGetAudioDeviceIds=Proxy_XInputGetAudioDeviceIds
+  XInputGetBatteryInformation=Proxy_XInputGetBatteryInformation
+  XInputGetCapabilities=Proxy_XInputGetCapabilities
+  XInputGetKeystroke=Proxy_XInputGetKeystroke
+  XInputGetState=Proxy_XInputGetState
+  XInputSetState=Proxy_XInputSetState
+  XInputGetStateEx=Proxy_XInputGetStateEx @100 NONAME

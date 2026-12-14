@@ -39,3 +39,11 @@ finally {
 }
 
 Write-Output "Built native plugin: $outFile ($([math]::Round((Get-Item $outFile).Length / 1KB, 1)) KB)"
+
+$proxyBuild = Join-Path $repoRoot "native\ScarlettProxy\build_proxy.ps1"
+if (Test-Path $proxyBuild) {
+    & $proxyBuild
+    if ($LASTEXITCODE -ne 0) {
+        throw "build_proxy.ps1 exited with code $LASTEXITCODE"
+    }
+}
