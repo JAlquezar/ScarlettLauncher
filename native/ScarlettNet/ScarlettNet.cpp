@@ -11,16 +11,20 @@
 #include "AmbientSync.h"
 #include "Backend_Scarlett1021.h"
 #include "CharacterStudio.h"
+#include "D3D12Overlay.h"
 #include "GameAbi.h"
+#include "InGameBrowser.h"
 #include "InputBlocker.h"
 #include "LocalPlayerMorph.h"
 #include "NametagOverlay.h"
 #include "NativeI18n.h"
 #include "NetTransport.h"
+#include "NuiHost.h"
 #include "PedCatalog.h"
 #include "RemotePeers.h"
 #include "ScriptHostClient.h"
 #include "Snet2Protocol.h"
+#include "ViewportProjection.h"
 #include "VoiceEngine.h"
 #include "WardrobeCatalog.h"
 
@@ -167,6 +171,9 @@ scarlett::scripts::ClientScriptHost g_scriptHost;
 scarlett::peers::RemotePeerManager g_remotePeers;
 scarlett::ambient::AmbientSyncManager g_ambientSync;
 scarlett::ui::NametagOverlay g_nametagOverlay;
+scarlett::d3d12::D3D12OverlayHost g_d3d12Overlay;
+scarlett::browser::InGameBrowserManager g_inGameBrowser;
+scarlett::nui::NuiHostManager g_nuiHost;
 scarlett::voice::VoiceEngine g_voiceEngine;
 scarlett::studio::CharacterStudio g_charStudio;
 scarlett::net::Snet2ClientSession g_snet2;
@@ -1576,7 +1583,9 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
             }
             std::vector<scarlett::ui::NametagItem> fastNametags;
             g_remotePeers.TickVisualsFast(base, fastPos, now, fastNametags);
-            g_nametagOverlay.Update(std::move(fastNametags));
+            g_nametagOverlay.Update(g_d3d12Overlay.IsActivelyCompositing()
+                ? std::vector<scarlett::ui::NametagItem>{}
+                : std::move(fastNametags));
 
             if (!scarlett::abi::IsPedInAnyVehicle(base, fastPed) &&
                 scarlett::abi::ElapsedMs(now, g_lastAutoPassMs.load()) >= 1200ULL) {
@@ -1664,9 +1673,9 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
             std::lock_guard<std::mutex> lock(g_stateMutex);
             srvName = g_cachedServerName;
         }
-        std::string connectedPrefix = scarlett::i18n::Tr("ScarlettNet v2.25.1 connected", "ScarlettNet v2.25.1 conectado");
+        std::string connectedPrefix = scarlett::i18n::Tr("ScarlettNet v2.26.0 connected", "ScarlettNet v2.26.0 conectado");
         g_nametagOverlay.ShowToast(
-            srvName.empty() ? connectedPrefix : ("ScarlettNet v2.25.1 -> " + srvName),
+            srvName.empty() ? connectedPrefix : ("ScarlettNet v2.26.0 -> " + srvName),
             4500);
         g_nametagOverlay.PushEvent(
             scarlett::ui::EventKind::Info,
@@ -2635,23 +2644,35 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
         g_nametagOverlay.SetRevivePrompt("");
     }
 
-    g_voiceEngine.SetInputCaptured(g_nametagOverlay.IsInputCaptured());
+    g_nuiHost.PollEmergencyEscape();
+    g_voiceEngine.SetInputCaptured(g_nametagOverlay.IsInputCaptured() || g_nuiHost.HasFocus());
     std::vector<std::tuple<std::string, float, float, float>> rawSpeakers;
     g_remotePeers.CollectSpeakerPositions(rawSpeakers);
     std::vector<scarlett::voice::SpeakerPos> voiceSpeakers;
     std::unordered_set<std::string> speakingIds;
+    std::vector<scarlett::d3d12::DrawWorldTag> d3dTags;
     voiceSpeakers.reserve(rawSpeakers.size());
+    d3dTags.reserve(rawSpeakers.size());
     for (const auto& spTuple : rawSpeakers) {
         scarlett::voice::SpeakerPos sp;
         sp.id = std::get<0>(spTuple);
         sp.x = std::get<1>(spTuple);
         sp.y = std::get<2>(spTuple);
         sp.z = std::get<3>(spTuple);
-        if (g_voiceEngine.IsPeerSpeaking(sp.id, now)) {
+        bool isSpeaking = g_voiceEngine.IsPeerSpeaking(sp.id, now);
+        if (isSpeaking) {
             speakingIds.insert(sp.id);
         }
+        scarlett::d3d12::DrawWorldTag dtag{};
+        dtag.label = sp.id;
+        dtag.wx = sp.x;
+        dtag.wy = sp.y;
+        dtag.wz = sp.z + 1.05f;
+        dtag.speaking = isSpeaking;
+        d3dTags.push_back(std::move(dtag));
         voiceSpeakers.push_back(std::move(sp));
     }
+    g_d3d12Overlay.SetWorldTags(std::move(d3dTags));
     float camYawRad = scarlett::abi::GetGameplayCamRot(base, 2).z;
     g_voiceEngine.UpdateSpatialState(pos, camYawRad, voiceSpeakers);
     g_remotePeers.SetSpeakingPeerIds(std::move(speakingIds));
@@ -3014,6 +3035,9 @@ void DrainUdpInbox(SOCKET sock, const std::wstring& modDir, const std::string& r
                     if (!g_studioActiveAtomic.load()) g_pendingEnv = g_lastServerEnv;
                 }
             }
+            for (const auto& vf : res.voiceFrames) {
+                g_voiceEngine.OnSnet2VoiceFrame(vf, GetTickCount64());
+            }
             for (const auto& txt : res.textDatagrams) {
                 ProcessTextDatagram(txt, selfId, modeCopy, modDir);
             }
@@ -3315,10 +3339,20 @@ DWORD WINAPI UdpSyncThread(LPVOID) {
             SendUdpPacket(udpSock, cfg.relayAddress, g_snet2, rawPkt);
         }
 
+        std::vector<scarlett::net::VoiceFrame> outOpusFrames;
+        g_voiceEngine.DrainOutgoingVoiceFrames(outOpusFrames);
+        if (g_snet2.IsConnected()) {
+            for (const auto& vf : outOpusFrames) {
+                auto encVoice = g_snet2.SealVoiceFramePacket(vf);
+                if (!encVoice.empty()) SendRawUdpBytes(udpSock, cfg.relayAddress, encVoice.data(), encVoice.size());
+            }
+        }
         std::vector<std::string> outVoice;
         g_voiceEngine.DrainOutgoingPackets(outVoice);
-        for (const std::string& vp : outVoice) {
-            SendUdpPacket(udpSock, cfg.relayAddress, g_snet2, vp);
+        if (!g_snet2.IsConnected() || !g_voiceEngine.IsOpusActive()) {
+            for (const std::string& vp : outVoice) {
+                SendUdpPacket(udpSock, cfg.relayAddress, g_snet2, vp);
+            }
         }
 
         std::vector<std::string> outChats;
@@ -3329,6 +3363,20 @@ DWORD WINAPI UdpSyncThread(LPVOID) {
                 if (ch == '|' || ch == '\r' || ch == '\n') ch = '_';
             }
             for (std::string msg : outChats) {
+                if (msg == "/disconnect") {
+                    g_inGameBrowser.TriggerDisconnectToBrowser();
+                    g_snet2.Reset();
+                    g_sessionActive.store(false);
+                    g_cleanupPeersRequested.store(true);
+                    g_nametagOverlay.ShowToast("Disconnected -> Server Browser", 3000);
+                    continue;
+                }
+                if (msg.rfind("/blockvoice ", 0) == 0 && msg.size() > 12) {
+                    std::string targetId = TrimCopy(msg.substr(12));
+                    g_voiceEngine.SetPlayerBlocked(targetId, true);
+                    g_nametagOverlay.ShowToast("Voice blocked: " + targetId, 3000);
+                    continue;
+                }
                 for (char& ch : msg) {
                     if (ch == '|' || ch == '\r' || ch == '\n') ch = ' ';
                 }
@@ -3445,8 +3493,16 @@ DWORD WINAPI WorkerThread(LPVOID) {
     std::wstring modDir = ResolveModsDirectory();
     scarlett::input::Install();
     g_remotePeers.SetGameBackend(&g_backend);
+    g_voiceEngine.SetModDir(modDir);
+    g_inGameBrowser.SetModDir(modDir);
+    g_nuiHost.InitializeRuntime(nullptr, modDir + L"\\nui_cache");
+    g_d3d12Overlay.SetCustomRenderer([](void*, scarlett::d3d12::OverlayCanvas& c, int, int) {
+        g_inGameBrowser.RenderToCanvas(c);
+        g_nuiHost.RenderFallbackToCanvas(c, GetTickCount64());
+    }, nullptr);
+    g_d3d12Overlay.Install();
     g_voiceEngine.Start();
-    LogLine(modDir, "ScarlettNet.asi v2.25.1 loaded (Layer 1 IGameBackend + Layer 2-4 ScriptHost + W^X Hook + StoryPurge + SNET2)");
+    LogLine(modDir, "ScarlettNet.asi v2.26.0 loaded (Layer 1-5 D3D12 + grcViewport + NUI + libopus 48kHz + SNET2)");
     g_scriptHost.TryLoadRuntime(modDir);
     {
         std::string selfCheckDetail;
@@ -3470,6 +3526,7 @@ DWORD WINAPI WorkerThread(LPVOID) {
                 g_gameBase.store(base);
                 std::string aobSummary;
                 g_backend.Initialize(base, modDir, aobSummary);
+                g_d3d12Overlay.SetViewportSource(base, g_backend.ResolvedRvas());
                 LogLine(modDir, aobSummary);
                 if (g_backend.InstallTickHook(OnGameTick)) {
                     g_nametagOverlay.Start();
@@ -3972,10 +4029,12 @@ DWORD WINAPI WorkerThread(LPVOID) {
     }
     scarlett::input::Uninstall();
     g_voiceEngine.Stop();
+    g_d3d12Overlay.Shutdown();
+    g_nuiHost.Shutdown();
     g_nametagOverlay.Stop();
     g_remotePeers.SetGameBackend(nullptr);
     g_backend.Shutdown();
-    LogLine(modDir, "ScarlettNet.asi v2.25.1 unloaded cleanly.");
+    LogLine(modDir, "ScarlettNet.asi v2.26.0 unloaded cleanly.");
     return 0;
 }
 
@@ -4011,6 +4070,8 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD reason, LPVOID) {
         }
         scarlett::input::Uninstall();
         g_voiceEngine.Stop();
+        g_d3d12Overlay.Shutdown();
+        g_nuiHost.Shutdown();
         g_nametagOverlay.Stop();
         g_scriptHost.Shutdown();
         g_remotePeers.SetGameBackend(nullptr);

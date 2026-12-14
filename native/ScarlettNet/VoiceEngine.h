@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
-// Clean-room native Windows WASAPI 3D proximity & radio voice engine for ScarlettNet.asi v2.20.0.
-// Uses Windows inbox WASAPI autoconvert (16 kHz mono capture -> 16 kHz stereo mix) + IMA-ADPCM.
+// Clean-room native Windows WASAPI 3D proximity & radio voice engine for ScarlettNet.asi v2.26.0.
+// Supports libopus 48 kHz binary frames over SNET2 (via dynamic scarlett_opus.dll), legacy
+// 16 kHz IMA-ADPCM fallback, IMMNotificationClient WASAPI device recovery, and persistent player blocks.
 #pragma once
 
 #include "GameAbi.h"
+#include "Snet2Protocol.h"
 
 #include <audioclient.h>
 #include <mmdeviceapi.h>
@@ -11,6 +13,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cctype>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -20,6 +23,7 @@
 #include <mutex>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 #ifndef AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM
@@ -31,10 +35,13 @@
 
 namespace scarlett::voice {
 
-constexpr int kSampleRate = 16000;
-constexpr int kFrameSamples = 320;      // 20 ms @ 16 kHz
-constexpr int kRenderChunk = 160;       // 10 ms mix quantum
-constexpr size_t kSpeakerRingCap = 4800; // 300 ms max per-speaker jitter buffer
+constexpr int kLegacyRate = 16000;
+constexpr int kLegacyFrameSamples = 320;
+constexpr int kOpusRate = 48000;
+constexpr int kOpusFrameSamples = 960;      // 20 ms @ 48 kHz
+constexpr int kOpusRenderChunk = 480;       // 10 ms mix quantum @ 48 kHz
+constexpr size_t kOpusRingCap = 14400;      // 300 ms max per-speaker @ 48 kHz
+constexpr int kOpusBitrateBps = 28000;
 
 struct SpeakerPos {
     std::string id;
@@ -45,6 +52,7 @@ struct SpeakerPos {
 
 struct RemoteSpeakerStream {
     std::deque<int16_t> ring;
+    void* opusDec = nullptr;
     int lastChannel = 0;
     uint32_t lastSeq = 0;
     ULONGLONG lastRxMs = 0;
@@ -93,7 +101,7 @@ constexpr int kImaIndexTable[16] = {
     -1, -1, -1, -1, 2, 4, 6, 8
 };
 
-inline int ClampInt(int v, int lo, int hi) {
+inline int ClampInt(int v, int lo, int hi) noexcept {
     return (v < lo) ? lo : ((v > hi) ? hi : v);
 }
 
@@ -114,17 +122,10 @@ inline int EncodeAdpcm(const int16_t* pcm, int count, uint8_t* outBuf) {
             int step = kImaStepTable[stepIdx];
             int diff = sample - predictor;
             int code = 0;
-            if (diff < 0) {
-                code = 8;
-                diff = -diff;
-            }
-            int mask = 4;
-            int tempStep = step;
+            if (diff < 0) { code = 8; diff = -diff; }
+            int mask = 4, tempStep = step;
             for (int bit = 0; bit < 3; ++bit) {
-                if (diff >= tempStep) {
-                    code |= mask;
-                    diff -= tempStep;
-                }
+                if (diff >= tempStep) { code |= mask; diff -= tempStep; }
                 tempStep >>= 1;
                 mask >>= 1;
             }
@@ -132,8 +133,7 @@ inline int EncodeAdpcm(const int16_t* pcm, int count, uint8_t* outBuf) {
             if (code & 4) vpdiff += step;
             if (code & 2) vpdiff += step >> 1;
             if (code & 1) vpdiff += step >> 2;
-            predictor += (code & 8) ? -vpdiff : vpdiff;
-            predictor = ClampInt(predictor, -32768, 32767);
+            predictor = ClampInt(predictor + ((code & 8) ? -vpdiff : vpdiff), -32768, 32767);
             stepIdx = ClampInt(stepIdx + kImaIndexTable[code & 15], 0, 88);
             if (n == 0) packed = static_cast<uint8_t>(code & 0x0F);
             else packed |= static_cast<uint8_t>((code & 0x0F) << 4);
@@ -159,8 +159,7 @@ inline int DecodeAdpcm(const uint8_t* inBuf, int inLen, int16_t* outPcm, int max
             if (code & 4) vpdiff += step;
             if (code & 2) vpdiff += step >> 1;
             if (code & 1) vpdiff += step >> 2;
-            predictor += (code & 8) ? -vpdiff : vpdiff;
-            predictor = ClampInt(predictor, -32768, 32767);
+            predictor = ClampInt(predictor + ((code & 8) ? -vpdiff : vpdiff), -32768, 32767);
             stepIdx = ClampInt(stepIdx + kImaIndexTable[code], 0, 88);
             outPcm[outCount++] = static_cast<int16_t>(predictor);
         }
@@ -184,7 +183,7 @@ inline std::string Base64Encode(const uint8_t* data, size_t len) {
     return out;
 }
 
-inline int B64Val(char c) {
+inline int B64Val(char c) noexcept {
     if (c >= 'A' && c <= 'Z') return c - 'A';
     if (c >= 'a' && c <= 'z') return c - 'a' + 26;
     if (c >= '0' && c <= '9') return c - '0' + 52;
@@ -198,8 +197,7 @@ inline bool Base64Decode(const std::string& in, std::vector<uint8_t>& out) {
     if (in.empty() || (in.size() % 4) != 0) return false;
     out.reserve((in.size() / 4) * 3);
     for (size_t i = 0; i < in.size(); i += 4) {
-        int a = B64Val(in[i]);
-        int b = B64Val(in[i + 1]);
+        int a = B64Val(in[i]), b = B64Val(in[i + 1]);
         int c = (in[i + 2] == '=') ? -2 : B64Val(in[i + 2]);
         int d = (in[i + 3] == '=') ? -2 : B64Val(in[i + 3]);
         if (a < 0 || b < 0 || c == -1 || d == -1) return false;
@@ -213,6 +211,107 @@ inline bool Base64Decode(const std::string& in, std::vector<uint8_t>& out) {
     return true;
 }
 
+inline std::string ToLowerId(const std::string& s) {
+    std::string out = s;
+    for (char& c : out) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    return out;
+}
+
+class OpusRuntime {
+public:
+    using FnVer = const char* (*)();
+    using FnEncCreate = void* (*)(int32_t, int32_t, int32_t);
+    using FnEncDestroy = void (*)(void*);
+    using FnEncode = int32_t (*)(void*, const int16_t*, int32_t, uint8_t*, int32_t);
+    using FnDecCreate = void* (*)(int32_t, int32_t);
+    using FnDecDestroy = void (*)(void*);
+    using FnDecode = int32_t (*)(void*, const uint8_t*, int32_t, int16_t*, int32_t, int32_t);
+
+    bool Load(const std::wstring& modDir) {
+        if (dll_) return true;
+        std::wstring p = modDir.empty() ? L"scarlett_opus.dll" : (modDir + L"\\scarlett_opus.dll");
+        dll_ = LoadLibraryW(p.c_str());
+        if (!dll_) dll_ = LoadLibraryW(L"scarlett_opus.dll");
+        if (!dll_) return false;
+
+        encCreate = reinterpret_cast<FnEncCreate>(GetProcAddress(dll_, "scarlett_opus_encoder_create"));
+        encDestroy = reinterpret_cast<FnEncDestroy>(GetProcAddress(dll_, "scarlett_opus_encoder_destroy"));
+        encode = reinterpret_cast<FnEncode>(GetProcAddress(dll_, "scarlett_opus_encode"));
+        decCreate = reinterpret_cast<FnDecCreate>(GetProcAddress(dll_, "scarlett_opus_decoder_create"));
+        decDestroy = reinterpret_cast<FnDecDestroy>(GetProcAddress(dll_, "scarlett_opus_decoder_destroy"));
+        decode = reinterpret_cast<FnDecode>(GetProcAddress(dll_, "scarlett_opus_decode"));
+        if (!encCreate || !encDestroy || !encode || !decCreate || !decDestroy || !decode) {
+            FreeLibrary(dll_);
+            dll_ = nullptr;
+            return false;
+        }
+        return true;
+    }
+
+    void Unload() {
+        if (dll_) { FreeLibrary(dll_); dll_ = nullptr; }
+        encCreate = nullptr; encDestroy = nullptr; encode = nullptr;
+        decCreate = nullptr; decDestroy = nullptr; decode = nullptr;
+    }
+
+    bool IsLoaded() const noexcept { return dll_ != nullptr; }
+
+    FnEncCreate encCreate = nullptr;
+    FnEncDestroy encDestroy = nullptr;
+    FnEncode encode = nullptr;
+    FnDecCreate decCreate = nullptr;
+    FnDecDestroy decDestroy = nullptr;
+    FnDecode decode = nullptr;
+private:
+    HMODULE dll_ = nullptr;
+};
+
+// Clean-room COM IMMNotificationClient for automatic WASAPI endpoint recovery on headset swap.
+class DeviceChangeNotifier final : public IMMNotificationClient {
+public:
+    DeviceChangeNotifier(std::atomic<bool>& capInv, std::atomic<bool>& renInv)
+        : capInv_(capInv), renInv_(renInv) {}
+
+    ULONG STDMETHODCALLTYPE AddRef() override { return ++ref_; }
+    ULONG STDMETHODCALLTYPE Release() override {
+        ULONG r = --ref_;
+        if (r == 0) delete this;
+        return r;
+    }
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** ppv) override {
+        if (!ppv) return E_POINTER;
+        if (riid == __uuidof(IUnknown) || riid == __uuidof(IMMNotificationClient)) {
+            *ppv = static_cast<IMMNotificationClient*>(this);
+            AddRef();
+            return S_OK;
+        }
+        *ppv = nullptr;
+        return E_NOINTERFACE;
+    }
+    HRESULT STDMETHODCALLTYPE OnDeviceStateChanged(LPCWSTR, DWORD) override {
+        capInv_.store(true);
+        renInv_.store(true);
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE OnDeviceAdded(LPCWSTR) override { return S_OK; }
+    HRESULT STDMETHODCALLTYPE OnDeviceRemoved(LPCWSTR) override {
+        capInv_.store(true);
+        renInv_.store(true);
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE OnDefaultDeviceChanged(EDataFlow flow, ERole, LPCWSTR) override {
+        if (flow == eCapture || flow == eAll) capInv_.store(true);
+        if (flow == eRender || flow == eAll) renInv_.store(true);
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE OnPropertyValueChanged(LPCWSTR, const PROPERTYKEY) override { return S_OK; }
+
+private:
+    std::atomic<ULONG> ref_{1};
+    std::atomic<bool>& capInv_;
+    std::atomic<bool>& renInv_;
+};
+
 }  // namespace detail
 
 class VoiceEngine {
@@ -223,28 +322,41 @@ public:
     VoiceEngine(const VoiceEngine&) = delete;
     VoiceEngine& operator=(const VoiceEngine&) = delete;
 
+    void SetModDir(const std::wstring& modDir) {
+        std::lock_guard<std::mutex> lock(mu_);
+        modDir_ = modDir;
+        opus_.Load(modDir_);
+        LoadBlockedPlayersLocked();
+    }
+
+    bool IsOpusActive() const {
+        std::lock_guard<std::mutex> lock(mu_);
+        return opus_.IsLoaded();
+    }
+
     void Start() {
         if (running_.exchange(true)) return;
+        {
+            std::lock_guard<std::mutex> lock(mu_);
+            if (!opus_.IsLoaded() && !modDir_.empty()) opus_.Load(modDir_);
+        }
         captureThread_ = CreateThread(nullptr, 0, CaptureThreadEntry, this, 0, nullptr);
         renderThread_ = CreateThread(nullptr, 0, RenderThreadEntry, this, 0, nullptr);
     }
 
     void Stop() {
         if (!running_.exchange(false)) return;
-        if (captureThread_) {
-            WaitForSingleObject(captureThread_, 1500);
-            CloseHandle(captureThread_);
-            captureThread_ = nullptr;
-        }
-        if (renderThread_) {
-            WaitForSingleObject(renderThread_, 1500);
-            CloseHandle(renderThread_);
-            renderThread_ = nullptr;
-        }
+        if (captureThread_) { WaitForSingleObject(captureThread_, 1500); CloseHandle(captureThread_); captureThread_ = nullptr; }
+        if (renderThread_) { WaitForSingleObject(renderThread_, 1500); CloseHandle(renderThread_); renderThread_ = nullptr; }
         std::lock_guard<std::mutex> lock(mu_);
+        for (auto& kv : speakers_) {
+            if (kv.second.opusDec && opus_.decDestroy) opus_.decDestroy(kv.second.opusDec);
+        }
         speakers_.clear();
         outgoingPackets_.clear();
+        outgoingVoiceFrames_.clear();
         localTalkChannel_.store(-1);
+        if (txOpusEnc_ && opus_.encDestroy) { opus_.encDestroy(txOpusEnc_); txOpusEnc_ = nullptr; }
     }
 
     void Configure(
@@ -272,12 +384,35 @@ public:
         serverRangeMeters_ = (std::max)(10.0f, (std::min)(120.0f, static_cast<float>(serverRangeMeters)));
     }
 
-    void SetServerMuted(bool muted) {
-        serverMuted_.store(muted);
+    void SetServerMuted(bool muted) { serverMuted_.store(muted); }
+    void SetInputCaptured(bool captured) { inputCaptured_.store(captured); }
+
+    bool SetPlayerBlocked(const std::string& playerId, bool blocked) {
+        if (playerId.empty()) return false;
+        std::string key = detail::ToLowerId(playerId);
+        std::lock_guard<std::mutex> lock(mu_);
+        if (blocked) {
+            blockedIds_.insert(key);
+            auto it = speakers_.find(playerId);
+            if (it != speakers_.end()) it->second.ring.clear();
+        } else {
+            blockedIds_.erase(key);
+        }
+        SaveBlockedPlayersLocked();
+        return true;
     }
 
-    void SetInputCaptured(bool captured) {
-        inputCaptured_.store(captured);
+    bool IsPlayerBlocked(const std::string& playerId) const {
+        if (playerId.empty()) return false;
+        std::lock_guard<std::mutex> lock(mu_);
+        return blockedIds_.count(detail::ToLowerId(playerId)) > 0;
+    }
+
+    std::vector<std::string> GetBlockedPlayers() const {
+        std::lock_guard<std::mutex> lock(mu_);
+        std::vector<std::string> list(blockedIds_.begin(), blockedIds_.end());
+        std::sort(list.begin(), list.end());
+        return list;
     }
 
     void UpdateSpatialState(
@@ -290,49 +425,69 @@ public:
         for (const SpeakerPos& sp : speakers) {
             auto it = speakers_.find(sp.id);
             if (it != speakers_.end()) {
-                it->second.x = sp.x;
-                it->second.y = sp.y;
-                it->second.z = sp.z;
-                it->second.hasPos = true;
+                it->second.x = sp.x; it->second.y = sp.y; it->second.z = sp.z; it->second.hasPos = true;
             }
         }
     }
 
+    void OnSnet2VoiceFrame(const scarlett::net::VoiceFrame& vf, ULONGLONG nowMs) {
+        if (vf.senderId.empty() || vf.payload.empty()) return;
+        std::lock_guard<std::mutex> lock(mu_);
+        if (!clientEnabled_ || !serverEnabled_ || vf.senderId == selfId_) return;
+        if (blockedIds_.count(detail::ToLowerId(vf.senderId)) > 0) return;
+
+        RemoteSpeakerStream& st = speakers_[vf.senderId];
+        int16_t pcm48[kOpusFrameSamples]{};
+        int outCount = 0;
+
+        if (vf.codec == 1 && opus_.IsLoaded()) {
+            if (!st.opusDec && opus_.decCreate) st.opusDec = opus_.decCreate(kOpusRate, 1);
+            if (st.opusDec) {
+                int n = opus_.decode(st.opusDec, vf.payload.data(), int(vf.payload.size()), pcm48, kOpusFrameSamples, 0);
+                if (n > 0) outCount = n;
+            }
+        } else if (vf.codec == 0) {
+            int16_t pcm16[kLegacyFrameSamples]{};
+            int n16 = detail::DecodeAdpcm(vf.payload.data(), int(vf.payload.size()), pcm16, kLegacyFrameSamples);
+            if (n16 > 0) {
+                outCount = (std::min)(kOpusFrameSamples, n16 * 3);
+                for (int i = 0; i < n16 && (i * 3 + 2) < kOpusFrameSamples; ++i) {
+                    int16_t s0 = pcm16[i];
+                    int16_t s1 = (i + 1 < n16) ? pcm16[i + 1] : s0;
+                    pcm48[i * 3] = s0;
+                    pcm48[i * 3 + 1] = static_cast<int16_t>((int(s0) * 2 + int(s1)) / 3);
+                    pcm48[i * 3 + 2] = static_cast<int16_t>((int(s0) + int(s1) * 2) / 3);
+                }
+            }
+        }
+
+        if (outCount <= 0) return;
+        st.lastChannel = vf.channel;
+        st.lastSeq = vf.sequence;
+        st.lastRxMs = nowMs;
+        AppendSpeakerPcmLocked(st, pcm48, outCount);
+    }
+
     void OnVoicePacket(const std::string& payload, ULONGLONG nowMs) {
-        // payload: <senderId>|<seq>|<channel>|<b64>
         size_t p1 = payload.find('|');
         size_t p2 = (p1 != std::string::npos) ? payload.find('|', p1 + 1) : std::string::npos;
         size_t p3 = (p2 != std::string::npos) ? payload.find('|', p2 + 1) : std::string::npos;
         if (p1 == std::string::npos || p2 == std::string::npos || p3 == std::string::npos) return;
 
-        std::string senderId = payload.substr(0, p1);
-        uint32_t seq = static_cast<uint32_t>(std::strtoul(payload.substr(p1 + 1, p2 - p1 - 1).c_str(), nullptr, 10));
-        int channel = static_cast<int>(std::strtol(payload.substr(p2 + 1, p3 - p2 - 1).c_str(), nullptr, 10));
-        std::string b64 = payload.substr(p3 + 1);
-        if (senderId.empty() || b64.empty()) return;
+        scarlett::net::VoiceFrame vf{};
+        vf.senderId = payload.substr(0, p1);
+        vf.sequence = static_cast<uint32_t>(std::strtoul(payload.substr(p1 + 1, p2 - p1 - 1).c_str(), nullptr, 10));
+        vf.channel = static_cast<uint8_t>(std::strtoul(payload.substr(p2 + 1, p3 - p2 - 1).c_str(), nullptr, 10));
+        vf.codec = 0;
+        if (vf.senderId.empty() || !detail::Base64Decode(payload.substr(p3 + 1), vf.payload)) return;
+        OnSnet2VoiceFrame(vf, nowMs);
+    }
 
-        std::vector<uint8_t> raw;
-        if (!detail::Base64Decode(b64, raw)) return;
-
-        int16_t pcm[kFrameSamples]{};
-        int decoded = detail::DecodeAdpcm(raw.data(), static_cast<int>(raw.size()), pcm, kFrameSamples);
-        if (decoded <= 0) return;
-
+    void DrainOutgoingVoiceFrames(std::vector<scarlett::net::VoiceFrame>& out) {
         std::lock_guard<std::mutex> lock(mu_);
-        if (!clientEnabled_ || !serverEnabled_ || senderId == selfId_) return;
-
-        RemoteSpeakerStream& st = speakers_[senderId];
-        st.lastChannel = channel;
-        st.lastSeq = seq;
-        st.lastRxMs = nowMs;
-        while (st.ring.size() + static_cast<size_t>(decoded) > kSpeakerRingCap) {
-            size_t drop = (std::min)(st.ring.size(), static_cast<size_t>(decoded));
-            st.ring.erase(st.ring.begin(), st.ring.begin() + static_cast<ptrdiff_t>(drop));
-        }
-        st.ring.insert(st.ring.end(), pcm, pcm + decoded);
-        if (!st.primed && st.ring.size() >= kFrameSamples) {
-            st.primed = true;
-        }
+        if (outgoingVoiceFrames_.empty()) return;
+        out.insert(out.end(), std::make_move_iterator(outgoingVoiceFrames_.begin()), std::make_move_iterator(outgoingVoiceFrames_.end()));
+        outgoingVoiceFrames_.clear();
     }
 
     void DrainOutgoingPackets(std::vector<std::string>& out) {
@@ -358,11 +513,7 @@ public:
     }
 
     void GetLocalHudState(
-        ULONGLONG nowMs,
-        bool& outEnabled,
-        bool& outMuted,
-        int& outTalkChannel,
-        std::string& outKeyLabel) const {
+        ULONGLONG nowMs, bool& outEnabled, bool& outMuted, int& outTalkChannel, std::string& outKeyLabel) const {
         std::lock_guard<std::mutex> lock(mu_);
         outEnabled = clientEnabled_ && serverEnabled_;
         outMuted = serverMuted_.load();
@@ -377,8 +528,14 @@ private:
     std::atomic<bool> running_{false};
     std::atomic<bool> serverMuted_{false};
     std::atomic<bool> inputCaptured_{false};
+    std::atomic<bool> captureInvalidated_{false};
+    std::atomic<bool> renderInvalidated_{false};
     std::atomic<int> localTalkChannel_{-1};
     std::atomic<ULONGLONG> localTalkExpiryMs_{0};
+
+    std::wstring modDir_;
+    detail::OpusRuntime opus_{};
+    void* txOpusEnc_ = nullptr;
 
     bool clientEnabled_ = true;
     bool serverEnabled_ = true;
@@ -395,7 +552,9 @@ private:
     scarlett::abi::Vec3 listenerPos_{};
     float camYawRad_ = 0.0f;
     std::unordered_map<std::string, RemoteSpeakerStream> speakers_;
+    std::unordered_set<std::string> blockedIds_;
     std::vector<std::string> outgoingPackets_;
+    std::vector<scarlett::net::VoiceFrame> outgoingVoiceFrames_;
     std::vector<std::string> logs_;
 
     HANDLE captureThread_ = nullptr;
@@ -406,175 +565,210 @@ private:
         if (logs_.size() < 32) logs_.push_back(msg);
     }
 
-    static DWORD WINAPI CaptureThreadEntry(LPVOID param) {
-        static_cast<VoiceEngine*>(param)->CaptureLoop();
-        return 0;
+    void AppendSpeakerPcmLocked(RemoteSpeakerStream& st, const int16_t* pcm48, int count) {
+        while (st.ring.size() + size_t(count) > kOpusRingCap) {
+            size_t drop = (std::min)(st.ring.size(), size_t(count));
+            st.ring.erase(st.ring.begin(), st.ring.begin() + ptrdiff_t(drop));
+        }
+        st.ring.insert(st.ring.end(), pcm48, pcm48 + count);
+        if (!st.primed && st.ring.size() >= kOpusFrameSamples) st.primed = true;
     }
 
-    static DWORD WINAPI RenderThreadEntry(LPVOID param) {
-        static_cast<VoiceEngine*>(param)->RenderLoop();
-        return 0;
+    void LoadBlockedPlayersLocked() {
+        blockedIds_.clear();
+        if (modDir_.empty()) return;
+        std::wstring path = modDir_ + L"\\scarlett_voice_blocks.json";
+        HANDLE h = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (h == INVALID_HANDLE_VALUE) return;
+        LARGE_INTEGER sz{};
+        if (!GetFileSizeEx(h, &sz) || sz.QuadPart <= 0 || sz.QuadPart > 512 * 1024) { CloseHandle(h); return; }
+        std::string json(size_t(sz.QuadPart), '\0');
+        DWORD r = 0;
+        if (ReadFile(h, json.data(), static_cast<DWORD>(json.size()), &r, nullptr) && r > 0) {
+            size_t i = 0;
+            while ((i = json.find('"', i)) != std::string::npos) {
+                size_t j = json.find('"', i + 1);
+                if (j == std::string::npos) break;
+                std::string tok = json.substr(i + 1, j - i - 1);
+                if (!tok.empty() && tok != "blocked") blockedIds_.insert(detail::ToLowerId(tok));
+                i = j + 1;
+            }
+        }
+        CloseHandle(h);
     }
+
+    void SaveBlockedPlayersLocked() const {
+        if (modDir_.empty()) return;
+        std::string json = "{\"blocked\":[";
+        bool first = true;
+        for (const auto& id : blockedIds_) {
+            if (!first) json += ",";
+            first = false;
+            json += "\"" + id + "\"";
+        }
+        json += "]}";
+        std::wstring finalPath = modDir_ + L"\\scarlett_voice_blocks.json";
+        std::wstring tmpPath = finalPath + L".tmp";
+        HANDLE h = CreateFileW(tmpPath.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (h == INVALID_HANDLE_VALUE) return;
+        DWORD w = 0;
+        WriteFile(h, json.data(), static_cast<DWORD>(json.size()), &w, nullptr);
+        CloseHandle(h);
+        MoveFileExW(tmpPath.c_str(), finalPath.c_str(), MOVEFILE_REPLACE_EXISTING);
+    }
+
+    static DWORD WINAPI CaptureThreadEntry(LPVOID param) { static_cast<VoiceEngine*>(param)->CaptureLoop(); return 0; }
+    static DWORD WINAPI RenderThreadEntry(LPVOID param) { static_cast<VoiceEngine*>(param)->RenderLoop(); return 0; }
 
     void CaptureLoop() {
         HRESULT hrCo = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
         IMMDeviceEnumerator* enumerator = nullptr;
-        IMMDevice* device = nullptr;
-        IAudioClient* client = nullptr;
-        IAudioCaptureClient* capture = nullptr;
-
-        HRESULT hr = CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, IID_PPV_ARGS(&enumerator));
-        if (SUCCEEDED(hr) && enumerator) {
-            hr = enumerator->GetDefaultAudioEndpoint(eCapture, eCommunications, &device);
-            if (FAILED(hr) || !device) {
-                hr = enumerator->GetDefaultAudioEndpoint(eCapture, eConsole, &device);
-            }
-        }
-        if (SUCCEEDED(hr) && device) {
-            hr = device->Activate(__uuidof(IAudioClient), CLSCTX_ALL, nullptr, reinterpret_cast<void**>(&client));
-        }
-
-        WAVEFORMATEX wfx{};
-        wfx.wFormatTag = WAVE_FORMAT_PCM;
-        wfx.nChannels = 1;
-        wfx.nSamplesPerSec = kSampleRate;
-        wfx.wBitsPerSample = 16;
-        wfx.nBlockAlign = 2;
-        wfx.nAvgBytesPerSec = kSampleRate * 2;
-
-        if (SUCCEEDED(hr) && client) {
-            DWORD flags = AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY;
-            hr = client->Initialize(AUDCLNT_SHAREMODE_SHARED, flags, 400000, 0, &wfx, nullptr);
-            if (SUCCEEDED(hr)) {
-                hr = client->GetService(__uuidof(IAudioCaptureClient), reinterpret_cast<void**>(&capture));
-            }
-            if (SUCCEEDED(hr) && capture) {
-                hr = client->Start();
-            }
-        }
-
-        if (FAILED(hr) || !capture) {
-            PushLog("ScarlettVoice WASAPI capture unavailable (mic not ready); RX-only mode");
-            if (capture) capture->Release();
-            if (client) client->Release();
-            if (device) device->Release();
-            if (enumerator) enumerator->Release();
-            if (SUCCEEDED(hrCo)) CoUninitialize();
-            return;
-        }
-
-        PushLog("ScarlettVoice WASAPI capture started (16 kHz mono -> IMA-ADPCM)");
-        std::vector<int16_t> accum;
-        accum.reserve(kFrameSamples * 2);
-        ULONGLONG openMicHoldUntilMs = 0;
+        auto* notifier = new detail::DeviceChangeNotifier(captureInvalidated_, renderInvalidated_);
+        HRESULT hrEnum = CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, IID_PPV_ARGS(&enumerator));
+        if (SUCCEEDED(hrEnum) && enumerator) enumerator->RegisterEndpointNotificationCallback(notifier);
 
         while (running_.load()) {
-            UINT32 packetFrames = 0;
-            if (FAILED(capture->GetNextPacketSize(&packetFrames))) break;
-            if (packetFrames == 0) {
-                Sleep(6);
+            captureInvalidated_.store(false);
+            IMMDevice* device = nullptr;
+            IAudioClient* client = nullptr;
+            IAudioCaptureClient* capture = nullptr;
+            HRESULT hr = E_FAIL;
+
+            if (enumerator) {
+                hr = enumerator->GetDefaultAudioEndpoint(eCapture, eCommunications, &device);
+                if (FAILED(hr) || !device) hr = enumerator->GetDefaultAudioEndpoint(eCapture, eConsole, &device);
+            }
+            if (SUCCEEDED(hr) && device) hr = device->Activate(__uuidof(IAudioClient), CLSCTX_ALL, nullptr, reinterpret_cast<void**>(&client));
+
+            WAVEFORMATEX wfx{WAVE_FORMAT_PCM, 1, kOpusRate, kOpusRate * 2, 2, 16, 0};
+            if (SUCCEEDED(hr) && client) {
+                DWORD flags = AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY;
+                hr = client->Initialize(AUDCLNT_SHAREMODE_SHARED, flags, 400000, 0, &wfx, nullptr);
+                if (SUCCEEDED(hr)) hr = client->GetService(__uuidof(IAudioCaptureClient), reinterpret_cast<void**>(&capture));
+                if (SUCCEEDED(hr) && capture) hr = client->Start();
+            }
+
+            if (FAILED(hr) || !capture) {
+                if (capture) capture->Release();
+                if (client) client->Release();
+                if (device) device->Release();
+                for (int i = 0; i < 15 && running_.load() && !captureInvalidated_.load(); ++i) Sleep(100);
                 continue;
             }
 
-            while (packetFrames > 0 && running_.load()) {
-                BYTE* data = nullptr;
-                UINT32 framesAvail = 0;
-                DWORD bufFlags = 0;
-                if (FAILED(capture->GetBuffer(&data, &framesAvail, &bufFlags, nullptr, nullptr))) break;
+            PushLog(IsOpusActive()
+                ? "ScarlettVoice WASAPI capture started (48 kHz -> Opus SNET2)"
+                : "ScarlettVoice WASAPI capture started (48 kHz -> ADPCM fallback)");
 
-                if (framesAvail > 0) {
-                    if ((bufFlags & AUDCLNT_BUFFERFLAGS_SILENT) != 0 || !data) {
-                        accum.insert(accum.end(), framesAvail, 0);
-                    } else {
-                        const int16_t* samples = reinterpret_cast<const int16_t*>(data);
-                        accum.insert(accum.end(), samples, samples + framesAvail);
+            std::vector<int16_t> accum;
+            accum.reserve(kOpusFrameSamples * 2);
+            ULONGLONG openMicHoldUntilMs = 0;
+
+            while (running_.load() && !captureInvalidated_.load()) {
+                UINT32 packetFrames = 0;
+                if (FAILED(capture->GetNextPacketSize(&packetFrames))) { captureInvalidated_.store(true); break; }
+                if (packetFrames == 0) { Sleep(5); continue; }
+
+                while (packetFrames > 0 && running_.load() && !captureInvalidated_.load()) {
+                    BYTE* data = nullptr;
+                    UINT32 framesAvail = 0;
+                    DWORD bufFlags = 0;
+                    if (FAILED(capture->GetBuffer(&data, &framesAvail, &bufFlags, nullptr, nullptr))) {
+                        captureInvalidated_.store(true);
+                        break;
                     }
+                    if (framesAvail > 0) {
+                        if ((bufFlags & AUDCLNT_BUFFERFLAGS_SILENT) != 0 || !data) {
+                            accum.insert(accum.end(), framesAvail, 0);
+                        } else {
+                            const int16_t* samples = reinterpret_cast<const int16_t*>(data);
+                            accum.insert(accum.end(), samples, samples + framesAvail);
+                        }
+                    }
+                    capture->ReleaseBuffer(framesAvail);
+                    while (accum.size() >= kOpusFrameSamples) {
+                        ProcessCapturedFrame(accum.data(), openMicHoldUntilMs);
+                        accum.erase(accum.begin(), accum.begin() + kOpusFrameSamples);
+                    }
+                    if (FAILED(capture->GetNextPacketSize(&packetFrames))) { captureInvalidated_.store(true); break; }
                 }
-                capture->ReleaseBuffer(framesAvail);
+            }
 
-                while (accum.size() >= kFrameSamples) {
-                    ProcessCapturedFrame(accum.data(), openMicHoldUntilMs);
-                    accum.erase(accum.begin(), accum.begin() + kFrameSamples);
-                }
-
-                if (FAILED(capture->GetNextPacketSize(&packetFrames))) break;
+            client->Stop();
+            capture->Release();
+            client->Release();
+            device->Release();
+            if (running_.load() && captureInvalidated_.load()) {
+                PushLog("ScarlettVoice capture device changed/invalidated -> auto-recovering...");
+                Sleep(150);
             }
         }
 
-        client->Stop();
-        capture->Release();
-        client->Release();
-        device->Release();
-        enumerator->Release();
+        if (enumerator) { enumerator->UnregisterEndpointNotificationCallback(notifier); enumerator->Release(); }
+        notifier->Release();
         if (SUCCEEDED(hrCo)) CoUninitialize();
     }
 
-    void ProcessCapturedFrame(const int16_t* pcm320, ULONGLONG& openMicHoldUntilMs) {
-        if (serverMuted_.load() || inputCaptured_.load()) {
-            localTalkChannel_.store(-1);
-            return;
-        }
-
-        bool enabled = false;
-        bool ptt = true;
-        int vkPtt = 0;
-        int vkRadio = 0;
+    void ProcessCapturedFrame(const int16_t* pcm960, ULONGLONG& openMicHoldUntilMs) {
+        if (serverMuted_.load() || inputCaptured_.load()) { localTalkChannel_.store(-1); return; }
+        bool enabled = false, ptt = true;
+        int vkPtt = 0, vkRadio = 0;
         std::string selfId;
         {
             std::lock_guard<std::mutex> lock(mu_);
             enabled = clientEnabled_ && serverEnabled_;
-            ptt = pushToTalk_;
-            vkPtt = vkPtt_;
-            vkRadio = vkRadio_;
-            selfId = selfId_;
+            ptt = pushToTalk_; vkPtt = vkPtt_; vkRadio = vkRadio_; selfId = selfId_;
         }
-        if (!enabled || selfId.empty()) {
-            localTalkChannel_.store(-1);
-            return;
-        }
+        if (!enabled || selfId.empty()) { localTalkChannel_.store(-1); return; }
 
         bool radioDown = (vkRadio != 0) && ((GetAsyncKeyState(vkRadio) & 0x8000) != 0);
         bool pttDown = (vkPtt != 0) && ((GetAsyncKeyState(vkPtt) & 0x8000) != 0);
         ULONGLONG now = GetTickCount64();
 
         int channel = -1;
-        if (radioDown) {
-            channel = 1;
-        } else if (ptt) {
-            if (pttDown) channel = 0;
-        } else {
+        if (radioDown) channel = 1;
+        else if (ptt) { if (pttDown) channel = 0; }
+        else {
             int64_t sqSum = 0;
-            for (int i = 0; i < kFrameSamples; ++i) {
-                int64_t s = pcm320[i];
-                sqSum += s * s;
-            }
-            double rms = std::sqrt(static_cast<double>(sqSum) / kFrameSamples);
-            if (rms >= 240.0) {
-                openMicHoldUntilMs = now + 260ULL;
-            }
-            if (now <= openMicHoldUntilMs) {
-                channel = 0;
-            }
+            for (int i = 0; i < kOpusFrameSamples; ++i) { int64_t s = pcm960[i]; sqSum += s * s; }
+            if (std::sqrt(double(sqSum) / kOpusFrameSamples) >= 240.0) openMicHoldUntilMs = now + 260ULL;
+            if (now <= openMicHoldUntilMs) channel = 0;
         }
-
-        if (channel < 0) {
-            localTalkChannel_.store(-1);
-            return;
-        }
+        if (channel < 0) { localTalkChannel_.store(-1); return; }
 
         localTalkChannel_.store(channel);
         localTalkExpiryMs_.store(now + 180ULL);
 
-        uint8_t adpcm[4 + kFrameSamples / 2]{};
-        int adpcmLen = detail::EncodeAdpcm(pcm320, kFrameSamples, adpcm);
-        if (adpcmLen <= 0) return;
-        std::string b64 = detail::Base64Encode(adpcm, static_cast<size_t>(adpcmLen));
-
         std::lock_guard<std::mutex> lock(mu_);
         uint32_t seq = ++txSeq_;
-        char hdr[96];
-        std::snprintf(hdr, sizeof(hdr), "VOICE:%s|%u|%d|", selfId.c_str(), seq, channel);
-        if (outgoingPackets_.size() < 16) {
+
+        // 1. SNET2 binary Opus 48 kHz frame when libopus loaded
+        if (opus_.IsLoaded()) {
+            if (!txOpusEnc_ && opus_.encCreate) txOpusEnc_ = opus_.encCreate(kOpusRate, 1, kOpusBitrateBps);
+            if (txOpusEnc_) {
+                uint8_t opusBuf[512]{};
+                int32_t encLen = opus_.encode(txOpusEnc_, pcm960, kOpusFrameSamples, opusBuf, sizeof(opusBuf));
+                if (encLen > 0 && outgoingVoiceFrames_.size() < 24) {
+                    scarlett::net::VoiceFrame vf{};
+                    vf.senderId = selfId;
+                    vf.sequence = seq;
+                    vf.channel = static_cast<uint8_t>(channel);
+                    vf.codec = 1;
+                    vf.payload.assign(opusBuf, opusBuf + encLen);
+                    outgoingVoiceFrames_.push_back(std::move(vf));
+                }
+            }
+        }
+
+        // 2. Legacy 16 kHz ADPCM fallback text packet (only drained when SNET2 is in legacy mode)
+        int16_t pcm16[kLegacyFrameSamples]{};
+        for (int i = 0; i < kLegacyFrameSamples; ++i) pcm16[i] = pcm960[i * 3];
+        uint8_t adpcm[4 + kLegacyFrameSamples / 2]{};
+        int adpcmLen = detail::EncodeAdpcm(pcm16, kLegacyFrameSamples, adpcm);
+        if (adpcmLen > 0 && outgoingPackets_.size() < 16) {
+            std::string b64 = detail::Base64Encode(adpcm, size_t(adpcmLen));
+            char hdr[96];
+            std::snprintf(hdr, sizeof(hdr), "VOICE:%s|%u|%d|", selfId.c_str(), seq, channel);
             outgoingPackets_.push_back(std::string(hdr) + b64);
         }
     }
@@ -582,101 +776,98 @@ private:
     void RenderLoop() {
         HRESULT hrCo = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
         IMMDeviceEnumerator* enumerator = nullptr;
-        IMMDevice* device = nullptr;
-        IAudioClient* client = nullptr;
-        IAudioRenderClient* render = nullptr;
-
-        HRESULT hr = CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, IID_PPV_ARGS(&enumerator));
-        if (SUCCEEDED(hr) && enumerator) {
-            hr = enumerator->GetDefaultAudioEndpoint(eRender, eConsole, &device);
-        }
-        if (SUCCEEDED(hr) && device) {
-            hr = device->Activate(__uuidof(IAudioClient), CLSCTX_ALL, nullptr, reinterpret_cast<void**>(&client));
-        }
-
-        WAVEFORMATEX wfx{};
-        wfx.wFormatTag = WAVE_FORMAT_PCM;
-        wfx.nChannels = 2;
-        wfx.nSamplesPerSec = kSampleRate;
-        wfx.wBitsPerSample = 16;
-        wfx.nBlockAlign = 4;
-        wfx.nAvgBytesPerSec = kSampleRate * 4;
-
-        UINT32 bufFrames = 0;
-        if (SUCCEEDED(hr) && client) {
-            DWORD flags = AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY;
-            hr = client->Initialize(AUDCLNT_SHAREMODE_SHARED, flags, 600000, 0, &wfx, nullptr);
-            if (SUCCEEDED(hr)) hr = client->GetBufferSize(&bufFrames);
-            if (SUCCEEDED(hr)) hr = client->GetService(__uuidof(IAudioRenderClient), reinterpret_cast<void**>(&render));
-            if (SUCCEEDED(hr) && render) hr = client->Start();
-        }
-
-        if (FAILED(hr) || !render || bufFrames == 0) {
-            PushLog("ScarlettVoice WASAPI render unavailable");
-            if (render) render->Release();
-            if (client) client->Release();
-            if (device) device->Release();
-            if (enumerator) enumerator->Release();
-            if (SUCCEEDED(hrCo)) CoUninitialize();
-            return;
-        }
-
-        PushLog("ScarlettVoice WASAPI 3D spatial render started (16 kHz stereo)");
-        std::vector<int32_t> mixL(kRenderChunk, 0);
-        std::vector<int32_t> mixR(kRenderChunk, 0);
+        auto* notifier = new detail::DeviceChangeNotifier(captureInvalidated_, renderInvalidated_);
+        HRESULT hrEnum = CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, IID_PPV_ARGS(&enumerator));
+        if (SUCCEEDED(hrEnum) && enumerator) enumerator->RegisterEndpointNotificationCallback(notifier);
 
         while (running_.load()) {
-            UINT32 padding = 0;
-            if (FAILED(client->GetCurrentPadding(&padding))) break;
-            UINT32 avail = (bufFrames > padding) ? (bufFrames - padding) : 0;
-            if (padding > 512 || avail < kRenderChunk) {
-                Sleep(6);
+            renderInvalidated_.store(false);
+            IMMDevice* device = nullptr;
+            IAudioClient* client = nullptr;
+            IAudioRenderClient* render = nullptr;
+            HRESULT hr = enumerator ? enumerator->GetDefaultAudioEndpoint(eRender, eConsole, &device) : E_FAIL;
+            if (SUCCEEDED(hr) && device) hr = device->Activate(__uuidof(IAudioClient), CLSCTX_ALL, nullptr, reinterpret_cast<void**>(&client));
+
+            WAVEFORMATEX wfx{WAVE_FORMAT_PCM, 2, kOpusRate, kOpusRate * 4, 4, 16, 0};
+            UINT32 bufFrames = 0;
+            if (SUCCEEDED(hr) && client) {
+                DWORD flags = AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY;
+                hr = client->Initialize(AUDCLNT_SHAREMODE_SHARED, flags, 600000, 0, &wfx, nullptr);
+                if (SUCCEEDED(hr)) hr = client->GetBufferSize(&bufFrames);
+                if (SUCCEEDED(hr)) hr = client->GetService(__uuidof(IAudioRenderClient), reinterpret_cast<void**>(&render));
+                if (SUCCEEDED(hr) && render) hr = client->Start();
+            }
+
+            if (FAILED(hr) || !render || bufFrames == 0) {
+                if (render) render->Release();
+                if (client) client->Release();
+                if (device) device->Release();
+                for (int i = 0; i < 15 && running_.load() && !renderInvalidated_.load(); ++i) Sleep(100);
                 continue;
             }
 
-            std::fill(mixL.begin(), mixL.end(), 0);
-            std::fill(mixR.begin(), mixR.end(), 0);
-            bool anyMixed = MixChunk(mixL.data(), mixR.data(), kRenderChunk);
+            PushLog("ScarlettVoice WASAPI 3D spatial render started (48 kHz stereo)");
+            std::vector<int32_t> mixL(kOpusRenderChunk, 0);
+            std::vector<int32_t> mixR(kOpusRenderChunk, 0);
 
-            BYTE* outBytes = nullptr;
-            if (FAILED(render->GetBuffer(kRenderChunk, &outBytes))) break;
-            if (anyMixed && outBytes) {
-                int16_t* dst = reinterpret_cast<int16_t*>(outBytes);
-                for (int i = 0; i < kRenderChunk; ++i) {
-                    dst[i * 2] = static_cast<int16_t>(detail::ClampInt(mixL[i], -32768, 32767));
-                    dst[i * 2 + 1] = static_cast<int16_t>(detail::ClampInt(mixR[i], -32768, 32767));
+            while (running_.load() && !renderInvalidated_.load()) {
+                UINT32 padding = 0;
+                if (FAILED(client->GetCurrentPadding(&padding))) { renderInvalidated_.store(true); break; }
+                UINT32 avail = (bufFrames > padding) ? (bufFrames - padding) : 0;
+                if (padding > 1536 || avail < kOpusRenderChunk) { Sleep(5); continue; }
+
+                std::fill(mixL.begin(), mixL.end(), 0);
+                std::fill(mixR.begin(), mixR.end(), 0);
+                bool anyMixed = MixChunk(mixL.data(), mixR.data(), kOpusRenderChunk);
+
+                BYTE* outBytes = nullptr;
+                if (FAILED(render->GetBuffer(kOpusRenderChunk, &outBytes))) { renderInvalidated_.store(true); break; }
+                if (anyMixed && outBytes) {
+                    int16_t* dst = reinterpret_cast<int16_t*>(outBytes);
+                    for (int i = 0; i < kOpusRenderChunk; ++i) {
+                        dst[i * 2] = static_cast<int16_t>(detail::ClampInt(mixL[i], -32768, 32767));
+                        dst[i * 2 + 1] = static_cast<int16_t>(detail::ClampInt(mixR[i], -32768, 32767));
+                    }
+                    render->ReleaseBuffer(kOpusRenderChunk, 0);
+                } else {
+                    render->ReleaseBuffer(kOpusRenderChunk, AUDCLNT_BUFFERFLAGS_SILENT);
                 }
-                render->ReleaseBuffer(kRenderChunk, 0);
-            } else {
-                render->ReleaseBuffer(kRenderChunk, AUDCLNT_BUFFERFLAGS_SILENT);
+            }
+
+            client->Stop();
+            render->Release();
+            client->Release();
+            device->Release();
+            if (running_.load() && renderInvalidated_.load()) {
+                PushLog("ScarlettVoice render device changed/invalidated -> auto-recovering...");
+                Sleep(150);
             }
         }
 
-        client->Stop();
-        render->Release();
-        client->Release();
-        device->Release();
-        enumerator->Release();
+        if (enumerator) { enumerator->UnregisterEndpointNotificationCallback(notifier); enumerator->Release(); }
+        notifier->Release();
         if (SUCCEEDED(hrCo)) CoUninitialize();
     }
 
     bool MixChunk(int32_t* mixL, int32_t* mixR, int count) {
         ULONGLONG now = GetTickCount64();
         std::lock_guard<std::mutex> lock(mu_);
-        if (!clientEnabled_ || !serverEnabled_) {
-            speakers_.clear();
-            return false;
-        }
+        if (!clientEnabled_ || !serverEnabled_) { speakers_.clear(); return false; }
 
         float effRange = (std::min)(clientRangeMeters_, serverRangeMeters_);
-        float rightX = std::cos(camYawRad_);
-        float rightY = std::sin(camYawRad_);
+        float rightX = std::cos(camYawRad_), rightY = std::sin(camYawRad_);
         bool any = false;
 
         for (auto it = speakers_.begin(); it != speakers_.end();) {
             RemoteSpeakerStream& st = it->second;
+            if (blockedIds_.count(detail::ToLowerId(it->first)) > 0) {
+                st.ring.clear();
+                ++it;
+                continue;
+            }
             if (st.ring.empty()) {
                 if (now >= st.lastRxMs && (now - st.lastRxMs) > 5000ULL) {
+                    if (st.opusDec && opus_.decDestroy) opus_.decDestroy(st.opusDec);
                     it = speakers_.erase(it);
                     continue;
                 }
@@ -684,21 +875,15 @@ private:
                 ++it;
                 continue;
             }
-            if (!st.primed) {
-                ++it;
-                continue;
-            }
+            if (!st.primed) { ++it; continue; }
 
-            float gainL = volumeGain_ * 0.85f;
-            float gainR = volumeGain_ * 0.85f;
+            float gainL = volumeGain_ * 0.85f, gainR = volumeGain_ * 0.85f;
             if (st.lastChannel == 0 && st.hasPos) {
-                float dx = st.x - listenerPos_.x;
-                float dy = st.y - listenerPos_.y;
-                float dz = st.z - listenerPos_.z;
+                float dx = st.x - listenerPos_.x, dy = st.y - listenerPos_.y, dz = st.z - listenerPos_.z;
                 float dist = std::sqrt(dx * dx + dy * dy + dz * dz);
                 if (dist >= effRange) {
-                    size_t drop = (std::min)(st.ring.size(), static_cast<size_t>(count));
-                    st.ring.erase(st.ring.begin(), st.ring.begin() + static_cast<ptrdiff_t>(drop));
+                    size_t drop = (std::min)(st.ring.size(), size_t(count));
+                    st.ring.erase(st.ring.begin(), st.ring.begin() + ptrdiff_t(drop));
                     ++it;
                     continue;
                 }
@@ -708,22 +893,18 @@ private:
                     float inv = 1.0f - (std::max)(0.0f, (std::min)(1.0f, t));
                     atten = inv * inv;
                 }
-                float pan = 0.0f;
-                if (dist > 0.5f) {
-                    pan = (dx * rightX + dy * rightY) / dist;
-                    pan = (std::max)(-1.0f, (std::min)(1.0f, pan));
-                }
+                float pan = (dist > 0.5f) ? (std::max)(-1.0f, (std::min)(1.0f, (dx * rightX + dy * rightY) / dist)) : 0.0f;
                 gainL = volumeGain_ * atten * (std::max)(0.25f, 1.0f - 0.70f * (std::max)(0.0f, pan));
                 gainR = volumeGain_ * atten * (std::max)(0.25f, 1.0f - 0.70f * (std::max)(0.0f, -pan));
             }
 
-            size_t avail = (std::min)(st.ring.size(), static_cast<size_t>(count));
+            size_t avail = (std::min)(st.ring.size(), size_t(count));
             for (size_t i = 0; i < avail; ++i) {
-                float s = static_cast<float>(st.ring[i]);
-                mixL[i] += static_cast<int32_t>(s * gainL);
-                mixR[i] += static_cast<int32_t>(s * gainR);
+                float s = float(st.ring[i]);
+                mixL[i] += int32_t(s * gainL);
+                mixR[i] += int32_t(s * gainR);
             }
-            st.ring.erase(st.ring.begin(), st.ring.begin() + static_cast<ptrdiff_t>(avail));
+            st.ring.erase(st.ring.begin(), st.ring.begin() + ptrdiff_t(avail));
             if (st.ring.empty()) st.primed = false;
             any = true;
             ++it;

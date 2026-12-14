@@ -62,9 +62,18 @@ public static class ScarlettNetBridge
     public static string ScriptRuntimeTargetPath(RunnerProfile runner, AppConfig config) =>
         Path.Combine(ModsDirectory(runner, config), "scarlett_script.dll");
 
+    public static string OpusRuntimeTargetPath(RunnerProfile runner, AppConfig config) =>
+        Path.Combine(ModsDirectory(runner, config), "scarlett_opus.dll");
+
     public static string? FindBundledScriptRuntimePath()
     {
         string candidate = Path.Combine(AppContext.BaseDirectory, "plugins", "scarlett_script.dll");
+        return File.Exists(candidate) ? candidate : null;
+    }
+
+    public static string? FindBundledOpusRuntimePath()
+    {
+        string candidate = Path.Combine(AppContext.BaseDirectory, "plugins", "scarlett_opus.dll");
         return File.Exists(candidate) ? candidate : null;
     }
 
@@ -129,6 +138,9 @@ public static class ScarlettNetBridge
         string? scriptDll = FindBundledScriptRuntimePath();
         if (scriptDll is not null)
             CopyIfShaDiffers(scriptDll, ScriptRuntimeTargetPath(runner, config));
+        string? opusDll = FindBundledOpusRuntimePath();
+        if (opusDll is not null)
+            CopyIfShaDiffers(opusDll, OpusRuntimeTargetPath(runner, config));
 
         if (!runner.IsLarpCompatible)
             EnsureProxyDeployed(runner, config, enableMultiplayer: true);

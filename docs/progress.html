@@ -134,7 +134,7 @@
         <h1><span>SCARLETT</span> LAUNCHER</h1>
         <p class="subtitle">Panel interno de progreso · .NET 8 WPF · Clean-Room · Sin dependencias NuGet</p>
         <div class="badges">
-          <span class="pill scarlet">Actual: v2.2.0 · ScarlettNet v2.25.1 · Server v2.2.0 · Backend v0.3.0</span>
+          <span class="pill scarlet">Actual: v2.3.0 · ScarlettNet v2.26.0 · Server v2.3.0 · Backend v0.3.0</span>
           <span class="pill ok">Apache-2.0 + NOTICE.md</span>
           <a class="pill" href="https://github.com/JAlquezar/ScarlettLauncher" target="_blank" rel="noreferrer">GitHub: JAlquezar/ScarlettLauncher</a>
           <a class="pill" href="../../ScarlettServer/docs/progress.html">Tracker: Scarlett Server Host →</a>
@@ -172,7 +172,7 @@
     </section>
 
     <footer>
-      <span>Actualizado automáticamente con cada tanda · Última revisión: v2.2.0 / ScarlettNet v2.25.1 · Server v2.2.0 · Backend v0.3.0 · Tanda 37 Resource Manager &amp; Scripting (2026-12-14)</span>
+      <span>Actualizado automáticamente con cada tanda · Última revisión: v2.3.0 / ScarlettNet v2.26.0 · Server v2.3.0 · Backend v0.3.0 · Tanda 38 Capa 5 D3D12 + NUI + Opus 48 kHz (2026-12-14)</span>
       <span>Archivo local: <code>docs/progress.html</code></span>
     </footer>
   </div>
@@ -677,21 +677,21 @@
       },
       {
         id: 38,
-        status: "next",
-        badge: "Siguiente",
-        version: "v2.3.0 · Net v2.26",
+        status: "done",
+        badge: "Completada",
+        version: "v2.3.0 · Net v2.26.0 · Server v2.3.0",
         title: "Tanda 38 · Capa 5: Overlay D3D12 Nativo, Browser In-Game, NUI WebView2 y Voz libopus 48 kHz",
         tasks: [
-          { done: false, text: "Overlay D3D12 (IDXGISwapChain::Present / ResizeBuffers con vtable dinámica) y proyección directa desde grcViewport a FPS nativos (soporte fullscreen exclusivo sin fricciones de foco Win32)" },
-          { done: false, text: "Browser In-Game opaco + pantalla de carga con progreso de recursos + reconexión y comando disconnect para cambiar de servidor sin cerrar el juego" },
-          { done: false, text: "Capa 5 (NUI WebView2 COM en C++): host virtual https://scarlett-nui.local/ (SHA-256 + CSP estricto + iframes sandboxed), SetNuiFocus + escape de emergencia Shift+Esc, SendNUIMessage/RegisterNUICallback y fallback D3D12 para Proton/Wine" },
-          { done: false, text: "Voz libopus (BSD-3-Clause) 48 kHz binaria sobre SNET2 con proximidad 3D/radio/VAD/PTT, recuperación automática al cambiar de auriculares WASAPI y bloqueo persistente de jugadores" }
+          { done: true, text: "Overlay D3D12 nativo (D3D12Overlay.h con vtable COM dinámica Present/ResizeBuffers/ExecuteCommandLists sin RVAs DX12 fijos) + ViewportProjection.h leyendo grcViewport Build 1.0.2.1 (4 firmas AOB 1-hit verificadas) a FPS nativos" },
+          { done: true, text: "Browser In-Game opaco (InGameBrowser.h) + pantalla de carga SHA-256 con progreso real + tarjeta de reconexión y comando /disconnect para cambiar de servidor sin reiniciar el juego" },
+          { done: true, text: "Capa 5 NUI (NuiHost.h COM dinámico sin NuGet): host virtual https://scarlett-nui.local/ verificado por BCrypt SHA-256, CSP estricto (default-src 'none'), SetNuiFocus + escape Shift+Esc, callbacks bidireccionales y fallback en D3D12 para Proton/Wine" },
+          { done: true, text: "Voz libopus (xiph/opus v1.5.2 BSD-3-Clause en scarlett_opus.dll) 48 kHz binaria sobre SNET2 (0x15) en Client y Server v2.3.0, recuperación automática WASAPI vía IMMNotificationClient y bloqueos persistentes (scarlett_voice_blocks.json + /api/voice/block)" }
         ]
       },
       {
         id: 39,
-        status: "planned",
-        badge: "Planificada",
+        status: "next",
+        badge: "Siguiente",
         version: "v2.4.0",
         title: "Tanda 39 · UX Profesional de Launcher, Updates Firmados Ed25519 + Delta Patches y Diagnóstico",
         tasks: [

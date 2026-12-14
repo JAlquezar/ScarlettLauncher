@@ -43,6 +43,7 @@ enum class Tag : uint8_t {
     NodeAppearance = 0x12,
     BucketAssign = 0x13,
     VehicleOwnership = 0x14,
+    VoiceOpusFrame = 0x15,
     LegacyTextTunnel = 0x20,
 };
 
@@ -54,8 +55,10 @@ enum Caps : uint32_t {
     kCapAreaHostAmbient = 1u << 4,
     kCapVehicleDamageV2 = 1u << 5,
     kCapClockSync = 1u << 6,
+    kCapVoiceOpus48k = 1u << 7,
     kCapsAllImplemented = kCapEncryptedAead | kCapReliableLanes | kCapQuantizedSync |
-                          kCapRoutingBuckets | kCapAreaHostAmbient | kCapVehicleDamageV2 | kCapClockSync,
+                          kCapRoutingBuckets | kCapAreaHostAmbient | kCapVehicleDamageV2 |
+                          kCapClockSync | kCapVoiceOpus48k,
 };
 
 struct Tlv {
@@ -115,6 +118,14 @@ struct VehicleOwnership {
     uint32_t vehNetId = 0;
     std::string ownerId;
     uint32_t epoch = 1;
+};
+
+struct VoiceFrame {
+    std::string senderId;
+    uint32_t sequence = 0;
+    uint8_t channel = 0;
+    uint8_t codec = 1; // 1 = Opus 48 kHz, 0 = ADPCM 16 kHz
+    std::vector<uint8_t> payload;
 };
 
 namespace wire {
@@ -400,6 +411,38 @@ inline bool TryDecodeBucketAssign(const uint8_t* b, size_t len, BucketAssign& ou
     return true;
 }
 
+inline std::vector<uint8_t> EncodeVoiceFrame(const VoiceFrame& vf) {
+    std::string sid = vf.senderId.size() > 64 ? vf.senderId.substr(0, 64) : vf.senderId;
+    size_t plen = (std::min)(vf.payload.size(), size_t(512));
+    std::vector<uint8_t> b;
+    b.reserve(9 + sid.size() + plen);
+    b.push_back(vf.codec);
+    b.push_back(vf.channel);
+    AppendU32LE(b, vf.sequence);
+    b.push_back(uint8_t(sid.size()));
+    b.insert(b.end(), sid.begin(), sid.end());
+    AppendU16LE(b, uint16_t(plen));
+    if (plen > 0) b.insert(b.end(), vf.payload.begin(), vf.payload.begin() + ptrdiff_t(plen));
+    return b;
+}
+
+inline bool TryDecodeVoiceFrame(const uint8_t* b, size_t len, VoiceFrame& out) {
+    if (!b || len < 9) return false;
+    out = VoiceFrame{};
+    size_t p = 0;
+    out.codec = b[p++];
+    out.channel = b[p++];
+    out.sequence = crypto::Load32LE(b + p); p += 4;
+    size_t sl = b[p++];
+    if (sl > 64 || len < p + sl + 2) return false;
+    out.senderId.assign(reinterpret_cast<const char*>(b + p), sl);
+    p += sl;
+    uint16_t plen = ReadU16LE(b + p); p += 2;
+    if (plen > 512 || len < p + plen) return false;
+    if (plen > 0) out.payload.assign(b + p, b + p + plen);
+    return true;
+}
+
 inline std::vector<uint8_t> BuildClientHello(uint16_t minP, uint16_t maxP, const uint8_t* nonce16, const std::string& tag) {
     std::string t = tag.size() > 32 ? tag.substr(0, 32) : tag;
     std::vector<uint8_t> b{kS2Magic0, kS2Magic1, uint8_t(PacketKind::ClientHello), uint8_t(kCurrentProtocol)};
@@ -602,6 +645,7 @@ struct Snet2InboundResults {
     std::vector<BucketAssign> bucketAssigns;
     struct AppItem { std::string pid; uint64_t pedModel; std::vector<uint32_t> items; };
     std::vector<AppItem> appearances;
+    std::vector<VoiceFrame> voiceFrames;
     std::vector<std::string> textDatagrams;
     std::string warningLog;
     bool handshakeCompletedNow = false;
@@ -688,6 +732,12 @@ public:
         std::lock_guard<std::mutex> lk(mu_);
         if (state_ != SessionState::Connected) return {};
         return SealPacketLocked({Tlv{uint8_t(Tag::NodeVehicleDamage), wire::EncodeVehicleDamage(vd)}});
+    }
+
+    std::vector<uint8_t> SealVoiceFramePacket(const VoiceFrame& vf) {
+        std::lock_guard<std::mutex> lk(mu_);
+        if (state_ != SessionState::Connected) return {};
+        return SealPacketLocked({Tlv{uint8_t(Tag::VoiceOpusFrame), wire::EncodeVoiceFrame(vf)}});
     }
 
     std::vector<uint8_t> SealLegacyTextTunnel(const std::string& text) {
@@ -876,6 +926,12 @@ private:
                 BucketAssign ba{};
                 if (wire::TryDecodeBucketAssign(t.payload.data(), t.payload.size(), ba))
                     res.bucketAssigns.push_back(std::move(ba));
+                break;
+            }
+            case Tag::VoiceOpusFrame: {
+                VoiceFrame vf{};
+                if (wire::TryDecodeVoiceFrame(t.payload.data(), t.payload.size(), vf))
+                    res.voiceFrames.push_back(std::move(vf));
                 break;
             }
             case Tag::LegacyTextTunnel:

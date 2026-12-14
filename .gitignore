@@ -9,6 +9,8 @@ Thumbs.db
 plugins/*.asi
 plugins/*.dll
 plugins/proxy/*.dll
+native/ScarlettOpus/third_party/
+native/ScarlettOpus/out/
 CONTEXT.md
 CHECKPOINTS.md
 .agents/

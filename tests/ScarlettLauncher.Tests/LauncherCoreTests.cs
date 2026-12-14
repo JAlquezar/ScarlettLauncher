@@ -1473,10 +1473,29 @@ public sealed class LauncherCoreTests
             Assert.True(deployed);
             Assert.True(File.Exists(ScarlettNetBridge.PluginTargetPath(profile, cfg)));
             Assert.True(File.Exists(ScarlettNetBridge.ScriptRuntimeTargetPath(profile, cfg)));
+            Assert.NotNull(ScarlettNetBridge.FindBundledOpusRuntimePath());
+            Assert.True(File.Exists(ScarlettNetBridge.OpusRuntimeTargetPath(profile, cfg)));
         }
         finally
         {
             if (Directory.Exists(tmp)) Directory.Delete(tmp, recursive: true);
         }
+    }
+
+    [Fact]
+    public void SignaturesCatalog_ContainsAll16VerifiedBuild1021AndGrcViewportEntries()
+    {
+        string repoRoot = LocateRepoRoot();
+        string jsonPath = Path.Combine(repoRoot, "catalog", "scarlett-signatures.json");
+        using JsonDocument doc = JsonDocument.Parse(File.ReadAllText(jsonPath));
+        var names = doc.RootElement.GetProperty("signatures").EnumerateArray()
+            .Select(e => e.GetProperty("name").GetString() ?? "")
+            .ToHashSet(StringComparer.Ordinal);
+
+        Assert.Equal(16, names.Count);
+        Assert.Contains("GrcViewportActivePtr", names);
+        Assert.Contains("GrcViewportArray", names);
+        Assert.Contains("GrcViewportSlotTable", names);
+        Assert.Contains("GrcScreenResolution", names);
     }
 }

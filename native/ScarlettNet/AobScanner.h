@@ -50,12 +50,17 @@ struct ResolvedCoreRvas {
     uintptr_t scriptMutexLock = 0x00004B40ULL;
     uintptr_t pedPoolPtr = 0x0ABB6918ULL;
     uintptr_t sysPause = 0x07446278ULL;
+    uintptr_t grcViewportActivePtr = 0x0A94D9F0ULL;
+    uintptr_t grcViewportArray = 0x0A94BBB0ULL;
+    uintptr_t grcViewportSlotTable = 0x0A210CB8ULL;
+    uintptr_t grcScreenResolution = 0x099FECFCULL;
     int matchedCount = 0;
     int scannedCount = 7;
     int requiredMissing = 0;
     bool hasPedResolve = true;
     bool hasSpatialEnum = true;
     bool hasLiveLookPool = true;
+    bool hasViewportProjection = true;
     std::string degradedSubsystems;
 };
 
@@ -332,6 +337,14 @@ inline SignatureProfile DefaultBuild1021Profile() {
         "56 57 48 83 EC 78 44 8B 01 49 81 F8 FF FF 01 00 0F 84 ?? ?? ?? ?? 48 8B 15 ?? ?? ?? ?? 44 89 C0 25 FF FF 01 00 4C 8B 4A 28 45 8B 0C 81 C4 62 30 F2 52 30 0F 85 ?? ?? ?? ?? 41 81 E0 00 00 FE FF 41 81 E1 00 00 FE 07 45 39 C1 0F 85 A0 00 00 00");
     add("SysPause", ResolveMode::RipRel32, 16, 2, 7, false, 0x07446278ULL,
         "E2 78 F7 C6 EB EE CC CC CC CC CC CC CC CC CC CC 80 3D ?? ?? ?? ?? 00 0F 95 C0 C3 CC CC CC CC CC");
+    add("GrcViewportActivePtr", ResolveMode::RipRel32, 17, 3, 7, false, 0x0A94D9F0ULL,
+        "41 57 41 56 56 57 53 48 81 EC 90 07 00 00 48 89 CE 48 8B 0D ?? ?? ?? ?? 48 89 D7 48 85 C9 74 66");
+    add("GrcViewportArray", ResolveMode::RipRel32, 22, 3, 7, false, 0x0A94BBB0ULL,
+        "5B 5F 5E 41 5E 41 5F C3 E8 ?? ?? ?? ?? 48 98 48 69 C8 30 07 00 00 48 8D 05 ?? ?? ?? ?? 48 01 C8 EB 85");
+    add("GrcViewportSlotTable", ResolveMode::RipRel32, 5, 3, 7, false, 0x0A210CB8ULL,
+        "B9 5C 00 00 00 48 8D 05 ?? ?? ?? ?? C5 FA 10 5B 08 C5 FA 10 0B C5 FA 10 53 04");
+    add("GrcScreenResolution", ResolveMode::RipRel32, 0, 4, 8, false, 0x099FECFCULL,
+        "C5 F9 6E 05 ?? ?? ?? ?? C4 E2 79 18 0D ?? ?? ?? ?? C5 D8 57 E4 C4 E2 79 18 3D");
     return p;
 }
 
@@ -440,6 +453,8 @@ inline bool ResolveFromProfile(
                 out.hasSpatialEnum = false;
             } else if (sig.name == "PedPoolPtr") {
                 out.hasLiveLookPool = false;
+            } else if (sig.name == "GrcViewportActivePtr" || sig.name == "GrcViewportArray") {
+                out.hasViewportProjection = false;
             }
         }
 
@@ -455,6 +470,10 @@ inline bool ResolveFromProfile(
         else if (sig.name == "ScriptMutexLock" && value != 0) out.scriptMutexLock = value;
         else if (sig.name == "PedPoolPtr" && value != 0) out.pedPoolPtr = value;
         else if (sig.name == "SysPause" && value != 0) out.sysPause = value;
+        else if (sig.name == "GrcViewportActivePtr" && value != 0) out.grcViewportActivePtr = value;
+        else if (sig.name == "GrcViewportArray" && value != 0) out.grcViewportArray = value;
+        else if (sig.name == "GrcViewportSlotTable" && value != 0) out.grcViewportSlotTable = value;
+        else if (sig.name == "GrcScreenResolution" && value != 0) out.grcScreenResolution = value;
     }
 
     char buf[256];

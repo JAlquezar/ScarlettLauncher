@@ -122,6 +122,46 @@
       "required": false,
       "fallbackRva": "0x07446278",
       "pattern": "E2 78 F7 C6 EB EE CC CC CC CC CC CC CC CC CC CC 80 3D ?? ?? ?? ?? 00 0F 95 C0 C3 CC CC CC CC CC"
+    },
+    {
+      "name": "GrcViewportActivePtr",
+      "mode": "rip_rel32",
+      "offset": 17,
+      "dispOffset": 3,
+      "instrLen": 7,
+      "required": false,
+      "fallbackRva": "0x0A94D9F0",
+      "pattern": "41 57 41 56 56 57 53 48 81 EC 90 07 00 00 48 89 CE 48 8B 0D ?? ?? ?? ?? 48 89 D7 48 85 C9 74 66"
+    },
+    {
+      "name": "GrcViewportArray",
+      "mode": "rip_rel32",
+      "offset": 22,
+      "dispOffset": 3,
+      "instrLen": 7,
+      "required": false,
+      "fallbackRva": "0x0A94BBB0",
+      "pattern": "5B 5F 5E 41 5E 41 5F C3 E8 ?? ?? ?? ?? 48 98 48 69 C8 30 07 00 00 48 8D 05 ?? ?? ?? ?? 48 01 C8 EB 85"
+    },
+    {
+      "name": "GrcViewportSlotTable",
+      "mode": "rip_rel32",
+      "offset": 5,
+      "dispOffset": 3,
+      "instrLen": 7,
+      "required": false,
+      "fallbackRva": "0x0A210CB8",
+      "pattern": "B9 5C 00 00 00 48 8D 05 ?? ?? ?? ?? C5 FA 10 5B 08 C5 FA 10 0B C5 FA 10 53 04"
+    },
+    {
+      "name": "GrcScreenResolution",
+      "mode": "rip_rel32",
+      "offset": 0,
+      "dispOffset": 4,
+      "instrLen": 8,
+      "required": false,
+      "fallbackRva": "0x099FECFC",
+      "pattern": "C5 F9 6E 05 ?? ?? ?? ?? C4 E2 79 18 0D ?? ?? ?? ?? C5 D8 57 E4 C4 E2 79 18 3D"
     }
   ]
 }
