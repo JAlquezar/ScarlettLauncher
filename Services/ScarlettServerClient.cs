@@ -97,7 +97,7 @@ public sealed record JoinServerResult(
 /// </summary>
 public static class ScarlettServerClient
 {
-    public const int RecommendedServerProtocolVersion = 6;
+    public const int RecommendedServerProtocolVersion = 7;
     private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(5) };
 
     public static bool IsOutdatedServer(RemoteServerInfo? info) =>

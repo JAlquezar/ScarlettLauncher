@@ -7,6 +7,7 @@
 #include "NativeI18n.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -291,6 +292,11 @@ public:
         return id.rfind("scarlett-bot", 0) == 0;
     }
 
+    void SetAdaptiveDelayMs(double delayMs) noexcept {
+        float clampedSec = static_cast<float>((std::max)(0.06, (std::min)(0.22, delayMs / 1000.0)));
+        adaptiveExtrapMaxSec_.store(clampedSec, std::memory_order_relaxed);
+    }
+
     void OnSyncPacket(const PeerSyncSample& s) {
         if (s.id.empty() || !std::isfinite(s.x) || !std::isfinite(s.y) || !std::isfinite(s.z)) {
             return;
@@ -525,16 +531,27 @@ public:
         uint8_t winMask) {
         if (peerId.empty()) return;
         std::lock_guard<std::mutex> lock(mu_);
+        auto apply = [&](RemotePeer& p) {
+            if (vehNetId != 0 && p.vehNetId != 0 && vehNetId != p.vehNetId) return;
+            p.dmgEngHp = engHp;
+            p.dmgBodyHp = bodyHp;
+            p.dmgTyreMask = tyreMask;
+            p.dmgDoorMask = doorMask;
+            p.dmgWinMask = winMask;
+            p.hasVehDamage = true;
+        };
         auto it = peers_.find(peerId);
-        if (it == peers_.end()) return;
-        RemotePeer& p = it->second;
-        if (vehNetId != 0 && p.vehNetId != 0 && vehNetId != p.vehNetId) return;
-        p.dmgEngHp = engHp;
-        p.dmgBodyHp = bodyHp;
-        p.dmgTyreMask = tyreMask;
-        p.dmgDoorMask = doorMask;
-        p.dmgWinMask = winMask;
-        p.hasVehDamage = true;
+        if (it != peers_.end()) {
+            apply(it->second);
+            return;
+        }
+        if (vehNetId != 0) {
+            for (auto& kv : peers_) {
+                if (kv.second.vehNetId == vehNetId) {
+                    apply(kv.second);
+                }
+            }
+        }
     }
 
     void CollectActiveEntityHandles(std::vector<scarlett::abi::NativeHandle>& outHandles) const {
@@ -1643,8 +1660,9 @@ private:
         dt = (std::max)(0.001f, (std::min)(0.10f, dt));
         peer.lastFootNudgeMs = nowMs;
 
+        float maxExtrap = adaptiveExtrapMaxSec_.load(std::memory_order_relaxed);
         float age = (nowMs >= peer.lastPacketMs)
-            ? (std::max)(0.0f, (std::min)(0.14f, static_cast<float>(nowMs - peer.lastPacketMs) / 1000.0f))
+            ? (std::max)(0.0f, (std::min)(maxExtrap, static_cast<float>(nowMs - peer.lastPacketMs) / 1000.0f))
             : 0.0f;
         const float footZOffset = (peer.seat >= 0) ? 0.65f : 0.0f;
         float predX = peer.targetX + peer.packetVelX * age;
@@ -3007,6 +3025,7 @@ private:
     }
 
     mutable std::mutex mu_;
+    std::atomic<float> adaptiveExtrapMaxSec_{0.14f};
     std::map<std::string, RemotePeer> peers_;
     std::vector<std::string> pendingLogs_;
     std::vector<PeerEvent> pendingEvents_;

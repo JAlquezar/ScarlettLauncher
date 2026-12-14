@@ -134,7 +134,7 @@
         <h1><span>SCARLETT</span> LAUNCHER</h1>
         <p class="subtitle">Panel interno de progreso · .NET 8 WPF · Clean-Room · Sin dependencias NuGet</p>
         <div class="badges">
-          <span class="pill scarlet">Actual: v1.19.0 · ScarlettNet v2.22.0 · Server v1.17.0 · Backend v0.3.0</span>
+          <span class="pill scarlet">Actual: v2.0.0 · ScarlettNet v2.24.0 · Server v2.0.0 · Backend v0.3.0</span>
           <span class="pill ok">Apache-2.0 + NOTICE.md</span>
           <a class="pill" href="https://github.com/JAlquezar/ScarlettLauncher" target="_blank" rel="noreferrer">GitHub: JAlquezar/ScarlettLauncher</a>
           <a class="pill" href="../../ScarlettServer/docs/progress.html">Tracker: Scarlett Server Host →</a>
@@ -172,7 +172,7 @@
     </section>
 
     <footer>
-      <span>Actualizado automáticamente con cada tanda · Última revisión: v1.19.0 / ScarlettNet v2.22.0 · Server v1.17.0 · Backend v0.3.0 (2026-12-13)</span>
+      <span>Actualizado automáticamente con cada tanda · Última revisión: v2.0.0 / ScarlettNet v2.24.0 · Server v2.0.0 · Backend v0.3.0 · Roadmap v2 "Lo Mejor de Ambos Mundos" (2026-12-14)</span>
       <span>Archivo local: <code>docs/progress.html</code></span>
     </footer>
   </div>
@@ -611,39 +611,56 @@
         ]
       },
       {
-        id: 34,
-        status: "next",
-        badge: "Siguiente",
-        version: "v2.0.0 · Server v2.0.0",
-        title: "Tanda 34 · Núcleo de red v2 + banco de tests",
+        id: 33.5,
+        status: "done",
+        badge: "Completada",
+        version: "v1.20.2 · Net v2.23.2 · Server v1.19.0",
+        title: "Tanda 33b · Estabilización Playtest 2 PCs (SYNC v5 Apuntado, Area Host Conductor y Guardas GC/Underflow)",
         tasks: [
-          { done: false, text: "Canal fiable con seq/ack/reenvío, reloj compartido PING/PONG con contador de rendimiento, timeline con delay adaptativo y jitter buffer" },
-          { done: false, text: "Nodos con frecuencia y fiabilidad propias (movement, appearance, weapon, vehicle, health, events) con último estado guardado en servidor para late-joiners" },
-          { done: false, text: "Banco de tests de red: red simulada (pérdida/jitter/reordenación/duplicación), modo mirror in-game con métricas cada 10 s y grabar/reproducir con bots" }
+          { done: true, text: "Locomoción a pie y apuntado real (SYNC v5 + IsPlayerTargettingAnything + TaskAimGunAtCoord aimStanceIdx=0 + histéresis), nametags sobre cabeza y azotea abierta (-822,-676,82.26)" },
+          { done: true, text: "Guardas de reciclaje GC Task<Ped>/Task<Vehicle> con serialización de spawns, ElapsedMs anti-underflow cross-thread y protección de coches conducidos por peers" },
+          { done: true, text: "Area Host con prioridad de conductor (Seat==0) sobre pasajeros en ScarlettServer v1.19.0 y streaming ordenado de tráfico/patrullas Follower" }
+        ]
+      },
+      {
+        id: 34,
+        status: "done",
+        badge: "Completada",
+        version: "v2.0.0 · Server v2.0.0",
+        title: "Tanda 34 · Núcleo de Red Binario Cifrado (SNET2), Routing Buckets y Banco de Tests",
+        tasks: [
+          { done: true, text: "Protocolo binario UDP SNET2 con ventana de versión compatible, negociación de capacidades (solo bits implementados), decodificador tolerante y golden vectors" },
+          { done: true, text: "Seguridad de transporte desde el día 1: handshake 4 pasos (cookie HMAC anti-amplificación + Ed25519 identity.key + X25519 Forward Secrecy + pinning TOFU), cifrado AEAD (AES-256-GCM / ChaCha20-Poly1305, 0 NuGet) y anti-replay de 256 paquetes" },
+          { done: true, text: "Carriles fiables ordenados (seq/ack/reenvío), reloj compartido PING/PONG (QPC), timeline adaptativo, cuantización compacta + smallest-three, throttling 1/15 de vehículos estacionados, presupuesto egress/cliente y join-burst pacing" },
+          { done: true, text: "Almacén de nodos para late-joiners (el nodo binario vehicle incluye sub-bloque delta fiable de daño visual: motor/carrocería, bitmasks 6 ruedas/puertas/cristales y 6–8 zonas cuantizadas de abolladura) + Routing Buckets (aislando CharacterStudio, interiores y eventos) integrados con nuestro tráfico/peatones vivos de Area Host" },
+          { done: true, text: "Banco de tests de red: socket degradado simulado (latencia/jitter/pérdida/reordenación), test de estrés multi-cliente cifrado (16/32/60 clientes) con detector de rubber-banding y modo mirror/bots" }
         ]
       },
       {
         id: 35,
-        status: "planned",
-        badge: "Planificada",
-        version: "v2.0.x · Net v2.24",
-        title: "Tanda 35 · Capa 1: Abstracción del Juego (IGameBackend / Native Invoker) + Pausa Online",
+        status: "next",
+        badge: "Siguiente",
+        version: "v2.0.x · Net v2.25",
+        title: "Tanda 35 · Capa 1: IGameBackend, Perfil AOB Externo, Proxy DLL y Pausa/Story Purge",
         tasks: [
-          { done: false, text: "Mantener vivo el hilo de script durante el menú de pausa y bloquear que la pausa congele el mundo en sesiones online" },
-          { done: false, text: "Aislar GameAbi.h, AobScanner.h y TickHook.h tras una interfaz C++ abstracta enchufable (IGameBackend / INativeInvoker): Backend_Scarlett1021 hoy y preparada para el ejecutable oficial de PC sin reescribir la capa de scripting (100% autónomo, sin depender de ViceHook.dll)" },
-          { done: false, text: "Mapeador de handles GUID 128-bit ↔ int32 para scripts y Native Invoker dinámico alimentado con los datos de nombres/hashes de NativeDB (CC BY 4.0, con atribución en NOTICE.md)" }
+          { done: false, text: "Aislar GameAbi.h, AobScanner.h y TickHook.h tras interfaz C++ enchufable (IGameBackend / INativeInvoker, lista para el PC oficial sin ViceHook.dll), modularizar ScarlettNet.cpp / RemotePeers.h e implementar en Backend_Scarlett1021 las nativas verificadas de daño visual vehicular (IS_VEHICLE_DOOR_DAMAGED, IS_VEHICLE_WINDOW_INTACT, GET_VEHICLE_DEFORMATION_AT_POS y SET_VEHICLE_DAMAGE incremental con reset en SetVehicleFixed)" },
+          { done: false, text: "Perfil de firmas AOB externo (scarlett-signatures) con resolución direct/rip_rel32/call_rel32, wildcards TLS-safe, validación 1-hit y trampolines W^X sin páginas RWX" },
+          { done: false, text: "Native Invoker acotado en hilo de script (máx. 16 nativas/tick) con verificación de hash de prólogo y mapeador GUID 128-bit ↔ int32 alimentado por NativeDB (CC BY 4.0)" },
+          { done: false, text: "Cargador opcional Proxy DLL (version.dll / xinput1_4.dll, passthrough puro en SP sin Loader Lock) para cargar ScarlettNet.asi en forks sin mod loader .asi (OceanDrive/PortWatch)" },
+          { done: false, text: "Pausa Online viva sin congelar el mundo + recorte de menú de pausa (Mapa/Ajustes) + Story Purge (ocultar monedero SP, cambio protagonista y tutoriales de campaña)" }
         ]
       },
       {
         id: 36,
         status: "planned",
         badge: "Planificada",
-        version: "v2.1.0 · Server v2.0.x–2.1.0",
-        title: "Tanda 36 · Server Headless Multiplataforma (Linux/Windows/macOS), Panel Essentials y Economía",
+        version: "v2.1.0 · Server v2.1.0",
+        title: "Tanda 36 · Server Headless Multiplataforma, Anti-Cheat v2, Persistencia y Panel Essentials",
         tasks: [
-          { done: false, text: "Separar ScarlettServer.Core + ScarlettServer.Headless sin dependencias WPF/Win32 (Linux x64/arm64, Windows x64, macOS arm64/x64) con panel web /admin universal, GUI WPF opcional en Windows, Dockerfile y egg de Pterodactyl" },
-          { done: false, text: "Limitar el panel a Essentials: jugadores, kick/ban/warn, TP/bring, spawns, hora/clima, anuncios, consola, start/stop de recursos, logs y rendimiento" },
-          { done: false, text: "Extraer la economía actual (ServerApiHost.Economy.cs) al recurso por defecto scarlett-core (Apache-2.0); el núcleo conserva identidad, save online aislado, ACE y APIs de persistencia (KVP/BD) + StateBags" }
+          { done: false, text: "Separar ScarlettServer.Core + ScarlettServer.Headless en .NET 8 puro (Linux x64/arm64, Windows x64, macOS arm64/x64) con /admin universal (CSP estricto), WPF opcional solo Windows, Dockerfile multi-arch, systemd y egg de Pterodactyl" },
+          { done: false, text: "Anti-Cheat v2 + Lag Compensation: envolventes OnFoot/Vehicle (gracia 2 s solo al salir), PendingSnapBack ante TP/respawn/Studio, timestamps por vehículo, protección de coches aparcados con observadores cercanos (<= 160 m) y anti-godmode" },
+          { done: false, text: "Panel Essentials + operaciones pro: presets de mundo (freeroam/rp-starter/sandbox), puerta de reglas interactiva, consola/RCON, webhooks duraderos con reintentos y turnos/aprobaciones opcionales de staff" },
+          { done: false, text: "Extraer la economía actual (ServerApiHost.Economy.cs) al recurso scarlett-core (Apache-2.0); el núcleo conserva identidad, save online aislado, StateBags, KVP y persistencia SQLite estructurada" }
         ]
       },
       {
@@ -651,33 +668,36 @@
         status: "planned",
         badge: "Planificada",
         version: "v2.2.0 · Server v2.2.0",
-        title: "Tanda 37 · Capas 2–4: Resource Manager, Runtimes (CfxLua / QuickJS) y Runtime Core IPC",
+        title: "Tanda 37 · Capas 2–4: Resource Manager, CfxLua + QuickJS, ACE y Compatibilidad FiveM Limpia",
         tasks: [
-          { done: false, text: "Capa 2 (Resource Manager): manifiestos declarativos, grafo de dependencias, 1 VM aislada (lua_State*) por recurso con sandbox estricto en cliente, file watcher para hot-reload y descarga/caché cliente verificada por SHA-256" },
-          { done: false, text: "Capa 3 (Scripting Runtimes): interfaz IScriptRuntime con CfxLua (citizenfx/lua, MIT) embebido en ScarlettNet y librería nativa multiplataforma scarlett_script (.dll/.so/.dylib) con frontera P/Invoke mínima por tick/evento en el server (0 NuGet); preparado para QuickJS (MIT, JS/TS) sin el peso de V8" },
-          { done: false, text: "Capa 4 (Runtime Core & IPC): scheduler cooperativo de corutinas (CreateThread/Wait/SetTimeout) con watchdog anti-bucle infinito, serialización MessagePack clean-room (con vector2/3/4 y quat) para exports, eventos cliente↔servidor y StateBags; ACE, rate-limits limpios y scarlett-core en Lua" }
+          { done: false, text: "Capa 2 (Resource Manager + Stream/VFS): scarlett.toml + lector estático (sin ejecución) de fxmanifest.lua y server.cfg, grafo de dependencias, 1 VM aislada por recurso con límites RAM/CPU, hot-reload, detector CLI de conflictos y descarga HTTP de recursos/stream (.z*) con caché LRU SHA-256" },
+          { done: false, text: "Capa 3 (IScriptRuntime en scarlett_script .dll/.so/.dylib): CfxLua (MIT) en cliente y servidor + QuickJS (MIT) como segundo runtime ligero real para JS/TS (evitando V8 e intérpretes caseros incompletos; C# .NET 8 en server opcional futuro por allowlist)" },
+          { done: false, text: "Capa 4 (Runtime Core, IPC y ACE): scheduler cooperativo (CreateThread/Wait/SetTimeout) con watchdog, MessagePack clean-room (con vectores/quat) para exports, eventos tipados y StateBags; ACE, rate-limits limpios (sin LGPL), scarlett-core y compatibilidad opt-in (controles, blips, markers, keybinds)" }
         ]
       },
       {
         id: 38,
         status: "planned",
         badge: "Planificada",
-        version: "v2.3.0 · Server v2.2.0",
-        title: "Tanda 38 · Capa 5: UI Layer (NUI WebView2) + Voz Opus",
+        version: "v2.3.0 · Net v2.26",
+        title: "Tanda 38 · Capa 5: Overlay D3D12 Nativo, Browser In-Game, NUI WebView2 y Voz libopus 48 kHz",
         tasks: [
-          { done: false, text: "Capa 5 (NUI): overlays web WebView2 mediante loader COM C++ (0 NuGet en .NET, compatible con React/Vue/HTML/CSS/JS; evitando CEF por peso y Ultralight por licencia) con host virtual local + CSP (sin file://), SetNuiFocus y bridge SendNUIMessage/RegisterNUICallback" },
-          { done: false, text: "Motor de voz con libopus (BSD), VAD/PTT y selección de dispositivos de audio" }
+          { done: false, text: "Overlay D3D12 (IDXGISwapChain::Present / ResizeBuffers con vtable dinámica) y proyección directa desde grcViewport a FPS nativos (soporte fullscreen exclusivo sin fricciones de foco Win32)" },
+          { done: false, text: "Browser In-Game opaco + pantalla de carga con progreso de recursos + reconexión y comando disconnect para cambiar de servidor sin cerrar el juego" },
+          { done: false, text: "Capa 5 (NUI WebView2 COM en C++): host virtual https://scarlett-nui.local/ (SHA-256 + CSP estricto + iframes sandboxed), SetNuiFocus + escape de emergencia Shift+Esc, SendNUIMessage/RegisterNUICallback y fallback D3D12 para Proton/Wine" },
+          { done: false, text: "Voz libopus (BSD-3-Clause) 48 kHz binaria sobre SNET2 con proximidad 3D/radio/VAD/PTT, recuperación automática al cambiar de auriculares WASAPI y bloqueo persistente de jugadores" }
         ]
       },
       {
         id: 39,
         status: "planned",
         badge: "Planificada",
-        version: "v2.4.0 · Server v2.3.0",
-        title: "Tanda 39 · Seguridad Avanzada, Transporte UDP Cifrado y Anti-Cheat",
+        version: "v2.4.0",
+        title: "Tanda 39 · UX Profesional de Launcher, Updates Firmados Ed25519 + Delta Patches y Diagnóstico",
         tasks: [
-          { done: false, text: "Identidades criptográficas / tokens HMAC por sesión, cifrado autenticado en relay UDP y firma de peticiones de economía (/api/economy/*)" },
-          { done: false, text: "Validación física de límites de velocidad/posición (anti-TP) y comprobaciones anti-godmode directamente en ScarlettUdpRelay" }
+          { done: false, text: "Deep links scarlett://connect/<host:port> registrados en HKCU para unirse en 1 clic desde navegador o Discord" },
+          { done: false, text: "Updates firmados (Ed25519 + SHA-256) y parches delta para Launcher, Server y ScarlettNet.asi con verificación previa al disco y fallback directo anti-límite GitHub API (403/429)" },
+          { done: false, text: "Exportador de Crash Bundle redactado en 1 clic (eliminando usuario Windows, rutas personales, tokens e IPs privadas) + backup/restore de identity.key, solicitudes de Whitelist in-launcher y modo Streamer Privacy" }
         ]
       },
       {
@@ -685,12 +705,11 @@
         status: "planned",
         badge: "Planificada",
         version: "Backend v0.4.0+",
-        title: "Tanda 40 · Expansión de ScarlettBackend Hub Global (Auth, Banlist, Updates y Telemetría)",
+        title: "Tanda 40 · Expansión de ScarlettBackend Hub Global (100% Open-Source: Auth, Banlist, Updates y Telemetría)",
         tasks: [
-          { done: false, text: "Identidad global entre servidores (Cross-Server Profile / Auth firmada por el Hub estilo CFX/Social Club) para evitar suplantación de PlayerId" },
-          { done: false, text: "Banlist global compartida (Cheater/Griefer feed) consultable opcionalmente por cada ScarlettServer" },
-          { done: false, text: "Alojamiento y descarga directa in-app (.zip + SHA256SUMS) de actualizaciones de Launcher y Server en el Hub" },
-          { done: false, text: "Telemetría agregada anónima opcional de FPS y crashes por combinación de Port + GPU para recomendar el port más estable en Inicio" }
+          { done: false, text: "Identidad híbrida (Ed25519 autónomo + perfil global opcional firmado por el Hub), heartbeats firmados Ed25519 en el directorio público y descubrimiento LAN UDP en cliente" },
+          { done: false, text: "Banlist global compartida (opt-in por servidor) y alojamiento directo de releases, firmas Ed25519 y parches delta en el Hub sin depender de cuotas o repos privados de GitHub" },
+          { done: false, text: "Telemetría agregada anónima opcional de FPS y crashes por combinación Port + GPU para recomendar automáticamente en Inicio el port más estable según tarjeta" }
         ]
       }
     ];

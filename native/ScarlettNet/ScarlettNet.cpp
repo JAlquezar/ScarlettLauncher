@@ -17,6 +17,7 @@
 #include "NativeI18n.h"
 #include "PedCatalog.h"
 #include "RemotePeers.h"
+#include "Snet2Protocol.h"
 #include "TickHook.h"
 #include "VoiceEngine.h"
 #include "WardrobeCatalog.h"
@@ -40,6 +41,7 @@
 #pragma comment(lib, "user32.lib")
 #pragma comment(lib, "gdi32.lib")
 #pragma comment(lib, "ole32.lib")
+#pragma comment(lib, "bcrypt.lib")
 
 namespace {
 
@@ -231,6 +233,9 @@ scarlett::ambient::AmbientSyncManager g_ambientSync;
 scarlett::ui::NametagOverlay g_nametagOverlay;
 scarlett::voice::VoiceEngine g_voiceEngine;
 scarlett::studio::CharacterStudio g_charStudio;
+scarlett::net::Snet2ClientSession g_snet2;
+uint32_t g_snet2MoveSeq = 0;
+bool g_prevStudioBucketActive = false;
 
 struct LocalAppearanceState {
     std::string baseType = "jason";
@@ -3051,8 +3056,8 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
         localHasAimTarget};
 }
 
-void SendUdpPacket(SOCKET sock, const std::string& relayAddress, const std::string& pkt) {
-    if (sock == INVALID_SOCKET || relayAddress.empty() || pkt.empty()) return;
+void SendRawUdpBytes(SOCKET sock, const std::string& relayAddress, const uint8_t* bytes, size_t len) {
+    if (sock == INVALID_SOCKET || relayAddress.empty() || !bytes || len == 0) return;
 
     static std::mutex s_udpAddrMu;
     static std::string s_cachedRelay;
@@ -3084,7 +3089,19 @@ void SendUdpPacket(SOCKET sock, const std::string& relayAddress, const std::stri
         }
     }
     if (!ready) return;
-    sendto(sock, pkt.data(), static_cast<int>(pkt.size()), 0, reinterpret_cast<const sockaddr*>(&target), sizeof(target));
+    sendto(sock, reinterpret_cast<const char*>(bytes), static_cast<int>(len), 0, reinterpret_cast<const sockaddr*>(&target), sizeof(target));
+}
+
+void SendUdpPacket(SOCKET sock, const std::string& relayAddress, const std::string& pkt) {
+    if (pkt.empty()) return;
+    if (g_snet2.IsConnected()) {
+        auto enc = g_snet2.SealLegacyTextTunnel(pkt);
+        if (!enc.empty()) {
+            SendRawUdpBytes(sock, relayAddress, enc.data(), enc.size());
+            return;
+        }
+    }
+    SendRawUdpBytes(sock, relayAddress, reinterpret_cast<const uint8_t*>(pkt.data()), pkt.size());
 }
 
 void ApplyWorldJson(const std::string& json) {
@@ -3368,24 +3385,52 @@ std::string FormatLocalizedEvent(const std::string& kind, const std::string& pay
     return payload;
 }
 
-void DrainUdpInbox(SOCKET sock, const std::wstring& modDir) {
-    if (sock == INVALID_SOCKET) return;
-    std::string selfId;
-    std::string modeCopy;
-    {
-        std::lock_guard<std::mutex> lock(g_stateMutex);
-        selfId = g_localPlayerId;
-        modeCopy = g_gameMode;
-    }
+static scarlett::peers::PeerSyncSample MovementNodeToPeerSample(const scarlett::net::MovementNode& m) {
+    scarlett::peers::PeerSyncSample s{};
+    s.id = m.playerId;
+    s.displayName = m.displayName;
+    s.x = static_cast<float>(m.x);
+    s.y = static_cast<float>(m.y);
+    s.z = static_cast<float>(m.z);
+    s.headingRad = static_cast<float>(m.headingRad);
+    s.velX = static_cast<float>(m.velX);
+    s.velY = static_cast<float>(m.velY);
+    s.velZ = static_cast<float>(m.velZ);
+    s.hasWireVelocity = true;
+    s.quatW = m.quatW; s.quatX = m.quatX; s.quatY = m.quatY; s.quatZ = m.quatZ;
+    s.vehModel = m.vehModel;
+    s.pedModel = m.pedModel;
+    s.wantedLevel = m.wantedLevel;
+    s.seat = m.seat;
+    s.vehNetId = m.vehNetId;
+    s.hasVehicleFields = true;
+    s.weaponHash = m.weaponHash;
+    s.health = m.health;
+    s.armour = m.armour;
+    s.isShooting = (m.combatFlags & 1u) != 0;
+    s.isAiming = (m.combatFlags & 2u) != 0;
+    s.isSprinting = (m.combatFlags & 4u) != 0;
+    s.hasRot3 = m.hasRot3;
+    s.rotPitch = m.rotPitch;
+    s.rotRoll = m.rotRoll;
+    s.rotYaw = m.rotYaw;
+    s.hasAimTarget = m.hasAimTarget;
+    s.aimX = m.aimX;
+    s.aimY = m.aimY;
+    s.aimZ = m.aimZ;
+    s.vehSteer = m.vehSteer;
+    s.vehFwdSpeed = m.vehFwdSpeed;
+    s.vehFlags = m.vehFlags;
+    s.hasVehDynamics = (m.seat == 0);
+    s.nowMs = GetTickCount64();
+    return s;
+}
 
-    char buf[2048];
-    for (int i = 0; i < 128; ++i) {
-        sockaddr_in from{};
-        int fromLen = sizeof(from);
-        int r = recvfrom(sock, buf, sizeof(buf) - 1, 0, reinterpret_cast<sockaddr*>(&from), &fromLen);
-        if (r <= 0) break;
-        buf[r] = '\0';
-        std::string pkt(buf, r);
+void ProcessTextDatagram(
+    const std::string& pkt,
+    const std::string& selfId,
+    std::string& modeCopy,
+    const std::wstring& modDir) {
         if (pkt.rfind("WORLD:", 0) == 0) {
             ApplyWorldJson(pkt.substr(6));
             std::lock_guard<std::mutex> lock(g_stateMutex);
@@ -3532,6 +3577,79 @@ void DrainUdpInbox(SOCKET sock, const std::wstring& modDir) {
                     : scarlett::i18n::Tr("Voice unmuted by server admin.", "Voz reactivada por el admin."),
                 3200);
         }
+}
+
+void DrainUdpInbox(SOCKET sock, const std::wstring& modDir, const std::string& relayAddress) {
+    if (sock == INVALID_SOCKET) return;
+    std::string selfId;
+    std::string modeCopy;
+    {
+        std::lock_guard<std::mutex> lock(g_stateMutex);
+        selfId = g_localPlayerId;
+        modeCopy = g_gameMode;
+    }
+
+    static std::map<std::string, uint32_t> s_lastMvSeq;
+    char buf[2048];
+    for (int i = 0; i < 128; ++i) {
+        sockaddr_in from{};
+        int fromLen = sizeof(from);
+        int r = recvfrom(sock, buf, sizeof(buf) - 1, 0, reinterpret_cast<sockaddr*>(&from), &fromLen);
+        if (r <= 0) break;
+        if (r >= 4 && uint8_t(buf[0]) == scarlett::net::kS2Magic0 && uint8_t(buf[1]) == scarlett::net::kS2Magic1) {
+            scarlett::net::Snet2InboundResults res{};
+            std::vector<std::vector<uint8_t>> replies;
+            g_snet2.OnReceiveDatagram(reinterpret_cast<const uint8_t*>(buf), size_t(r), GetTickCount64(), res, replies);
+            for (const auto& rep : replies) SendRawUdpBytes(sock, relayAddress, rep.data(), rep.size());
+            if (!res.warningLog.empty()) LogLine(modDir, res.warningLog);
+            if (res.tofuMismatch) {
+                g_nametagOverlay.ShowToast(
+                    scarlett::i18n::Tr("WARNING: Server security key changed!", "AVISO: La clave del servidor cambi\xC3\xB3!"), 6000);
+            }
+            if (res.handshakeCompletedNow) {
+                s_lastMvSeq.clear();
+                LogLine(modDir, "SNET2 encrypted AEAD session established (Ed25519+X25519+ChaCha20-Poly1305)");
+            }
+            for (const auto& mv : res.movements) {
+                if (mv.playerId.empty() || mv.playerId == selfId) continue;
+                uint32_t& prevSeq = s_lastMvSeq[mv.playerId];
+                if (mv.sequence != 0 && prevSeq != 0 && mv.sequence <= prevSeq && (prevSeq - mv.sequence) < 100u) continue;
+                prevSeq = mv.sequence;
+                g_remotePeers.OnSyncPacket(MovementNodeToPeerSample(mv));
+            }
+            for (const auto& vd : res.vehDamages) {
+                g_remotePeers.OnVehicleDamagePacket("snet2", vd.vehNetId, vd.engHp, vd.bodyHp, vd.tyreMask, vd.doorMask, vd.winMask);
+            }
+            for (const auto& ap : res.appearances) {
+                if (ap.pid.empty() || ap.pid == selfId || ap.items.empty()) continue;
+                std::string csv;
+                for (size_t k = 0; k < ap.items.size(); ++k) {
+                    if (k > 0) csv.push_back(',');
+                    char hx[20];
+                    std::snprintf(hx, sizeof(hx), "0x%x", ap.items[k]);
+                    csv += hx;
+                }
+                g_remotePeers.OnOutfitPacket(ap.pid, csv);
+            }
+            for (const auto& ba : res.bucketAssigns) {
+                LogLine(modDir, "SNET2 assigned routing bucket " + std::to_string(ba.bucketId));
+                if (!ba.weather.empty() || ba.hour >= 0) {
+                    std::lock_guard<std::mutex> lock(g_stateMutex);
+                    if (!ba.weather.empty()) g_lastServerEnv.weather = ba.weather;
+                    if (ba.hour >= 0) g_lastServerEnv.hour = ba.hour;
+                    if (ba.minute >= 0) g_lastServerEnv.minute = ba.minute;
+                    g_lastServerEnv.dirty = true;
+                    if (!g_studioActiveAtomic.load()) g_pendingEnv = g_lastServerEnv;
+                }
+            }
+            for (const auto& txt : res.textDatagrams) {
+                ProcessTextDatagram(txt, selfId, modeCopy, modDir);
+            }
+            continue;
+        }
+        buf[r] = '\0';
+        std::string pkt(buf, r);
+        ProcessTextDatagram(pkt, selfId, modeCopy, modDir);
     }
 }
 
@@ -3769,12 +3887,29 @@ DWORD WINAPI UdpSyncThread(LPVOID) {
         }
 
         std::wstring modDir = ResolveModsDirectory();
-        DrainUdpInbox(udpSock, modDir);
+        g_snet2.Configure(modDir, cfg.relayAddress, cfg.playerId, cfg.sessionToken);
+        DrainUdpInbox(udpSock, modDir, cfg.relayAddress);
 
         ULONGLONG now = GetTickCount64();
-        if (now - lastHelloMs >= 5000) {
+        for (const auto& s2Pkt : g_snet2.StepHandshakeAndMaintenance(now)) {
+            SendRawUdpBytes(udpSock, cfg.relayAddress, s2Pkt.data(), s2Pkt.size());
+        }
+        bool studioNow = g_studioActiveAtomic.load();
+        if (studioNow != g_prevStudioBucketActive && g_snet2.IsConnected()) {
+            g_prevStudioBucketActive = studioNow;
+            uint32_t fnv = 2166136261u;
+            for (unsigned char ch : cfg.playerId) { fnv ^= ch; fnv *= 16777619u; }
+            int32_t bkt = studioNow ? static_cast<int32_t>(100000u + (fnv & 0xFFFFu)) : 0;
+            g_snet2.SendReliableBucket(bkt);
+        }
+        if (g_snet2.IsConnected()) {
+            g_remotePeers.SetAdaptiveDelayMs(g_snet2.GetAdaptiveRenderDelayMs());
+        }
+        if (g_snet2.IsLegacyFallback() && (now - lastHelloMs >= 5000)) {
             lastHelloMs = now;
-            SendUdpPacket(udpSock, cfg.relayAddress, "HELLO:" + cfg.sessionToken);
+            SendRawUdpBytes(udpSock, cfg.relayAddress,
+                reinterpret_cast<const uint8_t*>(("HELLO:" + cfg.sessionToken).data()),
+                6 + cfg.sessionToken.size());
         }
 
         std::vector<scarlett::peers::PeerEvent> peerEvents;
@@ -3847,7 +3982,63 @@ DWORD WINAPI UdpSyncThread(LPVOID) {
                         syncPedModel = parsed;
                     }
                 }
-                SendUdpPacket(udpSock, cfg.relayAddress, BuildSyncPacket(cfg.playerId, safeName, snap, syncPedModel));
+                if (g_snet2.IsConnected()) {
+                    scarlett::net::MovementNode mv{};
+                    mv.playerId = cfg.playerId;
+                    mv.displayName = safeName;
+                    mv.sequence = ++g_snet2MoveSeq;
+                    mv.x = snap.x; mv.y = snap.y; mv.z = snap.z;
+                    mv.headingRad = snap.heading;
+                    mv.velX = snap.velX; mv.velY = snap.velY; mv.velZ = snap.velZ;
+                    mv.quatW = std::cos(snap.heading * 0.5f);
+                    mv.quatY = std::sin(snap.heading * 0.5f);
+                    mv.seat = snap.seat;
+                    mv.vehNetId = snap.vehNetId;
+                    mv.vehModel = snap.vehicleModel;
+                    mv.pedModel = syncPedModel;
+                    mv.weaponHash = snap.weaponHash;
+                    mv.health = snap.health;
+                    mv.armour = snap.armour;
+                    mv.combatFlags = (snap.isShooting ? 1u : 0u) | (snap.isAiming ? 2u : 0u) | (snap.isSprinting ? 4u : 0u);
+                    mv.vehSteer = snap.vehSteer;
+                    mv.vehFwdSpeed = snap.vehFwdSpeed;
+                    mv.vehFlags = snap.vehFlags;
+                    mv.bucketId = 0;
+                    mv.wantedLevel = static_cast<uint8_t>((std::max)(0, (std::min)(5, snap.wantedLevel)));
+                    mv.hasRot3 = true;
+                    mv.rotPitch = snap.rotPitch;
+                    mv.rotRoll = snap.rotRoll;
+                    mv.rotYaw = snap.rotYaw;
+                    mv.hasAimTarget = snap.hasAimTarget;
+                    mv.aimX = snap.aimX;
+                    mv.aimY = snap.aimY;
+                    mv.aimZ = snap.aimZ;
+                    auto encMv = g_snet2.SealMovementPacket(mv);
+                    SendRawUdpBytes(udpSock, cfg.relayAddress, encMv.data(), encMv.size());
+                } else {
+                    SendUdpPacket(udpSock, cfg.relayAddress, BuildSyncPacket(cfg.playerId, safeName, snap, syncPedModel));
+                }
+                static int s_mirrorFlag = -1;
+                if (s_mirrorFlag < 0) {
+                    char mEnv[16]{};
+                    DWORD mLen = GetEnvironmentVariableA("SCARLETT_MIRROR", mEnv, sizeof(mEnv));
+                    s_mirrorFlag = (mLen == 1 && mEnv[0] == '1') ? 1 : 0;
+                }
+                if (s_mirrorFlag == 1) {
+                    scarlett::net::MovementNode mir{};
+                    mir.playerId = "mirror-local";
+                    mir.displayName = "Mirror";
+                    mir.sequence = g_snet2MoveSeq;
+                    mir.x = snap.x + 3.5; mir.y = snap.y; mir.z = snap.z;
+                    mir.headingRad = snap.heading;
+                    mir.velX = snap.velX; mir.velY = snap.velY; mir.velZ = snap.velZ;
+                    mir.pedModel = syncPedModel;
+                    mir.weaponHash = snap.weaponHash;
+                    mir.health = snap.health;
+                    mir.armour = snap.armour;
+                    mir.combatFlags = (snap.isShooting ? 1u : 0u) | (snap.isAiming ? 2u : 0u) | (snap.isSprinting ? 4u : 0u);
+                    g_remotePeers.OnSyncPacket(MovementNodeToPeerSample(mir));
+                }
                 if (!g_loggedFirstSync.exchange(true)) {
                     char firstBuf[160];
                     std::snprintf(firstBuf, sizeof(firstBuf),
@@ -3859,7 +4050,7 @@ DWORD WINAPI UdpSyncThread(LPVOID) {
             }
         }
 
-        DrainUdpInbox(udpSock, modDir);
+        DrainUdpInbox(udpSock, modDir, cfg.relayAddress);
         Sleep(8);
     }
 
@@ -3872,11 +4063,15 @@ DWORD WINAPI WorkerThread(LPVOID) {
     std::wstring modDir = ResolveModsDirectory();
     scarlett::input::Install();
     g_voiceEngine.Start();
-    LogLine(modDir, "ScarlettNet.asi v2.23.2 loaded (Character Studio + Full PedCatalog + AOB 7/7 + ScarlettVoice + ScarlettSync)");
+    LogLine(modDir, "ScarlettNet.asi v2.24.0 loaded (SNET2 Encrypted UDP + Character Studio + Full PedCatalog + AOB 7/7 + ScarlettVoice + ScarlettSync)");
     {
         std::string selfCheckDetail;
         SelfCheckSyncWire(selfCheckDetail);
         LogLine(modDir, selfCheckDetail);
+        std::string c2, w2;
+        scarlett::net::crypto::SelfCheckSnet2Crypto(c2);
+        scarlett::net::SelfCheckSnet2Wire(w2);
+        LogLine(modDir, c2 + " | " + w2);
     }
 
     g_udpWorker = CreateThread(nullptr, 0, UdpSyncThread, nullptr, 0, nullptr);
