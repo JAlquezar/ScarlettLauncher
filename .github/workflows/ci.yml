@@ -18,15 +18,32 @@ jobs:
         with:
           dotnet-version: '8.0.x'
 
-      - name: Build Release
-        run: dotnet build ScarlettLauncher.csproj -c Release --nologo
-
-      - name: Build Native ScarlettNet.asi (if MSVC present)
+      - name: Build Native ScarlettNet.asi, Proxy & scarlett_opus.dll
         shell: pwsh
         run: |
-          if (Test-Path "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe") {
-            powershell -ExecutionPolicy Bypass -File native/ScarlettNet/build.ps1
+          powershell -ExecutionPolicy Bypass -File native/ScarlettNet/build.ps1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          powershell -ExecutionPolicy Bypass -File native/ScarlettOpus/build_opus.ps1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Build Native scarlett_script.dll (from ScarlettServer)
+        shell: pwsh
+        run: |
+          $scriptRepo = Join-Path $env:RUNNER_TEMP "ScarlettServerScript"
+          if (Test-Path $scriptRepo) { Remove-Item $scriptRepo -Recurse -Force }
+          git clone --depth 1 --filter=blob:none --sparse https://github.com/JAlquezar/ScarlettServer.git $scriptRepo
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          git -C $scriptRepo sparse-checkout set native/ScarlettScript
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $pluginsDir = (Resolve-Path "plugins").Path
+          powershell -ExecutionPolicy Bypass -File (Join-Path $scriptRepo "native\ScarlettScript\build_script.ps1") -CopyToDir $pluginsDir
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          foreach ($f in @("plugins/ScarlettNet.asi", "plugins/scarlett_opus.dll", "plugins/scarlett_script.dll", "plugins/proxy/version.dll")) {
+            if (-not (Test-Path $f)) { throw "Missing required native runtime: $f" }
           }
+
+      - name: Build Release
+        run: dotnet build ScarlettLauncher.csproj -c Release --nologo
 
       - name: Run Unit Tests
         run: dotnet test tests/ScarlettLauncher.Tests/ScarlettLauncher.Tests.csproj -c Release --nologo
