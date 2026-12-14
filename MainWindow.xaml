@@ -1460,6 +1460,8 @@
                                                 Style="{StaticResource Btn}" Click="OnCheckLauncherUpdate" />
                                         <Button x:Name="BtnOpenRepo" Content="{DynamicResource str.settings.open_github}"
                                                 Style="{StaticResource Btn}" Margin="8,0,0,0" Click="OnOpenRepo" />
+                                        <Button x:Name="BtnReplayTour" Content="{DynamicResource str.tour.replay_btn}"
+                                                Style="{StaticResource Btn}" Margin="8,0,0,0" Click="OnReplayTour" />
                                     </StackPanel>
                                     <TextBlock x:Name="TxtLauncherUpdateStatus" Style="{StaticResource Small}" Margin="0,8,0,0"
                                                Visibility="Collapsed" />
@@ -1897,6 +1899,37 @@
                 </Grid>
             </Border>
         </Grid>
+        </Grid>
+
+        <!-- Interactive Spotlight Onboarding Overlay -->
+        <Grid x:Name="TourOverlay" Visibility="Collapsed" Panel.ZIndex="999">
+            <Path x:Name="TourBackdropPath" Fill="#BA06080D" IsHitTestVisible="True" />
+            <Canvas x:Name="TourCanvas" IsHitTestVisible="True">
+                <Border x:Name="TourSpotlightRing" BorderBrush="{DynamicResource Scarlet}" BorderThickness="2" CornerRadius="12" IsHitTestVisible="False">
+                    <Border.Effect>
+                        <DropShadowEffect Color="#E23B4E" BlurRadius="18" ShadowDepth="0" Opacity="0.72" />
+                    </Border.Effect>
+                </Border>
+                <Border x:Name="TourCard" Width="378" Background="#F5141924" BorderBrush="{DynamicResource ScarletBorder}" BorderThickness="1.5" CornerRadius="14" Padding="18">
+                    <Border.Effect>
+                        <DropShadowEffect Color="#000000" BlurRadius="28" ShadowDepth="6" Opacity="0.72" />
+                    </Border.Effect>
+                    <StackPanel>
+                        <DockPanel Margin="0,0,0,10">
+                            <Button x:Name="BtnTourSkip" DockPanel.Dock="Right" Content="{DynamicResource str.tour.skip}" Style="{StaticResource Btn}" Padding="10,4" FontSize="11.5" Click="OnTourSkip" />
+                            <Border Background="{DynamicResource ScarletTint}" BorderBrush="{DynamicResource ScarletBorder}" BorderThickness="1" CornerRadius="8" Padding="8,2" HorizontalAlignment="Left" VerticalAlignment="Center">
+                                <TextBlock x:Name="TxtTourStepBadge" Text="1 / 8" FontSize="11" FontWeight="Bold" Foreground="#FFD4DA" />
+                            </Border>
+                        </DockPanel>
+                        <TextBlock x:Name="TxtTourTitle" Text="Welcome" FontSize="16" FontWeight="Bold" Foreground="{StaticResource Text}" TextWrapping="Wrap" />
+                        <TextBlock x:Name="TxtTourBody" Text="" FontSize="12.5" Foreground="{StaticResource Muted}" TextWrapping="Wrap" Margin="0,8,0,16" LineHeight="19" />
+                        <DockPanel>
+                            <Button x:Name="BtnTourNext" DockPanel.Dock="Right" Content="{DynamicResource str.tour.next}" Style="{StaticResource BtnAccent}" Padding="14,7" Click="OnTourNext" />
+                            <Button x:Name="BtnTourPrev" DockPanel.Dock="Left" Content="{DynamicResource str.tour.prev}" Style="{StaticResource Btn}" Padding="12,7" HorizontalAlignment="Left" Click="OnTourPrev" />
+                        </DockPanel>
+                    </StackPanel>
+                </Border>
+            </Canvas>
         </Grid>
     </Grid>
     </Border>

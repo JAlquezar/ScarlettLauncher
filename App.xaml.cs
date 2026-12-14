@@ -10,8 +10,11 @@ public partial class App : Application
     private bool _ownsMutex;
     private CancellationTokenSource? _deepLinkPipeCts;
 
+    public static bool ForceTourRequested { get; private set; }
+
     protected override void OnStartup(StartupEventArgs e)
     {
+        ForceTourRequested = e.Args.Any(a => string.Equals(a, "--tour", StringComparison.OrdinalIgnoreCase));
         LauncherUpdater.WaitForPreviousProcess(e.Args);
         LauncherUpdater.CleanupOldUpdateFiles();
 

@@ -115,6 +115,8 @@ public sealed class AppConfig
     public int VoiceRangeMeters { get; set; } = 35;
     public bool StreamerPrivacyMode { get; set; }
     public bool EnableAnonymousTelemetry { get; set; }
+    public bool OnboardingTourCompleted { get; set; }
+    public int OnboardingTourVersion { get; set; }
 }
 
 public static class ConfigStore

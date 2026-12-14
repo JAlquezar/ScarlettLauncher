@@ -472,6 +472,29 @@
     "str.ux.telemetry_off": "Anonymous telemetry disabled.",
     "str.ux.btn_scan_lan": "Scan LAN servers (UDP)",
     "str.ux.lan_found_fmt": "{0} LAN server(s) discovered.",
-    "str.ux.lan_none": "No Scarlett servers responded on local LAN."
+    "str.ux.lan_none": "No Scarlett servers responded on local LAN.",
+
+    "str.tour.replay_btn": "Replay interactive guide",
+    "str.tour.skip": "Skip guide",
+    "str.tour.prev": "Back",
+    "str.tour.next": "Next",
+    "str.tour.finish": "Finish",
+    "str.tour.step_fmt": "Step {0} / {1}",
+    "str.tour.step1_title": "1. Quick Home & Play",
+    "str.tour.step1_body": "See your active compatibility port and game status at a glance, and launch your game or recent session with one click.",
+    "str.tour.step2_title": "2. Your Installed Ports",
+    "str.tour.step2_body": "All installed or imported ports show up right here in the sidebar so you can switch between them anytime.",
+    "str.tour.step3_title": "3. Ports Gallery & Import",
+    "str.tour.step3_body": "Install or update GPU-tuned ports (VODKA, LarpCity, Larp-AMD…) or import an existing folder to keep your compiled shaders.",
+    "str.tour.step4_title": "4. Online & Servers",
+    "str.tour.step4_body": "Browse community servers, join friends with an IP or room code, or scan your local LAN for active hosts.",
+    "str.tour.step5_title": "5. Mods & Modpacks",
+    "str.tour.step5_body": "Safely install, toggle, and organize mods or per-server modpacks without breaking your base installation.",
+    "str.tour.step6_title": "6. Console & Shader Precompile",
+    "str.tour.step6_body": "Precompile shaders and pipelines ahead of time to reduce stutter, and watch live runtime logs here.",
+    "str.tour.step7_title": "7. PC Health Check & Runtimes",
+    "str.tour.step7_body": "Scan your GPU, pagefile, VC++ runtime, and Defender exclusions — and apply 1-click fixes if anything is missing.",
+    "str.tour.step8_title": "8. Settings, Auto-Updates & Replay Guide",
+    "str.tour.step8_body": "Adjust graphics, language, and automatic updates here. Click this button anytime to replay this interactive guide."
   }
 }

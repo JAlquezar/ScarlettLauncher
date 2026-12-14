@@ -472,6 +472,29 @@
     "str.ux.telemetry_off": "Telemetría anónima desactivada.",
     "str.ux.btn_scan_lan": "Buscar servidores LAN (UDP)",
     "str.ux.lan_found_fmt": "{0} servidor(es) LAN detectado(s).",
-    "str.ux.lan_none": "No respondió ningún servidor Scarlett en la red LAN."
+    "str.ux.lan_none": "No respondió ningún servidor Scarlett en la red LAN.",
+
+    "str.tour.replay_btn": "Repetir guía interactiva",
+    "str.tour.skip": "Saltar guía",
+    "str.tour.prev": "Anterior",
+    "str.tour.next": "Siguiente",
+    "str.tour.finish": "Finalizar",
+    "str.tour.step_fmt": "Paso {0} / {1}",
+    "str.tour.step1_title": "1. Inicio rápido y botón Jugar",
+    "str.tour.step1_body": "Desde la portada ves tu port activo, el estado del juego y puedes lanzar la partida o acceder directo a tus sesiones con un clic.",
+    "str.tour.step2_title": "2. Tus Ports instalados",
+    "str.tour.step2_body": "Aquí aparecen todos los ports que ya tienes instalados o importados. Cambia entre ellos en cualquier momento sin tocar carpetas.",
+    "str.tour.step3_title": "3. Galería de Ports e Importar",
+    "str.tour.step3_body": "Instala o actualiza ports recomendados para tu GPU (VODKA, LarpCity, Larp-AMD…) o importa una carpeta existente para no recompilar shaders.",
+    "str.tour.step4_title": "4. Online y Servidores",
+    "str.tour.step4_body": "Explora servidores de la comunidad, únete con un código de sala/IP de tus amigos o busca partidas en tu red local (LAN).",
+    "str.tour.step5_title": "5. Mods y Modpacks",
+    "str.tour.step5_body": "Instala, activa o desactiva mods de forma segura e incluso guarda perfiles separados según el servidor en el que juegues.",
+    "str.tour.step6_title": "6. Consola y Precompilación de Shaders",
+    "str.tour.step6_body": "Precompila los shaders y pipelines antes de entrar a jugar para evitar tirones, y sigue aquí los registros del juego en vivo.",
+    "str.tour.step7_title": "7. Revisión de PC y Componentes",
+    "str.tour.step7_body": "Analiza tu GPU, memoria virtual, Visual C++ y exclusiones de Defender, y repara cualquier problema con un solo clic.",
+    "str.tour.step8_title": "8. Ajustes, auto-updates y repetir guía",
+    "str.tour.step8_body": "Personaliza gráficos, idioma, actualizaciones automáticas y vuelve a abrir esta guía interactiva cuando quieras pulsando este botón."
   }
 }

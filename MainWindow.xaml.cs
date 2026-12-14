@@ -32,6 +32,7 @@ public partial class MainWindow : Window
         _runner.Exited += info => Dispatcher.BeginInvoke(() => OnRunnerExited(info));
         I18n.LanguageChanged += OnLanguageChanged;
         Loaded += (_, _) => Bootstrap();
+        SizeChanged += OnLauncherSizeChanged;
         Closing += OnClosing;
     }
 
@@ -69,6 +70,16 @@ public partial class MainWindow : Window
         _ = InitializeOnlineAsync();
         if (_config.AutoCheckLauncherUpdates)
             _ = CheckLauncherUpdateAsync(silent: true);
+
+        if (App.ForceTourRequested || !_config.OnboardingTourCompleted || _config.OnboardingTourVersion < LauncherTourVersion)
+        {
+            Dispatcher.BeginInvoke(async () =>
+            {
+                await Task.Delay(380);
+                if (IsLoaded)
+                    StartLauncherTour();
+            }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+        }
     }
 
     private void OnLanguageChanged()
@@ -89,6 +100,7 @@ public partial class MainWindow : Window
         RefreshActiveSessionLanguage();
         PopulateCharacterAndOnlineSaveUi();
         InitializeOnlineKeybindsUi();
+        RefreshLauncherTourLocalization();
         SetStatus(I18n.T("str.status.ready"));
     }
 
