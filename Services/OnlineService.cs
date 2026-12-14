@@ -222,7 +222,7 @@ public static class OnlineDirectory
             if (doc?.Servers is { Count: > 0 })
                 return doc.Servers;
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
             throw;
         }

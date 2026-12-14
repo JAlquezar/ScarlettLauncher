@@ -118,7 +118,7 @@ public static class BackendDiscoveryService
 
             return new BackendStatusInfo(online, srvCount, notice, recVer, saveAvail, saveName, saveSha, saveSize, netAvail, netVer, netSha, netSize);
         }
-        catch (OperationCanceledException) { throw; }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
         catch { return null; }
     }
 

@@ -161,4 +161,25 @@ public sealed class Tanda40HubClientTests
         Assert.Equal("larpcity-nvidia", top!.RunnerId);
         Assert.Equal(95.5, top.AvgFps);
     }
+
+    [Fact]
+    public async Task ProbeAllConcurrentAsync_ReturnsOfflineWhenServerUnreachableInsteadOfCancelling()
+    {
+        // TEST-NET-2 non-routable IP or unused closed localhost port should return Reachable=false, never throw OperationCanceledException
+        var servers = new[]
+        {
+            new ServerEndpoint
+            {
+                Id = "offline-test",
+                Name = "Offline Server",
+                ProviderKind = "scarlett-server",
+                Address = "127.0.0.1:59999",
+            },
+        };
+
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        Dictionary<string, ServerProbeResult> results = await ServerBrowserTools.ProbeAllConcurrentAsync(servers, 4, cts.Token);
+        Assert.True(results.ContainsKey("offline-test"));
+        Assert.False(results["offline-test"].Reachable);
+    }
 }

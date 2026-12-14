@@ -138,14 +138,17 @@ public static partial class ScarlettServerClient
 
         try
         {
-            using var res = await Http.GetAsync($"{baseUrl}/api/info", ct);
+            using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeoutCts.CancelAfter(3500);
+            using var res = await Http.GetAsync($"{baseUrl}/api/info", timeoutCts.Token);
             if (!res.IsSuccessStatusCode)
                 return null;
 
-            string json = await res.Content.ReadAsStringAsync(ct);
+            string json = await res.Content.ReadAsStringAsync(timeoutCts.Token);
             return JsonSerializer.Deserialize<RemoteServerInfo>(json, JsonOptions);
         }
-        catch (OperationCanceledException) { throw; }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+        catch (OperationCanceledException) { return null; }
         catch (Exception ex)
         {
             Debug.WriteLine($"[scarlett] server info probe failed ({baseUrl}): {ex.Message}");
@@ -168,7 +171,7 @@ public static partial class ScarlettServerClient
             string json = await res.Content.ReadAsStringAsync(ct);
             return JsonSerializer.Deserialize<RemotePlayerProfile>(json, JsonOptions);
         }
-        catch (OperationCanceledException) { throw; }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
         catch
         {
             return null;
@@ -271,7 +274,7 @@ public static partial class ScarlettServerClient
 
             return new JoinServerResult(res.IsSuccessStatusCode, $"HTTP {(int)res.StatusCode}", "", "", "", "");
         }
-        catch (OperationCanceledException) { throw; }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
         catch (Exception ex)
         {
             return new JoinServerResult(false, $"No se pudo conectar: {ex.Message}", "", "", "", "");
@@ -292,7 +295,7 @@ public static partial class ScarlettServerClient
                 ct);
             return res.IsSuccessStatusCode;
         }
-        catch (OperationCanceledException) { throw; }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
         catch { return false; }
     }
 

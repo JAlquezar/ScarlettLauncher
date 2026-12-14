@@ -59,9 +59,14 @@ public partial class MainWindow
         try
         {
             _serverCatalog = await OnlineDirectory.FetchRemoteAsync(ct);
-            string effectiveMaster = await BackendDiscoveryService.ResolveEffectiveBackendUrlAsync(_config.MasterServerUrl, ct);
-            if (!string.IsNullOrWhiteSpace(effectiveMaster))
-                _masterServers = await ScarlettServerClient.FetchMasterDirectoryAsync(effectiveMaster, ct);
+            try
+            {
+                string effectiveMaster = await BackendDiscoveryService.ResolveEffectiveBackendUrlAsync(_config.MasterServerUrl, ct);
+                if (!string.IsNullOrWhiteSpace(effectiveMaster))
+                    _masterServers = await ScarlettServerClient.FetchMasterDirectoryAsync(effectiveMaster, ct);
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+            catch { /* keep existing/empty master directory on transient hub error */ }
 
             Dictionary<string, ServerProbeResult> probed = await ServerBrowserTools.ProbeAllConcurrentAsync(AllServers, 8, ct);
             foreach (var kv in probed)
@@ -70,7 +75,12 @@ public partial class MainWindow
             RenderServerCards();
             SetStatus(I18n.T("str.online.probed_ok"));
         }
-        catch (OperationCanceledException) { /* cancelled */ }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { /* cancelled */ }
+        catch (Exception ex)
+        {
+            RenderServerCards();
+            SetStatus($"{I18n.T("str.online.master_sync_error")}: {ex.Message}");
+        }
         finally { BtnProbeServers.IsEnabled = true; }
     }
 

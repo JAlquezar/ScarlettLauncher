@@ -56,7 +56,7 @@ public static class ServerBrowserTools
             {
                 results[srv.Id] = await OnlineDirectory.ProbeAsync(srv, ct);
             }
-            catch (OperationCanceledException) { throw; }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
             catch (Exception ex)
             {
                 results[srv.Id] = new ServerProbeResult(srv.Id, false, null, ex.Message);
