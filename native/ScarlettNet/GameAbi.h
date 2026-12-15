@@ -119,6 +119,8 @@ constexpr uintptr_t kNatSetPedFleeAttr       = 0x04BD8D60ULL; // h, i32, b -> (4
 constexpr uintptr_t kNatSetPedCombatAttr     = 0x03CD7A40ULL; // h, i32, b -> (4 cells)
 constexpr uintptr_t kNatSetPedDiesWhenInjured = 0x04BD8AC0ULL; // h, b -> (3 cells)
 constexpr uintptr_t kNatSetPedCanRagdoll     = 0x04BD83B0ULL; // h, b -> (3 cells)
+constexpr uintptr_t kNatSetPedMoveRateOverride = 0x04BD6370ULL; // h, f32 -> (3 cells)
+constexpr uintptr_t kNatSetPedDesiredMoveBlendRatio = 0x044C3900ULL; // h, f32 -> (3 cells)
 constexpr uintptr_t kNatAddRelGroup          = 0x04BC66A0ULL; // u32 hash, u32* outHash -> b (2 cells)
 constexpr uintptr_t kNatGetPedRelGroupHash   = 0x04BCD6A0ULL; // h -> u32 (2 cells)
 constexpr uintptr_t kNatSetPedRelGroupHash   = 0x04BDA5D0ULL; // h, u32 -> (3 cells)
@@ -1665,6 +1667,32 @@ inline void TaskGoStraightToCoord(
     InvokeNative(base, kNatTaskGoStraightToCoord, args, 12, nullptr);
 }
 
+inline void SetPedMoveRateOverride(uintptr_t base, NativeHandle ped, float rate) {
+    if (!base || !ped.IsValid()) return;
+    float r = (rate == rate) ? rate : 1.0f;
+    if (r < 0.0f) r = 0.0f;
+    if (r > 2.0f) r = 2.0f;
+    uint64_t args[3] = {
+        ped.lo,
+        ped.hi,
+        static_cast<uint64_t>(FloatToU32(r)),
+    };
+    InvokeNative(base, kNatSetPedMoveRateOverride, args, 3, nullptr);
+}
+
+inline void SetPedDesiredMoveBlendRatio(uintptr_t base, NativeHandle ped, float ratio) {
+    if (!base || !ped.IsValid()) return;
+    float r = (ratio == ratio) ? ratio : 1.0f;
+    if (r < 0.0f) r = 0.0f;
+    if (r > 3.0f) r = 3.0f;
+    uint64_t args[3] = {
+        ped.lo,
+        ped.hi,
+        static_cast<uint64_t>(FloatToU32(r)),
+    };
+    InvokeNative(base, kNatSetPedDesiredMoveBlendRatio, args, 3, nullptr);
+}
+
 inline void SetClockTime(uintptr_t base, int hour, int minute, int second) {
     uint64_t args[4] = {
         static_cast<uint64_t>(static_cast<uint32_t>(hour)),
@@ -3035,7 +3063,8 @@ inline bool ReadVehicleCustomItemsPodSeh(
 
         uint32_t count = *reinterpret_cast<const uint32_t*>(comp + 0x304ULL);
         uintptr_t arrPtr = *reinterpret_cast<const uintptr_t*>(comp + 0x308ULL);
-        if (count == 0U || count > 64U || arrPtr < 0x10000ULL) return true;
+        if (count == 0U || arrPtr < 0x10000ULL) return true;
+        if (count > 64U) count = 64U;
 
         const size_t limit = (count < maxItems) ? static_cast<size_t>(count) : maxItems;
         for (size_t i = 0; i < limit; ++i) {
@@ -3113,6 +3142,18 @@ inline bool ApplyVehiclePreset(
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return false;
+    }
+}
+
+inline void ApplyVehicleSirenParts(uintptr_t base, NativeHandle veh) noexcept {
+    static constexpr uint32_t kParts[] = {
+        0x4FD248B1u, 0xE98F6CA0u, 0xECEABCD5u, 0x8B99F1D5u,
+    };
+    if (!base || !veh.IsValid()) return;
+    if (!VerifyVehCustomPrologues(base) || !DoesEntityExist(base, veh)) return;
+    for (uint32_t item : kParts) {
+        uint64_t args[3] = {veh.lo, veh.hi, static_cast<uint64_t>(item)};
+        InvokeNative(base, kNatApplyVehModItem, args, 3, nullptr);
     }
 }
 

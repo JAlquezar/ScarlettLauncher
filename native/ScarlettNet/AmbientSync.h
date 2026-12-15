@@ -106,6 +106,7 @@ struct HostTrackedVeh {
     scarlett::abi::NativeHandle handle{};
     uint64_t model64 = 0;
     ULONGLONG lastSeenMs = 0;
+    ULONGLONG lastSampledMs = 0;
 };
 
 struct HostTrackedPed {
@@ -138,6 +139,8 @@ struct FollowerVehClone {
     uint64_t appliedCustomHash = 0;
     uint32_t appliedPreset = 0;
     ULONGLONG lastPresetTryMs = 0;
+    bool appliedSirenParts = false;
+    ULONGLONG lastSirenPartsMs = 0;
 };
 
 struct FollowerPedClone {
@@ -357,7 +360,7 @@ public:
                 std::vector<std::string> hToks;
                 SplitChar(cols[15], '+', hToks);
                 for (const std::string& ht : hToks) {
-                    if (ht.empty() || snap.customItems.size() >= 32) continue;
+                    if (ht.empty() || snap.customItems.size() >= 64) continue;
                     uint32_t hv = static_cast<uint32_t>(std::strtoul(ht.c_str(), nullptr, 16));
                     if (hv != 0U) snap.customItems.push_back(hv);
                 }
@@ -1310,9 +1313,9 @@ private:
             auto itCus = hostVehCustomCache_.find(ambId);
             if (itCus == hostVehCustomCache_.end() ||
                 scarlett::abi::ElapsedMs(nowMs, itCus->second.sampledMs) >= 5000ULL) {
-                uint32_t cBuf[32]{};
+                uint32_t cBuf[64]{};
                 size_t cCnt = 0;
-                scarlett::abi::ReadVehicleCustomItemsSeh(base, vh, cBuf, 32, cCnt);
+                scarlett::abi::ReadVehicleCustomItemsSeh(base, vh, cBuf, 64, cCnt);
                 CachedHostVehCustom entry{};
                 entry.sampledMs = nowMs;
                 for (size_t k = 0; k < cCnt; ++k) entry.items.push_back(cBuf[k]);
@@ -1358,6 +1361,17 @@ private:
                               : ((hasDrv || moving)
                                      ? (distSq * 0.20f)
                                      : (localDistSq < 3025.0f ? (distSq * 0.90f) : (distSq * 2.0f)));
+            // Keep the previous selection stable. Otherwise a vehicle drops out of the
+            // 24-car window and its copy chases one stale pose until the next round.
+            for (const HostTrackedVeh& hv : hostVehs_) {
+                if (hv.ambId == ambId) {
+                    if (hv.lastSampledMs != 0 && nowMs >= hv.lastSampledMs &&
+                        (nowMs - hv.lastSampledMs) < 2500ULL) {
+                        c.score *= 0.30f;
+                    }
+                    break;
+                }
+            }
             vehCands.push_back(std::move(c));
         }
 
@@ -1365,6 +1379,14 @@ private:
             return a.score < b.score;
         });
         if (vehCands.size() > kMaxTrackedVehs) vehCands.resize(kMaxTrackedVehs);
+        for (const VehCandidate& vc : vehCands) {
+            for (HostTrackedVeh& hv : hostVehs_) {
+                if (hv.ambId == vc.ambId) {
+                    hv.lastSampledMs = nowMs;
+                    break;
+                }
+            }
+        }
         lastHostSirenCount_ = 0;
         for (const auto& vc : vehCands) {
             if ((vc.flags & 2u) != 0) ++lastHostSirenCount_;
@@ -2396,9 +2418,8 @@ private:
                 scarlett::abi::SetEntityVelocity(base, c.handle, t.vx, t.vy, t.vz);
                 c.hasRender = true;
             } else if (targetUsable) {
-                // VI-MP / ReVIved drive remote copies with target velocity plus a bounded
-                // pull. Setting SET_VEHICLE_FORWARD_SPEED on top of this fights the game's
-                // physics and leaves the copy permanently behind its target.
+                // Drive remote copies with target velocity plus a bounded pull. Keep
+                // SET_VEHICLE_FORWARD_SPEED out of it: it fights the game's physics.
                 const float pull = 3.0f;
                 float vx = t.vx + (std::max)(-12.0f, (std::min)(12.0f, errX * pull));
                 float vy = t.vy + (std::max)(-12.0f, (std::min)(12.0f, errY * pull));
@@ -2444,6 +2465,7 @@ private:
                 c.lastPresetTryMs = nowMs;
                 if (scarlett::abi::ApplyVehiclePreset(base, c.handle, t.preset)) {
                     c.appliedPreset = t.preset;
+                    c.appliedSirenParts = false;
                 }
             }
             if ((t.preset == 0 || c.appliedPreset != t.preset) && !t.customItems.empty()) {
@@ -2453,7 +2475,15 @@ private:
                         base, c.handle, t.customItems.data(), t.customItems.size());
                     c.appliedCustom = true;
                     c.appliedCustomHash = ch;
+                    c.appliedSirenParts = false;
                 }
+            }
+            if (wantSiren &&
+                (!c.appliedSirenParts ||
+                 scarlett::abi::ElapsedMs(nowMs, c.lastSirenPartsMs) >= 2000ULL)) {
+                scarlett::abi::ApplyVehicleSirenParts(base, c.handle);
+                c.appliedSirenParts = true;
+                c.lastSirenPartsMs = nowMs;
             }
             ++it;
         }

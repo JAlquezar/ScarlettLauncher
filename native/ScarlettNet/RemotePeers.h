@@ -1545,6 +1545,12 @@ private:
                 scarlett::abi::SetVehicleSiren(base, peer.vehicle, wantSiren);
                 peer.appliedSiren = wantSiren;
             }
+            if (wantSiren && (statePeriodic || !peer.appliedSirenParts)) {
+                scarlett::abi::ApplyVehicleSirenParts(base, peer.vehicle);
+                peer.appliedSirenParts = true;
+            } else if (!wantSiren) {
+                peer.appliedSirenParts = false;
+            }
             if (statePeriodic) {
                 peer.lastVehStateApplyMs = nowMs;
             }
@@ -1579,9 +1585,11 @@ private:
             float age = (nowMs >= peer.lastPacketMs)
                 ? (std::max)(0.0f, (std::min)(maxExtrap, static_cast<float>(nowMs - peer.lastPacketMs) / 1000.0f))
                 : 0.0f;
-            float targetX = peer.targetX + peer.packetVelX * age;
-            float targetY = peer.targetY + peer.packetVelY * age;
-            float targetZ = peer.targetZ + peer.packetVelZ * age;
+            // Aim slightly ahead of the newest pose, but never beyond the adaptive cap.
+            float leadAge = (std::min)(maxExtrap, age + 0.08f);
+            float targetX = peer.targetX + peer.packetVelX * leadAge;
+            float targetY = peer.targetY + peer.packetVelY * leadAge;
+            float targetZ = peer.targetZ + peer.packetVelZ * leadAge;
 
             scarlett::abi::Vec3 actualPos = scarlett::abi::GetEntityCoords(base, peer.vehicle, true);
             scarlett::abi::Vec3 actualRot = scarlett::abi::GetEntityRotation(base, peer.vehicle, 2);
@@ -1627,18 +1635,16 @@ private:
                 ((nowMs < peer.smoothRecoveryUntilMs) || stalePacket);
             const bool hadRender = peer.hasRender;
             const bool forceSnap = peer.vehicleNeedsSnap;
-            float snapDist = (std::max)(2.8f, (std::min)(6.5f, 2.5f + speed3d * 0.10f));
+            const float snapDist = 6.0f;
             if (!peer.hasRender || forceSnap ||
-                (!inSmoothRecovery && (posErr >= snapDist || std::fabs(errZ) >= 1.25f))) {
+                (!inSmoothRecovery && (posErr >= snapDist || std::fabs(errZ) >= 3.0f))) {
                 // Hard snap only on initial spawn, teleport, or major collision divergence.
-                scarlett::abi::SetEntityCoordsNoOffset(base, peer.vehicle, targetX, targetY, targetZ);
+                float lift = (speed3d > 2.0f) ? 0.05f : 0.30f;
+                scarlett::abi::SetEntityCoordsNoOffset(base, peer.vehicle, targetX, targetY, targetZ + lift);
                 if (peer.hasRot3) {
                     scarlett::abi::SetEntityRotation(base, peer.vehicle, peer.rotPitch, peer.rotRoll, peer.rotYaw, 2);
                 } else {
                     scarlett::abi::SetEntityHeading(base, peer.vehicle, peer.targetHeadingRad);
-                }
-                if (std::fabs(fwdSpeed) > 0.25f) {
-                    scarlett::abi::SetVehicleForwardSpeed(base, peer.vehicle, fwdSpeed, false);
                 }
                 scarlett::abi::SetEntityVelocity(base, peer.vehicle, peer.packetVelX, peer.packetVelY, peer.packetVelZ);
                 peer.renderX = targetX;
@@ -1647,41 +1653,35 @@ private:
                 peer.hasRender = true;
                 peer.vehicleNeedsSnap = false;
                 {
-                    char snapBuf[256];
+                    char snapBuf[320];
                     const char* why = !hadRender ? "initial" : (forceSnap ? "teleport" : "desync");
                     std::snprintf(
                         snapBuf,
                         sizeof(snapBuf),
-                        "[peer-veh] snap %s reason=%s posErr=%.2f errZ=%.2f ageMs=%llu recovery=%d",
+                        "[peer-veh] snap %s reason=%s posErr=%.2f errZ=%.2f ageMs=%llu recovery=%d actual=(%.1f,%.1f,%.1f) tvel=(%.1f,%.1f,%.1f)",
                         peer.displayName.c_str(),
                         why,
                         posErr,
                         errZ,
                         static_cast<unsigned long long>(packetAge),
-                        inSmoothRecovery ? 1 : 0);
+                        inSmoothRecovery ? 1 : 0,
+                        actualPos.x, actualPos.y, actualPos.z,
+                        peer.packetVelX, peer.packetVelY, peer.packetVelZ);
                     pendingLogs_.push_back(snapBuf);
                     scarlett::trace::GlobalSyncTrace().Emit(
                         "peer_veh", "snap", peer.id, peer.vehModel, peer.vehNetId,
                         targetX, targetY, targetZ, snapBuf);
                 }
             } else if (speed3d > 0.30f || std::fabs(fwdSpeed) > 0.30f || posErr > 0.35f || inSmoothRecovery) {
-                // Physics-assisted driving: PD velocity + wheel spin so suspension & wheels simulate live,
-                // using smooth exponential recovery after packet stalls to avoid backward snapback.
-                float gain = inSmoothRecovery ? 7.5f : 5.5f;
-                float corrCap = inSmoothRecovery ? 24.0f : 16.0f;
-                float corrX = (std::max)(-corrCap, (std::min)(corrCap, errX * gain));
-                float corrY = (std::max)(-corrCap, (std::min)(corrCap, errY * gain));
-                float gainZ = (std::fabs(errZ) < 0.40f) ? 2.5f : gain;
-                float corrZ = (std::max)(-10.0f, (std::min)(10.0f, errZ * gainZ));
+                // Physics-assisted driving: target velocity plus a bounded pull, so the
+                // copy's own suspension and wheels keep simulating between snapshots.
+                const float pull = 3.0f;
+                float corrX = (std::max)(-12.0f, (std::min)(12.0f, errX * pull));
+                float corrY = (std::max)(-12.0f, (std::min)(12.0f, errY * pull));
+                float corrZ = (std::max)(-6.0f, (std::min)(6.0f, errZ * pull));
                 float cmdVx = peer.packetVelX + corrX;
                 float cmdVy = peer.packetVelY + corrY;
                 float cmdVz = peer.packetVelZ + corrZ;
-
-                float projFwd = cmdVx * fwdX + cmdVy * fwdY;
-                float wheelFwd = peer.hasVehDynamics ? (peer.vehFwdSpeed * 0.65f + projFwd * 0.35f) : projFwd;
-                if (std::fabs(wheelFwd) > 0.25f) {
-                    scarlett::abi::SetVehicleForwardSpeed(base, peer.vehicle, wheelFwd, false);
-                }
                 scarlett::abi::SetEntityVelocity(base, peer.vehicle, cmdVx, cmdVy, cmdVz);
 
                 if (maxRotErr < 0.65f) {
@@ -1853,9 +1853,9 @@ private:
             peer.smoothFootX = cur.x;
             peer.smoothFootY = cur.y;
             peer.smoothFootZ = cur.z;
-            // VI-MP's follow.h tested per-frame velocity/position correction and found it
-            // breaks the gait (the copy slides without legs). Keep only the gentle assist
-            // used by v2.5.4 and never call SetEntityCoordsNoOffset during motion.
+            // Per-frame velocity/position correction breaks the gait (the copy slides
+            // without legs). Keep only the gentle assist used by v2.5.4 and never call
+            // SetEntityCoordsNoOffset during motion.
             if (speed2d >= 0.18f && err2d > 0.65f) {
                 scarlett::abi::Vec3 curVel = scarlett::abi::GetEntityVelocity(base, peer.ped);
                 float tgtVx = (std::max)(-9.5f, (std::min)(9.5f, peer.packetVelX + errX * 1.8f));
@@ -3264,7 +3264,7 @@ private:
                 peer.settleIssued = false;
                 logFirstAimOnce(static_cast<int>(FootTaskMode::AimStand));
             }
-        } else if (speed2d >= 0.22f) {
+        } else if (speed2d >= ((peer.footTaskMode == FootTaskMode::Move) ? 0.10f : 0.30f)) {
             int newTier = 1;
             if (peer.isSprinting || speed2d >= (peer.gaitTier == 3 ? 4.25f : 4.60f)) {
                 newTier = 3;
@@ -3276,6 +3276,15 @@ private:
             float dirY = peer.packetVelY / speed2d;
             float dot = dirX * peer.lastGaitDirX + dirY * peer.lastGaitDirY;
             float leadDist = (std::max)(1.8f, (std::min)(6.5f, speed2d * 1.4f));
+            scarlett::abi::Vec3 curVel = scarlett::abi::GetEntityVelocity(base, peer.ped);
+            float ownSpeed = std::hypot(curVel.x, curVel.y);
+            float behind = (peer.targetX - curFoot.x) * dirX + (peer.targetY - curFoot.y) * dirY;
+            float miss = (speed2d - ownSpeed) / (std::max)(speed2d, 1.0f);
+            float boost = (std::max)(0.0f, (std::min)(1.0f, miss + 0.25f * behind / (std::max)(speed2d, 1.0f)));
+            scarlett::abi::SetPedMoveRateOverride(base, peer.ped, 1.0f + 0.15f * boost);
+            if (peer.footTaskMode == FootTaskMode::Move) {
+                scarlett::abi::SetPedDesiredMoveBlendRatio(base, peer.ped, blend);
+            }
             if (peer.footTaskMode != FootTaskMode::Move ||
                 newTier != peer.gaitTier ||
                 scarlett::abi::ElapsedMs(nowMs, peer.lastGaitTaskMs) >= 450ULL ||

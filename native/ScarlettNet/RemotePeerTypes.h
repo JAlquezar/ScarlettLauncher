@@ -219,6 +219,7 @@ struct RemotePeer {
     uint8_t pedSpawnPeakState = 0;
     uint8_t vehSpawnPeakState = 0;
     uint64_t appliedVehLookHash = 0;
+    bool appliedSirenParts = false;
     uint32_t appliedVehPreset = 0;
 };
 

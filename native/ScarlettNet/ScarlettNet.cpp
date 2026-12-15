@@ -1716,9 +1716,9 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
             std::lock_guard<std::mutex> lock(g_stateMutex);
             srvName = g_cachedServerName;
         }
-        std::string connectedPrefix = scarlett::i18n::Tr("ScarlettNet v2.27.4 connected", "ScarlettNet v2.27.4 conectado");
+        std::string connectedPrefix = scarlett::i18n::Tr("ScarlettNet v2.27.5 connected", "ScarlettNet v2.27.5 conectado");
         g_nametagOverlay.ShowToast(
-            srvName.empty() ? connectedPrefix : ("ScarlettNet v2.27.4 -> " + srvName),
+            srvName.empty() ? connectedPrefix : ("ScarlettNet v2.27.5 -> " + srvName),
             4500);
         g_nametagOverlay.PushEvent(
             scarlett::ui::EventKind::Info,
@@ -2688,9 +2688,9 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
         if (localVehNetId != g_lastSentLookNetId ||
             scarlett::abi::ElapsedMs(now, g_lastVehLookSampleMs) >= 500ULL) {
             g_lastVehLookSampleMs = now;
-            uint32_t lookItems[32]{};
+            uint32_t lookItems[64]{};
             size_t lookCount = 0;
-            if (scarlett::abi::ReadVehicleCustomItemsSeh(base, localVehicle, lookItems, 32, lookCount)) {
+            if (scarlett::abi::ReadVehicleCustomItemsSeh(base, localVehicle, lookItems, 64, lookCount)) {
                 uint32_t lookPreset = 0;
                 scarlett::abi::ReadVehiclePresetSeh(base, localVehicle, lookPreset);
                 uint64_t lookSig = 14695981039346656037ULL;
@@ -2714,7 +2714,7 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
                         std::snprintf(hx, sizeof(hx), "0x%x", lookItems[i]);
                         itemsPlus += hx;
                     }
-                    char lookPkt[640];
+                    char lookPkt[1024];
                     std::snprintf(lookPkt, sizeof(lookPkt), "VEH_LOOK:%s|0x%08x|%s|%x",
                         selfIdCopy.c_str(), localVehNetId, itemsPlus.c_str(), lookPreset);
                     {
@@ -3841,7 +3841,7 @@ DWORD WINAPI WorkerThread(LPVOID) {
         g_d3d12Overlay.Install();
     }
     g_voiceEngine.Start();
-    LogLine(modDir, std::string("ScarlettNet.asi v2.27.4 loaded (Layer 1-5 D3D12=") +
+    LogLine(modDir, std::string("ScarlettNet.asi v2.27.5 loaded (Layer 1-5 D3D12=") +
         (enableD3dHook ? "ON" : "OFF") + " + grcViewport + NUI + libopus 48kHz + SNET2 + AmbientFix)");
     g_scriptHost.TryLoadRuntime(modDir);
     {
@@ -4377,7 +4377,7 @@ DWORD WINAPI WorkerThread(LPVOID) {
     g_remotePeers.SetAmbientBridge(nullptr, nullptr);
     g_remotePeers.SetGameBackend(nullptr);
     g_backend.Shutdown();
-    LogLine(modDir, "ScarlettNet.asi v2.27.4 unloaded cleanly.");
+    LogLine(modDir, "ScarlettNet.asi v2.27.5 unloaded cleanly.");
     return 0;
 }
 
