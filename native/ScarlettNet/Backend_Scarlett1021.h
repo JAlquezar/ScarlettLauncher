@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Concrete IGameBackend implementation for Build 1.0.2.1 (autonomous, zero ViceHook.dll dependency).
+// Concrete IGameBackend implementation for Build 1.0.2.1 (autonomous, zero external runtime dependency).
 #pragma once
 
 #include "GameBackend.h"
