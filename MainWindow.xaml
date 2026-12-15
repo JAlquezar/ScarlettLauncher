@@ -1375,9 +1375,9 @@
                                         </StackPanel>
                                         <StackPanel Grid.Column="1" Margin="0,0,10,0">
                                             <TextBlock Text="{DynamicResource str.settings.display_mode}" Style="{StaticResource Small}" Margin="0,0,0,4" />
-                                            <ComboBox x:Name="CmbDisplayMode">
-                                                <ComboBoxItem Content="{DynamicResource str.settings.display_windowed}" Tag="windowed" IsSelected="True" />
-                                                <ComboBoxItem Content="{DynamicResource str.settings.display_borderless}" Tag="borderless" />
+                                            <ComboBox x:Name="CmbDisplayMode" SelectionChanged="OnDisplayModeChanged">
+                                                <ComboBoxItem Content="{DynamicResource str.settings.display_borderless}" Tag="borderless" IsSelected="True" />
+                                                <ComboBoxItem Content="{DynamicResource str.settings.display_windowed}" Tag="windowed" />
                                             </ComboBox>
                                         </StackPanel>
                                         <StackPanel Grid.Column="2">

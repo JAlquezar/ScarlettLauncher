@@ -352,21 +352,27 @@ public partial class MainWindow
         TxtMenuStylePath.Text = File.Exists(path) ? path : $"{path} ({I18n.T("str.settings.will_create")})";
         SectionedIni ini = SectionedIni.Load(path);
 
-        SelectCombo(CmbMenuConsole, ini.Get("", "console", "default"));
-        SelectCombo(CmbMenuDisplay, ini.Get("", "display_mode", "default"));
-        SelectCombo(CmbMenuFg, ini.Get("", "frame_generation", "default"));
-        SelectCombo(CmbMenuPrompts, ini.Get("", "prompts", "auto"));
-        TxtMenuStreamBudget.Text = ini.Get("", "stream_budget", "");
-        TxtMenuCardBudget.Text = ini.Get("", "card_budget", "");
-        ChkMenuDsTriggers.IsChecked = ini.Get("", "ds_triggers", "1") != "0";
+        _suppressProEvents = true;
+        try
+        {
+            SelectCombo(CmbMenuConsole, ini.Get("", "console", "default"));
+            SelectCombo(CmbMenuDisplay, ini.Get("", "display_mode", "default"));
+            SelectCombo(CmbMenuFg, ini.Get("", "frame_generation", "default"));
+            SelectCombo(CmbMenuPrompts, ini.Get("", "prompts", "auto"));
+            TxtMenuStreamBudget.Text = ini.Get("", "stream_budget", "");
+            TxtMenuCardBudget.Text = ini.Get("", "card_budget", "");
+            ChkMenuDsTriggers.IsChecked = ini.Get("", "ds_triggers", "1") != "0";
+        }
+        finally { _suppressProEvents = false; }
     }
 
     private void OnSaveMenuStyleIni(object sender, RoutedEventArgs e)
     {
         string path = MenuStyleIniPath();
         SectionedIni ini = SectionedIni.Load(path);
+        string menuDisp = ComboTag(CmbMenuDisplay, "default");
         ini.Set("", "console", ComboTag(CmbMenuConsole, "default"));
-        ini.Set("", "display_mode", ComboTag(CmbMenuDisplay, "default"));
+        ini.Set("", "display_mode", menuDisp);
         ini.Set("", "frame_generation", ComboTag(CmbMenuFg, "default"));
         ini.Set("", "prompts", ComboTag(CmbMenuPrompts, "auto"));
         if (!string.IsNullOrWhiteSpace(TxtMenuStreamBudget.Text))
@@ -375,6 +381,14 @@ public partial class MainWindow
             ini.Set("", "card_budget", TxtMenuCardBudget.Text.Trim());
         ini.Set("", "ds_triggers", ChkMenuDsTriggers.IsChecked == true ? "1" : "0");
         ini.Save(path);
+        if (menuDisp is "fullscreen" or "borderless" or "windowed")
+        {
+            _config.DisplayMode = menuDisp == "windowed" ? "windowed" : "borderless";
+            ConfigStore.Save(_config);
+            _suppressProEvents = true;
+            try { SelectCombo(CmbDisplayMode, _config.DisplayMode); }
+            finally { _suppressProEvents = false; }
+        }
         LoadMenuStyleIni();
         SetStatus(I18n.T("str.settings.menu_ini_saved"));
     }

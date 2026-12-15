@@ -81,7 +81,7 @@ public sealed class AppConfig
     public bool AutoBackupSavesOnLaunch { get; set; } = true;
     public string Language { get; set; } = "auto";
     public bool DisableModsOnLaunch { get; set; }
-    public string DisplayMode { get; set; } = "windowed";
+    public string DisplayMode { get; set; } = "borderless";
     public string ResolutionOverride { get; set; } = "";
     public int HdrMaxNits { get; set; }
     public int HdrPaperWhite { get; set; }

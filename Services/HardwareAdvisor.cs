@@ -44,7 +44,6 @@ public static class HardwareAdvisor
     private const int DxgiColorSpaceRgbFullG2084 = 12;
     private const uint SwpNozorder = 0x0004;
     private const uint SwpNoactivate = 0x0010;
-    private const uint SwpFrameChanged = 0x0020;
     private const uint GwOwner = 4;
     private const int GwlStyle = -16;
     private const int GwlExStyle = -20;
@@ -148,7 +147,7 @@ public static class HardwareAdvisor
 
         IntPtr bestHwnd = IntPtr.Zero;
         long bestArea = 0;
-        int curW = 0, curH = 0;
+        int curX = 0, curY = 0, curW = 0, curH = 0;
 
         EnumWindows((hWnd, _) =>
         {
@@ -173,6 +172,8 @@ public static class HardwareAdvisor
             {
                 bestArea = area;
                 bestHwnd = hWnd;
+                curX = r.Left;
+                curY = r.Top;
                 curW = w;
                 curH = h;
             }
@@ -203,7 +204,9 @@ public static class HardwareAdvisor
         }
 
         WindowPlacementRect target = ComputeWindowPlacement(display, workLeft, workTop, workW, workH, curW, curH, isBorderlessWindow);
-        return SetWindowPos(bestHwnd, IntPtr.Zero, target.X, target.Y, target.Width, target.Height, SwpNozorder | SwpNoactivate | SwpFrameChanged);
+        if (Math.Abs(curX - target.X) <= 2 && Math.Abs(curY - target.Y) <= 2 && Math.Abs(curW - target.Width) <= 2 && Math.Abs(curH - target.Height) <= 2)
+            return true;
+        return SetWindowPos(bestHwnd, IntPtr.Zero, target.X, target.Y, target.Width, target.Height, SwpNozorder | SwpNoactivate);
     }
 
     private static void EnumOutputsForAdapter(

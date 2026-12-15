@@ -28,6 +28,26 @@ public partial class MainWindow
         }
     }
 
+    private void OnDisplayModeChanged(object sender, System.Windows.Controls.SelectionChangedEventArgs e)
+    {
+        if (!IsLoaded || _suppressProEvents || _config is null || CmbDisplayMode is null) return;
+        string mode = ComboTag(CmbDisplayMode, "borderless");
+        if (!string.Equals(_config.DisplayMode, mode, StringComparison.OrdinalIgnoreCase))
+        {
+            _config.DisplayMode = mode;
+            ConfigStore.Save(_config);
+            if (CmbMenuDisplay is not null)
+            {
+                _suppressProEvents = true;
+                try { SelectCombo(CmbMenuDisplay, mode); }
+                finally { _suppressProEvents = false; }
+            }
+            SetStatus(mode == "borderless"
+                ? I18n.T("str.settings.display_borderless")
+                : I18n.T("str.settings.display_windowed"));
+        }
+    }
+
     private void OnStreamerPrivacyChanged(object sender, RoutedEventArgs e)
     {
         if (_suppressUxProEvents) return;

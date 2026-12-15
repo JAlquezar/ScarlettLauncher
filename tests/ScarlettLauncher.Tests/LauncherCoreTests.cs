@@ -1630,6 +1630,8 @@ public sealed class LauncherCoreTests
                 LaunchKind = "larp",
             };
 
+            Assert.Equal("borderless", new AppConfig().DisplayMode);
+
             var cfgWindowed = new AppConfig { RunnerDir = tmp, GameDir = gameDir, DisplayMode = "windowed" };
             var psiWin = LarpRunner.BuildStartInfo(cfgWindowed, runner, gameExe);
             Assert.Equal("windowed", psiWin.Environment["LARP_DISPLAY_MODE"]);
@@ -1637,6 +1639,10 @@ public sealed class LauncherCoreTests
             var cfgBorderless = new AppConfig { RunnerDir = tmp, GameDir = gameDir, DisplayMode = "borderless" };
             var psiBdr = LarpRunner.BuildStartInfo(cfgBorderless, runner, gameExe);
             Assert.Equal("borderless", psiBdr.Environment["LARP_DISPLAY_MODE"]);
+
+            var cfgFullscreen = new AppConfig { RunnerDir = tmp, GameDir = gameDir, DisplayMode = "fullscreen" };
+            var psiFs = LarpRunner.BuildStartInfo(cfgFullscreen, runner, gameExe);
+            Assert.Equal("borderless", psiFs.Environment["LARP_DISPLAY_MODE"]);
         }
         finally
         {

@@ -459,22 +459,27 @@ private:
         }
     }
 
+    static bool& InPresentFlag() noexcept {
+        thread_local bool s_flag = false;
+        return s_flag;
+    }
+
     static HRESULT STDMETHODCALLTYPE HookPresent(IDXGISwapChain* sc, UINT syncInterval, UINT flags) {
-        thread_local bool t_inPresent = false;
-        if (!t_inPresent && s_instance_ && sc && (flags & DXGI_PRESENT_TEST) == 0) {
-            t_inPresent = true;
+        bool& inPresent = InPresentFlag();
+        if (!inPresent && s_instance_ && sc && (flags & DXGI_PRESENT_TEST) == 0) {
+            inPresent = true;
             s_instance_->OnPresent(sc);
-            t_inPresent = false;
+            inPresent = false;
         }
         return (s_instance_ && s_instance_->origPresent_) ? s_instance_->origPresent_(sc, syncInterval, flags) : S_OK;
     }
 
     static HRESULT STDMETHODCALLTYPE HookPresent1(IDXGISwapChain1* sc, UINT syncInterval, UINT flags, const DXGI_PRESENT_PARAMETERS* params) {
-        thread_local bool t_inPresent1 = false;
-        if (!t_inPresent1 && s_instance_ && sc && (flags & DXGI_PRESENT_TEST) == 0) {
-            t_inPresent1 = true;
+        bool& inPresent = InPresentFlag();
+        if (!inPresent && s_instance_ && sc && (flags & DXGI_PRESENT_TEST) == 0) {
+            inPresent = true;
             s_instance_->OnPresent(sc);
-            t_inPresent1 = false;
+            inPresent = false;
         }
         return (s_instance_ && s_instance_->origPresent1_) ? s_instance_->origPresent1_(sc, syncInterval, flags, params) : S_OK;
     }
