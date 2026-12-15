@@ -643,7 +643,7 @@
         version: "v2.0.1 · Net v2.25.0",
         title: "Tanda 35 · Capa 1: IGameBackend, Perfil AOB Externo, Proxy DLL y Pausa/Story Purge",
         tasks: [
-          { done: true, text: "Aislados GameAbi.h, AobScanner.h y TickHook.h tras IGameBackend / INativeInvoker (Backend_Scarlett1021 autónomo sin ViceHook.dll), modularizados ScarlettNet.cpp (NetTransport.h, LocalPlayerMorph.h) y RemotePeers.h (RemotePeerTypes.h, RemotePeerDamage.h), corregido SET_VEHICLE_ENGINE_HEALTH (0x04A93100) e implementadas nativas verificadas de daño visual/partes/ventanas/puertas/faros" },
+          { done: true, text: "Aislados GameAbi.h, AobScanner.h y TickHook.h tras IGameBackend / INativeInvoker (Backend_Scarlett1021 autónomo sin runtime externo), modularizados ScarlettNet.cpp (NetTransport.h, LocalPlayerMorph.h) y RemotePeers.h (RemotePeerTypes.h, RemotePeerDamage.h), corregido SET_VEHICLE_ENGINE_HEALTH (0x04A93100) e implementadas nativas verificadas de daño visual/partes/ventanas/puertas/faros" },
           { done: true, text: "Perfil AOB externo catalog/scarlett-signatures.json (12/12 1-hit en game_scarlett_master.exe) con direct/rip_rel32/call_rel32, wildcards TLS-safe, degradación segura y trampolines W^X (PAGE_READWRITE -> PAGE_EXECUTE_READ sin páginas RWX)" },
           { done: true, text: "BoundedNativeInvoker (máx. 16 nativas/tick) con verificación de hash de prólogo FNV-1a, mapeador bidireccional GUID 128-bit ↔ int32 y catalog/scarlett-nativedb.json (184 nativas Build 1.0.2.1, CC BY 4.0)" },
           { done: true, text: "Cargador opcional Proxy DLL (native/ScarlettProxy -> version.dll / xinput1_4.dll, passthrough puro en SP off Loader Lock vía threadpool) integrado en ScarlettNetBridge y LarpRunner (SCARLETT_MP=1)" },
