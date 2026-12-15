@@ -1716,9 +1716,9 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
             std::lock_guard<std::mutex> lock(g_stateMutex);
             srvName = g_cachedServerName;
         }
-        std::string connectedPrefix = scarlett::i18n::Tr("ScarlettNet v2.27.0 connected", "ScarlettNet v2.27.0 conectado");
+        std::string connectedPrefix = scarlett::i18n::Tr("ScarlettNet v2.27.1 connected", "ScarlettNet v2.27.1 conectado");
         g_nametagOverlay.ShowToast(
-            srvName.empty() ? connectedPrefix : ("ScarlettNet v2.27.0 -> " + srvName),
+            srvName.empty() ? connectedPrefix : ("ScarlettNet v2.27.1 -> " + srvName),
             4500);
         g_nametagOverlay.PushEvent(
             scarlett::ui::EventKind::Info,
@@ -2009,7 +2009,7 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
     uint32_t localWeapon = scarlett::abi::GetCurrentPedWeapon(base, ped);
     bool localShooting = scarlett::abi::IsPedShooting(base, ped);
     const bool localHasFirearm = (localWeapon != 0 && localWeapon != 0xA2719263U && localWeapon != 0x5595784FU);
-    const bool freeAim = (localSeat < 0) && scarlett::abi::IsPlayerFreeAiming(base, 0);
+    const bool freeAim = (localSeat < 0) && localHasFirearm && scarlett::abi::IsPlayerFreeAiming(base, 0);
     const bool aimInputHeld = (localSeat < 0) && localHasFirearm &&
                               !g_nametagOverlay.IsInputCaptured() && SampleLocalAimInputHeld();
     bool localAiming = freeAim || aimInputHeld;
@@ -3755,7 +3755,7 @@ DWORD WINAPI WorkerThread(LPVOID) {
         g_d3d12Overlay.Install();
     }
     g_voiceEngine.Start();
-    LogLine(modDir, std::string("ScarlettNet.asi v2.27.0 loaded (Layer 1-5 D3D12=") +
+    LogLine(modDir, std::string("ScarlettNet.asi v2.27.1 loaded (Layer 1-5 D3D12=") +
         (enableD3dHook ? "ON" : "OFF") + " + grcViewport + NUI + libopus 48kHz + SNET2 + AmbientFix)");
     g_scriptHost.TryLoadRuntime(modDir);
     {
@@ -4291,7 +4291,7 @@ DWORD WINAPI WorkerThread(LPVOID) {
     g_remotePeers.SetAmbientBridge(nullptr, nullptr);
     g_remotePeers.SetGameBackend(nullptr);
     g_backend.Shutdown();
-    LogLine(modDir, "ScarlettNet.asi v2.27.0 unloaded cleanly.");
+    LogLine(modDir, "ScarlettNet.asi v2.27.1 unloaded cleanly.");
     return 0;
 }
 

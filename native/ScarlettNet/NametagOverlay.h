@@ -1619,7 +1619,6 @@ private:
         }
 
         if (search.best != ownerHwnd_) {
-            SetWindowLongPtrW(hwnd_, GWLP_HWNDPARENT, reinterpret_cast<LONG_PTR>(search.best));
             ownerHwnd_ = search.best;
         }
 
@@ -1661,6 +1660,12 @@ private:
                 bindsSnap.vkShop);
             std::lock_guard<std::mutex> lock(mu_);
             pendingLogs_.push_back(uiBuf);
+        }
+        if (!ready && !studioReqSnap) {
+            if (IsWindowVisible(hwnd_)) ShowWindow(hwnd_, SW_HIDE);
+            wasBlank_ = true;
+            lastWasTopmost_ = false;
+            return;
         }
         studioModeOverlay_ = studioReqSnap;
         if (ready && charReqSnap > 0) {
@@ -1835,9 +1840,13 @@ private:
         auto logMenuToggle = [&](const char* name, bool nowState, bool& prevState) {
             if (nowState != prevState) {
                 prevState = nowState;
-                char tgBuf[128];
-                std::snprintf(tgBuf, sizeof(tgBuf), "[ui] %s -> %s (d3d12=%d, w=%d, h=%d)",
-                    name, nowState ? "OPEN" : "CLOSED", d3dActive ? 1 : 0, w, h);
+                bool visNow = hwnd_ && IsWindowVisible(hwnd_);
+                bool topNow = hwnd_ && ((GetWindowLongPtrW(hwnd_, GWL_EXSTYLE) & WS_EX_TOPMOST) != 0);
+                char tgBuf[160];
+                std::snprintf(tgBuf, sizeof(tgBuf),
+                    "[ui] %s -> %s (d3d12=%d, rect=%dx%d@(%d,%d), vis=%d, top=%d)",
+                    name, nowState ? "OPEN" : "CLOSED", d3dActive ? 1 : 0, w, h,
+                    origin.x, origin.y, visNow ? 1 : 0, topNow ? 1 : 0);
                 std::lock_guard<std::mutex> lock(mu_);
                 pendingLogs_.push_back(tgBuf);
             }
@@ -1949,6 +1958,7 @@ private:
             }
         }
 
+        bool rectChanged = (origin.x != lastOriginX_ || origin.y != lastOriginY_ || w != lastW_ || h != lastH_);
         if (!IsWindowVisible(hwnd_)) {
             ShowWindow(hwnd_, SW_SHOWNOACTIVATE);
         }
@@ -1961,9 +1971,9 @@ private:
         DWORD ulwErr = ulwOk ? 0 : GetLastError();
         ReleaseDC(nullptr, screenDc);
         if (!nothingToShow) {
-            bool rectChanged = (origin.x != lastOriginX_ || origin.y != lastOriginY_ || w != lastW_ || h != lastH_);
+            bool isTopmostNow = (GetWindowLongPtrW(hwnd_, GWL_EXSTYLE) & WS_EX_TOPMOST) != 0;
             if (gameActive) {
-                if (!lastWasTopmost_ || GetWindow(search.best, GW_HWNDPREV) != hwnd_ || rectChanged) {
+                if (!isTopmostNow || !lastWasTopmost_ || GetWindow(search.best, GW_HWNDPREV) != hwnd_ || rectChanged) {
                     SetWindowPos(hwnd_, HWND_TOPMOST, origin.x, origin.y, w, h, SWP_NOACTIVATE | SWP_SHOWWINDOW);
                     lastWasTopmost_ = true;
                     lastOriginX_ = origin.x;
@@ -1972,7 +1982,7 @@ private:
                     lastH_ = h;
                 }
             } else {
-                if (lastWasTopmost_) {
+                if (isTopmostNow || lastWasTopmost_) {
                     SetWindowPos(hwnd_, HWND_NOTOPMOST, origin.x, origin.y, w, h, SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE);
                     lastWasTopmost_ = false;
                 }
@@ -1988,22 +1998,32 @@ private:
         }
 
         bool logFirst = false;
-        if (!nothingToShow) {
+        bool alreadyLoggedFirst = false;
+        {
             std::lock_guard<std::mutex> lock(mu_);
-            if (!loggedFirstRender_) {
+            alreadyLoggedFirst = loggedFirstRender_;
+            if (!nothingToShow && !loggedFirstRender_) {
                 loggedFirstRender_ = true;
                 logFirst = true;
             }
         }
-        if (logFirst) {
-            char diag[256];
+        bool logRectOrErr = (!nothingToShow && alreadyLoggedFirst && rectChanged) ||
+                            (!ulwOk && (now - lastUlwErrLogMs_ >= 3000ULL));
+        if (logFirst || logRectOrErr) {
+            if (!ulwOk) lastUlwErrLogMs_ = now;
+            bool visAfter = IsWindowVisible(hwnd_) != FALSE;
+            bool topAfter = (GetWindowLongPtrW(hwnd_, GWL_EXSTYLE) & WS_EX_TOPMOST) != 0;
+            char diag[288];
             std::snprintf(
                 diag,
                 sizeof(diag),
-                "NametagOverlay: gameHwnd=0x%p fg=0x%p samePid=%d rect=%dx%d@(%d,%d) tags=%zu toast=%d ulwOk=%d err=%lu",
+                "NametagOverlay: gameHwnd=0x%p fg=0x%p samePid=%d active=%d vis=%d top=%d rect=%dx%d@(%d,%d) tags=%zu toast=%d ulwOk=%d err=%lu",
                 search.best,
                 fg,
                 (fgPid == GetCurrentProcessId()) ? 1 : 0,
+                gameActive ? 1 : 0,
+                visAfter ? 1 : 0,
+                topAfter ? 1 : 0,
                 w,
                 h,
                 origin.x,
@@ -2114,10 +2134,7 @@ private:
 
         if (hwnd_) {
             KillTimer(hwnd_, kTimerId);
-            if (ownerHwnd_) {
-                SetWindowLongPtrW(hwnd_, GWLP_HWNDPARENT, 0);
-                ownerHwnd_ = nullptr;
-            }
+            ownerHwnd_ = nullptr;
             DestroyWindow(hwnd_);
             hwnd_ = nullptr;
         }
@@ -2265,6 +2282,7 @@ private:
     int lastOriginY_ = 0;
     int lastW_ = 0;
     int lastH_ = 0;
+    ULONGLONG lastUlwErrLogMs_ = 0;
     HDC memDc_ = nullptr;
     HBITMAP dib_ = nullptr;
     HGDIOBJ oldDib_ = nullptr;

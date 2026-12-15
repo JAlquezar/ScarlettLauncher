@@ -275,7 +275,8 @@ public:
                     !p.vehicle.IsValid() && !p.vehicleIsShared) {
                     return true;
                 }
-                if (p.weaponHash != 0 && p.weaponHash != p.appliedWeaponHash && p.weaponHash != p.givenWeaponHash) {
+                if (p.weaponHash != 0 && p.weaponHash != 0xA2719263U && p.weaponHash != 0x5595784FU &&
+                    p.weaponHash != p.appliedWeaponHash && p.weaponHash != p.givenWeaponHash) {
                     return true;
                 }
             }
@@ -1169,6 +1170,7 @@ private:
                 if (scarlett::abi::GetCurrentPedWeapon(base, peer.ped) != kUnarmedHash) {
                     scarlett::abi::SetCurrentPedWeapon(base, peer.ped, kUnarmedHash, true);
                 }
+                peer.givenWeaponHash = kUnarmedHash;
                 peer.appliedWeaponHash = kUnarmedHash;
             }
             return;
@@ -1695,6 +1697,19 @@ private:
                     ? curVel.z
                     : (std::max)(-8.0f, (std::min)(8.0f, peer.packetVelZ + errZ * 2.0f));
                 scarlett::abi::SetEntityVelocity(base, peer.ped, outVx, outVy, outVz);
+
+                if (speed2d >= 1.5f && err2d > 1.35f && std::fabs(errZ) <= 1.2f) {
+                    const float alpha = (err2d > 2.2f) ? 0.22f : 0.12f;
+                    float stepX = errX * alpha;
+                    float stepY = errY * alpha;
+                    float stepLen = std::hypot(stepX, stepY);
+                    if (stepLen > 0.28f) {
+                        float scale = 0.28f / stepLen;
+                        stepX *= scale;
+                        stepY *= scale;
+                    }
+                    scarlett::abi::SetEntityCoordsNoOffset(base, peer.ped, cur.x + stepX, cur.y + stepY, cur.z);
+                }
             }
         }
 
