@@ -72,6 +72,7 @@ struct RemotePeer {
     ULONGLONG lastTaskMs = 0;
     ULONGLONG nextRetryMs = 0;
     ULONGLONG lastDiagLogMs = 0;
+    ULONGLONG lastStateLogMs = 0;
     ULONGLONG lastW2sDiagMs = 0;
     int w2sDiagCount = 0;
     bool loggedW2sOk = false;
@@ -119,9 +120,11 @@ struct RemotePeer {
     float lastRenderMs = 0.0f;
     bool hasRender = false;
     bool vehicleNeedsRespawn = false;
+    bool vehicleNeedsSnap = false;
     bool vehModelRejected = false;
     uint64_t vehModelRejectedFor = 0;
     bool appliedInvincible = false;
+    bool loggedPedModelInvalid = false;
 
     // Phase 6+7: Full rotation/velocity, authoritative PvP combat sync, armor & outfit sync.
     float rotPitch = 0.0f;
@@ -144,6 +147,7 @@ struct RemotePeer {
     ULONGLONG lastWeaponGiveMs = 0;
     ULONGLONG nextOutfitApplyMs = 0;
     bool loggedOutfitApply = false;
+    bool loggedOutfitIgnored = false;
     std::deque<uint32_t> pendingOutfitQueue;
     std::unordered_set<uint32_t> appliedOutfitSet;
     float renderPitch = 0.0f;

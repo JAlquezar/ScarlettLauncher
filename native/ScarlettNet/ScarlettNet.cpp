@@ -1716,9 +1716,9 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
             std::lock_guard<std::mutex> lock(g_stateMutex);
             srvName = g_cachedServerName;
         }
-        std::string connectedPrefix = scarlett::i18n::Tr("ScarlettNet v2.27.1 connected", "ScarlettNet v2.27.1 conectado");
+        std::string connectedPrefix = scarlett::i18n::Tr("ScarlettNet v2.27.2 connected", "ScarlettNet v2.27.2 conectado");
         g_nametagOverlay.ShowToast(
-            srvName.empty() ? connectedPrefix : ("ScarlettNet v2.27.1 -> " + srvName),
+            srvName.empty() ? connectedPrefix : ("ScarlettNet v2.27.2 -> " + srvName),
             4500);
         g_nametagOverlay.PushEvent(
             scarlett::ui::EventKind::Info,
@@ -2713,6 +2713,20 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
                     char lookPkt[640];
                     std::snprintf(lookPkt, sizeof(lookPkt), "VEH_LOOK:%s|0x%08x|%s",
                         selfIdCopy.c_str(), localVehNetId, itemsPlus.c_str());
+                    {
+                        char lookTrace[256];
+                        std::snprintf(
+                            lookTrace,
+                            sizeof(lookTrace),
+                            "[veh-look] tx %s netId=0x%08X model=0x%llX items=%zu",
+                            selfIdCopy.c_str(),
+                            localVehNetId,
+                            static_cast<unsigned long long>(vehModel),
+                            lookCount);
+                        scarlett::trace::GlobalSyncTrace().Emit(
+                            "veh_look", "tx", selfIdCopy, vehModel, localVehNetId,
+                            telemetryPos.x, telemetryPos.y, telemetryPos.z, lookTrace);
+                    }
                     std::lock_guard<std::mutex> lock(g_stateMutex);
                     g_outgoingRawUdp.push_back(lookPkt);
                 }
@@ -3063,6 +3077,20 @@ void ProcessTextDatagram(
                 std::string itemsCsv = body.substr(sep + 1);
                 if (!peerId.empty() && peerId != selfId && !itemsCsv.empty()) {
                     g_remotePeers.OnOutfitPacket(peerId, itemsCsv);
+                    size_t itemCount = 1;
+                    for (char ch : itemsCsv) {
+                        if (ch == ',') ++itemCount;
+                    }
+                    char outfitTrace[224];
+                    std::snprintf(
+                        outfitTrace,
+                        sizeof(outfitTrace),
+                        "[outfit] rx_legacy %s items=%zu",
+                        peerId.c_str(),
+                        itemCount);
+                    scarlett::trace::GlobalSyncTrace().Emit(
+                        "peer_outfit", "rx_legacy", peerId, 0ULL, 0U,
+                        0.0f, 0.0f, 0.0f, outfitTrace);
                 }
             }
         } else if (pkt.rfind("VEH_LOOK:", 0) == 0) {
@@ -3089,6 +3117,17 @@ void ProcessTextDatagram(
                         }
                     }
                     g_remotePeers.OnVehicleLookPacket(netId, items);
+                    char lookTrace[224];
+                    std::snprintf(
+                        lookTrace,
+                        sizeof(lookTrace),
+                        "[veh-look] rx %s netId=0x%08X items=%zu",
+                        peerId.c_str(),
+                        netId,
+                        items.size());
+                    scarlett::trace::GlobalSyncTrace().Emit(
+                        "veh_look", "rx", peerId, 0ULL, netId,
+                        0.0f, 0.0f, 0.0f, lookTrace);
                 }
             }
         } else if (pkt.rfind("REVIVE:", 0) == 0) {
@@ -3190,6 +3229,7 @@ void DrainUdpInbox(SOCKET sock, const std::wstring& modDir, const std::string& r
     }
 
     static std::map<std::string, uint32_t> s_lastMvSeq;
+    static std::map<std::string, ULONGLONG> s_lastMvRecvMs;
     char buf[2048];
     for (int i = 0; i < 128; ++i) {
         sockaddr_in from{};
@@ -3208,14 +3248,23 @@ void DrainUdpInbox(SOCKET sock, const std::wstring& modDir, const std::string& r
             }
             if (res.handshakeCompletedNow) {
                 s_lastMvSeq.clear();
+                s_lastMvRecvMs.clear();
                 g_pendingSendAppearance.store(true);
                 LogLine(modDir, "SNET2 encrypted AEAD session established (Ed25519+X25519+ChaCha20-Poly1305)");
             }
             for (const auto& mv : res.movements) {
                 if (mv.playerId.empty() || mv.playerId == selfId) continue;
+                const ULONGLONG nowMv = GetTickCount64();
+                auto itRecv = s_lastMvRecvMs.find(mv.playerId);
+                const bool staleSession = (itRecv == s_lastMvRecvMs.end()) ||
+                    scarlett::abi::ElapsedMs(nowMv, itRecv->second) > 2000ULL;
                 uint32_t& prevSeq = s_lastMvSeq[mv.playerId];
-                if (mv.sequence != 0 && prevSeq != 0 && mv.sequence <= prevSeq && (prevSeq - mv.sequence) < 100u) continue;
+                if (!staleSession && mv.sequence != 0 && prevSeq != 0 &&
+                    mv.sequence <= prevSeq && (prevSeq - mv.sequence) < 100u) {
+                    continue;
+                }
                 prevSeq = mv.sequence;
+                s_lastMvRecvMs[mv.playerId] = nowMv;
                 g_remotePeers.OnSyncPacket(MovementNodeToPeerSample(mv));
             }
             for (const auto& vd : res.vehDamages) {
@@ -3224,6 +3273,17 @@ void DrainUdpInbox(SOCKET sock, const std::wstring& modDir, const std::string& r
             for (const auto& ap : res.appearances) {
                 if (ap.pid.empty() || ap.pid == selfId) continue;
                 g_remotePeers.OnAppearanceNode(ap.pid, ap.pedModel, ap.items);
+                char outfitTrace[224];
+                std::snprintf(
+                    outfitTrace,
+                    sizeof(outfitTrace),
+                    "[outfit] rx_snet2 %s model=0x%llX items=%zu",
+                    ap.pid.c_str(),
+                    static_cast<unsigned long long>(ap.pedModel),
+                    ap.items.size());
+                scarlett::trace::GlobalSyncTrace().Emit(
+                    "peer_outfit", "rx_snet2", ap.pid, ap.pedModel, 0U,
+                    0.0f, 0.0f, 0.0f, outfitTrace);
             }
             for (const auto& ba : res.bucketAssigns) {
                 LogLine(modDir, "SNET2 assigned routing bucket " + std::to_string(ba.bucketId));
@@ -3680,6 +3740,20 @@ DWORD WINAPI UdpSyncThread(LPVOID) {
                         lastAppearanceSentMs = now;
                         lastAppearancePedModel = syncPedModel;
                         lastAppearanceSig = appSig;
+                        {
+                            char appTrace[224];
+                            std::snprintf(
+                                appTrace,
+                                sizeof(appTrace),
+                                "[outfit] tx %s model=0x%llX items=%zu snet2=%d",
+                                cfg.playerId.c_str(),
+                                static_cast<unsigned long long>(syncPedModel),
+                                appItems.size(),
+                                g_snet2.IsConnected() ? 1 : 0);
+                            scarlett::trace::GlobalSyncTrace().Emit(
+                                "peer_outfit", "tx", cfg.playerId, syncPedModel, 0U,
+                                snap.x, snap.y, snap.z, appTrace);
+                        }
                         if (g_snet2.IsConnected()) {
                             g_snet2.SendReliableAppearance(cfg.playerId, syncPedModel, appItems);
                         } else if (!appCsv.empty()) {
@@ -3755,7 +3829,7 @@ DWORD WINAPI WorkerThread(LPVOID) {
         g_d3d12Overlay.Install();
     }
     g_voiceEngine.Start();
-    LogLine(modDir, std::string("ScarlettNet.asi v2.27.1 loaded (Layer 1-5 D3D12=") +
+    LogLine(modDir, std::string("ScarlettNet.asi v2.27.2 loaded (Layer 1-5 D3D12=") +
         (enableD3dHook ? "ON" : "OFF") + " + grcViewport + NUI + libopus 48kHz + SNET2 + AmbientFix)");
     g_scriptHost.TryLoadRuntime(modDir);
     {
@@ -4291,7 +4365,7 @@ DWORD WINAPI WorkerThread(LPVOID) {
     g_remotePeers.SetAmbientBridge(nullptr, nullptr);
     g_remotePeers.SetGameBackend(nullptr);
     g_backend.Shutdown();
-    LogLine(modDir, "ScarlettNet.asi v2.27.1 unloaded cleanly.");
+    LogLine(modDir, "ScarlettNet.asi v2.27.2 unloaded cleanly.");
     return 0;
 }
 

@@ -109,6 +109,7 @@ public static class DiagnosticLogExporter
             {
                 count += TryAddSharedText(zip, Path.Combine(modsDir, "scarlett_net.log"), "mods/scarlett_net.log");
                 count += TryAddSharedText(zip, Path.Combine(modsDir, "scarlett_sync_trace.jsonl"), "mods/scarlett_sync_trace.jsonl");
+                count += TryAddRecentSharedText(zip, Path.Combine(modsDir, "scarlett_sync_trace.prev.jsonl"), "mods/scarlett_sync_trace.prev.jsonl", TimeSpan.FromHours(48));
                 count += TryAddRecentSharedText(zip, Path.Combine(modsDir, "scarlett_sync_trace.jsonl.1"), "mods/scarlett_sync_trace.jsonl.1", TimeSpan.FromHours(48));
                 count += TryAddSharedText(zip, Path.Combine(modsDir, "scarlett_events.jsonl"), "mods/scarlett_events.jsonl");
                 count += TryAddSharedText(zip, Path.Combine(modsDir, "scarlett_known_servers.json"), "mods/scarlett_known_servers.json");

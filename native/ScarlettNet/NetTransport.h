@@ -417,7 +417,9 @@ inline bool ParseSyncPayload(const std::string& payload, scarlett::peers::PeerSy
         out.vehSteer = toFloat(parts[26]);
         out.vehFwdSpeed = toFloat(parts[27]);
         out.vehFlags = static_cast<uint32_t>(std::strtoul(parts[28].c_str(), nullptr, 0));
-        out.hasVehDynamics = true;
+        // Only the driver owns vehicle dynamics; passengers and on-foot peers must not
+        // override the shared vehicle state with stale or zeroed steering/engine flags.
+        out.hasVehDynamics = (out.seat == 0);
     }
     if (parts.size() >= 32 && (out.isAiming || out.isShooting)) {
         out.aimX = toFloat(parts[29]);
@@ -523,11 +525,19 @@ inline bool SelfCheckSyncWire(std::string& detail) {
          decoded.hasRot3 &&
          decoded.hasWireVelocity &&
          decoded.hasVehicleFields &&
-         decoded.hasVehDynamics &&
+         !decoded.hasVehDynamics &&
          decoded.hasAimTarget &&
          std::fabs(decoded.aimX - probe.aimX) < 0.15f &&
          std::fabs(decoded.aimY - probe.aimY) < 0.15f &&
          std::fabs(decoded.aimZ - probe.aimZ) < 0.15f;
+    LocalSnapshot driverProbe = probe;
+    driverProbe.seat = 0;
+    std::string driverPacket = BuildSyncPacket("self-check-driver", "SelfCheck", driverProbe, driverProbe.pedModel);
+    scarlett::peers::PeerSyncSample driverDecoded{};
+    bool driverOk = driverPacket.rfind("SYNC:", 0) == 0 &&
+        ParseSyncPayload(driverPacket.substr(5), driverDecoded) &&
+        driverDecoded.seat == 0 && driverDecoded.hasVehDynamics;
+    ok = ok && driverOk;
     detail = ok ? "SYNC v5 wire self-check OK" : "SYNC v5 wire self-check FAILED";
     return ok;
 }
