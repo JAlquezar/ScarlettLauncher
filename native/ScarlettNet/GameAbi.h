@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <vector>
 
 namespace scarlett::abi {
 
@@ -119,6 +120,13 @@ constexpr uintptr_t kNatSetPedFleeAttr       = 0x04BD8D60ULL; // h, i32, b -> (4
 constexpr uintptr_t kNatSetPedCombatAttr     = 0x03CD7A40ULL; // h, i32, b -> (4 cells)
 constexpr uintptr_t kNatSetPedDiesWhenInjured = 0x04BD8AC0ULL; // h, b -> (3 cells)
 constexpr uintptr_t kNatSetPedCanRagdoll     = 0x04BD83B0ULL; // h, b -> (3 cells)
+constexpr uintptr_t kNatIsPedFleeing          = 0x04BD05E0ULL; // h -> b (2 cells)
+constexpr uintptr_t kNatIsPedHuman             = 0x04BD0A10ULL; // h -> b (2 cells)
+constexpr uintptr_t kNatIsPedRagdoll           = 0x04BD1410ULL; // h -> b (2 cells)
+constexpr uintptr_t kNatIsPedActiveInScenario = 0x0445FAB0ULL; // h, b -> b (3 cells)
+constexpr uintptr_t kNatGetPedScenarioType    = 0x0445F1E0ULL; // h -> u32 (2 cells)
+constexpr uintptr_t kNatTaskStartScenario     = 0x044C85F0ULL; // h + 6 cells ->
+constexpr uintptr_t kNatTaskFleePed            = 0x044C5260ULL; // h, h, i32, u64 ->
 constexpr uintptr_t kNatSetPedMoveRateOverride = 0x04BD6370ULL; // h, f32 -> (3 cells)
 constexpr uintptr_t kNatSetPedDesiredMoveBlendRatio = 0x044C3900ULL; // h, f32 -> (3 cells)
 constexpr uintptr_t kNatAddRelGroup          = 0x04BC66A0ULL; // u32 hash, u32* outHash -> b (2 cells)
@@ -160,6 +168,10 @@ constexpr uintptr_t kNatResetAllPedPropsVis   = 0x03C11BD0ULL; // Ped ->
 constexpr uintptr_t kRvaPedResolve              = 0x0526E340ULL;
 constexpr uintptr_t kRvaPedPoolPtr              = 0x0ABB6918ULL;
 constexpr uintptr_t kRvaOutfitCollectionRequest = 0x027993D0ULL;
+constexpr uintptr_t kRvaOutfitLookup           = 0x02772490ULL;
+constexpr uintptr_t kRvaOutfitLockEnter        = 0x00004B40ULL;
+constexpr uintptr_t kRvaOutfitLockLeave        = 0x04D9DAB0ULL;
+constexpr uintptr_t kOutfitPoolLockAddress      = 0x07895AB8ULL;
 constexpr uintptr_t kRvaLookNewInv              = 0x01AD8D40ULL;
 constexpr uintptr_t kRvaLookAttachPed           = 0x01AD8A60ULL;
 constexpr uintptr_t kRvaLookFillItem            = 0x02772770ULL;
@@ -264,6 +276,8 @@ constexpr uintptr_t kNatApplyVehModItem        = 0x04A7E390ULL; // veh, u32 item
 constexpr uintptr_t kNatRemoveVehModItem       = 0x04A8CF40ULL; // veh, u32 itemHash -> (3 cells, hash 0xBAF45734DD937C4E)
 constexpr uintptr_t kNatGetVehPresetHash       = 0x04A86E10ULL; // veh -> u32 (2 cells, hash 0x987CB4E695EEC1BF)
 constexpr uintptr_t kNatApplyVehPreset         = 0x04A7E950ULL; // veh, u32 preset (3 cells, hash 0x6641A3E95C5A9BCF)
+constexpr uintptr_t kNatAttachVehToTrailer     = 0x04A7F030ULL; // veh, trailer, f32 (5 cells)
+constexpr uintptr_t kNatGetVehTrailerVehicle   = 0x04A87240ULL; // veh, NativeHandle* out (3 cells)
 
 struct RageNativeCallCtx {
     uint64_t* args;
@@ -1680,6 +1694,71 @@ inline void SetPedMoveRateOverride(uintptr_t base, NativeHandle ped, float rate)
     InvokeNative(base, kNatSetPedMoveRateOverride, args, 3, nullptr);
 }
 
+inline bool IsPedFleeing(uintptr_t base, NativeHandle ped) {
+    if (!base || !ped.IsValid()) return false;
+    uint64_t args[2] = {ped.lo, ped.hi};
+    uint64_t ret[4]{};
+    InvokeNative(base, kNatIsPedFleeing, args, 2, ret);
+    return (ret[0] & 0xFFFFFFFFULL) != 0;
+}
+
+inline bool IsPedRagdoll(uintptr_t base, NativeHandle ped) {
+    if (!base || !ped.IsValid()) return false;
+    uint64_t args[2] = {ped.lo, ped.hi};
+    uint64_t ret[4]{};
+    InvokeNative(base, kNatIsPedRagdoll, args, 2, ret);
+    return (ret[0] & 0xFFFFFFFFULL) != 0;
+}
+
+inline bool IsPedHuman(uintptr_t base, NativeHandle ped) {
+    if (!base || !ped.IsValid()) return false;
+    uint64_t args[2] = {ped.lo, ped.hi};
+    uint64_t ret[4]{};
+    InvokeNative(base, kNatIsPedHuman, args, 2, ret);
+    return (ret[0] & 0xFFFFFFFFULL) != 0;
+}
+
+inline bool IsPedActiveInScenario(uintptr_t base, NativeHandle ped, bool inScenario) {
+    if (!base || !ped.IsValid()) return false;
+    uint64_t args[3] = {ped.lo, ped.hi, inScenario ? 1ULL : 0ULL};
+    uint64_t ret[4]{};
+    InvokeNative(base, kNatIsPedActiveInScenario, args, 3, ret);
+    return (ret[0] & 0xFFFFFFFFULL) != 0;
+}
+
+inline uint32_t GetPedScenarioType(uintptr_t base, NativeHandle ped) {
+    if (!base || !ped.IsValid()) return 0;
+    uint64_t args[2] = {ped.lo, ped.hi};
+    uint64_t ret[4]{};
+    InvokeNative(base, kNatGetPedScenarioType, args, 2, ret);
+    return static_cast<uint32_t>(ret[0] & 0xFFFFFFFFULL);
+}
+
+inline void TaskStartScenarioInPlace(uintptr_t base, NativeHandle ped, uint32_t scenario) {
+    if (!base || !ped.IsValid() || scenario == 0) return;
+    uint64_t args[8] = {
+        ped.lo, ped.hi,
+        static_cast<uint64_t>(scenario),
+        static_cast<uint64_t>(static_cast<uint32_t>(-1)),
+        1ULL,
+        0ULL,
+        static_cast<uint64_t>(FloatToU32(-1.0f)),
+        0ULL,
+    };
+    InvokeNative(base, kNatTaskStartScenario, args, 8, nullptr);
+}
+
+inline void TaskFleePed(uintptr_t base, NativeHandle ped, NativeHandle from, int32_t duration = 0, uint64_t flags = 0) {
+    if (!base || !ped.IsValid()) return;
+    uint64_t args[6] = {
+        ped.lo, ped.hi,
+        from.lo, from.hi,
+        static_cast<uint64_t>(static_cast<uint32_t>(duration)),
+        flags,
+    };
+    InvokeNative(base, kNatTaskFleePed, args, 6, nullptr);
+}
+
 inline void SetPedDesiredMoveBlendRatio(uintptr_t base, NativeHandle ped, float ratio) {
     if (!base || !ped.IsValid()) return;
     float r = (ratio == ratio) ? ratio : 1.0f;
@@ -1939,6 +2018,14 @@ inline bool InsertOutfitCollectionItem(uintptr_t base, uint32_t coll, uint32_t i
     return (ret[0] & 0xFFFFFFFFULL) != 0;
 }
 
+inline bool InsertOutfitCollectionItemKey(uintptr_t base, uint32_t coll, uint64_t key) {
+    if (!base || !IsValidOutfitCollection(coll) || key == 0ULL) return false;
+    uint64_t args[2] = {static_cast<uint64_t>(coll), key};
+    uint64_t ret[4]{};
+    InvokeNative(base, kNatInsertOutfitCollItem, args, 2, ret);
+    return (ret[0] & 0xFFFFFFFFULL) != 0;
+}
+
 inline bool ForceApplyOutfitFromCollection(uintptr_t base, uint32_t coll, NativeHandle ped) {
     if (!base || !ped.IsValid() || !IsValidOutfitCollection(coll)) return false;
     uint64_t args[5] = {static_cast<uint64_t>(coll), 0ULL, ped.lo, ped.hi, 0ULL};
@@ -1959,6 +2046,91 @@ inline void ReleaseOutfitCollection(uintptr_t base, uint32_t coll) {
     if (!base || !IsValidOutfitCollection(coll)) return;
     uint64_t args[2] = {static_cast<uint64_t>(coll), 0ULL};
     InvokeNative(base, kNatReleaseOutfitColl, args, 1, nullptr);
+}
+
+inline size_t CaptureOutfitItemsPod(
+    uintptr_t base,
+    NativeHandle ped,
+    uint64_t* outKeys,
+    size_t maxKeys,
+    bool* outCaptured = nullptr) noexcept {
+    if (outCaptured) *outCaptured = false;
+    if (!base || !ped.IsValid() || !outKeys || maxKeys == 0) return 0;
+    uint32_t coll = RequestOutfitCollection(base);
+    if (!IsValidOutfitCollection(coll)) return 0;
+    size_t count = 0;
+    bool captured = false;
+    __try {
+        captured = CopyPedOutfitToCollection(base, ped, coll);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        captured = false;
+    }
+    if (captured) {
+        bool locked = false;
+        __try {
+            auto enter = reinterpret_cast<void(*)(uintptr_t)>(base + kRvaOutfitLockEnter);
+            auto leave = reinterpret_cast<void(*)(uintptr_t)>(base + kRvaOutfitLockLeave);
+            auto lookup = reinterpret_cast<uintptr_t(*)(uint32_t)>(base + kRvaOutfitLookup);
+            enter(base + kOutfitPoolLockAddress);
+            locked = true;
+            uintptr_t entry = lookup(coll);
+            if (entry >= 0x10000ULL) {
+                uint32_t n = *reinterpret_cast<const uint32_t*>(entry + 0x4CULL);
+                uintptr_t ptr = *reinterpret_cast<const uintptr_t*>(entry + 0x50ULL);
+                if (n > 0U && ptr >= 0x10000ULL) {
+                    if (n > 64U) n = 64U;
+                    if (static_cast<size_t>(n) > maxKeys) n = static_cast<uint32_t>(maxKeys);
+                    for (uint32_t i = 0; i < n; ++i) {
+                        uint32_t hash = *reinterpret_cast<const uint32_t*>(ptr + static_cast<uintptr_t>(i) * 8ULL);
+                        uint32_t variant = *reinterpret_cast<const uint32_t*>(ptr + static_cast<uintptr_t>(i) * 8ULL + 4ULL);
+                        if (hash != 0U) outKeys[count++] = static_cast<uint64_t>(hash) | (static_cast<uint64_t>(variant) << 32);
+                    }
+                }
+            }
+            leave(base + kOutfitPoolLockAddress);
+            locked = false;
+        } __except (EXCEPTION_EXECUTE_HANDLER) {
+            if (locked) {
+                auto leave = reinterpret_cast<void(*)(uintptr_t)>(base + kRvaOutfitLockLeave);
+                __try { leave(base + kOutfitPoolLockAddress); } __except (EXCEPTION_EXECUTE_HANDLER) {}
+            }
+            count = 0;
+        }
+    }
+    if (outCaptured) *outCaptured = captured;
+    ReleaseOutfitCollection(base, coll);
+    return count;
+}
+
+inline bool CapturePedOutfitItems(
+    uintptr_t base,
+    NativeHandle ped,
+    std::vector<uint64_t>& outKeys) noexcept {
+    outKeys.clear();
+    uint64_t keys[64]{};
+    bool captured = false;
+    size_t n = CaptureOutfitItemsPod(base, ped, keys, 64, &captured);
+    if (n > 0) {
+        outKeys.reserve(n);
+        for (size_t i = 0; i < n; ++i) outKeys.push_back(keys[i]);
+    }
+    return captured;
+}
+
+inline bool ApplyPedOutfitItems(
+    uintptr_t base,
+    NativeHandle ped,
+    const std::vector<uint64_t>& keys) noexcept {
+    if (!base || !ped.IsValid() || keys.empty()) return false;
+    uint32_t coll = RequestOutfitCollection(base);
+    if (!IsValidOutfitCollection(coll)) return false;
+    for (uint64_t key : keys) {
+        if (key != 0ULL) InsertOutfitCollectionItemKey(base, coll, key);
+    }
+    bool ok = ForceApplyOutfitAndOverridesFromCollection(base, coll, ped);
+    if (!ok) ok = ForceApplyOutfitFromCollection(base, coll, ped);
+    ReleaseOutfitCollection(base, coll);
+    return ok;
 }
 
 inline void SetOutfitDirtLevel(uintptr_t base, NativeHandle ped, float level) {
@@ -3064,7 +3236,7 @@ inline bool ReadVehicleCustomItemsPodSeh(
         uint32_t count = *reinterpret_cast<const uint32_t*>(comp + 0x304ULL);
         uintptr_t arrPtr = *reinterpret_cast<const uintptr_t*>(comp + 0x308ULL);
         if (count == 0U || arrPtr < 0x10000ULL) return true;
-        if (count > 64U) count = 64U;
+        if (count > 200U) count = 200U;
 
         const size_t limit = (count < maxItems) ? static_cast<size_t>(count) : maxItems;
         for (size_t i = 0; i < limit; ++i) {
@@ -3154,6 +3326,39 @@ inline void ApplyVehicleSirenParts(uintptr_t base, NativeHandle veh) noexcept {
     for (uint32_t item : kParts) {
         uint64_t args[3] = {veh.lo, veh.hi, static_cast<uint64_t>(item)};
         InvokeNative(base, kNatApplyVehModItem, args, 3, nullptr);
+    }
+}
+
+inline bool GetVehicleTrailerVehicle(uintptr_t base, NativeHandle veh, NativeHandle& out) noexcept {
+    out = NativeHandle{};
+    if (!base || !veh.IsValid()) return false;
+    alignas(16) NativeHandle result{};
+    uint64_t args[3] = {
+        veh.lo,
+        veh.hi,
+        reinterpret_cast<uint64_t>(&result),
+    };
+    uint64_t ret[4]{};
+    __try {
+        InvokeNative(base, kNatGetVehTrailerVehicle, args, 3, ret);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+    if ((ret[0] & 0xFFFFFFFFULL) == 0ULL) return false;
+    out = result;
+    return out.IsValid();
+}
+
+inline void AttachVehicleToTrailer(uintptr_t base, NativeHandle veh, NativeHandle trailer, float offset = 0.0f) noexcept {
+    if (!base || !veh.IsValid() || !trailer.IsValid()) return;
+    uint64_t args[5] = {
+        veh.lo, veh.hi,
+        trailer.lo, trailer.hi,
+        static_cast<uint64_t>(FloatToU32(offset)),
+    };
+    __try {
+        InvokeNative(base, kNatAttachVehToTrailer, args, 5, nullptr);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
     }
 }
 

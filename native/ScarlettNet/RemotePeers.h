@@ -1646,6 +1646,9 @@ private:
                 } else {
                     scarlett::abi::SetEntityHeading(base, peer.vehicle, peer.targetHeadingRad);
                 }
+                if (std::fabs(fwdSpeed) > 0.25f) {
+                    scarlett::abi::SetVehicleForwardSpeed(base, peer.vehicle, fwdSpeed, false);
+                }
                 scarlett::abi::SetEntityVelocity(base, peer.vehicle, peer.packetVelX, peer.packetVelY, peer.packetVelZ);
                 peer.renderX = targetX;
                 peer.renderY = targetY;
@@ -1682,6 +1685,9 @@ private:
                 float cmdVx = peer.packetVelX + corrX;
                 float cmdVy = peer.packetVelY + corrY;
                 float cmdVz = peer.packetVelZ + corrZ;
+                if (std::fabs(fwdSpeed) > 0.25f) {
+                    scarlett::abi::SetVehicleForwardSpeed(base, peer.vehicle, fwdSpeed, false);
+                }
                 scarlett::abi::SetEntityVelocity(base, peer.vehicle, cmdVx, cmdVy, cmdVz);
 
                 if (maxRotErr < 0.65f) {
@@ -3418,6 +3424,15 @@ private:
     void SyncPeerVehicleLookUnlocked(uintptr_t base, RemotePeer& peer) {
         if (!base || !peer.vehicle.IsValid() || peer.vehNetId == 0) return;
         if (peer.vehicleIsShared && peer.seat != 0) return;
+        auto it = cachedVehCustomByNetId_.find(peer.vehNetId);
+        if (it != cachedVehCustomByNetId_.end() && !it->second.empty()) {
+            uint64_t h = HashCustomItemsList(it->second);
+            if (peer.appliedVehLookHash != h) {
+                scarlett::abi::SyncVehicleCustomItems(base, peer.vehicle, it->second.data(), it->second.size());
+                peer.appliedVehLookHash = h;
+            }
+            return;
+        }
         auto itPreset = cachedVehPresetByNetId_.find(peer.vehNetId);
         if (itPreset != cachedVehPresetByNetId_.end() && itPreset->second != 0) {
             if (peer.appliedVehPreset != itPreset->second) {
@@ -3427,12 +3442,6 @@ private:
             }
             if (peer.appliedVehPreset == itPreset->second) return;
         }
-        auto it = cachedVehCustomByNetId_.find(peer.vehNetId);
-        if (it == cachedVehCustomByNetId_.end() || it->second.empty()) return;
-        uint64_t h = HashCustomItemsList(it->second);
-        if (peer.appliedVehLookHash == h) return;
-        scarlett::abi::SyncVehicleCustomItems(base, peer.vehicle, it->second.data(), it->second.size());
-        peer.appliedVehLookHash = h;
     }
 
     mutable std::mutex mu_;

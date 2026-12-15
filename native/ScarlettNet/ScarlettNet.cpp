@@ -1716,9 +1716,9 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
             std::lock_guard<std::mutex> lock(g_stateMutex);
             srvName = g_cachedServerName;
         }
-        std::string connectedPrefix = scarlett::i18n::Tr("ScarlettNet v2.27.5 connected", "ScarlettNet v2.27.5 conectado");
+        std::string connectedPrefix = scarlett::i18n::Tr("ScarlettNet v2.27.6 connected", "ScarlettNet v2.27.6 conectado");
         g_nametagOverlay.ShowToast(
-            srvName.empty() ? connectedPrefix : ("ScarlettNet v2.27.5 -> " + srvName),
+            srvName.empty() ? connectedPrefix : ("ScarlettNet v2.27.6 -> " + srvName),
             4500);
         g_nametagOverlay.PushEvent(
             scarlett::ui::EventKind::Info,
@@ -2688,9 +2688,9 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
         if (localVehNetId != g_lastSentLookNetId ||
             scarlett::abi::ElapsedMs(now, g_lastVehLookSampleMs) >= 500ULL) {
             g_lastVehLookSampleMs = now;
-            uint32_t lookItems[64]{};
+            uint32_t lookItems[200]{};
             size_t lookCount = 0;
-            if (scarlett::abi::ReadVehicleCustomItemsSeh(base, localVehicle, lookItems, 64, lookCount)) {
+            if (scarlett::abi::ReadVehicleCustomItemsSeh(base, localVehicle, lookItems, 200, lookCount)) {
                 uint32_t lookPreset = 0;
                 scarlett::abi::ReadVehiclePresetSeh(base, localVehicle, lookPreset);
                 uint64_t lookSig = 14695981039346656037ULL;
@@ -2707,14 +2707,14 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
                     g_lastSentLookNetId = localVehNetId;
                     g_lastSentLookSig = lookSig;
                     g_lastVehLookSentMs = now;
-                    std::string itemsPlus = (lookCount == 0) ? "none" : "";
-                    for (size_t i = 0; i < lookCount; ++i) {
-                        if (i > 0) itemsPlus.push_back('+');
-                        char hx[16];
-                        std::snprintf(hx, sizeof(hx), "0x%x", lookItems[i]);
-                        itemsPlus += hx;
+                    std::string itemsPlus;
+                    if (lookCount == 0) {
+                        itemsPlus = "none";
+                    } else {
+                        itemsPlus = "b64:" + scarlett::syncb64::EncodeU32(
+                            std::vector<uint32_t>(lookItems, lookItems + lookCount));
                     }
-                    char lookPkt[1024];
+                    char lookPkt[1400];
                     std::snprintf(lookPkt, sizeof(lookPkt), "VEH_LOOK:%s|0x%08x|%s|%x",
                         selfIdCopy.c_str(), localVehNetId, itemsPlus.c_str(), lookPreset);
                     {
@@ -3114,7 +3114,9 @@ void ProcessTextDatagram(
                     : 0U;
                 if (!peerId.empty() && peerId != selfId && netId != 0) {
                     std::vector<uint32_t> items;
-                    if (!itemsStr.empty() && itemsStr != "none") {
+                    if (itemsStr.rfind("b64:", 0) == 0) {
+                        scarlett::syncb64::DecodeU32(itemsStr.substr(4), items, 200);
+                    } else if (!itemsStr.empty() && itemsStr != "none") {
                         size_t st = 0;
                         while (st <= itemsStr.size()) {
                             size_t sp = itemsStr.find('+', st);
@@ -3841,7 +3843,7 @@ DWORD WINAPI WorkerThread(LPVOID) {
         g_d3d12Overlay.Install();
     }
     g_voiceEngine.Start();
-    LogLine(modDir, std::string("ScarlettNet.asi v2.27.5 loaded (Layer 1-5 D3D12=") +
+    LogLine(modDir, std::string("ScarlettNet.asi v2.27.6 loaded (Layer 1-5 D3D12=") +
         (enableD3dHook ? "ON" : "OFF") + " + grcViewport + NUI + libopus 48kHz + SNET2 + AmbientFix)");
     g_scriptHost.TryLoadRuntime(modDir);
     {
@@ -4377,7 +4379,7 @@ DWORD WINAPI WorkerThread(LPVOID) {
     g_remotePeers.SetAmbientBridge(nullptr, nullptr);
     g_remotePeers.SetGameBackend(nullptr);
     g_backend.Shutdown();
-    LogLine(modDir, "ScarlettNet.asi v2.27.5 unloaded cleanly.");
+    LogLine(modDir, "ScarlettNet.asi v2.27.6 unloaded cleanly.");
     return 0;
 }
 

@@ -4,6 +4,7 @@
 #pragma once
 
 #include "GameAbi.h"
+#include "SyncBase64.h"
 #include "SyncTraceLog.h"
 
 #include <algorithm>
@@ -70,6 +71,8 @@ struct AmbVehSnapshot {
     int32_t bodyHp = 1000;
     uint8_t tyreMask = 0;
     std::vector<uint32_t> customItems;
+    uint32_t trailerAmbId = 0;
+    uint32_t truckAmbId = 0;
     uint32_t seq = 0;
     ULONGLONG rxMs = 0;
 };
@@ -85,9 +88,11 @@ struct AmbPedSnapshot {
     float vy = 0.0f;
     float vz = 0.0f;
     int32_t hp = 200;
-    uint32_t flags = 0; // bit0=dead, bit1=inVehicle, bit2=cop, bit3=shooting
+    uint32_t flags = 0; // bit0=dead, bit1=inVehicle, bit2=cop, bit3=shooting, bit4=fleeing, bit5=ragdoll
     uint32_t vehAmbId = 0;
     int32_t seat = -99; // -1=driver, 0..3=passenger, -99=unknown/on-foot
+    std::vector<uint64_t> outfitItems;
+    uint32_t scenario = 0;
     uint32_t seq = 0;
     ULONGLONG rxMs = 0;
 };
@@ -107,6 +112,7 @@ struct HostTrackedVeh {
     uint64_t model64 = 0;
     ULONGLONG lastSeenMs = 0;
     ULONGLONG lastSampledMs = 0;
+    ULONGLONG lastLookSentMs = 0;
 };
 
 struct HostTrackedPed {
@@ -114,6 +120,11 @@ struct HostTrackedPed {
     scarlett::abi::NativeHandle handle{};
     uint64_t model64 = 0;
     ULONGLONG lastSeenMs = 0;
+    ULONGLONG lastOutfitReadMs = 0;
+    uint64_t outfitHash = 0;
+    ULONGLONG lastScenarioReadMs = 0;
+    uint32_t scenario = 0;
+    uint32_t actionFlags = 0;
 };
 
 struct FollowerVehClone {
@@ -141,6 +152,8 @@ struct FollowerVehClone {
     ULONGLONG lastPresetTryMs = 0;
     bool appliedSirenParts = false;
     ULONGLONG lastSirenPartsMs = 0;
+    uint32_t attachedTrailerId = 0;
+    uint32_t attachedTruckId = 0;
 };
 
 struct FollowerPedClone {
@@ -158,6 +171,12 @@ struct FollowerPedClone {
     ULONGLONG lastDamageProbeMs = 0;
     ULONGLONG smoothRecoveryUntilMs = 0;
     ULONGLONG lastSnapLogMs = 0;
+    uint64_t appliedOutfitHash = 0;
+    ULONGLONG lastOutfitApplyMs = 0;
+    uint64_t outfitAttemptHash = 0;
+    uint8_t outfitAttempts = 0;
+    uint32_t appliedScenario = 0;
+    bool appliedFlee = false;
 };
 
 struct PendingAmbSpawn {
@@ -195,6 +214,8 @@ struct FadingCleanupEntity {
 class AmbientSyncManager {
 public:
     static constexpr size_t kMaxTrackedVehs = 24;
+    static constexpr size_t kMaxDrivenVehs = 16;
+    static constexpr size_t kMaxParkedVehs = 8;
     static constexpr size_t kMaxTrackedPeds = 32;
     static constexpr size_t kMaxOnFootPedReserved = 12;
     static constexpr size_t kMaxFadingVehCleanup = 32;
@@ -356,17 +377,39 @@ public:
             snap.tyreMask = (cols.size() >= 15)
                 ? static_cast<uint8_t>(std::strtoul(cols[14].c_str(), nullptr, 10) & 0xFFu)
                 : 0;
+            auto prevTarget = followerVehTargets_.find(snap.ambId);
+            bool lookProvided = false;
             if (cols.size() >= 16 && !cols[15].empty()) {
-                std::vector<std::string> hToks;
-                SplitChar(cols[15], '+', hToks);
-                for (const std::string& ht : hToks) {
-                    if (ht.empty() || snap.customItems.size() >= 64) continue;
-                    uint32_t hv = static_cast<uint32_t>(std::strtoul(ht.c_str(), nullptr, 16));
-                    if (hv != 0U) snap.customItems.push_back(hv);
+                lookProvided = true;
+                const std::string& lookField = cols[15];
+                if (lookField == "-") {
+                    snap.customItems.clear();
+                } else if (lookField.rfind("b64:", 0) == 0) {
+                    std::vector<uint32_t> decoded;
+                    if (scarlett::syncb64::DecodeU32(lookField.substr(4), decoded, 200)) {
+                        snap.customItems = std::move(decoded);
+                    }
+                } else {
+                    std::vector<std::string> hToks;
+                    SplitChar(lookField, '+', hToks);
+                    for (const std::string& ht : hToks) {
+                        if (ht.empty() || snap.customItems.size() >= 200) continue;
+                        uint32_t hv = static_cast<uint32_t>(std::strtoul(ht.c_str(), nullptr, 16));
+                        if (hv != 0U) snap.customItems.push_back(hv);
+                    }
                 }
+            }
+            if (!lookProvided && prevTarget != followerVehTargets_.end()) {
+                snap.customItems = prevTarget->second.customItems;
             }
             if (cols.size() >= 17 && !cols[16].empty()) {
                 snap.preset = static_cast<uint32_t>(std::strtoul(cols[16].c_str(), nullptr, 16));
+            }
+            if (cols.size() >= 18 && !cols[17].empty()) {
+                snap.trailerAmbId = static_cast<uint32_t>(std::strtoul(cols[17].c_str(), nullptr, 16));
+            }
+            if (cols.size() >= 19 && !cols[18].empty()) {
+                snap.truckAmbId = static_cast<uint32_t>(std::strtoul(cols[18].c_str(), nullptr, 16));
             }
             snap.seq = pktSeq;
             snap.rxMs = nowMs;
@@ -440,6 +483,22 @@ public:
             snap.flags = static_cast<uint32_t>(std::strtoul(cols[10].c_str(), nullptr, 10));
             snap.vehAmbId = static_cast<uint32_t>(std::strtoul(cols[11].c_str(), nullptr, 16));
             snap.seat = (cols.size() >= 13) ? static_cast<int32_t>(std::strtol(cols[12].c_str(), nullptr, 10)) : -99;
+            auto prevTarget = followerPedTargets_.find(snap.ambId);
+            if (cols.size() >= 14 && !cols[13].empty()) {
+                if (cols[13] == "-") {
+                    snap.outfitItems.clear();
+                } else if (cols[13].rfind("b64:", 0) == 0) {
+                    std::vector<uint64_t> decoded;
+                    if (scarlett::syncb64::DecodeU64Pairs(cols[13].substr(4), decoded, 64)) {
+                        snap.outfitItems = std::move(decoded);
+                    }
+                }
+            } else if (prevTarget != followerPedTargets_.end()) {
+                snap.outfitItems = prevTarget->second.outfitItems;
+            }
+            if (cols.size() >= 15 && !cols[14].empty()) {
+                snap.scenario = static_cast<uint32_t>(std::strtoul(cols[14].c_str(), nullptr, 16));
+            }
             snap.seq = pktSeq;
             snap.rxMs = nowMs;
             if (snap.ambId == 0 || snap.model64 == 0 ||
@@ -740,7 +799,7 @@ public:
 
         PollPendingSpawnUnlocked(base, localPed, localVehicle, excludedHandles, nowMs);
         TickFollowerVehiclesFastUnlocked(base, localVehicle, nowMs, selfId, outUdpPackets);
-        TickFollowerPedsFastUnlocked(base, nowMs);
+        TickFollowerPedsFastUnlocked(base, localPed, nowMs);
     }
 
     void SlowTick(
@@ -925,6 +984,10 @@ public:
         loggedFirstAmbVeh_ = false;
         loggedFirstAmbPed_ = false;
         lastHostSirenCount_ = 0;
+        hostSelectedDrivenIds_.clear();
+        hostSelectedParkedIds_.clear();
+        hostSelectedPedIds_.clear();
+        lastHostFollowerCount_ = 0;
         rejVehModels_ = 0;
         rejPedModels_ = 0;
         lastUnseatMs_ = 0;
@@ -966,6 +1029,7 @@ private:
     ULONGLONG lastDiagLogMs_ = 0;
     ULONGLONG lastUnseatMs_ = 0;
     size_t lastHostSirenCount_ = 0;
+    int lastHostFollowerCount_ = 0;
     uint32_t rejVehModels_ = 0;
     uint32_t rejPedModels_ = 0;
     uint32_t nextAmbId_ = 0x1000u;
@@ -987,6 +1051,9 @@ private:
     uint32_t cleanDeletedCount_ = 0;
 
     std::vector<HostTrackedVeh> hostVehs_;
+    std::vector<uint32_t> hostSelectedDrivenIds_;
+    std::vector<uint32_t> hostSelectedParkedIds_;
+    std::vector<uint32_t> hostSelectedPedIds_;
     std::vector<HostTrackedPed> hostPeds_;
     std::vector<ClaimedHostVeh> claimedHostVehs_;
     std::unordered_map<uint32_t, CachedHostVehCustom> hostVehCustomCache_;
@@ -1241,6 +1308,11 @@ private:
             float hdg = 0.0f;
             uint32_t flags = 0;
             uint32_t preset = 0;
+            uint32_t trailerAmbId = 0;
+            uint32_t truckAmbId = 0;
+            bool driven = false;
+            bool isTrailer = false;
+            bool sendLook = false;
             int32_t engHp = 1000;
             int32_t bodyHp = 1000;
             uint8_t tyreMask = 0;
@@ -1248,6 +1320,8 @@ private:
         };
         std::vector<VehCandidate> vehCands;
         vehCands.reserve(64);
+        const bool forceLook = (followerCount_ != lastHostFollowerCount_);
+        lastHostFollowerCount_ = followerCount_;
 
         auto isClaimedHostVeh = [&](const scarlett::abi::NativeHandle& vh, uint64_t mdl, const scarlett::abi::Vec3& vpos) {
             for (const ClaimedHostVeh& ch : claimedHostVehs_) {
@@ -1299,6 +1373,8 @@ private:
             bool sirenOn = scarlett::abi::IsVehicleSirenOn(base, vh);
             bool dead = scarlett::abi::IsEntityDead(base, vh);
             c.flags = (engOn ? 1u : 0u) | (sirenOn ? 2u : 0u) | (drv.IsValid() ? 4u : 0u) | (dead ? 8u : 0u);
+            bool moving = (c.vel.x * c.vel.x + c.vel.y * c.vel.y) > 1.0f;
+            c.driven = sirenOn || drv.IsValid() || moving;
             c.engHp = static_cast<int32_t>(scarlett::abi::GetVehicleEngineHealth(base, vh));
             c.bodyHp = static_cast<int32_t>(scarlett::abi::GetVehicleBodyHealth(base, vh));
             uint8_t tMask = 0;
@@ -1313,9 +1389,9 @@ private:
             auto itCus = hostVehCustomCache_.find(ambId);
             if (itCus == hostVehCustomCache_.end() ||
                 scarlett::abi::ElapsedMs(nowMs, itCus->second.sampledMs) >= 5000ULL) {
-                uint32_t cBuf[64]{};
+                uint32_t cBuf[200]{};
                 size_t cCnt = 0;
-                scarlett::abi::ReadVehicleCustomItemsSeh(base, vh, cBuf, 64, cCnt);
+                scarlett::abi::ReadVehicleCustomItemsSeh(base, vh, cBuf, 200, cCnt);
                 CachedHostVehCustom entry{};
                 entry.sampledMs = nowMs;
                 for (size_t k = 0; k < cCnt; ++k) entry.items.push_back(cBuf[k]);
@@ -1328,6 +1404,19 @@ private:
             uint32_t vehPreset = 0;
             scarlett::abi::ReadVehiclePresetSeh(base, vh, vehPreset);
             c.preset = vehPreset;
+            uint32_t trailerAmbId = 0;
+            scarlett::abi::NativeHandle trailerHandle{};
+            if (scarlett::abi::GetVehicleTrailerVehicle(base, vh, trailerHandle) &&
+                trailerHandle.IsValid() && trailerHandle != localVehicle &&
+                !ContainsHandle(excludedHandles, trailerHandle) &&
+                !IsTrackedFollowerEntityUnlocked(trailerHandle) &&
+                scarlett::abi::DoesEntityExist(base, trailerHandle)) {
+                uint64_t trailerModel = scarlett::abi::GetEntityModel(base, trailerHandle);
+                if (trailerModel != 0) {
+                    trailerAmbId = GetOrAssignHostVehIdUnlocked(trailerHandle, trailerModel, nowMs);
+                }
+            }
+            c.trailerAmbId = trailerAmbId;
             if (customRefreshed && (sirenOn || c.customItems.size() >= 12)) {
                 char customExtra[128];
                 std::snprintf(
@@ -1351,7 +1440,6 @@ private:
                 if (along > 5.0f) distSq *= 0.55f;
                 else if (along < -25.0f) distSq *= 3.5f;
             }
-            bool moving = (c.vel.x * c.vel.x + c.vel.y * c.vel.y) > 1.0f;
             bool hasDrv = drv.IsValid();
             float pdx = c.pos.x - localPos.x;
             float pdy = c.pos.y - localPos.y;
@@ -1361,28 +1449,163 @@ private:
                               : ((hasDrv || moving)
                                      ? (distSq * 0.20f)
                                      : (localDistSq < 3025.0f ? (distSq * 0.90f) : (distSq * 2.0f)));
-            // Keep the previous selection stable. Otherwise a vehicle drops out of the
-            // 24-car window and its copy chases one stale pose until the next round.
+            ULONGLONG lastLookSent = 0;
             for (const HostTrackedVeh& hv : hostVehs_) {
                 if (hv.ambId == ambId) {
-                    if (hv.lastSampledMs != 0 && nowMs >= hv.lastSampledMs &&
-                        (nowMs - hv.lastSampledMs) < 2500ULL) {
-                        c.score *= 0.30f;
-                    }
+                    lastLookSent = hv.lastLookSentMs;
                     break;
                 }
             }
+            c.sendLook = forceLook || customRefreshed ||
+                         lastLookSent == 0 ||
+                         (nowMs >= lastLookSent && (nowMs - lastLookSent) >= 5000ULL);
             vehCands.push_back(std::move(c));
+        }
+
+        // A trailer is a separate vehicle and may sit outside the spatial list that
+        // produced the tractors above. Add it explicitly so the pair travels together.
+        std::vector<VehCandidate> extraTrailers;
+        for (const VehCandidate& truck : vehCands) {
+            if (truck.trailerAmbId == 0) continue;
+            bool present = false;
+            for (const VehCandidate& c : vehCands) {
+                if (c.ambId == truck.trailerAmbId) { present = true; break; }
+            }
+            if (present) continue;
+            const HostTrackedVeh* hv = nullptr;
+            for (const HostTrackedVeh& h : hostVehs_) {
+                if (h.ambId == truck.trailerAmbId) { hv = &h; break; }
+            }
+            if (!hv || !hv->handle.IsValid() || !scarlett::abi::DoesEntityExist(base, hv->handle)) continue;
+            VehCandidate tc{};
+            tc.h = hv->handle;
+            tc.ambId = hv->ambId;
+            tc.model64 = hv->model64;
+            tc.pos = scarlett::abi::GetEntityCoords(base, hv->handle, true);
+            tc.vel = scarlett::abi::GetEntityVelocity(base, hv->handle);
+            tc.rot = scarlett::abi::GetEntityRotation(base, hv->handle, 2);
+            tc.hdg = scarlett::abi::GetEntityHeading(base, hv->handle);
+            scarlett::abi::NativeHandle drv = scarlett::abi::GetPedInVehicleSeat(base, hv->handle, -1);
+            bool engOn = scarlett::abi::GetIsVehicleEngineRunning(base, hv->handle);
+            bool sirenOn = scarlett::abi::IsVehicleSirenOn(base, hv->handle);
+            bool dead = scarlett::abi::IsEntityDead(base, hv->handle);
+            tc.flags = (engOn ? 1u : 0u) | (sirenOn ? 2u : 0u) | (drv.IsValid() ? 4u : 0u) | (dead ? 8u : 0u);
+            tc.engHp = static_cast<int32_t>(scarlett::abi::GetVehicleEngineHealth(base, hv->handle));
+            tc.bodyHp = static_cast<int32_t>(scarlett::abi::GetVehicleBodyHealth(base, hv->handle));
+            tc.driven = true;
+            tc.isTrailer = true;
+            tc.truckAmbId = truck.ambId;
+            float dx = tc.pos.x - vehQueryPos.x;
+            float dy = tc.pos.y - vehQueryPos.y;
+            float dz = tc.pos.z - vehQueryPos.z;
+            tc.score = (dx * dx + dy * dy + dz * dz) * 0.20f;
+            uint32_t cBuf[200]{};
+            size_t cCnt = 0;
+            if (scarlett::abi::ReadVehicleCustomItemsSeh(base, hv->handle, cBuf, 200, cCnt)) {
+                for (size_t k = 0; k < cCnt; ++k) tc.customItems.push_back(cBuf[k]);
+            }
+            scarlett::abi::ReadVehiclePresetSeh(base, hv->handle, tc.preset);
+            ULONGLONG lastLook = 0;
+            for (const HostTrackedVeh& h : hostVehs_) {
+                if (h.ambId == tc.ambId) { lastLook = h.lastLookSentMs; break; }
+            }
+            tc.sendLook = forceLook || lastLook == 0 ||
+                          (nowMs >= lastLook && (nowMs - lastLook) >= 5000ULL);
+            extraTrailers.push_back(std::move(tc));
+        }
+        for (VehCandidate& tc : extraTrailers) vehCands.push_back(std::move(tc));
+
+        for (VehCandidate& truck : vehCands) {
+            if (truck.trailerAmbId == 0) continue;
+            for (VehCandidate& trailer : vehCands) {
+                if (trailer.ambId != truck.trailerAmbId) continue;
+                trailer.truckAmbId = truck.ambId;
+                trailer.isTrailer = true;
+                trailer.driven = true;
+                break;
+            }
         }
 
         std::sort(vehCands.begin(), vehCands.end(), [](const VehCandidate& a, const VehCandidate& b) {
             return a.score < b.score;
         });
-        if (vehCands.size() > kMaxTrackedVehs) vehCands.resize(kMaxTrackedVehs);
+        std::unordered_map<uint32_t, size_t> vehIndexById;
+        vehIndexById.reserve(vehCands.size() * 2 + 1);
+        for (size_t i = 0; i < vehCands.size(); ++i) vehIndexById[vehCands[i].ambId] = i;
+
+        std::vector<uint8_t> vehUsed(vehCands.size(), 0);
+        std::vector<size_t> vehSelected;
+        vehSelected.reserve(kMaxTrackedVehs);
+        size_t selectedDriven = 0;
+        size_t selectedParked = 0;
+        auto selectVeh = [&](size_t idx, bool force) -> bool {
+            if (idx >= vehCands.size() || vehUsed[idx]) return false;
+            bool driven = vehCands[idx].driven;
+            if (!force) {
+                if (driven && selectedDriven >= kMaxDrivenVehs) return false;
+                if (!driven && selectedParked >= kMaxParkedVehs) return false;
+            }
+            vehUsed[idx] = 1;
+            vehSelected.push_back(idx);
+            if (driven) ++selectedDriven;
+            else ++selectedParked;
+            return true;
+        };
+        for (uint32_t id : hostSelectedDrivenIds_) {
+            auto it = vehIndexById.find(id);
+            if (it != vehIndexById.end() && vehCands[it->second].driven) selectVeh(it->second, false);
+        }
+        for (uint32_t id : hostSelectedParkedIds_) {
+            auto it = vehIndexById.find(id);
+            if (it != vehIndexById.end() && !vehCands[it->second].driven) selectVeh(it->second, false);
+        }
+        for (size_t i = 0; i < vehCands.size(); ++i) selectVeh(i, false);
+
+        // A truck and its trailer must travel together. If the trailer missed the
+        // 24-car window, replace the least important selected car with it.
+        for (size_t si = 0; si < vehSelected.size(); ++si) {
+            uint32_t trailerId = vehCands[vehSelected[si]].trailerAmbId;
+            if (trailerId == 0) continue;
+            auto itTrailer = vehIndexById.find(trailerId);
+            if (itTrailer == vehIndexById.end() || vehUsed[itTrailer->second]) continue;
+            if (vehSelected.size() >= kMaxTrackedVehs) {
+                int victimPos = -1;
+                for (int k = static_cast<int>(vehSelected.size()) - 1; k >= 0; --k) {
+                    const VehCandidate& vc = vehCands[vehSelected[k]];
+                    if (vc.isTrailer || vc.trailerAmbId != 0) continue;
+                    if (!vc.driven) { victimPos = k; break; }
+                }
+                if (victimPos < 0) {
+                    for (int k = static_cast<int>(vehSelected.size()) - 1; k >= 0; --k) {
+                        const VehCandidate& vc = vehCands[vehSelected[k]];
+                        if (vc.isTrailer || vc.trailerAmbId != 0) continue;
+                        victimPos = k;
+                        break;
+                    }
+                }
+                if (victimPos < 0) continue;
+                size_t victimIdx = vehSelected[victimPos];
+                vehUsed[victimIdx] = 0;
+                if (vehCands[victimIdx].driven) --selectedDriven;
+                else --selectedParked;
+                vehSelected.erase(vehSelected.begin() + victimPos);
+            }
+            selectVeh(itTrailer->second, true);
+        }
+
+        std::vector<VehCandidate> selectedCandidates;
+        selectedCandidates.reserve(vehSelected.size());
+        for (size_t idx : vehSelected) selectedCandidates.push_back(std::move(vehCands[idx]));
+        vehCands.swap(selectedCandidates);
+        hostSelectedDrivenIds_.clear();
+        hostSelectedParkedIds_.clear();
         for (const VehCandidate& vc : vehCands) {
+            if (vc.driven) hostSelectedDrivenIds_.push_back(vc.ambId);
+            else hostSelectedParkedIds_.push_back(vc.ambId);
             for (HostTrackedVeh& hv : hostVehs_) {
                 if (hv.ambId == vc.ambId) {
                     hv.lastSampledMs = nowMs;
+                    if (vc.sendLook) hv.lastLookSentMs = nowMs;
                     break;
                 }
             }
@@ -1409,18 +1632,26 @@ private:
                 static_cast<unsigned int>(v.tyreMask));
             std::string item(entry);
             item.push_back(',');
-            if (v.preset == 0) {
-                for (size_t k = 0; k < v.customItems.size(); ++k) {
-                    if (k > 0) item.push_back('+');
-                    char hb[16];
-                    std::snprintf(hb, sizeof(hb), "%x", v.customItems[k]);
-                    item.append(hb);
+            if (v.sendLook) {
+                if (v.customItems.empty()) {
+                    item.push_back('-');
+                } else {
+                    item.append("b64:");
+                    item.append(scarlett::syncb64::EncodeU32(v.customItems));
                 }
             }
             item.push_back(',');
             char presetHex[16];
             std::snprintf(presetHex, sizeof(presetHex), "%x", v.preset);
             item.append(presetHex);
+            item.push_back(',');
+            char trailerHex[16];
+            std::snprintf(trailerHex, sizeof(trailerHex), "%x", v.trailerAmbId);
+            item.append(trailerHex);
+            item.push_back(',');
+            char truckHex[16];
+            std::snprintf(truckHex, sizeof(truckHex), "%x", v.truckAmbId);
+            item.append(truckHex);
             vehItemStrings.push_back(std::move(item));
         }
         ++hostSeq_;
@@ -1463,6 +1694,9 @@ private:
             uint32_t flags = 0;
             uint32_t vehAmbId = 0;
             int32_t seat = -99;
+            std::vector<uint64_t> outfitItems;
+            bool sendOutfit = false;
+            uint32_t scenario = 0;
         };
         std::vector<PedCandidate> vehOccPeds;
         std::vector<PedCandidate> onFootPeds;
@@ -1572,19 +1806,100 @@ private:
 
         std::vector<PedCandidate> pedCands;
         pedCands.reserve(kMaxTrackedPeds);
-        size_t takeOnFoot = (std::min)(static_cast<size_t>(kMaxOnFootPedReserved), onFootPeds.size());
-        size_t takeVehOcc = (std::min)(kMaxTrackedPeds - takeOnFoot, vehOccPeds.size());
-        for (size_t i = 0; i < takeOnFoot; ++i) pedCands.push_back(onFootPeds[i]);
-        for (size_t i = 0; i < takeVehOcc; ++i) pedCands.push_back(vehOccPeds[i]);
-        for (size_t i = takeOnFoot; i < onFootPeds.size() && pedCands.size() < kMaxTrackedPeds; ++i) {
-            pedCands.push_back(onFootPeds[i]);
+        std::unordered_set<uint32_t> pedChosen;
+        auto findPedCandidate = [&](uint32_t ambId) -> const PedCandidate* {
+            for (const PedCandidate& p : onFootPeds) if (p.ambId == ambId) return &p;
+            for (const PedCandidate& p : vehOccPeds) if (p.ambId == ambId) return &p;
+            return nullptr;
+        };
+        auto addPedCandidate = [&](const PedCandidate& p) -> bool {
+            if (pedCands.size() >= kMaxTrackedPeds || pedChosen.count(p.ambId) != 0) return false;
+            pedChosen.insert(p.ambId);
+            pedCands.push_back(p);
+            return true;
+        };
+        for (uint32_t id : hostSelectedPedIds_) {
+            const PedCandidate* p = findPedCandidate(id);
+            if (p) addPedCandidate(*p);
         }
-        for (size_t i = takeVehOcc; i < vehOccPeds.size() && pedCands.size() < kMaxTrackedPeds; ++i) {
-            pedCands.push_back(vehOccPeds[i]);
+        size_t onFootCount = 0;
+        for (const PedCandidate& p : pedCands) {
+            if (p.vehAmbId == 0) ++onFootCount;
+        }
+        for (const PedCandidate& p : onFootPeds) {
+            if (onFootCount >= kMaxOnFootPedReserved || pedCands.size() >= kMaxTrackedPeds) break;
+            if (addPedCandidate(p) && p.vehAmbId == 0) ++onFootCount;
+        }
+        for (const PedCandidate& p : vehOccPeds) {
+            if (pedCands.size() >= kMaxTrackedPeds) break;
+            addPedCandidate(p);
+        }
+        for (const PedCandidate& p : onFootPeds) {
+            if (pedCands.size() >= kMaxTrackedPeds) break;
+            addPedCandidate(p);
+        }
+        for (const PedCandidate& p : vehOccPeds) {
+            if (pedCands.size() >= kMaxTrackedPeds) break;
+            addPedCandidate(p);
         }
 
-        for (size_t off = 0; off < pedCands.size(); off += 8) {
-            size_t end = (std::min)(pedCands.size(), off + 8);
+        hostSelectedPedIds_.clear();
+        for (PedCandidate& p : pedCands) {
+            hostSelectedPedIds_.push_back(p.ambId);
+            if ((p.flags & 1u) != 0) continue;
+            HostTrackedPed* hp = nullptr;
+            for (HostTrackedPed& h : hostPeds_) {
+                if (h.ambId == p.ambId) { hp = &h; break; }
+            }
+            if (!hp || !hp->handle.IsValid()) continue;
+            if (!forceLook && hp->lastScenarioReadMs != 0 &&
+                scarlett::abi::ElapsedMs(nowMs, hp->lastScenarioReadMs) < 250ULL) {
+                p.scenario = hp->scenario;
+            } else {
+                hp->lastScenarioReadMs = nowMs;
+                uint32_t scenario = 0;
+                if (p.vehAmbId == 0 && scarlett::abi::IsPedActiveInScenario(base, hp->handle, false)) {
+                    scenario = scarlett::abi::GetPedScenarioType(base, hp->handle);
+                }
+                hp->scenario = scenario;
+                p.scenario = scenario;
+                bool fleeing = scarlett::abi::IsPedFleeing(base, hp->handle);
+                bool ragdoll = scarlett::abi::IsPedRagdoll(base, hp->handle);
+                hp->actionFlags = (fleeing ? 0x10u : 0u) | (ragdoll ? 0x20u : 0u);
+            }
+            p.flags |= hp->actionFlags;
+            if (!forceLook && hp->lastOutfitReadMs != 0 &&
+                scarlett::abi::ElapsedMs(nowMs, hp->lastOutfitReadMs) < 15000ULL) {
+                continue;
+            }
+            hp->lastOutfitReadMs = nowMs;
+            if (!scarlett::abi::IsPedHuman(base, hp->handle)) continue;
+            std::vector<uint64_t> items;
+            if (!scarlett::abi::CapturePedOutfitItems(base, hp->handle, items)) continue;
+            uint64_t outfitHash = HashOutfitItems(items);
+            if (forceLook || outfitHash != hp->outfitHash) {
+                hp->outfitHash = outfitHash;
+                p.outfitItems = std::move(items);
+                p.sendOutfit = true;
+                char outfitBuf[96];
+                std::snprintf(outfitBuf, sizeof(outfitBuf), "items=%zu", p.outfitItems.size());
+                scarlett::trace::GlobalSyncTrace().Emit(
+                    "amb_ped", "outfit_tx", selfId, p.model64, p.ambId,
+                    p.pos.x, p.pos.y, p.pos.z, outfitBuf);
+            }
+        }
+
+        for (size_t off = 0; off < pedCands.size();) {
+            size_t end = off;
+            while (end < pedCands.size() && (end - off) < 8) {
+                if (pedCands[end].sendOutfit) {
+                    if (end > off) break;
+                    ++end;
+                    break;
+                }
+                ++end;
+            }
+            if (end == off) end = off + 1;
             std::string pkt;
             pkt.reserve(1150);
             char hdr[96];
@@ -1607,8 +1922,22 @@ private:
                     p.vehAmbId,
                     p.seat);
                 pkt.append(entry);
+                pkt.push_back(',');
+                if (p.sendOutfit) {
+                    if (p.outfitItems.empty()) {
+                        pkt.push_back('-');
+                    } else {
+                        pkt.append("b64:");
+                        pkt.append(scarlett::syncb64::EncodeU64Pairs(p.outfitItems));
+                    }
+                }
+                pkt.push_back(',');
+                char scenarioHex[16];
+                std::snprintf(scenarioHex, sizeof(scenarioHex), "%x", p.scenario);
+                pkt.append(scenarioHex);
             }
             outUdpPackets.push_back(std::move(pkt));
+            off = end;
         }
     }
 
@@ -1768,6 +2097,15 @@ private:
         return h == 0ULL ? 1ULL : h;
     }
 
+    static uint64_t HashOutfitItems(const std::vector<uint64_t>& items) noexcept {
+        uint64_t h = 0xCBF29CE484222325ULL;
+        for (uint64_t v : items) {
+            h ^= v;
+            h *= 0x100000001B3ULL;
+        }
+        return h == 0ULL ? 1ULL : h;
+    }
+
     bool TryBindFollowerVehicleCloneUnlocked(
         uintptr_t base,
         scarlett::abi::NativeHandle ent,
@@ -1798,16 +2136,15 @@ private:
             scarlett::abi::ResetEntityAlpha(base, ent);
             clone.fadeInComplete = true;
         }
-        bool presetOk = false;
-        if (clone.target.preset != 0) {
-            presetOk = scarlett::abi::ApplyVehiclePreset(base, ent, clone.target.preset);
-            if (presetOk) clone.appliedPreset = clone.target.preset;
-        }
-        if (!presetOk && !clone.target.customItems.empty()) {
+        if (!clone.target.customItems.empty()) {
             scarlett::abi::SyncVehicleCustomItems(
                 base, ent, clone.target.customItems.data(), clone.target.customItems.size());
             clone.appliedCustom = true;
             clone.appliedCustomHash = HashCustomItems(clone.target.customItems);
+        } else if (clone.target.preset != 0) {
+            if (scarlett::abi::ApplyVehiclePreset(base, ent, clone.target.preset)) {
+                clone.appliedPreset = clone.target.preset;
+            }
         }
         followerVehs_[spawn.ambId] = clone;
         ++vehSpawnOk_;
@@ -2395,7 +2732,27 @@ private:
             const bool targetUsable = targetAgeMs < 1500ULL;
             const bool inSmoothRecovery = (nowMs < c.smoothRecoveryUntilMs);
 
-            if (!c.hasRender || (!inSmoothRecovery && targetFresh && distSq > 64.0f)) {
+            if (t.truckAmbId != 0) {
+                auto itTruck = followerVehs_.find(t.truckAmbId);
+                if (itTruck != followerVehs_.end() && itTruck->second.handle.IsValid()) {
+                    if (c.attachedTruckId != t.truckAmbId) {
+                        scarlett::abi::AttachVehicleToTrailer(base, itTruck->second.handle, c.handle, 0.0f);
+                        c.attachedTruckId = t.truckAmbId;
+                        itTruck->second.attachedTrailerId = it->first;
+                    }
+                }
+            } else if (t.trailerAmbId != 0) {
+                auto itTrailer = followerVehs_.find(t.trailerAmbId);
+                if (itTrailer != followerVehs_.end() && itTrailer->second.handle.IsValid()) {
+                    if (c.attachedTrailerId != t.trailerAmbId) {
+                        scarlett::abi::AttachVehicleToTrailer(base, c.handle, itTrailer->second.handle, 0.0f);
+                        c.attachedTrailerId = t.trailerAmbId;
+                        itTrailer->second.attachedTruckId = it->first;
+                    }
+                }
+            }
+
+            if (t.truckAmbId == 0 && (!c.hasRender || (!inSmoothRecovery && targetFresh && distSq > 64.0f))) {
                 if (c.hasRender && scarlett::abi::ElapsedMs(nowMs, c.lastSnapLogMs) >= 1000ULL) {
                     c.lastSnapLogMs = nowMs;
                     char snapBuf[256];
@@ -2417,7 +2774,7 @@ private:
                 scarlett::abi::SetEntityRotation(base, c.handle, t.pitch, t.roll, t.hdg, 2);
                 scarlett::abi::SetEntityVelocity(base, c.handle, t.vx, t.vy, t.vz);
                 c.hasRender = true;
-            } else if (targetUsable) {
+            } else if (t.truckAmbId == 0 && targetUsable) {
                 // Drive remote copies with target velocity plus a bounded pull. Keep
                 // SET_VEHICLE_FORWARD_SPEED out of it: it fights the game's physics.
                 const float pull = 3.0f;
@@ -2460,21 +2817,20 @@ private:
                 }
                 c.appliedTyreMask = t.tyreMask;
             }
-            if (t.preset != 0 && c.appliedPreset != t.preset &&
-                scarlett::abi::ElapsedMs(nowMs, c.lastPresetTryMs) >= 2000ULL) {
-                c.lastPresetTryMs = nowMs;
-                if (scarlett::abi::ApplyVehiclePreset(base, c.handle, t.preset)) {
-                    c.appliedPreset = t.preset;
-                    c.appliedSirenParts = false;
-                }
-            }
-            if ((t.preset == 0 || c.appliedPreset != t.preset) && !t.customItems.empty()) {
+            if (!t.customItems.empty()) {
                 uint64_t ch = HashCustomItems(t.customItems);
                 if (!c.appliedCustom || c.appliedCustomHash != ch) {
                     scarlett::abi::SyncVehicleCustomItems(
                         base, c.handle, t.customItems.data(), t.customItems.size());
                     c.appliedCustom = true;
                     c.appliedCustomHash = ch;
+                    c.appliedSirenParts = false;
+                }
+            } else if (t.preset != 0 && c.appliedPreset != t.preset &&
+                       scarlett::abi::ElapsedMs(nowMs, c.lastPresetTryMs) >= 2000ULL) {
+                c.lastPresetTryMs = nowMs;
+                if (scarlett::abi::ApplyVehiclePreset(base, c.handle, t.preset)) {
+                    c.appliedPreset = t.preset;
                     c.appliedSirenParts = false;
                 }
             }
@@ -2489,7 +2845,7 @@ private:
         }
     }
 
-    void TickFollowerPedsFastUnlocked(uintptr_t base, ULONGLONG nowMs) {
+    void TickFollowerPedsFastUnlocked(uintptr_t base, scarlett::abi::NativeHandle localPed, ULONGLONG nowMs) {
         for (auto it = followerPeds_.begin(); it != followerPeds_.end();) {
             FollowerPedClone& c = it->second;
             if (!c.handle.IsValid() || !scarlett::abi::DoesEntityExist(base, c.handle)) {
@@ -2534,6 +2890,50 @@ private:
                 ++it;
                 continue;
             }
+
+            if (!t.outfitItems.empty() && nowMs >= c.lastOutfitApplyMs) {
+                uint64_t outfitHash = HashOutfitItems(t.outfitItems);
+                if (c.appliedOutfitHash != outfitHash) {
+                    if (c.outfitAttemptHash != outfitHash) {
+                        c.outfitAttemptHash = outfitHash;
+                        c.outfitAttempts = 0;
+                    }
+                    if (c.outfitAttempts < 3) {
+                        c.lastOutfitApplyMs = nowMs + 500ULL;
+                        if (scarlett::abi::ApplyPedOutfitItems(base, c.handle, t.outfitItems)) {
+                            c.appliedOutfitHash = outfitHash;
+                            c.outfitAttempts = 3;
+                            char outfitBuf[96];
+                            std::snprintf(outfitBuf, sizeof(outfitBuf), "items=%zu", t.outfitItems.size());
+                            scarlett::trace::GlobalSyncTrace().Emit(
+                                "amb_ped", "outfit_apply", hostId_, t.model64, it->first,
+                                t.x, t.y, t.z, outfitBuf);
+                        } else {
+                            ++c.outfitAttempts;
+                        }
+                    }
+                }
+            }
+
+            if ((t.flags & 0x10u) != 0 && t.vehAmbId == 0) {
+                if (!c.appliedFlee && localPed.IsValid()) {
+                    scarlett::abi::TaskFleePed(base, c.handle, localPed, 0, 0);
+                    c.appliedFlee = true;
+                }
+                ++it;
+                continue;
+            }
+            c.appliedFlee = false;
+
+            if (t.scenario != 0 && t.vehAmbId == 0) {
+                if (c.appliedScenario != t.scenario) {
+                    scarlett::abi::TaskStartScenarioInPlace(base, c.handle, t.scenario);
+                    c.appliedScenario = t.scenario;
+                }
+                ++it;
+                continue;
+            }
+            c.appliedScenario = 0;
 
             if ((t.flags & 2u) != 0 && t.vehAmbId != 0) {
                 auto itV = followerVehs_.find(t.vehAmbId);
