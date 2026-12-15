@@ -354,7 +354,7 @@ public:
                 std::vector<std::string> hToks;
                 SplitChar(cols[15], '+', hToks);
                 for (const std::string& ht : hToks) {
-                    if (ht.empty() || snap.customItems.size() >= 12) continue;
+                    if (ht.empty() || snap.customItems.size() >= 32) continue;
                     uint32_t hv = static_cast<uint32_t>(std::strtoul(ht.c_str(), nullptr, 16));
                     if (hv != 0U) snap.customItems.push_back(hv);
                 }
@@ -1299,19 +1299,33 @@ private:
             }
             c.tyreMask = tMask;
 
+            bool customRefreshed = false;
             auto itCus = hostVehCustomCache_.find(ambId);
             if (itCus == hostVehCustomCache_.end() ||
                 scarlett::abi::ElapsedMs(nowMs, itCus->second.sampledMs) >= 5000ULL) {
-                uint32_t cBuf[12]{};
+                uint32_t cBuf[32]{};
                 size_t cCnt = 0;
-                scarlett::abi::ReadVehicleCustomItemsSeh(base, vh, cBuf, 12, cCnt);
+                scarlett::abi::ReadVehicleCustomItemsSeh(base, vh, cBuf, 32, cCnt);
                 CachedHostVehCustom entry{};
                 entry.sampledMs = nowMs;
                 for (size_t k = 0; k < cCnt; ++k) entry.items.push_back(cBuf[k]);
                 hostVehCustomCache_[ambId] = entry;
                 c.customItems = std::move(entry.items);
+                customRefreshed = true;
             } else {
                 c.customItems = itCus->second.items;
+            }
+            if (customRefreshed && (sirenOn || c.customItems.size() >= 12)) {
+                char customExtra[128];
+                std::snprintf(
+                    customExtra,
+                    sizeof(customExtra),
+                    "custom=%zu siren=%d",
+                    c.customItems.size(),
+                    sirenOn ? 1 : 0);
+                scarlett::trace::GlobalSyncTrace().Emit(
+                    "amb_veh", "host_sample", selfId, c.model64, ambId,
+                    c.pos.x, c.pos.y, c.pos.z, customExtra);
             }
 
             float dx = c.pos.x - vehQueryPos.x;
@@ -1345,42 +1359,58 @@ private:
             if ((vc.flags & 2u) != 0) ++lastHostSirenCount_;
         }
 
+        std::vector<std::string> vehItemStrings;
+        vehItemStrings.reserve(vehCands.size());
+        for (const VehCandidate& v : vehCands) {
+            char entry[224];
+            std::snprintf(entry, sizeof(entry),
+                "%x,%llx,%.1f,%.1f,%.1f,%.2f,%.1f,%.1f,%.1f,%.2f,%.2f,%u,%d,%d,%u",
+                v.ambId,
+                static_cast<unsigned long long>(v.model64),
+                v.pos.x, v.pos.y, v.pos.z,
+                v.hdg,
+                v.vel.x, v.vel.y, v.vel.z,
+                v.rot.x, v.rot.y,
+                v.flags,
+                v.engHp, v.bodyHp,
+                static_cast<unsigned int>(v.tyreMask));
+            std::string item(entry);
+            if (!v.customItems.empty()) {
+                item.push_back(',');
+                for (size_t k = 0; k < v.customItems.size(); ++k) {
+                    if (k > 0) item.push_back('+');
+                    char hb[16];
+                    std::snprintf(hb, sizeof(hb), "%x", v.customItems[k]);
+                    item.append(hb);
+                }
+            }
+            vehItemStrings.push_back(std::move(item));
+        }
         ++hostSeq_;
-        for (size_t off = 0; off < vehCands.size(); off += 4) {
-            size_t end = (std::min)(vehCands.size(), off + 4);
+        constexpr size_t kMaxAmbVehPacketChars = 1300;
+        size_t off = 0;
+        while (off < vehItemStrings.size()) {
+            size_t end = off;
+            size_t used = 96; // header reserve
+            while (end < vehItemStrings.size() && (end - off) < 4) {
+                size_t add = vehItemStrings[end].size() + (end > off ? 1 : 0);
+                if (end > off && used + add > kMaxAmbVehPacketChars) break;
+                used += add;
+                ++end;
+            }
+            if (end == off) end = off + 1;
             std::string pkt;
-            pkt.reserve(1150);
+            pkt.reserve(used + 32);
             char hdr[96];
             std::snprintf(hdr, sizeof(hdr), "AMB_VEH:%s|%d|%u|%zu|",
                 selfId.c_str(), epoch_, hostSeq_, end - off);
             pkt.append(hdr);
             for (size_t i = off; i < end; ++i) {
-                const VehCandidate& v = vehCands[i];
                 if (i > off) pkt.push_back(';');
-                char entry[224];
-                std::snprintf(entry, sizeof(entry),
-                    "%x,%llx,%.1f,%.1f,%.1f,%.2f,%.1f,%.1f,%.1f,%.2f,%.2f,%u,%d,%d,%u",
-                    v.ambId,
-                    static_cast<unsigned long long>(v.model64),
-                    v.pos.x, v.pos.y, v.pos.z,
-                    v.hdg,
-                    v.vel.x, v.vel.y, v.vel.z,
-                    v.rot.x, v.rot.y,
-                    v.flags,
-                    v.engHp, v.bodyHp,
-                    static_cast<unsigned int>(v.tyreMask));
-                pkt.append(entry);
-                if (!v.customItems.empty()) {
-                    pkt.push_back(',');
-                    for (size_t k = 0; k < v.customItems.size(); ++k) {
-                        if (k > 0) pkt.push_back('+');
-                        char hb[16];
-                        std::snprintf(hb, sizeof(hb), "%x", v.customItems[k]);
-                        pkt.append(hb);
-                    }
-                }
+                pkt.append(vehItemStrings[i]);
             }
             outUdpPackets.push_back(std::move(pkt));
+            off = end;
         }
 
         // First sample occupants of tracked ambient vehicles and nearby on-foot peds,
@@ -2300,8 +2330,9 @@ private:
             }
 
             const AmbVehSnapshot& t = c.target;
+            const ULONGLONG targetAgeMs = scarlett::abi::ElapsedMs(nowMs, t.rxMs);
             float dtRx = (nowMs >= t.rxMs)
-                ? (std::max)(0.0f, (std::min)(0.22f, static_cast<float>(nowMs - t.rxMs) / 1000.0f))
+                ? (std::max)(0.0f, (std::min)(0.75f, static_cast<float>(nowMs - t.rxMs) / 1000.0f))
                 : 0.0f;
             float predX = t.x + t.vx * dtRx;
             float predY = t.y + t.vy * dtRx;
@@ -2312,21 +2343,24 @@ private:
             float errY = predY - actual.y;
             float errZ = predZ - actual.z;
             float distSq = errX * errX + errY * errY + errZ * errZ;
-            const bool targetFresh = scarlett::abi::ElapsedMs(nowMs, t.rxMs) < 300ULL;
+            const bool targetFresh = targetAgeMs < 300ULL;
+            const bool targetUsable = targetAgeMs < 1500ULL;
             const bool inSmoothRecovery = (nowMs < c.smoothRecoveryUntilMs);
 
-            if (!c.hasRender || (!inSmoothRecovery && targetFresh && distSq > 64.0f)) {
+            if (!c.hasRender || (!inSmoothRecovery && targetFresh && distSq > 625.0f)) {
                 if (c.hasRender && scarlett::abi::ElapsedMs(nowMs, c.lastSnapLogMs) >= 1000ULL) {
                     c.lastSnapLogMs = nowMs;
-                    char snapBuf[192];
+                    char snapBuf[256];
                     std::snprintf(
                         snapBuf,
                         sizeof(snapBuf),
-                        "[amb-veh] snap ambId=0x%X dist=%.2fm ageMs=%llu recovery=%d",
+                        "[amb-veh] snap ambId=0x%X dist=%.2fm ageMs=%llu recovery=%d actual=(%.1f,%.1f,%.1f) tvel=(%.1f,%.1f,%.1f)",
                         it->first,
                         std::sqrt(distSq),
                         static_cast<unsigned long long>(scarlett::abi::ElapsedMs(nowMs, t.rxMs)),
-                        inSmoothRecovery ? 1 : 0);
+                        inSmoothRecovery ? 1 : 0,
+                        actual.x, actual.y, actual.z,
+                        t.vx, t.vy, t.vz);
                     scarlett::trace::GlobalSyncTrace().Emit(
                         "amb_veh", "snap", hostId_, t.model64, it->first,
                         t.x, t.y, t.z, snapBuf);
@@ -2335,7 +2369,7 @@ private:
                 scarlett::abi::SetEntityRotation(base, c.handle, t.pitch, t.roll, t.hdg, 2);
                 scarlett::abi::SetEntityVelocity(base, c.handle, t.vx, t.vy, t.vz);
                 c.hasRender = true;
-            } else if (targetFresh) {
+            } else if (targetUsable) {
                 float vx = (std::max)(-55.0f, (std::min)(55.0f, t.vx + errX * 5.5f));
                 float vy = (std::max)(-55.0f, (std::min)(55.0f, t.vy + errY * 5.5f));
                 float vz = (std::max)(-20.0f, (std::min)(20.0f, t.vz + errZ * 5.5f));
