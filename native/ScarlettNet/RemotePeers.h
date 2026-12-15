@@ -1041,6 +1041,8 @@ public:
             peer.gaitTier = 0;
             peer.settleIssued = false;
             peer.idleSinceMs = 0;
+            peer.footFarSinceMs = 0;
+            peer.footFastSinceMs = 0;
             peer.stage = SpawnStage::Active;
             peer.deadSinceMs = 0;
         } else {
@@ -1814,17 +1816,40 @@ private:
         // The block above may have just initialized hasSmoothFoot. Keep the pre-block
         // value so a truly first snapshot still performs its one-time snap.
         const bool firstSnap = !hadSmoothFoot;
-        const bool hardDesync = (err2d > 4.0f) || (std::fabs(errZ) > 1.8f);
+        // A player ped is not teleported for a momentary 4 m gap. That turned the
+        // normal order-answer lag into visible jumps. Keep the hard place only for
+        // a truly impossible gap and let the sustained-gap policy below decide the
+        // ordinary cases (5 m for 1.5 s, 4 m for 0.75 s at speed, 0.6 m for 3 s
+        // standing).
+        const bool hardDesync = (err2d > 8.0f) || (std::fabs(errZ) > 3.0f);
         const bool stalePacket = packetAge >= 220ULL;
         const bool inSmoothRecovery = (nowMs < peer.smoothRecoveryUntilMs) || stalePacket;
         const bool freshPacket = !stalePacket;
-        const bool idleElapsed = (peer.idleSinceMs != 0) && (scarlett::abi::ElapsedMs(nowMs, peer.idleSinceMs) >= 550ULL);
+        const bool fastMoving = speed2d > 3.5f && err2d > 4.0f;
+        const bool farMoving = speed2d >= 0.5f && err2d > 5.0f;
+        if (fastMoving) {
+            if (peer.footFastSinceMs == 0) peer.footFastSinceMs = nowMs;
+        } else {
+            peer.footFastSinceMs = 0;
+        }
+        if (farMoving) {
+            if (peer.footFarSinceMs == 0) peer.footFarSinceMs = nowMs;
+        } else {
+            peer.footFarSinceMs = 0;
+        }
+        const bool fastElapsed = (peer.footFastSinceMs != 0) &&
+            (scarlett::abi::ElapsedMs(nowMs, peer.footFastSinceMs) >= 750ULL);
+        const bool farElapsed = (peer.footFarSinceMs != 0) &&
+            (scarlett::abi::ElapsedMs(nowMs, peer.footFarSinceMs) >= 1500ULL);
+        const bool idleElapsed = (peer.idleSinceMs != 0) && (scarlett::abi::ElapsedMs(nowMs, peer.idleSinceMs) >= 3000ULL);
         const bool idleSnap = freshPacket && !inSmoothRecovery && (speed2d < 0.15f) && idleElapsed &&
-                              !peer.isAiming && !peer.isShooting && (err2d > 0.55f);
+                              !peer.isAiming && !peer.isShooting && (err2d > 0.6f);
+        const bool sustainedSnap = freshPacket && !inSmoothRecovery &&
+                                   (fastElapsed || farElapsed || idleSnap);
 
         const bool taskClear = peer.needsImmediateTaskClear;
         const bool allowHardSnap = !inSmoothRecovery || taskClear;
-        if (firstSnap || taskClear || (allowHardSnap && (hardDesync || idleSnap))) {
+        if (firstSnap || taskClear || (allowHardSnap && (hardDesync || sustainedSnap))) {
             if (firstSnap || taskClear || hardDesync || (!peer.isAiming && !peer.isShooting)) {
                 scarlett::abi::ClearPedTasksImmediately(base, peer.ped);
             }
@@ -1840,11 +1865,15 @@ private:
             peer.settleIssued = false;
             peer.needsImmediateTaskClear = false;
             peer.lastAimTaskMs = 0;
-            if ((firstSnap || taskClear || hardDesync || idleSnap) &&
+            peer.footFarSinceMs = 0;
+            peer.footFastSinceMs = 0;
+            if ((firstSnap || taskClear || hardDesync || sustainedSnap) &&
                 scarlett::abi::ElapsedMs(nowMs, peer.lastRunawayLogMs) >= 2000ULL) {
                 peer.lastRunawayLogMs = nowMs;
                 const char* why = firstSnap ? "firstSnap" :
-                    (taskClear ? "taskClear" : (hardDesync ? "hardDesync" : "idleSnap"));
+                    (taskClear ? "taskClear" :
+                        (hardDesync ? "hardDesync" :
+                            (fastElapsed ? "fastSnap" : (farElapsed ? "farSnap" : "standSnap"))));
                 char snapBuf[256];
                 std::snprintf(snapBuf, sizeof(snapBuf),
                     "[peer-foot] snap %s reason=%s err=%.2fm spd=%.2f ageMs=%llu recovery=%d",
@@ -2827,6 +2856,8 @@ private:
         peer.gaitTier = 0;
         peer.settleIssued = false;
         peer.idleSinceMs = 0;
+        peer.footFarSinceMs = 0;
+        peer.footFastSinceMs = 0;
         peer.needsImmediateTaskClear = false;
         peer.lastRunawayStopMs = 0;
         peer.lastModelChangeMs = nowMs;

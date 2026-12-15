@@ -165,6 +165,8 @@ struct RemotePeer {
     FootTaskMode footTaskMode = FootTaskMode::Idle;
     int gaitTier = 0;
     ULONGLONG idleSinceMs = 0;
+    ULONGLONG footFarSinceMs = 0;
+    ULONGLONG footFastSinceMs = 0;
     ULONGLONG lastAimTaskMs = 0;
     float lastAimX = 0.0f;
     float lastAimY = 0.0f;

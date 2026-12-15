@@ -2120,6 +2120,10 @@ private:
             return false;
         }
         scarlett::abi::SetEntityAsMissionEntity(base, ent, true, true);
+        // Ambient copies are driven by the network velocity. Leave the engine off:
+        // with a seated ambient driver and engine on, the local vehicle physics
+        // fights the streamed velocity and the copy trails its host target.
+        scarlett::abi::SetVehicleEngineOn(base, ent, false, true, false);
         FollowerVehClone clone{};
         clone.target = itT->second;
         clone.handle = ent;
@@ -2789,7 +2793,10 @@ private:
                 scarlett::abi::SetEntityRotation(base, c.handle, nextP, nextR, nextY, 2);
             }
 
-            bool wantEng = (t.flags & 1u) != 0;
+            // Do not enable the engine on ambient follower copies. The host's
+            // engine flag belongs to its local vehicle; here the engine would make
+            // the seated ambient driver apply drag while we chase with velocity.
+            bool wantEng = false;
             bool wantSiren = (t.flags & 2u) != 0;
             if (c.appliedEngineOn != wantEng) {
                 scarlett::abi::SetVehicleEngineOn(base, c.handle, wantEng, true, false);
@@ -2955,6 +2962,7 @@ private:
                         }
                         if (chosenSeat >= -1) {
                             scarlett::abi::SetPedIntoVehicle(base, c.handle, itV->second.handle, chosenSeat);
+                            scarlett::abi::ClearPedTasksImmediately(base, c.handle);
                             c.seatedInVeh = true;
                             c.seatedVehAmbId = t.vehAmbId;
                         }
