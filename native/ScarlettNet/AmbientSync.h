@@ -65,6 +65,7 @@ struct AmbVehSnapshot {
     float pitch = 0.0f;
     float roll = 0.0f;
     uint32_t flags = 0; // bit0=engineOn, bit1=sirenOn, bit2=hasDriver, bit3=dead
+    uint32_t preset = 0; // _GET_VEHICLE_PRESET_HASH: variant, paint and fitted parts
     int32_t engHp = 1000;
     int32_t bodyHp = 1000;
     uint8_t tyreMask = 0;
@@ -135,6 +136,8 @@ struct FollowerVehClone {
     ULONGLONG lastSnapLogMs = 0;
     bool appliedCustom = false;
     uint64_t appliedCustomHash = 0;
+    uint32_t appliedPreset = 0;
+    ULONGLONG lastPresetTryMs = 0;
 };
 
 struct FollowerPedClone {
@@ -188,7 +191,7 @@ struct FadingCleanupEntity {
 
 class AmbientSyncManager {
 public:
-    static constexpr size_t kMaxTrackedVehs = 44;
+    static constexpr size_t kMaxTrackedVehs = 24;
     static constexpr size_t kMaxTrackedPeds = 32;
     static constexpr size_t kMaxOnFootPedReserved = 12;
     static constexpr size_t kMaxFadingVehCleanup = 32;
@@ -358,6 +361,9 @@ public:
                     uint32_t hv = static_cast<uint32_t>(std::strtoul(ht.c_str(), nullptr, 16));
                     if (hv != 0U) snap.customItems.push_back(hv);
                 }
+            }
+            if (cols.size() >= 17 && !cols[16].empty()) {
+                snap.preset = static_cast<uint32_t>(std::strtoul(cols[16].c_str(), nullptr, 16));
             }
             snap.seq = pktSeq;
             snap.rxMs = nowMs;
@@ -1210,12 +1216,12 @@ private:
         float velDirX = (hostSpd > 0.1f) ? (lastLocalVel_.x / hostSpd) : 0.0f;
         float velDirY = (hostSpd > 0.1f) ? (lastLocalVel_.y / hostSpd) : 0.0f;
         scarlett::abi::Vec3 vehQueryPos = localPos;
-        float vehQueryRadius = 170.0f;
+        float vehQueryRadius = 150.0f;
         if (hostSpd > 8.0f) {
             float ahead = (std::min)(90.0f, hostSpd * 2.2f);
             vehQueryPos.x += velDirX * ahead;
             vehQueryPos.y += velDirY * ahead;
-            vehQueryRadius = 230.0f;
+            vehQueryRadius = 200.0f;
         }
 
         scarlett::abi::NativeHandle rawVehs[96]{};
@@ -1231,6 +1237,7 @@ private:
             scarlett::abi::Vec3 rot{};
             float hdg = 0.0f;
             uint32_t flags = 0;
+            uint32_t preset = 0;
             int32_t engHp = 1000;
             int32_t bodyHp = 1000;
             uint8_t tyreMask = 0;
@@ -1315,14 +1322,18 @@ private:
             } else {
                 c.customItems = itCus->second.items;
             }
+            uint32_t vehPreset = 0;
+            scarlett::abi::ReadVehiclePresetSeh(base, vh, vehPreset);
+            c.preset = vehPreset;
             if (customRefreshed && (sirenOn || c.customItems.size() >= 12)) {
                 char customExtra[128];
                 std::snprintf(
                     customExtra,
                     sizeof(customExtra),
-                    "custom=%zu siren=%d",
+                    "custom=%zu siren=%d preset=0x%X",
                     c.customItems.size(),
-                    sirenOn ? 1 : 0);
+                    sirenOn ? 1 : 0,
+                    c.preset);
                 scarlett::trace::GlobalSyncTrace().Emit(
                     "amb_veh", "host_sample", selfId, c.model64, ambId,
                     c.pos.x, c.pos.y, c.pos.z, customExtra);
@@ -1375,8 +1386,8 @@ private:
                 v.engHp, v.bodyHp,
                 static_cast<unsigned int>(v.tyreMask));
             std::string item(entry);
-            if (!v.customItems.empty()) {
-                item.push_back(',');
+            item.push_back(',');
+            if (v.preset == 0) {
                 for (size_t k = 0; k < v.customItems.size(); ++k) {
                     if (k > 0) item.push_back('+');
                     char hb[16];
@@ -1384,6 +1395,10 @@ private:
                     item.append(hb);
                 }
             }
+            item.push_back(',');
+            char presetHex[16];
+            std::snprintf(presetHex, sizeof(presetHex), "%x", v.preset);
+            item.append(presetHex);
             vehItemStrings.push_back(std::move(item));
         }
         ++hostSeq_;
@@ -1761,7 +1776,12 @@ private:
             scarlett::abi::ResetEntityAlpha(base, ent);
             clone.fadeInComplete = true;
         }
-        if (!clone.target.customItems.empty()) {
+        bool presetOk = false;
+        if (clone.target.preset != 0) {
+            presetOk = scarlett::abi::ApplyVehiclePreset(base, ent, clone.target.preset);
+            if (presetOk) clone.appliedPreset = clone.target.preset;
+        }
+        if (!presetOk && !clone.target.customItems.empty()) {
             scarlett::abi::SyncVehicleCustomItems(
                 base, ent, clone.target.customItems.data(), clone.target.customItems.size());
             clone.appliedCustom = true;
@@ -1770,8 +1790,14 @@ private:
         followerVehs_[spawn.ambId] = clone;
         ++vehSpawnOk_;
         vehModelReqSince_.erase(spawn.ambId);
-        std::string extra = "custom=" + std::to_string(clone.target.customItems.size()) +
-                            " siren=" + std::to_string((clone.target.flags & 2u) ? 1 : 0);
+        char extra[96];
+        std::snprintf(
+            extra,
+            sizeof(extra),
+            "custom=%zu siren=%d preset=0x%X",
+            clone.target.customItems.size(),
+            (clone.target.flags & 2u) ? 1 : 0,
+            clone.appliedPreset);
         scarlett::trace::GlobalSyncTrace().Emit(
             "amb_veh", traceEv, hostId_, spawn.model64, spawn.ambId,
             itT->second.x, itT->second.y, itT->second.z, extra);
@@ -2347,7 +2373,7 @@ private:
             const bool targetUsable = targetAgeMs < 1500ULL;
             const bool inSmoothRecovery = (nowMs < c.smoothRecoveryUntilMs);
 
-            if (!c.hasRender || (!inSmoothRecovery && targetFresh && distSq > 625.0f)) {
+            if (!c.hasRender || (!inSmoothRecovery && targetFresh && distSq > 64.0f)) {
                 if (c.hasRender && scarlett::abi::ElapsedMs(nowMs, c.lastSnapLogMs) >= 1000ULL) {
                     c.lastSnapLogMs = nowMs;
                     char snapBuf[256];
@@ -2370,14 +2396,14 @@ private:
                 scarlett::abi::SetEntityVelocity(base, c.handle, t.vx, t.vy, t.vz);
                 c.hasRender = true;
             } else if (targetUsable) {
-                float vx = (std::max)(-55.0f, (std::min)(55.0f, t.vx + errX * 5.5f));
-                float vy = (std::max)(-55.0f, (std::min)(55.0f, t.vy + errY * 5.5f));
-                float vz = (std::max)(-20.0f, (std::min)(20.0f, t.vz + errZ * 5.5f));
+                // VI-MP / ReVIved drive remote copies with target velocity plus a bounded
+                // pull. Setting SET_VEHICLE_FORWARD_SPEED on top of this fights the game's
+                // physics and leaves the copy permanently behind its target.
+                const float pull = 3.0f;
+                float vx = t.vx + (std::max)(-12.0f, (std::min)(12.0f, errX * pull));
+                float vy = t.vy + (std::max)(-12.0f, (std::min)(12.0f, errY * pull));
+                float vz = t.vz + (std::max)(-6.0f, (std::min)(6.0f, errZ * pull));
                 scarlett::abi::SetEntityVelocity(base, c.handle, vx, vy, vz);
-                float fwd = -std::sin(t.hdg) * vx + std::cos(t.hdg) * vy;
-                if (std::fabs(fwd) > 0.35f) {
-                    scarlett::abi::SetVehicleForwardSpeed(base, c.handle, fwd, false);
-                }
                 scarlett::abi::Vec3 curRot = scarlett::abi::GetEntityRotation(base, c.handle, 2);
                 float nextP = WrapRad(curRot.x + WrapRad(t.pitch - curRot.x) * 0.35f);
                 float nextR = WrapRad(curRot.y + WrapRad(t.roll - curRot.y) * 0.35f);
@@ -2413,7 +2439,14 @@ private:
                 }
                 c.appliedTyreMask = t.tyreMask;
             }
-            if (!t.customItems.empty()) {
+            if (t.preset != 0 && c.appliedPreset != t.preset &&
+                scarlett::abi::ElapsedMs(nowMs, c.lastPresetTryMs) >= 2000ULL) {
+                c.lastPresetTryMs = nowMs;
+                if (scarlett::abi::ApplyVehiclePreset(base, c.handle, t.preset)) {
+                    c.appliedPreset = t.preset;
+                }
+            }
+            if ((t.preset == 0 || c.appliedPreset != t.preset) && !t.customItems.empty()) {
                 uint64_t ch = HashCustomItems(t.customItems);
                 if (!c.appliedCustom || c.appliedCustomHash != ch) {
                     scarlett::abi::SyncVehicleCustomItems(

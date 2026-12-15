@@ -900,17 +900,22 @@ public:
         UpdateCachedOutfitUnlocked(peerId, pedModel64, items);
     }
 
-    void OnVehicleLookPacket(uint32_t vehNetId, const std::vector<uint32_t>& items) {
+    void OnVehicleLookPacket(uint32_t vehNetId, const std::vector<uint32_t>& items, uint32_t preset = 0) {
         if (vehNetId == 0) return;
         std::lock_guard<std::mutex> lock(mu_);
         auto itOld = cachedVehCustomByNetId_.find(vehNetId);
-        if (itOld != cachedVehCustomByNetId_.end() && itOld->second == items) {
+        auto itPresetOld = cachedVehPresetByNetId_.find(vehNetId);
+        const bool sameItems = itOld != cachedVehCustomByNetId_.end() && itOld->second == items;
+        const bool samePreset = itPresetOld != cachedVehPresetByNetId_.end() && itPresetOld->second == preset;
+        if (sameItems && samePreset) {
             return;
         }
         cachedVehCustomByNetId_[vehNetId] = items;
+        cachedVehPresetByNetId_[vehNetId] = preset;
         for (auto& kv : peers_) {
             if (kv.second.vehNetId == vehNetId) {
                 kv.second.appliedVehLookHash = 0;
+                kv.second.appliedVehPreset = 0;
             }
         }
     }
@@ -1807,9 +1812,9 @@ private:
         const bool stalePacket = packetAge >= 220ULL;
         const bool inSmoothRecovery = (nowMs < peer.smoothRecoveryUntilMs) || stalePacket;
         const bool freshPacket = !stalePacket;
-        const bool idleElapsed = (peer.idleSinceMs != 0) && (scarlett::abi::ElapsedMs(nowMs, peer.idleSinceMs) >= 350ULL);
-        const bool idleSnap = freshPacket && !inSmoothRecovery && (speed2d < 0.18f) && idleElapsed &&
-                              ((!peer.isAiming && !peer.isShooting && err2d > 0.40f) || err2d > 0.90f);
+        const bool idleElapsed = (peer.idleSinceMs != 0) && (scarlett::abi::ElapsedMs(nowMs, peer.idleSinceMs) >= 550ULL);
+        const bool idleSnap = freshPacket && !inSmoothRecovery && (speed2d < 0.15f) && idleElapsed &&
+                              !peer.isAiming && !peer.isShooting && (err2d > 0.55f);
 
         const bool taskClear = peer.needsImmediateTaskClear;
         const bool allowHardSnap = !inSmoothRecovery || taskClear;
@@ -1848,32 +1853,19 @@ private:
             peer.smoothFootX = cur.x;
             peer.smoothFootY = cur.y;
             peer.smoothFootZ = cur.z;
-            // Closed-loop proportional velocity assist from > 0.22 m during motion so native
-            // gait speed mismatches stay within ~0.15-0.45 m without snapping.
-            if (speed2d >= 0.18f && err2d > 0.22f) {
+            // VI-MP's follow.h tested per-frame velocity/position correction and found it
+            // breaks the gait (the copy slides without legs). Keep only the gentle assist
+            // used by v2.5.4 and never call SetEntityCoordsNoOffset during motion.
+            if (speed2d >= 0.18f && err2d > 0.65f) {
                 scarlett::abi::Vec3 curVel = scarlett::abi::GetEntityVelocity(base, peer.ped);
-                const float kP = (err2d > 1.4f) ? 4.8f : 3.4f;
-                float tgtVx = (std::max)(-11.5f, (std::min)(11.5f, peer.packetVelX + errX * kP));
-                float tgtVy = (std::max)(-11.5f, (std::min)(11.5f, peer.packetVelY + errY * kP));
-                float outVx = curVel.x * 0.35f + tgtVx * 0.65f;
-                float outVy = curVel.y * 0.35f + tgtVy * 0.65f;
+                float tgtVx = (std::max)(-9.5f, (std::min)(9.5f, peer.packetVelX + errX * 1.8f));
+                float tgtVy = (std::max)(-9.5f, (std::min)(9.5f, peer.packetVelY + errY * 1.8f));
+                float outVx = curVel.x * 0.55f + tgtVx * 0.45f;
+                float outVy = curVel.y * 0.55f + tgtVy * 0.45f;
                 float outVz = (std::fabs(errZ) < 1.5f)
                     ? curVel.z
                     : (std::max)(-8.0f, (std::min)(8.0f, peer.packetVelZ + errZ * 2.0f));
                 scarlett::abi::SetEntityVelocity(base, peer.ped, outVx, outVy, outVz);
-
-                if (speed2d >= 1.5f && err2d > 1.35f && std::fabs(errZ) <= 1.2f) {
-                    const float alpha = (err2d > 2.2f) ? 0.22f : 0.12f;
-                    float stepX = errX * alpha;
-                    float stepY = errY * alpha;
-                    float stepLen = std::hypot(stepX, stepY);
-                    if (stepLen > 0.28f) {
-                        float scale = 0.28f / stepLen;
-                        stepX *= scale;
-                        stepY *= scale;
-                    }
-                    scarlett::abi::SetEntityCoordsNoOffset(base, peer.ped, cur.x + stepX, cur.y + stepY, cur.z);
-                }
             }
         }
 
@@ -3176,7 +3168,7 @@ private:
         const bool holdAim = armed &&
                              (wantAim || wantShoot ||
                               (peer.lastAimActiveMs != 0 &&
-                               scarlett::abi::ElapsedMs(nowMs, peer.lastAimActiveMs) < 150ULL));
+                               scarlett::abi::ElapsedMs(nowMs, peer.lastAimActiveMs) < 280ULL));
 
         auto logFirstAimOnce = [&](int modeId) {
             if (!peer.loggedFirstAim) {
@@ -3217,11 +3209,11 @@ private:
             peer.lastAimActiveMs = 0;
         }
 
-        if (holdAim && speed2d >= 0.22f) {
+        if (holdAim && speed2d >= 0.25f) {
             float dirX = peer.packetVelX / speed2d;
             float dirY = peer.packetVelY / speed2d;
             float dot = dirX * peer.lastGaitDirX + dirY * peer.lastGaitDirY;
-            float leadDist = (std::max)(0.9f, (std::min)(3.0f, speed2d * 0.55f));
+            float leadDist = (std::max)(2.5f, (std::min)(8.0f, speed2d * 2.0f));
             scarlett::abi::Vec3 goal{
                 peer.targetX + dirX * leadDist,
                 peer.targetY + dirY * leadDist,
@@ -3229,9 +3221,9 @@ private:
                 0.0f};
             float blend = (speed2d > 2.4f) ? 2.0f : 1.0f;
             if (peer.footTaskMode != FootTaskMode::AimMove ||
-                scarlett::abi::ElapsedMs(nowMs, peer.lastGaitTaskMs) >= 200ULL ||
-                dot < 0.94f ||
-                aimShift > 0.85f) {
+                scarlett::abi::ElapsedMs(nowMs, peer.lastGaitTaskMs) >= 550ULL ||
+                dot < 0.90f ||
+                aimShift > 3.5f) {
                 scarlett::abi::TaskGoToCoordWhileAimingAtCoord(
                     base, peer.ped, goal, aimPt, blend, wantShoot, 0x5D60E4E0U);
                 peer.footTaskMode = FootTaskMode::AimMove;
@@ -3248,7 +3240,7 @@ private:
         } else if (holdAim) {
             if (wantShoot) {
                 if (peer.footTaskMode != FootTaskMode::ShootStand ||
-                    scarlett::abi::ElapsedMs(nowMs, peer.lastAimTaskMs) >= 180ULL) {
+                    scarlett::abi::ElapsedMs(nowMs, peer.lastAimTaskMs) >= 260ULL) {
                     scarlett::abi::TaskForceShootAtCoord(base, peer.ped, aimPt, 350, 0x5D60E4E0U, true);
                     peer.footTaskMode = FootTaskMode::ShootStand;
                     peer.lastAimTaskMs = nowMs;
@@ -3260,11 +3252,8 @@ private:
                     logFirstAimOnce(static_cast<int>(FootTaskMode::ShootStand));
                 }
             } else if (peer.footTaskMode != FootTaskMode::AimStand ||
-                       scarlett::abi::ElapsedMs(nowMs, peer.lastAimTaskMs) >= 450ULL ||
-                       (aimShift > 0.30f && scarlett::abi::ElapsedMs(nowMs, peer.lastAimTaskMs) >= 100ULL)) {
-                if (peer.footTaskMode == FootTaskMode::Move || peer.footTaskMode == FootTaskMode::AimMove) {
-                    scarlett::abi::ClearPedTasks(base, peer.ped, false);
-                }
+                       scarlett::abi::ElapsedMs(nowMs, peer.lastAimTaskMs) >= 900ULL ||
+                       (aimShift > 0.75f && scarlett::abi::ElapsedMs(nowMs, peer.lastAimTaskMs) >= 220ULL)) {
                 scarlett::abi::TaskAimGunAtCoord(base, peer.ped, aimPt, 0, 0ULL);
                 peer.footTaskMode = FootTaskMode::AimStand;
                 peer.lastAimTaskMs = nowMs;
@@ -3275,7 +3264,7 @@ private:
                 peer.settleIssued = false;
                 logFirstAimOnce(static_cast<int>(FootTaskMode::AimStand));
             }
-        } else if (speed2d >= 0.18f) {
+        } else if (speed2d >= 0.22f) {
             int newTier = 1;
             if (peer.isSprinting || speed2d >= (peer.gaitTier == 3 ? 4.25f : 4.60f)) {
                 newTier = 3;
@@ -3286,17 +3275,17 @@ private:
             float dirX = peer.packetVelX / speed2d;
             float dirY = peer.packetVelY / speed2d;
             float dot = dirX * peer.lastGaitDirX + dirY * peer.lastGaitDirY;
-            float leadDist = (std::max)(0.85f, (std::min)(2.6f, speed2d * 0.48f));
+            float leadDist = (std::max)(1.8f, (std::min)(6.5f, speed2d * 1.4f));
             if (peer.footTaskMode != FootTaskMode::Move ||
                 newTier != peer.gaitTier ||
-                scarlett::abi::ElapsedMs(nowMs, peer.lastGaitTaskMs) >= 180ULL ||
-                dot < 0.95f) {
+                scarlett::abi::ElapsedMs(nowMs, peer.lastGaitTaskMs) >= 450ULL ||
+                dot < 0.92f) {
                 scarlett::abi::TaskGoStraightToCoord(
                     base, peer.ped,
                     peer.targetX + dirX * leadDist,
                     peer.targetY + dirY * leadDist,
                     peer.targetZ,
-                    blend, 500, peer.targetHeadingRad, false);
+                    blend, 1200, peer.targetHeadingRad, false);
                 peer.footTaskMode = FootTaskMode::Move;
                 peer.gaitTier = newTier;
                 peer.lastGaitTaskMs = nowMs;
@@ -3306,18 +3295,18 @@ private:
                 peer.settleIssued = false;
             }
         } else if (peer.footTaskMode != FootTaskMode::Idle) {
-            if (err2d > 0.30f && err2d <= 1.2f && !peer.settleIssued) {
+            if (err2d > 0.35f && err2d <= 1.8f && !peer.settleIssued) {
                 scarlett::abi::TaskGoStraightToCoord(
                     base, peer.ped,
                     peer.targetX, peer.targetY, peer.targetZ,
-                    1.0f, 300, peer.targetHeadingRad, true);
+                    1.0f, 450, peer.targetHeadingRad, true);
                 peer.settleIssued = true;
                 peer.lastGaitTaskMs = nowMs;
-            } else if (err2d <= 0.30f ||
-                       (peer.settleIssued && scarlett::abi::ElapsedMs(nowMs, peer.lastGaitTaskMs) >= 280ULL) ||
-                       (!peer.settleIssued && scarlett::abi::ElapsedMs(nowMs, peer.lastPacketMs) >= 120ULL)) {
+            } else if (err2d <= 0.35f ||
+                       (peer.settleIssued && scarlett::abi::ElapsedMs(nowMs, peer.lastGaitTaskMs) >= 450ULL) ||
+                       (!peer.settleIssued && scarlett::abi::ElapsedMs(nowMs, peer.lastPacketMs) >= 150ULL)) {
                 scarlett::abi::Vec3 curVel = scarlett::abi::GetEntityVelocity(base, peer.ped);
-                if (std::hypot(curVel.x, curVel.y) > 0.5f) {
+                if (std::hypot(curVel.x, curVel.y) > 0.6f) {
                     scarlett::abi::ClearPedTasksImmediately(base, peer.ped);
                 } else {
                     scarlett::abi::ClearPedTasks(base, peer.ped, false);
@@ -3420,6 +3409,15 @@ private:
     void SyncPeerVehicleLookUnlocked(uintptr_t base, RemotePeer& peer) {
         if (!base || !peer.vehicle.IsValid() || peer.vehNetId == 0) return;
         if (peer.vehicleIsShared && peer.seat != 0) return;
+        auto itPreset = cachedVehPresetByNetId_.find(peer.vehNetId);
+        if (itPreset != cachedVehPresetByNetId_.end() && itPreset->second != 0) {
+            if (peer.appliedVehPreset != itPreset->second) {
+                if (scarlett::abi::ApplyVehiclePreset(base, peer.vehicle, itPreset->second)) {
+                    peer.appliedVehPreset = itPreset->second;
+                }
+            }
+            if (peer.appliedVehPreset == itPreset->second) return;
+        }
         auto it = cachedVehCustomByNetId_.find(peer.vehNetId);
         if (it == cachedVehCustomByNetId_.end() || it->second.empty()) return;
         uint64_t h = HashCustomItemsList(it->second);
@@ -3436,6 +3434,7 @@ private:
     std::map<std::string, RemotePeer> peers_;
     std::unordered_map<std::string, std::vector<uint32_t>> cachedOutfits_;
     std::unordered_map<uint32_t, std::vector<uint32_t>> cachedVehCustomByNetId_;
+    std::unordered_map<uint32_t, uint32_t> cachedVehPresetByNetId_;
     std::vector<std::string> pendingLogs_;
     std::vector<PeerEvent> pendingEvents_;
     std::vector<PeerHitOut> pendingHits_;

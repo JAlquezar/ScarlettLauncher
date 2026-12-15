@@ -261,6 +261,7 @@ constexpr uintptr_t kRvaGetVehCustomComp       = 0x04E68150ULL; // u32 entityId 
 constexpr uintptr_t kNatApplyVehModItem        = 0x04A7E390ULL; // veh, u32 itemHash -> (3 cells, hash 0xF8D9720AB9633C40)
 constexpr uintptr_t kNatRemoveVehModItem       = 0x04A8CF40ULL; // veh, u32 itemHash -> (3 cells, hash 0xBAF45734DD937C4E)
 constexpr uintptr_t kNatGetVehPresetHash       = 0x04A86E10ULL; // veh -> u32 (2 cells, hash 0x987CB4E695EEC1BF)
+constexpr uintptr_t kNatApplyVehPreset         = 0x04A7E950ULL; // veh, u32 preset (3 cells, hash 0x6641A3E95C5A9BCF)
 
 struct RageNativeCallCtx {
     uint64_t* args;
@@ -2999,6 +3000,19 @@ inline bool VerifyVehCustomPrologues(uintptr_t base) noexcept {
     return ok;
 }
 
+inline bool VerifyVehPresetPrologue(uintptr_t base) noexcept {
+    static std::atomic<int> s_ready{0};
+    int cur = s_ready.load(std::memory_order_acquire);
+    if (cur != 0) return cur > 0;
+    if (!base) return false;
+    static constexpr uint8_t kVehStubSig[] = {
+        0x56, 0x57, 0x48, 0x83, 0xEC, 0x38, 0x83, 0x79, 0x10, 0x00, 0x48, 0x89
+    };
+    const bool ok = MatchesPrologue(base, kNatApplyVehPreset, kVehStubSig, sizeof(kVehStubSig));
+    s_ready.store(ok ? 1 : -1, std::memory_order_release);
+    return ok;
+}
+
 inline bool ReadVehicleCustomItemsPodSeh(
     uintptr_t base,
     NativeHandle veh,
@@ -3060,6 +3074,46 @@ inline bool ApplyVehicleCustomItem(uintptr_t base, NativeHandle veh, uint32_t it
     uint64_t args[3] = {veh.lo, veh.hi, static_cast<uint64_t>(itemHash)};
     InvokeNative(base, kNatApplyVehModItem, args, 3, nullptr);
     return true;
+}
+
+inline bool ReadVehiclePresetSeh(uintptr_t base, NativeHandle veh, uint32_t& outPreset) noexcept {
+    outPreset = 0;
+    if (!base || !veh.IsValid()) return false;
+    if (!VerifyVehCustomPrologues(base) || !DoesEntityExist(base, veh)) return false;
+    alignas(16) NativeHandle copy = veh;
+    __try {
+        auto fnResolve = reinterpret_cast<uintptr_t(*)(const NativeHandle*)>(base + kRvaVehicleResolve);
+        uintptr_t cveh = fnResolve(&copy);
+        if (cveh < 0x10000ULL) return false;
+        uint32_t entityId = *reinterpret_cast<const uint32_t*>(cveh + 0x9CULL);
+        if (entityId == 0U) return false;
+        auto fnGetComp = reinterpret_cast<uintptr_t(*)(uint32_t)>(base + kRvaGetVehCustomComp);
+        uintptr_t comp = fnGetComp(entityId);
+        if (comp < 0x10000ULL) return false;
+        outPreset = *reinterpret_cast<const uint32_t*>(comp + 0x2E4ULL);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        outPreset = 0;
+        return false;
+    }
+}
+
+inline bool ApplyVehiclePreset(
+    uintptr_t base,
+    NativeHandle veh,
+    uint32_t preset) noexcept {
+    if (!base || !veh.IsValid() || preset == 0U) return false;
+    if (!VerifyVehCustomPrologues(base) || !VerifyVehPresetPrologue(base)) return false;
+    if (!DoesEntityExist(base, veh)) return false;
+    uint64_t args[3] = {
+        veh.lo, veh.hi, static_cast<uint64_t>(preset)
+    };
+    __try {
+        InvokeNative(base, kNatApplyVehPreset, args, 3, nullptr);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
 }
 
 inline bool RemoveVehicleCustomItem(uintptr_t base, NativeHandle veh, uint32_t itemHash) noexcept {
