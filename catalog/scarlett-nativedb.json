@@ -1290,6 +1290,27 @@
       "rva": "0x044BC860",
       "cells": 0,
       "prologueHash": "0xD64F7177C304EB9B"
+    },
+    {
+      "hash": "0xF8D9720AB9633C40",
+      "name": "VEHICLE::_APPLY_VEHICLE_MOD_ITEM",
+      "rva": "0x04A7E390",
+      "cells": 3,
+      "prologueHash": "0x4F1CE1777766AD4B"
+    },
+    {
+      "hash": "0xBAF45734DD937C4E",
+      "name": "VEHICLE::_REMOVE_VEHICLE_MOD_ITEM",
+      "rva": "0x04A8CF40",
+      "cells": 3,
+      "prologueHash": "0x4F1CE1777766AD4B"
+    },
+    {
+      "hash": "0x987CB4E695EEC1BF",
+      "name": "VEHICLE::_GET_VEHICLE_PRESET_HASH",
+      "rva": "0x04A86E10",
+      "cells": 2,
+      "prologueHash": "0x4F1CE1777766AD4B"
     }
   ]
 }

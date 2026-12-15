@@ -210,6 +210,11 @@ struct RemotePeer {
     bool needsImmediateTaskClear = false;
     ULONGLONG lastRunawayStopMs = 0;
     ULONGLONG lastRunawayLogMs = 0;
+
+    // v2.27.0: GC-aware spawn state tracking + vehicle look sync.
+    uint8_t pedSpawnPeakState = 0;
+    uint8_t vehSpawnPeakState = 0;
+    uint64_t appliedVehLookHash = 0;
 };
 
 struct PeerSyncSample {

@@ -190,6 +190,17 @@ std::atomic<bool> g_pendingOpenStudio{false};
 std::atomic<bool> g_pendingStudioIsInitial{false};
 std::atomic<bool> g_pendingSaveAppearancePost{false};
 std::atomic<bool> g_pendingBroadcastOutfit{false};
+std::atomic<bool> g_pendingSendAppearance{false};
+
+inline std::vector<uint32_t> BuildOutfitItemsUnlocked(const LocalAppearanceState& app) {
+    std::vector<uint32_t> out;
+    for (const auto& kv : app.catItems) {
+        if (kv.second == 0) continue;
+        out.push_back(kv.second);
+        if (out.size() >= 24) break;
+    }
+    return out;
+}
 std::atomic<bool> g_pedCatalogReady{false};
 size_t g_pedScanCursor = 0;
 std::vector<scarlett::ui::VerifiedPedEntry> g_pedScanVerified;
@@ -273,6 +284,8 @@ uint64_t g_lastLocalVehHi = 0;
 int32_t g_lastLocalRawSeat = scarlett::abi::kNativeNoSeat;
 std::atomic<bool> g_localIsDriver{false};
 std::atomic<bool> g_localDrivingFast{false};
+std::atomic<bool> g_localCombatFast{false};
+std::atomic<bool> g_localMovingOnFoot{false};
 scarlett::abi::NativeHandle g_lastGodPed{};
 ULONGLONG g_lastLocalFireMs = 0;
 ULONGLONG g_prevVehSampleMs = 0;
@@ -298,6 +311,10 @@ uint8_t g_lastSentWinMask = 0;
 uint32_t g_lastSentDeformSum = 0;
 uint32_t g_lastSentDmgNetId = 0;
 std::vector<scarlett::net::VehicleDamageNode> g_outgoingSnet2VehDmg;
+ULONGLONG g_lastVehLookSampleMs = 0;
+ULONGLONG g_lastVehLookSentMs = 0;
+uint32_t g_lastSentLookNetId = 0;
+uint64_t g_lastSentLookSig = 0;
 
 struct ScarlettXInputGamepad {
     uint16_t wButtons;
@@ -1484,6 +1501,26 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
         }
     }
 
+    if (g_gameplayReady.load() && g_ambientSync.HasActiveSpawnTask()) {
+        scarlett::abi::NativeHandle pollPed = scarlett::abi::GetLocalPlayerPed(base);
+        if (pollPed.IsValid()) {
+            scarlett::abi::NativeHandle pollVeh{};
+            if (scarlett::abi::IsPedInAnyVehicle(base, pollPed)) {
+                pollVeh = scarlett::abi::GetVehiclePedIsIn(base, pollPed);
+            }
+            std::vector<scarlett::abi::NativeHandle> pollExcl;
+            g_remotePeers.CollectActiveEntityHandles(pollExcl);
+            pollExcl.insert(pollExcl.end(), g_spawnedVehicles.begin(), g_spawnedVehicles.end());
+            if (g_originalProtagonistPed.IsValid()) pollExcl.push_back(g_originalProtagonistPed);
+            for (const auto& tp : g_morphedTempPeds) {
+                if (tp.IsValid()) pollExcl.push_back(tp);
+            }
+            scarlett::abi::NativeHandle partnerPoll = scarlett::abi::GetPartnerPed(base);
+            if (partnerPoll.IsValid()) pollExcl.push_back(partnerPoll);
+            g_ambientSync.PollPendingSpawnsOnly(base, pollPed, pollVeh, now, pollExcl);
+        }
+    }
+
     // Enforce gameplay input lock & anti-pause on every script tick (before 50ms throttle)
     // so overlays never trigger game inputs/phone and Esc/P/Start cannot freeze online play.
     if (g_gameplayReady.load()) {
@@ -1576,6 +1613,8 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
             for (const auto& tp : g_morphedTempPeds) {
                 if (tp.IsValid()) fastExcluded.push_back(tp);
             }
+            scarlett::abi::NativeHandle partnerFast = scarlett::abi::GetPartnerPed(base);
+            if (partnerFast.IsValid()) fastExcluded.push_back(partnerFast);
             std::vector<std::string> fastAmbUdp;
             g_ambientSync.FastTick(base, fastPed, fastVeh, now, fastSelfId, fastAmbUdp, fastExcluded);
             if (!fastAmbUdp.empty()) {
@@ -1677,9 +1716,9 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
             std::lock_guard<std::mutex> lock(g_stateMutex);
             srvName = g_cachedServerName;
         }
-        std::string connectedPrefix = scarlett::i18n::Tr("ScarlettNet v2.26.4 connected", "ScarlettNet v2.26.4 conectado");
+        std::string connectedPrefix = scarlett::i18n::Tr("ScarlettNet v2.27.0 connected", "ScarlettNet v2.27.0 conectado");
         g_nametagOverlay.ShowToast(
-            srvName.empty() ? connectedPrefix : ("ScarlettNet v2.26.4 -> " + srvName),
+            srvName.empty() ? connectedPrefix : ("ScarlettNet v2.27.0 -> " + srvName),
             4500);
         g_nametagOverlay.PushEvent(
             scarlett::ui::EventKind::Info,
@@ -1971,10 +2010,9 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
     bool localShooting = scarlett::abi::IsPedShooting(base, ped);
     const bool localHasFirearm = (localWeapon != 0 && localWeapon != 0xA2719263U && localWeapon != 0x5595784FU);
     const bool freeAim = (localSeat < 0) && scarlett::abi::IsPlayerFreeAiming(base, 0);
-    const bool targetAny = (localSeat < 0) && scarlett::abi::IsPlayerTargettingAnything(base, 0);
     const bool aimInputHeld = (localSeat < 0) && localHasFirearm &&
                               !g_nametagOverlay.IsInputCaptured() && SampleLocalAimInputHeld();
-    bool localAiming = freeAim || targetAny || aimInputHeld;
+    bool localAiming = freeAim || aimInputHeld;
     static bool s_loggedFirstLocalAim = false;
     bool emitFirstAimLog = false;
     char aimBuf[160]{};
@@ -1982,8 +2020,8 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
         s_loggedFirstLocalAim = true;
         emitFirstAimLog = true;
         std::snprintf(aimBuf, sizeof(aimBuf),
-            "First local aim detected (freeAim=%d, targetAny=%d, inputHeld=%d, weapon=0x%08X)",
-            freeAim ? 1 : 0, targetAny ? 1 : 0, aimInputHeld ? 1 : 0, localWeapon);
+            "First local aim detected (freeAim=%d, inputHeld=%d, weapon=0x%08X)",
+            freeAim ? 1 : 0, aimInputHeld ? 1 : 0, localWeapon);
     }
     float localSpeed2d = std::hypot(velocity.x, velocity.y);
     bool localSprinting = (localSeat < 0) && (localSpeed2d >= 4.6f);
@@ -2133,6 +2171,7 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
             scarlett::abi::SetOutfitDirtLevel(base, ped, rDirt);
             scarlett::abi::SetOutfitWetnessLevel(base, ped, rWet);
             g_pendingBroadcastOutfit.store(true);
+            g_pendingSendAppearance.store(true);
         }
     }
 
@@ -2172,6 +2211,7 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
                         g_pendingMorph = PendingPlayerMorph{};
                     }
                 }
+                g_pendingSendAppearance.store(true);
                 g_nametagOverlay.ShowToast(
                     (act.intParam == 1)
                         ? scarlett::i18n::Tr("Selected Lucia Caminos", "Seleccionada Lucia Caminos")
@@ -2322,6 +2362,7 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
                 if (ok && itemHash != 0) {
                     std::lock_guard<std::mutex> lock(g_stateMutex);
                     g_localAppearance.catItems[act.intParam] = itemHash;
+                    g_pendingSendAppearance.store(true);
                     if (!g_localPlayerId.empty() && !g_studioActiveAtomic.load()) {
                         std::string csv = BuildOutfitCsvUnlocked(g_localAppearance);
                         if (!csv.empty()) g_outgoingRawUdp.push_back("OUTFIT:" + g_localPlayerId + "|" + csv);
@@ -2424,6 +2465,7 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
                 }
                 g_pendingSaveAppearancePost.store(true);
                 g_pendingBroadcastOutfit.store(true);
+                g_pendingSendAppearance.store(true);
                 g_nametagOverlay.ShowToast(
                     scarlett::i18n::Tr("Appearance saved to server!", "\xC2\xA1" "Apariencia guardada en el servidor!"), 3500);
                 break;
@@ -2642,6 +2684,42 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
         }
     }
 
+    if (localVehicle.IsValid() && localSeat == 0 && localVehNetId != 0 && !selfIdCopy.empty()) {
+        if (localVehNetId != g_lastSentLookNetId ||
+            scarlett::abi::ElapsedMs(now, g_lastVehLookSampleMs) >= 500ULL) {
+            g_lastVehLookSampleMs = now;
+            uint32_t lookItems[32]{};
+            size_t lookCount = 0;
+            if (scarlett::abi::ReadVehicleCustomItemsSeh(base, localVehicle, lookItems, 32, lookCount)) {
+                uint64_t lookSig = 14695981039346656037ULL;
+                lookSig ^= static_cast<uint64_t>(lookCount);
+                lookSig *= 1099511628211ULL;
+                for (size_t i = 0; i < lookCount; ++i) {
+                    lookSig ^= static_cast<uint64_t>(lookItems[i]);
+                    lookSig *= 1099511628211ULL;
+                }
+                if (localVehNetId != g_lastSentLookNetId || lookSig != g_lastSentLookSig ||
+                    scarlett::abi::ElapsedMs(now, g_lastVehLookSentMs) >= 4000ULL) {
+                    g_lastSentLookNetId = localVehNetId;
+                    g_lastSentLookSig = lookSig;
+                    g_lastVehLookSentMs = now;
+                    std::string itemsPlus = (lookCount == 0) ? "none" : "";
+                    for (size_t i = 0; i < lookCount; ++i) {
+                        if (i > 0) itemsPlus.push_back('+');
+                        char hx[16];
+                        std::snprintf(hx, sizeof(hx), "0x%x", lookItems[i]);
+                        itemsPlus += hx;
+                    }
+                    char lookPkt[640];
+                    std::snprintf(lookPkt, sizeof(lookPkt), "VEH_LOOK:%s|0x%08x|%s",
+                        selfIdCopy.c_str(), localVehNetId, itemsPlus.c_str());
+                    std::lock_guard<std::mutex> lock(g_stateMutex);
+                    g_outgoingRawUdp.push_back(lookPkt);
+                }
+            }
+        }
+    }
+
     std::vector<scarlett::peers::PeerHitOut> outgoingHits;
     g_remotePeers.DrainOutgoingHits(outgoingHits);
     if (!outgoingHits.empty() && !selfIdCopy.empty()) {
@@ -2811,6 +2889,10 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
     g_localIsDriver.store(localSeat == 0, std::memory_order_relaxed);
     g_localDrivingFast.store(
         localSeat == 0 && (velocity.x * velocity.x + velocity.y * velocity.y) > 1.0f,
+        std::memory_order_relaxed);
+    g_localCombatFast.store(localAiming || localShooting, std::memory_order_relaxed);
+    g_localMovingOnFoot.store(
+        localSeat < 0 && (velocity.x * velocity.x + velocity.y * velocity.y) > 0.20f,
         std::memory_order_relaxed);
 
     std::lock_guard<std::mutex> lock(g_stateMutex);
@@ -2983,6 +3065,32 @@ void ProcessTextDatagram(
                     g_remotePeers.OnOutfitPacket(peerId, itemsCsv);
                 }
             }
+        } else if (pkt.rfind("VEH_LOOK:", 0) == 0) {
+            std::string body = pkt.substr(9);
+            size_t p1 = body.find('|');
+            size_t p2 = (p1 != std::string::npos) ? body.find('|', p1 + 1) : std::string::npos;
+            if (p1 != std::string::npos && p2 != std::string::npos) {
+                std::string peerId = body.substr(0, p1);
+                uint32_t netId = static_cast<uint32_t>(std::strtoul(body.substr(p1 + 1, p2 - p1 - 1).c_str(), nullptr, 0));
+                std::string itemsStr = body.substr(p2 + 1);
+                if (!peerId.empty() && peerId != selfId && netId != 0) {
+                    std::vector<uint32_t> items;
+                    if (!itemsStr.empty() && itemsStr != "none") {
+                        size_t st = 0;
+                        while (st <= itemsStr.size()) {
+                            size_t sp = itemsStr.find('+', st);
+                            std::string tok = (sp == std::string::npos) ? itemsStr.substr(st) : itemsStr.substr(st, sp - st);
+                            if (!tok.empty()) {
+                                uint32_t h = static_cast<uint32_t>(std::strtoul(tok.c_str(), nullptr, 0));
+                                if (h != 0) items.push_back(h);
+                            }
+                            if (sp == std::string::npos) break;
+                            st = sp + 1;
+                        }
+                    }
+                    g_remotePeers.OnVehicleLookPacket(netId, items);
+                }
+            }
         } else if (pkt.rfind("REVIVE:", 0) == 0) {
             std::string body = pkt.substr(7);
             size_t sep = body.find('|');
@@ -3100,6 +3208,7 @@ void DrainUdpInbox(SOCKET sock, const std::wstring& modDir, const std::string& r
             }
             if (res.handshakeCompletedNow) {
                 s_lastMvSeq.clear();
+                g_pendingSendAppearance.store(true);
                 LogLine(modDir, "SNET2 encrypted AEAD session established (Ed25519+X25519+ChaCha20-Poly1305)");
             }
             for (const auto& mv : res.movements) {
@@ -3113,15 +3222,8 @@ void DrainUdpInbox(SOCKET sock, const std::wstring& modDir, const std::string& r
                 g_remotePeers.OnVehicleDamagePacket("snet2", vd.vehNetId, vd.engHp, vd.bodyHp, vd.tyreMask, vd.doorMask, vd.winMask, vd.deformZones, "snet2");
             }
             for (const auto& ap : res.appearances) {
-                if (ap.pid.empty() || ap.pid == selfId || ap.items.empty()) continue;
-                std::string csv;
-                for (size_t k = 0; k < ap.items.size(); ++k) {
-                    if (k > 0) csv.push_back(',');
-                    char hx[20];
-                    std::snprintf(hx, sizeof(hx), "0x%x", ap.items[k]);
-                    csv += hx;
-                }
-                g_remotePeers.OnOutfitPacket(ap.pid, csv);
+                if (ap.pid.empty() || ap.pid == selfId) continue;
+                g_remotePeers.OnAppearanceNode(ap.pid, ap.pedModel, ap.items);
             }
             for (const auto& ba : res.bucketAssigns) {
                 LogLine(modDir, "SNET2 assigned routing bucket " + std::to_string(ba.bucketId));
@@ -3365,6 +3467,9 @@ DWORD WINAPI UdpSyncThread(LPVOID) {
 
     ULONGLONG lastHelloMs = 0;
     ULONGLONG lastSyncSendMs = 0;
+    ULONGLONG lastAppearanceSentMs = 0;
+    uint64_t lastAppearancePedModel = 0;
+    uint64_t lastAppearanceSig = 0;
     while (g_running.load()) {
         if (!g_sessionActive.load() || !g_hasUdpCfg.load()) {
             Sleep(50);
@@ -3485,7 +3590,10 @@ DWORD WINAPI UdpSyncThread(LPVOID) {
             }
         }
 
-        ULONGLONG syncInterval = g_localDrivingFast.load(std::memory_order_relaxed) ? 22ULL : 30ULL;
+        ULONGLONG syncInterval =
+            (g_localDrivingFast.load(std::memory_order_relaxed) || g_localCombatFast.load(std::memory_order_relaxed))
+                ? 20ULL
+                : (g_localMovingOnFoot.load(std::memory_order_relaxed) ? 25ULL : 35ULL);
         if (now - lastSyncSendMs >= syncInterval) {
             lastSyncSendMs = now;
             LocalSnapshot snap{};
@@ -3501,15 +3609,17 @@ DWORD WINAPI UdpSyncThread(LPVOID) {
                     if (ch == '|' || ch == '\r' || ch == '\n') ch = '_';
                 }
                 if (safeName.size() > 32) safeName.resize(32);
-                if (chosenModelStr.empty()) {
-                    chosenModelStr = cfg.characterModel;
-                }
                 uint64_t syncPedModel = snap.pedModel;
-                std::string chosenLow = ToLowerCopy(TrimCopy(chosenModelStr));
-                if (!chosenLow.empty() && chosenLow != "auto") {
-                    uint64_t parsed = ResolveModelHash64(chosenModelStr);
-                    if (parsed != 0) {
-                        syncPedModel = parsed;
+                if (syncPedModel == 0) {
+                    if (chosenModelStr.empty()) {
+                        chosenModelStr = cfg.characterModel;
+                    }
+                    std::string chosenLow = ToLowerCopy(TrimCopy(chosenModelStr));
+                    if (!chosenLow.empty() && chosenLow != "auto") {
+                        uint64_t parsed = ResolveModelHash64(chosenModelStr);
+                        if (parsed != 0) {
+                            syncPedModel = parsed;
+                        }
                     }
                 }
                 if (g_snet2.IsConnected()) {
@@ -3547,6 +3657,35 @@ DWORD WINAPI UdpSyncThread(LPVOID) {
                     SendRawUdpBytes(udpSock, cfg.relayAddress, encMv.data(), encMv.size());
                 } else {
                     SendUdpPacket(udpSock, cfg.relayAddress, g_snet2, BuildSyncPacket(cfg.playerId, safeName, snap, syncPedModel));
+                }
+                {
+                    std::vector<uint32_t> appItems;
+                    std::string appCsv;
+                    {
+                        std::lock_guard<std::mutex> lock(g_stateMutex);
+                        appItems = BuildOutfitItemsUnlocked(g_localAppearance);
+                        appCsv = BuildOutfitCsvUnlocked(g_localAppearance);
+                    }
+                    uint64_t appSig = syncPedModel;
+                    for (uint32_t ih : appItems) {
+                        appSig ^= static_cast<uint64_t>(ih);
+                        appSig *= 1099511628211ULL;
+                    }
+                    const bool wantAppSend =
+                        g_pendingSendAppearance.exchange(false) ||
+                        (syncPedModel != 0 && syncPedModel != lastAppearancePedModel) ||
+                        (appSig != lastAppearanceSig) ||
+                        (now - lastAppearanceSentMs >= 15000ULL);
+                    if (wantAppSend && !cfg.playerId.empty() && (syncPedModel != 0 || !appItems.empty())) {
+                        lastAppearanceSentMs = now;
+                        lastAppearancePedModel = syncPedModel;
+                        lastAppearanceSig = appSig;
+                        if (g_snet2.IsConnected()) {
+                            g_snet2.SendReliableAppearance(cfg.playerId, syncPedModel, appItems);
+                        } else if (!appCsv.empty()) {
+                            SendUdpPacket(udpSock, cfg.relayAddress, g_snet2, "OUTFIT:" + cfg.playerId + "|" + appCsv);
+                        }
+                    }
                 }
                 static int s_mirrorFlag = -1;
                 if (s_mirrorFlag < 0) {
@@ -3616,7 +3755,7 @@ DWORD WINAPI WorkerThread(LPVOID) {
         g_d3d12Overlay.Install();
     }
     g_voiceEngine.Start();
-    LogLine(modDir, std::string("ScarlettNet.asi v2.26.4 loaded (Layer 1-5 D3D12=") +
+    LogLine(modDir, std::string("ScarlettNet.asi v2.27.0 loaded (Layer 1-5 D3D12=") +
         (enableD3dHook ? "ON" : "OFF") + " + grcViewport + NUI + libopus 48kHz + SNET2 + AmbientFix)");
     g_scriptHost.TryLoadRuntime(modDir);
     {
@@ -3889,6 +4028,7 @@ DWORD WINAPI WorkerThread(LPVOID) {
                         if (!appItems.empty()) {
                             g_pendingBroadcastOutfit.store(true);
                         }
+                        g_pendingSendAppearance.store(true);
                     }
                     if (!charCreated && reqCreator) {
                         g_pendingStudioIsInitial.store(true);
@@ -3944,6 +4084,7 @@ DWORD WINAPI WorkerThread(LPVOID) {
             }
 
             if (g_pendingBroadcastOutfit.exchange(false)) {
+                g_pendingSendAppearance.store(true);
                 std::lock_guard<std::mutex> lock(g_stateMutex);
                 if (!g_localPlayerId.empty()) {
                     std::string csv = BuildOutfitCsvUnlocked(g_localAppearance);
@@ -4150,7 +4291,7 @@ DWORD WINAPI WorkerThread(LPVOID) {
     g_remotePeers.SetAmbientBridge(nullptr, nullptr);
     g_remotePeers.SetGameBackend(nullptr);
     g_backend.Shutdown();
-    LogLine(modDir, "ScarlettNet.asi v2.26.4 unloaded cleanly.");
+    LogLine(modDir, "ScarlettNet.asi v2.27.0 unloaded cleanly.");
     return 0;
 }
 
