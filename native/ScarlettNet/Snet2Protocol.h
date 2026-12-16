@@ -1125,6 +1125,11 @@ public:
         srtt_ = 120.0; rttvar_ = 60.0; hasRtt_ = false;
     }
 
+    double GetSrttMs() const {
+        std::lock_guard<std::mutex> lk(mu_);
+        return srtt_;
+    }
+
 private:
     struct OutItem { uint32_t seq; uint8_t tag; std::vector<uint8_t> payload; ULONGLONG sentAtMs; ULONGLONG nextRetryMs; int retries; };
 
@@ -1163,7 +1168,7 @@ private:
         srtt_ = 0.875 * srtt_ + 0.125 * ms;
     }
 
-    std::mutex mu_;
+    mutable std::mutex mu_;
     uint8_t laneId_;
     std::deque<OutItem> pending_;
     std::map<uint32_t, OutItem> inflight_;
@@ -1234,6 +1239,11 @@ public:
     double GetAdaptiveRenderDelayMs() const {
         std::lock_guard<std::mutex> lk(mu_);
         return adaptiveDelayMs_;
+    }
+
+    double GetSrttMs() const {
+        std::lock_guard<std::mutex> lk(mu_);
+        return lane0_.GetSrttMs();
     }
 
     std::vector<std::vector<uint8_t>> StepHandshakeAndMaintenance(ULONGLONG nowMs) {

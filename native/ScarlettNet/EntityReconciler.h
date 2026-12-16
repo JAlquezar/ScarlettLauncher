@@ -10,6 +10,9 @@
 #include <atomic>
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
 #include <deque>
 #include <functional>
 #include <mutex>
@@ -27,7 +30,8 @@ using NetOrigin = scarlett::net::EntityOrigin;
 constexpr ULONGLONG kSpawnPendingTimeoutMs = 5000ULL;
 constexpr ULONGLONG kAmbientSpawnWindowMs = 1000ULL;
 constexpr int kAmbientSpawnRequestsPerWindow = 6;
-constexpr ULONGLONG kOwnerSnapshotIntervalMs = 100ULL;
+constexpr ULONGLONG kOwnerSnapshotIntervalAmbientMs = 100ULL;
+constexpr ULONGLONG kOwnerSnapshotIntervalPlayerMs = 50ULL;
 constexpr ULONGLONG kClaimRetryMs = 700ULL;
 constexpr int kClaimMaxAttempts = 6;
 constexpr uint32_t kStateFlagEngineOn = 1u << 0;
@@ -66,16 +70,81 @@ struct EntityInfo {
     float z = 0.0f;
 };
 
+struct EntityOverlayLabel {
+    uint32_t netId = 0;
+    std::string label;
+    float x = 0.0f;
+    float y = 0.0f;
+    float z = 0.0f;
+};
+
+struct Diagnostics {
+    bool active = false;
+    bool areaHost = false;
+    int areaHostEpoch = 0;
+    uint32_t total = 0;
+    uint32_t owners = 0;
+    uint32_t clones = 0;
+    uint32_t activeAmbient = 0;
+    uint32_t activePlayer = 0;
+    uint32_t activeScript = 0;
+    uint32_t pendingSpawns = 0;
+    uint32_t pendingClaims = 0;
+    uint32_t snapshotsSentPerSec = 0;
+    uint32_t snapshotsReceivedPerSec = 0;
+    uint64_t permitGranted = 0;
+    uint64_t permitQuota = 0;
+    uint64_t permitRateLimit = 0;
+    uint64_t permitNotSpawner = 0;
+    uint64_t permitModel = 0;
+    uint64_t permitScope = 0;
+    uint64_t permitTimeout = 0;
+    uint64_t permitOther = 0;
+    uint64_t spawnRequests = 0;
+    uint64_t ownerClaims = 0;
+    uint64_t ownerTransfers = 0;
+    uint64_t childTransfers = 0;
+    uint64_t snapshotsDiscardedOwner = 0;
+    uint64_t snapshotsDiscardedEpoch = 0;
+    uint64_t snapshotsDiscardedSequence = 0;
+    uint64_t snapshotsDiscardedOther = 0;
+    uint64_t createsNew = 0;
+    uint64_t createBindOwner = 0;
+    uint64_t createRefresh = 0;
+    uint64_t despawnsDeleted = 0;
+    uint64_t despawnsProtected = 0;
+    uint64_t parentRejects = 0;
+    uint64_t cycleRejects = 0;
+    double srttMs = 0.0;
+};
+
 class EntityReconciler {
 public:
     using SendSpawnReqFn = std::function<void(const scarlett::net::EntitySpawnReq&)>;
     using SendOwnerClaimFn = std::function<void(const scarlett::net::OwnerClaimReq&)>;
     using SendSnapshotFn = std::function<void(const scarlett::net::EntitySnapshot&)>;
+    using LogFn = std::function<void(const std::string&)>;
+    using SampleDamageFn = std::function<bool(NativeHandle, scarlett::net::VehicleDamageNode&)>;
 
     void SetSendCallbacks(SendSpawnReqFn spawnFn, SendOwnerClaimFn claimFn, SendSnapshotFn snapshotFn) {
         spawnReqFn_ = std::move(spawnFn);
         ownerClaimFn_ = std::move(claimFn);
         snapshotFn_ = std::move(snapshotFn);
+    }
+
+    void SetLogCallback(LogFn logFn) { logFn_ = std::move(logFn); }
+    void SetDamageSampler(SampleDamageFn fn) { damageSampler_ = std::move(fn); }
+    void SetAreaHostStatus(bool isHost, int epoch) noexcept {
+        areaHostStatus_ = isHost;
+        areaHostEpoch_ = epoch;
+    }
+    void SetLatencyMs(double srttMs) noexcept {
+        latencyMs_ = std::isfinite(srttMs) ? srttMs : 0.0;
+    }
+
+    Diagnostics GetDiagnostics() const {
+        std::lock_guard<std::mutex> lock(inboundMu_);
+        return publishedDiagnostics_;
     }
 
     void SetLocalPlayerId(const std::string& id) {
@@ -124,7 +193,7 @@ public:
 
         for (const auto& p : permits) HandlePermit(base, p, nowMs, selfId);
         for (const auto& c : creates) HandleCreate(base, c, nowMs, selfId);
-        for (const auto& t : transfers) HandleOwnerTransfer(t, selfId);
+        for (const auto& t : transfers) HandleOwnerTransfer(base, t, selfId);
         for (const auto& d : despawns) HandleDespawn(base, d, localPed, localVehicle);
         for (const auto& s : snapshots) HandleSnapshot(s, selfId);
 
@@ -134,7 +203,8 @@ public:
         SeatEntityPeds(base);
         AttachEntityTrailers(base);
         ApplyCloneState(base, localPed, localVehicle);
-        SendOwnerSnapshots(base, nowMs, selfId);
+        SendOwnerSnapshots(base, nowMs, selfId, localVehicle);
+        UpdateDiagnostics(nowMs, selfId);
     }
 
     // Called from the main thread when the local player starts driving/riding a vehicle.
@@ -212,6 +282,42 @@ public:
         }
     }
 
+    void CollectOverlayLabels(uintptr_t base, std::vector<EntityOverlayLabel>& out) const {
+        for (const auto& kv : byNet_) {
+            const EntityState& e = kv.second;
+            float x = e.x, y = e.y, z = e.z;
+            if (base && ValidateHandle(base, e)) {
+                scarlett::abi::Vec3 p = scarlett::abi::GetEntityCoords(base, e.handle, true);
+                x = p.x; y = p.y; z = p.z + (e.kind == NetKind::Vehicle ? 1.1f : 0.9f);
+            } else {
+                z += (e.kind == NetKind::Vehicle ? 1.1f : 0.9f);
+            }
+            const char orient = e.origin == NetOrigin::Ambient ? 'A'
+                : (e.origin == NetOrigin::Player ? 'P' : 'S');
+            const unsigned hdl = e.handle.IsValid()
+                ? static_cast<unsigned>(e.handle.lo & 0xFFFFULL) : 0u;
+            char buf[256];
+            int n = std::snprintf(
+                buf, sizeof(buf),
+                "0x%08X | %s | Ep:%u | Ori:%c | Hdl:%04X",
+                e.netId, e.isOwner ? "OWN" : "CLN", e.ownerEpoch, orient, hdl);
+            if (n > 0) {
+                std::string label(buf, static_cast<size_t>((std::min)(n, static_cast<int>(sizeof(buf) - 1))));
+                if (e.linkedNetId != 0) {
+                    char extra[32];
+                    std::snprintf(extra, sizeof(extra), " | Lk:%08X", e.linkedNetId);
+                    label += extra;
+                }
+                if (!e.seats.empty()) {
+                    char extra[32];
+                    std::snprintf(extra, sizeof(extra), " | S:%zu", e.seats.size());
+                    label += extra;
+                }
+                out.push_back(EntityOverlayLabel{e.netId, std::move(label), x, y, z});
+            }
+        }
+    }
+
     bool OwnsHandle(const NativeHandle& handle) const {
         return handle.IsValid() && byHandle_.find(MakeHandleKey(handle)) != byHandle_.end();
     }
@@ -257,6 +363,15 @@ public:
             auto pIt = pendingSpawnByRequest_.find(pendingForHandle->second);
             if (pIt != pendingSpawnByRequest_.end()) {
                 if (nowMs - pIt->second.sentMs < kSpawnPendingTimeoutMs) return false;
+                char timeoutBuf[240];
+                std::snprintf(timeoutBuf, sizeof(timeoutBuf),
+                    "SPAWN_PERMIT req=%u net=0 result=Timeout owner=%s origin=%s kind=%s handle=%04X",
+                    pIt->second.requestId, LocalPlayerId().c_str(),
+                    OriginName(pIt->second.origin), KindName(pIt->second.kind),
+                    static_cast<unsigned>(pIt->second.handle.lo & 0xFFFFULL));
+                LogEvent(timeoutBuf);
+                ++diagnostics_.permitTimeout;
+                ++diagnostics_.spawnRequests;
                 pendingSpawnByRequest_.erase(pIt);
             }
             pendingRequestByHandle_.erase(pendingForHandle);
@@ -301,6 +416,18 @@ public:
         req.x = x; req.y = y; req.z = z;
         req.headingRad = headingRad;
         req.health = health;
+        ++diagnostics_.spawnRequests;
+        {
+            char reqBuf[280];
+            const std::string selfId = LocalPlayerId();
+            std::snprintf(
+                reqBuf, sizeof(reqBuf),
+                "SPAWN_REQ req=%u net=0 owner=%s origin=%s kind=%s handle=%04X model=0x%llX pos=(%.2f,%.2f,%.2f)",
+                requestId, selfId.c_str(), OriginName(origin), KindName(kind),
+                static_cast<unsigned>(existingHandle.lo & 0xFFFFULL),
+                static_cast<unsigned long long>(model64), x, y, z);
+            LogEvent(reqBuf);
+        }
         if (spawnReqFn_) spawnReqFn_(req);
         return true;
     }
@@ -336,6 +463,14 @@ private:
         uint32_t scenario = 0;
         uint32_t linkedNetId = 0;
         std::vector<scarlett::net::EntitySeatOccupant> seats;
+        bool hasDamage = false;
+        scarlett::net::VehicleDamageNode damage{};
+        int32_t appliedEngHp = 1000;
+        int32_t appliedBodyHp = 1000;
+        uint8_t appliedTyreMask = 0;
+        uint8_t appliedDoorMask = 0;
+        uint8_t appliedWinMask = 0;
+        uint8_t appliedDeformZones[8]{};
     };
 
     struct PendingSpawn {
@@ -355,6 +490,77 @@ private:
         ULONGLONG lastSentMs = 0;
         int attempts = 0;
     };
+
+    std::string LocalPlayerId() const {
+        std::lock_guard<std::mutex> lock(inboundMu_);
+        return localPlayerId_;
+    }
+
+    void LogEvent(const std::string& message) const {
+        if (logFn_) logFn_("[ENTREG] " + message);
+    }
+
+    static const char* PermitResultName(scarlett::net::SpawnPermitResult result) {
+        switch (result) {
+            case scarlett::net::SpawnPermitResult::Granted: return "Granted";
+            case scarlett::net::SpawnPermitResult::Quota: return "Quota";
+            case scarlett::net::SpawnPermitResult::NotSpawner: return "NotSpawner";
+            case scarlett::net::SpawnPermitResult::Model: return "Model";
+            case scarlett::net::SpawnPermitResult::Scope: return "Scope";
+            case scarlett::net::SpawnPermitResult::RateLimit: return "RateLimit";
+            default: return "Other";
+        }
+    }
+
+    static const char* KindName(NetKind kind) {
+        return kind == NetKind::Vehicle ? "Vehicle" : "Ped";
+    }
+
+    static const char* OriginName(NetOrigin origin) {
+        switch (origin) {
+            case NetOrigin::Ambient: return "Ambient";
+            case NetOrigin::Player: return "Player";
+            case NetOrigin::Script: return "Script";
+            default: return "Unknown";
+        }
+    }
+
+    static const char* TransferReasonName(scarlett::net::OwnerTransferReason reason) {
+        switch (reason) {
+            case scarlett::net::OwnerTransferReason::Claim: return "Claim";
+            case scarlett::net::OwnerTransferReason::OwnerDisconnect: return "OwnerDisconnect";
+            case scarlett::net::OwnerTransferReason::OutOfRange: return "OutOfRange";
+            case scarlett::net::OwnerTransferReason::Spawn: return "Spawn";
+            case scarlett::net::OwnerTransferReason::Script: return "Script";
+            default: return "Other";
+        }
+    }
+
+    static const char* DespawnReasonName(scarlett::net::EntityDespawnReason reason) {
+        switch (reason) {
+            case scarlett::net::EntityDespawnReason::ScopeExit: return "ScopeExit";
+            case scarlett::net::EntityDespawnReason::AmbientNoScope: return "AmbientNoScope";
+            case scarlett::net::EntityDespawnReason::Destroyed: return "Destroyed";
+            case scarlett::net::EntityDespawnReason::Script: return "Script";
+            default: return "Other";
+        }
+    }
+
+    void NoteSnapshotDiscard(int category, const scarlett::net::EntitySnapshot& s) {
+        const char* reason = "other";
+        bool first = false;
+        if (category == 0) { first = diagnostics_.snapshotsDiscardedOwner == 0; ++diagnostics_.snapshotsDiscardedOwner; ++discardWindowOwner_; reason = "not-owner"; }
+        else if (category == 1) { first = diagnostics_.snapshotsDiscardedEpoch == 0; ++diagnostics_.snapshotsDiscardedEpoch; ++discardWindowEpoch_; reason = "owner-epoch"; }
+        else if (category == 2) { first = diagnostics_.snapshotsDiscardedSequence == 0; ++diagnostics_.snapshotsDiscardedSequence; ++discardWindowSequence_; reason = "sequence"; }
+        else { first = diagnostics_.snapshotsDiscardedOther == 0; ++diagnostics_.snapshotsDiscardedOther; ++discardWindowOther_; reason = "invalid"; }
+        if (first) {
+            char buf[240];
+            std::snprintf(buf, sizeof(buf),
+                "SNAP_DROP first reason=%s net=0x%08X ownerEpoch=%u seq=%u",
+                reason, s.netId, s.ownerEpoch, s.sequence);
+            LogEvent(buf);
+        }
+    }
 
     bool TryBeginCreate(uintptr_t base, uint32_t netId, ULONGLONG nowMs, int32_t pedTaskTypeId) {
         EntityState* e = nullptr;
@@ -470,8 +676,8 @@ private:
         byHandle_[key] = e.netId;
     }
 
-    void ApplyOwnerTransfer(EntityState& e, const scarlett::net::OwnerTransfer& ot, const std::string& selfId) {
-        if (ot.ownerEpoch <= e.ownerEpoch) return;
+    bool ApplyOwnerTransfer(EntityState& e, const scarlett::net::OwnerTransfer& ot, const std::string& selfId) {
+        if (ot.ownerEpoch <= e.ownerEpoch) return false;
         const uint32_t previousEpoch = e.ownerEpoch;
         const bool wasOwner = e.isOwner;
         bool newOwner = (ot.ownerPeerId == selfId);
@@ -487,6 +693,7 @@ private:
         if (newOwner) {
             pendingClaims_.erase(e.netId);
         }
+        return true;
     }
 
     void HandlePermit(uintptr_t base, const scarlett::net::SpawnPermit& permit, ULONGLONG nowMs, const std::string& selfId) {
@@ -497,7 +704,34 @@ private:
         pendingRequestByHandle_.erase(MakeHandleKey(pending.handle));
         if (permit.result == scarlett::net::SpawnPermitResult::Granted) {
             handlePermitGranted(base, permit, pending, nowMs, selfId);
+            ++diagnostics_.permitGranted;
+            char buf[280];
+            std::snprintf(
+                buf, sizeof(buf),
+                "SPAWN_PERMIT req=%u net=0x%08X epoch=%u result=Granted owner=%s origin=%s kind=%s handle=%04X",
+                permit.requestId, permit.netId, permit.ownerEpoch, selfId.c_str(),
+                OriginName(permit.origin), KindName(permit.kind),
+                static_cast<unsigned>(pending.handle.lo & 0xFFFFULL));
+            LogEvent(buf);
             return;
+        }
+        switch (permit.result) {
+            case scarlett::net::SpawnPermitResult::Quota: ++diagnostics_.permitQuota; break;
+            case scarlett::net::SpawnPermitResult::RateLimit: ++diagnostics_.permitRateLimit; break;
+            case scarlett::net::SpawnPermitResult::NotSpawner: ++diagnostics_.permitNotSpawner; break;
+            case scarlett::net::SpawnPermitResult::Model: ++diagnostics_.permitModel; break;
+            case scarlett::net::SpawnPermitResult::Scope: ++diagnostics_.permitScope; break;
+            default: ++diagnostics_.permitOther; break;
+        }
+        {
+            char buf[280];
+            std::snprintf(
+                buf, sizeof(buf),
+                "SPAWN_PERMIT req=%u net=0x%08X result=%s owner=%s origin=%s kind=%s handle=%04X",
+                permit.requestId, permit.netId, PermitResultName(permit.result), selfId.c_str(),
+                OriginName(permit.origin), KindName(permit.kind),
+                static_cast<unsigned>(pending.handle.lo & 0xFFFFULL));
+            LogEvent(buf);
         }
         HandleKey key = MakeHandleKey(pending.handle);
         ULONGLONG delay = 750ULL;
@@ -514,6 +748,10 @@ private:
 
     void HandleCreate(uintptr_t base, const scarlett::net::EntityCreate& c, ULONGLONG nowMs, const std::string& selfId) {
         auto it = byNet_.find(c.netId);
+        const bool existed = (it != byNet_.end());
+        const bool ownerBound = existed && it->second.isOwner && it->second.handle.IsValid();
+        const unsigned handleHex = existed
+            ? static_cast<unsigned>(it->second.handle.lo & 0xFFFFULL) : 0u;
         if (it == byNet_.end()) {
             EntityState e{};
             e.netId = c.netId;
@@ -538,6 +776,7 @@ private:
             e.fwdSpeed = c.fwdSpeed;
             e.linkedNetId = c.linkedNetId;
             e.seats = c.seats;
+            if (c.hasDamage) { e.hasDamage = true; e.damage = c.damage; }
             byNet_[e.netId] = e;
         } else {
             EntityState& e = it->second;
@@ -565,6 +804,7 @@ private:
                 e.fwdSpeed = c.fwdSpeed;
                 e.linkedNetId = c.linkedNetId;
                 e.seats = c.seats;
+                if (c.hasDamage) { e.hasDamage = true; e.damage = c.damage; }
             }
         }
         auto deferred = deferredOwner_.find(c.netId);
@@ -576,18 +816,70 @@ private:
                 ApplyOwnerTransfer(eIt->second, ot, selfId);
             }
         }
+        if (!existed) ++diagnostics_.createsNew;
+        else if (ownerBound) ++diagnostics_.createBindOwner;
+        else ++diagnostics_.createRefresh;
+        {
+            char buf[280];
+            std::snprintf(
+                buf, sizeof(buf),
+                "ENTITY_CREATE net=0x%08X owner=%s epoch=%u origin=%s kind=%s mode=%s handle=%04X",
+                c.netId, c.ownerPeerId.c_str(), c.ownerEpoch, OriginName(c.origin),
+                KindName(c.kind),
+                !existed ? "new" : (ownerBound ? "bind-owner" : "refresh"),
+                handleHex);
+            LogEvent(buf);
+        }
         (void)base; (void)nowMs;
     }
 
-    void HandleOwnerTransfer(const scarlett::net::OwnerTransfer& ot, const std::string& selfId) {
+    void HandleOwnerTransfer(uintptr_t base, const scarlett::net::OwnerTransfer& ot, const std::string& selfId) {
         auto it = byNet_.find(ot.netId);
         if (it == byNet_.end()) {
             auto d = deferredOwner_.find(ot.netId);
             if (d == deferredOwner_.end() || ot.ownerEpoch >= d->second.ownerEpoch)
                 deferredOwner_[ot.netId] = ot;
+            char buf[260];
+            std::snprintf(
+                buf, sizeof(buf),
+                "OWNER_TRANSFER net=0x%08X newOwner=%s epoch=%u origin=%s reason=%s state=deferred-before-create",
+                ot.netId, ot.ownerPeerId.c_str(), ot.ownerEpoch, OriginName(ot.origin),
+                TransferReasonName(ot.reason));
+            LogEvent(buf);
             return;
         }
-        ApplyOwnerTransfer(it->second, ot, selfId);
+        EntityState& e = it->second;
+        if (ot.ownerEpoch <= e.ownerEpoch) {
+            char buf[260];
+            std::snprintf(
+                buf, sizeof(buf),
+                "OWNER_TRANSFER net=0x%08X ignored=stale-epoch currentEpoch=%u incomingEpoch=%u",
+                ot.netId, e.ownerEpoch, ot.ownerEpoch);
+            LogEvent(buf);
+            return;
+        }
+        const std::string oldOwner = e.ownerPeerId;
+        const uint32_t oldEpoch = e.ownerEpoch;
+        const bool hadHandle = e.handle.IsValid();
+        bool handleExists = false;
+        bool modelOk = false;
+        if (hadHandle && base) {
+            handleExists = scarlett::abi::DoesEntityExist(base, e.handle);
+            modelOk = handleExists && scarlett::abi::GetEntityModel(base, e.handle) == e.modelHash;
+        }
+        ApplyOwnerTransfer(e, ot, selfId);
+        ++diagnostics_.ownerTransfers;
+        const char* inplace = !hadHandle ? "none" : (modelOk ? "preserved" : "FAILED");
+        const char* failure = !hadHandle ? "no-handle"
+            : (handleExists ? (modelOk ? "none" : "model-mismatch") : "does-not-exist");
+        char buf[320];
+        std::snprintf(
+            buf, sizeof(buf),
+            "OWNER_TRANSFER net=0x%08X owner=%s->%s epoch=%u->%u origin=%s kind=%s reason=%s inplace=%s failure=%s handle=%04X",
+            ot.netId, oldOwner.c_str(), ot.ownerPeerId.c_str(), oldEpoch, ot.ownerEpoch,
+            OriginName(ot.origin), KindName(e.kind), TransferReasonName(ot.reason),
+            inplace, failure, hadHandle ? static_cast<unsigned>(e.handle.lo & 0xFFFFULL) : 0u);
+        LogEvent(buf);
     }
 
     void HandleDespawn(uintptr_t base, const scarlett::net::EntityDespawn& d, NativeHandle localPed, NativeHandle localVehicle) {
@@ -595,6 +887,13 @@ private:
         if (it == byNet_.end()) {
             deferredOwner_.erase(d.netId);
             pendingClaims_.erase(d.netId);
+            char buf[160];
+            std::snprintf(
+                buf, sizeof(buf),
+                "ENTITY_DESPAWN net=0x%08X reason=%s state=unknown",
+                d.netId, DespawnReasonName(d.reason));
+            LogEvent(buf);
+            ++diagnostics_.despawnsProtected;
             return;
         }
         EntityState e = it->second;
@@ -606,24 +905,52 @@ private:
         }
         deferredOwner_.erase(d.netId);
         pendingClaims_.erase(d.netId);
-        if (!base || !e.handle.IsValid() || e.handle == localPed || e.handle == localVehicle) return;
-        if (!scarlett::abi::DoesEntityExist(base, e.handle)) return;
-        if (e.kind == NetKind::Vehicle) {
-            NativeHandle h = e.handle;
-            scarlett::abi::SafeDeleteVehicle(base, h);
-        } else {
-            NativeHandle h = e.handle;
-            scarlett::abi::SafeDeletePed(base, h);
+        bool localOccupied = e.kind == NetKind::Vehicle &&
+            localVehicle.IsValid() && e.handle == localVehicle;
+        if (!localOccupied && e.kind == NetKind::Vehicle && base && localPed.IsValid() &&
+            scarlett::abi::IsPedInAnyVehicle(base, localPed)) {
+            NativeHandle occupiedVehicle = scarlett::abi::GetVehiclePedIsIn(base, localPed);
+            localOccupied = occupiedVehicle.IsValid() && occupiedVehicle == e.handle;
         }
+        bool protectedLocal = e.handle == localPed || localOccupied;
+        bool destroyed = false;
+        const char* protection = "none";
+        if (protectedLocal) protection = "local-occupied";
+        else if (e.handle.IsValid() && base && scarlett::abi::DoesEntityExist(base, e.handle)) {
+            if (e.kind == NetKind::Vehicle) {
+                NativeHandle h = e.handle;
+                scarlett::abi::SafeDeleteVehicle(base, h);
+            } else {
+                NativeHandle h = e.handle;
+                scarlett::abi::SafeDeletePed(base, h);
+            }
+            destroyed = true;
+        }
+        if (destroyed) ++diagnostics_.despawnsDeleted;
+        else ++diagnostics_.despawnsProtected;
+        char buf[300];
+        std::snprintf(
+            buf, sizeof(buf),
+            "ENTITY_DESPAWN net=0x%08X owner=%s epoch=%u origin=%s kind=%s reason=%s handle=%04X rageDeleted=%s protection=%s",
+            d.netId, e.ownerPeerId.c_str(), e.ownerEpoch, OriginName(e.origin), KindName(e.kind),
+            DespawnReasonName(d.reason), e.handle.IsValid()
+                ? static_cast<unsigned>(e.handle.lo & 0xFFFFULL) : 0u,
+            destroyed ? "yes" : "no", protection);
+        LogEvent(buf);
+        if (!base) return;
     }
 
     void HandleSnapshot(const scarlett::net::EntitySnapshot& s, const std::string& selfId) {
+        ++snapshotsReceivedTotal_;
         auto it = byNet_.find(s.netId);
-        if (it == byNet_.end()) return;
+        if (it == byNet_.end()) { NoteSnapshotDiscard(3, s); return; }
         EntityState& e = it->second;
-        if (e.isOwner) return;
-        if (s.ownerEpoch < e.ownerEpoch) return;
-        if (s.ownerEpoch == e.ownerEpoch && s.sequence != 0 && s.sequence <= e.lastSequence) return;
+        if (e.isOwner) { NoteSnapshotDiscard(0, s); return; }
+        if (s.ownerEpoch < e.ownerEpoch) { NoteSnapshotDiscard(1, s); return; }
+        if (s.ownerEpoch == e.ownerEpoch && s.sequence != 0 && s.sequence <= e.lastSequence) {
+            NoteSnapshotDiscard(2, s);
+            return;
+        }
         e.ownerEpoch = s.ownerEpoch;
         e.lastSequence = s.sequence;
         e.hasServerState = true;
@@ -640,6 +967,7 @@ private:
         e.fwdSpeed = s.fwdSpeed;
         e.linkedNetId = s.linkedNetId;
         if (s.hasSeats) e.seats = s.seats;
+        if (s.hasDamage) { e.hasDamage = true; e.damage = s.damage; }
         (void)selfId;
     }
 
@@ -659,8 +987,21 @@ private:
         req.requestId = requestId;
         req.reason = scarlett::net::OwnerClaimReason::DriverSeat;
         req.requestedSeat = seat;
+        ++diagnostics_.ownerClaims;
+        {
+            auto eIt = byNet_.find(netId);
+            const uint32_t epoch = eIt != byNet_.end() ? eIt->second.ownerEpoch : 0;
+            const char* originName = eIt != byNet_.end() ? OriginName(eIt->second.origin) : "Unknown";
+            const char* kindName = eIt != byNet_.end() ? KindName(eIt->second.kind) : "Unknown";
+            char buf[260];
+            std::snprintf(
+                buf, sizeof(buf),
+                "OWNER_CLAIM_REQ req=%u net=0x%08X owner=%s epoch=%u origin=%s kind=%s reason=DriverSeat seat=%d attempt=%d",
+                requestId, netId, selfId.c_str(), epoch, originName, kindName,
+                static_cast<int>(seat), claim.attempts);
+            LogEvent(buf);
+        }
         if (ownerClaimFn_) ownerClaimFn_(req);
-        (void)selfId;
     }
 
     void ProcessClaimRetries(uintptr_t base, ULONGLONG nowMs, const std::string& selfId) {
@@ -688,6 +1029,89 @@ private:
         if (!scarlett::abi::DoesEntityExist(base, e.handle)) return false;
         if (scarlett::abi::GetEntityModel(base, e.handle) != e.modelHash) return false;
         return true;
+    }
+
+    void ApplyCloneDamage(uintptr_t base, EntityState& e) {
+        // Damage authority today: the owner samples RAGE vehicle damage and publishes
+        // it in ENTITY_SNAPSHOT (engine/body/tyres/doors/windows/deform); clones apply
+        // it here. A follower hitting another owner's vehicle/ped is still local-only:
+        // AMB_HIT/VEHDMG are blocked for EntityRegistryV1 sessions and there is no
+        // dedicated ENTITY_DAMAGE request yet. That round-trip remains the next step.
+        if (e.kind != NetKind::Vehicle || !e.hasDamage || !ValidateHandle(base, e)) return;
+        const scarlett::net::VehicleDamageNode& d = e.damage;
+        bool wantsReset =
+            d.engHp >= 990 && d.bodyHp >= 990 &&
+            d.tyreMask == 0 && d.doorMask == 0 && d.winMask == 0 &&
+            (e.appliedEngHp < 900 || e.appliedBodyHp < 900 ||
+             e.appliedTyreMask != 0 || e.appliedDoorMask != 0 || e.appliedWinMask != 0 ||
+             e.appliedDeformZones[3] > 20 || e.appliedDeformZones[4] > 20);
+        if (wantsReset) {
+            scarlett::abi::SetVehicleFixed(base, e.handle);
+            scarlett::abi::ClearVehicleDamage(base, e.handle);
+            e.appliedEngHp = 1000;
+            e.appliedBodyHp = 1000;
+            e.appliedTyreMask = 0;
+            e.appliedDoorMask = 0;
+            e.appliedWinMask = 0;
+            std::memset(e.appliedDeformZones, 0, sizeof(e.appliedDeformZones));
+            return;
+        }
+        if (std::abs(e.appliedEngHp - static_cast<int32_t>(d.engHp)) > 25) {
+            scarlett::abi::SetVehicleEngineHealth(base, e.handle, static_cast<float>(d.engHp));
+            e.appliedEngHp = d.engHp;
+        }
+        if (std::abs(e.appliedBodyHp - static_cast<int32_t>(d.bodyHp)) > 25) {
+            scarlett::abi::SetVehicleBodyHealth(base, e.handle, static_cast<float>(d.bodyHp));
+            e.appliedBodyHp = d.bodyHp;
+        }
+        if (e.appliedTyreMask != d.tyreMask) {
+            for (int32_t w = 0; w < 8; ++w) {
+                uint8_t bit = static_cast<uint8_t>(1u << w);
+                bool want = (d.tyreMask & bit) != 0;
+                bool had = (e.appliedTyreMask & bit) != 0;
+                if (want && !had) scarlett::abi::SetVehicleTyreBurst(base, e.handle, w, true, 1000.0f);
+                else if (!want && had) scarlett::abi::SetVehicleTyreFixed(base, e.handle, w);
+            }
+            e.appliedTyreMask = d.tyreMask;
+        }
+        if (e.appliedDoorMask != d.doorMask) {
+            for (int32_t door = 0; door < 6; ++door) {
+                uint8_t bit = static_cast<uint8_t>(1u << door);
+                if ((d.doorMask & bit) != 0 && (e.appliedDoorMask & bit) == 0)
+                    scarlett::abi::SetVehicleDoorBroken(base, e.handle, door, false);
+            }
+            e.appliedDoorMask = d.doorMask;
+        }
+        if (e.appliedWinMask != d.winMask) {
+            for (int32_t win = 0; win < 6; ++win) {
+                uint8_t bit = static_cast<uint8_t>(1u << win);
+                if ((d.winMask & bit) != 0 && (e.appliedWinMask & bit) == 0)
+                    scarlett::abi::SmashVehicleWindow(base, e.handle, win);
+            }
+            e.appliedWinMask = d.winMask;
+        }
+        if (std::abs(static_cast<int>(e.appliedDeformZones[3]) - static_cast<int>(d.deformZones[3])) > 12) {
+            scarlett::abi::SetVehiclePartGroupDamage(
+                base, e.handle, scarlett::abi::kVehDmgGroupBody,
+                static_cast<float>(d.deformZones[3]) / 255.0f * 1000.0f, true, false);
+            e.appliedDeformZones[3] = d.deformZones[3];
+        }
+        if (std::abs(static_cast<int>(e.appliedDeformZones[4]) - static_cast<int>(d.deformZones[4])) > 12) {
+            scarlett::abi::SetVehiclePartGroupDamage(
+                base, e.handle, scarlett::abi::kVehDmgGroupEngine,
+                static_cast<float>(d.deformZones[4]) / 255.0f * 1000.0f, true, false);
+            e.appliedDeformZones[4] = d.deformZones[4];
+        }
+        if (std::abs(static_cast<int>(e.appliedDeformZones[5]) - static_cast<int>(d.deformZones[5])) > 12) {
+            scarlett::abi::SetVehiclePartGroupDamage(
+                base, e.handle, scarlett::abi::kVehDmgGroupPetrolTank,
+                static_cast<float>(d.deformZones[5]) / 255.0f * 1000.0f, true, false);
+            e.appliedDeformZones[5] = d.deformZones[5];
+        }
+        for (int i = 0; i < 8; ++i) {
+            if (i == 3 || i == 4 || i == 5) continue;
+            e.appliedDeformZones[i] = d.deformZones[i];
+        }
     }
 
     void ApplyCloneState(uintptr_t base, NativeHandle localPed, NativeHandle localVehicle) {
@@ -724,6 +1148,7 @@ private:
                         base, e.handle, (e.stateFlags & kStateFlagSirenOn) != 0);
                 }
                 if (e.health > 0) scarlett::abi::SetEntityHealth(base, e.handle, e.health);
+                ApplyCloneDamage(base, e);
             } else {
                 bool inVehicle = scarlett::abi::IsPedInAnyVehicle(base, e.handle);
                 if (!inVehicle) {
@@ -778,7 +1203,7 @@ private:
         }
     }
 
-    void SendOwnerSnapshots(uintptr_t base, ULONGLONG nowMs, const std::string& selfId) {
+    void SendOwnerSnapshots(uintptr_t base, ULONGLONG nowMs, const std::string& selfId, NativeHandle localVehicle) {
         std::unordered_map<uint32_t, uint32_t> trailerParents;
         for (const auto& kv : byNet_) {
             const EntityState& vehicle = kv.second;
@@ -796,7 +1221,10 @@ private:
             if (!e.isOwner || e.ownerPeerId != selfId || !e.created || !e.handle.IsValid()) continue;
             if (nowMs < e.nextSnapshotMs) continue;
             if (!ValidateHandle(base, e)) continue;
-            e.nextSnapshotMs = nowMs + kOwnerSnapshotIntervalMs;
+            const bool fast = e.kind == NetKind::Vehicle &&
+                (e.origin == NetOrigin::Player ||
+                 (localVehicle.IsValid() && e.handle == localVehicle));
+            e.nextSnapshotMs = nowMs + (fast ? kOwnerSnapshotIntervalPlayerMs : kOwnerSnapshotIntervalAmbientMs);
             scarlett::net::EntitySnapshot s{};
             s.netId = e.netId;
             s.ownerEpoch = e.ownerEpoch;
@@ -834,8 +1262,114 @@ private:
                     so.entityNetId = pIt->second.netId;
                     s.seats.push_back(so);
                 }
+                if (damageSampler_) {
+                    scarlett::net::VehicleDamageNode dmg{};
+                    if (damageSampler_(e.handle, dmg)) {
+                        dmg.vehNetId = e.netId;
+                        s.hasDamage = true;
+                        s.damage = dmg;
+                    }
+                }
             }
-            if (snapshotFn_) snapshotFn_(s);
+            if (snapshotFn_) {
+                ++snapshotsSentTotal_;
+                snapshotFn_(s);
+            }
+        }
+    }
+
+    void UpdateDiagnostics(ULONGLONG nowMs, const std::string& selfId) {
+        if (lastRateMs_ == 0) {
+            lastRateMs_ = nowMs;
+            lastSentTotal_ = snapshotsSentTotal_;
+            lastReceivedTotal_ = snapshotsReceivedTotal_;
+        } else if (nowMs > lastRateMs_) {
+            const ULONGLONG elapsed = nowMs - lastRateMs_;
+            if (elapsed >= 1000ULL) {
+                diagnostics_.snapshotsSentPerSec = static_cast<uint32_t>(
+                    ((snapshotsSentTotal_ - lastSentTotal_) * 1000ULL) / elapsed);
+                diagnostics_.snapshotsReceivedPerSec = static_cast<uint32_t>(
+                    ((snapshotsReceivedTotal_ - lastReceivedTotal_) * 1000ULL) / elapsed);
+                lastSentTotal_ = snapshotsSentTotal_;
+                lastReceivedTotal_ = snapshotsReceivedTotal_;
+                lastRateMs_ = nowMs;
+            }
+        }
+
+        diagnostics_.active = active_.load(std::memory_order_acquire);
+        diagnostics_.areaHost = areaHostStatus_;
+        diagnostics_.areaHostEpoch = areaHostEpoch_;
+        diagnostics_.srttMs = latencyMs_;
+        diagnostics_.total = static_cast<uint32_t>(byNet_.size());
+        diagnostics_.owners = 0;
+        diagnostics_.clones = 0;
+        diagnostics_.activeAmbient = 0;
+        diagnostics_.activePlayer = 0;
+        diagnostics_.activeScript = 0;
+        for (const auto& kv : byNet_) {
+            const EntityState& e = kv.second;
+            if (e.isOwner) ++diagnostics_.owners;
+            else ++diagnostics_.clones;
+            if (e.origin == NetOrigin::Ambient) ++diagnostics_.activeAmbient;
+            else if (e.origin == NetOrigin::Player) ++diagnostics_.activePlayer;
+            else ++diagnostics_.activeScript;
+        }
+        diagnostics_.pendingSpawns = static_cast<uint32_t>(pendingSpawnByRequest_.size());
+        diagnostics_.pendingClaims = static_cast<uint32_t>(pendingClaims_.size());
+        {
+            std::lock_guard<std::mutex> lock(inboundMu_);
+            publishedDiagnostics_ = diagnostics_;
+        }
+
+        if (lastDiscardSummaryMs_ == 0) lastDiscardSummaryMs_ = nowMs;
+        if (nowMs >= lastDiscardSummaryMs_ + 5000ULL) {
+            const uint64_t totalWindow =
+                discardWindowOwner_ + discardWindowEpoch_ + discardWindowSequence_ + discardWindowOther_;
+            if (totalWindow > 0) {
+                char buf[320];
+                std::snprintf(
+                    buf, sizeof(buf),
+                    "SNAP_DROP summary 5s owner=%llu epoch=%llu sequence=%llu invalid=%llu totals=(%llu,%llu,%llu,%llu)",
+                    static_cast<unsigned long long>(discardWindowOwner_),
+                    static_cast<unsigned long long>(discardWindowEpoch_),
+                    static_cast<unsigned long long>(discardWindowSequence_),
+                    static_cast<unsigned long long>(discardWindowOther_),
+                    static_cast<unsigned long long>(diagnostics_.snapshotsDiscardedOwner),
+                    static_cast<unsigned long long>(diagnostics_.snapshotsDiscardedEpoch),
+                    static_cast<unsigned long long>(diagnostics_.snapshotsDiscardedSequence),
+                    static_cast<unsigned long long>(diagnostics_.snapshotsDiscardedOther));
+                LogEvent(buf);
+                discardWindowOwner_ = discardWindowEpoch_ = discardWindowSequence_ = discardWindowOther_ = 0;
+            }
+            lastDiscardSummaryMs_ = nowMs;
+        }
+
+        if (nextSummaryMs_ == 0) nextSummaryMs_ = nowMs + 10000ULL;
+        if (diagnostics_.active && !selfId.empty() && nowMs >= nextSummaryMs_) {
+            nextSummaryMs_ = nowMs + 10000ULL;
+            char buf[420];
+            std::snprintf(
+                buf, sizeof(buf),
+                "SUMMARY 10s entities=%u ambient=%u player=%u script=%u owners=%u clones=%u pendingSpawn=%u pendingClaim=%u permit=(G:%llu Q:%llu R:%llu NS:%llu M:%llu S:%llu TO:%llu) snapTx/s=%u snapRx/s=%u transfers=%llu children=%llu drop=(own:%llu ep:%llu seq:%llu other:%llu) srtt=%.0f areaHost=%d epoch=%d",
+                diagnostics_.total, diagnostics_.activeAmbient, diagnostics_.activePlayer,
+                diagnostics_.activeScript, diagnostics_.owners, diagnostics_.clones,
+                diagnostics_.pendingSpawns, diagnostics_.pendingClaims,
+                static_cast<unsigned long long>(diagnostics_.permitGranted),
+                static_cast<unsigned long long>(diagnostics_.permitQuota),
+                static_cast<unsigned long long>(diagnostics_.permitRateLimit),
+                static_cast<unsigned long long>(diagnostics_.permitNotSpawner),
+                static_cast<unsigned long long>(diagnostics_.permitModel),
+                static_cast<unsigned long long>(diagnostics_.permitScope),
+                static_cast<unsigned long long>(diagnostics_.permitTimeout),
+                diagnostics_.snapshotsSentPerSec, diagnostics_.snapshotsReceivedPerSec,
+                static_cast<unsigned long long>(diagnostics_.ownerTransfers),
+                static_cast<unsigned long long>(diagnostics_.childTransfers),
+                static_cast<unsigned long long>(diagnostics_.snapshotsDiscardedOwner),
+                static_cast<unsigned long long>(diagnostics_.snapshotsDiscardedEpoch),
+                static_cast<unsigned long long>(diagnostics_.snapshotsDiscardedSequence),
+                static_cast<unsigned long long>(diagnostics_.snapshotsDiscardedOther),
+                diagnostics_.srttMs, diagnostics_.areaHost ? 1 : 0, diagnostics_.areaHostEpoch);
+            LogEvent(buf);
         }
     }
 
@@ -858,12 +1392,30 @@ private:
     SendSpawnReqFn spawnReqFn_;
     SendOwnerClaimFn ownerClaimFn_;
     SendSnapshotFn snapshotFn_;
+    LogFn logFn_;
+    SampleDamageFn damageSampler_;
+    Diagnostics diagnostics_;
+    Diagnostics publishedDiagnostics_;
     std::atomic<bool> active_{false};
     NativeHandle localVehicleHandle_{};
+    bool areaHostStatus_ = false;
+    int areaHostEpoch_ = 0;
+    double latencyMs_ = 0.0;
     uint32_t nextRequestId_ = 0;
     uint32_t createTaskNetId_ = 0;
     ULONGLONG ambientWindowStartMs_ = 0;
     int ambientWindowCount_ = 0;
+    uint64_t snapshotsSentTotal_ = 0;
+    uint64_t snapshotsReceivedTotal_ = 0;
+    uint64_t lastSentTotal_ = 0;
+    uint64_t lastReceivedTotal_ = 0;
+    ULONGLONG lastRateMs_ = 0;
+    uint64_t discardWindowOwner_ = 0;
+    uint64_t discardWindowEpoch_ = 0;
+    uint64_t discardWindowSequence_ = 0;
+    uint64_t discardWindowOther_ = 0;
+    ULONGLONG lastDiscardSummaryMs_ = 0;
+    ULONGLONG nextSummaryMs_ = 0;
 };
 
 } // namespace scarlett::entities

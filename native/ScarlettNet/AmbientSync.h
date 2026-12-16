@@ -247,6 +247,16 @@ public:
         return entityRegistryActive_.load(std::memory_order_acquire);
     }
 
+    bool IsAreaHostRole() const {
+        std::lock_guard<std::mutex> lock(mu_);
+        return isHost_;
+    }
+
+    int AreaHostEpoch() const {
+        std::lock_guard<std::mutex> lock(mu_);
+        return epoch_;
+    }
+
     void SetSharedEnabled(bool enabled) {
         std::lock_guard<std::mutex> lock(mu_);
         if (sharedEnabled_ != enabled) {

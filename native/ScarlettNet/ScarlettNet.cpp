@@ -167,6 +167,7 @@ std::atomic<int32_t> g_restoreCashValue{0};
 std::atomic<int64_t> g_econCash{5000};
 std::atomic<int64_t> g_econBank{15000};
 std::atomic<bool> g_hasSavedPos{false};
+std::atomic<bool> g_entRegOverlayEnabled{false};
 
 scarlett::backend::Backend_Scarlett1021 g_backend;
 scarlett::scripts::ClientScriptHost g_scriptHost;
@@ -1750,8 +1751,24 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
             (curProg != nullptr && curProgAddr == cachedPedTaskProg) ? cachedPedTaskId : -1;
         const bool entityRegistryActive =
             g_snet2.HasCap(scarlett::net::kCapEntityRegistryV1);
+        g_entityReconciler.SetLatencyMs(
+            g_snet2.IsConnected() ? g_snet2.GetSrttMs() : 0.0);
+        g_entityReconciler.SetAreaHostStatus(
+            g_ambientSync.IsAreaHostRole(), g_ambientSync.AreaHostEpoch());
         g_entityReconciler.Tick(base, now, tickTaskId, ped, tickLocalVeh, entityRegistryActive);
         g_ambientSync.SetEntityRegistryActive(entityRegistryActive);
+
+        static bool s_f1WasDown = false;
+        const bool f1Down = (scarlett::input::RawGetAsyncKeyState(VK_F1) & 0x8000) != 0;
+        if (f1Down && !s_f1WasDown) {
+            const bool enabled = !g_entRegOverlayEnabled.load(std::memory_order_relaxed);
+            g_entRegOverlayEnabled.store(enabled, std::memory_order_relaxed);
+            g_nametagOverlay.ShowToast(
+                enabled ? "ENTREG diagnostic overlay: ON (F1)"
+                        : "ENTREG diagnostic overlay: OFF (F1)",
+                1800);
+        }
+        s_f1WasDown = f1Down;
     }
 
     if (g_godMode.load() && ped != g_lastGodPed) {
@@ -2911,6 +2928,19 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
         dtag.speaking = wt.speaking;
         d3dTags.push_back(std::move(dtag));
     }
+    if (g_entRegOverlayEnabled.load(std::memory_order_relaxed)) {
+        std::vector<scarlett::entities::EntityOverlayLabel> entLabels;
+        g_entityReconciler.CollectOverlayLabels(base, entLabels);
+        for (const auto& el : entLabels) {
+            scarlett::d3d12::DrawWorldTag dtag{};
+            dtag.label = el.label;
+            dtag.wx = el.x;
+            dtag.wy = el.y;
+            dtag.wz = el.z;
+            dtag.healthFrac = 1.0f;
+            d3dTags.push_back(std::move(dtag));
+        }
+    }
     g_d3d12Overlay.SetWorldTags(std::move(d3dTags));
     float camYawRad = scarlett::abi::GetGameplayCamRot(base, 2).z;
     g_voiceEngine.UpdateSpatialState(pos, camYawRad, voiceSpeakers);
@@ -3222,6 +3252,8 @@ void ProcessTextDatagram(
             size_t p2 = (p1 != std::string::npos) ? body.find('|', p1 + 1) : std::string::npos;
             size_t p3 = (p2 != std::string::npos) ? body.find('|', p2 + 1) : std::string::npos;
             if (p1 != std::string::npos && p2 != std::string::npos && p3 != std::string::npos) {
+                size_t p4 = body.find('|', p3 + 1);
+                std::string reason = p4 != std::string::npos ? body.substr(p4 + 1) : "";
                 bool isHost = (std::strtol(body.substr(0, p1).c_str(), nullptr, 10) != 0);
                 std::string hostId = body.substr(p1 + 1, p2 - p1 - 1);
                 int followers = static_cast<int>(std::strtol(body.substr(p2 + 1, p3 - p2 - 1).c_str(), nullptr, 10));
@@ -3229,6 +3261,14 @@ void ProcessTextDatagram(
                 std::vector<std::string> roleLogs;
                 g_ambientSync.OnAreaHostPacket(isHost, hostId, followers, epoch, GetTickCount64(), roleLogs);
                 for (const std::string& l : roleLogs) LogLine(modDir, l);
+                if (!roleLogs.empty()) {
+                    LogLine(
+                        modDir,
+                        std::string("[ENTREG] AREAHOST role=") + (isHost ? "host" : "follower") +
+                        " host=" + hostId + " followers=" + std::to_string(followers) +
+                        " epoch=" + std::to_string(epoch) +
+                        " reason=" + (reason.empty() ? "role-change" : reason));
+                }
             }
         } else if (pkt.rfind("AMB_VEH:", 0) == 0) {
             g_ambientSync.OnAmbVehPacket(pkt.substr(8), GetTickCount64());
@@ -3884,6 +3924,22 @@ DWORD WINAPI WorkerThread(LPVOID) {
         [](const scarlett::net::EntitySpawnReq& req) { g_snet2.SendReliableEntitySpawnReq(req); },
         [](const scarlett::net::OwnerClaimReq& req) { g_snet2.SendReliableOwnerClaimReq(req); },
         [](const scarlett::net::EntitySnapshot& snap) { g_snet2.SendEntitySnapshot(snap); });
+    g_entityReconciler.SetLogCallback([modDir](const std::string& line) {
+        LogLine(modDir, line);
+    });
+    g_entityReconciler.SetDamageSampler([](scarlett::abi::NativeHandle handle,
+                                           scarlett::net::VehicleDamageNode& out) {
+        out = scarlett::net::VehicleDamageNode{};
+        scarlett::backend::VehicleVisualDamageState state{};
+        if (!g_backend.SampleVehicleVisualDamage(handle, state)) return false;
+        out.engHp = static_cast<int16_t>(state.engHp);
+        out.bodyHp = static_cast<int16_t>(state.bodyHp);
+        out.tyreMask = state.tyreMask;
+        out.doorMask = state.doorMask;
+        out.winMask = state.winMask;
+        std::memcpy(out.deformZones, state.deformZones, sizeof(out.deformZones));
+        return true;
+    });
     g_remotePeers.SetEntityRegistryBridge(
         []() { return g_entityReconciler.IsActive(); },
         [](uint32_t netId) { return g_entityReconciler.FindVehicleHandleByNetId(netId); });
@@ -3902,6 +3958,55 @@ DWORD WINAPI WorkerThread(LPVOID) {
         const bool hud = g_nametagOverlay.CompositeOntoRgba(c.MutableData(), c.Width(), c.Height());
         g_inGameBrowser.RenderToCanvas(c);
         g_nuiHost.RenderFallbackToCanvas(c, GetTickCount64());
+        if (g_entRegOverlayEnabled.load(std::memory_order_relaxed)) {
+            const scarlett::entities::Diagnostics d = g_entityReconciler.GetDiagnostics();
+            char lines[6][220];
+            std::snprintf(
+                lines[0], sizeof(lines[0]),
+                "[ENTREG] F1  Registry:%s  AreaHost:%s ep:%d",
+                d.active ? "ON" : "OFF", d.areaHost ? "YES" : "NO", d.areaHostEpoch);
+            std::snprintf(
+                lines[1], sizeof(lines[1]),
+                "ByNet:%u  OWN:%u  CLN:%u  pendSpawn:%u  pendClaim:%u",
+                d.total, d.owners, d.clones, d.pendingSpawns, d.pendingClaims);
+            std::snprintf(
+                lines[2], sizeof(lines[2]),
+                "Origin A:%u P:%u S:%u  Srtt:%.0fms",
+                d.activeAmbient, d.activePlayer, d.activeScript, d.srttMs);
+            std::snprintf(
+                lines[3], sizeof(lines[3]),
+                "Permit G:%llu Q:%llu R:%llu NS:%llu M:%llu S:%llu TO:%llu",
+                static_cast<unsigned long long>(d.permitGranted),
+                static_cast<unsigned long long>(d.permitQuota),
+                static_cast<unsigned long long>(d.permitRateLimit),
+                static_cast<unsigned long long>(d.permitNotSpawner),
+                static_cast<unsigned long long>(d.permitModel),
+                static_cast<unsigned long long>(d.permitScope),
+                static_cast<unsigned long long>(d.permitTimeout));
+            std::snprintf(
+                lines[4], sizeof(lines[4]),
+                "Snap/s tx:%u rx:%u  Xfer:%llu  Child:%llu",
+                d.snapshotsSentPerSec, d.snapshotsReceivedPerSec,
+                static_cast<unsigned long long>(d.ownerTransfers),
+                static_cast<unsigned long long>(d.childTransfers));
+            std::snprintf(
+                lines[5], sizeof(lines[5]),
+                "Drop own:%llu ep:%llu seq:%llu other:%llu",
+                static_cast<unsigned long long>(d.snapshotsDiscardedOwner),
+                static_cast<unsigned long long>(d.snapshotsDiscardedEpoch),
+                static_cast<unsigned long long>(d.snapshotsDiscardedSequence),
+                static_cast<unsigned long long>(d.snapshotsDiscardedOther));
+            const int panelW = (std::min)(c.Width() - 16, 420);
+            const int panelX = (std::max)(8, c.Width() - panelW - 10);
+            const int panelY = 12;
+            c.FillRect(panelX - 4, panelY - 4, panelW + 8, 68, scarlett::d3d12::ColorRgba{10, 12, 18, 210});
+            c.DrawRectBorder(panelX - 4, panelY - 4, panelW + 8, 68, scarlett::d3d12::ColorRgba{56, 189, 248, 230});
+            for (int i = 0; i < 6; ++i) {
+                c.DrawText(panelX, panelY + i * 10, lines[i],
+                    i == 0 ? scarlett::d3d12::ColorRgba{125, 211, 252, 255}
+                           : scarlett::d3d12::ColorRgba{230, 236, 245, 255}, 1);
+            }
+        }
         return hud || c.IsDirty();
     }, nullptr);
     wchar_t d3dHookEnv[8] = {};
