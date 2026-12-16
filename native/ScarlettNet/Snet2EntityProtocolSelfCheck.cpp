@@ -5,12 +5,24 @@
 
 #include <cassert>
 #include <cstdio>
+#include <string>
 #include <vector>
 
 using namespace scarlett::net;
 
 static bool Eq(const std::vector<uint8_t>& a, std::initializer_list<uint8_t> b) {
     return a.size() == b.size() && std::equal(a.begin(), a.end(), b.begin());
+}
+
+static std::string Hex(const std::vector<uint8_t>& b) {
+    std::string s;
+    s.reserve(b.size() * 2);
+    char t[3]{};
+    for (uint8_t v : b) {
+        std::snprintf(t, sizeof(t), "%02x", unsigned(v));
+        s += t;
+    }
+    return s;
 }
 
 int main() {
@@ -55,6 +67,11 @@ int main() {
     for (int i = 0; i < 8; ++i) ec.damage.deformZones[i] = uint8_t(i + 1);
     ec.isTrailer = true;
     std::vector<uint8_t> cw = wire::EncodeEntityCreate(ec);
+    const std::string expectedCreate =
+        "785634120700000001010203887766554433221102704109000000d2040000d2e9ffff10270000"
+        "e4305e011fffc2016aff1900ad000000050000000000000000e0e204040302010200020270410101"
+        "ddccbbaa0300aabbcc8403b6031234560102030405060708";
+    if (Hex(cw) != expectedCreate) return 11;
     if (cw.size() < 72 || cw[20] != 2 || cw[21] != 'p' || cw[22] != 'A' ||
         cw[23] != 9 || cw[11] != 3 || cw[71] != 2) return 4;
     EntityCreate cd{};
@@ -97,6 +114,35 @@ int main() {
         !fd.hasSeats || fd.seats.size() != 1 || fd.seats[0].peerId != "pB" ||
         !fd.hasMetadata || fd.metadata != snap.metadata ||
         !fd.hasDamage || fd.damage.engHp != 700) return 10;
+
+    EntitySnapshot golden{};
+    golden.netId = 0x10203040u;
+    golden.ownerEpoch = 5;
+    golden.sequence = 9;
+    golden.x = 10.0; golden.y = 20.0; golden.z = 30.0;
+    golden.yawRad = 0.5; golden.pitchDeg = 1.5; golden.rollDeg = -1.5;
+    golden.velX = 3.0; golden.velY = -4.0; golden.velZ = 0.5;
+    golden.health = 80;
+    golden.stateFlags = 0x10u;
+    golden.scenario = 77u;
+    golden.steer = 0.5f;
+    golden.fwdSpeed = 8.0f;
+    golden.linkedNetId = 0x55667788u;
+    golden.hasSeats = true;
+    golden.seats.push_back(EntitySeatOccupant{0, 2, 0, "pB"});
+    golden.hasMetadata = true;
+    golden.metadata = {1, 2, 3, 4};
+    golden.hasDamage = true;
+    golden.damage.engHp = 700;
+    golden.damage.bodyHp = 800;
+    golden.damage.tyreMask = 1;
+    golden.damage.doorMask = 2;
+    golden.damage.winMask = 3;
+    const std::string expectedSnapshot =
+        "4030201005000000090000000700000010270000204e0000307500005f1496006aff2c0170fe"
+        "320050000000100000004d0000000040200388776655010002027042040001020304bc022003"
+        "0102030000000000000000";
+    if (Hex(wire::EncodeEntitySnapshot(golden)) != expectedSnapshot) return 12;
 
     std::printf("SNET2 ENTITY PROTOCOL SELF-CHECK OK\n");
     return 0;
