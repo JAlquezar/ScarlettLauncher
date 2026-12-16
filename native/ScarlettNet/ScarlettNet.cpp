@@ -12,7 +12,6 @@
 #include "Backend_Scarlett1021.h"
 #include "CharacterStudio.h"
 #include "D3D12Overlay.h"
-#include "EntityReconciler.h"
 #include "GameAbi.h"
 #include "InGameBrowser.h"
 #include "InputBlocker.h"
@@ -151,21 +150,6 @@ std::atomic<ULONGLONG> g_lastVisualSampleMs{0};
 std::atomic<ULONGLONG> g_lastTickSampleMs{0};
 std::atomic<ULONGLONG> g_lastShotPktMs{0};
 std::atomic<ULONGLONG> g_lastAutoPassMs{0};
-struct PendingPassengerEntry {
-    bool active = false;
-    ULONGLONG startMs = 0;
-    uint32_t netId = 0;
-    scarlett::abi::NativeHandle vehicle{};
-    scarlett::abi::NativeHandle driver{};
-    int32_t freeSeat = -1;
-    int32_t maxPass = 0;
-    float startDist = 0.0f;
-    char key = '?';
-};
-PendingPassengerEntry g_pendingPassenger;
-bool g_prevFKey = false;
-uint32_t g_localPassengerVehNetId = 0;
-int32_t g_localPassengerSeat = -1;
 std::atomic<ULONGLONG> g_gameplayStableSinceMs{0};
 std::atomic<ULONGLONG> g_lastMatchingProgMs{0};
 std::atomic<ULONGLONG> g_lastWantedSyncMs{0};
@@ -182,13 +166,11 @@ std::atomic<int32_t> g_restoreCashValue{0};
 std::atomic<int64_t> g_econCash{5000};
 std::atomic<int64_t> g_econBank{15000};
 std::atomic<bool> g_hasSavedPos{false};
-std::atomic<bool> g_entRegOverlayEnabled{false};
 
 scarlett::backend::Backend_Scarlett1021 g_backend;
 scarlett::scripts::ClientScriptHost g_scriptHost;
 scarlett::peers::RemotePeerManager g_remotePeers;
 scarlett::ambient::AmbientSyncManager g_ambientSync;
-scarlett::entities::EntityReconciler g_entityReconciler;
 scarlett::ui::NametagOverlay g_nametagOverlay;
 scarlett::d3d12::D3D12OverlayHost g_d3d12Overlay;
 scarlett::browser::InGameBrowserManager g_inGameBrowser;
@@ -726,8 +708,7 @@ void TickPendingModelSpawn(
     if (done && ent.IsValid()) {
         bool ownedElsewhere = (ent == localPed) ||
                               g_remotePeers.OwnsEntity(ent) ||
-                              g_ambientSync.IsManagedAmbientEntity(ent) ||
-                              g_entityReconciler.OwnsHandle(ent);
+                              g_ambientSync.IsManagedAmbientEntity(ent);
         uint64_t actualModel = (!ownedElsewhere && scarlett::abi::DoesEntityExist(base, ent))
             ? scarlett::abi::GetEntityModel(base, ent)
             : 0ULL;
@@ -1041,8 +1022,7 @@ void TickPendingPlayerMorph(
             newPed == curPed ||
             !scarlett::abi::DoesEntityExist(base, newPed) ||
             g_remotePeers.OwnsEntity(newPed) ||
-            g_ambientSync.IsManagedAmbientEntity(newPed) ||
-            g_entityReconciler.OwnsHandle(newPed)) {
+            g_ambientSync.IsManagedAmbientEntity(newPed)) {
             tickLogs.push_back("[async-guard] Ignored invalid/owned ped handle during morph -> " + g_pendingMorph.label);
             g_pendingMorph.asyncTaskPtr = 0;
             g_pendingMorph.phase = PlayerMorphPhase::RequestingModel;
@@ -1425,236 +1405,12 @@ void ExecuteAdminCommandsOnTick(
     }
 }
 
-static void QueuePassengerLog(const std::string& line) {
-    std::lock_guard<std::mutex> lock(g_stateMutex);
-    g_pendingTickLogs.push_back(line);
-}
-
-static bool StartPassengerEntry(
-    uintptr_t base,
-    scarlett::abi::NativeHandle ped,
-    const scarlett::abi::Vec3& pos,
-    char key,
-    ULONGLONG now) {
-    scarlett::abi::NativeHandle nearVeh{};
-    std::string nearPeer;
-    uint32_t nearNetId = 0;
-    if (!g_remotePeers.FindNearbyPeerVehicleForPassenger(
-            base, pos, 5.0f, nearVeh, nearPeer, nearNetId)) {
-        return false;
-    }
-    if (nearNetId == 0) {
-        g_entityReconciler.TryGetNetIdForHandle(nearVeh, nearNetId);
-    }
-    const int32_t maxPass = scarlett::abi::GetVehicleMaxNumberOfPassengers(base, nearVeh);
-    std::string driverName;
-    const bool remoteDriver =
-        g_remotePeers.FindDriverOccupiedPeerVehicle(nearVeh, driverName);
-    int32_t freeSeat = -1;
-    bool seatFree = false;
-    for (int32_t s = 0; s < maxPass; ++s) {
-        if (scarlett::abi::IsVehicleSeatFree(base, nearVeh, s) &&
-            !g_remotePeers.IsSeatReservedByPeer(nearVeh, s)) {
-            freeSeat = s;
-            seatFree = true;
-            break;
-        }
-    }
-    if (freeSeat < 0 && maxPass == 0 &&
-        scarlett::abi::IsVehicleSeatFree(base, nearVeh, 0) &&
-        !g_remotePeers.IsSeatReservedByPeer(nearVeh, 0)) {
-        freeSeat = 0;
-        seatFree = true;
-    }
-    // Without SET_PED_CONFIG_FLAG(184), the copilot seat can trigger a native
-    // auto-shuffle to the driver seat. Prefer a free rear seat when the vehicle
-    // has one and a remote peer is driving.
-    if (remoteDriver && freeSeat == 0 && maxPass >= 3) {
-        for (int32_t s = 1; s < maxPass; ++s) {
-            if (scarlett::abi::IsVehicleSeatFree(base, nearVeh, s) &&
-                !g_remotePeers.IsSeatReservedByPeer(nearVeh, s)) {
-                freeSeat = s;
-                seatFree = true;
-                break;
-            }
-        }
-    }
-    const scarlett::abi::NativeHandle driverPed =
-        scarlett::abi::GetPedInVehicleSeat(base, nearVeh, -1);
-    const scarlett::abi::Vec3 vpos = scarlett::abi::GetEntityCoords(base, nearVeh, true);
-    const float dist = std::sqrt(
-        (vpos.x - pos.x) * (vpos.x - pos.x) +
-        (vpos.y - pos.y) * (vpos.y - pos.y) +
-        (vpos.z - pos.z) * (vpos.z - pos.z));
-    char line[420];
-    std::snprintf(
-        line, sizeof(line),
-        "[passenger-enter] key=%c netId=0x%08X veh=0x%llX:0x%llX driverPed=0x%llX:0x%llX "
-        "maxPass=%d freeSeat=%d seatFree=%d flags=0x101 dist=%.2f result=%s",
-        key, nearNetId,
-        static_cast<unsigned long long>(nearVeh.lo),
-        static_cast<unsigned long long>(nearVeh.hi),
-        static_cast<unsigned long long>(driverPed.lo),
-        static_cast<unsigned long long>(driverPed.hi),
-        maxPass, freeSeat, seatFree ? 1 : 0, dist,
-        seatFree ? "started" : "full");
-    QueuePassengerLog(line);
-    if (!seatFree || freeSeat < 0) return true;
-
-    g_pendingPassenger.active = true;
-    g_pendingPassenger.startMs = now;
-    g_pendingPassenger.netId = nearNetId;
-    g_pendingPassenger.vehicle = nearVeh;
-    g_pendingPassenger.driver = driverPed;
-    g_pendingPassenger.freeSeat = freeSeat;
-    g_pendingPassenger.maxPass = maxPass;
-    g_pendingPassenger.startDist = dist;
-    g_pendingPassenger.key = key;
-    g_localPassengerVehNetId = nearNetId;
-    g_localPassengerSeat = freeSeat;
-    if (nearNetId != 0) {
-        g_entityReconciler.SetPassengerEntryGuard(nearNetId, now + 2500ULL);
-    }
-    scarlett::abi::TaskEnterVehicle(base, ped, nearVeh, 6000, freeSeat, 2.0f, 0x101);
-    return true;
-}
-
-static void TickPendingPassengerEntry(
-    uintptr_t base,
-    scarlett::abi::NativeHandle ped,
-    ULONGLONG now) {
-    if (!g_pendingPassenger.active) return;
-    auto logResult = [&](const char* result) {
-        char line[420];
-        std::snprintf(
-            line, sizeof(line),
-            "[passenger-enter] key=%c netId=0x%08X veh=0x%llX:0x%llX driverPed=0x%llX:0x%llX "
-            "maxPass=%d freeSeat=%d seatFree=1 flags=0x101 dist=%.2f result=%s",
-            g_pendingPassenger.key, g_pendingPassenger.netId,
-            static_cast<unsigned long long>(g_pendingPassenger.vehicle.lo),
-            static_cast<unsigned long long>(g_pendingPassenger.vehicle.hi),
-            static_cast<unsigned long long>(g_pendingPassenger.driver.lo),
-            static_cast<unsigned long long>(g_pendingPassenger.driver.hi),
-            g_pendingPassenger.maxPass, g_pendingPassenger.freeSeat,
-            g_pendingPassenger.startDist, result);
-        QueuePassengerLog(line);
-    };
-    if (scarlett::abi::IsPedInAnyVehicle(base, ped)) {
-        const scarlett::abi::NativeHandle curVeh = scarlett::abi::GetVehiclePedIsIn(base, ped);
-        const int32_t seat = scarlett::abi::GetSeatPedIsUsing(base, ped);
-        if (curVeh == g_pendingPassenger.vehicle && seat >= 0) {
-            logResult("entered");
-        } else {
-            logResult("cancelled");
-            g_localPassengerVehNetId = 0;
-            g_localPassengerSeat = -1;
-        }
-        g_pendingPassenger = PendingPassengerEntry{};
-        return;
-    }
-    const ULONGLONG age = scarlett::abi::ElapsedMs(now, g_pendingPassenger.startMs);
-    if (age >= 2500ULL && age <= 4000ULL && g_pendingPassenger.vehicle.IsValid() &&
-        scarlett::abi::DoesEntityExist(base, g_pendingPassenger.vehicle) &&
-        g_pendingPassenger.freeSeat >= 0 &&
-        scarlett::abi::IsVehicleSeatFree(base, g_pendingPassenger.vehicle, g_pendingPassenger.freeSeat)) {
-        const scarlett::abi::Vec3 vpos = scarlett::abi::GetEntityCoords(base, g_pendingPassenger.vehicle, true);
-        const scarlett::abi::Vec3 ppos = scarlett::abi::GetEntityCoords(base, ped, true);
-        const float dist = std::sqrt(
-            (vpos.x - ppos.x) * (vpos.x - ppos.x) +
-            (vpos.y - ppos.y) * (vpos.y - ppos.y) +
-            (vpos.z - ppos.z) * (vpos.z - ppos.z));
-        if (dist < 3.5f) {
-            scarlett::abi::SetPedIntoVehicle(
-                base, ped, g_pendingPassenger.vehicle, g_pendingPassenger.freeSeat);
-            logResult("fallback-seat");
-            g_pendingPassenger = PendingPassengerEntry{};
-            return;
-        }
-    }
-    if (age > 4500ULL) {
-        logResult("cancelled");
-        g_localPassengerVehNetId = 0;
-        g_localPassengerSeat = -1;
-        g_pendingPassenger = PendingPassengerEntry{};
-    }
-}
-
 void OnGameTick(uintptr_t base, void* scrVmContext) {
     if (!g_running.load() || !g_sessionActive.load()) return;
 
     g_sawFirstTick.store(true);
 
     ULONGLONG now = GetTickCount64();
-
-    // Population suppression and passenger-input interception must run before any
-    // 14 ms / 33 ms gate so RAGE does not see density 1.0 or start a native carjack
-    // in an intermediate frame.
-    if (g_gameplayReady.load()) {
-        const bool followerRegistrySuppress =
-            g_entityReconciler.IsActive() && !g_ambientSync.IsAreaHostRole();
-        const bool ambSuppress = g_ambientSync.ShouldSuppressLocalAmbient(now) ||
-                                 followerRegistrySuppress ||
-                                 g_studioActiveAtomic.load();
-        float tDens = ambSuppress ? 0.0f : g_targetTrafficDensity.load();
-        float pDens = ambSuppress ? 0.0f : g_targetPedDensity.load();
-        if (!ambSuppress && g_entityReconciler.IsActive() && g_ambientSync.IsAreaHostRole()) {
-            if (g_entityReconciler.IsVehicleQuotaBackoffActive(now) && tDens > 0.35f) tDens = 0.35f;
-            if (g_entityReconciler.IsPedQuotaBackoffActive(now) && pDens > 0.45f) pDens = 0.45f;
-        }
-        if (tDens < 0.999f || tDens > 1.001f) {
-            scarlett::abi::SetVehicleDensityMultiplierThisFrame(base, tDens);
-            scarlett::abi::SetRandomVehicleDensityMultiplierThisFrame(base, tDens);
-            scarlett::abi::SetParkedVehicleDensityMultiplierThisFrame(base, tDens);
-        }
-        if (pDens < 0.999f || pDens > 1.001f) {
-            scarlett::abi::SetPedDensityMultiplierThisFrame(base, pDens);
-            scarlett::abi::SetScenarioPedDensityMultiplierThisFrame(base, pDens);
-        }
-        const bool wantCops = g_randomCopsEnabled.load() && !g_neverWanted.load() && !ambSuppress;
-        if (wantCops != g_lastRandomCopsApplied.load() ||
-            scarlett::abi::ElapsedMs(now, g_lastCopsApplyMs.load()) >= 2000ULL) {
-            g_lastRandomCopsApplied.store(wantCops);
-            g_lastCopsApplyMs.store(now);
-            scarlett::abi::SetCreateRandomCops(base, wantCops);
-        }
-
-        scarlett::abi::NativeHandle topPed = scarlett::abi::GetLocalPlayerPed(base);
-        if (topPed.IsValid()) {
-            TickPendingPassengerEntry(base, topPed, now);
-            if (!scarlett::abi::IsPedInAnyVehicle(base, topPed) &&
-                !g_nametagOverlay.IsInputCaptured()) {
-                const scarlett::abi::Vec3 topPos = scarlett::abi::GetEntityCoords(base, topPed, true);
-                scarlett::abi::NativeHandle nearVeh{};
-                std::string nearPeer;
-                uint32_t nearNetId = 0;
-                const bool hasTarget = g_remotePeers.FindNearbyPeerVehicleForPassenger(
-                    base, topPos, 5.0f, nearVeh, nearPeer, nearNetId);
-                const bool fDown = (scarlett::input::RawGetAsyncKeyState('F') & 0x8000) != 0;
-                if (hasTarget) {
-                    // Native F/INPUT_ENTER would otherwise start a carjack against the
-                    // remote driver. Disable it while the passenger target is nearby.
-                    scarlett::abi::DisableControlAction(base, 0, 23, true);
-                    if (fDown && !g_prevFKey &&
-                        scarlett::abi::ElapsedMs(now, g_lastAutoPassMs.load()) >= 1200ULL) {
-                        g_lastAutoPassMs.store(now);
-                        StartPassengerEntry(base, topPed, topPos, 'F', now);
-                    }
-                    else if (fDown && !g_prevFKey) {
-                        QueuePassengerLog(
-                            "[passenger-enter] key=F netId=0x00000000 veh=0x0:0x0 driverPed=0x0:0x0 "
-                            "maxPass=0 freeSeat=-1 seatFree=0 flags=0x101 dist=0.00 result=cooldown");
-                    }
-                } else if (fDown && !g_prevFKey) {
-                    QueuePassengerLog(
-                        "[passenger-enter] key=F netId=0x00000000 veh=0x0:0x0 driverPed=0x0:0x0 "
-                        "maxPass=0 freeSeat=-1 seatFree=0 flags=0x101 dist=0.00 result=no-target");
-                }
-                g_prevFKey = fDown;
-            } else {
-                g_prevFKey = false;
-            }
-        }
-    }
     void* curProg = scarlett::abi::GetScriptProgram(scrVmContext);
     const uintptr_t curProgAddr = reinterpret_cast<uintptr_t>(curProg);
 
@@ -1754,7 +1510,6 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
             }
             std::vector<scarlett::abi::NativeHandle> pollExcl;
             g_remotePeers.CollectActiveEntityHandles(pollExcl);
-            g_entityReconciler.CollectHandles(pollExcl);
             pollExcl.insert(pollExcl.end(), g_spawnedVehicles.begin(), g_spawnedVehicles.end());
             if (g_originalProtagonistPed.IsValid()) pollExcl.push_back(g_originalProtagonistPed);
             for (const auto& tp : g_morphedTempPeds) {
@@ -1798,6 +1553,27 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
             }
         }
 
+        // ScarlettSync Phase 2 & 3: apply server-authoritative population multipliers (or force 0.0
+        // when this client is an Area Host follower or inside Character Creator Studio).
+        const bool ambSuppress = g_ambientSync.ShouldSuppressLocalAmbient(now) || g_studioActiveAtomic.load();
+        const float tDens = ambSuppress ? 0.0f : g_targetTrafficDensity.load();
+        const float pDens = ambSuppress ? 0.0f : g_targetPedDensity.load();
+        if (tDens < 0.999f || tDens > 1.001f) {
+            scarlett::abi::SetVehicleDensityMultiplierThisFrame(base, tDens);
+            scarlett::abi::SetRandomVehicleDensityMultiplierThisFrame(base, tDens);
+            scarlett::abi::SetParkedVehicleDensityMultiplierThisFrame(base, tDens);
+        }
+        if (pDens < 0.999f || pDens > 1.001f) {
+            scarlett::abi::SetPedDensityMultiplierThisFrame(base, pDens);
+            scarlett::abi::SetScenarioPedDensityMultiplierThisFrame(base, pDens);
+        }
+        const bool wantCops = g_randomCopsEnabled.load() && !g_neverWanted.load() && !ambSuppress;
+        if (wantCops != g_lastRandomCopsApplied.load() ||
+            scarlett::abi::ElapsedMs(now, g_lastCopsApplyMs.load()) >= 2000ULL) {
+            g_lastRandomCopsApplied.store(wantCops);
+            g_lastCopsApplyMs.store(now);
+            scarlett::abi::SetCreateRandomCops(base, wantCops);
+        }
     } else if (g_controlsLocked.exchange(false)) {
         scarlett::abi::SetPlayerControl(base, true, 0);
     }
@@ -1816,80 +1592,8 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
                 fastVeh = scarlett::abi::GetVehiclePedIsIn(base, fastPed);
                 fastNativeSeat = scarlett::abi::GetSeatPedIsUsing(base, fastPed);
             }
-            if (g_localPassengerVehNetId != 0) {
-                std::string remoteDriverName;
-                if (scarlett::abi::IsPedInAnyVehicle(base, fastPed)) {
-                    scarlett::abi::NativeHandle curVeh = scarlett::abi::GetVehiclePedIsIn(base, fastPed);
-                    uint32_t curNetId = 0;
-                    g_entityReconciler.TryGetNetIdForHandle(curVeh, curNetId);
-                    if (curNetId != g_localPassengerVehNetId) {
-                        g_localPassengerVehNetId = 0;
-                        g_localPassengerSeat = -1;
-                    } else if (!g_remotePeers.FindDriverOccupiedPeerVehicle(curVeh, remoteDriverName)) {
-                        g_localPassengerVehNetId = 0;
-                        g_localPassengerSeat = -1;
-                    } else if (scarlett::abi::GetSeatPedIsUsing(base, fastPed) == -1) {
-                        int32_t targetSeat = g_localPassengerSeat;
-                        if (targetSeat == 0) {
-                            const int32_t maxPass =
-                                scarlett::abi::GetVehicleMaxNumberOfPassengers(base, curVeh);
-                            for (int32_t s = 1; s < maxPass; ++s) {
-                                if (scarlett::abi::IsVehicleSeatFree(base, curVeh, s) &&
-                                    !g_remotePeers.IsSeatReservedByPeer(curVeh, s)) {
-                                    targetSeat = s;
-                                    g_localPassengerSeat = s;
-                                    break;
-                                }
-                            }
-                        }
-                        scarlett::abi::ClearPedTasksImmediately(base, fastPed);
-                        scarlett::abi::SetPedIntoVehicle(base, fastPed, curVeh, targetSeat);
-                        char guardLine[220];
-                        std::snprintf(
-                            guardLine, sizeof(guardLine),
-                            "[passenger-enter] key=G netId=0x%08X veh=0x%llX:0x%llX result=anti-shuffle-seat-%d",
-                            g_localPassengerVehNetId,
-                            static_cast<unsigned long long>(curVeh.lo),
-                            static_cast<unsigned long long>(curVeh.hi),
-                            targetSeat);
-                        QueuePassengerLog(guardLine);
-                    }
-                } else {
-                    const scarlett::abi::NativeHandle entering =
-                        scarlett::abi::GetVehiclePedIsEntering(base, fastPed);
-                    if (entering.IsValid() &&
-                        scarlett::abi::GetSeatPedIsTryingToEnter(base, fastPed) == -1 &&
-                        g_remotePeers.FindDriverOccupiedPeerVehicle(entering, remoteDriverName)) {
-                        int32_t targetSeat = g_localPassengerSeat;
-                        if (targetSeat == 0) {
-                            const int32_t maxPass =
-                                scarlett::abi::GetVehicleMaxNumberOfPassengers(base, entering);
-                            for (int32_t s = 1; s < maxPass; ++s) {
-                                if (scarlett::abi::IsVehicleSeatFree(base, entering, s) &&
-                                    !g_remotePeers.IsSeatReservedByPeer(entering, s)) {
-                                    targetSeat = s;
-                                    g_localPassengerSeat = s;
-                                    break;
-                                }
-                            }
-                        }
-                        scarlett::abi::ClearPedTasksImmediately(base, fastPed);
-                        scarlett::abi::SetPedIntoVehicle(base, fastPed, entering, targetSeat);
-                        char guardLine[220];
-                        std::snprintf(
-                            guardLine, sizeof(guardLine),
-                            "[passenger-enter] key=G netId=0x%08X veh=0x%llX:0x%llX result=anti-shuffle-enter-%d",
-                            g_localPassengerVehNetId,
-                            static_cast<unsigned long long>(entering.lo),
-                            static_cast<unsigned long long>(entering.hi),
-                            targetSeat);
-                        QueuePassengerLog(guardLine);
-                    }
-                }
-            }
             std::vector<scarlett::abi::NativeHandle> ambExcludedForPeers;
             g_ambientSync.CollectManagedEntityHandles(ambExcludedForPeers);
-            g_entityReconciler.CollectHandles(ambExcludedForPeers);
             ambExcludedForPeers.insert(ambExcludedForPeers.end(), g_spawnedVehicles.begin(), g_spawnedVehicles.end());
             if (g_originalProtagonistPed.IsValid()) ambExcludedForPeers.push_back(g_originalProtagonistPed);
             for (const auto& tp : g_morphedTempPeds) {
@@ -1897,9 +1601,6 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
             }
             g_remotePeers.PollPendingAsyncFast(
                 base, fastPed, fastVeh, fastModel64, fastNativeSeat, now, ambExcludedForPeers);
-            // EntityRegistry clone pose interpolation runs in this visual pass, not in
-            // the 33 ms gameplay/network gate. Network snapshot cadence remains unchanged.
-            g_entityReconciler.TickCloneVisualsFast(base, now, fastPed, fastVeh);
             std::string fastSelfId;
             {
                 std::lock_guard<std::mutex> lock(g_stateMutex);
@@ -1907,7 +1608,6 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
             }
             std::vector<scarlett::abi::NativeHandle> fastExcluded;
             g_remotePeers.CollectActiveEntityHandles(fastExcluded);
-            g_entityReconciler.CollectHandles(fastExcluded);
             fastExcluded.insert(fastExcluded.end(), g_spawnedVehicles.begin(), g_spawnedVehicles.end());
             if (g_originalProtagonistPed.IsValid()) fastExcluded.push_back(g_originalProtagonistPed);
             for (const auto& tp : g_morphedTempPeds) {
@@ -1941,15 +1641,14 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
                         int32_t freeSeat = scarlett::abi::kNativeNoSeat;
                         int32_t maxPass = scarlett::abi::GetVehicleMaxNumberOfPassengers(base, enteringVeh);
                         for (int32_t s = 0; s < maxPass; ++s) {
-                            if (scarlett::abi::IsVehicleSeatFree(base, enteringVeh, s) &&
-                                !g_remotePeers.IsSeatReservedByPeer(enteringVeh, s)) {
+                            if (scarlett::abi::IsVehicleSeatFree(base, enteringVeh, s)) {
                                 freeSeat = s;
                                 break;
                             }
                         }
                         scarlett::abi::ClearPedTasksImmediately(base, fastPed);
                         if (freeSeat >= 0) {
-                            scarlett::abi::TaskEnterVehicle(base, fastPed, enteringVeh, 6000, freeSeat, 2.0f, 0x101);
+                            scarlett::abi::TaskEnterVehicle(base, fastPed, enteringVeh, 6000, freeSeat, 2.0f, 1);
                             g_nametagOverlay.ShowToast(
                                 std::string(scarlett::i18n::Tr("Entering as passenger (", "Subiendo de pasajero (")) + drvName + ")", 2500);
                         } else {
@@ -2017,9 +1716,9 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
             std::lock_guard<std::mutex> lock(g_stateMutex);
             srvName = g_cachedServerName;
         }
-        std::string connectedPrefix = scarlett::i18n::Tr("ScarlettNet v2.27.11 connected", "ScarlettNet v2.27.11 conectado");
+        std::string connectedPrefix = scarlett::i18n::Tr("ScarlettNet v2.27.7 connected", "ScarlettNet v2.27.7 conectado");
         g_nametagOverlay.ShowToast(
-            srvName.empty() ? connectedPrefix : ("ScarlettNet v2.27.11 -> " + srvName),
+            srvName.empty() ? connectedPrefix : ("ScarlettNet v2.27.7 -> " + srvName),
             4500);
         g_nametagOverlay.PushEvent(
             scarlett::ui::EventKind::Info,
@@ -2034,35 +1733,6 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
 
     scarlett::abi::NativeHandle ped = scarlett::abi::GetLocalPlayerPed(base);
     if (!ped.IsValid()) return;
-
-    {
-        scarlett::abi::NativeHandle tickLocalVeh{};
-        if (scarlett::abi::IsPedInAnyVehicle(base, ped)) {
-            tickLocalVeh = scarlett::abi::GetVehiclePedIsIn(base, ped);
-        }
-        const int32_t tickTaskId =
-            (curProg != nullptr && curProgAddr == cachedPedTaskProg) ? cachedPedTaskId : -1;
-        const bool entityRegistryActive =
-            g_snet2.HasCap(scarlett::net::kCapEntityRegistryV1);
-        g_entityReconciler.SetLatencyMs(
-            g_snet2.IsConnected() ? g_snet2.GetSrttMs() : 0.0);
-        g_entityReconciler.SetAreaHostStatus(
-            g_ambientSync.IsAreaHostRole(), g_ambientSync.AreaHostEpoch());
-        g_entityReconciler.Tick(base, now, tickTaskId, ped, tickLocalVeh, entityRegistryActive);
-        g_ambientSync.SetEntityRegistryActive(entityRegistryActive);
-
-        static bool s_f1WasDown = false;
-        const bool f1Down = (scarlett::input::RawGetAsyncKeyState(VK_F1) & 0x8000) != 0;
-        if (f1Down && !s_f1WasDown) {
-            const bool enabled = !g_entRegOverlayEnabled.load(std::memory_order_relaxed);
-            g_entRegOverlayEnabled.store(enabled, std::memory_order_relaxed);
-            g_nametagOverlay.ShowToast(
-                enabled ? "ENTREG diagnostic overlay: ON (F1)"
-                        : "ENTREG diagnostic overlay: OFF (F1)",
-                1800);
-        }
-        s_f1WasDown = f1Down;
-    }
 
     if (g_godMode.load() && ped != g_lastGodPed) {
         scarlett::abi::SetEntityInvincible(base, ped, true);
@@ -2172,29 +1842,14 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
             rotation = scarlett::abi::GetEntityRotation(base, veh, 2);
             localNativeSeat = rawSeat;
             localSeat = rawSeat + 1;  // wire: 0=driver, 1=copilot, 2+=passengers
-            std::string shuffleDriverName;
             if (veh.lo != g_lastLocalVehLo || veh.hi != g_lastLocalVehHi) {
                 g_lastLocalVehLo = veh.lo;
                 g_lastLocalVehHi = veh.hi;
                 g_lastLocalRawSeat = rawSeat;
                 g_prevVehSampleMs = 0;
                 g_smoothLocalSteer = 0.0f;
-                const bool entityRegistryMode = g_snet2.HasCap(scarlett::net::kCapEntityRegistryV1);
-                const bool blockDriverClaim =
-                    rawSeat == -1 && g_localPassengerVehNetId != 0 &&
-                    g_remotePeers.FindDriverOccupiedPeerVehicle(veh, shuffleDriverName);
-                uint32_t adoptedNetId = 0;
-                if (entityRegistryMode) {
-                    g_entityReconciler.TryGetNetIdForHandle(veh, adoptedNetId);
-                    g_entityReconciler.OnLocalVehicleEnter(
-                        base, veh, vehModel, telemetryPos.x, telemetryPos.y, telemetryPos.z,
-                        telemetryHeading, scarlett::abi::GetEntityHealth(base, veh),
-                        rawSeat == -1, now, blockDriverClaim);
-                    uint32_t afterEnter = 0;
-                    if (g_entityReconciler.TryGetNetIdForHandle(veh, afterEnter))
-                        adoptedNetId = afterEnter;
-                    g_localVehNetId = adoptedNetId;
-                } else if ((adoptedNetId = g_remotePeers.TryFindOwnedVehicleNetId(veh)) != 0) {
+                uint32_t adoptedNetId = g_remotePeers.TryFindOwnedVehicleNetId(veh);
+                if (adoptedNetId != 0) {
                     g_localVehNetId = adoptedNetId;
                 } else {
                     uint32_t next = (++g_localVehNetCounter) & 0x0000FFFFu;
@@ -2231,17 +1886,7 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
                     "local_veh", "enter", "", vehModel, g_localVehNetId,
                     telemetryPos.x, telemetryPos.y, telemetryPos.z, enterBuf);
             } else {
-                if (g_snet2.HasCap(scarlett::net::kCapEntityRegistryV1)) {
-                    uint32_t registryNetId = 0;
-                    g_entityReconciler.TryGetNetIdForHandle(veh, registryNetId);
-                    g_localVehNetId = registryNetId;
-                    g_entityReconciler.OnLocalVehicleEnter(
-                        base, veh, vehModel, telemetryPos.x, telemetryPos.y, telemetryPos.z,
-                        telemetryHeading, scarlett::abi::GetEntityHealth(base, veh),
-                        rawSeat == -1, now,
-                        rawSeat == -1 && g_localPassengerVehNetId != 0 &&
-                            g_remotePeers.FindDriverOccupiedPeerVehicle(veh, shuffleDriverName));
-                } else if (rawSeat >= 0) {
+                if (rawSeat >= 0) {
                     uint32_t adoptedNow = g_remotePeers.TryFindOwnedVehicleNetId(veh);
                     if (adoptedNow != 0 && adoptedNow != g_localVehNetId) {
                         g_localVehNetId = adoptedNow;
@@ -2354,14 +1999,9 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
                 "local_veh", "exit", "", 0ULL, g_localVehNetId,
                 pos.x, pos.y, pos.z, "");
         }
-        scarlett::abi::NativeHandle exitedVehicle{
-            g_lastLocalVehLo, g_lastLocalVehHi};
-        g_entityReconciler.OnLocalVehicleExit(exitedVehicle);
         g_lastLocalVehLo = 0;
         g_lastLocalVehHi = 0;
         g_localVehNetId = 0;
-        g_localPassengerVehNetId = 0;
-        g_localPassengerSeat = -1;
         g_lastLocalRawSeat = scarlett::abi::kNativeNoSeat;
         g_prevVehSampleMs = 0;
         g_smoothLocalSteer = 0.0f;
@@ -2935,7 +2575,6 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
     const bool allowPeerSpawns = !localAsyncBusy && !g_ambientSync.HasActiveSpawnTask();
     std::vector<scarlett::abi::NativeHandle> peerExcluded;
     g_ambientSync.CollectManagedEntityHandles(peerExcluded);
-    g_entityReconciler.CollectHandles(peerExcluded);
     peerExcluded.insert(peerExcluded.end(), g_spawnedVehicles.begin(), g_spawnedVehicles.end());
     if (g_originalProtagonistPed.IsValid()) peerExcluded.push_back(g_originalProtagonistPed);
     for (const auto& tp : g_morphedTempPeds) {
@@ -2956,7 +2595,6 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
 
     std::vector<scarlett::abi::NativeHandle> excludedAmbient;
     g_remotePeers.CollectActiveEntityHandles(excludedAmbient);
-    g_entityReconciler.CollectHandles(excludedAmbient);
     excludedAmbient.insert(excludedAmbient.end(), g_spawnedVehicles.begin(), g_spawnedVehicles.end());
     if (g_originalProtagonistPed.IsValid()) excludedAmbient.push_back(g_originalProtagonistPed);
     for (const auto& tp : g_morphedTempPeds) {
@@ -3158,7 +2796,31 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
             bool curG = (scarlett::input::RawGetAsyncKeyState('G') & 0x8000) != 0;
             if (curG && !s_prevG && scarlett::abi::ElapsedMs(now, g_lastAutoPassMs.load()) >= 1200ULL) {
                 g_lastAutoPassMs.store(now);
-                StartPassengerEntry(base, ped, pos, 'G', now);
+                int32_t maxPass = scarlett::abi::GetVehicleMaxNumberOfPassengers(base, nearVeh);
+                int32_t freeSeat = scarlett::abi::kNativeNoSeat;
+                for (int32_t s = 0; s < maxPass; ++s) {
+                    if (scarlett::abi::IsVehicleSeatFree(base, nearVeh, s)) {
+                        freeSeat = s;
+                        break;
+                    }
+                }
+                if (freeSeat < 0 && maxPass == 0 && scarlett::abi::IsVehicleSeatFree(base, nearVeh, 0)) {
+                    freeSeat = 0;
+                }
+                if (freeSeat >= 0) {
+                    if (nearVehNetId != 0) {
+                        g_localVehNetId = nearVehNetId;
+                    }
+                    float vehSpeed = scarlett::abi::GetEntitySpeed(base, nearVeh);
+                    if (vehSpeed > 1.5f) {
+                        scarlett::abi::TaskWarpPedIntoVehicle(base, ped, nearVeh, freeSeat);
+                    } else {
+                        scarlett::abi::TaskEnterVehicle(base, ped, nearVeh, 6000, freeSeat, 2.0f, 1);
+                    }
+                } else {
+                    g_nametagOverlay.ShowToast(
+                        scarlett::i18n::Tr("Vehicle full", "Veh\xC3\xAD" "culo lleno"), 2500);
+                }
             }
             s_prevG = curG;
         }
@@ -3200,19 +2862,6 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
         dtag.dead = wt.dead;
         dtag.speaking = wt.speaking;
         d3dTags.push_back(std::move(dtag));
-    }
-    if (g_entRegOverlayEnabled.load(std::memory_order_relaxed)) {
-        std::vector<scarlett::entities::EntityOverlayLabel> entLabels;
-        g_entityReconciler.CollectOverlayLabels(base, entLabels);
-        for (const auto& el : entLabels) {
-            scarlett::d3d12::DrawWorldTag dtag{};
-            dtag.label = el.label;
-            dtag.wx = el.x;
-            dtag.wy = el.y;
-            dtag.wz = el.z;
-            dtag.healthFrac = 1.0f;
-            d3dTags.push_back(std::move(dtag));
-        }
     }
     g_d3d12Overlay.SetWorldTags(std::move(d3dTags));
     float camYawRad = scarlett::abi::GetGameplayCamRot(base, 2).z;
@@ -3525,8 +3174,6 @@ void ProcessTextDatagram(
             size_t p2 = (p1 != std::string::npos) ? body.find('|', p1 + 1) : std::string::npos;
             size_t p3 = (p2 != std::string::npos) ? body.find('|', p2 + 1) : std::string::npos;
             if (p1 != std::string::npos && p2 != std::string::npos && p3 != std::string::npos) {
-                size_t p4 = body.find('|', p3 + 1);
-                std::string reason = p4 != std::string::npos ? body.substr(p4 + 1) : "";
                 bool isHost = (std::strtol(body.substr(0, p1).c_str(), nullptr, 10) != 0);
                 std::string hostId = body.substr(p1 + 1, p2 - p1 - 1);
                 int followers = static_cast<int>(std::strtol(body.substr(p2 + 1, p3 - p2 - 1).c_str(), nullptr, 10));
@@ -3534,14 +3181,6 @@ void ProcessTextDatagram(
                 std::vector<std::string> roleLogs;
                 g_ambientSync.OnAreaHostPacket(isHost, hostId, followers, epoch, GetTickCount64(), roleLogs);
                 for (const std::string& l : roleLogs) LogLine(modDir, l);
-                if (!roleLogs.empty()) {
-                    LogLine(
-                        modDir,
-                        std::string("[ENTREG] AREAHOST role=") + (isHost ? "host" : "follower") +
-                        " host=" + hostId + " followers=" + std::to_string(followers) +
-                        " epoch=" + std::to_string(epoch) +
-                        " reason=" + (reason.empty() ? "role-change" : reason));
-                }
             }
         } else if (pkt.rfind("AMB_VEH:", 0) == 0) {
             g_ambientSync.OnAmbVehPacket(pkt.substr(8), GetTickCount64());
@@ -3615,9 +3254,6 @@ void DrainUdpInbox(SOCKET sock, const std::wstring& modDir, const std::string& r
             scarlett::net::Snet2InboundResults res{};
             std::vector<std::vector<uint8_t>> replies;
             g_snet2.OnReceiveDatagram(reinterpret_cast<const uint8_t*>(buf), size_t(r), GetTickCount64(), res, replies);
-            // Network thread: enqueue authoritative entity messages only. The RAGE
-            // adapter drains this queue from OnGameTick on the main/script thread.
-            g_entityReconciler.Enqueue(res);
             for (const auto& rep : replies) SendRawUdpBytes(sock, relayAddress, rep.data(), rep.size());
             if (!res.warningLog.empty()) LogLine(modDir, res.warningLog);
             if (res.tofuMismatch) {
@@ -3926,7 +3562,6 @@ DWORD WINAPI UdpSyncThread(LPVOID) {
 
         std::wstring modDir = ResolveModsDirectory();
         g_snet2.Configure(modDir, cfg.relayAddress, cfg.playerId, cfg.sessionToken);
-        g_entityReconciler.SetLocalPlayerId(cfg.playerId);
         DrainUdpInbox(udpSock, modDir, cfg.relayAddress);
 
         ULONGLONG now = GetTickCount64();
@@ -4193,45 +3828,6 @@ DWORD WINAPI WorkerThread(LPVOID) {
         [](uintptr_t b, uint64_t m, float x, float y, float z, scarlett::abi::NativeHandle keepH, ULONGLONG tNow) {
             g_ambientSync.EvictDuplicateAmbientNear(b, m, x, y, z, 6.5f, keepH, tNow);
         });
-    g_entityReconciler.SetSendCallbacks(
-        [](const scarlett::net::EntitySpawnReq& req) { g_snet2.SendReliableEntitySpawnReq(req); },
-        [](const scarlett::net::OwnerClaimReq& req) { g_snet2.SendReliableOwnerClaimReq(req); },
-        [](const scarlett::net::EntitySnapshot& snap) { g_snet2.SendEntitySnapshot(snap); });
-    g_entityReconciler.SetLogCallback([modDir](const std::string& line) {
-        LogLine(modDir, line);
-    });
-    g_entityReconciler.SetExternalPedCheck([](scarlett::abi::NativeHandle h) {
-        return g_remotePeers.OwnsPed(h);
-    });
-    g_entityReconciler.SetDamageSampler([](scarlett::abi::NativeHandle handle,
-                                           scarlett::net::VehicleDamageNode& out) {
-        out = scarlett::net::VehicleDamageNode{};
-        scarlett::backend::VehicleVisualDamageState state{};
-        if (!g_backend.SampleVehicleVisualDamage(handle, state)) return false;
-        out.engHp = static_cast<int16_t>(state.engHp);
-        out.bodyHp = static_cast<int16_t>(state.bodyHp);
-        out.tyreMask = state.tyreMask;
-        out.doorMask = state.doorMask;
-        out.winMask = state.winMask;
-        std::memcpy(out.deformZones, state.deformZones, sizeof(out.deformZones));
-        return true;
-    });
-    g_remotePeers.SetEntityRegistryBridge(
-        []() { return g_entityReconciler.IsActive(); },
-        [](uint32_t netId) { return g_entityReconciler.FindVehicleHandleByNetId(netId); });
-    g_ambientSync.SetEntityRegistrySpawnBridge(
-        [](bool isVehicle, uint64_t model64, float x, float y, float z, float headingRad,
-           int32_t health, const scarlett::abi::NativeHandle& handle, ULONGLONG nowMs) {
-            return g_entityReconciler.RequestSpawnForHandle(
-                isVehicle ? scarlett::net::EntityKind::Vehicle : scarlett::net::EntityKind::Ped,
-                scarlett::net::EntityOrigin::Ambient,
-                model64, x, y, z, headingRad, handle, health, nowMs);
-        });
-    g_ambientSync.SetEntityRegistryQuotaBackoffBridge([]() {
-        const ULONGLONG now = GetTickCount64();
-        return g_entityReconciler.IsVehicleQuotaBackoffActive(now) ||
-               g_entityReconciler.IsPedQuotaBackoffActive(now);
-    });
     g_voiceEngine.SetModDir(modDir);
     g_inGameBrowser.SetModDir(modDir);
     g_nuiHost.InitializeRuntime(nullptr, modDir + L"\\nui_cache");
@@ -4239,55 +3835,6 @@ DWORD WINAPI WorkerThread(LPVOID) {
         const bool hud = g_nametagOverlay.CompositeOntoRgba(c.MutableData(), c.Width(), c.Height());
         g_inGameBrowser.RenderToCanvas(c);
         g_nuiHost.RenderFallbackToCanvas(c, GetTickCount64());
-        if (g_entRegOverlayEnabled.load(std::memory_order_relaxed)) {
-            const scarlett::entities::Diagnostics d = g_entityReconciler.GetDiagnostics();
-            char lines[6][220];
-            std::snprintf(
-                lines[0], sizeof(lines[0]),
-                "[ENTREG] F1  Registry:%s  AreaHost:%s ep:%d",
-                d.active ? "ON" : "OFF", d.areaHost ? "YES" : "NO", d.areaHostEpoch);
-            std::snprintf(
-                lines[1], sizeof(lines[1]),
-                "ByNet:%u  OWN:%u  CLN:%u  pendSpawn:%u  pendClaim:%u",
-                d.total, d.owners, d.clones, d.pendingSpawns, d.pendingClaims);
-            std::snprintf(
-                lines[2], sizeof(lines[2]),
-                "Origin A:%u P:%u S:%u  Srtt:%.0fms",
-                d.activeAmbient, d.activePlayer, d.activeScript, d.srttMs);
-            std::snprintf(
-                lines[3], sizeof(lines[3]),
-                "Permit G:%llu Q:%llu R:%llu NS:%llu M:%llu S:%llu TO:%llu",
-                static_cast<unsigned long long>(d.permitGranted),
-                static_cast<unsigned long long>(d.permitQuota),
-                static_cast<unsigned long long>(d.permitRateLimit),
-                static_cast<unsigned long long>(d.permitNotSpawner),
-                static_cast<unsigned long long>(d.permitModel),
-                static_cast<unsigned long long>(d.permitScope),
-                static_cast<unsigned long long>(d.permitTimeout));
-            std::snprintf(
-                lines[4], sizeof(lines[4]),
-                "Snap/s tx:%u rx:%u  Xfer:%llu  Child:%llu",
-                d.snapshotsSentPerSec, d.snapshotsReceivedPerSec,
-                static_cast<unsigned long long>(d.ownerTransfers),
-                static_cast<unsigned long long>(d.childTransfers));
-            std::snprintf(
-                lines[5], sizeof(lines[5]),
-                "Drop own:%llu ep:%llu seq:%llu other:%llu",
-                static_cast<unsigned long long>(d.snapshotsDiscardedOwner),
-                static_cast<unsigned long long>(d.snapshotsDiscardedEpoch),
-                static_cast<unsigned long long>(d.snapshotsDiscardedSequence),
-                static_cast<unsigned long long>(d.snapshotsDiscardedOther));
-            const int panelW = (std::min)(c.Width() - 16, 420);
-            const int panelX = (std::max)(8, c.Width() - panelW - 10);
-            const int panelY = 12;
-            c.FillRect(panelX - 4, panelY - 4, panelW + 8, 68, scarlett::d3d12::ColorRgba{10, 12, 18, 210});
-            c.DrawRectBorder(panelX - 4, panelY - 4, panelW + 8, 68, scarlett::d3d12::ColorRgba{56, 189, 248, 230});
-            for (int i = 0; i < 6; ++i) {
-                c.DrawText(panelX, panelY + i * 10, lines[i],
-                    i == 0 ? scarlett::d3d12::ColorRgba{125, 211, 252, 255}
-                           : scarlett::d3d12::ColorRgba{230, 236, 245, 255}, 1);
-            }
-        }
         return hud || c.IsDirty();
     }, nullptr);
     wchar_t d3dHookEnv[8] = {};
@@ -4296,7 +3843,7 @@ DWORD WINAPI WorkerThread(LPVOID) {
         g_d3d12Overlay.Install();
     }
     g_voiceEngine.Start();
-    LogLine(modDir, std::string("ScarlettNet.asi v2.27.11 loaded (Layer 1-5 D3D12=") +
+    LogLine(modDir, std::string("ScarlettNet.asi v2.27.7 loaded (Layer 1-5 D3D12=") +
         (enableD3dHook ? "ON" : "OFF") + " + grcViewport + NUI + libopus 48kHz + SNET2 + AmbientFix)");
     g_scriptHost.TryLoadRuntime(modDir);
     {
@@ -4832,7 +4379,7 @@ DWORD WINAPI WorkerThread(LPVOID) {
     g_remotePeers.SetAmbientBridge(nullptr, nullptr);
     g_remotePeers.SetGameBackend(nullptr);
     g_backend.Shutdown();
-    LogLine(modDir, "ScarlettNet.asi v2.27.11 unloaded cleanly.");
+    LogLine(modDir, "ScarlettNet.asi v2.27.7 unloaded cleanly.");
     return 0;
 }
 

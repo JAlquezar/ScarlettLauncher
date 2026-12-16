@@ -69,7 +69,6 @@ struct RemotePeer {
     float spawnZ = 0.0f;
     ULONGLONG spawnReqMs = 0;
     ULONGLONG deadSinceMs = 0;
-    ULONGLONG reviveGraceUntilMs = 0;
     ULONGLONG lastTaskMs = 0;
     ULONGLONG nextRetryMs = 0;
     ULONGLONG lastDiagLogMs = 0;
