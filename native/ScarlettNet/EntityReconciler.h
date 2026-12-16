@@ -29,7 +29,11 @@ using NetOrigin = scarlett::net::EntityOrigin;
 
 constexpr ULONGLONG kSpawnPendingTimeoutMs = 5000ULL;
 constexpr ULONGLONG kAmbientSpawnWindowMs = 1000ULL;
-constexpr int kAmbientSpawnRequestsPerWindow = 6;
+// Per-kind ambient request budgets. Vehicles and peds must never starve each other.
+constexpr int kAmbientSpawnRequestsPerWindow = 3;
+constexpr ULONGLONG kQuotaKindCooldownMs = 2500ULL;
+constexpr ULONGLONG kQuotaHandleBackoffMs = 20000ULL;
+constexpr ULONGLONG kRateLimitHandleBackoffMs = 3000ULL;
 constexpr ULONGLONG kOwnerSnapshotIntervalAmbientMs = 100ULL;
 constexpr ULONGLONG kOwnerSnapshotIntervalPlayerMs = 50ULL;
 constexpr ULONGLONG kClaimRetryMs = 700ULL;
@@ -53,6 +57,14 @@ struct HandleKeyHash {
 
 inline HandleKey MakeHandleKey(const NativeHandle& h) {
     return HandleKey{h.lo, h.hi};
+}
+
+// Stable diagnostics id for a 128-bit scrHandle. The low 16 bits of a single half are
+// not an entity id in this build (FF15/A2DD are shared by many handles); combine the
+// low 16 bits of both halves. All maps still use the complete lo+hi HandleKey.
+inline uint32_t HandleShortId(const NativeHandle& h) {
+    return (static_cast<uint32_t>((h.hi & 0xFFFFULL) << 16) |
+            static_cast<uint32_t>(h.lo & 0xFFFFULL));
 }
 
 struct EntityInfo {
@@ -145,6 +157,14 @@ public:
     Diagnostics GetDiagnostics() const {
         std::lock_guard<std::mutex> lock(inboundMu_);
         return publishedDiagnostics_;
+    }
+
+    bool IsVehicleQuotaBackoffActive(ULONGLONG nowMs) const noexcept {
+        return quotaCooldownUntilVehicle_ != 0 && nowMs < quotaCooldownUntilVehicle_;
+    }
+
+    bool IsPedQuotaBackoffActive(ULONGLONG nowMs) const noexcept {
+        return quotaCooldownUntilPed_ != 0 && nowMs < quotaCooldownUntilPed_;
     }
 
     void SetLocalPlayerId(const std::string& id) {
@@ -294,12 +314,11 @@ public:
             }
             const char orient = e.origin == NetOrigin::Ambient ? 'A'
                 : (e.origin == NetOrigin::Player ? 'P' : 'S');
-            const unsigned hdl = e.handle.IsValid()
-                ? static_cast<unsigned>(e.handle.lo & 0xFFFFULL) : 0u;
+            const uint32_t hdl = e.handle.IsValid() ? HandleShortId(e.handle) : 0u;
             char buf[256];
             int n = std::snprintf(
                 buf, sizeof(buf),
-                "0x%08X | %s | Ep:%u | Ori:%c | Hdl:%04X",
+                "0x%08X | %s | Ep:%u | Ori:%c | Hdl:%08X",
                 e.netId, e.isOwner ? "OWN" : "CLN", e.ownerEpoch, orient, hdl);
             if (n > 0) {
                 std::string label(buf, static_cast<size_t>((std::min)(n, static_cast<int>(sizeof(buf) - 1))));
@@ -365,10 +384,10 @@ public:
                 if (nowMs - pIt->second.sentMs < kSpawnPendingTimeoutMs) return false;
                 char timeoutBuf[240];
                 std::snprintf(timeoutBuf, sizeof(timeoutBuf),
-                    "SPAWN_PERMIT req=%u net=0 result=Timeout owner=%s origin=%s kind=%s handle=%04X",
+                    "SPAWN_PERMIT req=%u net=0 result=Timeout owner=%s origin=%s kind=%s handle=%08X",
                     pIt->second.requestId, LocalPlayerId().c_str(),
                     OriginName(pIt->second.origin), KindName(pIt->second.kind),
-                    static_cast<unsigned>(pIt->second.handle.lo & 0xFFFFULL));
+                    HandleShortId(pIt->second.handle));
                 LogEvent(timeoutBuf);
                 ++diagnostics_.permitTimeout;
                 ++diagnostics_.spawnRequests;
@@ -384,12 +403,18 @@ public:
         }
 
         if (origin == NetOrigin::Ambient) {
-            if (ambientWindowStartMs_ == 0 || nowMs - ambientWindowStartMs_ >= kAmbientSpawnWindowMs) {
-                ambientWindowStartMs_ = nowMs;
-                ambientWindowCount_ = 0;
+            if (kind == NetKind::Vehicle && IsVehicleQuotaBackoffActive(nowMs)) return false;
+            if (kind == NetKind::Ped && IsPedQuotaBackoffActive(nowMs)) return false;
+            ULONGLONG& windowStart = (kind == NetKind::Vehicle)
+                ? ambientVehicleWindowStartMs_ : ambientPedWindowStartMs_;
+            int& windowCount = (kind == NetKind::Vehicle)
+                ? ambientVehicleWindowCount_ : ambientPedWindowCount_;
+            if (windowStart == 0 || nowMs - windowStart >= kAmbientSpawnWindowMs) {
+                windowStart = nowMs;
+                windowCount = 0;
             }
-            if (ambientWindowCount_ >= kAmbientSpawnRequestsPerWindow) return false;
-            ++ambientWindowCount_;
+            if (windowCount >= kAmbientSpawnRequestsPerWindow) return false;
+            ++windowCount;
         }
 
         uint32_t requestId = ++nextRequestId_;
@@ -422,9 +447,9 @@ public:
             const std::string selfId = LocalPlayerId();
             std::snprintf(
                 reqBuf, sizeof(reqBuf),
-                "SPAWN_REQ req=%u net=0 owner=%s origin=%s kind=%s handle=%04X model=0x%llX pos=(%.2f,%.2f,%.2f)",
+                "SPAWN_REQ req=%u net=0 owner=%s origin=%s kind=%s handle=%08X model=0x%llX pos=(%.2f,%.2f,%.2f)",
                 requestId, selfId.c_str(), OriginName(origin), KindName(kind),
-                static_cast<unsigned>(existingHandle.lo & 0xFFFFULL),
+                HandleShortId(existingHandle),
                 static_cast<unsigned long long>(model64), x, y, z);
             LogEvent(reqBuf);
         }
@@ -634,11 +659,24 @@ private:
             }
         }
         if (createTaskNetId_ != 0) return;
+        // Player-owned vehicles/peds must not sit behind an ambient backlog: this is what
+        // made a peer vehicle take 5+ seconds to bind while its driver was already seated.
+        uint32_t chosen = 0;
+        int bestPriority = 99;
         for (auto& kv : byNet_) {
             EntityState& e = kv.second;
             if (!e.created || e.handle.IsValid() || e.isOwner) continue;
-            if (TryBeginCreate(base, e.netId, nowMs, pedTaskTypeId)) return;
+            int priority = 3;
+            if (e.origin == NetOrigin::Player)
+                priority = (e.kind == NetKind::Vehicle) ? 0 : 1;
+            else if (e.origin == NetOrigin::Script)
+                priority = 2;
+            if (priority >= bestPriority) continue;
+            bestPriority = priority;
+            chosen = e.netId;
+            if (priority == 0) break;
         }
+        if (chosen != 0) TryBeginCreate(base, chosen, nowMs, pedTaskTypeId);
     }
 
     void handlePermitGranted(
@@ -677,7 +715,9 @@ private:
     }
 
     bool ApplyOwnerTransfer(EntityState& e, const scarlett::net::OwnerTransfer& ot, const std::string& selfId) {
-        if (ot.ownerEpoch <= e.ownerEpoch) return false;
+        if (ot.ownerEpoch < e.ownerEpoch) return false;
+        if (ot.ownerEpoch == e.ownerEpoch &&
+            ot.ownerPeerId == e.ownerPeerId && ot.origin == e.origin) return false;
         const uint32_t previousEpoch = e.ownerEpoch;
         const bool wasOwner = e.isOwner;
         bool newOwner = (ot.ownerPeerId == selfId);
@@ -686,6 +726,11 @@ private:
         e.ownerEpoch = ot.ownerEpoch;
         e.origin = ot.origin;
         e.isOwner = newOwner;
+        if (ownerChanged || previousEpoch != e.ownerEpoch) {
+            // A new owner starts its snapshot sequence at 1. Reset the receiver gate
+            // before any snapshot from the new epoch can arrive.
+            e.lastSequence = 0;
+        }
         if (newOwner && (ownerChanged || previousEpoch != e.ownerEpoch || !wasOwner)) {
             e.nextSnapshotSequence = 0;
             e.nextSnapshotMs = 0;
@@ -708,10 +753,10 @@ private:
             char buf[280];
             std::snprintf(
                 buf, sizeof(buf),
-                "SPAWN_PERMIT req=%u net=0x%08X epoch=%u result=Granted owner=%s origin=%s kind=%s handle=%04X",
+                "SPAWN_PERMIT req=%u net=0x%08X epoch=%u result=Granted owner=%s origin=%s kind=%s handle=%08X",
                 permit.requestId, permit.netId, permit.ownerEpoch, selfId.c_str(),
                 OriginName(permit.origin), KindName(permit.kind),
-                static_cast<unsigned>(pending.handle.lo & 0xFFFFULL));
+                HandleShortId(pending.handle));
             LogEvent(buf);
             return;
         }
@@ -727,17 +772,24 @@ private:
             char buf[280];
             std::snprintf(
                 buf, sizeof(buf),
-                "SPAWN_PERMIT req=%u net=0x%08X result=%s owner=%s origin=%s kind=%s handle=%04X",
+                "SPAWN_PERMIT req=%u net=0x%08X result=%s owner=%s origin=%s kind=%s handle=%08X",
                 permit.requestId, permit.netId, PermitResultName(permit.result), selfId.c_str(),
                 OriginName(permit.origin), KindName(permit.kind),
-                static_cast<unsigned>(pending.handle.lo & 0xFFFFULL));
+                HandleShortId(pending.handle));
             LogEvent(buf);
         }
         HandleKey key = MakeHandleKey(pending.handle);
         ULONGLONG delay = 750ULL;
-        if (permit.result == scarlett::net::SpawnPermitResult::RateLimit ||
-            permit.result == scarlett::net::SpawnPermitResult::Quota) {
-            delay = (std::min)(6000ULL, 750ULL * static_cast<ULONGLONG>((std::max)(1, static_cast<int>(pending.requestId & 3u))));
+        if (permit.result == scarlett::net::SpawnPermitResult::Quota) {
+            // Quota is an area-wide condition, not a per-car retry signal. Stop the
+            // ambient flood for this kind and park this specific handle for longer.
+            if (pending.kind == NetKind::Vehicle)
+                quotaCooldownUntilVehicle_ = nowMs + kQuotaKindCooldownMs;
+            else
+                quotaCooldownUntilPed_ = nowMs + kQuotaKindCooldownMs;
+            delay = kQuotaHandleBackoffMs;
+        } else if (permit.result == scarlett::net::SpawnPermitResult::RateLimit) {
+            delay = kRateLimitHandleBackoffMs;
         } else if (permit.result == scarlett::net::SpawnPermitResult::NotSpawner ||
                    permit.result == scarlett::net::SpawnPermitResult::Model ||
                    permit.result == scarlett::net::SpawnPermitResult::Scope) {
@@ -750,8 +802,8 @@ private:
         auto it = byNet_.find(c.netId);
         const bool existed = (it != byNet_.end());
         const bool ownerBound = existed && it->second.isOwner && it->second.handle.IsValid();
-        const unsigned handleHex = existed
-            ? static_cast<unsigned>(it->second.handle.lo & 0xFFFFULL) : 0u;
+        const uint32_t handleHex = existed
+            ? (it->second.handle.IsValid() ? HandleShortId(it->second.handle) : 0u) : 0u;
         if (it == byNet_.end()) {
             EntityState e{};
             e.netId = c.netId;
@@ -823,7 +875,7 @@ private:
             char buf[280];
             std::snprintf(
                 buf, sizeof(buf),
-                "ENTITY_CREATE net=0x%08X owner=%s epoch=%u origin=%s kind=%s mode=%s handle=%04X",
+                "ENTITY_CREATE net=0x%08X owner=%s epoch=%u origin=%s kind=%s mode=%s handle=%08X",
                 c.netId, c.ownerPeerId.c_str(), c.ownerEpoch, OriginName(c.origin),
                 KindName(c.kind),
                 !existed ? "new" : (ownerBound ? "bind-owner" : "refresh"),
@@ -849,7 +901,9 @@ private:
             return;
         }
         EntityState& e = it->second;
-        if (ot.ownerEpoch <= e.ownerEpoch) {
+        if (ot.ownerEpoch < e.ownerEpoch ||
+            (ot.ownerEpoch == e.ownerEpoch &&
+             ot.ownerPeerId == e.ownerPeerId && ot.origin == e.origin)) {
             char buf[260];
             std::snprintf(
                 buf, sizeof(buf),
@@ -875,10 +929,10 @@ private:
         char buf[320];
         std::snprintf(
             buf, sizeof(buf),
-            "OWNER_TRANSFER net=0x%08X owner=%s->%s epoch=%u->%u origin=%s kind=%s reason=%s inplace=%s failure=%s handle=%04X",
+            "OWNER_TRANSFER net=0x%08X owner=%s->%s epoch=%u->%u origin=%s kind=%s reason=%s inplace=%s failure=%s handle=%08X",
             ot.netId, oldOwner.c_str(), ot.ownerPeerId.c_str(), oldEpoch, ot.ownerEpoch,
             OriginName(ot.origin), KindName(e.kind), TransferReasonName(ot.reason),
-            inplace, failure, hadHandle ? static_cast<unsigned>(e.handle.lo & 0xFFFFULL) : 0u);
+            inplace, failure, hadHandle ? HandleShortId(e.handle) : 0u);
         LogEvent(buf);
     }
 
@@ -931,10 +985,10 @@ private:
         char buf[300];
         std::snprintf(
             buf, sizeof(buf),
-            "ENTITY_DESPAWN net=0x%08X owner=%s epoch=%u origin=%s kind=%s reason=%s handle=%04X rageDeleted=%s protection=%s",
+            "ENTITY_DESPAWN net=0x%08X owner=%s epoch=%u origin=%s kind=%s reason=%s handle=%08X rageDeleted=%s protection=%s",
             d.netId, e.ownerPeerId.c_str(), e.ownerEpoch, OriginName(e.origin), KindName(e.kind),
             DespawnReasonName(d.reason), e.handle.IsValid()
-                ? static_cast<unsigned>(e.handle.lo & 0xFFFFULL) : 0u,
+                ? HandleShortId(e.handle) : 0u,
             destroyed ? "yes" : "no", protection);
         LogEvent(buf);
         if (!base) return;
@@ -947,6 +1001,9 @@ private:
         EntityState& e = it->second;
         if (e.isOwner) { NoteSnapshotDiscard(0, s); return; }
         if (s.ownerEpoch < e.ownerEpoch) { NoteSnapshotDiscard(1, s); return; }
+        if (s.ownerEpoch > e.ownerEpoch) {
+            e.lastSequence = 0;
+        }
         if (s.ownerEpoch == e.ownerEpoch && s.sequence != 0 && s.sequence <= e.lastSequence) {
             NoteSnapshotDiscard(2, s);
             return;
@@ -1115,6 +1172,10 @@ private:
     }
 
     void ApplyCloneState(uintptr_t base, NativeHandle localPed, NativeHandle localVehicle) {
+        NativeHandle enteringVehicle{};
+        if (base && localPed.IsValid()) {
+            enteringVehicle = scarlett::abi::GetVehiclePedIsEntering(base, localPed);
+        }
         for (auto& kv : byNet_) {
             EntityState& e = kv.second;
             if (e.isOwner || !e.created || !e.hasServerState) continue;
@@ -1137,10 +1198,36 @@ private:
                     if (e.health > 0) scarlett::abi::SetEntityHealth(base, e.handle, e.health);
                     continue;
                 }
-                scarlett::abi::SetEntityCoordsNoOffset(base, e.handle, e.x, e.y, e.z);
-                scarlett::abi::SetEntityRotation(base, e.handle, e.pitchDeg, e.rollDeg, e.yawRad, 2);
-                scarlett::abi::SetEntityVelocity(base, e.handle, e.velX, e.velY, e.velZ);
-                scarlett::abi::SetVehicleForwardSpeed(base, e.handle, e.fwdSpeed, false);
+                const bool localOccupied =
+                    (localVehicle.IsValid() && e.handle == localVehicle) ||
+                    (enteringVehicle.IsValid() && e.handle == enteringVehicle);
+                if (localOccupied) {
+                    // Never hard-snap the vehicle while the local player is entering or
+                    // seated: SetEntityCoordsNoOffset every tick ejects passengers and
+                    // cancels entry tasks. Follow the owner with velocity blending and
+                    // only teleport on a very large divergence.
+                    scarlett::abi::Vec3 cur = scarlett::abi::GetEntityCoords(base, e.handle, true);
+                    const float dx = cur.x - e.x;
+                    const float dy = cur.y - e.y;
+                    const float dz = cur.z - e.z;
+                    const float errSq = dx * dx + dy * dy + dz * dz;
+                    if (errSq > 25.0f * 25.0f) {
+                        scarlett::abi::SetEntityCoordsNoOffset(base, e.handle, e.x, e.y, e.z);
+                        scarlett::abi::SetEntityRotation(base, e.handle, e.pitchDeg, e.rollDeg, e.yawRad, 2);
+                    } else {
+                        scarlett::abi::Vec3 cv = scarlett::abi::GetEntityVelocity(base, e.handle);
+                        if (std::fabs(cv.x - e.velX) > 0.05f ||
+                            std::fabs(cv.y - e.velY) > 0.05f ||
+                            std::fabs(cv.z - e.velZ) > 0.05f) {
+                            scarlett::abi::SetEntityVelocity(base, e.handle, e.velX, e.velY, e.velZ);
+                        }
+                    }
+                } else {
+                    scarlett::abi::SetEntityCoordsNoOffset(base, e.handle, e.x, e.y, e.z);
+                    scarlett::abi::SetEntityRotation(base, e.handle, e.pitchDeg, e.rollDeg, e.yawRad, 2);
+                    scarlett::abi::SetEntityVelocity(base, e.handle, e.velX, e.velY, e.velZ);
+                    scarlett::abi::SetVehicleForwardSpeed(base, e.handle, e.fwdSpeed, false);
+                }
                 if (e.hasSnapshotState) {
                     scarlett::abi::SetVehicleEngineOn(
                         base, e.handle, (e.stateFlags & kStateFlagEngineOn) != 0, true, false);
@@ -1403,8 +1490,12 @@ private:
     double latencyMs_ = 0.0;
     uint32_t nextRequestId_ = 0;
     uint32_t createTaskNetId_ = 0;
-    ULONGLONG ambientWindowStartMs_ = 0;
-    int ambientWindowCount_ = 0;
+    ULONGLONG ambientVehicleWindowStartMs_ = 0;
+    int ambientVehicleWindowCount_ = 0;
+    ULONGLONG ambientPedWindowStartMs_ = 0;
+    int ambientPedWindowCount_ = 0;
+    ULONGLONG quotaCooldownUntilVehicle_ = 0;
+    ULONGLONG quotaCooldownUntilPed_ = 0;
     uint64_t snapshotsSentTotal_ = 0;
     uint64_t snapshotsReceivedTotal_ = 0;
     uint64_t lastSentTotal_ = 0;

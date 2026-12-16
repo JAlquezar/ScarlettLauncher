@@ -1561,9 +1561,19 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
 
         // ScarlettSync Phase 2 & 3: apply server-authoritative population multipliers (or force 0.0
         // when this client is an Area Host follower or inside Character Creator Studio).
-        const bool ambSuppress = g_ambientSync.ShouldSuppressLocalAmbient(now) || g_studioActiveAtomic.load();
-        const float tDens = ambSuppress ? 0.0f : g_targetTrafficDensity.load();
-        const float pDens = ambSuppress ? 0.0f : g_targetPedDensity.load();
+        const bool followerRegistrySuppress =
+            g_entityReconciler.IsActive() && !g_ambientSync.IsAreaHostRole();
+        const bool ambSuppress = g_ambientSync.ShouldSuppressLocalAmbient(now) ||
+                                 followerRegistrySuppress ||
+                                 g_studioActiveAtomic.load();
+        float tDens = ambSuppress ? 0.0f : g_targetTrafficDensity.load();
+        float pDens = ambSuppress ? 0.0f : g_targetPedDensity.load();
+        if (!ambSuppress && g_entityReconciler.IsActive() && g_ambientSync.IsAreaHostRole()) {
+            // The AreaHost must not keep spawning local ambient cars/peds beyond the
+            // server's per-kind quota; do it while that kind is in quota backoff.
+            if (g_entityReconciler.IsVehicleQuotaBackoffActive(now) && tDens > 0.35f) tDens = 0.35f;
+            if (g_entityReconciler.IsPedQuotaBackoffActive(now) && pDens > 0.45f) pDens = 0.45f;
+        }
         if (tDens < 0.999f || tDens > 1.001f) {
             scarlett::abi::SetVehicleDensityMultiplierThisFrame(base, tDens);
             scarlett::abi::SetRandomVehicleDensityMultiplierThisFrame(base, tDens);
@@ -2860,28 +2870,23 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
                 int32_t maxPass = scarlett::abi::GetVehicleMaxNumberOfPassengers(base, nearVeh);
                 int32_t freeSeat = scarlett::abi::kNativeNoSeat;
                 for (int32_t s = 0; s < maxPass; ++s) {
-                    if (scarlett::abi::IsVehicleSeatFree(base, nearVeh, s)) {
+                    if (scarlett::abi::IsVehicleSeatFree(base, nearVeh, s) &&
+                        !g_remotePeers.IsSeatReservedByPeer(nearVeh, s)) {
                         freeSeat = s;
                         break;
                     }
                 }
-                if (freeSeat < 0 && maxPass == 0 && scarlett::abi::IsVehicleSeatFree(base, nearVeh, 0)) {
+                if (freeSeat < 0 && maxPass == 0 &&
+                    scarlett::abi::IsVehicleSeatFree(base, nearVeh, 0) &&
+                    !g_remotePeers.IsSeatReservedByPeer(nearVeh, 0)) {
                     freeSeat = 0;
                 }
                 if (freeSeat >= 0) {
-                    if (g_snet2.HasCap(scarlett::net::kCapEntityRegistryV1)) {
-                        uint32_t registryNetId = 0;
-                        if (g_entityReconciler.TryGetNetIdForHandle(nearVeh, registryNetId))
-                            g_localVehNetId = registryNetId;
-                    } else if (nearVehNetId != 0) {
-                        g_localVehNetId = nearVehNetId;
-                    }
-                    float vehSpeed = scarlett::abi::GetEntitySpeed(base, nearVeh);
-                    if (vehSpeed > 1.5f) {
-                        scarlett::abi::TaskWarpPedIntoVehicle(base, ped, nearVeh, freeSeat);
-                    } else {
-                        scarlett::abi::TaskEnterVehicle(base, ped, nearVeh, 6000, freeSeat, 2.0f, 1);
-                    }
+                    // Enter as a passenger through the normal task. Never warp here:
+                    // a hard warp cancels the entry task and can pop the player onto
+                    // the roof. g_localVehNetId is assigned by the real ENTER path.
+                    (void)nearVehNetId;
+                    scarlett::abi::TaskEnterVehicle(base, ped, nearVeh, 6000, freeSeat, 2.0f, 1);
                 } else {
                     g_nametagOverlay.ShowToast(
                         scarlett::i18n::Tr("Vehicle full", "Veh\xC3\xAD" "culo lleno"), 2500);
@@ -3951,6 +3956,11 @@ DWORD WINAPI WorkerThread(LPVOID) {
                 scarlett::net::EntityOrigin::Ambient,
                 model64, x, y, z, headingRad, handle, health, nowMs);
         });
+    g_ambientSync.SetEntityRegistryQuotaBackoffBridge([]() {
+        const ULONGLONG now = GetTickCount64();
+        return g_entityReconciler.IsVehicleQuotaBackoffActive(now) ||
+               g_entityReconciler.IsPedQuotaBackoffActive(now);
+    });
     g_voiceEngine.SetModDir(modDir);
     g_inGameBrowser.SetModDir(modDir);
     g_nuiHost.InitializeRuntime(nullptr, modDir + L"\\nui_cache");

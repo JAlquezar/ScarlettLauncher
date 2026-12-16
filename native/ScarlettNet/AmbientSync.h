@@ -233,10 +233,16 @@ public:
         int32_t health,
         const scarlett::abi::NativeHandle& handle,
         ULONGLONG nowMs)>;
+    using EntityQuotaBackoffFn = std::function<bool()>;
 
     void SetEntityRegistrySpawnBridge(EntitySpawnRequestFn fn) {
         std::lock_guard<std::mutex> lock(mu_);
         entitySpawnRequestFn_ = std::move(fn);
+    }
+
+    void SetEntityRegistryQuotaBackoffBridge(EntityQuotaBackoffFn fn) {
+        std::lock_guard<std::mutex> lock(mu_);
+        entityQuotaBackoffFn_ = std::move(fn);
     }
 
     void SetEntityRegistryActive(bool active) noexcept {
@@ -1026,6 +1032,7 @@ public:
 private:
     mutable std::mutex mu_;
     EntitySpawnRequestFn entitySpawnRequestFn_;
+    EntityQuotaBackoffFn entityQuotaBackoffFn_;
     std::atomic<bool> entityRegistryActive_{false};
     bool sharedEnabled_ = true;
     bool hasRoleYet_ = false;
@@ -1039,6 +1046,7 @@ private:
     bool loggedFirstAmbVeh_ = false;
     bool loggedFirstAmbPed_ = false;
     ULONGLONG lastHostSampleMs_ = 0;
+    ULONGLONG lastHostExcessCleanupMs_ = 0;
     ULONGLONG lastFollowerCleanupMs_ = 0;
     ULONGLONG lastFollowerDamageProbeMs_ = 0;
     ULONGLONG lastVehSpawnSubmitMs_ = 0;
@@ -1928,6 +1936,13 @@ private:
                         false, p.model64, p.pos.x, p.pos.y, p.pos.z, p.hdg,
                         p.hp, p.handle, nowMs);
                 }
+            }
+            if (entityQuotaBackoffFn_ && entityQuotaBackoffFn_() &&
+                (lastHostExcessCleanupMs_ == 0 ||
+                 nowMs - lastHostExcessCleanupMs_ >= 300ULL)) {
+                lastHostExcessCleanupMs_ = nowMs;
+                EnqueueExcessLocalAmbientUnlocked(
+                    base, localPed, localVehicle, localPos, excludedHandles, nowMs);
             }
         } else {
         for (size_t off = 0; off < pedCands.size();) {

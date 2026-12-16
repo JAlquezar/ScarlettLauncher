@@ -106,7 +106,23 @@ int main() {
                 0x222, 0.0f, 0.0f, 0.0f, 0.0f, handle, 200, 2000);
         }
         Check(sent == kAmbientSpawnRequestsPerWindow,
-            "ambient spawn requests are paced to the 6/s budget");
+            "ambient spawn requests are paced to the 3/s per-kind budget");
+        int pedSent = sent;
+        int vehicleSent = 0;
+        r.SetSendCallbacks(
+            [&](const scarlett::net::EntitySpawnReq&) { ++vehicleSent; },
+            [](const scarlett::net::OwnerClaimReq&) {},
+            [](const scarlett::net::EntitySnapshot&) {});
+        for (uint64_t i = 0; i < 10; ++i) {
+            NativeHandle handle{300 + i, 400};
+            r.RequestSpawnForHandle(
+                scarlett::net::EntityKind::Vehicle, scarlett::net::EntityOrigin::Ambient,
+                0x444, 0.0f, 0.0f, 0.0f, 0.0f, handle, 200, 2000);
+        }
+        Check(vehicleSent == kAmbientSpawnRequestsPerWindow,
+            "vehicle ambient budget is independent from the ped budget");
+        Check(pedSent == kAmbientSpawnRequestsPerWindow,
+            "ped ambient budget was not consumed by vehicles");
         int playerSent = 0;
         r.SetSendCallbacks(
             [&](const scarlett::net::EntitySpawnReq&) { ++playerSent; },
@@ -190,6 +206,57 @@ int main() {
         r.Tick(0, 4200, -1, NativeHandle{}, NativeHandle{}, true);
         Check(r.TryGetEntityInfo(77, info) && info.ownerPeerId == "local" && info.ownerEpoch == 2,
             "stale OWNER_TRANSFER epoch is ignored");
+    }
+
+    {
+        EntityReconciler r;
+        r.SetLocalPlayerId("local");
+        r.SetActive(true);
+        r.SetSendCallbacks(
+            [](const scarlett::net::EntitySpawnReq&) {},
+            [](const scarlett::net::OwnerClaimReq&) {},
+            [](const scarlett::net::EntitySnapshot&) {});
+        scarlett::net::Snet2InboundResults createRes{};
+        scarlett::net::EntityCreate create{};
+        create.netId = 88;
+        create.kind = scarlett::net::EntityKind::Vehicle;
+        create.origin = scarlett::net::EntityOrigin::Ambient;
+        create.ownerPeerId = "other";
+        create.ownerEpoch = 1;
+        create.modelHash = 0x666;
+        createRes.entityCreates.push_back(create);
+        r.Enqueue(createRes);
+        r.Tick(0, 5000, -1, NativeHandle{}, NativeHandle{}, true);
+
+        scarlett::net::Snet2InboundResults snapshotRes{};
+        scarlett::net::EntitySnapshot snapshot{};
+        snapshot.netId = 88;
+        snapshot.ownerEpoch = 1;
+        snapshot.sequence = 5;
+        snapshotRes.entitySnapshots.push_back(snapshot);
+        r.Enqueue(snapshotRes);
+        r.Tick(0, 5100, -1, NativeHandle{}, NativeHandle{}, true);
+
+        scarlett::net::Snet2InboundResults transferRes{};
+        scarlett::net::OwnerTransfer transfer{};
+        transfer.netId = 88;
+        transfer.ownerPeerId = "other";
+        transfer.ownerEpoch = 2;
+        transfer.origin = scarlett::net::EntityOrigin::Ambient;
+        transferRes.ownerTransfers.push_back(transfer);
+        r.Enqueue(transferRes);
+        r.Tick(0, 5200, -1, NativeHandle{}, NativeHandle{}, true);
+
+        scarlett::net::Snet2InboundResults newEpochRes{};
+        scarlett::net::EntitySnapshot newEpochSnapshot{};
+        newEpochSnapshot.netId = 88;
+        newEpochSnapshot.ownerEpoch = 2;
+        newEpochSnapshot.sequence = 1;
+        newEpochRes.entitySnapshots.push_back(newEpochSnapshot);
+        r.Enqueue(newEpochRes);
+        r.Tick(0, 5300, -1, NativeHandle{}, NativeHandle{}, true);
+        Check(r.GetDiagnostics().snapshotsDiscardedSequence == 0,
+            "owner epoch change resets the receiver snapshot sequence gate");
     }
 
     if (failures != 0) {

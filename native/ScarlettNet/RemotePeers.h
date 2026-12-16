@@ -755,6 +755,10 @@ public:
                 continue;
             }
 
+            // Seated peer with a clone still queued: suppress the foot visual/task
+            // pipeline entirely (otherwise the ped floats beside the car at foot speed).
+            if (peer.seat >= 0) continue;
+
             if (peer.seat < 0 && scarlett::abi::IsPedInAnyVehicle(base, peer.ped)) {
                 scarlett::abi::ClearPedTasksImmediately(base, peer.ped);
                 scarlett::abi::SetEntityCoordsNoOffset(
@@ -789,7 +793,10 @@ public:
             }
             if (freeSeat < 0) return false;
 
-            scarlett::abi::TaskWarpPedIntoVehicle(base, localPed, localVeh, freeSeat);
+            // Do not hard-warp the local ped into the passenger seat: this guard runs
+            // while the player is already entering the vehicle and a warp cancels the
+            // entry task / pops the player above the roof.
+            scarlett::abi::TaskEnterVehicle(base, localPed, localVeh, 6000, freeSeat, 2.0f, 1);
             if (p.ped.IsValid() && scarlett::abi::DoesEntityExist(base, p.ped)) {
                 scarlett::abi::SetPedIntoVehicle(base, p.ped, localVeh, -1);
             }
@@ -1005,6 +1012,19 @@ public:
         return found;
     }
 
+    bool IsSeatReservedByPeer(const scarlett::abi::NativeHandle& veh, int32_t nativeSeat) {
+        if (!veh.IsValid()) return false;
+        std::lock_guard<std::mutex> lock(mu_);
+        for (const auto& kv : peers_) {
+            const RemotePeer& p = kv.second;
+            if (p.vehicle.IsValid() && p.vehicle == veh && p.seat >= 0 &&
+                (p.seat - 1) == nativeSeat) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     void DrainOutgoingHits(std::vector<PeerHitOut>& out) {
         std::lock_guard<std::mutex> lock(mu_);
         if (pendingHits_.empty()) return;
@@ -1045,9 +1065,12 @@ public:
         }
         RemotePeer& peer = it->second;
         outName = peer.displayName;
+        const ULONGLONG reviveNow = GetTickCount64();
+        peer.syncedHealth = (std::max)(1, peer.cachedMaxHealth);
+        peer.reviveGraceUntilMs = reviveNow + 1500ULL;
         if (peer.ped.IsValid() && scarlett::abi::DoesEntityExist(base, peer.ped)) {
             scarlett::abi::ResurrectPed(base, peer.ped);
-            ResetDamageProbe(base, peer.ped, peer, GetTickCount64(), true);
+            ResetDamageProbe(base, peer.ped, peer, reviveNow, true);
             scarlett::abi::ClearPedTasksImmediately(base, peer.ped);
             peer.hasSmoothFoot = false;
             peer.gaitTaskActive = false;
@@ -1193,7 +1216,13 @@ private:
         }
         peer.weaponHash = s.weaponHash;
         if (s.health >= 0) {
-            peer.syncedHealth = s.health;
+            // Ignore in-flight pre-revive health packets for the grace window; otherwise
+            // the peer immediately bounces back into DeadRespawnWait.
+            const bool staleReviveHealth =
+                s.health <= 0 &&
+                peer.reviveGraceUntilMs != 0 &&
+                GetTickCount64() < peer.reviveGraceUntilMs;
+            if (!staleReviveHealth) peer.syncedHealth = s.health;
         }
         peer.isShooting = s.isShooting;
         peer.isAiming = s.isAiming;
@@ -2126,6 +2155,7 @@ private:
         ULONGLONG nowMs,
         bool deleteOwnedVehicle) {
         AbandonVehSpawnTaskUnlocked(peer, nowMs);
+        const bool effectiveDelete = deleteOwnedVehicle && !peer.vehicleIsShared;
         if (peer.vehicle.IsValid()) {
             char relBuf[224];
             std::snprintf(
@@ -2135,7 +2165,7 @@ private:
                 peer.displayName.c_str(),
                 static_cast<unsigned long long>(peer.vehModel),
                 peer.vehNetId,
-                deleteOwnedVehicle ? 1 : 0,
+                effectiveDelete ? 1 : 0,
                 peer.vehicleIsShared ? 1 : 0);
             pendingLogs_.push_back(relBuf);
             scarlett::trace::GlobalSyncTrace().Emit(
@@ -2162,7 +2192,7 @@ private:
                     scarlett::abi::SetEntityInvincible(base, peer.vehicle, false);
                 }
             }
-            if (deleteOwnedVehicle && !peer.vehicleIsShared) {
+            if (effectiveDelete) {
                 bool pedStillIn = peer.ped.IsValid() && scarlett::abi::IsPedInAnyVehicle(base, peer.ped);
                 if (peer.vehicle != localVehicle && !pedStillIn &&
                     scarlett::abi::DoesEntityExist(base, peer.vehicle)) {
@@ -2385,13 +2415,25 @@ private:
             scarlett::abi::SetEntityInvincible(base, peer.vehicle, wantVehInvincible);
             peer.appliedVehInvincible = wantVehInvincible;
         }
-        int32_t wantDoorLock = (!peer.vehicleIsShared && peer.seat == 0 && !(peer.vehicle == localVehicle && localNativeSeat == -1)) ? 2 : 1;
-        if (peer.appliedDriverDoorLock != wantDoorLock) {
-            if (wantDoorLock == 2) {
-                scarlett::abi::SetVehicleExclusiveDriver(base, peer.vehicle, peer.ped, 0);
+        if (peer.vehicleIsShared) {
+            // Registry vehicles must let the local player enter as passenger. Unlock all
+            // four doors once per bound handle (the driver door is not exclusive for a
+            // shared clone); never lock behind a player who is getting in.
+            if (peer.appliedDriverDoorLock != 1) {
+                for (int32_t door = 0; door < 4; ++door) {
+                    scarlett::abi::SetVehicleIndividualDoorsLocked(base, peer.vehicle, door, 1);
+                }
+                peer.appliedDriverDoorLock = 1;
             }
-            scarlett::abi::SetVehicleIndividualDoorsLocked(base, peer.vehicle, 0, wantDoorLock);
-            peer.appliedDriverDoorLock = wantDoorLock;
+        } else {
+            int32_t wantDoorLock = (peer.seat == 0 && !(peer.vehicle == localVehicle && localNativeSeat == -1)) ? 2 : 1;
+            if (peer.appliedDriverDoorLock != wantDoorLock) {
+                if (wantDoorLock == 2) {
+                    scarlett::abi::SetVehicleExclusiveDriver(base, peer.vehicle, peer.ped, 0);
+                }
+                scarlett::abi::SetVehicleIndividualDoorsLocked(base, peer.vehicle, 0, wantDoorLock);
+                peer.appliedDriverDoorLock = wantDoorLock;
+            }
         }
     }
 
@@ -3142,7 +3184,8 @@ private:
         }
 
         // Only enter DeadRespawnWait when the remote victim authoritatively reports syncedHealth <= 0.
-        if (peer.syncedHealth <= 0) {
+        if (peer.syncedHealth <= 0 &&
+            !(peer.reviveGraceUntilMs != 0 && nowMs < peer.reviveGraceUntilMs)) {
             DetachPedAndReleaseVehicleUnlocked(base, peer, localVehicle, nowMs, true);
             scarlett::abi::SetEntityHealth(base, peer.ped, 0);
             peer.stage = SpawnStage::DeadRespawnWait;
@@ -3250,6 +3293,9 @@ private:
                     allowNewSpawns, excludedHandles)) {
                 return;
             }
+            // Keep the peer suppressed on foot while the shared clone is queued/being
+            // created. Otherwise the ped floats at foot speed alongside the car.
+            return;
         }
 
         if (peer.vehicle.IsValid() || peer.vehSpawnTask != 0 || scarlett::abi::IsPedInAnyVehicle(base, peer.ped)) {
