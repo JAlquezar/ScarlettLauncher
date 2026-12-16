@@ -259,7 +259,8 @@ public:
         float headingRad,
         int32_t health,
         bool isDriver,
-        ULONGLONG nowMs) {
+        ULONGLONG nowMs,
+        bool blockDriverClaim = false) {
         (void)base;
         if (!handle.IsValid() || !active_.load(std::memory_order_acquire)) return;
         std::string selfId;
@@ -268,13 +269,15 @@ public:
             selfId = localPlayerId_;
         }
         if (selfId.empty()) return;
+        if (isDriver && blockDriverClaim) return;
         localVehicleHandle_ = handle;
         auto hIt = byHandle_.find(MakeHandleKey(handle));
         if (hIt != byHandle_.end()) {
             auto eIt = byNet_.find(hIt->second);
             if (eIt != byNet_.end()) {
                 EntityState& e = eIt->second;
-                if (isDriver && (e.ownerPeerId != selfId || e.origin == NetOrigin::Ambient)) {
+                if (isDriver && !blockDriverClaim &&
+                    (e.ownerPeerId != selfId || e.origin == NetOrigin::Ambient)) {
                     SendClaimForVehicle(e.netId, 0, nowMs, selfId, false);
                 }
                 return;
@@ -504,6 +507,8 @@ private:
         NativeHandle handle{};
         uint64_t createTask = 0;
         ULONGLONG createTaskStartMs = 0;
+        ULONGLONG createModelReqMs = 0;
+        ULONGLONG lastCloneFailLogMs = 0;
         ULONGLONG nextCreateMs = 0;
         ULONGLONG nextSnapshotMs = 0;
         CloneSample cloneSamples[4]{};
@@ -519,6 +524,7 @@ private:
         uint32_t linkedNetId = 0;
         std::vector<scarlett::net::EntitySeatOccupant> seats;
         bool hasDamage = false;
+        bool damageProtected = false;
         scarlett::net::VehicleDamageNode damage{};
         int32_t appliedEngHp = 1000;
         int32_t appliedBodyHp = 1000;
@@ -617,6 +623,17 @@ private:
         }
     }
 
+    void LogCloneSpawnFail(EntityState& e, const char* reason, ULONGLONG nowMs) {
+        if (nowMs - e.lastCloneFailLogMs < 1500ULL) return;
+        e.lastCloneFailLogMs = nowMs;
+        char buf[260];
+        std::snprintf(
+            buf, sizeof(buf),
+            "CLONE_SPAWN_FAIL net=0x%08X kind=%s model=0x%llX reason=%s",
+            e.netId, KindName(e.kind), static_cast<unsigned long long>(e.modelHash), reason);
+        LogEvent(buf);
+    }
+
     bool TryBeginCreate(uintptr_t base, uint32_t netId, ULONGLONG nowMs, int32_t pedTaskTypeId) {
         EntityState* e = nullptr;
         auto it = byNet_.find(netId);
@@ -624,11 +641,22 @@ private:
         e = &it->second;
         if (!e->created || e->handle.IsValid() || e->isOwner) return false;
         if (nowMs < e->nextCreateMs) return false;
-        if (!scarlett::abi::IsModelInCdImage64(base, e->modelHash)) return false;
-        if (!scarlett::abi::HasModelLoaded64(base, e->modelHash)) {
-            scarlett::abi::RequestModel64(base, e->modelHash);
+        if (!scarlett::abi::IsModelInCdImage64(base, e->modelHash)) {
+            LogCloneSpawnFail(*e, "invalid-model", nowMs);
+            e->nextCreateMs = nowMs + 2000ULL;
             return false;
         }
+        if (!scarlett::abi::HasModelLoaded64(base, e->modelHash)) {
+            if (e->createModelReqMs == 0) e->createModelReqMs = nowMs;
+            scarlett::abi::RequestModel64(base, e->modelHash);
+            if (nowMs - e->createModelReqMs > 5000ULL) {
+                LogCloneSpawnFail(*e, "model-timeout", nowMs);
+                e->nextCreateMs = nowMs + 1000ULL;
+                e->createModelReqMs = 0;
+            }
+            return false;
+        }
+        e->createModelReqMs = 0;
         if (pedTaskTypeId < 0) return false;
         uint64_t task = 0;
         if (e->kind == NetKind::Vehicle) {
@@ -639,24 +667,28 @@ private:
                 base, e->modelHash, e->x, e->y, e->z, e->yawRad, pedTaskTypeId);
         }
         if (task == 0) {
+            LogCloneSpawnFail(*e, "async-state", nowMs);
             e->nextCreateMs = nowMs + 1000ULL;
             return false;
         }
         e->createTask = task;
         e->createTaskStartMs = nowMs;
-        createTaskNetId_ = netId;
         return true;
     }
 
     void ProcessAsyncCreations(
         uintptr_t base, ULONGLONG nowMs, int32_t pedTaskTypeId,
         NativeHandle localPed, NativeHandle localVehicle) {
-        if (createTaskNetId_ != 0) {
-            auto it = byNet_.find(createTaskNetId_);
-            if (it == byNet_.end()) {
-                createTaskNetId_ = 0;
-            } else {
-                EntityState& e = it->second;
+        int active = 0;
+        for (auto& kv : byNet_) {
+            EntityState& e = kv.second;
+            if (e.createTask == 0) continue;
+            if (e.handle.IsValid()) {
+                e.createTask = 0;
+                e.createTaskStartMs = 0;
+                continue;
+            }
+            ++active;
                 NativeHandle created{};
                 uint8_t state = 0;
                 bool done = scarlett::abi::ReadCompletedPedTask(base, e.createTask, created, state);
@@ -664,12 +696,16 @@ private:
                     bool valid = created.IsValid() && created != localPed && created != localVehicle &&
                                  scarlett::abi::DoesEntityExist(base, created) &&
                                  scarlett::abi::GetEntityModel(base, created) == e.modelHash;
+                    auto existingHandle = byHandle_.find(MakeHandleKey(created));
+                    if (valid && existingHandle != byHandle_.end() &&
+                        existingHandle->second != e.netId) valid = false;
                     if (valid && e.kind == NetKind::Vehicle)
                         valid = scarlett::abi::IsModelAVehicle64(base, e.modelHash);
                     if (valid && e.kind == NetKind::Ped)
                         valid = scarlett::abi::IsModelAPed64(base, e.modelHash);
                     if (valid) {
                         e.handle = created;
+                        e.damageProtected = false;
                         byHandle_[MakeHandleKey(created)] = e.netId;
                         if (e.kind == NetKind::Vehicle) {
                             const int32_t maxPass =
@@ -687,46 +723,52 @@ private:
                         }
                         e.createTask = 0;
                         e.nextCreateMs = 0;
+                        UpdateCloneDamageProtection(base, e);
                     } else {
+                        LogCloneSpawnFail(e, "invalid-model", nowMs);
                         e.createTask = 0;
                         e.createTaskStartMs = 0;
                         e.nextCreateMs = nowMs + 1000ULL;
                     }
-                    createTaskNetId_ = 0;
+                    --active;
                 } else if (state == 6 || state == 7 ||
                            (e.createTaskStartMs != 0 && nowMs - e.createTaskStartMs > 6000ULL)) {
+                    LogCloneSpawnFail(e, "async-state", nowMs);
                     e.createTask = 0;
                     e.createTaskStartMs = 0;
                     e.nextCreateMs = nowMs + 1000ULL;
-                    createTaskNetId_ = 0;
+                    --active;
                 }
-            }
         }
-        if (createTaskNetId_ != 0) return;
+        if (active >= 3) return;
         // Player-owned vehicles/peds must not sit behind an ambient backlog: this is what
         // made a peer vehicle take 5+ seconds to bind while its driver was already seated.
-        uint32_t chosen = 0;
-        int bestPriority = 99;
+        std::vector<std::pair<int, uint32_t>> candidates;
         for (auto& kv : byNet_) {
             EntityState& e = kv.second;
             if (!e.created || e.handle.IsValid() || e.isOwner) continue;
+            if (e.createTask != 0) continue;
             int priority = 3;
             if (e.origin == NetOrigin::Player)
                 priority = (e.kind == NetKind::Vehicle) ? 0 : 1;
             else if (e.origin == NetOrigin::Script)
                 priority = 2;
-            if (priority >= bestPriority) continue;
-            bestPriority = priority;
-            chosen = e.netId;
-            if (priority == 0) break;
+            candidates.emplace_back(priority, e.netId);
         }
-        if (chosen != 0) TryBeginCreate(base, chosen, nowMs, pedTaskTypeId);
+        std::sort(candidates.begin(), candidates.end(), [](const auto& a, const auto& b) {
+            if (a.first != b.first) return a.first < b.first;
+            return a.second < b.second;
+        });
+        for (const auto& candidate : candidates) {
+            if (active >= 3) break;
+            if (TryBeginCreate(base, candidate.second, nowMs, pedTaskTypeId)) ++active;
+        }
     }
 
     void handlePermitGranted(
         uintptr_t base, const scarlett::net::SpawnPermit& permit,
         const PendingSpawn& pending, ULONGLONG nowMs, const std::string& selfId) {
-        (void)base; (void)nowMs;
+        (void)nowMs;
         HandleKey key = MakeHandleKey(pending.handle);
         auto existing = byNet_.find(permit.netId);
         if (existing != byNet_.end()) {
@@ -737,6 +779,7 @@ private:
             e.ownerEpoch = permit.ownerEpoch;
             e.isOwner = true;
             e.origin = permit.origin;
+            UpdateCloneDamageProtection(base, e);
             return;
         }
         auto oldHandle = byHandle_.find(key);
@@ -756,6 +799,7 @@ private:
         e.health = pending.health;
         byNet_[e.netId] = e;
         byHandle_[key] = e.netId;
+        UpdateCloneDamageProtection(base, e);
     }
 
     bool ApplyOwnerTransfer(EntityState& e, const scarlett::net::OwnerTransfer& ot, const std::string& selfId) {
@@ -928,7 +972,9 @@ private:
                 handleHex);
             LogEvent(buf);
         }
-        (void)base; (void)nowMs;
+        auto finalIt = byNet_.find(c.netId);
+        if (finalIt != byNet_.end()) UpdateCloneDamageProtection(base, finalIt->second);
+        (void)nowMs;
     }
 
     void HandleOwnerTransfer(uintptr_t base, const scarlett::net::OwnerTransfer& ot, const std::string& selfId) {
@@ -968,6 +1014,7 @@ private:
             modelOk = handleExists && scarlett::abi::GetEntityModel(base, e.handle) == e.modelHash;
         }
         ApplyOwnerTransfer(e, ot, selfId);
+        UpdateCloneDamageProtection(base, e);
         ++diagnostics_.ownerTransfers;
         const char* inplace = !hadHandle ? "none" : (modelOk ? "preserved" : "FAILED");
         const char* failure = !hadHandle ? "no-handle"
@@ -1226,6 +1273,17 @@ private:
         }
     }
 
+    void UpdateCloneDamageProtection(uintptr_t base, EntityState& e) {
+        if (!base || e.kind != NetKind::Vehicle || !e.handle.IsValid()) return;
+        const bool destroyed = e.health <= 0 ||
+            (e.hasDamage && (e.damage.bodyHp <= 0 || e.damage.engHp <= 0));
+        const bool protect = !e.isOwner && !destroyed && e.health > 0;
+        if (e.damageProtected == protect) return;
+        scarlett::abi::SetEntityInvincible(base, e.handle, protect);
+        scarlett::abi::SetEntityCanBeDamaged(base, e.handle, !protect);
+        e.damageProtected = protect;
+    }
+
     struct ClonePose {
         float x = 0.0f, y = 0.0f, z = 0.0f;
         float yawRad = 0.0f, pitchDeg = 0.0f, rollDeg = 0.0f;
@@ -1348,12 +1406,14 @@ private:
                     auto h = byHandle_.find(MakeHandleKey(e.handle));
                     if (h != byHandle_.end() && h->second == e.netId) byHandle_.erase(h);
                     e.handle = NativeHandle{};
+                    e.damageProtected = false;
                     e.nextCreateMs = 0;
                 }
                 continue;
             }
             if (e.handle == localPed) continue;
             if (e.kind == NetKind::Vehicle) {
+                UpdateCloneDamageProtection(base, e);
                 if (e.linkedNetId != 0) {
                     // Linked trailers are driven by RAGE's native attachment. Applying
                     // independent coords/velocity would detach or fight the parent.
@@ -1383,12 +1443,33 @@ private:
                 const bool entryPaused = entryGuard && poseSpeed < 0.3f;
                 if (!entryPaused && !deadZone) {
                     if (localOccupied) {
-                        // Entering/seated local passenger: never snap unless already seated
-                        // and the error is truly large (>8 m). Keep the velocity damped.
-                        if (!entryGuard && posErr > 8.0f) {
-                            scarlett::abi::SetEntityCoordsNoOffset(base, e.handle, pose.x, pose.y, pose.z);
-                            scarlett::abi::SetEntityRotation(base, e.handle, pose.pitchDeg, pose.rollDeg, pose.yawRad, 2);
+                        if (entryGuard) {
+                            // While entering a parked car never disturb the entry task.
+                            if (poseSpeed >= 0.3f) {
+                                scarlett::abi::Vec3 cv = scarlett::abi::GetEntityVelocity(base, e.handle);
+                                if (std::fabs(cv.x - pose.velX) > 0.05f ||
+                                    std::fabs(cv.y - pose.velY) > 0.05f ||
+                                    std::fabs(cv.z - pose.velZ) > 0.05f) {
+                                    scarlett::abi::SetEntityVelocity(base, e.handle, pose.velX, pose.velY, pose.velZ);
+                                }
+                            }
                         } else {
+                            // Seated local passenger: the yaw must follow the owner every frame,
+                            // otherwise world-space velocity pushes the car sideways.
+                            scarlett::abi::SetEntityRotation(
+                                base, e.handle, pose.pitchDeg, pose.rollDeg, pose.yawRad, 2);
+                            if (posErr > 8.0f) {
+                                scarlett::abi::SetEntityCoordsNoOffset(base, e.handle, pose.x, pose.y, pose.z);
+                            } else if (posErr > 0.25f) {
+                                const scarlett::abi::Vec3 curNow =
+                                    scarlett::abi::GetEntityCoords(base, e.handle, true);
+                                const float t = 0.30f;
+                                scarlett::abi::SetEntityCoordsNoOffset(
+                                    base, e.handle,
+                                    curNow.x + (pose.x - curNow.x) * t,
+                                    curNow.y + (pose.y - curNow.y) * t,
+                                    curNow.z + (pose.z - curNow.z) * t);
+                            }
                             scarlett::abi::Vec3 cv = scarlett::abi::GetEntityVelocity(base, e.handle);
                             if (std::fabs(cv.x - pose.velX) > 0.05f ||
                                 std::fabs(cv.y - pose.velY) > 0.05f ||
@@ -1667,7 +1748,6 @@ private:
     int areaHostEpoch_ = 0;
     double latencyMs_ = 0.0;
     uint32_t nextRequestId_ = 0;
-    uint32_t createTaskNetId_ = 0;
     ULONGLONG ambientVehicleWindowStartMs_ = 0;
     int ambientVehicleWindowCount_ = 0;
     ULONGLONG ambientPedWindowStartMs_ = 0;

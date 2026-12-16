@@ -1747,6 +1747,10 @@ private:
                 scarlett::abi::IsPedAPlayer(base, ph)) {
                 return;
             }
+            // EntityRegistry does not support child peds attached to vehicles yet.
+            // Occupants are represented by the vehicle snapshot/seats; never send them
+            // as standalone kind=Ped requests.
+            if (scarlett::abi::IsPedInAnyVehicle(base, ph)) return;
             uint64_t key = makePedKey(ph);
             if (addedPedKeys.count(key) != 0) return;
 
@@ -2118,6 +2122,9 @@ private:
                 scarlett::abi::SetEntityCoordsNoOffset(base, occ, vpos.x, vpos.y, vpos.z + 1.8f);
                 EnqueueFadeOutCleanupUnlocked(occ, false, nowMs);
             }
+            // Delete the unregistered host/follower vehicle together with its AI crew;
+            // leaving the car after unseating was the source of floating drivers.
+            EnqueueFadeOutCleanupUnlocked(vh, true, nowMs);
             lastUnseatMs_ = nowMs;
             ++unseatedVeh;
             ++addedVeh;
