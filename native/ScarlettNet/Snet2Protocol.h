@@ -44,6 +44,13 @@ enum class Tag : uint8_t {
     BucketAssign = 0x13,
     VehicleOwnership = 0x14,
     VoiceOpusFrame = 0x15,
+    EntitySpawnReq = 0x16,
+    SpawnPermit = 0x17,
+    EntityCreate = 0x18,
+    EntityDespawn = 0x19,
+    EntitySnapshot = 0x1A,
+    OwnerClaimReq = 0x1B,
+    OwnerTransfer = 0x1C,
     LegacyTextTunnel = 0x20,
 };
 
@@ -56,6 +63,7 @@ enum Caps : uint32_t {
     kCapVehicleDamageV2 = 1u << 5,
     kCapClockSync = 1u << 6,
     kCapVoiceOpus48k = 1u << 7,
+    kCapEntityRegistryV1 = 1u << 8,
     kCapsAllImplemented = kCapEncryptedAead | kCapReliableLanes | kCapQuantizedSync |
                           kCapRoutingBuckets | kCapAreaHostAmbient | kCapVehicleDamageV2 |
                           kCapClockSync | kCapVoiceOpus48k,
@@ -118,6 +126,143 @@ struct VehicleOwnership {
     uint32_t vehNetId = 0;
     std::string ownerId;
     uint32_t epoch = 1;
+};
+
+enum class EntityKind : uint8_t {
+    Vehicle = 1,
+    Ped = 2,
+};
+
+enum class EntityOrigin : uint8_t {
+    Ambient = 1,
+    Player = 2,
+    Script = 3,
+};
+
+enum class SpawnPermitResult : uint8_t {
+    Granted = 0,
+    Quota = 1,
+    NotSpawner = 2,
+    Model = 3,
+    Scope = 4,
+    RateLimit = 5,
+};
+
+enum class EntityDespawnReason : uint8_t {
+    ScopeExit = 1,
+    AmbientNoScope = 2,
+    Destroyed = 3,
+    Script = 4,
+};
+
+enum class OwnerClaimReason : uint8_t {
+    DriverSeat = 1,
+    Interaction = 2,
+    Script = 3,
+};
+
+enum class OwnerTransferReason : uint8_t {
+    Claim = 1,
+    OwnerDisconnect = 2,
+    OutOfRange = 3,
+    Spawn = 4,
+    Script = 5,
+};
+
+struct EntitySeatOccupant {
+    int8_t seat = 0;
+    uint8_t occupantKind = 0; // 1 = entity NetId, 2 = peer id
+    uint32_t entityNetId = 0;
+    std::string peerId;
+};
+
+struct EntitySpawnReq {
+    uint32_t requestId = 0;
+    EntityKind kind = EntityKind::Vehicle;
+    EntityOrigin origin = EntityOrigin::Ambient;
+    uint16_t flags = 0;
+    uint64_t modelHash = 0;
+    double x = 0.0, y = 0.0, z = 0.0;
+    double headingRad = 0.0;
+    int32_t health = 0;
+    std::vector<uint8_t> metadata;
+};
+
+struct SpawnPermit {
+    uint32_t requestId = 0;
+    uint32_t netId = 0;
+    uint32_t ownerEpoch = 0;
+    SpawnPermitResult result = SpawnPermitResult::Granted;
+    EntityKind kind = EntityKind::Vehicle;
+    EntityOrigin origin = EntityOrigin::Ambient;
+};
+
+struct EntityCreate {
+    uint32_t netId = 0;
+    int32_t bucket = 0;
+    uint8_t schemaVersion = 1;
+    EntityKind kind = EntityKind::Vehicle;
+    EntityOrigin origin = EntityOrigin::Ambient;
+    uint64_t modelHash = 0;
+    std::string ownerPeerId;
+    uint32_t ownerEpoch = 0;
+    double x = 0.0, y = 0.0, z = 0.0;
+    double yawRad = 0.0, pitchDeg = 0.0, rollDeg = 0.0;
+    double velX = 0.0, velY = 0.0, velZ = 0.0;
+    int32_t health = 0;
+    uint32_t stateFlags = 0;
+    uint32_t scenario = 0;
+    float steer = 0.0f;
+    float fwdSpeed = 0.0f;
+    uint32_t linkedNetId = 0;
+    std::vector<EntitySeatOccupant> seats;
+    std::vector<uint8_t> metadata;
+    bool hasDamage = false;
+    VehicleDamageNode damage{};
+    bool isTrailer = false;
+    bool serverOwned = false;
+};
+
+struct EntitySnapshot {
+    uint32_t netId = 0;
+    uint32_t ownerEpoch = 0;
+    uint32_t sequence = 0;
+    double x = 0.0, y = 0.0, z = 0.0;
+    double yawRad = 0.0, pitchDeg = 0.0, rollDeg = 0.0;
+    double velX = 0.0, velY = 0.0, velZ = 0.0;
+    int32_t health = 0;
+    uint32_t stateFlags = 0;
+    uint32_t scenario = 0;
+    float steer = 0.0f;
+    float fwdSpeed = 0.0f;
+    uint32_t linkedNetId = 0;
+    bool hasSeats = false;
+    std::vector<EntitySeatOccupant> seats;
+    bool hasMetadata = false;
+    std::vector<uint8_t> metadata;
+    bool hasDamage = false;
+    VehicleDamageNode damage{};
+};
+
+struct EntityDespawn {
+    uint32_t netId = 0;
+    EntityDespawnReason reason = EntityDespawnReason::ScopeExit;
+};
+
+struct OwnerClaimReq {
+    uint32_t netId = 0;
+    uint32_t requestId = 0;
+    OwnerClaimReason reason = OwnerClaimReason::DriverSeat;
+    int8_t requestedSeat = -1;
+};
+
+struct OwnerTransfer {
+    uint32_t netId = 0;
+    uint32_t ownerEpoch = 0;
+    EntityOrigin origin = EntityOrigin::Ambient;
+    OwnerTransferReason reason = OwnerTransferReason::Claim;
+    uint16_t flags = 0;
+    std::string ownerPeerId;
 };
 
 struct VoiceFrame {
@@ -411,6 +556,401 @@ inline bool TryDecodeBucketAssign(const uint8_t* b, size_t len, BucketAssign& ou
     return true;
 }
 
+inline void AppendPeerId(std::vector<uint8_t>& b, const std::string& value) {
+    size_t n = (std::min)(size_t(64), value.size());
+    b.push_back(uint8_t(n));
+    b.insert(b.end(), value.begin(), value.begin() + ptrdiff_t(n));
+}
+
+inline void AppendMetadata(std::vector<uint8_t>& b, const std::vector<uint8_t>& metadata) {
+    size_t n = (std::min)(size_t(4096), metadata.size());
+    AppendU16LE(b, uint16_t(n));
+    b.insert(b.end(), metadata.begin(), metadata.begin() + ptrdiff_t(n));
+}
+
+inline void AppendDamageBlock(std::vector<uint8_t>& b, const VehicleDamageNode& d) {
+    AppendI16LE(b, d.engHp);
+    AppendI16LE(b, d.bodyHp);
+    b.push_back(d.tyreMask);
+    b.push_back(d.doorMask);
+    b.push_back(d.winMask);
+    for (int i = 0; i < 8; ++i) b.push_back(d.deformZones[i]);
+}
+
+struct ByteReader {
+    const uint8_t* p = nullptr;
+    size_t len = 0;
+    size_t pos = 0;
+
+    bool U8(uint8_t& v) {
+        if (pos + 1 > len) return false;
+        v = p[pos++];
+        return true;
+    }
+    bool I8(int8_t& v) {
+        uint8_t u = 0;
+        if (!U8(u)) return false;
+        v = static_cast<int8_t>(u);
+        return true;
+    }
+    bool U16(uint16_t& v) {
+        if (pos + 2 > len) return false;
+        v = ReadU16LE(p + pos);
+        pos += 2;
+        return true;
+    }
+    bool I16(int16_t& v) {
+        uint16_t u = 0;
+        if (!U16(u)) return false;
+        v = static_cast<int16_t>(u);
+        return true;
+    }
+    bool U32(uint32_t& v) {
+        if (pos + 4 > len) return false;
+        v = crypto::Load32LE(p + pos);
+        pos += 4;
+        return true;
+    }
+    bool I32(int32_t& v) {
+        uint32_t u = 0;
+        if (!U32(u)) return false;
+        v = static_cast<int32_t>(u);
+        return true;
+    }
+    bool U64(uint64_t& v) {
+        if (pos + 8 > len) return false;
+        v = uint64_t(crypto::Load32LE(p + pos)) | (uint64_t(crypto::Load32LE(p + pos + 4)) << 32);
+        pos += 8;
+        return true;
+    }
+    bool Bytes(size_t n, std::vector<uint8_t>& out) {
+        out.clear();
+        if (pos + n > len) return false;
+        out.assign(p + pos, p + pos + n);
+        pos += n;
+        return true;
+    }
+    bool Skip(size_t n) {
+        if (pos + n > len) return false;
+        pos += n;
+        return true;
+    }
+    bool PeerId(std::string& out) {
+        out.clear();
+        uint8_t n = 0;
+        if (!U8(n) || n > 64) return false;
+        if (n == 0) return true;
+        if (pos + n > len) return false;
+        out.assign(reinterpret_cast<const char*>(p + pos), n);
+        pos += n;
+        return true;
+    }
+};
+
+inline bool ReadSeats(ByteReader& r, std::vector<EntitySeatOccupant>& seats) {
+    seats.clear();
+    uint8_t count = 0;
+    if (!r.U8(count) || count > 8) return false;
+    seats.reserve(count);
+    for (uint8_t i = 0; i < count; ++i) {
+        EntitySeatOccupant s{};
+        if (!r.I8(s.seat) || !r.U8(s.occupantKind)) return false;
+        if (s.occupantKind == 1) {
+            if (!r.U32(s.entityNetId)) return false;
+        } else if (s.occupantKind == 2) {
+            if (!r.PeerId(s.peerId)) return false;
+        } else {
+            return false;
+        }
+        seats.push_back(std::move(s));
+    }
+    return true;
+}
+
+inline bool ReadMetadata(ByteReader& r, std::vector<uint8_t>& metadata) {
+    uint16_t n = 0;
+    if (!r.U16(n) || n > 4096) return false;
+    return r.Bytes(n, metadata);
+}
+
+inline bool ReadDamageBlock(ByteReader& r, VehicleDamageNode& d) {
+    d = VehicleDamageNode{};
+    d.vehNetId = 0;
+    if (!r.I16(d.engHp) || !r.I16(d.bodyHp) ||
+        !r.U8(d.tyreMask) || !r.U8(d.doorMask) || !r.U8(d.winMask)) return false;
+    for (int i = 0; i < 8; ++i) {
+        if (!r.U8(d.deformZones[i])) return false;
+    }
+    return true;
+}
+
+inline int16_t QuantSteer(float v) {
+    if (!std::isfinite(v)) return 0;
+    long x = std::lround(double(v) * 32767.0);
+    return static_cast<int16_t>((std::max)(-32767L, (std::min)(32767L, x)));
+}
+
+inline std::vector<uint8_t> EncodeEntitySpawnReq(const EntitySpawnReq& n) {
+    std::vector<uint8_t> b;
+    AppendU32LE(b, n.requestId);
+    b.push_back(uint8_t(n.kind));
+    b.push_back(uint8_t(n.origin));
+    AppendU16LE(b, n.flags);
+    AppendU64LE(b, n.modelHash);
+    AppendI32LE(b, QuantMm(n.x));
+    AppendI32LE(b, QuantMm(n.y));
+    AppendI32LE(b, QuantMm(n.z));
+    AppendU16LE(b, QuantHdg(n.headingRad));
+    AppendU16LE(b, 0);
+    AppendI32LE(b, n.health);
+    AppendMetadata(b, n.metadata);
+    return b;
+}
+
+inline bool TryDecodeEntitySpawnReq(const uint8_t* b, size_t len, EntitySpawnReq& out) {
+    out = EntitySpawnReq{};
+    ByteReader r{b, len, 0};
+    uint8_t kind = 0, origin = 0;
+    uint16_t heading = 0;
+    int32_t x = 0, y = 0, z = 0;
+    if (!r.U32(out.requestId) || !r.U8(kind) || !r.U8(origin) || !r.U16(out.flags) ||
+        !r.U64(out.modelHash) || !r.I32(x) || !r.I32(y) || !r.I32(z) ||
+        !r.U16(heading) || !r.Skip(2) || !r.I32(out.health) ||
+        !ReadMetadata(r, out.metadata)) {
+        return false;
+    }
+    out.kind = static_cast<EntityKind>(kind);
+    out.origin = static_cast<EntityOrigin>(origin);
+    out.x = x / 1000.0; out.y = y / 1000.0; out.z = z / 1000.0;
+    out.headingRad = heading * (6.283185307179586 / 65536.0);
+    return true;
+}
+
+inline std::vector<uint8_t> EncodeSpawnPermit(const SpawnPermit& n) {
+    std::vector<uint8_t> b;
+    AppendU32LE(b, n.requestId);
+    AppendU32LE(b, n.netId);
+    AppendU32LE(b, n.ownerEpoch);
+    b.push_back(uint8_t(n.result));
+    b.push_back(uint8_t(n.kind));
+    b.push_back(uint8_t(n.origin));
+    b.push_back(0);
+    return b;
+}
+
+inline bool TryDecodeSpawnPermit(const uint8_t* b, size_t len, SpawnPermit& out) {
+    out = SpawnPermit{};
+    ByteReader r{b, len, 0};
+    uint8_t result = 0, kind = 0, origin = 0;
+    if (!r.U32(out.requestId) || !r.U32(out.netId) || !r.U32(out.ownerEpoch) ||
+        !r.U8(result) || !r.U8(kind) || !r.U8(origin) || !r.Skip(1)) return false;
+    out.result = static_cast<SpawnPermitResult>(result);
+    out.kind = static_cast<EntityKind>(kind);
+    out.origin = static_cast<EntityOrigin>(origin);
+    return true;
+}
+
+inline std::vector<uint8_t> EncodeEntityCreate(const EntityCreate& n) {
+    uint8_t flags = uint8_t((n.hasDamage ? 1 : 0) | (n.isTrailer ? 2 : 0) | (n.serverOwned ? 4 : 0));
+    std::vector<uint8_t> b;
+    AppendU32LE(b, n.netId);
+    AppendI32LE(b, n.bucket);
+    b.push_back(n.schemaVersion);
+    b.push_back(uint8_t(n.kind));
+    b.push_back(uint8_t(n.origin));
+    b.push_back(flags);
+    AppendU64LE(b, n.modelHash);
+    AppendPeerId(b, n.ownerPeerId);
+    AppendU32LE(b, n.ownerEpoch);
+    AppendI32LE(b, QuantMm(n.x));
+    AppendI32LE(b, QuantMm(n.y));
+    AppendI32LE(b, QuantMm(n.z));
+    AppendU16LE(b, QuantHdg(n.yawRad));
+    AppendI16LE(b, QuantCdeg(static_cast<float>(n.pitchDeg)));
+    AppendI16LE(b, QuantCdeg(static_cast<float>(n.rollDeg)));
+    AppendI16LE(b, QuantCms(n.velX));
+    AppendI16LE(b, QuantCms(n.velY));
+    AppendI16LE(b, QuantCms(n.velZ));
+    AppendI32LE(b, n.health);
+    AppendU32LE(b, n.stateFlags);
+    AppendU32LE(b, n.scenario);
+    AppendI16LE(b, QuantSteer(n.steer));
+    AppendI16LE(b, QuantCms(n.fwdSpeed));
+    AppendU32LE(b, n.linkedNetId);
+    uint8_t seatCount = uint8_t((std::min)(size_t(8), n.seats.size()));
+    b.push_back(seatCount);
+    for (uint8_t i = 0; i < seatCount; ++i) {
+        const EntitySeatOccupant& s = n.seats[i];
+        b.push_back(uint8_t(int8_t(s.seat)));
+        b.push_back(s.occupantKind);
+        if (s.occupantKind == 2) AppendPeerId(b, s.peerId);
+        else AppendU32LE(b, s.entityNetId);
+    }
+    AppendMetadata(b, n.metadata);
+    if (n.hasDamage) AppendDamageBlock(b, n.damage);
+    return b;
+}
+
+inline bool TryDecodeEntityCreate(const uint8_t* b, size_t len, EntityCreate& out) {
+    out = EntityCreate{};
+    ByteReader r{b, len, 0};
+    uint8_t kind = 0, origin = 0, flags = 0;
+    uint16_t yaw = 0;
+    int32_t x = 0, y = 0, z = 0;
+    int16_t pitch = 0, roll = 0, vx = 0, vy = 0, vz = 0, steer = 0, fwd = 0;
+    if (!r.U32(out.netId) || !r.I32(out.bucket) || !r.U8(out.schemaVersion) ||
+        !r.U8(kind) || !r.U8(origin) || !r.U8(flags) || !r.U64(out.modelHash) ||
+        !r.PeerId(out.ownerPeerId) || !r.U32(out.ownerEpoch) ||
+        !r.I32(x) || !r.I32(y) || !r.I32(z) || !r.U16(yaw) ||
+        !r.I16(pitch) || !r.I16(roll) || !r.I16(vx) || !r.I16(vy) || !r.I16(vz) ||
+        !r.I32(out.health) || !r.U32(out.stateFlags) || !r.U32(out.scenario) ||
+        !r.I16(steer) || !r.I16(fwd) || !r.U32(out.linkedNetId) ||
+        !ReadSeats(r, out.seats) || !ReadMetadata(r, out.metadata)) {
+        return false;
+    }
+    out.kind = static_cast<EntityKind>(kind);
+    out.origin = static_cast<EntityOrigin>(origin);
+    out.x = x / 1000.0; out.y = y / 1000.0; out.z = z / 1000.0;
+    out.yawRad = yaw * (6.283185307179586 / 65536.0);
+    out.pitchDeg = pitch / 100.0; out.rollDeg = roll / 100.0;
+    out.velX = vx / 100.0; out.velY = vy / 100.0; out.velZ = vz / 100.0;
+    out.steer = steer / 32767.0f; out.fwdSpeed = fwd / 100.0f;
+    out.isTrailer = (flags & 2) != 0;
+    out.serverOwned = (flags & 4) != 0;
+    out.hasDamage = (flags & 1) != 0;
+    if (out.hasDamage && !ReadDamageBlock(r, out.damage)) return false;
+    return true;
+}
+
+inline std::vector<uint8_t> EncodeEntitySnapshot(const EntitySnapshot& n) {
+    uint16_t flags = 0;
+    if (n.hasSeats) flags |= 1;
+    if (n.hasMetadata) flags |= 2;
+    if (n.hasDamage) flags |= 4;
+    std::vector<uint8_t> b;
+    AppendU32LE(b, n.netId);
+    AppendU32LE(b, n.ownerEpoch);
+    AppendU32LE(b, n.sequence);
+    AppendU16LE(b, flags);
+    AppendU16LE(b, 0);
+    AppendI32LE(b, QuantMm(n.x));
+    AppendI32LE(b, QuantMm(n.y));
+    AppendI32LE(b, QuantMm(n.z));
+    AppendU16LE(b, QuantHdg(n.yawRad));
+    AppendI16LE(b, QuantCdeg(static_cast<float>(n.pitchDeg)));
+    AppendI16LE(b, QuantCdeg(static_cast<float>(n.rollDeg)));
+    AppendI16LE(b, QuantCms(n.velX));
+    AppendI16LE(b, QuantCms(n.velY));
+    AppendI16LE(b, QuantCms(n.velZ));
+    AppendI32LE(b, n.health);
+    AppendU32LE(b, n.stateFlags);
+    AppendU32LE(b, n.scenario);
+    AppendI16LE(b, QuantSteer(n.steer));
+    AppendI16LE(b, QuantCms(n.fwdSpeed));
+    AppendU32LE(b, n.linkedNetId);
+    if (n.hasSeats) {
+        uint8_t count = uint8_t((std::min)(size_t(8), n.seats.size()));
+        b.push_back(count);
+        for (uint8_t i = 0; i < count; ++i) {
+            const EntitySeatOccupant& s = n.seats[i];
+            b.push_back(uint8_t(int8_t(s.seat)));
+            b.push_back(s.occupantKind);
+            if (s.occupantKind == 2) AppendPeerId(b, s.peerId);
+            else AppendU32LE(b, s.entityNetId);
+        }
+    }
+    if (n.hasMetadata) AppendMetadata(b, n.metadata);
+    if (n.hasDamage) AppendDamageBlock(b, n.damage);
+    return b;
+}
+
+inline bool TryDecodeEntitySnapshot(const uint8_t* b, size_t len, EntitySnapshot& out) {
+    out = EntitySnapshot{};
+    ByteReader r{b, len, 0};
+    uint16_t flags = 0, yaw = 0;
+    int32_t x = 0, y = 0, z = 0;
+    int16_t pitch = 0, roll = 0, vx = 0, vy = 0, vz = 0, steer = 0, fwd = 0;
+    if (!r.U32(out.netId) || !r.U32(out.ownerEpoch) || !r.U32(out.sequence) ||
+        !r.U16(flags) || !r.Skip(2) ||
+        !r.I32(x) || !r.I32(y) || !r.I32(z) || !r.U16(yaw) ||
+        !r.I16(pitch) || !r.I16(roll) || !r.I16(vx) || !r.I16(vy) || !r.I16(vz) ||
+        !r.I32(out.health) || !r.U32(out.stateFlags) || !r.U32(out.scenario) ||
+        !r.I16(steer) || !r.I16(fwd) || !r.U32(out.linkedNetId)) {
+        return false;
+    }
+    out.x = x / 1000.0; out.y = y / 1000.0; out.z = z / 1000.0;
+    out.yawRad = yaw * (6.283185307179586 / 65536.0);
+    out.pitchDeg = pitch / 100.0; out.rollDeg = roll / 100.0;
+    out.velX = vx / 100.0; out.velY = vy / 100.0; out.velZ = vz / 100.0;
+    out.steer = steer / 32767.0f; out.fwdSpeed = fwd / 100.0f;
+    out.hasSeats = (flags & 1) != 0;
+    out.hasMetadata = (flags & 2) != 0;
+    out.hasDamage = (flags & 4) != 0;
+    if (out.hasSeats && !ReadSeats(r, out.seats)) return false;
+    if (out.hasMetadata && !ReadMetadata(r, out.metadata)) return false;
+    if (out.hasDamage && !ReadDamageBlock(r, out.damage)) return false;
+    return true;
+}
+
+inline std::vector<uint8_t> EncodeEntityDespawn(const EntityDespawn& n) {
+    std::vector<uint8_t> b;
+    AppendU32LE(b, n.netId);
+    b.push_back(uint8_t(n.reason));
+    b.push_back(0); b.push_back(0); b.push_back(0);
+    return b;
+}
+
+inline bool TryDecodeEntityDespawn(const uint8_t* b, size_t len, EntityDespawn& out) {
+    out = EntityDespawn{};
+    ByteReader r{b, len, 0};
+    uint8_t reason = 0;
+    if (!r.U32(out.netId) || !r.U8(reason) || !r.Skip(3)) return false;
+    out.reason = static_cast<EntityDespawnReason>(reason);
+    return true;
+}
+
+inline std::vector<uint8_t> EncodeOwnerClaimReq(const OwnerClaimReq& n) {
+    std::vector<uint8_t> b;
+    AppendU32LE(b, n.netId);
+    AppendU32LE(b, n.requestId);
+    b.push_back(uint8_t(n.reason));
+    b.push_back(uint8_t(int8_t(n.requestedSeat)));
+    AppendU16LE(b, 0);
+    return b;
+}
+
+inline bool TryDecodeOwnerClaimReq(const uint8_t* b, size_t len, OwnerClaimReq& out) {
+    out = OwnerClaimReq{};
+    ByteReader r{b, len, 0};
+    uint8_t reason = 0;
+    if (!r.U32(out.netId) || !r.U32(out.requestId) || !r.U8(reason) ||
+        !r.I8(out.requestedSeat) || !r.Skip(2)) return false;
+    out.reason = static_cast<OwnerClaimReason>(reason);
+    return true;
+}
+
+inline std::vector<uint8_t> EncodeOwnerTransfer(const OwnerTransfer& n) {
+    std::vector<uint8_t> b;
+    AppendU32LE(b, n.netId);
+    AppendU32LE(b, n.ownerEpoch);
+    b.push_back(uint8_t(n.origin));
+    b.push_back(uint8_t(n.reason));
+    AppendU16LE(b, n.flags);
+    AppendPeerId(b, n.ownerPeerId);
+    return b;
+}
+
+inline bool TryDecodeOwnerTransfer(const uint8_t* b, size_t len, OwnerTransfer& out) {
+    out = OwnerTransfer{};
+    ByteReader r{b, len, 0};
+    uint8_t origin = 0, reason = 0;
+    if (!r.U32(out.netId) || !r.U32(out.ownerEpoch) || !r.U8(origin) ||
+        !r.U8(reason) || !r.U16(out.flags) || !r.PeerId(out.ownerPeerId)) return false;
+    out.origin = static_cast<EntityOrigin>(origin);
+    out.reason = static_cast<OwnerTransferReason>(reason);
+    return true;
+}
+
 inline std::vector<uint8_t> EncodeVoiceFrame(const VoiceFrame& vf) {
     std::string sid = vf.senderId.size() > 64 ? vf.senderId.substr(0, 64) : vf.senderId;
     size_t plen = (std::min)(vf.payload.size(), size_t(512));
@@ -643,6 +1183,11 @@ struct Snet2InboundResults {
     std::vector<MovementNode> movements;
     std::vector<VehicleDamageNode> vehDamages;
     std::vector<BucketAssign> bucketAssigns;
+    std::vector<SpawnPermit> spawnPermits;
+    std::vector<EntityCreate> entityCreates;
+    std::vector<EntityDespawn> entityDespawns;
+    std::vector<EntitySnapshot> entitySnapshots;
+    std::vector<OwnerTransfer> ownerTransfers;
     struct AppItem { std::string pid; uint64_t pedModel; std::vector<uint32_t> items; };
     std::vector<AppItem> appearances;
     std::vector<VoiceFrame> voiceFrames;
@@ -679,6 +1224,11 @@ public:
     bool IsLegacyFallback() const {
         std::lock_guard<std::mutex> lk(mu_);
         return state_ == SessionState::LegacyFallback;
+    }
+
+    bool HasCap(uint32_t cap) const {
+        std::lock_guard<std::mutex> lk(mu_);
+        return state_ == SessionState::Connected && (negotiatedCaps_ & cap) != 0;
     }
 
     double GetAdaptiveRenderDelayMs() const {
@@ -738,6 +1288,24 @@ public:
         std::lock_guard<std::mutex> lk(mu_);
         if (state_ != SessionState::Connected) return {};
         return SealPacketLocked({Tlv{uint8_t(Tag::VoiceOpusFrame), wire::EncodeVoiceFrame(vf)}});
+    }
+
+    void SendReliableEntitySpawnReq(const EntitySpawnReq& req) {
+        std::lock_guard<std::mutex> lk(mu_);
+        if (state_ != SessionState::Connected) return;
+        lane0_.Enqueue(uint8_t(Tag::EntitySpawnReq), wire::EncodeEntitySpawnReq(req));
+    }
+
+    void SendReliableOwnerClaimReq(const OwnerClaimReq& req) {
+        std::lock_guard<std::mutex> lk(mu_);
+        if (state_ != SessionState::Connected) return;
+        lane0_.Enqueue(uint8_t(Tag::OwnerClaimReq), wire::EncodeOwnerClaimReq(req));
+    }
+
+    std::vector<uint8_t> SealEntitySnapshotPacket(const EntitySnapshot& snapshot) {
+        std::lock_guard<std::mutex> lk(mu_);
+        if (state_ != SessionState::Connected) return {};
+        return SealPacketLocked({Tlv{uint8_t(Tag::EntitySnapshot), wire::EncodeEntitySnapshot(snapshot)}});
     }
 
     std::vector<uint8_t> SealLegacyTextTunnel(const std::string& text) {
@@ -926,6 +1494,36 @@ private:
                 BucketAssign ba{};
                 if (wire::TryDecodeBucketAssign(t.payload.data(), t.payload.size(), ba))
                     res.bucketAssigns.push_back(std::move(ba));
+                break;
+            }
+            case Tag::SpawnPermit: {
+                SpawnPermit sp{};
+                if (wire::TryDecodeSpawnPermit(t.payload.data(), t.payload.size(), sp))
+                    res.spawnPermits.push_back(std::move(sp));
+                break;
+            }
+            case Tag::EntityCreate: {
+                EntityCreate ec{};
+                if (wire::TryDecodeEntityCreate(t.payload.data(), t.payload.size(), ec))
+                    res.entityCreates.push_back(std::move(ec));
+                break;
+            }
+            case Tag::EntityDespawn: {
+                EntityDespawn ed{};
+                if (wire::TryDecodeEntityDespawn(t.payload.data(), t.payload.size(), ed))
+                    res.entityDespawns.push_back(std::move(ed));
+                break;
+            }
+            case Tag::EntitySnapshot: {
+                EntitySnapshot es{};
+                if (wire::TryDecodeEntitySnapshot(t.payload.data(), t.payload.size(), es))
+                    res.entitySnapshots.push_back(std::move(es));
+                break;
+            }
+            case Tag::OwnerTransfer: {
+                OwnerTransfer ot{};
+                if (wire::TryDecodeOwnerTransfer(t.payload.data(), t.payload.size(), ot))
+                    res.ownerTransfers.push_back(std::move(ot));
                 break;
             }
             case Tag::VoiceOpusFrame: {
