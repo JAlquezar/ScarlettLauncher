@@ -8,11 +8,13 @@
 #include "SyncTraceLog.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <deque>
+#include <functional>
 #include <mutex>
 #include <string>
 #include <unordered_map>
@@ -221,6 +223,29 @@ public:
     static constexpr size_t kMaxFadingVehCleanup = 32;
     static constexpr size_t kMaxFadingPedCleanup = 32;
     static constexpr size_t kMaxFadingCleanup = 64;
+    using EntitySpawnRequestFn = std::function<bool(
+        bool isVehicle,
+        uint64_t model64,
+        float x,
+        float y,
+        float z,
+        float headingRad,
+        int32_t health,
+        const scarlett::abi::NativeHandle& handle,
+        ULONGLONG nowMs)>;
+
+    void SetEntityRegistrySpawnBridge(EntitySpawnRequestFn fn) {
+        std::lock_guard<std::mutex> lock(mu_);
+        entitySpawnRequestFn_ = std::move(fn);
+    }
+
+    void SetEntityRegistryActive(bool active) noexcept {
+        entityRegistryActive_.store(active, std::memory_order_release);
+    }
+
+    bool IsEntityRegistryActive() const noexcept {
+        return entityRegistryActive_.load(std::memory_order_acquire);
+    }
 
     void SetSharedEnabled(bool enabled) {
         std::lock_guard<std::mutex> lock(mu_);
@@ -240,9 +265,7 @@ public:
         ULONGLONG nowMs,
         std::vector<std::string>& outLogs) {
         std::lock_guard<std::mutex> lock(mu_);
-        const bool hostChanged = (hostId_ != hostId);
-        const bool epochChanged = (epoch_ != epoch);
-        bool roleChanged = (isHost_ != isHost) || hostChanged || epochChanged;
+        bool roleChanged = (isHost_ != isHost) || hostId_ != hostId || epoch_ != epoch;
         if (roleChanged || !hasRoleYet_) {
             hasRoleYet_ = true;
             char logBuf[192];
@@ -254,26 +277,7 @@ public:
                     "Area Host role -> FOLLOWER of %s (epoch=%d)", hostId.c_str(), epoch);
             }
             outLogs.push_back(logBuf);
-            if (hostChanged || (!isHost && isHost_)) {
-                // A new Area Host owns a different set of ambient entities. Drop the old
-                // target map so old NPCs/vehicles cannot be respawned as duplicates and
-                // fade out current follower clones instead of leaving stale copies.
-                followerVehTargets_.clear();
-                followerPedTargets_.clear();
-                vehModelReqSince_.clear();
-                pedModelReqSince_.clear();
-                failedVehSpawnUntil_.clear();
-                failedPedSpawnUntil_.clear();
-                latestVehSeq_ = 0;
-                latestPedSeq_ = 0;
-                BeginFadeOutAllFollowerUnlocked(nowMs);
-            } else {
-                latestVehSeq_ = 0;
-                latestPedSeq_ = 0;
-            }
-            if (isHost || hostId.empty()) {
-                BeginFadeOutAllFollowerUnlocked(nowMs);
-            } else {
+            if (!isHost && !hostId.empty()) {
                 followerGraceUntilMs_ = (std::max)(followerGraceUntilMs_, nowMs + 1200ULL);
             }
         }
@@ -325,6 +329,7 @@ public:
         bool allowNewSpawns = true) {
         if (!base || pedTaskTypeId < 0 || !allowNewSpawns) return;
         std::lock_guard<std::mutex> lock(mu_);
+        if (entityRegistryActive_.load(std::memory_order_acquire)) return;
         if (nowMs < followerGraceUntilMs_) return;
         bool suppressLocal = !isHost_ && !hostId_.empty() &&
                              scarlett::abi::ElapsedMs(nowMs, lastAreaHostMs_) < 5000ULL;
@@ -1010,6 +1015,8 @@ public:
 
 private:
     mutable std::mutex mu_;
+    EntitySpawnRequestFn entitySpawnRequestFn_;
+    std::atomic<bool> entityRegistryActive_{false};
     bool sharedEnabled_ = true;
     bool hasRoleYet_ = false;
     bool isHost_ = true;
@@ -1243,8 +1250,9 @@ private:
         ULONGLONG nowMs,
         const std::vector<scarlett::abi::NativeHandle>& excludedHandles,
         std::vector<std::string>& outUdpPackets) {
+        const bool registryMode = entityRegistryActive_.load(std::memory_order_acquire);
         // If host entered a previously ambient vehicle, immediately claim & hand off so follower stops cloning it.
-        if (localVehicle.IsValid()) {
+        if (!registryMode && localVehicle.IsValid()) {
             uint32_t takeoverId = FindHostVehIdUnlocked(localVehicle);
             if (takeoverId != 0) {
                 for (auto it = hostVehs_.begin(); it != hostVehs_.end(); ++it) {
@@ -1654,6 +1662,16 @@ private:
             item.append(truckHex);
             vehItemStrings.push_back(std::move(item));
         }
+        if (registryMode) {
+            if (entitySpawnRequestFn_) {
+                for (const VehCandidate& v : vehCands) {
+                    if (!v.h.IsValid()) continue;
+                    entitySpawnRequestFn_(
+                        true, v.model64, v.pos.x, v.pos.y, v.pos.z, v.hdg,
+                        static_cast<int32_t>(scarlett::abi::GetEntityHealth(base, v.h)), v.h, nowMs);
+                }
+            }
+        } else {
         ++hostSeq_;
         constexpr size_t kMaxAmbVehPacketChars = 1300;
         size_t off = 0;
@@ -1680,12 +1698,14 @@ private:
             outUdpPackets.push_back(std::move(pkt));
             off = end;
         }
+        }
 
         // First sample occupants of tracked ambient vehicles and nearby on-foot peds,
         // reserving a guaranteed quota for sidewalk/cop/on-foot NPCs so drivers don't starve them.
         struct PedCandidate {
             uint32_t ambId = 0;
             uint64_t model64 = 0;
+            scarlett::abi::NativeHandle handle{};
             float score = 0.0f;
             scarlett::abi::Vec3 pos{};
             scarlett::abi::Vec3 vel{};
@@ -1745,6 +1765,7 @@ private:
             PedCandidate p{};
             p.ambId = ambId;
             p.model64 = model;
+            p.handle = ph;
             p.pos = scarlett::abi::GetEntityCoords(base, ph, false);
             p.vel = scarlett::abi::GetEntityVelocity(base, ph);
             p.hdg = scarlett::abi::GetEntityHeading(base, ph);
@@ -1889,6 +1910,16 @@ private:
             }
         }
 
+        if (registryMode) {
+            if (entitySpawnRequestFn_) {
+                for (const PedCandidate& p : pedCands) {
+                    if (!p.handle.IsValid()) continue;
+                    entitySpawnRequestFn_(
+                        false, p.model64, p.pos.x, p.pos.y, p.pos.z, p.hdg,
+                        p.hp, p.handle, nowMs);
+                }
+            }
+        } else {
         for (size_t off = 0; off < pedCands.size();) {
             size_t end = off;
             while (end < pedCands.size() && (end - off) < 8) {
@@ -1938,6 +1969,7 @@ private:
             }
             outUdpPackets.push_back(std::move(pkt));
             off = end;
+        }
         }
     }
 
@@ -2678,7 +2710,7 @@ private:
             // Ownership hand-off: local player entered this ambient vehicle!
             if (localVehicle.IsValid() && localVehicle == c.handle) {
                 scarlett::abi::ResetEntityAlpha(base, c.handle);
-                if (!selfId.empty()) {
+                if (!selfId.empty() && !entityRegistryActive_.load(std::memory_order_acquire)) {
                     char claim[64];
                     std::snprintf(claim, sizeof(claim), "AMB_CLAIM:%s|%x", selfId.c_str(), c.target.ambId);
                     outUdpPackets.push_back(claim);

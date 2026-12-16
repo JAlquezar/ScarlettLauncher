@@ -66,7 +66,7 @@ enum Caps : uint32_t {
     kCapEntityRegistryV1 = 1u << 8,
     kCapsAllImplemented = kCapEncryptedAead | kCapReliableLanes | kCapQuantizedSync |
                           kCapRoutingBuckets | kCapAreaHostAmbient | kCapVehicleDamageV2 |
-                          kCapClockSync | kCapVoiceOpus48k,
+                          kCapClockSync | kCapVoiceOpus48k | kCapEntityRegistryV1,
 };
 
 struct Tlv {
@@ -1257,6 +1257,10 @@ public:
             return out;
         }
         if (state_ == SessionState::Connected) {
+            while (!pendingUnreliablePackets_.empty() && out.size() < 12) {
+                out.push_back(std::move(pendingUnreliablePackets_.front()));
+                pendingUnreliablePackets_.pop_front();
+            }
             std::vector<Tlv> frame = lane0_.PollOutgoing(nowMs, 10);
             if (nowMs >= lastPingMs_ && (nowMs - lastPingMs_) >= 2000ULL) {
                 lastPingMs_ = nowMs;
@@ -1306,6 +1310,16 @@ public:
         std::lock_guard<std::mutex> lk(mu_);
         if (state_ != SessionState::Connected) return {};
         return SealPacketLocked({Tlv{uint8_t(Tag::EntitySnapshot), wire::EncodeEntitySnapshot(snapshot)}});
+    }
+
+    // Unreliable owner snapshots are sealed now and flushed by the network thread
+    // on the next maintenance pass. This keeps RAGE/main-thread code out of socket I/O.
+    void SendEntitySnapshot(const EntitySnapshot& snapshot) {
+        std::lock_guard<std::mutex> lk(mu_);
+        if (state_ != SessionState::Connected) return;
+        if (pendingUnreliablePackets_.size() >= 64) pendingUnreliablePackets_.pop_front();
+        pendingUnreliablePackets_.push_back(
+            SealPacketLocked({Tlv{uint8_t(Tag::EntitySnapshot), wire::EncodeEntitySnapshot(snapshot)}}));
     }
 
     std::vector<uint8_t> SealLegacyTextTunnel(const std::string& text) {
@@ -1430,7 +1444,7 @@ private:
         state_ = SessionState::Idle;
         sessionId_ = 0; negotiatedCaps_ = 0; nextSendSeq_ = 0;
         handshakeStartMs_ = lastHandshakeTxMs_ = lastPingMs_ = fallbackAtMs_ = 0;
-        replay_.Reset(); lane0_.Reset();
+        replay_.Reset(); lane0_.Reset(); pendingUnreliablePackets_.clear();
     }
 
     std::vector<uint8_t> SealPacketLocked(const std::vector<Tlv>& tlvs) {
@@ -1558,6 +1572,7 @@ private:
     crypto::Snet2SessionKeys keys_{};
     crypto::AntiReplayWindow256 replay_;
     ReliableLane lane0_{0};
+    std::deque<std::vector<uint8_t>> pendingUnreliablePackets_;
     ULONGLONG handshakeStartMs_ = 0;
     ULONGLONG lastHandshakeTxMs_ = 0;
     ULONGLONG lastPingMs_ = 0;

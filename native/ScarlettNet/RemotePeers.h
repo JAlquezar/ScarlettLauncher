@@ -36,6 +36,8 @@ public:
 
     using AdoptAmbientVehFn = std::function<bool(uintptr_t, uint64_t, float, float, float, scarlett::abi::NativeHandle&, uint32_t&)>;
     using EvictDupAmbientFn = std::function<void(uintptr_t, uint64_t, float, float, float, scarlett::abi::NativeHandle, ULONGLONG)>;
+    using EntityRegistryActiveFn = std::function<bool()>;
+    using FindEntityVehicleFn = std::function<scarlett::abi::NativeHandle(uint32_t)>;
 
     void SetGameBackend(scarlett::backend::IGameBackend* backend) noexcept {
         backend_.store(backend, std::memory_order_release);
@@ -45,6 +47,12 @@ public:
         std::lock_guard<std::mutex> lock(mu_);
         adoptAmbientFn_ = std::move(adoptFn);
         evictDupAmbientFn_ = std::move(evictFn);
+    }
+
+    void SetEntityRegistryBridge(EntityRegistryActiveFn activeFn, FindEntityVehicleFn findFn) {
+        std::lock_guard<std::mutex> lock(mu_);
+        entityRegistryActiveFn_ = std::move(activeFn);
+        findEntityVehicleFn_ = std::move(findFn);
     }
 
     static bool IsBotId(const std::string& id) {
@@ -496,6 +504,8 @@ public:
         bool allowNewSpawns = true) {
         if (!base || !localPed.IsValid() || pedTaskTypeId < 0) return;
         std::lock_guard<std::mutex> lock(mu_);
+        const bool entityRegistryActive =
+            entityRegistryActiveFn_ && entityRegistryActiveFn_();
         for (auto& kv : peers_) {
             RemotePeer& peer = kv.second;
             if (peer.stage == SpawnStage::Idle) {
@@ -509,6 +519,7 @@ public:
             } else if (peer.stage == SpawnStage::Active && peer.ped.IsValid()) {
                 if (allowNewSpawns && !HasInFlightSpawnTaskUnlocked() &&
                     peer.seat >= 0 && peer.vehModel != 0 && !peer.vehicle.IsValid() &&
+                    !entityRegistryActive &&
                     !peer.vehicleIsShared && !peer.vehicleNeedsRespawn &&
                     peer.vehSpawnTask == 0 && nowMs >= peer.nextRetryMs &&
                     (peer.vehModelRejectedFor == 0 || peer.vehModelRejectedFor != peer.vehModel)) {
@@ -569,6 +580,8 @@ public:
         const std::vector<scarlett::abi::NativeHandle>& excludedHandles = {}) {
         if (!base || !localPed.IsValid()) return;
         std::lock_guard<std::mutex> lock(mu_);
+        const bool entityRegistryActive =
+            entityRegistryActiveFn_ && entityRegistryActiveFn_();
         PumpOrphanVehiclesUnlocked(base, nowMs, localPed, localVehicle, excludedHandles);
 
         for (auto& kv : peers_) {
@@ -638,6 +651,7 @@ public:
                        peer.ped.IsValid() &&
                        peer.seat >= 0 &&
                        peer.vehModel != 0 &&
+                       !entityRegistryActive &&
                        !peer.vehicle.IsValid() &&
                        peer.vehSpawnTask != 0) {
                 scarlett::abi::NativeHandle ent{};
@@ -2421,6 +2435,56 @@ private:
             peer.hasRender = false;
         }
 
+        // EntityRegistryV1: the server owns vehicle creation/ownership. NodeMovement
+        // only identifies which NetId the peer occupies; never fork a second vehicle.
+        if (entityRegistryActiveFn_ && entityRegistryActiveFn_()) {
+            scarlett::abi::NativeHandle authoritative{};
+            if (peer.vehNetId != 0 && findEntityVehicleFn_) {
+                authoritative = findEntityVehicleFn_(peer.vehNetId);
+            }
+            if (authoritative.IsValid() &&
+                scarlett::abi::DoesEntityExist(base, authoritative) &&
+                scarlett::abi::GetEntityModel(base, authoritative) == peer.vehModel) {
+                AbandonVehSpawnTaskUnlocked(peer, nowMs);
+                if (peer.vehicle != authoritative) {
+                    peer.vehicle = authoritative;
+                    peer.vehicleIsShared = true;
+                    peer.appliedSeat = scarlett::abi::kNoSeat;
+                    peer.appliedDriverDoorLock = 0;
+                    peer.appliedVehInvincible = false;
+                    peer.lastVehDmgAuditMs = 0;
+                    peer.hasRender = false;
+                    peer.appliedVehLookHash = 0;
+                    SyncPeerVehicleLookUnlocked(base, peer);
+                    char bindBuf[240];
+                    std::snprintf(
+                        bindBuf,
+                        sizeof(bindBuf),
+                        "[peer-veh] EntityRegistry bind %s netId=0x%08X handle=0x%llX:0x%llX",
+                        peer.displayName.c_str(),
+                        peer.vehNetId,
+                        static_cast<unsigned long long>(authoritative.lo),
+                        static_cast<unsigned long long>(authoritative.hi));
+                    pendingLogs_.push_back(bindBuf);
+                }
+                ApplyVehicleSeatingAndProtectionUnlocked(base, nowMs, peer, localPed, localVehicle, localNativeSeat);
+                SyncPeerVehicleLookUnlocked(base, peer);
+                return true;
+            }
+            if (peer.vehicle.IsValid() && !peer.vehicleIsShared) {
+                DetachPedAndReleaseVehicleUnlocked(base, peer, localVehicle, nowMs, true);
+            } else {
+                peer.vehicle = scarlett::abi::NativeHandle{};
+                peer.vehicleIsShared = false;
+                peer.appliedSeat = scarlett::abi::kNoSeat;
+                peer.appliedDriverDoorLock = 0;
+                peer.appliedVehInvincible = false;
+                peer.lastVehDmgAuditMs = 0;
+                peer.hasRender = false;
+            }
+            return false;
+        }
+
         if (!peer.vehicle.IsValid() && peer.seat >= 0 && peer.vehNetId != 0) {
             scarlett::abi::NativeHandle sharedVeh = FindSharedVehicleUnlocked(
                 base, peer.vehNetId, peer.vehModel, peer.id, localVehicle, localVehNetId);
@@ -3479,6 +3543,8 @@ private:
     std::atomic<scarlett::backend::IGameBackend*> backend_{nullptr};
     AdoptAmbientVehFn adoptAmbientFn_;
     EvictDupAmbientFn evictDupAmbientFn_;
+    EntityRegistryActiveFn entityRegistryActiveFn_;
+    FindEntityVehicleFn findEntityVehicleFn_;
     std::atomic<float> adaptiveExtrapMaxSec_{0.14f};
     std::map<std::string, RemotePeer> peers_;
     std::unordered_map<std::string, std::vector<uint32_t>> cachedOutfits_;

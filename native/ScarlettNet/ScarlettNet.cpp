@@ -12,6 +12,7 @@
 #include "Backend_Scarlett1021.h"
 #include "CharacterStudio.h"
 #include "D3D12Overlay.h"
+#include "EntityReconciler.h"
 #include "GameAbi.h"
 #include "InGameBrowser.h"
 #include "InputBlocker.h"
@@ -171,6 +172,7 @@ scarlett::backend::Backend_Scarlett1021 g_backend;
 scarlett::scripts::ClientScriptHost g_scriptHost;
 scarlett::peers::RemotePeerManager g_remotePeers;
 scarlett::ambient::AmbientSyncManager g_ambientSync;
+scarlett::entities::EntityReconciler g_entityReconciler;
 scarlett::ui::NametagOverlay g_nametagOverlay;
 scarlett::d3d12::D3D12OverlayHost g_d3d12Overlay;
 scarlett::browser::InGameBrowserManager g_inGameBrowser;
@@ -708,7 +710,8 @@ void TickPendingModelSpawn(
     if (done && ent.IsValid()) {
         bool ownedElsewhere = (ent == localPed) ||
                               g_remotePeers.OwnsEntity(ent) ||
-                              g_ambientSync.IsManagedAmbientEntity(ent);
+                              g_ambientSync.IsManagedAmbientEntity(ent) ||
+                              g_entityReconciler.OwnsHandle(ent);
         uint64_t actualModel = (!ownedElsewhere && scarlett::abi::DoesEntityExist(base, ent))
             ? scarlett::abi::GetEntityModel(base, ent)
             : 0ULL;
@@ -1022,7 +1025,8 @@ void TickPendingPlayerMorph(
             newPed == curPed ||
             !scarlett::abi::DoesEntityExist(base, newPed) ||
             g_remotePeers.OwnsEntity(newPed) ||
-            g_ambientSync.IsManagedAmbientEntity(newPed)) {
+            g_ambientSync.IsManagedAmbientEntity(newPed) ||
+            g_entityReconciler.OwnsHandle(newPed)) {
             tickLogs.push_back("[async-guard] Ignored invalid/owned ped handle during morph -> " + g_pendingMorph.label);
             g_pendingMorph.asyncTaskPtr = 0;
             g_pendingMorph.phase = PlayerMorphPhase::RequestingModel;
@@ -1510,6 +1514,7 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
             }
             std::vector<scarlett::abi::NativeHandle> pollExcl;
             g_remotePeers.CollectActiveEntityHandles(pollExcl);
+            g_entityReconciler.CollectHandles(pollExcl);
             pollExcl.insert(pollExcl.end(), g_spawnedVehicles.begin(), g_spawnedVehicles.end());
             if (g_originalProtagonistPed.IsValid()) pollExcl.push_back(g_originalProtagonistPed);
             for (const auto& tp : g_morphedTempPeds) {
@@ -1594,6 +1599,7 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
             }
             std::vector<scarlett::abi::NativeHandle> ambExcludedForPeers;
             g_ambientSync.CollectManagedEntityHandles(ambExcludedForPeers);
+            g_entityReconciler.CollectHandles(ambExcludedForPeers);
             ambExcludedForPeers.insert(ambExcludedForPeers.end(), g_spawnedVehicles.begin(), g_spawnedVehicles.end());
             if (g_originalProtagonistPed.IsValid()) ambExcludedForPeers.push_back(g_originalProtagonistPed);
             for (const auto& tp : g_morphedTempPeds) {
@@ -1608,6 +1614,7 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
             }
             std::vector<scarlett::abi::NativeHandle> fastExcluded;
             g_remotePeers.CollectActiveEntityHandles(fastExcluded);
+            g_entityReconciler.CollectHandles(fastExcluded);
             fastExcluded.insert(fastExcluded.end(), g_spawnedVehicles.begin(), g_spawnedVehicles.end());
             if (g_originalProtagonistPed.IsValid()) fastExcluded.push_back(g_originalProtagonistPed);
             for (const auto& tp : g_morphedTempPeds) {
@@ -1734,6 +1741,19 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
     scarlett::abi::NativeHandle ped = scarlett::abi::GetLocalPlayerPed(base);
     if (!ped.IsValid()) return;
 
+    {
+        scarlett::abi::NativeHandle tickLocalVeh{};
+        if (scarlett::abi::IsPedInAnyVehicle(base, ped)) {
+            tickLocalVeh = scarlett::abi::GetVehiclePedIsIn(base, ped);
+        }
+        const int32_t tickTaskId =
+            (curProg != nullptr && curProgAddr == cachedPedTaskProg) ? cachedPedTaskId : -1;
+        const bool entityRegistryActive =
+            g_snet2.HasCap(scarlett::net::kCapEntityRegistryV1);
+        g_entityReconciler.Tick(base, now, tickTaskId, ped, tickLocalVeh, entityRegistryActive);
+        g_ambientSync.SetEntityRegistryActive(entityRegistryActive);
+    }
+
     if (g_godMode.load() && ped != g_lastGodPed) {
         scarlett::abi::SetEntityInvincible(base, ped, true);
         g_lastGodPed = ped;
@@ -1848,8 +1868,19 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
                 g_lastLocalRawSeat = rawSeat;
                 g_prevVehSampleMs = 0;
                 g_smoothLocalSteer = 0.0f;
-                uint32_t adoptedNetId = g_remotePeers.TryFindOwnedVehicleNetId(veh);
-                if (adoptedNetId != 0) {
+                const bool entityRegistryMode = g_snet2.HasCap(scarlett::net::kCapEntityRegistryV1);
+                uint32_t adoptedNetId = 0;
+                if (entityRegistryMode) {
+                    g_entityReconciler.TryGetNetIdForHandle(veh, adoptedNetId);
+                    g_entityReconciler.OnLocalVehicleEnter(
+                        base, veh, vehModel, telemetryPos.x, telemetryPos.y, telemetryPos.z,
+                        telemetryHeading, scarlett::abi::GetEntityHealth(base, veh),
+                        rawSeat == -1, now);
+                    uint32_t afterEnter = 0;
+                    if (g_entityReconciler.TryGetNetIdForHandle(veh, afterEnter))
+                        adoptedNetId = afterEnter;
+                    g_localVehNetId = adoptedNetId;
+                } else if ((adoptedNetId = g_remotePeers.TryFindOwnedVehicleNetId(veh)) != 0) {
                     g_localVehNetId = adoptedNetId;
                 } else {
                     uint32_t next = (++g_localVehNetCounter) & 0x0000FFFFu;
@@ -1886,7 +1917,15 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
                     "local_veh", "enter", "", vehModel, g_localVehNetId,
                     telemetryPos.x, telemetryPos.y, telemetryPos.z, enterBuf);
             } else {
-                if (rawSeat >= 0) {
+                if (g_snet2.HasCap(scarlett::net::kCapEntityRegistryV1)) {
+                    uint32_t registryNetId = 0;
+                    g_entityReconciler.TryGetNetIdForHandle(veh, registryNetId);
+                    g_localVehNetId = registryNetId;
+                    g_entityReconciler.OnLocalVehicleEnter(
+                        base, veh, vehModel, telemetryPos.x, telemetryPos.y, telemetryPos.z,
+                        telemetryHeading, scarlett::abi::GetEntityHealth(base, veh),
+                        rawSeat == -1, now);
+                } else if (rawSeat >= 0) {
                     uint32_t adoptedNow = g_remotePeers.TryFindOwnedVehicleNetId(veh);
                     if (adoptedNow != 0 && adoptedNow != g_localVehNetId) {
                         g_localVehNetId = adoptedNow;
@@ -1999,6 +2038,9 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
                 "local_veh", "exit", "", 0ULL, g_localVehNetId,
                 pos.x, pos.y, pos.z, "");
         }
+        scarlett::abi::NativeHandle exitedVehicle{
+            g_lastLocalVehLo, g_lastLocalVehHi};
+        g_entityReconciler.OnLocalVehicleExit(exitedVehicle);
         g_lastLocalVehLo = 0;
         g_lastLocalVehHi = 0;
         g_localVehNetId = 0;
@@ -2575,6 +2617,7 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
     const bool allowPeerSpawns = !localAsyncBusy && !g_ambientSync.HasActiveSpawnTask();
     std::vector<scarlett::abi::NativeHandle> peerExcluded;
     g_ambientSync.CollectManagedEntityHandles(peerExcluded);
+    g_entityReconciler.CollectHandles(peerExcluded);
     peerExcluded.insert(peerExcluded.end(), g_spawnedVehicles.begin(), g_spawnedVehicles.end());
     if (g_originalProtagonistPed.IsValid()) peerExcluded.push_back(g_originalProtagonistPed);
     for (const auto& tp : g_morphedTempPeds) {
@@ -2595,6 +2638,7 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
 
     std::vector<scarlett::abi::NativeHandle> excludedAmbient;
     g_remotePeers.CollectActiveEntityHandles(excludedAmbient);
+    g_entityReconciler.CollectHandles(excludedAmbient);
     excludedAmbient.insert(excludedAmbient.end(), g_spawnedVehicles.begin(), g_spawnedVehicles.end());
     if (g_originalProtagonistPed.IsValid()) excludedAmbient.push_back(g_originalProtagonistPed);
     for (const auto& tp : g_morphedTempPeds) {
@@ -2808,7 +2852,11 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
                     freeSeat = 0;
                 }
                 if (freeSeat >= 0) {
-                    if (nearVehNetId != 0) {
+                    if (g_snet2.HasCap(scarlett::net::kCapEntityRegistryV1)) {
+                        uint32_t registryNetId = 0;
+                        if (g_entityReconciler.TryGetNetIdForHandle(nearVeh, registryNetId))
+                            g_localVehNetId = registryNetId;
+                    } else if (nearVehNetId != 0) {
                         g_localVehNetId = nearVehNetId;
                     }
                     float vehSpeed = scarlett::abi::GetEntitySpeed(base, nearVeh);
@@ -3254,6 +3302,9 @@ void DrainUdpInbox(SOCKET sock, const std::wstring& modDir, const std::string& r
             scarlett::net::Snet2InboundResults res{};
             std::vector<std::vector<uint8_t>> replies;
             g_snet2.OnReceiveDatagram(reinterpret_cast<const uint8_t*>(buf), size_t(r), GetTickCount64(), res, replies);
+            // Network thread: enqueue authoritative entity messages only. The RAGE
+            // adapter drains this queue from OnGameTick on the main/script thread.
+            g_entityReconciler.Enqueue(res);
             for (const auto& rep : replies) SendRawUdpBytes(sock, relayAddress, rep.data(), rep.size());
             if (!res.warningLog.empty()) LogLine(modDir, res.warningLog);
             if (res.tofuMismatch) {
@@ -3562,6 +3613,7 @@ DWORD WINAPI UdpSyncThread(LPVOID) {
 
         std::wstring modDir = ResolveModsDirectory();
         g_snet2.Configure(modDir, cfg.relayAddress, cfg.playerId, cfg.sessionToken);
+        g_entityReconciler.SetLocalPlayerId(cfg.playerId);
         DrainUdpInbox(udpSock, modDir, cfg.relayAddress);
 
         ULONGLONG now = GetTickCount64();
@@ -3827,6 +3879,21 @@ DWORD WINAPI WorkerThread(LPVOID) {
         },
         [](uintptr_t b, uint64_t m, float x, float y, float z, scarlett::abi::NativeHandle keepH, ULONGLONG tNow) {
             g_ambientSync.EvictDuplicateAmbientNear(b, m, x, y, z, 6.5f, keepH, tNow);
+        });
+    g_entityReconciler.SetSendCallbacks(
+        [](const scarlett::net::EntitySpawnReq& req) { g_snet2.SendReliableEntitySpawnReq(req); },
+        [](const scarlett::net::OwnerClaimReq& req) { g_snet2.SendReliableOwnerClaimReq(req); },
+        [](const scarlett::net::EntitySnapshot& snap) { g_snet2.SendEntitySnapshot(snap); });
+    g_remotePeers.SetEntityRegistryBridge(
+        []() { return g_entityReconciler.IsActive(); },
+        [](uint32_t netId) { return g_entityReconciler.FindVehicleHandleByNetId(netId); });
+    g_ambientSync.SetEntityRegistrySpawnBridge(
+        [](bool isVehicle, uint64_t model64, float x, float y, float z, float headingRad,
+           int32_t health, const scarlett::abi::NativeHandle& handle, ULONGLONG nowMs) {
+            return g_entityReconciler.RequestSpawnForHandle(
+                isVehicle ? scarlett::net::EntityKind::Vehicle : scarlett::net::EntityKind::Ped,
+                scarlett::net::EntityOrigin::Ambient,
+                model64, x, y, z, headingRad, handle, health, nowMs);
         });
     g_voiceEngine.SetModDir(modDir);
     g_inGameBrowser.SetModDir(modDir);
