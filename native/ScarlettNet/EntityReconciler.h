@@ -38,6 +38,11 @@ constexpr ULONGLONG kOwnerSnapshotIntervalAmbientMs = 100ULL;
 constexpr ULONGLONG kOwnerSnapshotIntervalPlayerMs = 50ULL;
 constexpr ULONGLONG kClaimRetryMs = 700ULL;
 constexpr int kClaimMaxAttempts = 6;
+constexpr ULONGLONG kCloneInterpDelayMs = 110ULL;
+constexpr ULONGLONG kCloneMaxExtrapMs = 120ULL;
+constexpr float kCloneStopSpeed = 0.15f;
+constexpr float kCloneStopPosEps = 0.25f;
+constexpr float kCloneStopAngleEpsDeg = 2.0f;
 constexpr uint32_t kStateFlagEngineOn = 1u << 0;
 constexpr uint32_t kStateFlagSirenOn = 1u << 1;
 
@@ -59,12 +64,11 @@ inline HandleKey MakeHandleKey(const NativeHandle& h) {
     return HandleKey{h.lo, h.hi};
 }
 
-// Stable diagnostics id for a 128-bit scrHandle. The low 16 bits of a single half are
-// not an entity id in this build (FF15/A2DD are shared by many handles); combine the
-// low 16 bits of both halves. All maps still use the complete lo+hi HandleKey.
+// Stable diagnostics id for a 128-bit scrHandle. In this build the per-entity part of
+// the second uint64 is hi >> 20 (e.g. 0x2002F6B2); low 16 bits such as BBB6/F81E are not
+// unique. All maps still use the complete lo+hi HandleKey.
 inline uint32_t HandleShortId(const NativeHandle& h) {
-    return (static_cast<uint32_t>((h.hi & 0xFFFFULL) << 16) |
-            static_cast<uint32_t>(h.lo & 0xFFFFULL));
+    return static_cast<uint32_t>(h.hi >> 20);
 }
 
 struct EntityInfo {
@@ -137,6 +141,7 @@ public:
     using SendSnapshotFn = std::function<void(const scarlett::net::EntitySnapshot&)>;
     using LogFn = std::function<void(const std::string&)>;
     using SampleDamageFn = std::function<bool(NativeHandle, scarlett::net::VehicleDamageNode&)>;
+    using ExternalPedCheckFn = std::function<bool(NativeHandle)>;
 
     void SetSendCallbacks(SendSpawnReqFn spawnFn, SendOwnerClaimFn claimFn, SendSnapshotFn snapshotFn) {
         spawnReqFn_ = std::move(spawnFn);
@@ -146,6 +151,7 @@ public:
 
     void SetLogCallback(LogFn logFn) { logFn_ = std::move(logFn); }
     void SetDamageSampler(SampleDamageFn fn) { damageSampler_ = std::move(fn); }
+    void SetExternalPedCheck(ExternalPedCheckFn fn) { externalPedCheckFn_ = std::move(fn); }
     void SetAreaHostStatus(bool isHost, int epoch) noexcept {
         areaHostStatus_ = isHost;
         areaHostEpoch_ = epoch;
@@ -165,6 +171,20 @@ public:
 
     bool IsPedQuotaBackoffActive(ULONGLONG nowMs) const noexcept {
         return quotaCooldownUntilPed_ != 0 && nowMs < quotaCooldownUntilPed_;
+    }
+
+    // Suppress clone pose writes while the local player is entering a parked shared vehicle.
+    void SetPassengerEntryGuard(uint32_t netId, ULONGLONG untilMs) noexcept {
+        passengerEntryNetId_ = netId;
+        passengerEntryGuardUntilMs_ = untilMs;
+    }
+
+    // Per-frame visual path (called from the fast visual pass, not from the 33 ms
+    // gameplay/network tick). It reads the snapshot history, interpolates and applies
+    // only the visual pose to clones.
+    void TickCloneVisualsFast(
+        uintptr_t base, ULONGLONG nowMs, NativeHandle localPed, NativeHandle localVehicle) {
+        ApplyCloneState(base, localPed, localVehicle, nowMs);
     }
 
     void SetLocalPlayerId(const std::string& id) {
@@ -215,14 +235,13 @@ public:
         for (const auto& c : creates) HandleCreate(base, c, nowMs, selfId);
         for (const auto& t : transfers) HandleOwnerTransfer(base, t, selfId);
         for (const auto& d : despawns) HandleDespawn(base, d, localPed, localVehicle);
-        for (const auto& s : snapshots) HandleSnapshot(s, selfId);
+        for (const auto& s : snapshots) HandleSnapshot(s, selfId, nowMs);
 
         if (!base) return;
         ProcessClaimRetries(base, nowMs, selfId);
         ProcessAsyncCreations(base, nowMs, pedTaskTypeId, localPed, localVehicle);
         SeatEntityPeds(base);
         AttachEntityTrailers(base);
-        ApplyCloneState(base, localPed, localVehicle);
         SendOwnerSnapshots(base, nowMs, selfId, localVehicle);
         UpdateDiagnostics(nowMs, selfId);
     }
@@ -460,6 +479,14 @@ public:
     size_t PendingSpawnCount() const { return pendingSpawnByRequest_.size(); }
 
 private:
+    struct CloneSample {
+        ULONGLONG arrivalMs = 0;
+        float x = 0.0f, y = 0.0f, z = 0.0f;
+        float yawRad = 0.0f, pitchDeg = 0.0f, rollDeg = 0.0f;
+        float velX = 0.0f, velY = 0.0f, velZ = 0.0f;
+        float fwdSpeed = 0.0f;
+    };
+
     struct EntityState {
         uint32_t netId = 0;
         NetKind kind = NetKind::Vehicle;
@@ -479,6 +506,9 @@ private:
         ULONGLONG createTaskStartMs = 0;
         ULONGLONG nextCreateMs = 0;
         ULONGLONG nextSnapshotMs = 0;
+        CloneSample cloneSamples[4]{};
+        int cloneSampleCount = 0;
+        int cloneSampleNext = 0;
         float x = 0.0f, y = 0.0f, z = 0.0f;
         float yawRad = 0.0f, pitchDeg = 0.0f, rollDeg = 0.0f;
         float velX = 0.0f, velY = 0.0f, velZ = 0.0f;
@@ -641,6 +671,20 @@ private:
                     if (valid) {
                         e.handle = created;
                         byHandle_[MakeHandleKey(created)] = e.netId;
+                        if (e.kind == NetKind::Vehicle) {
+                            const int32_t maxPass =
+                                scarlett::abi::GetVehicleMaxNumberOfPassengers(base, created);
+                            for (int32_t seat = -1; seat < maxPass; ++seat) {
+                                NativeHandle occ = scarlett::abi::GetPedInVehicleSeat(base, created, seat);
+                                if (!occ.IsValid() || occ == localPed || occ == localVehicle) continue;
+                                auto occIt = byHandle_.find(MakeHandleKey(occ));
+                                if (occIt != byHandle_.end() &&
+                                    byNet_.find(occIt->second) != byNet_.end()) continue;
+                                if (externalPedCheckFn_ && externalPedCheckFn_(occ)) continue;
+                                if (scarlett::abi::IsPedAPlayer(base, occ)) continue;
+                                scarlett::abi::SafeDeletePed(base, occ);
+                            }
+                        }
                         e.createTask = 0;
                         e.nextCreateMs = 0;
                     } else {
@@ -726,6 +770,8 @@ private:
         e.ownerEpoch = ot.ownerEpoch;
         e.origin = ot.origin;
         e.isOwner = newOwner;
+        e.cloneSampleCount = 0;
+        e.cloneSampleNext = 0;
         if (ownerChanged || previousEpoch != e.ownerEpoch) {
             // A new owner starts its snapshot sequence at 1. Reset the receiver gate
             // before any snapshot from the new epoch can arrive.
@@ -994,7 +1040,7 @@ private:
         if (!base) return;
     }
 
-    void HandleSnapshot(const scarlett::net::EntitySnapshot& s, const std::string& selfId) {
+    void HandleSnapshot(const scarlett::net::EntitySnapshot& s, const std::string& selfId, ULONGLONG nowMs) {
         ++snapshotsReceivedTotal_;
         auto it = byNet_.find(s.netId);
         if (it == byNet_.end()) { NoteSnapshotDiscard(3, s); return; }
@@ -1025,6 +1071,15 @@ private:
         e.linkedNetId = s.linkedNetId;
         if (s.hasSeats) e.seats = s.seats;
         if (s.hasDamage) { e.hasDamage = true; e.damage = s.damage; }
+        CloneSample sample{};
+        sample.arrivalMs = nowMs;
+        sample.x = e.x; sample.y = e.y; sample.z = e.z;
+        sample.yawRad = e.yawRad; sample.pitchDeg = e.pitchDeg; sample.rollDeg = e.rollDeg;
+        sample.velX = e.velX; sample.velY = e.velY; sample.velZ = e.velZ;
+        sample.fwdSpeed = e.fwdSpeed;
+        e.cloneSamples[e.cloneSampleNext] = sample;
+        e.cloneSampleNext = (e.cloneSampleNext + 1) % 4;
+        if (e.cloneSampleCount < 4) ++e.cloneSampleCount;
         (void)selfId;
     }
 
@@ -1171,7 +1226,114 @@ private:
         }
     }
 
-    void ApplyCloneState(uintptr_t base, NativeHandle localPed, NativeHandle localVehicle) {
+    struct ClonePose {
+        float x = 0.0f, y = 0.0f, z = 0.0f;
+        float yawRad = 0.0f, pitchDeg = 0.0f, rollDeg = 0.0f;
+        float velX = 0.0f, velY = 0.0f, velZ = 0.0f;
+        float fwdSpeed = 0.0f;
+    };
+
+    const CloneSample* GetCloneSample(const EntityState& e, int i) const {
+        if (i < 0 || i >= e.cloneSampleCount) return nullptr;
+        int idx = (e.cloneSampleNext - e.cloneSampleCount + i) % 4;
+        if (idx < 0) idx += 4;
+        return &e.cloneSamples[idx];
+    }
+
+    static float LerpAngleRad(float a, float b, float t) {
+        constexpr float kPi = 3.14159265358979323846f;
+        constexpr float kTwoPi = 6.28318530717958647692f;
+        float d = std::fmod(b - a + kPi, kTwoPi);
+        if (d < 0.0f) d += kTwoPi;
+        d -= kPi;
+        return a + d * t;
+    }
+
+    static float LerpAngleDeg(float a, float b, float t) {
+        float d = std::fmod(b - a + 180.0f, 360.0f);
+        if (d < 0.0f) d += 360.0f;
+        d -= 180.0f;
+        return a + d * t;
+    }
+
+    static float AngleDiffDeg(float a, float b) {
+        float d = std::fmod(b - a + 180.0f, 360.0f);
+        if (d < 0.0f) d += 360.0f;
+        return std::fabs(d - 180.0f);
+    }
+
+    static float AngleDiffRad(float a, float b) {
+        constexpr float kPi = 3.14159265358979323846f;
+        float d = std::fmod(b - a + kPi, 2.0f * kPi);
+        if (d < 0.0f) d += 2.0f * kPi;
+        return std::fabs(d - kPi);
+    }
+
+    bool EvaluateClonePose(const EntityState& e, ULONGLONG nowMs, ClonePose& pose) const {
+        if (e.cloneSampleCount <= 0) {
+            if (!e.hasSnapshotState) return false;
+            pose.x = e.x; pose.y = e.y; pose.z = e.z;
+            pose.yawRad = e.yawRad; pose.pitchDeg = e.pitchDeg; pose.rollDeg = e.rollDeg;
+            pose.velX = e.velX; pose.velY = e.velY; pose.velZ = e.velZ;
+            pose.fwdSpeed = e.fwdSpeed;
+            return true;
+        }
+        const CloneSample* first = GetCloneSample(e, 0);
+        const CloneSample* last = GetCloneSample(e, e.cloneSampleCount - 1);
+        if (!first || !last) return false;
+        const ULONGLONG renderMs = nowMs > kCloneInterpDelayMs ? nowMs - kCloneInterpDelayMs : 0ULL;
+        const CloneSample* a = first;
+        const CloneSample* b = first;
+        if (renderMs <= first->arrivalMs) {
+            a = b = first;
+        } else if (renderMs >= last->arrivalMs) {
+            a = b = last;
+            const ULONGLONG age = renderMs - last->arrivalMs;
+            const ULONGLONG extrapMs = (std::min)(age, kCloneMaxExtrapMs);
+            const float extSec = static_cast<float>(extrapMs) / 1000.0f;
+            const float decay = (age > kCloneMaxExtrapMs)
+                ? 0.0f
+                : (1.0f - static_cast<float>(age) / static_cast<float>(kCloneMaxExtrapMs));
+            pose.x = last->x + last->velX * extSec;
+            pose.y = last->y + last->velY * extSec;
+            pose.z = last->z + last->velZ * extSec;
+            pose.yawRad = last->yawRad;
+            pose.pitchDeg = last->pitchDeg;
+            pose.rollDeg = last->rollDeg;
+            pose.velX = last->velX * decay;
+            pose.velY = last->velY * decay;
+            pose.velZ = last->velZ * decay;
+            pose.fwdSpeed = last->fwdSpeed * decay;
+            return true;
+        } else {
+            for (int i = 1; i < e.cloneSampleCount; ++i) {
+                const CloneSample* s = GetCloneSample(e, i);
+                if (s && renderMs <= s->arrivalMs) {
+                    a = GetCloneSample(e, i - 1);
+                    b = s;
+                    break;
+                }
+            }
+            if (!a || !b) a = b = last;
+        }
+        const ULONGLONG span = (b->arrivalMs > a->arrivalMs) ? (b->arrivalMs - a->arrivalMs) : 0ULL;
+        const float t = span == 0ULL
+            ? 1.0f
+            : static_cast<float>((std::min)(renderMs - a->arrivalMs, span)) / static_cast<float>(span);
+        pose.x = a->x + (b->x - a->x) * t;
+        pose.y = a->y + (b->y - a->y) * t;
+        pose.z = a->z + (b->z - a->z) * t;
+        pose.yawRad = LerpAngleRad(a->yawRad, b->yawRad, t);
+        pose.pitchDeg = LerpAngleDeg(a->pitchDeg, b->pitchDeg, t);
+        pose.rollDeg = LerpAngleDeg(a->rollDeg, b->rollDeg, t);
+        pose.velX = a->velX + (b->velX - a->velX) * t;
+        pose.velY = a->velY + (b->velY - a->velY) * t;
+        pose.velZ = a->velZ + (b->velZ - a->velZ) * t;
+        pose.fwdSpeed = a->fwdSpeed + (b->fwdSpeed - a->fwdSpeed) * t;
+        return true;
+    }
+
+    void ApplyCloneState(uintptr_t base, NativeHandle localPed, NativeHandle localVehicle, ULONGLONG nowMs) {
         NativeHandle enteringVehicle{};
         if (base && localPed.IsValid()) {
             enteringVehicle = scarlett::abi::GetVehiclePedIsEntering(base, localPed);
@@ -1198,35 +1360,48 @@ private:
                     if (e.health > 0) scarlett::abi::SetEntityHealth(base, e.handle, e.health);
                     continue;
                 }
-                const bool localOccupied =
-                    (localVehicle.IsValid() && e.handle == localVehicle) ||
-                    (enteringVehicle.IsValid() && e.handle == enteringVehicle);
-                if (localOccupied) {
-                    // Never hard-snap the vehicle while the local player is entering or
-                    // seated: SetEntityCoordsNoOffset every tick ejects passengers and
-                    // cancels entry tasks. Follow the owner with velocity blending and
-                    // only teleport on a very large divergence.
-                    scarlett::abi::Vec3 cur = scarlett::abi::GetEntityCoords(base, e.handle, true);
-                    const float dx = cur.x - e.x;
-                    const float dy = cur.y - e.y;
-                    const float dz = cur.z - e.z;
-                    const float errSq = dx * dx + dy * dy + dz * dz;
-                    if (errSq > 25.0f * 25.0f) {
-                        scarlett::abi::SetEntityCoordsNoOffset(base, e.handle, e.x, e.y, e.z);
-                        scarlett::abi::SetEntityRotation(base, e.handle, e.pitchDeg, e.rollDeg, e.yawRad, 2);
-                    } else {
-                        scarlett::abi::Vec3 cv = scarlett::abi::GetEntityVelocity(base, e.handle);
-                        if (std::fabs(cv.x - e.velX) > 0.05f ||
-                            std::fabs(cv.y - e.velY) > 0.05f ||
-                            std::fabs(cv.z - e.velZ) > 0.05f) {
-                            scarlett::abi::SetEntityVelocity(base, e.handle, e.velX, e.velY, e.velZ);
+                ClonePose pose{};
+                if (!EvaluateClonePose(e, nowMs, pose)) continue;
+                const bool localOccupied = localVehicle.IsValid() && e.handle == localVehicle;
+                const bool entryGuard =
+                    (enteringVehicle.IsValid() && e.handle == enteringVehicle) ||
+                    (passengerEntryNetId_ == e.netId && nowMs < passengerEntryGuardUntilMs_);
+                const float poseSpeed = std::hypot(pose.velX, pose.velY);
+                scarlett::abi::Vec3 cur = scarlett::abi::GetEntityCoords(base, e.handle, true);
+                scarlett::abi::Vec3 curRot = scarlett::abi::GetEntityRotation(base, e.handle, 2);
+                const float dx = cur.x - pose.x;
+                const float dy = cur.y - pose.y;
+                const float dz = cur.z - pose.z;
+                const float posErrSq = dx * dx + dy * dy + dz * dz;
+                const float posErr = std::sqrt(posErrSq);
+                const float angleErr = (std::max)(
+                    AngleDiffRad(curRot.z, pose.yawRad),
+                    (std::max)(AngleDiffDeg(curRot.x, pose.pitchDeg), AngleDiffDeg(curRot.y, pose.rollDeg)));
+                const bool deadZone = poseSpeed < kCloneStopSpeed &&
+                    posErr < kCloneStopPosEps &&
+                    angleErr < kCloneStopAngleEpsDeg;
+                const bool entryPaused = entryGuard && poseSpeed < 0.3f;
+                if (!entryPaused && !deadZone) {
+                    if (localOccupied) {
+                        // Entering/seated local passenger: never snap unless already seated
+                        // and the error is truly large (>8 m). Keep the velocity damped.
+                        if (!entryGuard && posErr > 8.0f) {
+                            scarlett::abi::SetEntityCoordsNoOffset(base, e.handle, pose.x, pose.y, pose.z);
+                            scarlett::abi::SetEntityRotation(base, e.handle, pose.pitchDeg, pose.rollDeg, pose.yawRad, 2);
+                        } else {
+                            scarlett::abi::Vec3 cv = scarlett::abi::GetEntityVelocity(base, e.handle);
+                            if (std::fabs(cv.x - pose.velX) > 0.05f ||
+                                std::fabs(cv.y - pose.velY) > 0.05f ||
+                                std::fabs(cv.z - pose.velZ) > 0.05f) {
+                                scarlett::abi::SetEntityVelocity(base, e.handle, pose.velX, pose.velY, pose.velZ);
+                            }
                         }
+                    } else {
+                        scarlett::abi::SetEntityCoordsNoOffset(base, e.handle, pose.x, pose.y, pose.z);
+                        scarlett::abi::SetEntityRotation(base, e.handle, pose.pitchDeg, pose.rollDeg, pose.yawRad, 2);
+                        scarlett::abi::SetEntityVelocity(base, e.handle, pose.velX, pose.velY, pose.velZ);
+                        scarlett::abi::SetVehicleForwardSpeed(base, e.handle, pose.fwdSpeed, false);
                     }
-                } else {
-                    scarlett::abi::SetEntityCoordsNoOffset(base, e.handle, e.x, e.y, e.z);
-                    scarlett::abi::SetEntityRotation(base, e.handle, e.pitchDeg, e.rollDeg, e.yawRad, 2);
-                    scarlett::abi::SetEntityVelocity(base, e.handle, e.velX, e.velY, e.velZ);
-                    scarlett::abi::SetVehicleForwardSpeed(base, e.handle, e.fwdSpeed, false);
                 }
                 if (e.hasSnapshotState) {
                     scarlett::abi::SetVehicleEngineOn(
@@ -1237,11 +1412,13 @@ private:
                 if (e.health > 0) scarlett::abi::SetEntityHealth(base, e.handle, e.health);
                 ApplyCloneDamage(base, e);
             } else {
+                ClonePose pose{};
+                if (!EvaluateClonePose(e, nowMs, pose)) pose = ClonePose{e.x, e.y, e.z, e.yawRad, e.pitchDeg, e.rollDeg, e.velX, e.velY, e.velZ, e.fwdSpeed};
                 bool inVehicle = scarlett::abi::IsPedInAnyVehicle(base, e.handle);
                 if (!inVehicle) {
-                    scarlett::abi::SetEntityCoordsNoOffset(base, e.handle, e.x, e.y, e.z);
-                    scarlett::abi::SetEntityRotation(base, e.handle, e.pitchDeg, e.rollDeg, e.yawRad, 2);
-                    scarlett::abi::SetEntityVelocity(base, e.handle, e.velX, e.velY, e.velZ);
+                    scarlett::abi::SetEntityCoordsNoOffset(base, e.handle, pose.x, pose.y, pose.z);
+                    scarlett::abi::SetEntityRotation(base, e.handle, pose.pitchDeg, pose.rollDeg, pose.yawRad, 2);
+                    scarlett::abi::SetEntityVelocity(base, e.handle, pose.velX, pose.velY, pose.velZ);
                 }
                 // Never ClearPedTasksImmediately on a seated ped. Ownership handoff keeps
                 // its current vehicle/task state until the placement pass below.
@@ -1481,6 +1658,7 @@ private:
     SendSnapshotFn snapshotFn_;
     LogFn logFn_;
     SampleDamageFn damageSampler_;
+    ExternalPedCheckFn externalPedCheckFn_;
     Diagnostics diagnostics_;
     Diagnostics publishedDiagnostics_;
     std::atomic<bool> active_{false};
@@ -1496,6 +1674,8 @@ private:
     int ambientPedWindowCount_ = 0;
     ULONGLONG quotaCooldownUntilVehicle_ = 0;
     ULONGLONG quotaCooldownUntilPed_ = 0;
+    uint32_t passengerEntryNetId_ = 0;
+    ULONGLONG passengerEntryGuardUntilMs_ = 0;
     uint64_t snapshotsSentTotal_ = 0;
     uint64_t snapshotsReceivedTotal_ = 0;
     uint64_t lastSentTotal_ = 0;

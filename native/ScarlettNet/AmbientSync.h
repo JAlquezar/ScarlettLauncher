@@ -1577,14 +1577,6 @@ private:
             else ++selectedParked;
             return true;
         };
-        for (uint32_t id : hostSelectedDrivenIds_) {
-            auto it = vehIndexById.find(id);
-            if (it != vehIndexById.end() && vehCands[it->second].driven) selectVeh(it->second, false);
-        }
-        for (uint32_t id : hostSelectedParkedIds_) {
-            auto it = vehIndexById.find(id);
-            if (it != vehIndexById.end() && !vehCands[it->second].driven) selectVeh(it->second, false);
-        }
         for (size_t i = 0; i < vehCands.size(); ++i) selectVeh(i, false);
 
         // A truck and its trailer must travel together. If the trailer missed the
@@ -1764,6 +1756,8 @@ private:
                 !scarlett::abi::IsModelAPed64(base, model)) {
                 return;
             }
+            if (!scarlett::abi::IsPedHuman(base, ph)) return;
+            if (scarlett::abi::IsEntityDead(base, ph) || scarlett::abi::IsPedDeadOrDying(base, ph)) return;
 
             bool inVeh = (vehAmbId != 0);
             if (!inVeh && scarlett::abi::IsPedInAnyVehicle(base, ph)) {
@@ -1785,6 +1779,9 @@ private:
             p.model64 = model;
             p.handle = ph;
             p.pos = scarlett::abi::GetEntityCoords(base, ph, false);
+            if (!std::isfinite(p.pos.x) || !std::isfinite(p.pos.y) || !std::isfinite(p.pos.z)) return;
+            if (p.pos.z < -0.5f) return;
+            if (p.pos.z < localPos.z - 2.0f && std::fabs(p.pos.z - localPos.z) > 4.0f) return;
             p.vel = scarlett::abi::GetEntityVelocity(base, ph);
             p.hdg = scarlett::abi::GetEntityHeading(base, ph);
             p.hp = scarlett::abi::GetEntityHealth(base, ph);
@@ -1846,21 +1843,12 @@ private:
         std::vector<PedCandidate> pedCands;
         pedCands.reserve(kMaxTrackedPeds);
         std::unordered_set<uint32_t> pedChosen;
-        auto findPedCandidate = [&](uint32_t ambId) -> const PedCandidate* {
-            for (const PedCandidate& p : onFootPeds) if (p.ambId == ambId) return &p;
-            for (const PedCandidate& p : vehOccPeds) if (p.ambId == ambId) return &p;
-            return nullptr;
-        };
         auto addPedCandidate = [&](const PedCandidate& p) -> bool {
             if (pedCands.size() >= kMaxTrackedPeds || pedChosen.count(p.ambId) != 0) return false;
             pedChosen.insert(p.ambId);
             pedCands.push_back(p);
             return true;
         };
-        for (uint32_t id : hostSelectedPedIds_) {
-            const PedCandidate* p = findPedCandidate(id);
-            if (p) addPedCandidate(*p);
-        }
         size_t onFootCount = 0;
         for (const PedCandidate& p : pedCands) {
             if (p.vehAmbId == 0) ++onFootCount;
@@ -1942,7 +1930,7 @@ private:
                  nowMs - lastHostExcessCleanupMs_ >= 300ULL)) {
                 lastHostExcessCleanupMs_ = nowMs;
                 EnqueueExcessLocalAmbientUnlocked(
-                    base, localPed, localVehicle, localPos, excludedHandles, nowMs);
+                    base, localPed, localVehicle, localPos, excludedHandles, nowMs, 85.0f);
             }
         } else {
         for (size_t off = 0; off < pedCands.size();) {
@@ -2080,7 +2068,8 @@ private:
         scarlett::abi::NativeHandle localVehicle,
         const scarlett::abi::Vec3& localPos,
         const std::vector<scarlett::abi::NativeHandle>& excludedHandles,
-        ULONGLONG nowMs) {
+        ULONGLONG nowMs,
+        float minDistanceMeters = 0.0f) {
         if (nowMs < followerGraceUntilMs_) return;
 
         int addedVeh = 0;
@@ -2092,6 +2081,11 @@ private:
             if (!vh.IsValid() || vh == localVehicle || ContainsHandle(excludedHandles, vh) ||
                 IsTrackedFollowerEntityUnlocked(vh) || !scarlett::abi::DoesEntityExist(base, vh) ||
                 scarlett::abi::IsEntityAMissionEntity(base, vh)) {
+                continue;
+            }
+            const scarlett::abi::Vec3 vposCheck = scarlett::abi::GetEntityCoords(base, vh, true);
+            if (minDistanceMeters > 0.0f &&
+                std::hypot(vposCheck.x - localPos.x, vposCheck.y - localPos.y) < minDistanceMeters) {
                 continue;
             }
             if (!HasAnySeatOccupant(base, vh)) {
@@ -2139,6 +2133,12 @@ private:
                 scarlett::abi::IsPedAPlayer(base, ph) || scarlett::abi::IsEntityAMissionEntity(base, ph) ||
                 scarlett::abi::IsPedInAnyVehicle(base, ph)) {
                 continue;
+            }
+            if (minDistanceMeters > 0.0f) {
+                const scarlett::abi::Vec3 pposCheck = scarlett::abi::GetEntityCoords(base, ph, true);
+                if (std::hypot(pposCheck.x - localPos.x, pposCheck.y - localPos.y) < minDistanceMeters) {
+                    continue;
+                }
             }
             EnqueueFadeOutCleanupUnlocked(ph, false, nowMs);
             ++addedPed;

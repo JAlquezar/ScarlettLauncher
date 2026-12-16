@@ -151,6 +151,19 @@ std::atomic<ULONGLONG> g_lastVisualSampleMs{0};
 std::atomic<ULONGLONG> g_lastTickSampleMs{0};
 std::atomic<ULONGLONG> g_lastShotPktMs{0};
 std::atomic<ULONGLONG> g_lastAutoPassMs{0};
+struct PendingPassengerEntry {
+    bool active = false;
+    ULONGLONG startMs = 0;
+    uint32_t netId = 0;
+    scarlett::abi::NativeHandle vehicle{};
+    scarlett::abi::NativeHandle driver{};
+    int32_t freeSeat = -1;
+    int32_t maxPass = 0;
+    float startDist = 0.0f;
+    char key = '?';
+};
+PendingPassengerEntry g_pendingPassenger;
+bool g_prevFKey = false;
 std::atomic<ULONGLONG> g_gameplayStableSinceMs{0};
 std::atomic<ULONGLONG> g_lastMatchingProgMs{0};
 std::atomic<ULONGLONG> g_lastWantedSyncMs{0};
@@ -1410,12 +1423,206 @@ void ExecuteAdminCommandsOnTick(
     }
 }
 
+static void QueuePassengerLog(const std::string& line) {
+    std::lock_guard<std::mutex> lock(g_stateMutex);
+    g_pendingTickLogs.push_back(line);
+}
+
+static bool StartPassengerEntry(
+    uintptr_t base,
+    scarlett::abi::NativeHandle ped,
+    const scarlett::abi::Vec3& pos,
+    char key,
+    ULONGLONG now) {
+    scarlett::abi::NativeHandle nearVeh{};
+    std::string nearPeer;
+    uint32_t nearNetId = 0;
+    if (!g_remotePeers.FindNearbyPeerVehicleForPassenger(
+            base, pos, 5.0f, nearVeh, nearPeer, nearNetId)) {
+        return false;
+    }
+    if (nearNetId == 0) {
+        g_entityReconciler.TryGetNetIdForHandle(nearVeh, nearNetId);
+    }
+    const int32_t maxPass = scarlett::abi::GetVehicleMaxNumberOfPassengers(base, nearVeh);
+    int32_t freeSeat = -1;
+    bool seatFree = false;
+    for (int32_t s = 0; s < maxPass; ++s) {
+        if (scarlett::abi::IsVehicleSeatFree(base, nearVeh, s) &&
+            !g_remotePeers.IsSeatReservedByPeer(nearVeh, s)) {
+            freeSeat = s;
+            seatFree = true;
+            break;
+        }
+    }
+    if (freeSeat < 0 && maxPass == 0 &&
+        scarlett::abi::IsVehicleSeatFree(base, nearVeh, 0) &&
+        !g_remotePeers.IsSeatReservedByPeer(nearVeh, 0)) {
+        freeSeat = 0;
+        seatFree = true;
+    }
+    const scarlett::abi::NativeHandle driverPed =
+        scarlett::abi::GetPedInVehicleSeat(base, nearVeh, -1);
+    const scarlett::abi::Vec3 vpos = scarlett::abi::GetEntityCoords(base, nearVeh, true);
+    const float dist = std::sqrt(
+        (vpos.x - pos.x) * (vpos.x - pos.x) +
+        (vpos.y - pos.y) * (vpos.y - pos.y) +
+        (vpos.z - pos.z) * (vpos.z - pos.z));
+    char line[420];
+    std::snprintf(
+        line, sizeof(line),
+        "[passenger-enter] key=%c netId=0x%08X veh=0x%llX:0x%llX driverPed=0x%llX:0x%llX "
+        "maxPass=%d freeSeat=%d seatFree=%d flags=0x101 dist=%.2f result=%s",
+        key, nearNetId,
+        static_cast<unsigned long long>(nearVeh.lo),
+        static_cast<unsigned long long>(nearVeh.hi),
+        static_cast<unsigned long long>(driverPed.lo),
+        static_cast<unsigned long long>(driverPed.hi),
+        maxPass, freeSeat, seatFree ? 1 : 0, dist,
+        seatFree ? "started" : "full");
+    QueuePassengerLog(line);
+    if (!seatFree || freeSeat < 0) return true;
+
+    g_pendingPassenger.active = true;
+    g_pendingPassenger.startMs = now;
+    g_pendingPassenger.netId = nearNetId;
+    g_pendingPassenger.vehicle = nearVeh;
+    g_pendingPassenger.driver = driverPed;
+    g_pendingPassenger.freeSeat = freeSeat;
+    g_pendingPassenger.maxPass = maxPass;
+    g_pendingPassenger.startDist = dist;
+    g_pendingPassenger.key = key;
+    if (nearNetId != 0) {
+        g_entityReconciler.SetPassengerEntryGuard(nearNetId, now + 2500ULL);
+    }
+    scarlett::abi::TaskEnterVehicle(base, ped, nearVeh, 6000, freeSeat, 2.0f, 0x101);
+    return true;
+}
+
+static void TickPendingPassengerEntry(
+    uintptr_t base,
+    scarlett::abi::NativeHandle ped,
+    ULONGLONG now) {
+    if (!g_pendingPassenger.active) return;
+    auto logResult = [&](const char* result) {
+        char line[420];
+        std::snprintf(
+            line, sizeof(line),
+            "[passenger-enter] key=%c netId=0x%08X veh=0x%llX:0x%llX driverPed=0x%llX:0x%llX "
+            "maxPass=%d freeSeat=%d seatFree=1 flags=0x101 dist=%.2f result=%s",
+            g_pendingPassenger.key, g_pendingPassenger.netId,
+            static_cast<unsigned long long>(g_pendingPassenger.vehicle.lo),
+            static_cast<unsigned long long>(g_pendingPassenger.vehicle.hi),
+            static_cast<unsigned long long>(g_pendingPassenger.driver.lo),
+            static_cast<unsigned long long>(g_pendingPassenger.driver.hi),
+            g_pendingPassenger.maxPass, g_pendingPassenger.freeSeat,
+            g_pendingPassenger.startDist, result);
+        QueuePassengerLog(line);
+    };
+    if (scarlett::abi::IsPedInAnyVehicle(base, ped)) {
+        const scarlett::abi::NativeHandle curVeh = scarlett::abi::GetVehiclePedIsIn(base, ped);
+        const int32_t seat = scarlett::abi::GetSeatPedIsUsing(base, ped);
+        if (curVeh == g_pendingPassenger.vehicle && seat >= 0) {
+            logResult("entered");
+        } else {
+            logResult("cancelled");
+        }
+        g_pendingPassenger = PendingPassengerEntry{};
+        return;
+    }
+    const ULONGLONG age = scarlett::abi::ElapsedMs(now, g_pendingPassenger.startMs);
+    if (age >= 2500ULL && age <= 4000ULL && g_pendingPassenger.vehicle.IsValid() &&
+        scarlett::abi::DoesEntityExist(base, g_pendingPassenger.vehicle) &&
+        g_pendingPassenger.freeSeat >= 0 &&
+        scarlett::abi::IsVehicleSeatFree(base, g_pendingPassenger.vehicle, g_pendingPassenger.freeSeat)) {
+        const scarlett::abi::Vec3 vpos = scarlett::abi::GetEntityCoords(base, g_pendingPassenger.vehicle, true);
+        const scarlett::abi::Vec3 ppos = scarlett::abi::GetEntityCoords(base, ped, true);
+        const float dist = std::sqrt(
+            (vpos.x - ppos.x) * (vpos.x - ppos.x) +
+            (vpos.y - ppos.y) * (vpos.y - ppos.y) +
+            (vpos.z - ppos.z) * (vpos.z - ppos.z));
+        if (dist < 3.5f) {
+            scarlett::abi::SetPedIntoVehicle(
+                base, ped, g_pendingPassenger.vehicle, g_pendingPassenger.freeSeat);
+            logResult("fallback-seat");
+            g_pendingPassenger = PendingPassengerEntry{};
+            return;
+        }
+    }
+    if (age > 4500ULL) {
+        logResult("cancelled");
+        g_pendingPassenger = PendingPassengerEntry{};
+    }
+}
+
 void OnGameTick(uintptr_t base, void* scrVmContext) {
     if (!g_running.load() || !g_sessionActive.load()) return;
 
     g_sawFirstTick.store(true);
 
     ULONGLONG now = GetTickCount64();
+
+    // Population suppression and passenger-input interception must run before any
+    // 14 ms / 33 ms gate so RAGE does not see density 1.0 or start a native carjack
+    // in an intermediate frame.
+    if (g_gameplayReady.load()) {
+        const bool followerRegistrySuppress =
+            g_entityReconciler.IsActive() && !g_ambientSync.IsAreaHostRole();
+        const bool ambSuppress = g_ambientSync.ShouldSuppressLocalAmbient(now) ||
+                                 followerRegistrySuppress ||
+                                 g_studioActiveAtomic.load();
+        float tDens = ambSuppress ? 0.0f : g_targetTrafficDensity.load();
+        float pDens = ambSuppress ? 0.0f : g_targetPedDensity.load();
+        if (!ambSuppress && g_entityReconciler.IsActive() && g_ambientSync.IsAreaHostRole()) {
+            if (g_entityReconciler.IsVehicleQuotaBackoffActive(now) && tDens > 0.35f) tDens = 0.35f;
+            if (g_entityReconciler.IsPedQuotaBackoffActive(now) && pDens > 0.45f) pDens = 0.45f;
+        }
+        if (tDens < 0.999f || tDens > 1.001f) {
+            scarlett::abi::SetVehicleDensityMultiplierThisFrame(base, tDens);
+            scarlett::abi::SetRandomVehicleDensityMultiplierThisFrame(base, tDens);
+            scarlett::abi::SetParkedVehicleDensityMultiplierThisFrame(base, tDens);
+        }
+        if (pDens < 0.999f || pDens > 1.001f) {
+            scarlett::abi::SetPedDensityMultiplierThisFrame(base, pDens);
+            scarlett::abi::SetScenarioPedDensityMultiplierThisFrame(base, pDens);
+        }
+        const bool wantCops = g_randomCopsEnabled.load() && !g_neverWanted.load() && !ambSuppress;
+        if (wantCops != g_lastRandomCopsApplied.load() ||
+            scarlett::abi::ElapsedMs(now, g_lastCopsApplyMs.load()) >= 2000ULL) {
+            g_lastRandomCopsApplied.store(wantCops);
+            g_lastCopsApplyMs.store(now);
+            scarlett::abi::SetCreateRandomCops(base, wantCops);
+        }
+
+        scarlett::abi::NativeHandle topPed = scarlett::abi::GetLocalPlayerPed(base);
+        if (topPed.IsValid()) {
+            TickPendingPassengerEntry(base, topPed, now);
+            if (!scarlett::abi::IsPedInAnyVehicle(base, topPed) &&
+                !g_nametagOverlay.IsInputCaptured()) {
+                const scarlett::abi::Vec3 topPos = scarlett::abi::GetEntityCoords(base, topPed, true);
+                scarlett::abi::NativeHandle nearVeh{};
+                std::string nearPeer;
+                uint32_t nearNetId = 0;
+                if (g_remotePeers.FindNearbyPeerVehicleForPassenger(
+                        base, topPos, 5.0f, nearVeh, nearPeer, nearNetId)) {
+                    // Native F/INPUT_ENTER would otherwise start a carjack against the
+                    // remote driver. Disable it while the passenger target is nearby.
+                    scarlett::abi::DisableControlAction(base, 0, 23, true);
+                    const bool fDown = (scarlett::input::RawGetAsyncKeyState('F') & 0x8000) != 0;
+                    if (fDown && !g_prevFKey &&
+                        scarlett::abi::ElapsedMs(now, g_lastAutoPassMs.load()) >= 1200ULL) {
+                        g_lastAutoPassMs.store(now);
+                        StartPassengerEntry(base, topPed, topPos, 'F', now);
+                    }
+                    g_prevFKey = fDown;
+                } else {
+                    g_prevFKey = false;
+                }
+            } else {
+                g_prevFKey = false;
+            }
+        }
+    }
     void* curProg = scarlett::abi::GetScriptProgram(scrVmContext);
     const uintptr_t curProgAddr = reinterpret_cast<uintptr_t>(curProg);
 
@@ -1559,37 +1766,6 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
             }
         }
 
-        // ScarlettSync Phase 2 & 3: apply server-authoritative population multipliers (or force 0.0
-        // when this client is an Area Host follower or inside Character Creator Studio).
-        const bool followerRegistrySuppress =
-            g_entityReconciler.IsActive() && !g_ambientSync.IsAreaHostRole();
-        const bool ambSuppress = g_ambientSync.ShouldSuppressLocalAmbient(now) ||
-                                 followerRegistrySuppress ||
-                                 g_studioActiveAtomic.load();
-        float tDens = ambSuppress ? 0.0f : g_targetTrafficDensity.load();
-        float pDens = ambSuppress ? 0.0f : g_targetPedDensity.load();
-        if (!ambSuppress && g_entityReconciler.IsActive() && g_ambientSync.IsAreaHostRole()) {
-            // The AreaHost must not keep spawning local ambient cars/peds beyond the
-            // server's per-kind quota; do it while that kind is in quota backoff.
-            if (g_entityReconciler.IsVehicleQuotaBackoffActive(now) && tDens > 0.35f) tDens = 0.35f;
-            if (g_entityReconciler.IsPedQuotaBackoffActive(now) && pDens > 0.45f) pDens = 0.45f;
-        }
-        if (tDens < 0.999f || tDens > 1.001f) {
-            scarlett::abi::SetVehicleDensityMultiplierThisFrame(base, tDens);
-            scarlett::abi::SetRandomVehicleDensityMultiplierThisFrame(base, tDens);
-            scarlett::abi::SetParkedVehicleDensityMultiplierThisFrame(base, tDens);
-        }
-        if (pDens < 0.999f || pDens > 1.001f) {
-            scarlett::abi::SetPedDensityMultiplierThisFrame(base, pDens);
-            scarlett::abi::SetScenarioPedDensityMultiplierThisFrame(base, pDens);
-        }
-        const bool wantCops = g_randomCopsEnabled.load() && !g_neverWanted.load() && !ambSuppress;
-        if (wantCops != g_lastRandomCopsApplied.load() ||
-            scarlett::abi::ElapsedMs(now, g_lastCopsApplyMs.load()) >= 2000ULL) {
-            g_lastRandomCopsApplied.store(wantCops);
-            g_lastCopsApplyMs.store(now);
-            scarlett::abi::SetCreateRandomCops(base, wantCops);
-        }
     } else if (g_controlsLocked.exchange(false)) {
         scarlett::abi::SetPlayerControl(base, true, 0);
     }
@@ -1618,6 +1794,9 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
             }
             g_remotePeers.PollPendingAsyncFast(
                 base, fastPed, fastVeh, fastModel64, fastNativeSeat, now, ambExcludedForPeers);
+            // EntityRegistry clone pose interpolation runs in this visual pass, not in
+            // the 33 ms gameplay/network gate. Network snapshot cadence remains unchanged.
+            g_entityReconciler.TickCloneVisualsFast(base, now, fastPed, fastVeh);
             std::string fastSelfId;
             {
                 std::lock_guard<std::mutex> lock(g_stateMutex);
@@ -1659,14 +1838,15 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
                         int32_t freeSeat = scarlett::abi::kNativeNoSeat;
                         int32_t maxPass = scarlett::abi::GetVehicleMaxNumberOfPassengers(base, enteringVeh);
                         for (int32_t s = 0; s < maxPass; ++s) {
-                            if (scarlett::abi::IsVehicleSeatFree(base, enteringVeh, s)) {
+                            if (scarlett::abi::IsVehicleSeatFree(base, enteringVeh, s) &&
+                                !g_remotePeers.IsSeatReservedByPeer(enteringVeh, s)) {
                                 freeSeat = s;
                                 break;
                             }
                         }
                         scarlett::abi::ClearPedTasksImmediately(base, fastPed);
                         if (freeSeat >= 0) {
-                            scarlett::abi::TaskEnterVehicle(base, fastPed, enteringVeh, 6000, freeSeat, 2.0f, 1);
+                            scarlett::abi::TaskEnterVehicle(base, fastPed, enteringVeh, 6000, freeSeat, 2.0f, 0x101);
                             g_nametagOverlay.ShowToast(
                                 std::string(scarlett::i18n::Tr("Entering as passenger (", "Subiendo de pasajero (")) + drvName + ")", 2500);
                         } else {
@@ -1734,9 +1914,9 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
             std::lock_guard<std::mutex> lock(g_stateMutex);
             srvName = g_cachedServerName;
         }
-        std::string connectedPrefix = scarlett::i18n::Tr("ScarlettNet v2.27.9 connected", "ScarlettNet v2.27.9 conectado");
+        std::string connectedPrefix = scarlett::i18n::Tr("ScarlettNet v2.27.10 connected", "ScarlettNet v2.27.10 conectado");
         g_nametagOverlay.ShowToast(
-            srvName.empty() ? connectedPrefix : ("ScarlettNet v2.27.9 -> " + srvName),
+            srvName.empty() ? connectedPrefix : ("ScarlettNet v2.27.10 -> " + srvName),
             4500);
         g_nametagOverlay.PushEvent(
             scarlett::ui::EventKind::Info,
@@ -2867,30 +3047,7 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
             bool curG = (scarlett::input::RawGetAsyncKeyState('G') & 0x8000) != 0;
             if (curG && !s_prevG && scarlett::abi::ElapsedMs(now, g_lastAutoPassMs.load()) >= 1200ULL) {
                 g_lastAutoPassMs.store(now);
-                int32_t maxPass = scarlett::abi::GetVehicleMaxNumberOfPassengers(base, nearVeh);
-                int32_t freeSeat = scarlett::abi::kNativeNoSeat;
-                for (int32_t s = 0; s < maxPass; ++s) {
-                    if (scarlett::abi::IsVehicleSeatFree(base, nearVeh, s) &&
-                        !g_remotePeers.IsSeatReservedByPeer(nearVeh, s)) {
-                        freeSeat = s;
-                        break;
-                    }
-                }
-                if (freeSeat < 0 && maxPass == 0 &&
-                    scarlett::abi::IsVehicleSeatFree(base, nearVeh, 0) &&
-                    !g_remotePeers.IsSeatReservedByPeer(nearVeh, 0)) {
-                    freeSeat = 0;
-                }
-                if (freeSeat >= 0) {
-                    // Enter as a passenger through the normal task. Never warp here:
-                    // a hard warp cancels the entry task and can pop the player onto
-                    // the roof. g_localVehNetId is assigned by the real ENTER path.
-                    (void)nearVehNetId;
-                    scarlett::abi::TaskEnterVehicle(base, ped, nearVeh, 6000, freeSeat, 2.0f, 1);
-                } else {
-                    g_nametagOverlay.ShowToast(
-                        scarlett::i18n::Tr("Vehicle full", "Veh\xC3\xAD" "culo lleno"), 2500);
-                }
+                StartPassengerEntry(base, ped, pos, 'G', now);
             }
             s_prevG = curG;
         }
@@ -3932,6 +4089,9 @@ DWORD WINAPI WorkerThread(LPVOID) {
     g_entityReconciler.SetLogCallback([modDir](const std::string& line) {
         LogLine(modDir, line);
     });
+    g_entityReconciler.SetExternalPedCheck([](scarlett::abi::NativeHandle h) {
+        return g_remotePeers.OwnsPed(h);
+    });
     g_entityReconciler.SetDamageSampler([](scarlett::abi::NativeHandle handle,
                                            scarlett::net::VehicleDamageNode& out) {
         out = scarlett::net::VehicleDamageNode{};
@@ -4025,7 +4185,7 @@ DWORD WINAPI WorkerThread(LPVOID) {
         g_d3d12Overlay.Install();
     }
     g_voiceEngine.Start();
-    LogLine(modDir, std::string("ScarlettNet.asi v2.27.9 loaded (Layer 1-5 D3D12=") +
+    LogLine(modDir, std::string("ScarlettNet.asi v2.27.10 loaded (Layer 1-5 D3D12=") +
         (enableD3dHook ? "ON" : "OFF") + " + grcViewport + NUI + libopus 48kHz + SNET2 + AmbientFix)");
     g_scriptHost.TryLoadRuntime(modDir);
     {
@@ -4561,7 +4721,7 @@ DWORD WINAPI WorkerThread(LPVOID) {
     g_remotePeers.SetAmbientBridge(nullptr, nullptr);
     g_remotePeers.SetGameBackend(nullptr);
     g_backend.Shutdown();
-    LogLine(modDir, "ScarlettNet.asi v2.27.9 unloaded cleanly.");
+    LogLine(modDir, "ScarlettNet.asi v2.27.10 unloaded cleanly.");
     return 0;
 }
 

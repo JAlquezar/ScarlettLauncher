@@ -778,7 +778,7 @@ public:
         std::lock_guard<std::mutex> lock(mu_);
         for (const auto& kv : peers_) {
             const RemotePeer& p = kv.second;
-            if (p.stage != SpawnStage::Active || p.vehicleIsShared || p.seat != 0) continue;
+            if (p.stage != SpawnStage::Active || p.seat != 0) continue;
             if (!p.vehicle.IsValid() || p.vehicle != localVeh) continue;
             if (scarlett::abi::GetSeatPedIsUsing(base, localPed) != -1) return false;
 
@@ -796,7 +796,7 @@ public:
             // Do not hard-warp the local ped into the passenger seat: this guard runs
             // while the player is already entering the vehicle and a warp cancels the
             // entry task / pops the player above the roof.
-            scarlett::abi::TaskEnterVehicle(base, localPed, localVeh, 6000, freeSeat, 2.0f, 1);
+            scarlett::abi::TaskEnterVehicle(base, localPed, localVeh, 6000, freeSeat, 2.0f, 0x101);
             if (p.ped.IsValid() && scarlett::abi::DoesEntityExist(base, p.ped)) {
                 scarlett::abi::SetPedIntoVehicle(base, p.ped, localVeh, -1);
             }
@@ -2720,8 +2720,9 @@ private:
         if (remoteRelGroup_ != 0 && localPed.IsValid()) {
             uint32_t playerGrp = scarlett::abi::GetPedRelationshipGroupHash(base, localPed);
             if (playerGrp != 0) {
-                scarlett::abi::SetRelationshipBetweenGroups(base, 3, playerGrp, remoteRelGroup_);
-                scarlett::abi::SetRelationshipBetweenGroups(base, 3, remoteRelGroup_, playerGrp);
+                // 0 = Companion (0=Companion, 1=Respect, 2=Like, 3=Neutral).
+                scarlett::abi::SetRelationshipBetweenGroups(base, 0, playerGrp, remoteRelGroup_);
+                scarlett::abi::SetRelationshipBetweenGroups(base, 0, remoteRelGroup_, playerGrp);
             }
         }
     }
