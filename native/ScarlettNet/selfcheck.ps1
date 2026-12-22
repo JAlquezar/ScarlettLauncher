@@ -8,9 +8,11 @@ $vcvars = Join-Path $vsPath 'VC\Auxiliary\Build\vcvars64.bat'
 $out = Join-Path $env:TEMP ('scarlett_selfcheck_' + [guid]::NewGuid().ToString('N').Substring(0, 8))
 New-Item -ItemType Directory -Path $out -Force | Out-Null
 try {
-    & cmd.exe /c "`"$vcvars`" >nul && cl.exe /nologo /O2 /EHsc /MT /W4 /WX /std:c++17 /Fo`"$out\\`" /Fe`"$out\selfcheck_sync.exe`" `"$root\selfcheck_sync.cpp`""
-    if ($LASTEXITCODE -ne 0) { throw "cl.exe exited with code $LASTEXITCODE" }
-    & "$out\selfcheck_sync.exe"
-    if ($LASTEXITCODE -ne 0) { throw 'Native self-check failed.' }
+    foreach ($name in 'selfcheck_sync', 'selfcheck_entities', 'selfcheck_wire') {
+        & cmd.exe /c "`"$vcvars`" >nul && cl.exe /nologo /O2 /EHsc /MT /W4 /WX /std:c++17 /Fo`"$out\\`" /Fe`"$out\$name.exe`" `"$root\$name.cpp`""
+        if ($LASTEXITCODE -ne 0) { throw "cl.exe exited with code $LASTEXITCODE" }
+        & "$out\$name.exe"
+        if ($LASTEXITCODE -ne 0) { throw "Native self-check failed: $name" }
+    }
 }
 finally { Remove-Item $out -Recurse -Force -ErrorAction SilentlyContinue }

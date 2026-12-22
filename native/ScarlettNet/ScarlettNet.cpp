@@ -12,6 +12,7 @@
 #include "Backend_Scarlett1021.h"
 #include "CharacterStudio.h"
 #include "D3D12Overlay.h"
+#include "EntitySync.h"
 #include "GameAbi.h"
 #include "InGameBrowser.h"
 #include "InputBlocker.h"
@@ -172,6 +173,7 @@ scarlett::backend::Backend_Scarlett1021 g_backend;
 scarlett::scripts::ClientScriptHost g_scriptHost;
 scarlett::peers::RemotePeerManager g_remotePeers;
 scarlett::ambient::AmbientSyncManager g_ambientSync;
+scarlett::ent::EntitySync g_entitySync;
 scarlett::ui::NametagOverlay g_nametagOverlay;
 scarlett::d3d12::D3D12OverlayHost g_d3d12Overlay;
 scarlett::browser::InGameBrowserManager g_inGameBrowser;
@@ -707,7 +709,7 @@ void TickPendingModelSpawn(
     if (done && ent.IsValid()) {
         bool ownedElsewhere = (ent == localPed) ||
                               g_remotePeers.OwnsEntity(ent) ||
-                              g_ambientSync.IsManagedAmbientEntity(ent);
+                              g_ambientSync.IsManagedAmbientEntity(ent) || g_entitySync.Knows(ent);
         uint64_t actualModel = (!ownedElsewhere && scarlett::abi::DoesEntityExist(base, ent))
             ? scarlett::abi::GetEntityModel(base, ent)
             : 0ULL;
@@ -1021,7 +1023,7 @@ void TickPendingPlayerMorph(
             newPed == curPed ||
             !scarlett::abi::DoesEntityExist(base, newPed) ||
             g_remotePeers.OwnsEntity(newPed) ||
-            g_ambientSync.IsManagedAmbientEntity(newPed)) {
+            g_ambientSync.IsManagedAmbientEntity(newPed) || g_entitySync.Knows(newPed)) {
             tickLogs.push_back("[async-guard] Ignored invalid/owned ped handle during morph -> " + g_pendingMorph.label);
             g_pendingMorph.asyncTaskPtr = 0;
             g_pendingMorph.phase = PlayerMorphPhase::RequestingModel;
@@ -1423,7 +1425,7 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
             (g_pendingMorph.phase == PlayerMorphPhase::RequestingModel) ||
             (g_activeSpawn.active && g_activeSpawn.asyncTaskPtr == 0) ||
             g_remotePeers.HasPendingAsyncWork() ||
-            g_ambientSync.HasPendingSpawns();
+            g_ambientSync.HasPendingSpawns() || g_entitySync.WantsToCreate();
         const ULONGLONG staleProgMs = urgentAsyncPending ? 400ULL : 1500ULL;
         const bool needInitial = (g_pedTaskTypeId.load() < 0);
         const bool progSwitchedLongAgo =
@@ -1472,14 +1474,15 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
     // before the 50 ms gameplay cadence throttle, so morphs and spawns never miss their host script.
     if (g_gameplayReady.load() && curProgAddr != 0 && curProgAddr == cachedPedTaskProg && cachedPedTaskId >= 0) {
         std::vector<std::string> fastLogs;
-        if (!g_ambientSync.HasActiveSpawnTask()) {
+        if (!g_ambientSync.HasActiveSpawnTask() && !g_entitySync.HasActiveTask()) {
             TrySubmitPendingAsyncOnMatchingProgram(base, cachedPedTaskId, now, fastLogs);
         }
         const bool localAsyncBusy =
             (g_pendingMorph.phase == PlayerMorphPhase::RequestingModel ||
              g_pendingMorph.phase == PlayerMorphPhase::WaitingSpawn) ||
             g_activeSpawn.active;
-        const bool allowPeerSpawns = !localAsyncBusy && !g_ambientSync.HasActiveSpawnTask();
+        const bool allowPeerSpawns =
+            !localAsyncBusy && !g_ambientSync.HasActiveSpawnTask() && !g_entitySync.HasActiveTask();
         scarlett::abi::NativeHandle fastPed = scarlett::abi::GetLocalPlayerPed(base);
         if (fastPed.IsValid()) {
             scarlett::abi::Vec3 fastPos = scarlett::abi::GetEntityCoords(base, fastPed, true);
@@ -1489,7 +1492,11 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
         }
         const bool allowAmbientSpawns =
             !g_charStudio.IsActive() && !localAsyncBusy && !g_remotePeers.HasPendingAsyncWork();
-        if (allowAmbientSpawns) {
+        if (!g_charStudio.IsActive() && !localAsyncBusy && !g_ambientSync.HasActiveSpawnTask() &&
+            !g_remotePeers.HasTaskInFlight()) {
+            g_entitySync.Create(base, cachedPedTaskId);
+        }
+        if (allowAmbientSpawns && !g_entitySync.HasActiveTask()) {
             g_ambientSync.TrySubmitSpawnsOnMatchingProgram(base, now, cachedPedTaskId, allowAmbientSpawns);
         }
         if (!fastLogs.empty()) {
@@ -1509,6 +1516,7 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
             }
             std::vector<scarlett::abi::NativeHandle> pollExcl;
             g_remotePeers.CollectActiveEntityHandles(pollExcl);
+            g_entitySync.CollectHandles(pollExcl);
             pollExcl.insert(pollExcl.end(), g_spawnedVehicles.begin(), g_spawnedVehicles.end());
             if (g_originalProtagonistPed.IsValid()) pollExcl.push_back(g_originalProtagonistPed);
             for (const auto& tp : g_morphedTempPeds) {
@@ -1554,8 +1562,14 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
 
         // ScarlettSync Phase 2 & 3: apply server-authoritative population multipliers (or force 0.0
         // when this client is an Area Host follower or inside Character Creator Studio).
-        const bool ambSuppress = g_ambientSync.ShouldSuppressLocalAmbient(now) || g_studioActiveAtomic.load();
-        const float tDens = ambSuppress ? 0.0f : g_targetTrafficDensity.load();
+        // With the entity registry it depends on who holds the map cell where the player is.
+        const bool hostSuppress = g_ambientSync.ShouldSuppressLocalAmbient(now);
+        const bool studioSuppress = g_studioActiveAtomic.load();
+        const bool vehSuppress = studioSuppress ||
+            (g_entitySync.HandlesTraffic() ? g_entitySync.SuppressVehicles() : hostSuppress);
+        const bool ambSuppress = studioSuppress ||
+            (g_entitySync.HandlesPeds() ? g_entitySync.SuppressPeds() : hostSuppress);
+        const float tDens = vehSuppress ? 0.0f : g_targetTrafficDensity.load();
         const float pDens = ambSuppress ? 0.0f : g_targetPedDensity.load();
         if (tDens < 0.999f || tDens > 1.001f) {
             scarlett::abi::SetVehicleDensityMultiplierThisFrame(base, tDens);
@@ -1593,6 +1607,7 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
             }
             std::vector<scarlett::abi::NativeHandle> ambExcludedForPeers;
             g_ambientSync.CollectManagedEntityHandles(ambExcludedForPeers);
+            g_entitySync.CollectHandles(ambExcludedForPeers);
             ambExcludedForPeers.insert(ambExcludedForPeers.end(), g_spawnedVehicles.begin(), g_spawnedVehicles.end());
             if (g_originalProtagonistPed.IsValid()) ambExcludedForPeers.push_back(g_originalProtagonistPed);
             for (const auto& tp : g_morphedTempPeds) {
@@ -1607,6 +1622,7 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
             }
             std::vector<scarlett::abi::NativeHandle> fastExcluded;
             g_remotePeers.CollectActiveEntityHandles(fastExcluded);
+            g_entitySync.CollectHandles(fastExcluded);
             fastExcluded.insert(fastExcluded.end(), g_spawnedVehicles.begin(), g_spawnedVehicles.end());
             if (g_originalProtagonistPed.IsValid()) fastExcluded.push_back(g_originalProtagonistPed);
             for (const auto& tp : g_morphedTempPeds) {
@@ -1619,6 +1635,18 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
             if (!fastAmbUdp.empty()) {
                 std::lock_guard<std::mutex> lock(g_stateMutex);
                 g_outgoingRawUdp.insert(g_outgoingRawUdp.end(), fastAmbUdp.begin(), fastAmbUdp.end());
+            }
+            if (!g_cleanupPeersRequested.load()) {
+                scarlett::ent::EntitySync::Frame frame;
+                frame.base = base;
+                frame.now = scarlett::ent::EntitySync::Clock();
+                frame.ped = fastPed;
+                frame.vehicle = fastVeh;
+                frame.nativeSeat = fastNativeSeat;
+                frame.pos = fastPos;
+                g_entitySync.SetSelf(fastSelfId);
+                g_entitySync.Fast(frame);
+                g_ambientSync.SetRegistry(g_entitySync.HandlesTraffic(), g_entitySync.HandlesPeds());
             }
             std::vector<scarlett::ui::NametagItem> fastNametags;
             g_remotePeers.TickVisualsFast(base, fastPos, now, fastNametags);
@@ -1703,6 +1731,7 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
     if (g_cleanupPeersRequested.exchange(false)) {
         g_remotePeers.CleanupAll(base);
         g_ambientSync.CleanupAll(base);
+        g_entitySync.CleanupAll(base);
         CleanupOldMorphedTempPeds(base, scarlett::abi::GetLocalPlayerPed(base));
         g_pendingMorph = PendingPlayerMorph{};
         g_spawnedVehicles.clear();
@@ -1715,9 +1744,9 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
             std::lock_guard<std::mutex> lock(g_stateMutex);
             srvName = g_cachedServerName;
         }
-        std::string connectedPrefix = scarlett::i18n::Tr("ScarlettNet v2.28.1 connected", "ScarlettNet v2.28.1 conectado");
+        std::string connectedPrefix = scarlett::i18n::Tr("ScarlettNet v2.29.0 connected", "ScarlettNet v2.29.0 conectado");
         g_nametagOverlay.ShowToast(
-            srvName.empty() ? connectedPrefix : ("ScarlettNet v2.28.1 -> " + srvName),
+            srvName.empty() ? connectedPrefix : ("ScarlettNet v2.29.0 -> " + srvName),
             4500);
         g_nametagOverlay.PushEvent(
             scarlett::ui::EventKind::Info,
@@ -1902,7 +1931,7 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
                     g_lastLocalRawSeat = rawSeat;
                 }
             }
-            localVehNetId = g_localVehNetId;
+            localVehNetId = g_entitySync.Active() ? g_entitySync.NetIdOf(veh, g_localVehNetId) : g_localVehNetId;
 
             if (rawSeat == -1) {
                 scarlett::abi::Vec3 speedVec = scarlett::abi::GetEntitySpeedVector(base, veh, true);
@@ -1976,6 +2005,13 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
                 }
             }
         }
+    }
+    if (g_entitySync.Active()) {
+        scarlett::ent::EntitySync::Driving driving;
+        driving.flags = localVehFlags;
+        driving.steer = localVehSteer;
+        driving.forward = localVehFwdSpeed;
+        g_entitySync.SetDriving(driving);
     }
     if (resetVehTracking) {
         if (g_lastLocalVehLo != 0 || g_lastLocalVehHi != 0 || g_localVehNetId != 0) {
@@ -2568,9 +2604,11 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
         (g_pendingMorph.phase == PlayerMorphPhase::RequestingModel ||
          g_pendingMorph.phase == PlayerMorphPhase::WaitingSpawn) ||
         g_activeSpawn.active;
-    const bool allowPeerSpawns = !localAsyncBusy && !g_ambientSync.HasActiveSpawnTask();
+    const bool allowPeerSpawns =
+        !localAsyncBusy && !g_ambientSync.HasActiveSpawnTask() && !g_entitySync.HasActiveTask();
     std::vector<scarlett::abi::NativeHandle> peerExcluded;
     g_ambientSync.CollectManagedEntityHandles(peerExcluded);
+    g_entitySync.CollectHandles(peerExcluded);
     peerExcluded.insert(peerExcluded.end(), g_spawnedVehicles.begin(), g_spawnedVehicles.end());
     if (g_originalProtagonistPed.IsValid()) peerExcluded.push_back(g_originalProtagonistPed);
     for (const auto& tp : g_morphedTempPeds) {
@@ -2598,8 +2636,24 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
     }
     scarlett::abi::NativeHandle partnerEx = scarlett::abi::GetPartnerPed(base);
     if (partnerEx.IsValid()) excludedAmbient.push_back(partnerEx);
+    {
+        scarlett::ent::EntitySync::Frame frame;
+        frame.base = base;
+        frame.now = scarlett::ent::EntitySync::Clock();
+        frame.ped = ped;
+        frame.vehicle = localVehicle;
+        frame.nativeSeat = localNativeSeat;
+        frame.pos = pos;
+        frame.weapon = localWeapon;
+        frame.studio = g_charStudio.IsActive();
+        std::vector<scarlett::abi::NativeHandle> foreign = excludedAmbient;
+        g_ambientSync.CollectManagedEntityHandles(foreign);
+        g_entitySync.Slow(frame, g_remotePeers.IsPeerOwnCopy(localVehicle), foreign, tickLogs);
+    }
+    g_entitySync.CollectHandles(excludedAmbient);
     const bool allowAmbientSpawns =
-        !g_charStudio.IsActive() && !localAsyncBusy && !g_remotePeers.HasPendingAsyncWork();
+        !g_charStudio.IsActive() && !localAsyncBusy && !g_remotePeers.HasPendingAsyncWork() &&
+        !g_entitySync.HasActiveTask();
     std::vector<std::string> outAmbUdp;
     g_ambientSync.SlowTick(
         base, ped, localVehicle, pos, velocity, localWeapon, selfIdCopy, now,
@@ -2754,10 +2808,35 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
     }
 
     bool promptSet = false;
+    // A dead player's game soon stops running scripts, so the offer lasts only while it can work.
+    static std::map<std::string, scarlett::ent::ReviveWindow> s_revives;
+    {
+        std::vector<std::pair<std::string, int32_t>> healths;
+        g_remotePeers.CollectHealth(healths);
+        std::map<std::string, scarlett::ent::ReviveWindow> next;
+        for (const auto& h : healths) {
+            scarlett::ent::ReviveWindow& w = next[h.first];
+            const auto known = s_revives.find(h.first);
+            if (known != s_revives.end()) w = known->second;
+            w.See(h.second, now);
+            const auto outcome = w.Take();
+            if (outcome == scarlett::ent::ReviveWindow::Outcome::Revived) {
+                std::string revName = g_remotePeers.GetPeerDisplayName(h.first);
+                g_remotePeers.RevivePeerImmediate(base, h.first, revName);
+                const std::string revMsg = std::string(scarlett::i18n::Tr("Revived ", "Reanimaste a ")) + revName;
+                g_nametagOverlay.ShowToast(revMsg, 3000);
+                g_nametagOverlay.PushEvent(scarlett::ui::EventKind::Info, revMsg);
+            } else if (outcome == scarlett::ent::ReviveWindow::Outcome::TooLate) {
+                g_nametagOverlay.ShowToast(
+                    scarlett::i18n::Tr("Too late to revive", "Ya era tarde para reanimar"), 3000);
+            }
+        }
+        s_revives.swap(next);
+    }
     if (modeCopy != "deathmatch" && !g_nametagOverlay.IsInputCaptured()) {
         std::string downedId;
         std::string downedName;
-        if (g_remotePeers.FindNearbyDownedPeer(pos, 4.0f, downedId, downedName)) {
+        if (g_remotePeers.FindNearbyDownedPeer(pos, 4.0f, downedId, downedName) && s_revives[downedId].Offer(now)) {
             g_nametagOverlay.SetRevivePrompt(
                 std::string(scarlett::i18n::Tr("[E] Revive ", "[E] Reanimar a ")) + downedName);
             promptSet = true;
@@ -2766,15 +2845,11 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
             bool curE = (scarlett::input::RawGetAsyncKeyState('E') & 0x8000) != 0;
             if (curE && !s_prevE && scarlett::abi::ElapsedMs(now, s_lastReviveMs) >= 1500ULL) {
                 s_lastReviveMs = now;
-                std::string revName;
-                if (g_remotePeers.RevivePeerImmediate(base, downedId, revName)) {
-                    std::string revMsg = std::string(scarlett::i18n::Tr("Revived ", "Reanimaste a ")) + revName;
-                    g_nametagOverlay.ShowToast(revMsg, 3000);
-                    g_nametagOverlay.PushEvent(scarlett::ui::EventKind::Info, revMsg);
-                    if (!selfIdCopy.empty()) {
-                        std::lock_guard<std::mutex> lock(g_stateMutex);
-                        g_outgoingRawUdp.push_back("REVIVE:" + selfIdCopy + "|" + downedId);
-                    }
+                if (!selfIdCopy.empty()) {
+                    s_revives[downedId].Asked(now);
+                    tickLogs.push_back("[revive] asked for " + downedId);
+                    std::lock_guard<std::mutex> lock(g_stateMutex);
+                    g_outgoingRawUdp.push_back("REVIVE:" + selfIdCopy + "|" + downedId);
                 }
             }
             s_prevE = curE;
@@ -3238,6 +3313,10 @@ void DrainUdpInbox(SOCKET sock, const std::wstring& modDir, const std::string& r
                 g_pendingSendAppearance.store(true);
                 g_prevStudioBucketActive = false;  // a new session starts in the server's bucket
                 LogLine(modDir, "SNET2 encrypted AEAD session established (Ed25519+X25519+ChaCha20-Poly1305)");
+                g_entitySync.OnNewSession();
+            }
+            for (auto& em : res.entityMessages) {
+                g_entitySync.OnMessage(em.tag, std::move(em.payload));
             }
             for (const auto& mv : res.movements) {
                 if (mv.playerId.empty() || mv.playerId == selfId) continue;
@@ -3590,6 +3669,17 @@ DWORD WINAPI UdpSyncThread(LPVOID) {
         for (const std::string& rawPkt : outRaw) {
             SendUdpPacket(udpSock, cfg.relayAddress, g_snet2, rawPkt);
         }
+        std::vector<scarlett::ent::Registry::Out> outEntities = g_entitySync.TakeOutgoing();
+        if (!outEntities.empty() && g_snet2.IsConnected()) {
+            std::vector<scarlett::net::Tlv> poses;
+            for (auto& o : outEntities) {
+                if (o.reliable) g_snet2.SendReliable(o.tag, std::move(o.payload));
+                else poses.push_back(scarlett::net::Tlv{o.tag, std::move(o.payload)});
+            }
+            for (const auto& d : g_snet2.SealMessages(poses)) {
+                SendRawUdpBytes(udpSock, cfg.relayAddress, d.data(), d.size());
+            }
+        }
 
         std::vector<scarlett::net::VoiceFrame> outOpusFrames;
         g_voiceEngine.DrainOutgoingVoiceFrames(outOpusFrames);
@@ -3798,6 +3888,7 @@ DWORD WINAPI UdpSyncThread(LPVOID) {
 
 DWORD WINAPI WorkerThread(LPVOID) {
     std::wstring modDir = ResolveModsDirectory();
+    scarlett::trace::ArchiveSessionLog(modDir, L"scarlett_net", L".log", scarlett::trace::SyncTraceLogger::kSessionsKept);
     scarlett::trace::GlobalSyncTrace().Configure(modDir);
     scarlett::input::Install();
     g_remotePeers.SetGameBackend(&g_backend);
@@ -3808,6 +3899,15 @@ DWORD WINAPI WorkerThread(LPVOID) {
         [](uintptr_t b, uint64_t m, float x, float y, float z, scarlett::abi::NativeHandle keepH, ULONGLONG tNow) {
             g_ambientSync.EvictDuplicateAmbientNear(b, m, x, y, z, 6.5f, keepH, tNow);
         });
+    g_entitySync.Configure(
+        &g_backend,
+        [](uintptr_t b, uint64_t m, float x, float y, float z, scarlett::abi::NativeHandle keepH) {
+            g_ambientSync.EvictDuplicateAmbientNear(b, m, x, y, z, 6.5f, keepH, GetTickCount64());
+        },
+        [](scarlett::abi::NativeHandle h) { g_ambientSync.Forget(h); });
+    g_remotePeers.SetVehicleRegistry([](uint32_t netId, scarlett::abi::NativeHandle& out) {
+        return g_entitySync.ResolveVehicle(netId, out);
+    });
     g_voiceEngine.SetModDir(modDir);
     g_inGameBrowser.SetModDir(modDir);
     g_nuiHost.InitializeRuntime(nullptr, modDir + L"\\nui_cache");
@@ -3823,7 +3923,7 @@ DWORD WINAPI WorkerThread(LPVOID) {
         g_d3d12Overlay.Install();
     }
     g_voiceEngine.Start();
-    LogLine(modDir, std::string("ScarlettNet.asi v2.28.1 loaded (Layer 1-5 D3D12=") +
+    LogLine(modDir, std::string("ScarlettNet.asi v2.29.0 loaded (Layer 1-5 D3D12=") +
         (enableD3dHook ? "ON" : "OFF") + " + grcViewport + NUI + libopus 48kHz + SNET2 + AmbientFix)");
     g_scriptHost.TryLoadRuntime(modDir);
     {
@@ -4369,7 +4469,7 @@ DWORD WINAPI WorkerThread(LPVOID) {
     g_remotePeers.SetAmbientBridge(nullptr, nullptr);
     g_remotePeers.SetGameBackend(nullptr);
     g_backend.Shutdown();
-    LogLine(modDir, "ScarlettNet.asi v2.28.1 unloaded cleanly.");
+    LogLine(modDir, "ScarlettNet.asi v2.29.0 unloaded cleanly.");
     return 0;
 }
 

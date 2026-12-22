@@ -105,6 +105,8 @@ struct RemotePeer {
     int32_t syncedHealth = 200;
     scarlett::abi::NativeHandle vehicle{};
     bool vehicleIsShared = false;
+    bool vehicleFromRegistry = false;          // EntitySync creates and moves it
+    scarlett::abi::NativeHandle rideBefore{};  // the local player was inside when the system changed
     uint64_t vehicleModel = 0;
     uint64_t vehSpawnTask = 0;
     float vehSpawnX = 0.0f;

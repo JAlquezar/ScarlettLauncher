@@ -48,6 +48,26 @@ public:
         evictDupAmbientFn_ = std::move(evictFn);
     }
 
+    /// Answers true when the entity registry takes care of that vehicle. The handle is empty until it exists.
+    using ResolveVehicleFn = std::function<bool(uint32_t, scarlett::abi::NativeHandle&)>;
+    void SetVehicleRegistry(ResolveVehicleFn fn) {
+        std::lock_guard<std::mutex> lock(mu_);
+        resolveVehicle_ = std::move(fn);
+    }
+
+    /// The local player sits in a vehicle that the previous system created for somebody else.
+    bool IsPeerOwnCopy(const scarlett::abi::NativeHandle& veh) const {
+        if (!veh.IsValid()) return false;
+        std::lock_guard<std::mutex> lock(mu_);
+        for (const auto& kv : peers_) if (!kv.second.vehicleIsShared && kv.second.vehicle == veh) return true;
+        return false;
+    }
+
+    void CollectHealth(std::vector<std::pair<std::string, int32_t>>& out) const {
+        std::lock_guard<std::mutex> lock(mu_);
+        for (const auto& kv : peers_) out.emplace_back(kv.first, kv.second.syncedHealth);
+    }
+
     static bool IsBotId(const std::string& id) {
         return id.rfind("scarlett-bot", 0) == 0;
     }
@@ -320,6 +340,13 @@ public:
         return bestAny;
     }
 
+    /// Something is being created right now. A far player who does not exist here yet does not count.
+    bool HasTaskInFlight() const {
+        std::lock_guard<std::mutex> lock(mu_);
+        for (const auto& kv : peers_) if (kv.second.asyncTaskPtr != 0 || kv.second.vehSpawnTask != 0) return true;
+        return false;
+    }
+
     bool HasPendingAsyncWork() {
         std::lock_guard<std::mutex> lock(mu_);
         for (const auto& kv : peers_) {
@@ -333,7 +360,7 @@ public:
             }
             if (p.stage == SpawnStage::Active && p.ped.IsValid()) {
                 if (p.seat >= 0 && p.vehModel != 0 && !peerNeedsNoVehicle(p) &&
-                    !p.vehicle.IsValid() && !p.vehicleIsShared) {
+                    !p.vehicle.IsValid() && !p.vehicleIsShared && !InRegistryUnlocked(p.vehNetId)) {
                     return true;
                 }
                 if (p.weaponHash != 0 && p.weaponHash != 0xA2719263U && p.weaponHash != 0x5595784FU &&
@@ -538,7 +565,7 @@ public:
             } else if (peer.stage == SpawnStage::Active && peer.ped.IsValid()) {
                 if (allowNewSpawns && !HasInFlightSpawnTaskUnlocked() &&
                     peer.seat >= 0 && peer.vehModel != 0 && !peer.vehicle.IsValid() &&
-                    !peer.vehicleIsShared && !peer.vehicleNeedsRespawn &&
+                    !peer.vehicleIsShared && !peer.vehicleNeedsRespawn && !InRegistryUnlocked(peer.vehNetId) &&
                     peer.vehSpawnTask == 0 && nowMs >= peer.nextRetryMs &&
                     (peer.vehModelRejectedFor == 0 || peer.vehModelRejectedFor != peer.vehModel)) {
                     float dx = peer.targetX - localPos.x;
@@ -2142,6 +2169,9 @@ private:
         ULONGLONG nowMs,
         bool deleteOwnedVehicle) {
         AbandonVehSpawnTaskUnlocked(peer, nowMs);
+        if (peer.vehicle.IsValid() && peer.vehicle == localVehicle && (peer.vehicleFromRegistry || InRegistryUnlocked(0))) {
+            peer.rideBefore = localVehicle;
+        }
         if (peer.vehicle.IsValid()) {
             char relBuf[224];
             std::snprintf(
@@ -2193,6 +2223,7 @@ private:
 
         peer.vehicle = scarlett::abi::NativeHandle{};
         peer.vehicleIsShared = false;
+        peer.vehicleFromRegistry = false;
         peer.hasRender = false;
         peer.vehicleNeedsSnap = false;
         peer.appliedSeat = scarlett::abi::kNoSeat;
@@ -2411,6 +2442,71 @@ private:
         }
     }
 
+    bool InRegistryUnlocked(uint32_t vehNetId) const {
+        scarlett::abi::NativeHandle ignored{};
+        return resolveVehicle_ && resolveVehicle_(vehNetId, ignored);
+    }
+
+    /// When the system changes with somebody travelling as a passenger, that person moves to the new vehicle.
+    static void MoveRiderUnlocked(
+        uintptr_t base,
+        RemotePeer& peer,
+        scarlett::abi::NativeHandle localPed,
+        scarlett::abi::NativeHandle localVehicle,
+        int32_t localNativeSeat) {
+        if (!peer.rideBefore.IsValid() || !peer.vehicle.IsValid()) return;
+        if (peer.rideBefore == localVehicle && peer.vehicle != localVehicle && localNativeSeat >= 0) {
+            scarlett::abi::TaskWarpPedIntoVehicle(base, localPed, peer.vehicle, localNativeSeat);
+        }
+        peer.rideBefore = scarlett::abi::NativeHandle{};
+    }
+
+    /// The registry creates and moves the vehicle. Here the peer only sits in it.
+    void SitInRegisteredVehicleUnlocked(
+        uintptr_t base,
+        ULONGLONG nowMs,
+        RemotePeer& peer,
+        scarlett::abi::NativeHandle registered,
+        scarlett::abi::NativeHandle localPed,
+        scarlett::abi::NativeHandle localVehicle,
+        int32_t localNativeSeat) {
+        if (peer.vehSpawnTask != 0) AbandonVehSpawnTaskUnlocked(peer, nowMs);
+        if (peer.vehicle.IsValid() && (!peer.vehicleFromRegistry || peer.vehicle != registered)) {
+            DetachPedAndReleaseVehicleUnlocked(base, peer, localVehicle, nowMs, !peer.vehicleFromRegistry);
+        }
+        if (!registered.IsValid() || !scarlett::abi::DoesEntityExist(base, registered)) return;
+        if (!peer.vehicle.IsValid()) {
+            peer.vehicle = registered;
+            peer.vehicleIsShared = true;
+            peer.vehicleFromRegistry = true;
+            peer.appliedSeat = scarlett::abi::kNoSeat;
+            peer.appliedDriverDoorLock = 0;
+            peer.appliedVehInvincible = false;
+            peer.hasRender = false;
+            MoveRiderUnlocked(base, peer, localPed, localVehicle, localNativeSeat);
+            scarlett::trace::GlobalSyncTrace().Emit(
+                "peer_veh", "bind_registry", peer.id, peer.vehModel, peer.vehNetId,
+                peer.targetX, peer.targetY, peer.targetZ, "seat=" + std::to_string(peer.seat));
+        }
+        if (!peer.ped.IsValid()) return;
+        const int32_t nativeSeat = peer.seat - 1;
+        // Two people want the same seat: the server decides, and whoever loses moves on its own.
+        const bool localHasIt = peer.vehicle == localVehicle && localNativeSeat == nativeSeat;
+        const bool due = peer.appliedSeat != peer.seat || scarlett::abi::ElapsedMs(nowMs, peer.lastSeatApplyMs) > 700ULL;
+        if (!localHasIt && due) {
+            if (scarlett::abi::GetPedInVehicleSeat(base, peer.vehicle, nativeSeat) != peer.ped) {
+                scarlett::abi::SetPedIntoVehicle(base, peer.ped, peer.vehicle, nativeSeat);
+            }
+            peer.appliedSeat = peer.seat;
+            peer.lastSeatApplyMs = nowMs;
+        }
+        const int32_t wantDoorLock = (peer.seat == 0 && peer.vehicle != localVehicle) ? 2 : 1;
+        if (peer.seat == 0 && peer.appliedDriverDoorLock != wantDoorLock) {
+            scarlett::abi::SetVehicleIndividualDoorsLocked(base, peer.vehicle, 0, wantDoorLock);
+            peer.appliedDriverDoorLock = wantDoorLock;
+        }
+    }
+
     // Handles vehicle lifecycle, driver protection and passenger seating (at 30 Hz).
     bool EnsurePeerVehicleSpawnedAndSeated(
         uintptr_t base,
@@ -2444,11 +2540,22 @@ private:
             AbandonVehSpawnTaskUnlocked(peer, nowMs);
             peer.vehicle = scarlett::abi::NativeHandle{};
             peer.vehicleIsShared = false;
+            peer.vehicleFromRegistry = false;
             peer.appliedSeat = scarlett::abi::kNoSeat;
             peer.appliedDriverDoorLock = 0;
             peer.appliedVehInvincible = false;
             peer.lastVehDmgAuditMs = 0;
             peer.hasRender = false;
+        }
+
+        scarlett::abi::NativeHandle registered{};
+        if (resolveVehicle_ && resolveVehicle_(peer.vehNetId, registered)) {
+            SitInRegisteredVehicleUnlocked(
+                base, nowMs, peer, registered, localPed, localVehicle, localNativeSeat);
+            return true;
+        }
+        if (peer.vehicleFromRegistry) {
+            DetachPedAndReleaseVehicleUnlocked(base, peer, localVehicle, nowMs, false);
         }
 
         if (!peer.vehicle.IsValid() && peer.seat >= 0 && peer.vehNetId != 0) {
@@ -2572,6 +2679,7 @@ private:
             }
         }
 
+        MoveRiderUnlocked(base, peer, localPed, localVehicle, localNativeSeat);
         ApplyVehicleSeatingAndProtectionUnlocked(base, nowMs, peer, localPed, localVehicle, localNativeSeat);
         SyncPeerVehicleLookUnlocked(base, peer);
         return true;
@@ -3508,6 +3616,7 @@ private:
     mutable std::mutex mu_;
     std::atomic<scarlett::backend::IGameBackend*> backend_{nullptr};
     AdoptAmbientVehFn adoptAmbientFn_;
+    ResolveVehicleFn resolveVehicle_;
     EvictDupAmbientFn evictDupAmbientFn_;
     std::atomic<float> adaptiveExtrapMaxSec_{0.14f};
     std::map<std::string, RemotePeer> peers_;

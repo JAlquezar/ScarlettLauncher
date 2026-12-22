@@ -1,0 +1,371 @@
+// SPDX-License-Identifier: Apache-2.0
+// Checks of EntityWire.h and EntityRules.h without the game. The hexadecimal vectors are the same as in
+// Snet2EntityProtocolTests.cs and UdpSessionSecurityTests.cs of ScarlettServer.
+#include "EntityRules.h"
+
+#include <cstdio>
+#include <random>
+
+using namespace scarlett::ent;
+
+static int g_failed = 0;
+
+static void Check(bool ok, const char* what) {
+    std::printf("%s %s\n", ok ? "OK  " : "FAIL", what);
+    if (!ok) ++g_failed;
+}
+
+static std::string Hex(const Bytes& b) {
+    static const char* d = "0123456789abcdef";
+    std::string s;
+    for (uint8_t v : b) { s.push_back(d[v >> 4]); s.push_back(d[v & 15]); }
+    return s;
+}
+
+static Bytes Raw(const std::string& hex) {
+    Bytes b;
+    auto n = [](char c) { return static_cast<uint8_t>(c <= '9' ? c - '0' : c - 'a' + 10); };
+    for (size_t i = 0; i + 1 < hex.size(); i += 2) b.push_back(static_cast<uint8_t>(n(hex[i]) << 4 | n(hex[i + 1])));
+    return b;
+}
+
+static bool Near(double a, double b, double tolerance = 0.006) { return std::fabs(a - b) <= tolerance; }
+
+static void TestVectors() {
+    Bytes b = Raw("0201a0000403020102f9fff2ff03002c01");
+    Rules rules;
+    Check(Decode(b.data(), b.size(), rules) && rules.mode == Mode::Traffic && rules.flags == kRulesShareAmbient &&
+              rules.cellSize == 160 && rules.generation == 0x01020304u && rules.cells.size() == 2 &&
+              rules.cells[0] == Cell{-7, -14} && rules.cells[1] == Cell{3, 300},
+          "wire: rules");
+    Check(!Decode(b.data(), b.size() - 1, rules), "wire: rules cut short");
+
+    Check(Hex(Encode(std::vector<StateItem>{{0xE0000001u, 2, StateKind::Ready}, {0xE0000002u, 1, StateKind::Gone}})) ==
+              "02010000e00200000001020000e00100000003",
+          "wire: state");
+
+    Damage hit;
+    hit.netId = 0xE0000010u; hit.weapon = 0xA2719263u; hit.amount = 45; hit.kind = DamageKind::Tyre; hit.component = 3; hit.attacker = "pA";
+    b = Raw("100000e0639271a22d000403027041");
+    Damage back;
+    Check(Encode(hit) == b && Decode(b.data(), b.size(), back) && back.attacker == "pA" && back.amount == 45, "wire: damage");
+
+    b = Raw("04030201d0c0b0a00700000000020100");
+    SpawnPermit permit;
+    Check(Decode(b.data(), b.size(), permit) && permit.requestId == 0x01020304u && permit.netId == 0xA0B0C0D0u && permit.epoch == 7 &&
+              permit.result == Permit::Granted && permit.kind == Kind::Ped && permit.origin == Origin::Ambient,
+          "wire: permit");
+    Check(Hex(EncodeClaim(0x11223344u, 0x55667788u, ClaimReason::DriverSeat, 0)) == "443322118877665501000000", "wire: claim");
+    b = Raw("4433221102000000");
+    uint32_t id = 0;
+    uint8_t reason = 0;
+    Check(DecodeDespawn(b.data(), b.size(), id, reason) && id == 0x11223344u && reason == 2, "wire: despawn");
+
+    b = Raw("785634120700000001010203887766554433221102704109000000d2040000d2e9ffff10270000"
+            "e4305e011fffc2016aff1900ad000000050000000000000000e0e204040302010200020270410101"
+            "ddccbbaa0300aabbcc8403b6031234560102030405060708");
+    Create c;
+    Check(Decode(b.data(), b.size(), c) && c.netId == 0x12345678u && c.bucket == 7 && c.model == 0x1122334455667788ULL && c.owner == "pA" &&
+              c.epoch == 9 && Near(c.pose.x, 1.234) && Near(c.pose.y, -5.678) && Near(c.pose.yaw, 1.2) && Near(c.pose.pitch, 3.5) &&
+              Near(c.pose.vx, 4.5) && c.health == 173 && Near(c.pose.steer, -0.25) && Near(c.pose.forward, 12.5) &&
+              c.linked == 0x01020304u && c.seats.size() == 2 && c.seats[1].netId == 0xAABBCCDDu && c.metadata.size() == 3 &&
+              c.hasDamage && c.damage.engine == 900 && c.damage.zones[7] == 8 && c.trailer && !c.serverOwned,
+          "wire: create");
+
+    Snapshot s;
+    s.netId = 0x10203040u; s.epoch = 5; s.sequence = 9;
+    s.pose.x = 10; s.pose.y = 20; s.pose.z = 30; s.pose.yaw = 0.5; s.pose.pitch = 1.5; s.pose.roll = -1.5;
+    s.pose.vx = 3; s.pose.vy = -4; s.pose.vz = 0.5; s.pose.steer = 0.5f; s.pose.forward = 8;
+    s.health = 80; s.stateFlags = 0x10; s.scenario = 77; s.linked = 0x55667788u;
+    s.hasSeats = s.hasMetadata = s.hasDamage = true;
+    Seat seat;
+    seat.occupant = 2;
+    seat.peer = "pB";
+    s.seats.push_back(seat);
+    s.metadata = {1, 2, 3, 4};
+    s.damage.engine = 700; s.damage.body = 800; s.damage.tyres = 1; s.damage.doors = 2; s.damage.windows = 3;
+    const std::string golden =
+        "4030201005000000090000000700000010270000204e0000307500005f1496006aff2c0170fe"
+        "320050000000100000004d0000000040200388776655010002027042040001020304bc022003"
+        "0102030000000000000000";
+    Check(Hex(Encode(s)) == golden, "wire: snapshot is written like the server does");
+    b = Raw(golden);
+    Snapshot r;
+    Check(Decode(b.data(), b.size(), r) && r.sequence == 9 && Near(r.pose.vy, -4) && r.damage.body == 800, "wire: snapshot is read");
+    bool refused = true;
+    for (size_t n = 0; n < b.size(); ++n) refused = refused && !Decode(b.data(), n, r);
+    Check(refused, "wire: a snapshot cut short is refused");
+
+    SpawnReq q;
+    q.requestId = 7; q.kind = Kind::Ped; q.origin = Origin::Ambient; q.flags = 1; q.model = 0xABCDEF1234567890ULL;
+    q.x = -100.5; q.y = 200.25; q.z = 3.5; q.heading = 1.25; q.health = 200; q.metadata = {9, 8, 7};
+    Check(Hex(Encode(q)) == "07000000020101009078563412efcdab6c77feff3a0e0300ac0d0000ee320000c80000000300090807", "wire: spawn request");
+}
+
+static Bytes Hexed(const char* text) { return Raw(text); }
+
+/// Writes a create or a transfer as the server would.
+static Bytes MakeCreate(uint32_t id, const std::string& owner, uint32_t epoch, double x = 0) {
+    detail::Writer w;
+    w.U32(id); w.I32(0); w.U8(1); w.U8(1); w.U8(2); w.U8(0);
+    w.U64(0xE35F4C932B2E9C3FULL);
+    w.Peer(owner);
+    w.U32(epoch);
+    Pose p;
+    p.x = x;
+    w.PoseBlock(p);
+    w.I32(1000); w.U32(1); w.U32(0); w.I16(0); w.I16(0); w.U32(0); w.U8(0); w.U16(0);
+    return w.b;
+}
+
+static Bytes MakeTransfer(uint32_t id, const std::string& owner, uint32_t epoch, TransferReason why) {
+    detail::Writer w;
+    w.U32(id); w.U32(epoch); w.U8(2); w.U8(static_cast<uint8_t>(why)); w.U16(0); w.Peer(owner);
+    return w.b;
+}
+
+static Bytes MakePose(uint32_t id, uint32_t epoch, uint32_t sequence, double x) {
+    Snapshot s;
+    s.netId = id; s.epoch = epoch; s.sequence = sequence; s.pose.x = x; s.health = 1000;
+    s.sentMs = static_cast<uint16_t>(sequence * 50);
+    return Encode(s);
+}
+
+static void Give(Registry& r, Msg tag, const Bytes& b, uint64_t now) { r.OnMessage(static_cast<uint8_t>(tag), b.data(), b.size(), now); }
+
+static int Count(const std::vector<Registry::Out>& out, Msg tag) {
+    int n = 0;
+    for (const auto& o : out) n += o.tag == static_cast<uint8_t>(tag) ? 1 : 0;
+    return n;
+}
+
+static void TestRegistry() {
+    Registry r(100);
+    r.SetSelf("me");
+    std::vector<Registry::Out> out;
+    r.Step(1000, out);
+    Check(out.empty() && r.CurrentMode() == Mode::Off, "registry: silent until the server turns it on");
+
+    Give(r, Msg::Rules, Hexed("0100a0000100000000"), 1000);
+    Check(r.CurrentMode() == Mode::Vehicles && r.Generation() == 1, "registry: rules turn it on");
+    SpawnReq q;
+    q.model = 5;
+    const uint32_t req = r.RequestSpawn(q);
+    r.Step(1000, out);
+    Check(Count(out, Msg::SpawnReq) == 1, "registry: asks for its car");
+    out.clear();
+    r.OnNewSession(1100);
+    r.Step(1100, out);
+    Check(Count(out, Msg::SpawnReq) == 1 && r.PendingRequests() == 1, "registry: repeats the request with the same number after a cut");
+    out.clear();
+    Give(r, Msg::Rules, Hexed("0100a0000100000000"), 1100);
+    detail::Writer w;
+    w.U32(req); w.U32(0xE0000001u); w.U32(1); w.U8(0); w.U8(1); w.U8(2); w.U8(0);
+    Give(r, Msg::SpawnPermit, w.b, 1200);
+    Check(r.Find(0xE0000001u) != nullptr && r.Mine(*r.Find(0xE0000001u)) && r.TakeAnswers().size() == 1, "registry: gets its car");
+    r.Step(1200, out);
+    Check(Count(out, Msg::Snapshot) == 1, "registry: the owner sends poses");
+    out.clear();
+
+    r.Find(0xE0000001u)->pose.vx = 10;
+    int poses = 0;
+    for (uint64_t t = 1200; t < 2200; t += 10) { out.clear(); r.Step(t, out); poses += Count(out, Msg::Snapshot); }
+    Check(poses >= 18 && poses <= 21, "registry: 20 poses per second when moving");
+    r.Find(0xE0000001u)->pose.vx = 0;
+    poses = 0;
+    for (uint64_t t = 2300; t < 6300; t += 10) { out.clear(); r.Step(t, out); poses += Count(out, Msg::Snapshot); }
+    Check(poses >= 4 && poses <= 5, "registry: one per second when parked");
+
+    Give(r, Msg::Transfer, MakeTransfer(0xE0000001u, "other", 2, TransferReason::Claim), 6300);
+    out.clear();
+    r.Step(9000, out);
+    Check(!r.Mine(*r.Find(0xE0000001u)) && Count(out, Msg::Snapshot) == 0, "registry: stops sending when it is no longer the owner");
+    Give(r, Msg::Snapshot, MakePose(0xE0000001u, 1, 50, 99), 9000);
+    Check(r.Find(0xE0000001u)->pose.x != 99, "registry: a pose of the previous owner is discarded");
+    Give(r, Msg::Snapshot, MakePose(0xE0000001u, 3, 4, 7), 9000);
+    Give(r, Msg::Snapshot, MakePose(0xE0000001u, 3, 3, 6), 9001);
+    Check(r.Find(0xE0000001u)->pose.x == 7 && r.Find(0xE0000001u)->epoch == 3, "registry: a newer owner is accepted before its notice, in order");
+
+    Give(r, Msg::Create, MakeCreate(0xE0000001u, "other", 2), 9100);
+    Check(r.Find(0xE0000001u)->epoch == 3, "registry: a late create does not go back in time");
+    Give(r, Msg::Create, MakeCreate(0xE0000002u, "other", 1), 9100);
+    out.clear();
+    r.Step(9100, out);
+    const int first = Count(out, Msg::State);
+    r.Ready(0xE0000002u);
+    out.clear();
+    r.Step(9110, out);
+    Check(first == 1 && Count(out, Msg::State) == 1, "registry: says when the copy exists");
+    Give(r, Msg::Create, MakeCreate(0xE0000002u, "other", 1), 9200);
+    out.clear();
+    r.Step(9200, out);
+    Check(Count(out, Msg::State) == 1, "registry: says it again if the server asks again");
+
+    Give(r, Msg::Transfer, MakeTransfer(0xE0000077u, "me", 4, TransferReason::OutOfRange), 9300);
+    out.clear();
+    r.Step(9300, out);
+    Check(out.size() == 1 && Hex(out[0].payload) == "01770000e00400000003", "registry: refuses to own what it does not have");
+    Give(r, Msg::Transfer, MakeTransfer(0xE0000002u, "other", 1, TransferReason::Denied), 9300);
+    Check(r.TakeDenied().size() == 1, "registry: a denial reaches the player");
+
+    r.OnNewSession(10000);
+    Give(r, Msg::Rules, Hexed("0100a0000100000000"), 10010);
+    Give(r, Msg::Create, MakeCreate(0xE0000002u, "other", 1), 10020);
+    out.clear();
+    r.Step(14900, out);
+    Check(r.Copies().size() == 2, "registry: copies wait for confirmation after a cut");
+    r.Step(15001, out);
+    const std::vector<Registry::Removed> gone = r.TakeRemoved();
+    Check(r.Copies().size() == 1 && gone.size() == 1 && gone[0].copy.netId == 0xE0000001u, "registry: what the server no longer has is removed");
+
+    Give(r, Msg::Rules, Hexed("0000a0000200000000"), 16000);
+    Check(r.Copies().empty() && r.CurrentMode() == Mode::Off && r.TakeRemoved().size() == 1, "registry: turning it off removes everything");
+
+    Give(r, Msg::Rules, Hexed("0100a0000300000000"), 17000);
+    r.OnNewSession(18000);
+    r.Step(23001, out);
+    Check(r.CurrentMode() == Mode::Off, "registry: a server without the registry leaves it off");
+}
+
+/// A car on a curve sends 20 poses per second through a network with delay, jitter, loss and disorder.
+static void TestPlayback(double loss, int delay, int jitter, double maxError, const char* what) {
+    std::mt19937 rng(7);
+    std::uniform_real_distribution<double> unit(0.0, 1.0);
+    auto truth = [](double ms) {
+        const double a = ms / 1000.0 * 0.3;  // 25 m/s, radius 83 m
+        Pose p;
+        p.x = std::cos(a) * 83.3; p.y = std::sin(a) * 83.3; p.yaw = a;
+        p.vx = -std::sin(a) * 25; p.vy = std::cos(a) * 25;
+        return p;
+    };
+    std::multimap<uint64_t, uint32_t> wire;
+    for (uint32_t t = 60000; t < 90000; t += 50) {  // the 16 bits of the clock turn over in between
+        if (unit(rng) >= loss) wire.emplace(t + 500000 + static_cast<uint64_t>(delay + unit(rng) * jitter), t);
+    }
+    PosePlayback play;
+    double worst = 0.0, worstStep = 0.0, px = 0.0, py = 0.0;
+    bool has = false;
+    uint32_t newest = 0;
+    auto it = wire.begin();
+    for (uint64_t now = 560000; now < 590000; now += 16) {
+        for (; it != wire.end() && it->first <= now; ++it) {
+            if (it->second <= newest) continue;  // the registry already discards what arrives out of order
+            newest = it->second;
+            play.Add(truth(it->second), static_cast<uint16_t>(it->second), it->first);
+        }
+        Pose p;
+        if (now < 562000 || !play.At(now, p)) continue;
+        // The nearest point of the real path: being late is expected, leaving the road is not.
+        worst = (std::max)(worst, std::fabs(std::sqrt(p.x * p.x + p.y * p.y) - 83.3));
+        if (has) worstStep = (std::max)(worstStep, std::hypot(p.x - px, p.y - py));
+        px = p.x;
+        py = p.y;
+        has = true;
+    }
+    std::printf("     %s: off the road %.2f m, longest step %.2f m (normal 0.40), delay %.0f ms\n", what, worst, worstStep, play.DelayMs());
+    Check(has && worst <= maxError && worstStep <= 0.4 + maxError * 3.0, what);
+}
+
+static void TestMotionRules() {
+    PosePlayback parked;
+    Pose p;
+    p.x = 5;
+    parked.Add(p, 1000, 10000);
+    parked.Add(p, 2000, 11000);
+    p.x = 5.4;
+    p.vx = 8;
+    parked.Add(p, 2900, 11900);
+    Pose at;
+    parked.At(11850, at);
+    Check(at.x == 5, "playback: a parked car does not creep before it starts");
+    parked.At(20000, at);
+    Check(at.vx == 0 && at.x < 5.4 + 8 * 0.26, "playback: without news it stops soon");
+
+    Check(SnapMeters(10) == 6 && Near(SnapMeters(34), 13.6) && PullLimit(10) == 12 && PullLimit(50) == 25, "copy: limits grow with speed");
+
+    MotionWatch w;
+    uint64_t t = 1000;
+    bool ignored = false;
+    for (int i = 0; i < 100; ++i, t += 16) ignored = ignored || w.Ignores(i * 0.24, 0, 0, 15, 0, 0, t);
+    Check(!ignored, "copy: one that obeys is left alone");
+    for (int i = 0; i < 40 && !ignored; ++i, t += 16) ignored = w.Ignores(24, 0, 0, 15, 0, 0, t);
+    Check(ignored && t < 1000 + 100 * 16 + 1000, "copy: one that ignores its speed is noticed in under a second");
+    w.Reset();
+    ignored = false;
+    for (int i = 0; i < 100; ++i, t += 16) ignored = ignored || w.Ignores(0, 0, 0, 0.5, 0, 0, t);
+    Check(!ignored, "copy: a car that barely moves is not judged");
+
+    CreateRetry retry;
+    uint64_t now = 0;
+    int tries = 0;
+    do { ++tries; while (!retry.Due(now)) now += 100; } while (retry.Failed(now) && tries < 50);
+    Check(tries == 6 && now == 15500, "copy: gives up after six attempts, 15.5 s");
+}
+
+static void TestLocalUse() {
+    LocalSeen s;
+    s.meters = 60;
+    s.ownCell = true;
+    Check(DecideLocal(true, s, 150, 120) == LocalUse::Register, "traffic: registered in its own cell");
+    Check(DecideLocal(false, s, 150, 120) == LocalUse::Leave, "traffic: nothing is done without company");
+    s.ownCell = false;
+    Check(DecideLocal(true, s, 150, 120) == LocalUse::Remove, "traffic: makes room in somebody else's cell");
+    Check(DecideLocal(false, s, 150, 120) == LocalUse::Leave, "traffic: alone, the game keeps its cars");
+    s.meters = 180;
+    Check(DecideLocal(true, s, 150, 120) == LocalUse::Leave, "traffic: far away nothing is touched");
+    s.meters = 10;
+    s.busy = true;
+    Check(DecideLocal(true, s, 150, 120) == LocalUse::Leave, "traffic: a car with a player is never touched");
+
+    Registry r;
+    Give(r, Msg::Rules, Hexed("0201a0000403020102f9fff2ff03002c01"), 1);
+    Check(r.OwnsCellAt(-1000, -2100) && !r.OwnsCellAt(-1000, 2100) && !r.OwnsCellAt(0, 0) && r.ShareAmbient(), "traffic: cells of the map");
+}
+
+static void TestRevive() {
+    ReviveWindow w;
+    w.See(200, 1000);
+    Check(!w.Offer(1000), "revive: nobody offers it to the living");
+    w.See(0, 2000);
+    Check(w.Offer(2000) && w.Offer(5400) && !w.Offer(5600), "revive: offered only while it works");
+    w.Asked(3000);
+    Check(!w.Offer(3100), "revive: asked once");
+    w.See(200, 3400);
+    Check(w.Take() == ReviveWindow::Outcome::Revived && w.Take() == ReviveWindow::Outcome::None, "revive: said when the health is back");
+    w.See(0, 10000);
+    w.Asked(11000);
+    w.See(0, 13600);
+    Check(w.Take() == ReviveWindow::Outcome::TooLate, "revive: says when it did not work");
+}
+
+static void TestPoseTiming() {
+    Registry r(1);
+    r.SetSelf("me");
+    Give(r, Msg::Rules, Hexed("0100a0000100000000"), 1000);
+    Give(r, Msg::Create, MakeCreate(0xE0000001u, "me", 1), 1000);
+    r.Ready(0xE0000001u);
+    Registry::Copy& c = *r.Find(0xE0000001u);
+    c.pose.vx = 20;
+    std::vector<Registry::Out> out;
+    Check(Registry::PoseDue(c, 1000), "timing: the first pose is due at once");
+    r.Step(1000, out, false);
+    Check(Count(out, Msg::Snapshot) == 0 && Count(out, Msg::State) == 1, "timing: a pose that was not just read is not sent");
+    r.Step(1010, out);
+    Check(Count(out, Msg::Snapshot) == 1 && !Registry::PoseDue(c, 1059) && Registry::PoseDue(c, 1060), "timing: 50 ms while it moves");
+    c.pose.vx = 0;
+    Check(!Registry::PoseDue(c, 2009) && Registry::PoseDue(c, 2010), "timing: one second while it is parked");
+}
+
+int main() {
+    TestVectors();
+    TestRegistry();
+    TestPoseTiming();
+    TestPlayback(0.0, 40, 10, 0.05, "playback: good network");
+    TestPlayback(0.05, 80, 40, 0.10, "playback: 5% loss");
+    TestPlayback(0.15, 120, 80, 0.40, "playback: 15% loss and 80 ms of jitter");
+    TestMotionRules();
+    TestLocalUse();
+    TestRevive();
+    std::printf(g_failed == 0 ? "selfcheck_entities: OK\n" : "selfcheck_entities: %d FAILED\n", g_failed);
+    return g_failed == 0 ? 0 : 1;
+}

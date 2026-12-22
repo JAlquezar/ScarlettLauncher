@@ -3,6 +3,7 @@
 // adaptive render timeline, and 4-step authenticated encrypted client state machine.
 #pragma once
 
+#include "EntityWire.h"
 #include "Snet2Crypto.h"
 
 #include <algorithm>
@@ -56,9 +57,11 @@ enum Caps : uint32_t {
     kCapVehicleDamageV2 = 1u << 5,
     kCapClockSync = 1u << 6,
     kCapVoiceOpus48k = 1u << 7,
+    // Bit 8 belonged to the builds of 2026-12-16 and has other rules.
+    kCapEntityAuthority = 1u << 9,
     kCapsAllImplemented = kCapEncryptedAead | kCapReliableLanes | kCapQuantizedSync |
                           kCapRoutingBuckets | kCapAreaHostAmbient | kCapVehicleDamageV2 |
-                          kCapClockSync | kCapVoiceOpus48k,
+                          kCapClockSync | kCapVoiceOpus48k | kCapEntityAuthority,
 };
 
 struct Tlv {
@@ -504,6 +507,9 @@ inline std::vector<Tlv> ParseTlvs(const uint8_t* inner, size_t len) {
 class ReliableLane {
 public:
     static constexpr uint32_t kMaxReorderAhead = 256;
+    // Messages covered by one acknowledgement. The sender never goes further than this beyond its
+    // oldest unconfirmed message: past that point no acknowledgement could name it.
+    static constexpr uint32_t kAckWindow = 32;
 
     explicit ReliableLane(uint8_t laneId = 0) : laneId_(laneId) {}
 
@@ -524,7 +530,8 @@ public:
                 out.push_back(Wrap(kv.second));
             }
         }
-        while (inflight_.size() < 64 && !pending_.empty() && int(out.size()) < maxFrames) {
+        while (!pending_.empty() && int(out.size()) < maxFrames &&
+               (inflight_.empty() || pending_.front().seq - inflight_.begin()->first < kAckWindow)) {
             OutItem item = std::move(pending_.front());
             pending_.pop_front();
             item.sentAtMs = nowMs;
@@ -574,6 +581,13 @@ public:
                     reorder_[seq] = Tlv{tag, std::vector<uint8_t>(b + 8, b + 8 + ilen)};
                 }
                 RecordRecvUnlocked(seq);
+                if (highestRecv_ - seq >= kAckWindow) {
+                    // An old duplicate: the normal acknowledgement no longer reaches it, so it gets its own.
+                    FinishAckUnlocked(outAck, {});
+                    crypto::Store32LE(outAck.payload.data() + 1, seq);
+                    crypto::Store32LE(outAck.payload.data() + 5, 1u);
+                    return delivered;
+                }
                 while (true) {
                     auto it = reorder_.find(expectedRecv_);
                     if (it == reorder_.end()) break;
@@ -670,6 +684,7 @@ struct Snet2InboundResults {
     std::vector<AppItem> appearances;
     std::vector<VoiceFrame> voiceFrames;
     std::vector<std::string> textDatagrams;
+    std::vector<Tlv> entityMessages;  // in order of arrival
     std::string warningLog;
     bool handshakeCompletedNow = false;
     bool tofuMismatch = false;
@@ -679,7 +694,7 @@ class Snet2ClientSession {
 public:
     static constexpr ULONGLONG kHandshakeTimeoutMs = 2500;
     static constexpr ULONGLONG kSilenceTimeoutMs = 12000;  // the server answers a ping every 2 s
-    static constexpr const char* kClientTag = "v2.28.1";
+    static constexpr const char* kClientTag = "v2.29.0";
 
     void Configure(const std::wstring& modDir, const std::string& endpoint, const std::string& pid, const std::string& token) {
         std::lock_guard<std::mutex> lk(mu_);
@@ -762,7 +777,7 @@ public:
                 crypto::Store64LE(ping.payload.data(), static_cast<uint64_t>(qpc.QuadPart));
                 frame.push_back(std::move(ping));
             }
-            if (!frame.empty()) out.push_back(SealPacketLocked(frame));
+            SealGroupedLocked(frame, out);
         }
         return out;
     }
@@ -789,6 +804,19 @@ public:
         std::lock_guard<std::mutex> lk(mu_);
         if (state_ != SessionState::Connected) return {};
         return SealPacketLocked({Tlv{uint8_t(Tag::LegacyTextTunnel), std::vector<uint8_t>(text.begin(), text.end())}});
+    }
+
+    void SendReliable(uint8_t tag, std::vector<uint8_t> payload) {
+        std::lock_guard<std::mutex> lk(mu_);
+        if (state_ != SessionState::Connected) return;
+        lane0_.Enqueue(tag, std::move(payload));
+    }
+
+    std::vector<std::vector<uint8_t>> SealMessages(const std::vector<Tlv>& tlvs) {
+        std::vector<std::vector<uint8_t>> out;
+        std::lock_guard<std::mutex> lk(mu_);
+        if (state_ == SessionState::Connected) SealGroupedLocked(tlvs, out);
+        return out;
     }
 
     void SendReliableBucket(int32_t bucketId) {
@@ -920,6 +948,24 @@ private:
         replay_.Reset(); lane0_.Reset();
     }
 
+    /// Several messages in as few datagrams as possible, without going over the size of one.
+    void SealGroupedLocked(const std::vector<Tlv>& tlvs, std::vector<std::vector<uint8_t>>& out) {
+        constexpr size_t kMaxPlain = 1200;
+        std::vector<Tlv> group;
+        size_t size = 0;
+        for (const Tlv& t : tlvs) {
+            const size_t add = 3 + t.payload.size();
+            if (!group.empty() && size + add > kMaxPlain) {
+                out.push_back(SealPacketLocked(group));
+                group.clear();
+                size = 0;
+            }
+            size += add;
+            group.push_back(t);
+        }
+        if (!group.empty()) out.push_back(SealPacketLocked(group));
+    }
+
     std::vector<uint8_t> SealPacketLocked(const std::vector<Tlv>& tlvs) {
         std::vector<uint8_t> plain;
         for (const Tlv& t : tlvs) {
@@ -993,6 +1039,7 @@ private:
                 res.textDatagrams.emplace_back(t.payload.begin(), t.payload.end());
                 break;
             default:
+                if (ent::IsEntityTag(t.tag)) res.entityMessages.push_back(t);
                 break;
         }
     }
@@ -1045,8 +1092,8 @@ inline bool SelfCheckSnet2Wire(std::string& outDetail) {
     auto auth = wire::BuildClientAuth(3, nonce, cookie, xPub, edPub.data(), kCapsAllImplemented, seed, "p-gold", "golden-token");
     auto authHash = crypto::Sha256(auth.data(), auth.size());
     if (auth.size() != 225 ||
-        crypto::ToHex(authHash.data(), authHash.size()) != "b6d11d61b36f8ce057b5c229916ead1751f2e35d2064c3b5ad5d2de49d44c7ae") {
-        outDetail = "ClientAuth golden vector mismatch";
+        crypto::ToHex(authHash.data(), authHash.size()) != "7da78c11269eecc5fcfec8a31a66e453b687aa80fbaf35a470edc4d3c3ed75bd") {
+        outDetail = "ClientAuth golden vector mismatch: " + crypto::ToHex(authHash.data(), authHash.size());
         return false;
     }
 

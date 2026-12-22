@@ -7,6 +7,8 @@
 #endif
 #include <windows.h>
 
+#include "SessionLogs.h"
+
 #include <cstdint>
 #include <cstdio>
 #include <mutex>
@@ -76,6 +78,7 @@ inline std::string EscapeJsonString(const std::string& input) {
 
 class SyncTraceLogger {
 public:
+    static constexpr size_t kSessionsKept = 10;
     static constexpr ULONGLONG kMaxTraceBytes = 8ULL * 1024ULL * 1024ULL;
 
     void Configure(const std::wstring& modDir) {
@@ -83,6 +86,7 @@ public:
         std::wstring base = modDir.empty() ? L"." : modDir;
         tracePath_ = base + L"\\scarlett_sync_trace.jsonl";
         prevPath_ = base + L"\\scarlett_sync_trace.prev.jsonl";
+        ArchiveSessionLog(base, L"scarlett_sync_trace", L".jsonl", kSessionsKept);
         configured_ = true;
 
         WIN32_FILE_ATTRIBUTE_DATA attr{};

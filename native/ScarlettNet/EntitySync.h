@@ -1,0 +1,1092 @@
+// SPDX-License-Identifier: Apache-2.0
+// Joins the entity registry with the game: registers what this player drives and what this game generates,
+// creates the copies of the rest and moves them. The rules are in EntityRules.h.
+#pragma once
+
+#include "EntityBody.h"
+
+#include <atomic>
+#include <functional>
+#include <map>
+#include <mutex>
+#include <set>
+#include <utility>
+
+namespace scarlett::ent {
+
+class EntitySync {
+public:
+    struct Frame {
+        uintptr_t base = 0;
+        ULONGLONG now = 0;
+        NativeHandle ped{}, vehicle{};
+        int32_t nativeSeat = -99;   // -1 is the driver
+        abi::Vec3 pos{};
+        uint32_t weapon = 0;
+        bool studio = false;
+    };
+    struct Driving { uint32_t flags = 0; float steer = 0.0f, forward = 0.0f; };
+    using EvictFn = std::function<void(uintptr_t, uint64_t, float, float, float, NativeHandle)>;
+    using ForgetFn = std::function<void(NativeHandle)>;
+
+    /// Milliseconds that advance one by one. GetTickCount64 jumps 15 at a time, which is 60 cm at 140 km/h.
+    static ULONGLONG Clock() {
+        static const LONGLONG frequency = [] { LARGE_INTEGER f{}; QueryPerformanceFrequency(&f); return f.QuadPart; }();
+        LARGE_INTEGER c{};
+        QueryPerformanceCounter(&c);
+        return 100000ULL + static_cast<ULONGLONG>(c.QuadPart / frequency * 1000 + c.QuadPart % frequency * 1000 / frequency);
+    }
+
+    EntitySync() : rules_(FirstRequest()) {}
+
+    void Configure(scarlett::backend::IGameBackend* backend, EvictFn evict, ForgetFn forget) {
+        std::lock_guard<std::mutex> lock(mu_);
+        backend_ = backend;
+        forget_ = std::move(forget);
+        evict_ = std::move(evict);
+    }
+
+    // ---- Network thread. It only touches the queues.
+
+    void OnNewSession() { Push(In{0, {}, Clock()}); }
+    void OnMessage(uint8_t tag, std::vector<uint8_t> payload) { Push(In{tag, std::move(payload), Clock()}); }
+    std::vector<Registry::Out> TakeOutgoing() {
+        std::lock_guard<std::mutex> lock(netMu_);
+        std::vector<Registry::Out> out;
+        out.swap(outbox_);
+        return out;
+    }
+
+    // ---- Any thread.
+
+    Mode CurrentMode() const { return mode_.load(std::memory_order_acquire); }
+    bool Active() const { return CurrentMode() != Mode::Off; }
+    bool HandlesTraffic() const { return CurrentMode() >= Mode::Traffic; }
+    bool HandlesPeds() const { return CurrentMode() == Mode::All; }
+    bool SuppressVehicles() const { return HandlesTraffic() && othersCell_.load(std::memory_order_relaxed); }
+    bool SuppressPeds() const { return HandlesPeds() && othersCell_.load(std::memory_order_relaxed); }
+
+    // ---- Game thread.
+
+    bool HasActiveTask() const { return busy_.load(std::memory_order_relaxed); }
+    bool WantsToCreate() const { return Active() && wants_.load(std::memory_order_relaxed); }
+
+    /// True when the registry takes care of that vehicle. The handle stays empty until it exists here.
+    bool ResolveVehicle(uint32_t netId, NativeHandle& out) const {
+        out = NativeHandle{};
+        if (!Active() || (netId != 0 && !IsRegistryId(netId))) return false;
+        std::lock_guard<std::mutex> lock(mu_);
+        const auto it = bodies_.find(netId);
+        if (it != bodies_.end()) out = it->second.handle;
+        return true;
+    }
+
+    /// The number that others know this vehicle by. Zero while the server has not answered.
+    /// If the server refuses it, the previous system carries it.
+    uint32_t NetIdOf(NativeHandle h, uint32_t previousSystem) const {
+        std::lock_guard<std::mutex> lock(mu_);
+        const uint32_t id = IdOf(h);
+        return id == 0 && refusedCar_ == h ? previousSystem : id;
+    }
+
+    bool Knows(NativeHandle h) const {
+        if (!Active()) return false;
+        std::lock_guard<std::mutex> lock(mu_);
+        return IdOf(h) != 0;
+    }
+
+    void CollectHandles(std::vector<NativeHandle>& out) const {
+        std::lock_guard<std::mutex> lock(mu_);
+        for (const auto& kv : byHandle_) out.push_back(NativeHandle{kv.first.first, kv.first.second});
+        for (const Leaving& l : leaving_) out.push_back(l.handle);
+    }
+
+    void SetDriving(const Driving& d) {
+        std::lock_guard<std::mutex> lock(mu_);
+        driving_ = d;
+    }
+
+    /// Creation needs the script whose type table is known, so it runs apart from the rest.
+    void Create(uintptr_t base, int32_t taskType) {
+        std::lock_guard<std::mutex> lock(mu_);
+        const ULONGLONG now = Clock();
+        if (!base || taskType < 0 || !Active() || task_.ptr != 0) return;
+        std::set<uint32_t> waiting;  // their vehicle goes first
+        for (const auto& kv : rules_.Copies()) {
+            const auto it = bodies_.find(kv.first);
+            if (it == bodies_.end() || !it->second.handle.IsValid()) for (const Seat& s : kv.second.seats) waiting.insert(s.netId);
+        }
+        std::vector<std::pair<float, uint32_t>> wanted;
+        for (const auto& kv : rules_.Copies()) {
+            const Registry::Copy& c = kv.second;
+            Body& b = bodies_[kv.first];
+            if ((b.handle.IsValid() && !b.replacing) || rules_.Mine(c) || !b.retry.Due(now) || waiting.count(kv.first) != 0) continue;
+            const float dx = F(c.pose.x) - lastPos_.x, dy = F(c.pose.y) - lastPos_.y;
+            float order = std::sqrt(dx * dx + dy * dy);
+            if (c.origin == Origin::Ambient) order += 1000.0f;       // a player's car never waits for traffic
+            if (c.kind == Kind::Ped) order += 60.0f;
+            if (b.replacing) order += 300.0f;
+            wanted.emplace_back(order, kv.first);
+        }
+        std::sort(wanted.begin(), wanted.end());
+        size_t asked = 0;
+        for (const auto& w : wanted) {
+            const Registry::Copy& c = *rules_.Find(w.second);
+            Body& b = bodies_[w.second];
+            if (!abi::IsModelInCdImage64(base, c.model)) { CreateFailed(w.second, "not in the image yet", now); continue; }
+            if (!abi::HasModelLoaded64(base, c.model)) {
+                if (++asked > 8) break;
+                abi::RequestModel64(base, c.model);
+                if (b.modelAskedMs == 0) b.modelAskedMs = now;
+                else if (now - b.modelAskedMs > 5000ULL) { b.modelAskedMs = 0; CreateFailed(w.second, "model does not load", now); }
+                continue;
+            }
+            b.modelAskedMs = 0;
+            const float x = F(c.pose.x), y = F(c.pose.y), z = F(c.pose.z), yaw = F(c.pose.yaw);
+            const uint64_t ptr = c.kind == Kind::Vehicle
+                ? abi::CreateVehicleAsync(base, c.model, x, y, z, yaw, taskType)
+                : abi::CreatePedOutfitAsync(base, c.model, x, y, z, yaw, taskType);
+            if (ptr == 0) { CreateFailed(w.second, "the game refused", now); continue; }
+            task_ = Task{w.second, c.kind, c.model, ptr, now, 0, x, y, z};
+            busy_.store(true, std::memory_order_relaxed);
+            return;
+        }
+    }
+
+    /// Every frame: news from the network, movement of the copies and poses of what is ours.
+    void Fast(const Frame& f) {
+        std::lock_guard<std::mutex> lock(mu_);
+        lastPos_ = f.pos;
+        Receive(f);
+        if (CurrentMode() == Mode::Off && bodies_.empty() && leaving_.empty() && orphans_.empty() && task_.ptr == 0) return;
+        PollTask(f);
+        busy_.store(task_.ptr != 0, std::memory_order_relaxed);
+        bool wants = false;
+        std::vector<uint32_t> lost;
+        for (auto& kv : rules_.Copies()) {
+            Registry::Copy& c = kv.second;
+            Body& b = bodies_[kv.first];
+            const bool mine = rules_.Mine(c);
+            wants = wants || (!mine && (!b.handle.IsValid() || b.replacing));
+            if (!b.handle.IsValid()) {
+                if (mine) lost.push_back(kv.first);
+                continue;
+            }
+            if (!abi::DoesEntityExist(f.base, b.handle) || abi::GetEntityModel(f.base, b.handle) != c.model) {
+                if (mine) lost.push_back(kv.first);
+                Unbind(b);
+                continue;
+            }
+            if (mine) SampleOwned(f, c, b);
+            else if (c.kind == Kind::Vehicle) MoveVehicle(f, c, b);
+            else MovePed(f, c, b);
+        }
+        for (uint32_t id : lost) {
+            Trace("gone", id, "the game no longer has it");
+            rules_.Report(id, StateKind::Gone);
+            bodies_.erase(id);
+        }
+        wants_.store(wants, std::memory_order_relaxed);
+        Send(f.now, true);
+    }
+
+    /// 30 times per second at most: registration, seats, damage, traffic and cleaning.
+    void Slow(const Frame& f, bool peersCar, const std::vector<NativeHandle>& foreign, std::vector<std::string>& logs) {
+        std::lock_guard<std::mutex> lock(mu_);
+        lastPos_ = f.pos;
+        Receive(f);
+        FinishLeaving(f);
+        if (Active() && !f.studio) {
+            if (!peersCar) RegisterLocalVehicle(f);
+            TakeTheOtherSeat(f);
+            if (abi::ElapsedMs(f.now, lastSeatsMs_) >= 200ULL) {
+                lastSeatsMs_ = f.now;
+                SeatPeds(f);
+                AttachTrailers(f);
+                ApplyDamage(f);
+                SendHits(f);
+            }
+            TakeHits(f);
+            RetireInherited(f);
+            if (HandlesTraffic() && abi::ElapsedMs(f.now, lastScanMs_) >= 400ULL) {
+                lastScanMs_ = f.now;
+                ScanTraffic(f, foreign);
+            }
+            Summary(f.now);
+        }
+        othersCell_.store(HandlesTraffic() && rules_.ShareAmbient() && !rules_.OwnsCellAt(f.pos.x, f.pos.y), std::memory_order_relaxed);
+        Send(f.now, false);
+        logs.insert(logs.end(), logs_.begin(), logs_.end());
+        logs_.clear();
+    }
+
+    void SetSelf(const std::string& id) {
+        std::lock_guard<std::mutex> lock(mu_);
+        if (rules_.Self() != id) rules_.SetSelf(id);
+    }
+
+    /// The player left the server: nothing of the others stays in the world.
+    void CleanupAll(uintptr_t base) {
+        std::lock_guard<std::mutex> lock(mu_);
+        const NativeHandle ped = base ? abi::GetLocalPlayerPed(base) : NativeHandle{};
+        const NativeHandle inside = ped.IsValid() && abi::IsPedInAnyVehicle(base, ped) ? abi::GetVehiclePedIsIn(base, ped) : NativeHandle{};
+        for (const auto& kv : rules_.Copies()) {
+            const auto it = bodies_.find(kv.first);
+            if (it != bodies_.end() && (it->second.created || !rules_.Mine(kv.second))) DeleteNow(base, it->second.handle, kv.second.kind, inside);
+        }
+        for (Leaving& l : leaving_) DeleteNow(base, l.handle, l.kind, inside);
+        leaving_.clear();
+        bodies_.clear();
+        byHandle_.clear();
+        asked_.clear();
+        waitUntil_.clear();
+        toClear_.clear();
+        refusedCar_ = NativeHandle{};
+        const std::string self = rules_.Self();
+        rules_ = Registry(FirstRequest());
+        rules_.SetSelf(self);
+        mode_.store(Mode::Off, std::memory_order_release);
+        othersCell_.store(false, std::memory_order_relaxed);
+        busy_.store(false, std::memory_order_relaxed);
+        wants_.store(false, std::memory_order_relaxed);
+        std::lock_guard<std::mutex> net(netMu_);
+        outbox_.clear();
+        // What came after the last connection already belongs to the next server.
+        size_t from = inbox_.size();
+        while (from > 0 && inbox_[from - 1].tag != 0) --from;
+        inbox_.erase(inbox_.begin(), inbox_.begin() + static_cast<std::ptrdiff_t>(from > 0 ? from - 1 : inbox_.size()));
+    }
+
+private:
+    using Key = std::pair<uint64_t, uint64_t>;
+    struct In { uint8_t tag = 0; std::vector<uint8_t> payload; ULONGLONG at = 0; };
+    struct Task {
+        uint32_t netId = 0;
+        Kind kind = Kind::Vehicle;
+        uint64_t model = 0;
+        uint64_t ptr = 0;
+        ULONGLONG since = 0;
+        uint8_t peak = 0;
+        float x = 0.0f, y = 0.0f, z = 0.0f;
+    };
+    struct Leaving { NativeHandle handle{}; Kind kind = Kind::Vehicle; ULONGLONG since = 0; };
+
+    static constexpr size_t kMaxOwnTraffic = 24, kMaxOwnPeds = 32;
+    static constexpr double kRegisterMeters = 150.0, kRegisterPedMeters = 100.0, kRemoveMeters = 150.0;
+    static constexpr ULONGLONG kTaskTimeoutMs = 1500ULL;
+
+    static bool IsRegistryId(uint32_t id) { return (id & 0xFFF00000u) == 0xE0000000u; }
+    static Key KeyOf(NativeHandle h) { return {h.lo, h.hi}; }
+    static uint32_t FirstRequest() {
+        LARGE_INTEGER q{};
+        QueryPerformanceCounter(&q);
+        return static_cast<uint32_t>(q.QuadPart * 2654435761ULL) & 0x3FFFFFFFu;
+    }
+
+    void Push(In in) {
+        std::lock_guard<std::mutex> lock(netMu_);
+        if (inbox_.size() < 20000) inbox_.push_back(std::move(in));
+    }
+
+    void Log(const std::string& text) { if (logs_.size() < 200) logs_.push_back("[ent] " + text); }
+
+    void Trace(const char* what, uint32_t netId, const std::string& extra) {
+        const Registry::Copy* c = rules_.Find(netId);
+        scarlett::trace::GlobalSyncTrace().Emit("ent", what, c ? c->owner : "", c ? c->model : 0ULL, netId,
+            c ? F(c->pose.x) : 0.0f, c ? F(c->pose.y) : 0.0f, c ? F(c->pose.z) : 0.0f, extra);
+    }
+
+    uint32_t IdOf(NativeHandle h) const {
+        const auto it = byHandle_.find(KeyOf(h));
+        return h.IsValid() && it != byHandle_.end() ? it->second : 0;
+    }
+
+    void Bind(uint32_t netId, Body& b, NativeHandle h) {
+        b.handle = h;
+        byHandle_[KeyOf(h)] = netId;
+    }
+
+    void Unbind(Body& b) {
+        byHandle_.erase(KeyOf(b.handle));
+        b.handle = NativeHandle{};
+        b.placed = false;
+        b.replacing = false;
+        b.stateApplied = false;
+        b.attachedTo = 0;
+        b.seatedIn = 0;
+        b.dressed = false;
+        b.damage = scarlett::backend::VehicleVisualDamageState{};
+    }
+
+    void Send(ULONGLONG now, bool poses) {
+        std::vector<Registry::Out> out;
+        rules_.Step(now, out, poses);
+        mode_.store(rules_.CurrentMode(), std::memory_order_release);
+        if (out.empty()) return;
+        std::lock_guard<std::mutex> lock(netMu_);
+        if (outbox_.size() > 4000) outbox_.clear();
+        for (Registry::Out& o : out) outbox_.push_back(std::move(o));
+    }
+
+    // ---- News from the server
+
+    void Receive(const Frame& f) {
+        std::vector<In> in;
+        {
+            std::lock_guard<std::mutex> lock(netMu_);
+            in.swap(inbox_);
+        }
+        const Mode before = rules_.CurrentMode();
+        for (const In& m : in) {
+            if (m.tag == 0) rules_.OnNewSession(m.at);
+            else rules_.OnMessage(m.tag, m.payload.data(), m.payload.size(), m.at);
+        }
+        if (rules_.CurrentMode() != before) {
+            static const char* kNames[] = {"off", "vehicles", "traffic", "all"};
+            Log(std::string("mode ") + kNames[static_cast<int>(before)] + " -> " + kNames[static_cast<int>(rules_.CurrentMode())] +
+                " generation=" + std::to_string(rules_.Generation()));
+            mode_.store(rules_.CurrentMode(), std::memory_order_release);
+        }
+        for (const Registry::Removed& r : rules_.TakeRemoved()) Dispose(f, r);
+        for (const Registry::Answer& a : rules_.TakeAnswers()) Answered(f, a);
+        for (uint32_t id : rules_.TakeDenied()) {
+            Trace("denied", id, "");
+            const auto it = bodies_.find(id);
+            if (it != bodies_.end() && it->second.handle.IsValid() && it->second.handle == f.vehicle && f.nativeSeat == -1) moveOver_ = true;
+        }
+    }
+
+    void Dispose(const Frame& f, const Registry::Removed& r) {
+        const auto it = bodies_.find(r.copy.netId);
+        if (it == bodies_.end()) return;
+        const Body b = it->second;
+        bodies_.erase(it);
+        if (!b.handle.IsValid()) return;
+        byHandle_.erase(KeyOf(b.handle));
+        scarlett::trace::GlobalSyncTrace().Emit("ent", "removed", r.copy.owner, r.copy.model, r.copy.netId,
+            F(r.copy.pose.x), F(r.copy.pose.y), F(r.copy.pose.z), r.mine ? "mine" : "copy");
+        // What this game generated and is still ours stays in the world, like before being registered.
+        if (!b.created && (r.mine || r.why == Registry::Gone::Reset)) return;
+        if (b.handle == f.vehicle && r.mine) return;
+        leaving_.push_back(Leaving{b.handle, r.copy.kind, f.now});
+    }
+
+    void Answered(const Frame& f, const Registry::Answer& a) {
+        const auto it = asked_.find(a.request.requestId);
+        if (it == asked_.end()) return;
+        const NativeHandle h = it->second;
+        asked_.erase(it);
+        if (a.permit.result != Permit::Granted) {
+            waitUntil_[KeyOf(h)] = f.now + (a.permit.result == Permit::Quota ? 8000ULL : 2500ULL);
+            ++refused_;
+            if (h == f.vehicle) {
+                refusedCar_ = h;
+                Log("the server refused this vehicle, result=" + std::to_string(static_cast<int>(a.permit.result)));
+            }
+            return;
+        }
+        if (refusedCar_ == h) refusedCar_ = NativeHandle{};
+        waitUntil_.erase(KeyOf(h));
+        Registry::Copy* c = rules_.Find(a.permit.netId);
+        if (c == nullptr) return;
+        if (IdOf(h) != 0 || !abi::DoesEntityExist(f.base, h)) {
+            rules_.Report(a.permit.netId, StateKind::Gone);
+            return;
+        }
+        Body b;
+        Bind(a.permit.netId, b, h);
+        b.placed = true;
+        bodies_[a.permit.netId] = b;
+        if (forget_) forget_(h);
+        if (c->origin != Origin::Ambient) Log("registered 0x" + Hex(a.permit.netId) + " model=0x" + Hex(c->model));
+        Trace("registered", a.permit.netId, "");
+    }
+
+    static std::string Hex(uint64_t v) {
+        char b[24];
+        std::snprintf(b, sizeof(b), "%llX", static_cast<unsigned long long>(v));
+        return b;
+    }
+
+    // ---- Creation of copies
+
+    void CreateFailed(uint32_t netId, const char* why, ULONGLONG now) {
+        const auto it = bodies_.find(netId);
+        if (it == bodies_.end()) return;
+        ++failed_;
+        const bool again = it->second.retry.Failed(now);
+        const Registry::Copy* c = rules_.Find(netId);
+        Log("create 0x" + Hex(netId) + " model=0x" + Hex(c ? c->model : 0) + " failed (" + why + ") attempt " +
+            std::to_string(it->second.retry.Fails()) + (again ? "" : ", giving up"));
+        if (again) return;
+        if (it->second.replacing) { it->second.replacing = false; return; }
+        rules_.Report(netId, StateKind::Failed);
+        bodies_.erase(it);
+    }
+
+    void PollTask(const Frame& f) {
+        for (auto it = orphans_.begin(); it != orphans_.end();) {
+            NativeHandle h{};
+            uint8_t state = 0;
+            const bool done = abi::ReadCompletedPedTask(f.base, it->ptr, h, state);
+            if (done && h.IsValid() && IdOf(h) == 0 && h != f.vehicle && h != f.ped && abi::DoesEntityExist(f.base, h) &&
+                abi::GetEntityModel(f.base, h) == it->model)
+                leaving_.push_back(Leaving{h, it->kind, f.now});
+            if (done || state == 6 || state == 7 || f.now - it->since > 20000ULL) it = orphans_.erase(it);
+            else ++it;
+        }
+        if (task_.ptr == 0) return;
+        const Registry::Copy* c = rules_.Find(task_.netId);
+        const auto it = bodies_.find(task_.netId);
+        if (c == nullptr || it == bodies_.end() || rules_.Mine(*c)) {
+            orphans_.push_back(task_);
+            task_ = Task{};
+            return;
+        }
+        NativeHandle h{};
+        uint8_t state = 0;
+        const bool done = abi::ReadCompletedPedTask(f.base, task_.ptr, h, state);
+        const ULONGLONG age = abi::ElapsedMs(f.now, task_.since);
+        task_.peak = (std::max)(task_.peak, state);
+        const bool swept = state == 0 && (task_.peak != 0 || age >= 450ULL);  // the game already recycled the task
+        if (!done && !swept && state != 6 && state != 7 && age <= kTaskTimeoutMs) return;
+        const Task t = task_;
+        task_ = Task{};
+        if (!done && swept) h = FindUnclaimed(f, t);
+        const bool good = h.IsValid() && IdOf(h) == 0 && h != f.vehicle && h != f.ped && abi::DoesEntityExist(f.base, h) &&
+            abi::GetEntityModel(f.base, h) == t.model;
+        if (!good) {
+            if (!done && !swept && state != 6 && state != 7) orphans_.push_back(t);
+            CreateFailed(t.netId, done ? "another entity came back" : state >= 6 ? "the game cancelled it" : "no answer", f.now);
+            return;
+        }
+        Created(f, *c, it->second, h);
+    }
+
+    NativeHandle FindUnclaimed(const Frame& f, const Task& t) const {
+        NativeHandle around[48]{};
+        const abi::Vec3 at{t.x, t.y, t.z, 0.0f};
+        const int n = t.kind == Kind::Vehicle ? abi::EnumNearbyVehicles(f.base, at, 6.0f, around, 48) : abi::EnumNearbyPeds(f.base, at, 4.0f, around, 48);
+        for (int i = 0; i < n; ++i) {
+            const NativeHandle h = around[i];
+            if (!h.IsValid() || h == f.ped || h == f.vehicle || IdOf(h) != 0 || !abi::DoesEntityExist(f.base, h) ||
+                abi::GetEntityModel(f.base, h) != t.model || abi::IsEntityAMissionEntity(f.base, h)) continue;
+            if (t.kind == Kind::Ped && abi::IsPedAPlayer(f.base, h)) continue;
+            return h;
+        }
+        return NativeHandle{};
+    }
+
+    void Created(const Frame& f, const Registry::Copy& c, Body& b, NativeHandle h) {
+        abi::SetEntityAsMissionEntity(f.base, h, true, true);
+        const int replaced = b.replaced;
+        if (b.replacing && b.handle.IsValid()) {
+            const NativeHandle old = b.handle;
+            Unbind(b);
+            leaving_.push_back(Leaving{old, c.kind, f.now});
+        }
+        b = Body{};
+        b.replaced = replaced;
+        b.created = true;
+        Bind(c.netId, b, h);
+        if (c.kind == Kind::Vehicle) {
+            if (evict_ && c.origin != Origin::Ambient) evict_(f.base, c.model, F(c.pose.x), F(c.pose.y), F(c.pose.z), h);
+            for (int32_t s = -1; s <= 3; ++s) {
+                NativeHandle who = abi::GetPedInVehicleSeat(f.base, h, s);
+                if (who.IsValid() && who != f.ped && IdOf(who) == 0 && !abi::IsPedAPlayer(f.base, who) && !abi::IsEntityAMissionEntity(f.base, who))
+                    abi::SafeDeletePed(f.base, who);
+            }
+            WearVehicleLook(f.base, h, c.metadata);
+            RemoveTwin(f, c, h);
+        } else {
+            abi::SetBlockingOfNonTemporaryEvents(f.base, h, true);
+            abi::SetPedFleeAttributes(f.base, h, 0, false);
+            abi::SetPedCanRagdoll(f.base, h, true);
+            b.probeHealth = c.health > 0 ? c.health : 200;
+        }
+        ++created_;
+        rules_.Ready(c.netId);
+        if (c.origin != Origin::Ambient) Log("copy 0x" + Hex(c.netId) + " of " + c.owner + " created, model=0x" + Hex(c.model));
+        Trace("created", c.netId, replaced > 0 ? "replacement" : "");
+    }
+
+    /// This game may have generated the same parked car on its own. Two in one place would push each other away.
+    void RemoveTwin(const Frame& f, const Registry::Copy& c, NativeHandle keep) {
+        NativeHandle around[32]{};
+        const abi::Vec3 at{F(c.pose.x), F(c.pose.y), F(c.pose.z), 0.0f};
+        const int n = abi::EnumNearbyVehicles(f.base, at, 3.0f, around, 32);
+        for (int i = 0; i < n; ++i) {
+            const NativeHandle h = around[i];
+            if (!h.IsValid() || h == keep || h == f.vehicle || IdOf(h) != 0 || !abi::DoesEntityExist(f.base, h) ||
+                abi::GetEntityModel(f.base, h) != c.model || abi::IsEntityAMissionEntity(f.base, h) || HasOccupant(f.base, h)) continue;
+            leaving_.push_back(Leaving{h, Kind::Vehicle, f.now});
+        }
+    }
+
+    static bool HasOccupant(uintptr_t base, NativeHandle veh) {
+        for (int32_t s = -1; s <= 3; ++s) if (abi::GetPedInVehicleSeat(base, veh, s).IsValid()) return true;
+        return false;
+    }
+
+    static void DeleteNow(uintptr_t base, NativeHandle h, Kind kind, NativeHandle inside) {
+        if (!base || !h.IsValid() || h == inside || !abi::DoesEntityExist(base, h)) return;
+        if (kind == Kind::Vehicle) abi::SafeDeleteVehicle(base, h);
+        else abi::SafeDeletePed(base, h);
+    }
+
+    /// Vehicles wait until whoever is inside has been moved out. Deleting them earlier would take that person too.
+    void FinishLeaving(const Frame& f) {
+        int budget = 4;
+        for (auto it = leaving_.begin(); it != leaving_.end();) {
+            if (!it->handle.IsValid() || !abi::DoesEntityExist(f.base, it->handle)) { it = leaving_.erase(it); continue; }
+            const bool wait = it->handle == f.vehicle ||
+                (it->kind == Kind::Vehicle && f.now - it->since < 3000ULL && HasOccupant(f.base, it->handle));
+            if (wait || budget <= 0) { ++it; continue; }
+            --budget;
+            DeleteNow(f.base, it->handle, it->kind, f.vehicle);
+            it = leaving_.erase(it);
+        }
+    }
+
+    // ---- What is ours
+
+    bool Ask(const Frame& f, NativeHandle h, Kind kind, Origin origin, uint16_t flags) {
+        const Key key = KeyOf(h);
+        for (const auto& kv : asked_) if (kv.second == h) return false;
+        const auto wait = waitUntil_.find(key);
+        if (wait != waitUntil_.end() && f.now < wait->second) return false;
+        SpawnReq q;
+        q.kind = kind;
+        q.origin = origin;
+        q.flags = flags;
+        q.model = abi::GetEntityModel(f.base, h);
+        if (q.model == 0) return false;
+        const Pose p = ReadPose(f.base, h);
+        q.x = p.x; q.y = p.y; q.z = p.z;
+        q.heading = p.yaw;
+        q.health = (std::max)(1, abi::GetEntityHealth(f.base, h));
+        q.metadata = kind == Kind::Vehicle ? VehicleLook(f.base, h) : PedLook(f.base, h);
+        asked_[rules_.RequestSpawn(q)] = h;
+        waitUntil_[key] = f.now + 6000ULL;  // the answer normally arrives long before
+        return true;
+    }
+
+    void RegisterLocalVehicle(const Frame& f) {
+        if (asked_.size() > rules_.PendingRequests()) {
+            // A change of mode discarded them.
+            asked_.clear();
+            waitUntil_.clear();
+        }
+        if (!f.vehicle.IsValid() || !abi::DoesEntityExist(f.base, f.vehicle)) return;
+        for (auto it = leaving_.begin(); it != leaving_.end(); ++it) {
+            if (it->handle != f.vehicle) continue;
+            if (f.nativeSeat != -1) return;
+            leaving_.erase(it);  // it was going away, but somebody drives it now
+            break;
+        }
+        if (IdOf(f.vehicle) == 0) Ask(f, f.vehicle, Kind::Vehicle, Origin::Player, 0);
+        NativeHandle trailer{};
+        if (HandlesPeds() && f.nativeSeat == -1 && abi::GetVehicleTrailerVehicle(f.base, f.vehicle, trailer) && IdOf(trailer) == 0)
+            Ask(f, trailer, Kind::Vehicle, Origin::Player, kSpawnTrailer);
+    }
+
+    /// The server gave the wheel to somebody who sat down first.
+    void TakeTheOtherSeat(const Frame& f) {
+        if (!moveOver_) return;
+        moveOver_ = false;
+        if (!f.vehicle.IsValid() || f.nativeSeat != -1) return;
+        const int32_t seats = abi::GetVehicleMaxNumberOfPassengers(f.base, f.vehicle);
+        for (int32_t s = 0; s < seats; ++s) {
+            if (!abi::IsVehicleSeatFree(f.base, f.vehicle, s)) continue;
+            abi::TaskWarpPedIntoVehicle(f.base, f.ped, f.vehicle, s);
+            Log("the wheel belongs to somebody else: moved to seat " + std::to_string(s + 1));
+            return;
+        }
+        abi::ClearPedTasksImmediately(f.base, f.ped);  // no room: out of the vehicle
+    }
+
+    void SampleOwned(const Frame& f, Registry::Copy& c, Body& b) {
+        const bool atWheel = b.handle == f.vehicle && f.nativeSeat == -1;
+        // In between it is enough to notice that something parked starts to move.
+        if (!Registry::PoseDue(c, f.now) && abi::ElapsedMs(f.now, b.sampledMs) < 90ULL) return;
+        b.sampledMs = f.now;
+        if (b.created && b.inheritedMs == 0) b.inheritedMs = f.now;
+        const float steer = c.pose.steer;
+        c.pose = ReadPose(f.base, b.handle);
+        c.health = abi::GetEntityHealth(f.base, b.handle);
+        const bool dead = abi::IsEntityDead(f.base, b.handle);
+        if (c.kind == Kind::Vehicle) {
+            c.pose.forward = atWheel ? driving_.forward : F(-std::sin(c.pose.yaw) * c.pose.vx + std::cos(c.pose.yaw) * c.pose.vy);
+            c.pose.steer = atWheel ? driving_.steer : steer * 0.8f;
+            if (atWheel) c.stateFlags = driving_.flags;
+        }
+        if (abi::ElapsedMs(f.now, b.detailsMs) >= 400ULL) {
+            b.detailsMs = f.now;
+            if (c.kind == Kind::Vehicle) SampleVehicleDetails(f, c, b, atWheel);
+            else SamplePedDetails(f, c, b);
+        }
+        c.stateFlags = dead ? (c.stateFlags | kFlagDead) : (c.stateFlags & ~kFlagDead);
+    }
+
+    void SampleVehicleDetails(const Frame& f, Registry::Copy& c, Body& b, bool atWheel) {
+        using namespace scarlett::peers;
+        if (!atWheel) {
+            c.stateFlags = (abi::GetIsVehicleEngineRunning(f.base, b.handle) ? kVehFlagEngineOn : 0u) |
+                (abi::IsVehicleSirenOn(f.base, b.handle) ? kVehFlagSiren : 0u);
+        }
+        std::vector<Seat> seats;
+        for (int32_t s = -1; s <= 3; ++s) {
+            const uint32_t id = IdOf(abi::GetPedInVehicleSeat(f.base, b.handle, s));
+            const Registry::Copy* ped = id != 0 ? rules_.Find(id) : nullptr;
+            if (ped == nullptr || ped->kind != Kind::Ped) continue;
+            Seat seat;
+            seat.seat = static_cast<int8_t>(s + 1);
+            seat.netId = id;
+            seats.push_back(seat);
+        }
+        bool changed = seats.size() != c.seats.size();
+        for (size_t i = 0; !changed && i < seats.size(); ++i) changed = seats[i].netId != c.seats[i].netId || seats[i].seat != c.seats[i].seat;
+        c.seats = std::move(seats);
+        scarlett::backend::VehicleVisualDamageState now{};
+        if (backend_ != nullptr && backend_->SampleVehicleVisualDamage(b.handle, now)) {
+            const VehicleDamage d = FromGame(now);
+            changed = changed || !c.hasDamage || std::abs(d.engine - c.damage.engine) > 35 || std::abs(d.body - c.damage.body) > 35 ||
+                d.tyres != c.damage.tyres || d.doors != c.damage.doors || d.windows != c.damage.windows;
+            c.damage = d;
+            c.hasDamage = true;
+            b.damage = now;
+        }
+        c.detailsChanged = c.detailsChanged || changed;
+        NativeHandle trailer{};
+        if (abi::GetVehicleTrailerVehicle(f.base, b.handle, trailer)) {
+            Registry::Copy* t = rules_.Find(IdOf(trailer));
+            if (t != nullptr && rules_.Mine(*t)) t->linked = c.netId;
+        }
+        if (c.linked != 0) {
+            const auto truck = bodies_.find(c.linked);
+            NativeHandle pulled{};
+            if (truck == bodies_.end() || !truck->second.handle.IsValid() ||
+                !abi::GetVehicleTrailerVehicle(f.base, truck->second.handle, pulled) || pulled != b.handle) c.linked = 0;
+        }
+    }
+
+    void SamplePedDetails(const Frame& f, Registry::Copy& c, Body& b) {
+        const bool walking = !abi::IsPedInAnyVehicle(f.base, b.handle);
+        c.scenario = walking && abi::IsPedActiveInScenario(f.base, b.handle, false) ? abi::GetPedScenarioType(f.base, b.handle) : 0u;
+        const bool cop = abi::GetPedRelationshipGroupHash(f.base, b.handle) == abi::JoaatLower("COP");
+        c.stateFlags = (cop ? kFlagCop : 0u) | (walking && abi::IsPedFleeing(f.base, b.handle) ? kFlagFleeing : 0u);
+    }
+
+    /// There is no verified way to make an NPC go on driving, so inherited traffic is removed when nobody here is looking.
+    void RetireInherited(const Frame& f) {
+        if (abi::ElapsedMs(f.now, lastRetireMs_) < 1000ULL) return;
+        lastRetireMs_ = f.now;
+        for (const auto& kv : rules_.Copies()) {
+            const Registry::Copy& c = kv.second;
+            const auto it = bodies_.find(kv.first);
+            if (it == bodies_.end() || c.origin != Origin::Ambient || !rules_.Mine(c)) continue;
+            Body& b = it->second;
+            const bool idle = c.kind == Kind::Vehicle && c.seats.empty();
+            if (!b.created || idle || b.inheritedMs == 0 || f.now - b.inheritedMs < 8000ULL || b.handle == f.vehicle) continue;
+            const bool seated = c.kind == Kind::Ped && abi::IsPedInAnyVehicle(f.base, b.handle);
+            if (seated || Seen(f, c.pose, 60.0f)) continue;
+            const uint32_t id = kv.first;
+            std::vector<uint32_t> group{id};
+            for (const Seat& s : c.seats) group.push_back(s.netId);
+            for (uint32_t member : group) {
+                const auto m = bodies_.find(member);
+                const Registry::Copy* mc = rules_.Find(member);
+                if (m == bodies_.end() || mc == nullptr) continue;
+                leaving_.push_back(Leaving{m->second.handle, mc->kind, f.now - 3000ULL});
+                byHandle_.erase(KeyOf(m->second.handle));
+                bodies_.erase(m);
+                rules_.Report(member, StateKind::Gone);
+            }
+            Trace("retired", id, "inherited traffic");
+            return;  // the list changed
+        }
+    }
+
+    static bool Seen(const Frame& f, const Pose& p, float closeMeters) {
+        const float d = std::hypot(F(p.x) - f.pos.x, F(p.y) - f.pos.y);
+        if (d < 15.0f) return true;
+        float sx = 0.0f, sy = 0.0f;
+        return d < closeMeters && abi::GetScreenCoordFromWorldCoord(f.base, F(p.x), F(p.y), F(p.z) + 0.8f, sx, sy) &&
+            sx > -0.05f && sx < 1.05f && sy > -0.05f && sy < 1.05f;
+    }
+
+    // ---- Copies
+
+    /// Without news nobody knows whether it keeps moving, so it waits where it was seen.
+    static Pose Still(Pose p) {
+        p.vx = p.vy = p.vz = 0.0f;
+        p.forward = 0.0f;
+        return p;
+    }
+
+    void MoveVehicle(const Frame& f, Registry::Copy& c, Body& b) {
+        b.inheritedMs = 0;
+        const bool inside = b.handle == f.vehicle;
+        if (inside && f.nativeSeat == -1) { b.watch.Reset(); return; }  // the server is about to hand it over, or to say no
+        Pose p;
+        if (!c.playback.At(f.now, p)) p = Still(c.pose);
+        ApplyVehicleState(f.base, b, c.stateFlags, p.steer, c.origin == Origin::Ambient, f.now);
+        if (b.attachedTo != 0 || f.now < b.handsOffUntilMs) { b.watch.Reset(); return; }
+        if (!inside && !p.Moving() && abi::GetVehiclePedIsEntering(f.base, f.ped) == b.handle) return;
+        float error = 0.0f;
+        const Moved result = DriveCopy(f.base, b, p, f.now, error);
+        if (result == Moved::Snapped) {
+            ++snaps_;
+            if (abi::ElapsedMs(f.now, b.lastSnapLogMs) >= 1000ULL) {
+                b.lastSnapLogMs = f.now;
+                char t[96];
+                std::snprintf(t, sizeof(t), "err=%.1f speed=%.1f delay=%.0f", error, p.Speed(), c.playback.DelayMs());
+                Trace("snap", c.netId, t);
+            }
+        } else if (result == Moved::Ignores && b.replaced < 2 && !b.replacing && !inside) {
+            b.replacing = true;
+            ++b.replaced;
+            ++replaced_;
+            Log("copy 0x" + Hex(c.netId) + " does not obey its speed: creating another one");
+            Trace("ignores", c.netId, "");
+        }
+        // Pushing an empty parked vehicle: ask for it, or it would be a wall.
+        if (!p.Moving() && error > 0.4f && c.seats.empty() && f.vehicle.IsValid() && !inside && f.nativeSeat == -1 &&
+            abi::ElapsedMs(f.now, b.lastPushMs) >= 2000ULL && std::hypot(F(p.x) - f.pos.x, F(p.y) - f.pos.y) < 8.0f) {
+            b.lastPushMs = f.now;
+            b.handsOffUntilMs = f.now + 700ULL;
+            rules_.Claim(c.netId, ClaimReason::Interaction);
+        }
+    }
+
+    void MovePed(const Frame& f, Registry::Copy& c, Body& b) {
+        b.inheritedMs = 0;
+        if (b.seatedIn != 0) {
+            const auto veh = bodies_.find(b.seatedIn);
+            if (veh != bodies_.end() && veh->second.handle.IsValid() && abi::IsPedInAnyVehicle(f.base, b.handle)) {
+                if (((c.stateFlags & kFlagDead) != 0 || c.health <= 0) && !b.dead) { abi::SetEntityHealth(f.base, b.handle, 0); b.dead = true; }
+                return;
+            }
+            b.seatedIn = 0;
+        }
+        Pose p;
+        if (!c.playback.At(f.now, p)) p = Still(c.pose);
+        WalkCopy(f.base, b, c, p, f.ped, f.now);
+    }
+
+    void SeatPeds(const Frame& f) {
+        std::set<uint32_t> seated;
+        for (const auto& kv : rules_.Copies()) {
+            const Registry::Copy& v = kv.second;
+            const auto vb = bodies_.find(kv.first);
+            if (v.kind != Kind::Vehicle || rules_.Mine(v) || vb == bodies_.end() || !vb->second.handle.IsValid()) continue;
+            for (const Seat& s : v.seats) {
+                const auto pb = bodies_.find(s.netId);
+                if (pb == bodies_.end() || !pb->second.handle.IsValid() || s.seat < 0 || s.seat > 7) continue;
+                seated.insert(s.netId);
+                Body& p = pb->second;
+                const int32_t seat = s.seat - 1;
+                if (abi::GetPedInVehicleSeat(f.base, vb->second.handle, seat) == p.handle) { p.seatedIn = kv.first; continue; }
+                if (f.now < p.seatMs || !abi::IsVehicleSeatFree(f.base, vb->second.handle, seat)) continue;
+                p.seatMs = f.now + 1000ULL;
+                abi::SetPedIntoVehicle(f.base, p.handle, vb->second.handle, seat);
+                p.seatedIn = kv.first;
+            }
+        }
+        for (auto& kv : bodies_) {
+            Body& b = kv.second;
+            if (b.seatedIn == 0 || seated.count(kv.first) != 0) continue;
+            b.seatedIn = 0;
+            b.placed = false;
+            if (abi::DoesEntityExist(f.base, b.handle)) abi::ClearPedTasksImmediately(f.base, b.handle);
+        }
+    }
+
+    void AttachTrailers(const Frame& f) {
+        for (const auto& kv : rules_.Copies()) {
+            const Registry::Copy& c = kv.second;
+            const auto own = bodies_.find(kv.first);
+            if (c.kind != Kind::Vehicle || rules_.Mine(c) || own == bodies_.end() || !own->second.handle.IsValid()) continue;
+            if (c.linked == 0) { own->second.attachedTo = 0; continue; }
+            const auto truck = bodies_.find(c.linked);
+            if (truck == bodies_.end() || !truck->second.handle.IsValid()) { own->second.attachedTo = 0; continue; }
+            NativeHandle pulled{};
+            if (abi::GetVehicleTrailerVehicle(f.base, truck->second.handle, pulled) && pulled == own->second.handle) {
+                own->second.attachedTo = c.linked;
+                continue;
+            }
+            own->second.attachedTo = 0;
+            const abi::Vec3 a = abi::GetEntityCoords(f.base, truck->second.handle, true), t = abi::GetEntityCoords(f.base, own->second.handle, true);
+            if (f.now < own->second.seatMs || std::hypot(a.x - t.x, a.y - t.y) > 20.0f) continue;
+            own->second.seatMs = f.now + 1500ULL;
+            abi::AttachVehicleToTrailer(f.base, truck->second.handle, own->second.handle, 0.0f);
+        }
+    }
+
+    // ---- Damage
+
+    void ApplyDamage(const Frame& f) {
+        for (const auto& kv : rules_.Copies()) {
+            const Registry::Copy& c = kv.second;
+            const auto it = bodies_.find(kv.first);
+            if (c.kind != Kind::Vehicle || !c.hasDamage || rules_.Mine(c) || backend_ == nullptr || it == bodies_.end()) continue;
+            Body& b = it->second;
+            if (!b.handle.IsValid() || f.now < b.holdDamageUntilMs) continue;
+            const auto target = ToGame(c.damage);
+            if (std::abs(target.engHp - b.damage.engHp) <= 25 && std::abs(target.bodyHp - b.damage.bodyHp) <= 25 &&
+                target.tyreMask == b.damage.tyreMask && target.doorMask == b.damage.doorMask && target.winMask == b.damage.winMask) continue;
+            backend_->ApplyVehicleVisualDamageIncremental(b.handle, target, b.damage);
+            b.probeEngine = abi::GetVehicleEngineHealth(f.base, b.handle);
+            b.probeBody = abi::GetVehicleBodyHealth(f.base, b.handle);
+            b.probeTyres = ReadBurstTyres(f.base, b.handle);
+        }
+    }
+
+    /// What we do to a copy is a request. Its owner applies it and the result comes back in the next poses.
+    void SendHits(const Frame& f) {
+        for (const auto& kv : rules_.Copies()) {
+            const Registry::Copy& c = kv.second;
+            const auto it = bodies_.find(kv.first);
+            if (rules_.Mine(c) || it == bodies_.end() || !it->second.handle.IsValid() || it->second.replacing) continue;
+            Body& b = it->second;
+            if (std::hypot(F(c.pose.x) - f.pos.x, F(c.pose.y) - f.pos.y) > 200.0f) continue;
+            const bool broken = c.health > 0 && (c.stateFlags & kFlagDead) == 0 && b.handle != f.vehicle && abi::IsEntityDead(f.base, b.handle);
+            if (!broken) b.brokenSinceMs = 0;
+            else if (b.brokenSinceMs == 0) b.brokenSinceMs = f.now;
+            else if (f.now - b.brokenSinceMs > 3000ULL) {
+                // Its owner still has it in one piece, so the hits did not count.
+                b.replacing = true;
+                ++replaced_;
+                Trace("rebuild", c.netId, "");
+                continue;
+            }
+            const bool ours = abi::HasEntityBeenDamagedByEntity(f.base, b.handle, f.ped, true, true) ||
+                (f.vehicle.IsValid() && abi::HasEntityBeenDamagedByEntity(f.base, b.handle, f.vehicle, true, true));
+            if (c.kind == Kind::Ped) {
+                const int32_t health = abi::GetEntityHealth(f.base, b.handle);
+                if (ours && !b.dead) {
+                    abi::ClearEntityLastDamageEntity(f.base, b.handle);
+                    Hit(f, c, DamageKind::Health, (std::max)(10, b.probeHealth - (std::max)(0, health)), 0);
+                }
+                b.probeHealth = (std::max)(0, health);
+                continue;
+            }
+            const float engine = abi::GetVehicleEngineHealth(f.base, b.handle), body = abi::GetVehicleBodyHealth(f.base, b.handle);
+            const uint8_t tyres = ReadBurstTyres(f.base, b.handle);
+            const uint8_t burst = static_cast<uint8_t>(tyres & ~b.probeTyres);
+            const float engineLost = b.probeEngine - engine, bodyLost = b.probeBody - body;
+            if (ours && (engineLost > 20.0f || bodyLost > 20.0f || burst != 0)) {
+                abi::ClearEntityLastDamageEntity(f.base, b.handle);
+                if (engineLost > 20.0f) Hit(f, c, DamageKind::Engine, static_cast<int32_t>(engineLost), 0);
+                if (bodyLost > 20.0f) Hit(f, c, DamageKind::Body, static_cast<int32_t>(bodyLost), 0);
+                for (uint8_t w = 0; w < 8; ++w) if ((burst & (1u << w)) != 0) Hit(f, c, DamageKind::Tyre, 100, w);
+                // If the server or the owner refuses it, the next details put the copy back as it was.
+                if (backend_ != nullptr) backend_->SampleVehicleVisualDamage(b.handle, b.damage);
+                b.holdDamageUntilMs = f.now + 1200ULL;
+            }
+            b.probeEngine = engine;
+            b.probeBody = body;
+            b.probeTyres = tyres;
+        }
+    }
+
+    void Hit(const Frame& f, const Registry::Copy& c, DamageKind kind, int32_t amount, uint8_t component) {
+        Damage d;
+        d.netId = c.netId;
+        d.weapon = f.weapon;
+        d.kind = kind;
+        d.amount = static_cast<uint16_t>((std::min)(2000, amount));
+        d.component = component;
+        rules_.SendDamage(d);
+        ++hitsSent_;
+    }
+
+    void TakeHits(const Frame& f) {
+        for (const Damage& d : rules_.TakeHits()) {
+            const auto it = bodies_.find(d.netId);
+            const Registry::Copy* c = rules_.Find(d.netId);
+            if (it == bodies_.end() || c == nullptr || !it->second.handle.IsValid()) continue;
+            const NativeHandle h = it->second.handle;
+            ++hitsTaken_;
+            switch (d.kind) {
+                case DamageKind::Health:
+                    if (c->kind == Kind::Ped) abi::ApplyDamageToPed(f.base, h, d.amount, NativeHandle{}, d.weapon);
+                    else abi::SetEntityHealth(f.base, h, (std::max)(0, abi::GetEntityHealth(f.base, h) - d.amount));
+                    break;
+                case DamageKind::Body: abi::SetVehicleBodyHealth(f.base, h, abi::GetVehicleBodyHealth(f.base, h) - d.amount); break;
+                case DamageKind::Engine: abi::SetVehicleEngineHealth(f.base, h, abi::GetVehicleEngineHealth(f.base, h) - d.amount); break;
+                case DamageKind::Tyre: if (d.component < 8) abi::SetVehicleTyreBurst(f.base, h, d.component, true, 1000.0f); break;
+                case DamageKind::Window: if (d.component < 8) abi::SmashVehicleWindow(f.base, h, d.component); break;
+            }
+            it->second.detailsMs = 0;
+        }
+    }
+
+    // ---- Traffic that this game generates
+
+    struct Seen_ { NativeHandle h{}; float meters = 0.0f; };
+
+    void ScanTraffic(const Frame& f, const std::vector<NativeHandle>& foreign) {
+        std::set<Key> skip;
+        for (const NativeHandle& h : foreign) skip.insert(KeyOf(h));
+        for (const Leaving& l : leaving_) skip.insert(KeyOf(l.handle));
+        for (const auto& kv : asked_) skip.insert(KeyOf(kv.second));
+        for (auto it = waitUntil_.begin(); it != waitUntil_.end();) it = f.now >= it->second ? waitUntil_.erase(it) : std::next(it);
+
+        const std::vector<Seen_> around = Nearby(f, Kind::Vehicle, kRegisterMeters);
+        std::set<Key> pulled;
+        for (const Seen_& s : around) {
+            NativeHandle trailer{};
+            if (abi::GetVehicleTrailerVehicle(f.base, s.h, trailer)) pulled.insert(KeyOf(trailer));
+        }
+        size_t vehicles = 0, peds = 0;
+        for (const auto& kv : rules_.Copies()) {
+            if (kv.second.origin != Origin::Ambient || !rules_.Mine(kv.second)) continue;
+            ++(kv.second.kind == Kind::Vehicle ? vehicles : peds);
+        }
+        std::set<Key> stillThere;
+        int asks = 4;
+        for (const Seen_& s : around) {
+            if (s.h == f.vehicle || skip.count(KeyOf(s.h)) != 0) continue;
+            const uint32_t id = IdOf(s.h);
+            if (id != 0) {
+                const Registry::Copy* c = rules_.Find(id);
+                if (c != nullptr && rules_.Mine(*c) && c->origin == Origin::Ambient) asks -= RegisterOccupants(f, s.h, skip, peds, asks);
+                continue;
+            }
+            const abi::Vec3 at = abi::GetEntityCoords(f.base, s.h, true);
+            LocalSeen seen;
+            const bool trailer = pulled.count(KeyOf(s.h)) != 0;
+            seen.busy = PlayerInside(f, s.h, skip) || abi::IsEntityAMissionEntity(f.base, s.h) || (trailer && !HandlesPeds());
+            seen.ownCell = rules_.OwnsCellAt(at.x, at.y);
+            seen.meters = s.meters;
+            const LocalUse use = DecideLocal(rules_.ShareAmbient(), seen, kRegisterMeters, kRemoveMeters);
+            if (use == LocalUse::Register && asks > 0 && vehicles < kMaxOwnTraffic && !abi::IsEntityDead(f.base, s.h)) {
+                if (Ask(f, s.h, Kind::Vehicle, Origin::Ambient, trailer ? kSpawnTrailer : static_cast<uint16_t>(0))) { ++vehicles; --asks; }
+            } else if (use == LocalUse::Remove) {
+                stillThere.insert(KeyOf(s.h));
+                MakeRoom(f, s, Kind::Vehicle, at);
+            }
+        }
+        if (HandlesPeds()) {
+            for (const Seen_& s : Nearby(f, Kind::Ped, kRegisterPedMeters)) {
+                if (s.h == f.ped || IdOf(s.h) != 0 || skip.count(KeyOf(s.h)) != 0 || abi::IsPedAPlayer(f.base, s.h) ||
+                    abi::IsPedInAnyVehicle(f.base, s.h)) continue;
+                const abi::Vec3 at = abi::GetEntityCoords(f.base, s.h, false);
+                LocalSeen seen;
+                seen.busy = abi::IsEntityAMissionEntity(f.base, s.h) || !SharedPedModel(f, s.h);
+                seen.ownCell = rules_.OwnsCellAt(at.x, at.y);
+                seen.meters = s.meters;
+                const LocalUse use = DecideLocal(rules_.ShareAmbient(), seen, kRegisterPedMeters, kRegisterPedMeters);
+                if (use == LocalUse::Register && asks > 0 && peds < kMaxOwnPeds && !abi::IsPedDeadOrDying(f.base, s.h)) {
+                    if (Ask(f, s.h, Kind::Ped, Origin::Ambient, 0)) { ++peds; --asks; }
+                } else if (use == LocalUse::Remove) {
+                    stillThere.insert(KeyOf(s.h));
+                    MakeRoom(f, s, Kind::Ped, at);
+                }
+            }
+        }
+        for (auto it = toClear_.begin(); it != toClear_.end();) it = stillThere.count(it->first) == 0 ? toClear_.erase(it) : std::next(it);
+    }
+
+    std::vector<Seen_> Nearby(const Frame& f, Kind kind, double meters) const {
+        NativeHandle raw[96]{};
+        const int n = kind == Kind::Vehicle ? abi::EnumNearbyVehicles(f.base, f.pos, F(meters), raw, 96)
+                                            : abi::EnumNearbyPeds(f.base, f.pos, F(meters), raw, 96);
+        std::vector<Seen_> out;
+        for (int i = 0; i < n; ++i) {
+            if (!raw[i].IsValid() || !abi::DoesEntityExist(f.base, raw[i])) continue;
+            const abi::Vec3 at = abi::GetEntityCoords(f.base, raw[i], true);
+            out.push_back(Seen_{raw[i], std::hypot(at.x - f.pos.x, at.y - f.pos.y)});
+        }
+        std::sort(out.begin(), out.end(), [](const Seen_& a, const Seen_& b) { return a.meters < b.meters; });
+        return out;
+    }
+
+    bool SharedPedModel(const Frame& f, NativeHandle ped) const {
+        const uint64_t m = abi::GetEntityModel(f.base, ped);
+        // The protagonists are never part of the population.
+        return m != 0 && m != 0xFBF1DAE41545B75DULL && m != 0xCBBE9E407F67D2CCULL && abi::IsModelAPed64(f.base, m);
+    }
+
+    bool PlayerInside(const Frame& f, NativeHandle veh, const std::set<Key>& skip) const {
+        for (int32_t s = -1; s <= 3; ++s) {
+            const NativeHandle who = abi::GetPedInVehicleSeat(f.base, veh, s);
+            if (who.IsValid() && (who == f.ped || skip.count(KeyOf(who)) != 0 || abi::IsPedAPlayer(f.base, who))) return true;
+        }
+        return false;
+    }
+
+    int RegisterOccupants(const Frame& f, NativeHandle veh, const std::set<Key>& skip, size_t& peds, int left) {
+        int used = 0;
+        for (int32_t s = -1; s <= 3 && used < left && peds < kMaxOwnPeds; ++s) {
+            const NativeHandle who = abi::GetPedInVehicleSeat(f.base, veh, s);
+            if (!who.IsValid() || who == f.ped || IdOf(who) != 0 || skip.count(KeyOf(who)) != 0 || abi::IsPedAPlayer(f.base, who) ||
+                !SharedPedModel(f, who)) continue;
+            if (Ask(f, who, Kind::Ped, Origin::Ambient, kSpawnSeated)) { ++used; ++peds; }
+        }
+        return used;
+    }
+
+    /// Removes something local from a cell that belongs to another player. In view, it waits a moment for the player to look away.
+    void MakeRoom(const Frame& f, const Seen_& s, Kind kind, const abi::Vec3& at) {
+        const ULONGLONG since = toClear_.emplace(KeyOf(s.h), f.now).first->second;
+        Pose p;
+        p.x = at.x; p.y = at.y; p.z = at.z;
+        if (leaving_.size() >= 16 || (Seen(f, p, 90.0f) && f.now - since < 4000ULL)) return;
+        if (kind == Kind::Vehicle) {
+            for (int32_t seat = -1; seat <= 3; ++seat) {
+                NativeHandle who = abi::GetPedInVehicleSeat(f.base, s.h, seat);
+                if (who.IsValid()) abi::SafeDeletePed(f.base, who);
+            }
+        }
+        leaving_.push_back(Leaving{s.h, kind, f.now});
+        ++cleared_;
+    }
+
+    void Summary(ULONGLONG now) {
+        if (abi::ElapsedMs(now, lastSummaryMs_) < 10000ULL) return;
+        lastSummaryMs_ = now;
+        int mineV = 0, mineP = 0, copyV = 0, copyP = 0, waiting = 0;
+        for (const auto& kv : rules_.Copies()) {
+            const bool mine = rules_.Mine(kv.second), veh = kv.second.kind == Kind::Vehicle;
+            ++(mine ? (veh ? mineV : mineP) : (veh ? copyV : copyP));
+            const auto it = bodies_.find(kv.first);
+            if (it == bodies_.end() || !it->second.handle.IsValid()) ++waiting;
+        }
+        char t[320];
+        std::snprintf(t, sizeof(t),
+            "mode=%d gen=%u mine=%dv/%dp copies=%dv/%dp waiting=%d created=%u failed=%u replaced=%u snaps=%u refused=%u hits=%u/%u cleared=%u cells=%zu company=%d",
+            static_cast<int>(rules_.CurrentMode()), rules_.Generation(), mineV, mineP, copyV, copyP, waiting, created_, failed_, replaced_, snaps_,
+            refused_, hitsSent_, hitsTaken_, cleared_, rules_.OwnCells().size(), rules_.ShareAmbient() ? 1 : 0);
+        Log(t);
+    }
+
+    mutable std::mutex mu_;
+    std::mutex netMu_;
+    std::vector<In> inbox_;
+    std::vector<Registry::Out> outbox_;
+    std::atomic<Mode> mode_{Mode::Off};
+    std::atomic<bool> othersCell_{false}, busy_{false}, wants_{false};
+
+    Registry rules_;
+    std::map<uint32_t, Body> bodies_;
+    std::map<Key, uint32_t> byHandle_;
+    std::map<uint32_t, NativeHandle> asked_;
+    std::map<Key, ULONGLONG> waitUntil_, toClear_;
+    std::vector<Leaving> leaving_;
+    std::vector<Task> orphans_;
+    Task task_;
+    Driving driving_;
+    bool moveOver_ = false;
+    NativeHandle refusedCar_{};
+    abi::Vec3 lastPos_{};
+    scarlett::backend::IGameBackend* backend_ = nullptr;
+    EvictFn evict_;
+    ForgetFn forget_;
+    std::vector<std::string> logs_;
+    ULONGLONG lastSeatsMs_ = 0, lastScanMs_ = 0, lastRetireMs_ = 0, lastSummaryMs_ = 0;
+    uint32_t created_ = 0, failed_ = 0, replaced_ = 0, snaps_ = 0, refused_ = 0, hitsSent_ = 0, hitsTaken_ = 0, cleared_ = 0;
+};
+
+}  // namespace scarlett::ent

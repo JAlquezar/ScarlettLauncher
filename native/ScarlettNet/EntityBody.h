@@ -1,0 +1,254 @@
+// SPDX-License-Identifier: Apache-2.0
+// How a copy of a registered entity is moved and dressed inside the game.
+#pragma once
+
+#include "EntityRules.h"
+#include "GameAbi.h"
+#include "GameBackend.h"
+#include "RemotePeerTypes.h"
+#include "SyncTraceLog.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
+#include <string>
+#include <vector>
+
+namespace scarlett::ent {
+
+using NativeHandle = scarlett::abi::NativeHandle;
+namespace abi = scarlett::abi;
+
+constexpr uint32_t kFlagDead = 1u << 16;
+constexpr uint32_t kFlagCop = 1u << 17;
+constexpr uint32_t kFlagFleeing = 1u << 19;
+
+constexpr float kDegrees = 57.2957795f;
+inline float Radians(double degrees) { return static_cast<float>(degrees) / kDegrees; }
+inline float F(double v) { return static_cast<float>(v); }
+inline float Limit(float v, float limit) { return (std::max)(-limit, (std::min)(limit, v)); }
+
+/// What this game holds for one registered entity.
+struct Body {
+    NativeHandle handle{};
+    bool created = false;       // made by us, so it is ours to delete
+    bool replacing = false;     // a new one is on its way because this one does not obey
+    int replaced = 0;
+    CreateRetry retry;
+    ULONGLONG modelAskedMs = 0;
+    MotionWatch watch;
+    bool placed = false;
+    ULONGLONG inheritedMs = 0, handsOffUntilMs = 0, lastPushMs = 0, lastSnapLogMs = 0;
+    ULONGLONG sampledMs = 0, detailsMs = 0;
+    // Vehicles
+    bool stateApplied = false;
+    uint32_t appliedFlags = 0;
+    ULONGLONG stateMs = 0;
+    float steer = 0.0f;
+    scarlett::backend::VehicleVisualDamageState damage{};
+    ULONGLONG holdDamageUntilMs = 0;
+    float probeEngine = 1000.0f, probeBody = 1000.0f;
+    uint8_t probeTyres = 0;
+    uint32_t attachedTo = 0;
+    // Pedestrians
+    int32_t probeHealth = 200;
+    ULONGLONG brokenSinceMs = 0;  // destroyed here but fine for its owner
+    bool dead = false, fleeing = false, dressed = false;
+    int dressTries = 0;
+    uint32_t scenario = 0, seatedIn = 0;
+    ULONGLONG gaitMs = 0, seatMs = 0, dressMs = 0;
+};
+
+inline Bytes VehicleLook(uintptr_t base, NativeHandle veh) {
+    uint32_t items[200]{};
+    size_t count = 0;
+    uint32_t preset = 0;
+    abi::ReadVehicleCustomItemsSeh(base, veh, items, 200, count);
+    abi::ReadVehiclePresetSeh(base, veh, preset);
+    detail::Writer w;
+    w.U32(preset);
+    for (size_t i = 0; i < count; ++i) w.U32(items[i]);
+    return std::move(w.b);
+}
+
+inline void WearVehicleLook(uintptr_t base, NativeHandle veh, const Bytes& look) {
+    if (look.size() < 4 || look.size() % 4 != 0) return;
+    detail::Reader r(look.data(), look.size());
+    const uint32_t preset = r.U32();
+    std::vector<uint32_t> items;
+    for (size_t i = 4; i < look.size(); i += 4) items.push_back(r.U32());
+    if (!items.empty()) abi::SyncVehicleCustomItems(base, veh, items.data(), items.size());
+    else if (preset != 0) abi::ApplyVehiclePreset(base, veh, preset);
+}
+
+inline Bytes PedLook(uintptr_t base, NativeHandle ped) {
+    std::vector<uint64_t> items;
+    detail::Writer w;
+    if (abi::IsPedHuman(base, ped) && abi::CapturePedOutfitItems(base, ped, items) && items.size() * 8 <= kMaxMetadata)
+        for (uint64_t i : items) w.U64(i);
+    return std::move(w.b);
+}
+
+inline bool WearPedLook(uintptr_t base, NativeHandle ped, const Bytes& look) {
+    if (look.empty() || look.size() % 8 != 0) return true;
+    detail::Reader r(look.data(), look.size());
+    std::vector<uint64_t> items;
+    for (size_t i = 0; i < look.size(); i += 8) items.push_back(r.U64());
+    return abi::ApplyPedOutfitItems(base, ped, items);
+}
+
+inline Pose ReadPose(uintptr_t base, NativeHandle h) {
+    const abi::Vec3 at = abi::GetEntityCoords(base, h, true);
+    const abi::Vec3 v = abi::GetEntityVelocity(base, h);
+    const abi::Vec3 r = abi::GetEntityRotation(base, h, 2);
+    Pose p;
+    p.x = at.x; p.y = at.y; p.z = at.z;
+    p.yaw = abi::GetEntityHeading(base, h);
+    p.pitch = r.x * kDegrees; p.roll = r.y * kDegrees;
+    p.vx = v.x; p.vy = v.y; p.vz = v.z;
+    return p;
+}
+
+inline uint8_t ReadBurstTyres(uintptr_t base, NativeHandle veh) {
+    uint8_t mask = 0;
+    for (int32_t w = 0; w < 8; ++w) if (abi::IsVehicleTyreBurst(base, veh, w, false)) mask = static_cast<uint8_t>(mask | (1u << w));
+    return mask;
+}
+
+inline void ApplyVehicleState(uintptr_t base, Body& b, uint32_t flags, float steer, bool ambient, ULONGLONG now) {
+    using namespace scarlett::peers;
+    // With the engine on, the physics of a car with an NPC at the wheel fights the speed that arrives.
+    if (ambient) flags &= ~kVehFlagEngineOn;
+    const bool all = !b.stateApplied || abi::ElapsedMs(now, b.stateMs) >= 2000ULL;
+    const uint32_t changed = all ? ~0u : (flags ^ b.appliedFlags);
+    if (changed != 0) {
+        if (changed & kVehFlagEngineOn) abi::SetVehicleEngineOn(base, b.handle, (flags & kVehFlagEngineOn) != 0, true, false);
+        if (changed & kVehFlagHeadlights) abi::SetVehicleLights(base, b.handle, (flags & kVehFlagHeadlights) != 0 ? 2 : 0);
+        if (changed & kVehFlagHighbeams) abi::SetVehicleFullbeam(base, b.handle, (flags & kVehFlagHighbeams) != 0);
+        if (changed & kVehFlagHandbrake) abi::SetVehicleHandbrake(base, b.handle, (flags & kVehFlagHandbrake) != 0);
+        if (changed & kVehFlagSiren) {
+            abi::SetVehicleSiren(base, b.handle, (flags & kVehFlagSiren) != 0);
+            if ((flags & kVehFlagSiren) != 0) abi::ApplyVehicleSirenParts(base, b.handle);
+        }
+        b.appliedFlags = flags;
+        b.stateApplied = true;
+        if (all) b.stateMs = now;
+    }
+    if ((flags & kVehFlagBrake) != 0 || (changed & kVehFlagBrake) != 0)
+        abi::SetVehicleBrakeLights(base, b.handle, (flags & kVehFlagBrake) != 0);
+    b.steer += (steer - b.steer) * 0.25f;
+    abi::SetVehicleSteerBias(base, b.handle, b.steer);
+}
+
+enum class Moved { Fine, Snapped, Ignores };
+
+/// Pushes a vehicle copy towards its pose with speed, so its own wheels and suspension keep working.
+inline Moved DriveCopy(uintptr_t base, Body& b, const Pose& p, ULONGLONG now, float& outError) {
+    const abi::Vec3 at = abi::GetEntityCoords(base, b.handle, true);
+    const abi::Vec3 rot = abi::GetEntityRotation(base, b.handle, 2);
+    const float ex = F(p.x) - at.x, ey = F(p.y) - at.y, ez = F(p.z) - at.z;
+    const float error = std::sqrt(ex * ex + ey * ey + ez * ez);
+    const float speed = F(p.Speed());
+    const float dPitch = F(WrapPi(Radians(p.pitch) - rot.x));
+    const float dRoll = F(WrapPi(Radians(p.roll) - rot.y));
+    const float yawNow = abi::GetEntityHeading(base, b.handle);
+    const float dYaw = F(WrapPi(p.yaw - yawNow));
+    outError = error;
+
+    if (!b.placed || error >= F(SnapMeters(speed))) {
+        const bool first = !b.placed;
+        abi::SetEntityCoordsNoOffset(base, b.handle, F(p.x), F(p.y), F(p.z) + (speed > 2.0f ? 0.05f : 0.15f));
+        abi::SetEntityRotation(base, b.handle, Radians(p.pitch), Radians(p.roll), F(p.yaw), 2);
+        abi::SetEntityVelocity(base, b.handle, F(p.vx), F(p.vy), F(p.vz));
+        b.placed = true;
+        b.watch.Reset();
+        return first ? Moved::Fine : Moved::Snapped;
+    }
+    if (speed <= 0.3f && error <= 0.35f) {
+        // Parked: leave it alone so that it rests on its wheels.
+        if (std::fabs(dYaw) > 0.05f) abi::SetEntityAngularVelocity(base, b.handle, 0.0f, 0.0f, Limit(dYaw * 4.0f, 2.0f));
+        b.watch.Reset();
+        return Moved::Fine;
+    }
+    const float limit = F(PullLimit(speed));
+    const float vx = F(p.vx) + Limit(ex * 3.0f, limit);
+    const float vy = F(p.vy) + Limit(ey * 3.0f, limit);
+    const float vz = F(p.vz) + Limit(ez * 3.0f, limit * 0.5f);
+    if (std::fabs(p.forward) > 0.25f) abi::SetVehicleForwardSpeed(base, b.handle, p.forward, false);
+    abi::SetEntityVelocity(base, b.handle, vx, vy, vz);
+    if ((std::max)(std::fabs(dPitch), (std::max)(std::fabs(dRoll), std::fabs(dYaw))) < 0.65f) {
+        const float c = std::cos(yawNow), s = std::sin(yawNow);
+        abi::SetEntityAngularVelocity(base, b.handle, Limit((dPitch * c - dRoll * s) * 8.0f, 6.0f),
+            Limit((dPitch * s + dRoll * c) * 8.0f, 6.0f), Limit(dYaw * 8.0f, 6.0f));
+    } else {
+        abi::SetEntityRotation(base, b.handle, Radians(p.pitch), Radians(p.roll), F(p.yaw), 2);
+    }
+    return b.watch.Ignores(at.x, at.y, at.z, vx, vy, vz, now) ? Moved::Ignores : Moved::Fine;
+}
+
+/// Pedestrians walk with their own animations towards where their owner sees them.
+inline void WalkCopy(uintptr_t base, Body& b, const Registry::Copy& c, const Pose& p, NativeHandle localPed, ULONGLONG now) {
+    if ((c.stateFlags & kFlagDead) != 0 || c.health <= 0) {
+        if (!b.dead) { abi::SetEntityHealth(base, b.handle, 0); b.dead = true; }
+        return;
+    }
+    if (!b.dressed && now >= b.dressMs) {
+        b.dressMs = now + 500ULL;
+        b.dressed = WearPedLook(base, b.handle, c.metadata) || ++b.dressTries >= 3;
+    }
+    if ((c.stateFlags & kFlagFleeing) != 0) {
+        if (!b.fleeing && localPed.IsValid()) abi::TaskFleePed(base, b.handle, localPed, 0, 0);
+        b.fleeing = true;
+        return;
+    }
+    b.fleeing = false;
+    if (c.scenario != 0) {
+        if (b.scenario != c.scenario) abi::TaskStartScenarioInPlace(base, b.handle, c.scenario);
+        b.scenario = c.scenario;
+        return;
+    }
+    b.scenario = 0;
+    const abi::Vec3 at = abi::GetEntityCoords(base, b.handle, false);
+    const float ex = F(p.x) - at.x, ey = F(p.y) - at.y, ez = F(p.z) - at.z;
+    const float error = std::sqrt(ex * ex + ey * ey + ez * ez);
+    const float speed = std::hypot(F(p.vx), F(p.vy));
+    if (!b.placed || error > 4.0f) {
+        abi::SetEntityCoordsNoOffset(base, b.handle, F(p.x), F(p.y), F(p.z));
+        abi::SetEntityHeading(base, b.handle, F(p.yaw));
+        b.placed = true;
+    } else if (speed > 0.35f) {
+        if (abi::ElapsedMs(now, b.gaitMs) < 350ULL) return;
+        b.gaitMs = now;
+        // Half a second ahead: the task slows down when it reaches its target.
+        abi::TaskGoStraightToCoord(base, b.handle, F(p.x + p.vx * 0.5), F(p.y + p.vy * 0.5), F(p.z), speed > 3.2f ? 2.0f : 1.0f, 1200, F(p.yaw), false);
+    } else if (error > 0.6f) {
+        abi::SetEntityCoordsNoOffset(base, b.handle, at.x + ex * 0.25f, at.y + ey * 0.25f, at.z + ez * 0.25f);
+        abi::SetEntityHeading(base, b.handle, F(p.yaw));
+    }
+}
+
+inline scarlett::backend::VehicleVisualDamageState ToGame(const VehicleDamage& d) {
+    scarlett::backend::VehicleVisualDamageState s{};
+    s.engHp = d.engine;
+    s.bodyHp = d.body;
+    s.tyreMask = d.tyres;
+    s.doorMask = d.doors;
+    s.winMask = d.windows;
+    std::memcpy(s.deformZones, d.zones, sizeof(s.deformZones));
+    return s;
+}
+
+inline VehicleDamage FromGame(const scarlett::backend::VehicleVisualDamageState& s) {
+    VehicleDamage d;
+    d.engine = static_cast<int16_t>((std::max)(-32000, (std::min)(32000, s.engHp)));
+    d.body = static_cast<int16_t>((std::max)(-32000, (std::min)(32000, s.bodyHp)));
+    d.tyres = s.tyreMask;
+    d.doors = s.doorMask;
+    d.windows = s.winMask;
+    std::memcpy(d.zones, s.deformZones, sizeof(d.zones));
+    return d;
+}
+
+}  // namespace scarlett::ent

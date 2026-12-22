@@ -8,6 +8,7 @@
 #include "SyncTraceLog.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -222,6 +223,39 @@ public:
     static constexpr size_t kMaxFadingPedCleanup = 32;
     static constexpr size_t kMaxFadingCleanup = 64;
 
+    /// The entity registry takes over the traffic, or everything. The copies made here fade out.
+    void SetRegistry(bool vehicles, bool peds) {
+        if (vehicles == registryVehicles_ && peds == registryPeds_) return;  // only the game thread writes them
+        std::lock_guard<std::mutex> lock(mu_);
+        const ULONGLONG nowMs = GetTickCount64();
+        if (peds && !registryPeds_) {
+            BeginFadeOutAllFollowerUnlocked(nowMs);
+            followerVehTargets_.clear();
+            followerPedTargets_.clear();
+            hostVehs_.clear();
+            hostPeds_.clear();
+        } else if (vehicles && !registryVehicles_) {
+            for (auto& kv : followerVehs_) {
+                if (kv.second.fadingOut) continue;
+                kv.second.fadingOut = true;
+                kv.second.fadeOutStartMs = nowMs;
+            }
+            for (auto& kv : followerPeds_) {
+                if (kv.second.target.vehAmbId == 0 || kv.second.fadingOut) continue;
+                kv.second.fadingOut = true;
+                kv.second.fadeOutStartMs = nowMs;
+            }
+            followerVehTargets_.clear();
+            for (auto it = followerPedTargets_.begin(); it != followerPedTargets_.end();) {
+                if (it->second.vehAmbId != 0) it = followerPedTargets_.erase(it);
+                else ++it;
+            }
+            hostVehs_.clear();
+        }
+        registryVehicles_ = vehicles;
+        registryPeds_ = peds;
+    }
+
     void SetSharedEnabled(bool enabled) {
         std::lock_guard<std::mutex> lock(mu_);
         if (sharedEnabled_ != enabled) {
@@ -328,7 +362,7 @@ public:
         if (nowMs < followerGraceUntilMs_) return;
         bool suppressLocal = !isHost_ && !hostId_.empty() &&
                              scarlett::abi::ElapsedMs(nowMs, lastAreaHostMs_) < 5000ULL;
-        if (!sharedEnabled_ || !suppressLocal) return;
+        if (!sharedEnabled_ || registryPeds_ || !suppressLocal) return;
         SyncFollowerSpawnsAndDespawnsUnlocked(base, nowMs, pedTaskTypeId, allowNewSpawns);
     }
 
@@ -344,7 +378,7 @@ public:
         SplitChar(fields[4], ';', items);
 
         std::lock_guard<std::mutex> lock(mu_);
-        if (!sharedEnabled_ || isHost_ || (!hostId_.empty() && senderId != hostId_)) {
+        if (!sharedEnabled_ || registryVehicles_ || isHost_ || (!hostId_.empty() && senderId != hostId_)) {
             return;
         }
         if (pktEpoch != epoch_) return;
@@ -505,6 +539,7 @@ public:
                 !std::isfinite(snap.x) || !std::isfinite(snap.y) || !std::isfinite(snap.z)) {
                 continue;
             }
+            if (registryPeds_ || (registryVehicles_ && snap.vehAmbId != 0)) continue;
             if (followerPedTargets_.count(snap.ambId) == 0 && followerPedTargets_.size() >= kMaxTrackedPeds * 2) {
                 auto evictIt = followerPedTargets_.end();
                 ULONGLONG oldestUnspawned = ULLONG_MAX;
@@ -698,6 +733,15 @@ public:
         }
 
         return false;
+    }
+
+    /// It belongs to the entity registry now.
+    void Forget(scarlett::abi::NativeHandle h) {
+        std::lock_guard<std::mutex> lock(mu_);
+        for (auto it = hostVehs_.begin(); it != hostVehs_.end();) {
+            if (it->handle == h) it = hostVehs_.erase(it);
+            else ++it;
+        }
     }
 
     void EvictDuplicateAmbientNear(
@@ -895,6 +939,10 @@ public:
             outLogs.push_back(diagBuf);
         }
 
+        if (registryPeds_) {
+            TickFadeCleanupsUnlocked(base, localVehicle, nowMs);
+            return;
+        }
         if (!sharedEnabled_) return;
 
         bool suppressLocal = !isHost_ && !hostId_.empty() &&
@@ -1011,6 +1059,8 @@ public:
 private:
     mutable std::mutex mu_;
     bool sharedEnabled_ = true;
+    std::atomic<bool> registryVehicles_{false};
+    std::atomic<bool> registryPeds_{false};
     bool hasRoleYet_ = false;
     bool isHost_ = true;
     std::string hostId_;
@@ -1295,7 +1345,7 @@ private:
         }
 
         scarlett::abi::NativeHandle rawVehs[96]{};
-        int vehCount = scarlett::abi::EnumNearbyVehicles(base, vehQueryPos, vehQueryRadius, rawVehs, 96);
+        int vehCount = registryVehicles_ ? 0 : scarlett::abi::EnumNearbyVehicles(base, vehQueryPos, vehQueryRadius, rawVehs, 96);
 
         struct VehCandidate {
             scarlett::abi::NativeHandle h;
@@ -1729,6 +1779,7 @@ private:
 
             bool inVeh = (vehAmbId != 0);
             if (!inVeh && scarlett::abi::IsPedInAnyVehicle(base, ph)) {
+                if (registryVehicles_) return;
                 scarlett::abi::NativeHandle pv = scarlett::abi::GetVehiclePedIsIn(base, ph);
                 if (pv.IsValid() && (pv == localVehicle || ContainsHandle(excludedHandles, pv))) {
                     return;
@@ -2029,7 +2080,7 @@ private:
         int addedVeh = 0;
         int unseatedVeh = 0;
         scarlett::abi::NativeHandle vehs[48]{};
-        int nv = scarlett::abi::EnumNearbyVehicles(base, localPos, 120.0f, vehs, 48);
+        int nv = registryVehicles_ ? 0 : scarlett::abi::EnumNearbyVehicles(base, localPos, 120.0f, vehs, 48);
         for (int i = 0; i < nv && addedVeh < 10; ++i) {
             scarlett::abi::NativeHandle vh = vehs[i];
             if (!vh.IsValid() || vh == localVehicle || ContainsHandle(excludedHandles, vh) ||
