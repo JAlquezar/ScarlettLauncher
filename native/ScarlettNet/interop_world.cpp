@@ -143,14 +143,20 @@ void Network(Player& p, const Link& l, const sockaddr_in& to) {
 /// Watches all the worlds at once. Differences are normal for a moment and wrong when they last.
 class Judge {
 public:
+    void Forget() { since_.clear(); }
+
     void Look(std::vector<std::unique_ptr<Player>>& all, double dt) {
         std::map<uint32_t, std::vector<std::pair<Player*, ent::EntitySync::Known>>> byId;
+        std::map<std::pair<Player*, ent::Kind>, int> own, others;  // ambient, by player
         for (auto& p : all) {
             std::set<uint64_t> known;
             std::vector<ent::NativeHandle> handles;
             p->sync.CollectHandles(handles);
             for (const auto& h : handles) known.insert(h.lo);
-            for (const auto& k : p->sync.List()) byId[k.netId].emplace_back(p.get(), k);
+            for (const auto& k : p->sync.List()) {
+                byId[k.netId].emplace_back(p.get(), k);
+                if (k.origin == ent::Origin::Ambient) ++(k.mine ? own : others)[{p.get(), k.kind}];
+            }
             for (const auto& kv : p->world.ents)
                 Count(kv.second.mission && known.count(kv.first) == 0, "leak " + p->id + " " + std::to_string(kv.first), dt, 3.0);
         }
@@ -171,15 +177,17 @@ public:
                 const bool close = std::hypot(at.x - me.x, at.y - me.y) < 120.0;
                 const abi::Ent* copy = nullptr;
                 for (const auto& c : kv.second) if (c.first == p.get()) copy = p->world.Get(c.second.handle.lo);
-                Count(close && copy == nullptr, "missing " + name + " in " + p->id, dt, 8.0);
+                const std::pair<Player*, ent::Kind> key{p.get(), truth->vehicle ? ent::Kind::Vehicle : ent::Kind::Ped};
+                const int have = others[key];
+                const bool full = have >= 14 && have + own[key] >= 30;  // the server shows up to 32, and at least 16 of the others
+                std::snprintf(detail_, sizeof(detail_), " %s at %.0f m, copies of its kind=%d", truth->vehicle ? "car" : "ped", std::hypot(at.x - me.x, at.y - me.y), have);
+                Count(close && copy == nullptr && !full, "missing " + name + " in " + p->id, dt, 8.0);
                 if (!close || copy == nullptr || copy->in != 0) continue;
                 const double error = std::hypot(copy->x - at.x, copy->y - at.y);
                 // The copy lives a little in the past: up to 0.45 s with this network.
                 const bool off = error > (truth->vehicle ? 1.0 : 2.0) + speed * 0.45;
-                char detail[160];
-                std::snprintf(detail, sizeof(detail), " error=%.1f speed=%.1f walk=%.1f owner_in=%llx real=(%.0f %.0f) copy=(%.0f %.0f) v=(%.1f %.1f)", error, speed,
+                std::snprintf(detail_, sizeof(detail_), " error=%.1f speed=%.1f walk=%.1f owner_in=%llx real=(%.0f %.0f) copy=(%.0f %.0f) v=(%.1f %.1f)", error, speed,
                     copy->walkSpeed, static_cast<unsigned long long>(truth->in), at.x, at.y, copy->x, copy->y, copy->vx, copy->vy);
-                detail_ = detail;
                 Count(off, "far " + name + (truth->vehicle ? " car" : " ped") + " in " + p->id + " of " + owner->id, dt, 4.0);
                 if (truth->vehicle) { ++samples; if (off) { ++offSamples; ++offAt[static_cast<int>(g_now / 4) * 4]; } }
             }
@@ -196,7 +204,7 @@ public:
         double& t = since_[what];
         const bool before = t > limit;
         t += dt;
-        if (!before && t > limit) { ++problems; if (problems <= 25) std::printf("  [%.1f] PROBLEM %s%s\n", g_now, what.c_str(), what[0] == 'f' ? detail_.c_str() : ""); }
+        if (!before && t > limit) { ++problems; if (problems <= 25) std::printf("  [%.1f] PROBLEM %s%s\n", g_now, what.c_str(), what[0] == 'f' || what[0] == 'm' ? detail_ : ""); }
     }
 
     size_t peak = 0;
@@ -205,7 +213,7 @@ public:
 
 private:
     std::map<std::string, double> since_;
-    std::string detail_;
+    char detail_[200]{};
 };
 
 int g_failed = 0;
@@ -275,7 +283,7 @@ int main(int argc, char** argv) {
     double previous = 0.0;
     timeBeginPeriod(1);
     auto at = [&](double t, int s) { return g_now >= t && stage == s && ++stage != 0; };
-    while (g_now < 92.0) {
+    while (g_now < 108.0) {
         g_now = static_cast<double>(ent::EntitySync::Clock() - start) / 1000.0;
         const double dt = (std::min)(0.1, g_now - previous);
         previous = g_now;
@@ -352,7 +360,7 @@ int main(int argc, char** argv) {
         if (at(59.2, 12)) last.turn = 0;
         if (at(70.0, 13)) { last.speed = 0; links[1].cut = true; }
         if (at(80.0, 14)) links[1].cut = false;
-        if (g_now > 91.0 && stage == 15) {
+        if (g_now > 107.0 && stage == 15) {
             ++stage;
             Expect(b.session.IsConnected() && b.sync.Active(), "back after ten seconds without network");
             bool cars_ok = true;
@@ -380,7 +388,9 @@ int main(int argc, char** argv) {
             }
         }
         if (g_now >= nextLook) {
-            if (nextLook > 0.0 && !links[1].cut && (g_now < 70.0 || g_now > 86.0)) judge.Look(all, 0.25);
+            // Between 70 and 100 there are cuts and reconnections. What went wrong before does not count afterwards.
+            if (nextLook > 0.0 && !links[1].cut && (g_now < 70.0 || g_now > 100.0)) judge.Look(all, 0.25);
+            else judge.Forget();
             nextLook = g_now + 0.25;
         }
         Sleep(12);

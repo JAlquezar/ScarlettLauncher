@@ -18,11 +18,13 @@ try {
     if ($LASTEXITCODE -ne 0) { throw "cl.exe exited with code $LASTEXITCODE" }
     & dotnet build $server -c Release --nologo -v q -o "$out\host"
     if ($LASTEXITCODE -ne 0) { throw 'The server host did not build.' }
-    $runs = if ($Mode) { , @($Mode, $Players, $Loss, $Delay, $Cars, $Peds) + $Commands } else {
-        , @('vehicles', 4, 10, 100, 10, 6)
-        , @('traffic', 4, 10, 100, 10, 6)
-        , @('all', 4, 10, 100, 10, 6)
-        , @('all', 3, 3, 50, 14, 10, '@47 /entities off', '@62 /entities all')
+    # Un elemento por ensayo. Se asigna dentro del if porque PowerShell deshace la lista exterior al devolverla.
+    if ($Mode) { $runs = , (@($Mode, $Players, $Loss, $Delay, $Cars, $Peds) + $Commands) }
+    else {
+        $runs = @('vehicles', 4, 10, 100, 10, 6),
+                @('traffic', 4, 10, 100, 10, 6),
+                @('all', 4, 10, 100, 10, 6),
+                @('all', 3, 3, 50, 14, 10, '@47 /entities off', '@62 /entities all')
     }
     $jobs = foreach ($r in $runs) {
         $dir = Join-Path $out ([guid]::NewGuid().ToString('N').Substring(0, 6))
@@ -41,6 +43,6 @@ try {
         if ($j.Process.ExitCode -ne 0) { $failed++ }
     }
     if ($failed -gt 0) { throw "Interop: $failed runs failed" }
-    Write-Host "Interop: $($jobs.Count) runs OK"
+    Write-Host "Interop: $(@($jobs).Count) runs OK"
 }
 finally { Remove-Item $out -Recurse -Force -ErrorAction SilentlyContinue }
