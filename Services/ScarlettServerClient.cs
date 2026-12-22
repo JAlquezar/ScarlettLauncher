@@ -93,7 +93,16 @@ public sealed record JoinServerResult(
     bool AuthoritativeEconomy = false,
     bool RulesRequired = false,
     string? RulesVersion = null,
-    string? RulesText = null);
+    string? RulesText = null,
+    string? Code = null)
+{
+    /// <summary>Private key of this session. Only written next to the session file for the game plugin.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public byte[]? SessionKeySeed { get; init; }
+
+    // The generated ToString would print the token.
+    public override string ToString() => $"JoinServerResult {{ Ok = {Ok}, Code = {Code}, ServerName = {ServerName} }}";
+}
 
 /// <summary>
 /// HTTP client for ScarlettServer instances (metadata, password auth, player profile/stats sync,
@@ -101,7 +110,7 @@ public sealed record JoinServerResult(
 /// </summary>
 public static partial class ScarlettServerClient
 {
-    public const int RecommendedServerProtocolVersion = 7;
+    public const int RecommendedServerProtocolVersion = RequiredServerProtocolVersion;
     private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(5) };
 
     public static bool IsOutdatedServer(RemoteServerInfo? info) =>
@@ -237,47 +246,6 @@ public static partial class ScarlettServerClient
                 File.Delete(destFile);
                 throw new InvalidDataException($"SHA-256 inválido para {mod.Name}: esperado {mod.Sha256}, recibido {actual}.");
             }
-        }
-    }
-
-    public static async Task<JoinServerResult> JoinServerAsync(
-        string address,
-        UserProfile profile,
-        string? password,
-        string[] installedModIds,
-        CancellationToken ct,
-        string? rulesAcceptedVersion = null)
-    {
-        string baseUrl = NormalizeBaseUrl(address);
-        if (string.IsNullOrEmpty(baseUrl))
-            return new JoinServerResult(false, "Dirección de servidor inválida.", "", "", "", "");
-
-        var payload = new
-        {
-            playerId = profile.PlayerId,
-            playerName = string.IsNullOrWhiteSpace(profile.Nickname) ? "Player" : profile.Nickname.Trim(),
-            avatarColor = profile.AvatarColor,
-            bio = profile.Bio,
-            characterModel = CharacterCatalog.NormalizeModelSelection(profile.CharacterModel),
-            password = password ?? string.Empty,
-            installedModIds,
-            rulesAcceptedVersion,
-        };
-
-        try
-        {
-            using var res = await Http.PostAsJsonAsync($"{baseUrl}/api/join", payload, ct);
-            string json = await res.Content.ReadAsStringAsync(ct);
-            JoinServerResult? parsed = JsonSerializer.Deserialize<JoinServerResult>(json, JsonOptions);
-            if (parsed is not null)
-                return parsed;
-
-            return new JoinServerResult(res.IsSuccessStatusCode, $"HTTP {(int)res.StatusCode}", "", "", "", "");
-        }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
-        catch (Exception ex)
-        {
-            return new JoinServerResult(false, $"No se pudo conectar: {ex.Message}", "", "", "", "");
         }
     }
 

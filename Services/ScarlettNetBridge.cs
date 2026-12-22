@@ -158,8 +158,23 @@ public static class ScarlettNetBridge
         return path;
     }
 
+    public static string SessionKeyPath(RunnerProfile runner, AppConfig config) =>
+        Path.ChangeExtension(SessionFilePath(runner, config), ".key");
+
+    /// <summary>Writes the private key of the session. Call it before <see cref="WriteSessionFile"/>: the plugin reads it when the token changes.</summary>
+    public static void WriteSessionKey(RunnerProfile runner, AppConfig config, byte[] seed32)
+    {
+        if (seed32.Length != 32) throw new ArgumentException("The session key must have 32 bytes.", nameof(seed32));
+        string path = SessionKeyPath(runner, config);
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        string tmp = path + ".tmp";
+        File.WriteAllText(tmp, Convert.ToHexString(seed32).ToLowerInvariant());
+        File.Move(tmp, path, overwrite: true);
+    }
+
     public static void ClearSessionFile(RunnerProfile runner, AppConfig config)
     {
+        TryDeleteFile(SessionKeyPath(runner, config));
         TryDeleteFile(SessionFilePath(runner, config));
         TryDeleteFile(MpMarkerPath(runner, config));
     }

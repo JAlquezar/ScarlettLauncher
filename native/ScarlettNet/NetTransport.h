@@ -328,14 +328,9 @@ inline void SendUdpPacket(
     scarlett::net::Snet2ClientSession& snet2,
     const std::string& pkt) {
     if (pkt.empty()) return;
-    if (snet2.IsConnected()) {
-        auto enc = snet2.SealLegacyTextTunnel(pkt);
-        if (!enc.empty()) {
-            SendRawUdpBytes(sock, relayAddress, enc.data(), enc.size());
-            return;
-        }
-    }
-    SendRawUdpBytes(sock, relayAddress, reinterpret_cast<const uint8_t*>(pkt.data()), pkt.size());
+    // Nothing leaves in clear: without an encrypted session the message is dropped.
+    auto enc = snet2.SealLegacyTextTunnel(pkt);
+    if (!enc.empty()) SendRawUdpBytes(sock, relayAddress, enc.data(), enc.size());
 }
 
 inline bool ParseSyncPayload(const std::string& payload, scarlett::peers::PeerSyncSample& out) {

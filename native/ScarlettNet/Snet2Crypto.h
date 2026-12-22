@@ -774,36 +774,18 @@ private:
     std::array<uint64_t, 4> words_{};
 };
 
-// ---------- Persistent Ed25519 identity.key & TOFU server pinning ----------
+// ---------- Ed25519 session key & TOFU server pinning ----------
 enum class TofuStatus { Matched, PinnedNew, Mismatch, InvalidInput };
 
-inline bool LoadOrCreateIdentityKey(const std::wstring& modDir, std::array<uint8_t, 32>& outSeed, std::array<uint8_t, 32>& outPub) {
-    std::wstring path = modDir + L"\\scarlett_identity.key";
-    std::ifstream in(path, std::ios::binary);
-    if (in.is_open()) {
-        std::vector<uint8_t> raw((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-        in.close();
-        if (raw.size() == 32) {
-            std::memcpy(outSeed.data(), raw.data(), 32);
-            outPub = Ed25519PublicKey(outSeed.data());
-            return true;
-        }
-        std::string text(raw.begin(), raw.end());
-        while (!text.empty() && (text.back() == '\r' || text.back() == '\n' || text.back() == ' ')) text.pop_back();
-        std::vector<uint8_t> dec;
-        if (text.size() == 64 && FromHex(text, dec) && dec.size() == 32) {
-            std::memcpy(outSeed.data(), dec.data(), 32);
-            outPub = Ed25519PublicKey(outSeed.data());
-            return true;
-        }
-    }
-    if (!RandomBytes(outSeed.data(), 32)) return false;
-    std::wstring tmp = path + L".tmp";
-    {
-        std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
-        out.write(reinterpret_cast<const char*>(outSeed.data()), 32);
-    }
-    MoveFileExW(tmp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING);
+// Reads the key the launcher created for this session. The server only accepts the session with this key.
+inline bool LoadSessionKey(const std::wstring& modDir, std::array<uint8_t, 32>& outSeed, std::array<uint8_t, 32>& outPub) {
+    std::ifstream in(modDir + L"\\scarlett_session.key", std::ios::binary);
+    if (!in.is_open()) return false;
+    std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    while (!text.empty() && (text.back() == '\r' || text.back() == '\n' || text.back() == ' ')) text.pop_back();
+    std::vector<uint8_t> dec;
+    if (text.size() != 64 || !FromHex(text, dec) || dec.size() != 32) return false;
+    std::memcpy(outSeed.data(), dec.data(), 32);
     outPub = Ed25519PublicKey(outSeed.data());
     return true;
 }

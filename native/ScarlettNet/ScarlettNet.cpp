@@ -259,8 +259,6 @@ std::string g_gameMode = "freeroam";
 std::atomic<bool> g_friendlyFire{true};
 std::vector<std::string> g_outgoingRawUdp;
 std::vector<PendingCombatAction> g_pendingCombatActions;
-std::string g_lastAttackerName;
-ULONGLONG g_lastAttackerMs = 0;
 std::string g_overrideCharacterModel;
 std::string g_pedTaskLogMsg;
 std::vector<std::string> g_ownedVehicles;
@@ -1716,9 +1714,9 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
             std::lock_guard<std::mutex> lock(g_stateMutex);
             srvName = g_cachedServerName;
         }
-        std::string connectedPrefix = scarlett::i18n::Tr("ScarlettNet v2.27.12 connected", "ScarlettNet v2.27.12 conectado");
+        std::string connectedPrefix = scarlett::i18n::Tr("ScarlettNet v2.28.0 connected", "ScarlettNet v2.28.0 conectado");
         g_nametagOverlay.ShowToast(
-            srvName.empty() ? connectedPrefix : ("ScarlettNet v2.27.12 -> " + srvName),
+            srvName.empty() ? connectedPrefix : ("ScarlettNet v2.28.0 -> " + srvName),
             4500);
         g_nametagOverlay.PushEvent(
             scarlett::ui::EventKind::Info,
@@ -1791,11 +1789,6 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
             }
             std::string atkName = ca.peerName.empty() ? g_remotePeers.GetPeerDisplayName(ca.attackerId) : ca.peerName;
             if (atkName.empty()) atkName = ca.attackerId;
-            {
-                std::lock_guard<std::mutex> lock(g_stateMutex);
-                g_lastAttackerName = atkName;
-                g_lastAttackerMs = now;
-            }
             bool isUnarmed = (ca.weaponHash == 0 || ca.weaponHash == 0xA2719263U || ca.weaponHash == 0x5595784FU);
             int32_t safeDmg = (std::min)(ca.damage, isUnarmed ? 35 : 150);
             int32_t prevHp = scarlett::abi::GetEntityHealth(base, ped);
@@ -2880,30 +2873,8 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
 
     uint32_t localCash = scarlett::abi::GetPedMoney(base, ped);
     int32_t localHealth = scarlett::abi::GetEntityHealth(base, ped);
-    static bool s_wasLocalDead = false;
-    bool isDeadNow = (localHealth <= 0) || scarlett::abi::IsPedDeadOrDying(base, ped);
-    if (isDeadNow && !s_wasLocalDead) {
-        std::string killerName;
-        ULONGLONG atkMs = 0;
-        {
-            std::lock_guard<std::mutex> lock(g_stateMutex);
-            killerName = g_lastAttackerName;
-            atkMs = g_lastAttackerMs;
-        }
-        if (!killerName.empty() && now >= atkMs && (now - atkMs) <= 15000) {
-            std::string victimLabel = localNameCopy.empty() ? scarlett::i18n::Tr("Player", "Jugador") : localNameCopy;
-            std::string killPayload = killerName + "|" + victimLabel;
-            {
-                std::lock_guard<std::mutex> lock(g_stateMutex);
-                g_outgoingRawUdp.push_back("EVENT:kill|" + killPayload);
-            }
-            g_nametagOverlay.PushEvent(
-                scarlett::ui::EventKind::Kill,
-                killerName + scarlett::i18n::Tr(" eliminated ", " elimin\xC3\xB3 a ") + victimLabel,
-                8000);
-        }
-    }
-    s_wasLocalDead = isDeadNow;
+    // The server credits kills from this value: 0 means dead, whatever the game leaves in the health field.
+    if (scarlett::abi::IsPedDeadOrDying(base, ped)) localHealth = 0;
 
     g_localIsDriver.store(localSeat == 0, std::memory_order_relaxed);
     g_localDrivingFast.store(
@@ -3264,6 +3235,7 @@ void DrainUdpInbox(SOCKET sock, const std::wstring& modDir, const std::string& r
                 s_lastMvSeq.clear();
                 s_lastMvRecvMs.clear();
                 g_pendingSendAppearance.store(true);
+                g_prevStudioBucketActive = false;  // a new session starts in the server's bucket
                 LogLine(modDir, "SNET2 encrypted AEAD session established (Ed25519+X25519+ChaCha20-Poly1305)");
             }
             for (const auto& mv : res.movements) {
@@ -3318,9 +3290,7 @@ void DrainUdpInbox(SOCKET sock, const std::wstring& modDir, const std::string& r
             }
             continue;
         }
-        buf[r] = '\0';
-        std::string pkt(buf, r);
-        ProcessTextDatagram(pkt, selfId, modeCopy, modDir);
+        // Anything outside the encrypted session is ignored.
     }
 }
 
@@ -3539,7 +3509,7 @@ DWORD WINAPI UdpSyncThread(LPVOID) {
         ioctlsocket(udpSock, FIONBIO, &nonBlocking);
     }
 
-    ULONGLONG lastHelloMs = 0;
+    std::string warnedToken;
     ULONGLONG lastSyncSendMs = 0;
     ULONGLONG lastAppearanceSentMs = 0;
     uint64_t lastAppearancePedModel = 0;
@@ -3579,11 +3549,17 @@ DWORD WINAPI UdpSyncThread(LPVOID) {
         if (g_snet2.IsConnected()) {
             g_remotePeers.SetAdaptiveDelayMs(g_snet2.GetAdaptiveRenderDelayMs());
         }
-        if (g_snet2.IsLegacyFallback() && (now - lastHelloMs >= 5000)) {
-            lastHelloMs = now;
-            SendRawUdpBytes(udpSock, cfg.relayAddress,
-                reinterpret_cast<const uint8_t*>(("HELLO:" + cfg.sessionToken).data()),
-                6 + cfg.sessionToken.size());
+        const int failedNow = g_snet2.HasSessionKey() ? g_snet2.FailedAttempts() : 3;
+        if (failedNow >= 3 && warnedToken != cfg.sessionToken) {
+            warnedToken = cfg.sessionToken;
+            LogLine(modDir, g_snet2.HasSessionKey()
+                ? "SNET2 the server does not answer or rejects this session; still retrying"
+                : "SNET2 session key missing: join again from the launcher");
+            g_nametagOverlay.ShowToast(
+                scarlett::i18n::Tr("No connection to the server. If it persists, join again from the launcher.",
+                                   "Sin conexi\xC3\xB3n con el servidor. Si sigue, vuelve a entrar desde el launcher."), 8000);
+        } else if (failedNow == 0 && g_snet2.IsConnected()) {
+            warnedToken.clear();
         }
 
         std::vector<scarlett::peers::PeerEvent> peerEvents;
@@ -3591,9 +3567,6 @@ DWORD WINAPI UdpSyncThread(LPVOID) {
         for (const auto& ev : peerEvents) {
             std::string formatted = FormatLocalizedEvent(ev.kind, ev.text);
             g_nametagOverlay.PushEvent(ParseFeedEventKind(ev.kind), formatted, 8000);
-            if (ev.broadcastUdp) {
-                SendUdpPacket(udpSock, cfg.relayAddress, g_snet2, "EVENT:" + ev.kind + "|" + ev.text);
-            }
         }
 
         std::vector<std::string> outRaw;
@@ -3729,8 +3702,6 @@ DWORD WINAPI UdpSyncThread(LPVOID) {
                     mv.aimZ = snap.aimZ;
                     auto encMv = g_snet2.SealMovementPacket(mv);
                     SendRawUdpBytes(udpSock, cfg.relayAddress, encMv.data(), encMv.size());
-                } else {
-                    SendUdpPacket(udpSock, cfg.relayAddress, g_snet2, BuildSyncPacket(cfg.playerId, safeName, snap, syncPedModel));
                 }
                 {
                     std::vector<uint32_t> appItems;
@@ -3843,7 +3814,7 @@ DWORD WINAPI WorkerThread(LPVOID) {
         g_d3d12Overlay.Install();
     }
     g_voiceEngine.Start();
-    LogLine(modDir, std::string("ScarlettNet.asi v2.27.12 loaded (Layer 1-5 D3D12=") +
+    LogLine(modDir, std::string("ScarlettNet.asi v2.28.0 loaded (Layer 1-5 D3D12=") +
         (enableD3dHook ? "ON" : "OFF") + " + grcViewport + NUI + libopus 48kHz + SNET2 + AmbientFix)");
     g_scriptHost.TryLoadRuntime(modDir);
     {
@@ -3860,6 +3831,7 @@ DWORD WINAPI WorkerThread(LPVOID) {
 
     int tick = 0;
     std::string activeSessionToken;
+    std::string endedToken;
     bool fetchedProfileForToken = false;
     while (g_running.load()) {
         if (!g_backend.IsTickHookInstalled()) {
@@ -3965,7 +3937,7 @@ DWORD WINAPI WorkerThread(LPVOID) {
         drainAllLogs();
 
         SessionConfig cfg{};
-        if (LoadSessionConfig(modDir, cfg)) {
+        if (LoadSessionConfig(modDir, cfg) && (endedToken.empty() || cfg.sessionToken != endedToken)) {
             {
                 std::lock_guard<std::mutex> lk(g_udpCfgMutex);
                 g_udpCfg = cfg;
@@ -4299,9 +4271,18 @@ DWORD WINAPI WorkerThread(LPVOID) {
                 DWORD status = 0;
                 std::string body;
                 if (HttpGetUrl(baseUrl + "/api/commands/poll?token=" + UrlEncodeSimple(cfg.sessionToken), status, body)) {
-                    if (status == 401 && body.find("\"kicked\":true") != std::string::npos) {
-                        LogLine(modDir, "Kicked from server: " + ExtractJsonString(body, "reason"));
+                    if (status == 401) {
+                        // Kicked, expired or the server restarted. Stay out until the launcher writes a new session.
+                        const bool kicked = body.find("\"kicked\":true") != std::string::npos;
+                        endedToken = cfg.sessionToken;
+                        LogLine(modDir, kicked ? "Kicked from server: " + ExtractJsonString(body, "reason")
+                                               : std::string("Session no longer valid on the server"));
                         AppendFileLine(modDir + L"\\scarlett_events.jsonl", body);
+                        g_snet2.Reset();
+                        g_nametagOverlay.ShowToast(
+                            kicked ? scarlett::i18n::Tr("You were removed from the server.", "Has sido expulsado del servidor.")
+                                   : scarlett::i18n::Tr("Session ended. Join again from the launcher.",
+                                                        "Sesi\xC3\xB3n terminada. Vuelve a entrar desde el launcher."), 8000);
                     } else if (status == 200 && body.find("\"id\"") != std::string::npos) {
                         LogLine(modDir, "Commands received: " + body);
                         AppendFileLine(modDir + L"\\scarlett_events.jsonl", body);
@@ -4379,7 +4360,7 @@ DWORD WINAPI WorkerThread(LPVOID) {
     g_remotePeers.SetAmbientBridge(nullptr, nullptr);
     g_remotePeers.SetGameBackend(nullptr);
     g_backend.Shutdown();
-    LogLine(modDir, "ScarlettNet.asi v2.27.12 unloaded cleanly.");
+    LogLine(modDir, "ScarlettNet.asi v2.28.0 unloaded cleanly.");
     return 0;
 }
 

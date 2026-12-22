@@ -276,7 +276,6 @@ struct PeerHitOut {
 struct PeerEvent {
     std::string kind;
     std::string text;
-    bool broadcastUdp = false;
 };
 
 struct OrphanPedTask {

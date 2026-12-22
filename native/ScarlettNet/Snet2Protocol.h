@@ -21,8 +21,8 @@ namespace scarlett::net {
 
 constexpr uint8_t kS2Magic0 = 'S';
 constexpr uint8_t kS2Magic1 = '2';
-constexpr uint16_t kMinProtocol = 1;
-constexpr uint16_t kCurrentProtocol = 2;
+constexpr uint16_t kMinProtocol = 3;
+constexpr uint16_t kCurrentProtocol = 3;
 constexpr size_t kEncryptedHeaderSize = 18;
 
 enum class PacketKind : uint8_t {
@@ -454,6 +454,14 @@ inline std::vector<uint8_t> BuildClientHello(uint16_t minP, uint16_t maxP, const
     return b;
 }
 
+// Identifies the session without revealing its token.
+inline std::array<uint8_t, 32> SessionReference(const std::string& token) {
+    static const char kLabel[] = "scarlett-snet2-session-v3";
+    std::vector<uint8_t> b(kLabel, kLabel + sizeof(kLabel));  // includes the terminating zero
+    b.insert(b.end(), token.begin(), token.end());
+    return crypto::Sha256(b.data(), b.size());
+}
+
 inline std::vector<uint8_t> BuildClientAuth(
     uint16_t chosenProto, const uint8_t* nonce16, const uint8_t* cookie32,
     const uint8_t* xPub32, const uint8_t* edPub32, uint32_t caps,
@@ -466,9 +474,9 @@ inline std::vector<uint8_t> BuildClientAuth(
     b.insert(b.end(), edPub32, edPub32 + 32);
     AppendU32LE(b, caps);
     std::string cp = pid.size() > 64 ? pid.substr(0, 64) : pid;
-    std::string ct = tok.size() > 128 ? tok.substr(0, 128) : tok;
+    const auto reference = SessionReference(tok);
     b.push_back(uint8_t(cp.size())); b.insert(b.end(), cp.begin(), cp.end());
-    b.push_back(uint8_t(ct.size())); b.insert(b.end(), ct.begin(), ct.end());
+    b.insert(b.end(), reference.begin(), reference.end());
     auto sig = crypto::Ed25519Sign(edSeed32, b.data(), b.size());
     b.insert(b.end(), sig.begin(), sig.end());
     return b;
@@ -495,6 +503,8 @@ inline std::vector<Tlv> ParseTlvs(const uint8_t* inner, size_t len) {
 // ---------- Reliable ordered lane + QPC adaptive timeline + Client Session ----------
 class ReliableLane {
 public:
+    static constexpr uint32_t kMaxReorderAhead = 256;
+
     explicit ReliableLane(uint8_t laneId = 0) : laneId_(laneId) {}
 
     void Enqueue(uint8_t tag, std::vector<uint8_t> payload) {
@@ -556,6 +566,10 @@ public:
             uint16_t ilen = wire::ReadU16LE(b + 6);
             if (8 + ilen <= len) {
                 std::lock_guard<std::mutex> lk(mu_);
+                if (seq >= expectedRecv_ && seq - expectedRecv_ > kMaxReorderAhead) {
+                    // Too far ahead: not stored nor acknowledged, the sender will retry it.
+                    return FinishAckUnlocked(outAck, std::move(delivered));
+                }
                 if (seq >= expectedRecv_ && reorder_.count(seq) == 0) {
                     reorder_[seq] = Tlv{tag, std::vector<uint8_t>(b + 8, b + 8 + ilen)};
                 }
@@ -570,12 +584,12 @@ public:
             }
         }
         std::lock_guard<std::mutex> lk(mu_);
-        outAck.tag = uint8_t(Tag::ReliableAck);
-        outAck.payload.resize(9);
-        outAck.payload[0] = laneId_;
-        crypto::Store32LE(outAck.payload.data() + 1, highestRecv_);
-        crypto::Store32LE(outAck.payload.data() + 5, recvBits_);
-        return delivered;
+        return FinishAckUnlocked(outAck, std::move(delivered));
+    }
+
+    size_t BufferedFrames() {
+        std::lock_guard<std::mutex> lk(mu_);
+        return reorder_.size();
     }
 
     void Reset() {
@@ -587,6 +601,15 @@ public:
 
 private:
     struct OutItem { uint32_t seq; uint8_t tag; std::vector<uint8_t> payload; ULONGLONG sentAtMs; ULONGLONG nextRetryMs; int retries; };
+
+    std::vector<Tlv> FinishAckUnlocked(Tlv& outAck, std::vector<Tlv> delivered) const {
+        outAck.tag = uint8_t(Tag::ReliableAck);
+        outAck.payload.resize(9);
+        outAck.payload[0] = laneId_;
+        crypto::Store32LE(outAck.payload.data() + 1, highestRecv_);
+        crypto::Store32LE(outAck.payload.data() + 5, recvBits_);
+        return delivered;
+    }
 
     Tlv Wrap(const OutItem& item) const {
         Tlv t{};
@@ -637,7 +660,7 @@ private:
     bool hasRtt_ = false;
 };
 
-enum class SessionState { Idle, SentHello, SentAuth, Connected, LegacyFallback };
+enum class SessionState { Idle, SentHello, SentAuth, Connected };
 
 struct Snet2InboundResults {
     std::vector<MovementNode> movements;
@@ -654,6 +677,10 @@ struct Snet2InboundResults {
 
 class Snet2ClientSession {
 public:
+    static constexpr ULONGLONG kHandshakeTimeoutMs = 2500;
+    static constexpr ULONGLONG kSilenceTimeoutMs = 12000;  // the server answers a ping every 2 s
+    static constexpr const char* kClientTag = "v2.28.0";
+
     void Configure(const std::wstring& modDir, const std::string& endpoint, const std::string& pid, const std::string& token) {
         std::lock_guard<std::mutex> lk(mu_);
         if (endpoint_ != endpoint || playerId_ != pid || token_ != token) {
@@ -662,7 +689,9 @@ public:
             endpoint_ = endpoint;
             playerId_ = pid;
             token_ = token;
-            crypto::LoadOrCreateIdentityKey(modDir_, edSeed_, edPub_);
+            hasKey_ = crypto::LoadSessionKey(modDir_, edSeed_, edPub_);
+            failedAttempts_ = 0;
+            nextAttemptMs_ = 0;
         }
     }
 
@@ -676,9 +705,15 @@ public:
         return state_ == SessionState::Connected;
     }
 
-    bool IsLegacyFallback() const {
+    bool HasSessionKey() const {
         std::lock_guard<std::mutex> lk(mu_);
-        return state_ == SessionState::LegacyFallback;
+        return hasKey_;
+    }
+
+    // Handshakes without an answer since the last connection.
+    int FailedAttempts() const {
+        std::lock_guard<std::mutex> lk(mu_);
+        return failedAttempts_;
     }
 
     double GetAdaptiveRenderDelayMs() const {
@@ -689,21 +724,31 @@ public:
     std::vector<std::vector<uint8_t>> StepHandshakeAndMaintenance(ULONGLONG nowMs) {
         std::vector<std::vector<uint8_t>> out;
         std::lock_guard<std::mutex> lk(mu_);
-        if (playerId_.empty() || token_.empty()) return out;
+        if (playerId_.empty() || token_.empty() || !hasKey_) return out;
 
         if (state_ == SessionState::Idle) {
+            if (nowMs < nextAttemptMs_) return out;
             StartHandshakeLocked(nowMs);
-            out.push_back(wire::BuildClientHello(kMinProtocol, kCurrentProtocol, clientNonce_.data(), "v2.24.0"));
+            out.push_back(wire::BuildClientHello(kMinProtocol, kCurrentProtocol, clientNonce_.data(), kClientTag));
             return out;
         }
-        if ((state_ == SessionState::SentHello || state_ == SessionState::SentAuth)) {
-            if (handshakeStartMs_ != 0 && nowMs > handshakeStartMs_ && (nowMs - handshakeStartMs_) > 1800ULL) {
-                state_ = SessionState::LegacyFallback;
-                fallbackAtMs_ = nowMs;
-            } else if (nowMs >= lastHandshakeTxMs_ && (nowMs - lastHandshakeTxMs_) >= 450ULL) {
+        if (state_ == SessionState::SentHello || state_ == SessionState::SentAuth) {
+            if (nowMs - handshakeStartMs_ > kHandshakeTimeoutMs) {
+                const ULONGLONG wait = (std::min)(15000ULL, 500ULL << (std::min)(failedAttempts_, 5));
+                failedAttempts_++;
+                ResetLocked();
+                nextAttemptMs_ = nowMs + wait;
+            } else if (nowMs - lastHandshakeTxMs_ >= 450ULL) {
                 lastHandshakeTxMs_ = nowMs;
-                out.push_back(wire::BuildClientHello(kMinProtocol, kCurrentProtocol, clientNonce_.data(), "v2.24.0"));
+                // A repeated ClientAuth is answered with the same ServerHello.
+                out.push_back(state_ == SessionState::SentAuth
+                    ? lastAuth_
+                    : wire::BuildClientHello(kMinProtocol, kCurrentProtocol, clientNonce_.data(), kClientTag));
             }
+            return out;
+        }
+        if (state_ == SessionState::Connected && nowMs - lastReceivedMs_ > kSilenceTimeoutMs) {
+            ResetLocked();
             return out;
         }
         if (state_ == SessionState::Connected) {
@@ -763,13 +808,15 @@ public:
         PacketKind kind = static_cast<PacketKind>(raw[2]);
         std::lock_guard<std::mutex> lk(mu_);
 
-        if (kind == PacketKind::ServerChallenge && len >= 54 && (state_ == SessionState::SentHello || state_ == SessionState::SentAuth)) {
+        if (kind == PacketKind::ServerChallenge && len >= 54 && state_ == SessionState::SentHello) {
             if (!crypto::SecureEquals(raw + 6, clientNonce_.data(), 16)) return true;
             uint16_t chosen = wire::ReadU16LE(raw + 4);
+            if (chosen < kMinProtocol || chosen > kCurrentProtocol) return true;
             std::vector<uint8_t> auth = wire::BuildClientAuth(
                 chosen, clientNonce_.data(), raw + 22, xPub_.data(), edPub_.data(),
                 kCapsAllImplemented, edSeed_.data(), playerId_, token_);
             lastAuthHash_ = crypto::Sha256(auth.data(), auth.size());
+            lastAuth_ = auth;
             state_ = SessionState::SentAuth;
             lastHandshakeTxMs_ = nowMs;
             outReplies.push_back(std::move(auth));
@@ -792,9 +839,12 @@ public:
                 res.warningLog = "SECURITY WARNING: Server Ed25519 identity key changed (TOFU mismatch)!";
                 return true;
             }
+            auto shared = crypto::X25519ScalarMult(xPriv_.data(), raw + 30);
+            uint8_t anyBit = 0;
+            for (uint8_t v : shared) anyBit |= v;
+            if (anyBit == 0) return true;
             sessionId_ = crypto::Load32LE(raw + 6);
             negotiatedCaps_ = crypto::Load32LE(raw + 10);
-            auto shared = crypto::X25519ScalarMult(xPriv_.data(), raw + 30);
             auto fullHash = crypto::Sha256(raw, 126);
             keys_ = crypto::DeriveSessionKeys(shared.data(), fullHash.data());
             crypto::SecureZero(shared.data(), shared.size());
@@ -802,6 +852,8 @@ public:
             lane0_.Reset();
             nextSendSeq_ = 0;
             state_ = SessionState::Connected;
+            lastReceivedMs_ = nowMs;
+            failedAttempts_ = 0;
             res.handshakeCompletedNow = true;
             if (tofu == crypto::TofuStatus::PinnedNew) {
                 res.warningLog = "SNET2 pinned new server Ed25519 identity key (TOFU)";
@@ -820,6 +872,7 @@ public:
                 return true;
             }
             replay_.RecordAccepted(seq);
+            lastReceivedMs_ = nowMs;
 
             std::vector<Tlv> acksToSend;
             for (const Tlv& tlv : wire::ParseTlvs(plain.data(), plain.size())) {
@@ -861,7 +914,9 @@ private:
     void ResetLocked() {
         state_ = SessionState::Idle;
         sessionId_ = 0; negotiatedCaps_ = 0; nextSendSeq_ = 0;
-        handshakeStartMs_ = lastHandshakeTxMs_ = lastPingMs_ = fallbackAtMs_ = 0;
+        handshakeStartMs_ = lastHandshakeTxMs_ = lastPingMs_ = lastReceivedMs_ = 0;
+        nextAttemptMs_ = 0;
+        lastAuth_.clear();
         replay_.Reset(); lane0_.Reset();
     }
 
@@ -963,7 +1018,11 @@ private:
     ULONGLONG handshakeStartMs_ = 0;
     ULONGLONG lastHandshakeTxMs_ = 0;
     ULONGLONG lastPingMs_ = 0;
-    ULONGLONG fallbackAtMs_ = 0;
+    ULONGLONG lastReceivedMs_ = 0;
+    ULONGLONG nextAttemptMs_ = 0;
+    std::vector<uint8_t> lastAuth_;
+    int failedAttempts_ = 0;
+    bool hasKey_ = false;
     bool hasQpcRtt_ = false;
     double qpcRttMs_ = 40.0;
     double qpcJitterMs_ = 8.0;
@@ -974,10 +1033,31 @@ inline bool SelfCheckSnet2Wire(std::string& outDetail) {
     uint8_t nonce[16]{};
     for (int i = 0; i < 16; ++i) nonce[i] = uint8_t(i);
     auto hello = wire::BuildClientHello(kMinProtocol, kCurrentProtocol, nonce, "v2");
-    if (crypto::ToHex(hello.data(), hello.size()) != "5332010201000200000102030405060708090a0b0c0d0e0f027632") {
+    if (crypto::ToHex(hello.data(), hello.size()) != "5332010303000300000102030405060708090a0b0c0d0e0f027632") {
         outDetail = "ClientHello golden vector mismatch";
         return false;
     }
+
+    // Same inputs and digest as UdpSessionSecurityTests in ScarlettServer.
+    uint8_t cookie[32]{}, xPub[32]{}, seed[32]{};
+    for (int i = 0; i < 32; ++i) { cookie[i] = uint8_t(0x20 + i); xPub[i] = uint8_t(0x40 + i); seed[i] = 7; }
+    auto edPub = crypto::Ed25519PublicKey(seed);
+    auto auth = wire::BuildClientAuth(3, nonce, cookie, xPub, edPub.data(), kCapsAllImplemented, seed, "p-gold", "golden-token");
+    auto authHash = crypto::Sha256(auth.data(), auth.size());
+    if (auth.size() != 225 ||
+        crypto::ToHex(authHash.data(), authHash.size()) != "b6d11d61b36f8ce057b5c229916ead1751f2e35d2064c3b5ad5d2de49d44c7ae") {
+        outDetail = "ClientAuth golden vector mismatch";
+        return false;
+    }
+
+    ReliableLane lane(0);
+    for (uint32_t s = 2; s < 2000; ++s) {
+        uint8_t f[8]{};
+        crypto::Store32LE(f + 1, s);
+        Tlv ack{};
+        if (!lane.OnIncomingFrame(f, sizeof(f), ack).empty()) { outDetail = "ReliableLane order fail"; return false; }
+    }
+    if (lane.BufferedFrames() > ReliableLane::kMaxReorderAhead) { outDetail = "ReliableLane bound fail"; return false; }
 
     uint8_t q5[5]{};
     wire::PackQuat40(0.70710678f, 0.0f, 0.5f, 0.5f, q5);

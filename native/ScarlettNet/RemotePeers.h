@@ -86,7 +86,7 @@ public:
             }
             ApplyExtraFields(peer, s, pendingLogs_);
             peers_.emplace(s.id, peer);
-            pendingEvents_.push_back(PeerEvent{"join", peer.displayName, false});
+            pendingEvents_.push_back(PeerEvent{"join", peer.displayName});
             scarlett::trace::GlobalSyncTrace().Emit(
                 "peer", "join", peer.id, s.pedModel, s.vehNetId,
                 s.x, s.y, s.z,
@@ -823,7 +823,7 @@ public:
                 if (peer.ped.IsValid()) {
                     scarlett::abi::SafeDeletePed(base, peer.ped);
                 }
-                pendingEvents_.push_back(PeerEvent{"leave", peer.displayName, false});
+                pendingEvents_.push_back(PeerEvent{"leave", peer.displayName});
                 pendingLogs_.push_back("Despawned remote peer (timeout): " + peer.id);
                 scarlett::trace::GlobalSyncTrace().Emit(
                     "peer", "timeout_despawn", peer.id, peer.activeModel64, peer.vehNetId,

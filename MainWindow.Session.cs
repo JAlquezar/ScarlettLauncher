@@ -124,6 +124,8 @@ public partial class MainWindow
                 VoiceRangeMeters: _config.VoiceRangeMeters,
                 StreamerPrivacy: _config.StreamerPrivacyMode);
 
+            if (res.SessionKeySeed is { } sessionSeed)
+                ScarlettNetBridge.WriteSessionKey(ActiveRunner, _config, sessionSeed);
             ScarlettNetBridge.WriteSessionFile(ActiveRunner, _config, _activeSessionFile);
 
             (_, pluginStatus) = ScarlettNetBridge.EnsurePluginDeployed(ActiveRunner, _config);

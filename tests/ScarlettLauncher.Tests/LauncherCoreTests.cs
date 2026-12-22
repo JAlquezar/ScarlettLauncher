@@ -1298,7 +1298,12 @@ public sealed class LauncherCoreTests
                 using var reader = new StreamReader(ctx.Request.InputStream);
                 string body = await reader.ReadToEndAsync();
                 byte[] respBytes;
-                if (path == "/api/rules/accept")
+                if (path == "/api/join/challenge")
+                {
+                    ctx.Response.StatusCode = 200;
+                    respBytes = System.Text.Encoding.UTF8.GetBytes("{\"ok\":true,\"challenge\":\"c1\",\"protocolVersion\":8}");
+                }
+                else if (path == "/api/rules/accept")
                 {
                     acceptedPlayers.Add("p-rules");
                     ctx.Response.StatusCode = 200;
@@ -1321,10 +1326,11 @@ public sealed class LauncherCoreTests
             }
         }, cts.Token);
 
+        string keyFile = Path.Combine(Path.GetTempPath(), $"scarlett-id-{Guid.NewGuid():N}.json");
         try
         {
             var profile = new UserProfile { PlayerId = "p-rules", Nickname = "RulesTester" };
-            JoinServerResult gate = await ScarlettServerClient.JoinServerAsync($"127.0.0.1:{port}", profile, null, [], cts.Token);
+            JoinServerResult gate = await ScarlettServerClient.JoinServerAsync($"127.0.0.1:{port}", profile, null, [], cts.Token, identityKeyPath: keyFile);
             Assert.False(gate.Ok);
             Assert.True(gate.RulesRequired);
             Assert.Equal("abc123", gate.RulesVersion);
@@ -1333,7 +1339,7 @@ public sealed class LauncherCoreTests
             bool accepted = await ScarlettServerClient.AcceptRulesAsync($"127.0.0.1:{port}", profile.PlayerId, gate.RulesVersion!, cts.Token);
             Assert.True(accepted);
 
-            JoinServerResult joined = await ScarlettServerClient.JoinServerAsync($"127.0.0.1:{port}", profile, null, [], cts.Token, gate.RulesVersion);
+            JoinServerResult joined = await ScarlettServerClient.JoinServerAsync($"127.0.0.1:{port}", profile, null, [], cts.Token, gate.RulesVersion, keyFile);
             Assert.True(joined.Ok);
             Assert.Equal("tok1", joined.SessionToken);
         }
@@ -1342,6 +1348,7 @@ public sealed class LauncherCoreTests
             cts.Cancel();
             listener.Stop();
             await serverTask;
+            File.Delete(keyFile);
         }
     }
 
