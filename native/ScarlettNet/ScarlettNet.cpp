@@ -1744,9 +1744,9 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
             std::lock_guard<std::mutex> lock(g_stateMutex);
             srvName = g_cachedServerName;
         }
-        std::string connectedPrefix = scarlett::i18n::Tr("ScarlettNet v2.29.0 connected", "ScarlettNet v2.29.0 conectado");
+        std::string connectedPrefix = scarlett::i18n::Tr("ScarlettNet v2.29.1 connected", "ScarlettNet v2.29.1 conectado");
         g_nametagOverlay.ShowToast(
-            srvName.empty() ? connectedPrefix : ("ScarlettNet v2.29.0 -> " + srvName),
+            srvName.empty() ? connectedPrefix : ("ScarlettNet v2.29.1 -> " + srvName),
             4500);
         g_nametagOverlay.PushEvent(
             scarlett::ui::EventKind::Info,
@@ -2809,8 +2809,11 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
 
     bool promptSet = false;
     // A dead player's game soon stops running scripts, so the offer lasts only while it can work.
+    // Part of the entity registry: while the server keeps it off, reviving works as it always did.
+    const bool limitedRevive = g_entitySync.Active();
     static std::map<std::string, scarlett::ent::ReviveWindow> s_revives;
-    {
+    if (!limitedRevive) s_revives.clear();
+    else {
         std::vector<std::pair<std::string, int32_t>> healths;
         g_remotePeers.CollectHealth(healths);
         std::map<std::string, scarlett::ent::ReviveWindow> next;
@@ -2836,7 +2839,7 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
     if (modeCopy != "deathmatch" && !g_nametagOverlay.IsInputCaptured()) {
         std::string downedId;
         std::string downedName;
-        if (g_remotePeers.FindNearbyDownedPeer(pos, 4.0f, downedId, downedName) && s_revives[downedId].Offer(now)) {
+        if (g_remotePeers.FindNearbyDownedPeer(pos, 4.0f, downedId, downedName) && (!limitedRevive || s_revives[downedId].Offer(now))) {
             g_nametagOverlay.SetRevivePrompt(
                 std::string(scarlett::i18n::Tr("[E] Revive ", "[E] Reanimar a ")) + downedName);
             promptSet = true;
@@ -2845,7 +2848,18 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
             bool curE = (scarlett::input::RawGetAsyncKeyState('E') & 0x8000) != 0;
             if (curE && !s_prevE && scarlett::abi::ElapsedMs(now, s_lastReviveMs) >= 1500ULL) {
                 s_lastReviveMs = now;
-                if (!selfIdCopy.empty()) {
+                std::string revName;
+                if (!limitedRevive) {
+                    if (g_remotePeers.RevivePeerImmediate(base, downedId, revName)) {
+                        const std::string revMsg = std::string(scarlett::i18n::Tr("Revived ", "Reanimaste a ")) + revName;
+                        g_nametagOverlay.ShowToast(revMsg, 3000);
+                        g_nametagOverlay.PushEvent(scarlett::ui::EventKind::Info, revMsg);
+                        if (!selfIdCopy.empty()) {
+                            std::lock_guard<std::mutex> lock(g_stateMutex);
+                            g_outgoingRawUdp.push_back("REVIVE:" + selfIdCopy + "|" + downedId);
+                        }
+                    }
+                } else if (!selfIdCopy.empty()) {
                     s_revives[downedId].Asked(now);
                     tickLogs.push_back("[revive] asked for " + downedId);
                     std::lock_guard<std::mutex> lock(g_stateMutex);
@@ -3923,7 +3937,7 @@ DWORD WINAPI WorkerThread(LPVOID) {
         g_d3d12Overlay.Install();
     }
     g_voiceEngine.Start();
-    LogLine(modDir, std::string("ScarlettNet.asi v2.29.0 loaded (Layer 1-5 D3D12=") +
+    LogLine(modDir, std::string("ScarlettNet.asi v2.29.1 loaded (Layer 1-5 D3D12=") +
         (enableD3dHook ? "ON" : "OFF") + " + grcViewport + NUI + libopus 48kHz + SNET2 + AmbientFix)");
     g_scriptHost.TryLoadRuntime(modDir);
     {
@@ -4469,7 +4483,7 @@ DWORD WINAPI WorkerThread(LPVOID) {
     g_remotePeers.SetAmbientBridge(nullptr, nullptr);
     g_remotePeers.SetGameBackend(nullptr);
     g_backend.Shutdown();
-    LogLine(modDir, "ScarlettNet.asi v2.29.0 unloaded cleanly.");
+    LogLine(modDir, "ScarlettNet.asi v2.29.1 unloaded cleanly.");
     return 0;
 }
 

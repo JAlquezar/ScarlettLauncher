@@ -1,12 +1,10 @@
-# Scarlett Launcher v2.5.22
+# Scarlett Launcher v2.5.23
 
-Incluye ScarlettNet v2.29.0. Necesita servidores con Scarlett Server v2.5.15 o posterior; se recomienda la v2.5.17.
+Incluye ScarlettNet v2.29.1. Necesita servidores con Scarlett Server v2.5.15 o posterior; se recomienda la v2.5.19.
 
 ## Cambios
 
-- **Vehículos y tráfico con un solo dueño, apagado por defecto.** Lo enciende el administrador del servidor. Los coches de otros jugadores se crean con reintentos, los ocupantes siguen a su coche y el daño lo aplica quien lo conduce. Mientras el servidor no lo encienda, los vehículos funcionan como en la v2.5.21.
-- **Reanimar** solo se ofrece durante los segundos en que funciona. El aviso "Reanimaste a..." aparece cuando el otro jugador se ha levantado de verdad.
-- **Registros por sesión:** los de cada partida se guardan por separado en `mods\logs` (las 10 últimas) y el ZIP de diagnóstico incluye las 5 más recientes.
+- **Reanimar** vuelve a funcionar como en la v2.5.21 mientras el servidor tenga apagado el registro de entidades. El aviso limitado a los segundos en que funciona, que llegó en la v2.5.22, solo se usa con el registro encendido, hasta que se pruebe en partida.
 
 ## Estado
 
