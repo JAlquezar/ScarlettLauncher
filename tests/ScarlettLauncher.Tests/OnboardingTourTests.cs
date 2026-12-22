@@ -8,6 +8,7 @@ using Xunit;
 
 namespace ScarlettLauncher.Tests;
 
+[Collection("I18n")] // the active language is global
 public sealed class OnboardingTourTests
 {
     [Fact]

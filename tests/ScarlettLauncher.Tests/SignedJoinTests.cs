@@ -10,13 +10,19 @@ using Xunit;
 
 namespace ScarlettLauncher.Tests;
 
+[Collection("I18n")] // the active language is global
 public sealed class SignedJoinTests : IDisposable
 {
     private readonly string _dir = Path.Combine(Path.GetTempPath(), $"scarlett-join-{Guid.NewGuid():N}");
     private string KeyFile => Path.Combine(_dir, "identity.json");
     private static readonly UserProfile Player = new() { PlayerId = "p-1", Nickname = "Tester" };
 
-    public SignedJoinTests() => Directory.CreateDirectory(_dir);
+    public SignedJoinTests()
+    {
+        Directory.CreateDirectory(_dir);
+        I18n.Apply("es");
+    }
+
     public void Dispose() => Directory.Delete(_dir, recursive: true);
 
     [Fact]
