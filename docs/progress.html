@@ -134,7 +134,7 @@
         <h1><span>SCARLETT</span> LAUNCHER</h1>
         <p class="subtitle">Panel interno de progreso · .NET 8 WPF · Clean-Room · Sin dependencias NuGet</p>
         <div class="badges">
-          <span class="pill scarlet">Actual: v2.3.0 · ScarlettNet v2.26.0 · Server v2.3.0 · Backend v0.3.0</span>
+          <span class="pill scarlet">Actual: v2.5.19 · ScarlettNet v2.27.12 · Server v2.5.14 · Backend v0.5.15</span>
           <span class="pill ok">Apache-2.0 + NOTICE.md</span>
           <a class="pill" href="https://github.com/JAlquezar/ScarlettLauncher" target="_blank" rel="noreferrer">GitHub: JAlquezar/ScarlettLauncher</a>
           <a class="pill" href="../../ScarlettServer/docs/progress.html">Tracker: Scarlett Server Host →</a>
@@ -172,7 +172,7 @@
     </section>
 
     <footer>
-      <span>Actualizado automáticamente con cada tanda · Última revisión: v2.4.1 / ScarlettNet v2.26.0 · Server v2.4.0 · Backend v0.4.0 · Tanda 40 Hub Global Open-Source (40/40 Tandas · 2026-12-14)</span>
+      <span>Última revisión: v2.5.19 / ScarlettNet v2.27.12 · Server v2.5.14 · Backend v0.5.15 · Plan F0-F8 · 2026-12-22</span>
       <span>Archivo local: <code>docs/progress.html</code></span>
     </footer>
   </div>
@@ -714,114 +714,105 @@
       },
       {
         id: 41,
-        status: "next",
-        badge: "Siguiente",
-        version: "Fase 0 · Plan 2026-12",
-        title: "Tanda 41 · Estabilización, guardrails y release engineering",
+        status: "done",
+        badge: "Completada",
+        version: "Plan 2026-12-22",
+        title: "F0 · Base y documentación",
         tasks: [
-          { done: false, text: "Congelar features nuevas y dividir los 4 archivos .cs que superan las 400 líneas" },
-          { done: false, text: "Eliminar los .obj versionados y añadir guardrails de CI para 400 líneas, i18n y artefactos" },
-          { done: false, text: "Sincronizar CHECKPOINTS y progress.html con v2.5.14 y sacar el plan fuera del repo" },
-          { done: false, text: "Canal Stable/Beta independiente del canal GPU y release Linux del Server con libscarlett_script.so" },
-          { done: false, text: "Playtest 2 PCs de v2.5.14 y v2.5.9 con checklist y logs" }
+          { done: true, text: "Archivos .cs de producto por debajo de 400 líneas, sin artefactos compilados y comprobación automática en CI" },
+          { done: true, text: "Documentación y versiones alineadas con el código publicado" }
         ]
       },
       {
         id: 42,
-        status: "planned",
-        badge: "Planificada",
-        version: "Fase 1 · Plan 2026-12",
-        title: "Tanda 42 · Recursos cliente, CfxLua y Native Invoker",
+        status: "next",
+        badge: "Siguiente",
+        version: "Plan 2026-12-22",
+        title: "F1 · Seguridad de la capa UDP",
         tasks: [
-          { done: false, text: "Cablear ResourceCacheService al unirse y entregar el manifiesto VFS al cliente" },
-          { done: false, text: "Arrancar y parar recursos cliente con StartResourceScript y emitir onClientResourceStart/Stop" },
-          { done: false, text: "Puente de eventos de red, state bags, convars y exports cliente-servidor" },
-          { done: false, text: "Prelude CfxLua y tabla de nativos tipada ampliada desde la NativeDB pública" },
-          { done: false, text: "Sandbox de recursos no confiables, cuotas y consentimiento" }
+          { done: false, text: "Sesión UDP ligada a la sesión de entrada y a la identidad del jugador" },
+          { done: false, text: "Expulsiones y baneos aplicados también en la capa UDP" },
+          { done: false, text: "Identidad, instancia y muertes decididas por el servidor" },
+          { done: false, text: "Límites por IP y por sesión, y pruebas con paquetes malformados" }
         ]
       },
       {
         id: 43,
         status: "planned",
         badge: "Planificada",
-        version: "Fase 2 · Plan 2026-12",
-        title: "Tanda 43 · NUI real y recursos con ui_page",
+        version: "Plan 2026-12-22",
+        title: "F2 · Autoridad de entidades",
         tasks: [
-          { done: false, text: "Implementar ventana WebView2 real con origen virtual por recurso" },
-          { done: false, text: "Servir ui_page con CSP estricta, SHA-256 y sin file:// ni navegación externa" },
-          { done: false, text: "API Lua SendNUIMessage, RegisterNUICallback, SetNuiFocus y GetParentResourceName" },
-          { done: false, text: "Shim JS, foco/cursor, Escape de emergencia y ocultar al hacer alt-tab" },
-          { done: false, text: "Recurso de ejemplo con ui_page y test E2E" }
+          { done: false, text: "Contrato de propiedad de entidades y registro en el servidor tras una opción" },
+          { done: false, text: "Vehículos de jugador, tráfico, peatones, policía y remolques" }
         ]
       },
       {
         id: 44,
         status: "planned",
         badge: "Planificada",
-        version: "Fase 3 · Plan 2026-12",
-        title: "Tanda 44 · Compatibilidad FiveM, oxmysql y recursos base",
+        version: "Plan 2026-12-22",
+        title: "F3 · Escala, medición y anti-cheat",
         tasks: [
-          { done: false, text: "oxmysql compatible sobre SQLite con query, single, scalar, insert, update, prepare y transaction" },
-          { done: false, text: "Recursos base propios: sessionmanager, spawnmanager, hardcap, chat, playerlist, playerblips, admin y pvp" },
-          { done: false, text: "ACE deny-wins y tests de herencia de principals" },
-          { done: false, text: "Manifiestos: provide, @resource/file, playerConnecting con deferrals e identificadores" },
-          { done: false, text: "Matriz FIVEM-COMPAT/NATIVES publicada y validador de recursos" }
+          { done: false, text: "Generador de carga por UDP real e informe de rendimiento" },
+          { done: false, text: "Rejilla espacial, prioridades y agrupación de envíos" },
+          { done: false, text: "Anti-cheat en modo registro y sanciones regla a regla" }
         ]
       },
       {
         id: 45,
         status: "planned",
         badge: "Planificada",
-        version: "Fase 4 · Plan 2026-12",
-        title: "Tanda 45 · Paridad de mundo y gameplay",
+        version: "Plan 2026-12-22",
+        title: "F4 · Scripting de cliente y nativas",
         tasks: [
-          { done: false, text: "Sync de saltos con TASK_JUMP y fallback de 400 ms" },
-          { done: false, text: "Coches aparcados, explosiones, restos, armas caídas, outfits de NPC y estado de comportamiento (flee/alert/combat/aim/shoot + npc_react)" },
-          { done: false, text: "Registro de entidades de scripts, IDs de red y ownership" },
-          { done: false, text: "Anti-carjack de pasajeros en coche parado y en movimiento" },
-          { done: false, text: "Checklist de sync y sesiones de 60 min con 2 y 4 PCs" }
+          { done: false, text: "Descarga verificada de recursos y ciclo de vida en el cliente" },
+          { done: false, text: "Eventos, exports, convars, KVP y state bags" },
+          { done: false, text: "Nativas tipadas y verificadas" }
         ]
       },
       {
         id: 46,
         status: "planned",
         badge: "Planificada",
-        version: "Fase 5 · Plan 2026-12",
-        title: "Tanda 46 · Red, escala, anti-cheat y telemetría",
+        version: "Plan 2026-12-22",
+        title: "F5 · NUI",
         tasks: [
-          { done: false, text: "Stress SNET2 con 16, 32, 64 y 128 clientes sintéticos" },
-          { done: false, text: "Perfiles de red con latencia, jitter y pérdida; publicar NETBENCH" },
-          { done: false, text: "Lag compensation y anti-cheat aplicados a eventos de scripts" },
-          { done: false, text: "Telemetría opt-in y CrashBundle redactado" },
-          { done: false, text: "Criterios numéricos de rendimiento y cero rubber-banding" }
+          { done: false, text: "WebView2 con origen propio por recurso" },
+          { done: false, text: "ui_page, mensajes, callbacks, foco y cursor" }
         ]
       },
       {
         id: 47,
         status: "planned",
         badge: "Planificada",
-        version: "Fase 6 · Plan 2026-12",
-        title: "Tanda 47 · Hosting Linux, Docker y release train",
+        version: "Plan 2026-12-22",
+        title: "F6 · Compatibilidad FiveM",
         tasks: [
-          { done: false, text: "Releases Linux x64/arm64 y Windows del Headless con librería nativa" },
-          { done: false, text: "Imagen Docker con libscarlett_script.so, usuario no root y healthcheck" },
-          { done: false, text: "Egg de Pterodactyl con instalación automática del runtime nativo" },
-          { done: false, text: "Release train coordinado y notas compilado/testeado/validado" },
-          { done: false, text: "Comprobar instalador y actualizador sin downgrade silencioso" }
+          { done: false, text: "Manifiestos, server.cfg, ACE, identificadores y deferrals" },
+          { done: false, text: "API de base de datos y recursos base propios" },
+          { done: false, text: "Matriz de compatibilidad e importador" }
         ]
       },
       {
         id: 48,
         status: "planned",
         badge: "Planificada",
-        version: "Fase 7 · Plan 2026-12",
-        title: "Tanda 48 · Ecosistema, comunidad y migración",
+        version: "Plan 2026-12-22",
+        title: "F7 · Hosting y canales",
         tasks: [
-          { done: false, text: "Repo paraguas con documentación, scripts y matriz de versiones" },
-          { done: false, text: "Documentación pública de arquitectura, FIVEM-COMPAT, HOSTING y NETBENCH" },
-        { done: false, text: "Migrador/validador de servidores FiveM y otros clientes con informe de compatibilidad" },
-          { done: false, text: "API de voz para Lua: radio, proximidad, susurro y muteo" },
-          { done: false, text: "Launcher de 2 clics, lista de servidores pública y presencia comunitaria" }
+          { done: false, text: "Servidor Linux x64 y arm64, Docker y Pterodactyl" },
+          { done: false, text: "Canales Estable y Beta" }
+        ]
+      },
+      {
+        id: 49,
+        status: "planned",
+        badge: "Planificada",
+        version: "Plan 2026-12-22",
+        title: "F8 · Ecosistema",
+        tasks: [
+          { done: false, text: "Documentación pública, plantillas de recursos, API de voz y paridad visual" }
         ]
       }
     ];
