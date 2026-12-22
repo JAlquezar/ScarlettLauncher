@@ -50,6 +50,7 @@ struct LocalSnapshot {
     float aimY = 0.0f;
     float aimZ = 0.0f;
     bool hasAimTarget = false;
+    uint64_t sampleMs = 0;  // when the game produced it; 0 = never
 };
 
 inline std::wstring Utf8ToWide(const std::string& input) {

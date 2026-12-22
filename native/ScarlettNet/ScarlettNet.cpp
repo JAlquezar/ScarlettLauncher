@@ -23,6 +23,7 @@
 #include "PedCatalog.h"
 #include "RemotePeers.h"
 #include "ScriptHostClient.h"
+#include "SessionRules.h"
 #include "Snet2Protocol.h"
 #include "SyncTraceLog.h"
 #include "ViewportProjection.h"
@@ -1714,9 +1715,9 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
             std::lock_guard<std::mutex> lock(g_stateMutex);
             srvName = g_cachedServerName;
         }
-        std::string connectedPrefix = scarlett::i18n::Tr("ScarlettNet v2.28.0 connected", "ScarlettNet v2.28.0 conectado");
+        std::string connectedPrefix = scarlett::i18n::Tr("ScarlettNet v2.28.1 connected", "ScarlettNet v2.28.1 conectado");
         g_nametagOverlay.ShowToast(
-            srvName.empty() ? connectedPrefix : ("ScarlettNet v2.28.0 -> " + srvName),
+            srvName.empty() ? connectedPrefix : ("ScarlettNet v2.28.1 -> " + srvName),
             4500);
         g_nametagOverlay.PushEvent(
             scarlett::ui::EventKind::Info,
@@ -2514,7 +2515,8 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
 
     std::string wantedSource;
     bool viaSharedVeh = false;
-    int32_t remoteWanted = g_remotePeers.GetAccompliceWantedLevel(pos, localVehNetId, wantedSource, viaSharedVeh);
+    int32_t remoteWanted = g_remotePeers.GetAccompliceWantedLevel(pos, localVehNetId, localWanted, wantedSource, viaSharedVeh);
+    if (suppressedWanted) g_remotePeers.SettleSharedWanted(remoteWanted);
     static int32_t s_lastNotifiedWanted = 0;
     static ULONGLONG s_lastNotifiedWantedMs = 0;
     if (localWanted == 0 && remoteWanted == 0) {
@@ -2525,6 +2527,7 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
         g_lastWantedSyncMs.store(now);
         scarlett::abi::SetMaxWantedLevel(base, (std::max)(5, remoteWanted));
         scarlett::abi::SetPlayerWantedLevel(base, ped, remoteWanted);
+        g_remotePeers.SettleSharedWanted(remoteWanted);
         localWanted = remoteWanted;
         if (remoteWanted != s_lastNotifiedWanted ||
             scarlett::abi::ElapsedMs(now, s_lastNotifiedWantedMs) >= 15000ULL) {
@@ -2885,6 +2888,11 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
         localSeat < 0 && (velocity.x * velocity.x + velocity.y * velocity.y) > 0.20f,
         std::memory_order_relaxed);
 
+    static scarlett::rules::MotionTruth s_motion;
+    const float motion = s_motion.Factor(
+        telemetryPos.x, telemetryPos.y, telemetryPos.z,
+        std::sqrt(velocity.x * velocity.x + velocity.y * velocity.y + velocity.z * velocity.z), now);
+
     std::lock_guard<std::mutex> lock(g_stateMutex);
     if (!tickLogs.empty()) {
         g_pendingTickLogs.insert(g_pendingTickLogs.end(), tickLogs.begin(), tickLogs.end());
@@ -2900,9 +2908,9 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
         localWanted,
         localCash,
         localHealth,
-        velocity.x,
-        velocity.y,
-        velocity.z,
+        velocity.x * motion,
+        velocity.y * motion,
+        velocity.z * motion,
         localSeat,
         localVehNetId,
         localWeapon,
@@ -2914,12 +2922,13 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
         localSprinting,
         localArmour,
         localVehSteer,
-        localVehFwdSpeed,
+        localVehFwdSpeed * motion,
         localVehFlags,
         localAimX,
         localAimY,
         localAimZ,
-        localHasAimTarget};
+        localHasAimTarget,
+        now};
 }
 
 void ApplyWorldJson(const std::string& json) {
@@ -2975,18 +2984,8 @@ std::string FormatLocalizedEvent(const std::string& kind, const std::string& pay
         }
         return payload;
     }
-    if (kind == "join") {
-        if (payload.find(' ') == std::string::npos) {
-            return payload + scarlett::i18n::Tr(" joined the server", " se uni\xC3\xB3 al servidor");
-        }
-        return payload;
-    }
-    if (kind == "leave") {
-        if (payload.find(' ') == std::string::npos) {
-            return payload + scarlett::i18n::Tr(" disconnected", " se desconect\xC3\xB3");
-        }
-        return payload;
-    }
+    if (kind == "join") return payload + scarlett::i18n::Tr(" joined the server", " se uni\xC3\xB3 al servidor");
+    if (kind == "leave") return payload + scarlett::i18n::Tr(" disconnected", " se desconect\xC3\xB3");
     return payload;
 }
 
@@ -3115,6 +3114,8 @@ void ProcessTextDatagram(
                         0.0f, 0.0f, 0.0f, lookTrace);
                 }
             }
+        } else if (std::string goneId; scarlett::rules::ParsePeerLeft(pkt, goneId)) {
+            if (goneId != selfId) g_remotePeers.MarkDeparted(goneId, GetTickCount64());
         } else if (pkt.rfind("REVIVE:", 0) == 0) {
             std::string body = pkt.substr(7);
             size_t sep = body.find('|');
@@ -3641,6 +3642,13 @@ DWORD WINAPI UdpSyncThread(LPVOID) {
             (g_localDrivingFast.load(std::memory_order_relaxed) || g_localCombatFast.load(std::memory_order_relaxed))
                 ? 20ULL
                 : (g_localMovingOnFoot.load(std::memory_order_relaxed) ? 25ULL : 35ULL);
+        {
+            std::lock_guard<std::mutex> lock(g_stateMutex);
+            if (g_localState.valid && now - g_localState.sampleMs >= scarlett::rules::kStaleSampleMs &&
+                now > g_localState.sampleMs) {
+                syncInterval = scarlett::rules::kStaleSendIntervalMs;
+            }
+        }
         if (now - lastSyncSendMs >= syncInterval) {
             lastSyncSendMs = now;
             LocalSnapshot snap{};
@@ -3650,6 +3658,7 @@ DWORD WINAPI UdpSyncThread(LPVOID) {
                 snap = g_localState;
                 chosenModelStr = g_overrideCharacterModel;
             }
+            scarlett::rules::StopIfStale(snap, now);
             if (snap.valid && !g_studioActiveAtomic.load()) {
                 std::string safeName = cfg.playerName;
                 for (char& ch : safeName) {
@@ -3814,7 +3823,7 @@ DWORD WINAPI WorkerThread(LPVOID) {
         g_d3d12Overlay.Install();
     }
     g_voiceEngine.Start();
-    LogLine(modDir, std::string("ScarlettNet.asi v2.28.0 loaded (Layer 1-5 D3D12=") +
+    LogLine(modDir, std::string("ScarlettNet.asi v2.28.1 loaded (Layer 1-5 D3D12=") +
         (enableD3dHook ? "ON" : "OFF") + " + grcViewport + NUI + libopus 48kHz + SNET2 + AmbientFix)");
     g_scriptHost.TryLoadRuntime(modDir);
     {
@@ -4360,7 +4369,7 @@ DWORD WINAPI WorkerThread(LPVOID) {
     g_remotePeers.SetAmbientBridge(nullptr, nullptr);
     g_remotePeers.SetGameBackend(nullptr);
     g_backend.Shutdown();
-    LogLine(modDir, "ScarlettNet.asi v2.28.0 unloaded cleanly.");
+    LogLine(modDir, "ScarlettNet.asi v2.28.1 unloaded cleanly.");
     return 0;
 }
 

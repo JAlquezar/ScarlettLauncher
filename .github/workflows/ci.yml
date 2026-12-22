@@ -30,6 +30,12 @@ jobs:
           powershell -ExecutionPolicy Bypass -File native/ScarlettOpus/build_opus.ps1
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+      - name: Native self-checks (no game needed)
+        shell: pwsh
+        run: |
+          powershell -ExecutionPolicy Bypass -File native/ScarlettNet/selfcheck.ps1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
       - name: Build Native scarlett_script.dll (from ScarlettServer)
         shell: pwsh
         run: |

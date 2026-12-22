@@ -3,6 +3,7 @@
 #pragma once
 
 #include "GameAbi.h"
+#include "SessionRules.h"
 
 #include <cstdint>
 #include <deque>
@@ -60,7 +61,9 @@ struct RemotePeer {
     uint64_t requestedModel64 = 0;
     uint64_t activeModel64 = 0;
     int32_t wantedLevel = 0;
+    scarlett::rules::WantedShare wantedShare;
     ULONGLONG lastPacketMs = 0;
+    bool departed = false;  // the server said this player is gone
 
     SpawnStage stage = SpawnStage::Idle;
     uint64_t asyncTaskPtr = 0;

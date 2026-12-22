@@ -31,6 +31,7 @@ class RemotePeerManager {
 public:
     static constexpr size_t kMaxRemotePeers = 32;
     static constexpr ULONGLONG kPeerTimeoutMs = 30000;
+    static constexpr ULONGLONG kDepartedQuarantineMs = 2000;
     static constexpr float kSpawnRangeMeters = 340.0f;
     static constexpr int32_t kDamageProbeHealth = 1000;
 
@@ -61,6 +62,14 @@ public:
             return;
         }
         std::lock_guard<std::mutex> lock(mu_);
+        if (!departedUntilMs_.empty()) {
+            // A datagram that was already on its way must not bring back somebody who left.
+            auto gone = departedUntilMs_.find(s.id);
+            if (gone != departedUntilMs_.end()) {
+                if (s.nowMs < gone->second) return;
+                departedUntilMs_.erase(gone);
+            }
+        }
         auto it = peers_.find(s.id);
         if (it == peers_.end()) {
             if (peers_.size() >= kMaxRemotePeers) {
@@ -244,9 +253,29 @@ public:
         return bestAny;
     }
 
+    /// The server removed this player: the next tick deletes the ped, the blip and the vehicle.
+    void MarkDeparted(const std::string& peerId, ULONGLONG nowMs) {
+        std::lock_guard<std::mutex> lock(mu_);
+        for (auto it = departedUntilMs_.begin(); it != departedUntilMs_.end();) {
+            it = nowMs >= it->second ? departedUntilMs_.erase(it) : std::next(it);
+        }
+        departedUntilMs_[peerId] = nowMs + kDepartedQuarantineMs;
+        auto it = peers_.find(peerId);
+        if (it != peers_.end()) it->second.departed = true;
+    }
+
+    /// Our level already matches what the others had: do not offer it again.
+    void SettleSharedWanted(int32_t level) {
+        std::lock_guard<std::mutex> lock(mu_);
+        for (auto& kv : peers_) {
+            if (kv.second.wantedLevel <= level) kv.second.wantedShare.Settle(kv.second.wantedLevel);
+        }
+    }
+
     int32_t GetAccompliceWantedLevel(
         const scarlett::abi::Vec3& localPos,
         uint32_t localVehNetId,
+        int32_t localWanted,
         std::string& outSourceName,
         bool& outSharedVehicle) {
         std::lock_guard<std::mutex> lock(mu_);
@@ -257,10 +286,8 @@ public:
         std::string bestAnyName;
         bool bestAnySameVeh = false;
 
-        for (const auto& kv : peers_) {
-            const RemotePeer& p = kv.second;
-            if (p.wantedLevel <= 0) continue;
-
+        for (auto& kv : peers_) {
+            RemotePeer& p = kv.second;
             const bool sameVeh = (localVehNetId != 0 && p.vehNetId == localVehNetId && p.seat >= 0);
             const float dx = p.targetX - localPos.x;
             const float dy = p.targetY - localPos.y;
@@ -268,7 +295,9 @@ public:
             const float dist = std::sqrt(dx * dx + dy * dy + dz * dz);
             const bool isBot = IsBotId(kv.first);
             const float maxRange = isBot ? 35.0f : 60.0f;
-            if (!sameVeh && dist > maxRange) continue;
+            const bool inRange = sameVeh || dist <= maxRange;
+            const bool farAway = !sameVeh && dist > maxRange + scarlett::rules::WantedShare::kForgetMarginMeters;
+            if (p.wantedShare.Offer(p.wantedLevel, inRange, farAway, localWanted) <= 0) continue;
 
             if (!isBot && p.wantedLevel > bestNonBot) {
                 bestNonBot = p.wantedLevel;
@@ -814,7 +843,8 @@ public:
 
         for (auto it = peers_.begin(); it != peers_.end();) {
             RemotePeer& peer = it->second;
-            if (scarlett::abi::ElapsedMs(nowMs, peer.lastPacketMs) > kPeerTimeoutMs) {
+            if (peer.departed || scarlett::abi::ElapsedMs(nowMs, peer.lastPacketMs) > kPeerTimeoutMs) {
+                const char* why = peer.departed ? "left" : "timeout";
                 if (peer.blipHandle != 0) {
                     scarlett::abi::RemoveBlip(base, peer.blipHandle);
                 }
@@ -823,10 +853,10 @@ public:
                 if (peer.ped.IsValid()) {
                     scarlett::abi::SafeDeletePed(base, peer.ped);
                 }
-                pendingEvents_.push_back(PeerEvent{"leave", peer.displayName});
-                pendingLogs_.push_back("Despawned remote peer (timeout): " + peer.id);
+                // The feed line comes from the server (EVENT:leave), so it is not repeated here.
+                pendingLogs_.push_back(std::string("Despawned remote peer (") + why + "): " + peer.id);
                 scarlett::trace::GlobalSyncTrace().Emit(
-                    "peer", "timeout_despawn", peer.id, peer.activeModel64, peer.vehNetId,
+                    "peer", peer.departed ? "left_despawn" : "timeout_despawn", peer.id, peer.activeModel64, peer.vehNetId,
                     peer.targetX, peer.targetY, peer.targetZ,
                     "name=" + peer.displayName + " lastPacketAgeMs=" +
                         std::to_string(scarlett::abi::ElapsedMs(nowMs, peer.lastPacketMs)));
@@ -3481,6 +3511,7 @@ private:
     EvictDupAmbientFn evictDupAmbientFn_;
     std::atomic<float> adaptiveExtrapMaxSec_{0.14f};
     std::map<std::string, RemotePeer> peers_;
+    std::map<std::string, ULONGLONG> departedUntilMs_;
     std::unordered_map<std::string, std::vector<uint32_t>> cachedOutfits_;
     std::unordered_map<uint32_t, std::vector<uint32_t>> cachedVehCustomByNetId_;
     std::unordered_map<uint32_t, uint32_t> cachedVehPresetByNetId_;
