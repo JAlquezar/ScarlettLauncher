@@ -3,9 +3,13 @@
 #pragma once
 
 #include "EntityRules.h"
+#ifdef SCARLETT_FAKE_GAME
+#include "fake_game.h"  // the same natives over a small invented world: interop_world.cpp
+#else
 #include "GameAbi.h"
 #include "GameBackend.h"
 #include "RemotePeerTypes.h"
+#endif
 #include "SyncTraceLog.h"
 
 #include <algorithm>
@@ -221,8 +225,10 @@ inline void WalkCopy(uintptr_t base, Body& b, const Registry::Copy& c, const Pos
     } else if (speed > 0.35f) {
         if (abi::ElapsedMs(now, b.gaitMs) < 350ULL) return;
         b.gaitMs = now;
-        // Half a second ahead: the task slows down when it reaches its target.
-        abi::TaskGoStraightToCoord(base, b.handle, F(p.x + p.vx * 0.5), F(p.y + p.vy * 0.5), F(p.z), speed > 3.2f ? 2.0f : 1.0f, 1200, F(p.yaw), false);
+        // Half a second ahead: the task slows down when it reaches its target. Whoever falls behind walks faster until it is there.
+        const float behind = (ex * F(p.vx) + ey * F(p.vy)) / speed;
+        const float hurry = (std::min)(1.0f, (std::max)(0.0f, (behind - 0.6f) * 0.4f));
+        abi::TaskGoStraightToCoord(base, b.handle, F(p.x + p.vx * 0.5), F(p.y + p.vy * 0.5), F(p.z), (speed > 3.2f ? 2.0f : 1.0f) + hurry, 1200, F(p.yaw), false);
     } else if (error > 0.6f) {
         abi::SetEntityCoordsNoOffset(base, b.handle, at.x + ex * 0.25f, at.y + ey * 0.25f, at.z + ez * 0.25f);
         abi::SetEntityHeading(base, b.handle, F(p.yaw));

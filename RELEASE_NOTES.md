@@ -1,19 +1,18 @@
-# Scarlett Launcher v2.5.21
+# Scarlett Launcher v2.5.22
 
-Incluye ScarlettNet v2.28.1. Necesita servidores con Scarlett Server v2.5.15 o posterior; se recomienda la v2.5.16.
+Incluye ScarlettNet v2.29.0. Necesita servidores con Scarlett Server v2.5.15 o posterior; se recomienda la v2.5.17.
 
 ## Cambios
 
-- El personaje de un jugador que sale o es expulsado desaparece en el momento (con Scarlett Server v2.5.16).
-- El nivel de búsqueda compartido ya no rebota entre jugadores: al perder a la policía, las estrellas no vuelven desde el acompañante.
-- El coche de otro jugador ya no vibra adelante y atrás cuando su conductor abre el mapa o el juego va a cámara lenta.
-- Los avisos de entrada y salida se ven completos con nombres que llevan espacios.
+- **Vehículos y tráfico con un solo dueño, apagado por defecto.** Lo enciende el administrador del servidor. Los coches de otros jugadores se crean con reintentos, los ocupantes siguen a su coche y el daño lo aplica quien lo conduce. Mientras el servidor no lo encienda, los vehículos funcionan como en la v2.5.21.
+- **Reanimar** solo se ofrece durante los segundos en que funciona. El aviso "Reanimaste a..." aparece cuando el otro jugador se ha levantado de verdad.
+- **Registros por sesión:** los de cada partida se guardan por separado en `mods\logs` (las 10 últimas) y el ZIP de diagnóstico incluye las 5 más recientes.
 
 ## Estado
 
 | Comprobación | Resultado |
 |---|---|
 | Compilado | Sí |
-| Tests automáticos | Sí, 53 de 53, y 18 comprobaciones nativas |
-| Conexión segura de la v2.5.20 | Validada en partida con 2 PCs durante 15 minutos |
+| Tests automáticos | Sí, 53 de 53, y las comprobaciones nativas |
+| Cliente real y servidor real, sin el juego | Sí, con 10 % de pérdida y 100 ms de retardo |
 | Cambios de esta versión en partida | Pendiente |

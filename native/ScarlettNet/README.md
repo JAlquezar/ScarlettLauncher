@@ -25,3 +25,19 @@ powershell -ExecutionPolicy Bypass -File native\ScarlettNet\build.ps1
 ```
 
 Outputs `plugins\ScarlettNet.asi` (statically linked `/MT`, ready for standalone distribution).
+
+## Entity registry and checks without the game
+
+| File | What it does |
+|---|---|
+| `EntityWire.h` | Byte format of the registry messages, shared with the server through test vectors |
+| `EntityRules.h` | Rules without game calls: ownership, epochs, pose playback, retries, revive window |
+| `EntityBody.h`, `EntitySync.h` | Applies the rules to the game: creates, moves, seats and damages the copies |
+| `SessionLogs.h` | Keeps the logs of the last sessions in `mods\logs` |
+
+```powershell
+powershell -ExecutionPolicy Bypass -File native\ScarlettNet\selfcheck.ps1   # rules and byte format, also in CI
+powershell -ExecutionPolicy Bypass -File native\ScarlettNet\interop.ps1     # real client code against a real server, over an invented world
+```
+
+`interop.ps1` needs the `ScarlettServer` repository next to this one.

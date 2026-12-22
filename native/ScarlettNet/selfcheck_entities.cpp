@@ -173,7 +173,10 @@ static void TestRegistry() {
     Check(poses >= 18 && poses <= 21, "registry: 20 poses per second when moving");
     r.Find(0xE0000001u)->pose.vx = 0;
     poses = 0;
-    for (uint64_t t = 2300; t < 6300; t += 10) { out.clear(); r.Step(t, out); poses += Count(out, Msg::Snapshot); }
+    for (uint64_t t = 2200; t < 2400; t += 10) { out.clear(); r.Step(t, out); poses += Count(out, Msg::Snapshot); }
+    Check(poses == 3, "registry: tells three times that it has stopped");
+    poses = 0;
+    for (uint64_t t = 2400; t < 6400; t += 10) { out.clear(); r.Step(t, out); poses += Count(out, Msg::Snapshot); }
     Check(poses >= 4 && poses <= 5, "registry: one per second when parked");
 
     Give(r, Msg::Transfer, MakeTransfer(0xE0000001u, "other", 2, TransferReason::Claim), 6300);
@@ -353,7 +356,10 @@ static void TestPoseTiming() {
     r.Step(1010, out);
     Check(Count(out, Msg::Snapshot) == 1 && !Registry::PoseDue(c, 1059) && Registry::PoseDue(c, 1060), "timing: 50 ms while it moves");
     c.pose.vx = 0;
-    Check(!Registry::PoseDue(c, 2009) && Registry::PoseDue(c, 2010), "timing: one second while it is parked");
+    out.clear();
+    for (uint64_t t = 1020; t <= 1500; t += 10) r.Step(t, out);
+    Check(Count(out, Msg::Snapshot) == 3, "timing: a stop is told three times without waiting");
+    Check(!Registry::PoseDue(c, 2159) && Registry::PoseDue(c, 2160), "timing: one second while it is parked");
 }
 
 int main() {

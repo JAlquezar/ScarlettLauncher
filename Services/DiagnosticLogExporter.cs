@@ -17,6 +17,7 @@ public sealed record SessionLogExportResult(bool Ok, string ZipPath, int FileCou
 public static class DiagnosticLogExporter
 {
     private const int MaxTailBytes = 6 * 1024 * 1024;
+    private const int MaxArchivedSessions = 5;
 
     private static readonly JsonSerializerOptions PrettyJson = new()
     {
@@ -111,6 +112,7 @@ public static class DiagnosticLogExporter
                 count += TryAddSharedText(zip, Path.Combine(modsDir, "scarlett_sync_trace.jsonl"), "mods/scarlett_sync_trace.jsonl");
                 count += TryAddRecentSharedText(zip, Path.Combine(modsDir, "scarlett_sync_trace.prev.jsonl"), "mods/scarlett_sync_trace.prev.jsonl", TimeSpan.FromHours(48));
                 count += TryAddRecentSharedText(zip, Path.Combine(modsDir, "scarlett_sync_trace.jsonl.1"), "mods/scarlett_sync_trace.jsonl.1", TimeSpan.FromHours(48));
+                count += AddArchivedSessions(zip, Path.Combine(modsDir, "logs"));
                 count += TryAddSharedText(zip, Path.Combine(modsDir, "scarlett_events.jsonl"), "mods/scarlett_events.jsonl");
                 count += TryAddSharedText(zip, Path.Combine(modsDir, "scarlett_known_servers.json"), "mods/scarlett_known_servers.json");
                 count += TryAddSharedText(zip, Path.Combine(modsDir, "scarlett-signatures.json"), "mods/scarlett-signatures.json");
@@ -164,6 +166,21 @@ public static class DiagnosticLogExporter
             return new { exists = false, sizeBytes = 0L };
         try { return new { exists = true, sizeBytes = new FileInfo(path).Length }; }
         catch { return new { exists = true, sizeBytes = 0L }; }
+    }
+
+    /// <summary>The plugin moves the log of each previous session to mods\logs, with its date in the name.</summary>
+    private static int AddArchivedSessions(ZipArchive zip, string logsDir)
+    {
+        if (!Directory.Exists(logsDir))
+            return 0;
+        int count = 0;
+        foreach (string pattern in new[] { "scarlett_net-*.log", "scarlett_sync_trace-*.jsonl" })
+        {
+            foreach (string path in Directory.EnumerateFiles(logsDir, pattern)
+                         .OrderByDescending(Path.GetFileName, StringComparer.Ordinal).Take(MaxArchivedSessions))
+                count += TryAddRecentSharedText(zip, path, "mods/logs/" + Path.GetFileName(path), TimeSpan.FromHours(48));
+        }
+        return count;
     }
 
     private static int TryAddRecentSharedText(ZipArchive zip, string sourcePath, string entryName, TimeSpan maxAge)

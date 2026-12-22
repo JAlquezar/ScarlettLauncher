@@ -89,6 +89,18 @@ public:
         return id == 0 && refusedCar_ == h ? previousSystem : id;
     }
 
+    struct Known { uint32_t netId = 0; NativeHandle handle{}; bool mine = false; Kind kind = Kind::Vehicle; Origin origin = Origin::Player; };
+    /// Everything registered. The handle is empty while this game has not created it.
+    std::vector<Known> List() const {
+        std::lock_guard<std::mutex> lock(mu_);
+        std::vector<Known> out;
+        for (const auto& kv : rules_.Copies()) {
+            const auto it = bodies_.find(kv.first);
+            out.push_back(Known{kv.first, it == bodies_.end() ? NativeHandle{} : it->second.handle, rules_.Mine(kv.second), kv.second.kind, kv.second.origin});
+        }
+        return out;
+    }
+
     bool Knows(NativeHandle h) const {
         if (!Active()) return false;
         std::lock_guard<std::mutex> lock(mu_);
@@ -99,6 +111,7 @@ public:
         std::lock_guard<std::mutex> lock(mu_);
         for (const auto& kv : byHandle_) out.push_back(NativeHandle{kv.first.first, kv.first.second});
         for (const Leaving& l : leaving_) out.push_back(l.handle);
+        for (NativeHandle h : kept_) out.push_back(h);
     }
 
     void SetDriving(const Driving& d) {
@@ -235,7 +248,9 @@ public:
             if (it != bodies_.end() && (it->second.created || !rules_.Mine(kv.second))) DeleteNow(base, it->second.handle, kv.second.kind, inside);
         }
         for (Leaving& l : leaving_) DeleteNow(base, l.handle, l.kind, inside);
+        for (NativeHandle h : kept_) DeleteNow(base, h, Kind::Vehicle, inside);
         leaving_.clear();
+        kept_.clear();
         bodies_.clear();
         byHandle_.clear();
         asked_.clear();
@@ -352,7 +367,11 @@ private:
         for (uint32_t id : rules_.TakeDenied()) {
             Trace("denied", id, "");
             const auto it = bodies_.find(id);
-            if (it != bodies_.end() && it->second.handle.IsValid() && it->second.handle == f.vehicle && f.nativeSeat == -1) moveOver_ = true;
+            if (it == bodies_.end() || !it->second.handle.IsValid() || it->second.handle != f.vehicle || f.nativeSeat != -1) continue;
+            // The first refusals may only mean that the news of the previous driver leaving is still on its way.
+            if (deniedId_ != id || f.now - lastDeniedMs_ > 1500ULL) { deniedId_ = id; deniedSinceMs_ = f.now; }
+            lastDeniedMs_ = f.now;
+            moveOver_ = f.now - deniedSinceMs_ >= 700ULL;
         }
     }
 
@@ -367,7 +386,7 @@ private:
             F(r.copy.pose.x), F(r.copy.pose.y), F(r.copy.pose.z), r.mine ? "mine" : "copy");
         // What this game generated and is still ours stays in the world, like before being registered.
         if (!b.created && (r.mine || r.why == Registry::Gone::Reset)) return;
-        if (b.handle == f.vehicle && r.mine) return;
+        if (b.handle == f.vehicle && r.mine) { kept_.push_back(b.handle); return; }
         leaving_.push_back(Leaving{b.handle, r.copy.kind, f.now});
     }
 
@@ -536,6 +555,15 @@ private:
 
     /// Vehicles wait until whoever is inside has been moved out. Deleting them earlier would take that person too.
     void FinishLeaving(const Frame& f) {
+        // The car that the player was driving when the registry was switched off. It goes away once it is left behind.
+        for (auto it = kept_.begin(); it != kept_.end();) {
+            const bool gone = !abi::DoesEntityExist(f.base, *it);
+            if (!gone && IdOf(*it) == 0) {
+                if (*it == f.vehicle || HasOccupant(f.base, *it) || Seen(f, ReadPose(f.base, *it), 150.0f)) { ++it; continue; }
+                leaving_.push_back(Leaving{*it, Kind::Vehicle, f.now});
+            }
+            it = kept_.erase(it);
+        }
         int budget = 4;
         for (auto it = leaving_.begin(); it != leaving_.end();) {
             if (!it->handle.IsValid() || !abi::DoesEntityExist(f.base, it->handle)) { it = leaving_.erase(it); continue; }
@@ -594,6 +622,9 @@ private:
     void TakeTheOtherSeat(const Frame& f) {
         if (!moveOver_) return;
         moveOver_ = false;
+        deniedId_ = 0;
+        const Registry::Copy* c = rules_.Find(IdOf(f.vehicle));
+        if (c == nullptr || rules_.Mine(*c)) return;
         if (!f.vehicle.IsValid() || f.nativeSeat != -1) return;
         const int32_t seats = abi::GetVehicleMaxNumberOfPassengers(f.base, f.vehicle);
         for (int32_t s = 0; s < seats; ++s) {
@@ -613,6 +644,8 @@ private:
         if (b.created && b.inheritedMs == 0) b.inheritedMs = f.now;
         const float steer = c.pose.steer;
         c.pose = ReadPose(f.base, b.handle);
+        // Whoever travels in a registered vehicle is moved by it: once per second is enough.
+        if (c.kind == Kind::Ped && IdOf(abi::GetVehiclePedIsIn(f.base, b.handle)) != 0) c.pose = Still(c.pose);
         c.health = abi::GetEntityHealth(f.base, b.handle);
         const bool dead = abi::IsEntityDead(f.base, b.handle);
         if (c.kind == Kind::Vehicle) {
@@ -769,15 +802,28 @@ private:
             }
             b.seatedIn = 0;
         }
+        // Its vehicle does not exist here yet, or its seat has not been given: it goes where the vehicle goes.
+        const auto ride = rides_.find(c.netId);
+        const Registry::Copy* own = ride == rides_.end() ? nullptr : rules_.Find(ride->second);
+        const Registry::Copy& moved = own != nullptr ? *own : c;
         Pose p;
-        if (!c.playback.At(f.now, p)) p = Still(c.pose);
+        if (!moved.playback.At(f.now, p)) p = Still(moved.pose);
+        if (own != nullptr && b.placed) {
+            abi::SetEntityCoordsNoOffset(f.base, b.handle, F(p.x), F(p.y), F(p.z));
+            return;
+        }
         WalkCopy(f.base, b, c, p, f.ped, f.now);
     }
 
     void SeatPeds(const Frame& f) {
         std::set<uint32_t> seated;
+        rides_.clear();
         for (const auto& kv : rules_.Copies()) {
             const Registry::Copy& v = kv.second;
+            if (rules_.Mine(v)) continue;
+            // Both messages say the same, and either of them may get lost.
+            if (v.kind == Kind::Ped && v.linked != 0) rides_.emplace(kv.first, v.linked);
+            if (v.kind == Kind::Vehicle) for (const Seat& s : v.seats) rides_[s.netId] = kv.first;
             const auto vb = bodies_.find(kv.first);
             if (v.kind != Kind::Vehicle || rules_.Mine(v) || vb == bodies_.end() || !vb->second.handle.IsValid()) continue;
             for (const Seat& s : v.seats) {
@@ -1073,13 +1119,17 @@ private:
     std::map<uint32_t, Body> bodies_;
     std::map<Key, uint32_t> byHandle_;
     std::map<uint32_t, NativeHandle> asked_;
+    std::map<uint32_t, uint32_t> rides_;  // pedestrian copy -> vehicle copy
     std::map<Key, ULONGLONG> waitUntil_, toClear_;
     std::vector<Leaving> leaving_;
     std::vector<Task> orphans_;
     Task task_;
     Driving driving_;
     bool moveOver_ = false;
+    uint32_t deniedId_ = 0;
+    ULONGLONG deniedSinceMs_ = 0, lastDeniedMs_ = 0;
     NativeHandle refusedCar_{};
+    std::vector<NativeHandle> kept_;
     abi::Vec3 lastPos_{};
     scarlett::backend::IGameBackend* backend_ = nullptr;
     EvictFn evict_;

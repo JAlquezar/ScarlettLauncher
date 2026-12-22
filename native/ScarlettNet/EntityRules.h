@@ -199,6 +199,8 @@ public:
         bool hasDamage = false, trailer = false;
         bool ready = false, confirmed = true;
         bool detailsChanged = false;
+        int restSent = 0;            // poses sent since it stopped
+        int newsLeft = 0;            // times that changed details are still to be repeated
         uint64_t lastPoseMs = 0, lastSentMs = 0, lastDetailsMs = 0;
         PosePlayback playback;
     };
@@ -207,6 +209,9 @@ public:
     struct Removed { Copy copy; bool mine = false; Gone why = Gone::Ended; };
     struct Answer { SpawnReq request; SpawnPermit permit; };
 
+    // A stop is told at the usual pace a few times: without it the others would see the car go past for a second.
+    static constexpr int kStopPoses = 3;
+    static constexpr int kNewsTimes = 3;  // poses may get lost and the next regular details are two seconds away
     static constexpr uint64_t kPlayerPoseMs = 50, kAmbientPoseMs = 100, kParkedPoseMs = 1000;
     static constexpr uint64_t kDetailsMs = 2000, kChangedDetailsMs = 200, kConfirmMs = 5000;
 
@@ -352,14 +357,16 @@ private:
     }
 
     static uint64_t PoseEvery(const Copy& c) {
-        return !c.pose.Moving() ? kParkedPoseMs : c.origin == Origin::Ambient ? kAmbientPoseMs : kPlayerPoseMs;
+        return !c.pose.Moving() && c.restSent >= kStopPoses ? kParkedPoseMs : c.origin == Origin::Ambient ? kAmbientPoseMs : kPlayerPoseMs;
     }
 
     void SendPoseIfDue(Copy& c, uint64_t nowMs) {
         const uint64_t sinceDetails = nowMs - c.lastDetailsMs;
-        const bool news = c.detailsChanged && (c.lastDetailsMs == 0 || sinceDetails >= kChangedDetailsMs);
+        if (c.detailsChanged) { c.newsLeft = kNewsTimes; c.detailsChanged = false; }
+        const bool news = c.newsLeft > 0 && (c.lastDetailsMs == 0 || sinceDetails >= kChangedDetailsMs);
         if (!news && !PoseDue(c, nowMs)) return;
         c.lastSentMs = nowMs;
+        c.restSent = c.pose.Moving() ? 0 : c.restSent + 1;
         const bool details = news || c.lastDetailsMs == 0 || sinceDetails >= kDetailsMs;
         Snapshot s;
         s.netId = c.netId;
@@ -373,7 +380,7 @@ private:
         s.linked = c.linked;
         if (details) {
             c.lastDetailsMs = nowMs;
-            c.detailsChanged = false;
+            if (c.newsLeft > 0) --c.newsLeft;
             if (c.kind == Kind::Vehicle) {
                 s.hasSeats = true;
                 s.seats = c.seats;

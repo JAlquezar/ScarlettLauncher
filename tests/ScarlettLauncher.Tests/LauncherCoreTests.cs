@@ -1551,6 +1551,15 @@ public sealed class LauncherCoreTests
             File.WriteAllText(Path.Combine(modsDir, "scarlett_sync_trace.jsonl"), "{\"ts\":1}\n");
             File.WriteAllText(Path.Combine(modsDir, "scarlett_events.jsonl"), "{\"ev\":\"join\"}\n");
             File.WriteAllText(Path.Combine(modsDir, "scarlett_known_servers.json"), "[{\"name\":\"Test\"}]");
+            string logsDir = Path.Combine(modsDir, "logs");
+            Directory.CreateDirectory(logsDir);
+            for (int i = 1; i <= 7; i++)
+                File.WriteAllText(Path.Combine(logsDir, $"scarlett_net-20261222-10000{i}.log"), "Bearer SECRET-ARCHIVED-TOKEN-ABC\n");
+            string oldSession = Path.Combine(logsDir, "scarlett_sync_trace-20261201-100000.jsonl");
+            File.WriteAllText(oldSession, "{\"ts\":0}\n");
+            File.SetLastWriteTimeUtc(oldSession, DateTime.UtcNow.AddDays(-21));
+            File.WriteAllText(Path.Combine(logsDir, "scarlett_sync_trace-20261222-100007.jsonl"), "{\"ts\":7}\n");
+            File.WriteAllText(Path.Combine(logsDir, "scarlett_identity.key"), "SUPER-SECRET-PRIVATE-ED25519-KEY");
             File.WriteAllText(Path.Combine(modsDir, "scarlett_identity.key"), "SUPER-SECRET-PRIVATE-ED25519-KEY");
             File.WriteAllText(Path.Combine(modsDir, "scarlett_session.json"),
                 "{\"serverUrl\":\"http://1.2.3.4:27020\",\"sessionToken\":\"SECRET-SESSION-TOKEN-999\",\"playerName\":\"Jorge\"}");
@@ -1576,6 +1585,13 @@ public sealed class LauncherCoreTests
             Assert.Contains("mods/scarlett_session.redacted.json", names);
             Assert.DoesNotContain("mods/scarlett_identity.key", names);
             Assert.DoesNotContain("mods/scarlett_session.json", names);
+            // The five newest previous sessions, without secrets and without those of other weeks.
+            Assert.Equal(["mods/logs/scarlett_net-20261222-100003.log", "mods/logs/scarlett_net-20261222-100004.log",
+                "mods/logs/scarlett_net-20261222-100005.log", "mods/logs/scarlett_net-20261222-100006.log",
+                "mods/logs/scarlett_net-20261222-100007.log", "mods/logs/scarlett_sync_trace-20261222-100007.jsonl"],
+                names.Where(n => n.StartsWith("mods/logs/", StringComparison.Ordinal)).Order(StringComparer.Ordinal));
+            using var archivedReader = new StreamReader(zip.GetEntry("mods/logs/scarlett_net-20261222-100007.log")!.Open());
+            Assert.DoesNotContain("SECRET-ARCHIVED-TOKEN-ABC", archivedReader.ReadToEnd());
 
             using var sessionReader = new StreamReader(zip.GetEntry("mods/scarlett_session.redacted.json")!.Open());
             string sessionContent = sessionReader.ReadToEnd();
