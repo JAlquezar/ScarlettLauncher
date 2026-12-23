@@ -504,6 +504,9 @@ private:
         Created(f, *c, it->second, h);
     }
 
+    /// We are in this vehicle, or on our way in.
+    static bool Uses(const Frame& f, NativeHandle h) { return h == f.vehicle || abi::GetVehiclePedIsEntering(f.base, f.ped) == h; }
+
     /// Everything with that model around a place.
     static std::vector<NativeHandle> LikeIt(uintptr_t base, Kind kind, uint64_t model, float x, float y, float z) {
         NativeHandle around[48]{};
@@ -551,6 +554,13 @@ private:
 
     void Created(const Frame& f, const Registry::Copy& c, Body& b, NativeHandle h) {
         abi::SetEntityAsMissionEntity(f.base, h, true, true);
+        if (b.replacing && b.handle.IsValid() && Uses(f, b.handle)) {
+            // We got in while the new one was on its way. Changing it now would leave us in a car that nobody else sees.
+            b.replacing = false;
+            Trace("kept", c.netId, "we are in it");
+            leaving_.push_back(Leaving{h, c.kind, f.now});
+            return;
+        }
         const int replaced = b.replaced;
         if (b.replacing && b.handle.IsValid()) {
             const NativeHandle old = b.handle;

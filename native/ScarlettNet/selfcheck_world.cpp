@@ -45,6 +45,8 @@ struct Game {
         f.base = Base();
         f.now = now;
         f.ped = H(world.player);
+        f.vehicle = H(world.Get(world.player)->in);
+        for (int seat = -1; seat < 3; ++seat) if (f.vehicle.IsValid() && abi::GetPedInVehicleSeat(f.base, f.vehicle, seat) == f.ped) f.nativeSeat = seat;
         f.pos = abi::GetEntityCoords(f.base, f.ped);
         return f;
     }
@@ -57,6 +59,17 @@ struct Game {
             if (create) sync.Create(Base(), 1);
             sync.Fast(Frame());
             sync.Slow(Frame(), false, {}, logs);
+        }
+    }
+    /// The owner drives along the x axis at 10 m/s.
+    void Drive(uint32_t id, double& x, double seconds) {
+        for (double t = 0; t < seconds; t += 0.05) {
+            Snapshot s;
+            x += 10 * 0.05;
+            s.netId = id; s.epoch = 1; s.sequence = ++sequence; s.pose.x = x; s.pose.vx = 10; s.health = 1000;
+            s.sentMs = static_cast<uint16_t>(now);
+            sync.OnMessage(static_cast<uint8_t>(Msg::Snapshot), Encode(s));
+            Step(0.05);
         }
     }
     void Tell(Msg tag, detail::Writer& w) { sync.OnMessage(static_cast<uint8_t>(tag), w.b); }
@@ -161,24 +174,33 @@ static void TestGrace() {
     if (!first.IsValid()) return;
     g->world.Get(first.lo)->stubborn = true;  // the ground under it is not ready yet
     double x = 20;
-    auto drive = [&](double seconds) {
-        for (double t = 0; t < seconds; t += 0.05) {
-            detail::Writer w;
-            Snapshot s;
-            x += 10 * 0.05;
-            s.netId = kId; s.epoch = 1; s.sequence = ++g->sequence; s.pose.x = x; s.pose.vx = 10; s.health = 1000;
-            s.sentMs = static_cast<uint16_t>(g->now);
-            g->sync.OnMessage(static_cast<uint8_t>(Msg::Snapshot), Encode(s));
-            g->Step(0.05);
-        }
-    };
-    drive(0.8);
+    g->Drive(kId, x, 0.8);
     g->world.Get(first.lo)->stubborn = false;
-    drive(3.0);
+    g->Drive(kId, x, 3.0);
     Check(g->Copy(kId) == first, "a new copy has time to start obeying");
     g->world.Get(first.lo)->stubborn = true;
-    drive(3.0);
+    g->Drive(kId, x, 3.0);
     Check(g->Copy(kId).IsValid() && g->Copy(kId) != first && g->Cars() == 1, "one that does not obey later on is still replaced");
+}
+
+static void TestGetInWhileReplaced() {
+    auto g = std::make_unique<Game>();
+    g->Rules();
+    g->Car(kId, 20, 0);
+    g->Step(2.0);
+    const NativeHandle first = g->Copy(kId);
+    if (abi::Ent* car = g->world.Get(first.lo)) car->stubborn = true;
+    double x = 20;
+    const int made = g->world.created;
+    int asked = 0;
+    for (int i = 0; i < 100 && asked == 0; ++i) {  // until the new one is on its way
+        g->Drive(kId, x, 0.05);
+        for (const auto& t : g->world.tasks) asked += t.second.state == 2 ? 1 : 0;
+    }
+    Check(asked == 1 && g->world.created == made, "the new copy is on its way");
+    g->world.Sit(g->world.player, first.lo, 0);
+    g->Step(4.0);
+    Check(g->Copy(kId) == first && g->world.Get(g->world.player)->in == first.lo && g->Cars() == 1, "getting in while a copy is changed keeps that one, without a second car");
 }
 
 int main() {
@@ -188,6 +210,7 @@ int main() {
     TestSlotUsedAgain();
     TestOwnBumps();
     TestGrace();
+    TestGetInWhileReplaced();
     std::printf(g_failed == 0 ? "selfcheck_world: OK\n" : "selfcheck_world: %d FAILED\n", g_failed);
     return g_failed == 0 ? 0 : 1;
 }

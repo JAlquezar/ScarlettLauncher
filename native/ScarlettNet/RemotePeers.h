@@ -2470,10 +2470,12 @@ private:
         }
         int32_t wantDoorLock = (!peer.vehicleIsShared && peer.seat == 0 && !(peer.vehicle == localVehicle && localNativeSeat == -1)) ? 2 : 1;
         if (peer.appliedDriverDoorLock != wantDoorLock) {
+            if (wantDoorLock == 2) {
+                scarlett::abi::SetVehicleExclusiveDriver(base, peer.vehicle, peer.ped, 0);
+            }
             scarlett::abi::SetVehicleIndividualDoorsLocked(base, peer.vehicle, 0, wantDoorLock);
             peer.appliedDriverDoorLock = wantDoorLock;
         }
-        HoldWheelUnlocked(base, nowMs, peer, wantDoorLock == 2);
     }
 
     bool InRegistryUnlocked(uint32_t vehNetId) const {
