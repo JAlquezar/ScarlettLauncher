@@ -302,6 +302,36 @@ static void TestMotionRules() {
     for (int i = 0; i < 100; ++i, t += 16) ignored = ignored || w.Ignores(0, 0, 0, 0.5, 0, 0, t);
     Check(!ignored, "copy: a car that barely moves is not judged");
 
+    // A copy 200 m away, at 30 frames per second, that takes the speed and does not move until "frozen" ends.
+    FarCarry carry;
+    double x = 0, pose = 0;
+    int carriedFrames = 0, firstCarried = -1;
+    const auto frames = [&](int count, bool frozen, double meters, double speed) {
+        for (int i = 0; i < count; ++i, t += 33) {
+            pose += speed * 0.033;
+            if (carry.Update(x, 0, 0, speed, 0, 0, meters, t)) {
+                if (firstCarried < 0) firstCarried = i;
+                ++carriedFrames;
+                x = pose;
+                carry.Placed(x, 0, 0, speed, 0, 0);
+            }
+            if (!frozen) x += speed * 0.033;
+        }
+    };
+    frames(60, false, 200, 12);
+    Check(carriedFrames == 0, "far copy: one that moves is not carried");
+    frames(60, true, 200, 12);
+    Check(firstCarried >= 0 && firstCarried <= 10 && std::fabs(x - pose) < 0.01, "far copy: one that stays still is carried in a third of a second");
+    frames(30, false, 200, 12);
+    Check(!carry.On(), "far copy: it is let go when it moves by itself");
+    frames(30, true, 200, 12);
+    const bool again = carry.On();
+    carriedFrames = 0;
+    frames(30, true, 20, 12);
+    Check(again && !carry.On() && carriedFrames == 0, "far copy: nothing is carried close to the player");
+    frames(30, true, 200, 0.3);
+    Check(carriedFrames == 0, "far copy: one that barely moves is not judged");
+
     CreateRetry retry;
     uint64_t now = 0;
     int tries = 0;

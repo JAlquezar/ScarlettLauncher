@@ -262,6 +262,7 @@ int main(int argc, char** argv) {
         p->world.failRate = 0.05;
         p->world.stubbornRate = 0.05;
         p->world.lateRate = 0.10;
+        p->world.physicsMeters = 60;
         p->world.ents[p->world.player].x = static_cast<float>((i - 7) * 25);
         p->sock = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
         u_long nonBlocking = 1;

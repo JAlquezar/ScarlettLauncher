@@ -44,6 +44,7 @@ struct Body {
     CreateRetry retry;
     ULONGLONG modelAskedMs = 0;
     MotionWatch watch;
+    FarCarry carry;
     bool placed = false;
     ULONGLONG inheritedMs = 0, handsOffUntilMs = 0, lastPushMs = 0, lastSnapLogMs = 0;
     ULONGLONG sampledMs = 0, detailsMs = 0;
@@ -147,10 +148,10 @@ inline void ApplyVehicleState(uintptr_t base, Body& b, uint32_t flags, float ste
     abi::SetVehicleSteerBias(base, b.handle, b.steer);
 }
 
-enum class Moved { Fine, Snapped, Ignores };
+enum class Moved { Fine, Snapped, Ignores, Carried };
 
 /// Pushes a vehicle copy towards its pose with speed, so its own wheels and suspension keep working.
-inline Moved DriveCopy(uintptr_t base, Body& b, const Pose& p, ULONGLONG now, float& outError) {
+inline Moved DriveCopy(uintptr_t base, Body& b, const Pose& p, double metersAway, ULONGLONG now, float& outError) {
     const abi::Vec3 at = abi::GetEntityCoords(base, b.handle, true);
     const abi::Vec3 rot = abi::GetEntityRotation(base, b.handle, 2);
     const float ex = F(p.x) - at.x, ey = F(p.y) - at.y, ez = F(p.z) - at.z;
@@ -162,13 +163,22 @@ inline Moved DriveCopy(uintptr_t base, Body& b, const Pose& p, ULONGLONG now, fl
     const float dYaw = F(WrapPi(p.yaw - yawNow));
     outError = error;
 
-    if (!b.placed || error >= F(SnapMeters(speed))) {
-        const bool first = !b.placed;
-        abi::SetEntityCoordsNoOffset(base, b.handle, F(p.x), F(p.y), F(p.z) + (speed > 2.0f ? 0.05f : 0.15f));
+    const auto place = [&] {
+        const float z = F(p.z) + (speed > 2.0f ? 0.05f : 0.15f);
+        abi::SetEntityCoordsNoOffset(base, b.handle, F(p.x), F(p.y), z);
         abi::SetEntityRotation(base, b.handle, Radians(p.pitch), Radians(p.roll), F(p.yaw), 2);
         abi::SetEntityVelocity(base, b.handle, F(p.vx), F(p.vy), F(p.vz));
         b.placed = true;
         b.watch.Reset();
+        b.carry.Placed(p.x, p.y, z, p.vx, p.vy, p.vz);
+    };
+    if (b.placed && b.carry.On() && (speed > 0.3f || error > 0.35f) && b.carry.Update(at.x, at.y, at.z, p.vx, p.vy, p.vz, metersAway, now)) {
+        place();
+        return Moved::Carried;
+    }
+    if (!b.placed || error >= F(SnapMeters(speed))) {
+        const bool first = !b.placed;
+        place();
         return first ? Moved::Fine : Moved::Snapped;
     }
     if (speed <= 0.3f && error <= 0.35f) {
@@ -189,6 +199,10 @@ inline Moved DriveCopy(uintptr_t base, Body& b, const Pose& p, ULONGLONG now, fl
             Limit((dPitch * s + dRoll * c) * 8.0f, 6.0f), Limit(dYaw * 8.0f, 6.0f));
     } else {
         abi::SetEntityRotation(base, b.handle, Radians(p.pitch), Radians(p.roll), F(p.yaw), 2);
+    }
+    if (b.carry.Update(at.x, at.y, at.z, vx, vy, vz, metersAway, now)) {
+        place();
+        return Moved::Carried;
     }
     return b.watch.Ignores(at.x, at.y, at.z, vx, vy, vz, now) ? Moved::Ignores : Moved::Fine;
 }

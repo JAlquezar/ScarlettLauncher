@@ -57,6 +57,7 @@ public:
     double now = 0, lastSpawn = 0;
     int wantedCars = 0, wantedPeds = 0;
     double failRate = 0.0, stubbornRate = 0.0;
+    double physicsMeters = 1e9;  // beyond it, what a script made keeps its speed and does not move
     double lateRate = 0.0;      // the task is recycled before it finishes, and what it made appears later
     int deleted = 0, created = 0;
 
@@ -115,7 +116,7 @@ public:
                 if (d > 230) { tooFar.push_back(kv.first); continue; }
                 ++(e.vehicle ? cars : peds);
             }
-            Move(e, k);
+            if (!e.mission || d < physicsMeters) Move(e, k);
         }
         for (uint64_t id : tooFar) Delete(id);
         if (now - lastSpawn > 0.25) {

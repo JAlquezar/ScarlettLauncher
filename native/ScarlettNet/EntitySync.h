@@ -832,7 +832,13 @@ private:
         if (b.attachedTo != 0 || f.now < b.handsOffUntilMs) { b.watch.Reset(); return; }
         if (!inside && !p.Moving() && abi::GetVehiclePedIsEntering(f.base, f.ped) == b.handle) return;
         float error = 0.0f;
-        const Moved result = DriveCopy(f.base, b, p, f.now, error);
+        const bool wasCarried = b.carry.On();
+        const double metersAway = std::hypot(p.x - f.pos.x, p.y - f.pos.y);
+        const Moved result = DriveCopy(f.base, b, p, metersAway, f.now, error);
+        if (b.carry.On() != wasCarried) {
+            carried_ += wasCarried ? 0u : 1u;
+            Trace(wasCarried ? "carry-end" : "carry", c.netId, "");
+        }
         if (result == Moved::Snapped) {
             ++snaps_;
             if (abi::ElapsedMs(f.now, b.lastSnapLogMs) >= 1000ULL) {
@@ -1165,18 +1171,19 @@ private:
     void Summary(ULONGLONG now) {
         if (abi::ElapsedMs(now, lastSummaryMs_) < 10000ULL) return;
         lastSummaryMs_ = now;
-        int mineV = 0, mineP = 0, copyV = 0, copyP = 0, waiting = 0;
+        int mineV = 0, mineP = 0, copyV = 0, copyP = 0, waiting = 0, carried = 0;
         for (const auto& kv : rules_.Copies()) {
             const bool mine = rules_.Mine(kv.second), veh = kv.second.kind == Kind::Vehicle;
             ++(mine ? (veh ? mineV : mineP) : (veh ? copyV : copyP));
             const auto it = bodies_.find(kv.first);
             if (it == bodies_.end() || !it->second.handle.IsValid()) ++waiting;
+            else if (!mine && it->second.carry.On()) ++carried;
         }
         char t[320];
         std::snprintf(t, sizeof(t),
-            "mode=%d gen=%u mine=%dv/%dp copies=%dv/%dp waiting=%d created=%u failed=%u replaced=%u snaps=%u refused=%u hits=%u/%u cleared=%u late=%u cells=%zu company=%d",
+            "mode=%d gen=%u mine=%dv/%dp copies=%dv/%dp waiting=%d created=%u failed=%u replaced=%u snaps=%u refused=%u hits=%u/%u cleared=%u late=%u carried=%d/%u cells=%zu company=%d",
             static_cast<int>(rules_.CurrentMode()), rules_.Generation(), mineV, mineP, copyV, copyP, waiting, created_, failed_, replaced_, snaps_,
-            refused_, hitsSent_, hitsTaken_, cleared_, late_, rules_.OwnCells().size(), rules_.ShareAmbient() ? 1 : 0);
+            refused_, hitsSent_, hitsTaken_, cleared_, late_, carried, carried_, rules_.OwnCells().size(), rules_.ShareAmbient() ? 1 : 0);
         Log(t);
     }
 
@@ -1210,7 +1217,7 @@ private:
     ForgetFn forget_;
     std::vector<std::string> logs_;
     ULONGLONG lastSeatsMs_ = 0, lastScanMs_ = 0, lastRetireMs_ = 0, lastSummaryMs_ = 0;
-    uint32_t created_ = 0, failed_ = 0, replaced_ = 0, snaps_ = 0, refused_ = 0, hitsSent_ = 0, hitsTaken_ = 0, cleared_ = 0, late_ = 0;
+    uint32_t created_ = 0, failed_ = 0, replaced_ = 0, snaps_ = 0, refused_ = 0, hitsSent_ = 0, hitsTaken_ = 0, cleared_ = 0, late_ = 0, carried_ = 0;
 };
 
 }  // namespace scarlett::ent

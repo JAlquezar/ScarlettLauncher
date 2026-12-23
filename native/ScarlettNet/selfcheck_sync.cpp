@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Checks of SessionRules.h without the game. Each case comes from something seen in a playtest.
+#include "LiveMenus.h"
 #include "SessionRules.h"
 
 #include <cstdio>
@@ -109,7 +110,85 @@ static void TestStale() {
     Check(!StopIfStale(never, 99999), "stale: no sample yet");
 }
 
+/// The clock of the game, as it was read in its code: it only tells that a pause begins or ends once.
+struct FakeClock {
+    char pauses = 0;
+    int32_t asked = 0, fastest = 0;
+    float scales[scarlett::live::kScales] = {1, 1, 1, 1, 1, 1, 1};
+    bool wasOpen = false;
+    int stood = 0;
+    float speed = 1.0f;
+
+    scarlett::live::Cells Cells() { return {&pauses, &asked, &fastest, scales}; }
+    void Frame(bool menuOpen) {
+        asked = menuOpen ? 1 : 0;
+        if (menuOpen && !wasOpen) pauses = static_cast<char>(pauses | 1);
+        if (!menuOpen && wasOpen) pauses = static_cast<char>(pauses & ~1);
+        wasOpen = menuOpen;
+        stood = pauses != 0 ? stood + 1 : 0;
+        speed = scales[0];
+        for (float s : scales) speed = fastest != 0 ? (std::max)(speed, s) : (std::min)(speed, s);
+    }
+};
+
+static void TestLiveMenus() {
+    using namespace scarlett::live;
+    FakeClock clock;
+    WorldKeeper keeper;
+    std::vector<std::string> said;
+    keeper.Step(true, 0);
+    Check(!keeper.Ready() && clock.fastest == 0, "menus: nothing is touched in a build that is not known");
+    keeper.Use(clock.Cells());
+
+    uint64_t t = 1000;
+    int longest = 0;
+    bool open = false;
+    const auto run = [&](bool keep, bool menuOpen, int frames) {
+        longest = 0;
+        for (int i = 0; i < frames; ++i, t += 16) {
+            clock.Frame(menuOpen);
+            longest = (std::max)(longest, clock.stood);
+            if (clock.pauses == 0) open = keeper.ScriptsRan(t);
+            keeper.Step(keep, t);
+        }
+    };
+    run(false, true, 50);
+    Check(longest == 50 && clock.fastest == 0, "menus: with the option off, the menu stops the world as always");
+    run(false, false, 5);
+    run(true, true, 300);
+    Check(longest == 1 && open, "menus: with it on, the world goes on under the menu");
+    run(true, false, 5);
+    Check(!open && clock.pauses == 0, "menus: the menu is closed again");
+
+    clock.scales[2] = 0.1f;
+    run(true, false, 60);
+    Check(clock.speed == 1.0f, "menus: the weapon wheel does not slow the world down");
+    clock.scales[2] = 1.0f;
+    run(true, false, 5);
+    clock.pauses = 2;
+    run(true, false, 5);
+    Check(clock.pauses == 2, "menus: the other kinds of pause are not ours");
+    clock.pauses = 0;
+    run(true, false, 1);
+    keeper.TakeLines(said);
+    Check(said.size() == 3 && said[0].find("pause #1") != std::string::npos && said[1].find("speed 0.10 (scale 2)") != std::string::npos,
+        "menus: the log tells what was held off");
+
+    clock.scales[2] = 0.1f;
+    run(false, true, 5);
+    Check(clock.fastest == 0 && longest == 5 && clock.speed == 0.1f, "menus: when the session ends, the game is as it was");
+
+    const Mark mark{0x1000, 2, {0x8B, 0x05}, 0x2000};
+    uint8_t code[6] = {0x8B, 0x05, 0xFA, 0x0F, 0x00, 0x00};
+    Check(Holds(code, mark), "menus: an instruction that points to the data is accepted");
+    code[2] = 0xFB;
+    const bool elsewhere = Holds(code, mark);
+    code[2] = 0xFA; code[0] = 0x89;
+    Check(!elsewhere && !Holds(code, mark), "menus: another address or another instruction is refused");
+}
+
 int main() {
+    TestLiveMenus();
     TestPeerLeft();
     TestWanted();
     TestMotion();

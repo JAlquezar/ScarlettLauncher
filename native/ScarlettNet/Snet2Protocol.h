@@ -703,7 +703,7 @@ class Snet2ClientSession {
 public:
     static constexpr ULONGLONG kHandshakeTimeoutMs = 2500;
     static constexpr ULONGLONG kSilenceTimeoutMs = 12000;  // the server answers a ping every 2 s
-    static constexpr const char* kClientTag = "v2.29.3";
+    static constexpr const char* kClientTag = "v2.30.0";
 
     void Configure(const std::wstring& modDir, const std::string& endpoint, const std::string& pid, const std::string& token) {
         std::lock_guard<std::mutex> lk(mu_);

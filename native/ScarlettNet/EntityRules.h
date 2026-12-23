@@ -165,6 +165,61 @@ private:
     double x_ = 0.0, y_ = 0.0, z_ = 0.0, ax_ = 0.0, ay_ = 0.0, az_ = 0.0;
 };
 
+/// A copy that is far from the player may take the speed it is given and stay where it is: the game gives it no physics there,
+/// and another copy does the same (S1: 22 of 22 were beyond 120 m). It is carried instead: placed at its pose on every frame
+/// until it moves by itself or comes near. Nobody sees it at that distance, and close to the player it is never done.
+class FarCarry {
+public:
+    static constexpr double kNearMeters = 25.0;
+    static constexpr uint64_t kWindowMs = 150;
+    static constexpr double kMinAskedMeters = 0.4;
+    static constexpr double kMinObeyed = 0.2;   // to begin
+    static constexpr double kFreeObeyed = 0.5;  // to stop
+    static constexpr int kFreeFrames = 3;
+
+    bool On() const { return on_; }
+    void Reset() { on_ = false; since_ = 0; free_ = 0; }
+
+    /// Once per frame, before moving it: where the game has it, the speed that it is about to be given and how far it is.
+    bool Update(double x, double y, double z, double vx, double vy, double vz, double meters, uint64_t nowMs) {
+        if (meters < kNearMeters) { Reset(); return false; }
+        if (since_ == 0 || nowMs - last_ > 250) { Start(x, y, z, vx, vy, vz, nowMs); return on_; }
+        const double dt = static_cast<double>(nowMs - last_) / 1000.0;
+        last_ = nowMs;
+        ax_ += lvx_ * dt; ay_ += lvy_ * dt; az_ += lvz_ * dt;
+        lvx_ = vx; lvy_ = vy; lvz_ = vz;
+        const double asked = std::sqrt(ax_ * ax_ + ay_ * ay_ + az_ * az_);
+        const double along = asked > 0.0 ? ((x - x_) * ax_ + (y - y_) * ay_ + (z - z_) * az_) / asked : 0.0;
+        if (on_) {
+            // It was placed on the frame before, so whatever it has moved since then it has moved alone.
+            if (asked >= 0.05) free_ = along >= asked * kFreeObeyed ? free_ + 1 : 0;
+            if (free_ >= kFreeFrames) Reset();
+            return on_;
+        }
+        if (nowMs - since_ < kWindowMs) return false;
+        on_ = asked >= kMinAskedMeters && along < asked * kMinObeyed;
+        Start(x, y, z, vx, vy, vz, nowMs);
+        return on_;
+    }
+
+    /// Where it has just been put, with which speed.
+    void Placed(double x, double y, double z, double vx, double vy, double vz) {
+        x_ = x; y_ = y; z_ = z;
+        ax_ = ay_ = az_ = 0.0;
+        lvx_ = vx; lvy_ = vy; lvz_ = vz;
+    }
+
+private:
+    void Start(double x, double y, double z, double vx, double vy, double vz, uint64_t nowMs) {
+        since_ = last_ = nowMs;
+        Placed(x, y, z, vx, vy, vz);
+    }
+    bool on_ = false;
+    int free_ = 0;
+    uint64_t since_ = 0, last_ = 0;
+    double x_ = 0.0, y_ = 0.0, z_ = 0.0, ax_ = 0.0, ay_ = 0.0, az_ = 0.0, lvx_ = 0.0, lvy_ = 0.0, lvz_ = 0.0;
+};
+
 /// Waits between attempts to create a copy. "invalid-model" may only mean that it has not been streamed yet.
 class CreateRetry {
 public:

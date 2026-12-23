@@ -16,6 +16,7 @@
 #include "GameAbi.h"
 #include "InGameBrowser.h"
 #include "InputBlocker.h"
+#include "LiveMenus.h"
 #include "LocalPlayerMorph.h"
 #include "NametagOverlay.h"
 #include "NativeI18n.h"
@@ -131,8 +132,11 @@ struct PendingAdminCmd {
 HMODULE g_module = nullptr;
 HANDLE g_worker = nullptr;
 HANDLE g_udpWorker = nullptr;
+HANDLE g_keeperThread = nullptr;
 std::atomic<bool> g_running{false};
 std::atomic<bool> g_allowPause{false};
+std::atomic<bool> g_liveMenus{false};  // an option of the server
+scarlett::live::WorldKeeper g_worldKeeper;
 std::atomic<ULONGLONG> g_allowPartnerSwapUntilMs{0};
 std::atomic<bool> g_sessionActive{false};
 std::atomic<bool> g_cleanupPeersRequested{false};
@@ -1406,6 +1410,29 @@ void ExecuteAdminCommandsOnTick(
     }
 }
 
+bool LiveMenusOn() { return g_liveMenus.load() && g_sessionActive.load() && g_gameplayReady.load(); }
+
+DWORD WINAPI WorldKeeperThread(LPVOID) {
+    while (g_running.load()) {
+        const bool keep = LiveMenusOn();
+        g_worldKeeper.Step(keep, GetTickCount64());
+        Sleep(keep ? 1 : 50);
+    }
+    g_worldKeeper.Step(false, GetTickCount64());
+    return 0;
+}
+
+/// The special ability slows the world down and makes its player faster in exchange, so with others it is not used.
+/// By control and not by key, it is the same for every device; the second part is for whatever gets through.
+void KeepAbilityOff(uintptr_t base) {
+    using scarlett::backend::StoryPurgeController;
+    scarlett::abi::DisableControlAction(base, 0, StoryPurgeController::kCtrlAbility, false);
+    scarlett::abi::DisableControlAction(base, 0, StoryPurgeController::kCtrlAbilityPc, false);
+    const scarlett::abi::NativeHandle ped = scarlett::abi::GetLocalPlayerPed(base);
+    for (int32_t slot = 0; slot < 2; ++slot)
+        if (scarlett::abi::EndSpecialAbility(base, ped, slot)) g_worldKeeper.AbilityEnded(slot);
+}
+
 void OnGameTick(uintptr_t base, void* scrVmContext) {
     if (!g_running.load() || !g_sessionActive.load()) return;
 
@@ -1539,6 +1566,9 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
         }
         g_backend.Invoker().DrainTick(base);
         g_scriptHost.Tick(base, &g_backend, now);
+        const bool liveMenus = LiveMenusOn() && g_worldKeeper.Ready();
+        if (liveMenus) KeepAbilityOff(base);
+        g_nametagOverlay.SetGameMenuOpen(g_worldKeeper.ScriptsRan(now) && liveMenus);
         {
             bool pauseNotice = false;
             const ULONGLONG swapUntil = g_allowPartnerSwapUntilMs.load(std::memory_order_acquire);
@@ -1553,7 +1583,7 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
                 g_profileRestoredToGame.load(),
                 now,
                 pauseNotice);
-            if (pauseNotice) {
+            if (pauseNotice && !liveMenus) {
                 g_nametagOverlay.ShowToast(
                     scarlett::i18n::Tr("Online: World stays live in pause", "Online: El mundo sigue en vivo en pausa"),
                     2500);
@@ -1752,9 +1782,9 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
             std::lock_guard<std::mutex> lock(g_stateMutex);
             srvName = g_cachedServerName;
         }
-        std::string connectedPrefix = scarlett::i18n::Tr("ScarlettNet v2.29.3 connected", "ScarlettNet v2.29.3 conectado");
+        std::string connectedPrefix = scarlett::i18n::Tr("ScarlettNet v2.30.0 connected", "ScarlettNet v2.30.0 conectado");
         g_nametagOverlay.ShowToast(
-            srvName.empty() ? connectedPrefix : ("ScarlettNet v2.29.3 -> " + srvName),
+            srvName.empty() ? connectedPrefix : ("ScarlettNet v2.30.0 -> " + srvName),
             4500);
         g_nametagOverlay.PushEvent(
             scarlett::ui::EventKind::Info,
@@ -3042,6 +3072,7 @@ void ApplyWorldJson(const std::string& json) {
     bool randomCops = ExtractJsonBool(json, "randomCops", true);
     bool sharedAmb = ExtractJsonBool(json, "sharedAmbient", true);
     bool voiceEn = ExtractJsonBool(json, "voiceEnabled", true);
+    bool liveMenus = ExtractJsonBool(json, "liveMenus", false);
     double rawVoiceRng = ExtractJsonDouble(json, "voiceRange", 35.0);
     double voiceRng = (std::isfinite(rawVoiceRng) && rawVoiceRng > 0.0) ? (std::max)(10.0, (std::min)(120.0, rawVoiceRng)) : 35.0;
     if (weather.empty() || hour < 0) return;
@@ -3055,6 +3086,7 @@ void ApplyWorldJson(const std::string& json) {
     g_ambientSync.SetSharedEnabled(sharedAmb);
     g_voiceEngine.SetServerVoiceState(voiceEn, voiceRng);
     g_friendlyFire.store(ff);
+    g_liveMenus.store(liveMenus);
     std::lock_guard<std::mutex> lock(g_stateMutex);
     g_gameMode = mode;
     g_lastServerEnv = PendingWorldEnv{true, weather, hour, minute, scale, mode, ff};
@@ -3947,7 +3979,7 @@ DWORD WINAPI WorkerThread(LPVOID) {
         g_d3d12Overlay.Install();
     }
     g_voiceEngine.Start();
-    LogLine(modDir, std::string("ScarlettNet.asi v2.29.3 loaded (Layer 1-5 D3D12=") +
+    LogLine(modDir, std::string("ScarlettNet.asi v2.30.0 loaded (Layer 1-5 D3D12=") +
         (enableD3dHook ? "ON" : "OFF") + " + grcViewport + NUI + libopus 48kHz + SNET2 + AmbientFix)");
     g_scriptHost.TryLoadRuntime(modDir);
     {
@@ -3966,6 +3998,7 @@ DWORD WINAPI WorkerThread(LPVOID) {
     std::string activeSessionToken;
     std::string endedToken;
     bool fetchedProfileForToken = false;
+    bool liveMenusLogged = false;
     while (g_running.load()) {
         if (!g_backend.IsTickHookInstalled()) {
             uintptr_t base = scarlett::hook::LocateGameBase();
@@ -3975,6 +4008,11 @@ DWORD WINAPI WorkerThread(LPVOID) {
                 g_backend.Initialize(base, modDir, aobSummary);
                 g_d3d12Overlay.SetViewportSource(base, g_backend.ResolvedRvas());
                 LogLine(modDir, aobSummary);
+                scarlett::live::Cells cells{};
+                if (scarlett::live::Locate(base, cells)) g_worldKeeper.Use(cells);
+                LogLine(modDir, std::string("live menus: ") + (g_worldKeeper.Ready() ? "available" : "not in this build, the menu stays blocked"));
+                if (g_keeperThread == nullptr && g_worldKeeper.Ready())
+                    g_keeperThread = CreateThread(nullptr, 0, WorldKeeperThread, nullptr, 0, nullptr);
                 if (g_backend.InstallTickHook(OnGameTick)) {
                     g_nametagOverlay.Start();
                     LogLine(modDir, std::string(g_backend.BackendName()) + " hooked RAGE script_tick (W^X=" +
@@ -4063,6 +4101,7 @@ DWORD WINAPI WorkerThread(LPVOID) {
                     g_pendingTickLogs.clear();
                 }
             }
+            g_worldKeeper.TakeLines(drained);
             for (const std::string& line : drained) {
                 LogLine(modDir, line);
             }
@@ -4086,7 +4125,12 @@ DWORD WINAPI WorkerThread(LPVOID) {
                 cfg.voiceRangeMeters,
                 cfg.playerId);
             g_allowPause.store(cfg.allowPause);
-            scarlett::input::SetAntiPauseActive(g_gameplayReady.load() && !cfg.allowPause);
+            const bool liveMenus = g_liveMenus.load() && g_worldKeeper.Ready();
+            scarlett::input::SetAntiPauseActive(g_gameplayReady.load() && !cfg.allowPause && !liveMenus);
+            if (liveMenus != liveMenusLogged) {
+                liveMenusLogged = liveMenus;
+                LogLine(modDir, liveMenus ? "live menus: ON (the menu opens, the world goes on)" : "live menus: OFF");
+            }
             if (scarlett::input::ConsumeBlockedPauseNotify()) {
                 g_nametagOverlay.ShowToast(
                     scarlett::i18n::Tr("Online: Pause disabled (F10 for settings)",
@@ -4470,6 +4514,8 @@ DWORD WINAPI WorkerThread(LPVOID) {
                 g_cleanupPeersRequested.store(true);
             }
             scarlett::input::SetAntiPauseActive(false);
+            g_liveMenus.store(false);
+            liveMenusLogged = false;
             activeSessionToken.clear();
             fetchedProfileForToken = false;
             g_profileRestoredToGame.store(false);
@@ -4485,6 +4531,11 @@ DWORD WINAPI WorkerThread(LPVOID) {
         CloseHandle(g_udpWorker);
         g_udpWorker = nullptr;
     }
+    if (g_keeperThread != nullptr) {
+        WaitForSingleObject(g_keeperThread, 1500);
+        CloseHandle(g_keeperThread);
+        g_keeperThread = nullptr;
+    }
     scarlett::input::Uninstall();
     g_voiceEngine.Stop();
     g_d3d12Overlay.Shutdown();
@@ -4493,7 +4544,7 @@ DWORD WINAPI WorkerThread(LPVOID) {
     g_remotePeers.SetAmbientBridge(nullptr, nullptr);
     g_remotePeers.SetGameBackend(nullptr);
     g_backend.Shutdown();
-    LogLine(modDir, "ScarlettNet.asi v2.29.3 unloaded cleanly.");
+    LogLine(modDir, "ScarlettNet.asi v2.30.0 unloaded cleanly.");
     return 0;
 }
 

@@ -179,6 +179,7 @@ static void TestGrace() {
     g->Drive(kId, x, 3.0);
     Check(g->Copy(kId) == first, "a new copy has time to start obeying");
     g->world.Get(first.lo)->stubborn = true;
+    g->world.Get(g->world.player)->x = F(x + 15);  // far from the player it would be carried instead
     g->Drive(kId, x, 3.0);
     Check(g->Copy(kId).IsValid() && g->Copy(kId) != first && g->Cars() == 1, "one that does not obey later on is still replaced");
 }
@@ -203,6 +204,23 @@ static void TestGetInWhileReplaced() {
     Check(g->Copy(kId) == first && g->world.Get(g->world.player)->in == first.lo && g->Cars() == 1, "getting in while a copy is changed keeps that one, without a second car");
 }
 
+static void TestFarCopyIsCarried() {
+    auto g = std::make_unique<Game>();
+    g->world.physicsMeters = 60;
+    g->Rules();
+    g->Car(kId, 200, 0);
+    g->Step(2.0);
+    const NativeHandle first = g->Copy(kId);
+    double x = 200;
+    double worst = 0;
+    for (int i = 0; i < 100; ++i) {
+        g->Drive(kId, x, 0.05);
+        const abi::Ent* car = g->world.Get(first.lo);
+        if (car != nullptr && i > 20) worst = (std::max)(worst, std::fabs(car->x - (x - 3.0)));
+    }
+    Check(first.IsValid() && g->Copy(kId) == first && g->world.created == 1 && worst < 3.0, "a far copy without physics follows its owner and is not made again");
+}
+
 int main() {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     TestLateCar();
@@ -211,6 +229,7 @@ int main() {
     TestOwnBumps();
     TestGrace();
     TestGetInWhileReplaced();
+    TestFarCopyIsCarried();
     std::printf(g_failed == 0 ? "selfcheck_world: OK\n" : "selfcheck_world: %d FAILED\n", g_failed);
     return g_failed == 0 ? 0 : 1;
 }

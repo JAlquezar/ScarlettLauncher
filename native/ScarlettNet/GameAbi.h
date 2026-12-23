@@ -251,6 +251,8 @@ constexpr uintptr_t kNatStopPlayerSwitch           = 0x04464E70ULL; // -> (0 cel
 constexpr uintptr_t kNatIsSwitchPartnerActive      = 0x04503D50ULL; // -> b (0 cells)
 constexpr uintptr_t kNatSetIsSwitchPartnerActive   = 0x04506590ULL; // b -> (1 cell)
 constexpr uintptr_t kNatDisableControlAction       = 0x04BC94F0ULL; // i32, u32, b -> (3 cells)
+constexpr uintptr_t kNatIsSpecialAbilityActive     = 0x045038E0ULL; // h, i32 slot -> b (3 cells)
+constexpr uintptr_t kNatEndSpecialAbility          = 0x04509250ULL; // h, i32 slot, b -> (4 cells)
 constexpr uintptr_t kNatSetMissionHudTrackerEnabled= 0x044CDFC0ULL; // b -> (1 cell)
 constexpr uintptr_t kNatSetMissionHudObjectiveVis  = 0x044CDBF0ULL; // b -> (1 cell)
 constexpr uintptr_t kNatSetMissionHudNotifVisible  = 0x044CDBA0ULL; // b -> (1 cell)
@@ -2864,6 +2866,17 @@ inline void DisableControlAction(uintptr_t base, int32_t padGroup, uint32_t cont
         disableRelated ? 1ULL : 0ULL,
     };
     InvokeNative(base, kNatDisableControlAction, args, 3, nullptr);
+}
+
+/// Ends the special ability in that slot (0 or 1) if it is on. Returns whether it was.
+inline bool EndSpecialAbility(uintptr_t base, NativeHandle ped, int32_t slot) {
+    if (!base || !ped.IsValid()) return false;
+    uint64_t args[4] = {ped.lo, ped.hi, static_cast<uint64_t>(static_cast<uint32_t>(slot)), 1ULL};
+    uint64_t ret[4]{};
+    InvokeNative(base, kNatIsSpecialAbilityActive, args, 3, ret);
+    if ((ret[0] & 0xFFULL) == 0) return false;
+    InvokeNative(base, kNatEndSpecialAbility, args, 4, nullptr);
+    return true;
 }
 
 inline void SetMissionHudTrackerEnabled(uintptr_t base, bool enabled) {

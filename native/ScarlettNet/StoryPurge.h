@@ -15,6 +15,8 @@ public:
     // Verified JOAAT control hashes in RAGE 9 / GTA VI Build 1.0.2.1 PAD namespace
     static constexpr uint32_t kCtrlCharacterWheel = 0x972F8D1EU;  // INPUT_CHARACTER_WHEEL
     static constexpr uint32_t kCtrlSwitchPlayer   = 0x1B4FFDDFU;  // INPUT_SWITCH_PLAYER
+    static constexpr uint32_t kCtrlAbility        = 0xCEE12B50U;  // INPUT_SPECIAL_ABILITY
+    static constexpr uint32_t kCtrlAbilityPc      = 0x52E60A8BU;  // INPUT_SPECIAL_ABILITY_PC
 
     void Reset() noexcept {
         perscharPaused_ = false;

@@ -268,6 +268,9 @@ public:
         revivePrompt_ = promptText;
     }
 
+    /// The menu of the game goes over everything: nothing of ours is drawn on it nor listens to its keys.
+    void SetGameMenuOpen(bool open) { gameMenuOpen_.store(open); }
+
     void SetGameplayReady(bool ready) {
         gameplayReady_.store(ready);
     }
@@ -1638,7 +1641,7 @@ private:
         int h = (d3dActive && extW > 64 && extH > 64) ? (std::min)(kMaxH, extH) : winH;
         if (!EnsureMainDib(w, h)) return;
 
-        bool ready = gameplayReady_.load();
+        bool ready = gameplayReady_.load() && !gameMenuOpen_.load();
         if (ready && !loggedUiReady_) {
             loggedUiReady_ = true;
             char uiBuf[256];
@@ -2211,7 +2214,7 @@ private:
     bool voiceMuted_ = false;
     int voiceTalkChannel_ = -1;
     std::string voicePttLabel_ = "V";
-    std::atomic<bool> gameplayReady_{false};
+    std::atomic<bool> gameplayReady_{false}, gameMenuOpen_{false};
     std::atomic<bool> chatOpenAtomic_{false};
     std::atomic<bool> charMenuOpenAtomic_{false};
     std::atomic<bool> shopMenuOpenAtomic_{false};
