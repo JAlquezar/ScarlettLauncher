@@ -4,6 +4,7 @@
 #pragma once
 
 #include "EntityWire.h"
+#include "ScriptWire.h"
 #include "Snet2Crypto.h"
 
 #include <algorithm>
@@ -514,7 +515,7 @@ public:
     static constexpr uint32_t kAckWindow = 32;
     static constexpr size_t kMaxInflight = 64;  // of an unbounded lane
 
-    explicit ReliableLane(uint8_t laneId = 0) : laneId_(laneId) {}
+    explicit ReliableLane(uint8_t laneId = 0, bool bounded = false) : bounded_(bounded), laneId_(laneId) {}
 
     /// Stay within kAckWindow. The entity registry needs it; without it the lane works as it always did.
     void SetBounded(bool on) {
@@ -696,6 +697,7 @@ struct Snet2InboundResults {
     std::vector<VoiceFrame> voiceFrames;
     std::vector<std::string> textDatagrams;
     std::vector<Tlv> entityMessages;  // in order of arrival
+    std::vector<Tlv> scriptMessages;  // likewise
     std::string warningLog;
     bool handshakeCompletedNow = false;
     bool tofuMismatch = false;
@@ -868,6 +870,7 @@ public:
         }
         if (state_ == SessionState::Connected) {
             std::vector<Tlv> frame = lane0_.PollOutgoing(nowMs, 10);
+            const std::vector<Tlv> scripts = lane1_.PollOutgoing(nowMs, 16);
             if (nowMs >= lastPingMs_ && (nowMs - lastPingMs_) >= 2000ULL) {
                 lastPingMs_ = nowMs;
                 LARGE_INTEGER qpc{};
@@ -879,6 +882,7 @@ public:
             }
             if (entityTraffic_) SealGroupedLocked(frame, out);
             else if (!frame.empty()) out.push_back(SealPacketLocked(frame));
+            SealGroupedLocked(scripts, out);  // empty while the server does not run client scripts
         }
         return out;
     }
@@ -919,6 +923,13 @@ public:
         std::lock_guard<std::mutex> lk(mu_);
         if (state_ != SessionState::Connected) return;
         lane0_.Enqueue(tag, std::move(payload));
+    }
+
+    /// A message of the scripts, in as many parts as it needs. One thread at a time, so that two messages do not mix.
+    void SendScript(const std::vector<uint8_t>& message) {
+        std::lock_guard<std::mutex> lk(mu_);
+        if (state_ != SessionState::Connected) return;
+        for (std::vector<uint8_t>& part : script::Split(message)) lane1_.Enqueue(script::kTagPart, std::move(part));
     }
 
     std::vector<std::vector<uint8_t>> SealMessages(const std::vector<Tlv>& tlvs) {
@@ -991,6 +1002,7 @@ public:
             newestReceived_ = 0;
             replay_.Reset();
             lane0_.Reset();
+            lane1_.Reset();
             nextSendSeq_ = 0;
             state_ = SessionState::Connected;
             lastReceivedMs_ = nowMs;
@@ -1022,11 +1034,11 @@ public:
                         if (tlv.payload.size() >= 8) UpdateQpcRttLocked(wire::ReadU64LE(tlv.payload.data()));
                         break;
                     case Tag::ReliableAck:
-                        lane0_.OnIncomingAck(tlv.payload.data(), tlv.payload.size(), nowMs);
+                        LaneOf(tlv).OnIncomingAck(tlv.payload.data(), tlv.payload.size(), nowMs);
                         break;
                     case Tag::ReliableFrame: {
                         Tlv ack{};
-                        auto items = lane0_.OnIncomingFrame(tlv.payload.data(), tlv.payload.size(), ack);
+                        auto items = LaneOf(tlv).OnIncomingFrame(tlv.payload.data(), tlv.payload.size(), ack);
                         acksToSend.push_back(std::move(ack));
                         for (const Tlv& it : items) DispatchInnerTlv(it, res);
                         break;
@@ -1043,6 +1055,9 @@ public:
     }
 
 private:
+    /// Lane 1 is only for the scripts: a long event does not delay the rest, nor the other way round.
+    ReliableLane& LaneOf(const Tlv& t) { return !t.payload.empty() && t.payload[0] == 1 ? lane1_ : lane0_; }
+
     void StartHandshakeLocked(ULONGLONG nowMs) {
         crypto::RandomBytes(clientNonce_.data(), 16);
         crypto::RandomBytes(xPriv_.data(), 32);
@@ -1058,7 +1073,7 @@ private:
         handshakeStartMs_ = lastHandshakeTxMs_ = lastPingMs_ = lastReceivedMs_ = 0;
         nextAttemptMs_ = 0;
         lastAuth_.clear();
-        replay_.Reset(); lane0_.Reset();
+        replay_.Reset(); lane0_.Reset(); lane1_.Reset();
         cipher_.Clear();
         answerWithAes_ = false;
         newestReceived_ = 0;
@@ -1139,6 +1154,7 @@ private:
                 break;
             default:
                 if (ent::IsEntityTag(t.tag)) res.entityMessages.push_back(t);
+                else if (script::IsScriptTag(t.tag)) res.scriptMessages.push_back(t);
                 break;
         }
     }
@@ -1163,7 +1179,7 @@ private:
     uint64_t newestReceived_ = 0;
     bool answerWithAes_ = false;
     crypto::AntiReplayWindow256 replay_;
-    ReliableLane lane0_{0};
+    ReliableLane lane0_{0}, lane1_{1, true};
     bool entityTraffic_ = false;
     ULONGLONG handshakeStartMs_ = 0;
     ULONGLONG lastHandshakeTxMs_ = 0;

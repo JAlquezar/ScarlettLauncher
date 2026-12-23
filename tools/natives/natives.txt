@@ -1,0 +1,395 @@
+# Functions of the game that a client script can call. One per line:
+#
+#   name for the scripts | hash | arguments | result
+#
+# natives.py checks every line against the executable of build 1.0.2.1 and writes ScriptNatives.gen.h. A line that does not
+# pass stops everything: nothing enters the table on trust.
+#
+# Arguments, in the order of the game. The capital letters are pointers.
+#   e entity                 v place (x, y, z)          r turn (pitch, roll, yaw) in degrees     f number
+#   d heading in degrees     i whole number             b yes or no       h hash of 32 bits, or its name
+#   m model, 64 bits         p this player              q the character of this player
+#   E entity that the game may forget       J whole number that the game may change
+#   F V O H I  number, place, entity, hash or whole number that the game writes: they are given after the result
+#   _  the script gives it and this game does not have it        x  a place that the game does not read
+#   "=n" what is used if the script does not say it.  "#n" always n: the script does not see it.  "V#" written, but not given
+# Result: 0 nothing, or e v r f i b h m as above, d heading 0..360, g degrees with sign, n number without decimals
+
+[entity]
+DoesEntityExist                      | 0xD1F0E9882BD42914 | e                               | b
+GetEntityCoords                      | 0x6C660BB25792A0F9 | e b=1                           | v
+SetEntityCoords                      | 0xF9F5FD94F97BC258 | e v b=0 b=0 b=0 b=1 f#0         | 0
+SetEntityCoordsNoOffset              | 0x53E25C7ADC65CCAE | e v b=0 b=0 b=0 f#0             | 0
+GetEntityHeading                     | 0x91D0AAF83DCF226A | e                               | d
+SetEntityHeading                     | 0xBA3B9AE430D463F9 | e d                             | 0
+GetEntityRotation                    | 0x3CD34B701F635079 | e i=2                           | r
+SetEntityRotation                    | 0x0121BBE16337CEB2 | e r i=2 b=1                     | 0
+GetEntityModel                       | 0x6DEF2C9A2589560C | e                               | m
+GetEntityHealth                      | 0x158C3F087DC97878 | e                               | i
+SetEntityHealth                      | 0x742054EA53D89812 | e i e#0 b#0 b#0                 | 0
+GetEntityMaxHealth                   | 0x92E8F3C3EA28A89F | e                               | i
+SetEntityMaxHealth                   | 0x7A68274AE9918309 | e i                             | 0
+IsEntityDead                         | 0x18AFB44582A4E077 | e                               | b
+IsEntityAPed                         | 0xD225B15A307E896E | e                               | b
+IsEntityAVehicle                     | 0xA03313B33C26950B | e                               | b
+IsEntityAnObject                     | 0x5C8A0210F5D85AB9 | e                               | b
+GetEntityType                        | 0x5B994B1F68096953 | e                               | i
+GetEntityPopulationType              | 0x492847A4521D779D | e                               | i
+FreezeEntityPosition                 | 0x294E68AB82610485 | e b                             | 0
+GetEntityVelocity                    | 0x27306B56B7FA2D4E | e i#-1                          | v
+SetEntityVelocity                    | 0x91692E90E3664484 | e v                             | 0
+SetEntityAngularVelocity             | 0x6C024422F1CAC1EA | e v                             | 0
+GetEntitySpeed                       | 0x5ACC207E04945AEF | e                               | f
+GetEntitySpeedVector                 | 0x95BE623A0D24F67E | e b=0                           | v
+GetEntityForwardVector               | 0xA44F6468DBED263F | e                               | v
+GetOffsetFromEntityInWorldCoords     | 0x4F1ED7B7E7660CD7 | e v                             | v
+GetOffsetFromEntityGivenWorldCoords  | 0xD3651963B68394E5 | e v                             | v
+SetEntityCollision                   | 0xF6BAC47309907DF6 | e b b=1 b#0                     | 0
+GetEntityCollisionDisabled           | 0xF0BA562555D0522C | e                               | b
+SetEntityVisible                     | 0x37B27ED0E86B4B03 | e b                             | 0
+IsEntityVisible                      | 0x805BFB3500369134 | e                               | b
+IsEntityOnScreen                     | 0x272487E09EC3EA2A | e                               | b
+IsEntityOccluded                     | 0x7B9BA9DBEBFE7717 | e                               | b
+GetEntityAlpha                       | 0xB050D415E44AFE9D | e                               | i
+SetEntityAlpha                       | 0xE2618458F20896D4 | e i b=0                         | 0
+ResetEntityAlpha                     | 0xB88626548BB4610B | e                               | 0
+SetEntityInvincible                  | 0x3BD903475A3C78C9 | e b                             | 0
+GetEntityCanBeDamaged                | 0x0D0FFA028A20618C | e                               | b
+SetEntityCanBeDamaged                | 0x46F179E0F2F92ADD | e b                             | 0
+IsEntityAMissionEntity               | 0xB24B442EEC7E6F09 | e                               | b
+SetEntityAsMissionEntity             | 0xF7D1A79123E63D77 | e b=1 b=1                       | 0
+SetEntityAsNoLongerNeeded            | 0xE9D4698BB68E2D07 | E                               | 0
+SetPedAsNoLongerNeeded               | 0xC9AB631CDA6A22BD | E                               | 0
+SetVehicleAsNoLongerNeeded           | 0xBE729DC69D64058B | E                               | 0
+DeleteEntity                         | 0x42E65B68B32C7387 | E                               | 0
+DeletePed                            | 0x066C9A3A33F10EBF | E                               | 0
+DeleteVehicle                        | 0x73B58F071DF56F62 | E                               | 0
+DeleteObject                         | 0x78DD3D9C6CE6EBD9 | E                               | 0
+AttachEntityToEntity                 | 0x54F86920946442C7 | e e i=0 v r b=0 b=0 b=0 b=0 i=2 | 0
+DetachEntity                         | 0x4071352C9B321629 | e b=1 b=1                       | 0
+GetEntityAttachedTo                  | 0x75A99B7EA928EC77 | e                               | e
+IsEntityAttached                     | 0x40A63F48119529C5 | e                               | b
+IsEntityAttachedToEntity             | 0x6B68FAC1EAB5C3AD | e e                             | b
+IsEntityAttachedToAnyPed             | 0x12D3576537BEEAC2 | e                               | b
+IsEntityAttachedToAnyVehicle         | 0xD18C98B6ED2091F2 | e                               | b
+IsEntityAttachedToAnyObject          | 0x870FE54CCF93E09E | e                               | b
+IsEntityInAir                        | 0xB68DFF497791C813 | e                               | b
+IsEntityInWater                      | 0x53BB98DC221A3EDA | e                               | b
+IsEntityOnFire                       | 0x31DA83C1E4283C8E | e                               | b
+IsEntityUpsidedown                   | 0xBE5526B5EF621C25 | e                               | b
+IsEntityStatic                       | 0x5F09479E79B97520 | e                               | b
+GetEntityUprightValue                | 0xAE9F3C41A9C67419 | e                               | f
+GetEntitySubmergedLevel              | 0xC02617CEB5883C08 | e                               | f
+IsEntityPlayingAnim                  | 0x593B6EB7211B62A3 | e h h i=3                       | b
+StopEntityAnim                       | 0x79216EA6879A6E26 | e h h f                         | 0
+HasEntityCollidedWithAnything        | 0x38B06F0020E78AE1 | e                               | b
+HasEntityBeenDamagedByEntity         | 0xEEBC537984918413 | e e b=1 b#0                     | b
+HasEntityBeenDamagedByAnyPed         | 0xD2AD278166CB163B | e                               | b
+HasEntityBeenDamagedByAnyVehicle     | 0x219A3BDC96A283D9 | e                               | b
+HasEntityBeenDamagedByAnyObject      | 0x7F32DC598C4489C7 | e                               | b
+ClearEntityLastDamageEntity          | 0xB23102F044E65382 | e                               | 0
+GetEntityHeightAboveGround           | 0x5F709C16F2C4A451 | e b=0                           | f
+GetEntityBoneIndexByName             | 0x3893EDB145357016 | e h                             | i
+GetWorldPositionOfEntityBone         | 0xCB97E35A7D305AF1 | e i                             | v
+IsEntityWaitingForWorldCollision     | 0x23CEEE22A1E33D17 | e                               | b
+HasCollisionLoadedAroundEntity       | 0xAD4630A3414E9FF6 | e                               | b
+
+[ped]
+IsPedInAnyVehicle                    | 0xE2DA35F466854298 | e b=0 b#0 b#0                   | b
+IsPedInVehicle                       | 0xD86446245C11B5F8 | e e b=0 b#0 b#0                 | b
+IsPedSittingInAnyVehicle             | 0x124601077D955A79 | e                               | b
+IsPedSittingInVehicle                | 0x86DCF03D57F755E2 | e e                             | b
+GetVehiclePedIsIn                    | 0xE5D157829F6B52FE | e b=0                           | e
+GetVehiclePedIsUsing                 | 0xE5D157829F6B52FE | e b=0                           | e
+GetVehiclePedIsEntering              | 0x27C85A0306D96E51 | e b=0                           | e
+GetVehiclePedIsTryingToEnter         | 0x27C85A0306D96E51 | e b=0                           | e
+GetSeatPedIsUsing                    | 0xDDD5FF1AB18934A8 | e                               | i
+GetSeatPedIsTryingToEnter            | 0x29BE432D90B37A53 | e                               | i
+SetPedIntoVehicle                    | 0x61E3F9C208A4F29D | e e i=-1                        | 0
+IsPedGettingIntoAVehicle             | 0xA8DDB87144F9D4D4 | e                               | b
+IsPedJumpingOutOfVehicle             | 0xDFBB49C9BCC22001 | e                               | b
+IsPedTryingToEnterALockedVehicle     | 0x201A0973BB2D72A2 | e                               | b
+IsPedJacking                         | 0xE2049E25B51B006E | e                               | b
+IsPedBeingJacked                     | 0x20E676EC65B6801D | e                               | b
+GetPedsJacker                        | 0x93E1FB3064ED723C | e                               | e
+GetJackTarget                        | 0x6042CBD2AB795862 | e                               | e
+IsPedOnFoot                          | 0x4C80A64DFE011982 | e                               | b
+IsPedStill                           | 0x1070FE7F53D6DAC1 | e                               | b
+IsPedStopped                         | 0x0B475DEBACF6BB09 | e                               | b
+IsPedWalking                         | 0xD464F8E521B3E7B4 | e                               | b
+IsPedRunning                         | 0xE890D75D3AD79003 | e                               | b
+IsPedSprinting                       | 0xD3F03E97A81BA832 | e                               | b
+IsPedStrafing                        | 0xD21B81F61BA480DD | e                               | b
+IsPedJumping                         | 0xFF5F4068312543A6 | e                               | b
+IsPedClimbing                        | 0xB74019DCAC1734B0 | e                               | b
+IsPedVaulting                        | 0x0A8CF4A1EE838F2E | e                               | b
+IsPedDiving                          | 0x901064EEAAD847DB | e                               | b
+IsPedFalling                         | 0x0E3B205C046D5EFD | e                               | b
+IsPedGettingUp                       | 0x0D0FF113D58B1E2A | e                               | b
+IsPedRagdoll                         | 0xA7E3A4AAB81B1688 | e                               | b
+IsPedSwimming                        | 0xED6A4B3D621CD89C | e                               | b
+IsPedSwimmingUnderWater              | 0xAC66D0CB3FDB7965 | e                               | b
+IsPedInParachuteFreeFall             | 0xF0E3EDFF82317425 | e                               | b
+GetPedParachuteState                 | 0x833686498630267D | e                               | i
+IsPedShooting                        | 0x32F80E5ECB9E97D7 | e                               | b
+IsPedReloading                       | 0x739BA6AEDB4EFF39 | e                               | b
+IsPedArmed                           | 0xF5C1568E3496F097 | e i                             | b
+IsPedDoingDriveby                    | 0xE4070D404D3F7933 | e                               | b
+IsPedInMeleeCombat                   | 0xE152AEA6B1DF64D3 | e                               | b
+GetMeleeTargetForPed                 | 0xED6802C6E75C1611 | e                               | e
+IsPedFleeing                         | 0xC7E07B7D44331FF4 | e                               | b
+IsPedCuffed                          | 0x436EF97A8B1AA64C | e                               | b
+IsPedBeingStunned                    | 0x4BEC7117B045331C | e i=0                           | b
+IsPedHuman                           | 0x566D8862467FF9E2 | e                               | b
+IsPedMale                            | 0x8B7745B99260A055 | e                               | b
+IsPedFatallyInjured                  | 0xA912A57F27C6BAF8 | e                               | b
+IsPedDeadOrDying                     | 0x7736AFC7CCE82124 | e                               | b
+GetPedCauseOfDeath                   | 0x4D2D23A6E9001BD5 | e                               | h
+GetPedSourceOfDeath                  | 0x147B8D736C3749B2 | e                               | e
+GetPedTimeOfDeath                    | 0xCEE51675E1677E84 | e                               | i
+GetPedLastDamageBone                 | 0x42615B6328A69F09 | e I                             | b
+ApplyDamageToPed                     | 0x29C0E72B968EA831 | e i i#1 e#0 b#0 h#0             | 0
+ResurrectPed                         | 0x74639FCA8E43717C | e                               | 0
+GetPedMaxHealth                      | 0x17CDB10CB8FF5BE9 | e                               | i
+SetPedMaxHealth                      | 0xB0CBE62C0A09C873 | e i                             | 0
+GetPedArmour                         | 0x8A0D044446E8FB87 | e i#0                           | n
+SetPedArmour                         | 0xC3357AF4A6E5DEC9 | e f i#0                         | 0
+GetPedMoney                          | 0x45784518C096EBA4 | e                               | i
+SetPedMoney                          | 0x797B3E4A563769F1 | e i                             | 0
+GetPedAccuracy                       | 0x1343F329C80B52A9 | e                               | i
+GetPedBoneIndex                      | 0x41A551CEC0BD72F7 | e i                             | i
+GetPedBoneCoords                     | 0xBF1794B1E83F8039 | e i v=0                         | v
+SetPedCanRagdoll                     | 0xA95AB1D54ED7C88F | e b                             | 0
+SetPedConfigFlag                     | 0x40BE3B9CE6EC01B3 | e i b                           | 0
+SetPedFleeAttributes                 | 0x837128368F5D2EEC | e i b                           | 0
+SetPedCombatAttributes               | 0xF86A1FE660886B8C | e i b                           | 0
+SetPedDiesWhenInjured                | 0x3AF3ADE13DC2D490 | e b                             | 0
+SetPedCanPlayAmbientAnims            | 0x66DA58F19C8C2ECB | e b                             | 0
+SetPedMoveRateOverride               | 0x5AF5C62EF7A407F0 | e f                             | 0
+SetBlockingOfNonTemporaryEvents      | 0x9268240B607556B2 | e b                             | 0
+ClearPedBloodDamage                  | 0x5A5BA7E8701DD98A | e                               | 0
+ResetPedLastVehicle                  | 0x9572274444721730 | e                               | 0
+AddRelationshipGroup                 | 0xD6A6DBC9C781CF9A | h H                             | b
+GetPedRelationshipGroupHash          | 0x9D26A0FB82422FB7 | e                               | h
+GetPedRelationshipGroupDefaultHash   | 0xE84E1C71BD022F0F | e                               | h
+SetPedRelationshipGroupHash          | 0x7D62226D37F58B53 | e h                             | 0
+SetRelationshipBetweenGroups         | 0xC8A5C85240DA1476 | i h h                           | 0
+SetPedDensityMultiplierThisFrame     | 0x20E10293D13ADD21 | f                               | 0
+SetScenarioPedDensityMultiplierThisFrame | 0x5E3FC76785AA9EBC | f                           | 0
+SetCreateRandomCops                  | 0xFDB2AC92EFD1974D | b                               | 0
+
+[task]
+ClearPedTasks                        | 0xE9500D321E10C3ED | e b=0                           | 0
+ClearPedTasksImmediately             | 0x834CDF67555CB075 | e b=0 b=0                       | 0
+ClearPedSecondaryTask                | 0x06DF28F8E8931309 | e                               | 0
+GetIsTaskActive                      | 0x3855BEAA4F89FCCE | e i                             | b
+StopAnimTask                         | 0x2BF15FF56800C95E | e h h f=3                       | 0
+TaskEnterVehicle                     | 0xB92F63573DF1AF55 | e e i=-1 i=-1 f=2 i=1           | 0
+TaskWarpPedIntoVehicle               | 0xEE3A097B6582F6EB | e e i=-1                        | 0
+TaskShuffleToNextVehicleSeat         | 0x4259BC148557FDF6 | e e i#0                         | 0
+TaskVehicleTempAction                | 0x4CC61ED63BD62311 | e e i i                         | 0
+TaskStandStill                       | 0x126CE6A66E641EC1 | e i                             | 0
+TaskTurnPedToFaceCoord               | 0xF53C7A8EE2256CF5 | e v i=0                         | 0
+TaskGoToEntity                       | 0x14F2E77D95F8EDBA | e e i=-1 f=1 f=1                | 0
+TaskWanderStandard                   | 0xD8B095E444631F88 | e f=10 i=10                     | 0
+TaskHandsUp                          | 0x865806EF0D154CE6 | e i e=0 i=-1 i=0                | 0
+TaskRappelFromHeli                   | 0xED06E9B6F696C4FC | e f                             | 0
+
+[vehicle]
+GetPedInVehicleSeat                  | 0x8F49AC9944BF22DD | e i                             | e
+GetDriverOfVehicle                   | 0x9C8175D8D69C4A3E | e                               | e
+IsVehicleSeatFree                    | 0x355B131B1FAD3E4E | e i                             | b
+GetVehicleMaxNumberOfPassengers      | 0xEA19D1F9563AA0E3 | e                               | i
+GetVehicleNumberOfPassengers         | 0x8832864DA60C0E9A | e                               | i
+GetVehicleModelNumberOfSeats         | 0x00C5E83C65A878C9 | m                               | i
+GetVehicleEstimatedMaxSpeed          | 0x6EAD60F401AD0CBB | e                               | f
+IsVehicleModel                       | 0x385DDBAAFFBA5AB1 | e m                             | b
+IsVehicleStopped                     | 0x8CECADBE873CCEE5 | e                               | b
+IsVehicleOnAllWheels                 | 0xD69AB11FF2A2EE6A | e                               | b
+IsVehicleInBurnout                   | 0x03F9F3B7C0AFD657 | e                               | b
+GetIsVehicleEngineRunning            | 0xD33613CFE552CF8A | e                               | b
+SetVehicleEngineOn                   | 0x3465D18749B305EB | e b b=1 b=0                     | 0
+SetVehicleUndriveable                | 0x8EC5D56B9177B454 | e b                             | 0
+SetVehicleKeepEngineOnWhenAbandoned  | 0x17C5DC7CEAB64580 | e b                             | 0
+SetVehicleFixed                      | 0x562E51A9867EED7D | e                               | 0
+SetVehicleDirtLevel                  | 0x116EA2F58A73CB9F | e f                             | 0
+GetVehicleEngineHealth               | 0xBC4DDF7E6F240053 | e                               | f
+SetVehicleEngineHealth               | 0x74B9AB107423A466 | e f                             | 0
+GetVehicleBodyHealth                 | 0x81CC3E91BDEEC47A | e                               | f
+SetVehicleBodyHealth                 | 0x0D73985FAA33551B | e f                             | 0
+GetVehiclePetrolTankHealth           | 0x92AF6741E1A564CA | e                               | f
+SetVehiclePetrolTankHealth           | 0x1C4136B3954D6E71 | e f                             | 0
+SetVehicleForwardSpeed               | 0x60ED09180606D50B | e f b=0                         | 0
+ModifyVehicleTopSpeed                | 0x8B353295CA526C73 | e f                             | 0
+SetVehicleSteerBias                  | 0x1611B03C7B2551EE | e f                             | 0
+SetVehicleHandbrake                  | 0x3B1668EF6E41AE51 | e b                             | 0
+SetVehicleLights                     | 0x6AD351829D60F5F1 | e i                             | 0
+SetVehicleFullbeam                   | 0x9408EC238C9C66B2 | e b                             | 0
+SetVehicleBrakeLights                | 0x50DA6AD7E0691AF6 | e b                             | 0
+IsVehicleSirenOn                     | 0x2BD8340A7E0612F6 | e                               | b
+SetVehicleDoorOpen                   | 0x5B98DBEDAAF31C6D | e i b=0 b=0                     | 0
+SetVehicleDoorShut                   | 0xE02F15F695C3DB46 | e i b=0                         | 0
+SetVehicleDoorsShut                  | 0xA4EE0DA55B00329B | e b=0                           | 0
+SetVehicleDoorBroken                 | 0x5E39287F699930DF | e i b=0                         | 0
+IsVehicleDoorDamaged                 | 0x1CCF9BB8A9653CFA | e i                             | b
+GetVehicleDoorLockStatus             | 0xB0DB962C379802EB | e                               | i
+SetVehicleDoorsLocked                | 0xF8A2AA2669087595 | e i                             | 0
+SetVehicleIndividualDoorsLocked      | 0x6A33BF09560E28AE | e i i                           | 0
+IsVehicleWindowIntact                | 0xC1FA4ED3F186EF59 | e i                             | b
+SmashVehicleWindow                   | 0x6E20D1C36CF323AE | e i                             | 0
+RemoveVehicleWindow                  | 0xEA0D220E8BA0EA5D | e i                             | 0
+IsVehicleTyreBurst                   | 0x0522993D57192214 | e i b=0                         | b
+SetVehicleTyreBurst                  | 0x7EBEF0D1E7E88C8D | e i b=1 f=1000                  | 0
+SetVehicleTyreFixed                  | 0xE96DF8FD94B93678 | e i                             | 0
+SetVehicleTyresCanBurst              | 0xCAEF901A142F5B16 | e b                             | 0
+SetVehicleHasBeenOwnedByPlayer       | 0x12C6863A44A5C057 | e b                             | 0
+SetVehicleExclusiveDriver            | 0xC46B9C49394640ED | e e i=0                         | 0
+GetClosestVehicle                    | 0xC9BAE7E4AD0BA2FC | v f m=0 i=71                    | e
+SetVehicleDensityMultiplierThisFrame | 0x03D84ECC9F9C8B14 | f                               | 0
+SetRandomVehicleDensityMultiplierThisFrame | 0x6F1E15F3E06E2BBB | f                         | 0
+SetParkedVehicleDensityMultiplierThisFrame | 0xC729E2B501205689 | f                         | 0
+
+[weapon]
+GetSelectedPedWeapon                 | 0xA8FED2547BDA3A0F | e                               | h
+GetCurrentPedWeapon                  | 0x465FE2ABC5781BB4 | e H i#0 b#0                     | b
+SetCurrentPedWeapon                  | 0xAB6883F352096D4D | e h b=1 i#0 b#0 b#0 i#4         | 0
+SetPedCurrentWeaponVisible           | 0x0212658FF8DA5B33 | e b b=1 b=1                     | 0
+HasPedGotWeapon                      | 0x770BD74372134FD0 | e h i#0 b=0                     | b
+IsPedWeaponReadyToShoot              | 0x0D0D98B647F35D6B | e                               | b
+IsWeaponValid                        | 0xA30CCB4C6C838EE9 | h                               | b
+GetWeapontypeGroup                   | 0xAE6600DA1235EB35 | h                               | h
+GetMaxAmmoInClip                     | 0x15769D055C723003 | e h                             | i
+GetPedAmmoByType                     | 0xAA86B93EC62DDFCE | e h                             | i
+GetPedAmmoTypeFromWeapon             | 0xCD94608B80152C74 | e h                             | h
+GetWeaponObjectFromPed               | 0x4BFA2EE339598764 | e                               | e
+
+[player]
+IsPlayerDead                         | 0x98670C68D163C034 | p                               | b
+IsPlayerFreeAiming                   | 0xB41E31626C906982 | p                               | b
+GetEntityPlayerIsFreeAimingAt        | 0xF47CF152597E83EE | p O                             | b
+SetPlayerControl                     | 0xD9EE36D7A7D55161 | p b i=0                         | 0
+SetPlayerHealthRechargeMultiplier    | 0x14308F2177663DBB | p f                             | 0
+GetPlayersLastVehicle                | 0xF4F4E615D069188D |                                 | e
+GetPlayerWantedLevel                 | 0xF6740262543ACD06 | q                               | i
+ClearPlayerWantedLevel               | 0x6D738559B1B46693 | q                               | 0
+SetMaxWantedLevel                    | 0x11DC91E6D75B42D3 | i                               | 0
+GetMaxWantedLevel                    | 0x1D4867B52FB3052E |                                 | i
+SetPoliceIgnorePlayer                | 0x3CDC5451252F7504 | q b                             | 0
+IsPlayerSwitchInProgress             | 0xAD6886E212DF34E0 |                                 | b
+IsPlayerTeleportActive               | 0x787C014AF7A11514 |                                 | b
+
+[blip]
+AddBlipForCoord                      | 0x09692FFDAAB262AC | h#0x9A7FB0BF v                  | i
+AddBlipForEntity                     | 0x2591839EDC08B3D0 | h#0x9A7FB0BF e h#0 i#0 v#0 b#0  | i
+BlipAddForCoords                     | 0x09692FFDAAB262AC | h v                             | i
+BlipAddForEntity                     | 0x2591839EDC08B3D0 | h e h=0 i=0 v=0 b=0             | i
+RemoveBlip                           | 0xB8555AB50D3C3625 | J                               | 0
+DoesBlipExist                        | 0xBF7F4C4E327D05E8 | i                               | b
+SetBlipCoords                        | 0x1DC2B631B0098B0A | i v                             | b
+SetBlipSprite                        | 0xF812ADA38B08B2CD | i h b=0                         | 0
+SetBlipScale                         | 0x84D05DA82C78BBE9 | i f                             | b
+IsWaypointActive                     | 0x3954A11BDFD4E440 |                                 | b
+SetWaypointOff                       | 0xFDF2CBC60573BE17 |                                 | 0
+
+[camera]
+CreateCam                            | 0x15B993B9A8320786 | h b=0                           | i
+CreateCamera                         | 0x15B993B9A8320786 | h b=0                           | i
+CreateCamWithParams                  | 0xD81D29F467466460 | h v r f b=0 i=2                 | i
+CreateCameraWithParams               | 0xD81D29F467466460 | h v r f b=0 i=2                 | i
+DoesCamExist                         | 0x89B028FBEAC52BA8 | i                               | b
+DestroyCam                           | 0x2802AEBAB1981F49 | i b=0                           | 0
+IsCamActive                          | 0xE7EF47199C103381 | i                               | b
+SetCamActive                         | 0x9EC7FF3778D6A435 | i b                             | 0
+IsCamInterpolating                   | 0x55E842D4A87070E3 | i                               | b
+SetCamActiveWithInterp               | 0x783E537074EA51D6 | i i i i=1 i=1                   | 0
+GetCamCoord                          | 0xD560FCBB94ED0EE3 | i                               | v
+SetCamCoord                          | 0x611B6219061182BE | i v b#1                         | 0
+GetCamRot                            | 0xDAB18776640694A8 | i i=2                           | r
+SetCamRot                            | 0xF52878E69C20597E | i r i=2 b#1                     | 0
+GetCamFov                            | 0xF594F09F7EFE2CD5 | i                               | f
+SetCamFov                            | 0x77262BD6D89991A6 | i f                             | 0
+PointCamAtCoord                      | 0xE3C5BF3D6B74C6CB | i v                             | 0
+PointCamAtEntity                     | 0xF8B2C59E03D79819 | i e v b=1                       | 0
+AttachCamToEntity                    | 0x904F5A6D023F2080 | i e v b=1                       | 0
+AttachCamToPedBone                   | 0xB3FCDB35203E1B5B | i e i v b=1                     | 0
+RenderScriptCams                     | 0x1B6BD1B0CCD7EE98 | b b=0 i=0 b=1 b=0 i#0           | 0
+GetGameplayCamCoord                  | 0xF467A691A6ACDFDF |                                 | v
+GetGameplayCamRot                    | 0xA7D6A859FDAD2D4A | i=2                             | r
+GetGameplayCamFov                    | 0x311391AF095691A5 |                                 | f
+GetGameplayCamRelativeHeading        | 0xFB7667553B540AC9 |                                 | g
+GetGameplayCamRelativePitch          | 0x57FC07D866552144 |                                 | g
+IsGameplayCamRendering               | 0xB7CB1BED799F158E |                                 | b
+IsGameplayCamLookingBehind           | 0x02FB2A5D701F2DB0 |                                 | b
+ShakeGameplayCam                     | 0xAFADFAD6264CE4B9 | h f                             | 0
+IsGameplayCamShaking                 | 0x5F5B241015B3A0B5 |                                 | b
+IsAimCamActive                       | 0x46F61F889670BA90 |                                 | b
+IsFirstPersonAimCamActive            | 0xB4913DED09CECB3A |                                 | b
+GetFinalRenderedCamCoord             | 0x13D4BE90ACAD1FDA |                                 | v
+GetFinalRenderedCamRot               | 0x7A22D9359FD97A42 | i=2                             | r
+GetFinalRenderedCamFov               | 0xE1AF7095FB508868 |                                 | f
+IsScreenFadedIn                      | 0x0430B50DC8065BD9 |                                 | b
+IsScreenFadedOut                     | 0x20D007B80AB8D37F |                                 | b
+IsScreenFadingIn                     | 0x005D10DBF313339C |                                 | b
+IsScreenFadingOut                    | 0x184772FFFD0C6410 |                                 | b
+
+[control]
+IsControlPressed                     | 0x6A8DA5B50C5DE432 | i h                             | b
+IsControlReleased                    | 0x0C7788229B711C18 | i h                             | b
+IsControlJustPressed                 | 0xE224B6D0A7FBE8EF | i h                             | b
+IsControlJustReleased                | 0x62C7BE19AF06BFDA | i h                             | b
+GetControlNormal                     | 0xACD84A9C13C36472 | i h                             | f
+GetControlUnboundNormal              | 0x13ADF63AA47B2F63 | i h                             | f
+GetControlValue                      | 0x9792D3D826A18617 | i h                             | i
+DisableControlAction                 | 0xF863094301664992 | i h b=1                         | 0
+EnableControlAction                  | 0xA29B3EAACAEDDFDA | i h                             | 0
+
+[streaming]
+RequestModel                         | 0x9DB903CF05D701C5 | m                               | 0
+HasModelLoaded                       | 0x622A2E49ED7C4747 | m                               | b
+SetModelAsNoLongerNeeded             | 0xD742B065B5269106 | m                               | 0
+IsModelValid                         | 0xF848F103C6D37271 | m                               | b
+IsModelInCdimage                     | 0x8E930071290C4928 | m                               | b
+IsModelAPed                          | 0x292E82253C0F6216 | m                               | b
+IsModelAVehicle                      | 0xD21824F5CAB09D98 | m                               | b
+IsThisModelABoat                     | 0xA48BC4EA86630383 | m                               | b
+IsThisModelATrain                    | 0x3E120E8B03F73707 | m                               | b
+GetModelDimensions                   | 0x2FAB58182347222A | m V V                           | 0
+DoesAnimDictExist                    | 0xF280EAF2AC80BB34 | h                               | b
+RequestAnimDict                      | 0xCDE06B4B579D5D52 | h                               | 0
+HasAnimDictLoaded                    | 0xFF64BF35D8009017 | h                               | b
+RemoveAnimDict                       | 0xAC5CC2B9B89CEBAF | h                               | 0
+RequestNamedPtfxAsset                | 0x43F2B1700D4DCAC4 | h                               | 0
+HasNamedPtfxAssetLoaded              | 0x6EC70A299A448D0D | h                               | b
+RequestCollisionAtCoord              | 0x9D5FCC36F5C8DF0E | v                               | 0
+SetFocusEntity                       | 0x70B42CF66AA5122A | e                               | 0
+
+[world]
+GetGroundZFor_3dCoord                | 0x9CE61954D5D63565 | v F V#                          | b
+GetGroundZAndNormalFor_3dCoord       | 0x9CE61954D5D63565 | v F V                           | b
+GetScreenCoordFromWorldCoord         | 0x3374F13934AF2850 | v F F                           | b
+World3dToScreen2d                    | 0x3374F13934AF2850 | v F F                           | b
+GetStreetNameAtCoord                 | 0x4B3E1B3FD14BEF8D | v H H                           | 0
+GetInteriorAtCoords                  | 0xA3B96F8F322C9361 | v                               | i
+GetInteriorFromEntity                | 0xA89B909E4BE89767 | e                               | i
+IsInteriorReady                      | 0x2BA240376BEA9F2D | i                               | b
+StartShapeTestRay                    | 0x5CE1AA79C886F927 | v v i=-1 e=0 i=7                | i
+StartExpensiveSynchronousShapeTestLosProbe | 0x5CE1AA79C886F927 | v v i=-1 e=0 i=7          | i
+StartShapeTestLosProbe               | 0xC22B06F181160A27 | v v i=-1 e=0 i=7                | i
+StartShapeTestCapsule                | 0x7075537FD7A862E4 | v v f i=-1 e=0 i=7              | i
+StartShapeTestSweptSphere            | 0xF608CDCF55A4837C | v v f i=-1 e=0 i=7              | i
+GetShapeTestResult                   | 0xAEF704E212175383 | i I V V O b#1                   | i
+GetClockSeconds                      | 0x9D4A0F7F49EFE541 |                                 | i
+GetClockMinutes                      | 0x47DC2440B1E9DDCE |                                 | i
+GetClockHours                        | 0x3D4E6E6637D30DF7 |                                 | i
+GetClockDayOfWeek                    | 0x804CFF89B22FD2B3 |                                 | i
+GetClockDayOfMonth                   | 0x3ABB7F5A20D02869 |                                 | i
+GetClockMonth                        | 0x86154E53D2BB1703 |                                 | i
+GetClockYear                         | 0x73B5B7451EC9235D |                                 | i
+GetPrevWeatherTypeHashName           | 0x4358CD16B414BD51 |                                 | h
+GetNextWeatherTypeHashName           | 0x09D5557CAEFDE2C9 |                                 | h
+GetRainLevel                         | 0x3ECFDDB46CE4A0B3 |                                 | f
+GetSnowLevel                         | 0xBE41E8F6E1A28D8F |                                 | f
+GetWindSpeed                         | 0xFBEEAF5B004818B1 |                                 | f
+GetFrameTime                         | 0xEB31C3C7A18DFDD6 |                                 | f
+GetFrameCount                        | 0x030EFF3E882056A7 |                                 | i
+GetAspectRatio                       | 0xF9F0FE6C20641BA6 |                                 | f

@@ -1,0 +1,723 @@
+// SPDX-License-Identifier: Apache-2.0
+// The resources that this player runs and everything that they share: the client side of ScriptWorld.cs.
+// The network thread only leaves messages and takes others. Scripts run in the thread of the game, with a time limit.
+#pragma once
+
+#include "ScriptEngine.h"
+#include "ScriptNatives.h"
+#include "ScriptPackage.h"
+#include "ScriptStorage.h"
+
+#include <atomic>
+#include <set>
+
+namespace scarlett::script {
+
+/// What the scripts need from the game and from the rest of the plugin. The checks use an invented one.
+struct GameLink {
+    virtual ~GameLink() = default;
+    virtual abi::NativeHandle LocalPed() = 0;
+    virtual abi::NativeHandle PedOf(const std::string& playerId) = 0;
+    virtual uint32_t NetIdOf(abi::NativeHandle h) = 0;
+    virtual abi::NativeHandle EntityOf(uint32_t netId) = 0;
+    /// Whether this computer moves that entity for the rest.
+    virtual bool Simulates(uint32_t netId) = 0;
+    virtual bool Call(const Native& n, const Cells& cells, uint64_t ret[4]) = 0;
+    virtual void Log(int level, const std::string& who, const std::string& text) = 0;
+};
+
+class World {
+public:
+    static constexpr uint32_t kFrameUs = 8000, kResourceUs = 4000;
+    static constexpr size_t kCutsAllowed = 5, kMaxInboxBytes = 32u << 20, kMaxEventBytes = 256 << 10, kMaxClientEvent = 60 << 10, kMaxClientValue = 8 << 10;
+    static constexpr uint64_t kCutsWindowMs = 60000;
+    static constexpr int kNetSource = 65535;  // who sends an event of the server, as in FiveM
+    static constexpr const char* kGlobalBag = "global";
+    static constexpr const char* kPlayerBag = "player:";
+    static constexpr const char* kEntityBag = "entity:";
+    static constexpr const char* kLocalBag = "localEntity:";
+
+    struct Out { bool hello = false; Bytes bytes; };
+
+    World(GameLink& game, Engine& engine) : game_(game), engine_(engine) { DefineAll(); }
+    World(const World&) = delete;
+    World& operator=(const World&) = delete;
+
+    void Open(const std::wstring& directory, PackageStore::Fetch fetch) {
+        directory_ = directory;
+        store_.Open(directory + L"\\script_cache", std::move(fetch));
+    }
+
+    // ---- Network thread.
+
+    /// A new session: nothing from the previous one is valid.
+    void OnNewSession(const std::string& server) {
+        std::lock_guard<std::mutex> lock(netMu_);
+        inbox_.clear();
+        inboxBytes_ = 0;
+        outbox_.clear();
+        inbox_.push_back(In{0, Bytes(server.begin(), server.end())});
+    }
+    /// The player left. The next session of this or another server begins from nothing.
+    void OnSessionEnd() { OnNewSession(""); }
+
+    void OnMessage(uint8_t tag, Bytes payload) {
+        std::lock_guard<std::mutex> lock(netMu_);
+        inboxBytes_ += payload.size();
+        if (inboxBytes_ > kMaxInboxBytes) return;  // the game has not run for a long time: Receive() turns the scripts off
+        inbox_.push_back(In{tag, std::move(payload)});
+    }
+    std::vector<Out> TakeOutgoing() {
+        std::lock_guard<std::mutex> lock(netMu_);
+        return std::exchange(outbox_, {});
+    }
+
+    // ---- Any thread.
+
+    bool Active() const { return active_.load(std::memory_order_acquire); }
+
+    /// A line that starts with "/" in the chat. True when the scripts take care of it, here or in the server.
+    bool OfferCommand(const std::string& line) {
+        if (!Active() || line.size() < 2 || line[0] != '/') return false;
+        std::lock_guard<std::mutex> lock(netMu_);
+        inbox_.push_back(In{kTagCommand, Bytes(line.begin() + 1, line.end())});
+        return true;
+    }
+
+    // ---- Game thread.
+
+    void Step(uint64_t now) {
+        now_ = now;
+        Receive();
+        StartReady();
+        Frame();
+        CheckCuts();
+        kvp_.Step(now);
+    }
+
+    void StopAll() {
+        store_.Cancel();
+        waiting_.clear();
+        while (!resources_.empty()) Remove(*resources_.back(), "stopped");
+        kvp_.SaveAll();
+        players_.clear();
+        bags_.clear();
+        convars_.clear();
+        handles_.clear();
+        numbers_.clear();
+        finds_.clear();
+        calls_.clear();
+        generation_ = 0;
+        open_ = false;
+        active_.store(false, std::memory_order_release);
+    }
+
+    void Shutdown() {
+        StopAll();
+        store_.Stop();
+    }
+
+    size_t RunningCount() const { return resources_.size(); }
+    bool IsRunning(const std::string& id) { return Find(id) != nullptr; }
+
+private:
+    static constexpr uint8_t kTagCommand = 0xFF;  // never on the network
+    using Key = std::pair<uint64_t, uint64_t>;
+
+    struct Resource {
+        World* world = nullptr;
+        std::string id;
+        uint32_t instance = 0;
+        std::shared_ptr<const Package> package;
+        std::unique_ptr<Machine> vm;
+        std::deque<uint64_t> cuts;
+        uint32_t cutsSeen = 0;
+        uint64_t next = 0;
+        uint64_t logSecond = 0;
+        int logLines = 0;
+    };
+    struct Waiting { uint32_t ticket; std::string id; bool ready = false; PackageStore::Ready result; };
+    struct Player { std::string id, name; };
+    struct Call { uint32_t caller, target; };
+    struct In { uint8_t tag = 0; Bytes payload; };
+    struct Command { std::string name; uint32_t instance; };
+    using Function = std::function<void(Resource&, mp::Reader&, mp::Writer&)>;
+
+    // ---------------------------------------------------------------- network
+
+    void Send(const Message& m) { std::lock_guard<std::mutex> lock(netMu_); outbox_.push_back(Out{false, Encode(m)}); }
+    void SendHello(const Hello& h) { std::lock_guard<std::mutex> lock(netMu_); outbox_.push_back(Out{true, EncodeHello(h)}); }
+    void Report(const std::string& id, uint32_t state, const std::string& text) { Message m; m.kind = MessageKind::ResourceReport; m.name = id; m.number = state; m.text = text; Send(m); }
+
+    void Receive() {
+        std::vector<In> in;
+        bool flooded = false;
+        {
+            std::lock_guard<std::mutex> lock(netMu_);
+            in.swap(inbox_);
+            flooded = std::exchange(inboxBytes_, 0) > kMaxInboxBytes;
+        }
+        for (In& i : in) {
+            if (i.tag == 0) { StopAll(); parts_.Reset(); kvp_.Open(directory_ + L"\\script_kvp", std::string(i.payload.begin(), i.payload.end())); }
+            else if (i.tag == kTagHello) OnHello(i.payload);
+            else if (i.tag == kTagCommand) Typed(std::string(i.payload.begin(), i.payload.end()));
+            else if (const auto whole = parts_.Add(i.payload)) {
+                Message m;
+                if (generation_ != 0 && Decode(*whole, m)) Handle(m);
+            }
+        }
+        if (flooded && generation_ != 0) {
+            game_.Log(2, "scripts", "too many messages waited while the game was stopped: scripts are off until the next session");
+            StopAll();
+        }
+    }
+
+    void OnHello(const Bytes& payload) {
+        Hello h;
+        if (!DecodeHello(payload, h)) return;
+        if (h.on && h.generation == generation_) return;
+        const bool was = generation_ != 0;
+        StopAll();
+        parts_.Reset();
+        if (!h.on) { if (was) game_.Log(0, "scripts", "the server turned them off"); return; }
+        std::string why;
+        const bool able = engine_.Ready() && h.version >= kWireVersion;
+        if (!able) game_.Log(1, "scripts", "this server runs scripts and this client cannot: scarlett_script.dll is missing or from another version");
+        SendHello(Hello{able, h.generation, 0, kWireVersion});
+        if (!able) return;
+        generation_ = h.generation;
+        self_ = h.player;
+    }
+
+    /// The offer goes through lane 0 and the rest through lane 1, so one may arrive before the other. The server opens
+    /// its side when it has the answer, and only then does this one speak.
+    void OnBegin(uint32_t generation) {
+        if (open_ || generation != generation_) return;
+        open_ = true;
+        Message begin;
+        begin.number = generation_;
+        Send(begin);
+        active_.store(true, std::memory_order_release);
+        game_.Log(0, "scripts", "on, as player " + std::to_string(self_));
+    }
+
+    void Handle(Message& m) {
+        if (m.kind == MessageKind::Begin) { OnBegin(m.number); return; }
+        if (!open_) return;
+        switch (m.kind) {
+            case MessageKind::ResourceStart: Want(m.name, m.data); break;
+            case MessageKind::ResourceStop:
+                waiting_.erase(std::remove_if(waiting_.begin(), waiting_.end(), [&](const Waiting& w) { return w.id == m.name; }), waiting_.end());
+                if (Resource* r = Find(m.name)) Remove(*r, "stopped");
+                break;
+            case MessageKind::Event: if (mp::IsList(m.data)) Deliver(m.name, m.data, kNetSource, true); break;
+            case MessageKind::BagSet: if (mp::IsOneValue(m.data)) BagStore(m.name, m.key, m.data, true); break;
+            case MessageKind::BagDrop: bags_.erase(m.name); break;
+            case MessageKind::Convar: convars_[Lower(m.name)] = m.text; break;
+            case MessageKind::PlayerIn: {
+                const bool known = players_.count(m.number) != 0;
+                players_[m.number] = Player{m.key, m.name};
+                if (!known && m.number != self_) PlayerEvent("onPlayerJoining", m.number, m.name);
+                break;
+            }
+            case MessageKind::PlayerOut: {
+                const auto it = players_.find(m.number);
+                if (it == players_.end()) break;
+                PlayerEvent("onPlayerDropped", m.number, it->second.name);
+                players_.erase(m.number);
+                break;
+            }
+            default: break;
+        }
+    }
+
+    void PlayerEvent(const char* name, uint32_t number, const std::string& who) {
+        mp::Writer w;
+        w.Array(3).Int(number).Text(who).Int(number);
+        Emit(name, w.Data());
+    }
+
+    // ---------------------------------------------------------------- resources
+
+    void Want(const std::string& id, const Bytes& digest) {
+        waiting_.erase(std::remove_if(waiting_.begin(), waiting_.end(), [&](const Waiting& w) { return w.id == id; }), waiting_.end());
+        if (Resource* r = Find(id)) Remove(*r, "stopped");
+        if (resources_.size() + waiting_.size() >= kMaxResources) { Report(id, 1, "this client runs up to " + std::to_string(kMaxResources) + " resources"); return; }
+        waiting_.push_back(Waiting{++lastTicket_, id, false, {}});
+        store_.Want(lastTicket_, id, digest);
+    }
+
+    /// In the order in which the server announced them: one may need what another offers.
+    void StartReady() {
+        for (PackageStore::Ready& r : store_.Take())
+            for (Waiting& w : waiting_) if (w.ticket == r.ticket) { w.ready = true; w.result = std::move(r); break; }
+        // One in each turn: loading takes time and the game goes on.
+        while (!waiting_.empty() && waiting_.front().ready) {
+            const Waiting w = std::move(waiting_.front());
+            waiting_.pop_front();
+            if (w.result.error.empty()) { Start(w); return; }
+            game_.Log(2, "script:" + w.id, "not started: " + w.result.error);
+            Report(w.id, 1, w.result.error);
+        }
+    }
+
+    void Start(const Waiting& w) {
+        if (!Emit("onResourceStarting", OneText(w.id))) { Report(w.id, 1, "another resource did not let it start"); return; }
+        auto r = std::make_unique<Resource>();
+        r->world = this;
+        r->id = w.id;
+        r->instance = ++lastInstance_;
+        r->package = w.result.package;
+        std::string why;
+        r->vm = std::make_unique<Machine>(engine_, w.id, r->instance, limits, &World::OnHost, r.get(), why);
+        if (!r->vm->Alive()) { game_.Log(2, "script:" + w.id, why); Report(w.id, 1, why); return; }
+        Resource& mine = *r;
+        resources_.push_back(std::move(r));
+        std::string problem;
+        size_t script = 0;
+        for (const PackageFile& f : mine.package->files) if (f.script) LoadInto(mine, "@" + w.id + "/" + f.path, w.result.scripts[script++], problem);
+        for (const std::string& name : mine.package->exports)
+            if (IsIdentifier(name)) {
+                const std::string code = "exports('" + name + "', function(...) return " + name + "(...) end)";
+                LoadInto(mine, "@exports", Bytes(code.begin(), code.end()), problem);
+            }
+        Emit("onResourceStart", OneText(w.id));
+        Emit("onClientResourceStart", OneText(w.id));
+        Say(mine, problem.empty() ? 0 : 1, problem.empty() ? "started" : "started with errors");
+        Report(w.id, problem.empty() ? 0 : 2, problem);
+    }
+
+    void LoadInto(Resource& r, const std::string& name, const Bytes& code, std::string& problem) {
+        // Editors on Windows add a mark that Lua does not know.
+        const bool mark = code.size() >= 3 && code[0] == 0xEF && code[1] == 0xBB && code[2] == 0xBF;
+        std::string why;
+        if (!r.vm->Load(name, mark ? Bytes(code.begin() + 3, code.end()) : code, now_, why)) {
+            Say(r, 2, why);
+            if (problem.empty()) problem = why;
+        }
+        r.next = 0;
+    }
+
+    void Remove(Resource& r, const std::string& reason) {
+        const std::string id = r.id;
+        Emit("onResourceStop", OneText(id));
+        Emit("onClientResourceStop", OneText(id));
+        const uint32_t instance = r.instance;
+        Say(r, 0, reason);
+        const auto it = std::find_if(resources_.begin(), resources_.end(), [&](const auto& x) { return x.get() == &r; });
+        const std::unique_ptr<Resource> gone = std::move(*it);
+        resources_.erase(it);
+        for (auto l = listeners_.begin(); l != listeners_.end();) { l->second.erase(instance); l = l->second.empty() ? listeners_.erase(l) : std::next(l); }
+        bagWatchers_.erase(instance);
+        for (auto c = commands_.begin(); c != commands_.end();) c = c->second.instance == instance ? commands_.erase(c) : std::next(c);
+        std::vector<std::pair<int64_t, Call>> broken;
+        for (auto c = calls_.begin(); c != calls_.end();) {
+            if (c->second.caller != instance && c->second.target != instance) { ++c; continue; }
+            broken.push_back(*c);
+            c = calls_.erase(c);
+        }
+        for (const auto& c : broken) {
+            Resource* caller = c.second.caller == instance ? nullptr : Find(c.second.caller);
+            if (!caller) continue;
+            mp::Writer w;
+            w.Array(3).Int(c.first).Bool(false).Text("resource '" + id + "' stopped before answering");
+            Enter(*caller, SCARLETT_ENTRY_RESOLVE, w.Data());
+        }
+    }
+
+    Resource* Find(const std::string& id) {
+        for (const auto& r : resources_) if (_stricmp(r->id.c_str(), id.c_str()) == 0) return r.get();
+        return nullptr;
+    }
+    Resource* Find(uint32_t instance) {
+        for (const auto& r : resources_) if (r->instance == instance) return r.get();
+        return nullptr;
+    }
+
+    // ---------------------------------------------------------------- time
+
+    static uint64_t Micros() {
+        LARGE_INTEGER c{}, f{};
+        QueryPerformanceCounter(&c);
+        QueryPerformanceFrequency(&f);
+        return uint64_t(c.QuadPart / f.QuadPart * 1000000 + c.QuadPart % f.QuadPart * 1000000 / f.QuadPart);
+    }
+
+    /// One turn for everybody. What a turn starts runs in it too while there is time. Each frame begins with another one.
+    void Frame() {
+        const uint64_t start = Micros();
+        const size_t count = resources_.size();
+        std::vector<uint64_t> used(count);
+        if (count != 0) first_ = (first_ + 1) % count;
+        for (bool more = count != 0; more;) {
+            more = false;
+            for (size_t k = 0; k < count; ++k) {
+                const size_t i = (first_ + k) % count;
+                Resource& r = *resources_[i];
+                if (r.next > now_ || used[i] >= kResourceUs) continue;
+                const uint64_t from = Micros();
+                if (from - start >= kFrameUs) return;
+                r.next = r.vm->Tick(now_, uint32_t((std::min)(kResourceUs - used[i], kFrameUs - (from - start))));
+                used[i] += Micros() - from + 1;
+                more = more || r.next <= now_;
+            }
+        }
+    }
+
+    void CheckCuts() {
+        std::vector<Resource*> slow;
+        for (const auto& r : resources_) {
+            const uint32_t cuts = r->vm->Stats().cuts;
+            for (; r->cutsSeen != cuts; ++r->cutsSeen) r->cuts.push_back(now_);
+            while (!r->cuts.empty() && now_ - r->cuts.front() > kCutsWindowMs) r->cuts.pop_front();
+            if (r->cuts.size() >= kCutsAllowed) slow.push_back(r.get());
+        }
+        for (Resource* r : slow) {
+            const std::string id = r->id;
+            Remove(*r, "stopped: it blocked the game " + std::to_string(kCutsAllowed) + " times in a minute");
+            Report(id, 3, "stopped: it blocked the game");
+        }
+    }
+
+    // ---------------------------------------------------------------- calls of the machines
+
+    static int32_t OnHost(void* user, uint32_t fn, const uint8_t* args, uint32_t len, ScarlettReplyFn reply, void* ctx) {
+        Resource& r = *static_cast<Resource*>(user);
+        mp::Writer out;
+        int32_t rc = 0;
+        try {
+            mp::Reader a(args, len);
+            a.Array();
+            r.world->Host(r, ScarlettHostCall(fn), a, out);
+        } catch (const std::exception& e) {  // it becomes an error of the script; nothing may cross to the engine
+            out = mp::Writer();
+            out.Array(1).Text(e.what());
+            rc = 1;
+        }
+        reply(ctx, out.Data().data(), uint32_t(out.Data().size()));
+        return rc;
+    }
+
+    void Host(Resource& r, ScarlettHostCall fn, mp::Reader& a, mp::Writer& out) {
+        switch (fn) {
+            case SCARLETT_HOST_LOG: { const int level = int(a.Int()); Say(r, level, a.Text()); out.Array(0); break; }
+            case SCARLETT_HOST_EMIT: {
+                const std::string name = a.Text(), args = a.Text();
+                const Invoking as(*this, r.id);
+                out.Array(1).Bool(Emit(name, Bytes(args.begin(), args.end())));
+                break;
+            }
+            case SCARLETT_HOST_EMIT_NET: {
+                Message m;
+                m.kind = MessageKind::ClientEvent;
+                m.name = a.Text();
+                a.Skip();
+                const std::string args = a.Text();
+                if (args.size() > kMaxClientEvent) throw mp::Error("an event for the server may carry up to " + std::to_string(kMaxClientEvent >> 10) + " KB, and this one has " + std::to_string(args.size() >> 10));
+                m.data.assign(args.begin(), args.end());
+                Send(m);
+                out.Array(0);
+                break;
+            }
+            case SCARLETT_HOST_LISTEN: {
+                const std::string name = a.Text();
+                if (a.Truth()) listeners_[name].insert(r.instance);
+                else if (const auto it = listeners_.find(name); it != listeners_.end()) { it->second.erase(r.instance); if (it->second.empty()) listeners_.erase(it); }
+                out.Array(0);
+                break;
+            }
+            case SCARLETT_HOST_CALL_EXPORT: { Resource* to = Find(a.Text()); Forward(r, to, SCARLETT_ENTRY_EXPORT, a, out); break; }
+            case SCARLETT_HOST_CALL_REF: { Resource* to = Find(uint32_t(a.Int())); Forward(r, to, SCARLETT_ENTRY_REF, a, out); break; }
+            case SCARLETT_HOST_RESOLVE: {
+                const int64_t ticket = a.Int();
+                const auto it = calls_.find(ticket);
+                if (it != calls_.end() && it->second.target == r.instance) {  // only the machine that was called may answer
+                    Resource* caller = Find(it->second.caller);
+                    calls_.erase(it);
+                    mp::Writer w;
+                    w.Array(3).Int(ticket).Bool(a.Truth()).Raw(a.Raw());
+                    if (caller) Enter(*caller, SCARLETT_ENTRY_RESOLVE, w.Data());
+                }
+                out.Array(0);
+                break;
+            }
+            case SCARLETT_HOST_HOLD: {
+                Resource* owner = Find(uint32_t(a.Int()));
+                const uint32_t function = uint32_t(a.Int());
+                const int32_t delta = int32_t(a.Int());
+                if (owner) owner->vm->Hold(function, delta);
+                out.Array(0);
+                break;
+            }
+            case SCARLETT_HOST_FIND: {
+                const auto it = functionIds_.find(a.Text());
+                out.Array(1);
+                if (it == functionIds_.end()) out.Nil(); else out.Int(it->second);
+                break;
+            }
+            case SCARLETT_HOST_INVOKE: {
+                const uint64_t number = uint64_t(a.Int());
+                if (number >= functions_.size()) throw mp::Error("unknown function");
+                functions_[size_t(number)](r, a, out);
+                break;
+            }
+            case SCARLETT_HOST_BAG_GET: { const std::string bag = a.Text(), key = a.Text(); out.Array(1).Raw(BagGet(bag, key)); break; }
+            case SCARLETT_HOST_BAG_SET: {
+                const std::string bag = a.Text(), key = a.Text();
+                const Bytes value = a.Raw();
+                BagWrite(r, bag, key, value, a.Truth());
+                out.Array(0);
+                break;
+            }
+            case SCARLETT_HOST_BAG_WATCH: if (a.Truth()) bagWatchers_.insert(r.instance); else bagWatchers_.erase(r.instance); out.Array(0); break;
+            case SCARLETT_HOST_COMMAND: {
+                const std::string name = a.Text();
+                if (name.empty() || name.size() > 64 || std::any_of(name.begin(), name.end(), [](char c) { return uint8_t(c) <= 32; })) throw mp::Error("a command is one word of up to 64 letters");
+                if (a.Truth()) Say(r, 1, "command '" + name + "': only the server can restrict a command, and here it is not registered");
+                else commands_[Lower(name)] = Command{name, r.instance};
+                out.Array(0);
+                break;
+            }
+            default: throw mp::Error("unknown call");
+        }
+    }
+
+    /// Remembers who is calling, for GetInvokingResource.
+    struct Invoking {
+        World& w;
+        Invoking(World& world, const std::string& id) : w(world) { w.invoking_.push_back(id); }
+        ~Invoking() { w.invoking_.pop_back(); }
+        Invoking(const Invoking&) = delete;
+        Invoking& operator=(const Invoking&) = delete;
+    };
+
+    /// Runs the handlers of a local event now. False when one of them cancelled it.
+    bool Emit(const std::string& name, const Bytes& args) { return Deliver(name, args, -1, false); }
+
+    /// With net, only the resources that opened the event with RegisterNetEvent get it.
+    bool Deliver(const std::string& name, const Bytes& args, int source, bool net) {
+        const auto it = listeners_.find(name);
+        if (it == listeners_.end()) return true;
+        mp::Writer w;
+        w.Array(4).Text(name);
+        if (source < 0) w.Text(std::string_view()); else w.Int(source);
+        w.Bool(net).Text(args);
+        const std::set<uint32_t> who = it->second;  // a handler may add or remove others
+        cancelled_.push_back(false);
+        for (uint32_t instance : who) if (Resource* r = Find(instance)) Enter(*r, SCARLETT_ENTRY_EVENT, w.Data());
+        lastCancelled_ = cancelled_.back();
+        cancelled_.pop_back();
+        return !lastCancelled_;
+    }
+
+    bool Enter(Resource& r, ScarlettResourceEntry entry, const Bytes& args) {
+        Bytes out;
+        std::string why;
+        const bool ok = r.vm->Enter(entry, args, now_, out, why);
+        r.next = 0;  // it may have left threads ready
+        if (!ok) Say(r, 2, why);
+        return ok;
+    }
+
+    void Forward(Resource& from, Resource* to, ScarlettResourceEntry entry, mp::Reader& a, mp::Writer& out) {
+        if (!to) { out.Array(1).Int(SCARLETT_CALL_MISSING); return; }
+        const int64_t ticket = ++lastCall_;
+        mp::Writer w;
+        w.Array(3).Raw(a.Raw()).Raw(a.Raw()).Int(ticket);
+        calls_[ticket] = Call{from.instance, to->instance};
+        Bytes result;
+        std::string why;
+        bool ok = false;
+        {
+            const Invoking as(*this, from.id);
+            ok = to->vm->Enter(entry, w.Data(), now_, result, why);
+        }
+        to->next = 0;
+        if (!ok) { calls_.erase(ticket); out.Array(2).Int(SCARLETT_CALL_FAILED).Text(why); return; }
+        mp::Reader r(result);
+        r.Array();
+        if (r.Int() == SCARLETT_CALL_WAITING) { out.Array(2).Int(SCARLETT_CALL_WAITING).Int(ticket); return; }
+        calls_.erase(ticket);
+        out.Raw(result);
+    }
+
+    // ---------------------------------------------------------------- state bags
+
+    Bytes BagGet(const std::string& bag, const std::string& key) const {
+        const auto b = bags_.find(bag);
+        if (b == bags_.end()) return Bytes{mp::kNil};
+        const auto v = b->second.find(key);
+        return v == b->second.end() ? Bytes{mp::kNil} : v->second;
+    }
+
+    static bool NumberAfter(const std::string& bag, const char* prefix, uint32_t& out) {
+        const size_t n = std::strlen(prefix);
+        if (bag.compare(0, n, prefix) != 0 || bag.size() == n || bag.size() > n + 10 || bag.find_first_not_of("0123456789", n) != std::string::npos) return false;
+        const uint64_t v = std::stoull(bag.substr(n));
+        out = uint32_t(v);
+        return v <= UINT32_MAX;
+    }
+
+    /// A script of this client. It writes the state of its player and of what this computer simulates; the server decides the rest.
+    void BagWrite(Resource& r, const std::string& bag, const std::string& key, const Bytes& value, bool replicated) {
+        if (bag.empty() || bag.size() > 128 || key.empty() || key.size() > 128) throw mp::Error("the name of a state is too long, or empty");
+        uint32_t number = 0;
+        if (bag == kGlobalBag) throw mp::Error("GlobalState can only be written by the server");
+        if (NumberAfter(bag, kPlayerBag, number) && number != self_) throw mp::Error("the state of another player can only be written by that player and by the server");
+        if (replicated && bag.compare(0, std::strlen(kLocalBag), kLocalBag) == 0) replicated = false;
+        if (replicated && NumberAfter(bag, kEntityBag, number) && !game_.Simulates(number)) {
+            Say(r, 1, "state '" + key + "' of an entity that another player moves: it stays in this computer");
+            replicated = false;
+        }
+        if (value.size() > (replicated ? kMaxClientValue : kMaxEventBytes)) throw mp::Error("the state is too big: a client shares up to " + std::to_string(kMaxClientValue >> 10) + " KB in each one");
+        if (!BagStore(bag, key, value, replicated) || !replicated) return;
+        Message m;
+        m.kind = MessageKind::ClientBagSet;
+        m.name = bag;
+        m.key = key;
+        m.data = value;
+        Send(m);
+    }
+
+    /// Tells the handlers first and keeps it afterwards, so that they can still read what there was. False when nothing changes.
+    bool BagStore(const std::string& bag, const std::string& key, const Bytes& value, bool replicated) {
+        if (BagGet(bag, key) == value) return false;
+        mp::Writer w;
+        w.Array(4).Text(bag).Text(key).Raw(value).Bool(replicated);
+        const std::set<uint32_t> who = bagWatchers_;
+        for (uint32_t instance : who) if (Resource* r = Find(instance)) Enter(*r, SCARLETT_ENTRY_BAG, w.Data());
+        auto& values = bags_[bag];
+        if (value.size() == 1 && value[0] == mp::kNil) values.erase(key); else values[key] = value;
+        if (values.empty()) bags_.erase(bag);
+        return true;
+    }
+
+    // ---------------------------------------------------------------- commands
+
+    static std::vector<std::string> Words(const std::string& line) {
+        std::vector<std::string> out;
+        std::string word;
+        bool open = false;
+        char quote = 0;
+        for (char c : line) {
+            if (quote != 0) { if (c == quote) quote = 0; else word += c; }
+            else if (c == '"' || c == '\'') { quote = c; open = true; }
+            else if (uint8_t(c) <= 32) { if (open) out.push_back(std::exchange(word, {})); open = false; }
+            else { word += c; open = true; }
+        }
+        if (open) out.push_back(word);
+        return out;
+    }
+
+    /// False when no resource of this client has it.
+    bool RunCommand(const std::string& line) {
+        const std::vector<std::string> words = Words(line);
+        const auto it = words.empty() ? commands_.end() : commands_.find(Lower(words[0]));
+        Resource* r = it == commands_.end() ? nullptr : Find(it->second.instance);
+        if (!r) return false;
+        mp::Writer w;
+        w.Array(4).Text(it->second.name).Int(self_).Array(words.size() - 1);
+        for (size_t i = 1; i < words.size(); ++i) w.Text(words[i]);
+        w.Text(line);
+        Enter(*r, SCARLETT_ENTRY_COMMAND, w.Data());
+        return true;
+    }
+    /// From the chat, or from ExecuteCommand: what is not from here is from the server.
+    void Typed(const std::string& line) {
+        if (!open_ || RunCommand(line)) return;
+        Message m;
+        m.kind = MessageKind::ClientCommand;
+        m.text = line;
+        Send(m);
+    }
+
+    // ---------------------------------------------------------------- entities
+
+    int64_t HandleOf(abi::NativeHandle h) {
+        if (!h.IsValid()) return 0;
+        const Key key{h.lo, h.hi};
+        const auto it = numbers_.find(key);
+        if (it != numbers_.end()) return it->second;
+        if (handles_.size() >= kMaxHandles) { numbers_.erase(Key{handles_.begin()->second.lo, handles_.begin()->second.hi}); handles_.erase(handles_.begin()); }
+        const int64_t number = ++lastHandle_;
+        numbers_[key] = number;
+        handles_[number] = h;
+        return number;
+    }
+    abi::NativeHandle EntityAt(int64_t number) const {
+        const auto it = handles_.find(number);
+        return it == handles_.end() ? abi::NativeHandle{} : it->second;
+    }
+
+    // ---------------------------------------------------------------- small things
+
+    static Bytes OneText(const std::string& s) { mp::Writer w; w.Array(1).Text(s); return w.Take(); }
+    static std::string Lower(std::string s) { for (char& c : s) if (c >= 'A' && c <= 'Z') c = char(c + 32); return s; }
+    static bool IsIdentifier(const std::string& s) {
+        return !s.empty() && !(s[0] >= '0' && s[0] <= '9')
+            && std::all_of(s.begin(), s.end(), [](char c) { return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_'; });
+    }
+
+    /// A script that writes in every frame must not fill the disk.
+    void Say(Resource& r, int level, const std::string& text) {
+        if (r.logSecond != now_ / 1000) { r.logSecond = now_ / 1000; r.logLines = 0; }
+        if (++r.logLines > kLogLines + 1) return;
+        game_.Log(level, "script:" + r.id, r.logLines > kLogLines ? "too many lines in one second; the rest are not written" : text.substr(0, 4096));
+    }
+
+    void Define(const std::string& name, Function f) { functionIds_[name] = int64_t(functions_.size()); functions_.push_back(std::move(f)); }
+    void DefineAll();
+    void DefinePlayers();
+    void DefineResources();
+    void DefineStorage();
+    void DefineEntities();
+    void DefineNatives();
+    bool PlayerAt(mp::Reader& a, uint32_t& number);
+
+    static constexpr size_t kMaxHandles = 16384;
+    static constexpr uint64_t kMaxReadBytes = 2u << 20;  // LoadResourceFile runs in the thread of the game
+    static constexpr int kLogLines = 40;
+
+public:
+    MachineLimits limits;
+
+private:
+    GameLink& game_;
+    Engine& engine_;
+    std::wstring directory_;
+    PackageStore store_;
+    KvpStore kvp_;
+    Assembler parts_;
+
+    std::mutex netMu_;
+    std::vector<In> inbox_;
+    std::vector<Out> outbox_;
+    size_t inboxBytes_ = 0;
+    std::atomic<bool> active_{false};
+
+    uint64_t now_ = 0;
+    uint32_t generation_ = 0, self_ = 0, lastTicket_ = 0, lastInstance_ = 0;
+    bool open_ = false, lastCancelled_ = false;
+    int64_t lastCall_ = 0, lastHandle_ = 0, lastFind_ = 0;
+    size_t first_ = 0;
+    std::deque<Waiting> waiting_;
+    std::vector<std::unique_ptr<Resource>> resources_;
+    std::map<uint32_t, Player> players_;
+    std::map<std::string, std::map<std::string, Bytes>> bags_;
+    std::map<std::string, std::string> convars_;
+    std::map<std::string, std::set<uint32_t>> listeners_;
+    std::set<uint32_t> bagWatchers_;
+    std::map<std::string, Command> commands_;
+    std::map<int64_t, Call> calls_;
+    std::vector<bool> cancelled_;
+    std::vector<std::string> invoking_;
+    std::map<int64_t, std::deque<std::string>> finds_;
+    std::map<Key, int64_t> numbers_;
+    std::map<int64_t, abi::NativeHandle> handles_;
+    std::map<std::string, int64_t> functionIds_;
+    std::vector<Function> functions_;
+};
+
+}  // namespace scarlett::script
+
+#include "ScriptWorldApi.h"

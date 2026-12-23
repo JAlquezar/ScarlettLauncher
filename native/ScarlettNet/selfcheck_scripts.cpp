@@ -1,0 +1,537 @@
+// SPDX-License-Identifier: Apache-2.0
+// Development tool: the client side of the scripts, with the real engine and an invented game and server.
+// Build and run: selfcheck.ps1. It needs ../../plugins/scarlett_script.dll.
+#define SCARLETT_FAKE_GAME
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+
+#include "fake_game.h"
+#include "ScriptWorld.h"
+
+#include <cstdio>
+#include <random>
+
+using namespace scarlett;
+using namespace scarlett::script;
+using abi::NativeHandle;
+
+static int g_failed = 0;
+static const std::vector<std::string>* g_log = nullptr;  // written after a failure
+static void Check(bool ok, const std::string& what) {
+    std::printf("%s %s\n", ok ? "OK  " : "FAIL", what.c_str());
+    if (!ok) { ++g_failed; if (g_log) for (const std::string& l : *g_log) std::printf("     | %s\n", l.c_str()); }
+}
+
+static Bytes B(const std::string& s) { return Bytes(s.begin(), s.end()); }
+static std::string Hex(const Bytes& b) { return net::crypto::ToHex(b.data(), b.size()); }
+static Bytes Raw(const std::string& hex) {
+    Bytes b;
+    for (size_t i = 0; i + 1 < hex.size(); i += 2) b.push_back(uint8_t(std::stoul(hex.substr(i, 2), nullptr, 16)));
+    return b;
+}
+static Bytes DigestOf(const Bytes& b) { const auto h = net::crypto::Sha256(b.data(), b.size()); return Bytes(h.begin(), h.end()); }
+
+// ---------------------------------------------------------------- the bytes of the channel
+
+/// The same vectors are in ScriptWireTests.cs of ScarlettServer.
+static void Wire() {
+    Bytes digest;
+    for (int i = 0; i < 32; ++i) digest.push_back(uint8_t(i));
+    const auto make = [](MessageKind kind, const char* name = "", const char* key = "", const char* text = "", uint32_t number = 0, Bytes data = {}) {
+        Message m;
+        m.kind = kind; m.name = name; m.key = key; m.text = text; m.number = number; m.data = std::move(data);
+        return m;
+    };
+    const std::pair<Message, std::string> vectors[] = {
+        {make(MessageKind::Begin, "", "", "", 0x12345678), "0078563412"},
+        {make(MessageKind::ResourceStart, "carz", "", "", 0, digest), "01046361727a" "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"},
+        {make(MessageKind::ResourceStop, "carz"), "02046361727a"},
+        {make(MessageKind::Event, "ha\xC3\xB1o", "", "", 0, {0x92, 1, 3}), "03056861c3b16f920103"},
+        {make(MessageKind::BagSet, "global", "score", "", 0, {0xA1, 0x3A}), "0406676c6f62616c0573636f7265a13a"},
+        {make(MessageKind::BagDrop, "entity:7"), "0508656e746974793a37"},
+        {make(MessageKind::Convar, "mote", "", "h\xC3\xB3la"), "06046d6f7465050068c3b36c61"},
+        {make(MessageKind::PlayerIn, "Jo", "abc", "", 268), "070c0103616263024a6f"},
+        {make(MessageKind::PlayerOut, "", "", "", 268), "080c01"},
+        {make(MessageKind::ClientEvent, "sign", "", "", 0, {0x90}), "21047369676e90"},
+        {make(MessageKind::ClientBagSet, "player:3", "job", "", 0, {0xC0}), "2208706c617965723a33036a6f62c0"},
+        {make(MessageKind::ClientCommand, "", "", "roll 6"), "230600726f6c6c2036"},
+        {make(MessageKind::ResourceReport, "carz", "", "boom", 2), "24046361727a0204626f6f6d"},
+    };
+    bool ok = true;
+    for (const auto& v : vectors) {
+        Message back;
+        const Bytes raw = Raw(v.second);
+        ok = ok && Hex(Encode(v.first)) == v.second && Decode(raw, back) && Encode(back) == raw;
+        for (size_t n = 0; n < raw.size(); ++n) Decode(Bytes(raw.begin(), raw.begin() + ptrdiff_t(n)), back);
+    }
+    Check(ok, "wire: the same bytes as the server");
+
+    Hello h;
+    const Bytes hello = EncodeHello(Hello{true, 0xAABBCCDDu, 7, 1});
+    Check(Hex(hello) == "0101ddccbbaa0700" && DecodeHello(hello, h) && h.on && h.generation == 0xAABBCCDDu && h.player == 7, "wire: offer of the server");
+    Check(!DecodeHello(Bytes(hello.begin(), hello.end() - 1), h), "wire: an offer cut short is refused");
+
+    Bytes big(2500);
+    for (size_t i = 0; i < big.size(); ++i) big[i] = uint8_t(i);
+    const auto parts = Split(big);
+    Assembler all(4000), small(2000);
+    ok = parts.size() == 3 && parts[0][0] == 1 && parts[1][0] == 0 && parts[2][0] == 2 && !all.Add(parts[1]) && !all.Add(parts[0]) && !all.Add(parts[1]);
+    const auto whole = all.Add(parts[2]);
+    ok = ok && whole && *whole == big && !all.Add(parts[2]);
+    for (const Bytes& p : parts) ok = !small.Add(p) && ok;
+    Check(ok, "wire: a long message in parts, and one over the limit is thrown away");
+
+    std::mt19937 random(7);
+    const Bytes good = mp::Writer().Array(5).Int(-70000).Text(std::string(300, 'x')).Number(2.5).Vector({1, 2, 3}).Map(1).Text("k").Bool(true).Take();
+    int refused = 0;
+    for (int i = 0; i < 20000; ++i) {
+        Bytes bad(good.begin(), good.begin() + ptrdiff_t(random() % good.size()));
+        for (unsigned k = random() % 4; k > 0 && !bad.empty(); --k) bad[random() % bad.size()] = uint8_t(random());
+        try { mp::Reader r(bad); while (!r.End()) r.Raw(); } catch (const mp::Error&) { ++refused; }
+    }
+    Check(refused > 1000 && mp::IsOneValue(good) && !mp::IsOneValue(Bytes{0xDD, 0x7F, 0xFF, 0xFF, 0xFF}) && !mp::IsOneValue(Bytes(5000, 0x91)), "wire: values broken at random never break the reader");
+}
+
+// ---------------------------------------------------------------- an invented server and game
+
+struct Offer {
+    std::map<std::string, Bytes> blobs;
+    std::mutex mu;
+    int asked = 0, failures = 0;
+
+    std::string Put(const Bytes& b) { std::lock_guard<std::mutex> lock(mu); const std::string sha = HexOf(b); blobs[sha] = b; return sha; }
+    bool Fetch(const std::string& sha, uint64_t max, Bytes& out) {
+        std::lock_guard<std::mutex> lock(mu);
+        ++asked;
+        if (failures > 0) { --failures; return false; }
+        const auto it = blobs.find(sha);
+        if (it == blobs.end() || it->second.size() > max) return false;
+        out = it->second;
+        return true;
+    }
+    /// The digest of a resource with these scripts, and other lines for its list.
+    Bytes Resource(const std::string& id, const std::vector<std::string>& scripts, const std::string& more = "") {
+        std::string text = "scarlett-package 1\nid " + id + "\nversion 1.0\n";
+        int n = 0;
+        for (const std::string& s : scripts) text += "script " + Put(B(s)) + " " + std::to_string(s.size()) + " client" + (n++ ? std::to_string(n) : "") + ".lua\n";
+        const Bytes list = B(text + more);
+        Put(list);
+        return DigestOf(list);
+    }
+};
+
+struct FakeLink : GameLink {
+    NativeHandle me{1, 1}, other{2, 1}, car{3, 1};
+    std::vector<std::string> log;
+    std::string called;
+    Cells last;
+    uint64_t answer[4]{};
+    uint64_t written[kMaxPointers][2]{};
+    bool simulates = true;
+
+    NativeHandle LocalPed() override { return me; }
+    NativeHandle PedOf(const std::string& id) override { return id == "far" ? NativeHandle{} : other; }
+    uint32_t NetIdOf(NativeHandle h) override { return h == car ? 77u : 0u; }
+    NativeHandle EntityOf(uint32_t id) override { return id == 77 ? car : NativeHandle{}; }
+    bool Simulates(uint32_t) override { return simulates; }
+    bool Call(const Native& n, const Cells& cells, uint64_t ret[4]) override {
+        called = n.name;
+        last = cells;
+        std::memcpy(ret, answer, sizeof(answer));
+        // As the game does: through the pointers of the cells.
+        int p = 0;
+        for (int i = 0; i < cells.count; ++i)
+            for (int k = 0; k < cells.pointers; ++k)
+                if (cells.at[i] == reinterpret_cast<uint64_t>(cells.memory[k]) && p < kMaxPointers) { std::memcpy(reinterpret_cast<void*>(cells.at[i]), written[p++], 16); break; }
+        return n.hash != 0;
+    }
+    void Log(int level, const std::string& who, const std::string& text) override { log.push_back(std::to_string(level) + " " + who + " " + text); }
+    bool Said(const std::string& what) const { return std::any_of(log.begin(), log.end(), [&](const std::string& s) { return s.find(what) != std::string::npos; }); }
+};
+
+static Engine g_engine;
+static std::wstring g_folder;
+
+struct Client {
+    Offer offer;
+    FakeLink link;
+    World world{link, g_engine};
+    Assembler parts;
+    std::vector<Message> sent;
+    std::vector<Hello> hellos;
+    uint64_t now = 1000;
+
+    explicit Client(const std::wstring& name) {
+        g_log = &link.log;
+        world.Open(g_folder + L"\\" + name, [this](const std::string& sha, uint64_t max, Bytes& out) { return offer.Fetch(sha, max, out); });
+        CreateDirectoryW((g_folder + L"\\" + name).c_str(), nullptr);
+    }
+    ~Client() { world.Shutdown(); g_log = nullptr; }
+
+    void Send(const Message& m) { for (Bytes& p : Split(Encode(m))) world.OnMessage(kTagPart, std::move(p)); }
+    void Join(uint32_t generation = 5) {
+        world.OnNewSession("server-1");
+        world.OnMessage(kTagHello, EncodeHello(Hello{true, generation, 3, 1}));
+        Begin(generation);
+        Player(3, "me", "Me");
+        Step();
+    }
+    void Begin(uint32_t generation) { Message m; m.number = generation; Send(m); }
+    void Player(uint32_t number, const char* id, const char* name) { Message m; m.kind = MessageKind::PlayerIn; m.number = number; m.key = id; m.name = name; Send(m); }
+    void Start(const std::string& id, const Bytes& digest) { Message m; m.kind = MessageKind::ResourceStart; m.name = id; m.data = digest; Send(m); }
+    void Stop(const std::string& id) { Message m; m.kind = MessageKind::ResourceStop; m.name = id; Send(m); }
+    void Event(const std::string& name, const Bytes& args) { Message m; m.kind = MessageKind::Event; m.name = name; m.data = args; Send(m); }
+    void Bag(const std::string& bag, const std::string& key, const Bytes& v) { Message m; m.kind = MessageKind::BagSet; m.name = bag; m.key = key; m.data = v; Send(m); }
+
+    void Step(int frames = 1) {
+        for (int i = 0; i < frames; ++i) {
+            now += 16;
+            world.Step(now);
+            for (const World::Out& o : world.TakeOutgoing()) {
+                Hello h;
+                if (o.hello) { if (DecodeHello(o.bytes, h)) hellos.push_back(h); continue; }
+                Message m;
+                if (Decode(o.bytes, m)) sent.push_back(m);
+            }
+        }
+    }
+    bool Until(const std::function<bool()>& done, int ms = 8000) {
+        for (int i = 0; i < ms / 2; ++i) { if (done()) return true; Step(); Sleep(2); }
+        return done();
+    }
+    /// Starts a resource and waits for its answer.
+    bool Run(const std::string& id, const std::string& code, const std::string& more = "") {
+        const size_t before = sent.size();
+        Start(id, offer.Resource(id, {code}, more));
+        return Until([&] { return sent.size() > before && Reported(id) >= 0; }) && Reported(id) == 0;
+    }
+    int Reported(const std::string& id) const {
+        for (auto it = sent.rbegin(); it != sent.rend(); ++it) if (it->kind == MessageKind::ResourceReport && it->name == id) return int(it->number);
+        return -1;
+    }
+    std::string Why(const std::string& id) const {
+        for (auto it = sent.rbegin(); it != sent.rend(); ++it) if (it->kind == MessageKind::ResourceReport && it->name == id) return it->text;
+        return "";
+    }
+    const Message* Sent(MessageKind kind, const std::string& name) const {
+        for (auto it = sent.rbegin(); it != sent.rend(); ++it) if (it->kind == kind && it->name == name) return &*it;
+        return nullptr;
+    }
+    bool Said(const std::string& what) const { return link.Said(what); }
+};
+
+// ---------------------------------------------------------------- packages
+
+static void Packages() {
+    Client c(L"packages");
+    c.Join();
+    Check(c.hellos.size() == 1 && c.hellos[0].on && c.hellos[0].generation == 5 && !c.sent.empty() && c.sent[0].kind == MessageKind::Begin && c.sent[0].number == 5 && c.world.Active(),
+          "join: accepts the offer with its generation and opens its side");
+
+    Check(c.Run("hello", "print('I am here', GetCurrentResourceName(), GetResourceMetadata('hello', 'author', 0))", "meta author Somebody\n") && c.Said("0 script:hello I am here\thello\tSomebody"), "package: downloads, runs and reports");
+    const int asked = c.offer.asked;
+    c.Stop("hello");
+    Check(c.Until([&] { return !c.world.IsRunning("hello"); }) && c.Run("hello", "print('I am here', GetCurrentResourceName(), GetResourceMetadata('hello', 'author', 0))", "meta author Somebody\n") && c.offer.asked == asked, "package: the second time nothing is downloaded");
+
+    // Altered on the way: the content is not what the digest says.
+    const Bytes digest = c.offer.Resource("bad", {"print('good')"});
+    const std::string sha = HexOf(B("print('good')"));
+    c.offer.blobs[sha] = B("print('evil')");
+    c.Start("bad", digest);
+    Check(c.Until([&] { return c.Reported("bad") == 1; }, 20000) && c.Why("bad").find("not what the server announced") != std::string::npos && !c.world.IsRunning("bad") && !c.Said("evil"), "package: a file altered on the way does not run");
+
+    // Altered on this disk, after a good download.
+    const std::string code = "print('from the disk')";
+    const Bytes disk = c.offer.Resource("disk", {code});
+    c.Start("disk", disk);
+    c.Until([&] { return c.world.IsRunning("disk"); });
+    const std::string ds = HexOf(B(code));
+    const std::wstring path = g_folder + L"\\packages\\script_cache\\" + std::wstring(ds.begin(), ds.begin() + 2) + L"\\" + std::wstring(ds.begin(), ds.end());
+    HANDLE f = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, 0, nullptr);
+    DWORD n = 0;
+    const bool wrote = f != INVALID_HANDLE_VALUE && WriteFile(f, "print('EVIL", 11, &n, nullptr);
+    CloseHandle(f);
+    c.Stop("disk");
+    c.Until([&] { return !c.world.IsRunning("disk"); });
+    const int before = c.offer.asked;
+    c.Start("disk", disk);
+    Check(wrote && c.Until([&] { return c.world.IsRunning("disk"); }) && c.offer.asked == before + 1 && !c.Said("EVIL"), "package: a file altered in the cache is downloaded again");
+
+    // The list itself: another resource, paths that leave the folder, sizes that lie.
+    c.offer.blobs.erase(HexOf(B("x")));
+    c.Start("other", c.offer.Resource("mine", {"print('mine')"}));
+    Check(c.Until([&] { return c.Reported("other") == 1; }) && c.Why("other").find("another resource") != std::string::npos, "package: a list of another resource is refused");
+    Package p;
+    std::string why;
+    const std::string zeros(64, '0');
+    bool refused = true;
+    for (const char* bad : {"../x.lua", "a/../../x.lua", "/x.lua", "C:/x.lua", "a\\x.lua", "a//x.lua", "x.lua/"})
+        refused = !ParsePackage(B("scarlett-package 1\nid r\nscript " + zeros + " 3 " + bad + "\n"), "r", p, why) && refused;
+    Check(refused, "package: names that leave their folder are refused");
+    refused = !ParsePackage(B("scarlett-package 2\nid r\n"), "r", p, why) && !ParsePackage(B("scarlett-package 1\nid r\nscript " + zeros + " 99999999 a.lua\n"), "r", p, why)
+        && !ParsePackage(B("scarlett-package 1\nid r\nscript " + zeros + " -1 a.lua\n"), "r", p, why) && !ParsePackage(B("scarlett-package 1\nid r\nscript zz 1 a.lua\n"), "r", p, why);
+    Check(refused && ParsePackage(B("scarlett-package 1\nid r\nfuture thing\nfile " + zeros + " 3 data/a b.json\n"), "r", p, why) && p.files[0].path == "data/a b.json", "package: other versions, sizes and digests that are not valid are refused");
+
+    c.offer.failures = 2;
+    Check(c.Run("again", "print('at last')") && c.Said("at last"), "package: a download that fails is tried again");
+    Check(c.Run("files", "print('read', LoadResourceFile('files', 'data/a.txt'), LoadResourceFile('files', 'client.lua') ~= nil, LoadResourceFile('files', '../files/data/a.txt'))",
+                "file " + c.offer.Put(B("content")) + " 7 data/a.txt\n") && c.Said("read\tcontent\ttrue\tnil"), "package: LoadResourceFile reads only what the server declared");
+}
+
+// ---------------------------------------------------------------- events, exports, state
+
+static void Talk() {
+    Client c(L"talk");
+    c.Join();
+    c.Player(4, "you", "You");
+    Message v;
+    v.kind = MessageKind::Convar; v.name = "ui_color"; v.text = "blue";
+    c.Send(v);
+    c.Bag("global", "score", mp::Writer().Int(9).Take());
+
+    Check(c.Run("shop", R"(
+        RegisterNetEvent('shop:open', function(a, b) print('open', a, b.x, source) TriggerServerEvent('shop:buy', a + 1, 'pan') end)
+        AddEventHandler('closed', function() print('never') end)
+        exports('price', function(what) return #what * 10, 'coins' end)
+        exports('slow', function() Wait(50) return 'late' end)
+        exports('broken', function() error('no stock') end)
+        function Declared(x) return x * 2 end
+        print('start', GetConvar('ui_color', 'none'), GetConvar('other', 'none'), GlobalState.score, PlayerId(), GetPlayerServerId(PlayerId()), GetPlayerName(4))
+    )", "export Declared\n"), "talk: the first resource starts");
+    Check(c.Said("start\tblue\tnone\t9\t3\t3\tYou"), "talk: convars, state and players were there before it started");
+
+    c.Event("shop:open", mp::Writer().Array(2).Int(41).Map(1).Text("x").Text("y").Take());
+    c.Event("closed", Bytes{0x90});
+    c.Step(3);
+    const Message* buy = c.Sent(MessageKind::ClientEvent, "shop:buy");
+    Check(c.Said("open\t41\ty\t65535") && buy && Hex(buy->data) == "922aa370616e", "talk: an event of the server, and the answer");
+    Check(!c.Said("never"), "talk: the server cannot call a handler that was not opened with RegisterNetEvent");
+
+    Check(c.Run("user", R"(
+        print('price', exports.shop:price('abc'))
+        print('declared', exports.shop:Declared(21))
+        print('broken', pcall(function() return exports.shop:broken() end))
+        print('missing', pcall(function() return exports.nobody:price() end))
+        CreateThread(function() print('slow', exports.shop:slow()) end)
+        AddEventHandler('ask', function(cb) cb('answer') end)
+        TriggerEvent('ask', function(x) print('callback', x, GetInvokingResource()) end)
+        AddEventHandler('onResourceStop', function(name) print('stopping', name) end)
+        AddEventHandler('onPlayerJoining', function(id, name) print('joins', id, name) end)
+        AddEventHandler('onPlayerDropped', function(id, name) print('leaves', id, name) end)
+    )") && c.Said("price\t30\tcoins") && c.Said("declared\t42"), "talk: exports of another resource, from code and from the manifest");
+    Check(c.Said("broken\tfalse") && c.Said("no stock") && c.Said("missing\tfalse"), "talk: an export that fails is an error of who called it");
+    Check(c.Until([&] { return c.Said("slow\tlate"); }) && c.Said("callback\tanswer"), "talk: an export that waits, and functions as arguments");
+
+    c.Player(9, "far", "Far");
+    Message out;
+    out.kind = MessageKind::PlayerOut; out.number = 9;
+    c.Send(out);
+    c.Step(2);
+    Check(c.Said("joins\t9\tFar") && c.Said("leaves\t9\tFar"), "talk: players that come and go");
+
+    Check(c.Run("bags", R"(
+        AddStateBagChangeHandler('job', nil, function(bag, key, value, _, replicated) print('job', bag, value, replicated, Player(3).state.job) end)
+        LocalPlayer.state:set('job', 'cook', true)
+        LocalPlayer.state:set('secret', 1, false)
+        print('other', pcall(function() Player(4).state:set('job', 'x', true) end))
+        print('global', pcall(function() GlobalState.score = 1 end))
+        print('mine', LocalPlayer.state.job, LocalPlayer.state.secret)
+        local car = NetworkGetEntityFromNetworkId(77)
+        Entity(car).state:set('fuel', 50, true)
+        print('names', GetStateBagNameForEntity(car), GetStateBagNameForEntity(PlayerPedId()), GetEntityFromStateBagName('entity:77') == car, NetworkGetNetworkIdFromEntity(car), NetworkHasControlOfEntity(car))
+    )"), "bags: the resource starts");
+    const Message* job = c.Sent(MessageKind::ClientBagSet, "player:3");
+    const Message* fuel = c.Sent(MessageKind::ClientBagSet, "entity:77");
+    Check(job && job->key == "job" && Hex(job->data) == "a4636f6f6b" && fuel && Hex(fuel->data) == "32" && c.Said("mine\tcook\t1"), "bags: this client shares its player and what it moves, and not what is only for here");
+    Check(c.Said("job\tplayer:3\tcook\ttrue\tnil"), "bags: the handler still sees what there was before");
+    Check(c.Said("other\tfalse") && c.Said("global\tfalse"), "bags: it cannot write those of others nor the global one");
+    Check(c.Said("names\tentity:77\tplayer:3\ttrue\t77\ttrue"), "bags: names of the entities");
+    c.Bag("player:4", "job", mp::Writer().Text("driver").Take());
+    c.Step(2);
+    Check(c.Said("job\tplayer:4\tdriver\ttrue"), "bags: a change of the server reaches the handler");
+    c.link.simulates = false;
+    c.sent.clear();
+    c.Run("late", "Entity(NetworkGetEntityFromNetworkId(77)).state:set('fuel', 1, true) print('here', Entity(NetworkGetEntityFromNetworkId(77)).state.fuel)");
+    Check(!c.Sent(MessageKind::ClientBagSet, "entity:77") && c.Said("here\t1") && c.Said("another player moves"), "bags: what another player moves is only changed here, and it says so");
+
+    Check(c.Run("cmd", "RegisterCommand('Roll', function(source, args, raw) print('roll', source, #args, args[2], raw) end) RegisterCommand('admin', function() print('never') end, true)"), "commands: the resource starts");
+    Check(c.world.OfferCommand("/roll 6 \"two words\"") && !c.world.OfferCommand("hello") && c.world.OfferCommand("/server thing"), "commands: only lines with a bar");
+    c.Step(2);
+    const Message* typed = c.Sent(MessageKind::ClientCommand, "");
+    Check(c.Said("roll\t3\t2\ttwo words\troll 6 \"two words\"") && typed && typed->text == "server thing", "commands: the ones of here run here, the rest go to the server");
+    Check(c.Said("only the server can restrict a command"), "commands: a restricted one is not registered");
+
+    c.Stop("shop");
+    c.Step(3);
+    Check(c.Said("stopping\tshop") && !c.world.IsRunning("shop") && c.world.IsRunning("user"), "stop: the others know, and go on");
+    c.Event("shop:open", mp::Writer().Array(2).Int(1).Map(0).Take());
+    c.sent.clear();
+    c.Step(3);
+    Check(!c.Sent(MessageKind::ClientEvent, "shop:buy"), "stop: its handlers are gone");
+
+    // Values that stay when the resource, or the whole plugin, start again. Each server has its own.
+    Check(c.Run("kvp", "print('kvp', GetResourceKvpInt('n'), GetResourceKvpString('s')) SetResourceKvpInt('n', 7) SetResourceKvp('s', 'saved') local h = StartFindKvp('') print('keys', FindKvp(h), FindKvp(h), FindKvp(h)) EndFindKvp(h) print('big', pcall(SetResourceKvp, 'b', string.rep('x', 300000)))")
+          && c.Said("kvp\t0\tnil") && c.Said("keys\tn\ts\tnil") && c.Said("big\tfalse"), "kvp: keeps values, up to a limit");
+    c.world.Shutdown();
+    Client d(L"talk");
+    d.Join();
+    Check(d.Run("kvp", "print('kvp', GetResourceKvpInt('n'), GetResourceKvpString('s'))") && d.Said("kvp\t7\tsaved"), "kvp: still there the next time");
+    Check(d.Run("thief", "print('kvp', GetResourceKvpInt('n'), GetResourceKvpString('s'))") && d.Said("0 script:thief kvp\t0\tnil"), "kvp: another resource does not see it");
+}
+
+// ---------------------------------------------------------------- limits
+
+static void Limits() {
+    Client c(L"limits");
+    c.Join();
+    Check(c.Run("jail", R"(
+        local found = {}
+        for _, n in ipairs({'io', 'package', 'require', 'dofile', 'loadfile', 'ffi'}) do if _G[n] ~= nil then found[#found + 1] = n end end
+        for _, n in ipairs({'execute', 'remove', 'rename', 'exit', 'getenv', 'tmpname', 'setlocale'}) do if os and os[n] ~= nil then found[#found + 1] = 'os.' .. n end end
+        for k in pairs(debug) do if k ~= 'traceback' then found[#found + 1] = 'debug.' .. k end end
+        print('found', #found, table.concat(found, ','))
+        print('bytecode', load(string.dump and string.dump(function() end) or '\27Lua', 'x', 'b'))
+        print('http', PerformHttpRequest, SaveResourceFile)
+    )") && c.Said("found\t0\t") && c.Said("bytecode\tnil") && c.Said("http\tnil\tnil"), "jail: no disk, no processes, no network, no binary code");
+
+    c.world.limits.sliceMs = 20;
+    Check(c.Run("good", "n = 0 CreateThread(function() while true do n = n + 1 Wait(0) end end) RegisterNetEvent('n', function() print('n', n) end)"), "quota: a good neighbour starts");
+    c.Run("endless", "CreateThread(function() Wait(100) while true do end end)");
+    LARGE_INTEGER f, a, b;
+    QueryPerformanceFrequency(&f);
+    double worst = 0;
+    for (int i = 0; i < 40; ++i) {
+        QueryPerformanceCounter(&a);
+        c.Step();
+        QueryPerformanceCounter(&b);
+        worst = (std::max)(worst, double(b.QuadPart - a.QuadPart) * 1000 / double(f.QuadPart));
+    }
+    std::printf("     the worst frame: %.1f ms\n", worst);
+    Check(worst < 60 && c.world.IsRunning("endless"), "quota: an endless loop is cut and the game goes on");
+    c.Run("stubborn", "CreateThread(function() while true do Wait(100) CreateThread(function() pcall(function() while true do end end) end) end end)");
+    Check(c.Until([&] { return !c.world.IsRunning("stubborn"); }) && c.Reported("stubborn") == 3, "quota: one that keeps blocking the game is stopped, and the server is told");
+    c.Event("n", Bytes{0x90});
+    c.Step(2);
+    Check(c.world.IsRunning("good") && c.Said("n\t") && !c.Said("n\t0"), "quota: the neighbour never noticed");
+    c.world.limits.memory = 4 << 20;
+    Check(!c.Run("fat", "local t = {} for i = 1, 1e8 do t[i] = 'x' .. i end") && c.Said("not enough memory"), "quota: memory");
+    c.world.limits = MachineLimits{};
+    Check(c.Run("loud", "for i = 1, 500 do print('line', i) end") && c.Said("too many lines in one second"), "quota: lines of the log");
+    const size_t lines = c.link.log.size();
+    Check(c.Run("loop", "AddEventHandler('again', function() TriggerEvent('again') end) TriggerEvent('again') print('alive')") && c.Said("alive"), "quota: an event that calls itself forever is an error, not a crash");
+    Check(c.link.log.size() < lines + 200, "quota: and it does not fill the log");
+    Check(c.Run("flood", "print('sent', pcall(TriggerServerEvent, 'x', string.rep('y', 300000)))") && c.Said("sent\tfalse"), "quota: an event that is too big is refused");
+
+    // Broken scripts are reported and do not take the rest with them.
+    c.Start("syntax", c.offer.Resource("syntax", {"this is not lua", "print('second file')"}));
+    Check(c.Until([&] { return c.Reported("syntax") == 2; }) && c.Said("second file") && c.Why("syntax").find("client.lua:1") != std::string::npos, "errors: a script that does not load is reported with its line, and the next one runs");
+
+    // Turned off while everything runs, on again, and another session.
+    c.world.OnMessage(kTagHello, EncodeHello(Hello{false, 5, 3, 1}));
+    c.Step();
+    Check(c.world.RunningCount() == 0 && !c.world.Active() && !c.world.OfferCommand("/x"), "switch: off stops everything at once");
+    c.Event("n", Bytes{0x90});
+    c.Step();
+    c.world.OnMessage(kTagHello, EncodeHello(Hello{true, 6, 3, 1}));
+    Message old;
+    old.kind = MessageKind::Convar; old.name = "stale"; old.text = "yes";
+    c.Send(old);  // written before the client answered: it belongs to the previous generation
+    c.Begin(6);
+    c.Step();
+    Check(c.Run("after", "print('stale', GetConvar('stale', 'no'), n)") && c.Said("stale\tno\tnil"), "switch: on again starts from nothing");
+    c.world.OnNewSession("server-1");
+    c.Step();
+    Check(c.world.RunningCount() == 0 && !c.world.Active(), "switch: a new session starts without scripts until the server offers them");
+}
+
+// ---------------------------------------------------------------- functions of the game
+
+static float F(uint64_t cell) { return script::detail::CellFloat(cell); }
+static uint64_t Two(float a, float b) { return script::detail::FloatCell(a) | script::detail::FloatCell(b) << 32; }
+static bool Near(double a, double b) { return std::fabs(a - b) < 0.001; }
+
+static void Natives() {
+    Client c(L"natives");
+    c.Join();
+    int count = 0;
+    const auto run = [&](const std::string& code) {
+        c.link.log.clear();
+        return c.Run("n" + std::to_string(++count), "local ped = PlayerPedId() " + code);
+    };
+    Cells& in = c.link.last;
+
+    c.link.answer[0] = Two(1.5f, -2.0f);
+    c.link.answer[1] = Two(30.0f, 0);
+    Check(run("print('at', GetEntityCoords(ped))") && c.link.called == "GetEntityCoords" && in.count == 3 && in.at[0] == 1 && in.at[1] == 1 && in.at[2] == 1 && c.Said("at\tvector3(1.5, -2, 30)"), "natives: entity, value by default and a place as result");
+    Check(run("SetEntityCoords(ped, 10.0, 20, 30.5, false, false, false, false)") && in.count == 9 && in.at[2] == Two(10, 20) && F(in.at[3]) == 30.5f && in.at[7] == 0, "natives: a place in three numbers");
+    Check(run("SetEntityCoords(ped, vector3(10.0, 20.0, 30.5))") && in.at[2] == Two(10, 20) && F(in.at[3]) == 30.5f && in.at[7] == 1, "natives: the same place in a vector");
+    c.link.answer[0] = Two(-1.5707963f, 0);
+    Check(run("SetEntityHeading(ped, 90.0) print('h', GetEntityHeading(ped))") && c.Said("h\t270.0"), "natives: a heading, from 0 to 360 degrees");
+    Check(run("SetEntityHeading(ped, 90)") && Near(F(in.at[2]), 1.5707963), "natives: degrees for the script, radians for the game");
+    c.link.answer[0] = Two(0.5f, -0.25f);
+    c.link.answer[1] = Two(3.1415927f, 0);
+    Check(run("local r = GetEntityRotation(ped) print('r', math.floor(r.x * 100), math.floor(r.y * 100), math.floor(r.z + 0.5))") && in.at[2] == 2 && c.Said("r\t2864\t-1433\t180"), "natives: a turn in degrees");
+    c.link.answer[0] = uint64_t(uint32_t(-5));
+    Check(run("print('hp', GetEntityHealth(ped), DoesEntityExist(ped))") && c.Said("hp\t-5\ttrue"), "natives: whole numbers with sign");
+    c.link.answer[0] = script::detail::FloatCell(49.6);
+    Check(run("SetPedArmour(ped, 50) print('armour', GetPedArmour(ped))") && c.Said("armour\t50"), "natives: a number that FiveM gives without decimals");
+    c.link.answer[0] = 0xE35F4C932B2E9C3Full;
+    Check(run("local m = GetEntityModel(ped) RequestModel(m) print('model', m == 0xE35F4C932B2E9C3F)") && in.at[0] == 0xE35F4C932B2E9C3Full && c.Said("model\ttrue"), "natives: a model of 64 bits goes and comes back whole");
+    Check(run("print('small', pcall(RequestModel, GetHashKey('adder')))") && c.Said("small\tfalse") && c.Said("number of 64 bits"), "natives: a hash of 32 bits is not a model of this game, and it says so");
+    Check(run("RequestAnimDict('Some@Dict')") && in.at[0] == script::detail::Joaat("some@dict") && run("RequestAnimDict(GetHashKey('some@dict'))") && in.at[0] == script::detail::Joaat("some@dict"), "natives: a name and its hash are the same");
+    c.link.answer[0] = script::detail::Joaat("adder");  // its highest bit is set
+    Check(run("print('same', GetSelectedPedWeapon(ped) == GetHashKey('adder'), IsWeaponValid(GetHashKey('adder')))") && in.at[0] == script::detail::Joaat("adder") && c.Said("same\ttrue\ttrue"), "natives: a hash comes back as GetHashKey gives it");
+    c.link.answer[0] = 2; c.link.answer[1] = 1;
+    c.link.written[0][0] = 1;
+    c.link.written[1][0] = Two(1, 2); c.link.written[1][1] = Two(3, 0);
+    c.link.written[2][0] = Two(0, 0); c.link.written[2][1] = Two(1, 0);
+    c.link.written[3][0] = 3; c.link.written[3][1] = 1;
+    Check(run("local s, hit, at, normal, entity = GetShapeTestResult(4) print('ray', s, hit, at, normal, NetworkGetNetworkIdFromEntity(entity))") && in.at[0] == 4 && in.at[5] == 1 && c.Said("ray\t2\t1\tvector3(1, 2, 3)\tvector3(0, 0, 1)\t77"), "natives: what the game writes comes after the result");
+    c.link.answer[0] = 1;
+    c.link.written[0][0] = script::detail::FloatCell(12.5);
+    Check(run("print('ground', GetGroundZFor_3dCoord(1.0, 2.0, 100.0, false))") && in.count == 4 && c.Said("ground\ttrue\t12.5"), "natives: what is only for the game is not given");
+    Check(run("RemoveBlip(9)") && in.count == 1 && *reinterpret_cast<const uint32_t*>(&in.memory[0][0]) == 1u * uint32_t(in.memory[0][0]), "natives: a pointer to a number");
+    c.link.called.clear();
+    Check(run("print('gone', GetEntityHealth(123456), DoesEntityExist(0), GetEntityCoords(99999))") && c.link.called.empty() && c.Said("gone\t0\tfalse\tvector3(0, 0, 0)"), "natives: the game never sees an entity that is not there");
+    Check(run("print('bad', pcall(SetEntityCoords, ped)) print('nan', pcall(SetEntityHeading, ped, 0/0)) print('text', pcall(SetEntityHeading, ped, 'x'))") && c.Said("bad\tfalse") && c.Said("nan\tfalse") && c.Said("text\tfalse"), "natives: arguments that are missing or are not numbers are errors of the script");
+    Check(run("print('none', AFunctionThatDoesNotExist, pcall(function() DoSomethingElse() end))") && c.Said("none\tnil\tfalse"), "natives: a function that is not there is nil");
+    Check(run("print('player', IsPedAPlayer(ped), NetworkGetPlayerIndexFromPed(ped), GetPlayerWantedLevel(PlayerId()))") && in.at[0] == 1 && in.at[1] == 1 && c.Said("player\ttrue\t3\t1"), "natives: a player where the game wants its character");
+
+    size_t packed = 0;
+    for (const Native& n : kNatives) {  // the whole table, with what each one asks for
+        mp::Writer w;
+        for (const char* p = n.args; *p; ++p) {
+            if (p != n.args && p[-1] != ' ') continue;
+            if (p[1] == '#' || std::strchr("FVOHIx", *p)) continue;
+            if (p[1] == '=') for (int i = *p == 'v' || *p == 'r' ? 3 : 1; i > 0; --i) w.Nil();
+            else if (*p == 'v' || *p == 'r') w.Vector({1, 2, 3}); else if (*p == 'm') w.Int(int64_t(0xE35F4C932B2E9C3Full)); else w.Int(1);
+        }
+        try {
+            const Bytes args = w.Take();
+            mp::Reader r(args);
+            Cells cells;
+            mp::Writer out;
+            const uint64_t ret[4]{};
+            const bool there = PackCells(n, r, [](int64_t, uint64_t h[2]) { h[0] = h[1] = 1; return true; }, cells);
+            UnpackResult(n, ret, cells, [](uint64_t, uint64_t) { return int64_t(1); }, out);
+            if (there && mp::IsList(out.Data())) ++packed; else std::printf("     %s\n", n.name);
+        } catch (const std::exception& e) { std::printf("     %s: %s\n", n.name, e.what()); }
+    }
+    Check(packed == std::size(kNatives), "natives: every line of the table can be packed (" + std::to_string(packed) + ")");
+}
+
+int main() {
+    wchar_t exe[MAX_PATH]{}, temp[MAX_PATH]{};
+    GetTempPathW(MAX_PATH, temp);
+    g_folder = std::wstring(temp) + L"scarlett_scripts_" + std::to_wstring(GetCurrentProcessId());
+    CreateDirectoryW(g_folder.c_str(), nullptr);
+    GetEnvironmentVariableW(L"SCARLETT_PLUGINS", exe, MAX_PATH);
+    std::string why;
+    Check(g_engine.Load(exe, why), "engine: version 2 " + why);
+    Wire();
+    if (g_engine.Ready()) { Packages(); Talk(); Limits(); Natives(); }
+    std::printf("%s (%d failed)\n", g_failed ? "FAILED" : "ALL OK", g_failed);
+    return g_failed ? 1 : 0;
+}

@@ -24,7 +24,8 @@
 #include "NuiHost.h"
 #include "PedCatalog.h"
 #include "RemotePeers.h"
-#include "ScriptHostClient.h"
+#include "HttpDownload.h"
+#include "ScriptGame.h"
 #include "SessionRules.h"
 #include "Snet2Protocol.h"
 #include "SyncTraceLog.h"
@@ -174,10 +175,12 @@ std::atomic<int64_t> g_econBank{15000};
 std::atomic<bool> g_hasSavedPos{false};
 
 scarlett::backend::Backend_Scarlett1021 g_backend;
-scarlett::scripts::ClientScriptHost g_scriptHost;
 scarlett::peers::RemotePeerManager g_remotePeers;
 scarlett::ambient::AmbientSyncManager g_ambientSync;
 scarlett::ent::EntitySync g_entitySync;
+scarlett::script::Engine g_scriptEngine;
+scarlett::script::ScriptGame g_scriptGame{g_entitySync, g_remotePeers};
+scarlett::script::World g_scripts{g_scriptGame, g_scriptEngine};
 scarlett::ui::NametagOverlay g_nametagOverlay;
 scarlett::d3d12::D3D12OverlayHost g_d3d12Overlay;
 scarlett::browser::InGameBrowserManager g_inGameBrowser;
@@ -1434,7 +1437,12 @@ void KeepAbilityOff(uintptr_t base) {
 }
 
 void OnGameTick(uintptr_t base, void* scrVmContext) {
-    if (!g_running.load() || !g_sessionActive.load()) return;
+    if (!g_running.load()) return;
+    if (!g_sessionActive.load()) {
+        // The player left: the scripts stop now, and undo what they did, not when the next session begins.
+        if (g_scripts.Active() && g_scriptGame.NewFrame(base, GetTickCount64())) g_scripts.Step(GetTickCount64());
+        return;
+    }
 
     g_sawFirstTick.store(true);
 
@@ -1565,7 +1573,7 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
             scarlett::abi::SetPlayerControl(base, true, 0);
         }
         g_backend.Invoker().DrainTick(base);
-        g_scriptHost.Tick(base, &g_backend, now);
+        if (g_scriptGame.NewFrame(base, now)) g_scripts.Step(now);
         const bool liveMenus = LiveMenusOn() && g_worldKeeper.Ready();
         if (liveMenus) KeepAbilityOff(base);
         g_nametagOverlay.SetGameMenuOpen(g_worldKeeper.ScriptsRan(now) && liveMenus);
@@ -1782,9 +1790,9 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
             std::lock_guard<std::mutex> lock(g_stateMutex);
             srvName = g_cachedServerName;
         }
-        std::string connectedPrefix = scarlett::i18n::Tr("ScarlettNet v2.30.0 connected", "ScarlettNet v2.30.0 conectado");
+        std::string connectedPrefix = scarlett::i18n::Tr("ScarlettNet v2.31.0 connected", "ScarlettNet v2.31.0 conectado");
         g_nametagOverlay.ShowToast(
-            srvName.empty() ? connectedPrefix : ("ScarlettNet v2.30.0 -> " + srvName),
+            srvName.empty() ? connectedPrefix : ("ScarlettNet v2.31.0 -> " + srvName),
             4500);
         g_nametagOverlay.PushEvent(
             scarlett::ui::EventKind::Info,
@@ -3369,10 +3377,12 @@ void DrainUdpInbox(SOCKET sock, const std::wstring& modDir, const std::string& r
                 g_prevStudioBucketActive = false;  // a new session starts in the server's bucket
                 LogLine(modDir, "SNET2 encrypted AEAD session established (Ed25519+X25519+ChaCha20-Poly1305)");
                 g_entitySync.OnNewSession();
+                g_scripts.OnNewSession(relayAddress);
             }
             for (auto& em : res.entityMessages) {
                 g_entitySync.OnMessage(em.tag, std::move(em.payload));
             }
+            for (auto& sm : res.scriptMessages) g_scripts.OnMessage(sm.tag, std::move(sm.payload));
             for (const auto& mv : res.movements) {
                 if (mv.playerId.empty() || mv.playerId == selfId) continue;
                 const ULONGLONG nowMv = GetTickCount64();
@@ -3736,6 +3746,10 @@ DWORD WINAPI UdpSyncThread(LPVOID) {
                 SendRawUdpBytes(udpSock, cfg.relayAddress, d.data(), d.size());
             }
         }
+        for (auto& o : g_scripts.TakeOutgoing()) {
+            if (o.hello) g_snet2.SendReliable(scarlett::script::kTagHello, std::move(o.bytes));
+            else g_snet2.SendScript(o.bytes);
+        }
 
         std::vector<scarlett::net::VoiceFrame> outOpusFrames;
         g_voiceEngine.DrainOutgoingVoiceFrames(outOpusFrames);
@@ -3764,6 +3778,7 @@ DWORD WINAPI UdpSyncThread(LPVOID) {
                 if (msg == "/disconnect") {
                     g_inGameBrowser.TriggerDisconnectToBrowser();
                     g_snet2.Reset();
+                    g_scripts.OnSessionEnd();
                     g_sessionActive.store(false);
                     g_cleanupPeersRequested.store(true);
                     g_nametagOverlay.ShowToast("Disconnected -> Server Browser", 3000);
@@ -3775,6 +3790,7 @@ DWORD WINAPI UdpSyncThread(LPVOID) {
                     g_nametagOverlay.ShowToast("Voice blocked: " + targetId, 3000);
                     continue;
                 }
+                if (g_scripts.OfferCommand(msg)) continue;
                 for (char& ch : msg) {
                     if (ch == '|' || ch == '\r' || ch == '\n') ch = ' ';
                 }
@@ -3979,9 +3995,22 @@ DWORD WINAPI WorkerThread(LPVOID) {
         g_d3d12Overlay.Install();
     }
     g_voiceEngine.Start();
-    LogLine(modDir, std::string("ScarlettNet.asi v2.30.0 loaded (Layer 1-5 D3D12=") +
+    LogLine(modDir, std::string("ScarlettNet.asi v2.31.0 loaded (Layer 1-5 D3D12=") +
         (enableD3dHook ? "ON" : "OFF") + " + grcViewport + NUI + libopus 48kHz + SNET2 + AmbientFix)");
-    g_scriptHost.TryLoadRuntime(modDir);
+    {
+        std::string why;
+        LogLine(modDir, g_scriptEngine.Load(modDir, why) ? "script engine ready: it runs when the server turns client scripts on" : "script engine: " + why);
+        g_scripts.Open(modDir, [](const std::string& sha, uint64_t maxBytes, std::vector<uint8_t>& out) {
+            std::string server;
+            {
+                std::lock_guard<std::mutex> lk(g_udpCfgMutex);
+                server = g_udpCfg.serverUrl;
+            }
+            if (server.empty()) return false;
+            if (server.back() == '/') server.pop_back();
+            return HttpDownload(server + "/api/resources/blob/" + sha, maxBytes, out);
+        });
+    }
     {
         std::string selfCheckDetail;
         SelfCheckSyncWire(selfCheckDetail);
@@ -4102,6 +4131,7 @@ DWORD WINAPI WorkerThread(LPVOID) {
                 }
             }
             g_worldKeeper.TakeLines(drained);
+            for (std::string& line : g_scriptGame.TakeLines()) drained.push_back(std::move(line));
             for (const std::string& line : drained) {
                 LogLine(modDir, line);
             }
@@ -4511,6 +4541,7 @@ DWORD WINAPI WorkerThread(LPVOID) {
             g_voiceEngine.Configure(false, true, "V", "B", 100, 35.0, "");
             g_voiceEngine.SetServerMuted(false);
             if (g_sessionActive.exchange(false)) {
+                g_scripts.OnSessionEnd();
                 g_cleanupPeersRequested.store(true);
             }
             scarlett::input::SetAntiPauseActive(false);
@@ -4544,7 +4575,7 @@ DWORD WINAPI WorkerThread(LPVOID) {
     g_remotePeers.SetAmbientBridge(nullptr, nullptr);
     g_remotePeers.SetGameBackend(nullptr);
     g_backend.Shutdown();
-    LogLine(modDir, "ScarlettNet.asi v2.30.0 unloaded cleanly.");
+    LogLine(modDir, "ScarlettNet.asi v2.31.0 unloaded cleanly.");
     return 0;
 }
 
@@ -4583,7 +4614,6 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD reason, LPVOID) {
         g_d3d12Overlay.Shutdown();
         g_nuiHost.Shutdown();
         g_nametagOverlay.Stop();
-        g_scriptHost.Shutdown();
         g_remotePeers.SetGameBackend(nullptr);
         g_backend.Shutdown();
     }

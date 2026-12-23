@@ -106,6 +106,12 @@ public:
         return out;
     }
 
+    bool Simulates(uint32_t netId) const {
+        std::lock_guard<std::mutex> lock(mu_);
+        const auto it = rules_.Copies().find(netId);
+        return it != rules_.Copies().end() && rules_.Mine(it->second);
+    }
+
     bool Knows(NativeHandle h) const {
         if (!Active()) return false;
         std::lock_guard<std::mutex> lock(mu_);

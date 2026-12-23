@@ -3,7 +3,7 @@
 // running ScarlettServer. It drives, swaps cars, fights for a wheel, breaks things, travels and loses the network, and checks
 // that all the worlds agree.
 // Usage: interop_world <dir with one folder per player> <host:port> <loss %> <delay ms> <cars> <peds> <id:token>...
-// Build: cl /nologo /O2 /EHsc /MT /std:c++17 interop_world.cpp ws2_32.lib bcrypt.lib winmm.lib
+// Build: cl /nologo /O2 /EHsc /MT /std:c++17 interop_world.cpp ws2_32.lib bcrypt.lib winmm.lib winhttp.lib
 #define SCARLETT_FAKE_GAME
 #define _CRT_SECURE_NO_WARNINGS
 #ifndef WIN32_LEAN_AND_MEAN
@@ -15,6 +15,8 @@
 #include <mmsystem.h>
 
 #include "EntitySync.h"
+#include "HttpDownload.h"
+#include "ScriptWorld.h"
 #include "Snet2Protocol.h"
 
 #include <cstdio>
@@ -32,10 +34,45 @@ struct Link {
     bool cut = false;
 };
 
+double g_now = 0.0;
+
+/// What the scripts see of an invented world. Only the functions that the test resource uses.
+struct ScriptLink final : script::GameLink {
+    ScriptLink(abi::World& w, ent::EntitySync& s) : world(w), sync(s) {}
+    uintptr_t Base() { return reinterpret_cast<uintptr_t>(&world); }
+    abi::NativeHandle LocalPed() override { return H(world.player); }
+    abi::NativeHandle PedOf(const std::string&) override { return {}; }
+    uint32_t NetIdOf(abi::NativeHandle h) override { return sync.Active() ? sync.NetIdOf(h, 0) : 0; }
+    abi::NativeHandle EntityOf(uint32_t netId) override { abi::NativeHandle h{}; sync.ResolveVehicle(netId, h); return h; }
+    bool Simulates(uint32_t netId) override { return sync.Active() && sync.Simulates(netId); }
+    bool Call(const script::Native& n, const script::Cells& cells, uint64_t ret[4]) override {
+        const abi::NativeHandle h{cells.at[0], cells.at[1]};
+        if (std::strcmp(n.name, "DoesEntityExist") == 0) { ret[0] = abi::DoesEntityExist(Base(), h) ? 1 : 0; return true; }
+        if (std::strcmp(n.name, "GetEntityCoords") != 0) return false;
+        const abi::Vec3 at = abi::GetEntityCoords(Base(), h);
+        const float place[4] = {at.x, at.y, at.z, 0};
+        std::memcpy(ret, place, sizeof(place));
+        return true;
+    }
+    void Log(int level, const std::string& who, const std::string& text) override {
+        char at[16];
+        std::snprintf(at, sizeof(at), " %.1f ", g_now);
+        log.push_back(std::to_string(level) + at + "[" + who + "] " + text);
+    }
+
+    abi::World& world;
+    ent::EntitySync& sync;
+    std::vector<std::string> log;
+};
+script::Engine g_engine;
+
 struct Player {
     std::string id;
     abi::World world;
     ent::EntitySync sync;
+    ScriptLink link{world, sync};
+    script::World scripts{link, g_engine};
+    bool runsScripts = true;
     std::unique_ptr<backend::IGameBackend> backend;
     net::Snet2ClientSession session;
     SOCKET sock = INVALID_SOCKET;
@@ -81,7 +118,6 @@ struct Player {
     }
 };
 
-double g_now = 0.0;
 std::mt19937 g_rng(7);
 double Chance() { return std::uniform_real_distribution<double>(0, 1)(g_rng); }
 
@@ -103,7 +139,8 @@ void Network(Player& p, const Link& l, const sockaddr_in& to) {
         p.session.OnReceiveDatagram(it->second.data(), it->second.size(), now, res, replies);
         it = p.fromServer.erase(it);
         for (auto& rep : replies) Queue(p.toServer, l, std::move(rep));
-        if (res.handshakeCompletedNow) p.sync.OnNewSession();
+        if (res.handshakeCompletedNow) { p.sync.OnNewSession(); p.scripts.OnNewSession("interop"); }
+        if (p.runsScripts) for (auto& m : res.scriptMessages) p.scripts.OnMessage(m.tag, std::move(m.payload));
         for (auto& m : res.entityMessages) p.sync.OnMessage(m.tag, std::move(m.payload));
     }
     p.session.SetEntityTraffic(p.sync.Active());
@@ -116,6 +153,10 @@ void Network(Player& p, const Link& l, const sockaddr_in& to) {
             else poses.push_back(net::Tlv{o.tag, std::move(o.payload)});
         }
         for (auto& d : p.session.SealMessages(poses)) Queue(p.toServer, l, std::move(d));
+        for (auto& o : p.scripts.TakeOutgoing()) {
+            if (o.hello) p.session.SendReliable(script::kTagHello, std::move(o.bytes));
+            else p.session.SendScript(o.bytes);
+        }
         if (g_now >= p.nextMove) {
             p.nextMove = g_now + 0.03;
             const auto f = p.Frame();
@@ -223,6 +264,25 @@ void Expect(bool ok, const char* what) {
     if (!ok) ++g_failed;
 }
 
+/// Since the last look, every client that runs scripts got its answer and found the car of the server, and nobody saw an error.
+bool ScriptsAnswered(std::vector<std::unique_ptr<Player>>& all) {
+    bool ok = true;
+    for (auto& p : all) {
+        int answers = 0, cars = 0, errors = 0;
+        for (const std::string& l : p->link.log) {
+            answers += l.find("PROBE answer\ttrue\ttrue\ttrue") != std::string::npos;
+            cars += l.find("PROBE car\tprobe\ttrue") != std::string::npos;
+            errors += l[0] == '2';
+        }
+        const int want = p->runsScripts ? 1 : 0;
+        const bool good = p->scripts.Active() == p->runsScripts && answers == want && cars == want && errors == 0;
+        if (!good) for (const std::string& l : p->link.log) std::printf("  %s: %s\n", p->id.c_str(), l.c_str());
+        ok = ok && good;
+        p->link.log.clear();
+    }
+    return ok;
+}
+
 uint32_t IdOf(Player& p, uint64_t ent) { return p.sync.NetIdOf(H(ent), 0); }
 uint64_t EntOf(Player& p, uint32_t id) {
     for (const auto& k : p.sync.List()) if (k.netId == id) return k.handle.lo;
@@ -252,6 +312,15 @@ int main(int argc, char** argv) {
     to.sin_port = htons(static_cast<u_short>(std::atoi(endpoint.substr(endpoint.rfind(':') + 1).c_str())));
     inet_pton(AF_INET, endpoint.substr(0, endpoint.rfind(':')).c_str(), &to.sin_addr);
 
+    // "on": all the time. "gap": the server turns them off at 50 and on again at 62.
+    const char* wantScripts = std::getenv("SCARLETT_SCRIPTS");
+    const std::string scripts = wantScripts ? wantScripts : "", api = std::getenv("SCARLETT_API") ? std::getenv("SCARLETT_API") : "";
+    if (!scripts.empty()) {
+        const std::string plugins = std::getenv("SCARLETT_PLUGINS") ? std::getenv("SCARLETT_PLUGINS") : ".";
+        std::string why;
+        if (!g_engine.Load(std::wstring(plugins.begin(), plugins.end()), why)) { std::printf("FAIL script engine: %s\n", why.c_str()); return 3; }
+    }
+
     std::vector<std::unique_ptr<Player>> all;
     std::vector<Link> links;
     for (int i = 7; i < argc; ++i) {
@@ -272,7 +341,11 @@ int main(int argc, char** argv) {
         ioctlsocket(p->sock, FIONBIO, &nonBlocking);
         const std::string mods = dir + "\\" + p->id;
         p->session.Configure(std::wstring(mods.begin(), mods.end()), endpoint, p->id, arg.substr(arg.find(':') + 1));
-        if (i - 7 == kOldClient) p->session.SetRequestedCaps(net::kCapsAllImplemented);
+        if (i - 7 == kOldClient) { p->session.SetRequestedCaps(net::kCapsAllImplemented); p->runsScripts = false; }
+        CreateDirectoryW(std::wstring(mods.begin(), mods.end()).c_str(), nullptr);
+        p->scripts.Open(std::wstring(mods.begin(), mods.end()), [api](const std::string& sha, uint64_t max, std::vector<uint8_t>& out) {
+            return transport::HttpDownload(api + "/api/resources/blob/" + sha, max, out);
+        });
         all.push_back(std::move(p));
         links.push_back(good);
     }
@@ -315,6 +388,7 @@ int main(int argc, char** argv) {
             Expect(registered, "every player drives a registered car");
             Expect(dressed, "everybody sees the car of the first one, with its look");
             for (auto& p : all) p->speed = 0;
+            if (!scripts.empty()) Expect(ScriptsAnswered(all), "scripts: downloaded, answered by the server, and they see its car; the old client goes on without them");
         }
         if (at(15.0, 2)) {
             // Everybody gets out and takes the car of the next player.
@@ -363,7 +437,14 @@ int main(int argc, char** argv) {
             for (auto& p : all) p->turn = 0;
             if (last.Seat() == -1) last.speed = 40;
         }
-        if (at(56.0, 11)) last.turn = 1.0;
+        if (at(56.0, 11)) {
+            last.turn = 1.0;
+            if (scripts == "gap") {
+                bool off = true;
+                for (auto& p : all) { off = off && !p->scripts.Active() && p->scripts.RunningCount() == 0; p->link.log.clear(); }
+                Expect(off, "scripts: turned off with everybody inside");
+            }
+        }
         if (at(59.2, 12)) last.turn = 0;
         if (at(70.0, 13)) { last.speed = 0; links[1].cut = true; }
         if (at(80.0, 14)) links[1].cut = false;
@@ -378,6 +459,12 @@ int main(int argc, char** argv) {
                 cars_ok = cars_ok && p->Seat() != -1;
             }
             Expect(cars_ok, "every car that somebody drives is still registered");
+            if (scripts == "gap") Expect(ScriptsAnswered(all), "scripts: on again, and they start from nothing");
+            else if (!scripts.empty()) {
+                bool on = true;
+                for (auto& p : all) on = on && p->scripts.Active() == p->runsScripts && p->scripts.RunningCount() == (p->runsScripts ? 1u : 0u);
+                Expect(on, "scripts: still running at the end");
+            }
             const char* cipher = std::getenv("SCARLETT_CIPHER");
             const bool aes = cipher != nullptr && std::strcmp(cipher, "aes") == 0;
             bool agreed = true;
@@ -393,6 +480,7 @@ int main(int argc, char** argv) {
             p.world.wantedPeds = p.sync.SuppressPeds() ? 0 : peds;
             p.world.Step(dt);
             Network(p, links[i], to);
+            if (!scripts.empty()) p.scripts.Step(ent::EntitySync::Clock());
             p.sync.Create(p.Base(), 1);
             p.sync.Fast(p.Frame());
             if (g_now >= p.nextSlow) {
@@ -409,9 +497,12 @@ int main(int argc, char** argv) {
         Sleep(12);
     }
     for (auto& p : all) {
+        p->scripts.Shutdown();
         std::printf("%s ents=%zu created=%d deleted=%d %s\n", p->id.c_str(), p->world.ents.size(), p->world.created, p->world.deleted,
             p->logs.empty() ? "" : p->logs.back().c_str());
-        if (std::getenv("SCARLETT_WORLD_LOG") != nullptr) for (const auto& l : p->logs) std::printf("    %s\n", l.c_str());
+        if (std::getenv("SCARLETT_WORLD_LOG") == nullptr) continue;
+        for (const auto& l : p->logs) std::printf("    %s\n", l.c_str());
+        for (const auto& l : p->link.log) std::printf("  %s: %s\n", p->id.c_str(), l.c_str());
     }
     for (const auto& o : judge.offAt) std::printf("off@%d:%d ", o.first, o.second);
     std::printf("\nWORLD problems=%d entities_peak=%zu car_samples=%d off=%.2f%% failed=%d\n", judge.problems, judge.peak, judge.samples,
