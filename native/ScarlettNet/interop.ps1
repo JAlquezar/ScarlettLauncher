@@ -1,6 +1,6 @@
 # Une el codigo real del plugin (SNET2 y EntitySync) con un servidor real, sobre un mundo inventado. No necesita el juego.
 # Necesita el repo ScarlettServer al lado de ScarlettLauncher. Tarda unos dos minutos.
-#   .\interop.ps1                                    los tres modos con perdida y retardo, y un cambio de modo en caliente
+#   .\interop.ps1                                    los tres modos con perdida y retardo, y cambios de modo, cifrado y reparto en caliente
 #   .\interop.ps1 -Mode all -Players 4 -Loss 10 -Delay 100
 param([string]$Mode = '', [int]$Players = 4, [int]$Loss = 10, [int]$Delay = 100, [int]$Cars = 10, [int]$Peds = 6, [string[]]$Commands = @())
 $ErrorActionPreference = 'Stop'
@@ -24,7 +24,9 @@ try {
         $runs = @('vehicles', 4, 10, 100, 10, 6),
                 @('traffic', 4, 10, 100, 10, 6),
                 @('all', 4, 10, 100, 10, 6),
-                @('all', 3, 3, 50, 14, 10, '@47 /entities off', '@62 /entities all')
+                @('all', 3, 3, 50, 14, 10, '@47 /entities off', '@62 /entities all'),
+                @('vehicles', 4, 10, 100, 10, 6, '/cipher aes', '/netbatch on'),
+                @('all', 4, 10, 100, 10, 6, '/netbatch on', '@50 /cipher aes', '@60 /netbatch off', '@75 /netbatch on')
     }
     $jobs = foreach ($r in $runs) {
         $dir = Join-Path $out ([guid]::NewGuid().ToString('N').Substring(0, 6))

@@ -2,6 +2,7 @@
 // Clean-room zero-dependency C++17 cryptography for Scarlett SNET2:
 // SHA-256, SHA-512, HMAC/HKDF-SHA256, RFC 7748 X25519, RFC 8032 Ed25519,
 // RFC 8439 ChaCha20-Poly1305 AEAD, 256-packet anti-replay, identity.key & TOFU.
+// AES-256-GCM comes from Windows (CNG), which uses the instructions of the processor.
 #pragma once
 
 #include <windows.h>
@@ -219,6 +220,9 @@ struct Snet2SessionKeys {
     std::array<uint8_t, 32> s2cKey{};
     std::array<uint8_t, 4> c2sIv{};
     std::array<uint8_t, 4> s2cIv{};
+    // AES-GCM never shares a key with ChaCha20, so both can count packets with the same sequence.
+    std::array<uint8_t, 32> c2sAesKey{};
+    std::array<uint8_t, 32> s2cAesKey{};
 };
 
 inline Snet2SessionKeys DeriveSessionKeys(const uint8_t* shared32, const uint8_t* transcriptHash32) {
@@ -234,6 +238,8 @@ inline Snet2SessionKeys DeriveSessionKeys(const uint8_t* shared32, const uint8_t
     Snet2SessionKeys k{};
     k.c2sKey = expand("snet2-c2s-key");
     k.s2cKey = expand("snet2-s2c-key");
+    k.c2sAesKey = expand("snet2-c2s-aes");
+    k.s2cAesKey = expand("snet2-s2c-aes");
     auto ivc = expand("snet2-c2s-iv");
     auto ivs = expand("snet2-s2c-iv");
     std::memcpy(k.c2sIv.data(), ivc.data(), 4);
@@ -732,6 +738,88 @@ inline bool AeadOpen(
     return true;
 }
 
+/// AES-256-GCM of the system for one direction of a session.
+class AesGcm256 {
+public:
+    AesGcm256() = default;
+    AesGcm256(const AesGcm256&) = delete;
+    AesGcm256& operator=(const AesGcm256&) = delete;
+    ~AesGcm256() { Clear(); }
+
+    static bool Available() { return Provider() != nullptr; }
+    bool HasKey() const noexcept { return key_ != nullptr; }
+
+    bool SetKey(const uint8_t* key32) {
+        Clear();
+        BCRYPT_ALG_HANDLE alg = Provider();
+        if (alg == nullptr) return false;
+        return BCryptGenerateSymmetricKey(alg, &key_, nullptr, 0, const_cast<PUCHAR>(key32), 32, 0) >= 0;
+    }
+
+    void Clear() noexcept {
+        if (key_ != nullptr) BCryptDestroyKey(key_);
+        key_ = nullptr;
+    }
+
+    /// The text followed by its 16 bytes of authentication, like AeadSeal. Empty when the system refuses.
+    std::vector<uint8_t> Seal(const uint8_t* nonce12, const uint8_t* aad, size_t aadLen, const uint8_t* pt, size_t ptLen) const {
+        std::vector<uint8_t> out(ptLen + 16);
+        BCRYPT_AUTHENTICATED_CIPHER_MODE_INFO mode{};
+        Describe(mode, nonce12, aad, aadLen, out.data() + ptLen);
+        ULONG written = 0;
+        if (key_ == nullptr || BCryptEncrypt(key_, const_cast<PUCHAR>(pt), static_cast<ULONG>(ptLen), &mode, nullptr, 0,
+                out.data(), static_cast<ULONG>(ptLen), &written, 0) < 0 || written != ptLen) {
+            out.clear();
+        }
+        return out;
+    }
+
+    bool Open(const uint8_t* nonce12, const uint8_t* aad, size_t aadLen, const uint8_t* ctAndTag, size_t totalLen,
+              std::vector<uint8_t>& outPt) const {
+        outPt.clear();
+        if (key_ == nullptr || totalLen < 16) return false;
+        const size_t ctLen = totalLen - 16;
+        BCRYPT_AUTHENTICATED_CIPHER_MODE_INFO mode{};
+        Describe(mode, nonce12, aad, aadLen, const_cast<uint8_t*>(ctAndTag) + ctLen);
+        std::vector<uint8_t> plain(ctLen);
+        ULONG written = 0;
+        if (BCryptDecrypt(key_, const_cast<PUCHAR>(ctAndTag), static_cast<ULONG>(ctLen), &mode, nullptr, 0,
+                plain.data(), static_cast<ULONG>(ctLen), &written, 0) < 0 || written != ctLen) {
+            return false;
+        }
+        outPt.swap(plain);
+        return true;
+    }
+
+private:
+    static void Describe(BCRYPT_AUTHENTICATED_CIPHER_MODE_INFO& mode, const uint8_t* nonce12, const uint8_t* aad, size_t aadLen, uint8_t* tag16) {
+        BCRYPT_INIT_AUTH_MODE_INFO(mode);
+        mode.pbNonce = const_cast<PUCHAR>(nonce12);
+        mode.cbNonce = 12;
+        mode.pbAuthData = const_cast<PUCHAR>(aad);
+        mode.cbAuthData = static_cast<ULONG>(aadLen);
+        mode.pbTag = tag16;
+        mode.cbTag = 16;
+    }
+
+    /// Opened once and kept until the game closes. Null when this Windows does not offer it.
+    static BCRYPT_ALG_HANDLE Provider() {
+        static const BCRYPT_ALG_HANDLE alg = [] {
+            BCRYPT_ALG_HANDLE h = nullptr;
+            if (BCryptOpenAlgorithmProvider(&h, BCRYPT_AES_ALGORITHM, nullptr, 0) < 0) return BCRYPT_ALG_HANDLE{};
+            if (BCryptSetProperty(h, BCRYPT_CHAINING_MODE, reinterpret_cast<PUCHAR>(const_cast<wchar_t*>(BCRYPT_CHAIN_MODE_GCM)),
+                    sizeof(BCRYPT_CHAIN_MODE_GCM), 0) < 0) {
+                BCryptCloseAlgorithmProvider(h, 0);
+                return BCRYPT_ALG_HANDLE{};
+            }
+            return h;
+        }();
+        return alg;
+    }
+
+    BCRYPT_KEY_HANDLE key_ = nullptr;
+};
+
 class AntiReplayWindow256 {
 public:
     bool CanAccept(uint64_t seq) const noexcept {
@@ -876,7 +964,33 @@ inline bool SelfCheckSnet2Crypto(std::string& outDetail) {
         return false;
     }
 
-    outDetail = "SNET2 crypto self-check OK (RFC7748/8032/8439)";
+    // 4. AES-256-GCM of the system. Test case 16 of the GCM specification.
+    std::vector<uint8_t> ak, an, aa, ap, aExp;
+    FromHex("feffe9928665731c6d6a8f9467308308feffe9928665731c6d6a8f9467308308", ak);
+    FromHex("cafebabefacedbaddecaf888", an);
+    FromHex("feedfacedeadbeeffeedfacedeadbeefabaddad2", aa);
+    FromHex(
+        "d9313225f88406e5a55909c5aff5269a86a7a9531534f7da2e4c303d8a318a72"
+        "1c3c0c95956809532fcf0e2449a6b525b16aedf5aa0de657ba637b39", ap);
+    FromHex(
+        "522dc1f099567d07f47f37a32a84427d643a8cdcbfe5c0c97598a2bd2555d1aa"
+        "8cb08e48590dbb3da7b08b1056828838c5f61e6393ba7a0abcc9f66276fc6ece0f4e1768cddf8853bb2d551b", aExp);
+    AesGcm256 aes;
+    if (AesGcm256::Available()) {
+        if (!aes.SetKey(ak.data())) { outDetail = "AES-GCM key fail"; return false; }
+        auto aSealed = aes.Seal(an.data(), aa.data(), aa.size(), ap.data(), ap.size());
+        if (aSealed != aExp || !aes.Open(an.data(), aa.data(), aa.size(), aSealed.data(), aSealed.size(), opened) || opened != ap) {
+            outDetail = "AES-256-GCM fail";
+            return false;
+        }
+        aSealed[3] ^= 1;
+        if (aes.Open(an.data(), aa.data(), aa.size(), aSealed.data(), aSealed.size(), opened) || !opened.empty()) {
+            outDetail = "AES-256-GCM accepted an altered message";
+            return false;
+        }
+    }
+
+    outDetail = "SNET2 crypto self-check OK (RFC7748/8032/8439, AES-GCM)";
     return true;
 }
 

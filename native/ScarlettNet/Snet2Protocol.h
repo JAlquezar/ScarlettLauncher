@@ -32,6 +32,7 @@ enum class PacketKind : uint8_t {
     ClientAuth = 0x03,
     ServerHello = 0x04,
     EncryptedData = 0x10,
+    EncryptedDataAes = 0x11,  // same header and content, closed with AES-256-GCM
 };
 
 enum class Tag : uint8_t {
@@ -59,6 +60,7 @@ enum Caps : uint32_t {
     kCapVoiceOpus48k = 1u << 7,
     // Bit 8 belonged to the builds of 2026-12-16 and has other rules.
     // Bit 9 is only announced by v2.29.0 and v2.29.1. Now the client answers the offer of the server.
+    kCapAesGcm = 1u << 10,  // on its own: a Windows without it does not announce it
     kCapsAllImplemented = kCapEncryptedAead | kCapReliableLanes | kCapQuantizedSync |
                           kCapRoutingBuckets | kCapAreaHostAmbient | kCapVehicleDamageV2 |
                           kCapClockSync | kCapVoiceOpus48k,
@@ -699,11 +701,100 @@ struct Snet2InboundResults {
     bool tofuMismatch = false;
 };
 
+/// Closes the data packets of one side and opens the ones of the other. Same rules as Snet2PacketCipher in the server.
+class PacketCipher {
+public:
+    void SetKeys(const crypto::Snet2SessionKeys& keys, uint32_t caps, bool isServer = false) {
+        Clear();
+        sealKey_ = isServer ? keys.s2cKey : keys.c2sKey;
+        openKey_ = isServer ? keys.c2sKey : keys.s2cKey;
+        sealIv_ = isServer ? keys.s2cIv : keys.c2sIv;
+        openIv_ = isServer ? keys.c2sIv : keys.s2cIv;
+        if ((caps & kCapAesGcm) == 0) return;
+        if (!sealAes_.SetKey((isServer ? keys.s2cAesKey : keys.c2sAesKey).data()) ||
+            !openAes_.SetKey((isServer ? keys.c2sAesKey : keys.s2cAesKey).data())) {
+            sealAes_.Clear();
+            openAes_.Clear();
+        }
+    }
+
+    void Clear() {
+        crypto::SecureZero(sealKey_.data(), sealKey_.size());
+        crypto::SecureZero(openKey_.data(), openKey_.size());
+        sealAes_.Clear();
+        openAes_.Clear();
+    }
+
+    /// Without an agreement on AES-GCM it is always ChaCha20.
+    std::vector<uint8_t> Seal(uint32_t sessionId, uint64_t seq, const std::vector<Tlv>& tlvs, bool aes) const {
+        aes = aes && sealAes_.HasKey();
+        std::vector<uint8_t> plain;
+        for (const Tlv& t : tlvs) {
+            plain.push_back(t.tag);
+            wire::AppendU16LE(plain, static_cast<uint16_t>(t.payload.size()));
+            plain.insert(plain.end(), t.payload.begin(), t.payload.end());
+        }
+        std::vector<uint8_t> packet{
+            kS2Magic0, kS2Magic1, uint8_t(aes ? PacketKind::EncryptedDataAes : PacketKind::EncryptedData), uint8_t(kCurrentProtocol)};
+        wire::AppendU32LE(packet, sessionId);
+        wire::AppendU64LE(packet, seq);
+        wire::AppendU16LE(packet, kCurrentProtocol);
+        uint8_t nonce[12]{};
+        BuildNonce(sealIv_, seq, nonce);
+        const std::vector<uint8_t> body = aes
+            ? sealAes_.Seal(nonce, packet.data(), packet.size(), plain.data(), plain.size())
+            : crypto::AeadSeal(sealKey_.data(), nonce, packet.data(), packet.size(), plain.data(), plain.size());
+        packet.insert(packet.end(), body.begin(), body.end());
+        return packet;
+    }
+
+    /// False when it was altered or when its cipher was not agreed.
+    bool Open(const uint8_t* raw, size_t len, std::vector<uint8_t>& plain) const {
+        plain.clear();
+        if (len < kEncryptedHeaderSize + 16) return false;
+        uint8_t nonce[12]{};
+        BuildNonce(openIv_, wire::ReadU64LE(raw + 8), nonce);
+        const uint8_t* body = raw + kEncryptedHeaderSize;
+        const size_t bodyLen = len - kEncryptedHeaderSize;
+        switch (static_cast<PacketKind>(raw[2])) {
+            case PacketKind::EncryptedData:
+                return crypto::AeadOpen(openKey_.data(), nonce, raw, kEncryptedHeaderSize, body, bodyLen, plain);
+            case PacketKind::EncryptedDataAes:
+                return openAes_.Open(nonce, raw, kEncryptedHeaderSize, body, bodyLen, plain);
+            default:
+                return false;
+        }
+    }
+
+private:
+    static void BuildNonce(const std::array<uint8_t, 4>& iv, uint64_t seq, uint8_t* nonce12) {
+        std::memcpy(nonce12, iv.data(), 4);
+        crypto::Store64LE(nonce12 + 4, seq);
+    }
+
+    std::array<uint8_t, 32> sealKey_{}, openKey_{};
+    std::array<uint8_t, 4> sealIv_{}, openIv_{};
+    crypto::AesGcm256 sealAes_, openAes_;
+};
+
 class Snet2ClientSession {
 public:
     static constexpr ULONGLONG kHandshakeTimeoutMs = 2500;
     static constexpr ULONGLONG kSilenceTimeoutMs = 12000;  // the server answers a ping every 2 s
-    static constexpr const char* kClientTag = "v2.30.0";
+    static constexpr const char* kClientTag = "v2.31.0";
+
+    /// What this client announces. The development tools change it to act as an older one.
+    static uint32_t SupportedCaps() { return kCapsAllImplemented | (crypto::AesGcm256::Available() ? kCapAesGcm : 0u); }
+    void SetRequestedCaps(uint32_t caps) {
+        std::lock_guard<std::mutex> lk(mu_);
+        requestedCaps_ = caps;
+    }
+
+    /// Whether the newest packet of the server came with AES-GCM. This side answers with the same cipher.
+    bool UsesAes() const {
+        std::lock_guard<std::mutex> lk(mu_);
+        return answerWithAes_;
+    }
 
     void Configure(const std::wstring& modDir, const std::string& endpoint, const std::string& pid, const std::string& token) {
         std::lock_guard<std::mutex> lk(mu_);
@@ -860,7 +951,7 @@ public:
             if (chosen < kMinProtocol || chosen > kCurrentProtocol) return true;
             std::vector<uint8_t> auth = wire::BuildClientAuth(
                 chosen, clientNonce_.data(), raw + 22, xPub_.data(), edPub_.data(),
-                kCapsAllImplemented, edSeed_.data(), playerId_, token_);
+                requestedCaps_, edSeed_.data(), playerId_, token_);
             lastAuthHash_ = crypto::Sha256(auth.data(), auth.size());
             lastAuth_ = auth;
             state_ = SessionState::SentAuth;
@@ -892,8 +983,12 @@ public:
             sessionId_ = crypto::Load32LE(raw + 6);
             negotiatedCaps_ = crypto::Load32LE(raw + 10);
             auto fullHash = crypto::Sha256(raw, 126);
-            keys_ = crypto::DeriveSessionKeys(shared.data(), fullHash.data());
+            crypto::Snet2SessionKeys keys = crypto::DeriveSessionKeys(shared.data(), fullHash.data());
+            cipher_.SetKeys(keys, negotiatedCaps_);
+            crypto::SecureZero(&keys, sizeof(keys));
             crypto::SecureZero(shared.data(), shared.size());
+            answerWithAes_ = false;
+            newestReceived_ = 0;
             replay_.Reset();
             lane0_.Reset();
             nextSendSeq_ = 0;
@@ -907,17 +1002,17 @@ public:
             return true;
         }
 
-        if (kind == PacketKind::EncryptedData && state_ == SessionState::Connected && len >= kEncryptedHeaderSize + 16) {
+        if ((kind == PacketKind::EncryptedData || kind == PacketKind::EncryptedDataAes) &&
+            state_ == SessionState::Connected && len >= kEncryptedHeaderSize + 16) {
             uint64_t seq = wire::ReadU64LE(raw + 8);
             if (!replay_.CanAccept(seq)) return true;
-            uint8_t nonce[12]{};
-            std::memcpy(nonce, keys_.s2cIv.data(), 4);
-            crypto::Store64LE(nonce + 4, seq);
             std::vector<uint8_t> plain;
-            if (!crypto::AeadOpen(keys_.s2cKey.data(), nonce, raw, kEncryptedHeaderSize, raw + kEncryptedHeaderSize, len - kEncryptedHeaderSize, plain)) {
-                return true;
-            }
+            if (!cipher_.Open(raw, len, plain)) return true;
             replay_.RecordAccepted(seq);
+            if (seq > newestReceived_) {
+                newestReceived_ = seq;
+                answerWithAes_ = kind == PacketKind::EncryptedDataAes;
+            }
             lastReceivedMs_ = nowMs;
 
             std::vector<Tlv> acksToSend;
@@ -964,6 +1059,9 @@ private:
         nextAttemptMs_ = 0;
         lastAuth_.clear();
         replay_.Reset(); lane0_.Reset();
+        cipher_.Clear();
+        answerWithAes_ = false;
+        newestReceived_ = 0;
     }
 
     /// Several messages in as few datagrams as possible, without going over the size of one.
@@ -985,24 +1083,7 @@ private:
     }
 
     std::vector<uint8_t> SealPacketLocked(const std::vector<Tlv>& tlvs) {
-        std::vector<uint8_t> plain;
-        for (const Tlv& t : tlvs) {
-            plain.push_back(t.tag);
-            wire::AppendU16LE(plain, static_cast<uint16_t>(t.payload.size()));
-            plain.insert(plain.end(), t.payload.begin(), t.payload.end());
-        }
-        uint64_t seq = ++nextSendSeq_;
-        std::vector<uint8_t> hdr{kS2Magic0, kS2Magic1, uint8_t(PacketKind::EncryptedData), uint8_t(kCurrentProtocol)};
-        wire::AppendU32LE(hdr, sessionId_);
-        wire::AppendU64LE(hdr, seq);
-        wire::AppendU16LE(hdr, kCurrentProtocol);
-        uint8_t nonce[12]{};
-        std::memcpy(nonce, keys_.c2sIv.data(), 4);
-        crypto::Store64LE(nonce + 4, seq);
-        std::vector<uint8_t> sealed = crypto::AeadSeal(
-            keys_.c2sKey.data(), nonce, hdr.data(), hdr.size(), plain.data(), plain.size());
-        hdr.insert(hdr.end(), sealed.begin(), sealed.end());
-        return hdr;
+        return cipher_.Seal(sessionId_, ++nextSendSeq_, tlvs, answerWithAes_);
     }
 
     void UpdateQpcRttLocked(uint64_t sentQpc) {
@@ -1077,7 +1158,10 @@ private:
     uint32_t sessionId_ = 0;
     uint32_t negotiatedCaps_ = 0;
     uint64_t nextSendSeq_ = 0;
-    crypto::Snet2SessionKeys keys_{};
+    PacketCipher cipher_;
+    uint32_t requestedCaps_ = SupportedCaps();
+    uint64_t newestReceived_ = 0;
+    bool answerWithAes_ = false;
     crypto::AntiReplayWindow256 replay_;
     ReliableLane lane0_{0};
     bool entityTraffic_ = false;
@@ -1114,6 +1198,40 @@ inline bool SelfCheckSnet2Wire(std::string& outDetail) {
         crypto::ToHex(authHash.data(), authHash.size()) != "b6d11d61b36f8ce057b5c229916ead1751f2e35d2064c3b5ad5d2de49d44c7ae") {
         outDetail = "ClientAuth golden vector mismatch: " + crypto::ToHex(authHash.data(), authHash.size());
         return false;
+    }
+
+    // Calculated with OpenSSL. Same inputs and packets as Snet2CipherTests in ScarlettServer.
+    uint8_t shared[32]{}, transcript[32]{};
+    for (int i = 0; i < 32; ++i) { shared[i] = uint8_t(i); transcript[i] = uint8_t(0x80 + i); }
+    const crypto::Snet2SessionKeys keys = crypto::DeriveSessionKeys(shared, transcript);
+    const std::vector<Tlv> message{Tlv{0x15, {7, 0, 0, 0, 0}}};
+    struct Golden { bool aes, server; const char* hex; };
+    for (const Golden& g : {
+             Golden{true, false, "5332110344332211080706050403020103006b69aa4aeac154e0699ca0ab2343f60edc147ece2c319a1b"},
+             Golden{true, true, "533211034433221108070605040302010300c51ea5f3f18dbe05ae775db8094b120300ce11194a70236d"},
+             Golden{false, false, "533210034433221108070605040302010300831269f43c0edef39753014aacd19ce27d48a5ab4a2cd833"}}) {
+        if (g.aes && !crypto::AesGcm256::Available()) continue;
+        PacketCipher from, to, old;
+        from.SetKeys(keys, kCapAesGcm, g.server);
+        to.SetKeys(keys, kCapAesGcm, !g.server);
+        old.SetKeys(keys, kCapsAllImplemented, !g.server);
+        auto packet = from.Seal(0x11223344u, 0x0102030405060708ULL, message, g.aes);
+        std::vector<uint8_t> plain;
+        if (crypto::ToHex(packet.data(), packet.size()) != g.hex || !to.Open(packet.data(), packet.size(), plain) ||
+            crypto::ToHex(plain.data(), plain.size()) != "1505000700000000") {
+            outDetail = "Data packet golden vector mismatch: " + crypto::ToHex(packet.data(), packet.size());
+            return false;
+        }
+        if (old.Open(packet.data(), packet.size(), plain) == g.aes ||
+            old.Seal(1, 1, message, true)[2] != uint8_t(PacketKind::EncryptedData)) {
+            outDetail = "A cipher that was not agreed was used";
+            return false;
+        }
+        for (size_t i = 0; i < packet.size(); ++i) {
+            packet[i] ^= 1;
+            if (to.Open(packet.data(), packet.size(), plain)) { outDetail = "Altered packet accepted"; return false; }
+            packet[i] ^= 1;
+        }
     }
 
     ReliableLane lane(0);

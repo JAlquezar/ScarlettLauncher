@@ -38,8 +38,10 @@ int main() {
     std::string detail;
     const bool wire = SelfCheckSnet2Wire(detail);
     std::printf("%s wire: %s\n", wire ? "OK  " : "FAIL", wire ? "shared vectors" : detail.c_str());
+    const bool crypto = scarlett::net::crypto::SelfCheckSnet2Crypto(detail);
+    std::printf("%s crypto: %s\n", crypto ? "OK  " : "FAIL", crypto ? "published vectors, AES-256-GCM included" : detail.c_str());
     const bool lane = LaneSurvivesLoss();
     std::printf("%s lane: 400 messages in order with 40%% loss both ways\n", lane ? "OK  " : "FAIL");
-    std::printf(wire && lane ? "selfcheck_wire: OK\n" : "selfcheck_wire: FAILED\n");
-    return wire && lane ? 0 : 1;
+    std::printf(wire && crypto && lane ? "selfcheck_wire: OK\n" : "selfcheck_wire: FAILED\n");
+    return wire && crypto && lane ? 0 : 1;
 }

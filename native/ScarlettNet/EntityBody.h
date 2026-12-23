@@ -65,6 +65,7 @@ struct Body {
     int dressTries = 0;
     uint32_t scenario = 0, seatedIn = 0;
     ULONGLONG gaitMs = 0, seatMs = 0, dressMs = 0;
+    float gaitX = 0, gaitY = 0;
 };
 
 inline Bytes VehicleLook(uintptr_t base, NativeHandle veh) {
@@ -239,7 +240,17 @@ inline void WalkCopy(uintptr_t base, Body& b, const Registry::Copy& c, const Pos
         b.placed = true;
     } else if (speed > 0.35f) {
         if (abi::ElapsedMs(now, b.gaitMs) < 350ULL) return;
+        const abi::Vec3 me = localPed.IsValid() ? abi::GetEntityCoords(base, localPed) : at;
+        // Far from the player the game does not move what a script made, whatever its task says: it goes from step to step.
+        const bool still = abi::ElapsedMs(now, b.gaitMs) < 1000ULL && std::hypot(at.x - b.gaitX, at.y - b.gaitY) < 0.1f;
         b.gaitMs = now;
+        b.gaitX = at.x;
+        b.gaitY = at.y;
+        if (still && error > 0.6f && std::hypot(at.x - me.x, at.y - me.y) > 40.0f) {
+            abi::SetEntityCoordsNoOffset(base, b.handle, F(p.x), F(p.y), F(p.z));
+            abi::SetEntityHeading(base, b.handle, F(p.yaw));
+            return;
+        }
         // Half a second ahead: the task slows down when it reaches its target. Whoever falls behind walks faster until it is there.
         const float behind = (ex * F(p.vx) + ey * F(p.vy)) / speed;
         const float hurry = (std::min)(1.0f, (std::max)(0.0f, (behind - 0.6f) * 0.4f));

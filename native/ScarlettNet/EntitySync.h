@@ -427,6 +427,8 @@ private:
             return;
         }
         Body b;
+        // One of our copies can end up registered as the player's car. It is still not a car of the game.
+        b.created = made_.count(KeyOf(h)) != 0;
         Bind(a.permit.netId, b, h);
         b.placed = true;
         bodies_[a.permit.netId] = b;
@@ -461,12 +463,14 @@ private:
         for (auto it = orphans_.begin(); it != orphans_.end();) {
             NativeHandle h{};
             uint8_t state = 0;
-            if (abi::TaskSlots::Global().Turn(it->ptr) != it->turn) {
+            const bool reused = abi::TaskSlots::Global().Turn(it->ptr) != it->turn;
+            const bool done = !reused && abi::ReadCompletedPedTask(f.base, it->ptr, h, state);
+            // Recycled without an answer: what it made may still appear, and nobody else would look for it.
+            if (reused || (!done && state == 0 && f.now - it->since >= 450ULL)) {
                 lost_.push_back(Lost{*it, f.now, 0});
                 it = orphans_.erase(it);
                 continue;
             }
-            const bool done = abi::ReadCompletedPedTask(f.base, it->ptr, h, state);
             if (done && h.IsValid() && IdOf(h) == 0 && foreign_.count(KeyOf(h)) == 0 && h != f.vehicle && h != f.ped && abi::DoesEntityExist(f.base, h) &&
                 abi::GetEntityModel(f.base, h) == it->model)
                 leaving_.push_back(Leaving{h, it->kind, f.now});
@@ -572,6 +576,7 @@ private:
         b.replaced = replaced;
         b.created = true;
         b.createdMs = f.now;
+        made_.insert(KeyOf(h));
         Bind(c.netId, b, h);
         if (c.kind == Kind::Vehicle) {
             if (evict_ && c.origin != Origin::Ambient) evict_(f.base, c.model, F(c.pose.x), F(c.pose.y), F(c.pose.z), h);
@@ -620,6 +625,8 @@ private:
 
     /// Vehicles wait until whoever is inside has been moved out. Deleting them earlier would take that person too.
     void FinishLeaving(const Frame& f) {
+        for (auto it = made_.begin(); it != made_.end();)
+            it = byHandle_.count(*it) == 0 && !abi::DoesEntityExist(f.base, NativeHandle{it->first, it->second}) ? made_.erase(it) : std::next(it);
         // The car that the player was driving when the registry was switched off. It goes away once it is left behind.
         for (auto it = kept_.begin(); it != kept_.end();) {
             const bool gone = !abi::DoesEntityExist(f.base, *it);
@@ -1201,6 +1208,7 @@ private:
     std::map<uint32_t, uint32_t> rides_;  // pedestrian copy -> vehicle copy
     std::map<Key, ULONGLONG> waitUntil_, toClear_;
     std::vector<Leaving> leaving_;
+    std::set<Key> made_;     // what we created and still exists
     std::vector<Task> orphans_;
     std::vector<Lost> lost_;
     std::set<Key> foreign_;  // what other parts of the plugin take care of

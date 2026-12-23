@@ -62,27 +62,44 @@ struct Game {
         }
     }
     /// The owner drives along the x axis at 10 m/s.
-    void Drive(uint32_t id, double& x, double seconds) {
+    void Drive(uint32_t id, double& x, double seconds, double speed = 10) {
         for (double t = 0; t < seconds; t += 0.05) {
             Snapshot s;
-            x += 10 * 0.05;
-            s.netId = id; s.epoch = 1; s.sequence = ++sequence; s.pose.x = x; s.pose.vx = 10; s.health = 1000;
+            x += speed * 0.05;
+            s.netId = id; s.epoch = 1; s.sequence = ++sequence; s.pose.x = x; s.pose.vx = static_cast<float>(speed); s.health = 1000;
             s.sentMs = static_cast<uint16_t>(now);
             sync.OnMessage(static_cast<uint8_t>(Msg::Snapshot), Encode(s));
             Step(0.05);
         }
     }
     void Tell(Msg tag, detail::Writer& w) { sync.OnMessage(static_cast<uint8_t>(tag), w.b); }
-    void Rules() {
+    void Rules(uint8_t mode = 1, uint8_t generation = 1) {
         detail::Writer w;
-        const uint8_t vehiclesOnly[] = {0x01, 0x00, 0xA0, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00};
-        for (const uint8_t b : vehiclesOnly) w.U8(b);
+        const uint8_t rules[] = {mode, 0x00, 0xA0, 0x00, generation, 0x00, 0x00, 0x00, 0x00};
+        for (const uint8_t b : rules) w.U8(b);
         Tell(Msg::Rules, w);
     }
-    void Car(uint32_t id, double x, double y) {
+    /// Says yes to what the client has just asked to register.
+    bool Grant(uint32_t id) {
+        for (const auto& out : sync.TakeOutgoing()) {
+            if (out.tag != static_cast<uint8_t>(Msg::SpawnReq) || out.payload.size() < 4) continue;
+            detail::Writer w;
+            for (int i = 0; i < 4; ++i) w.U8(out.payload[static_cast<size_t>(i)]);
+            w.U32(id); w.U32(1); w.U8(0); w.U8(1); w.U8(2); w.U8(0);
+            Tell(Msg::SpawnPermit, w);
+            return true;
+        }
+        return false;
+    }
+    void Despawn(uint32_t id) {
         detail::Writer w;
-        w.U32(id); w.I32(0); w.U8(1); w.U8(1); w.U8(2); w.U8(0);
-        w.U64(kCar);
+        w.U32(id); w.U8(1); w.U8(0); w.U8(0); w.U8(0);
+        Tell(Msg::Despawn, w);
+    }
+    void Car(uint32_t id, double x, double y, Kind kind = Kind::Vehicle) {
+        detail::Writer w;
+        w.U32(id); w.I32(0); w.U8(1); w.U8(static_cast<uint8_t>(kind)); w.U8(2); w.U8(0);
+        w.U64(kind == Kind::Vehicle ? kCar : abi::kFakePeds[0]);
         w.Peer("other");
         w.U32(1);
         Pose p;
@@ -221,6 +238,71 @@ static void TestFarCopyIsCarried() {
     Check(first.IsValid() && g->Copy(kId) == first && g->world.created == 1 && worst < 3.0, "a far copy without physics follows its owner and is not made again");
 }
 
+/// Found with interop.ps1 too: far away the game does not move a pedestrian either, whatever its task says.
+static void TestFarPedestrian() {
+    auto g = std::make_unique<Game>();
+    g->world.physicsMeters = 60;
+    g->world.models[abi::kFakePeds[0]] = 0;
+    g->Rules(3);
+    g->Car(kId, 100, 0, Kind::Ped);
+    g->Step(2.0);
+    const NativeHandle first = g->Copy(kId);
+    double x = 100, worst = 0;
+    for (int i = 0; i < 200; ++i) {
+        g->Drive(kId, x, 0.05, 1.4);
+        const abi::Ent* ped = g->world.Get(first.lo);
+        if (ped != nullptr && i > 30) worst = (std::max)(worst, std::fabs(ped->x - x));
+    }
+    std::printf("     a pedestrian at 100 m, 10 s walking: %.2f m behind at worst\n", worst);
+    Check(first.IsValid() && g->Copy(kId) == first && worst < 2.0, "a far pedestrian keeps up with its owner");
+}
+
+/// Found with interop.ps1: a copy that the player went on driving was taken for one of the game's own cars.
+static void TestAdoptedCopyGoesAway() {
+    auto g = std::make_unique<Game>();
+    g->Rules();
+    g->Car(kId, 20, 0);
+    g->Step(2.0);
+    const NativeHandle car = g->Copy(kId);
+    g->world.Sit(g->world.player, car.lo, -1);
+    g->sync.TakeOutgoing();
+    g->Despawn(kId);
+    g->Step(0.3);
+    const bool granted = g->Grant(kId + 1);
+    g->Step(0.3);
+    Check(granted && g->Copy(kId + 1) == car && g->Cars() == 1, "the copy that we drive is registered again as ours");
+    g->world.Leave(g->world.player);
+    g->Rules(0, 2);
+    g->Step(4.0);
+    Check(g->Cars() == 0, "and it leaves with the registry: this game did not generate it");
+
+    auto own = std::make_unique<Game>();
+    const uint64_t parked = own->world.Add(true, kCar, 5, 0, 0);
+    own->Rules();
+    own->world.Sit(own->world.player, parked, -1);
+    own->Step(0.3);
+    const bool ours = own->Grant(kId);
+    own->Step(0.3);
+    own->world.Leave(own->world.player);
+    own->Rules(0, 2);
+    own->Step(4.0);
+    Check(ours && own->Cars() == 1, "a car of the game stays when the registry is switched off");
+}
+
+/// Also found with interop.ps1: the server takes the car away while the game is still making it, and the answer is missed.
+static void TestLateCarThatNobodyWants() {
+    auto g = std::make_unique<Game>();
+    g->Rules();
+    g->world.lateRate = 1.0;
+    g->Car(kId, 20, 0);
+    for (int i = 0; i < 40 && g->world.tasks.empty(); ++i) g->Step(0.02);
+    g->Despawn(kId);
+    g->Step(0.05);
+    const bool pending = g->world.created == 0 && !g->world.tasks.empty();
+    g->Step(6.0);
+    Check(pending && g->world.created == 1 && g->Cars() == 0, "a car that arrives late, when it is no longer wanted, goes away");
+}
+
 int main() {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     TestLateCar();
@@ -230,6 +312,9 @@ int main() {
     TestGrace();
     TestGetInWhileReplaced();
     TestFarCopyIsCarried();
+    TestFarPedestrian();
+    TestAdoptedCopyGoesAway();
+    TestLateCarThatNobodyWants();
     std::printf(g_failed == 0 ? "selfcheck_world: OK\n" : "selfcheck_world: %d FAILED\n", g_failed);
     return g_failed == 0 ? 0 : 1;
 }

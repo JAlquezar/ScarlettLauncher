@@ -234,6 +234,9 @@ void Enter(Player& p, uint64_t car) {
 
 }  // namespace
 
+/// This player acts as a client from before AES-GCM, among the new ones.
+constexpr int kOldClient = 2;
+
 int main(int argc, char** argv) {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     if (argc < 9) { std::printf("at least two players\n"); return 1; }
@@ -269,6 +272,7 @@ int main(int argc, char** argv) {
         ioctlsocket(p->sock, FIONBIO, &nonBlocking);
         const std::string mods = dir + "\\" + p->id;
         p->session.Configure(std::wstring(mods.begin(), mods.end()), endpoint, p->id, arg.substr(arg.find(':') + 1));
+        if (i - 7 == kOldClient) p->session.SetRequestedCaps(net::kCapsAllImplemented);
         all.push_back(std::move(p));
         links.push_back(good);
     }
@@ -374,6 +378,12 @@ int main(int argc, char** argv) {
                 cars_ok = cars_ok && p->Seat() != -1;
             }
             Expect(cars_ok, "every car that somebody drives is still registered");
+            const char* cipher = std::getenv("SCARLETT_CIPHER");
+            const bool aes = cipher != nullptr && std::strcmp(cipher, "aes") == 0;
+            bool agreed = true;
+            for (size_t i = 0; i < n; ++i)
+                agreed = agreed && all[i]->session.IsConnected() && all[i]->session.UsesAes() == (aes && i != static_cast<size_t>(kOldClient));
+            Expect(agreed, aes ? "the new clients use AES-GCM and the old one goes on with ChaCha20" : "everybody uses ChaCha20");
         }
 
         for (size_t i = 0; i < n; ++i) {
