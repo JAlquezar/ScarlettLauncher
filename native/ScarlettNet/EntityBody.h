@@ -65,6 +65,7 @@ struct Body {
     int dressTries = 0;
     uint32_t scenario = 0, seatedIn = 0;
     ULONGLONG gaitMs = 0, seatMs = 0, dressMs = 0;
+    ULONGLONG busyUntilMs = 0;    // it is fighting, and somebody else gives it orders
     float gaitX = 0, gaitY = 0;
 };
 
@@ -224,6 +225,14 @@ inline void WalkCopy(uintptr_t base, Body& b, const Registry::Copy& c, const Pos
         return;
     }
     b.fleeing = false;
+    if (now < b.busyUntilMs) {
+        const abi::Vec3 at = abi::GetEntityCoords(base, b.handle, false);
+        b.scenario = 0;
+        if (b.placed && std::sqrt((p.x - at.x) * (p.x - at.x) + (p.y - at.y) * (p.y - at.y) + (p.z - at.z) * (p.z - at.z)) < 4.0) return;
+        abi::SetEntityCoordsNoOffset(base, b.handle, F(p.x), F(p.y), F(p.z));
+        b.placed = true;
+        return;
+    }
     if (c.scenario != 0) {
         if (b.scenario != c.scenario) abi::TaskStartScenarioInPlace(base, b.handle, c.scenario);
         b.scenario = c.scenario;

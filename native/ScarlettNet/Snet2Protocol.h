@@ -4,6 +4,7 @@
 #pragma once
 
 #include "EntityWire.h"
+#include "LiveWire.h"
 #include "ScriptWire.h"
 #include "Snet2Crypto.h"
 
@@ -698,6 +699,7 @@ struct Snet2InboundResults {
     std::vector<std::string> textDatagrams;
     std::vector<Tlv> entityMessages;  // in order of arrival
     std::vector<Tlv> scriptMessages;  // likewise
+    std::vector<Tlv> liveMessages;    // likewise
     std::string warningLog;
     bool handshakeCompletedNow = false;
     bool tofuMismatch = false;
@@ -783,7 +785,7 @@ class Snet2ClientSession {
 public:
     static constexpr ULONGLONG kHandshakeTimeoutMs = 2500;
     static constexpr ULONGLONG kSilenceTimeoutMs = 12000;  // the server answers a ping every 2 s
-    static constexpr const char* kClientTag = "v2.31.0";
+    static constexpr const char* kClientTag = "v2.32.0";
 
     /// What this client announces. The development tools change it to act as an older one.
     static uint32_t SupportedCaps() { return kCapsAllImplemented | (crypto::AesGcm256::Available() ? kCapAesGcm : 0u); }
@@ -1155,6 +1157,7 @@ private:
             default:
                 if (ent::IsEntityTag(t.tag)) res.entityMessages.push_back(t);
                 else if (script::IsScriptTag(t.tag)) res.scriptMessages.push_back(t);
+                else if (live::IsLiveTag(t.tag)) res.liveMessages.push_back(t);
                 break;
         }
     }

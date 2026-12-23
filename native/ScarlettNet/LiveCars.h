@@ -1,0 +1,156 @@
+// SPDX-License-Identifier: Apache-2.0
+// The state of a vehicle that the poses and the damage do not carry: doors, indicators, dirt, roof, siren sound, fire, wreck.
+#pragma once
+
+#include "LiveBody.h"
+
+#include <map>
+
+namespace scarlett::live {
+
+struct CarView { uint32_t netId = 0; NativeHandle vehicle{}; bool mine = false; };
+
+class CarStates {
+public:
+    static constexpr uint64_t kLookMs = 300, kDoorsMs = 700;
+
+    void Sample(uintptr_t base, uint64_t now, const std::vector<CarView>& cars, bool night, std::vector<VehicleAct>& out) {
+        for (const CarView& v : cars) {
+            if (!v.mine || !v.vehicle.IsValid()) continue;
+            Car& c = cars_[v.netId];
+            c.seenMs = now;
+            if (now < c.lookMs) continue;
+            c.lookMs = now + kLookMs + v.netId % 50;
+            VehicleAct a = Read(base, v.vehicle, night);
+            a.netId = v.netId;
+            // A new owner tells everything: the server only keeps what the current one says.
+            const bool first = !c.told || !c.mine || c.vehicle != v.vehicle;
+            c.mine = true;
+            c.vehicle = v.vehicle;
+            if (!first && !Differs(a, c.act)) continue;
+            a.seq = c.act.seq + 1 == 0 ? 1 : c.act.seq + 1;
+            c.act = a;
+            c.told = true;
+            out.push_back(a);
+        }
+        for (auto it = cars_.begin(); it != cars_.end();) it = now - it->second.seenMs > 30000 ? cars_.erase(it) : std::next(it);
+    }
+
+    void Tell(const VehicleAct& a, uint64_t now) {
+        Car& c = cars_[a.netId];
+        c.seenMs = now;
+        c.act = a;
+        c.known = true;
+        c.told = false;
+    }
+
+    /// @param handsOff vehicle whose doors this player is using
+    /// @param blownNear whether an explosion was already shown there
+    template <class Blown> void Play(uintptr_t base, uint64_t now, const std::vector<CarView>& cars, NativeHandle handsOff, Blown blownNear, std::vector<NativeHandle>& wrecked) {
+        for (const CarView& v : cars) {
+            const auto it = cars_.find(v.netId);
+            if (it == cars_.end()) continue;
+            Car& c = it->second;
+            if (v.mine || !v.vehicle.IsValid() || !c.known) continue;
+            c.seenMs = now;
+            c.mine = false;
+            const bool first = c.vehicle != v.vehicle;
+            if (first) { c.vehicle = v.vehicle; c.shown = VehicleAct{}; c.shown.flags = 0; c.sinceMs = now; }
+            Apply(base, now, v.vehicle, c, first, v.vehicle == handsOff, blownNear, wrecked);
+        }
+    }
+
+    void Clear() { cars_.clear(); }
+    size_t Known() const { return cars_.size(); }
+
+private:
+    struct Car {
+        VehicleAct act, shown;
+        bool told = false, mine = false, known = false;
+        NativeHandle vehicle{};
+        uint64_t seenMs = 0, lookMs = 0, doorsMs = 0, sinceMs = 0, lightsMs = 0;
+    };
+
+    static uint8_t Share(float v, float whole) { return static_cast<uint8_t>((std::max)(0.0f, (std::min)(255.0f, v / whole * 255.0f + 0.5f))); }
+
+    static VehicleAct Read(uintptr_t base, NativeHandle h, bool night) {
+        VehicleAct a;
+        if (abi::IsEntityDead(base, h)) a.flags |= kCarWreck;
+        if (game::IsEntityOnFire(base, h)) a.flags |= kCarFire;
+        if (game::VehicleMark(base, h, game::kMarkLeft)) a.flags |= kCarLeft;
+        if (game::VehicleMark(base, h, game::kMarkRight)) a.flags |= kCarRight;
+        if (game::VehicleMark(base, h, game::kMarkHighBeam)) a.flags |= kCarHighBeam;
+        if (night && abi::GetIsVehicleEngineRunning(base, h)) a.flags |= kCarLights;
+        if (abi::IsVehicleSirenOn(base, h) && game::IsSirenAudioOn(base, h)) a.flags |= kCarSirenAudio;
+        const int32_t roof = game::GetRoofState(base, h);
+        if (roof == 1 || roof == 2) a.flags |= kCarRoofDown;
+        for (int i = 0; i < kDoors; ++i) a.doors[i] = Share(game::GetVehicleDoorAngle(base, h, i), 1.0f);
+        for (int i = 0; i < kWindows; ++i) if (!abi::IsVehicleWindowIntact(base, h, i)) a.windows = static_cast<uint16_t>(a.windows | 1u << i);
+        a.dirt = Share(game::GetVehicleDirt(base, h), 1.0f);
+        a.tank = Share(game::GetPetrolTankHealth(base, h), 1000.0f);
+        return a;
+    }
+
+    template <class Blown> static void Apply(uintptr_t base, uint64_t now, NativeHandle h, Car& c, bool first, bool handsOff, Blown blownNear, std::vector<NativeHandle>& wrecked) {
+        const VehicleAct& want = c.act;
+        VehicleAct& shown = c.shown;
+        const uint32_t changed = first ? ~0u : want.flags ^ shown.flags;
+        const auto on = [&](uint32_t f) { return (want.flags & f) != 0; };
+
+        if ((changed & kCarWreck) != 0) {
+            if (on(kCarWreck) && !abi::IsEntityDead(base, h)) {
+                const abi::Vec3 at = abi::GetEntityCoords(base, h, true);
+                abi::SetEntityInvincible(base, h, false);
+                wrecked.push_back(h);
+                game::ExplodeVehicle(base, h, blownNear(at, h) || first, NativeHandle{});
+            } else if (!on(kCarWreck) && !first) {
+                abi::SetVehicleFixed(base, h);
+            }
+        }
+        if (on(kCarWreck)) { shown = want; return; }
+        if ((changed & (kCarLeft | kCarRight)) != 0 && !(first && !on(kCarLeft | kCarRight))) {
+            abi::SetVehicleIndicatorLights(base, h, true, on(kCarLeft));
+            abi::SetVehicleIndicatorLights(base, h, false, on(kCarRight));
+        }
+        // The game lowers the lights of a car without a driver of its own, so they are given again now and then.
+        if (((changed & (kCarLights | kCarHighBeam)) != 0 && !(first && !on(kCarLights | kCarHighBeam))) || (on(kCarLights | kCarHighBeam) && now - c.lightsMs > 2000)) {
+            c.lightsMs = now;
+            abi::SetVehicleLights(base, h, on(kCarLights) || on(kCarHighBeam) ? 2 : 0);
+            abi::SetVehicleFullbeam(base, h, on(kCarHighBeam));
+        }
+        if ((changed & kCarSirenAudio) != 0) game::SetSirenMuted(base, h, !on(kCarSirenAudio));
+        if ((changed & kCarRoofDown) != 0 && !(first && !on(kCarRoofDown))) {
+            if (on(kCarRoofDown)) game::LowerRoof(base, h, first);
+            else game::RaiseRoof(base, h, first);
+        }
+        if ((changed & kCarFire) != 0) {
+            if (on(kCarFire)) game::StartEntityFire(base, h, 1.0f, -1, 0);
+            else if (!first) game::StopEntityFire(base, h, false, false);
+        }
+        if (first || std::abs(want.dirt - shown.dirt) > 12) game::SetVehicleDirt(base, h, want.dirt / 255.0f);
+        if ((first && want.tank != 255) || std::abs(want.tank - shown.tank) > 12) game::SetPetrolTankHealth(base, h, want.tank / 255.0f * 1000.0f);
+        for (int i = 0; i < kWindows; ++i) {
+            const uint16_t bit = static_cast<uint16_t>(1u << i);
+            if ((want.windows & bit) == 0 || (!first && (shown.windows & bit) != 0) || !abi::IsVehicleWindowIntact(base, h, i)) continue;
+            // In a car that was broken long ago the glass is simply not there.
+            if (now - c.sinceMs < 5000) game::RemoveVehicleWindow(base, h, i);
+            else abi::SmashVehicleWindow(base, h, i);
+        }
+        const uint8_t doors[kDoors] = {shown.doors[0], shown.doors[1], shown.doors[2], shown.doors[3], shown.doors[4], shown.doors[5]};
+        shown = want;
+        if (handsOff || (!first && now - c.doorsMs < kDoorsMs && std::memcmp(doors, want.doors, sizeof(doors)) == 0)) {
+            std::memcpy(shown.doors, doors, sizeof(doors));
+            return;
+        }
+        c.doorsMs = now;
+        for (int i = 0; i < kDoors; ++i) {
+            const bool open = want.doors[i] > 25, isOpen = game::GetVehicleDoorAngle(base, h, i) > 0.1f;
+            if (open && !isOpen) abi::SetVehicleDoorOpen(base, h, i, false, first);
+            else if (!open && isOpen) game::SetVehicleDoorShut(base, h, i, first);
+        }
+    }
+
+    std::map<uint32_t, Car> cars_;
+};
+
+}  // namespace scarlett::live

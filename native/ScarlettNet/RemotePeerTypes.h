@@ -3,6 +3,7 @@
 #pragma once
 
 #include "GameAbi.h"
+#include "LiveBody.h"
 #include "SessionRules.h"
 
 #include <cstdint>
@@ -48,6 +49,7 @@ struct PendingRemoteShot {
 };
 
 struct RemotePeer {
+    live::Hold hold = live::Hold::None;  // the full synchronization is moving this copy
     std::string id;
     std::string displayName;
     float targetX = 0.0f;

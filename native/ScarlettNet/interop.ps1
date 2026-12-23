@@ -1,4 +1,4 @@
-# Une el codigo real del plugin (SNET2 y EntitySync) con un servidor real, sobre un mundo inventado. No necesita el juego.
+# Une el codigo real del plugin (SNET2, EntitySync y LiveSync) con un servidor real, sobre un mundo inventado. No necesita el juego.
 # Necesita el repo ScarlettServer al lado de ScarlettLauncher y plugins\scarlett_script.dll. Tarda unos dos minutos.
 #   .\interop.ps1                                    los tres modos con perdida y retardo, y cambios de modo, cifrado, reparto y scripts en caliente
 #   .\interop.ps1 -Mode all -Players 4 -Loss 10 -Delay 100
@@ -15,8 +15,10 @@ $env:SCARLETT_PLUGINS = (Resolve-Path (Join-Path $root '..\..\plugins')).Path
 $out = Join-Path $env:TEMP ('scarlett_interop_' + [guid]::NewGuid().ToString('N').Substring(0, 8))
 New-Item -ItemType Directory -Path $out -Force | Out-Null
 try {
-    & cmd.exe /c "`"$vcvars`" >nul && cl.exe /nologo /O2 /EHsc /MT /W4 /std:c++17 /Fo`"$out\\`" /Fe`"$out\world.exe`" `"$root\interop_world.cpp`" ws2_32.lib bcrypt.lib winmm.lib winhttp.lib"
-    if ($LASTEXITCODE -ne 0) { throw "cl.exe exited with code $LASTEXITCODE" }
+    foreach ($name in 'world', 'live') {
+        & cmd.exe /c "`"$vcvars`" >nul && cl.exe /nologo /O2 /EHsc /MT /W4 /std:c++17 /Fo`"$out\\`" /Fe`"$out\$name.exe`" `"$root\interop_$name.cpp`" ws2_32.lib bcrypt.lib winmm.lib winhttp.lib"
+        if ($LASTEXITCODE -ne 0) { throw "cl.exe exited with code $LASTEXITCODE" }
+    }
     & dotnet build $server -c Release --nologo -v q -o "$out\host"
     if ($LASTEXITCODE -ne 0) { throw 'The server host did not build.' }
     Copy-Item (Join-Path $env:SCARLETT_PLUGINS 'scarlett_script.dll') "$out\host"
@@ -30,12 +32,19 @@ try {
                 @('vehicles', 4, 10, 100, 10, 6, '/cipher aes', '/netbatch on'),
                 @('all', 4, 10, 100, 10, 6, '/netbatch on', '@50 /cipher aes', '@60 /netbatch off', '@75 /netbatch on'),
                 @('vehicles', 4, 10, 100, 10, 6, '/clientscripts on', '/cipher aes', '/netbatch on'),
-                @('all', 4, 5, 60, 10, 6, '/clientscripts on', '@50 /clientscripts off', '@62 /clientscripts on')
+                @('all', 4, 5, 60, 10, 6, '/clientscripts on', '@50 /clientscripts off', '@62 /clientscripts on'),
+                @('all', 4, 10, 100, 10, 6, '/fullsync on', '/cipher aes', '/netbatch on', '@50 /fullsync off', '@62 /fullsync on'),
+                @('live', 3, 10, 100, 0, 0, '/fullsync on', '@34 /fullsync off', '@37 /fullsync on'),
+                @('live', 3, 3, 40, 0, 0, '/fullsync on', '/cipher aes', '/netbatch on', '@34 /fullsync off', '@37 /fullsync on')
     }
     $jobs = foreach ($r in $runs) {
         $dir = Join-Path $out ([guid]::NewGuid().ToString('N').Substring(0, 6))
         New-Item -ItemType Directory -Path $dir | Out-Null
-        $arguments = @("$out\host\InteropHost.dll", "$out\world.exe", $dir, $r[0], 'world') + $r[1..($r.Count - 1)]
+        # 'live' usa su propio programa y el registro completo.
+        $live = $r[0] -eq 'live'
+        $program = if ($live) { 'live.exe' } else { 'world.exe' }
+        $entities = if ($live) { 'all' } else { $r[0] }
+        $arguments = @("$out\host\InteropHost.dll", "$out\$program", $dir, $entities, 'world') + $r[1..($r.Count - 1)]
         $line = ($arguments | ForEach-Object { "`"$_`"" }) -join ' '
         $p = Start-Process dotnet -ArgumentList $line -NoNewWindow -PassThru -RedirectStandardOutput "$dir\out.txt" -RedirectStandardError "$dir\err.txt"
         $null = $p.Handle  # sin esto PowerShell 5.1 no conserva el codigo de salida

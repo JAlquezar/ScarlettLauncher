@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Checks natives.txt against the executable of the game and writes ScriptNatives.gen.h.
+"""Checks natives.txt and plugin.txt against the executable of the game and writes their headers for the plugin.
 
-  python natives.py --exe <game exe> [--names <json>] [--dump <json>]   check and write the header (needs capstone)
-  python natives.py --check                                            the header matches the table (CI)
+  python natives.py --exe <game exe> [--names <json>] [--dump <json>]   check and write the headers (needs capstone)
+  python natives.py --check                                            the headers match the tables (CI)
 
 What is checked for every function, with nothing taken on trust:
   - the hash is written inside the function itself: every handler of this game carries its own;
@@ -14,16 +14,19 @@ import argparse, bisect, collections, hashlib, json, os, re, struct, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 TABLE = os.path.join(HERE, "natives.txt")
-HEADER = os.path.normpath(os.path.join(HERE, "..", "..", "native", "ScarlettNet", "ScriptNatives.gen.h"))
+NATIVE = os.path.normpath(os.path.join(HERE, "..", "..", "native", "ScarlettNet"))
+HEADER = os.path.join(NATIVE, "ScriptNatives.gen.h")
+PLUGIN_TABLE = os.path.join(HERE, "plugin.txt")
+PLUGIN_HEADER = os.path.join(NATIVE, "PluginNatives.gen.h")
 BUILD = "1.0.2.1"
 STAMP = 1794606036  # PE timestamp of that build
 
-KINDS = "evrdfibhmpqEJFVOHI_x"
+KINDS = "evrdfibhmpqEJFVOHIP_x"
 RESULTS = "0evrdgfibhmn"
 Row = collections.namedtuple("Row", "group name hash args result line")
 
 
-def read_table(text):
+def read_table(text, file="natives.txt"):
     rows, group, seen = [], "", set()
     for n, raw in enumerate(text.splitlines(), 1):
         line = raw.strip()
@@ -34,15 +37,15 @@ def read_table(text):
             continue
         parts = [p.strip() for p in line.split("|")]
         if len(parts) != 4 or not re.fullmatch(r"\w+", parts[0]) or not re.fullmatch(r"0x[0-9A-F]{16}", parts[1]):
-            sys.exit(f"natives.txt:{n}: name | hash | arguments | result")
+            sys.exit(f"{file}:{n}: name | hash | arguments | result")
         name, args, result = parts[0], " ".join(parts[2].split()), parts[3]
         for a in args.split():
             if a[0] not in KINDS or not re.fullmatch(r".([=#](-?(0x)?[0-9A-F.]+)?)?", a) or (a[1:] == "#" and a[0] not in "FVOHI"):
-                sys.exit(f"natives.txt:{n}: argument {a}")
+                sys.exit(f"{file}:{n}: argument {a}")
         if result not in RESULTS or len(result) != 1:
-            sys.exit(f"natives.txt:{n}: result {result}")
+            sys.exit(f"{file}:{n}: result {result}")
         if name.lower() in seen:
-            sys.exit(f"natives.txt:{n}: {name} is twice")
+            sys.exit(f"{file}:{n}: {name} is twice")
         seen.add(name.lower())
         rows.append(Row(group, name, int(parts[1], 16), args, result, n))
     return rows
@@ -191,7 +194,7 @@ class Game:
 
 INT = {("int", 1), ("int", 4), ("cmp", 4), ("cmp", 1)}
 FITS = {"f": {("float", 4)}, "d": {("float", 4)}, "i": INT, "b": INT, "h": {("int", 4)}, "m": {("int", 8)}, "p": INT}
-FITS.update({k: {("int", 8)} for k in "EJFVOHI"})
+FITS.update({k: {("int", 8)} for k in "EJFVOHIP"})
 GIVES = {"e": {"pair"}, "v": {"pair"}, "r": {"pair"}, "f": {"float"}, "d": {"float"}, "g": {"float"}, "n": {"float"},
          "i": {"int32"}, "b": {"int32"}, "h": {"int32"}, "m": {"int64"}, "0": set()}
 
@@ -251,6 +254,54 @@ def write_header(rows, places):
         f.write("\n".join(out))
 
 
+CPP = {"e": ("abi::NativeHandle", "E"), "v": ("const abi::Vec3&", "V"), "f": ("float", "F"), "d": ("float", "F"), "i": ("int32_t", "I"),
+       "b": ("bool", "B"), "h": ("uint32_t", "H"), "m": ("uint64_t", "M"), "P": ("const void*", "P")}
+CPP_RESULT = {"0": ("void", ""), "e": ("abi::NativeHandle", ".E()"), "v": ("abi::Vec3", ".V()"), "f": ("float", ".F()"), "d": ("float", ".F()"),
+              "i": ("int32_t", ".I()"), "b": ("bool", ".B()"), "h": ("uint32_t", ".H()"), "m": ("uint64_t", ".M()")}
+
+
+def write_plugin_header(rows, places):
+    """One typed function for each row, so that the compiler sees a wrong argument."""
+    out = ["// SPDX-License-Identifier: Apache-2.0",
+           "// Written by tools/natives/natives.py. Do not edit: change plugin.txt and run it again.",
+           f"// Table {digest(rows)}", "#pragma once", "", "namespace scarlett::game {", "", "enum class Fn : uint16_t {"]
+    out += [f"    {r.name}," for r in rows]
+    out += ["};", "", f"/// {len(rows)} functions. Build {BUILD}.", "inline constexpr Row kRows[] = {"]
+    for r in rows:
+        rva, mark = places[r.name]
+        out.append(f'    {{"{r.name}", 0x{r.hash:016X}ull, 0x{rva:08X}u, {mark}}},  // {r.args} -> {r.result}')
+    out += ["};", ""]
+    for r in rows:
+        params, body, n = ["uintptr_t base"], [], 0
+        for a in r.args.split():
+            if a[0] == "x":
+                body.append("a.Skip();")
+                continue
+            if a[0] not in CPP or "=" in a:
+                sys.exit(f"plugin.txt:{r.line}: argument {a} has no C++ type")
+            kind, put = CPP[a[0]]
+            if "#" in a:
+                body.append(f"a.{put}({a[2:]});")
+                continue
+            n += 1
+            params.append(f"{kind} p{n}")
+            body.append(f"a.{put}(p{n});")
+        kind, take = CPP_RESULT[r.result]
+        call = f"Ask(base, Fn::{r.name}, a){take};"
+        out.append(f"inline {kind} {r.name}({', '.join(params)}) {{ Args a; {' '.join(body)} {'' if r.result == '0' else 'return '}{call} }}")
+    out += ["", "}  // namespace scarlett::game", ""]
+    with open(PLUGIN_HEADER, "w", encoding="utf-8", newline="\n") as f:
+        f.write("\n".join(out))
+
+
+def check_plugin_header(rows):
+    with open(PLUGIN_HEADER, encoding="utf-8") as f:
+        text = f.read()
+    lines = re.findall(r'^    \{"(\w+)", 0x([0-9A-F]{16})ull, 0x[0-9A-F]{8}u, \d+\},  // (.*) -> (.)$', text, re.M)
+    if f"// Table {digest(rows)}\n" not in text or lines != [(r.name, f"{r.hash:016X}", r.args, r.result) for r in rows]:
+        sys.exit("PluginNatives.gen.h does not match plugin.txt: run natives.py --exe")
+
+
 def check_names(rows, path):
     """The names come from public databases: which ones agree on each."""
     with open(path, encoding="utf-8") as f:
@@ -272,23 +323,27 @@ def main():
     a = p.parse_args()
     with open(TABLE, encoding="utf-8") as f:
         rows = read_table(f.read())
+    with open(PLUGIN_TABLE, encoding="utf-8") as f:
+        own = read_table(f.read(), "plugin.txt")
     if a.check:
         with open(HEADER, encoding="utf-8") as f:
             text = f.read()
         lines = re.findall(r'^    \{"(\w+)", 0x([0-9A-F]{16})ull, 0x[0-9A-F]{8}u, \d+, "([^"]*)", \'(.)\'\},$', text, re.M)
         if f"// Table {digest(rows)}\n" not in text or lines != [(r.name, f"{r.hash:016X}", r.args, r.result) for r in rows]:
             sys.exit("ScriptNatives.gen.h does not match natives.txt: run natives.py --exe")
-        print(f"natives: {len(rows)} functions, the header matches the table")
+        check_plugin_header(own)
+        print(f"natives: {len(rows)} functions for scripts and {len(own)} for the plugin, the headers match the tables")
         return
     if not a.exe:
         p.error("--exe or --check")
-    game, places, bad = Game(a.exe), {}, []
-    for r in rows:
-        got = check(game, r)
-        if isinstance(got, str):
-            bad.append(f"natives.txt:{r.line}: {r.name}: {got}")
-        else:
-            places[r.name] = got
+    game, places, own_places, bad = Game(a.exe), {}, {}, []
+    for file, table, put in (("natives.txt", rows, places), ("plugin.txt", own, own_places)):
+        for r in table:
+            got = check(game, r)
+            if isinstance(got, str):
+                bad.append(f"{file}:{r.line}: {r.name}: {got}")
+            else:
+                put[r.name] = got
     names = check_names(rows, a.names) if a.names else {}
     with open(a.plugin, encoding="utf-8") as f:
         used = {int(v, 16) for v in re.findall(r"0x([0-9A-Fa-f]{8})ULL", f.read())}
@@ -298,11 +353,12 @@ def main():
     if bad:
         sys.exit("\n".join(bad) + f"\n{len(bad)} of {len(rows)} wrong: nothing written")
     write_header(rows, places)
+    write_plugin_header(own, own_places)
     if a.dump:
         with open(a.dump, "w", encoding="utf-8") as f:
             json.dump([dict(r._asdict(), rva=places[r.name][0], game=names.get(r.name, ("", ""))[0], source=names.get(r.name, ("", ""))[1],
                             plugin=places[r.name][0] in used) for r in rows], f, indent=0)
-    print(f"natives: {len(rows)} functions checked against the executable, 0 wrong")
+    print(f"natives: {len(rows)} functions for scripts and {len(own)} for the plugin checked against the executable, 0 wrong")
 
 
 if __name__ == "__main__":

@@ -12,7 +12,7 @@ if (Test-Path $demo) { $env:SCARLETT_DEMO = (Resolve-Path $demo).Path } else { R
 $out = Join-Path $env:TEMP ('scarlett_selfcheck_' + [guid]::NewGuid().ToString('N').Substring(0, 8))
 New-Item -ItemType Directory -Path $out -Force | Out-Null
 try {
-    foreach ($name in 'selfcheck_sync', 'selfcheck_entities', 'selfcheck_world', 'selfcheck_wire', 'selfcheck_scripts') {
+    foreach ($name in 'selfcheck_sync', 'selfcheck_entities', 'selfcheck_world', 'selfcheck_wire', 'selfcheck_scripts', 'selfcheck_live') {
         & cmd.exe /c "`"$vcvars`" >nul && cl.exe /nologo /O2 /EHsc /MT /W4 /WX /std:c++17 /Fo`"$out\\`" /Fe`"$out\$name.exe`" `"$root\$name.cpp`""
         if ($LASTEXITCODE -ne 0) { throw "cl.exe exited with code $LASTEXITCODE" }
         & "$out\$name.exe"

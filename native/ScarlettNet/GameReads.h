@@ -1,0 +1,159 @@
+// SPDX-License-Identifier: Apache-2.0
+// Things of the game that no native tells: which objects are near and broken, the lights that a driver has on and the blow that
+// somebody is giving. They only read, except for the reference of an object. Every function of the game is recognized by its
+// first bytes before the first call. Build 1.0.2.1.
+#pragma once
+
+#include "GameCalls.h"
+
+namespace scarlett::game {
+
+struct ObjectSeen { abi::NativeHandle handle{}; uint64_t key = 0; float x = 0, y = 0, z = 0; bool broken = false; };
+
+constexpr uint32_t kMarkLeft = 0xE91D4563u, kMarkRight = 0xF9C8D7FCu, kMarkHighBeam = 0xE3A0BAC9u;
+
+#ifdef SCARLETT_FAKE_GAME
+
+inline int ObjectsNear(uintptr_t base, const abi::Vec3& c, float radius, bool onlyBroken, ObjectSeen* out, int max) {
+    int n = 0;
+    for (const auto& kv : abi::W(base).ents) {
+        const abi::Ent& e = kv.second;
+        if (!e.object || (onlyBroken && !e.broken) || n >= max) continue;
+        if (std::hypot(e.x - c.x, e.y - c.y) <= radius) out[n++] = ObjectSeen{abi::H(kv.first), kv.first, e.x, e.y, e.z, e.broken};
+    }
+    return n;
+}
+inline bool VehicleMark(uintptr_t base, abi::NativeHandle veh, uint32_t mark) { const abi::Ent* e = abi::E(base, veh); return e && e->marks.count(mark) != 0; }
+inline uint32_t MeleeAction(uintptr_t base, abi::NativeHandle ped) { const abi::Ent* e = abi::E(base, ped); return e ? e->blow : 0; }
+
+#else
+
+namespace detail {
+constexpr uintptr_t kObjectPool = 0x0ABBE7E0, kVehicleObject = 0x00D35050, kVehicleStore = 0x04E9DBE0, kStoreMark = 0x0006BD00,
+                    kPedTasks = 0x04DA10F0, kMeleeTask = 0x052F0240;
+
+/// 0 not looked at yet, 1 good, -1 another build or it failed once.
+struct Part { std::atomic<int> state{0}; };
+inline Part& Objects() { static Part p; return p; }
+inline Part& Marks() { static Part p; return p; }
+inline Part& Blows() { static Part p; return p; }
+
+inline bool Good(Part& p, bool (*check)(uintptr_t), uintptr_t base) {
+    int s = p.state.load(std::memory_order_relaxed);
+    if (s == 0) p.state.store(s = check(base) ? 1 : -1, std::memory_order_relaxed);
+    return s > 0;
+}
+
+inline bool CheckMarks(uintptr_t base) {
+    static constexpr uint8_t a[] = {0x56, 0x48, 0x83, 0xEC, 0x20, 0xE8, 0x76, 0x22, 0x70, 0xFF, 0x48, 0x85, 0xC0, 0x74, 0x1E, 0x48};
+    static constexpr uint8_t b[] = {0x89, 0xC8, 0x25, 0x00, 0x00, 0x3E, 0x00, 0x3D, 0x00, 0x00, 0x04, 0x00, 0x75, 0x3A, 0x81, 0xE1};
+    static constexpr uint8_t c[] = {0x56, 0x48, 0x83, 0xEC, 0x20, 0x48, 0x89, 0xCE, 0x89, 0xD1, 0xE8, 0xD1, 0x01, 0x00, 0x00, 0x83};
+    return abi::MatchesPrologue(base, kVehicleObject, a, sizeof(a)) && abi::MatchesPrologue(base, kVehicleStore, b, sizeof(b)) &&
+           abi::MatchesPrologue(base, kStoreMark, c, sizeof(c));
+}
+inline bool CheckBlows(uintptr_t base) {
+    static constexpr uint8_t a[] = {0x89, 0xC8, 0x25, 0x00, 0x00, 0x3E, 0x00, 0x3D, 0x00, 0x00, 0x06, 0x00, 0x75, 0x3A, 0x81, 0xE1};
+    static constexpr uint8_t b[] = {0xBA, 0x8B, 0x00, 0x00, 0x00, 0xE9, 0xF6, 0xE7, 0xC4, 0xFF};
+    static constexpr uint8_t c[] = {0x56, 0x48, 0x83, 0xEC, 0x20, 0xE8, 0x86, 0x8F, 0x1C, 0xFB, 0x48, 0x85, 0xC0, 0x74, 0x1E, 0x48};
+    return abi::MatchesPrologue(base, kPedTasks, a, sizeof(a)) && abi::MatchesPrologue(base, kMeleeTask, b, sizeof(b)) &&
+           abi::MatchesPrologue(base, abi::kRvaPedResolve, c, sizeof(c));
+}
+
+inline int ReadObjects(uintptr_t base, float cx, float cy, float cz, float radius, bool onlyBroken, ObjectSeen* out, int max) noexcept {
+    __try {
+        const uintptr_t pool = *reinterpret_cast<const uintptr_t*>(base + kObjectPool);
+        if (pool < 0x10000) return 0;
+        const uintptr_t items = *reinterpret_cast<const uintptr_t*>(pool);
+        const uint32_t size = *reinterpret_cast<const uint32_t*>(pool + 0x08), slots = *reinterpret_cast<const uint32_t*>(pool + 0x0C);
+        const uint32_t* used = *reinterpret_cast<const uint32_t* const*>(pool + 0x28);
+        const uint32_t mask = *reinterpret_cast<const uint32_t*>(pool + 0x30);
+        if (items < 0x10000 || reinterpret_cast<uintptr_t>(used) < 0x10000 || mask == 0 || size < 0x100 || size > 0x4000 || slots == 0 || slots > 32768) return -1;
+        auto lock = reinterpret_cast<void(__fastcall*)(void*)>(base + abi::kRvaScriptMutexLock);
+        auto unlock = reinterpret_cast<void(__fastcall*)(void*)>(base + abi::kRvaScriptMutexUnlock);
+        auto refer = reinterpret_cast<void(__fastcall*)(uintptr_t, abi::NativeHandle*, int32_t)>(base + abi::kRvaCreatePedHandle);
+        void* gate = reinterpret_cast<void*>(base + abi::kRvaScriptEntityMutex);
+        int n = 0;
+        lock(gate);
+        __try {
+            for (uint32_t i = 0; i < slots && n < max; ++i) {
+                if ((used[i] & mask) != mask) continue;
+                const uintptr_t e = items + static_cast<uintptr_t>(i) * size;
+                if (*reinterpret_cast<const uint8_t*>(e + 0x30) != 4) continue;
+                const bool broken = (*reinterpret_cast<const uint32_t*>(e + 0xB0) & 2u) != 0;
+                if (onlyBroken && !broken) continue;
+                const float* at = reinterpret_cast<const float*>(e + 0x70);
+                const float dx = at[0] - cx, dy = at[1] - cy, dz = at[2] - cz;
+                if (!(dx * dx + dy * dy + dz * dz <= radius * radius)) continue;
+                // A reference only for the few that are going to be used.
+                alignas(16) abi::NativeHandle h{};
+                refer(e, &h, 2);
+                if (!h.IsValid()) continue;
+                out[n].handle = h;
+                out[n].key = static_cast<uint64_t>(e) ^ (static_cast<uint64_t>(used[i]) << 48);
+                out[n].x = at[0]; out[n].y = at[1]; out[n].z = at[2];
+                out[n].broken = broken;
+                ++n;
+            }
+        } __finally { unlock(gate); }
+        return n;
+    } __except (EXCEPTION_EXECUTE_HANDLER) { return -1; }
+}
+
+inline int ReadMark(uintptr_t base, abi::NativeHandle veh, uint32_t mark) noexcept {
+    alignas(16) abi::NativeHandle h = veh;
+    __try {
+        const uintptr_t v = reinterpret_cast<uintptr_t(__fastcall*)(const abi::NativeHandle*)>(base + kVehicleObject)(&h);
+        if (v == 0) return 0;
+        const uintptr_t store = reinterpret_cast<uintptr_t(__fastcall*)(uint32_t)>(base + kVehicleStore)(*reinterpret_cast<const uint32_t*>(v + 0x9C));
+        return store != 0 && reinterpret_cast<bool(__fastcall*)(uintptr_t, uint32_t)>(base + kStoreMark)(store, mark) ? 1 : 0;
+    } __except (EXCEPTION_EXECUTE_HANDLER) { return -1; }
+}
+
+/// The path that IS_PED_PERFORMING_MELEE_ACTION follows, up to the number of the blow.
+inline int ReadBlow(uintptr_t base, abi::NativeHandle ped, uint32_t* out) noexcept {
+    alignas(16) abi::NativeHandle h = ped;
+    __try {
+        const uintptr_t p = reinterpret_cast<uintptr_t(__fastcall*)(const abi::NativeHandle*)>(base + abi::kRvaPedResolve)(&h);
+        if (p == 0) return 0;
+        const uintptr_t tasks = reinterpret_cast<uintptr_t(__fastcall*)(uint32_t)>(base + kPedTasks)(*reinterpret_cast<const uint32_t*>(p + 0x9C));
+        const uintptr_t manager = tasks != 0 ? *reinterpret_cast<const uintptr_t*>(tasks + 0x650) : 0;
+        const uintptr_t task = manager != 0 ? reinterpret_cast<uintptr_t(__fastcall*)(uintptr_t)>(base + kMeleeTask)(manager) : 0;
+        const uintptr_t action = task != 0 ? *reinterpret_cast<const uintptr_t*>(task + 0x128) : 0;
+        if (action != 0) *out = *reinterpret_cast<const uint32_t*>(action + 0x10);
+        return 0;
+    } __except (EXCEPTION_EXECUTE_HANDLER) { return -1; }
+}
+}  // namespace detail
+
+inline int ObjectsNear(uintptr_t base, const abi::Vec3& c, float radius, bool onlyBroken, ObjectSeen* out, int max) {
+    if (!detail::Good(detail::Objects(), &abi::VerifySpatialEnumPrologues, base)) return 0;
+    const int n = detail::ReadObjects(base, c.x, c.y, c.z, radius, onlyBroken, out, max);
+    if (n < 0) detail::Objects().state.store(-1);
+    return n < 0 ? 0 : n;
+}
+inline bool VehicleMark(uintptr_t base, abi::NativeHandle veh, uint32_t mark) {
+    if (!veh.IsValid() || !detail::Good(detail::Marks(), &detail::CheckMarks, base)) return false;
+    const int r = detail::ReadMark(base, veh, mark);
+    if (r < 0) detail::Marks().state.store(-1);
+    return r > 0;
+}
+inline uint32_t MeleeAction(uintptr_t base, abi::NativeHandle ped) {
+    uint32_t blow = 0;
+    if (!ped.IsValid() || !detail::Good(detail::Blows(), &detail::CheckBlows, base)) return 0;
+    if (detail::ReadBlow(base, ped, &blow) < 0) detail::Blows().state.store(-1);
+    return blow;
+}
+/// For the log: which of the three is not available, once.
+inline const char* TakeMissing() {
+    static bool told[3]{};
+    const std::pair<const char*, detail::Part*> all[] = {{"broken objects", &detail::Objects()}, {"lights", &detail::Marks()}, {"blows", &detail::Blows()}};
+    for (int i = 0; i < 3; ++i) if (all[i].second->state.load() < 0 && !told[i]) { told[i] = true; return all[i].first; }
+    return nullptr;
+}
+
+#endif
+#ifdef SCARLETT_FAKE_GAME
+inline const char* TakeMissing() { return nullptr; }
+#endif
+
+}  // namespace scarlett::game

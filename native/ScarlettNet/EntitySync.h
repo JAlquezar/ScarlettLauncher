@@ -4,6 +4,7 @@
 #pragma once
 
 #include "EntityBody.h"
+#include "GameCalls.h"
 
 #include <atomic>
 #include <functional>
@@ -94,14 +95,15 @@ public:
         return id == 0 && refusedCar_ == h ? previousSystem : id;
     }
 
-    struct Known { uint32_t netId = 0; NativeHandle handle{}; bool mine = false; Kind kind = Kind::Vehicle; Origin origin = Origin::Player; };
+    struct Known { uint32_t netId = 0; NativeHandle handle{}; bool mine = false; Kind kind = Kind::Vehicle; Origin origin = Origin::Player; Pose pose; bool alive = true; };
     /// Everything registered. The handle is empty while this game has not created it.
     std::vector<Known> List() const {
         std::lock_guard<std::mutex> lock(mu_);
         std::vector<Known> out;
         for (const auto& kv : rules_.Copies()) {
             const auto it = bodies_.find(kv.first);
-            out.push_back(Known{kv.first, it == bodies_.end() ? NativeHandle{} : it->second.handle, rules_.Mine(kv.second), kv.second.kind, kv.second.origin});
+            out.push_back(Known{kv.first, it == bodies_.end() ? NativeHandle{} : it->second.handle, rules_.Mine(kv.second), kv.second.kind, kv.second.origin,
+                kv.second.pose, kv.second.health > 0 && (kv.second.stateFlags & kFlagDead) == 0});
         }
         return out;
     }
@@ -123,6 +125,22 @@ public:
         for (const auto& kv : byHandle_) out.push_back(NativeHandle{kv.first.first, kv.first.second});
         for (const Leaving& l : leaving_) out.push_back(l.handle);
         for (NativeHandle h : kept_) out.push_back(h);
+    }
+
+    /// These copies are fighting: for a moment they get no walking orders.
+    void KeepOff(const std::vector<uint32_t>& ids, ULONGLONG ms) {
+        std::lock_guard<std::mutex> lock(mu_);
+        const ULONGLONG until = Clock() + ms;
+        for (uint32_t id : ids) { const auto it = bodies_.find(id); if (it != bodies_.end()) it->second.busyUntilMs = until; }
+    }
+
+    /// Somebody is after this player: whoever chases is registered here, also in the cells of others.
+    void SetPursuit(bool on) { pursuit_.store(on, std::memory_order_relaxed); }
+
+    /// Gives the copy of a player, so that a character of ours knows who hurt it and answers.
+    void SetAttackers(std::function<NativeHandle(const std::string&)> find) {
+        std::lock_guard<std::mutex> lock(mu_);
+        attackers_ = std::move(find);
     }
 
     void SetDriving(const Driving& d) {
@@ -251,6 +269,11 @@ public:
     void SetSelf(const std::string& id) {
         std::lock_guard<std::mutex> lock(mu_);
         if (rules_.Self() != id) rules_.SetSelf(id);
+    }
+
+    std::string Self() const {
+        std::lock_guard<std::mutex> lock(mu_);
+        return rules_.Self();
     }
 
     /// The player left the server: nothing of the others stays in the world.
@@ -1047,7 +1070,7 @@ private:
             ++hitsTaken_;
             switch (d.kind) {
                 case DamageKind::Health:
-                    if (c->kind == Kind::Ped) abi::ApplyDamageToPed(f.base, h, d.amount, NativeHandle{}, d.weapon);
+                    if (c->kind == Kind::Ped) abi::ApplyDamageToPed(f.base, h, d.amount, attackers_ ? attackers_(d.attacker) : NativeHandle{}, d.weapon);
                     else abi::SetEntityHealth(f.base, h, (std::max)(0, abi::GetEntityHealth(f.base, h) - d.amount));
                     break;
                 case DamageKind::Body: abi::SetVehicleBodyHealth(f.base, h, abi::GetVehicleBodyHealth(f.base, h) - d.amount); break;
@@ -1097,9 +1120,10 @@ private:
             seen.busy = PlayerInside(f, s.h, skip) || abi::IsEntityAMissionEntity(f.base, s.h) || (trailer && !HandlesPeds());
             seen.ownCell = rules_.OwnsCellAt(at.x, at.y);
             seen.meters = s.meters;
-            const LocalUse use = DecideLocal(rules_.ShareAmbient(), seen, kRegisterMeters, kRemoveMeters);
-            if (use == LocalUse::Register && asks > 0 && vehicles < kMaxOwnTraffic && !abi::IsEntityDead(f.base, s.h)) {
-                if (Ask(f, s.h, Kind::Vehicle, Origin::Ambient, trailer ? kSpawnTrailer : static_cast<uint16_t>(0))) { ++vehicles; --asks; }
+            const bool chase = !seen.busy && !trailer && rules_.ShareAmbient() && ChasesIn(f, s.h);
+            const LocalUse use = chase ? LocalUse::Register : DecideLocal(rules_.ShareAmbient(), seen, kRegisterMeters, kRemoveMeters);
+            if (use == LocalUse::Register && asks > 0 && (chase || vehicles < kMaxOwnTraffic) && !abi::IsEntityDead(f.base, s.h)) {
+                if (Ask(f, s.h, Kind::Vehicle, Origin::Ambient, chase ? kSpawnPursuit : trailer ? kSpawnTrailer : static_cast<uint16_t>(0))) { vehicles += chase ? 0u : 1u; --asks; }
             } else if (use == LocalUse::Remove) {
                 stillThere.insert(KeyOf(s.h));
                 MakeRoom(f, s, Kind::Vehicle, at);
@@ -1114,9 +1138,10 @@ private:
                 seen.busy = abi::IsEntityAMissionEntity(f.base, s.h) || !SharedPedModel(f, s.h);
                 seen.ownCell = rules_.OwnsCellAt(at.x, at.y);
                 seen.meters = s.meters;
-                const LocalUse use = DecideLocal(rules_.ShareAmbient(), seen, kRegisterPedMeters, kRegisterPedMeters);
-                if (use == LocalUse::Register && asks > 0 && peds < kMaxOwnPeds && !abi::IsPedDeadOrDying(f.base, s.h)) {
-                    if (Ask(f, s.h, Kind::Ped, Origin::Ambient, 0)) { ++peds; --asks; }
+                const bool chase = !seen.busy && rules_.ShareAmbient() && Chases(f, s.h);
+                const LocalUse use = chase ? LocalUse::Register : DecideLocal(rules_.ShareAmbient(), seen, kRegisterPedMeters, kRegisterPedMeters);
+                if (use == LocalUse::Register && asks > 0 && (chase || peds < kMaxOwnPeds) && !abi::IsPedDeadOrDying(f.base, s.h)) {
+                    if (Ask(f, s.h, Kind::Ped, Origin::Ambient, chase ? kSpawnPursuit : static_cast<uint16_t>(0))) { peds += chase ? 0u : 1u; --asks; }
                 } else if (use == LocalUse::Remove) {
                     stillThere.insert(KeyOf(s.h));
                     MakeRoom(f, s, Kind::Ped, at);
@@ -1154,13 +1179,27 @@ private:
         return false;
     }
 
+    bool Chases(const Frame& f, NativeHandle ped) const {
+        return pursuit_.load(std::memory_order_relaxed) && !abi::IsPedDeadOrDying(f.base, ped) &&
+            (abi::GetPedRelationshipGroupHash(f.base, ped) == abi::JoaatLower("COP") || game::IsPedInCombat(f.base, ped, f.ped));
+    }
+    bool ChasesIn(const Frame& f, NativeHandle veh) const {
+        for (int32_t s = -1; s <= 3; ++s) {
+            const NativeHandle who = abi::GetPedInVehicleSeat(f.base, veh, s);
+            if (who.IsValid() && who != f.ped && Chases(f, who)) return true;
+        }
+        return false;
+    }
+
     int RegisterOccupants(const Frame& f, NativeHandle veh, const std::set<Key>& skip, size_t& peds, int left) {
         int used = 0;
-        for (int32_t s = -1; s <= 3 && used < left && peds < kMaxOwnPeds; ++s) {
+        for (int32_t s = -1; s <= 3 && used < left; ++s) {
             const NativeHandle who = abi::GetPedInVehicleSeat(f.base, veh, s);
             if (!who.IsValid() || who == f.ped || IdOf(who) != 0 || skip.count(KeyOf(who)) != 0 || abi::IsPedAPlayer(f.base, who) ||
                 !SharedPedModel(f, who)) continue;
-            if (Ask(f, who, Kind::Ped, Origin::Ambient, kSpawnSeated)) { ++used; ++peds; }
+            const bool chase = Chases(f, who);
+            if (!chase && peds >= kMaxOwnPeds) continue;
+            if (Ask(f, who, Kind::Ped, Origin::Ambient, chase ? kSpawnSeated | kSpawnPursuit : kSpawnSeated)) { ++used; peds += chase ? 0u : 1u; }
         }
         return used;
     }
@@ -1205,7 +1244,8 @@ private:
     std::vector<In> inbox_;
     std::vector<Registry::Out> outbox_;
     std::atomic<Mode> mode_{Mode::Off};
-    std::atomic<bool> othersCell_{false}, busy_{false}, wants_{false};
+    std::atomic<bool> othersCell_{false}, busy_{false}, wants_{false}, pursuit_{false};
+    std::function<NativeHandle(const std::string&)> attackers_;
 
     Registry rules_;
     std::map<uint32_t, Body> bodies_;

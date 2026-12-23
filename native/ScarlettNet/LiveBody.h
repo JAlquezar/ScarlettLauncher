@@ -1,0 +1,406 @@
+// SPDX-License-Identifier: Apache-2.0
+// Makes the copy of a player do what its player does: jump, climb, fall, swim, take cover, hit, reload, shoot from a car.
+// While one of those movements lasts, nothing else may move the copy: Step says so.
+#pragma once
+
+#include "GameReads.h"
+#include "LiveRules.h"
+
+#include <algorithm>
+
+namespace scarlett::live {
+
+using abi::NativeHandle;
+
+/// What this game knows of another player.
+struct PeerView {
+    std::string id;
+    NativeHandle ped{}, vehicle{};
+    bool alive = false, aiming = false, shooting = false;
+    int seat = -1;                      // 0 is the driver
+    uint32_t weapon = 0;
+    double x = 0, y = 0, z = 0, heading = 0, vx = 0, vy = 0, vz = 0;
+    double Speed() const { return std::sqrt(vx * vx + vy * vy); }
+};
+
+/// Nothing, everything, or the tasks only (the weapon may change).
+enum class Hold : uint8_t { None = 0, Body = 1, Tasks = 2 };
+
+constexpr uint32_t kUnarmed = 0xA2719263u, kAnyPattern = 0x5D60E4E0u;
+inline bool Armed(uint32_t weapon) { return weapon != 0 && weapon != kUnarmed && weapon != 0x5595784Fu; }
+
+inline abi::Vec3 At(double x, double y, double z) { return abi::Vec3{static_cast<float>(x), static_cast<float>(y), static_cast<float>(z), 0.0f}; }
+inline double Apart(const abi::Vec3& a, double x, double y, double z) { return std::sqrt((a.x - x) * (a.x - x) + (a.y - y) * (a.y - y) + (a.z - z) * (a.z - z)); }
+
+/// One blow. The fight task makes the copy give exactly the blow that its player gave, and ends as soon as it has begun.
+class Blow {
+public:
+    static constexpr uint64_t kGiveUpMs = 900, kLongestMs = 2500;
+
+    void Start(uint32_t action, uint64_t now) { action_ = action; since_ = now; orderMs_ = 0; begun_ = false; }
+    void Stop() { action_ = 0; }
+    bool On() const { return action_ != 0; }
+    bool Begun() const { return begun_; }
+
+    void Step(uintptr_t base, NativeHandle copy, NativeHandle target, uint64_t now) {
+        if (action_ == 0) return;
+        const bool giving = game::IsPedPerformingMelee(base, copy, 0, action_);
+        if (begun_ ? !giving || now - since_ > kLongestMs : now - since_ > kGiveUpMs) {
+            if (!begun_) abi::ClearPedTasks(base, copy, false);
+            action_ = 0;
+            return;
+        }
+        if (begun_) return;
+        if (giving) {
+            begun_ = true;
+            abi::ClearPedTasks(base, copy, false);  // the blow goes on by itself, and no second one follows
+            return;
+        }
+        if (!target.IsValid()) { action_ = 0; return; }
+        game::SetPedMeleeAction(base, copy, action_);
+        if (orderMs_ == 0) { orderMs_ = now; game::TaskCombatPed(base, copy, target, 0, 0, 0, 0); }
+    }
+
+private:
+    uint32_t action_ = 0;
+    uint64_t since_ = 0, orderMs_ = 0;
+    bool begun_ = false;
+};
+
+/// Shoots or aims from the seat towards a point.
+class SeatGun {
+public:
+    void Step(uintptr_t base, NativeHandle ped, bool on, double x, double y, double z, uint64_t now) {
+        if (!on) { Stop(base, ped); return; }
+        const double moved = std::sqrt((x - x_) * (x - x_) + (y - y_) * (y - y_) + (z - z_) * (z - z_));
+        if (on_ && now - ms_ < 4000 && (moved < 3.0 || now - ms_ < 150)) return;
+        game::TaskDriveBy(base, ped, NativeHandle{}, NativeHandle{}, At(x, y, z), 300.0f, 0, false, 0);
+        on_ = true;
+        ms_ = now;
+        x_ = x; y_ = y; z_ = z;
+    }
+    void Stop(uintptr_t base, NativeHandle ped) { if (on_) abi::ClearPedTasks(base, ped, false); on_ = false; }
+    void Forget() { on_ = false; }
+
+private:
+    bool on_ = false;
+    uint64_t ms_ = 0;
+    double x_ = 0, y_ = 0, z_ = 0;
+};
+
+class BodyActor {
+public:
+    static constexpr uint64_t kSilenceMs = 5000;
+
+    void Tell(const PlayerAct& a, uint64_t now) {
+        const bool first = !known_ || now - news_.At() > 10000;
+        if (!news_.Accept(a.seq, now)) return;
+        jumps_ += countJumps_.Take(a.jumps, first);
+        climbs_ += countClimbs_.Take(a.climbs, first);
+        reloads_ += countReloads_.Take(a.reloads, first);
+        strikes_ += countStrikes_.Take(a.strikes, first);
+        act_ = a;
+        known_ = true;
+    }
+    const PlayerAct& Act() const { return act_; }
+    Move Doing() const { return doing_; }
+
+    /// @param target who receives the blow, if this game has it.
+    Hold Step(uintptr_t base, uint64_t now, const PeerView& p, NativeHandle target, const abi::Vec3& me) {
+        if (p.ped != body_) Forget(p.ped);
+        if (!p.ped.IsValid()) return Hold::None;
+        if (!p.alive || !known_ || now - news_.At() > kSilenceMs) {
+            Finish(base, now, p);
+            jumps_ = climbs_ = reloads_ = strikes_ = 0;
+            return Hold::None;
+        }
+        const abi::Vec3 at = abi::GetEntityCoords(base, p.ped, true);
+        if (p.seat >= 0) return Seated(base, now, p);
+        gun_.Forget();
+        StopHorn(base);
+        Look(base, p, at, me);
+        if (strikes_ > 0) {
+            strikes_ = 0;
+            if (target.IsValid() && doing_ == Move::Normal) blow_.Start(act_.strike, now);
+        }
+        if (blow_.On()) {
+            blow_.Step(base, p.ped, target, now);
+            return blow_.On() ? Hold::Body : Hold::None;
+        }
+        Choose(base, now, p);
+        // Behind cover it also reloads, and goes back to it. In the other movements a reload is not seen, nor kept for later.
+        if (doing_ == Move::Cover && Reload(base, now, p)) { step_ = 0; return Hold::Tasks; }
+        if (doing_ != Move::Normal) {
+            reloads_ = 0;
+            Run(base, now, p, at);
+            if (doing_ == Move::Cover && (p.aiming || p.shooting)) { step_ = 0; return Hold::None; }
+            if (doing_ != Move::Normal) return doing_ == Move::Cover ? Hold::Tasks : Hold::Body;
+        }
+        if (Scenario(base, p)) return Hold::Body;
+        Crouch(base, p);
+        return Reload(base, now, p) ? Hold::Tasks : Hold::None;
+    }
+
+private:
+    static bool Lasts(Move m) { return m == Move::Ladder || m == Move::Fall || m == Move::Ragdoll || m == Move::Dive || m == Move::FreeFall || m == Move::Parachute || m == Move::Cover; }
+
+    void Forget(NativeHandle body) {
+        body_ = body;
+        doing_ = Move::Normal;
+        crouched_ = false;
+        scenario_ = 0;
+        reloadMs_ = 0;
+        blow_.Stop();
+        gun_.Forget();
+        horn_ = NativeHandle{};
+        looks_ = false;
+    }
+
+    void Choose(uintptr_t base, uint64_t now, const PeerView& p) {
+        const Move want = act_.move;
+        if (climbs_ > 0) {
+            climbs_ = 0;
+            if (want == Move::Climb || want == Move::Ladder) { Finish(base, now, p); Begin(want, now); return; }
+        }
+        if (jumps_ > 0) {
+            jumps_ = 0;
+            if (doing_ == Move::Normal || doing_ == Move::Cover) { Finish(base, now, p); Begin(Move::Jump, now); return; }
+        }
+        if (Lasts(want) && doing_ != want) {
+            // A jump that ends in a fall is still the same movement of the body.
+            if (want == Move::Fall && (doing_ == Move::Jump || doing_ == Move::Climb)) return;
+            Finish(base, now, p);
+            Begin(want, now);
+        } else if (Lasts(doing_) && doing_ != want) {
+            Finish(base, now, p);
+        }
+    }
+
+    void Begin(Move m, uint64_t now) { doing_ = m; since_ = now; step_ = 0; stepMs_ = now; left_ = false; }
+
+    void Place(uintptr_t base, const PeerView& p, double x, double y, double z, double heading) {
+        abi::SetEntityVelocity(base, p.ped, 0.0f, 0.0f, 0.0f);
+        abi::SetEntityCoordsNoOffset(base, p.ped, static_cast<float>(x), static_cast<float>(y), static_cast<float>(z));
+        abi::SetEntityHeading(base, p.ped, static_cast<float>(heading));
+    }
+
+    /// Goes with its player by speed. Only a big difference is corrected by placing it.
+    void Follow(uintptr_t base, const PeerView& p, const abi::Vec3& at, double pull, double placeMeters, bool vertical) {
+        const double ex = p.x - at.x, ey = p.y - at.y, ez = p.z - at.z;
+        if (std::sqrt(ex * ex + ey * ey + ez * ez) > placeMeters) {
+            abi::SetEntityCoordsNoOffset(base, p.ped, static_cast<float>(p.x), static_cast<float>(p.y), static_cast<float>(p.z));
+            abi::SetEntityVelocity(base, p.ped, static_cast<float>(p.vx), static_cast<float>(p.vy), static_cast<float>(p.vz));
+            return;
+        }
+        const auto limit = [](double v) { return static_cast<float>((std::max)(-60.0, (std::min)(60.0, v))); };
+        const float vz = vertical ? limit(p.vz + ez * pull) : abi::GetEntityVelocity(base, p.ped).z;
+        abi::SetEntityVelocity(base, p.ped, limit(p.vx + ex * pull), limit(p.vy + ey * pull), vz);
+    }
+
+    void Run(uintptr_t base, uint64_t now, const PeerView& p, const abi::Vec3& at) {
+        const double aside = std::hypot(p.x - at.x, p.y - at.y), away = Apart(at, p.x, p.y, p.z);
+        switch (doing_) {
+            case Move::Jump:
+                if (step_ == 0) {
+                    stands_ = p.Speed() < 1.2;
+                    // From rest the jump task does nothing: it needs a body that is already walking and a point in front.
+                    if (stands_) { game::ForcePedMotionState(base, p.ped, kWalking, 0, false); step_ = 1; }
+                    else { game::TaskJump(base, p.ped); step_ = 2; }
+                    stepMs_ = now;
+                    return;
+                }
+                if (step_ == 1) {
+                    game::TaskJumpTo(base, p.ped, At(at.x - std::sin(p.heading) * 0.05, at.y + std::cos(p.heading) * 0.05, at.z), NativeHandle{});
+                    step_ = 2;
+                    stepMs_ = now;
+                    return;
+                }
+                if (game::IsEntityInAir(base, p.ped)) { left_ = true; if (aside > 1.0) Follow(base, p, at, 1.5, 6.0, false); }
+                else if (left_ || now - stepMs_ > 500) Finish(base, now, p);
+                if (now - since_ > 3000) Finish(base, now, p);
+                return;
+            case Move::Climb:
+                if (step_ == 0) {
+                    Place(base, p, act_.x, act_.y, act_.z, act_.heading);
+                    game::TaskStandStill(base, p.ped, 100);
+                    step_ = 1;
+                    stepMs_ = now;
+                } else if (step_ == 1) {
+                    if (now - stepMs_ < 40) return;
+                    game::TaskClimb(base, p.ped);
+                    step_ = 2;
+                    stepMs_ = now;
+                } else {
+                    const bool own = game::IsPedClimbing(base, p.ped) || game::IsPedVaulting(base, p.ped);
+                    if ((now - stepMs_ > 250 && !own && act_.move != Move::Climb) || now - since_ > 4500) Finish(base, now, p);
+                }
+                return;
+            case Move::Ladder:
+                if (step_ == 0 || (away > 1.2 && now - stepMs_ > 700)) {
+                    if (step_ == 0) Place(base, p, act_.x, act_.y, act_.z, act_.heading);
+                    else Place(base, p, p.x, p.y, p.z, p.heading);
+                    abi::ClearPedTasks(base, p.ped, false);
+                    game::TaskClimbLadder(base, p.ped, 1.0f, false, false, 1.0f, false, At(p.x, p.y, p.z));
+                    step_ = 1;
+                    stepMs_ = now;
+                }
+                return;
+            case Move::Fall:
+                if (away > 3.0 || aside > 1.0) Follow(base, p, at, 1.0, 3.0, false);
+                return;
+            case Move::Ragdoll:
+                if (step_ == 0) {
+                    abi::SetPedCanRagdoll(base, p.ped, true);
+                    game::TaskKnockedOut(base, p.ped, -1, true);
+                    step_ = 1;
+                }
+                if (away > 0.4) Follow(base, p, at, 1.5, 2.5, away > 1.0);
+                return;
+            case Move::Dive: {
+                const bool swims = std::sqrt(p.vx * p.vx + p.vy * p.vy + p.vz * p.vz) > 0.3;
+                if (step_ == 0 || swims != left_ || now - stepMs_ > 1000) {
+                    game::ForcePedMotionState(base, p.ped, swims ? kDiving : kDivingStill, 0, false);
+                    step_ = 1;
+                    left_ = swims;
+                    stepMs_ = now;
+                }
+                Follow(base, p, at, 2.0, 4.0, true);
+                abi::SetEntityHeading(base, p.ped, static_cast<float>(p.heading));
+                return;
+            }
+            case Move::FreeFall:
+                if (step_ == 0) { game::TaskSkyDive(base, p.ped); step_ = 1; }
+                Follow(base, p, at, 1.5, 15.0, true);
+                return;
+            case Move::Parachute:
+                if (step_ == 0) { game::TaskParachute(base, p.ped); step_ = 1; stepMs_ = now; }
+                else if (step_ == 1 && now - stepMs_ > 500) { game::ForcePedToOpenParachute(base, p.ped); step_ = 2; }
+                Follow(base, p, at, 1.5, 15.0, true);
+                return;
+            case Move::Cover:
+                if (p.aiming || p.shooting) return;
+                if (step_ == 0 || (aside > 1.2 && now - stepMs_ > 700)) {
+                    game::TaskIntoCover(base, p.ped, At(p.x, p.y, p.z), -1);
+                    step_ = 1;
+                    stepMs_ = now;
+                }
+                return;
+            default: return;
+        }
+    }
+
+    void Finish(uintptr_t base, uint64_t now, const PeerView& p) {
+        const Move was = doing_;
+        doing_ = Move::Normal;
+        (void)now;
+        if (was == Move::Normal || !p.ped.IsValid()) return;
+        crouched_ = false;
+        const abi::Vec3 at = abi::GetEntityCoords(base, p.ped, true);
+        const bool off = std::fabs(p.z - at.z) > 0.8 || std::hypot(p.x - at.x, p.y - at.y) > 1.5;
+        switch (was) {
+            case Move::Jump:
+                if (stands_) { abi::ClearPedTasks(base, p.ped, false); game::ForcePedMotionState(base, p.ped, kIdle, 0, false); }
+                break;
+            case Move::Climb:
+            case Move::Ladder:
+                abi::ClearPedTasks(base, p.ped, false);
+                if (off && act_.move != Move::Fall && act_.move != Move::Ragdoll) Place(base, p, p.x, p.y, p.z, p.heading);  // it did not get up there
+                break;
+            case Move::Ragdoll:
+                game::TaskKnockedOutSetDuration(base, p.ped, 0);
+                abi::ClearPedTasks(base, p.ped, false);
+                break;
+            case Move::Dive: game::ForcePedMotionState(base, p.ped, kTreading, 0, false); break;
+            case Move::FreeFall:
+            case Move::Parachute: if (act_.move != Move::Parachute) abi::ClearPedTasksImmediately(base, p.ped); break;
+            case Move::Cover: abi::ClearPedTasks(base, p.ped, false); break;
+            default: break;
+        }
+    }
+
+    Hold Seated(uintptr_t base, uint64_t now, const PeerView& p) {
+        doing_ = Move::Normal;
+        crouched_ = false;
+        blow_.Stop();
+        jumps_ = climbs_ = reloads_ = strikes_ = 0;
+        gun_.Step(base, p.ped, (act_.flags & kActDriveBy) != 0 && Armed(p.weapon), act_.aimX, act_.aimY, act_.aimZ, now);
+        const bool horn = (act_.flags & kActHorn) != 0 && p.seat == 0 && p.vehicle.IsValid() && now - news_.At() < 1000;
+        if (!horn) StopHorn(base);
+        else if (!horn_.IsValid() || now - hornMs_ > 400) {
+            game::PlayHorn(base, p.vehicle, 700);
+            horn_ = p.vehicle;
+            hornMs_ = now;
+        }
+        return Hold::None;
+    }
+
+    void StopHorn(uintptr_t base) {
+        if (horn_.IsValid() && abi::DoesEntityExist(base, horn_)) game::StopHorn(base, horn_);
+        horn_ = NativeHandle{};
+    }
+
+    /// Turns the head to where the player looks. The order lasts one frame.
+    void Look(uintptr_t base, const PeerView& p, const abi::Vec3& at, const abi::Vec3& me) {
+        const bool point = act_.aimX != 0 || act_.aimY != 0 || act_.aimZ != 0;
+        if (!point || p.aiming || p.shooting || act_.move != Move::Normal || Apart(at, me.x, me.y, me.z) > 40.0) { looks_ = false; return; }
+        const double k = looks_ ? 0.15 : 1.0;
+        lookX_ += (act_.aimX - lookX_) * k; lookY_ += (act_.aimY - lookY_) * k; lookZ_ += (act_.aimZ - lookZ_) * k;
+        looks_ = true;
+        // Nobody looks behind without turning the body.
+        const double ahead = -std::sin(p.heading) * (lookX_ - at.x) + std::cos(p.heading) * (lookY_ - at.y);
+        if (ahead > 0) game::SetIkTarget(base, p.ped, kHead, NativeHandle{}, -1, At(lookX_, lookY_, lookZ_), 0, -1, -1);
+    }
+
+    bool Scenario(uintptr_t base, const PeerView& p) {
+        const uint32_t want = p.Speed() < 0.4 ? act_.scenario : 0u;
+        if (want == scenario_) return want != 0;
+        if (want != 0) abi::TaskStartScenarioInPlace(base, p.ped, want);
+        else abi::ClearPedTasks(base, p.ped, false);
+        scenario_ = want;
+        return want != 0;
+    }
+
+    void Crouch(uintptr_t base, const PeerView& p) {
+        const bool want = (act_.flags & kActCrouch) != 0;
+        if (want == crouched_) return;
+        crouched_ = want;
+        game::TaskCrouch(base, p.ped, want ? 1 : 0, false);
+    }
+
+    /// A magazine that is not empty would not be changed, so the one of the copy is emptied first.
+    bool Reload(uintptr_t base, uint64_t now, const PeerView& p) {
+        if (reloads_ > 0) {
+            reloads_ = 0;
+            if (Armed(p.weapon) && p.Speed() < 0.4 && !p.shooting) {
+                alignas(16) uint8_t which[32]{};
+                if (game::GetPedWeaponGuid(base, p.ped, which, 0, false)) game::SetAmmoInClip(base, p.ped, which, 0);
+                game::TaskReloadWeapon(base, p.ped);
+                reloadMs_ = now;
+            }
+        }
+        if (reloadMs_ == 0) return false;
+        const uint64_t since = now - reloadMs_;
+        if (since < 300 || (since < 2500 && game::IsPedReloading(base, p.ped) && p.Speed() < 0.4)) return true;
+        reloadMs_ = 0;
+        return false;
+    }
+
+    static constexpr uint32_t kWalking = 0xD827C3DBu, kIdle = 0x9072A713u, kDiving = 0x916E828Cu, kDivingStill = 0x4848CDEDu, kTreading = 0xD1BF11C7u;
+    static constexpr int32_t kHead = 1;
+
+    PlayerAct act_;
+    Freshness news_;
+    Counter countJumps_, countClimbs_, countReloads_, countStrikes_;
+    int jumps_ = 0, climbs_ = 0, reloads_ = 0, strikes_ = 0;
+    bool known_ = false, crouched_ = false, stands_ = false, left_ = false, looks_ = false;
+    NativeHandle body_{}, horn_{};
+    Move doing_ = Move::Normal;
+    int step_ = 0;
+    uint64_t since_ = 0, stepMs_ = 0, reloadMs_ = 0, hornMs_ = 0;
+    uint32_t scenario_ = 0;
+    double lookX_ = 0, lookY_ = 0, lookZ_ = 0;
+    Blow blow_;
+    SeatGun gun_;
+};
+
+}  // namespace scarlett::live

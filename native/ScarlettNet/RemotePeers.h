@@ -63,6 +63,58 @@ public:
         return false;
     }
 
+    // ---- Full synchronization (LiveSync.h)
+
+    /// With it on, what the characters of this game do to a copy has to be seen, also where players cannot hurt each other.
+    void SetFullSync(bool on) { fullSync_.store(on, std::memory_order_relaxed); }
+
+    /// The copies that are standing in the world, and where their players are now.
+    std::vector<live::PeerView> LivePeers(uintptr_t base, ULONGLONG nowMs) const {
+        std::vector<live::PeerView> out;
+        std::lock_guard<std::mutex> lock(mu_);
+        const float longest = adaptiveExtrapMaxSec_.load(std::memory_order_relaxed);
+        for (const auto& kv : peers_) {
+            const RemotePeer& p = kv.second;
+            if (p.stage != SpawnStage::Active || !p.ped.IsValid() || !scarlett::abi::DoesEntityExist(base, p.ped)) continue;
+            const ULONGLONG age = p.lastPacketMs != 0 ? scarlett::abi::ElapsedMs(nowMs, p.lastPacketMs) : 0ULL;
+            const double ahead = (std::min)(static_cast<double>(longest), age / 1000.0);
+            live::PeerView v;
+            v.id = p.id;
+            v.ped = p.ped;
+            v.vehicle = p.vehicle;
+            v.alive = p.syncedHealth > 0;
+            v.aiming = p.isAiming;
+            v.shooting = p.isShooting;
+            v.seat = p.seat;
+            v.weapon = p.weaponHash;
+            v.heading = p.targetHeadingRad;
+            if (age < 500ULL) { v.vx = p.packetVelX; v.vy = p.packetVelY; v.vz = p.packetVelZ; }
+            v.x = p.targetX + v.vx * ahead;
+            v.y = p.targetY + v.vy * ahead;
+            v.z = p.targetZ + v.vz * ahead * 0.5;
+            out.push_back(std::move(v));
+        }
+        return out;
+    }
+
+    void SetBlast(const scarlett::abi::Vec3& at, ULONGLONG nowMs) {
+        std::lock_guard<std::mutex> lock(mu_);
+        blastAt_ = at;
+        blastMs_ = nowMs;
+    }
+
+    /// A held copy gets no orders from here until it is let go. Then the usual ones begin again.
+    void SetHolds(const std::vector<std::pair<std::string, live::Hold>>& holds) {
+        std::lock_guard<std::mutex> lock(mu_);
+        for (auto& kv : peers_) {
+            RemotePeer& p = kv.second;
+            live::Hold hold = live::Hold::None;
+            for (const auto& h : holds) if (h.first == kv.first) hold = h.second;
+            if (hold != live::Hold::None || p.hold != live::Hold::None) RestFoot(p);
+            p.hold = hold;
+        }
+    }
+
     void CollectHealth(std::vector<std::pair<std::string, int32_t>>& out) const {
         std::lock_guard<std::mutex> lock(mu_);
         for (const auto& kv : peers_) out.emplace_back(kv.first, kv.second.syncedHealth);
@@ -1443,7 +1495,7 @@ private:
         }
     }
 
-    static void ProcessPendingShots(uintptr_t base, ULONGLONG nowMs, RemotePeer& peer, const scarlett::abi::Vec3& localPos) {
+    static void ProcessPendingShots(uintptr_t base, ULONGLONG nowMs, RemotePeer& peer, const scarlett::abi::Vec3& localPos, bool fullSync) {
         if (peer.pendingShots.empty() || !peer.ped.IsValid()) {
             peer.pendingShots.clear();
             return;
@@ -1460,6 +1512,8 @@ private:
             if (scarlett::abi::ElapsedMs(nowMs, shot.rxMs) > 600ULL) continue;
             uint32_t wpn = (shot.weaponHash != 0) ? shot.weaponHash : peer.weaponHash;
             if (wpn == 0 || wpn == 0xA2719263U) continue;
+            // What flies and explodes is told by its player, with its own message.
+            if (fullSync && !scarlett::game::IsWeaponAGun(base, wpn)) continue;
             scarlett::abi::Vec3 start{shot.sx, shot.sy, shot.sz, 0.0f};
             float sdx = start.x - pedPos.x;
             float sdy = start.y - pedPos.y;
@@ -1470,7 +1524,7 @@ private:
             scarlett::abi::Vec3 end{shot.ex, shot.ey, shot.ez, 0.0f};
             scarlett::abi::ShootSingleBulletBetweenCoordsIgnore(
                 base, start, end, 0, wpn, peer.ped, peer.ped);
-            if (peer.seat < 0 && !peer.isAiming && std::hypot(peer.packetVelX, peer.packetVelY) < 0.25f) {
+            if (peer.seat < 0 && !peer.isAiming && peer.hold == live::Hold::None && std::hypot(peer.packetVelX, peer.packetVelY) < 0.25f) {
                 scarlett::abi::TaskForceShootAtCoord(base, peer.ped, end, 250, 0x5D60E4E0U, true);
             }
         }
@@ -1864,6 +1918,15 @@ private:
                 peer.smoothFootHdg + WrapRadians(peer.targetHeadingRad - peer.smoothFootHdg) * alpha);
         }
 
+        if (peer.hold != live::Hold::None) {
+            peer.smoothFootX = cur.x;
+            peer.smoothFootY = cur.y;
+            peer.smoothFootZ = cur.z;
+            peer.needsImmediateTaskClear = false;
+            ShowFootNametag(base, localPos, nowMs, peer, cur, outNametags);
+            return;
+        }
+
         float errX = predX - cur.x;
         float errY = predY - cur.y;
         float errZ = predZ - cur.z;
@@ -1975,7 +2038,28 @@ private:
                 scarlett::abi::SetEntityHeading(base, peer.ped, WrapRadians(curHdg + step));
             }
         }
+        ShowFootNametag(base, localPos, nowMs, peer, cur, outNametags);
+    }
 
+    /// As if the copy had just appeared, except that it stays where it is.
+    static void RestFoot(RemotePeer& peer) {
+        peer.footTaskMode = FootTaskMode::Idle;
+        peer.gaitTier = 0;
+        peer.gaitTaskActive = false;
+        peer.settleIssued = false;
+        peer.lastAimTaskMs = 0;
+        peer.idleSinceMs = 0;
+        peer.footFarSinceMs = 0;
+        peer.footFastSinceMs = 0;
+    }
+
+    void ShowFootNametag(
+        uintptr_t base,
+        const scarlett::abi::Vec3& localPos,
+        ULONGLONG nowMs,
+        RemotePeer& peer,
+        const scarlett::abi::Vec3& cur,
+        std::vector<scarlett::ui::NametagItem>& outNametags) {
         float ldx = cur.x - localPos.x;
         float ldy = cur.y - localPos.y;
         float ldz = cur.z - localPos.z;
@@ -3202,7 +3286,7 @@ private:
             if (peer.syncedHealth > 0) {
                 scarlett::abi::ResurrectPed(base, peer.ped);
                 ResetDamageProbe(base, peer.ped, peer, nowMs, true);
-                scarlett::abi::SetEntityCanBeDamaged(base, peer.ped, pvpAllowed);
+                scarlett::abi::SetEntityCanBeDamaged(base, peer.ped, pvpAllowed || fullSync_.load(std::memory_order_relaxed));
                 scarlett::abi::ClearPedTasksImmediately(base, peer.ped);
                 peer.hasSmoothFoot = false;
                 peer.gaitTaskActive = false;
@@ -3266,7 +3350,8 @@ private:
             return;
         }
 
-        const bool wantInvincible = !pvpAllowed;
+        const bool fullSync = fullSync_.load(std::memory_order_relaxed);
+        const bool wantInvincible = !pvpAllowed && !fullSync;
         if (peer.appliedInvincible != wantInvincible) {
             scarlett::abi::SetEntityInvincible(base, peer.ped, wantInvincible);
             scarlett::abi::SetEntityCanBeDamaged(base, peer.ped, !wantInvincible);
@@ -3334,7 +3419,10 @@ private:
                     localWeaponHash != 0 &&
                     localWeaponHash != 0xA2719263U &&
                     localWeaponHash != 0x5595784FU;
-                int32_t maxCap = isFirearm ? 150 : 35;
+                // A grenade explodes a while after it left the hand.
+                const bool byBlast = damagedByLocal && blastMs_ != 0 && scarlett::abi::ElapsedMs(nowMs, blastMs_) < 1500ULL &&
+                    live::Apart(blastAt_, pedCheckPos.x, pedCheckPos.y, pedCheckPos.z) < 20.0;
+                int32_t maxCap = isFirearm || byBlast ? 150 : 35;
                 int32_t dmg = (std::max)(1, (std::min)(maxCap, rawDelta));
                 pendingHits_.push_back(PeerHitOut{peer.id, localWeaponHash, dmg});
                 peer.lastHitSentMs = nowMs;
@@ -3346,9 +3434,11 @@ private:
             peer.lastObservedHp = hp;
         }
 
-        ApplyPeerWeapon(base, pedTaskTypeId, nowMs, peer);
-        ApplyPeerOutfit(base, nowMs, peer, pendingLogs_);
-        ProcessPendingShots(base, nowMs, peer, localPos);
+        if (peer.hold != live::Hold::Body) {
+            ApplyPeerWeapon(base, pedTaskTypeId, nowMs, peer);
+            ApplyPeerOutfit(base, nowMs, peer, pendingLogs_);
+        }
+        ProcessPendingShots(base, nowMs, peer, localPos, fullSync);
 
         if (peer.seat >= 0 && peer.vehModel != 0) {
             peer.hasSmoothFoot = false;
@@ -3367,6 +3457,7 @@ private:
         if (peer.vehicle.IsValid() || peer.vehSpawnTask != 0 || scarlett::abi::IsPedInAnyVehicle(base, peer.ped)) {
             DetachPedAndReleaseVehicleUnlocked(base, peer, localVehicle, nowMs, true);
         }
+        if (peer.hold != live::Hold::None) return;
 
         auto isFirearm = [](uint32_t w) {
             return w != 0 && w != 0xA2719263U && w != 0x5595784FU;
@@ -3657,6 +3748,9 @@ private:
     ResolveVehicleFn resolveVehicle_;
     EvictDupAmbientFn evictDupAmbientFn_;
     std::atomic<float> adaptiveExtrapMaxSec_{0.14f};
+    std::atomic<bool> fullSync_{false};
+    scarlett::abi::Vec3 blastAt_{};   // the last explosion of this game
+    ULONGLONG blastMs_ = 0;
     std::map<std::string, RemotePeer> peers_;
     std::map<std::string, ULONGLONG> departedUntilMs_;
     std::unordered_map<std::string, std::vector<uint32_t>> cachedOutfits_;

@@ -32,7 +32,7 @@ enum class StateKind : uint8_t { Ready = 1, Failed = 2, Gone = 3 };
 enum class DamageKind : uint8_t { Health = 1, Body = 2, Engine = 3, Tyre = 4, Window = 5 };
 
 constexpr uint16_t kSpawnTrailer = 1;
-constexpr uint16_t kSpawnSeated = 2;
+constexpr uint16_t kSpawnSeated = 2, kSpawnPursuit = 4;
 constexpr uint8_t kRulesShareAmbient = 1;
 constexpr size_t kMaxPeerId = 64;
 constexpr size_t kMaxSeats = 8;

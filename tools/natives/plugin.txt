@@ -1,0 +1,87 @@
+# Functions of the game that the plugin itself calls to repeat what each player and each character does. One per line:
+#
+#   name | hash | arguments | result
+#
+# natives.py checks every line against the executable of build 1.0.2.1, with the same rules as natives.txt, and writes
+# PluginNatives.gen.h with one typed C++ function for each. Angles are radians here, as the game uses them.
+#
+# Letters: those of natives.txt, and  P address of memory of the plugin.  "#n" always n: the C++ function does not have it.
+
+[character]
+IsPedJumping              | 0xFF5F4068312543A6 | e                     | b
+IsPedClimbing             | 0xB74019DCAC1734B0 | e                     | b
+IsPedVaulting             | 0x0A8CF4A1EE838F2E | e                     | b
+IsPedClimbingLadder       | 0x4972AD4AA69BCBDB | e                     | b
+IsPedFalling              | 0x0E3B205C046D5EFD | e                     | b
+IsPedSwimming             | 0xED6A4B3D621CD89C | e                     | b
+IsPedSwimmingUnderWater   | 0xAC66D0CB3FDB7965 | e                     | b
+IsEntityInAir             | 0xB68DFF497791C813 | e                     | b
+IsPedInParachuteFreeFall  | 0xF0E3EDFF82317425 | e                     | b
+GetPedParachuteState      | 0x833686498630267D | e                     | i
+IsPedReloading            | 0x739BA6AEDB4EFF39 | e                     | b
+IsPedDoingDriveby         | 0xE4070D404D3F7933 | e                     | b
+IsPedUsingAnyScenario     | 0x7F07AEBCA854B5CF | e b                   | b
+IsPedPressingHorn         | 0x379EC409C764E2E7 | e                     | b
+IsPedInCombat             | 0x9959D871B7A60E03 | e e                   | b
+IsPedPerformingMelee      | 0x0667F0282335E6E2 | e i h                 | b
+GetMeleeTargetForPed      | 0xED6802C6E75C1611 | e                     | e
+IsPedBeingGrappled        | 0x4A74FBEAC42030DA | e                     | b
+GetIsTaskActive           | 0x3855BEAA4F89FCCE | e i                   | b
+IsWeaponAGun              | 0x114246A28FA41D68 | h                     | b
+IsWeaponThrowable         | 0xED257DEECF183E94 | h                     | b
+GetProjectileOfPed        | 0x45C31B9F8782A497 | e                     | e
+
+[orders]
+TaskJump                  | 0xFB1F984EF51BF79E | e                     | 0
+TaskJumpTo                | 0xEC828DAB6EF7CEFC | e v e                 | 0
+TaskClimb                 | 0xBCAEED0E7626033D | e                     | 0
+TaskClimbLadder           | 0xD7A5C7EB49367806 | e f b b f b v         | 0
+TaskStandStill            | 0x126CE6A66E641EC1 | e i                   | 0
+TaskKnockedOut            | 0xF5B6A5D706FBD80F | e i b                 | 0
+TaskKnockedOutSetDuration | 0x1E908484004ADF5C | e i                   | 0
+TaskCrouch                | 0x19790927DA74AB5D | e i b                 | 0
+TaskIntoCover             | 0x941E0131BE8DC6C1 | e v i b#1 x x x i#0 x i#0 | 0
+TaskSkyDive               | 0x1AC94F5F9FE8C930 | e                     | 0
+TaskParachute             | 0x68117E542D0E3AC3 | e                     | 0
+ForcePedToOpenParachute   | 0xF4B8DDDEE91BD17F | e                     | 0
+ForcePedMotionState       | 0xB0A8F2350D769A2F | e h x i b             | b
+TaskReloadWeapon          | 0xA94632D29D2D6E90 | e                     | 0
+GetPedWeaponGuid          | 0xA71ADD9A96D61DDE | e P i b               | b
+SetAmmoInClip             | 0x29A34B68232D56CB | e P i                 | b
+SetPedMeleeAction         | 0xC8E38BF83B750BDF | e h                   | b
+TaskCombatPed             | 0xF8453B7B0E991B7B | e e i i i i           | 0
+TaskShootWithWeapon       | 0xD675188DF7556A17 | e P                   | 0
+TaskDriveBy               | 0xD88C5E8ED0750F17 | e e e v f i b h       | 0
+SetIkTarget               | 0x903113263CD8863E | e i e i v i i i       | 0
+
+[vehicle]
+PlayHorn                  | 0x73018455AC002583 | e i                   | 0
+StopHorn                  | 0xF11E7CCD193A47CC | e                     | 0
+IsSirenAudioOn            | 0xC32047AEEAF9E21B | e                     | b
+SetSirenMuted             | 0xA8F21F3C1960BF50 | e b                   | 0
+GetVehicleDoorAngle       | 0x098A5D55219FEBD4 | e i                   | f
+SetVehicleDoorShut        | 0xE02F15F695C3DB46 | e i b                 | 0
+RemoveVehicleWindow       | 0xEA0D220E8BA0EA5D | e i                   | 0
+GetVehicleDirt            | 0x08DEC77710F86AAA | e                     | f
+SetVehicleDirt            | 0x116EA2F58A73CB9F | e f                   | 0
+GetRoofState              | 0xB0FD0B996326BA85 | e                     | i
+LowerRoof                 | 0x2B04D92D74EB602D | e b                   | 0
+RaiseRoof                 | 0x7B979FB614C5499E | e b                   | 0
+ExplodeVehicle            | 0x13A896288A231261 | e x b e               | 0
+IsEntityOnFire            | 0x31DA83C1E4283C8E | e                     | b
+StartEntityFire           | 0x5BB297DD3B238BE7 | e f i i               | 0
+StopEntityFire            | 0x3BF3E1677C6F8AE2 | e b b                 | 0
+GetPetrolTankHealth       | 0x92AF6741E1A564CA | e                     | f
+SetPetrolTankHealth       | 0x1C4136B3954D6E71 | e f                   | 0
+
+[world]
+AddExplosion              | 0x6256DACF8290A709 | v i f b b f           | 0
+IsExplosionInSphere       | 0x27D3446F29D227B9 | i v f                 | b
+IsExplosionInArea         | 0xEC5DA52C7C6E45BC | i v v                 | b
+GetEntityProofs           | 0x05EF7715930F2528 | e                     | i
+SetEntityProofs           | 0x9076F4470511F663 | e i b                 | 0
+HasObjectBeenBroken       | 0xB633BC1D754048F3 | e b                   | b
+DamageObjectPart          | 0x406466F555530CC3 | e i                   | 0
+BreakWholeObject          | 0xBE5AA4907B9D41DC | e                     | 0
+IsEntityAnObject          | 0x5C8A0210F5D85AB9 | e                     | b
+DeleteObject              | 0x78DD3D9C6CE6EBD9 | P                     | 0

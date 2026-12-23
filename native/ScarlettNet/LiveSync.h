@@ -1,0 +1,489 @@
+// SPDX-License-Identifier: Apache-2.0
+// The full synchronization inside the game: reads what this player and the characters of this game do, tells it, and makes the
+// copies of the rest do the same. The server switches it on with /fullsync; while it is off nothing here runs.
+#pragma once
+
+#include "EntitySync.h"
+#include "LiveCars.h"
+#include "LiveNpc.h"
+#include "LiveWorld.h"
+
+#include <atomic>
+#include <mutex>
+
+namespace scarlett::live {
+
+class LiveSync {
+public:
+    struct Frame {
+        uintptr_t base = 0;
+        uint64_t now = 0;
+        NativeHandle ped{}, vehicle{};
+        abi::Vec3 pos{};
+        bool immortal = false, night = false;
+    };
+    struct Out { uint8_t tag = 0; Bytes payload; bool reliable = false; };
+    struct Wound { uint32_t netId = 0; int amount = 0; };
+    struct Result {
+        std::vector<std::pair<std::string, Hold>> holds;  // copies that nobody else may move
+        std::vector<Wound> wounds;                        // what characters of others did to this player
+        std::vector<abi::Vec3> blasts;                    // explosions of this game
+    };
+
+    explicit LiveSync(ent::EntitySync& entities) : entities_(entities) {}
+
+    // ---- Network thread
+
+    void OnNewSession() { Push(0, {}); }
+    void OnMessage(uint8_t tag, Bytes payload) { Push(tag, std::move(payload)); }
+    std::vector<Out> TakeOutgoing() {
+        std::lock_guard<std::mutex> lock(netMu_);
+        return std::exchange(outbox_, {});
+    }
+
+    // ---- Any thread
+
+    bool On() const { return on_.load(std::memory_order_acquire); }
+    bool WantsToCreate() const { return wants_.load(std::memory_order_relaxed); }
+
+    // ---- Game thread
+
+    /// Once per frame, before anything else moves the copies.
+    Result Step(const Frame& f, const std::vector<PeerView>& peers) {
+        Result out;
+        Receive(f);
+        if (!On() || f.base == 0 || !f.ped.IsValid()) return out;
+        peers_ = peers;
+        const std::vector<NpcView> npcs = Characters();
+        const std::vector<CarView> cars = Vehicles();
+
+        guard_.Check(f.base, f.ped, peers, npcs);
+        for (const NpcHit& h : hits_) Suffer(f, h, out);
+        hits_.clear();
+
+        blasts_.Step(f.base, f.now);
+        for (const WorldEvent& e : events_) Happen(f, e);
+        events_.clear();
+
+        Local(f, peers);
+        for (const PeerView& p : peers) {
+            BodyActor& a = actors_[p.id];
+            const NativeHandle target = a.Act().strike != 0 ? Whom(f, a.Act()) : NativeHandle{};
+            const Hold hold = a.Step(f.base, f.now, p, target, f.pos);
+            if (hold != Hold::None) out.holds.emplace_back(p.id, hold);
+            // A copy that shoots with a launcher or throws makes a real projectile. The good one belongs to its player.
+            const NativeHandle own = p.ped.IsValid() ? game::GetProjectileOfPed(f.base, p.ped) : NativeHandle{};
+            if (own.IsValid()) { alignas(16) NativeHandle gone = own; game::DeleteObject(f.base, &gone); ++stats_.removed; }
+        }
+
+        std::vector<PeerView> people = peers;
+        PeerView me;
+        me.ped = f.ped;
+        me.alive = !abi::IsPedDeadOrDying(f.base, f.ped);
+        me.x = f.pos.x; me.y = f.pos.y; me.z = f.pos.z;
+        people.push_back(me);
+        Fights(f, npcs, people);
+        Cars(f, cars);
+        World(f, out);
+        Pursuit(f);
+        guard_.Settle(f.base, f.ped);
+        wants_.store(fights_.WantsWeapons() || flights_.WantsToCreate(), std::memory_order_relaxed);
+        Summary(f, npcs.size(), cars.size());
+        return out;
+    }
+
+    /// Weapons and objects need the script whose type table is known.
+    void Create(uintptr_t base, uint64_t now, int32_t taskType) {
+        if (!On() || taskType < 0) return;
+        for (const NpcFights::Weapon& w : fights_.Wanted()) {
+            if (!abi::IsWeaponValid(base, w.weapon)) { fights_.Given(w.ped, now + 60000); continue; }
+            abi::GiveWeaponToPedAsync(base, w.ped, w.weapon, 250, taskType);
+            fights_.Given(w.ped, now);
+            break;  // one each time
+        }
+        flights_.Create(base, now, taskType);
+    }
+
+    /// This player was hurt for a good reason: that health is the right one from now on.
+    void Settled(uintptr_t base, NativeHandle ped) { if (On()) guard_.Settle(base, ped, true); }
+
+    void CleanupAll(uintptr_t base) {
+        Reset(base);
+        on_.store(false, std::memory_order_release);
+        std::lock_guard<std::mutex> lock(netMu_);
+        outbox_.clear();
+    }
+
+    std::vector<std::string> TakeLogs() { return std::exchange(logs_, {}); }
+
+    // For the tests
+    const PlayerAct& LocalAct() const { return tracker_.Now(); }
+    Move DoingOf(const std::string& id) const { const auto it = actors_.find(id); return it == actors_.end() ? Move::Normal : it->second.Doing(); }
+
+private:
+    struct In { uint8_t tag = 0; Bytes payload; };
+
+    /// The copies are only to be seen: what one of them does to this player here does not count. Who decides is the game that
+    /// simulates the one who attacks, and it says so with a message.
+    class Guard {
+    public:
+        void Check(uintptr_t base, NativeHandle ped, const std::vector<PeerView>& peers, const std::vector<NpcView>& npcs) {
+            const int now = abi::GetEntityHealth(base, ped);
+            const int armour = abi::GetPedArmour(base, ped);
+            if (ped != ped_ || health_ <= 0 || (now >= health_ && armour >= armour_)) return;
+            bool copy = false;
+            for (const PeerView& p : peers) copy = copy || (p.ped.IsValid() && abi::HasEntityBeenDamagedByEntity(base, ped, p.ped, true, true));
+            for (const NpcView& n : npcs) copy = copy || (!n.mine && n.ped.IsValid() && abi::HasEntityBeenDamagedByEntity(base, ped, n.ped, true, true));
+            if (!copy) return;
+            if (now <= 0) abi::ResurrectPed(base, ped);
+            abi::SetEntityHealth(base, ped, health_);
+            if (armour < armour_) abi::SetPedArmour(base, ped, static_cast<float>(armour_));
+            abi::ClearEntityLastDamageEntity(base, ped);
+            ++undone;
+        }
+        void Settle(uintptr_t base, NativeHandle ped, bool forget = false) {
+            ped_ = ped;
+            health_ = abi::GetEntityHealth(base, ped);
+            armour_ = abi::GetPedArmour(base, ped);
+            if (forget) abi::ClearEntityLastDamageEntity(base, ped);
+        }
+        void Forget() { ped_ = NativeHandle{}; health_ = 0; }
+        uint32_t undone = 0;
+
+    private:
+        NativeHandle ped_{};
+        int health_ = 0, armour_ = 0;
+    };
+
+    struct Stats { uint32_t acts = 0, actsIn = 0, npcs = 0, npcsIn = 0, hits = 0, hitsIn = 0, cars = 0, carsIn = 0, blasts = 0, blastsIn = 0, thrown = 0, thrownIn = 0, broken = 0, brokenIn = 0, removed = 0; };
+
+    void Push(uint8_t tag, Bytes payload) {
+        std::lock_guard<std::mutex> lock(netMu_);
+        if (inbox_.size() < 8000) inbox_.push_back(In{tag, std::move(payload)});
+    }
+    template <class M> void Send(Tag tag, const M& m, bool reliable) {
+        Out o{static_cast<uint8_t>(tag), Encode(m), reliable};
+        std::lock_guard<std::mutex> lock(netMu_);
+        if (outbox_.size() < 4000) outbox_.push_back(std::move(o));
+    }
+    void Log(const std::string& text) { if (logs_.size() < 200) logs_.push_back("[live] " + text); }
+    void Trace(const char* what, const std::string& who, uint32_t netId, const abi::Vec3& at, const std::string& extra) {
+        scarlett::trace::GlobalSyncTrace().Emit("live", what, who, 0ULL, netId, at.x, at.y, at.z, extra);
+    }
+
+    void Reset(uintptr_t base) {
+        entities_.SetPursuit(false);
+        entities_.SetAttackers({});
+        actors_.clear();
+        peers_.clear();
+        fights_.Clear();
+        cars_.Clear();
+        blasts_.Clear(base);
+        flights_.Clear(base);
+        broken_.Clear();
+        guard_.Forget();
+        crouch_.Forget();
+        events_.clear();
+        hits_.clear();
+        tracker_ = ActTracker{};
+        wants_.store(false, std::memory_order_relaxed);
+    }
+
+    void Receive(const Frame& f) {
+        std::vector<In> in;
+        {
+            std::lock_guard<std::mutex> lock(netMu_);
+            in.swap(inbox_);
+        }
+        for (const In& m : in) {
+            if (m.tag == 0) {
+                // Another session: whoever is there now does not know anything of this one.
+                if (On()) Reset(f.base);
+                on_.store(false, std::memory_order_release);
+                continue;
+            }
+            if (m.tag == static_cast<uint8_t>(Tag::Hello)) { Offered(f, m.payload); continue; }
+            if (!On()) continue;
+            switch (static_cast<Tag>(m.tag)) {
+                case Tag::PlayerAct: { PlayerAct a; if (Decode(m.payload, a)) { ++stats_.actsIn; actors_[a.player].Tell(a, f.now); } break; }
+                case Tag::WorldEvent: { WorldEvent e; if (Decode(m.payload, e)) events_.push_back(e); break; }
+                case Tag::NpcAct: {
+                    NpcAct a;
+                    if (!Decode(m.payload, a)) break;
+                    ++stats_.npcsIn;
+                    // Here inside this player has no name. On the wire everybody has one.
+                    if (a.targetPlayer == entities_.Self()) a.targetPlayer.clear();
+                    else if (a.targetPlayer.empty()) a.targetPlayer = "?";
+                    fights_.Tell(a, f.now);
+                    break;
+                }
+                case Tag::NpcHit: { NpcHit h; if (Decode(m.payload, h)) { ++stats_.hitsIn; hits_.push_back(h); } break; }
+                case Tag::VehicleAct: { VehicleAct a; if (Decode(m.payload, a)) { ++stats_.carsIn; cars_.Tell(a, f.now); } break; }
+                default: break;
+            }
+        }
+    }
+
+    void Offered(const Frame& f, const Bytes& payload) {
+        Hello h;
+        if (!Decode(payload, h)) return;
+        const bool on = h.on && h.version == kVersion;
+        if (On()) Reset(f.base);
+        on_.store(on, std::memory_order_release);
+        Log(on ? "full synchronization on" : "full synchronization off");
+        if (!on) return;
+        entities_.SetAttackers([this](const std::string& id) { return CopyOf(id); });
+        Hello answer;
+        answer.on = true;
+        answer.generation = h.generation;
+        Send(Tag::Hello, answer, true);
+    }
+
+    NativeHandle CopyOf(const std::string& id) const {
+        for (const PeerView& p : peers_) if (p.id == id) return p.ped;
+        return NativeHandle{};
+    }
+
+    std::vector<NpcView> Characters() {
+        std::vector<NpcView> out;
+        known_ = entities_.List();
+        for (const auto& k : known_) {
+            if (k.kind != ent::Kind::Ped || !k.handle.IsValid()) continue;
+            NpcView n;
+            n.netId = k.netId;
+            n.ped = k.handle;
+            n.mine = k.mine;
+            n.alive = k.alive;
+            n.x = k.pose.x; n.y = k.pose.y; n.z = k.pose.z;
+            n.vx = k.pose.vx; n.vy = k.pose.vy;
+            out.push_back(n);
+        }
+        return out;
+    }
+    std::vector<CarView> Vehicles() const {
+        std::vector<CarView> out;
+        for (const auto& k : known_) if (k.kind == ent::Kind::Vehicle && k.handle.IsValid()) out.push_back(CarView{k.netId, k.handle, k.mine});
+        return out;
+    }
+
+    NativeHandle Whom(const Frame& f, const PlayerAct& a) const {
+        if (!a.targetPlayer.empty()) { const NativeHandle copy = CopyOf(a.targetPlayer); return copy.IsValid() ? copy : f.ped; }
+        for (const auto& k : known_) if (a.targetNet != 0 && k.netId == a.targetNet) return k.handle;
+        return NativeHandle{};
+    }
+
+    void Suffer(const Frame& f, const NpcHit& h, Result& out) {
+        const int before = abi::GetEntityHealth(f.base, f.ped), armour = abi::GetPedArmour(f.base, f.ped);
+        if (f.immortal || before <= 0) return;
+        NativeHandle by{};
+        for (const auto& k : known_) if (k.netId == h.netId) by = k.handle;
+        abi::ApplyDamageToPed(f.base, f.ped, h.amount, by, h.weapon);
+        if (abi::GetEntityHealth(f.base, f.ped) == before && abi::GetPedArmour(f.base, f.ped) == armour)
+            abi::SetEntityHealth(f.base, f.ped, (std::max)(0, before - static_cast<int>(h.amount)));
+        abi::ClearEntityLastDamageEntity(f.base, f.ped);
+        out.wounds.push_back(Wound{h.netId, h.amount});
+    }
+
+    void Happen(const Frame& f, const WorldEvent& e) {
+        const abi::Vec3 at = At(e.x, e.y, e.z);
+        if (e.kind == Event::Blast) {
+            ++stats_.blastsIn;
+            flights_.Exploded(at);
+            const bool shown = blasts_.Show(f.base, f.now, e, f.pos, {f.ped, f.vehicle});
+            Trace("blast-in", e.player, e.what, at, shown ? "" : "already here");
+        } else if (e.kind == Event::Thrown) {
+            if (!flights_.Tell(e, f.now)) return;
+            ++stats_.thrownIn;
+            Trace("thrown-in", e.player, e.what, at, "");
+            for (const PeerView& p : peers_) {
+                if (p.id != e.player || !p.alive || p.seat >= 0 || !p.ped.IsValid() || p.Speed() > 0.6) continue;
+                if (game::IsWeaponThrowable(f.base, e.what) && abi::GetCurrentPedWeapon(f.base, p.ped) == e.what)
+                    abi::TaskForceShootAtCoord(f.base, p.ped, At(e.x + e.vx, e.y + e.vy, e.z + e.vz), 600, kAnyPattern, true);
+            }
+        } else {
+            ++stats_.brokenIn;
+            broken_.Tell(e);
+        }
+    }
+
+    // ---- This player
+
+    static bool Direction(uintptr_t base, abi::Vec3& at) {
+        const abi::Vec3 c = abi::GetGameplayCamCoord(base), r = abi::GetGameplayCamRot(base, 2);
+        const double flat = std::cos(r.x);
+        at = At(c.x - std::sin(r.z) * flat * 40.0, c.y + std::cos(r.z) * flat * 40.0, c.z + std::sin(r.x) * 40.0);
+        return std::isfinite(at.x) && std::isfinite(at.y) && std::isfinite(at.z);
+    }
+
+    RawAct Read(const Frame& f, const std::vector<PeerView>& peers) {
+        const uintptr_t b = f.base;
+        const NativeHandle me = f.ped;
+        RawAct r;
+        r.seated = f.vehicle.IsValid();
+        r.dead = abi::IsPedDeadOrDying(b, me);
+        r.x = f.pos.x; r.y = f.pos.y; r.z = f.pos.z;
+        r.heading = abi::GetEntityHeading(b, me);
+        const abi::Vec3 v = abi::GetEntityVelocity(b, me);
+        r.vz = v.z;
+        r.firing = abi::IsPedShooting(b, me);
+        if (r.firing) firedMs_ = f.now;
+        r.firing = firedMs_ != 0 && f.now - firedMs_ < 200;
+        if (r.seated) {
+            r.driveBy = game::IsPedDoingDriveby(b, me) || r.firing;
+            r.horn = game::IsPedPressingHorn(b, me);
+        } else {
+            r.jumping = game::IsPedJumping(b, me);
+            r.climbing = game::IsPedClimbing(b, me) || game::IsPedVaulting(b, me);
+            r.ladder = game::IsPedClimbingLadder(b, me);
+            r.falling = game::IsPedFalling(b, me);
+            r.ragdoll = abi::IsPedRagdoll(b, me);
+            r.inAir = game::IsEntityInAir(b, me);
+            r.swimming = game::IsPedSwimming(b, me);
+            r.underWater = game::IsPedSwimmingUnderWater(b, me);
+            r.freeFall = game::IsPedInParachuteFreeFall(b, me);
+            const int32_t chute = game::GetPedParachuteState(b, me);
+            r.parachute = chute == 1 || chute == 2;
+            r.cover = game::GetIsTaskActive(b, me, kCoverTask);
+            if (r.cover && !coverSeen_) { coverSeen_ = true; Log("cover: task 413 seen in this player"); }
+            r.reloading = game::IsPedReloading(b, me);
+            const bool steady = !r.inAir && !r.climbing && !r.ladder && !r.ragdoll && !r.swimming && !r.cover && !r.dead;
+            const abi::Vec3 head = abi::GetPedBoneCoords(b, me, abi::kBoneHead, 0.0f, 0.0f, 0.0f);
+            r.crouch = crouch_.Update(head.z - r.z, steady, steady && std::hypot(v.x, v.y) > 2.5, f.now);
+            r.strike = game::MeleeAction(b, me);
+            if (r.strike != 0) {
+                const NativeHandle whom = game::GetMeleeTargetForPed(b, me);
+                for (const PeerView& p : peers) if (whom.IsValid() && p.ped == whom) r.targetPlayer = p.id;
+                if (r.targetPlayer.empty() && whom.IsValid()) r.targetNet = entities_.NetIdOf(whom, 0);
+            }
+            if (abi::IsPedActiveInScenario(b, me, false)) r.scenario = abi::GetPedScenarioType(b, me);
+        }
+        const bool company = std::any_of(peers.begin(), peers.end(), [&](const PeerView& p) { return std::hypot(p.x - r.x, p.y - r.y) < 60.0; });
+        abi::Vec3 at{};
+        r.looks = (r.driveBy || company) && Direction(b, at);
+        r.aimX = at.x; r.aimY = at.y; r.aimZ = at.z;
+        return r;
+    }
+
+    void Local(const Frame& f, const std::vector<PeerView>& peers) {
+        const Move before = tracker_.Now().move;
+        const uint8_t jumps = tracker_.Now().jumps, strikes = tracker_.Now().strikes, reloads = tracker_.Now().reloads;
+        tracker_.Update(Read(f, peers), f.now);
+        const PlayerAct& a = tracker_.Now();
+        if (a.move != before || a.jumps != jumps || a.strikes != strikes || a.reloads != reloads) {
+            char t[96];
+            std::snprintf(t, sizeof(t), "move=%d flags=%d jumps=%d strikes=%d reloads=%d blow=%08X", static_cast<int>(a.move), a.flags, a.jumps, a.strikes, a.reloads, a.strike);
+            Trace("act", "", 0, f.pos, t);
+        }
+        if (!tracker_.Due(f.now)) return;
+        Send(Tag::PlayerAct, a, false);
+        ++stats_.acts;
+    }
+
+    // ---- The rest
+
+    void Fights(const Frame& f, const std::vector<NpcView>& npcs, const std::vector<PeerView>& people) {
+        std::vector<NpcAct> acts;
+        fights_.Sample(f.base, f.now, npcs, people, acts);
+        for (NpcAct& a : acts) {
+            if (a.flags != 0 && a.targetPlayer.empty()) a.targetPlayer = entities_.Self();
+            Send(Tag::NpcAct, a, false);
+            ++stats_.npcs;
+        }
+        std::vector<NpcHit> hits;
+        fights_.Wounds(f.base, f.now, npcs, people, f.ped, hits);
+        for (const NpcHit& h : hits) { Send(Tag::NpcHit, h, true); ++stats_.hits; Trace("npc-hit", h.victim, h.netId, f.pos, std::to_string(h.amount)); }
+        std::vector<uint32_t> busy;
+        fights_.Play(f.base, f.now, npcs, people, busy);
+        entities_.KeepOff(busy, 600);
+    }
+
+    void Cars(const Frame& f, const std::vector<CarView>& cars) {
+        std::vector<VehicleAct> acts;
+        cars_.Sample(f.base, f.now, cars, f.night, acts);
+        for (const VehicleAct& a : acts) { Send(Tag::VehicleAct, a, true); ++stats_.cars; }
+        // While this player gets in or out, the doors belong to this game.
+        const NativeHandle entering = abi::GetVehiclePedIsEntering(f.base, f.ped);
+        if (entering.IsValid()) { doors_ = entering; doorsMs_ = f.now; }
+        if (f.vehicle != seatedIn_) { doors_ = f.vehicle.IsValid() ? f.vehicle : seatedIn_; doorsMs_ = f.now; seatedIn_ = f.vehicle; }
+        const NativeHandle using_ = f.now - doorsMs_ < 2500 ? doors_ : NativeHandle{};
+        std::vector<NativeHandle> wrecked;
+        cars_.Play(f.base, f.now, cars, using_, [&](const abi::Vec3& at, NativeHandle what) {
+            const bool shown = blasts_.Near(at, f.now, 8.0, 3000);
+            blasts_.Expect(f.base, f.now, at, what);
+            return shown;
+        }, wrecked);
+    }
+
+    void World(const Frame& f, Result& result) {
+        for (const Blasts::Found& b : blasts_.Look(f.base, f.now, f.pos, {f.ped, f.vehicle})) {
+            WorldEvent e;
+            e.id = ++ids_;
+            e.kind = Event::Blast;
+            e.what = b.type;
+            e.x = b.at.x; e.y = b.at.y; e.z = b.at.z;
+            Send(Tag::WorldEvent, e, true);
+            result.blasts.push_back(b.at);
+            ++stats_.blasts;
+            Trace("blast", "", b.type, b.at, "");
+        }
+        std::vector<WorldEvent> out;
+        flights_.Sample(f.base, f.now, f.ped, abi::GetCurrentPedWeapon(f.base, f.ped), ids_, out);
+        stats_.thrown += static_cast<uint32_t>(out.size());
+        const size_t thrown = out.size();
+        broken_.Sample(f.base, f.now, f.pos, ids_, out);
+        stats_.broken += static_cast<uint32_t>(out.size() - thrown);
+        for (const WorldEvent& e : out) Send(Tag::WorldEvent, e, true);
+        flights_.Step(f.base, f.now);
+    }
+
+    /// The police that comes for this player belongs to this game, wherever it is, and everybody has to see it.
+    void Pursuit(const Frame& f) {
+        if (f.now < wantedMs_) return;
+        wantedMs_ = f.now + 500;
+        const bool wanted = abi::GetPlayerWantedLevel(f.base, f.ped) > 0;
+        if (wanted) lastWantedMs_ = f.now;
+        entities_.SetPursuit(wanted || (lastWantedMs_ != 0 && f.now - lastWantedMs_ < 10000));
+    }
+
+    void Summary(const Frame& f, size_t npcs, size_t cars) {
+        while (const char* name = game::TakeBroken()) Log(std::string(name) + " cannot be used in this build");
+        while (const char* name = game::TakeMissing()) Log(std::string(name) + " cannot be read in this build");
+        if (f.now < summaryMs_) return;
+        summaryMs_ = f.now + 10000;
+        char t[320];
+        std::snprintf(t, sizeof(t), "players=%zu acts=%u/%u npcs=%zu fighting=%zu copies=%zu told=%u/%u hits=%u/%u cars=%zu told=%u/%u blasts=%u/%u thrown=%u/%u broken=%u/%u undone=%u removed=%u",
+            peers_.size(), stats_.acts, stats_.actsIn, npcs, fights_.Fighting(), fights_.Playing(), stats_.npcs, stats_.npcsIn, stats_.hits, stats_.hitsIn,
+            cars, stats_.cars, stats_.carsIn, stats_.blasts, stats_.blastsIn, stats_.thrown, stats_.thrownIn, stats_.broken, stats_.brokenIn, guard_.undone, stats_.removed);
+        Log(t);
+    }
+
+    static constexpr int32_t kCoverTask = 413;
+
+    ent::EntitySync& entities_;
+    std::mutex netMu_;
+    std::vector<In> inbox_;
+    std::vector<Out> outbox_;
+    std::atomic<bool> on_{false}, wants_{false};
+
+    std::vector<PeerView> peers_;
+    std::vector<ent::EntitySync::Known> known_;
+    std::map<std::string, BodyActor> actors_;
+    ActTracker tracker_;
+    CrouchWatch crouch_;
+    Guard guard_;
+    NpcFights fights_;
+    CarStates cars_;
+    Blasts blasts_;
+    Flights flights_;
+    BrokenThings broken_;
+    std::vector<WorldEvent> events_;
+    std::vector<NpcHit> hits_;
+    std::vector<std::string> logs_;
+    Stats stats_;
+    NativeHandle doors_{}, seatedIn_{};
+    uint32_t ids_ = 0;
+    uint64_t firedMs_ = 0, doorsMs_ = 0, wantedMs_ = 0, lastWantedMs_ = 0, summaryMs_ = 0;
+    bool coverSeen_ = false;
+};
+
+}  // namespace scarlett::live

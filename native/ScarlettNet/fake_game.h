@@ -36,18 +36,27 @@ struct Ent {
     float x = 0, y = 0, z = 0, yaw = 0, pitch = 0, roll = 0, vx = 0, vy = 0, vz = 0, wz = 0;
     int health = 200;
     float engine = 1000, body = 1000;
-    uint8_t tyres = 0, doors = 0, windows = 0;
+    uint8_t tyres = 0, doors = 0;
+    uint16_t windows = 0;
     std::map<int, uint64_t> seats;
     uint64_t in = 0, trailer = 0, hurtBy = 0;
     float walkX = 0, walkY = 0, walkSpeed = 0;
     std::vector<uint32_t> look;
+    bool object = false, broken = false, shooting = false, ragdoll = false;
+    int armour = 0, proofs = 0;
+    uint32_t weapon = 0, blow = 0, nextBlow = 0;  // the one it gives, and the one it was told to give
+    double blowFrom = 0;
+    std::set<uint32_t> weapons, marks;
+    std::map<std::string, uint64_t> says;         // answers of the game about this entity
+    std::map<std::string, double> until;          // yes until that moment
+    float door[6]{};
 };
 
 class World {
 public:
     explicit World(uint32_t seed) : rng(seed) { player = Add(false, kFakePeds[0], 0, 0, 0); ents[player].player = true; }
 
-    struct Task { uint64_t model = 0, ent = 0; float x = 0, y = 0, z = 0, yaw = 0; bool vehicle = false; double due = 0; uint8_t state = 2; bool late = false; };
+    struct Task { uint64_t model = 0, ent = 0; float x = 0, y = 0, z = 0, yaw = 0; bool vehicle = false; double due = 0; uint8_t state = 2; bool late = false, object = false; };
 
     std::mt19937 rng;
     std::map<uint64_t, Ent> ents;
@@ -60,6 +69,92 @@ public:
     double physicsMeters = 1e9;  // beyond it, what a script made keeps its speed and does not move
     double lateRate = 0.0;      // the task is recycled before it finishes, and what it made appears later
     int deleted = 0, created = 0;
+
+    /// An order that the game received, for the tests.
+    struct Order { std::string name; uint64_t ent = 0; double at = 0; std::vector<uint64_t> cells; };
+    struct Blast { uint32_t type = 0; float x = 0, y = 0, z = 0; double at = 0; };
+    std::vector<Order> orders;
+    std::vector<Blast> blasts;
+    float camX = 0, camY = 0, camZ = 1, camPitch = 0, camYaw = 0;
+    int wantedLevel = 0;
+
+    int Count(const char* name, uint64_t ent) const {
+        int n = 0;
+        for (const Order& o : orders) n += o.name == name && o.ent == ent ? 1 : 0;
+        return n;
+    }
+    void Note(const char* name, uint64_t ent, std::vector<uint64_t> cells = {}) { orders.push_back(Order{name, ent, now, std::move(cells)}); if (orders.size() > 20000) orders.erase(orders.begin(), orders.begin() + 10000); }
+
+    static float Num(uint64_t cell) { const uint32_t b = static_cast<uint32_t>(cell); float v = 0; std::memcpy(&v, &b, 4); return v; }
+    static uint64_t Bits(float v) { uint32_t b = 0; std::memcpy(&b, &v, 4); return b; }
+
+    void Explode(uint32_t type, float x, float y, float z) {
+        blasts.push_back(Blast{type, x, y, z, now});
+        for (auto& kv : ents) {
+            Ent& e = kv.second;
+            if ((e.proofs & 4) != 0 || e.in != 0 || std::hypot(e.x - x, e.y - y) > 6.0f) continue;
+            e.health = (std::max)(0, e.health - 120);
+        }
+    }
+    bool BlastIn(int32_t type, float x0, float y0, float z0, float x1, float y1, float z1) const {
+        for (const Blast& b : blasts)
+            if (now - b.at < 1.0 && (type < 0 || static_cast<uint32_t>(type) == b.type) && b.x >= x0 && b.x <= x1 && b.y >= y0 && b.y <= y1 && b.z >= z0 && b.z <= z1) return true;
+        return false;
+    }
+
+    /// Every function of PluginNatives.gen.h ends here. Questions are answered with what the test wrote or with what the world
+    /// knows; orders are written down, and the ones that matter do something simple.
+    void Answer(const char* name, const uint64_t* c, int count, uint64_t* ret) {
+        const std::string n(name);
+        if (n == "IsExplosionInSphere") {
+            const float x = Num(c[1]), y = Num(c[1] >> 32), z = Num(c[2]), r = Num(c[3]);
+            for (const Blast& b : blasts)
+                if (now - b.at < 1.0 && (static_cast<int32_t>(c[0]) < 0 || static_cast<uint32_t>(c[0]) == b.type) && std::sqrt((b.x - x) * (b.x - x) + (b.y - y) * (b.y - y) + (b.z - z) * (b.z - z)) <= r) ret[0] = 1;
+            return;
+        }
+        if (n == "IsExplosionInArea") { ret[0] = BlastIn(static_cast<int32_t>(c[0]), Num(c[1]), Num(c[1] >> 32), Num(c[2]), Num(c[3]), Num(c[3] >> 32), Num(c[4])) ? 1 : 0; return; }
+        if (n == "IsWeaponAGun") { ret[0] = c[0] < 100 ? 1 : 0; return; }        // in this world the first hundred are guns
+        if (n == "IsWeaponThrowable") { ret[0] = c[0] >= 200 && c[0] < 300 ? 1 : 0; return; }
+        if (n == "AddExplosion") { Note(name, 0, std::vector<uint64_t>(c, c + count)); Explode(static_cast<uint32_t>(c[2]), Num(c[0]), Num(c[0] >> 32), Num(c[1])); return; }
+        if (n == "DeleteObject") { uint64_t h[2]; std::memcpy(h, reinterpret_cast<const void*>(c[0]), 16); Note(name, h[0]); Delete(h[0]); return; }
+
+        const uint64_t id = count >= 2 && c[1] == 7 ? c[0] : 0;
+        Ent* e = Get(id);
+        if (e == nullptr) return;
+        const auto yes = e->until.find(n);
+        if (yes != e->until.end() && now < yes->second) { ret[0] = 1; return; }
+        const auto said = e->says.find(n);
+        if (said != e->says.end()) { ret[0] = said->second; ret[1] = 7; return; }
+        if (n == "IsEntityInAir") { ret[0] = e->z > 0.05f ? 1 : 0; return; }
+        if (n == "GetEntityProofs") { ret[0] = static_cast<uint64_t>(e->proofs); return; }
+        if (n == "HasObjectBeenBroken") { ret[0] = e->broken ? 1 : 0; return; }
+        if (n == "GetVehicleDoorAngle") { ret[0] = Bits(e->door[c[2] % 6]); return; }
+        if (n == "IsPedPerformingMelee") { ret[0] = e->nextBlow != 0 && static_cast<uint32_t>(c[3]) == e->nextBlow && now >= e->blowFrom && now < e->blowFrom + 0.5 ? 1 : 0; return; }
+        if (n.compare(0, 2, "Is") == 0 || n.compare(0, 3, "Get") == 0) return;
+
+        Note(name, id, std::vector<uint64_t>(c, c + count));
+        if (n == "SetEntityProofs") e->proofs = static_cast<int>(c[2]);
+        else if (n == "SetVehicleDirt") e->says["GetVehicleDirt"] = c[2];
+        else if (n == "SetPetrolTankHealth") e->says["GetPetrolTankHealth"] = c[2];
+        else if (n == "LowerRoof") e->says["GetRoofState"] = 2;
+        else if (n == "RaiseRoof") e->says["GetRoofState"] = 0;
+        else if (n == "StartEntityFire") e->says["IsEntityOnFire"] = 1;
+        else if (n == "StopEntityFire") e->says["IsEntityOnFire"] = 0;
+        else if (n == "SetSirenMuted") e->says["IsSirenAudioOn"] = c[2] != 0 ? 0 : 1;
+        else if (n == "SetVehicleDoorShut") e->door[c[2] % 6] = 0;
+        else if (n == "RemoveVehicleWindow") e->windows = static_cast<uint16_t>(e->windows | 1u << c[2]);
+        else if (n == "ExplodeVehicle") {
+            e->health = 0;
+            e->dead = true;
+            if (c[3] == 0) { const int keep = e->proofs; Explode(7, e->x, e->y, e->z); e->proofs = keep; }
+        }
+        else if (n == "DamageObjectPart" || n == "BreakWholeObject") e->broken = true;
+        else if (n == "TaskReloadWeapon") e->until["IsPedReloading"] = now + 1.5;
+        else if (n == "TaskClimb") e->until["IsPedClimbing"] = now + 0.8;
+        else if (n == "TaskJump" || n == "TaskJumpTo") e->vz = 4.0f;
+        else if (n == "SetPedMeleeAction") e->nextBlow = static_cast<uint32_t>(c[2]);
+        else if (n == "TaskCombatPed") e->blowFrom = now + 0.1;
+    }
 
     double Rand(double a, double b) { return std::uniform_real_distribution<double>(a, b)(rng); }
 
@@ -110,7 +205,7 @@ public:
         int cars = 0, peds = 0;
         for (auto& kv : ents) {
             Ent& e = kv.second;
-            if (kv.first == player || e.in != 0) continue;
+            if (kv.first == player || e.in != 0 || e.object) continue;
             const double d = std::hypot(e.x - me.x, e.y - me.y);
             if (e.native && !e.mission) {
                 if (d > 230) { tooFar.push_back(kv.first); continue; }
@@ -132,6 +227,7 @@ private:
         if (!t.late && Rand(0, 1) < failRate) { t.state = 6; return; }
         if (!t.late && Rand(0, 1) < lateRate) { t.late = true; t.state = 0; t.due = now + Rand(0.2, 1.5); return; }
         t.ent = Add(t.vehicle, t.model, t.x, t.y, t.yaw);
+        ents[t.ent].object = t.object;
         ents[t.ent].z = t.z;
         ents[t.ent].mission = true;  // like everything that a script creates
         if (t.late) { t.late = false; t.due = 1e18; ++created; return; }
@@ -245,8 +341,8 @@ inline void SetVehicleEngineHealth(uintptr_t b, NativeHandle h, float v) { if (E
 inline void SetVehicleBodyHealth(uintptr_t b, NativeHandle h, float v) { if (Ent* e = E(b, h)) e->body = v; }
 inline bool IsVehicleTyreBurst(uintptr_t b, NativeHandle h, int32_t w, bool = false) { const Ent* e = E(b, h); return e && (e->tyres >> w & 1) != 0; }
 inline void SetVehicleTyreBurst(uintptr_t b, NativeHandle h, int32_t w, bool = true, float = 1000.0f) { if (Ent* e = E(b, h)) e->tyres = static_cast<uint8_t>(e->tyres | 1u << w); }
-inline void SmashVehicleWindow(uintptr_t b, NativeHandle h, int32_t w) { if (Ent* e = E(b, h)) e->windows = static_cast<uint8_t>(e->windows | 1u << w); }
-inline void ApplyDamageToPed(uintptr_t b, NativeHandle h, int32_t d, NativeHandle, uint32_t) { if (Ent* e = E(b, h)) e->health = (std::max)(0, e->health - d); }
+inline void SmashVehicleWindow(uintptr_t b, NativeHandle h, int32_t w) { if (Ent* e = E(b, h)) e->windows = static_cast<uint16_t>(e->windows | 1u << w); }
+inline void ApplyDamageToPed(uintptr_t b, NativeHandle h, int32_t d, NativeHandle by, uint32_t) { if (Ent* e = E(b, h)) { e->health = (std::max)(0, e->health - d); if (by.IsValid()) e->hurtBy = by.lo; } }
 inline void SetEntityHealth(uintptr_t b, NativeHandle h, int32_t v) { if (Ent* e = E(b, h)) { e->health = v; e->dead = v <= 0; } }
 inline bool GetIsVehicleEngineRunning(uintptr_t b, NativeHandle h) { const Ent* e = E(b, h); return e && e->engineOn; }
 inline bool IsVehicleSirenOn(uintptr_t b, NativeHandle h) { const Ent* e = E(b, h); return e && e->siren; }
@@ -275,6 +371,11 @@ inline uint64_t FakeCreate(uintptr_t b, bool vehicle, uint64_t m, float x, float
 inline uint64_t FakeSlot(const World& w, uint64_t task) { return (task - reinterpret_cast<uint64_t>(&w)) / 0x40; }
 inline uint64_t CreateVehicleAsync(uintptr_t b, uint64_t m, float x, float y, float z, float yaw, int32_t) { return FakeCreate(b, true, m, x, y, z, yaw); }
 inline uint64_t CreatePedOutfitAsync(uintptr_t b, uint64_t m, float x, float y, float z, float yaw, int32_t) { return FakeCreate(b, false, m, x, y, z, yaw); }
+inline uint64_t CreateObjectAsync(uintptr_t b, uint64_t m, float x, float y, float z, int32_t) {
+    const uint64_t task = FakeCreate(b, false, m, x, y, z, 0);
+    W(b).tasks[FakeSlot(W(b), task)].object = true;
+    return task;
+}
 inline bool ReadCompletedPedTask(uintptr_t b, uint64_t id, NativeHandle& out, uint8_t& state) {
     const auto it = W(b).tasks.find(FakeSlot(W(b), id));
     state = it == W(b).tasks.end() ? 0 : it->second.state;
@@ -285,7 +386,7 @@ inline bool ReadCompletedPedTask(uintptr_t b, uint64_t id, NativeHandle& out, ui
 inline int FakeNear(uintptr_t b, bool vehicle, const Vec3& c, float r, NativeHandle* out, int max) {
     int n = 0;
     for (const auto& kv : W(b).ents) {
-        if (kv.second.vehicle != vehicle || n >= max) continue;
+        if (kv.second.vehicle != vehicle || kv.second.object || n >= max) continue;
         const Vec3 at = GetEntityCoords(b, H(kv.first));
         if (std::hypot(at.x - c.x, at.y - c.y) <= r) out[n++] = H(kv.first);
     }
@@ -315,13 +416,54 @@ inline void SetVehicleEngineOn(uintptr_t b, NativeHandle h, bool v, bool = true,
 inline void SetVehicleSiren(uintptr_t b, NativeHandle h, bool v) { if (Ent* e = E(b, h)) e->siren = v; }
 inline void SetVehicleForwardSpeed(uintptr_t, NativeHandle, float, bool = false) {}
 inline void SetVehicleBrakeLights(uintptr_t, NativeHandle, bool) {}
-inline void SetVehicleFullbeam(uintptr_t, NativeHandle, bool) {}
+inline void SetVehicleFullbeam(uintptr_t b, NativeHandle h, bool v) { if (Ent* e = E(b, h)) { if (v) e->marks.insert(0xE3A0BAC9u); else e->marks.erase(0xE3A0BAC9u); } }
 inline void SetVehicleHandbrake(uintptr_t, NativeHandle, bool) {}
 inline void SetVehicleLights(uintptr_t, NativeHandle, int32_t) {}
 inline void SetVehicleSteerBias(uintptr_t, NativeHandle, float) {}
 inline void SetBlockingOfNonTemporaryEvents(uintptr_t, NativeHandle, bool) {}
 inline void SetPedFleeAttributes(uintptr_t, NativeHandle, int32_t, bool) {}
 inline void SetPedCanRagdoll(uintptr_t, NativeHandle, bool) {}
+constexpr int32_t kBoneHead = 0x796E;
+inline Vec3 GetPedBoneCoords(uintptr_t b, NativeHandle h, int32_t, float, float, float) {
+    const Ent* e = E(b, h);
+    if (!e) return {};
+    const auto low = e->says.find("HeadAbove");
+    return {e->x, e->y, e->z + (low == e->says.end() ? 0.65f : World::Num(low->second)), 0};
+}
+inline Vec3 GetGameplayCamCoord(uintptr_t b) { return {W(b).camX, W(b).camY, W(b).camZ, 0}; }
+inline Vec3 GetGameplayCamRot(uintptr_t b, int32_t = 2) { return {W(b).camPitch, 0, W(b).camYaw, 0}; }
+inline int32_t GetPlayerWantedLevel(uintptr_t b, NativeHandle) { return W(b).wantedLevel; }
+inline bool IsPedShooting(uintptr_t b, NativeHandle h) { const Ent* e = E(b, h); return e && e->shooting; }
+inline bool IsPedRagdoll(uintptr_t b, NativeHandle h) { const Ent* e = E(b, h); return e && e->ragdoll; }
+inline int32_t GetPedArmour(uintptr_t b, NativeHandle h, int32_t = 0) { const Ent* e = E(b, h); return e ? e->armour : 0; }
+inline void SetPedArmour(uintptr_t b, NativeHandle h, float v) { if (Ent* e = E(b, h)) e->armour = static_cast<int>(v); }
+inline void ResurrectPed(uintptr_t b, NativeHandle h) { if (Ent* e = E(b, h)) { e->dead = false; e->health = 200; } }
+inline void SetEntityInvincible(uintptr_t, NativeHandle, bool) {}
+inline bool IsWeaponValid(uintptr_t, uint32_t w) { return w != 0; }
+inline uint32_t GetCurrentPedWeapon(uintptr_t b, NativeHandle h) { const Ent* e = E(b, h); return e ? e->weapon : 0; }
+inline bool HasPedGotWeapon(uintptr_t b, NativeHandle h, uint32_t w) { const Ent* e = E(b, h); return e && e->weapons.count(w) != 0; }
+inline void SetCurrentPedWeapon(uintptr_t b, NativeHandle h, uint32_t w, bool) { if (Ent* e = E(b, h)) if (e->weapons.count(w) != 0) e->weapon = w; }
+inline uint64_t GiveWeaponToPedAsync(uintptr_t b, NativeHandle h, uint32_t w, int32_t, int32_t) { if (Ent* e = E(b, h)) { e->weapons.insert(w); W(b).Note("GiveWeapon", h.lo, {w}); } return 1; }
+inline void ClearPedTasks(uintptr_t b, NativeHandle h, bool = false) { if (Ent* e = E(b, h)) { e->walkSpeed = 0; W(b).Note("ClearPedTasks", h.lo); } }
+inline void TaskAimGunAtCoord(uintptr_t b, NativeHandle h, const Vec3&, int32_t = 0, uint64_t = 0) { W(b).Note("Aim", h.lo); }
+/// The bullets of a copy are real in the game too: whoever is where it aims gets hurt.
+inline void FakeShot(uintptr_t b, NativeHandle h, const Vec3& at) {
+    for (auto& kv : W(b).ents)
+        if (!kv.second.vehicle && !kv.second.object && kv.first != h.lo && kv.second.in == 0 && std::hypot(kv.second.x - at.x, kv.second.y - at.y) < 1.0f) { kv.second.health = (std::max)(0, kv.second.health - 20); kv.second.hurtBy = h.lo; }
+}
+inline void TaskForceShootAtCoord(uintptr_t b, NativeHandle h, const Vec3& at, int32_t = 350, uint32_t = 0, bool = true) { W(b).Note("Shoot", h.lo); FakeShot(b, h, at); }
+inline void TaskGoToCoordWhileAimingAtCoord(uintptr_t b, NativeHandle h, const Vec3& to, const Vec3& at, float, bool shoot = false, uint32_t = 0) {
+    W(b).Note("AimMove", h.lo);
+    if (Ent* e = E(b, h)) { e->walkX = to.x; e->walkY = to.y; e->walkSpeed = 1.6f; }
+    if (shoot) FakeShot(b, h, at);
+}
+inline bool IsVehicleWindowIntact(uintptr_t b, NativeHandle h, int32_t w) { const Ent* e = E(b, h); return e && (e->windows >> w & 1) == 0; }
+inline void SetVehicleDoorOpen(uintptr_t b, NativeHandle h, int32_t d, bool = false, bool = false) { if (Ent* e = E(b, h)) { e->door[d % 6] = 1; W(b).Note("DoorOpen", h.lo); } }
+inline void SetVehicleIndicatorLights(uintptr_t b, NativeHandle h, bool left, bool on) {
+    const uint32_t mark = left ? 0xE91D4563u : 0xF9C8D7FCu;
+    if (Ent* e = E(b, h)) { if (on) e->marks.insert(mark); else e->marks.erase(mark); }
+}
+inline void SetVehicleFixed(uintptr_t b, NativeHandle h) { if (Ent* e = E(b, h)) { e->health = 1000; e->dead = false; e->windows = 0; } }
 inline void ApplyVehicleSirenParts(uintptr_t, NativeHandle) {}
 inline bool ReadVehicleCustomItemsSeh(uintptr_t b, NativeHandle h, uint32_t* out, size_t max, size_t& n) {
     n = 0;
@@ -358,7 +500,7 @@ public:
         s = VehicleVisualDamageState{};
         s.engHp = static_cast<int32_t>(e->engine);
         s.bodyHp = static_cast<int32_t>(e->body);
-        s.tyreMask = e->tyres; s.doorMask = e->doors; s.winMask = e->windows;
+        s.tyreMask = e->tyres; s.doorMask = e->doors; s.winMask = static_cast<uint8_t>(e->windows);
         return true;
     }
     void ApplyVehicleVisualDamageIncremental(abi::NativeHandle h, const VehicleVisualDamageState& t, VehicleVisualDamageState& applied) {
@@ -366,7 +508,7 @@ public:
         if (!e) return;
         e->engine = static_cast<float>(t.engHp);
         e->body = static_cast<float>(t.bodyHp);
-        e->tyres = t.tyreMask; e->doors = t.doorMask; e->windows = t.winMask;
+        e->tyres = t.tyreMask; e->doors = t.doorMask; e->windows = static_cast<uint16_t>((e->windows & 0xFF00u) | t.winMask);
         applied = t;
     }
 

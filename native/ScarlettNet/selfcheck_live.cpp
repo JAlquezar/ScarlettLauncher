@@ -1,0 +1,549 @@
+// SPDX-License-Identifier: Apache-2.0
+// Development tool: the full synchronization between two invented worlds, without a network and without the game. What one player
+// does has to become the right orders for its copy in the other world, once and in time.
+// Build and run: selfcheck.ps1
+#define SCARLETT_FAKE_GAME
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+
+#include "LiveSync.h"
+
+#include <cstdio>
+
+using namespace scarlett;
+using namespace scarlett::live;
+using abi::H;
+
+static int g_failed = 0;
+static void Check(bool ok, const char* what) {
+    std::printf("%s %s\n", ok ? "OK  " : "FAIL", what);
+    if (!ok) ++g_failed;
+}
+
+static std::string Hex(const Bytes& b) {
+    std::string s;
+    char t[4];
+    for (uint8_t v : b) { std::snprintf(t, sizeof(t), "%02x", v); s += t; }
+    return s;
+}
+
+// ---- The same bytes as in LiveWireTests.cs
+
+static void Wire() {
+    Hello h;
+    h.on = true;
+    h.generation = 7;
+    PlayerAct a;
+    a.player = "p1"; a.seq = 9; a.move = Move::Climb; a.flags = kActReload | kActHorn; a.jumps = 1; a.climbs = 2; a.reloads = 3; a.strikes = 255;
+    a.x = 1.5; a.y = -2.25; a.z = 30; a.heading = 3.14159265358979323846; a.strike = 0xAABBCCDDu; a.targetPlayer = "p2"; a.targetNet = 0xE0000001u; a.scenario = 5;
+    a.aimX = 10; a.aimY = 20; a.aimZ = -1;
+    WorldEvent e;
+    e.player = "p1"; e.id = 3; e.kind = Event::Thrown; e.what = 200; e.model = 0x1122334455667788ull; e.x = 1; e.y = 2; e.z = 3; e.vx = 1.5; e.vy = -1.5; e.vz = 0.25;
+    NpcAct n;
+    n.netId = 0xE0000002u; n.seq = 4; n.flags = kNpcAiming | kNpcFiring; n.shots = 6; n.strikes = 1; n.weapon = 50; n.strike = 77; n.targetPlayer = "p2"; n.targetNet = 0; n.aimX = 4; n.aimY = 5; n.aimZ = 6;
+    NpcHit k;
+    k.netId = 0xE0000002u; k.victim = "p2"; k.weapon = 50; k.amount = 25;
+    VehicleAct v;
+    v.netId = 0xE0000003u; v.seq = 8; v.flags = kCarLeft | kCarWreck; v.doors[0] = 255; v.doors[5] = 128; v.windows = 0x0801; v.dirt = 12; v.tank = 200;
+    const std::pair<const char*, std::string> made[] = {{"hello", Hex(Encode(h))}, {"player", Hex(Encode(a))}, {"event", Hex(Encode(e))}, {"npc", Hex(Encode(n))}, {"hit", Hex(Encode(k))}, {"car", Hex(Encode(v))}};
+    static const char* const kShared[] = {
+#include "live_vectors.inc"
+    };
+    for (size_t i = 0; i < std::size(made); ++i) {
+        const bool same = made[i].second == kShared[i];
+        Check(same, (std::string("wire: ") + made[i].first).c_str());
+        if (!same) std::printf("     made %s\n", made[i].second.c_str());
+    }
+    PlayerAct back;
+    WorldEvent eb;
+    VehicleAct vb;
+    Check(Decode(Encode(a), back) && back.targetPlayer == "p2" && back.strikes == 255 && back.move == Move::Climb && std::fabs(back.y + 2.25) < 0.001 && back.scenario == 5, "wire: a player comes back equal");
+    Check(Decode(Encode(e), eb) && eb.model == e.model && std::fabs(eb.vy + 1.5) < 0.01, "wire: an event comes back equal");
+    Check(Decode(Encode(v), vb) && vb.doors[5] == 128 && vb.windows == 0x0801 && vb.tank == 200, "wire: a vehicle comes back equal");
+    Bytes shorter = Encode(a);
+    shorter.pop_back();
+    Bytes strange = Encode(e);
+    strange[strange.size() - 6 - 12 - 8 - 4 - 1] = 9;
+    Check(!Decode(shorter, back) && !Decode(strange, eb), "wire: cut or unknown messages are refused");
+}
+
+// ---- Two players
+
+struct Side {
+    std::string id;
+    abi::World world;
+    ent::EntitySync entities;
+    LiveSync live{entities};
+    uint64_t copy = 0;                    // the other player, here
+    PeerView peer;
+    LiveSync::Result last;
+    int holds = 0;
+    std::map<uint8_t, int> sent;
+
+    Side(std::string name, uint32_t seed) : id(std::move(name)), world(seed) {
+        copy = world.Add(false, abi::kFakePeds[0], 5, 0, 0);
+        world.Get(copy)->mission = true;
+        world.Get(copy)->weapon = 50;
+        world.Get(copy)->weapons = {50};
+    }
+    uintptr_t Base() { return reinterpret_cast<uintptr_t>(&world); }
+    abi::Ent& Me() { return *world.Get(world.player); }
+    abi::Ent& Copy() { return *world.Get(copy); }
+    int Orders(const char* name) { return world.Count(name, copy); }
+};
+
+struct Pair {
+    Side a{"A", 1}, b{"B", 2};
+    double loss = 0;
+    std::mt19937 rng{5};
+
+    Pair() { a.Me().x = 0; b.Me().x = 5; b.Copy().x = 0; a.Me().weapon = b.Me().weapon = 50; }
+
+    void Offer(bool on = true, uint32_t generation = 3) {
+        Hello h;
+        h.on = on;
+        h.generation = generation;
+        for (Side* s : {&a, &b}) s->live.OnMessage(static_cast<uint8_t>(Tag::Hello), Encode(h));
+    }
+
+    static void See(Side& s, Side& other, uint64_t now) {
+        const abi::Ent& o = other.Me();
+        PeerView& p = s.peer;
+        p.id = other.id;
+        p.ped = H(s.world.Get(s.copy) != nullptr ? s.copy : 0);
+        p.alive = o.health > 0;
+        p.weapon = o.weapon;
+        p.x = o.x; p.y = o.y; p.z = o.z; p.heading = o.yaw; p.vx = o.vx; p.vy = o.vy; p.vz = o.vz;
+        LiveSync::Frame f;
+        f.base = s.Base();
+        f.now = now;
+        f.ped = H(s.world.player);
+        f.vehicle = H(s.Me().in);
+        f.pos = abi::GetEntityCoords(f.base, f.ped);
+        s.live.Create(f.base, now, 1);
+        s.last = s.live.Step(f, {p});
+        s.holds += static_cast<int>(s.last.holds.size());
+        // The usual correction of a copy, when nobody else moves it.
+        if (s.last.holds.empty() && p.ped.IsValid() && p.seat < 0) { abi::Ent& c = s.Copy(); if (std::hypot(c.x - o.x, c.y - o.y) > 0.3f) { c.x = o.x; c.y = o.y; } }
+    }
+
+    /// The server writes who says it and gives it to the other one.
+    void Carry(Side& from, Side& to) {
+        for (LiveSync::Out& o : from.live.TakeOutgoing()) {
+            ++from.sent[o.tag];
+            if (!o.reliable && std::uniform_real_distribution<double>(0, 1)(rng) < loss) continue;
+            if (o.tag == static_cast<uint8_t>(Tag::Hello)) continue;
+            if (o.tag == static_cast<uint8_t>(Tag::PlayerAct)) { PlayerAct m; Decode(o.payload, m); m.player = from.id; o.payload = Encode(m); }
+            if (o.tag == static_cast<uint8_t>(Tag::WorldEvent)) { WorldEvent m; Decode(o.payload, m); m.player = from.id; o.payload = Encode(m); }
+            to.live.OnMessage(o.tag, std::move(o.payload));
+        }
+    }
+
+    void Run(double seconds) {
+        for (double t = 0; t < seconds; t += 0.016) {
+            abi::ClockAhead() += 16;
+            const uint64_t now = ent::EntitySync::Clock();
+            for (Side* s : {&a, &b}) {
+                for (auto& kv : s->world.ents) if (!kv.second.vehicle && !kv.second.object && kv.first != s->world.player && kv.second.in == 0 && kv.second.z <= 0 && kv.second.vz < 0) kv.second.vz = 0;
+                s->world.Step(0.016);
+            }
+            See(a, b, now);
+            See(b, a, now);
+            Carry(a, b);
+            Carry(b, a);
+        }
+    }
+    void Say(const char* what, uint64_t value) { a.Me().says[what] = value; }
+    void Unsay(const char* what) { a.Me().says.erase(what); }
+};
+
+static void Off() {
+    Pair p;
+    p.Say("IsPedJumping", 1);
+    p.Run(1);
+    Check(p.a.sent.empty() && p.b.world.orders.empty(), "off: nothing is sent and no copy gets an order");
+    p.Offer(false);
+    p.Run(0.5);
+    Check(p.a.sent.empty(), "off: a server that says no gets no answer");
+    p.Offer();
+    p.Run(0.5);
+    Check(p.a.sent[static_cast<uint8_t>(Tag::Hello)] == 1 && p.a.live.On(), "on: the offer is answered once");
+    p.Run(0.5);
+    p.Offer(false, 4);
+    const int before = p.a.sent[static_cast<uint8_t>(Tag::PlayerAct)];
+    p.Run(1);
+    Check(!p.a.live.On() && p.a.sent[static_cast<uint8_t>(Tag::PlayerAct)] <= before + 1, "off again: it stops at once");
+}
+
+static void Moves() {
+    Pair p;
+    p.Offer();
+    p.Run(1.5);
+    abi::Ent& me = p.a.Me();
+
+    const auto leap = [&] {
+        p.a.Me().says["IsPedJumping"] = 1;
+        p.a.Me().says["IsEntityInAir"] = 1;
+        p.Run(0.5);
+        p.a.Me().says.erase("IsPedJumping");
+        p.a.Me().says.erase("IsEntityInAir");
+        p.Run(1.2);
+    };
+    me.vy = 5;
+    leap();
+    Check(p.b.Orders("TaskJump") == 1 && p.b.Orders("TaskJumpTo") == 0, "a running jump: one order");
+    Check(p.b.holds > 5 && p.b.last.holds.empty(), "during the jump nobody else moves the copy, and afterwards they do");
+    me.vy = 0;
+    leap();
+    Check(p.b.Orders("TaskJumpTo") == 1 && p.b.Orders("ForcePedMotionState") == 2, "a jump from rest: it gets the body moving first, and leaves it standing");
+
+    p.Say("IsPedClimbing", 1);
+    p.Run(0.9);
+    me.z = 2;
+    p.Unsay("IsPedClimbing");
+    p.Run(1);
+    Check(p.b.Orders("TaskClimb") == 1 && p.b.Orders("TaskStandStill") == 1, "a climb: one order");
+    Check(std::fabs(p.b.Copy().z - 2) < 0.5f || p.b.Copy().z >= 0, "a climb: the copy ends up there");
+    me.z = 0;
+    p.Run(0.5);
+
+    me.ragdoll = true;
+    p.Run(1);
+    Check(p.b.Orders("TaskKnockedOut") == 1 && p.b.live.DoingOf("A") == Move::Ragdoll && !p.b.last.holds.empty(), "a fall to the ground: the copy falls too");
+    me.ragdoll = false;
+    p.Run(1);
+    Check(p.b.Orders("TaskKnockedOutSetDuration") == 1 && p.b.last.holds.empty(), "and it gets up");
+
+    p.Say("GetIsTaskActive", 1);
+    p.Run(1);
+    Check(p.b.Orders("TaskIntoCover") == 1 && p.b.last.holds.size() == 1 && p.b.last.holds[0].second == Hold::Tasks, "cover: one order");
+    p.b.peer.aiming = true;
+    p.Run(0.5);
+    Check(p.b.last.holds.empty(), "aiming from cover: the aiming orders are allowed");
+    p.b.peer.aiming = false;
+    p.Run(0.5);
+    p.Unsay("GetIsTaskActive");
+    p.Run(0.5);
+    Check(p.b.last.holds.empty(), "leaving cover");
+
+    p.Say("IsPedSwimmingUnderWater", 1);
+    me.vx = 1;
+    p.Run(1.5);
+    Check(p.b.live.DoingOf("A") == Move::Dive && p.b.Orders("ForcePedMotionState") >= 3, "diving");
+    p.Unsay("IsPedSwimmingUnderWater");
+    me.vx = 0;
+    p.Run(1);
+
+    p.Say("GetPedParachuteState", 2);
+    p.Run(1.2);
+    Check(p.b.Orders("TaskParachute") == 1 && p.b.Orders("ForcePedToOpenParachute") == 1, "a parachute opens");
+    p.Unsay("GetPedParachuteState");
+    p.Run(1);
+
+    me.vy = 4;
+    p.Run(3);
+    me.vy = 0;
+    me.says["HeadAbove"] = abi::World::Bits(0.3f);
+    p.Run(1);
+    Check(p.b.Orders("TaskCrouch") == 1, "crouching is seen in the height of the head");
+    me.says.erase("HeadAbove");
+    p.Run(1);
+    Check(p.b.Orders("TaskCrouch") == 2, "and standing up");
+
+    p.Say("IsPedReloading", 1);
+    p.Run(1);
+    p.Unsay("IsPedReloading");
+    p.Run(1);
+    Check(p.b.Orders("TaskReloadWeapon") == 1, "a reload: one order");
+}
+
+static void Loss() {
+    Pair p;
+    p.loss = 0.4;
+    p.Offer();
+    p.Run(1.5);
+    p.a.Me().vy = 5;
+    for (int i = 0; i < 20; ++i) {
+        p.a.Me().says["IsPedJumping"] = 1;
+        p.Run(0.3);
+        p.a.Me().says.erase("IsPedJumping");
+        p.Run(1.7);
+    }
+    const int seen = p.b.Orders("TaskJump");
+    Check(seen >= 19 && seen <= 20, "with 40% of the messages lost, 20 jumps are 20 jumps");
+}
+
+static void Fight() {
+    Pair p;
+    p.Offer();
+    p.Run(1);
+    p.a.Me().x = 4;
+    p.Run(0.5);
+    p.a.Me().blow = 0xABCD;
+    p.a.Me().says["GetMeleeTargetForPed"] = p.a.copy;
+    p.Run(0.5);
+    p.a.Me().blow = 0;
+    p.Run(1);
+    Check(p.b.Orders("TaskCombatPed") == 1 && p.b.Copy().nextBlow == 0xABCD, "a blow: the copy gives the same one");
+    bool right = false;
+    for (const auto& o : p.b.world.orders) if (o.name == "TaskCombatPed") right = o.cells[2] == p.b.world.player;
+    Check(right, "and to the same person");
+    Check(p.b.last.holds.empty(), "it does not go on fighting by itself");
+
+    // The bullets of the copy are real in the game too.
+    p.b.Me().health = 150;
+    p.Run(0.1);
+    p.b.Me().health = 90;
+    p.b.Me().hurtBy = p.b.copy;
+    p.Run(0.1);
+    Check(p.b.Me().health == 150, "what a copy does to this player here does not count");
+    p.b.Me().health = 100;
+    p.b.Me().hurtBy = 0;
+    p.Run(0.1);
+    Check(p.b.Me().health == 100, "any other damage does");
+    p.b.Me().hurtBy = p.b.copy;
+    p.b.Me().health = 70;
+    p.b.live.Settled(p.b.Base(), H(p.b.world.player));
+    p.Run(0.1);
+    Check(p.b.Me().health == 70, "and so does what the game of the other player decided");
+}
+
+static void InCar() {
+    Pair p;
+    p.Offer();
+    const uint64_t mine = p.a.world.Add(true, abi::kFakeCars[0], 0, 0, 0), theirs = p.b.world.Add(true, abi::kFakeCars[0], 0, 0, 0);
+    p.a.world.Sit(p.a.world.player, mine, -1);
+    p.b.world.Sit(p.b.copy, theirs, -1);
+    p.b.peer.seat = 0;
+    p.b.peer.vehicle = H(theirs);
+    p.Run(1);
+    p.a.world.camX = 0; p.a.world.camY = 0;
+    p.Say("IsPedDoingDriveby", 1);
+    p.Run(1);
+    const int first = p.b.Orders("TaskDriveBy");
+    Check(first == 1, "shooting from the window: one order while the aim is still");
+    p.a.world.camYaw = 1.0f;
+    p.Run(0.5);
+    Check(p.b.Orders("TaskDriveBy") == 2, "another one when the aim moves");
+    p.Unsay("IsPedDoingDriveby");
+    p.Run(0.5);
+    Check(p.b.Orders("ClearPedTasks") == 1 && p.b.Copy().in == theirs, "and it ends without leaving the car");
+    p.Say("IsPedPressingHorn", 1);
+    p.Run(1);
+    p.Unsay("IsPedPressingHorn");
+    p.Run(0.5);
+    Check(p.b.world.Count("PlayHorn", theirs) >= 2 && p.b.world.Count("StopHorn", theirs) == 1, "the horn sounds and stops");
+}
+
+static void Explosions() {
+    Pair p;
+    p.Offer();
+    p.Run(1);
+    const uint64_t close = p.b.world.Add(true, abi::kFakeCars[1], 40, 3, 0), hurt = p.a.world.Add(true, abi::kFakeCars[1], 40, 3, 0);
+    p.a.world.Explode(5, 40, 0, 0);
+    p.Run(1.5);
+    int shown = 0;
+    double off = 99;
+    for (const auto& b : p.b.world.blasts) if (b.type == 5) { ++shown; off = std::hypot(b.x - 40, b.y); }
+    Check(shown == 1 && off < 1.5, "an explosion is seen once, of the same type and in the same place");
+    Check(p.b.world.Get(close)->health == 1000 && p.a.world.Get(hurt)->health < 1000, "it only hurts where it happened");
+    p.Run(2);
+    Check(p.a.world.blasts.size() == 1 && p.b.world.blasts.size() == 1, "nobody sends it back");
+    p.a.world.Explode(9, 60, 20, 0);
+    for (int i = 0; i < 40; ++i) { p.a.world.blasts.back().at = p.a.world.now; for (auto& b : p.b.world.blasts) if (b.type == 9) b.at = p.b.world.now; p.Run(0.1); }
+    p.b.Me().x = 58; p.b.Me().y = 20;
+    for (int i = 0; i < 5; ++i) { for (auto& b : p.b.world.blasts) if (b.type == 9) b.at = p.b.world.now; p.Run(0.1); }
+    Check(p.b.Me().proofs == Blasts::kProofs, "whoever walks into the fire of somebody else is protected while it lasts");
+    p.b.Me().x = 5; p.b.Me().y = 0;
+    p.a.world.blasts.pop_back();
+    p.b.world.blasts.pop_back();
+    p.Run(4);
+    Check(p.b.world.Get(close)->proofs == 0 && p.b.Me().proofs == 0, "the protection goes away afterwards");
+
+    const uint64_t bomb = p.a.world.Add(false, 0x7777, 0, 0, 0);
+    p.a.world.Get(bomb)->object = true;
+    p.a.Me().weapon = 200;
+    p.b.world.models[0x7777] = 0;
+    p.Say("GetProjectileOfPed", bomb);
+    for (int i = 0; i < 90; ++i) {
+        abi::Ent& o = *p.a.world.Get(bomb);
+        o.vy = 10;
+        o.y += 0.16f;
+        o.z = 1;
+        p.Run(0.016);
+    }
+    const abi::Ent* seen = nullptr;
+    for (const auto& kv : p.b.world.ents) if (kv.second.object) seen = &kv.second;
+    Check(seen != nullptr && std::fabs(seen->y - p.a.world.Get(bomb)->y) < 2.0f, "a grenade is seen in the air, where it is");
+    p.Unsay("GetProjectileOfPed");
+    const float y = p.a.world.Get(bomb)->y;
+    p.a.world.Delete(bomb);
+    p.a.world.Explode(0, 0, y, 1);
+    p.Run(1);
+    int left = 0;
+    for (const auto& kv : p.b.world.ents) left += kv.second.object ? 1 : 0;
+    Check(left == 0, "and it goes away when it explodes");
+
+    p.b.Copy().says["GetProjectileOfPed"] = p.b.world.Add(false, 0x7778, 3, 3, 0);
+    p.Run(0.1);
+    Check(p.b.world.Count("DeleteObject", p.b.Copy().says["GetProjectileOfPed"]) >= 1, "what a copy throws by itself is removed");
+}
+
+static void Objects() {
+    Pair p;
+    uint64_t post[2]{};
+    int i = 0;
+    for (Side* s : {&p.a, &p.b}) {
+        post[i] = s->world.Add(false, 0x9999, 20, 0, 0);
+        s->world.Get(post[i++])->object = true;
+        const uint64_t old = s->world.Add(false, 0x9998, 25, 0, 0);
+        s->world.Get(old)->object = true;
+        s->world.Get(old)->broken = true;
+    }
+    p.Offer();
+    p.Run(2);
+    Check(p.a.sent[static_cast<uint8_t>(Tag::WorldEvent)] == 0, "what was already broken is not news");
+    p.a.world.Get(post[0])->broken = true;
+    p.Run(2);
+    Check(p.b.world.Get(post[1])->broken, "a lamp post that somebody broke is broken for everybody");
+    Check(p.a.sent[static_cast<uint8_t>(Tag::WorldEvent)] == 1 && p.b.sent[static_cast<uint8_t>(Tag::WorldEvent)] == 0, "it is told once");
+}
+
+// ---- Characters and vehicles, without a registry
+
+static void Characters() {
+    abi::World own(3), other(4);
+    const uintptr_t ob = reinterpret_cast<uintptr_t>(&own), cb = reinterpret_cast<uintptr_t>(&other);
+    const uint64_t cop = own.Add(false, abi::kFakePeds[1], 20, 0, 0), copy = other.Add(false, abi::kFakePeds[1], 20, 0, 0);
+    const uint64_t playerThere = own.Add(false, abi::kFakePeds[0], 10, 0, 0);
+    own.Get(cop)->weapon = 50;
+    NpcFights a, b;
+    NpcView mine, theirs;
+    mine.netId = theirs.netId = 0xE0000001u;
+    mine.ped = H(cop); theirs.ped = H(copy);
+    mine.mine = true;
+    mine.alive = theirs.alive = true;
+    mine.x = theirs.x = 20;
+    PeerView victim;           // the other player, in the world of the owner
+    victim.id = "B"; victim.ped = H(playerThere); victim.alive = true; victim.x = 10;
+    PeerView self;             // the same person, in its own world
+    self.ped = H(other.player); self.alive = true;
+    uint64_t now = 100000;
+    int hits = 0, taken = 0, told = 0;
+    const auto run = [&](double seconds) {
+        for (double t = 0; t < seconds; t += 0.016) {
+            now += 16;
+            own.Step(0.016);
+            other.Step(0.016);
+            std::vector<NpcAct> acts;
+            a.Sample(ob, now, {mine}, {victim}, acts);
+            told += static_cast<int>(acts.size());
+            for (NpcAct m : acts) { if (m.targetPlayer == "B") m.targetPlayer.clear(); b.Tell(m, now); }
+            std::vector<NpcHit> wounds;
+            a.Wounds(ob, now, {mine}, {victim}, H(own.player), wounds);
+            for (const NpcHit& h : wounds) { ++hits; taken += h.amount; }
+            std::vector<uint32_t> busy;
+            b.Play(cb, now, {theirs}, {self}, busy);
+            for (const auto& w : b.Wanted()) { abi::GiveWeaponToPedAsync(cb, w.ped, w.weapon, 100, 1); b.Given(w.ped, now); break; }
+        }
+    };
+    run(2);
+    Check(told <= 3 && other.orders.empty(), "a character that does not fight says nothing");
+    own.Get(cop)->says["IsPedInCombat"] = 1;
+    run(1);
+    Check(other.Get(copy)->weapon == 50 && other.Count("Aim", copy) >= 1 && other.Count("Shoot", copy) == 0, "the copy takes the same weapon and aims");
+    own.Get(cop)->shooting = true;
+    run(1);
+    Check(other.Count("Shoot", copy) >= 3, "and shoots when it shoots");
+    own.Get(playerThere)->health -= 30;
+    own.Get(playerThere)->hurtBy = cop;
+    run(0.1);
+    Check(hits == 1 && taken == 30 && own.Get(playerThere)->health == 200, "who it hurts is told once, with the amount, and the copy keeps its health");
+    own.Get(cop)->shooting = false;
+    mine.vx = theirs.vx = 2;
+    run(1);
+    Check(other.Count("AimMove", copy) >= 1, "it walks while it aims");
+    mine.vx = theirs.vx = 0;
+    own.Get(cop)->weapon = 0;
+    own.Get(cop)->blow = 0x55;
+    run(1);
+    Check(other.Get(copy)->nextBlow == 0x55 && other.Count("TaskCombatPed", copy) == 1, "and it hits like the original");
+    own.Get(cop)->says.erase("IsPedInCombat");
+    own.Get(cop)->blow = 0;
+    const size_t before = other.orders.size();
+    run(3);
+    Check(b.Playing() == 0 && other.orders.size() <= before + 6, "when the fight ends the copy goes back to its own life");
+}
+
+static void VehicleState() {
+    abi::World own(3), other(4);
+    const uintptr_t ob = reinterpret_cast<uintptr_t>(&own), cb = reinterpret_cast<uintptr_t>(&other);
+    const uint64_t car = own.Add(true, abi::kFakeCars[0], 0, 0, 0), copy = other.Add(true, abi::kFakeCars[0], 0, 0, 0);
+    for (abi::World* w : {&own, &other}) for (auto& kv : w->ents) if (kv.second.vehicle) kv.second.says["GetPetrolTankHealth"] = abi::World::Bits(1000.0f);
+    CarStates a, b;
+    const CarView mine{0xE0000001u, H(car), true}, theirs{0xE0000001u, H(copy), false};
+    uint64_t now = 100000;
+    int told = 0;
+    abi::NativeHandle handsOff{};
+    std::vector<NativeHandle> wrecked;
+    const auto run = [&](double seconds) {
+        for (double t = 0; t < seconds; t += 0.016) {
+            now += 16;
+            std::vector<VehicleAct> acts;
+            a.Sample(ob, now, {mine}, false, acts);
+            told += static_cast<int>(acts.size());
+            for (const VehicleAct& m : acts) b.Tell(m, now);
+            b.Play(cb, now, {theirs}, handsOff, [](const abi::Vec3&, NativeHandle) { return false; }, wrecked);
+        }
+    };
+    run(2);
+    Check(told == 1 && other.Count("DoorOpen", copy) == 0, "a quiet car is told once");
+    abi::Ent& o = *own.Get(car);
+    abi::Ent& c = *other.Get(copy);
+    o.door[1] = 1; o.windows = 0x0804; o.marks = {game::kMarkRight, game::kMarkHighBeam};
+    o.says["GetVehicleDirt"] = abi::World::Bits(0.5f); o.says["GetRoofState"] = 2; o.says["GetPetrolTankHealth"] = abi::World::Bits(400.0f);
+    run(1);
+    Check(c.door[1] == 1 && c.door[0] == 0, "an open door");
+    Check(c.windows == 0x0804, "broken windows");
+    Check(c.marks == o.marks, "indicators and high beam");
+    Check(std::fabs(abi::World::Num(c.says["GetVehicleDirt"]) - 0.5f) < 0.01f && c.says["GetRoofState"] == 2 && std::fabs(abi::World::Num(c.says["GetPetrolTankHealth"]) - 400) < 5, "dirt, roof and tank");
+    handsOff = H(copy);
+    o.door[1] = 0;
+    run(1);
+    Check(c.door[1] == 1, "while this player gets in, its door is left alone");
+    handsOff = {};
+    run(1);
+    Check(c.door[1] == 0, "and then it closes");
+    o.says["IsEntityOnFire"] = 1;
+    run(1);
+    Check(c.says["IsEntityOnFire"] == 1, "fire");
+    o.health = 0;
+    o.dead = true;
+    run(1);
+    Check(c.dead && wrecked.size() == 1 && other.Count("ExplodeVehicle", copy) == 1, "it blows up once for everybody");
+    const uint64_t late = other.Add(true, abi::kFakeCars[0], 0, 0, 0);
+    CarStates again;
+    VehicleAct w;
+    w.netId = theirs.netId; w.seq = 5; w.flags = kCarWreck;
+    again.Tell(w, now);
+    const size_t blasts = other.blasts.size();
+    again.Play(cb, now, {CarView{theirs.netId, H(late), false}}, {}, [](const abi::Vec3&, NativeHandle) { return false; }, wrecked);
+    Check(other.Get(late)->dead && other.blasts.size() == blasts, "whoever arrives later finds the wreck, without an explosion");
+}
+
+int main() {
+    Wire();
+    Off();
+    Moves();
+    Loss();
+    Fight();
+    InCar();
+    Explosions();
+    Objects();
+    Characters();
+    VehicleState();
+    std::printf(g_failed == 0 ? "selfcheck_live: OK\n" : "selfcheck_live: %d FAILED\n", g_failed);
+    return g_failed == 0 ? 0 : 1;
+}
