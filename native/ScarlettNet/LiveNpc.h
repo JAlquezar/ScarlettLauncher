@@ -13,6 +13,7 @@ namespace scarlett::live {
 struct NpcView {
     uint32_t netId = 0;
     NativeHandle ped{};
+    std::string owner;
     bool mine = false, alive = false;
     double x = 0, y = 0, z = 0, vx = 0, vy = 0;
 };
@@ -54,8 +55,10 @@ public:
                 if (blow != 0) a.flags |= kNpcStrike;
                 if (gun && game::IsPedReloading(base, n.ped)) a.flags |= kNpcReload;
                 a.targetPlayer = o.target;
-                const abi::Vec3 at = abi::GetEntityCoords(base, o.targetPed, true);
-                a.aimX = at.x; a.aimY = at.y; a.aimZ = at.z + 0.3;
+                if (abi::DoesEntityExist(base, o.targetPed)) {
+                    const abi::Vec3 at = abi::GetEntityCoords(base, o.targetPed, true);
+                    a.aimX = at.x; a.aimY = at.y; a.aimZ = at.z + 0.3;
+                }
             }
             const bool changed = a.flags != o.act.flags || a.shots != o.act.shots || a.strikes != o.act.strikes || a.weapon != o.act.weapon || a.targetPlayer != o.act.targetPlayer;
             if (changed) o.repeats = 0;
@@ -67,7 +70,8 @@ public:
             if (now - o.sentMs < (o.repeats < 2 ? 60u : kTellMs)) continue;
             ++o.repeats;
             o.sentMs = now;
-            if (++o.act.seq == 0) o.act.seq = 1;
+            o.act.seq = o.act.seq == 0 ? FirstSeq(now) : o.act.seq + 1;
+            if (o.act.seq == 0) o.act.seq = 1;
             out.push_back(o.act);
         }
         Forget(own_, now);
@@ -85,13 +89,19 @@ public:
                 const NpcView* by = nullptr;
                 for (const NpcView& n : npcs)
                     if (n.mine && n.ped.IsValid() && abi::HasEntityBeenDamagedByEntity(base, p.ped, n.ped, true, true)) { by = &n; break; }
-                if (by != nullptr && !abi::HasEntityBeenDamagedByEntity(base, p.ped, localPed, true, true)) {
-                    NpcHit hit;
-                    hit.netId = by->netId;
-                    hit.victim = p.id;
-                    hit.weapon = own_[by->netId].act.weapon;
-                    hit.amount = static_cast<uint16_t>((std::min)(200, h.value - health));
-                    out.push_back(hit);
+                // What another copy did is told by its own game. Here it would pass for a hit of this player.
+                bool copy = false;
+                for (const NpcView& n : npcs) copy = copy || (by == nullptr && !n.mine && n.ped.IsValid() && abi::HasEntityBeenDamagedByEntity(base, p.ped, n.ped, true, true));
+                for (const PeerView& q : people) copy = copy || (by == nullptr && !q.id.empty() && q.ped != p.ped && q.ped.IsValid() && abi::HasEntityBeenDamagedByEntity(base, p.ped, q.ped, true, true));
+                if ((by != nullptr || copy) && !abi::HasEntityBeenDamagedByEntity(base, p.ped, localPed, true, true)) {
+                    if (by != nullptr) {
+                        NpcHit hit;
+                        hit.netId = by->netId;
+                        hit.victim = p.id;
+                        hit.weapon = own_[by->netId].act.weapon;
+                        hit.amount = static_cast<uint16_t>((std::min)(200, h.value - health));
+                        out.push_back(hit);
+                    }
                     if (health <= 0) abi::ResurrectPed(base, p.ped);
                     abi::SetEntityHealth(base, p.ped, h.value);
                     abi::ClearEntityLastDamageEntity(base, p.ped);
@@ -121,10 +131,13 @@ public:
         wanted_.clear();
         for (const NpcView& n : npcs) {
             const auto it = copies_.find(n.netId);
-            if (it == copies_.end()) continue;
+            if (it == copies_.end() || !n.ped.IsValid()) continue;
             Copy& c = it->second;
-            if (n.mine || !n.alive || !n.ped.IsValid()) { c.playing = false; c.gun.Forget(); c.blow.Stop(); continue; }
+            if (n.owner != c.owner) { if (!c.owner.empty()) c.news.Another(); c.owner = n.owner; }
             if (c.ped != n.ped) { c.ped = n.ped; c.playing = false; c.gun.Forget(); c.blow.Stop(); }
+            // It is ours now, and it would stay aiming where it was told.
+            if (n.mine && n.alive && c.playing) abi::ClearPedTasks(base, n.ped, false);
+            if (n.mine || !n.alive) { c.playing = false; c.gun.Forget(); c.blow.Stop(); continue; }
             const bool fights = now - c.news.At() < kSilenceMs && c.act.flags != 0;
             if (!fights && !c.blow.On()) {
                 c.strikes = c.shots = 0;
@@ -136,6 +149,9 @@ public:
             for (const PeerView& p : people) if (p.id == c.act.targetPlayer) target = &p;
             const NativeHandle victim = target != nullptr ? target->ped : NativeHandle{};
             Fight(base, now, n, c, victim);
+            // A real rocket would explode here too. The good one is in the game of its owner.
+            const NativeHandle own = game::GetProjectileOfPed(base, n.ped);
+            if (own.IsValid()) { alignas(16) NativeHandle gone = own; game::DeleteObject(base, &gone); }
         }
         Forget(copies_, now);
     }
@@ -145,6 +161,14 @@ public:
     bool WantsWeapons() const { return !wanted_.empty(); }
     void Given(NativeHandle ped, uint64_t now) { for (auto& kv : copies_) if (kv.second.ped == ped) kv.second.giveMs = now + 1500; }
 
+    /// The copies stop fighting: nobody will say how it goes on.
+    void LetGo(uintptr_t base) {
+        for (auto& kv : copies_) {
+            Copy& c = kv.second;
+            if (c.playing && c.ped.IsValid() && abi::DoesEntityExist(base, c.ped)) abi::ClearPedTasks(base, c.ped, false);
+            c.playing = false;
+        }
+    }
     void Clear() { own_.clear(); copies_.clear(); health_.clear(); wanted_.clear(); }
     size_t Fighting() const { size_t n = 0; for (const auto& kv : own_) n += kv.second.fighting ? 1u : 0u; return n; }
     size_t Playing() const { size_t n = 0; for (const auto& kv : copies_) n += kv.second.playing ? 1u : 0u; return n; }
@@ -161,6 +185,7 @@ private:
     };
     struct Copy {
         uint64_t seenMs = 0, orderMs = 0, giveMs = 0, reloadMs = 0;
+        std::string owner;
         NpcAct act;
         Freshness news;
         Counter countShots, countStrikes;
@@ -212,7 +237,7 @@ private:
             return;
         }
         // A single shot between two messages is also seen.
-        const bool firing = (a.flags & kNpcFiring) != 0 || c.shots > 0;
+        const bool firing = ((a.flags & kNpcFiring) != 0 || c.shots > 0) && !game::IsWeaponThrowable(base, a.weapon);
         c.shots = 0;
         if (seated) { c.gun.Step(base, n.ped, firing, x, y, z, now); return; }
         c.gun.Forget();

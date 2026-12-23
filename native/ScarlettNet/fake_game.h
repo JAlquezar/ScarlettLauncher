@@ -43,7 +43,7 @@ struct Ent {
     float walkX = 0, walkY = 0, walkSpeed = 0;
     std::vector<uint32_t> look;
     bool object = false, broken = false, shooting = false, ragdoll = false;
-    int armour = 0, proofs = 0;
+    int armour = 0, proofs = 0, lights = 0;
     uint32_t weapon = 0, blow = 0, nextBlow = 0;  // the one it gives, and the one it was told to give
     double blowFrom = 0;
     std::set<uint32_t> weapons, marks;
@@ -77,6 +77,7 @@ public:
     std::vector<Blast> blasts;
     float camX = 0, camY = 0, camZ = 1, camPitch = 0, camYaw = 0;
     int wantedLevel = 0;
+    bool outOfReach = false;     // no blow begins
 
     int Count(const char* name, uint64_t ent) const {
         int n = 0;
@@ -129,7 +130,7 @@ public:
         if (n == "GetEntityProofs") { ret[0] = static_cast<uint64_t>(e->proofs); return; }
         if (n == "HasObjectBeenBroken") { ret[0] = e->broken ? 1 : 0; return; }
         if (n == "GetVehicleDoorAngle") { ret[0] = Bits(e->door[c[2] % 6]); return; }
-        if (n == "IsPedPerformingMelee") { ret[0] = e->nextBlow != 0 && static_cast<uint32_t>(c[3]) == e->nextBlow && now >= e->blowFrom && now < e->blowFrom + 0.5 ? 1 : 0; return; }
+        if (n == "IsPedPerformingMelee") { ret[0] = !outOfReach && e->nextBlow != 0 && static_cast<uint32_t>(c[3]) == e->nextBlow && now >= e->blowFrom && now < e->blowFrom + 0.5 ? 1 : 0; return; }
         if (n.compare(0, 2, "Is") == 0 || n.compare(0, 3, "Get") == 0) return;
 
         Note(name, id, std::vector<uint64_t>(c, c + count));
@@ -144,6 +145,7 @@ public:
         else if (n == "SetVehicleDoorShut") e->door[c[2] % 6] = 0;
         else if (n == "RemoveVehicleWindow") e->windows = static_cast<uint16_t>(e->windows | 1u << c[2]);
         else if (n == "ExplodeVehicle") {
+            if ((e->proofs & 4) != 0) return;  // nobody knows whether the real one respects them: the worst case
             e->health = 0;
             e->dead = true;
             if (c[3] == 0) { const int keep = e->proofs; Explode(7, e->x, e->y, e->z); e->proofs = keep; }
@@ -418,7 +420,7 @@ inline void SetVehicleForwardSpeed(uintptr_t, NativeHandle, float, bool = false)
 inline void SetVehicleBrakeLights(uintptr_t, NativeHandle, bool) {}
 inline void SetVehicleFullbeam(uintptr_t b, NativeHandle h, bool v) { if (Ent* e = E(b, h)) { if (v) e->marks.insert(0xE3A0BAC9u); else e->marks.erase(0xE3A0BAC9u); } }
 inline void SetVehicleHandbrake(uintptr_t, NativeHandle, bool) {}
-inline void SetVehicleLights(uintptr_t, NativeHandle, int32_t) {}
+inline void SetVehicleLights(uintptr_t b, NativeHandle h, int32_t mode) { if (Ent* e = E(b, h)) { e->lights = mode; W(b).Note("Lights", h.lo, {static_cast<uint64_t>(mode)}); } }
 inline void SetVehicleSteerBias(uintptr_t, NativeHandle, float) {}
 inline void SetBlockingOfNonTemporaryEvents(uintptr_t, NativeHandle, bool) {}
 inline void SetPedFleeAttributes(uintptr_t, NativeHandle, int32_t, bool) {}
@@ -451,7 +453,7 @@ inline void FakeShot(uintptr_t b, NativeHandle h, const Vec3& at) {
     for (auto& kv : W(b).ents)
         if (!kv.second.vehicle && !kv.second.object && kv.first != h.lo && kv.second.in == 0 && std::hypot(kv.second.x - at.x, kv.second.y - at.y) < 1.0f) { kv.second.health = (std::max)(0, kv.second.health - 20); kv.second.hurtBy = h.lo; }
 }
-inline void TaskForceShootAtCoord(uintptr_t b, NativeHandle h, const Vec3& at, int32_t = 350, uint32_t = 0, bool = true) { W(b).Note("Shoot", h.lo); FakeShot(b, h, at); }
+inline void TaskForceShootAtCoord(uintptr_t b, NativeHandle h, const Vec3& at, int32_t = 350, uint32_t = 0, bool = true) { W(b).Note("Shoot", h.lo, {World::Bits(at.x), World::Bits(at.y)}); FakeShot(b, h, at); }
 inline void TaskGoToCoordWhileAimingAtCoord(uintptr_t b, NativeHandle h, const Vec3& to, const Vec3& at, float, bool shoot = false, uint32_t = 0) {
     W(b).Note("AimMove", h.lo);
     if (Ent* e = E(b, h)) { e->walkX = to.x; e->walkY = to.y; e->walkSpeed = 1.6f; }

@@ -1,19 +1,17 @@
-# Scarlett Launcher v2.5.27
+# Scarlett Launcher v2.5.28
 
-Incluye ScarlettNet v2.31.0. Necesita servidores con Scarlett Server v2.5.15 o posterior. Lo nuevo necesita la v2.5.23, y solo actúa si el servidor lo enciende.
+Incluye ScarlettNet v2.32.0. Funciona con Scarlett Server v2.5.15 y posteriores. Lo nuevo necesita la v2.5.24, y solo actúa si el servidor lo enciende con `/fullsync on`.
 
-## Scripts de los servidores
+## Sincronización total
 
-- **Los recursos pueden tener parte de cliente.** Se descargan al entrar, sin instalar nada. Cada archivo se comprueba con su huella: si alguien lo cambia por el camino o en el disco, no se ejecuta.
-- **Corren en una caja cerrada:** sin acceso a tus archivos, a tus programas ni a la red, con límites de memoria y de tiempo. Un script que se bloquea se para solo y el juego sigue.
-- Pueden usar 357 funciones del juego. Cada una está comprobada contra la build 1.0.2.1, y se vuelve a comprobar antes de usarla.
-- Sus mensajes salen en el chat, y sus comandos se escriben ahí con `/`.
-- Al salir del servidor se paran todos.
+- **Los demás jugadores hacen en tu pantalla lo que hacen en la suya:** saltar, trepar, nadar, bucear, cubrirse, agacharse, recargar, pelear cuerpo a cuerpo, asomarse por la ventanilla y disparar.
+- **La policía y los demás personajes** apuntan, disparan y golpean igual en todos los PCs, y pueden herir a cualquier jugador.
+- **Explosiones, granadas, cohetes y objetos rotos** se ven en el mismo sitio para todos, una sola vez.
+- **Los vehículos** tienen las mismas puertas, ventanillas, luces, techo, suciedad y fuego para quien va dentro y para quien mira. Un coche destrozado lo está para todos.
+- Lo que hace la copia de un jugador en tu PC es solo imagen: el daño lo decide la partida de quien ataca y llega una sola vez.
+- No se sincronizan todavía la forma exacta de las abolladuras, las armas en el suelo ni los gestos por animación.
 
-## Conexión
-
-- **Cifrado AES-GCM** cuando el servidor lo pide, sin desconectar. Con un servidor anterior todo sigue igual.
-- Varios mensajes viajan en un mismo paquete si el servidor lo activa.
+Cada función del juego que usa está comprobada contra la build 1.0.2.1, y se vuelve a comprobar antes de usarla. Si una no está donde debe, se desactiva sola y queda escrito en el registro.
 
 ## Estado
 
@@ -21,5 +19,5 @@ Incluye ScarlettNet v2.31.0. Necesita servidores con Scarlett Server v2.5.15 o p
 |---|---|
 | Compilado | Sí |
 | Tests automáticos | Sí, 53 de 53, y las comprobaciones nativas |
-| Cliente real y servidor real, sin el juego | Sí, con 10 % de pérdida y 100 ms de retardo, también con un cliente anterior entre los nuevos |
+| Cliente real y servidor real, sin el juego | Sí, con 10 % de pérdida y 100 ms de retardo |
 | Lo nuevo de esta versión en partida | Pendiente |

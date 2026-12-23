@@ -1468,6 +1468,7 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
     if (!g_sessionActive.load()) {
         // The player left: the scripts stop now, and undo what they did, not when the next session begins.
         if (g_scripts.Active() && g_scriptGame.NewFrame(base, GetTickCount64())) g_scripts.Step(GetTickCount64());
+        if (g_live.On()) g_live.CleanupAll(base);
         return;
     }
 

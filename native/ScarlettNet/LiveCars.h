@@ -8,7 +8,8 @@
 
 namespace scarlett::live {
 
-struct CarView { uint32_t netId = 0; NativeHandle vehicle{}; bool mine = false; };
+/// @param driven by this player: the pose of the vehicle already says how its lights are.
+struct CarView { uint32_t netId = 0; NativeHandle vehicle{}; bool mine = false, driven = false; };
 
 class CarStates {
 public:
@@ -19,16 +20,18 @@ public:
             if (!v.mine || !v.vehicle.IsValid()) continue;
             Car& c = cars_[v.netId];
             c.seenMs = now;
+            if (!c.mine && c.vehicle == v.vehicle) Release(base, c);
             if (now < c.lookMs) continue;
             c.lookMs = now + kLookMs + v.netId % 50;
-            VehicleAct a = Read(base, v.vehicle, night);
+            VehicleAct a = Read(base, v.vehicle, night, v.driven);
             a.netId = v.netId;
             // A new owner tells everything: the server only keeps what the current one says.
             const bool first = !c.told || !c.mine || c.vehicle != v.vehicle;
             c.mine = true;
             c.vehicle = v.vehicle;
             if (!first && !Differs(a, c.act)) continue;
-            a.seq = c.act.seq + 1 == 0 ? 1 : c.act.seq + 1;
+            a.seq = c.act.seq == 0 ? FirstSeq(now) : c.act.seq + 1;
+            if (a.seq == 0) a.seq = 1;
             c.act = a;
             c.told = true;
             out.push_back(a);
@@ -46,7 +49,8 @@ public:
 
     /// @param handsOff vehicle whose doors this player is using
     /// @param blownNear whether an explosion was already shown there
-    template <class Blown> void Play(uintptr_t base, uint64_t now, const std::vector<CarView>& cars, NativeHandle handsOff, Blown blownNear, std::vector<NativeHandle>& wrecked) {
+    /// @param lit vehicles whose lights are given here, and nowhere else
+    template <class Blown> void Play(uintptr_t base, uint64_t now, const std::vector<CarView>& cars, NativeHandle handsOff, Blown blownNear, std::vector<uint32_t>& lit) {
         for (const CarView& v : cars) {
             const auto it = cars_.find(v.netId);
             if (it == cars_.end()) continue;
@@ -54,33 +58,45 @@ public:
             if (v.mine || !v.vehicle.IsValid() || !c.known) continue;
             c.seenMs = now;
             c.mine = false;
-            const bool first = c.vehicle != v.vehicle;
-            if (first) { c.vehicle = v.vehicle; c.shown = VehicleAct{}; c.shown.flags = 0; c.sinceMs = now; }
-            Apply(base, now, v.vehicle, c, first, v.vehicle == handsOff, blownNear, wrecked);
+            const bool first = c.vehicle != v.vehicle || !c.applied;
+            if (first) { c.vehicle = v.vehicle; c.shown = VehicleAct{}; c.shown.flags = 0; c.sinceMs = now; c.wreckMs = 0; c.wrecks = 0; }
+            Apply(base, now, v.vehicle, c, first, v.vehicle == handsOff, blownNear);
+            c.applied = true;
+            if ((c.act.flags & (kCarLights | kCarHighBeam)) != 0) lit.push_back(v.netId);
         }
     }
 
+    /// Takes away what only makes sense in a copy.
+    void LetGo(uintptr_t base) { for (auto& kv : cars_) if (kv.second.vehicle.IsValid() && abi::DoesEntityExist(base, kv.second.vehicle)) Release(base, kv.second); }
     void Clear() { cars_.clear(); }
     size_t Known() const { return cars_.size(); }
 
 private:
     struct Car {
         VehicleAct act, shown;
-        bool told = false, mine = false, known = false;
+        bool told = false, mine = false, known = false, applied = false;
         NativeHandle vehicle{};
-        uint64_t seenMs = 0, lookMs = 0, doorsMs = 0, sinceMs = 0, lightsMs = 0;
+        uint64_t seenMs = 0, lookMs = 0, doorsMs = 0, sinceMs = 0, lightsMs = 0, wreckMs = 0;
+        int wrecks = 0;
     };
+
+    static void Release(uintptr_t base, Car& c) {
+        if (!c.applied) return;
+        c.applied = false;
+        if ((c.shown.flags & kCarSirenAudio) == 0) game::SetSirenMuted(base, c.vehicle, false);
+        if ((c.shown.flags & (kCarLights | kCarHighBeam)) != 0) { abi::SetVehicleLights(base, c.vehicle, 0); abi::SetVehicleFullbeam(base, c.vehicle, false); }
+    }
 
     static uint8_t Share(float v, float whole) { return static_cast<uint8_t>((std::max)(0.0f, (std::min)(255.0f, v / whole * 255.0f + 0.5f))); }
 
-    static VehicleAct Read(uintptr_t base, NativeHandle h, bool night) {
+    static VehicleAct Read(uintptr_t base, NativeHandle h, bool night, bool driven) {
         VehicleAct a;
         if (abi::IsEntityDead(base, h)) a.flags |= kCarWreck;
         if (game::IsEntityOnFire(base, h)) a.flags |= kCarFire;
         if (game::VehicleMark(base, h, game::kMarkLeft)) a.flags |= kCarLeft;
         if (game::VehicleMark(base, h, game::kMarkRight)) a.flags |= kCarRight;
-        if (game::VehicleMark(base, h, game::kMarkHighBeam)) a.flags |= kCarHighBeam;
-        if (night && abi::GetIsVehicleEngineRunning(base, h)) a.flags |= kCarLights;
+        if (!driven && game::VehicleMark(base, h, game::kMarkHighBeam)) a.flags |= kCarHighBeam;
+        if (!driven && night && abi::GetIsVehicleEngineRunning(base, h)) a.flags |= kCarLights;
         if (abi::IsVehicleSirenOn(base, h) && game::IsSirenAudioOn(base, h)) a.flags |= kCarSirenAudio;
         const int32_t roof = game::GetRoofState(base, h);
         if (roof == 1 || roof == 2) a.flags |= kCarRoofDown;
@@ -91,21 +107,23 @@ private:
         return a;
     }
 
-    template <class Blown> static void Apply(uintptr_t base, uint64_t now, NativeHandle h, Car& c, bool first, bool handsOff, Blown blownNear, std::vector<NativeHandle>& wrecked) {
+    template <class Blown> static void Apply(uintptr_t base, uint64_t now, NativeHandle h, Car& c, bool first, bool handsOff, Blown blownNear) {
         const VehicleAct& want = c.act;
         VehicleAct& shown = c.shown;
         const uint32_t changed = first ? ~0u : want.flags ^ shown.flags;
         const auto on = [&](uint32_t f) { return (want.flags & f) != 0; };
 
-        if ((changed & kCarWreck) != 0) {
-            if (on(kCarWreck) && !abi::IsEntityDead(base, h)) {
-                const abi::Vec3 at = abi::GetEntityCoords(base, h, true);
-                abi::SetEntityInvincible(base, h, false);
-                wrecked.push_back(h);
-                game::ExplodeVehicle(base, h, blownNear(at, h) || first, NativeHandle{});
-            } else if (!on(kCarWreck) && !first) {
-                abi::SetVehicleFixed(base, h);
-            }
+        // It is tried again when it stays in one piece: something may have been protecting it.
+        if (on(kCarWreck) && !abi::IsEntityDead(base, h) && c.wrecks < 4 && (c.wrecks == 0 || now - c.wreckMs > 1200)) {
+            const abi::Vec3 at = abi::GetEntityCoords(base, h, true);
+            abi::SetEntityInvincible(base, h, false);
+            const bool quiet = blownNear(at, h) || first || c.wrecks > 0;
+            c.wreckMs = now;
+            ++c.wrecks;
+            game::ExplodeVehicle(base, h, quiet, NativeHandle{});
+        } else if ((changed & kCarWreck) != 0 && !on(kCarWreck) && !first) {
+            abi::SetVehicleFixed(base, h);
+            c.wrecks = 0;
         }
         if (on(kCarWreck)) { shown = want; return; }
         if ((changed & (kCarLeft | kCarRight)) != 0 && !(first && !on(kCarLeft | kCarRight))) {

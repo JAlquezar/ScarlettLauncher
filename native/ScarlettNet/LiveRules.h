@@ -13,6 +13,9 @@ namespace scarlett::live {
 /// Numbers that wrap around: true when `a` comes after `b`.
 inline bool Newer(uint32_t a, uint32_t b) { return static_cast<int32_t>(a - b) > 0; }
 
+/// Where to start counting. It grows with the clock faster than anybody sends, so whoever starts again is not taken for old.
+inline uint32_t FirstSeq(uint64_t now) { return static_cast<uint32_t>(now / 10) | 1u; }
+
 /// What the game says of the local player in one frame.
 struct RawAct {
     bool seated = false, dead = false;
@@ -59,6 +62,10 @@ public:
             if (move != Move::Jump) Anchor(r);
             act_.move = move;
             changed_ = true;
+        } else if (move != Move::Normal && move != Move::Jump && move != Move::Climb) {
+            // These go on for long, and the place goes with them: the server refuses a movement that began far away.
+            const double away = std::sqrt((r.x - act_.x) * (r.x - act_.x) + (r.y - act_.y) * (r.y - act_.y) + (r.z - act_.z) * (r.z - act_.z));
+            if (move != Move::Ladder || away > 15.0) { act_.x = r.x; act_.y = r.y; act_.z = r.z; act_.heading = r.heading; }
         }
         if (r.reloading && !reloading_) { ++act_.reloads; changed_ = true; }
         reloading_ = r.reloading;
@@ -106,7 +113,8 @@ public:
         sentMs_ = now;
         toldX_ = act_.aimX; toldY_ = act_.aimY; toldZ_ = act_.aimZ;
         turned_ = false;
-        if (++act_.seq == 0) act_.seq = 1;
+        act_.seq = act_.seq == 0 ? FirstSeq(now) : act_.seq + 1;
+        if (act_.seq == 0) act_.seq = 1;
         return true;
     }
 
@@ -184,6 +192,8 @@ public:
         return true;
     }
     uint64_t At() const { return at_; }
+    /// Somebody else sends from now on, and counts from another number.
+    void Another() { any_ = false; }
 
 private:
     bool any_ = false;

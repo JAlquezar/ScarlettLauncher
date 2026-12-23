@@ -37,13 +37,20 @@ class Blow {
 public:
     static constexpr uint64_t kGiveUpMs = 900, kLongestMs = 2500;
 
-    void Start(uint32_t action, uint64_t now) { action_ = action; since_ = now; orderMs_ = 0; begun_ = false; }
+    void Start(uint32_t action, uint64_t now) { action_ = action; since_ = now; orderMs_ = 0; begun_ = false; target_ = NativeHandle{}; }
     void Stop() { action_ = 0; }
+    /// Without this a copy that was told to fight would go on by itself.
+    void Cancel(uintptr_t base, NativeHandle copy) {
+        if (action_ != 0 && orderMs_ != 0 && !begun_) abi::ClearPedTasks(base, copy, false);
+        action_ = 0;
+    }
     bool On() const { return action_ != 0; }
     bool Begun() const { return begun_; }
 
     void Step(uintptr_t base, NativeHandle copy, NativeHandle target, uint64_t now) {
         if (action_ == 0) return;
+        // The news of the end of the blow has no target any more.
+        if (target.IsValid()) target_ = target;
         const bool giving = game::IsPedPerformingMelee(base, copy, 0, action_);
         if (begun_ ? !giving || now - since_ > kLongestMs : now - since_ > kGiveUpMs) {
             if (!begun_) abi::ClearPedTasks(base, copy, false);
@@ -56,15 +63,16 @@ public:
             abi::ClearPedTasks(base, copy, false);  // the blow goes on by itself, and no second one follows
             return;
         }
-        if (!target.IsValid()) { action_ = 0; return; }
+        if (!target_.IsValid() || !abi::DoesEntityExist(base, target_)) { Cancel(base, copy); return; }
         game::SetPedMeleeAction(base, copy, action_);
-        if (orderMs_ == 0) { orderMs_ = now; game::TaskCombatPed(base, copy, target, 0, 0, 0, 0); }
+        if (orderMs_ == 0) { orderMs_ = now; game::TaskCombatPed(base, copy, target_, 0, 0, 0, 0); }
     }
 
 private:
     uint32_t action_ = 0;
     uint64_t since_ = 0, orderMs_ = 0;
     bool begun_ = false;
+    NativeHandle target_{};
 };
 
 /// Shoots or aims from the seat towards a point.
@@ -110,12 +118,15 @@ public:
         if (p.ped != body_) Forget(p.ped);
         if (!p.ped.IsValid()) return Hold::None;
         if (!p.alive || !known_ || now - news_.At() > kSilenceMs) {
-            Finish(base, now, p);
+            if (p.alive) LetGo(base, now, p);
+            else { Finish(base, now, p); blow_.Cancel(base, p.ped); }
             jumps_ = climbs_ = reloads_ = strikes_ = 0;
             return Hold::None;
         }
         const abi::Vec3 at = abi::GetEntityCoords(base, p.ped, true);
         if (p.seat >= 0) return Seated(base, now, p);
+        // It is taken out of the vehicle in this same frame, and that would cancel any other order.
+        if (abi::IsPedInAnyVehicle(base, p.ped)) return Hold::None;
         gun_.Forget();
         StopHorn(base);
         Look(base, p, at, me);
@@ -139,6 +150,21 @@ public:
         if (Scenario(base, p)) return Hold::Body;
         Crouch(base, p);
         return Reload(base, now, p) ? Hold::Tasks : Hold::None;
+    }
+
+    /// Nobody will say anything else: the copy goes back to its usual life.
+    void LetGo(uintptr_t base, uint64_t now, const PeerView& p) {
+        if (!p.ped.IsValid() || p.ped != body_) return;
+        const bool low = crouched_, busy = scenario_ != 0;
+        blow_.Cancel(base, p.ped);
+        gun_.Stop(base, p.ped);
+        StopHorn(base);
+        Finish(base, now, p);
+        if (low) game::TaskCrouch(base, p.ped, 0, false);
+        if (busy) abi::ClearPedTasks(base, p.ped, false);
+        crouched_ = false;
+        scenario_ = 0;
+        reloadMs_ = 0;
     }
 
 private:
@@ -312,7 +338,7 @@ private:
                 break;
             case Move::Dive: game::ForcePedMotionState(base, p.ped, kTreading, 0, false); break;
             case Move::FreeFall:
-            case Move::Parachute: if (act_.move != Move::Parachute) abi::ClearPedTasksImmediately(base, p.ped); break;
+            case Move::Parachute: if (was != Move::FreeFall || act_.move != Move::Parachute) abi::ClearPedTasksImmediately(base, p.ped); break;
             case Move::Cover: abi::ClearPedTasks(base, p.ped, false); break;
             default: break;
         }
@@ -321,7 +347,7 @@ private:
     Hold Seated(uintptr_t base, uint64_t now, const PeerView& p) {
         doing_ = Move::Normal;
         crouched_ = false;
-        blow_.Stop();
+        blow_.Cancel(base, p.ped);
         jumps_ = climbs_ = reloads_ = strikes_ = 0;
         gun_.Step(base, p.ped, (act_.flags & kActDriveBy) != 0 && Armed(p.weapon), act_.aimX, act_.aimY, act_.aimZ, now);
         const bool horn = (act_.flags & kActHorn) != 0 && p.seat == 0 && p.vehicle.IsValid() && now - news_.At() < 1000;

@@ -95,7 +95,7 @@ public:
         return id == 0 && refusedCar_ == h ? previousSystem : id;
     }
 
-    struct Known { uint32_t netId = 0; NativeHandle handle{}; bool mine = false; Kind kind = Kind::Vehicle; Origin origin = Origin::Player; Pose pose; bool alive = true; };
+    struct Known { uint32_t netId = 0; NativeHandle handle{}; bool mine = false; Kind kind = Kind::Vehicle; Origin origin = Origin::Player; Pose pose; bool alive = true; std::string owner; };
     /// Everything registered. The handle is empty while this game has not created it.
     std::vector<Known> List() const {
         std::lock_guard<std::mutex> lock(mu_);
@@ -103,7 +103,7 @@ public:
         for (const auto& kv : rules_.Copies()) {
             const auto it = bodies_.find(kv.first);
             out.push_back(Known{kv.first, it == bodies_.end() ? NativeHandle{} : it->second.handle, rules_.Mine(kv.second), kv.second.kind, kv.second.origin,
-                kv.second.pose, kv.second.health > 0 && (kv.second.stateFlags & kFlagDead) == 0});
+                kv.second.pose, kv.second.health > 0 && (kv.second.stateFlags & kFlagDead) == 0, kv.second.owner});
         }
         return out;
     }
@@ -132,6 +132,19 @@ public:
         std::lock_guard<std::mutex> lock(mu_);
         const ULONGLONG until = Clock() + ms;
         for (uint32_t id : ids) { const auto it = bodies_.find(id); if (it != bodies_.end()) it->second.busyUntilMs = until; }
+    }
+
+    /// The lights of these copies are given by the full synchronization.
+    void KeepLights(const std::vector<uint32_t>& ids, ULONGLONG ms) {
+        std::lock_guard<std::mutex> lock(mu_);
+        const ULONGLONG until = Clock() + ms;
+        for (uint32_t id : ids) { const auto it = bodies_.find(id); if (it != bodies_.end()) it->second.lightsUntilMs = until; }
+    }
+
+    /// What was hurt here because its attacker said so, since the last question. Only while there is somebody to ask.
+    std::set<uint32_t> TakeHurt() {
+        std::lock_guard<std::mutex> lock(mu_);
+        return std::exchange(hurt_, {});
     }
 
     /// Somebody is after this player: whoever chases is registered here, also in the cells of others.
@@ -742,7 +755,11 @@ private:
         // In between it is enough to notice that something parked starts to move.
         if (!Registry::PoseDue(c, f.now) && abi::ElapsedMs(f.now, b.sampledMs) < 90ULL) return;
         b.sampledMs = f.now;
-        if (b.created && b.inheritedMs == 0) b.inheritedMs = f.now;
+        if (b.created && b.inheritedMs == 0) {
+            b.inheritedMs = f.now;
+            // As a copy it only listened to orders. Now nobody gives them.
+            if (attackers_ && c.kind == Kind::Ped) abi::SetBlockingOfNonTemporaryEvents(f.base, b.handle, false);
+        }
         const float steer = c.pose.steer;
         c.pose = ReadPose(f.base, b.handle);
         // Whoever travels in a registered vehicle is moved by it: once per second is enough.
@@ -900,6 +917,7 @@ private:
     }
 
     void MovePed(const Frame& f, Registry::Copy& c, Body& b) {
+        if (b.inheritedMs != 0) abi::SetBlockingOfNonTemporaryEvents(f.base, b.handle, true);  // it goes back to somebody else
         b.inheritedMs = 0;
         if (b.seatedIn != 0) {
             const auto veh = bodies_.find(b.seatedIn);
@@ -1068,6 +1086,7 @@ private:
             if (it == bodies_.end() || c == nullptr || !it->second.handle.IsValid()) continue;
             const NativeHandle h = it->second.handle;
             ++hitsTaken_;
+            if (attackers_) hurt_.insert(d.netId);
             switch (d.kind) {
                 case DamageKind::Health:
                     if (c->kind == Kind::Ped) abi::ApplyDamageToPed(f.base, h, d.amount, attackers_ ? attackers_(d.attacker) : NativeHandle{}, d.weapon);
@@ -1246,6 +1265,7 @@ private:
     std::atomic<Mode> mode_{Mode::Off};
     std::atomic<bool> othersCell_{false}, busy_{false}, wants_{false}, pursuit_{false};
     std::function<NativeHandle(const std::string&)> attackers_;
+    std::set<uint32_t> hurt_;
 
     Registry rules_;
     std::map<uint32_t, Body> bodies_;

@@ -4,8 +4,7 @@
 #pragma once
 
 #include "EntitySync.h"
-#include "LiveCars.h"
-#include "LiveNpc.h"
+#include "LiveGuard.h"
 #include "LiveWorld.h"
 
 #include <atomic>
@@ -54,10 +53,12 @@ public:
         Receive(f);
         if (!On() || f.base == 0 || !f.ped.IsValid()) return out;
         peers_ = peers;
-        const std::vector<NpcView> npcs = Characters();
-        const std::vector<CarView> cars = Vehicles();
+        lastMs_ = f.now;
+        const std::vector<NpcView> npcs = Characters(f.base);
+        const std::vector<CarView> cars = Vehicles(f);
 
-        guard_.Check(f.base, f.ped, peers, npcs);
+        guard_.Check(f.base, f.now, f.ped, peers, npcs);
+        shelter_.Step(f.base, f.now, f.ped, f.vehicle, peers, npcs, cars, entities_.TakeHurt());
         for (const NpcHit& h : hits_) Suffer(f, h, out);
         hits_.clear();
 
@@ -117,43 +118,12 @@ public:
     std::vector<std::string> TakeLogs() { return std::exchange(logs_, {}); }
 
     // For the tests
+    bool Knows(const std::string& id) const { return actors_.count(id) != 0 && actors_.at(id).Act().seq != 0; }
     const PlayerAct& LocalAct() const { return tracker_.Now(); }
     Move DoingOf(const std::string& id) const { const auto it = actors_.find(id); return it == actors_.end() ? Move::Normal : it->second.Doing(); }
 
 private:
     struct In { uint8_t tag = 0; Bytes payload; };
-
-    /// The copies are only to be seen: what one of them does to this player here does not count. Who decides is the game that
-    /// simulates the one who attacks, and it says so with a message.
-    class Guard {
-    public:
-        void Check(uintptr_t base, NativeHandle ped, const std::vector<PeerView>& peers, const std::vector<NpcView>& npcs) {
-            const int now = abi::GetEntityHealth(base, ped);
-            const int armour = abi::GetPedArmour(base, ped);
-            if (ped != ped_ || health_ <= 0 || (now >= health_ && armour >= armour_)) return;
-            bool copy = false;
-            for (const PeerView& p : peers) copy = copy || (p.ped.IsValid() && abi::HasEntityBeenDamagedByEntity(base, ped, p.ped, true, true));
-            for (const NpcView& n : npcs) copy = copy || (!n.mine && n.ped.IsValid() && abi::HasEntityBeenDamagedByEntity(base, ped, n.ped, true, true));
-            if (!copy) return;
-            if (now <= 0) abi::ResurrectPed(base, ped);
-            abi::SetEntityHealth(base, ped, health_);
-            if (armour < armour_) abi::SetPedArmour(base, ped, static_cast<float>(armour_));
-            abi::ClearEntityLastDamageEntity(base, ped);
-            ++undone;
-        }
-        void Settle(uintptr_t base, NativeHandle ped, bool forget = false) {
-            ped_ = ped;
-            health_ = abi::GetEntityHealth(base, ped);
-            armour_ = abi::GetPedArmour(base, ped);
-            if (forget) abi::ClearEntityLastDamageEntity(base, ped);
-        }
-        void Forget() { ped_ = NativeHandle{}; health_ = 0; }
-        uint32_t undone = 0;
-
-    private:
-        NativeHandle ped_{};
-        int health_ = 0, armour_ = 0;
-    };
 
     struct Stats { uint32_t acts = 0, actsIn = 0, npcs = 0, npcsIn = 0, hits = 0, hitsIn = 0, cars = 0, carsIn = 0, blasts = 0, blastsIn = 0, thrown = 0, thrownIn = 0, broken = 0, brokenIn = 0, removed = 0; };
 
@@ -174,6 +144,15 @@ private:
     void Reset(uintptr_t base) {
         entities_.SetPursuit(false);
         entities_.SetAttackers({});
+        entities_.TakeHurt();
+        if (base != 0) {
+            for (const PeerView& p : peers_) {
+                const auto it = actors_.find(p.id);
+                if (it != actors_.end() && p.ped.IsValid() && abi::DoesEntityExist(base, p.ped)) it->second.LetGo(base, lastMs_, p);
+            }
+            fights_.LetGo(base);
+            cars_.LetGo(base);
+        }
         actors_.clear();
         peers_.clear();
         fights_.Clear();
@@ -182,6 +161,7 @@ private:
         flights_.Clear(base);
         broken_.Clear();
         guard_.Forget();
+        shelter_.Clear();
         crouch_.Forget();
         events_.clear();
         hits_.clear();
@@ -244,15 +224,17 @@ private:
         return NativeHandle{};
     }
 
-    std::vector<NpcView> Characters() {
+    /// The game may have removed something in this same frame, and then every answer about it would be a lie.
+    std::vector<NpcView> Characters(uintptr_t base) {
         std::vector<NpcView> out;
         known_ = entities_.List();
         for (const auto& k : known_) {
-            if (k.kind != ent::Kind::Ped || !k.handle.IsValid()) continue;
+            if (k.kind != ent::Kind::Ped || !k.handle.IsValid() || !abi::DoesEntityExist(base, k.handle)) continue;
             NpcView n;
             n.netId = k.netId;
             n.ped = k.handle;
             n.mine = k.mine;
+            n.owner = k.owner;
             n.alive = k.alive;
             n.x = k.pose.x; n.y = k.pose.y; n.z = k.pose.z;
             n.vx = k.pose.vx; n.vy = k.pose.vy;
@@ -260,14 +242,15 @@ private:
         }
         return out;
     }
-    std::vector<CarView> Vehicles() const {
+    std::vector<CarView> Vehicles(const Frame& f) const {
         std::vector<CarView> out;
-        for (const auto& k : known_) if (k.kind == ent::Kind::Vehicle && k.handle.IsValid()) out.push_back(CarView{k.netId, k.handle, k.mine});
+        for (const auto& k : known_)
+            if (k.kind == ent::Kind::Vehicle && k.handle.IsValid() && abi::DoesEntityExist(f.base, k.handle)) out.push_back(CarView{k.netId, k.handle, k.mine, k.mine && k.handle == f.vehicle});
         return out;
     }
 
     NativeHandle Whom(const Frame& f, const PlayerAct& a) const {
-        if (!a.targetPlayer.empty()) { const NativeHandle copy = CopyOf(a.targetPlayer); return copy.IsValid() ? copy : f.ped; }
+        if (!a.targetPlayer.empty()) return a.targetPlayer == entities_.Self() ? f.ped : CopyOf(a.targetPlayer);
         for (const auto& k : known_) if (a.targetNet != 0 && k.netId == a.targetNet) return k.handle;
         return NativeHandle{};
     }
@@ -406,16 +389,20 @@ private:
         if (entering.IsValid()) { doors_ = entering; doorsMs_ = f.now; }
         if (f.vehicle != seatedIn_) { doors_ = f.vehicle.IsValid() ? f.vehicle : seatedIn_; doorsMs_ = f.now; seatedIn_ = f.vehicle; }
         const NativeHandle using_ = f.now - doorsMs_ < 2500 ? doors_ : NativeHandle{};
-        std::vector<NativeHandle> wrecked;
+        std::vector<uint32_t> lit;
         cars_.Play(f.base, f.now, cars, using_, [&](const abi::Vec3& at, NativeHandle what) {
             const bool shown = blasts_.Near(at, f.now, 8.0, 3000);
             blasts_.Expect(f.base, f.now, at, what);
             return shown;
-        }, wrecked);
+        }, lit);
+        entities_.KeepLights(lit, 600);
     }
 
     void World(const Frame& f, Result& result) {
-        for (const Blasts::Found& b : blasts_.Look(f.base, f.now, f.pos, {f.ped, f.vehicle})) {
+        std::vector<WorldEvent> out;
+        std::vector<abi::Vec3> landed;
+        flights_.Sample(f.base, f.now, f.ped, abi::GetCurrentPedWeapon(f.base, f.ped), ids_, out, landed);
+        for (const Blasts::Found& b : blasts_.Look(f.base, f.now, f.pos, {f.ped, f.vehicle}, landed, flights_.Flying())) {
             WorldEvent e;
             e.id = ++ids_;
             e.kind = Event::Blast;
@@ -426,8 +413,6 @@ private:
             ++stats_.blasts;
             Trace("blast", "", b.type, b.at, "");
         }
-        std::vector<WorldEvent> out;
-        flights_.Sample(f.base, f.now, f.ped, abi::GetCurrentPedWeapon(f.base, f.ped), ids_, out);
         stats_.thrown += static_cast<uint32_t>(out.size());
         const size_t thrown = out.size();
         broken_.Sample(f.base, f.now, f.pos, ids_, out);
@@ -451,9 +436,9 @@ private:
         if (f.now < summaryMs_) return;
         summaryMs_ = f.now + 10000;
         char t[320];
-        std::snprintf(t, sizeof(t), "players=%zu acts=%u/%u npcs=%zu fighting=%zu copies=%zu told=%u/%u hits=%u/%u cars=%zu told=%u/%u blasts=%u/%u thrown=%u/%u broken=%u/%u undone=%u removed=%u",
+        std::snprintf(t, sizeof(t), "players=%zu acts=%u/%u npcs=%zu fighting=%zu copies=%zu told=%u/%u hits=%u/%u cars=%zu told=%u/%u blasts=%u/%u thrown=%u/%u broken=%u/%u undone=%u/%u removed=%u",
             peers_.size(), stats_.acts, stats_.actsIn, npcs, fights_.Fighting(), fights_.Playing(), stats_.npcs, stats_.npcsIn, stats_.hits, stats_.hitsIn,
-            cars, stats_.cars, stats_.carsIn, stats_.blasts, stats_.blastsIn, stats_.thrown, stats_.thrownIn, stats_.broken, stats_.brokenIn, guard_.undone, stats_.removed);
+            cars, stats_.cars, stats_.carsIn, stats_.blasts, stats_.blastsIn, stats_.thrown, stats_.thrownIn, stats_.broken, stats_.brokenIn, guard_.undone, shelter_.undone, stats_.removed);
         Log(t);
     }
 
@@ -471,6 +456,7 @@ private:
     ActTracker tracker_;
     CrouchWatch crouch_;
     Guard guard_;
+    Shelter shelter_;
     NpcFights fights_;
     CarStates cars_;
     Blasts blasts_;
@@ -482,7 +468,7 @@ private:
     Stats stats_;
     NativeHandle doors_{}, seatedIn_{};
     uint32_t ids_ = 0;
-    uint64_t firedMs_ = 0, doorsMs_ = 0, wantedMs_ = 0, lastWantedMs_ = 0, summaryMs_ = 0;
+    uint64_t firedMs_ = 0, doorsMs_ = 0, wantedMs_ = 0, lastWantedMs_ = 0, summaryMs_ = 0, lastMs_ = 0;
     bool coverSeen_ = false;
 };
 

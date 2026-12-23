@@ -13,27 +13,41 @@ namespace scarlett::live {
 /// damage was already decided in the game where it exploded.
 class Blasts {
 public:
-    static constexpr double kFindMeters = 250.0, kBoxMeters = 0.5, kShieldMeters = 30.0, kSameMeters = 4.0;
+    /// Two of this game may be close to each other. One of somebody else is looked for in a wider place, or it would be sent back.
+    static constexpr double kFindMeters = 250.0, kBoxMeters = 0.5, kShieldMeters = 20.0, kFireMeters = 8.0, kOwnMeters = 2.0, kOtherMeters = 4.0;
+    static constexpr uint64_t kLookMs = 50, kOwnOverMs = 500, kOtherOverMs = 3000, kLandedMs = 400, kRepeatedMs = 700;
     static constexpr float kTypeMeters = 2.0f;
-    static constexpr int kTypes = 83, kMaxAsks = 700;
+    static constexpr int kTypes = 83, kMaxAsks = 1000, kMaxFound = 10;
     /// Fire and explosions. The one of the explosions is known from tests; the one of the fire comes from the usual order of these bits.
     static constexpr int kProofs = 4 | 2;
 
     struct Found { uint32_t type = 0; abi::Vec3 at{}; };
 
-    std::vector<Found> Look(uintptr_t base, uint64_t now, const abi::Vec3& me, const std::vector<NativeHandle>& also) {
+    /// @param landed things of this player that were in the air and are not any more
+    /// @param flying where the ones that are still in the air are
+    std::vector<Found> Look(uintptr_t base, uint64_t now, const abi::Vec3& me, const std::vector<NativeHandle>& also, const std::vector<abi::Vec3>& landed, const std::vector<abi::Vec3>& flying) {
         std::vector<Found> out;
+        for (const abi::Vec3& at : landed) landed_.push_back(Landed{at, now});
+        if (now < lookMs_) return out;
+        lookMs_ = now + kLookMs;
+        landed_.erase(std::remove_if(landed_.begin(), landed_.end(), [&](const Landed& l) { return now - l.atMs > kLandedMs; }), landed_.end());
         if (!game::IsExplosionInSphere(base, -1, me, static_cast<float>(kFindMeters))) return out;
         for (const abi::Vec3& at : Locate(base, me)) {
             if (One* known = Touch(at, now)) {
                 // A fire lasts long after it began, and the one of somebody else must not burn here either.
-                if (!known->own && now - known->shieldMs >= 250) { known->shieldMs = now; Shield(base, now, known->at, also); }
+                // When a rocket of this player is about to arrive, whatever it hits must feel it.
+                const bool mine = std::any_of(flying.begin(), flying.end(), [&](const abi::Vec3& f) { return Apart(f, at.x, at.y, at.z) < 40.0; });
+                if (!known->own && !mine && now - known->shieldMs >= 250) { known->shieldMs = now; Shield(base, now, known->at, also, kFireMeters); }
                 continue;
             }
-            uint32_t type = kPlain;
-            for (int t = 0; t < kTypes; ++t) if (game::IsExplosionInSphere(base, t, at, kTypeMeters)) { type = static_cast<uint32_t>(t); break; }
-            Remember(at, now, true);
-            out.push_back(Found{type, at});
+            Tell(base, now, at, out);
+        }
+        // Something of this player landed where another one was already burning: from outside they look like only one.
+        for (auto it = landed_.begin(); it != landed_.end();) {
+            const bool told = std::any_of(ones_.begin(), ones_.end(), [&](const One& o) { return o.own && o.sinceMs + 100 >= it->atMs && Apart(o.at, it->at.x, it->at.y, it->at.z) < kOtherMeters; });
+            const bool burning = !told && std::any_of(ones_.begin(), ones_.end(), [&](const One& o) { return now - o.seenMs < 200 && Apart(o.at, it->at.x, it->at.y, it->at.z) < kOtherMeters; });
+            if (burning) Tell(base, now, it->at, out);
+            it = told || burning ? landed_.erase(it) : std::next(it);
         }
         return out;
     }
@@ -41,16 +55,25 @@ public:
     /// Returns false when this game already had the same one.
     bool Show(uintptr_t base, uint64_t now, const WorldEvent& e, const abi::Vec3& me, const std::vector<NativeHandle>& also) {
         const abi::Vec3 at = At(e.x, e.y, e.z);
-        for (const One& o : ones_) if (o.own && now - o.sinceMs < 1500 && Apart(o.at, e.x, e.y, e.z) < kSameMeters) return false;
+        for (const One& o : ones_) if (o.own && now - o.sinceMs < kRepeatedMs && Apart(o.at, e.x, e.y, e.z) < kOtherMeters) return false;
         Remember(at, now, false);
         if (Apart(me, e.x, e.y, e.z) > 400.0) return false;
-        Shield(base, now, at, also);
+        Shield(base, now, at, also, kShieldMeters);
         game::AddExplosion(base, at, e.what < static_cast<uint32_t>(kTypes) ? static_cast<int32_t>(e.what) : static_cast<int32_t>(kPlain), 1.0f, true, false, 1.0f);
         return true;
     }
 
     /// Something of this game is going to explode as a repetition, like the wreck of a copy.
-    void Expect(uintptr_t base, uint64_t now, const abi::Vec3& at, NativeHandle what) { Remember(at, now, false); Shield(base, now, at, {}, what); }
+    void Expect(uintptr_t base, uint64_t now, const abi::Vec3& at, NativeHandle what) {
+        Remember(at, now, false);
+        // The message of its explosion came first, and protected it.
+        for (auto it = shields_.begin(); it != shields_.end();) {
+            if (it->who != what && !(abi::DoesEntityExist(base, it->who) && abi::GetVehiclePedIsIn(base, it->who) == what)) { ++it; continue; }
+            Release(base, *it);
+            it = shields_.erase(it);
+        }
+        Shield(base, now, at, {}, kShieldMeters, what);
+    }
 
     bool Near(const abi::Vec3& at, uint64_t now, double meters, uint64_t ms) const {
         for (const One& o : ones_) if (now - o.sinceMs < ms && Apart(o.at, at.x, at.y, at.z) < meters) return true;
@@ -65,26 +88,43 @@ public:
             Release(base, *it);
             it = shields_.erase(it);
         }
-        for (auto it = ones_.begin(); it != ones_.end();) it = now - it->seenMs > 3000 ? ones_.erase(it) : std::next(it);
+        for (auto it = ones_.begin(); it != ones_.end();) it = now - it->seenMs > (it->own ? kOwnOverMs : kOtherOverMs) ? ones_.erase(it) : std::next(it);
     }
 
     void Clear(uintptr_t base) {
         for (const Shielded& s : shields_) Release(base, s);
         shields_.clear();
         ones_.clear();
+        landed_.clear();
     }
 
 private:
     static constexpr uint32_t kPlain = 2;
     struct One { abi::Vec3 at{}; uint64_t sinceMs = 0, seenMs = 0; bool own = false; uint64_t shieldMs = 0; };
+    struct Landed { abi::Vec3 at{}; uint64_t atMs = 0; };
     struct Shielded { NativeHandle who{}; uint64_t untilMs = 0; int frames = 0, added = 0; };
 
     void Remember(const abi::Vec3& at, uint64_t now, bool own) { ones_.push_back(One{at, now, now, own, now}); if (ones_.size() > 64) ones_.erase(ones_.begin()); }
 
-    /// The same explosion is seen in many frames. While it lasts it stays known.
+    void Tell(uintptr_t base, uint64_t now, const abi::Vec3& at, std::vector<Found>& out) {
+        uint32_t type = kPlain;
+        for (int t = 0; t < kTypes; ++t) if (game::IsExplosionInSphere(base, t, at, kTypeMeters)) { type = static_cast<uint32_t>(t); break; }
+        Remember(at, now, true);
+        out.push_back(Found{type, at});
+    }
+
+    /// The same explosion is seen in many frames. While it lasts it stays known, also when it goes with a vehicle that moves.
     One* Touch(const abi::Vec3& at, uint64_t now) {
-        for (One& o : ones_) if (Apart(o.at, at.x, at.y, at.z) < kSameMeters) { o.seenMs = now; return &o; }
-        return nullptr;
+        One* best = nullptr;
+        double meters = 0;
+        for (One& o : ones_) {
+            const double d = Apart(o.at, at.x, at.y, at.z);
+            if (d < (o.own ? kOwnMeters : kOtherMeters) && (best == nullptr || d < meters)) { best = &o; meters = d; }
+        }
+        if (best == nullptr) return nullptr;
+        best->seenMs = now;
+        if (best->own) best->at = at;
+        return best;
     }
 
     /// The game only answers yes or no for a box, so boxes with an explosion are cut in eight until they are small.
@@ -92,12 +132,12 @@ private:
         struct Box { double x, y, z, half; };
         std::vector<Box> open{Box{me.x, me.y, me.z, kFindMeters}};
         std::vector<abi::Vec3> out;
-        for (int asks = 0; !open.empty() && asks < kMaxAsks && out.size() < 6; ++asks) {
+        for (int asks = 0; !open.empty() && asks < kMaxAsks && out.size() < kMaxFound; ++asks) {
             const Box b = open.back();
             open.pop_back();
             if (!game::IsExplosionInArea(base, -1, At(b.x - b.half, b.y - b.half, b.z - b.half), At(b.x + b.half, b.y + b.half, b.z + b.half))) continue;
             if (b.half <= kBoxMeters) {
-                const bool known = std::any_of(out.begin(), out.end(), [&](const abi::Vec3& o) { return Apart(o, b.x, b.y, b.z) < kSameMeters; });
+                const bool known = std::any_of(out.begin(), out.end(), [&](const abi::Vec3& o) { return Apart(o, b.x, b.y, b.z) < kOwnMeters; });
                 if (!known) out.push_back(At(b.x, b.y, b.z));
                 continue;
             }
@@ -107,10 +147,10 @@ private:
         return out;
     }
 
-    void Shield(uintptr_t base, uint64_t now, const abi::Vec3& at, const std::vector<NativeHandle>& also, NativeHandle except = NativeHandle{}) {
+    void Shield(uintptr_t base, uint64_t now, const abi::Vec3& at, const std::vector<NativeHandle>& also, double meters, NativeHandle except = NativeHandle{}) {
         NativeHandle around[96]{};
-        int n = abi::EnumNearbyPeds(base, at, static_cast<float>(kShieldMeters), around, 48);
-        n += abi::EnumNearbyVehicles(base, at, static_cast<float>(kShieldMeters), around + n, 96 - n);
+        int n = abi::EnumNearbyPeds(base, at, static_cast<float>(meters), around, 48);
+        n += abi::EnumNearbyVehicles(base, at, static_cast<float>(meters), around + n, 96 - n);
         std::vector<NativeHandle> all(around, around + n);
         for (NativeHandle h : also) if (h.IsValid() && std::find(all.begin(), all.end(), h) == all.end()) all.push_back(h);
         for (NativeHandle h : all) {
@@ -130,7 +170,9 @@ private:
     }
 
     std::vector<One> ones_;
+    std::vector<Landed> landed_;
     std::vector<Shielded> shields_;
+    uint64_t lookMs_ = 0;
 };
 
 /// Grenades, bottles and rockets in the air. The game of whoever throws them says where they are; the others move an object with
@@ -141,7 +183,8 @@ public:
 
     // ---- What this player throws
 
-    void Sample(uintptr_t base, uint64_t now, NativeHandle ped, uint32_t weapon, uint32_t& ids, std::vector<WorldEvent>& out) {
+    /// @param landed where the ones that are gone were last seen
+    void Sample(uintptr_t base, uint64_t now, NativeHandle ped, uint32_t weapon, uint32_t& ids, std::vector<WorldEvent>& out, std::vector<abi::Vec3>& landed) {
         const NativeHandle launched = game::GetProjectileOfPed(base, ped);
         if (launched.IsValid() && own_.size() < 4 && std::none_of(own_.begin(), own_.end(), [&](const Own& o) { return o.what == launched; })) {
             Own o;
@@ -154,9 +197,11 @@ public:
             if (o.event.model != 0) own_.push_back(o);
         }
         for (auto it = own_.begin(); it != own_.end();) {
-            if (!abi::DoesEntityExist(base, it->what) || now - it->sinceMs > kLongestMs) { it = own_.erase(it); continue; }
+            if (!abi::DoesEntityExist(base, it->what)) { landed.push_back(it->at); it = own_.erase(it); continue; }
+            if (now - it->sinceMs > kLongestMs) { it = own_.erase(it); continue; }
+            const abi::Vec3 at = it->at = abi::GetEntityCoords(base, it->what, true);
             if (it->tells == 0 || now - it->toldMs >= (now - it->sinceMs < 5000 ? kTellMs : kSlowMs)) {
-                const abi::Vec3 at = abi::GetEntityCoords(base, it->what, true), v = abi::GetEntityVelocity(base, it->what);
+                const abi::Vec3 v = abi::GetEntityVelocity(base, it->what);
                 WorldEvent& e = it->event;
                 e.x = at.x; e.y = at.y; e.z = at.z;
                 e.vx = v.x; e.vy = v.y; e.vz = v.z;
@@ -167,6 +212,8 @@ public:
             ++it;
         }
     }
+
+    std::vector<abi::Vec3> Flying() const { std::vector<abi::Vec3> out; for (const Own& o : own_) out.push_back(o.at); return out; }
 
     // ---- What others throw
 
@@ -240,7 +287,7 @@ public:
 
 private:
     using Key = std::pair<std::string, uint32_t>;
-    struct Own { NativeHandle what{}; WorldEvent event; uint64_t sinceMs = 0, toldMs = 0; int tells = 0; };
+    struct Own { NativeHandle what{}; WorldEvent event; abi::Vec3 at{}; uint64_t sinceMs = 0, toldMs = 0; int tells = 0; };
     struct Flight {
         WorldEvent event;
         uint64_t newsMs = 0, task = 0, askedMs = 0;
@@ -285,22 +332,23 @@ private:
 class BrokenThings {
 public:
     static constexpr uint64_t kScanMs = 500;
-    static constexpr float kScanMeters = 60.0f, kSameMeters = 2.5f;
-    static constexpr int kTries = 3;
+    static constexpr float kScanMeters = 60.0f, kSameMeters = 2.5f, kSureMeters = 1.0f;
+    static constexpr int kTries = 3, kTold = 6;
 
     void Sample(uintptr_t base, uint64_t now, const abi::Vec3& me, uint32_t& ids, std::vector<WorldEvent>& out) {
         if (now < nextMs_) return;
         nextMs_ = now + kScanMs;
-        Apply(base, me);
+        Apply(base, now, me);
         game::ObjectSeen seen[64];
         const int n = game::ObjectsNear(base, me, kScanMeters, true, seen, 64);
         std::set<uint64_t> there;
         for (int i = 0; i < n; ++i) {
+            if (known_.count(seen[i].key) != 0) { there.insert(seen[i].key); continue; }
+            if (started_ && out.size() >= kTold) continue;  // it will be news again next time
             there.insert(seen[i].key);
-            if (known_.count(seen[i].key) != 0) continue;
             const uint64_t model = abi::GetEntityModel(base, seen[i].handle);
             // What was already broken when the session began, or was broken by somebody else, is not news.
-            if (!started_ || model == 0 || Told(model, seen[i]) || out.size() >= 6) continue;
+            if (!started_ || model == 0 || Told(model, seen[i])) continue;
             WorldEvent e;
             e.id = ++ids;
             e.kind = Event::ObjectBroken;
@@ -317,36 +365,45 @@ public:
 
     void Tell(const WorldEvent& e) {
         if (list_.size() >= 256) list_.erase(list_.begin());
-        list_.push_back(One{e.model, At(e.x, e.y, e.z), 0, 0});
+        One o;
+        o.model = e.model;
+        o.at = At(e.x, e.y, e.z);
+        list_.push_back(o);
     }
 
     void Clear() { known_.clear(); list_.clear(); started_ = false; }
     size_t Known() const { return list_.size(); }
 
 private:
-    struct One { uint64_t model = 0; abi::Vec3 at{}; uint64_t key = 0; int tries = 0; };
+    struct One { uint64_t model = 0; abi::Vec3 at{}; uint64_t key = 0, nextMs = 0; int tries = 0, misses = 0; };
 
     bool Told(uint64_t model, const game::ObjectSeen& s) const {
-        for (const One& o : list_) if (o.model == model && Apart(o.at, s.x, s.y, s.z) < kSameMeters * 2) return true;
+        for (const One& o : list_) if (o.model == model && (o.key == s.key || Apart(o.at, s.x, s.y, s.z) < (o.key == 0 ? kSameMeters : kSureMeters))) return true;
         return false;
     }
 
-    void Apply(uintptr_t base, const abi::Vec3& me) {
+    void Apply(uintptr_t base, uint64_t now, const abi::Vec3& me) {
         // Looking for one goes through every object of the game: a few each time, and next time the following ones.
-        int looks = 6;
+        int looks = 3;
         for (size_t i = 0; i < list_.size() && looks > 0; ++i) {
             One& o = list_[turn_++ % list_.size()];
-            if (Apart(o.at, me.x, me.y, me.z) > kScanMeters) { o.key = 0; continue; }
-            if (o.tries >= kTries && o.key != 0) continue;
+            if (Apart(o.at, me.x, me.y, me.z) > kScanMeters) { o.key = 0; o.nextMs = 0; o.misses = 0; continue; }
+            if ((o.tries >= kTries && o.key != 0) || now < o.nextMs) continue;
             --looks;
             game::ObjectSeen around[12];
             const int n = game::ObjectsNear(base, o.at, kSameMeters, false, around, 12);
             const game::ObjectSeen* best = nullptr;
+            int same = 0;
             for (int k = 0; k < n; ++k) {
                 if (abi::GetEntityModel(base, around[k].handle) != o.model) continue;
+                ++same;
                 if (best == nullptr || Apart(o.at, around[k].x, around[k].y, around[k].z) < Apart(o.at, best->x, best->y, best->z)) best = &around[k];
             }
-            if (best == nullptr) continue;
+            // In a row of equal ones, the one that is not in its place must not be taken for the next one.
+            if (best == nullptr || (same > 1 && !best->broken && Apart(o.at, best->x, best->y, best->z) > kSureMeters)) {
+                o.nextMs = now + (std::min)(10000ull, 500ull << (std::min)(5, o.misses++));
+                continue;
+            }
             // The game made it again after the player went away and came back.
             if (o.key != best->key) { o.key = best->key; o.tries = 0; }
             if (best->broken) { o.tries = kTries; continue; }

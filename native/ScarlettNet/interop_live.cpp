@@ -64,44 +64,49 @@ int main(int argc, char** argv) {
     uint64_t cop = 0, second = 0, car = 0;
     uint32_t copId = 0, carId = 0;
     int stage = 0, wasHurt = 0, wasShot = 0;
+    double onAt[3]{}, heardAt[2]{};
+    double hitAt = 0, blastAt = 0, hitTook = 0, blastTook[2]{};
     const ULONGLONG start = ent::EntitySync::Clock();
     double previous = 0.0;
     timeBeginPeriod(1);
+    // The first seconds are to connect: with much loss that takes a while, and the first second of a player tells no jumps.
     const auto at = [&](double t, int s) { return g_now >= t && stage == s && ++stage != 0; };
-    while (g_now < 41.0) {
+    while (g_now < 47.0) {
         g_now = static_cast<double>(ent::EntitySync::Clock() - start) / 1000.0;
         const double dt = (std::min)(0.1, g_now - previous);
         previous = g_now;
 
-        if (at(4.0, 0)) {
+        if (at(7.0, 0)) {
             Expect(a.live.On() && b.live.On() && c.live.On(), "the three of them agreed with the server");
             Expect(b.bodies.size() == 2 && c.bodies.size() == 2, "everybody has the copies of the rest");
             me().says["IsPedJumping"] = 1;
         }
-        if (at(4.3, 1)) me().says.erase("IsPedJumping");
-        if (at(5.5, 2)) {
-            Expect(orders(b, "TaskJumpTo") == 1 && orders(c, "TaskJumpTo") == 1, "one jump is one jump in the other two worlds");
+        if (at(7.3, 1)) me().says.erase("IsPedJumping");
+        if (at(8.5, 2)) {
+            const bool once = orders(b, "TaskJumpTo") == 1 && orders(c, "TaskJumpTo") == 1;
+            Expect(once, "one jump is one jump in the other two worlds");
+            if (!once) std::printf("     native: jumps=%d/%d on since %.1f/%.1f/%.1f heard since %.1f/%.1f\n", orders(b, "TaskJumpTo"), orders(c, "TaskJumpTo"), onAt[0], onAt[1], onAt[2], heardAt[0], heardAt[1]);
             me().says["GetIsTaskActive"] = 1;
         }
-        if (at(6.5, 3)) {
+        if (at(9.5, 3)) {
             Expect(orders(b, "TaskIntoCover") == 1 && orders(c, "TaskIntoCover") == 1, "taking cover");
             me().says["IsPedReloading"] = 1;
         }
-        if (at(9.0, 4)) {
+        if (at(12.0, 4)) {
             Expect(orders(b, "TaskReloadWeapon") == 1 && orders(c, "TaskReloadWeapon") == 1, "reloading behind it");
             Expect(orders(b, "TaskIntoCover") == 2 && orders(c, "TaskIntoCover") == 2 && b.live.DoingOf(a.id) == live::Move::Cover, "and still there afterwards");
             me().says.clear();
             // The police comes for the first one.
             a.world.wantedLevel = 2;
         }
-        if (at(9.5, 5)) {
+        if (at(12.5, 5)) {
             cop = a.world.Add(false, abi::kFakePeds[1], -12, 0, 0);
             abi::Ent& e = *a.world.Get(cop);
             e.native = true;
             e.weapon = 50;
             e.says["IsPedInCombat"] = 1;
         }
-        if (at(13.5, 6)) {
+        if (at(16.5, 6)) {
             copId = a.sync.NetIdOf(H(cop), 0);
             const uint64_t there = EntOf(b, copId), also = EntOf(c, copId);
             Expect(copId != 0 && there != 0 && also != 0, "the police of the first one exists in the three worlds");
@@ -110,11 +115,14 @@ int main(int argc, char** argv) {
             a.world.Get(cop)->shooting = true;
             wasShot = b.world.ents[b.world.player].health;
         }
-        if (at(15.5, 7)) {
+        if (at(18.5, 7)) {
             const uint64_t there = EntOf(b, copId), also = EntOf(c, copId);
             Expect(b.world.Count("Shoot", there) > 3 && c.world.Count("Shoot", also) > 3, "everybody sees it shoot");
-            const abi::Ent* victim = b.world.Get(b.bodies[a.id]);
-            Expect(victim != nullptr && victim->health < 200 && b.world.ents[b.world.player].health == wasShot, "at the first one, and not at whoever is looking");
+            bool aimed = true;
+            for (Player* p : {&b, &c})
+                for (const auto& o : p->world.orders)
+                    if (o.name == "Shoot" && o.ent == EntOf(*p, copId)) aimed = aimed && std::hypot(abi::World::Num(o.cells[0]) - me().x, abi::World::Num(o.cells[1]) - me().y) < 1.5;
+            Expect(aimed && b.world.ents[b.world.player].health == wasShot, "at the first one, and not at whoever is looking");
             Expect(me().health == 200, "what happens in the other worlds does not hurt the first one");
             // Another one goes for the second player, in the game of the first one.
             second = a.world.Add(false, abi::kFakePeds[1], 23, 3, 0);
@@ -122,14 +130,20 @@ int main(int argc, char** argv) {
             e.native = true;
             e.weapon = 50;
             e.says["IsPedInCombat"] = 1;
+            // The copy of the second one hits a policeman of the first one, only in the world of the first one.
+            abi::Ent& hit = *a.world.Get(cop);
+            hit.health -= 15;
+            hit.hurtBy = a.bodies[b.id];
         }
-        if (at(19.0, 8)) {
+        if (at(22.0, 8)) {
+            Expect(a.world.Get(cop)->health == 200, "the blow of a copy does not count where it is only a copy");
             wasHurt = b.world.ents[b.world.player].health;
             abi::Ent& body = *a.world.Get(a.bodies[b.id]);
             body.health -= 30;
             body.hurtBy = second;
+            hitAt = g_now;
         }
-        if (at(20.5, 9)) {
+        if (at(25.0, 9)) {
             Expect(b.world.ents[b.world.player].health == wasHurt - 30 && b.wounds == 30, "a policeman of one game hurts the player of another one, once");
             Expect(a.world.Get(a.bodies[b.id])->health == 200 && c.wounds == 0, "and only that player");
             a.world.Get(cop)->says.clear();
@@ -137,15 +151,18 @@ int main(int argc, char** argv) {
             a.world.Get(second)->says.clear();
             a.world.wantedLevel = 0;
             a.world.Explode(5, 30, 40, 0);
+            blastAt = g_now;
         }
-        if (at(22.0, 10)) {
+        if (at(28.0, 10)) {
             const auto one = [](Player& p) { return p.world.blasts.size() == 1 && p.world.blasts[0].type == 5 && std::hypot(p.world.blasts[0].x - 30, p.world.blasts[0].y - 40) < 1.5; };
-            Expect(one(a) && one(b) && one(c), "an explosion is one explosion everywhere, in the same place");
+            const bool same = one(a) && one(b) && one(c);
+            Expect(same, "an explosion is one explosion everywhere, in the same place");
+            if (!same) for (Player* p : {&a, &b, &c}) for (const auto& x : p->world.blasts) std::printf("     %s: type=%u at %.1f %.1f, second %.2f of its world\n", p->id.c_str(), x.type, x.x, x.y, x.at);
             a.world.Get(posts[0])->broken = true;
             car = a.world.Add(true, abi::kFakeCars[0], me().x, me().y, 0);
             a.world.Sit(a.world.player, car, -1);
         }
-        if (at(27.0, 11)) {
+        if (at(33.0, 11)) {
             Expect(b.world.Get(posts[1])->broken && c.world.Get(posts[2])->broken, "a broken lamp post is broken for everybody");
             carId = a.sync.NetIdOf(H(car), 0);
             abi::Ent& e = *a.world.Get(car);
@@ -155,7 +172,7 @@ int main(int argc, char** argv) {
             e.says["GetVehicleDirt"] = abi::World::Bits(0.7f);
             e.says["GetPetrolTankHealth"] = abi::World::Bits(300.0f);
         }
-        if (at(30.0, 12)) {
+        if (at(36.0, 12)) {
             bool same = carId != 0;
             for (Player* p : {&b, &c}) {
                 const abi::Ent* e = p->world.Get(EntOf(*p, carId));
@@ -168,17 +185,25 @@ int main(int argc, char** argv) {
             a.world.Get(car)->health = 0;
             a.world.Get(car)->dead = true;
         }
-        if (at(33.0, 13)) {
+        if (at(39.0, 13)) {
             bool wreck = true;
             for (Player* p : {&b, &c}) { const uint64_t e = EntOf(*p, carId); wreck = wreck && p->world.Get(e) != nullptr && p->world.Get(e)->dead && p->world.Count("ExplodeVehicle", e) == 1; }
             Expect(wreck, "a car that blows up is a wreck for everybody");
         }
-        // The server switches it off at 34 and on again at 37.
-        if (at(36.0, 14)) {
+        // The server switches it off at 40 and on again at 43.
+        if (at(42.0, 14)) {
             Expect(!a.live.On() && !b.live.On() && !c.live.On(), "off with everybody inside");
             Expect(b.lived.holds.empty() && a.sync.Active(), "and the rest goes on as before");
         }
-        if (at(40.0, 15)) Expect(a.live.On() && b.live.On() && c.live.On(), "on again");
+        if (at(46.0, 15)) Expect(a.live.On() && b.live.On() && c.live.On(), "on again");
+
+        for (int i = 0; i < 3; ++i) if (onAt[i] == 0 && all[i]->live.On()) onAt[i] = g_now;
+        if (heardAt[0] == 0 && b.live.Knows(a.id)) heardAt[0] = g_now;
+        if (heardAt[1] == 0 && c.live.Knows(a.id)) heardAt[1] = g_now;
+        // A lost message arrives later, and with much loss it may be lost twice: how late is part of the result.
+        if (hitTook == 0 && b.wounds > 0) hitTook = g_now - hitAt;
+        if (blastTook[0] == 0 && !b.world.blasts.empty()) blastTook[0] = g_now - blastAt;
+        if (blastTook[1] == 0 && !c.world.blasts.empty()) blastTook[1] = g_now - blastAt;
 
         for (auto& one : all) {
             Player& p = *one;
@@ -196,6 +221,6 @@ int main(int argc, char** argv) {
         Sleep(12);
     }
     if (std::getenv("SCARLETT_WORLD_LOG") != nullptr) for (auto& p : all) for (const auto& l : p->logs) std::printf("    %s: %s\n", p->id.c_str(), l.c_str());
-    std::printf("WORLD live failed=%d\n", g_failed);
+    std::printf("WORLD live failed=%d hit=%.0fms explosion=%.0f/%.0fms\n", g_failed, hitTook * 1000, blastTook[0] * 1000, blastTook[1] * 1000);
     return g_failed == 0 ? 0 : 4;
 }

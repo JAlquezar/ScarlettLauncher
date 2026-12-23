@@ -66,6 +66,7 @@ struct Body {
     uint32_t scenario = 0, seatedIn = 0;
     ULONGLONG gaitMs = 0, seatMs = 0, dressMs = 0;
     ULONGLONG busyUntilMs = 0;    // it is fighting, and somebody else gives it orders
+    ULONGLONG lightsUntilMs = 0;  // somebody else gives its lights
     float gaitX = 0, gaitY = 0;
 };
 
@@ -130,7 +131,8 @@ inline void ApplyVehicleState(uintptr_t base, Body& b, uint32_t flags, float ste
     // With the engine on, the physics of a car with an NPC at the wheel fights the speed that arrives.
     if (ambient) flags &= ~kVehFlagEngineOn;
     const bool all = !b.stateApplied || abi::ElapsedMs(now, b.stateMs) >= 2000ULL;
-    const uint32_t changed = all ? ~0u : (flags ^ b.appliedFlags);
+    uint32_t changed = all ? ~0u : (flags ^ b.appliedFlags);
+    if (now < b.lightsUntilMs) changed &= ~static_cast<uint32_t>(kVehFlagHeadlights | kVehFlagHighbeams);
     if (changed != 0) {
         if (changed & kVehFlagEngineOn) abi::SetVehicleEngineOn(base, b.handle, (flags & kVehFlagEngineOn) != 0, true, false);
         if (changed & kVehFlagHeadlights) abi::SetVehicleLights(base, b.handle, (flags & kVehFlagHeadlights) != 0 ? 2 : 0);

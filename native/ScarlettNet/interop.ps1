@@ -34,8 +34,8 @@ try {
                 @('vehicles', 4, 10, 100, 10, 6, '/clientscripts on', '/cipher aes', '/netbatch on'),
                 @('all', 4, 5, 60, 10, 6, '/clientscripts on', '@50 /clientscripts off', '@62 /clientscripts on'),
                 @('all', 4, 10, 100, 10, 6, '/fullsync on', '/cipher aes', '/netbatch on', '@50 /fullsync off', '@62 /fullsync on'),
-                @('live', 3, 10, 100, 0, 0, '/fullsync on', '@34 /fullsync off', '@37 /fullsync on'),
-                @('live', 3, 3, 40, 0, 0, '/fullsync on', '/cipher aes', '/netbatch on', '@34 /fullsync off', '@37 /fullsync on')
+                @('live', 3, 10, 100, 0, 0, '/fullsync on', '@40 /fullsync off', '@43 /fullsync on'),
+                @('live', 3, 3, 40, 0, 0, '/fullsync on', '/cipher aes', '/netbatch on', '@40 /fullsync off', '@43 /fullsync on')
     }
     $jobs = foreach ($r in $runs) {
         $dir = Join-Path $out ([guid]::NewGuid().ToString('N').Substring(0, 6))
