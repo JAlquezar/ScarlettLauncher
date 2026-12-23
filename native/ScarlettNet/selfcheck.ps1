@@ -7,6 +7,8 @@ if ([string]::IsNullOrWhiteSpace($vsPath)) { throw 'MSVC C++ x64 toolset not fou
 $vcvars = Join-Path $vsPath 'VC\Auxiliary\Build\vcvars64.bat'
 # Los scripts usan el motor de verdad: sin plugins\scarlett_script.dll su comprobacion falla.
 $env:SCARLETT_PLUGINS = (Resolve-Path (Join-Path $root '..\..\plugins')).Path
+$demo = Join-Path $root '..\..\..\ScarlettServer\resources\scarlett-demo\client.lua'
+if (Test-Path $demo) { $env:SCARLETT_DEMO = (Resolve-Path $demo).Path } else { Remove-Item Env:SCARLETT_DEMO -ErrorAction SilentlyContinue }
 $out = Join-Path $env:TEMP ('scarlett_selfcheck_' + [guid]::NewGuid().ToString('N').Substring(0, 8))
 New-Item -ItemType Directory -Path $out -Force | Out-Null
 try {

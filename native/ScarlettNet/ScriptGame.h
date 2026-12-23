@@ -3,6 +3,7 @@
 #pragma once
 
 #include "EntitySync.h"
+#include "NametagOverlay.h"
 #include "NativeInvoker.h"
 #include "RemotePeers.h"
 #include "ScriptWorld.h"
@@ -21,7 +22,7 @@ static_assert(kFrameCount < std::size(kNatives));
 
 class ScriptGame final : public GameLink {
 public:
-    ScriptGame(ent::EntitySync& entities, peers::RemotePeerManager& peers) : entities_(entities), peers_(peers) {}
+    ScriptGame(ent::EntitySync& entities, peers::RemotePeerManager& peers, ui::NametagOverlay& screen) : entities_(entities), peers_(peers), screen_(screen) {}
 
     /// The plugin enters once per script of the game, many times in each frame. True only the first time of each one.
     bool NewFrame(uintptr_t base, uint64_t now) {
@@ -63,6 +64,7 @@ public:
         return false;
     }
 
+    void Chat(const std::string& text) override { screen_.PushEvent(ui::EventKind::Chat, text); }
     void Log(int level, const std::string& who, const std::string& text) override {
         std::string line = "[" + who + "] " + (level == 2 ? "ERROR " : level == 1 ? "WARNING " : "") + text;
         std::replace(line.begin(), line.end(), '\n', ' ');
@@ -75,6 +77,7 @@ private:
 
     ent::EntitySync& entities_;
     peers::RemotePeerManager& peers_;
+    ui::NametagOverlay& screen_;
     uintptr_t base_ = 0;
     uint64_t frame_ = ~0ull;
     abi::NativeHandle ped_{};

@@ -60,6 +60,8 @@ struct ScriptLink final : script::GameLink {
         log.push_back(std::to_string(level) + at + "[" + who + "] " + text);
     }
 
+    void Chat(const std::string& text) override { Log(0, "chat", text); }
+
     abi::World& world;
     ent::EntitySync& sync;
     std::vector<std::string> log;

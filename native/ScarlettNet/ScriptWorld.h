@@ -24,12 +24,15 @@ struct GameLink {
     virtual bool Simulates(uint32_t netId) = 0;
     virtual bool Call(const Native& n, const Cells& cells, uint64_t ret[4]) = 0;
     virtual void Log(int level, const std::string& who, const std::string& text) = 0;
+    /// A line in the chat of this player only.
+    virtual void Chat(const std::string& text) = 0;
 };
 
 class World {
 public:
     static constexpr uint32_t kFrameUs = 8000, kResourceUs = 4000;
-    static constexpr size_t kCutsAllowed = 5, kMaxInboxBytes = 32u << 20, kMaxEventBytes = 256 << 10, kMaxClientEvent = 60 << 10, kMaxClientValue = 8 << 10;
+    static constexpr size_t kCutsAllowed = 5, kMaxInboxBytes = 32u << 20, kMaxEventBytes = 256 << 10, kMaxClientEvent = 60 << 10, kMaxClientValue = 8 << 10, kChatBytes = 240;
+    static constexpr int kChatPerSecond = 10;
     static constexpr uint64_t kCutsWindowMs = 60000;
     static constexpr int kNetSource = 65535;  // who sends an event of the server, as in FiveM
     static constexpr const char* kGlobalBag = "global";
@@ -496,6 +499,7 @@ private:
 
     /// With net, only the resources that opened the event with RegisterNetEvent get it.
     bool Deliver(const std::string& name, const Bytes& args, int source, bool net) {
+        if (name == "chat:addMessage") ShowChat(args);
         const auto it = listeners_.find(name);
         if (it == listeners_.end()) return true;
         mp::Writer w;
@@ -508,6 +512,37 @@ private:
         lastCancelled_ = cancelled_.back();
         cancelled_.pop_back();
         return !lastCancelled_;
+    }
+
+    /// In FiveM a resource called chat does this. Here the plugin has its own chat: { args = { author, text } }, or a text.
+    void ShowChat(const Bytes& args) {
+        if (now_ / 1000 != chatSecond_) { chatSecond_ = now_ / 1000; chatLines_ = 0; }
+        if (++chatLines_ > kChatPerSecond) return;
+        std::string line;
+        try {
+            mp::Reader a(args);
+            if (a.Array() == 0) return;
+            if (a.NextIsText()) line = a.Text();
+            else
+                for (size_t n = a.Map(); n > 0; --n) {
+                    if (a.Text() != "args") { a.Skip(); continue; }
+                    for (size_t k = a.Array(); k > 0; --k) {
+                        if (!a.NextIsText()) { a.Skip(); continue; }
+                        if (!line.empty()) line += ": ";
+                        line += a.Text();
+                    }
+                }
+        } catch (const mp::Error&) { return; }
+        std::string clean;
+        for (size_t i = 0; i < line.size() && clean.size() < kChatBytes; ++i) {
+            if (line[i] == '^' && i + 1 < line.size() && line[i + 1] >= '0' && line[i + 1] <= '9') { ++i; continue; }  // colour codes of FiveM
+            clean += uint8_t(line[i]) < 32 ? ' ' : line[i];
+        }
+        if (clean.size() >= kChatBytes) {  // the last letter may have been cut in two
+            while (clean.size() > 1 && (uint8_t(clean.back()) & 0xC0) == 0x80) clean.pop_back();
+            clean.pop_back();
+        }
+        if (!clean.empty()) game_.Chat(clean);
     }
 
     bool Enter(Resource& r, ScarlettResourceEntry entry, const Bytes& args) {
@@ -699,6 +734,8 @@ private:
     uint32_t generation_ = 0, self_ = 0, lastTicket_ = 0, lastInstance_ = 0;
     bool open_ = false, lastCancelled_ = false;
     int64_t lastCall_ = 0, lastHandle_ = 0, lastFind_ = 0;
+    uint64_t chatSecond_ = 0;
+    int chatLines_ = 0;
     size_t first_ = 0;
     std::deque<Waiting> waiting_;
     std::vector<std::unique_ptr<Resource>> resources_;

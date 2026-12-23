@@ -148,6 +148,7 @@ struct FakeLink : GameLink {
         return n.hash != 0;
     }
     void Log(int level, const std::string& who, const std::string& text) override { log.push_back(std::to_string(level) + " " + who + " " + text); }
+    void Chat(const std::string& text) override { log.push_back("chat " + text); }
     bool Said(const std::string& what) const { return std::any_of(log.begin(), log.end(), [&](const std::string& s) { return s.find(what) != std::string::npos; }); }
 };
 
@@ -323,6 +324,14 @@ static void Talk() {
     )") && c.Said("price\t30\tcoins") && c.Said("declared\t42"), "talk: exports of another resource, from code and from the manifest");
     Check(c.Said("broken\tfalse") && c.Said("no stock") && c.Said("missing\tfalse"), "talk: an export that fails is an error of who called it");
     Check(c.Until([&] { return c.Said("slow\tlate"); }) && c.Said("callback\tanswer"), "talk: an export that waits, and functions as arguments");
+
+    c.Event("chat:addMessage", mp::Writer().Array(1).Map(2).Text("color").Array(3).Int(255).Int(0).Int(0).Text("args").Array(2).Text("^1Ana").Text("hola\n").Take());
+    c.Step();
+    Check(c.Said("chat Ana: hola "), "talk: a message of the server for the chat, without the marks of colour");
+    c.now += 1000;
+    Check(c.Run("chat", "for i = 1, 40 do TriggerEvent('chat:addMessage', { args = { 'n' .. i .. string.rep('\xC3\xB1', 200) } }) end TriggerEvent('chat:addMessage', 7) TriggerEvent('chat:addMessage')")
+        && std::count_if(c.link.log.begin(), c.link.log.end(), [](const std::string& s) { return s.rfind("chat n", 0) == 0 && s.size() < 250 && uint8_t(s.back()) == 0xB1; }) == 10,
+        "talk: a flood of messages for the chat is cut, and so is a long one, between two letters");
 
     c.Player(9, "far", "Far");
     Message out;
@@ -522,6 +531,48 @@ static void Natives() {
     Check(packed == std::size(kNatives), "natives: every line of the table can be packed (" + std::to_string(packed) + ")");
 }
 
+// ---------------------------------------------------------------- the resource that people try first
+
+/// The client side of scarlett-demo, which lives in ScarlettServer. Without that repository there is nothing to check.
+static void Demo() {
+    wchar_t path[MAX_PATH]{};
+    if (!GetEnvironmentVariableW(L"SCARLETT_DEMO", path, MAX_PATH)) { std::printf("--   demo: ScarlettServer is not beside this repository, not checked\n"); return; }
+    std::string code;
+    HANDLE f = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+    char part[4096];
+    for (DWORD n = 0; f != INVALID_HANDLE_VALUE && ReadFile(f, part, sizeof(part), &n, nullptr) && n > 0;) code.append(part, n);
+    if (f != INVALID_HANDLE_VALUE) CloseHandle(f);
+
+    Client c(L"demo");
+    c.Join();
+    c.Player(4, "you", "You");
+    Check(!code.empty() && c.Run("scarlett-demo", code) && c.Said("chat Demo: En marcha") && c.Sent(MessageKind::ClientEvent, "demo:ready"), "demo: starts, greets and tells the server");
+    const auto type = [&](const std::string& line) { c.link.log.clear(); c.world.OfferCommand("/" + line); c.Step(2); };
+    type("demo visitas");
+    Check(c.Said("chat Demo: Has entrado 1 veces"), "demo: what this computer keeps");
+    type("demo saludo");
+    const Message* order = c.Sent(MessageKind::ClientEvent, "demo:order");
+    Check(order && Hex(order->data) == "91a673616c75646f", "demo: an order for the server");
+    c.Event("demo:hello", mp::Writer().Array(2).Int(4).Text("You").Take());
+    c.Bag("global", "demo", mp::Writer().Int(3).Take());
+    c.Step(2);
+    Check(c.Said("chat Demo: You te saluda a 0 metros") && c.Said("chat Demo: La suma compartida va por 3"), "demo: somebody greets, and the shared number");
+
+    c.link.answer[0] = 1;
+    c.Bag("entity:77", "owner", mp::Writer().Text("You").Take());
+    c.Event("demo:car", mp::Writer().Array(1).Int(77).Take());
+    c.Step(2);
+    Check(c.Said("chat Demo: Coche de You a 0 metros"), "demo: the car of the server is found and marked");
+    type("demo puertas");
+    Check(c.Until([&] { return c.Said("chat Demo: Puertas abiertas y cerradas"); }), "demo: doors, heading and speed");
+    c.link.answer[0] = 0;
+    type("demo puertas");
+    Check(c.Said("chat Demo: Sube antes a un coche"), "demo: without a car it says so");
+    Check(!c.Said("ERROR") && std::none_of(c.link.log.begin(), c.link.log.end(), [](const std::string& l) { return l[0] == '2'; }), "demo: no errors");
+    type("demo bucle");
+    Check(c.Until([&] { return !c.world.IsRunning("scarlett-demo"); }, 60000) && c.Said("stopped: it blocked the game"), "demo: a loop without end only stops the resource");
+}
+
 int main() {
     wchar_t exe[MAX_PATH]{}, temp[MAX_PATH]{};
     GetTempPathW(MAX_PATH, temp);
@@ -531,7 +582,7 @@ int main() {
     std::string why;
     Check(g_engine.Load(exe, why), "engine: version 2 " + why);
     Wire();
-    if (g_engine.Ready()) { Packages(); Talk(); Limits(); Natives(); }
+    if (g_engine.Ready()) { Packages(); Talk(); Limits(); Natives(); Demo(); }
     std::printf("%s (%d failed)\n", g_failed ? "FAILED" : "ALL OK", g_failed);
     return g_failed ? 1 : 0;
 }
