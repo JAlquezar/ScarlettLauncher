@@ -213,6 +213,9 @@ inline std::vector<uint32_t> BuildOutfitItemsUnlocked(const LocalAppearanceState
     }
     return out;
 }
+// What our character wears in the game, whoever dressed it. It is what the others have to see. Under g_stateMutex.
+std::vector<uint64_t> g_wornKeys;
+uint64_t g_wornModel = 0;
 std::atomic<bool> g_pedCatalogReady{false};
 size_t g_pedScanCursor = 0;
 std::vector<scarlett::ui::VerifiedPedEntry> g_pedScanVerified;
@@ -1823,9 +1826,9 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
             std::lock_guard<std::mutex> lock(g_stateMutex);
             srvName = g_cachedServerName;
         }
-        std::string connectedPrefix = scarlett::i18n::Tr("ScarlettNet v2.32.0 connected", "ScarlettNet v2.32.0 conectado");
+        std::string connectedPrefix = scarlett::i18n::Tr("ScarlettNet v2.33.0 connected", "ScarlettNet v2.33.0 conectado");
         g_nametagOverlay.ShowToast(
-            srvName.empty() ? connectedPrefix : ("ScarlettNet v2.32.0 -> " + srvName),
+            srvName.empty() ? connectedPrefix : ("ScarlettNet v2.33.0 -> " + srvName),
             4500);
         g_nametagOverlay.PushEvent(
             scarlett::ui::EventKind::Info,
@@ -2219,6 +2222,28 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
         tickLogs.push_back(isInit ? "Opening mandatory initial Character Studio (rooftop)" : "Opening Character Studio (rooftop)");
     }
 
+    {
+        static ULONGLONG s_nextWornMs = 0;
+        bool dressing = false;  // the saved clothes go on one by one: only the result matters to the others
+        {
+            std::lock_guard<std::mutex> lock(g_stateMutex);
+            dressing = !g_localAppearance.restoreQueue.empty() || g_pendingMorph.phase != PlayerMorphPhase::None;
+        }
+        if (now >= s_nextWornMs && !dressing) {
+            s_nextWornMs = now + 1000;
+            std::vector<uint64_t> keys;
+            const uint64_t model = scarlett::abi::GetEntityModel(base, ped);
+            const bool read = scarlett::abi::CapturePedOutfitItems(base, ped, keys) && !keys.empty();
+            std::lock_guard<std::mutex> lock(g_stateMutex);
+            if (read || model != g_wornModel) {
+                if (keys.size() != g_wornKeys.size() || model != g_wornModel)
+                    tickLogs.push_back("[outfit] our character wears " + std::to_string(keys.size()) + " pieces");
+                g_wornKeys = std::move(keys);
+                g_wornModel = model;
+            }
+        }
+    }
+
     // Apply saved base protagonist/model & queued outfit items one per tick (30 Hz) to avoid stutter.
     {
         std::string switchBase;
@@ -2251,7 +2276,10 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
         {
             std::lock_guard<std::mutex> lock(g_stateMutex);
             if (!g_localAppearance.restoreQueue.empty() && g_pendingMorph.phase == PlayerMorphPhase::None && now >= g_localAppearance.nextRestoreMs) {
-                if (!g_overrideCharacterModel.empty()) {
+                // The saved clothes are of the two leads: another body cannot wear them.
+                const uint64_t chosen = g_overrideCharacterModel.empty() ? 0 : ResolveModelHash64(g_overrideCharacterModel);
+                if (chosen != 0 && !scarlett::peers::RemotePeerManager::IsLead(chosen)) {
+                    tickLogs.push_back("[wardrobe] " + std::to_string(g_localAppearance.restoreQueue.size()) + " saved pieces are not put on: the character is " + g_overrideCharacterModel);
                     g_localAppearance.restoreQueue.clear();
                     skipQueueForMorph = true;
                 } else {
@@ -3439,7 +3467,7 @@ void DrainUdpInbox(SOCKET sock, const std::wstring& modDir, const std::string& r
             }
             for (const auto& ap : res.appearances) {
                 if (ap.pid.empty() || ap.pid == selfId) continue;
-                g_remotePeers.OnAppearanceNode(ap.pid, ap.pedModel, ap.items);
+                g_remotePeers.OnAppearanceNode(ap.pid, ap.pedModel, ap.items, ap.worn);
                 char outfitTrace[224];
                 std::snprintf(
                     outfitTrace,
@@ -3917,13 +3945,25 @@ DWORD WINAPI UdpSyncThread(LPVOID) {
                 }
                 {
                     std::vector<uint32_t> appItems;
+                    std::vector<uint64_t> appWorn;
                     std::string appCsv;
                     {
                         std::lock_guard<std::mutex> lock(g_stateMutex);
                         appItems = BuildOutfitItemsUnlocked(g_localAppearance);
                         appCsv = BuildOutfitCsvUnlocked(g_localAppearance);
+                        if (g_wornModel == syncPedModel) appWorn = g_wornKeys;
+                    }
+                    // A saved piece that is not on the character must not be seen by the others either.
+                    if (!appWorn.empty()) {
+                        appItems.erase(std::remove_if(appItems.begin(), appItems.end(), [&](uint32_t h) {
+                            return std::none_of(appWorn.begin(), appWorn.end(), [&](uint64_t k) { return static_cast<uint32_t>(k) == h; });
+                        }), appItems.end());
                     }
                     uint64_t appSig = syncPedModel;
+                    for (uint64_t k : appWorn) {
+                        appSig ^= k;
+                        appSig *= 1099511628211ULL;
+                    }
                     for (uint32_t ih : appItems) {
                         appSig ^= static_cast<uint64_t>(ih);
                         appSig *= 1099511628211ULL;
@@ -3942,17 +3982,18 @@ DWORD WINAPI UdpSyncThread(LPVOID) {
                             std::snprintf(
                                 appTrace,
                                 sizeof(appTrace),
-                                "[outfit] tx %s model=0x%llX items=%zu snet2=%d",
+                                "[outfit] tx %s model=0x%llX items=%zu worn=%zu snet2=%d",
                                 cfg.playerId.c_str(),
                                 static_cast<unsigned long long>(syncPedModel),
                                 appItems.size(),
+                                appWorn.size(),
                                 g_snet2.IsConnected() ? 1 : 0);
                             scarlett::trace::GlobalSyncTrace().Emit(
                                 "peer_outfit", "tx", cfg.playerId, syncPedModel, 0U,
                                 snap.x, snap.y, snap.z, appTrace);
                         }
                         if (g_snet2.IsConnected()) {
-                            g_snet2.SendReliableAppearance(cfg.playerId, syncPedModel, appItems);
+                            g_snet2.SendReliableAppearance(cfg.playerId, syncPedModel, appItems, appWorn);
                         } else if (!appCsv.empty()) {
                             SendUdpPacket(udpSock, cfg.relayAddress, g_snet2, "OUTFIT:" + cfg.playerId + "|" + appCsv);
                         }
@@ -4036,7 +4077,7 @@ DWORD WINAPI WorkerThread(LPVOID) {
         g_d3d12Overlay.Install();
     }
     g_voiceEngine.Start();
-    LogLine(modDir, std::string("ScarlettNet.asi v2.32.0 loaded (Layer 1-5 D3D12=") +
+    LogLine(modDir, std::string("ScarlettNet.asi v2.33.0 loaded (Layer 1-5 D3D12=") +
         (enableD3dHook ? "ON" : "OFF") + " + grcViewport + NUI + libopus 48kHz + SNET2 + AmbientFix)");
     {
         std::string why;
@@ -4616,7 +4657,7 @@ DWORD WINAPI WorkerThread(LPVOID) {
     g_remotePeers.SetAmbientBridge(nullptr, nullptr);
     g_remotePeers.SetGameBackend(nullptr);
     g_backend.Shutdown();
-    LogLine(modDir, "ScarlettNet.asi v2.32.0 unloaded cleanly.");
+    LogLine(modDir, "ScarlettNet.asi v2.33.0 unloaded cleanly.");
     return 0;
 }
 

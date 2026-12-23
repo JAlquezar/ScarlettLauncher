@@ -103,7 +103,7 @@ private:
         for (int i = 0; i < kDoors; ++i) a.doors[i] = Share(game::GetVehicleDoorAngle(base, h, i), 1.0f);
         for (int i = 0; i < kWindows; ++i) if (!abi::IsVehicleWindowIntact(base, h, i)) a.windows = static_cast<uint16_t>(a.windows | 1u << i);
         a.dirt = Share(game::GetVehicleDirt(base, h), 1.0f);
-        a.tank = Share(game::GetPetrolTankHealth(base, h), 1000.0f);
+        a.tank = Share(game::GetPetrolTankHealth(base, h), 1.0f);
         return a;
     }
 
@@ -146,7 +146,7 @@ private:
             else if (!first) game::StopEntityFire(base, h, false, false);
         }
         if (first || std::abs(want.dirt - shown.dirt) > 12) game::SetVehicleDirt(base, h, want.dirt / 255.0f);
-        if ((first && want.tank != 255) || std::abs(want.tank - shown.tank) > 12) game::SetPetrolTankHealth(base, h, want.tank / 255.0f * 1000.0f);
+        if ((first && want.tank != 255) || std::abs(want.tank - shown.tank) > 12) game::SetPetrolTankHealth(base, h, (std::max)(carhealth::kLeastTankOfCopy, want.tank / 255.0f));
         for (int i = 0; i < kWindows; ++i) {
             const uint16_t bit = static_cast<uint16_t>(1u << i);
             if ((want.windows & bit) == 0 || (!first && (shown.windows & bit) != 0) || !abi::IsVehicleWindowIntact(base, h, i)) continue;

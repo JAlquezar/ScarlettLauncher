@@ -2,6 +2,7 @@
 // Clean-room data types for remote 3D peers in ScarlettNet.
 #pragma once
 
+#include "FootFollow.h"
 #include "GameAbi.h"
 #include "LiveBody.h"
 #include "SessionRules.h"
@@ -158,6 +159,10 @@ struct RemotePeer {
     ULONGLONG nextOutfitApplyMs = 0;
     bool loggedOutfitApply = false;
     bool loggedOutfitIgnored = false;
+    std::vector<uint64_t> wornKeys;  // what its player wears, piece by piece
+    uint64_t wornModel = 0;          // on which body
+    int wornTries = 0;
+    bool wornDone = false;
     std::deque<uint32_t> pendingOutfitQueue;
     std::unordered_set<uint32_t> appliedOutfitSet;
     float renderPitch = 0.0f;
@@ -173,6 +178,7 @@ struct RemotePeer {
     float lastGaitDirX = 0.0f;
     float lastGaitDirY = 0.0f;
     FootTaskMode footTaskMode = FootTaskMode::Idle;
+    foot::Follower foot;  // with the full synchronization, who says how it walks
     int gaitTier = 0;
     ULONGLONG idleSinceMs = 0;
     ULONGLONG footFarSinceMs = 0;

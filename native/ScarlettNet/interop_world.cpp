@@ -251,13 +251,13 @@ int main(int argc, char** argv) {
             // The second one shoots at the car of the last one.
             const uint32_t id = IdOf(last, last.Car());
             hurtBefore = last.world.Get(last.Car())->engine;
-            if (abi::Ent* copy = b.world.Get(EntOf(b, id))) { copy->engine -= 300; copy->tyres |= 2; copy->hurtBy = b.world.player; }
+            if (abi::Ent* copy = b.world.Get(EntOf(b, id))) { copy->engine -= 0.3f; copy->tyres |= 2; copy->hurtBy = b.world.player; }
         }
         if (at(43.0, 10)) {
             const uint32_t id = IdOf(last, last.Car());
             const abi::Ent* real = last.world.Get(last.Car());
             const abi::Ent* seen = a.world.Get(EntOf(a, id));
-            const bool ok = n < 3 || (real->engine <= hurtBefore - 250 && (real->tyres & 2) != 0 && seen != nullptr && seen->engine < hurtBefore - 200 && (seen->tyres & 2) != 0);
+            const bool ok = n < 3 || (real->engine <= hurtBefore - 0.25f && (real->tyres & 2) != 0 && seen != nullptr && seen->engine < hurtBefore - 0.2f && (seen->tyres & 2) != 0);
             Expect(ok, "the owner applies the damage and the rest see it");
             // One goes far away and comes back.
             for (auto& p : all) p->turn = 0;

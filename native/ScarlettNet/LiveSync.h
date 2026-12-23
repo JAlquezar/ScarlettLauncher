@@ -58,7 +58,9 @@ public:
         const std::vector<CarView> cars = Vehicles(f);
 
         guard_.Check(f.base, f.now, f.ped, peers, npcs);
-        shelter_.Step(f.base, f.now, f.ped, f.vehicle, peers, npcs, cars, entities_.TakeHurt());
+        const std::set<uint32_t> hurt = entities_.TakeHurt();
+        shelter_.Step(f.base, f.now, f.ped, f.vehicle, peers, npcs, cars, hurt);
+        for (const CarView& c : cars) if (c.mine && hurt.count(c.netId) != 0) Ruin(f, c);
         for (const NpcHit& h : hits_) Suffer(f, h, out);
         hits_.clear();
 
@@ -85,7 +87,7 @@ public:
         people.push_back(me);
         Fights(f, npcs, people);
         Cars(f, cars);
-        World(f, out);
+        World(f, cars, out);
         Pursuit(f);
         guard_.Settle(f.base, f.ped);
         wants_.store(fights_.WantsWeapons() || flights_.WantsToCreate(), std::memory_order_relaxed);
@@ -398,11 +400,25 @@ private:
         entities_.KeepLights(lit, 600);
     }
 
-    void World(const Frame& f, Result& result) {
+    /// Somebody blew it up in another game: the hits left nothing of it, so it explodes here, and from here for everybody.
+    void Ruin(const Frame& f, const CarView& c) {
+        if (abi::IsEntityDead(f.base, c.vehicle) || carhealth::Engine(f.base, c.vehicle) > 1.0f || carhealth::Body(f.base, c.vehicle) > 1.0f) return;
+        abi::SetEntityInvincible(f.base, c.vehicle, false);
+        game::ExplodeVehicle(f.base, c.vehicle, false, NativeHandle{});
+        Trace("ruined", "", c.netId, abi::GetEntityCoords(f.base, c.vehicle, true), "");
+    }
+
+    void World(const Frame& f, const std::vector<CarView>& cars, Result& result) {
         std::vector<WorldEvent> out;
         std::vector<abi::Vec3> landed;
         flights_.Sample(f.base, f.now, f.ped, abi::GetCurrentPedWeapon(f.base, f.ped), ids_, out, landed);
-        for (const Blasts::Found& b : blasts_.Look(f.base, f.now, f.pos, {f.ped, f.vehicle}, landed, flights_.Flying())) {
+        for (const Blasts::Found& b : blasts_.Look(f.base, f.now, f.pos, {f.ped, f.vehicle}, landed, flights_.Flying(), [&](const abi::Vec3& at) {
+                 return std::any_of(cars.begin(), cars.end(), [&](const CarView& c) {
+                     if (c.mine || !c.vehicle.IsValid() || !abi::IsEntityDead(f.base, c.vehicle)) return false;
+                     const abi::Vec3 p = abi::GetEntityCoords(f.base, c.vehicle, true);
+                     return Apart(p, at.x, at.y, at.z) < 5.0;
+                 });
+             })) {
             WorldEvent e;
             e.id = ++ids_;
             e.kind = Event::Blast;

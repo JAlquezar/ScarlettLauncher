@@ -10,6 +10,7 @@
 #include "GameBackend.h"
 #include "RemotePeerTypes.h"
 #endif
+#include "CarHealth.h"
 #include "SyncTraceLog.h"
 
 #include <algorithm>
@@ -61,6 +62,8 @@ struct Body {
     // Pedestrians
     int32_t probeHealth = 200;
     ULONGLONG brokenSinceMs = 0;  // destroyed here but fine for its owner
+    ULONGLONG oursMs = 0;         // the last time that this player hurt it
+    int rebuilt = 0;              // how many times in a row it was made again because it broke here
     bool dead = false, fleeing = false, dressed = false;
     int dressTries = 0;
     uint32_t scenario = 0, seatedIn = 0;

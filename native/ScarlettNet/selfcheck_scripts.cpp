@@ -479,6 +479,9 @@ static void Natives() {
     c.link.answer[0] = Two(-1.5707963f, 0);
     Check(run("SetEntityHeading(ped, 90.0) print('h', GetEntityHeading(ped))") && c.Said("h\t270.0"), "natives: a heading, from 0 to 360 degrees");
     Check(run("SetEntityHeading(ped, 90)") && Near(F(in.at[2]), 1.5707963), "natives: degrees for the script, radians for the game");
+    c.link.answer[0] = Two(0.9f, 0);
+    Check(run("print('health', GetVehicleEngineHealth(ped), GetVehiclePetrolTankHealth(ped))") && c.Said("health\t900.0\t900.0"), "natives: the health of a vehicle goes up to 1000 for the script");
+    Check(run("SetVehiclePetrolTankHealth(ped, 650.0)") && Near(F(in.at[2]), 0.65) && run("SetVehicleBodyHealth(ped, 5000)") && F(in.at[2]) == 1.0f && run("SetVehicleEngineHealth(ped, -4000.0)") && F(in.at[2]) == 0.0f, "natives: and up to 1 for the game");
     c.link.answer[0] = Two(0.5f, -0.25f);
     c.link.answer[1] = Two(3.1415927f, 0);
     Check(run("local r = GetEntityRotation(ped) print('r', math.floor(r.x * 100), math.floor(r.y * 100), math.floor(r.z + 0.5))") && in.at[2] == 2 && c.Said("r\t2864\t-1433\t180"), "natives: a turn in degrees");

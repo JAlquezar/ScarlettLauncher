@@ -80,6 +80,7 @@ struct Side {
     PeerView peer;
     LiveSync::Result last;
     int holds = 0;
+    bool trails = false;  // nobody corrects the copy: it comes behind its player
     std::map<uint8_t, int> sent;
 
     Side(std::string name, uint32_t seed) : id(std::move(name)), world(seed) {
@@ -127,7 +128,7 @@ struct Pair {
         s.last = s.live.Step(f, {p});
         s.holds += static_cast<int>(s.last.holds.size());
         // The usual correction of a copy, when nobody else moves it.
-        if (s.last.holds.empty() && p.ped.IsValid() && p.seat < 0) { abi::Ent& c = s.Copy(); if (std::hypot(c.x - o.x, c.y - o.y) > 0.3f) { c.x = o.x; c.y = o.y; } }
+        if (!s.trails && s.last.holds.empty() && p.ped.IsValid() && p.seat < 0) { abi::Ent& c = s.Copy(); if (std::hypot(c.x - o.x, c.y - o.y) > 0.3f) { c.x = o.x; c.y = o.y; } }
     }
 
     /// The server writes who says it and gives it to the other one.
@@ -196,7 +197,20 @@ static void Moves() {
     leap();
     Check(p.b.Orders("TaskJump") == 1 && p.b.Orders("TaskJumpTo") == 0, "a running jump: one order");
     Check(p.b.holds > 5 && p.b.last.holds.empty(), "during the jump nobody else moves the copy, and afterwards they do");
+    // The copy comes two metres behind: it runs on to the place where its player jumped.
+    p.b.trails = true;
+    p.b.Copy().y = me.y - 1.5f;
+    p.b.Copy().vy = 5;
+    p.a.Me().says["IsPedJumping"] = 1;
+    p.Run(0.15);
+    const int early = p.b.Orders("TaskJump");
+    p.Run(0.5);
+    p.a.Me().says.erase("IsPedJumping");
+    p.b.trails = false;
+    p.Run(1.2);
+    Check(early == 1 && p.b.Orders("TaskJump") == 2, "a running copy jumps where its player did, not as soon as it knows");
     me.vy = 0;
+    p.b.Copy().vy = 0;
     leap();
     Check(p.b.Orders("TaskJumpTo") == 1 && p.b.Orders("ForcePedMotionState") == 2, "a jump from rest: it gets the body moving first, and leaves it standing");
 
@@ -566,7 +580,6 @@ static void VehicleState() {
     abi::World own(3), other(4);
     const uintptr_t ob = reinterpret_cast<uintptr_t>(&own), cb = reinterpret_cast<uintptr_t>(&other);
     const uint64_t car = own.Add(true, abi::kFakeCars[0], 0, 0, 0), copy = other.Add(true, abi::kFakeCars[0], 0, 0, 0);
-    for (abi::World* w : {&own, &other}) for (auto& kv : w->ents) if (kv.second.vehicle) kv.second.says["GetPetrolTankHealth"] = abi::World::Bits(1000.0f);
     CarStates a, b;
     const CarView mine{0xE0000001u, H(car), true}, theirs{0xE0000001u, H(copy), false}, taken{0xE0000001u, H(copy), true};
     uint64_t now = 100000;
@@ -588,12 +601,12 @@ static void VehicleState() {
     abi::Ent& o = *own.Get(car);
     abi::Ent& c = *other.Get(copy);
     o.door[1] = 1; o.windows = 0x0804; o.marks = {game::kMarkRight, game::kMarkHighBeam};
-    o.says["GetVehicleDirt"] = abi::World::Bits(0.5f); o.says["GetRoofState"] = 2; o.says["GetPetrolTankHealth"] = abi::World::Bits(400.0f);
+    o.says["GetVehicleDirt"] = abi::World::Bits(0.5f); o.says["GetRoofState"] = 2; o.tank = 0.4f;
     run(1);
     Check(c.door[1] == 1 && c.door[0] == 0, "an open door");
     Check(c.windows == 0x0804, "broken windows");
     Check(c.marks == o.marks, "indicators and high beam");
-    Check(std::fabs(abi::World::Num(c.says["GetVehicleDirt"]) - 0.5f) < 0.01f && c.says["GetRoofState"] == 2 && std::fabs(abi::World::Num(c.says["GetPetrolTankHealth"]) - 400) < 5, "dirt, roof and tank");
+    Check(std::fabs(abi::World::Num(c.says["GetVehicleDirt"]) - 0.5f) < 0.01f && c.says["GetRoofState"] == 2 && std::fabs(c.tank - 0.4f) < 0.01f, "dirt, roof and tank");
     handsOff = H(copy);
     o.door[1] = 0;
     run(1);

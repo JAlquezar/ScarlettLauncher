@@ -72,7 +72,7 @@ private:
 
     void One(uintptr_t base, uint64_t now, uint32_t id, NativeHandle what, bool car, NativeHandle ped, NativeHandle vehicle, const std::vector<PeerView>& peers, const std::vector<NpcView>& npcs, const std::set<uint32_t>& told) {
         Was is{what, abi::GetEntityHealth(base, what), 0, 0, now};
-        if (car) { is.body = abi::GetVehicleBodyHealth(base, what); is.engine = abi::GetVehicleEngineHealth(base, what); }
+        if (car) { is.body = scarlett::carhealth::Body(base, what); is.engine = scarlett::carhealth::Engine(base, what); }
         Was& was = was_[id];
         const bool known = was.what == what;
         if (known && told.count(id) != 0) {
@@ -82,8 +82,8 @@ private:
                 (vehicle.IsValid() && vehicle != what && abi::HasEntityBeenDamagedByEntity(base, what, vehicle, true, true));
             if (!alsoHere) {
                 if (is.health < was.health) abi::SetEntityHealth(base, what, was.health);
-                if (is.body < was.body) abi::SetVehicleBodyHealth(base, what, was.body);
-                if (is.engine < was.engine) abi::SetVehicleEngineHealth(base, what, was.engine);
+                if (is.body < was.body) scarlett::carhealth::SetBody(base, what, was.body);
+                if (is.engine < was.engine) scarlett::carhealth::SetEngine(base, what, was.engine);
                 was.seenMs = now;
                 ++undone;
                 abi::ClearEntityLastDamageEntity(base, what);

@@ -9,11 +9,12 @@
 #   e entity                 v place (x, y, z)          r turn (pitch, roll, yaw) in degrees     f number
 #   d heading in degrees     i whole number             b yes or no       h hash of 32 bits, or its name
 #   m model, 64 bits         p this player              q the character of this player
+#   s health of a part of a vehicle, 0 to 1000 for the scripts and 0 to 1 for the game
 #   E entity that the game may forget       J whole number that the game may change
 #   F V O H I  number, place, entity, hash or whole number that the game writes: they are given after the result
 #   _  the script gives it and this game does not have it        x  a place that the game does not read
 #   "=n" what is used if the script does not say it.  "#n" always n: the script does not see it.  "V#" written, but not given
-# Result: 0 nothing, or e v r f i b h m as above, d heading 0..360, g degrees with sign, n number without decimals
+# Result: 0 nothing, or e v r f i b h m s as above, d heading 0..360, g degrees with sign, n number without decimals
 
 [entity]
 DoesEntityExist                      | 0xD1F0E9882BD42914 | e                               | b
@@ -213,12 +214,12 @@ SetVehicleUndriveable                | 0x8EC5D56B9177B454 | e b                 
 SetVehicleKeepEngineOnWhenAbandoned  | 0x17C5DC7CEAB64580 | e b                             | 0
 SetVehicleFixed                      | 0x562E51A9867EED7D | e                               | 0
 SetVehicleDirtLevel                  | 0x116EA2F58A73CB9F | e f                             | 0
-GetVehicleEngineHealth               | 0xBC4DDF7E6F240053 | e                               | f
-SetVehicleEngineHealth               | 0x74B9AB107423A466 | e f                             | 0
-GetVehicleBodyHealth                 | 0x81CC3E91BDEEC47A | e                               | f
-SetVehicleBodyHealth                 | 0x0D73985FAA33551B | e f                             | 0
-GetVehiclePetrolTankHealth           | 0x92AF6741E1A564CA | e                               | f
-SetVehiclePetrolTankHealth           | 0x1C4136B3954D6E71 | e f                             | 0
+GetVehicleEngineHealth               | 0xBC4DDF7E6F240053 | e                               | s
+SetVehicleEngineHealth               | 0x74B9AB107423A466 | e s                             | 0
+GetVehicleBodyHealth                 | 0x81CC3E91BDEEC47A | e                               | s
+SetVehicleBodyHealth                 | 0x0D73985FAA33551B | e s                             | 0
+GetVehiclePetrolTankHealth           | 0x92AF6741E1A564CA | e                               | s
+SetVehiclePetrolTankHealth           | 0x1C4136B3954D6E71 | e s                             | 0
 SetVehicleForwardSpeed               | 0x60ED09180606D50B | e f b=0                         | 0
 ModifyVehicleTopSpeed                | 0x8B353295CA526C73 | e f                             | 0
 SetVehicleSteerBias                  | 0x1611B03C7B2551EE | e f                             | 0

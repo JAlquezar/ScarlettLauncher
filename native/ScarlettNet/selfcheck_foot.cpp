@@ -1,0 +1,144 @@
+// A copy that walks after its player, on a body like those of the game and a network like the real one.
+#include "FootFollow.h"
+
+#include <cstdio>
+#include <deque>
+#include <random>
+#include <vector>
+
+using namespace scarlett::foot;
+
+static int g_failed = 0;
+static void Check(bool ok, const char* what) {
+    if (!ok) ++g_failed;
+    std::printf("%s %s\n", ok ? "OK   " : "WRONG", what);
+}
+
+/// It starts a while after the order, gains and loses speed little by little, and slows down near its goal.
+struct GameBody {
+    double x = 0, y = 0, vx = 0, vy = 0, gx = 0, gy = 0, ratio = 1, quick = 1;
+    double wait = 0;
+    bool goes = false;
+    static double SpeedOf(double r) { return r <= 1 ? 1.75 * r : r <= 2 ? 1.75 + 3.0 * (r - 1) : 4.75 + 2.4 * (r - 2); }
+    void Go(double tx, double ty) { if (!goes) wait = 0.12; goes = true; gx = tx; gy = ty; }
+    void Stop() { goes = false; }
+    void Step(double dt) {
+        double wx = 0, wy = 0;
+        if (goes && (wait -= dt) <= 0) {
+            const double d = std::hypot(gx - x, gy - y), s = (std::min)(SpeedOf(ratio) * quick, d * 2.0);
+            if (d < 0.1) goes = false; else { wx = (gx - x) / d * s; wy = (gy - y) / d * s; }
+        }
+        const double ax = wx - vx, ay = wy - vy, a = std::hypot(ax, ay), most = (goes ? 9.0 : 12.0) * dt;
+        if (a <= most) { vx = wx; vy = wy; } else { vx += ax / a * most; vy += ay / a * most; }
+        x += vx * dt; y += vy * dt;
+    }
+};
+
+struct Leg { double seconds, speed, way; };
+
+struct Result { double worst = 0, past = 0, rest = 0, back = 0; int orders = 0, stops = 0; };
+
+static Result Walk(const std::vector<Leg>& legs, double loss, double delay, double jitter, double cutAt, double cutFor, double quick, uint32_t seed) {
+    std::mt19937 rng(seed);
+    std::uniform_real_distribution<double> dice(0.0, 1.0);
+    struct Mail { double at; Heard h; double sent; };
+    std::deque<Mail> way;
+    Follower f;
+    GameBody b;
+    b.quick = quick;
+    Result r;
+    Heard last;
+    double px = 0, py = 0, pvx = 0, pvy = 0, lastAt = 0, lastSent = -1, nextSend = 0, t = 0, stillFor = 0;
+    const double dt = 1.0 / 40.0;
+    for (const Leg& leg : legs) for (double end = t + leg.seconds; t < end; t += dt) {
+        const double wx = std::cos(leg.way) * leg.speed - pvx, wy = std::sin(leg.way) * leg.speed - pvy, a = std::hypot(wx, wy), most = 14.0 * dt;
+        if (a <= most) { pvx += wx; pvy += wy; } else { pvx += wx / a * most; pvy += wy / a * most; }
+        px += pvx * dt; py += pvy * dt;
+        if (t >= nextSend) {
+            nextSend = t + 0.05;
+            const bool cut = t >= cutAt && t < cutAt + cutFor;
+            if (!cut && dice(rng) >= loss) {
+                Heard h;
+                h.x = px; h.y = py; h.vx = pvx; h.vy = pvy; h.sprint = leg.speed > 6;
+                way.push_back({t + delay + dice(rng) * jitter, h, t});
+            }
+        }
+        for (auto it = way.begin(); it != way.end();) {
+            if (it->at > t) { ++it; continue; }
+            if (it->sent > lastSent) { lastSent = it->sent; last = it->h; lastAt = t; }
+            it = way.erase(it);
+        }
+        last.ageMs = static_cast<uint64_t>((t - lastAt) * 1000);
+        const Order o = f.Step(static_cast<uint64_t>(t * 1000) + 1000, last, {b.x, b.y, b.vx, b.vy});
+        if (o.kind == Order::Kind::Go) { b.Go(o.x, o.y); ++r.orders; }
+        if (o.kind == Order::Kind::Stop) { b.Stop(); ++r.stops; }
+        if (o.kind == Order::Kind::Ease) { b.x = o.x; b.y = o.y; }
+        if (f.Going()) b.ratio = f.Ratio();
+        b.quick = quick * (1.0 + 0.15 * f.Lack());
+        const double ox = b.x, oy = b.y;
+        b.Step(dt);
+        const double gap = std::hypot(px - b.x, py - b.y);
+        const bool cutNow = t >= cutAt && t < cutAt + cutFor + 1.5;
+        if (!cutNow) r.worst = (std::max)(r.worst, gap);
+        stillFor = std::hypot(pvx, pvy) < 0.05 ? stillFor + dt : 0;
+        if (leg.speed == 0) {
+            // How far past the place of its player it goes, along the way in which they were going.
+            r.past = (std::max)(r.past, (b.x - px) * std::cos(leg.way) + (b.y - py) * std::sin(leg.way));
+            if (stillFor > 2.5 && (t < cutAt || t > cutAt + cutFor + 3.0)) r.rest = (std::max)(r.rest, gap);
+        } else if (stillFor == 0 && std::hypot(pvx, pvy) > leg.speed * 0.9) {
+            r.back += (std::max)(0.0, -((b.x - ox) * std::cos(leg.way) + (b.y - oy) * std::sin(leg.way)));
+        }
+    }
+    return r;
+}
+
+static void Say(const char* what, const Result& r) {
+    std::printf("     %s: %.2f m away at worst, %.2f m past a stop, %.2f m at rest, %d orders, %d stops\n", what, r.worst, r.past, r.rest, r.orders, r.stops);
+}
+
+int main() {
+    const double kNone = 1e9;
+    std::vector<Leg> stops;
+    for (int i = 0; i < 6; ++i) for (double s : {1.8, 4.4, 6.8}) { stops.push_back({2.5, s, 0.7 * i}); stops.push_back({3.0, 0, 0.7 * i}); }
+    const Result home = Walk(stops, 0.0, 0.03, 0.01, kNone, 0, 1.0, 1);
+    Say("stops at every pace, good network", home);
+    Check(home.past < 0.45 && home.rest < 0.2, "when its player stops, the copy stops there and does not go past");
+    Check(home.worst < 2.4, "it is never far from its player");
+    Check(home.back < 0.05, "it does not go back while its player goes forward");
+
+    const Result street = Walk(stops, 0.05, 0.08, 0.06, kNone, 0, 1.0, 2);
+    Say("the same with 5% lost and 80 to 140 ms", street);
+    Check(street.past < 0.8 && street.rest < 0.2 && street.worst < 3.0, "nor with a worse network");
+
+    const Result slow = Walk(stops, 0.02, 0.05, 0.03, kNone, 0, 0.88, 3);
+    Say("a character that moves slower than usual", slow);
+    Check(slow.worst < 2.8 && slow.rest < 0.2, "a slower character gets there too");
+
+    const Result run = Walk({{12.0, 6.8, 0.3}}, 0.0, 0.05, 0.02, kNone, 0, 1.0, 4);
+    Say("twelve seconds of a straight run", run);
+    Check(run.orders <= 8, "a straight run is a few orders, not one after another");
+
+    std::vector<Leg> turns;
+    for (int i = 0; i < 20; ++i) turns.push_back({0.8, 4.4, (i % 2) != 0 ? 1.5 : 0.0});
+    const Result zig = Walk(turns, 0.02, 0.05, 0.03, kNone, 0, 1.0, 5);
+    Say("twenty turns of a right angle", zig);
+    Check(zig.worst < 2.0, "it takes the turns of its player");
+
+    const Result taps = Walk([] { std::vector<Leg> v; for (int i = 0; i < 15; ++i) { v.push_back({0.35, 1.8, 0}); v.push_back({0.5, 0, 0}); } v.push_back({3.0, 0, 0}); return v; }(), 0.0, 0.05, 0.02, kNone, 0, 1.0, 6);
+    Say("fifteen short steps", taps);
+    Check(taps.past < 0.5 && taps.rest < 0.2, "short steps do not add up");
+
+    const Result cut = Walk({{3.0, 6.8, 0}, {1.0, 6.8, 0}, {6.0, 0, 0}}, 0.0, 0.05, 0.02, 3.2, 3.0, 1.0, 7);
+    Say("the network goes silent for three seconds and the player stops meanwhile", cut);
+    Check(cut.past < 0.8 && cut.rest < 0.2, "in silence it does not run away");
+
+    Follower car;
+    Heard here;
+    here.vx = 4.4;
+    const bool began = car.Step(10000, here, {}).kind == Order::Kind::Go;
+    const bool quiet = car.Step(10016, here, {}).kind == Order::Kind::Nothing;
+    Check(began && quiet && car.Step(12000, here, {}).kind == Order::Kind::Go, "after a while in a car it gets its order again");
+
+    std::printf("selfcheck_foot: %s\n", g_failed == 0 ? "OK" : "FAILED");
+    return g_failed == 0 ? 0 : 1;
+}

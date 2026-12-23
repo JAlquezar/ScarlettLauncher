@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Written by tools/natives/natives.py. Do not edit: change natives.txt and run it again.
-// Table 3d23b57dde2873fa1a533e56d45ed650467b70bae9e07fb605322ebf34bd5e4f
+// Table 04870a8e090eb4b580186d784070974c32a22fb6c8848d71af7437e46c1d6617
 #pragma once
 
 namespace scarlett::script {
@@ -198,12 +198,12 @@ inline constexpr Native kNatives[] = {
     {"SetVehicleKeepEngineOnWhenAbandoned", 0x17C5DC7CEAB64580ull, 0x04A93B50u, 77, "e b", '0'},
     {"SetVehicleFixed", 0x562E51A9867EED7Dull, 0x04A93300u, 70, "e", '0'},
     {"SetVehicleDirtLevel", 0x116EA2F58A73CB9Full, 0x04A92AA0u, 75, "e f", '0'},
-    {"GetVehicleEngineHealth", 0xBC4DDF7E6F240053ull, 0x04A865D0u, 89, "e", 'f'},
-    {"SetVehicleEngineHealth", 0x74B9AB107423A466ull, 0x04A93100u, 75, "e f", '0'},
-    {"GetVehicleBodyHealth", 0x81CC3E91BDEEC47Aull, 0x04A86150u, 89, "e", 'f'},
-    {"SetVehicleBodyHealth", 0x0D73985FAA33551Bull, 0x04A91FD0u, 75, "e f", '0'},
-    {"GetVehiclePetrolTankHealth", 0x92AF6741E1A564CAull, 0x04A87020u, 89, "e", 'f'},
-    {"SetVehiclePetrolTankHealth", 0x1C4136B3954D6E71ull, 0x04A94170u, 75, "e f", '0'},
+    {"GetVehicleEngineHealth", 0xBC4DDF7E6F240053ull, 0x04A865D0u, 89, "e", 's'},
+    {"SetVehicleEngineHealth", 0x74B9AB107423A466ull, 0x04A93100u, 75, "e s", '0'},
+    {"GetVehicleBodyHealth", 0x81CC3E91BDEEC47Aull, 0x04A86150u, 89, "e", 's'},
+    {"SetVehicleBodyHealth", 0x0D73985FAA33551Bull, 0x04A91FD0u, 75, "e s", '0'},
+    {"GetVehiclePetrolTankHealth", 0x92AF6741E1A564CAull, 0x04A87020u, 89, "e", 's'},
+    {"SetVehiclePetrolTankHealth", 0x1C4136B3954D6E71ull, 0x04A94170u, 75, "e s", '0'},
     {"SetVehicleForwardSpeed", 0x60ED09180606D50Bull, 0x04A933C0u, 83, "e f b=0", '0'},
     {"ModifyVehicleTopSpeed", 0x8B353295CA526C73ull, 0x04A8BE20u, 75, "e f", '0'},
     {"SetVehicleSteerBias", 0x1611B03C7B2551EEull, 0x04A94900u, 75, "e f", '0'},

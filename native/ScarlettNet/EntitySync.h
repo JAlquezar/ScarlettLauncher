@@ -607,7 +607,7 @@ private:
             leaving_.push_back(Leaving{h, c.kind, f.now});
             return;
         }
-        const int replaced = b.replaced;
+        const int replaced = b.replaced, rebuilt = b.rebuilt;
         if (b.replacing && b.handle.IsValid()) {
             const NativeHandle old = b.handle;
             Unbind(b);
@@ -616,6 +616,7 @@ private:
         }
         b = Body{};
         b.replaced = replaced;
+        b.rebuilt = rebuilt;
         b.created = true;
         b.createdMs = f.now;
         made_.insert(KeyOf(h));
@@ -1007,8 +1008,8 @@ private:
             if (std::abs(target.engHp - b.damage.engHp) <= 25 && std::abs(target.bodyHp - b.damage.bodyHp) <= 25 &&
                 target.tyreMask == b.damage.tyreMask && target.doorMask == b.damage.doorMask && target.winMask == b.damage.winMask) continue;
             backend_->ApplyVehicleVisualDamageIncremental(b.handle, target, b.damage);
-            b.probeEngine = abi::GetVehicleEngineHealth(f.base, b.handle);
-            b.probeBody = abi::GetVehicleBodyHealth(f.base, b.handle);
+            b.probeEngine = scarlett::carhealth::Engine(f.base, b.handle);
+            b.probeBody = scarlett::carhealth::Body(f.base, b.handle);
             b.probeTyres = ReadBurstTyres(f.base, b.handle);
         }
     }
@@ -1022,17 +1023,29 @@ private:
             Body& b = it->second;
             if (std::hypot(F(c.pose.x) - f.pos.x, F(c.pose.y) - f.pos.y) > 200.0f) continue;
             const bool broken = c.health > 0 && (c.stateFlags & kFlagDead) == 0 && b.handle != f.vehicle && abi::IsEntityDead(f.base, b.handle);
+            bool ours = abi::HasEntityBeenDamagedByEntity(f.base, b.handle, f.ped, true, true) ||
+                (f.vehicle.IsValid() && abi::HasEntityBeenDamagedByEntity(f.base, b.handle, f.vehicle, true, true));
+            if (ours) b.oursMs = f.now;
+            const bool justBroke = broken && b.brokenSinceMs == 0;
             if (!broken) b.brokenSinceMs = 0;
-            else if (b.brokenSinceMs == 0) b.brokenSinceMs = f.now;
-            else if (f.now - b.brokenSinceMs > 3000ULL) {
-                // Its owner still has it in one piece, so the hits did not count.
+            else if (justBroke) {
+                b.brokenSinceMs = f.now;
+                if (f.now - b.createdMs > 60000ULL) b.rebuilt = 0;
+                // What it had lit goes on burning for a while, and the fire has no name.
+                ours = ours || (b.oursMs != 0 && f.now - b.oursMs < 8000ULL);
+                char why[96];
+                std::snprintf(why, sizeof(why), "ours=%d age=%llums times=%d", ours ? 1 : 0, static_cast<unsigned long long>(f.now - b.createdMs), b.rebuilt);
+                Trace("broke", c.netId, why);
+                if (!ours) Log("copy 0x" + Hex(c.netId) + " broke here and not for its owner: " + why);
+            } else if (f.now - b.brokenSinceMs > (std::min)(60000ULL, 3000ULL << (std::min)(b.rebuilt, 5))) {
+                // Its owner still has it in one piece, so the hits did not count. When it happens again and again, each time takes
+                // twice as long: whatever breaks it here would break the next one too.
                 b.replacing = true;
+                ++b.rebuilt;
                 ++replaced_;
                 Trace("rebuild", c.netId, "");
                 continue;
             }
-            const bool ours = abi::HasEntityBeenDamagedByEntity(f.base, b.handle, f.ped, true, true) ||
-                (f.vehicle.IsValid() && abi::HasEntityBeenDamagedByEntity(f.base, b.handle, f.vehicle, true, true));
             if (c.kind == Kind::Ped) {
                 const int32_t health = abi::GetEntityHealth(f.base, b.handle);
                 if (ours && !b.dead) {
@@ -1042,14 +1055,15 @@ private:
                 b.probeHealth = (std::max)(0, health);
                 continue;
             }
-            const float engine = abi::GetVehicleEngineHealth(f.base, b.handle), body = abi::GetVehicleBodyHealth(f.base, b.handle);
+            // Nothing is left of a vehicle that blew up.
+            const float engine = broken ? 0.0f : scarlett::carhealth::Engine(f.base, b.handle), body = broken ? 0.0f : scarlett::carhealth::Body(f.base, b.handle);
             const uint8_t tyres = ReadBurstTyres(f.base, b.handle);
             const uint8_t burst = static_cast<uint8_t>(tyres & ~b.probeTyres);
             const float engineLost = b.probeEngine - engine, bodyLost = b.probeBody - body;
             if (!ours && !broken && (engineLost > 20.0f || bodyLost > 20.0f)) {
                 // It bumped into something that only exists here. For its owner nothing happened, so it does not add up until it burns.
-                if (engineLost > 20.0f) abi::SetVehicleEngineHealth(f.base, b.handle, b.probeEngine);
-                if (bodyLost > 20.0f) abi::SetVehicleBodyHealth(f.base, b.handle, b.probeBody);
+                if (engineLost > 20.0f) scarlett::carhealth::SetEngine(f.base, b.handle, b.probeEngine);
+                if (bodyLost > 20.0f) scarlett::carhealth::SetBody(f.base, b.handle, b.probeBody);
                 b.probeTyres = tyres;
                 continue;
             }
@@ -1069,14 +1083,18 @@ private:
     }
 
     void Hit(const Frame& f, const Registry::Copy& c, DamageKind kind, int32_t amount, uint8_t component) {
-        Damage d;
-        d.netId = c.netId;
-        d.weapon = f.weapon;
-        d.kind = kind;
-        d.amount = static_cast<uint16_t>((std::min)(2000, amount));
-        d.component = component;
-        rules_.SendDamage(d);
-        ++hitsSent_;
+        // The server does not let more than this through in one go.
+        const int32_t most = kind == DamageKind::Health ? 200 : 500;
+        for (int32_t left = (std::min)(kind == DamageKind::Health ? most : 1000, amount); left > 0; left -= most) {
+            Damage d;
+            d.netId = c.netId;
+            d.weapon = f.weapon;
+            d.kind = kind;
+            d.amount = static_cast<uint16_t>((std::min)(most, left));
+            d.component = component;
+            rules_.SendDamage(d);
+            ++hitsSent_;
+        }
     }
 
     void TakeHits(const Frame& f) {
@@ -1092,8 +1110,8 @@ private:
                     if (c->kind == Kind::Ped) abi::ApplyDamageToPed(f.base, h, d.amount, attackers_ ? attackers_(d.attacker) : NativeHandle{}, d.weapon);
                     else abi::SetEntityHealth(f.base, h, (std::max)(0, abi::GetEntityHealth(f.base, h) - d.amount));
                     break;
-                case DamageKind::Body: abi::SetVehicleBodyHealth(f.base, h, abi::GetVehicleBodyHealth(f.base, h) - d.amount); break;
-                case DamageKind::Engine: abi::SetVehicleEngineHealth(f.base, h, abi::GetVehicleEngineHealth(f.base, h) - d.amount); break;
+                case DamageKind::Body: scarlett::carhealth::SetBody(f.base, h, scarlett::carhealth::Body(f.base, h) - d.amount); break;
+                case DamageKind::Engine: scarlett::carhealth::SetEngine(f.base, h, scarlett::carhealth::Engine(f.base, h) - d.amount); break;
                 case DamageKind::Tyre: if (d.component < 8) abi::SetVehicleTyreBurst(f.base, h, d.component, true, 1000.0f); break;
                 case DamageKind::Window: if (d.component < 8) abi::SmashVehicleWindow(f.base, h, d.component); break;
             }

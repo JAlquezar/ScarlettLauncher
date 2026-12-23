@@ -25,7 +25,8 @@ public:
 
     /// @param landed things of this player that were in the air and are not any more
     /// @param flying where the ones that are still in the air are
-    std::vector<Found> Look(uintptr_t base, uint64_t now, const abi::Vec3& me, const std::vector<NativeHandle>& also, const std::vector<abi::Vec3>& landed, const std::vector<abi::Vec3>& flying) {
+    /// @param ofCopy whether a copy that broke in this game is there. It stays here: its owner decides whether the real one explodes.
+    template <class OfCopy> std::vector<Found> Look(uintptr_t base, uint64_t now, const abi::Vec3& me, const std::vector<NativeHandle>& also, const std::vector<abi::Vec3>& landed, const std::vector<abi::Vec3>& flying, OfCopy ofCopy) {
         std::vector<Found> out;
         for (const abi::Vec3& at : landed) landed_.push_back(Landed{at, now});
         if (now < lookMs_) return out;
@@ -40,6 +41,8 @@ public:
                 if (!known->own && !mine && now - known->shieldMs >= 250) { known->shieldMs = now; Shield(base, now, known->at, also, kFireMeters); }
                 continue;
             }
+            const bool thrown = std::any_of(landed_.begin(), landed_.end(), [&](const Landed& l) { return Apart(l.at, at.x, at.y, at.z) < kOtherMeters; });
+            if (!thrown && ofCopy(at)) { Remember(at, now, true); ++kept; continue; }
             Tell(base, now, at, out);
         }
         // Something of this player landed where another one was already burning: from outside they look like only one.
@@ -51,6 +54,8 @@ public:
         }
         return out;
     }
+
+    uint32_t kept = 0;  // explosions of copies that were not told
 
     /// Returns false when this game already had the same one.
     bool Show(uintptr_t base, uint64_t now, const WorldEvent& e, const abi::Vec3& me, const std::vector<NativeHandle>& also) {

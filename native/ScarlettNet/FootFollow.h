@@ -1,0 +1,177 @@
+// How a copy walks after its player. Only decisions: RemotePeers.h turns them into orders of the game, and selfcheck_foot.cpp
+// tries them on a body that starts late, takes a while to stop and slows down near its goal, as those of the game do.
+//
+// What went wrong before (first try with two people, 2026-12-23): the order was repeated every 450 ms with a goal in front of
+// the player, so after a stop the copy went on for one or two metres, and three seconds later it was put back in one go.
+#pragma once
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+
+namespace scarlett::foot {
+
+inline double Turn(double from, double to) {
+    const double d = std::fmod(to - from, 6.283185307179586);
+    return d > 3.141592653589793 ? d - 6.283185307179586 : d < -3.141592653589793 ? d + 6.283185307179586 : d;
+}
+
+/// The last thing heard of the player.
+struct Heard {
+    double x = 0, y = 0, vx = 0, vy = 0;
+    uint64_t ageMs = 0;
+    bool sprint = false;
+};
+
+/// Where the copy is, and how fast it goes in this game.
+struct Body { double x = 0, y = 0, vx = 0, vy = 0; };
+
+struct Order {
+    enum class Kind : uint8_t { Nothing, Go, Stop, Ease };
+    Kind kind = Kind::Nothing;
+    double x = 0, y = 0;  // Go: the goal. Ease: where to put it in this frame.
+};
+
+class Follower {
+public:
+    static constexpr double kNearMeters = 0.12;   // closer than this it is well placed
+    static constexpr double kEaseMeters = 0.8;    // up to here a body at rest is slid, further away it walks
+    static constexpr double kEaseSpeed = 0.5;
+    static constexpr double kTrail = 0.07;        // seconds. The news of a stop comes late: going a bit behind, it does not go past.
+
+    /// The copy has lost its order: somebody else moved it, or it has just appeared.
+    void Reset() { going_ = false; easing_ = false; coasting_ = false; peak_ = 0; restMs_ = 0; trim_ = 0; }
+    bool Going() const { return going_; }
+    /// How hard it has to move while it goes: 1 walks, 2 runs, 3 sprints.
+    float Ratio() const { return static_cast<float>(ratio_); }
+    /// How much is missing to its speed, 0..1.
+    double Lack() const { return lack_; }
+
+    Order Step(uint64_t now, const Heard& p, const Body& b) {
+        if (now - lastMs_ > 300) Reset();  // it was in a car, or on the ground: its order is no longer that one
+        const double dt = lastMs_ == 0 || now <= lastMs_ ? 0.0 : (std::min)(0.1, (now - lastMs_) / 1000.0);
+        lastMs_ = now;
+        const double own = std::hypot(b.vx, b.vy);
+        Learn(b, own);
+
+        // In silence it goes on as it was for a moment and then slows down, instead of running on and coming back.
+        const double age = static_cast<double>(p.ageMs), late = (std::min)(kFadeMs, (std::max)(0.0, age - kTrustMs));
+        const double fade = 1.0 - late / kFadeMs;
+        const double ahead = ((std::min)(age, kTrustMs) + late - late * late / (2.0 * kFadeMs)) / 1000.0;
+        const double heard = std::hypot(p.vx, p.vy), speed = heard * fade;
+        const double tx = p.x + p.vx * ahead, ty = p.y + p.vy * ahead;
+
+        peak_ = (std::max)(speed, peak_ - peak_ * 1.2 * dt);
+        Slowing(now, p, heard);
+        const bool braking = peak_ - speed > 0.8 && (slowing_ > 3.0 || fade < 1.0), resting = speed < (going_ && !braking ? 0.25 : 0.35);
+        const double gx = tx - b.x, gy = ty - b.y, gap = std::hypot(gx, gy);
+
+        if (resting) return Rest(now, dt, b, own, tx, ty, gx, gy, gap);
+        restMs_ = 0;
+        easing_ = false;
+
+        const double ux = p.vx / heard, uy = p.vy / heard, behind = gx * ux + gy * uy - speed * kTrail;
+        // The player also takes a while to stop: this is what is left to them.
+        const double left = braking && slowing_ > 3.0 ? (std::min)(3.0, speed * speed / (2.0 * slowing_)) : 0.0;
+        if (braking && going_ && behind + left <= Coast(own)) return Halt(b, own);
+        if (braking && !going_ && behind < kEaseMeters) return {};
+        Pace(dt, now, speed + 1.0 * behind, own, p.sprint || speed > 4.6 || behind > 2.0);
+        // Towards a point of its way that is in front of it, so that it joins the way little by little.
+        const double front = (std::max)(2.0, speed * 0.8);
+        double wx = gx + ux * front, wy = gy + uy * front;
+        const double away = std::hypot(wx, wy);
+        // It is ahead of its player: it waits for them on the way instead of turning round.
+        if (wx * ux + wy * uy < 0.3 * away || away < 0.5) { wx = ux; wy = uy; } else { wx /= away; wy /= away; }
+        return Go(now, b, wx, wy, (std::max)(8.0, speed * 6.0));
+    }
+
+private:
+    static constexpr double kTrustMs = 200.0, kFadeMs = 300.0;
+
+    Order Rest(uint64_t now, double dt, const Body& b, double own, double tx, double ty, double gx, double gy, double gap) {
+        if (going_) {
+            // How much is left in the direction in which it goes. Past the place it stops at once.
+            const double along = own > 0.3 ? (gx * b.vx + gy * b.vy) / own : gap;
+            if (along <= Coast(own) + 0.05 || gap < kNearMeters) return Halt(b, own);
+            Pace(dt, now, (std::max)(1.2, 1.3 * gap), own, gap > 3.0);
+            return Go(now, b, gx / gap, gy / gap, gap, tx, ty);
+        }
+        if (own > 0.4) { restMs_ = 0; return {}; }  // it is still stopping
+        if (restMs_ == 0) restMs_ = now;
+        if (now - restMs_ < 200) return {};
+        if (gap > kEaseMeters) { easing_ = false; trim_ = 0; Pace(dt, now, (std::max)(1.2, 1.3 * gap), own, gap > 3.0); return Go(now, b, gx / gap, gy / gap, gap, tx, ty); }
+        if (gap < (easing_ ? 0.03 : kNearMeters)) { easing_ = false; return {}; }
+        easing_ = true;
+        const double step = (std::min)(kEaseSpeed * dt, gap * 0.5);
+        return {Order::Kind::Ease, b.x + gx / gap * step, b.y + gy / gap * step};
+    }
+
+    Order Go(uint64_t now, const Body& b, double wx, double wy, double lead) { return Go(now, b, wx, wy, lead, b.x + wx * lead, b.y + wy * lead); }
+
+    /// An order that changes nothing is not given: each one begins the stride again.
+    Order Go(uint64_t now, const Body& b, double wx, double wy, double lead, double x, double y) {
+        const uint64_t since = now - orderMs_;
+        const double off = std::fabs(Turn(std::atan2(way_[1], way_[0]), std::atan2(wy, wx)));
+        const bool spent = std::hypot(goal_[0] - b.x, goal_[1] - b.y) < 0.4 * lead_ && lead > 0.6 * lead_;
+        const bool moved = lead < 6.0 && std::hypot(goal_[0] - x, goal_[1] - y) > 0.5;
+        if (going_ && !(off > 0.44 && since >= 60) && !(off > 0.17 && since >= 200) && !((spent || moved) && since >= 200) && since < 5000) return {};
+        going_ = true;
+        easing_ = coasting_ = false;
+        orderMs_ = now;
+        way_[0] = wx; way_[1] = wy;
+        goal_[0] = x; goal_[1] = y;
+        lead_ = lead;
+        return {Order::Kind::Go, x, y};
+    }
+
+    Order Halt(const Body& b, double own) {
+        going_ = false;
+        restMs_ = 0;
+        trim_ = 0;
+        lack_ = 0;
+        coasting_ = own > 0.8;
+        from_[0] = b.x; from_[1] = b.y;
+        fromSpeed_ = own;
+        return {Order::Kind::Stop, b.x, b.y};
+    }
+
+    /// The speed of each pace is not the same in every character, so what is missing is added little by little.
+    void Pace(double dt, uint64_t now, double want, double own, bool fast) {
+        want = (std::min)(7.5, (std::max)(0.6, want));
+        const double usual = want < 1.7 ? 0.6 + 0.4 * want / 1.7 : want < 4.4 ? 1.0 + (want - 1.7) / 2.7 : 2.0 + (want - 4.4) / 2.6;
+        if (going_ && now - orderMs_ > 400) trim_ = (std::max)(-0.5, (std::min)(0.6, trim_ + (want - own) * 0.5 * dt));
+        ratio_ = (std::max)(0.6, (std::min)(fast ? 3.0 : 2.2, usual + trim_));
+        lack_ = (std::max)(0.0, (std::min)(1.0, 3.0 * (want - own) / (std::max)(1.0, want)));
+    }
+
+    /// How fast the player loses speed, from one thing heard to the next.
+    void Slowing(uint64_t now, const Heard& p, double heard) {
+        const uint64_t at = now - (std::min)(now, p.ageMs);
+        if (at <= heardAt_ + 5) return;
+        const double span = (at - heardAt_) / 1000.0, loss = (heardSpeed_ - heard) / span;
+        slowing_ = heardAt_ == 0 || span > 0.5 ? 0.0 : loss <= 0.0 ? 0.0 : slowing_ <= 0.0 ? loss : (slowing_ + loss) / 2.0;
+        heardAt_ = at;
+        heardSpeed_ = heard;
+    }
+
+    static int Gait(double speed) { return speed < 2.5 ? 0 : speed < 5.0 ? 1 : 2; }
+    double Coast(double own) const { return own * coast_[Gait(own)]; }
+
+    /// How far a body goes after it is told to stop is measured each time that it stops.
+    void Learn(const Body& b, double own) {
+        if (!coasting_ || own > 0.2) return;
+        coasting_ = false;
+        const double took = std::hypot(b.x - from_[0], b.y - from_[1]) / fromSpeed_;
+        double& known = coast_[Gait(fromSpeed_)];
+        known = (std::max)(0.03, (std::min)(0.6, known * 0.6 + took * 0.4));
+    }
+
+    bool going_ = false, easing_ = false, coasting_ = false;
+    uint64_t lastMs_ = 0, orderMs_ = 0, restMs_ = 0;
+    double way_[2]{1, 0}, goal_[2]{}, lead_ = 0, from_[2]{}, fromSpeed_ = 1;
+    uint64_t heardAt_ = 0;
+    double heardSpeed_ = 0, slowing_ = 0;
+    double peak_ = 0, ratio_ = 1, trim_ = 0, lack_ = 0;
+    double coast_[3]{0.12, 0.2, 0.3};  // seconds of its own speed
+};
+
+}  // namespace scarlett::foot

@@ -176,6 +176,7 @@ bool PackCells(const Native& n, mp::Reader& a, EntityOf&& entity, Cells& out) {
             }
             case 'f': out.Add(detail::FloatCell(next().AsNumber())); break;
             case 'd': out.Add(detail::FloatCell(next().AsNumber() / kDegrees)); break;
+            case 's': out.Add(detail::FloatCell(std::clamp(next().AsNumber() / 1000.0, 0.0, 1.0))); break;
             case 'i': out.Add(uint64_t(uint32_t(int32_t(next().AsInt())))); break;
             case 'b': { const detail::Given g = next(); out.Add(g.type == detail::Given::Text ? !g.s.empty() : g.AsNumber() != 0); break; }
             case 'h': { const detail::Given g = next(); out.Add(g.type == detail::Given::Text ? detail::Joaat(g.s) : uint32_t(g.AsInt())); break; }
@@ -209,6 +210,7 @@ void UnpackResult(const Native& n, const uint64_t ret[4], const Cells& cells, Ha
             case 'v': case 'V': case 'r': out.Vector(mp::Vec{number(at[0]) * unit, number(at[0] >> 32) * unit, number(at[1]) * unit}); break;
             case 'f': case 'F': out.Number(number(at[0])); break;
             case 'd': { const double d = std::fmod(number(at[0]) * kDegrees, 360.0); out.Number(d < 0 ? d + 360.0 : d); break; }
+            case 's': out.Number(std::round(number(at[0]) * 10000.0) / 10.0); break;
             case 'g': out.Number(number(at[0]) * kDegrees); break;
             case 'n': out.Int(std::llround(std::clamp(number(at[0]), -2147483648.0, 2147483647.0))); break;
             case 'i': case 'I': case 'h': case 'H': out.Int(int32_t(uint32_t(at[0]))); break;  // a hash with sign, as GetHashKey gives it

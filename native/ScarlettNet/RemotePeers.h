@@ -120,6 +120,9 @@ public:
         for (const auto& kv : peers_) out.emplace_back(kv.first, kv.second.syncedHealth);
     }
 
+    /// One of the two leads: their clothes are pieces that can be put on one by one.
+    static bool IsLead(uint64_t model) { return IsProtagonistModel64(model); }
+
     static bool IsBotId(const std::string& id) {
         return id.rfind("scarlett-bot", 0) == 0;
     }
@@ -1006,10 +1009,15 @@ public:
         UpdateCachedOutfitUnlocked(peerId, 0ULL, parsed);
     }
 
-    void OnAppearanceNode(const std::string& peerId, uint64_t pedModel64, const std::vector<uint32_t>& items) {
+    void OnAppearanceNode(const std::string& peerId, uint64_t pedModel64, const std::vector<uint32_t>& items, const std::vector<uint64_t>& worn) {
         if (peerId.empty()) return;
         std::lock_guard<std::mutex> lock(mu_);
+        Worn& known = worn_[peerId];
+        const bool changed = known.model != pedModel64 || known.keys != worn;
+        known = Worn{pedModel64, worn};
         UpdateCachedOutfitUnlocked(peerId, pedModel64, items);
+        const auto it = peers_.find(peerId);
+        if (changed && it != peers_.end()) SetWornUnlocked(it->second);
     }
 
     void OnVehicleLookPacket(uint32_t vehNetId, const std::vector<uint32_t>& items, uint32_t preset = 0) {
@@ -1425,6 +1433,61 @@ private:
         static const uint64_t kPlayerZero = scarlett::abi::MurmurHash3_x64_128_Lo("player_zero");
         static const uint64_t kPlayerOne = scarlett::abi::MurmurHash3_x64_128_Lo("player_one");
         return m != 0 && (m == kProtagonistJasonModel || m == kProtagonistLuciaModel || m == kPlayerZero || m == kPlayerOne);
+    }
+
+    /// What its player was last seen wearing, to be put on from the beginning.
+    void SetWornUnlocked(RemotePeer& peer) {
+        const auto it = worn_.find(peer.id);
+        peer.wornKeys = it != worn_.end() ? it->second.keys : std::vector<uint64_t>{};
+        peer.wornModel = it != worn_.end() ? it->second.model : 0;
+        peer.wornTries = 0;
+        peer.wornDone = false;
+        peer.nextOutfitApplyMs = 0;
+    }
+
+    /// The bots get any body, except the one that repeats a player: that one says what it wears, and has the body of its player.
+    bool AnyBody(const RemotePeer& peer) const {
+        const auto it = worn_.find(peer.id);
+        return IsBotId(peer.id) && (it == worn_.end() || it->second.keys.empty());
+    }
+
+    /// Dresses the copy like its player, looks at what it ended up wearing and tries again if something is missing.
+    /// @return whether this is how it is dressed. If not, the list of pieces of the older versions is used.
+    static bool WearLikePlayer(uintptr_t base, ULONGLONG nowMs, RemotePeer& peer, std::vector<std::string>& logs) {
+        constexpr int kTries = 3;
+        if (peer.wornKeys.empty() || !peer.ped.IsValid() || (peer.wornModel != 0 && peer.wornModel != peer.activeModel64)) return false;
+        if (peer.wornDone) return false;
+        if (peer.spawnedAtMs == 0 || scarlett::abi::ElapsedMs(nowMs, peer.spawnedAtMs) < 900ULL || nowMs < peer.nextOutfitApplyMs) return true;
+        const bool lead = IsProtagonistModel64(peer.activeModel64);
+        std::vector<uint64_t> has, lacks;
+        const bool read = scarlett::abi::CapturePedOutfitItems(base, peer.ped, has) && !has.empty();
+        for (uint64_t k : peer.wornKeys) if (std::find(has.begin(), has.end(), k) == has.end()) lacks.push_back(k);
+        size_t extra = 0;
+        for (uint64_t k : has) if (std::find(peer.wornKeys.begin(), peer.wornKeys.end(), k) == peer.wornKeys.end()) ++extra;
+        const bool right = read && lacks.empty();
+        char text[256];
+        if (right || peer.wornTries >= kTries) {
+            peer.wornDone = true;
+            peer.pendingOutfitQueue.clear();
+            std::string which;
+            for (size_t i = 0; i < lacks.size() && i < 6; ++i) { char one[16]; std::snprintf(one, sizeof(one), " 0x%08X", static_cast<uint32_t>(lacks[i])); which += one; }
+            std::snprintf(text, sizeof(text), "[peer-outfit] %s wears %zu of %zu pieces, %zu of its own, after %d tries%s%s", peer.displayName.c_str(),
+                peer.wornKeys.size() - lacks.size(), peer.wornKeys.size(), extra, peer.wornTries, which.empty() ? "" : "; missing", which.c_str());
+            logs.push_back(text);
+            // One by one, which is how the clothes of these two were always put on.
+            if (!right && lead) for (uint64_t k : lacks) peer.pendingOutfitQueue.push_back(static_cast<uint32_t>(k));
+            return false;
+        }
+        int step = 0;
+        uint32_t filled = 0;
+        const bool ok = lead ? scarlett::abi::DressPedLiveKeys(base, peer.ped, peer.wornKeys, step, filled) : scarlett::abi::ApplyPedOutfitItems(base, peer.ped, peer.wornKeys);
+        ++peer.wornTries;
+        peer.nextOutfitApplyMs = nowMs + 1500ULL;
+        std::snprintf(text, sizeof(text), "[peer-outfit] %s model=0x%llX pieces=%zu missing=%zu try=%d ok=%d step=%d filled=%u", peer.displayName.c_str(),
+            static_cast<unsigned long long>(peer.activeModel64), peer.wornKeys.size(), lacks.size(), peer.wornTries, ok ? 1 : 0, step, filled);
+        scarlett::trace::GlobalSyncTrace().Emit("peer_outfit", "wear", peer.id, peer.activeModel64, 0U, peer.targetX, peer.targetY, peer.targetZ, text);
+        if (!ok) logs.push_back(text);
+        return true;
     }
 
     static void ApplyPeerOutfit(
@@ -1923,6 +1986,7 @@ private:
             peer.smoothFootY = cur.y;
             peer.smoothFootZ = cur.z;
             peer.needsImmediateTaskClear = false;
+            peer.foot.Reset();
             ShowFootNametag(base, localPos, nowMs, peer, cur, outNametags);
             return;
         }
@@ -1966,7 +2030,9 @@ private:
             (scarlett::abi::ElapsedMs(nowMs, peer.footFastSinceMs) >= 750ULL);
         const bool farElapsed = (peer.footFarSinceMs != 0) &&
             (scarlett::abi::ElapsedMs(nowMs, peer.footFarSinceMs) >= 1500ULL);
-        const bool idleElapsed = (peer.idleSinceMs != 0) && (scarlett::abi::ElapsedMs(nowMs, peer.idleSinceMs) >= 3000ULL);
+        // With the full synchronization it walks there by itself, and it is only placed when something does not let it get there.
+        const bool walks = fullSync_.load(std::memory_order_relaxed);
+        const bool idleElapsed = (peer.idleSinceMs != 0) && (scarlett::abi::ElapsedMs(nowMs, peer.idleSinceMs) >= (walks ? 6000ULL : 3000ULL));
         const bool idleSnap = freshPacket && !inSmoothRecovery && (speed2d < 0.15f) && idleElapsed &&
                               !peer.isAiming && !peer.isShooting && (err2d > 0.6f);
         const bool sustainedSnap = freshPacket && !inSmoothRecovery &&
@@ -1989,6 +2055,7 @@ private:
             peer.gaitTaskActive = false;
             peer.settleIssued = false;
             peer.needsImmediateTaskClear = false;
+            peer.foot.Reset();
             peer.lastAimTaskMs = 0;
             peer.footFarSinceMs = 0;
             peer.footFastSinceMs = 0;
@@ -2013,10 +2080,11 @@ private:
             peer.smoothFootX = cur.x;
             peer.smoothFootY = cur.y;
             peer.smoothFootZ = cur.z;
+            if (walks) WalkCopy(base, nowMs, peer, cur, predZ, packetAge, dt);
             // Per-frame velocity/position correction breaks the gait (the copy slides
             // without legs). Keep only the gentle assist used by v2.5.4 and never call
             // SetEntityCoordsNoOffset during motion.
-            if (speed2d >= 0.18f && err2d > 0.65f) {
+            if (!walks && speed2d >= 0.18f && err2d > 0.65f) {
                 scarlett::abi::Vec3 curVel = scarlett::abi::GetEntityVelocity(base, peer.ped);
                 float tgtVx = (std::max)(-9.5f, (std::min)(9.5f, peer.packetVelX + errX * 1.8f));
                 float tgtVy = (std::max)(-9.5f, (std::min)(9.5f, peer.packetVelY + errY * 1.8f));
@@ -2029,7 +2097,7 @@ private:
             }
         }
 
-        if (speed2d < 0.18f && !peer.isAiming && !peer.isShooting) {
+        if (speed2d < 0.18f && !peer.isAiming && !peer.isShooting && !(walks && peer.foot.Going())) {
             float curHdg = scarlett::abi::GetEntityHeading(base, peer.ped);
             float diff = WrapRadians(peer.targetHeadingRad - curHdg);
             if (std::fabs(diff) > 0.05f) {
@@ -2041,8 +2109,70 @@ private:
         ShowFootNametag(base, localPos, nowMs, peer, cur, outNametags);
     }
 
+    static bool AimsOnFoot(const RemotePeer& peer) {
+        return peer.footTaskMode == FootTaskMode::AimStand || peer.footTaskMode == FootTaskMode::ShootStand || peer.footTaskMode == FootTaskMode::AimMove;
+    }
+
+    /// Gives the game what FootFollow.h decides. While it aims, the order is the one of the weapon and here it is only put right.
+    void WalkCopy(uintptr_t base, ULONGLONG nowMs, RemotePeer& peer, scarlett::abi::Vec3& cur, float z, ULONGLONG ageMs, float dt) {
+        const scarlett::abi::Vec3 v = scarlett::abi::GetEntityVelocity(base, peer.ped);
+        const auto put = [&](double x, double y) {
+            const float up = (std::max)(-0.5f * dt, (std::min)(0.5f * dt, z - cur.z));
+            cur.x = static_cast<float>(x);
+            cur.y = static_cast<float>(y);
+            cur.z += up;
+            scarlett::abi::SetEntityCoordsNoOffset(base, peer.ped, cur.x, cur.y, cur.z);
+        };
+        const float own = std::hypot(v.x, v.y);
+        if (AimsOnFoot(peer)) {
+            peer.foot.Reset();
+            const double gx = peer.targetX - cur.x, gy = peer.targetY - cur.y, gap = std::hypot(gx, gy);
+            if (peer.footTaskMode == FootTaskMode::AimMove || own > 0.3f || gap < foot::Follower::kNearMeters || gap > foot::Follower::kEaseMeters) return;
+            const double step = (std::min)(foot::Follower::kEaseSpeed * dt, gap * 0.5);
+            put(cur.x + gx / gap * step, cur.y + gy / gap * step);
+            return;
+        }
+        foot::Heard heard;
+        heard.x = peer.targetX; heard.y = peer.targetY;
+        heard.vx = peer.packetVelX; heard.vy = peer.packetVelY;
+        heard.ageMs = ageMs;
+        heard.sprint = peer.isSprinting;
+        const foot::Order order = peer.foot.Step(nowMs, heard, {cur.x, cur.y, v.x, v.y});
+        switch (order.kind) {
+            case foot::Order::Kind::Go:
+                scarlett::abi::TaskGoStraightToCoord(base, peer.ped, static_cast<float>(order.x), static_cast<float>(order.y), peer.targetZ,
+                    peer.foot.Ratio(), 6000, peer.targetHeadingRad, false);
+                peer.footTaskMode = FootTaskMode::Move;
+                peer.lastGaitTaskMs = nowMs;
+                break;
+            case foot::Order::Kind::Stop:
+                scarlett::abi::ClearPedTasks(base, peer.ped, false);
+                scarlett::abi::SetPedDesiredMoveBlendRatio(base, peer.ped, 0.0f);
+                scarlett::abi::SetPedMoveRateOverride(base, peer.ped, 1.0f);
+                peer.footTaskMode = FootTaskMode::Idle;
+                peer.lastGaitTaskMs = nowMs;
+                break;
+            case foot::Order::Kind::Ease: put(order.x, order.y); break;
+            default: break;
+        }
+        if (peer.foot.Going()) {
+            scarlett::abi::SetPedDesiredMoveBlendRatio(base, peer.ped, peer.foot.Ratio());
+            scarlett::abi::SetPedMoveRateOverride(base, peer.ped, 1.0f + 0.15f * static_cast<float>(peer.foot.Lack()));
+        } else if (own > 0.5f && scarlett::abi::ElapsedMs(nowMs, peer.lastGaitTaskMs) >= 900ULL && scarlett::abi::ElapsedMs(nowMs, peer.lastRunawayStopMs) >= 900ULL) {
+            // It was told to stop and it did not.
+            scarlett::abi::ClearPedTasksImmediately(base, peer.ped);
+            scarlett::abi::SetEntityVelocity(base, peer.ped, 0.0f, 0.0f, v.z);
+            peer.lastRunawayStopMs = nowMs;
+            char text[160];
+            std::snprintf(text, sizeof(text), "[peer-foot] %s went on at %.2f m/s after the order to stop", peer.displayName.c_str(), own);
+            pendingLogs_.push_back(text);
+        }
+        peer.gaitTaskActive = peer.foot.Going();
+    }
+
     /// As if the copy had just appeared, except that it stays where it is.
     static void RestFoot(RemotePeer& peer) {
+        peer.foot.Reset();
         peer.footTaskMode = FootTaskMode::Idle;
         peer.gaitTier = 0;
         peer.gaitTaskActive = false;
@@ -2942,7 +3072,7 @@ private:
             return;
         }
 
-        bool isBot = IsBotId(peer.id);
+        bool isBot = AnyBody(peer);
         uint64_t reqModel = 0;
         if (!isBot) {
             if (peer.requestedModel64 != 0 && scarlett::abi::IsModelInCdImage64(base, peer.requestedModel64)) {
@@ -3062,7 +3192,7 @@ private:
         }
         int32_t maxHp = scarlett::abi::GetPedMaxHealth(base, candidate);
         uint64_t actualModel = scarlett::abi::GetEntityModel(base, candidate);
-        bool isBot = IsBotId(peer.id);
+        bool isBot = AnyBody(peer);
         bool nonHuman = (peer.requestedModel64 == 0 && maxHp > 0 && maxHp < 100);
         uint64_t verifiedFb = PickVerifiedHumanFallback(base, peer.id, localModel64, true);
         bool clonedSelf = isBot &&
@@ -3129,7 +3259,7 @@ private:
         peer.appliedOutfitSet.clear();
         peer.loggedOutfitApply = false;
         peer.loggedOutfitIgnored = false;
-        peer.nextOutfitApplyMs = 0;
+        SetWornUnlocked(peer);
         {
             auto itOut = cachedOutfits_.find(peer.id);
             if (itOut != cachedOutfits_.end()) {
@@ -3359,7 +3489,7 @@ private:
         }
 
         // Live character morph sync: allow real players to mirror Jason/Lucia/custom models directly.
-        bool isBot = IsBotId(peer.id);
+        bool isBot = AnyBody(peer);
         bool canSyncModel = (!isBot || !IsProtagonistOrLocal(peer.requestedModel64, fallbackPedModel64));
         if (peer.requestedModel64 != 0 &&
             peer.requestedModel64 != peer.activeModel64 &&
@@ -3436,7 +3566,7 @@ private:
 
         if (peer.hold != live::Hold::Body) {
             ApplyPeerWeapon(base, pedTaskTypeId, nowMs, peer);
-            ApplyPeerOutfit(base, nowMs, peer, pendingLogs_);
+            if (!fullSync || !WearLikePlayer(base, nowMs, peer, pendingLogs_)) ApplyPeerOutfit(base, nowMs, peer, pendingLogs_);
         }
         ProcessPendingShots(base, nowMs, peer, localPos, fullSync);
 
@@ -3501,23 +3631,29 @@ private:
         const bool stalePkt = (peer.lastPacketMs != 0 && scarlett::abi::ElapsedMs(nowMs, peer.lastPacketMs) >= 350ULL);
         float speed2d = stalePkt ? 0.0f : std::hypot(peer.packetVelX, peer.packetVelY);
         float aimShift = std::hypot(aimPt.x - peer.lastAimX, std::hypot(aimPt.y - peer.lastAimY, aimPt.z - peer.lastAimZ));
+        // How much it turns is what is seen: a metre is a lot beside the player and nothing at the end of the street.
+        const float aimAway = (std::max)(1.0f, std::hypot(aimPt.x - curFoot.x, std::hypot(aimPt.y - curFoot.y, aimPt.z - curFoot.z)));
+        const float aimTurn = aimShift / aimAway;
+        // It aims from where its player is, not from where it was when they began to aim.
+        const bool aimBack = fullSync && speed2d < 0.25f && err2d > (peer.footTaskMode == FootTaskMode::AimMove ? 0.35f : 0.9f);
 
         if (!holdAim &&
             (peer.footTaskMode == FootTaskMode::AimStand ||
              peer.footTaskMode == FootTaskMode::ShootStand ||
              peer.footTaskMode == FootTaskMode::AimMove)) {
             scarlett::abi::ClearPedTasks(base, peer.ped, false);
+            peer.foot.Reset();
             peer.footTaskMode = FootTaskMode::Idle;
             peer.gaitTaskActive = false;
             peer.settleIssued = false;
             peer.lastAimActiveMs = 0;
         }
 
-        if (holdAim && speed2d >= 0.25f) {
-            float dirX = peer.packetVelX / speed2d;
-            float dirY = peer.packetVelY / speed2d;
+        if (holdAim && (speed2d >= 0.25f || aimBack)) {
+            float dirX = aimBack ? (peer.targetX - curFoot.x) / err2d : peer.packetVelX / speed2d;
+            float dirY = aimBack ? (peer.targetY - curFoot.y) / err2d : peer.packetVelY / speed2d;
             float dot = dirX * peer.lastGaitDirX + dirY * peer.lastGaitDirY;
-            float leadDist = (std::max)(2.5f, (std::min)(8.0f, speed2d * 2.0f));
+            float leadDist = aimBack ? 0.0f : (std::max)(2.5f, (std::min)(8.0f, speed2d * 2.0f));
             scarlett::abi::Vec3 goal{
                 peer.targetX + dirX * leadDist,
                 peer.targetY + dirY * leadDist,
@@ -3527,7 +3663,7 @@ private:
             if (peer.footTaskMode != FootTaskMode::AimMove ||
                 scarlett::abi::ElapsedMs(nowMs, peer.lastGaitTaskMs) >= 550ULL ||
                 dot < 0.90f ||
-                aimShift > 3.5f) {
+                (fullSync ? aimTurn > 0.10f && scarlett::abi::ElapsedMs(nowMs, peer.lastGaitTaskMs) >= 200ULL : aimShift > 3.5f)) {
                 scarlett::abi::TaskGoToCoordWhileAimingAtCoord(
                     base, peer.ped, goal, aimPt, blend, wantShoot, 0x5D60E4E0U);
                 peer.footTaskMode = FootTaskMode::AimMove;
@@ -3557,7 +3693,8 @@ private:
                 }
             } else if (peer.footTaskMode != FootTaskMode::AimStand ||
                        scarlett::abi::ElapsedMs(nowMs, peer.lastAimTaskMs) >= 900ULL ||
-                       (aimShift > 0.75f && scarlett::abi::ElapsedMs(nowMs, peer.lastAimTaskMs) >= 220ULL)) {
+                       ((fullSync ? aimTurn > 0.05f : aimShift > 0.75f) &&
+                        scarlett::abi::ElapsedMs(nowMs, peer.lastAimTaskMs) >= (fullSync ? 150ULL : 220ULL))) {
                 scarlett::abi::TaskAimGunAtCoord(base, peer.ped, aimPt, 0, 0ULL);
                 peer.footTaskMode = FootTaskMode::AimStand;
                 peer.lastAimTaskMs = nowMs;
@@ -3568,6 +3705,8 @@ private:
                 peer.settleIssued = false;
                 logFirstAimOnce(static_cast<int>(FootTaskMode::AimStand));
             }
+        } else if (fullSync) {
+            // WalkCopy() does the rest, in every frame.
         } else if (speed2d >= ((peer.footTaskMode == FootTaskMode::Move) ? 0.10f : 0.30f)) {
             int newTier = 1;
             if (peer.isSprinting || speed2d >= (peer.gaitTier == 3 ? 4.25f : 4.60f)) {
@@ -3692,7 +3831,7 @@ private:
         }
         auto itPeer = peers_.find(peerId);
         if (itPeer == peers_.end()) return;
-        if (pedModel64 != 0ULL && !IsBotId(peerId)) {
+        if (pedModel64 != 0ULL && !AnyBody(itPeer->second)) {
             if (itPeer->second.requestedModel64 != pedModel64) {
                 itPeer->second.loggedPedModelInvalid = false;
             }
@@ -3754,6 +3893,8 @@ private:
     std::map<std::string, RemotePeer> peers_;
     std::map<std::string, ULONGLONG> departedUntilMs_;
     std::unordered_map<std::string, std::vector<uint32_t>> cachedOutfits_;
+    struct Worn { uint64_t model = 0; std::vector<uint64_t> keys; };
+    std::unordered_map<std::string, Worn> worn_;
     std::unordered_map<uint32_t, std::vector<uint32_t>> cachedVehCustomByNetId_;
     std::unordered_map<uint32_t, uint32_t> cachedVehPresetByNetId_;
     std::vector<std::string> pendingLogs_;

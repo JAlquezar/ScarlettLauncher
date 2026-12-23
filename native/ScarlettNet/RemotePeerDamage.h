@@ -3,6 +3,7 @@
 #pragma once
 
 #include "GameAbi.h"
+#include "CarHealth.h"
 #include "GameBackend.h"
 #include "RemotePeerTypes.h"
 #include "SyncTraceLog.h"
@@ -84,11 +85,11 @@ inline void ApplyRemoteVehicleDamageUnlocked(
             applied = scarlett::backend::VehicleVisualDamageState{};
         } else {
             if (std::abs(applied.engHp - target.engHp) > 25) {
-                scarlett::abi::SetVehicleEngineHealth(base, peer.vehicle, static_cast<float>(target.engHp));
+                scarlett::carhealth::SetEngine(base, peer.vehicle, static_cast<float>(target.engHp));
                 applied.engHp = target.engHp;
             }
             if (std::abs(applied.bodyHp - target.bodyHp) > 25) {
-                scarlett::abi::SetVehicleBodyHealth(base, peer.vehicle, static_cast<float>(target.bodyHp));
+                scarlett::carhealth::SetBody(base, peer.vehicle, static_cast<float>(target.bodyHp));
                 applied.bodyHp = target.bodyHp;
             }
             if (applied.tyreMask != target.tyreMask) {
@@ -180,8 +181,8 @@ inline void AuditRemoteVehicleHealthUnlocked(
     if (scarlett::abi::ElapsedMs(nowMs, peer.lastVehDmgAuditMs) < 500ULL) return;
     peer.lastVehDmgAuditMs = nowMs;
 
-    float curEng = scarlett::abi::GetVehicleEngineHealth(base, peer.vehicle);
-    float curBody = scarlett::abi::GetVehicleBodyHealth(base, peer.vehicle);
+    float curEng = scarlett::carhealth::Engine(base, peer.vehicle);
+    float curBody = scarlett::carhealth::Body(base, peer.vehicle);
     int32_t expEng = peer.hasVehDamage ? peer.dmgEngHp : 1000;
     int32_t expBody = peer.hasVehDamage ? peer.dmgBodyHp : 1000;
     if ((expEng >= 850 && expBody >= 850) && (curEng < 750.0f || curBody < 750.0f)) {
@@ -202,10 +203,10 @@ inline void AuditRemoteVehicleHealthUnlocked(
             scarlett::abi::SetVehicleFixed(base, peer.vehicle);
         }
         if (expEng < 990) {
-            scarlett::abi::SetVehicleEngineHealth(base, peer.vehicle, static_cast<float>(expEng));
+            scarlett::carhealth::SetEngine(base, peer.vehicle, static_cast<float>(expEng));
         }
         if (expBody < 990) {
-            scarlett::abi::SetVehicleBodyHealth(base, peer.vehicle, static_cast<float>(expBody));
+            scarlett::carhealth::SetBody(base, peer.vehicle, static_cast<float>(expBody));
         }
         for (int32_t w = 0; w < 8; ++w) {
             if ((peer.dmgTyreMask & (1u << w)) != 0) {
@@ -235,7 +236,7 @@ inline void AuditRemoteVehicleHealthUnlocked(
             scarlett::abi::SetEntityInvincible(base, peer.vehicle, false);
             scarlett::abi::SetEntityCanBeDamaged(base, peer.vehicle, true);
         }
-        scarlett::abi::SetVehicleEngineHealth(base, peer.vehicle, static_cast<float>(expEng));
+        scarlett::carhealth::SetEngine(base, peer.vehicle, static_cast<float>(expEng));
         if (peer.appliedVehInvincible) {
             scarlett::abi::SetEntityInvincible(base, peer.vehicle, true);
         }

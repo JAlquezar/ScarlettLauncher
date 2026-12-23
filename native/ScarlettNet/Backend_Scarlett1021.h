@@ -4,6 +4,7 @@
 
 #include "GameBackend.h"
 #include "NativeInvoker.h"
+#include "CarHealth.h"
 #include "StoryPurge.h"
 
 #include <algorithm>
@@ -81,8 +82,8 @@ public:
         if (!gameBase_ || !veh.IsValid() || !abi::DoesEntityExist(gameBase_, veh)) {
             return false;
         }
-        outState.engHp = static_cast<int32_t>(abi::GetVehicleEngineHealth(gameBase_, veh));
-        outState.bodyHp = static_cast<int32_t>(abi::GetVehicleBodyHealth(gameBase_, veh));
+        outState.engHp = scarlett::carhealth::Whole(scarlett::carhealth::Engine(gameBase_, veh));
+        outState.bodyHp = scarlett::carhealth::Whole(scarlett::carhealth::Body(gameBase_, veh));
 
         uint8_t tyres = 0;
         for (int32_t w = 0; w < 8; ++w) {
@@ -117,18 +118,15 @@ public:
         float permDeform = abi::GetVehiclePermanentDeformation(gameBase_, veh);
         float bodyLvl = abi::GetVehicleBodyDamageLevel(gameBase_, veh);
         float engLvl = abi::GetVehicleEngineDamageLevel(gameBase_, veh);
-        float grpBody = abi::GetVehiclePartGroupDamage(gameBase_, veh, abi::kVehDmgGroupBody);
-        float grpEng = abi::GetVehiclePartGroupDamage(gameBase_, veh, abi::kVehDmgGroupEngine);
-        float grpTank = abi::GetVehiclePartGroupDamage(gameBase_, veh, abi::kVehDmgGroupPetrolTank);
         bool leftHl = abi::IsLeftHeadlightDamaged(gameBase_, veh);
         bool rightHl = abi::IsRightHeadlightDamaged(gameBase_, veh);
 
         outState.deformZones[0] = quantize(permDeform, 1.0f);
         outState.deformZones[1] = quantize(bodyLvl, 1.0f);
         outState.deformZones[2] = quantize(engLvl, 1.0f);
-        outState.deformZones[3] = quantize(grpBody, 1000.0f);
-        outState.deformZones[4] = quantize(grpEng, 1000.0f);
-        outState.deformZones[5] = quantize(grpTank, 1000.0f);
+        // 3, 4 and 5 are the damage of the groups of the body, the engine and the tank: the rest up to 1 of the three healths, which
+        // already travel by themselves. Older versions read here thousandths, and any other value would ruin the vehicle for them.
+        outState.deformZones[3] = outState.deformZones[4] = outState.deformZones[5] = 0;
         outState.deformZones[6] = leftHl ? 255 : 0;
         outState.deformZones[7] = rightHl ? 255 : 0;
         return true;
@@ -148,11 +146,11 @@ public:
         }
 
         if (std::abs(applied.engHp - target.engHp) > 25) {
-            abi::SetVehicleEngineHealth(gameBase_, veh, static_cast<float>(target.engHp));
+            scarlett::carhealth::SetEngine(gameBase_, veh, static_cast<float>(target.engHp));
             applied.engHp = target.engHp;
         }
         if (std::abs(applied.bodyHp - target.bodyHp) > 25) {
-            abi::SetVehicleBodyHealth(gameBase_, veh, static_cast<float>(target.bodyHp));
+            scarlett::carhealth::SetBody(gameBase_, veh, static_cast<float>(target.bodyHp));
             applied.bodyHp = target.bodyHp;
         }
         if (applied.tyreMask != target.tyreMask) {
@@ -183,27 +181,7 @@ public:
             }
             applied.winMask = target.winMask;
         }
-        // Incremental RAGE 9 part-group damage sync for zones 3..5 (body / engine / petrol tank)
-        if (std::abs(int(target.deformZones[3]) - int(applied.deformZones[3])) > 12) {
-            float dmg = (static_cast<float>(target.deformZones[3]) / 255.0f) * 1000.0f;
-            abi::SetVehiclePartGroupDamage(gameBase_, veh, abi::kVehDmgGroupBody, dmg, true, false);
-            applied.deformZones[3] = target.deformZones[3];
-        }
-        if (std::abs(int(target.deformZones[4]) - int(applied.deformZones[4])) > 12) {
-            float dmg = (static_cast<float>(target.deformZones[4]) / 255.0f) * 1000.0f;
-            abi::SetVehiclePartGroupDamage(gameBase_, veh, abi::kVehDmgGroupEngine, dmg, true, false);
-            applied.deformZones[4] = target.deformZones[4];
-        }
-        if (std::abs(int(target.deformZones[5]) - int(applied.deformZones[5])) > 12) {
-            float dmg = (static_cast<float>(target.deformZones[5]) / 255.0f) * 1000.0f;
-            abi::SetVehiclePartGroupDamage(gameBase_, veh, abi::kVehDmgGroupPetrolTank, dmg, true, false);
-            applied.deformZones[5] = target.deformZones[5];
-        }
-        applied.deformZones[0] = target.deformZones[0];
-        applied.deformZones[1] = target.deformZones[1];
-        applied.deformZones[2] = target.deformZones[2];
-        applied.deformZones[6] = target.deformZones[6];
-        applied.deformZones[7] = target.deformZones[7];
+        for (int i = 0; i < 8; ++i) applied.deformZones[i] = target.deformZones[i];
     }
 
     void ResetVehicleVisualDamage(

@@ -4,6 +4,7 @@
 #pragma once
 
 #include "GameAbi.h"
+#include "CarHealth.h"
 #include "SyncBase64.h"
 #include "SyncTraceLog.h"
 
@@ -1425,8 +1426,8 @@ private:
             c.flags = (engOn ? 1u : 0u) | (sirenOn ? 2u : 0u) | (drv.IsValid() ? 4u : 0u) | (dead ? 8u : 0u);
             bool moving = (c.vel.x * c.vel.x + c.vel.y * c.vel.y) > 1.0f;
             c.driven = sirenOn || drv.IsValid() || moving;
-            c.engHp = static_cast<int32_t>(scarlett::abi::GetVehicleEngineHealth(base, vh));
-            c.bodyHp = static_cast<int32_t>(scarlett::abi::GetVehicleBodyHealth(base, vh));
+            c.engHp = scarlett::carhealth::Whole(scarlett::carhealth::Engine(base, vh));
+            c.bodyHp = scarlett::carhealth::Whole(scarlett::carhealth::Body(base, vh));
             uint8_t tMask = 0;
             for (int32_t w = 0; w < 8; ++w) {
                 if (scarlett::abi::IsVehicleTyreBurst(base, vh, w, false)) {
@@ -1540,8 +1541,8 @@ private:
             bool sirenOn = scarlett::abi::IsVehicleSirenOn(base, hv->handle);
             bool dead = scarlett::abi::IsEntityDead(base, hv->handle);
             tc.flags = (engOn ? 1u : 0u) | (sirenOn ? 2u : 0u) | (drv.IsValid() ? 4u : 0u) | (dead ? 8u : 0u);
-            tc.engHp = static_cast<int32_t>(scarlett::abi::GetVehicleEngineHealth(base, hv->handle));
-            tc.bodyHp = static_cast<int32_t>(scarlett::abi::GetVehicleBodyHealth(base, hv->handle));
+            tc.engHp = scarlett::carhealth::Whole(scarlett::carhealth::Engine(base, hv->handle));
+            tc.bodyHp = scarlett::carhealth::Whole(scarlett::carhealth::Body(base, hv->handle));
             tc.driven = true;
             tc.isTrailer = true;
             tc.truckAmbId = truck.ambId;
@@ -2046,8 +2047,8 @@ private:
                         continue;
                     }
                     if (hit.dmg > 0) {
-                        float curEng = scarlett::abi::GetVehicleEngineHealth(base, tv.handle);
-                        scarlett::abi::SetVehicleEngineHealth(base, tv.handle, curEng - static_cast<float>(hit.dmg));
+                        float curEng = scarlett::carhealth::Engine(base, tv.handle);
+                        scarlett::carhealth::SetEngine(base, tv.handle, curEng - static_cast<float>(hit.dmg));
                     }
                     for (int32_t w = 0; w < 8; ++w) {
                         if ((hit.extraMask & (1u << w)) != 0 &&
@@ -2858,11 +2859,11 @@ private:
                 c.appliedSirenOn = wantSiren;
             }
             if (std::abs(c.appliedEngHp - t.engHp) > 40) {
-                scarlett::abi::SetVehicleEngineHealth(base, c.handle, static_cast<float>(t.engHp));
+                scarlett::carhealth::SetEngine(base, c.handle, static_cast<float>(t.engHp));
                 c.appliedEngHp = t.engHp;
             }
             if (std::abs(c.appliedBodyHp - t.bodyHp) > 40) {
-                scarlett::abi::SetVehicleBodyHealth(base, c.handle, static_cast<float>(t.bodyHp));
+                scarlett::carhealth::SetBody(base, c.handle, static_cast<float>(t.bodyHp));
                 c.appliedBodyHp = t.bodyHp;
             }
             if (c.appliedTyreMask != t.tyreMask) {
@@ -3125,7 +3126,7 @@ private:
                 }
             }
             uint8_t newTyres = static_cast<uint8_t>(curTyres & ~v.probeTyreMask);
-            int32_t curEng = static_cast<int32_t>(scarlett::abi::GetVehicleEngineHealth(base, v.handle));
+            int32_t curEng = scarlett::carhealth::Whole(scarlett::carhealth::Engine(base, v.handle));
             int32_t engDrop = (v.probeEngHp > curEng + 60) ? (v.probeEngHp - curEng) : 0;
 
             if ((hitByLocal && (engDrop > 0 || newTyres != 0)) || newTyres != 0) {

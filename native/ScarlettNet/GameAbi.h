@@ -2307,10 +2307,13 @@ inline uintptr_t ResolvePedPointerSeh(uintptr_t base, NativeHandle ped) noexcept
     }
 }
 
+/// @param pieces pairs of a piece and its variant (0x02772770 reads both from its third argument). All of them go in one request:
+///        a second one would begin from what the character was wearing before the first one ended.
 inline int DressPedLiveItemSeh(
     uintptr_t base,
     uintptr_t cped,
-    uint32_t itemHash,
+    const uint32_t (*pieces)[2],
+    size_t count,
     int* outStep,
     uint32_t* outFillRc) noexcept {
     if (outStep) *outStep = 0;
@@ -2346,10 +2349,13 @@ inline int DressPedLiveItemSeh(
         if (outStep) *outStep = 3;
         auto fillItem = reinterpret_cast<uint64_t(*)(
             uint32_t, uintptr_t, const uint32_t*, uint64_t, uint64_t, uint32_t)>(base + kRvaLookFillItem);
-        uint32_t pair[2] = {itemHash, 0U};
-        uint32_t fillRc = static_cast<uint32_t>(
-            fillItem(invId, cped, itemHash != 0 ? pair : nullptr, 0ULL, 0ULL, 0U));
-        if (outFillRc) *outFillRc = fillRc;
+        uint32_t filled = 0;
+        for (size_t i = 0; i < count; ++i) {
+            const uint32_t fillRc = static_cast<uint32_t>(
+                fillItem(invId, cped, pieces[i][0] != 0 ? pieces[i] : nullptr, 0ULL, 0ULL, 0U));
+            if (fillRc != 0) ++filled;
+            if (outFillRc) *outFillRc = count == 1 ? fillRc : filled;
+        }
 
         if (outStep) *outStep = 4;
         LookBuiltCtx builtCtx{pedHandle, invId, 0, {0, 0, 0}, {0, 0}};
@@ -2380,10 +2386,11 @@ inline int DressPedLiveItemSeh(
     }
 }
 
-inline bool DressPedLiveItem(
+inline bool DressPedLivePieces(
     uintptr_t base,
     NativeHandle ped,
-    uint32_t itemHash,
+    const uint32_t (*pieces)[2],
+    size_t count,
     int& outStep,
     uint32_t& outFillRc) noexcept {
     outStep = 0;
@@ -2409,12 +2416,29 @@ inline bool DressPedLiveItem(
         outStep = -4;
         return false;
     }
-    int rc = DressPedLiveItemSeh(base, cped, itemHash, &outStep, &outFillRc);
+    int rc = DressPedLiveItemSeh(base, cped, pieces, count, &outStep, &outFillRc);
     if (rc < 0) {
         sReady.store(-1, std::memory_order_release);
         return false;
     }
     return rc == 1;
+}
+
+inline bool DressPedLiveItem(uintptr_t base, NativeHandle ped, uint32_t itemHash, int& outStep, uint32_t& outFillRc) noexcept {
+    const uint32_t piece[1][2] = {{itemHash, 0U}};
+    return DressPedLivePieces(base, ped, piece, 1, outStep, outFillRc);
+}
+
+/// The same list that CapturePedOutfitItems() gives.
+inline bool DressPedLiveKeys(uintptr_t base, NativeHandle ped, const std::vector<uint64_t>& keys, int& outStep, uint32_t& outFilled) noexcept {
+    uint32_t pieces[64][2]{};
+    size_t n = 0;
+    for (uint64_t k : keys) {
+        if (static_cast<uint32_t>(k) == 0U || n >= 64) continue;
+        pieces[n][0] = static_cast<uint32_t>(k);
+        pieces[n++][1] = static_cast<uint32_t>(k >> 32);
+    }
+    return n > 0 && DressPedLivePieces(base, ped, pieces, n, outStep, outFilled);
 }
 
 inline bool IsWeaponValid(uintptr_t base, uint32_t weaponHash) {
@@ -2579,38 +2603,39 @@ inline void SetPedIntoVehicle(uintptr_t base, NativeHandle ped, NativeHandle veh
     InvokeNative(base, kNatSetPedIntoVehicle, args, 5, nullptr);
 }
 
+// 1 is whole and 0 is ruined. The rest of the program uses CarHealth.h, which counts to 1000.
 inline float GetVehicleBodyHealth(uintptr_t base, NativeHandle veh) {
-    if (!base || !veh.IsValid()) return 1000.0f;
+    if (!base || !veh.IsValid()) return 1.0f;
     uint64_t args[2] = {veh.lo, veh.hi};
     uint64_t ret[4]{};
     InvokeNative(base, kNatGetVehicleBodyHealth, args, 2, ret);
     float v = U32ToFloat(ret[0]);
-    return (v == v) ? v : 1000.0f;
+    return (v == v) ? v : 1.0f;
 }
 
 inline float GetVehicleEngineHealth(uintptr_t base, NativeHandle veh) {
-    if (!base || !veh.IsValid()) return 1000.0f;
+    if (!base || !veh.IsValid()) return 1.0f;
     uint64_t args[2] = {veh.lo, veh.hi};
     uint64_t ret[4]{};
     InvokeNative(base, kNatGetVehicleEngineHealth, args, 2, ret);
     float v = U32ToFloat(ret[0]);
-    return (v == v) ? v : 1000.0f;
+    return (v == v) ? v : 1.0f;
 }
 
 inline void SetVehicleBodyHealth(uintptr_t base, NativeHandle veh, float value) {
     if (!base || !veh.IsValid()) return;
-    float v = (value == value) ? value : 1000.0f;
-    if (v < -4000.0f) v = -4000.0f;
-    if (v > 2000.0f) v = 2000.0f;
+    float v = (value == value) ? value : 1.0f;
+    if (v < 0.0f) v = 0.0f;
+    if (v > 1.0f) v = 1.0f;
     uint64_t args[3] = {veh.lo, veh.hi, static_cast<uint64_t>(FloatToU32(v))};
     InvokeNative(base, kNatSetVehicleBodyHealth, args, 3, nullptr);
 }
 
 inline void SetVehicleEngineHealth(uintptr_t base, NativeHandle veh, float value) {
     if (!base || !veh.IsValid()) return;
-    float v = (value == value) ? value : 1000.0f;
-    if (v < -4000.0f) v = -4000.0f;
-    if (v > 2000.0f) v = 2000.0f;
+    float v = (value == value) ? value : 1.0f;
+    if (v < 0.0f) v = 0.0f;
+    if (v > 1.0f) v = 1.0f;
     uint64_t args[3] = {veh.lo, veh.hi, static_cast<uint64_t>(FloatToU32(v))};
     InvokeNative(base, kNatSetVehicleEngineHealth, args, 3, nullptr);
 }

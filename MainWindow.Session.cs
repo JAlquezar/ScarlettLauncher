@@ -7,6 +7,7 @@ namespace ScarlettLauncher;
 public partial class MainWindow
 {
     private readonly LiveSessionMonitor _sessionMonitor = new();
+    private readonly JoinGate _joinGate = new();
     private string _activeSessionAddress = "";
     private ScarlettSessionFile? _activeSessionFile;
     private string? _activeSessionTemplateZip;
@@ -58,7 +59,7 @@ public partial class MainWindow
         });
     }
 
-    private async Task OnServerSessionJoinedAsync(string address, JoinServerResult res, bool launchGameAfter)
+    private async Task OnServerSessionJoinedAsync(string address, JoinServerResult res)
     {
         _activeSessionAddress = address;
         string pluginStatus = "ScarlettNet.asi (no runner)";
@@ -142,7 +143,7 @@ public partial class MainWindow
             : res.Motd;
         TxtActiveSessionNotice.Foreground = FindBrush("Muted");
 
-        if (launchGameAfter)
+        if (_joinGate.LaunchAfter)
         {
             string? dataDirOverride = PrepareActiveSessionDataDirOverride();
             LaunchRunner(_config.ConsoleMode, preload: false, dataDirOverride: dataDirOverride);

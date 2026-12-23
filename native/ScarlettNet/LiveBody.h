@@ -103,7 +103,13 @@ public:
     void Tell(const PlayerAct& a, uint64_t now) {
         const bool first = !known_ || now - news_.At() > 10000;
         if (!news_.Accept(a.seq, now)) return;
-        jumps_ += countJumps_.Take(a.jumps, first);
+        if (const int fresh = countJumps_.Take(a.jumps, first); fresh > 0) {
+            jumps_ += fresh;
+            jumpMs_ = now;
+            jumpFrom_ = a.move == Move::Jump;
+            jumpX_ = a.x;
+            jumpY_ = a.y;
+        }
         climbs_ += countClimbs_.Take(a.climbs, first);
         reloads_ += countReloads_.Take(a.reloads, first);
         strikes_ += countStrikes_.Take(a.strikes, first);
@@ -138,7 +144,7 @@ public:
             blow_.Step(base, p.ped, target, now);
             return blow_.On() ? Hold::Body : Hold::None;
         }
-        Choose(base, now, p);
+        Choose(base, now, p, at);
         // Behind cover it also reloads, and goes back to it. In the other movements a reload is not seen, nor kept for later.
         if (doing_ == Move::Cover && Reload(base, now, p)) { step_ = 0; return Hold::Tasks; }
         if (doing_ != Move::Normal) {
@@ -182,13 +188,21 @@ private:
         looks_ = false;
     }
 
-    void Choose(uintptr_t base, uint64_t now, const PeerView& p) {
+    /// The copy comes a bit behind. If it jumped as soon as it knows, it would do so before the kerb or the gap of its player.
+    bool ShortOfJump(uint64_t now, const PeerView& p, const abi::Vec3& at) const {
+        const double speed = p.Speed();
+        if (!jumpFrom_ || doing_ != Move::Normal || speed < 1.2 || now - jumpMs_ > 400) return false;
+        const double left = ((jumpX_ - at.x) * p.vx + (jumpY_ - at.y) * p.vy) / speed;
+        return left > 0.4 && left < 4.0;
+    }
+
+    void Choose(uintptr_t base, uint64_t now, const PeerView& p, const abi::Vec3& at) {
         const Move want = act_.move;
         if (climbs_ > 0) {
             climbs_ = 0;
             if (want == Move::Climb || want == Move::Ladder) { Finish(base, now, p); Begin(want, now); return; }
         }
-        if (jumps_ > 0) {
+        if (jumps_ > 0 && !ShortOfJump(now, p, at)) {
             jumps_ = 0;
             if (doing_ == Move::Normal || doing_ == Move::Cover) { Finish(base, now, p); Begin(Move::Jump, now); return; }
         }
@@ -418,6 +432,9 @@ private:
     Freshness news_;
     Counter countJumps_, countClimbs_, countReloads_, countStrikes_;
     int jumps_ = 0, climbs_ = 0, reloads_ = 0, strikes_ = 0;
+    uint64_t jumpMs_ = 0;
+    double jumpX_ = 0, jumpY_ = 0;
+    bool jumpFrom_ = false;
     bool known_ = false, crouched_ = false, stands_ = false, left_ = false, looks_ = false;
     NativeHandle body_{}, horn_{};
     Move doing_ = Move::Normal;

@@ -164,6 +164,7 @@
     "str.online.direct_ip_missing": "Enter a server address (ip:port).",
     "str.online.add_server_invalid": "Enter both a server name and an address (ip:port).",
     "str.online.connecting_fmt": "Connecting to {0}…",
+    "str.online.already_connecting": "Already connecting. Wait a moment.",
     "str.online.connect_cancelled": "Connection cancelled.",
     "str.online.connected_status_fmt": "Connected to {0}",
     "str.online.connected_body_fmt": "Connected to {0}!\n\nTransport: {1}\nRelay: {2}\nRoom Code: {3}\nYour Stats: {4}\nMOTD: {5}",

@@ -164,6 +164,7 @@
     "str.online.direct_ip_missing": "Indica una dirección de servidor (ip:puerto).",
     "str.online.add_server_invalid": "Indica nombre y dirección (ip:puerto).",
     "str.online.connecting_fmt": "Conectando a {0}…",
+    "str.online.already_connecting": "Ya se está conectando. Espera un momento.",
     "str.online.connect_cancelled": "Conexión cancelada.",
     "str.online.connected_status_fmt": "Conectado a {0}",
     "str.online.connected_body_fmt": "¡Conectado a {0}!\n\nTransporte: {1}\nRelay: {2}\nCódigo de sala: {3}\nTus Stats: {4}\nMOTD: {5}",

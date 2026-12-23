@@ -363,7 +363,10 @@ inline bool TryDecodeVehicleDamage(const uint8_t* b, size_t len, VehicleDamageNo
     return true;
 }
 
-inline std::vector<uint8_t> EncodeAppearance(const std::string& pid, uint64_t pedModel, const std::vector<uint32_t>& items) {
+constexpr size_t kMaxWorn = 64;  // as many pieces as a character of the game can wear
+
+/// @param worn what the character wears, piece by piece: the piece in the low half and its variant in the high one
+inline std::vector<uint8_t> EncodeAppearance(const std::string& pid, uint64_t pedModel, const std::vector<uint32_t>& items, const std::vector<uint64_t>& worn = {}) {
     std::string p = pid.size() > 64 ? pid.substr(0, 64) : pid;
     uint8_t cnt = static_cast<uint8_t>((std::min)(size_t(32), items.size()));
     std::vector<uint8_t> b;
@@ -373,11 +376,16 @@ inline std::vector<uint8_t> EncodeAppearance(const std::string& pid, uint64_t pe
     AppendU64LE(b, pedModel);
     b.push_back(cnt);
     for (uint8_t i = 0; i < cnt; ++i) AppendU32LE(b, items[i]);
+    // Older versions stop reading before this.
+    const size_t many = (std::min)(kMaxWorn, worn.size());
+    if (many > 0) b.push_back(static_cast<uint8_t>(many));
+    for (size_t i = 0; i < many; ++i) AppendU64LE(b, worn[i]);
     return b;
 }
 
-inline bool TryDecodeAppearance(const uint8_t* b, size_t len, std::string& outPid, uint64_t& outPedModel, std::vector<uint32_t>& outItems) {
+inline bool TryDecodeAppearance(const uint8_t* b, size_t len, std::string& outPid, uint64_t& outPedModel, std::vector<uint32_t>& outItems, std::vector<uint64_t>& outWorn) {
     outItems.clear();
+    outWorn.clear();
     if (len < 10) return false;
     size_t pos = 0;
     size_t pl = b[pos++];
@@ -390,6 +398,10 @@ inline bool TryDecodeAppearance(const uint8_t* b, size_t len, std::string& outPi
         outItems.push_back(crypto::Load32LE(b + pos));
         pos += 4;
     }
+    if (pos == len) return true;
+    const size_t many = b[pos++];
+    if (many > kMaxWorn || len < pos + many * 8) return false;
+    for (size_t i = 0; i < many; ++i, pos += 8) outWorn.push_back(ReadU64LE(b + pos));
     return true;
 }
 
@@ -693,7 +705,7 @@ struct Snet2InboundResults {
     std::vector<MovementNode> movements;
     std::vector<VehicleDamageNode> vehDamages;
     std::vector<BucketAssign> bucketAssigns;
-    struct AppItem { std::string pid; uint64_t pedModel; std::vector<uint32_t> items; };
+    struct AppItem { std::string pid; uint64_t pedModel; std::vector<uint32_t> items; std::vector<uint64_t> worn; };
     std::vector<AppItem> appearances;
     std::vector<VoiceFrame> voiceFrames;
     std::vector<std::string> textDatagrams;
@@ -785,7 +797,7 @@ class Snet2ClientSession {
 public:
     static constexpr ULONGLONG kHandshakeTimeoutMs = 2500;
     static constexpr ULONGLONG kSilenceTimeoutMs = 12000;  // the server answers a ping every 2 s
-    static constexpr const char* kClientTag = "v2.32.0";
+    static constexpr const char* kClientTag = "v2.33.0";
 
     /// What this client announces. The development tools change it to act as an older one.
     static uint32_t SupportedCaps() { return kCapsAllImplemented | (crypto::AesGcm256::Available() ? kCapAesGcm : 0u); }
@@ -947,10 +959,10 @@ public:
         lane0_.Enqueue(uint8_t(Tag::BucketAssign), wire::EncodeBucketAssign(BucketAssign{bucketId, "", -1, -1}));
     }
 
-    void SendReliableAppearance(const std::string& pid, uint64_t pedModel, const std::vector<uint32_t>& items) {
+    void SendReliableAppearance(const std::string& pid, uint64_t pedModel, const std::vector<uint32_t>& items, const std::vector<uint64_t>& worn = {}) {
         std::lock_guard<std::mutex> lk(mu_);
         if (state_ != SessionState::Connected) return;
-        lane0_.Enqueue(uint8_t(Tag::NodeAppearance), wire::EncodeAppearance(pid, pedModel, items));
+        lane0_.Enqueue(uint8_t(Tag::NodeAppearance), wire::EncodeAppearance(pid, pedModel, items, worn));
     }
 
     bool OnReceiveDatagram(const uint8_t* raw, size_t len, ULONGLONG nowMs, Snet2InboundResults& res, std::vector<std::vector<uint8_t>>& outReplies) {
@@ -1135,7 +1147,7 @@ private:
             }
             case Tag::NodeAppearance: {
                 Snet2InboundResults::AppItem ap{};
-                if (wire::TryDecodeAppearance(t.payload.data(), t.payload.size(), ap.pid, ap.pedModel, ap.items))
+                if (wire::TryDecodeAppearance(t.payload.data(), t.payload.size(), ap.pid, ap.pedModel, ap.items, ap.worn))
                     res.appearances.push_back(std::move(ap));
                 break;
             }

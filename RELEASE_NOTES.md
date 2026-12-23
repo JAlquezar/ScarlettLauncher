@@ -1,23 +1,21 @@
-# Scarlett Launcher v2.5.28
+# Scarlett Launcher v2.5.29
 
-Incluye ScarlettNet v2.32.0. Funciona con Scarlett Server v2.5.15 y posteriores. Lo nuevo necesita la v2.5.24, y solo actúa si el servidor lo enciende con `/fullsync on`.
+Incluye ScarlettNet v2.33.0. Corrige lo que falló en la primera partida entre dos personas con la sincronización total. Todos los jugadores necesitan esta versión, y el servidor la v2.5.25.
 
-## Sincronización total
+## Corregido
 
-- **Los demás jugadores hacen en tu pantalla lo que hacen en la suya:** saltar, trepar, nadar, bucear, cubrirse, agacharse, recargar, pelear cuerpo a cuerpo, asomarse por la ventanilla y disparar.
-- **La policía y los demás personajes** apuntan, disparan y golpean igual en todos los PCs, y pueden herir a cualquier jugador.
-- **Explosiones, granadas, cohetes y objetos rotos** se ven en el mismo sitio para todos, una sola vez.
-- **Los vehículos** tienen las mismas puertas, ventanillas, luces, techo, suciedad y fuego para quien va dentro y para quien mira. Un coche destrozado lo está para todos.
-- Lo que hace la copia de un jugador en tu PC es solo imagen: el daño lo decide la partida de quien ataca y llega una sola vez.
-- No se sincronizan todavía la forma exacta de las abolladuras, las armas en el suelo ni los gestos por animación.
-
-Cada función del juego que usa está comprobada contra la build 1.0.2.1, y se vuelve a comprobar antes de usarla. Si una no está donde debe, se desactiva sola y queda escrito en el registro.
+- **Coches que explotaban sin parar.** Con `/fullsync on`, la copia del coche de otro jugador nacía con el depósito a cero y explotaba al momento, una y otra vez. El fallo era nuestro: el juego mide la salud de un vehículo de 0 a 1 y el plugin la escribía de 0 a 1000. Además, la explosión de una copia ya no se envía a los demás, y si una copia se rompe varias veces seguidas tarda cada vez más en rehacerse.
+- **Daño a los coches de otros.** Por la misma escala, los golpes y disparos contra el coche de otro jugador no contaban y los daños leves se veían como graves. Ahora cuentan, y si lo destruyes explota para todos.
+- **Ropa distinta.** Se enviaba la ropa guardada en el armario, no la que llevaba puesta el personaje. Ahora se envía la que lleva. Al vestir la copia se comprueba el resultado y se reintenta si falta algo. La ropa que guardaste para Jason o Lucia se te vuelve a poner al entrar.
+- **Jugadores que se pasaban de largo y volvían de un tirón.** Con `/fullsync on`, la copia frena cuando frena su jugador, corrige los últimos centímetros despacio y no sigue corriendo si la red se corta. También gira antes, salta donde saltó su jugador y sigue mejor hacia dónde apunta.
+- **No verse al entrar.** Pulsar dos veces en entrar podía dejar guardada una sesión que ya no valía. Ahora solo hay una entrada a la vez.
+- **Scripts:** la salud del motor, la carrocería y el depósito va de 0 a 1000, como en FiveM.
 
 ## Estado
 
 | Comprobación | Resultado |
 |---|---|
 | Compilado | Sí |
-| Tests automáticos | Sí, 53 de 53, y las comprobaciones nativas |
-| Cliente real y servidor real, sin el juego | Sí, con 10 % de pérdida y 100 ms de retardo |
-| Lo nuevo de esta versión en partida | Pendiente |
+| Tests automáticos | Sí, 54 de 54, y las comprobaciones nativas |
+| Cliente real y servidor real, sin el juego | Sí, con clientes simulados, pérdida y retardo |
+| Estas correcciones en partida | Pendiente |

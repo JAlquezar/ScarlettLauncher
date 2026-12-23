@@ -173,12 +173,29 @@ static void TestOwnBumps() {
     abi::Ent* car = g->world.Get(first.lo);
     Check(car != nullptr, "the copy exists");
     if (car == nullptr) return;
-    for (int i = 0; i < 12; ++i) { car->engine -= 150; car->body -= 150; g->Step(0.4); }
-    Check(car->engine > 800 && car->body > 800 && g->Copy(kId) == first, "bumps that only happen here do not wreck a copy");
+    for (int i = 0; i < 12; ++i) { car->engine -= 0.15f; car->body -= 0.15f; g->Step(0.4); }
+    Check(car->engine > 0.8f && car->body > 0.8f && g->Copy(kId) == first, "bumps that only happen here do not wreck a copy");
     car->hurtBy = g->world.player;
-    car->engine -= 150;
+    car->engine -= 0.15f;
     g->Step(0.4);
-    Check(car->engine < 900, "our own hits still count");
+    Check(car->engine < 0.9f, "our own hits still count");
+}
+
+static void TestBreaksAgain() {
+    auto g = std::make_unique<Game>();
+    g->Rules();
+    g->Car(kId, 20, 0);
+    g->Step(2.0);
+    int broke = 0;
+    NativeHandle last{};
+    // Whatever makes it, the next copy breaks too: with the wrong amount of petrol this went on for ever, every three seconds.
+    for (int i = 0; i < 600; ++i) {
+        const NativeHandle now = g->Copy(kId);
+        abi::Ent* car = g->world.Get(now.lo);
+        if (car != nullptr && now != last) { last = now; car->tank = 0; ++broke; }
+        g->Step(0.1);
+    }
+    Check(broke >= 3 && broke <= 6 && g->world.burst == broke, "a copy that breaks again and again is made again less and less often");
 }
 
 static void TestGrace() {
@@ -309,6 +326,7 @@ int main() {
     TestParkedTwinStays();
     TestSlotUsedAgain();
     TestOwnBumps();
+    TestBreaksAgain();
     TestGrace();
     TestGetInWhileReplaced();
     TestFarCopyIsCarried();

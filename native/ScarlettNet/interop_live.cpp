@@ -61,8 +61,9 @@ int main(int argc, char** argv) {
     const auto me = [&]() -> abi::Ent& { return a.world.ents[a.world.player]; };
     const auto orders = [&](Player& p, const char* name) { return p.world.Count(name, p.bodies[a.id]); };
 
-    uint64_t cop = 0, second = 0, car = 0;
-    uint32_t copId = 0, carId = 0;
+    uint64_t cop = 0, second = 0, car = 0, other = 0;
+    uint32_t copId = 0, carId = 0, otherId = 0;
+    size_t heard[2]{};
     int stage = 0, wasHurt = 0, wasShot = 0;
     double onAt[3]{}, heardAt[2]{};
     double hitAt = 0, blastAt = 0, hitTook = 0, blastTook[2]{};
@@ -161,16 +162,28 @@ int main(int argc, char** argv) {
             a.world.Get(posts[0])->broken = true;
             car = a.world.Add(true, abi::kFakeCars[0], me().x, me().y, 0);
             a.world.Sit(a.world.player, car, -1);
+            const abi::Ent& him = b.world.ents[b.world.player];
+            other = b.world.Add(true, abi::kFakeCars[1], him.x, him.y + 30, 0);
+            b.world.Sit(b.world.player, other, -1);
         }
         if (at(33.0, 11)) {
             Expect(b.world.Get(posts[1])->broken && c.world.Get(posts[2])->broken, "a broken lamp post is broken for everybody");
             carId = a.sync.NetIdOf(H(car), 0);
+            otherId = b.sync.NetIdOf(H(other), 0);
+            // Something ruins the copy of a car, only in the world of the first one.
+            heard[0] = b.world.blasts.size();
+            heard[1] = c.world.blasts.size();
+            abi::Ent* copy = a.world.Get(EntOf(a, otherId));
+            Expect(copy != nullptr && copy->tank > 0.9f && !copy->dead, "the car of the second one exists for the first one");
+            if (copy != nullptr) copy->tank = 0;
             abi::Ent& e = *a.world.Get(car);
             e.door[0] = 1;
             e.windows = 0x0803;
             e.marks = {game::kMarkLeft, game::kMarkRight};
             e.says["GetVehicleDirt"] = abi::World::Bits(0.7f);
-            e.says["GetPetrolTankHealth"] = abi::World::Bits(300.0f);
+            e.tank = 0.3f;
+            e.engine = 0.6f;
+            e.body = 0.97f;
         }
         if (at(36.0, 12)) {
             bool same = carId != 0;
@@ -178,9 +191,16 @@ int main(int argc, char** argv) {
                 const abi::Ent* e = p->world.Get(EntOf(*p, carId));
                 const abi::Ent& real = *a.world.Get(car);
                 same = same && e != nullptr && e->door[0] > 0.9f && e->windows == real.windows && e->marks == real.marks &&
-                    std::fabs(abi::World::Num(e->says.at("GetVehicleDirt")) - 0.7f) < 0.02f && std::fabs(abi::World::Num(e->says.at("GetPetrolTankHealth")) - 300) < 6;
+                    std::fabs(abi::World::Num(e->says.at("GetVehicleDirt")) - 0.7f) < 0.02f && std::fabs(e->tank - 0.3f) < 0.01f &&
+                    std::fabs(e->engine - 0.6f) < 0.03f && std::fabs(e->body - 0.97f) < 0.03f && !e->dead;
             }
-            Expect(same, "doors, windows, indicators, dirt and tank of a car are the same in the three worlds");
+            Expect(same, "doors, windows, indicators, dirt, tank, engine and body of a car are the same in the three worlds");
+            const abi::Ent& real = *b.world.Get(other);
+            Expect(a.world.burst == 1 && !real.dead && real.engine > 0.99f && b.world.blasts.size() == heard[0] && c.world.blasts.size() == heard[1],
+                "a copy that breaks where it is only a copy breaks nothing else, and nobody hears it");
+            b.world.Leave(b.world.player);
+            abi::Ent* copy = c.world.Get(EntOf(c, otherId));
+            if (copy != nullptr) { copy->health = 0; copy->dead = true; copy->engine = copy->body = 0; copy->hurtBy = c.world.player; }
             a.world.Leave(a.world.player);
             a.world.Get(car)->health = 0;
             a.world.Get(car)->dead = true;
@@ -189,6 +209,9 @@ int main(int argc, char** argv) {
             bool wreck = true;
             for (Player* p : {&b, &c}) { const uint64_t e = EntOf(*p, carId); wreck = wreck && p->world.Get(e) != nullptr && p->world.Get(e)->dead && p->world.Count("ExplodeVehicle", e) == 1; }
             Expect(wreck, "a car that blows up is a wreck for everybody");
+            bool ruined = b.world.Get(other)->dead && b.world.Count("ExplodeVehicle", other) == 1;
+            for (Player* p : {&a, &c}) { const abi::Ent* e = p->world.Get(EntOf(*p, otherId)); ruined = ruined && e != nullptr && e->dead; }
+            Expect(ruined, "whoever blows up the car of another player blows it up for everybody, once");
         }
         // The server switches it off at 40 and on again at 43.
         if (at(42.0, 14)) {

@@ -34,6 +34,24 @@ static bool LaneSurvivesLoss() {
     return next == 400;
 }
 
+/// The same bytes as in LiveWireTests.cs of the server.
+static bool AppearanceVector() {
+    namespace wire = scarlett::net::wire;
+    const std::vector<uint8_t> with{2, 'p', '1', 0x88, 0x77, 0x66, 0x55, 0x44, 0x33, 0x22, 0x11, 1, 0xDD, 0xCC, 0xBB, 0xAA, 1, 0x27, 0x91, 0x4C, 0xB5, 2, 0, 0, 0};
+    const std::vector<uint8_t> old(with.begin(), with.begin() + 16);
+    const std::vector<uint32_t> items{0xAABBCCDDu};
+    const std::vector<uint64_t> worn{0x00000002B54C9127ULL};
+    bool ok = wire::EncodeAppearance("p1", 0x1122334455667788ULL, items, worn) == with && wire::EncodeAppearance("p1", 0x1122334455667788ULL, items) == old;
+    std::string pid;
+    uint64_t model = 0;
+    std::vector<uint32_t> i;
+    std::vector<uint64_t> w;
+    ok = ok && wire::TryDecodeAppearance(with.data(), with.size(), pid, model, i, w) && pid == "p1" && model == 0x1122334455667788ULL && i == items && w == worn;
+    ok = ok && wire::TryDecodeAppearance(old.data(), old.size(), pid, model, i, w) && i == items && w.empty();
+    for (size_t n = 0; n < with.size(); ++n) if (n != old.size()) ok = ok && !wire::TryDecodeAppearance(with.data(), n, pid, model, i, w);
+    return ok && wire::EncodeAppearance(std::string(64, 'x'), 1, std::vector<uint32_t>(40, 1), std::vector<uint64_t>(90, 1)).size() == 1 + 64 + 8 + 1 + 32 * 4 + 1 + 64 * 8;
+}
+
 int main() {
     std::string detail;
     const bool wire = SelfCheckSnet2Wire(detail);
@@ -42,6 +60,8 @@ int main() {
     std::printf("%s crypto: %s\n", crypto ? "OK  " : "FAIL", crypto ? "published vectors, AES-256-GCM included" : detail.c_str());
     const bool lane = LaneSurvivesLoss();
     std::printf("%s lane: 400 messages in order with 40%% loss both ways\n", lane ? "OK  " : "FAIL");
-    std::printf(wire && crypto && lane ? "selfcheck_wire: OK\n" : "selfcheck_wire: FAILED\n");
-    return wire && crypto && lane ? 0 : 1;
+    const bool look = AppearanceVector();
+    std::printf("%s appearance: with and without what the character wears\n", look ? "OK  " : "FAIL");
+    std::printf(wire && crypto && lane && look ? "selfcheck_wire: OK\n" : "selfcheck_wire: FAILED\n");
+    return wire && crypto && lane && look ? 0 : 1;
 }

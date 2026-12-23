@@ -168,6 +168,7 @@ public partial class MainWindow
         bool rememberPassOverride = false,
         bool launchGameAfter = false)
     {
+        if (!_joinGate.TryEnter(launchGameAfter)) { SetStatus(I18n.T("str.online.already_connecting")); return; }
         BtnDirectConnect.IsEnabled = false;
         SetStatus(I18n.F("str.online.connecting_fmt", StreamerPrivacyService.MaskServerAddress(address, _config.StreamerPrivacyMode)));
         try
@@ -277,7 +278,7 @@ public partial class MainWindow
                 statsLine, string.IsNullOrWhiteSpace(res.Motd) ? "—" : res.Motd);
             SetStatus(I18n.F("str.online.connected_status_fmt", res.ServerName));
             RenderServerCards();
-            await OnServerSessionJoinedAsync(address, res, launchGameAfter);
+            await OnServerSessionJoinedAsync(address, res);
             if (ScarlettServerClient.IsOutdatedServer(info))
             {
                 string verText = string.IsNullOrWhiteSpace(info?.ServerVersion) ? "< v1.17.0" : $"v{info!.ServerVersion}";
@@ -287,11 +288,11 @@ public partial class MainWindow
                 SetStatus(outdatedWarn);
                 AppendLog($"[scarlett-net] WARNING: {outdatedWarn}");
             }
-            if (!launchGameAfter)
+            if (!_joinGate.LaunchAfter)
                 MessageBox.Show(this, summary, res.ServerName, MessageBoxButton.OK, MessageBoxImage.Information);
         }
         catch (Exception ex) { MessageBox.Show(this, ex.Message, "Scarlett Launcher", MessageBoxButton.OK, MessageBoxImage.Error); }
-        finally { BtnDirectConnect.IsEnabled = true; }
+        finally { _joinGate.Leave(); BtnDirectConnect.IsEnabled = true; }
     }
 
     private void RecordRecentServer(string serverId, string address, string name, string region)

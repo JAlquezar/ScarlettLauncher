@@ -35,7 +35,7 @@ struct Ent {
     uint64_t model = 0;
     float x = 0, y = 0, z = 0, yaw = 0, pitch = 0, roll = 0, vx = 0, vy = 0, vz = 0, wz = 0;
     int health = 200;
-    float engine = 1000, body = 1000;
+    float engine = 1, body = 1, tank = 1;  // like in the game: 1 is whole and 0 is ruined
     uint8_t tyres = 0, doors = 0;
     uint16_t windows = 0;
     std::map<int, uint64_t> seats;
@@ -69,6 +69,7 @@ public:
     double physicsMeters = 1e9;  // beyond it, what a script made keeps its speed and does not move
     double lateRate = 0.0;      // the task is recycled before it finishes, and what it made appears later
     int deleted = 0, created = 0;
+    int burst = 0;               // vehicles that exploded because they were left without tank
 
     /// An order that the game received, for the tests.
     struct Order { std::string name; uint64_t ent = 0; double at = 0; std::vector<uint64_t> cells; };
@@ -130,13 +131,14 @@ public:
         if (n == "GetEntityProofs") { ret[0] = static_cast<uint64_t>(e->proofs); return; }
         if (n == "HasObjectBeenBroken") { ret[0] = e->broken ? 1 : 0; return; }
         if (n == "GetVehicleDoorAngle") { ret[0] = Bits(e->door[c[2] % 6]); return; }
+        if (n == "GetPetrolTankHealth") { ret[0] = Bits(e->tank); return; }
         if (n == "IsPedPerformingMelee") { ret[0] = !outOfReach && e->nextBlow != 0 && static_cast<uint32_t>(c[3]) == e->nextBlow && now >= e->blowFrom && now < e->blowFrom + 0.5 ? 1 : 0; return; }
         if (n.compare(0, 2, "Is") == 0 || n.compare(0, 3, "Get") == 0) return;
 
         Note(name, id, std::vector<uint64_t>(c, c + count));
         if (n == "SetEntityProofs") e->proofs = static_cast<int>(c[2]);
         else if (n == "SetVehicleDirt") e->says["GetVehicleDirt"] = c[2];
-        else if (n == "SetPetrolTankHealth") e->says["GetPetrolTankHealth"] = c[2];
+        else if (n == "SetPetrolTankHealth") e->tank = (std::min)(1.0f, Num(c[2]));
         else if (n == "LowerRoof") e->says["GetRoofState"] = 2;
         else if (n == "RaiseRoof") e->says["GetRoofState"] = 0;
         else if (n == "StartEntityFire") e->says["IsEntityOnFire"] = 1;
@@ -147,6 +149,7 @@ public:
         else if (n == "ExplodeVehicle") {
             if ((e->proofs & 4) != 0) return;  // nobody knows whether the real one respects them: the worst case
             e->health = 0;
+            e->engine = e->body = 0;
             e->dead = true;
             if (c[3] == 0) { const int keep = e->proofs; Explode(7, e->x, e->y, e->z); e->proofs = keep; }
         }
@@ -215,6 +218,10 @@ public:
             }
             if (!e.mission || d < physicsMeters) Move(e, k);
         }
+        // Seen in the game, with players: a vehicle without tank explodes at once, whoever took it away.
+        std::vector<uint64_t> ruined;
+        for (const auto& kv : ents) if (kv.second.vehicle && !kv.second.dead && kv.second.tank <= 0.0f) ruined.push_back(kv.first);
+        for (uint64_t id : ruined) { Ent& e = ents[id]; e.dead = true; e.health = 0; e.engine = e.body = 0; ++burst; Explode(7, e.x, e.y, e.z); }
         for (uint64_t id : tooFar) Delete(id);
         if (now - lastSpawn > 0.25) {
             lastSpawn = now;
@@ -337,10 +344,10 @@ inline bool GetVehicleTrailerVehicle(uintptr_t b, NativeHandle v, NativeHandle& 
 inline void AttachVehicleToTrailer(uintptr_t b, NativeHandle v, NativeHandle t, float) { if (Ent* e = E(b, v)) if (E(b, t)) e->trailer = t.lo; }
 inline bool HasEntityBeenDamagedByEntity(uintptr_t b, NativeHandle h, NativeHandle by, bool = true, bool = true) { const Ent* e = E(b, h); return e && by.IsValid() && e->hurtBy == by.lo; }
 inline void ClearEntityLastDamageEntity(uintptr_t b, NativeHandle h) { if (Ent* e = E(b, h)) e->hurtBy = 0; }
-inline float GetVehicleEngineHealth(uintptr_t b, NativeHandle h) { const Ent* e = E(b, h); return e ? e->engine : 0; }
-inline float GetVehicleBodyHealth(uintptr_t b, NativeHandle h) { const Ent* e = E(b, h); return e ? e->body : 0; }
-inline void SetVehicleEngineHealth(uintptr_t b, NativeHandle h, float v) { if (Ent* e = E(b, h)) e->engine = v; }
-inline void SetVehicleBodyHealth(uintptr_t b, NativeHandle h, float v) { if (Ent* e = E(b, h)) e->body = v; }
+inline float GetVehicleEngineHealth(uintptr_t b, NativeHandle h) { const Ent* e = E(b, h); return e ? e->engine : 1; }
+inline float GetVehicleBodyHealth(uintptr_t b, NativeHandle h) { const Ent* e = E(b, h); return e ? e->body : 1; }
+inline void SetVehicleEngineHealth(uintptr_t b, NativeHandle h, float v) { if (Ent* e = E(b, h)) e->engine = (std::max)(0.0f, (std::min)(1.0f, v)); }
+inline void SetVehicleBodyHealth(uintptr_t b, NativeHandle h, float v) { if (Ent* e = E(b, h)) e->body = (std::max)(0.0f, (std::min)(1.0f, v)); }
 inline bool IsVehicleTyreBurst(uintptr_t b, NativeHandle h, int32_t w, bool = false) { const Ent* e = E(b, h); return e && (e->tyres >> w & 1) != 0; }
 inline void SetVehicleTyreBurst(uintptr_t b, NativeHandle h, int32_t w, bool = true, float = 1000.0f) { if (Ent* e = E(b, h)) e->tyres = static_cast<uint8_t>(e->tyres | 1u << w); }
 inline void SmashVehicleWindow(uintptr_t b, NativeHandle h, int32_t w) { if (Ent* e = E(b, h)) e->windows = static_cast<uint16_t>(e->windows | 1u << w); }
@@ -500,16 +507,16 @@ public:
         const abi::Ent* e = abi::E(base_, h);
         if (!e) return false;
         s = VehicleVisualDamageState{};
-        s.engHp = static_cast<int32_t>(e->engine);
-        s.bodyHp = static_cast<int32_t>(e->body);
+        s.engHp = static_cast<int32_t>(std::lround(e->engine * 1000.0f));
+        s.bodyHp = static_cast<int32_t>(std::lround(e->body * 1000.0f));
         s.tyreMask = e->tyres; s.doorMask = e->doors; s.winMask = static_cast<uint8_t>(e->windows);
         return true;
     }
     void ApplyVehicleVisualDamageIncremental(abi::NativeHandle h, const VehicleVisualDamageState& t, VehicleVisualDamageState& applied) {
         abi::Ent* e = abi::E(base_, h);
         if (!e) return;
-        e->engine = static_cast<float>(t.engHp);
-        e->body = static_cast<float>(t.bodyHp);
+        e->engine = static_cast<float>(t.engHp) / 1000.0f;
+        e->body = static_cast<float>(t.bodyHp) / 1000.0f;
         e->tyres = t.tyreMask; e->doors = t.doorMask; e->windows = static_cast<uint16_t>((e->windows & 0xFF00u) | t.winMask);
         applied = t;
     }
