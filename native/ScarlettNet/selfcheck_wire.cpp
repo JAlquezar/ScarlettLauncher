@@ -17,6 +17,8 @@ static bool LaneSurvivesLoss() {
     std::mt19937 rng(3);
     std::uniform_int_distribution<int> percent(0, 99);
     ReliableLane sender(0), receiver(0);
+    sender.SetBounded(true);
+    receiver.SetBounded(true);
     for (int i = 0; i < 400; ++i) sender.Enqueue(1, {static_cast<uint8_t>(i), static_cast<uint8_t>(i >> 8)});
     int next = 0;
     for (ULONGLONG now = 1000; now < 400000 && next < 400; now += 20) {

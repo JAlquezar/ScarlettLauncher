@@ -26,6 +26,7 @@ class Driver {
 public:
     explicit Driver(const std::string& id) { rules_.SetSelf(id); }
 
+    bool On() const { return rules_.CurrentMode() != scarlett::ent::Mode::Off; }
     void OnConnected(ULONGLONG now) { rules_.OnNewSession(now); }
     void OnMessage(const scarlett::net::Tlv& m, ULONGLONG now) { rules_.OnMessage(m.tag, m.payload.data(), m.payload.size(), now); }
 
@@ -143,6 +144,7 @@ int main(int argc, char** argv) {
     bool wasConnected = false;
     while (GetTickCount64() < end) {
         const ULONGLONG now = GetTickCount64();
+        session.SetEntityTraffic(driver.On());
         for (const auto& p : session.StepHandshakeAndMaintenance(now)) send(p);
         char buf[2048];
         int r = 0;

@@ -148,6 +148,10 @@ static void TestRegistry() {
 
     Give(r, Msg::Rules, Hexed("0100a0000100000000"), 1000);
     Check(r.CurrentMode() == Mode::Vehicles && r.Generation() == 1, "registry: rules turn it on");
+    r.Step(1000, out);
+    Check(out.size() == 1 && out[0].tag == uint8_t(Msg::State) && out[0].reliable && out[0].payload == Hexed("01000000000100000001"),
+          "registry: accepts the offer");
+    out.clear();
     SpawnReq q;
     q.model = 5;
     const uint32_t req = r.RequestSpawn(q);

@@ -1,10 +1,10 @@
-# Scarlett Launcher v2.5.23
+# Scarlett Launcher v2.5.24
 
-Incluye ScarlettNet v2.29.1. Necesita servidores con Scarlett Server v2.5.15 o posterior; se recomienda la v2.5.19.
+Incluye ScarlettNet v2.29.2. Necesita servidores con Scarlett Server v2.5.15 o posterior. Para usar el registro de entidades, el servidor debe tener la v2.5.20.
 
 ## Cambios
 
-- **Reanimar** vuelve a funcionar como en la v2.5.21 mientras el servidor tenga apagado el registro de entidades. El aviso limitado a los segundos en que funciona, que llegó en la v2.5.22, solo se usa con el registro encendido, hasta que se pruebe en partida.
+- **Mientras el servidor tenga apagado el registro de entidades, la conexión es igual que en la v2.5.21.** El juego solo dice que sabe usarlo cuando el servidor lo ofrece.
 
 ## Estado
 

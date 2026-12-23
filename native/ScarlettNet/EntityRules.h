@@ -402,6 +402,7 @@ private:
         rulesSeen_ = true;
         mode_ = r.mode;
         generation_ = r.generation;
+        if (mode_ != Mode::Off) states_.push_back(StateItem{0, generation_, StateKind::Ready});  // accepts the offer
         shareAmbient_ = (r.flags & kRulesShareAmbient) != 0;
         cells_ = r.cells;
         if (r.cellSize > 0) cellSize_ = r.cellSize;

@@ -106,6 +106,7 @@ void Network(Player& p, const Link& l, const sockaddr_in& to) {
         if (res.handshakeCompletedNow) p.sync.OnNewSession();
         for (auto& m : res.entityMessages) p.sync.OnMessage(m.tag, std::move(m.payload));
     }
+    p.session.SetEntityTraffic(p.sync.Active());
     for (auto& d : p.session.StepHandshakeAndMaintenance(now)) Queue(p.toServer, l, std::move(d));
     auto out = p.sync.TakeOutgoing();
     if (p.session.IsConnected()) {

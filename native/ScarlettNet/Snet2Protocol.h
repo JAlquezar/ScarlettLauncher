@@ -58,10 +58,10 @@ enum Caps : uint32_t {
     kCapClockSync = 1u << 6,
     kCapVoiceOpus48k = 1u << 7,
     // Bit 8 belonged to the builds of 2026-12-16 and has other rules.
-    kCapEntityAuthority = 1u << 9,
+    // Bit 9 is only announced by v2.29.0 and v2.29.1. Now the client answers the offer of the server.
     kCapsAllImplemented = kCapEncryptedAead | kCapReliableLanes | kCapQuantizedSync |
                           kCapRoutingBuckets | kCapAreaHostAmbient | kCapVehicleDamageV2 |
-                          kCapClockSync | kCapVoiceOpus48k | kCapEntityAuthority,
+                          kCapClockSync | kCapVoiceOpus48k,
 };
 
 struct Tlv {
@@ -510,8 +510,15 @@ public:
     // Messages covered by one acknowledgement. The sender never goes further than this beyond its
     // oldest unconfirmed message: past that point no acknowledgement could name it.
     static constexpr uint32_t kAckWindow = 32;
+    static constexpr size_t kMaxInflight = 64;  // of an unbounded lane
 
     explicit ReliableLane(uint8_t laneId = 0) : laneId_(laneId) {}
+
+    /// Stay within kAckWindow. The entity registry needs it; without it the lane works as it always did.
+    void SetBounded(bool on) {
+        std::lock_guard<std::mutex> lk(mu_);
+        bounded_ = on;
+    }
 
     void Enqueue(uint8_t tag, std::vector<uint8_t> payload) {
         std::lock_guard<std::mutex> lk(mu_);
@@ -531,7 +538,8 @@ public:
             }
         }
         while (!pending_.empty() && int(out.size()) < maxFrames &&
-               (inflight_.empty() || pending_.front().seq - inflight_.begin()->first < kAckWindow)) {
+               (bounded_ ? inflight_.empty() || pending_.front().seq - inflight_.begin()->first < kAckWindow
+                         : inflight_.size() < kMaxInflight)) {
             OutItem item = std::move(pending_.front());
             pending_.pop_front();
             item.sentAtMs = nowMs;
@@ -581,7 +589,7 @@ public:
                     reorder_[seq] = Tlv{tag, std::vector<uint8_t>(b + 8, b + 8 + ilen)};
                 }
                 RecordRecvUnlocked(seq);
-                if (highestRecv_ - seq >= kAckWindow) {
+                if (bounded_ && highestRecv_ - seq >= kAckWindow) {
                     // An old duplicate: the normal acknowledgement no longer reaches it, so it gets its own.
                     FinishAckUnlocked(outAck, {});
                     crypto::Store32LE(outAck.payload.data() + 1, seq);
@@ -614,6 +622,7 @@ public:
     }
 
 private:
+    bool bounded_ = false;
     struct OutItem { uint32_t seq; uint8_t tag; std::vector<uint8_t> payload; ULONGLONG sentAtMs; ULONGLONG nextRetryMs; int retries; };
 
     std::vector<Tlv> FinishAckUnlocked(Tlv& outAck, std::vector<Tlv> delivered) const {
@@ -694,7 +703,7 @@ class Snet2ClientSession {
 public:
     static constexpr ULONGLONG kHandshakeTimeoutMs = 2500;
     static constexpr ULONGLONG kSilenceTimeoutMs = 12000;  // the server answers a ping every 2 s
-    static constexpr const char* kClientTag = "v2.29.1";
+    static constexpr const char* kClientTag = "v2.29.2";
 
     void Configure(const std::wstring& modDir, const std::string& endpoint, const std::string& pid, const std::string& token) {
         std::lock_guard<std::mutex> lk(mu_);
@@ -777,9 +786,18 @@ public:
                 crypto::Store64LE(ping.payload.data(), static_cast<uint64_t>(qpc.QuadPart));
                 frame.push_back(std::move(ping));
             }
-            SealGroupedLocked(frame, out);
+            if (entityTraffic_) SealGroupedLocked(frame, out);
+            else if (!frame.empty()) out.push_back(SealPacketLocked(frame));
         }
         return out;
+    }
+
+    /// The server turned the entity registry on or off. Off, the session works as before the registry existed.
+    void SetEntityTraffic(bool on) {
+        std::lock_guard<std::mutex> lk(mu_);
+        if (entityTraffic_ == on) return;
+        entityTraffic_ = on;
+        lane0_.SetBounded(on);
     }
 
     std::vector<uint8_t> SealMovementPacket(const MovementNode& mv) {
@@ -1062,6 +1080,7 @@ private:
     crypto::Snet2SessionKeys keys_{};
     crypto::AntiReplayWindow256 replay_;
     ReliableLane lane0_{0};
+    bool entityTraffic_ = false;
     ULONGLONG handshakeStartMs_ = 0;
     ULONGLONG lastHandshakeTxMs_ = 0;
     ULONGLONG lastPingMs_ = 0;
@@ -1092,7 +1111,7 @@ inline bool SelfCheckSnet2Wire(std::string& outDetail) {
     auto auth = wire::BuildClientAuth(3, nonce, cookie, xPub, edPub.data(), kCapsAllImplemented, seed, "p-gold", "golden-token");
     auto authHash = crypto::Sha256(auth.data(), auth.size());
     if (auth.size() != 225 ||
-        crypto::ToHex(authHash.data(), authHash.size()) != "7da78c11269eecc5fcfec8a31a66e453b687aa80fbaf35a470edc4d3c3ed75bd") {
+        crypto::ToHex(authHash.data(), authHash.size()) != "b6d11d61b36f8ce057b5c229916ead1751f2e35d2064c3b5ad5d2de49d44c7ae") {
         outDetail = "ClientAuth golden vector mismatch: " + crypto::ToHex(authHash.data(), authHash.size());
         return false;
     }
