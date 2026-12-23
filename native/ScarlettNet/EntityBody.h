@@ -38,6 +38,7 @@ inline float Limit(float v, float limit) { return (std::max)(-limit, (std::min)(
 struct Body {
     NativeHandle handle{};
     bool created = false;       // made by us, so it is ours to delete
+    ULONGLONG createdMs = 0;
     bool replacing = false;     // a new one is on its way because this one does not obey
     int replaced = 0;
     CreateRetry retry;

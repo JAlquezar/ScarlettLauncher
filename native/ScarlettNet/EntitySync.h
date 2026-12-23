@@ -34,7 +34,12 @@ public:
         static const LONGLONG frequency = [] { LARGE_INTEGER f{}; QueryPerformanceFrequency(&f); return f.QuadPart; }();
         LARGE_INTEGER c{};
         QueryPerformanceCounter(&c);
-        return 100000ULL + static_cast<ULONGLONG>(c.QuadPart / frequency * 1000 + c.QuadPart % frequency * 1000 / frequency);
+        const ULONGLONG ms = 100000ULL + static_cast<ULONGLONG>(c.QuadPart / frequency * 1000 + c.QuadPart % frequency * 1000 / frequency);
+#ifdef SCARLETT_FAKE_GAME
+        return ms + abi::ClockAhead();
+#else
+        return ms;
+#endif
     }
 
     EntitySync() : rules_(FirstRequest()) {}
@@ -156,11 +161,12 @@ public:
             }
             b.modelAskedMs = 0;
             const float x = F(c.pose.x), y = F(c.pose.y), z = F(c.pose.z), yaw = F(c.pose.yaw);
+            const std::vector<NativeHandle> before = LikeIt(base, c.kind, c.model, x, y, z);
             const uint64_t ptr = c.kind == Kind::Vehicle
                 ? abi::CreateVehicleAsync(base, c.model, x, y, z, yaw, taskType)
                 : abi::CreatePedOutfitAsync(base, c.model, x, y, z, yaw, taskType);
             if (ptr == 0) { CreateFailed(w.second, "the game refused", now); continue; }
-            task_ = Task{w.second, c.kind, c.model, ptr, now, 0, x, y, z};
+            task_ = Task{w.second, c.kind, c.model, ptr, now, 0, x, y, z, abi::TaskSlots::Global().Turn(ptr), before};
             busy_.store(true, std::memory_order_relaxed);
             return;
         }
@@ -171,8 +177,9 @@ public:
         std::lock_guard<std::mutex> lock(mu_);
         lastPos_ = f.pos;
         Receive(f);
-        if (CurrentMode() == Mode::Off && bodies_.empty() && leaving_.empty() && orphans_.empty() && task_.ptr == 0) return;
+        if (CurrentMode() == Mode::Off && bodies_.empty() && leaving_.empty() && orphans_.empty() && lost_.empty() && task_.ptr == 0) return;
         PollTask(f);
+        FindLost(f);
         busy_.store(task_.ptr != 0, std::memory_order_relaxed);
         bool wants = false;
         std::vector<uint32_t> lost;
@@ -207,6 +214,8 @@ public:
     void Slow(const Frame& f, bool peersCar, const std::vector<NativeHandle>& foreign, std::vector<std::string>& logs) {
         std::lock_guard<std::mutex> lock(mu_);
         lastPos_ = f.pos;
+        foreign_.clear();
+        for (NativeHandle h : foreign) foreign_.insert(KeyOf(h));
         Receive(f);
         FinishLeaving(f);
         if (Active() && !f.studio) {
@@ -256,6 +265,7 @@ public:
         asked_.clear();
         waitUntil_.clear();
         toClear_.clear();
+        lost_.clear();
         refusedCar_ = NativeHandle{};
         const std::string self = rules_.Self();
         rules_ = Registry(FirstRequest());
@@ -283,12 +293,16 @@ private:
         ULONGLONG since = 0;
         uint8_t peak = 0;
         float x = 0.0f, y = 0.0f, z = 0.0f;
+        uint32_t turn = 0;                  // of its slot
+        std::vector<NativeHandle> before;   // equal ones that were already there
     };
+    /// The game made it and the answer was missed. It appears later with nobody in charge of it.
+    struct Lost { Task task; ULONGLONG since = 0, nextMs = 0; };
     struct Leaving { NativeHandle handle{}; Kind kind = Kind::Vehicle; ULONGLONG since = 0; };
 
     static constexpr size_t kMaxOwnTraffic = 24, kMaxOwnPeds = 32;
     static constexpr double kRegisterMeters = 150.0, kRegisterPedMeters = 100.0, kRemoveMeters = 150.0;
-    static constexpr ULONGLONG kTaskTimeoutMs = 1500ULL;
+    static constexpr ULONGLONG kTaskTimeoutMs = 1500ULL, kLostMs = 10000ULL;
 
     static bool IsRegistryId(uint32_t id) { return (id & 0xFFF00000u) == 0xE0000000u; }
     static Key KeyOf(NativeHandle h) { return {h.lo, h.hi}; }
@@ -447,8 +461,13 @@ private:
         for (auto it = orphans_.begin(); it != orphans_.end();) {
             NativeHandle h{};
             uint8_t state = 0;
+            if (abi::TaskSlots::Global().Turn(it->ptr) != it->turn) {
+                lost_.push_back(Lost{*it, f.now, 0});
+                it = orphans_.erase(it);
+                continue;
+            }
             const bool done = abi::ReadCompletedPedTask(f.base, it->ptr, h, state);
-            if (done && h.IsValid() && IdOf(h) == 0 && h != f.vehicle && h != f.ped && abi::DoesEntityExist(f.base, h) &&
+            if (done && h.IsValid() && IdOf(h) == 0 && foreign_.count(KeyOf(h)) == 0 && h != f.vehicle && h != f.ped && abi::DoesEntityExist(f.base, h) &&
                 abi::GetEntityModel(f.base, h) == it->model)
                 leaving_.push_back(Leaving{h, it->kind, f.now});
             if (done || state == 6 || state == 7 || f.now - it->since > 20000ULL) it = orphans_.erase(it);
@@ -475,25 +494,59 @@ private:
         const bool good = h.IsValid() && IdOf(h) == 0 && h != f.vehicle && h != f.ped && abi::DoesEntityExist(f.base, h) &&
             abi::GetEntityModel(f.base, h) == t.model;
         if (!good) {
-            if (!done && !swept && state != 6 && state != 7) orphans_.push_back(t);
+            if (!done && state != 6 && state != 7) {
+                if (swept) lost_.push_back(Lost{t, f.now, 0});
+                else orphans_.push_back(t);
+            }
             CreateFailed(t.netId, done ? "another entity came back" : state >= 6 ? "the game cancelled it" : "no answer", f.now);
             return;
         }
         Created(f, *c, it->second, h);
     }
 
-    NativeHandle FindUnclaimed(const Frame& f, const Task& t) const {
+    /// Everything with that model around a place.
+    static std::vector<NativeHandle> LikeIt(uintptr_t base, Kind kind, uint64_t model, float x, float y, float z) {
         NativeHandle around[48]{};
-        const abi::Vec3 at{t.x, t.y, t.z, 0.0f};
-        const int n = t.kind == Kind::Vehicle ? abi::EnumNearbyVehicles(f.base, at, 6.0f, around, 48) : abi::EnumNearbyPeds(f.base, at, 4.0f, around, 48);
-        for (int i = 0; i < n; ++i) {
-            const NativeHandle h = around[i];
-            if (!h.IsValid() || h == f.ped || h == f.vehicle || IdOf(h) != 0 || !abi::DoesEntityExist(f.base, h) ||
-                abi::GetEntityModel(f.base, h) != t.model || abi::IsEntityAMissionEntity(f.base, h)) continue;
-            if (t.kind == Kind::Ped && abi::IsPedAPlayer(f.base, h)) continue;
+        const abi::Vec3 at{x, y, z, 0.0f};
+        const int n = kind == Kind::Vehicle ? abi::EnumNearbyVehicles(base, at, 6.0f, around, 48) : abi::EnumNearbyPeds(base, at, 4.0f, around, 48);
+        std::vector<NativeHandle> out;
+        for (int i = 0; i < n; ++i)
+            if (around[i].IsValid() && abi::DoesEntityExist(base, around[i]) && abi::GetEntityModel(base, around[i]) == model) out.push_back(around[i]);
+        return out;
+    }
+
+    /// What appeared where we asked for it. Taking one that was already there gave parked cars that did not obey.
+    NativeHandle FindUnclaimed(const Frame& f, const Task& t) const {
+        for (NativeHandle h : LikeIt(f.base, t.kind, t.model, t.x, t.y, t.z)) {
+            if (h == f.ped || h == f.vehicle || IdOf(h) != 0 || foreign_.count(KeyOf(h)) != 0) continue;
+            if (std::find(t.before.begin(), t.before.end(), h) != t.before.end()) continue;
+            if (std::any_of(leaving_.begin(), leaving_.end(), [&](const Leaving& l) { return l.handle == h; })) continue;
+            if (t.kind == Kind::Vehicle ? HasOccupant(f.base, h) : abi::IsPedAPlayer(f.base, h) || abi::IsPedInAnyVehicle(f.base, h)) continue;
             return h;
         }
         return NativeHandle{};
+    }
+
+    /// An entity whose answer was missed used to stay in the world for good: a duplicate that nobody moves or deletes.
+    void FindLost(const Frame& f) {
+        for (auto it = lost_.begin(); it != lost_.end();) {
+            if (f.now - it->since > kLostMs) { it = lost_.erase(it); continue; }
+            const Task& t = it->task;
+            // Another equal one is being made right there. It could be that one.
+            const bool wait = f.now < it->nextMs || (task_.ptr != 0 && task_.model == t.model && std::hypot(task_.x - t.x, task_.y - t.y) < 12.0f);
+            if (wait) { ++it; continue; }
+            it->nextMs = f.now + 200ULL;
+            const NativeHandle h = FindUnclaimed(f, t);
+            if (!h.IsValid()) { ++it; continue; }
+            const Registry::Copy* c = rules_.Find(t.netId);
+            const auto b = bodies_.find(t.netId);
+            const bool useful = c != nullptr && !rules_.Mine(*c) && c->model == t.model && b != bodies_.end() && !b->second.handle.IsValid();
+            Trace("late", t.netId, useful ? "used" : "removed");
+            ++late_;
+            if (useful) Created(f, *c, b->second, h);
+            else leaving_.push_back(Leaving{h, t.kind, f.now});
+            it = lost_.erase(it);
+        }
     }
 
     void Created(const Frame& f, const Registry::Copy& c, Body& b, NativeHandle h) {
@@ -502,11 +555,13 @@ private:
         if (b.replacing && b.handle.IsValid()) {
             const NativeHandle old = b.handle;
             Unbind(b);
+            abi::SetEntityCollision(f.base, old, false);  // both are in the same place for a moment
             leaving_.push_back(Leaving{old, c.kind, f.now});
         }
         b = Body{};
         b.replaced = replaced;
         b.created = true;
+        b.createdMs = f.now;
         Bind(c.netId, b, h);
         if (c.kind == Kind::Vehicle) {
             if (evict_ && c.origin != Origin::Ambient) evict_(f.base, c.model, F(c.pose.x), F(c.pose.y), F(c.pose.z), h);
@@ -566,7 +621,7 @@ private:
         }
         int budget = 4;
         for (auto it = leaving_.begin(); it != leaving_.end();) {
-            if (!it->handle.IsValid() || !abi::DoesEntityExist(f.base, it->handle)) { it = leaving_.erase(it); continue; }
+            if (!it->handle.IsValid() || !abi::DoesEntityExist(f.base, it->handle) || IdOf(it->handle) != 0) { it = leaving_.erase(it); continue; }
             const bool wait = it->handle == f.vehicle ||
                 (it->kind == Kind::Vehicle && f.now - it->since < 3000ULL && HasOccupant(f.base, it->handle));
             if (wait || budget <= 0) { ++it; continue; }
@@ -776,7 +831,7 @@ private:
                 std::snprintf(t, sizeof(t), "err=%.1f speed=%.1f delay=%.0f", error, p.Speed(), c.playback.DelayMs());
                 Trace("snap", c.netId, t);
             }
-        } else if (result == Moved::Ignores && b.replaced < 2 && !b.replacing && !inside) {
+        } else if (result == Moved::Ignores && b.replaced < 2 && !b.replacing && !inside && f.now - b.createdMs >= MotionWatch::kSettleMs) {
             b.replacing = true;
             ++b.replaced;
             ++replaced_;
@@ -921,6 +976,13 @@ private:
             const uint8_t tyres = ReadBurstTyres(f.base, b.handle);
             const uint8_t burst = static_cast<uint8_t>(tyres & ~b.probeTyres);
             const float engineLost = b.probeEngine - engine, bodyLost = b.probeBody - body;
+            if (!ours && !broken && (engineLost > 20.0f || bodyLost > 20.0f)) {
+                // It bumped into something that only exists here. For its owner nothing happened, so it does not add up until it burns.
+                if (engineLost > 20.0f) abi::SetVehicleEngineHealth(f.base, b.handle, b.probeEngine);
+                if (bodyLost > 20.0f) abi::SetVehicleBodyHealth(f.base, b.handle, b.probeBody);
+                b.probeTyres = tyres;
+                continue;
+            }
             if (ours && (engineLost > 20.0f || bodyLost > 20.0f || burst != 0)) {
                 abi::ClearEntityLastDamageEntity(f.base, b.handle);
                 if (engineLost > 20.0f) Hit(f, c, DamageKind::Engine, static_cast<int32_t>(engineLost), 0);
@@ -1102,9 +1164,9 @@ private:
         }
         char t[320];
         std::snprintf(t, sizeof(t),
-            "mode=%d gen=%u mine=%dv/%dp copies=%dv/%dp waiting=%d created=%u failed=%u replaced=%u snaps=%u refused=%u hits=%u/%u cleared=%u cells=%zu company=%d",
+            "mode=%d gen=%u mine=%dv/%dp copies=%dv/%dp waiting=%d created=%u failed=%u replaced=%u snaps=%u refused=%u hits=%u/%u cleared=%u late=%u cells=%zu company=%d",
             static_cast<int>(rules_.CurrentMode()), rules_.Generation(), mineV, mineP, copyV, copyP, waiting, created_, failed_, replaced_, snaps_,
-            refused_, hitsSent_, hitsTaken_, cleared_, rules_.OwnCells().size(), rules_.ShareAmbient() ? 1 : 0);
+            refused_, hitsSent_, hitsTaken_, cleared_, late_, rules_.OwnCells().size(), rules_.ShareAmbient() ? 1 : 0);
         Log(t);
     }
 
@@ -1123,6 +1185,8 @@ private:
     std::map<Key, ULONGLONG> waitUntil_, toClear_;
     std::vector<Leaving> leaving_;
     std::vector<Task> orphans_;
+    std::vector<Lost> lost_;
+    std::set<Key> foreign_;  // what other parts of the plugin take care of
     Task task_;
     Driving driving_;
     bool moveOver_ = false;
@@ -1136,7 +1200,7 @@ private:
     ForgetFn forget_;
     std::vector<std::string> logs_;
     ULONGLONG lastSeatsMs_ = 0, lastScanMs_ = 0, lastRetireMs_ = 0, lastSummaryMs_ = 0;
-    uint32_t created_ = 0, failed_ = 0, replaced_ = 0, snaps_ = 0, refused_ = 0, hitsSent_ = 0, hitsTaken_ = 0, cleared_ = 0;
+    uint32_t created_ = 0, failed_ = 0, replaced_ = 0, snaps_ = 0, refused_ = 0, hitsSent_ = 0, hitsTaken_ = 0, cleared_ = 0, late_ = 0;
 };
 
 }  // namespace scarlett::ent

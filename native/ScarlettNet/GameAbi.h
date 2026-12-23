@@ -8,6 +8,8 @@
 #include <cstring>
 #include <vector>
 
+#include "TaskSlots.h"
+
 namespace scarlett::abi {
 
 // Verified RVAs relative to game_scarlett_master.exe base (Build 1.0.2.1)
@@ -1551,7 +1553,7 @@ inline uint64_t CreatePedOutfitAsync(
     };
     uint64_t ret[4]{};
     InvokeNativeWithScriptHeapLock(base, kNatCreatePedOutfit, args, 13, ret);
-    return ret[0];
+    return TaskSlots::Global().Taken(ret[0]);
 }
 
 // POD-only SEH reader for RAGE 9 Task<Ped> slab allocation (state @ +0x12, result @ +0x28).
@@ -2453,7 +2455,7 @@ inline uint64_t CreateVehicleAsync(
     args[13] = static_cast<uint64_t>(static_cast<uint32_t>(taskTypeId));
     uint64_t ret[4]{};
     InvokeNativeWithScriptHeapLock(base, kNatCreateVehicle, args, 14, ret);
-    return ret[0];
+    return TaskSlots::Global().Taken(ret[0]);
 }
 
 inline uint64_t CreateObjectAsync(

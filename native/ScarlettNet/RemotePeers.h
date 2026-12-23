@@ -811,12 +811,15 @@ public:
         uintptr_t base,
         scarlett::abi::NativeHandle localPed,
         scarlett::abi::NativeHandle localVeh,
+        bool cameFromPassengerSeat,
         std::string& outDriverName) {
         if (!base || !localPed.IsValid() || !localVeh.IsValid()) return false;
         std::lock_guard<std::mutex> lock(mu_);
         for (const auto& kv : peers_) {
             const RemotePeer& p = kv.second;
-            if (p.stage != SpawnStage::Active || p.vehicleIsShared || p.seat != 0) continue;
+            if (p.stage != SpawnStage::Active || p.seat != 0) continue;
+            // In a registered vehicle the server decides who drives. Only the game moving us over by itself is undone.
+            if (p.vehicleIsShared && !(p.vehicleFromRegistry && cameFromPassengerSeat)) continue;
             if (!p.vehicle.IsValid() || p.vehicle != localVeh) continue;
             if (scarlett::abi::GetSeatPedIsUsing(base, localPed) != -1) return false;
 
@@ -1279,7 +1282,9 @@ private:
             }
             peer.vehicleNeedsRespawn = true;
         }
-        if (s.seat != peer.seat) {
+        // A model that this game does not have: it goes on foot, and the seat does not change back and forth every frame.
+        const int32_t seat = peer.vehModelRejectedFor != 0 && peer.vehModelRejectedFor == s.vehModel ? scarlett::abi::kNoSeat : s.seat;
+        if (seat != peer.seat) {
             char seatBuf[192];
             std::snprintf(
                 seatBuf,
@@ -1287,7 +1292,7 @@ private:
                 "[peer-seat] %s seat=%d->%d netId=0x%08X model=0x%llX",
                 peer.displayName.c_str(),
                 peer.seat,
-                s.seat,
+                seat,
                 s.vehNetId,
                 static_cast<unsigned long long>(s.vehModel));
             outLogs.push_back(seatBuf);
@@ -1296,7 +1301,7 @@ private:
                 s.x, s.y, s.z, seatBuf);
             peer.appliedSeat = scarlett::abi::kNoSeat;
         }
-        peer.seat = s.seat;
+        peer.seat = seat;
         peer.vehNetId = s.vehNetId;
         peer.vehModel = s.vehModel;
         if (s.hasVehDynamics) {
@@ -2069,14 +2074,16 @@ private:
 
     void AbandonPedSpawnTaskUnlocked(RemotePeer& peer, ULONGLONG nowMs) {
         if (peer.asyncTaskPtr != 0) {
-            orphanPedTasks_.push_back(OrphanPedTask{peer.asyncTaskPtr, nowMs, peer.activeModel64});
+            orphanPedTasks_.push_back(OrphanPedTask{
+                peer.asyncTaskPtr, nowMs, peer.activeModel64, scarlett::abi::TaskSlots::Global().Turn(peer.asyncTaskPtr)});
             peer.asyncTaskPtr = 0;
         }
     }
 
     void AbandonVehSpawnTaskUnlocked(RemotePeer& peer, ULONGLONG nowMs) {
         if (peer.vehSpawnTask != 0) {
-            orphanVehTasks_.push_back(OrphanVehTask{peer.vehSpawnTask, nowMs, peer.vehModel});
+            orphanVehTasks_.push_back(OrphanVehTask{
+                peer.vehSpawnTask, nowMs, peer.vehModel, scarlett::abi::TaskSlots::Global().Turn(peer.vehSpawnTask)});
             peer.vehSpawnTask = 0;
         }
         peer.vehSpawnQueued = false;
@@ -2090,6 +2097,10 @@ private:
         const std::vector<scarlett::abi::NativeHandle>& excludedHandles = {}) {
         if (!base) return;
         for (auto it = orphanPedTasks_.begin(); it != orphanPedTasks_.end();) {
+            if (scarlett::abi::TaskSlots::Global().Turn(it->taskPtr) != it->turn) {
+                it = orphanPedTasks_.erase(it);  // what is there now belongs to somebody else
+                continue;
+            }
             scarlett::abi::NativeHandle ent{};
             uint8_t state = 0;
             if (scarlett::abi::ReadCompletedPedTask(base, it->taskPtr, ent, state) && ent.IsValid()) {
@@ -2117,6 +2128,10 @@ private:
             ++it;
         }
         for (auto it = orphanVehTasks_.begin(); it != orphanVehTasks_.end();) {
+            if (scarlett::abi::TaskSlots::Global().Turn(it->taskPtr) != it->turn) {
+                it = orphanVehTasks_.erase(it);
+                continue;
+            }
             scarlett::abi::NativeHandle ent{};
             uint8_t state = 0;
             if (scarlett::abi::ReadCompletedPedTask(base, it->taskPtr, ent, state) && ent.IsValid()) {
@@ -2169,6 +2184,7 @@ private:
         ULONGLONG nowMs,
         bool deleteOwnedVehicle) {
         AbandonVehSpawnTaskUnlocked(peer, nowMs);
+        HoldWheelUnlocked(base, nowMs, peer, false);
         if (peer.vehicle.IsValid() && peer.vehicle == localVehicle && (peer.vehicleFromRegistry || InRegistryUnlocked(0))) {
             peer.rideBefore = localVehicle;
         }
@@ -2366,6 +2382,26 @@ private:
             peer.targetX, peer.targetY, peer.targetZ, viaMethod ? viaMethod : "");
     }
 
+    /// Reserves the wheel for the ped that drives it. A second or two after sitting next to another driver, the game
+    /// starts a struggle for the wheel by itself, and whoever sits there ends up on the ground.
+    static void HoldWheelUnlocked(uintptr_t base, ULONGLONG nowMs, RemotePeer& peer, bool wanted) {
+        const bool held = peer.wheelHeldIn.IsValid();
+        if (held && (!wanted || peer.wheelHeldIn != peer.vehicle)) {
+            if (scarlett::abi::DoesEntityExist(base, peer.wheelHeldIn)) {
+                scarlett::abi::SetVehicleExclusiveDriver(base, peer.wheelHeldIn, scarlett::abi::NativeHandle{}, 0);
+            }
+            peer.wheelHeldIn = scarlett::abi::NativeHandle{};
+        }
+        if (!wanted || !peer.vehicle.IsValid() || !peer.ped.IsValid()) return;
+        // The game forgets it now and then.
+        if (peer.wheelHeldIn.IsValid() && peer.wheelHeldBy == peer.ped &&
+            scarlett::abi::ElapsedMs(nowMs, peer.wheelHeldMs) < 2000ULL) return;
+        scarlett::abi::SetVehicleExclusiveDriver(base, peer.vehicle, peer.ped, 0);
+        peer.wheelHeldIn = peer.vehicle;
+        peer.wheelHeldBy = peer.ped;
+        peer.wheelHeldMs = nowMs;
+    }
+
     void ApplyVehicleSeatingAndProtectionUnlocked(
         uintptr_t base,
         ULONGLONG nowMs,
@@ -2434,12 +2470,10 @@ private:
         }
         int32_t wantDoorLock = (!peer.vehicleIsShared && peer.seat == 0 && !(peer.vehicle == localVehicle && localNativeSeat == -1)) ? 2 : 1;
         if (peer.appliedDriverDoorLock != wantDoorLock) {
-            if (wantDoorLock == 2) {
-                scarlett::abi::SetVehicleExclusiveDriver(base, peer.vehicle, peer.ped, 0);
-            }
             scarlett::abi::SetVehicleIndividualDoorsLocked(base, peer.vehicle, 0, wantDoorLock);
             peer.appliedDriverDoorLock = wantDoorLock;
         }
+        HoldWheelUnlocked(base, nowMs, peer, wantDoorLock == 2);
     }
 
     bool InRegistryUnlocked(uint32_t vehNetId) const {
@@ -2505,6 +2539,8 @@ private:
             scarlett::abi::SetVehicleIndividualDoorsLocked(base, peer.vehicle, 0, wantDoorLock);
             peer.appliedDriverDoorLock = wantDoorLock;
         }
+        // Never against ourselves: at the wheel, the server is about to say whose it is.
+        HoldWheelUnlocked(base, nowMs, peer, peer.seat == 0 && !(peer.vehicle == localVehicle && localNativeSeat == -1));
     }
 
     // Handles vehicle lifecycle, driver protection and passenger seating (at 30 Hz).

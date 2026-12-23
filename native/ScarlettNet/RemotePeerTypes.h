@@ -117,6 +117,9 @@ struct RemotePeer {
     int32_t appliedSeat = scarlett::abi::kNoSeat;
     ULONGLONG lastSeatApplyMs = 0;
     int32_t appliedDriverDoorLock = 0;
+    scarlett::abi::NativeHandle wheelHeldIn{};  // vehicle whose wheel is reserved for wheelHeldBy
+    scarlett::abi::NativeHandle wheelHeldBy{};
+    ULONGLONG wheelHeldMs = 0;
     ULONGLONG lastFootNudgeMs = 0;
     float renderX = 0.0f;
     float renderY = 0.0f;
@@ -287,12 +290,14 @@ struct OrphanPedTask {
     uint64_t taskPtr = 0;
     ULONGLONG queuedMs = 0;
     uint64_t expectedModel64 = 0;
+    uint32_t turn = 0;  // of its slot: another request may be using it by now
 };
 
 struct OrphanVehTask {
     uint64_t taskPtr = 0;
     ULONGLONG queuedMs = 0;
     uint64_t expectedModel64 = 0;
+    uint32_t turn = 0;
 };
 
 struct WorldTagSnapshot {

@@ -1684,12 +1684,20 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
                         }
                     }
                 }
-            } else if (scarlett::abi::IsPedInAnyVehicle(base, fastPed) &&
-                       scarlett::abi::ElapsedMs(now, g_lastAutoPassMs.load()) >= 600ULL) {
+            } else if (scarlett::abi::IsPedInAnyVehicle(base, fastPed)) {
+                static scarlett::abi::NativeHandle s_rodeIn{};
+                static ULONGLONG s_rodeMs = 0;
                 scarlett::abi::NativeHandle curVeh = scarlett::abi::GetVehiclePedIsIn(base, fastPed);
-                if (curVeh.IsValid() && scarlett::abi::GetSeatPedIsUsing(base, fastPed) == -1) {
+                const int32_t curSeat = scarlett::abi::GetSeatPedIsUsing(base, fastPed);
+                if (curVeh.IsValid() && curSeat >= 0) {
+                    s_rodeIn = curVeh;
+                    s_rodeMs = now;
+                }
+                if (curVeh.IsValid() && curSeat == -1 &&
+                    scarlett::abi::ElapsedMs(now, g_lastAutoPassMs.load()) >= 600ULL) {
                     std::string drvName;
-                    if (g_remotePeers.EnforceLocalPassengerSeat(base, fastPed, curVeh, drvName)) {
+                    const bool rode = s_rodeIn == curVeh && scarlett::abi::ElapsedMs(now, s_rodeMs) < 1500ULL;
+                    if (g_remotePeers.EnforceLocalPassengerSeat(base, fastPed, curVeh, rode, drvName)) {
                         g_lastAutoPassMs.store(now);
                         g_nametagOverlay.ShowToast(
                             std::string(scarlett::i18n::Tr("Passenger seat (driver: ", "Asiento de pasajero (conductor: ")) + drvName + ")", 2500);
@@ -2014,13 +2022,14 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
         g_entitySync.SetDriving(driving);
     }
     if (resetVehTracking) {
-        if (g_lastLocalVehLo != 0 || g_lastLocalVehHi != 0 || g_localVehNetId != 0) {
+        if (g_lastLocalVehLo != 0 || g_lastLocalVehHi != 0) {
             char exitBuf[128];
             std::snprintf(
                 exitBuf,
                 sizeof(exitBuf),
-                "[local-veh] EXIT prevNetId=0x%08X pos=(%.1f,%.1f,%.1f)",
+                "[local-veh] EXIT prevNetId=0x%08X seat=%d pos=(%.1f,%.1f,%.1f)",
                 g_localVehNetId,
+                g_lastLocalRawSeat,
                 pos.x,
                 pos.y,
                 pos.z);

@@ -13,6 +13,8 @@
 #include <string>
 #include <vector>
 
+#include "TaskSlots.h"
+
 namespace scarlett::abi {
 
 struct Vec3 { float x = 0.0f, y = 0.0f, z = 0.0f, w = 0.0f; };
@@ -45,7 +47,7 @@ class World {
 public:
     explicit World(uint32_t seed) : rng(seed) { player = Add(false, kFakePeds[0], 0, 0, 0); ents[player].player = true; }
 
-    struct Task { uint64_t model = 0, ent = 0; float x = 0, y = 0, z = 0, yaw = 0; bool vehicle = false; double due = 0; uint8_t state = 2; };
+    struct Task { uint64_t model = 0, ent = 0; float x = 0, y = 0, z = 0, yaw = 0; bool vehicle = false; double due = 0; uint8_t state = 2; bool late = false; };
 
     std::mt19937 rng;
     std::map<uint64_t, Ent> ents;
@@ -55,6 +57,7 @@ public:
     double now = 0, lastSpawn = 0;
     int wantedCars = 0, wantedPeds = 0;
     double failRate = 0.0, stubbornRate = 0.0;
+    double lateRate = 0.0;      // the task is recycled before it finishes, and what it made appears later
     int deleted = 0, created = 0;
 
     double Rand(double a, double b) { return std::uniform_real_distribution<double>(a, b)(rng); }
@@ -124,10 +127,13 @@ public:
 
 private:
     void Advance(Task& t) {
-        if (t.state != 2 || now < t.due) return;
-        if (Rand(0, 1) < failRate) { t.state = 6; return; }
+        if ((t.state != 2 && !t.late) || now < t.due) return;
+        if (!t.late && Rand(0, 1) < failRate) { t.state = 6; return; }
+        if (!t.late && Rand(0, 1) < lateRate) { t.late = true; t.state = 0; t.due = now + Rand(0.2, 1.5); return; }
         t.ent = Add(t.vehicle, t.model, t.x, t.y, t.yaw);
         ents[t.ent].z = t.z;
+        ents[t.ent].mission = true;  // like everything that a script creates
+        if (t.late) { t.late = false; t.due = 1e18; ++created; return; }
         ents[t.ent].stubborn = t.vehicle && Rand(0, 1) < stubbornRate;
         t.state = 5;
         ++created;
@@ -181,6 +187,9 @@ private:
         }
     }
 };
+
+/// Added to the clock of EntitySync, so that a test can move the time without waiting.
+inline uint64_t& ClockAhead() { static uint64_t ms = 0; return ms; }
 
 inline World& W(uintptr_t base) { return *reinterpret_cast<World*>(base); }
 inline Ent* E(uintptr_t base, NativeHandle h) { return h.hi == 7 ? W(base).Get(h.lo) : nullptr; }
@@ -256,14 +265,17 @@ inline uint64_t FakeCreate(uintptr_t b, bool vehicle, uint64_t m, float x, float
     World::Task t;
     t.model = m; t.x = x; t.y = y; t.z = z; t.yaw = yaw; t.vehicle = vehicle;
     t.due = w.now + w.Rand(0.03, 0.15);
-    const uint64_t id = ++w.next;
+    // The slots are used again as soon as they are free, like the real ones.
+    uint64_t id = 0x100;
+    for (auto it = w.tasks.find(id); it != w.tasks.end() && (it->second.state == 2 || it->second.late || w.now < it->second.due + 0.1); it = w.tasks.find(id)) ++id;
     w.tasks[id] = t;
-    return id;
+    return TaskSlots::Global().Taken(reinterpret_cast<uint64_t>(&w) + id * 0x40) ;
 }
+inline uint64_t FakeSlot(const World& w, uint64_t task) { return (task - reinterpret_cast<uint64_t>(&w)) / 0x40; }
 inline uint64_t CreateVehicleAsync(uintptr_t b, uint64_t m, float x, float y, float z, float yaw, int32_t) { return FakeCreate(b, true, m, x, y, z, yaw); }
 inline uint64_t CreatePedOutfitAsync(uintptr_t b, uint64_t m, float x, float y, float z, float yaw, int32_t) { return FakeCreate(b, false, m, x, y, z, yaw); }
 inline bool ReadCompletedPedTask(uintptr_t b, uint64_t id, NativeHandle& out, uint8_t& state) {
-    const auto it = W(b).tasks.find(id);
+    const auto it = W(b).tasks.find(FakeSlot(W(b), id));
     state = it == W(b).tasks.end() ? 0 : it->second.state;
     out = state == 5 ? H(it->second.ent) : NativeHandle{};
     return state == 5;
@@ -285,6 +297,7 @@ inline void SafeDeletePed(uintptr_t b, NativeHandle& h) { W(b).Delete(h.lo); h =
 inline void SafeDeleteVehicle(uintptr_t b, NativeHandle& h) { W(b).Delete(h.lo); h = {}; }
 inline void SetEntityAsMissionEntity(uintptr_t b, NativeHandle h, bool, bool) { if (Ent* e = E(b, h)) e->mission = true; }
 inline void SetEntityCoordsNoOffset(uintptr_t b, NativeHandle h, float x, float y, float z) { if (Ent* e = E(b, h)) { e->x = x; e->y = y; e->z = z; e->vx = e->vy = e->vz = 0; } }
+inline void SetEntityCollision(uintptr_t, NativeHandle, bool, bool = true, bool = false) {}
 inline void SetEntityHeading(uintptr_t b, NativeHandle h, float v) { if (Ent* e = E(b, h)) e->yaw = v; }
 inline void SetEntityRotation(uintptr_t b, NativeHandle h, float p, float r, float y, int32_t = 2) { if (Ent* e = E(b, h)) { e->pitch = p; e->roll = r; e->yaw = y; } }
 inline void SetEntityVelocity(uintptr_t b, NativeHandle h, float x, float y, float z) { if (Ent* e = E(b, h)) if (!e->stubborn) { e->vx = x; e->vy = y; e->vz = z; } }

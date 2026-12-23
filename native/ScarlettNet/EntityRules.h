@@ -133,6 +133,8 @@ public:
     static constexpr uint64_t kWindowMs = 400;
     static constexpr double kMinAskedMeters = 1.5;
     static constexpr double kMinObeyed = 0.2;
+    /// A new vehicle has no physics until the ground under it is ready. Judging it earlier made copies again for nothing.
+    static constexpr uint64_t kSettleMs = 1500;
 
     void Reset() { since_ = 0; }
 
