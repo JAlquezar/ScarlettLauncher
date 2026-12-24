@@ -110,7 +110,8 @@ public:
             RemotePeer& p = kv.second;
             live::Hold hold = live::Hold::None;
             for (const auto& h : holds) if (h.first == kv.first) hold = h.second;
-            if (hold != live::Hold::None || p.hold != live::Hold::None) RestFoot(p);
+            const bool stays = hold == live::Hold::Place && p.hold == live::Hold::Place;
+            if (!stays && (hold != live::Hold::None || p.hold != live::Hold::None)) RestFoot(p);
             p.hold = hold;
         }
     }
@@ -3598,7 +3599,7 @@ private:
         if (peer.vehicle.IsValid() || peer.vehSpawnTask != 0 || scarlett::abi::IsPedInAnyVehicle(base, peer.ped)) {
             DetachPedAndReleaseVehicleUnlocked(base, peer, localVehicle, nowMs, true);
         }
-        if (peer.hold != live::Hold::None) return;
+        if (peer.hold != live::Hold::None && peer.hold != live::Hold::Place) return;
 
         auto isFirearm = [](uint32_t w) {
             return w != 0 && w != 0xA2719263U && w != 0x5595784FU;
@@ -3640,13 +3641,15 @@ private:
         scarlett::abi::Vec3 curFoot = scarlett::abi::GetEntityCoords(base, peer.ped, true);
         float err2d = std::hypot(peer.targetX - curFoot.x, peer.targetY - curFoot.y);
         const bool stalePkt = (peer.lastPacketMs != 0 && scarlett::abi::ElapsedMs(nowMs, peer.lastPacketMs) >= 350ULL);
-        float speed2d = stalePkt ? 0.0f : std::hypot(peer.packetVelX, peer.packetVelY);
+        // On top of a vehicle it aims where it stands: the vehicle takes it.
+        const bool carried = peer.hold == live::Hold::Place;
+        float speed2d = stalePkt || carried ? 0.0f : std::hypot(peer.packetVelX, peer.packetVelY);
         float aimShift = std::hypot(aimPt.x - peer.lastAimX, std::hypot(aimPt.y - peer.lastAimY, aimPt.z - peer.lastAimZ));
         // How much it turns is what is seen: a metre is a lot beside the player and nothing at the end of the street.
         const float aimAway = (std::max)(1.0f, std::hypot(aimPt.x - curFoot.x, std::hypot(aimPt.y - curFoot.y, aimPt.z - curFoot.z)));
         const float aimTurn = aimShift / aimAway;
         // It aims from where its player is, not from where it was when they began to aim.
-        const bool aimApart = fullSync && speed2d < 0.25f && err2d > (peer.footTaskMode == FootTaskMode::AimMove ? 0.35f : 0.9f);
+        const bool aimApart = fullSync && !carried && speed2d < 0.25f && err2d > (peer.footTaskMode == FootTaskMode::AimMove ? 0.35f : 0.9f);
         if (!aimApart || !holdAim) peer.aimBack.Reset();
         const bool aimBack = aimApart && (!holdAim || !peer.aimBack.GaveUp(nowMs, err2d, peer.targetX, peer.targetY));
 

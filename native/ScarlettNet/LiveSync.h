@@ -4,7 +4,10 @@
 #pragma once
 
 #include "EntitySync.h"
+#include "LiveDents.h"
 #include "LiveGuard.h"
+#include "LiveMarks.h"
+#include "LivePushed.h"
 #include "LiveWorld.h"
 
 #include <atomic>
@@ -72,7 +75,17 @@ public:
         for (const PeerView& p : peers) {
             BodyActor& a = actors_[p.id];
             const NativeHandle target = a.Act().strike != 0 ? Whom(f, a.Act()) : NativeHandle{};
-            const Hold hold = a.Step(f.base, f.now, p, target, f.pos);
+            const bool heard = p.ped.IsValid() && a.Heard(f.now);
+            Look& look = looks_[p.id];
+            const bool rides = heard && look.rider.Carry(f.base, f.now, p, a.Act(), a.Act().ride != 0 ? Here(a.Act().ride) : NativeHandle{});
+            PeerView still = p;
+            if (rides) still.vx = still.vy = still.vz = 0;  // it does not walk: the vehicle goes
+            Hold hold = a.Step(f.base, f.now, still, target, f.pos, Has(kPartBlows));
+            if (rides && hold == Hold::None) hold = Hold::Place;
+            if (heard && p.alive) {
+                if (Has(kPartMarks)) look.marks.Show(f.base, f.now, p, a.Act());
+                if (Has(kPartRooms)) look.marks.Enter(f.base, f.now, p, a.Act());
+            }
             if (hold != Hold::None) out.holds.emplace_back(p.id, hold);
             // A copy that shoots with a launcher or throws makes a real projectile. The good one belongs to its player.
             const NativeHandle own = p.ped.IsValid() ? game::GetProjectileOfPed(f.base, p.ped) : NativeHandle{};
@@ -87,6 +100,8 @@ public:
         people.push_back(me);
         Fights(f, npcs, people);
         Cars(f, cars);
+        if (Has(kPartDents)) Bodies(f, cars);
+        if (Has(kPartObjects)) Objects(f);
         World(f, cars, out);
         Pursuit(f);
         guard_.Settle(f.base, f.ped);
@@ -127,7 +142,12 @@ public:
 private:
     struct In { uint8_t tag = 0; Bytes payload; };
 
-    struct Stats { uint32_t acts = 0, actsIn = 0, npcs = 0, npcsIn = 0, hits = 0, hitsIn = 0, cars = 0, carsIn = 0, blasts = 0, blastsIn = 0, thrown = 0, thrownIn = 0, broken = 0, brokenIn = 0, removed = 0; };
+    struct Stats { uint32_t acts = 0, actsIn = 0, npcs = 0, npcsIn = 0, hits = 0, hitsIn = 0, cars = 0, carsIn = 0, blasts = 0, blastsIn = 0, thrown = 0, thrownIn = 0, broken = 0, brokenIn = 0, removed = 0, pushed = 0, pushedIn = 0; };
+
+    /// What is seen on a copy besides its movements.
+    struct Look { Marks marks; Rider rider; };
+
+    bool Has(uint32_t part) const { return (off_ & part) == 0; }
 
     void Push(uint8_t tag, Bytes payload) {
         std::lock_guard<std::mutex> lock(netMu_);
@@ -145,6 +165,7 @@ private:
 
     void Reset(uintptr_t base) {
         entities_.SetPursuit(false);
+        entities_.SetLiveParts(0);
         entities_.SetAttackers({});
         entities_.TakeHurt();
         if (base != 0) {
@@ -152,11 +173,16 @@ private:
                 const auto it = actors_.find(p.id);
                 if (it != actors_.end() && p.ped.IsValid() && abi::DoesEntityExist(base, p.ped)) it->second.LetGo(base, lastMs_, p);
             }
+            for (auto& kv : looks_) { kv.second.marks.LetGo(base); kv.second.rider.LetGo(base); }
             fights_.LetGo(base);
             cars_.LetGo(base);
         }
         actors_.clear();
+        looks_.clear();
         peers_.clear();
+        dents_.Clear();
+        pushed_.Clear();
+        standing_ = Rider{};
         fights_.Clear();
         cars_.Clear();
         wrecks_.Clear();
@@ -202,6 +228,8 @@ private:
                 }
                 case Tag::NpcHit: { NpcHit h; if (Decode(m.payload, h)) { ++stats_.hitsIn; hits_.push_back(h); } break; }
                 case Tag::VehicleAct: { VehicleAct a; if (Decode(m.payload, a)) { ++stats_.carsIn; cars_.Tell(a, f.now); } break; }
+                case Tag::VehicleShape: { ShapePart p; if (Decode(m.payload, p)) dents_.Tell(p, f.now); break; }
+                case Tag::ObjectMove: { ObjectMove o; if (Decode(m.payload, o)) { ++stats_.pushedIn; pushed_.Tell(o, f.now); } break; }
                 default: break;
             }
         }
@@ -213,8 +241,12 @@ private:
         const bool on = h.on && h.version == kVersion;
         if (On()) Reset(f.base);
         on_.store(on, std::memory_order_release);
-        Log(on ? "full synchronization on" : "full synchronization off");
+        off_ = h.off;
+        char without[40]{};
+        if (on && off_ != 0) std::snprintf(without, sizeof(without), ", without parts 0x%X", off_);
+        Log(std::string(on ? "full synchronization on" : "full synchronization off") + without);
         if (!on) return;
+        entities_.SetLiveParts(~off_);
         entities_.SetAttackers([this](const std::string& id) { return CopyOf(id); });
         Hello answer;
         answer.on = true;
@@ -250,6 +282,11 @@ private:
         for (const auto& k : known_)
             if (k.kind == ent::Kind::Vehicle && k.handle.IsValid() && abi::DoesEntityExist(f.base, k.handle)) out.push_back(CarView{k.netId, k.handle, k.mine, k.mine && k.handle == f.vehicle});
         return out;
+    }
+
+    NativeHandle Here(uint32_t netId) const {
+        for (const auto& k : known_) if (k.netId == netId) return k.handle;
+        return NativeHandle{};
     }
 
     NativeHandle Whom(const Frame& f, const PlayerAct& a) const {
@@ -343,6 +380,13 @@ private:
             }
             if (abi::IsPedActiveInScenario(b, me, false)) r.scenario = abi::GetPedScenarioType(b, me);
         }
+        if (Has(kPartMarks)) Marks::Read(b, me, r);
+        r.indoors = Has(kPartRooms) && !r.seated && game::GetInteriorFromEntity(b, me) != 0;
+        if (Has(kPartRiding)) {
+            std::vector<std::pair<uint32_t, NativeHandle>> cars;
+            for (const auto& k : known_) if (k.kind == ent::Kind::Vehicle && k.handle.IsValid()) cars.emplace_back(k.netId, k.handle);
+            standing_.Read(b, f.now, me, cars, r);
+        }
         const bool company = std::any_of(peers.begin(), peers.end(), [&](const PeerView& p) { return std::hypot(p.x - r.x, p.y - r.y) < 60.0; });
         abi::Vec3 at{};
         r.looks = (r.driveBy || company) && Direction(b, at);
@@ -401,6 +445,23 @@ private:
         entities_.KeepLights(lit, 600);
     }
 
+    void Bodies(const Frame& f, const std::vector<CarView>& cars) {
+        std::vector<ShapePart> parts;
+        dents_.Sample(f.base, f.now, f.pos, cars, parts);
+        for (const ShapePart& p : parts) Send(Tag::VehicleShape, p, true);
+        std::vector<uint32_t> repaired;
+        dents_.Play(f.base, f.now, f.pos, cars, repaired);
+        for (uint32_t id : repaired) cars_.Again(id);
+        entities_.Redo(repaired);
+    }
+
+    void Objects(const Frame& f) {
+        std::vector<ObjectMove> moves;
+        pushed_.Sample(f.base, f.now, f.pos, f.vehicle.IsValid(), moves);
+        for (const ObjectMove& m : moves) { Send(Tag::ObjectMove, m, m.rest); ++stats_.pushed; }
+        pushed_.Play(f.base, f.now, f.pos);
+    }
+
     /// Somebody blew it up in another game: the hits left nothing of it, so it explodes here, and from here for everybody.
     void Ruin(const Frame& f, const CarView& c) {
         if (abi::IsEntityDead(f.base, c.vehicle) || carhealth::Engine(f.base, c.vehicle) > 1.0f || carhealth::Body(f.base, c.vehicle) > 1.0f) return;
@@ -454,6 +515,10 @@ private:
             peers_.size(), stats_.acts, stats_.actsIn, npcs, fights_.Fighting(), fights_.Playing(), stats_.npcs, stats_.npcsIn, stats_.hits, stats_.hitsIn,
             cars, stats_.cars, stats_.carsIn, stats_.blasts, stats_.blastsIn, stats_.thrown, stats_.thrownIn, stats_.broken, stats_.brokenIn, guard_.undone, shelter_.undone, stats_.removed);
         Log(t);
+        const Dents::Stats& d = dents_.Numbers();
+        if (d.told + d.heard + d.failed + stats_.pushed + stats_.pushedIn == 0) return;
+        std::snprintf(t, sizeof(t), "dents told=%u/%u bent=%u repaired=%u failed=%u pushed=%u/%u", d.told, d.heard, d.bent, d.repaired, d.failed, stats_.pushed, stats_.pushedIn);
+        Log(t);
     }
 
     static constexpr int32_t kCoverTask = 413;
@@ -467,6 +532,11 @@ private:
     std::vector<PeerView> peers_;
     std::vector<ent::EntitySync::Known> known_;
     std::map<std::string, BodyActor> actors_;
+    std::map<std::string, Look> looks_;
+    Rider standing_;                       // this player
+    Dents dents_;
+    PushedThings pushed_;
+    uint32_t off_ = 0;                     // parts that the server switched off
     ActTracker tracker_;
     CrouchWatch crouch_;
     Guard guard_;

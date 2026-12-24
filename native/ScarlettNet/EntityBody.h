@@ -58,6 +58,8 @@ struct Body {
     ULONGLONG holdDamageUntilMs = 0;
     float probeEngine = 1000.0f, probeBody = 1000.0f;
     uint8_t probeTyres = 0;
+    uint8_t probeGlass = 0;       // windows that are gone
+    ULONGLONG glassMs = 0, impactMs = 0;
     uint32_t attachedTo = 0;
     // Pedestrians
     int32_t probeHealth = 200;

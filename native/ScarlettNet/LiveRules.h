@@ -27,7 +27,14 @@ struct RawAct {
     std::string targetPlayer;
     bool looks = false;
     double aimX = 0, aimY = 0, aimZ = 0;
+    bool burning = false, bloody = false, torch = false, indoors = false;
+    uint8_t wet = 0;
+    uint32_t ride = 0;
+    double rideX = 0, rideY = 0, rideZ = 0, rideTurn = 0;
 };
+
+/// What the body is doing. The other flags say how it is, and may last for minutes.
+constexpr uint16_t kActDoing = kActCrouch | kActReload | kActDriveBy | kActStrike | kActHorn | kActFiring;
 
 /// Turns what the game says in each frame into what the others need to know, and decides when to tell it.
 class ActTracker {
@@ -84,15 +91,23 @@ public:
         if (r.strike != 0) flags |= kActStrike;
         if (r.horn && r.seated) flags |= kActHorn;
         if (r.firing) flags |= kActFiring;
+        if (r.burning) flags |= kActBurning;
+        if (r.bloody) flags |= kActBloody;
+        if (r.torch) flags |= kActTorch;
+        if (r.indoors) flags |= kActIndoors;
         // A target only matters during a blow.
         const std::string target = r.strike != 0 ? r.targetPlayer : std::string();
         const uint32_t net = r.strike != 0 ? r.targetNet : 0u;
         const uint32_t scenario = r.seated || r.dead ? 0u : r.scenario;
-        if (flags != act_.flags || target != act_.targetPlayer || net != act_.targetNet || scenario != act_.scenario) changed_ = true;
+        if (flags != act_.flags || target != act_.targetPlayer || net != act_.targetNet || scenario != act_.scenario || r.ride != act_.ride) changed_ = true;
         act_.flags = flags;
         act_.targetPlayer = target;
         act_.targetNet = net;
         act_.scenario = scenario;
+        act_.wet = r.wet;
+        act_.ride = r.ride;
+        act_.rideX = r.rideX; act_.rideY = r.rideY; act_.rideZ = r.rideZ; act_.rideTurn = r.rideTurn;
+        slid_ = r.ride != 0 && (std::hypot(std::hypot(r.rideX - onX_, r.rideY - onY_), r.rideZ - onZ_) > 0.1 || std::fabs(std::remainder(r.rideTurn - onTurn_, 6.283185307179586)) > 0.15);
         if (r.looks) {
             const double d = std::sqrt((r.aimX - toldX_) * (r.aimX - toldX_) + (r.aimY - toldY_) * (r.aimY - toldY_) + (r.aimZ - toldZ_) * (r.aimZ - toldZ_));
             act_.aimX = r.aimX; act_.aimY = r.aimY; act_.aimZ = r.aimZ;
@@ -104,15 +119,16 @@ public:
     bool Due(uint64_t now) {
         if (changed_) { changed_ = false; repeats_ = 0; sentMs_ = 0; }
         static constexpr uint64_t kGaps[] = {0, 50, 100};
-        const bool busy = act_.move != Move::Normal || act_.flags != 0;
+        const bool busy = act_.move != Move::Normal || (act_.flags & kActDoing) != 0 || act_.ride != 0;
         const uint64_t gap = repeats_ < 3 ? kGaps[repeats_] : busy ? 300 : 1000;
         const uint64_t since = now - sentMs_;
         const bool look = turned_ && since >= ((act_.flags & kActDriveBy) != 0 ? 100u : 250u);
-        if (sentMs_ != 0 && since < gap && !look) return false;
+        if (sentMs_ != 0 && since < gap && !look && !(slid_ && since >= 100)) return false;
         if (repeats_ < 3) ++repeats_;
         sentMs_ = now;
         toldX_ = act_.aimX; toldY_ = act_.aimY; toldZ_ = act_.aimZ;
-        turned_ = false;
+        turned_ = slid_ = false;
+        onX_ = act_.rideX; onY_ = act_.rideY; onZ_ = act_.rideZ; onTurn_ = act_.rideTurn;
         act_.seq = act_.seq == 0 ? FirstSeq(now) : act_.seq + 1;
         if (act_.seq == 0) act_.seq = 1;
         return true;
@@ -140,11 +156,12 @@ private:
     }
 
     PlayerAct act_;
-    bool seen_ = false, leaping_ = false, reloading_ = false, changed_ = true, turned_ = false;
+    bool seen_ = false, leaping_ = false, reloading_ = false, changed_ = true, turned_ = false, slid_ = false;
     uint32_t strike_ = 0;
     int repeats_ = 0;
     uint64_t sentMs_ = 0, calmUntil_ = 0, jumpUntil_ = 0, nextJump_ = 0, airSince_ = 0;
     double x_ = 0, y_ = 0, z_ = 0, toldX_ = 0, toldY_ = 0, toldZ_ = 0;
+    double onX_ = 0, onY_ = 0, onZ_ = 0, onTurn_ = 0;
 };
 
 /// The head comes down when somebody crouches. How high it is standing is measured in each character while it walks.

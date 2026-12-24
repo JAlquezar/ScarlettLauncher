@@ -35,10 +35,16 @@ static void Wire() {
     Hello h;
     h.on = true;
     h.generation = 7;
+    h.off = kPartDents | kPartBlows;
     PlayerAct a;
     a.player = "p1"; a.seq = 9; a.move = Move::Climb; a.flags = kActReload | kActHorn; a.jumps = 1; a.climbs = 2; a.reloads = 3; a.strikes = 255;
     a.x = 1.5; a.y = -2.25; a.z = 30; a.heading = 3.14159265358979323846; a.strike = 0xAABBCCDDu; a.targetPlayer = "p2"; a.targetNet = 0xE0000001u; a.scenario = 5;
     a.aimX = 10; a.aimY = 20; a.aimZ = -1;
+    a.wet = 200; a.ride = 0xE0000003u; a.rideX = 0.5; a.rideY = -1.25; a.rideZ = 1; a.rideTurn = 3.14159265358979323846 / 2;
+    Shape bent;
+    bent.points = {{10, -10, 300}}; bent.groups = {1}; bent.loose = {0x11223344u};
+    ObjectMove o;
+    o.player = "p1"; o.seq = 6; o.rest = true; o.model = 0x1122334455667788ull; o.homeX = 1; o.homeY = 2; o.homeZ = 3; o.x = 1.5; o.y = 2.5; o.z = 3.5; o.pitch = 10; o.roll = -20; o.yaw = 90;
     WorldEvent e;
     e.player = "p1"; e.id = 3; e.kind = Event::Thrown; e.what = 200; e.model = 0x1122334455667788ull; e.x = 1; e.y = 2; e.z = 3; e.vx = 1.5; e.vy = -1.5; e.vz = 0.25;
     NpcAct n;
@@ -47,7 +53,7 @@ static void Wire() {
     k.netId = 0xE0000002u; k.victim = "p2"; k.weapon = 50; k.amount = 25;
     VehicleAct v;
     v.netId = 0xE0000003u; v.seq = 8; v.flags = kCarLeft | kCarWreck; v.doors[0] = 255; v.doors[5] = 128; v.windows = 0x0801; v.dirt = 12; v.tank = 200;
-    const std::pair<const char*, std::string> made[] = {{"hello", Hex(Encode(h))}, {"player", Hex(Encode(a))}, {"event", Hex(Encode(e))}, {"npc", Hex(Encode(n))}, {"hit", Hex(Encode(k))}, {"car", Hex(Encode(v))}};
+    const std::pair<const char*, std::string> made[] = {{"hello", Hex(Encode(h))}, {"player", Hex(Encode(a))}, {"event", Hex(Encode(e))}, {"npc", Hex(Encode(n))}, {"hit", Hex(Encode(k))}, {"car", Hex(Encode(v))}, {"shape", Hex(Encode(Split(0xE0000003u, 9, bent).at(0)))}, {"object", Hex(Encode(o))}};
     static const char* const kShared[] = {
 #include "live_vectors.inc"
     };
@@ -62,6 +68,11 @@ static void Wire() {
     Check(Decode(Encode(a), back) && back.targetPlayer == "p2" && back.strikes == 255 && back.move == Move::Climb && std::fabs(back.y + 2.25) < 0.001 && back.scenario == 5, "wire: a player comes back equal");
     Check(Decode(Encode(e), eb) && eb.model == e.model && std::fabs(eb.vy + 1.5) < 0.01, "wire: an event comes back equal");
     Check(Decode(Encode(v), vb) && vb.doors[5] == 128 && vb.windows == 0x0801 && vb.tank == 200, "wire: a vehicle comes back equal");
+    ObjectMove ob;
+    Shape sb;
+    Check(Decode(Encode(o), ob) && ob.rest && ob.model == o.model && std::fabs(ob.roll + 20) < 0.01 && std::fabs(ob.z - 3.5) < 0.001, "wire: an object comes back equal");
+    Check(back.wet == 200 && back.ride == a.ride && std::fabs(back.rideY + 1.25) < 0.01 && std::fabs(back.rideTurn - a.rideTurn) < 0.001, "wire: and where it stands");
+    Check(Decode(Encode(bent), sb) && Shape::Apart(bent, sb) == 0 && sb.Lost(0x11223344u), "wire: a shape comes back equal");
     Bytes shorter = Encode(a);
     shorter.pop_back();
     Bytes strange = Encode(e);
@@ -320,19 +331,26 @@ static void Fight() {
     p.Run(0.5);
     p.a.Me().blow = 0;
     p.Run(1);
-    Check(p.b.Orders("TaskCombatPed") == 1 && p.b.Copy().nextBlow == 0xABCD, "a blow: the copy gives the same one");
+    Check(p.b.Orders("TaskPutPedIntoMelee") == 1 && p.b.Copy().nextBlow == 0xABCD, "a blow: the copy gives the same one");
     bool right = false;
-    for (const auto& o : p.b.world.orders) if (o.name == "TaskCombatPed") right = o.cells[2] == p.b.world.player;
+    for (const auto& o : p.b.world.orders) if (o.name == "TaskPutPedIntoMelee") right = o.cells[0] == p.b.world.player;
     Check(right, "and to the same person");
     Check(p.b.last.holds.empty(), "it does not go on fighting by itself");
     p.b.world.outOfReach = true;
-    const int stops = p.b.Orders("ClearPedTasks");
+    const int stops = p.b.Orders("ClearPedTasks"), puts = p.b.Orders("TaskPutPedIntoMelee");
     p.a.Me().blow = 0xABCE;
     p.Run(0.3);
     p.a.Me().blow = 0;
     p.Run(1.5);
-    Check(p.b.Orders("TaskCombatPed") == 2 && p.b.Orders("ClearPedTasks") == stops + 1 && p.b.last.holds.empty(), "nor when the blow could not begin");
+    Check(p.b.Orders("TaskPutPedIntoMelee") > puts + 2 && p.b.Orders("ClearPedTasks") == stops + 1 && p.b.last.holds.empty(), "nor when the blow could not begin");
     p.b.world.outOfReach = false;
+    p.a.Me().says.erase("GetMeleeTargetForPed");
+    const int before = p.b.Orders("TaskPutPedIntoMelee");
+    p.a.Me().blow = 0xABCF;
+    p.Run(0.3);
+    p.a.Me().blow = 0;
+    p.Run(1);
+    Check(p.b.Orders("TaskPutPedIntoMelee") == before + 1 && p.b.Copy().nextBlow == 0xABCF, "a blow in the air is seen too");
 
     // The bullets of the copy are real in the game too.
     p.b.Me().health = 150;
@@ -642,6 +660,119 @@ static void VehicleState() {
     Check(other.Get(late)->dead && other.blasts.size() == blasts, "whoever arrives later finds the wreck, without an explosion");
 }
 
+/// Water, blood, fire, torch, a building and the back of a truck.
+static void Marked() {
+    Pair p;
+    p.Offer();
+    p.Run(1);
+    abi::Ent& real = p.a.Me();
+    const uint64_t gun = p.a.world.Add(false, 5, 0, 0, 0), seen = p.b.world.Add(false, 5, 0, 0, 0);
+    p.a.world.Get(gun)->object = p.b.world.Get(seen)->object = true;
+    real.says["GetWeaponObjectFromPed"] = gun;
+    p.b.Copy().says["GetWeaponObjectFromPed"] = seen;
+    p.a.world.Get(gun)->says["IsWeaponFlashlightOn"] = 1;
+    real.says["GetPedWetness"] = abi::World::Bits(0.8f);
+    real.says["IsPedBloody"] = 1;
+    real.says["IsEntityOnFire"] = 1;
+    p.Run(2);
+    std::map<std::string, uint64_t>& says = p.b.Copy().says;
+    Check(std::fabs(abi::World::Num(says["GetPedWetness"]) - 0.8f) < 0.02f && says["IsPedBloody"] == 1 && says["IsEntityOnFire"] == 1, "wet, with blood and on fire, like its player");
+    Check(p.b.world.Get(seen)->says["IsWeaponFlashlightOn"] == 1, "with the torch on");
+    Check(p.b.Orders("SetPedWetness") == 1 && p.b.Orders("ApplyPedDamagePack") == 1 && p.b.Orders("StartEntityFire") == 1, "each thing once");
+    real.says["GetPedWetness"] = 0;
+    real.says["IsPedBloody"] = real.says["IsEntityOnFire"] = 0;
+    p.a.world.Get(gun)->says["IsWeaponFlashlightOn"] = 0;
+    p.Run(5);
+    Check(says["GetPedWetness"] == 0 && says["IsPedBloody"] == 0 && says["IsEntityOnFire"] == 0 && p.b.world.Get(seen)->says["IsWeaponFlashlightOn"] == 0, "and clean again");
+
+    says["IsEntityOnFire"] = 1;
+    p.Run(1);
+    const bool still = says["IsEntityOnFire"] == 1;
+    p.Run(1.5);
+    Check(still && says["IsEntityOnFire"] == 0, "flames that only reached the copy go out");
+
+    p.b.world.roomFrom = -5;
+    real.says["GetInteriorFromEntity"] = 4;     // each game has its own numbers
+    p.Run(2.5);
+    Check(says["GetInteriorFromEntity"] == 9 && p.b.Orders("ForceRoomForEntity") == 1, "inside a building it belongs to the building");
+    real.says["GetInteriorFromEntity"] = 0;
+    p.Run(2.5);
+    Check(says["GetInteriorFromEntity"] == 0 && p.b.Orders("ClearRoomForEntity") == 1, "and outside to the street");
+}
+
+static void Switches() {
+    Pair p;
+    Hello h;
+    h.on = true;
+    h.generation = 3;
+    h.off = kPartMarks | kPartRooms | kPartBlows;
+    for (Side* s : {&p.a, &p.b}) s->live.OnMessage(static_cast<uint8_t>(Tag::Hello), Encode(h));
+    p.a.Me().says["GetPedWetness"] = abi::World::Bits(0.8f);
+    p.a.Me().says["GetInteriorFromEntity"] = 4;
+    p.Run(1);
+    p.a.Me().blow = 0xABCD;
+    p.Run(1);
+    Check(p.b.Orders("SetPedWetness") == 0 && p.b.Orders("ForceRoomForEntity") == 0 && p.b.Orders("TaskPutPedIntoMelee") == 0, "a part that the server switched off does nothing");
+    Hello old;
+    old.version = 1;
+    old.on = true;
+    for (Side* s : {&p.a, &p.b}) s->live.OnMessage(static_cast<uint8_t>(Tag::Hello), Encode(old));
+    p.Run(0.2);
+    Check(!p.a.live.On(), "a server that speaks another version is not answered");
+}
+
+/// The rules of who stands where, without the registry.
+static void Riding() {
+    abi::World mine(1), other(2);
+    const uintptr_t ma = reinterpret_cast<uintptr_t>(&mine), ot = reinterpret_cast<uintptr_t>(&other);
+    const uint64_t truck = mine.Add(true, abi::kFakeCars[0], 50, 0, 1.0), copy = other.Add(true, abi::kFakeCars[0], 50, 0, 1.0), body = other.Add(false, abi::kFakePeds[0], 50, 0, 0);
+    abi::Ent& me = *mine.Get(mine.player);
+    Rider out, in;
+    ActTracker tracker;
+    PeerView p;
+    p.id = "A"; p.ped = H(body); p.alive = true;
+    uint64_t now = 1000;
+    bool carried = false;
+    int sent = 0;
+    const auto run = [&](double seconds, NativeHandle car) {
+        for (double t = 0; t < seconds; t += 0.016) {
+            now += 16;
+            abi::Ent& under = *mine.Get(truck);
+            under.x += 0.2f;
+            if (me.on != 0) { me.x = under.x; me.y = under.y - 1; me.z = 1; }
+            RawAct r;
+            r.x = me.x; r.y = me.y; r.z = me.z; r.heading = me.yaw;
+            out.Read(ma, now, H(mine.player), {{0xE0000001u, H(truck)}}, r);
+            tracker.Update(r, now);
+            sent += tracker.Due(now) ? 1 : 0;
+            other.Step(0.016);
+            carried = in.Carry(ot, now, p, tracker.Now(), car);
+        }
+    };
+    me.x = 50; me.y = -1;
+    run(1, H(copy));
+    Check(!carried && tracker.Now().ride == 0, "beside a truck nobody goes on it");
+    me.on = truck;
+    run(0.2, H(copy));
+    Check(!carried, "a moment on it is not enough");
+    run(1, H(copy));
+    abi::Ent& b = *other.Get(body);
+    const abi::Ent& c = *other.Get(copy);
+    Check(carried && b.on == copy && std::fabs(std::hypot(b.x - c.x, b.y - c.y) - 1.0f) < 0.05f && std::fabs(b.z - 1) < 0.05f, "on the back of the truck, the copy is on the copy of the truck");
+    Check(other.Count("AttachEntityToEntity", body) == 1, "it is put there once");
+    b.on = 0;
+    run(1, H(copy));
+    Check(b.on == copy, "and again if something took it away");
+    sent = 0;
+    run(1, {});
+    Check(!carried && other.Count("DetachEntity", body) == 1, "without that truck it goes back to the usual way");
+    Check(sent < 8, "somebody who does not move on it costs little");
+    run(1, H(copy));
+    me.on = 0;
+    run(0.2, H(copy));
+    Check(!carried && b.on == 0, "when its player gets off, so does it");
+}
+
 int main() {
     Wire();
     Off();
@@ -653,6 +784,9 @@ int main() {
     Objects();
     Characters();
     VehicleState();
+    Marked();
+    Switches();
+    Riding();
     std::printf(g_failed == 0 ? "selfcheck_live: OK\n" : "selfcheck_live: %d FAILED\n", g_failed);
     return g_failed == 0 ? 0 : 1;
 }

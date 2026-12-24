@@ -9,17 +9,21 @@ namespace scarlett::live {
 
 using ent::Bytes;
 
-enum class Tag : uint8_t { Hello = 0x23, PlayerAct = 0x24, WorldEvent = 0x25, NpcAct = 0x26, NpcHit = 0x27, VehicleAct = 0x28 };
-inline bool IsLiveTag(uint8_t tag) { return tag >= 0x23 && tag <= 0x28; }
-constexpr uint8_t kVersion = 1;
+enum class Tag : uint8_t { Hello = 0x23, PlayerAct = 0x24, WorldEvent = 0x25, NpcAct = 0x26, NpcHit = 0x27, VehicleAct = 0x28, VehicleShape = 0x29, ObjectMove = 0x2A };
+inline bool IsLiveTag(uint8_t tag) { return tag >= 0x23 && tag <= 0x2A; }
+constexpr uint8_t kVersion = 2;
+
+/// Parts that the server can switch off one by one.
+constexpr uint32_t kPartDents = 1, kPartBlows = 2, kPartObjects = 4, kPartRiding = 8, kPartMarks = 16, kPartRooms = 32, kPartCrashes = 64, kPartGlass = 128;
 
 /// Offer of the server, and the answer of the client. Without the answer nothing else is sent.
-struct Hello { uint8_t version = kVersion; bool on = false; uint32_t generation = 0; };
+struct Hello { uint8_t version = kVersion; bool on = false; uint32_t generation = 0, off = 0; };
 
 /// What the body does. Only one at a time, and it decides who moves the copy.
 enum class Move : uint8_t { Normal = 0, Jump = 1, Climb = 2, Ladder = 3, Fall = 4, Ragdoll = 5, Swim = 6, Dive = 7, FreeFall = 8, Parachute = 9, Cover = 10, Last = 10 };
 
-constexpr uint16_t kActCrouch = 1, kActReload = 2, kActDriveBy = 4, kActStrike = 8, kActHorn = 16, kActFiring = 32;
+constexpr uint16_t kActCrouch = 1, kActReload = 2, kActDriveBy = 4, kActStrike = 8, kActHorn = 16, kActFiring = 32, kActBurning = 64, kActBloody = 128,
+                   kActTorch = 256, kActIndoors = 512;
 
 struct PlayerAct {
     std::string player;                // written by the server
@@ -33,6 +37,9 @@ struct PlayerAct {
     uint32_t targetNet = 0;
     uint32_t scenario = 0;
     double aimX = 0, aimY = 0, aimZ = 0;                      // where it looks, or shoots from a vehicle
+    uint8_t wet = 0;
+    uint32_t ride = 0;                                        // vehicle it stands on, and where on it
+    double rideX = 0, rideY = 0, rideZ = 0, rideTurn = 0;
 };
 
 enum class Event : uint8_t { Blast = 1, Thrown = 2, ObjectBroken = 3, Last = 3 };
@@ -63,7 +70,7 @@ struct NpcAct {
 struct NpcHit { uint32_t netId = 0; std::string victim; uint32_t weapon = 0; uint16_t amount = 0; };
 
 constexpr uint32_t kCarLeft = 1, kCarRight = 2, kCarLights = 4, kCarHighBeam = 8, kCarSirenAudio = 32, kCarRoofDown = 64,
-                   kCarFire = 128, kCarWreck = 256;
+                   kCarFire = 128, kCarWreck = 256, kCarAlarm = 512;
 constexpr int kDoors = 6, kWindows = 12;
 
 struct VehicleAct {
@@ -71,6 +78,16 @@ struct VehicleAct {
     uint8_t doors[kDoors]{};           // how open, 0 to 255
     uint16_t windows = 0;              // one bit for each one that is gone
     uint8_t dirt = 0, tank = 255;
+};
+
+/// An object of the map that somebody pushed. Its model and its first place say which one it is.
+struct ObjectMove {
+    std::string player;                // written by the server
+    uint32_t seq = 0;
+    bool rest = false;                 // it does not move any more
+    uint64_t model = 0;
+    double homeX = 0, homeY = 0, homeZ = 0, x = 0, y = 0, z = 0;
+    double pitch = 0, roll = 0, yaw = 0;  // degrees
 };
 
 namespace detail {
@@ -82,7 +99,7 @@ inline void Place(Reader& r, double& x, double& y, double& z) { x = r.I32() * 0.
 
 inline Bytes Encode(const Hello& m) {
     detail::Writer w;
-    w.U8(m.version); w.U8(m.on ? 1 : 0); w.U32(m.generation);
+    w.U8(m.version); w.U8(m.on ? 1 : 0); w.U32(m.generation); w.U32(m.off);
     return std::move(w.b);
 }
 inline Bytes Encode(const PlayerAct& m) {
@@ -92,6 +109,8 @@ inline Bytes Encode(const PlayerAct& m) {
     detail::Place(w, m.x, m.y, m.z); w.Heading(m.heading);
     w.U32(m.strike); w.Peer(m.targetPlayer); w.U32(m.targetNet); w.U32(m.scenario);
     detail::Place(w, m.aimX, m.aimY, m.aimZ);
+    w.U8(m.wet); w.U32(m.ride);
+    if (m.ride != 0) { w.Centi(m.rideX); w.Centi(m.rideY); w.Centi(m.rideZ); w.Heading(m.rideTurn); }
     return std::move(w.b);
 }
 inline Bytes Encode(const WorldEvent& m) {
@@ -120,10 +139,19 @@ inline Bytes Encode(const VehicleAct& m) {
     w.U16(m.windows); w.U8(m.dirt); w.U8(m.tank);
     return std::move(w.b);
 }
+inline Bytes Encode(const ObjectMove& m) {
+    detail::Writer w;
+    w.Peer(m.player); w.U32(m.seq); w.U8(m.rest ? 1 : 0); w.U64(m.model);
+    detail::Place(w, m.homeX, m.homeY, m.homeZ);
+    detail::Place(w, m.x, m.y, m.z);
+    w.Centi(m.pitch); w.Centi(m.roll); w.Centi(m.yaw);
+    return std::move(w.b);
+}
 
 inline bool Decode(const Bytes& b, Hello& m) {
     detail::Reader r(b.data(), b.size());
     m.version = r.U8(); m.on = r.U8() == 1; m.generation = r.U32();
+    if (m.version >= 2) m.off = r.U32();
     return r.Ok() && m.version != 0;
 }
 inline bool Decode(const Bytes& b, PlayerAct& m) {
@@ -135,6 +163,8 @@ inline bool Decode(const Bytes& b, PlayerAct& m) {
     detail::Place(r, m.x, m.y, m.z); m.heading = r.U16() * (ent::detail::kTwoPi / 65536.0);
     m.strike = r.U32(); m.targetPlayer = r.Peer(); m.targetNet = r.U32(); m.scenario = r.U32();
     detail::Place(r, m.aimX, m.aimY, m.aimZ);
+    m.wet = r.U8(); m.ride = r.U32();
+    if (m.ride != 0) { m.rideX = r.I16() * 0.01; m.rideY = r.I16() * 0.01; m.rideZ = r.I16() * 0.01; m.rideTurn = r.U16() * (ent::detail::kTwoPi / 65536.0); }
     return r.Ok() && move <= static_cast<uint8_t>(Move::Last);
 }
 inline bool Decode(const Bytes& b, WorldEvent& m) {
@@ -164,6 +194,14 @@ inline bool Decode(const Bytes& b, VehicleAct& m) {
     for (uint8_t& d : m.doors) d = r.U8();
     m.windows = r.U16(); m.dirt = r.U8(); m.tank = r.U8();
     return r.Ok();
+}
+inline bool Decode(const Bytes& b, ObjectMove& m) {
+    detail::Reader r(b.data(), b.size());
+    m.player = r.Peer(); m.seq = r.U32(); m.rest = r.U8() == 1; m.model = r.U64();
+    detail::Place(r, m.homeX, m.homeY, m.homeZ);
+    detail::Place(r, m.x, m.y, m.z);
+    m.pitch = r.I16() * 0.01; m.roll = r.I16() * 0.01; m.yaw = r.I16() * 0.01;
+    return r.Ok() && m.model != 0;
 }
 
 }  // namespace scarlett::live

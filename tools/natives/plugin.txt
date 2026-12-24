@@ -30,6 +30,16 @@ GetIsTaskActive           | 0x3855BEAA4F89FCCE | e i                   | b
 IsWeaponAGun              | 0x114246A28FA41D68 | h                     | b
 IsWeaponThrowable         | 0xED257DEECF183E94 | h                     | b
 GetProjectileOfPed        | 0x45C31B9F8782A497 | e                     | e
+GetPedWetness             | 0x4C68AA237855126A | e                     | f
+IsPedBloody               | 0xE63EAC6E775AA9B4 | e                     | b
+IsPedOnVehicle            | 0x8671A054988DD514 | e b                   | b
+IsPedOnSpecificVehicle    | 0xA650C44D13A0991B | e e                   | b
+GetWeaponObjectFromPed    | 0x4BFA2EE339598764 | e                     | e
+IsWeaponFlashlightOn      | 0x0EDAF24C4F42011D | e                     | b
+IsEntityAttached          | 0x40A63F48119529C5 | e                     | b
+IsAttachedToEntity        | 0x6B68FAC1EAB5C3AD | e e                   | b
+GetOffsetFromEntity       | 0xD3651963B68394E5 | e v                   | v
+GetInteriorFromEntity     | 0xA89B909E4BE89767 | e                     | i
 
 [orders]
 TaskJump                  | 0xFB1F984EF51BF79E | e                     | 0
@@ -53,6 +63,16 @@ TaskCombatPed             | 0xF8453B7B0E991B7B | e e i i i i           | 0
 TaskShootWithWeapon       | 0xD675188DF7556A17 | e P                   | 0
 TaskDriveBy               | 0xD88C5E8ED0750F17 | e e e v f i b h       | 0
 SetIkTarget               | 0x903113263CD8863E | e i e i v i i i       | 0
+TaskPutPedIntoMelee       | 0x789001C6E3932EB5 | P                     | 0
+SetPedWetness             | 0x8F175D3406300A44 | e f                   | 0
+ClearPedWetness           | 0x255BC181638DF889 | e                     | 0
+ApplyPedDamagePack        | 0x7734F6C0B9206E78 | e h f f               | 0
+ClearPedBloodDamage       | 0x5A5BA7E8701DD98A | e                     | 0
+SetWeaponFlashlight       | 0xF293FF178DF6CD4B | e b                   | 0
+AttachEntityToEntity      | 0x54F86920946442C7 | e e i v r b b b b i   | 0
+DetachEntity              | 0x4071352C9B321629 | e b b                 | 0
+ForceRoomForEntity        | 0xB36896BA43D65676 | e i                   | 0
+ClearRoomForEntity        | 0x4035EC575E89D2A4 | e                     | 0
 
 [vehicle]
 PlayHorn                  | 0x73018455AC002583 | e i                   | 0
@@ -73,6 +93,12 @@ StartEntityFire           | 0x5BB297DD3B238BE7 | e f i i               | 0
 StopEntityFire            | 0x3BF3E1677C6F8AE2 | e b b                 | 0
 GetPetrolTankHealth       | 0x92AF6741E1A564CA | e                     | f
 SetPetrolTankHealth       | 0x1C4136B3954D6E71 | e f                   | 0
+IsVehicleAlarmActivated   | 0xBADBA0A62170658B | e                     | b
+SetVehicleAlarm           | 0xAF1B44ADE11A2AB3 | e b                   | 0
+StartVehicleAlarm         | 0x8CE5AE8F25EDCFF7 | e                     | 0
+TakeVehicleCondition      | 0x22F74E670A7452D6 | e                     | h
+PutVehicleCondition       | 0x14E5F2782BB15189 | e i b                 | b
+DropVehicleCondition      | 0x18E5C2204FFA7A1F | i                     | 0
 
 [world]
 AddExplosion              | 0x6256DACF8290A709 | v i f b b f           | 0
@@ -85,3 +111,6 @@ DamageObjectPart          | 0x406466F555530CC3 | e i                   | 0
 BreakWholeObject          | 0xBE5AA4907B9D41DC | e                     | 0
 IsEntityAnObject          | 0x5C8A0210F5D85AB9 | e                     | b
 DeleteObject              | 0x78DD3D9C6CE6EBD9 | P                     | 0
+GetInteriorAtCoords       | 0xA3B96F8F322C9361 | v                     | i
+IsValidInterior           | 0xA6086093FE83E4CE | i                     | b
+IsInteriorReady           | 0x2BA240376BEA9F2D | i                     | b

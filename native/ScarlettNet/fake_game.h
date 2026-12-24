@@ -4,6 +4,7 @@
 #pragma once
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
@@ -50,6 +51,10 @@ struct Ent {
     std::map<std::string, uint64_t> says;         // answers of the game about this entity
     std::map<std::string, double> until;          // yes until that moment
     float door[6]{};
+    std::vector<std::array<float, 3>> bent;       // points of its body, when something bent it
+    std::vector<uint32_t> loose;                  // parts that came off
+    uint64_t on = 0;                              // what it is attached to, or stands on
+    float onX = 0, onY = 0, onZ = 0;
 };
 
 class World {
@@ -79,6 +84,7 @@ public:
     float camX = 0, camY = 0, camZ = 1, camPitch = 0, camYaw = 0;
     int wantedLevel = 0;
     bool outOfReach = false;     // no blow begins
+    float roomFrom = 1e9f;       // to the right of it everything is inside a building
 
     int Count(const char* name, uint64_t ent) const {
         int n = 0;
@@ -120,6 +126,18 @@ public:
         if (n == "AddExplosion") { Note(name, 0, std::vector<uint64_t>(c, c + count)); Explode(static_cast<uint32_t>(c[2]), Num(c[0]), Num(c[0] >> 32), Num(c[1])); return; }
         if (n == "DeleteObject") { uint64_t h[2]; std::memcpy(h, reinterpret_cast<const void*>(c[0]), 16); Note(name, h[0]); Delete(h[0]); return; }
 
+        if (n == "GetInteriorAtCoords") { ret[0] = Num(c[0]) > roomFrom ? 9 : 0; return; }
+        if (n == "IsValidInterior" || n == "IsInteriorReady") { ret[0] = c[0] == 9 ? 1 : 0; return; }
+        if (n == "TaskPutPedIntoMelee") {
+            uint64_t who[4];
+            uint32_t move = 0;
+            std::memcpy(who, reinterpret_cast<const void*>(c[0]), sizeof(who));
+            std::memcpy(&move, reinterpret_cast<const char*>(c[0]) + 0x24, 4);
+            Note(name, who[0], {who[2], move});
+            if (Ent* p = Get(who[0])) { p->nextBlow = move; p->blowFrom = now + 0.03; }
+            return;
+        }
+
         const uint64_t id = count >= 2 && c[1] == 7 ? c[0] : 0;
         Ent* e = Get(id);
         if (e == nullptr) return;
@@ -127,7 +145,15 @@ public:
         if (yes != e->until.end() && now < yes->second) { ret[0] = 1; return; }
         const auto said = e->says.find(n);
         if (said != e->says.end()) { ret[0] = said->second; ret[1] = 7; return; }
-        if (n == "IsEntityInAir") { ret[0] = e->z > 0.05f ? 1 : 0; return; }
+        if (n == "IsPedOnVehicle") { ret[0] = e->on != 0 ? 1 : 0; return; }
+        if (n == "IsPedOnSpecificVehicle" || n == "IsAttachedToEntity") { ret[0] = e->on != 0 && e->on == c[2] ? 1 : 0; return; }
+        if (n == "GetOffsetFromEntity") {
+            const float dx = Num(c[2]) - e->x, dy = Num(c[2] >> 32) - e->y, s = std::sin(e->yaw), k = std::cos(e->yaw);
+            ret[0] = Bits(dx * k + dy * s) | Bits(-dx * s + dy * k) << 32;
+            ret[1] = Bits(Num(c[3]) - e->z);
+            return;
+        }
+        if (n == "IsEntityInAir") { ret[0] = e->on == 0 && e->z > 0.05f ? 1 : 0; return; }
         if (n == "GetEntityProofs") { ret[0] = static_cast<uint64_t>(e->proofs); return; }
         if (n == "HasObjectBeenBroken") { ret[0] = e->broken ? 1 : 0; return; }
         if (n == "GetVehicleDoorAngle") { ret[0] = Bits(e->door[c[2] % 6]); return; }
@@ -137,6 +163,17 @@ public:
 
         Note(name, id, std::vector<uint64_t>(c, c + count));
         if (n == "SetEntityProofs") e->proofs = static_cast<int>(c[2]);
+        else if (n == "AttachEntityToEntity") { e->on = c[2]; e->onX = Num(c[5]); e->onY = Num(c[5] >> 32); e->onZ = Num(c[6]); }
+        else if (n == "DetachEntity") e->on = 0;
+        else if (n == "SetPedWetness") e->says["GetPedWetness"] = c[2];
+        else if (n == "ClearPedWetness") e->says["GetPedWetness"] = 0;
+        else if (n == "ApplyPedDamagePack") e->says["IsPedBloody"] = 1;
+        else if (n == "ClearPedBloodDamage") e->says["IsPedBloody"] = 0;
+        else if (n == "SetWeaponFlashlight") e->says["IsWeaponFlashlightOn"] = c[2];
+        else if (n == "ForceRoomForEntity") e->says["GetInteriorFromEntity"] = c[2];
+        else if (n == "ClearRoomForEntity") e->says["GetInteriorFromEntity"] = 0;
+        else if (n == "SetVehicleAlarm" && c[2] == 0) e->says["IsVehicleAlarmActivated"] = 0;
+        else if (n == "StartVehicleAlarm") e->says["IsVehicleAlarmActivated"] = 1;
         else if (n == "SetVehicleDirt") e->says["GetVehicleDirt"] = c[2];
         else if (n == "SetPetrolTankHealth") e->tank = (std::min)(1.0f, Num(c[2]));
         else if (n == "LowerRoof") e->says["GetRoofState"] = 2;
@@ -210,6 +247,12 @@ public:
         int cars = 0, peds = 0;
         for (auto& kv : ents) {
             Ent& e = kv.second;
+            if (const Ent* under = e.on != 0 && kv.first != player ? Get(e.on) : nullptr) {
+                const float s = std::sin(under->yaw), q = std::cos(under->yaw);
+                e.x = under->x + e.onX * q - e.onY * s; e.y = under->y + e.onX * s + e.onY * q; e.z = under->z + e.onZ;
+                e.vx = under->vx; e.vy = under->vy;
+                continue;
+            }
             if (kv.first == player || e.in != 0 || e.object) continue;
             const double d = std::hypot(e.x - me.x, e.y - me.y);
             if (e.native && !e.mission) {
@@ -472,7 +515,7 @@ inline void SetVehicleIndicatorLights(uintptr_t b, NativeHandle h, bool left, bo
     const uint32_t mark = left ? 0xE91D4563u : 0xF9C8D7FCu;
     if (Ent* e = E(b, h)) { if (on) e->marks.insert(mark); else e->marks.erase(mark); }
 }
-inline void SetVehicleFixed(uintptr_t b, NativeHandle h) { if (Ent* e = E(b, h)) { e->health = 1000; e->dead = false; e->windows = 0; } }
+inline void SetVehicleFixed(uintptr_t b, NativeHandle h) { if (Ent* e = E(b, h)) { e->health = 1000; e->dead = false; e->windows = 0; e->bent.clear(); e->loose.clear(); W(b).Note("Fixed", h.lo); } }
 inline void ApplyVehicleSirenParts(uintptr_t, NativeHandle) {}
 inline bool ReadVehicleCustomItemsSeh(uintptr_t b, NativeHandle h, uint32_t* out, size_t max, size_t& n) {
     n = 0;

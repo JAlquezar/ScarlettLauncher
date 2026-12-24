@@ -22,6 +22,7 @@
 #include "NametagOverlay.h"
 #include "NativeI18n.h"
 #include "NetTransport.h"
+#include "NetWatch.h"
 #include "NuiHost.h"
 #include "PedCatalog.h"
 #include "RemotePeers.h"
@@ -1826,9 +1827,9 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
             std::lock_guard<std::mutex> lock(g_stateMutex);
             srvName = g_cachedServerName;
         }
-        std::string connectedPrefix = scarlett::i18n::Tr("ScarlettNet v2.33.0 connected", "ScarlettNet v2.33.0 conectado");
+        std::string connectedPrefix = scarlett::i18n::Tr("ScarlettNet v2.34.0 connected", "ScarlettNet v2.34.0 conectado");
         g_nametagOverlay.ShowToast(
-            srvName.empty() ? connectedPrefix : ("ScarlettNet v2.33.0 -> " + srvName),
+            srvName.empty() ? connectedPrefix : ("ScarlettNet v2.34.0 -> " + srvName),
             4500);
         g_nametagOverlay.PushEvent(
             scarlett::ui::EventKind::Info,
@@ -3404,6 +3405,8 @@ void ProcessTextDatagram(
         }
 }
 
+scarlett::net::NetWatch g_netWatch;  // only the network thread
+
 void DrainUdpInbox(SOCKET sock, const std::wstring& modDir, const std::string& relayAddress) {
     if (sock == INVALID_SOCKET) return;
     std::string selfId;
@@ -3425,6 +3428,7 @@ void DrainUdpInbox(SOCKET sock, const std::wstring& modDir, const std::string& r
         if (r >= 4 && uint8_t(buf[0]) == scarlett::net::kS2Magic0 && uint8_t(buf[1]) == scarlett::net::kS2Magic1) {
             scarlett::net::Snet2InboundResults res{};
             std::vector<std::vector<uint8_t>> replies;
+            g_netWatch.Heard(GetTickCount64());
             g_snet2.OnReceiveDatagram(reinterpret_cast<const uint8_t*>(buf), size_t(r), GetTickCount64(), res, replies);
             for (const auto& rep : replies) SendRawUdpBytes(sock, relayAddress, rep.data(), rep.size());
             if (!res.warningLog.empty()) LogLine(modDir, res.warningLog);
@@ -3725,6 +3729,7 @@ DWORD WINAPI UdpSyncThread(LPVOID) {
     uint64_t lastAppearanceSig = 0;
     while (g_running.load()) {
         if (!g_sessionActive.load() || !g_hasUdpCfg.load()) {
+            g_netWatch.Reset();
             Sleep(50);
             continue;
         }
@@ -3758,6 +3763,9 @@ DWORD WINAPI UdpSyncThread(LPVOID) {
         }
         if (g_snet2.IsConnected()) {
             g_remotePeers.SetAdaptiveDelayMs(g_snet2.GetAdaptiveRenderDelayMs());
+            const auto ping = g_snet2.GetPing();
+            const std::string line = g_netWatch.Turn(now, ping.first, ping.second);
+            if (!line.empty()) LogLine(modDir, line);
         }
         const int failedNow = g_snet2.HasSessionKey() ? g_snet2.FailedAttempts() : 3;
         if (failedNow >= 3 && warnedToken != cfg.sessionToken) {
@@ -4077,7 +4085,7 @@ DWORD WINAPI WorkerThread(LPVOID) {
         g_d3d12Overlay.Install();
     }
     g_voiceEngine.Start();
-    LogLine(modDir, std::string("ScarlettNet.asi v2.33.0 loaded (Layer 1-5 D3D12=") +
+    LogLine(modDir, std::string("ScarlettNet.asi v2.34.0 loaded (Layer 1-5 D3D12=") +
         (enableD3dHook ? "ON" : "OFF") + " + grcViewport + NUI + libopus 48kHz + SNET2 + AmbientFix)");
     {
         std::string why;
@@ -4657,7 +4665,7 @@ DWORD WINAPI WorkerThread(LPVOID) {
     g_remotePeers.SetAmbientBridge(nullptr, nullptr);
     g_remotePeers.SetGameBackend(nullptr);
     g_backend.Shutdown();
-    LogLine(modDir, "ScarlettNet.asi v2.33.0 unloaded cleanly.");
+    LogLine(modDir, "ScarlettNet.asi v2.34.0 unloaded cleanly.");
     return 0;
 }
 

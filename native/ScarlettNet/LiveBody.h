@@ -23,8 +23,8 @@ struct PeerView {
     double Speed() const { return std::sqrt(vx * vx + vy * vy); }
 };
 
-/// Nothing, everything, or the tasks only (the weapon may change).
-enum class Hold : uint8_t { None = 0, Body = 1, Tasks = 2 };
+/// Nothing, everything, the tasks only (the weapon may change), or its place only (it aims and shoots, but does not walk).
+enum class Hold : uint8_t { None = 0, Body = 1, Tasks = 2, Place = 3 };
 
 constexpr uint32_t kUnarmed = 0xA2719263u, kAnyPattern = 0x5D60E4E0u;
 inline bool Armed(uint32_t weapon) { return weapon != 0 && weapon != kUnarmed && weapon != 0x5595784Fu; }
@@ -33,11 +33,12 @@ inline abi::Vec3 At(double x, double y, double z) { return abi::Vec3{static_cast
 inline double Apart(const abi::Vec3& a, double x, double y, double z) { return std::sqrt((a.x - x) * (a.x - x) + (a.y - y) * (a.y - y) + (a.z - z) * (a.z - z)); }
 
 /// One blow. The fight task makes the copy give exactly the blow that its player gave, and ends as soon as it has begun.
+/// The direct way puts the copy in the blow at once, also with nobody in front.
 class Blow {
 public:
-    static constexpr uint64_t kGiveUpMs = 900, kLongestMs = 2500;
+    static constexpr uint64_t kGiveUpMs = 900, kLongestMs = 2500, kAskAgainMs = 150;
 
-    void Start(uint32_t action, uint64_t now) { action_ = action; since_ = now; orderMs_ = 0; begun_ = false; target_ = NativeHandle{}; }
+    void Start(uint32_t action, uint64_t now, bool direct = false) { action_ = action; since_ = now; orderMs_ = 0; begun_ = false; direct_ = direct; target_ = NativeHandle{}; }
     void Stop() { action_ = 0; }
     /// Without this a copy that was told to fight would go on by itself.
     void Cancel(uintptr_t base, NativeHandle copy) {
@@ -58,6 +59,11 @@ public:
             return;
         }
         if (begun_) return;
+        if (direct_) {
+            if (giving) begun_ = true;
+            else if (orderMs_ == 0 || now - orderMs_ >= kAskAgainMs) { orderMs_ = now; Put(base, copy, target_, action_); }
+            return;
+        }
         if (giving) {
             begun_ = true;
             abi::ClearPedTasks(base, copy, false);  // the blow goes on by itself, and no second one follows
@@ -69,9 +75,24 @@ public:
     }
 
 private:
+    /// The game copies it field by field before it comes back.
+    static void Put(uintptr_t base, NativeHandle copy, NativeHandle target, uint32_t action) {
+        struct alignas(16) Order {
+            NativeHandle ped, target;
+            uint8_t a = 0, now = 1, b = 0, c = 0;  // without "now" it would first walk up to somebody
+            uint32_t action = 0;
+            uint8_t rest[0x38]{};
+        } order;
+        static_assert(offsetof(Order, now) == 0x21 && offsetof(Order, action) == 0x24 && sizeof(Order) == 0x60);
+        order.ped = copy;
+        if (target.IsValid() && abi::DoesEntityExist(base, target)) order.target = target;
+        order.action = action;
+        game::TaskPutPedIntoMelee(base, &order);
+    }
+
     uint32_t action_ = 0;
     uint64_t since_ = 0, orderMs_ = 0;
-    bool begun_ = false;
+    bool begun_ = false, direct_ = false;
     NativeHandle target_{};
 };
 
@@ -117,10 +138,12 @@ public:
         known_ = true;
     }
     const PlayerAct& Act() const { return act_; }
+    bool Heard(uint64_t now) const { return known_ && now - news_.At() <= kSilenceMs; }
     Move Doing() const { return doing_; }
 
     /// @param target who receives the blow, if this game has it.
-    Hold Step(uintptr_t base, uint64_t now, const PeerView& p, NativeHandle target, const abi::Vec3& me) {
+    /// @param direct a blow does not need anybody in front.
+    Hold Step(uintptr_t base, uint64_t now, const PeerView& p, NativeHandle target, const abi::Vec3& me, bool direct = false) {
         if (p.ped != body_) Forget(p.ped);
         if (!p.ped.IsValid()) return Hold::None;
         if (!p.alive || !known_ || now - news_.At() > kSilenceMs) {
@@ -138,7 +161,7 @@ public:
         Look(base, p, at, me);
         if (strikes_ > 0) {
             strikes_ = 0;
-            if (target.IsValid() && doing_ == Move::Normal) blow_.Start(act_.strike, now);
+            if ((target.IsValid() || direct) && act_.strike != 0 && doing_ == Move::Normal) blow_.Start(act_.strike, now, direct);
         }
         if (blow_.On()) {
             blow_.Step(base, p.ped, target, now);

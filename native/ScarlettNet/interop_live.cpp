@@ -34,7 +34,7 @@ int main(int argc, char** argv) {
     inet_pton(AF_INET, endpoint.substr(0, endpoint.rfind(':')).c_str(), &to.sin_addr);
 
     std::vector<std::unique_ptr<Player>> all;
-    uint64_t posts[3]{};
+    uint64_t posts[3]{}, bins[3]{};
     for (int i = 7; i < argc && i < 10; ++i) {
         const std::string arg = argv[i];
         auto p = std::make_unique<Player>(static_cast<uint32_t>(i * 977));
@@ -53,6 +53,8 @@ int main(int argc, char** argv) {
         p->session.Configure(std::wstring(mods.begin(), mods.end()), endpoint, p->id, arg.substr(arg.find(':') + 1));
         posts[i - 7] = p->world.Add(false, 0x9999, 20, 20, 0);
         p->world.Get(posts[i - 7])->object = true;
+        bins[i - 7] = p->world.Add(false, 0x5555, 52, 0, 0);
+        p->world.Get(bins[i - 7])->object = true;
         all.push_back(std::move(p));
     }
     Player& a = *all[0];
@@ -168,9 +170,19 @@ int main(int argc, char** argv) {
             other = b.world.Add(true, abi::kFakeCars[1], him.x, him.y + 30, 0);
             b.world.Sit(b.world.player, other, -1);
         }
+        // The third one pushes a bin along the pavement, two metres.
+        if (g_now > 29.0 && g_now < 31.0) c.world.Get(bins[2])->x = 52.0f + static_cast<float>(g_now - 29.0);
+        // And then gets onto the car of the first one.
+        if (carId == 0 && g_now > 31.5) carId = a.sync.NetIdOf(H(car), 0);
+        if (g_now > 31.5 && g_now < 33.5) {
+            abi::Ent& he = c.world.ents[c.world.player];
+            if (const abi::Ent* under = c.world.Get(EntOf(c, carId))) { he.on = EntOf(c, carId); he.x = under->x; he.y = under->y - 1; he.z = 1; }
+        } else if (c.world.ents[c.world.player].on != 0) { abi::Ent& he = c.world.ents[c.world.player]; he.on = 0; he.x = 50; he.y = he.z = 0; }
         if (at(33.0, 11)) {
+            const float left = c.world.Get(bins[2])->x;
+            Expect(left > 53.9f && std::fabs(a.world.Get(bins[0])->x - left) < 0.02f && std::fabs(b.world.Get(bins[1])->x - left) < 0.02f, "a bin that somebody pushes ends in the same place for everybody");
+            Expect(b.world.Get(b.bodies[c.id])->on != 0 && b.world.Get(b.bodies[c.id])->on == EntOf(b, carId) && a.world.Get(a.bodies[c.id])->on == car, "somebody who stands on a car goes on it for everybody");
             Expect(b.world.Get(posts[1])->broken && c.world.Get(posts[2])->broken, "a broken lamp post is broken for everybody");
-            carId = a.sync.NetIdOf(H(car), 0);
             otherId = b.sync.NetIdOf(H(other), 0);
             // Something ruins the copy of a car, only in the world of the first one.
             heard[0] = b.world.blasts.size();
@@ -186,6 +198,8 @@ int main(int argc, char** argv) {
             e.tank = 0.3f;
             e.engine = 0.6f;
             e.body = 0.97f;
+            for (int i = 0; i < 160; ++i) e.bent.push_back({0.01f * i, 0.9f, -0.4f});
+            e.loose = {0x5EA70001u};
         }
         // Many small hits before the last one: none of them is worth a message by itself.
         if (g_now > nickAt && nicks < 10 && otherId != 0 && g_now > 33.0) {
@@ -202,6 +216,13 @@ int main(int argc, char** argv) {
                     std::fabs(e->engine - 0.6f) < 0.03f && std::fabs(e->body - 0.97f) < 0.03f && !e->dead;
             }
             Expect(same, "doors, windows, indicators, dirt, tank, engine and body of a car are the same in the three worlds");
+            bool bent = true;
+            for (Player* p : {&b, &c}) {
+                const abi::Ent* e = p->world.Get(EntOf(*p, carId));
+                bent = bent && e != nullptr && e->bent.size() == 160 && std::fabs(e->bent[100][0] - 1.0f) < 0.002f && e->loose.size() == 1;
+            }
+            Expect(bent, "and its dents and the part that came off");
+            Expect(b.world.Get(b.bodies[c.id])->on == 0 && a.world.Get(a.bodies[c.id])->on == 0, "whoever gets off the car gets off it for everybody");
             const abi::Ent& real = *b.world.Get(other);
             Expect(a.world.burst == 1 && !real.dead && b.world.blasts.size() == heard[0] && c.world.blasts.size() == heard[1],
                 "a copy that breaks where it is only a copy breaks nothing else, and nobody hears it");

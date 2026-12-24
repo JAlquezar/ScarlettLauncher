@@ -147,6 +147,22 @@ public:
         return std::exchange(hurt_, {});
     }
 
+    /// Parts of the full synchronization that change how vehicles are treated. Zero while it is off.
+    void SetLiveParts(uint32_t parts) { liveParts_.store(parts, std::memory_order_relaxed); }
+
+    /// These copies have just been repaired: all their damage is given to them again.
+    void Redo(const std::vector<uint32_t>& ids) {
+        std::lock_guard<std::mutex> lock(mu_);
+        for (uint32_t id : ids) {
+            const auto it = bodies_.find(id);
+            if (it == bodies_.end()) continue;
+            it->second.damage = scarlett::backend::VehicleVisualDamageState{};
+            it->second.stateApplied = false;
+            it->second.probeEngine = it->second.probeBody = 1000.0f;
+            it->second.probeTyres = it->second.probeGlass = 0;
+        }
+    }
+
     /// Somebody is after this player: whoever chases is registered here, also in the cells of others.
     void SetPursuit(bool on) { pursuit_.store(on, std::memory_order_relaxed); }
 
@@ -264,6 +280,7 @@ public:
                 AttachTrailers(f);
                 ApplyDamage(f);
                 SendHits(f);
+                if (Has(kCrashes)) TakeBeforeCrash(f);
             }
             TakeHits(f);
             RetireInherited(f);
@@ -325,6 +342,10 @@ public:
     }
 
 private:
+    /// The same bits as kPart... in LiveWire.h.
+    static constexpr uint32_t kDents = 1, kCrashes = 64, kGlass = 128;
+    bool Has(uint32_t part) const { return (liveParts_.load(std::memory_order_relaxed) & part) != 0; }
+
     using Key = std::pair<uint64_t, uint64_t>;
     struct In { uint8_t tag = 0; std::vector<uint8_t> payload; ULONGLONG at = 0; };
     struct Task {
@@ -420,12 +441,15 @@ private:
         }
         for (const Registry::Removed& r : rules_.TakeRemoved()) Dispose(f, r);
         for (const Registry::Answer& a : rules_.TakeAnswers()) Answered(f, a);
+        // It got the wheel after all, or left it: what was refused before says nothing of the next time.
+        if (const Registry::Copy* c = deniedId_ != 0 ? rules_.Find(deniedId_) : nullptr; c == nullptr || rules_.Mine(*c) || f.nativeSeat != -1) deniedId_ = 0;
         for (uint32_t id : rules_.TakeDenied()) {
             Trace("denied", id, "");
             const auto it = bodies_.find(id);
             if (it == bodies_.end() || !it->second.handle.IsValid() || it->second.handle != f.vehicle || f.nativeSeat != -1) continue;
             // The first refusals may only mean that the news of the previous driver leaving is still on its way.
-            if (deniedId_ != id || f.now - lastDeniedMs_ > 1500ULL) { deniedId_ = id; deniedSinceMs_ = f.now; }
+            // The server says no once a second, and the network may lose some of them for a moment.
+            if (deniedId_ != id || f.now - lastDeniedMs_ > 4000ULL) { deniedId_ = id; deniedSinceMs_ = f.now; }
             lastDeniedMs_ = f.now;
             moveOver_ = f.now - deniedSinceMs_ >= 700ULL;
         }
@@ -1085,7 +1109,60 @@ private:
             }
             if (broken) b.probeEngine = b.probeBody = 0.0f;
             b.probeTyres = tyres;
+            if (!broken && Has(kGlass)) SendGlass(f, c, b);
+            // What this player does to an empty vehicle beside them is seen first here: its body is told from here.
+            if (ours && !broken && Has(kDents) && c.seats.empty() && !c.pose.Moving() && b.handle != f.vehicle &&
+                abi::ElapsedMs(f.now, b.lastPushMs) >= 2000ULL && std::hypot(F(c.pose.x) - f.pos.x, F(c.pose.y) - f.pos.y) < 7.0f) {
+                b.lastPushMs = f.now;
+                rules_.Claim(c.netId, ClaimReason::Interaction);
+            }
         }
+    }
+
+    /// A shot through a window may leave the rest as it was. They are looked at more often while this player is hitting it.
+    void SendGlass(const Frame& f, const Registry::Copy& c, Body& b) {
+        const bool hitting = b.oursMs != 0 && f.now - b.oursMs < 500ULL;
+        if (abi::ElapsedMs(f.now, b.glassMs) < (hitting ? 60ULL : 1000ULL)) return;
+        b.glassMs = f.now;
+        uint8_t gone = 0;
+        for (int w = 0; w < 8; ++w) if (!abi::IsVehicleWindowIntact(f.base, b.handle, w)) gone = static_cast<uint8_t>(gone | 1u << w);
+        const uint8_t news = static_cast<uint8_t>(gone & ~b.probeGlass);
+        b.probeGlass = gone;
+        if (!hitting || news == 0) return;
+        for (uint8_t w = 0; w < 8; ++w) if ((news & (1u << w)) != 0) Hit(f, c, DamageKind::Window, 100, w);
+        b.holdDamageUntilMs = f.now + 1200ULL;
+    }
+
+    /// A copy does not give way like a real car: its owner knows of the crash too late, and it is a wall until then. Whoever
+    /// drives towards a vehicle without players takes it a moment before, so the whole crash happens in one game.
+    void TakeBeforeCrash(const Frame& f) {
+        if (!f.vehicle.IsValid() || f.nativeSeat != -1) return;
+        const abi::Vec3 v = abi::GetEntityVelocity(f.base, f.vehicle);
+        if (std::hypot(v.x, v.y) < 4.0f) return;
+        for (const auto& kv : rules_.Copies()) {
+            const Registry::Copy& c = kv.second;
+            if (c.kind != Kind::Vehicle || rules_.Mine(c) || c.health <= 0 || (c.stateFlags & kFlagDead) != 0) continue;
+            const auto it = bodies_.find(kv.first);
+            if (it == bodies_.end() || !it->second.handle.IsValid() || it->second.handle == f.vehicle || it->second.attachedTo != 0) continue;
+            Body& b = it->second;
+            if (abi::ElapsedMs(f.now, b.impactMs) < 1000ULL) continue;
+            if (std::any_of(c.seats.begin(), c.seats.end(), [](const Seat& s) { return s.occupant == 2; })) continue;
+            const abi::Vec3 at = abi::GetEntityCoords(f.base, b.handle, true);
+            if (!OnTheWay(at.x - f.pos.x, at.y - f.pos.y, at.z - f.pos.z, F(c.pose.vx) - v.x, F(c.pose.vy) - v.y)) continue;
+            b.impactMs = f.now;
+            rules_.Claim(c.netId, ClaimReason::Impact);
+            Trace("before-crash", c.netId, "");
+        }
+    }
+
+    /// Where the other one is and how it moves, seen from this one: do they meet before the claim comes back twice?
+    static bool OnTheWay(float x, float y, float z, float vx, float vy) {
+        constexpr float kAheadSeconds = 0.8f, kWide = 3.2f, kHigh = 4.0f;
+        const float closing = vx * vx + vy * vy;
+        if (std::fabs(z) > kHigh || closing < 9.0f) return false;
+        const float when = -(x * vx + y * vy) / closing;
+        if (when < 0.0f || when > kAheadSeconds + 2.5f / std::sqrt(closing)) return false;
+        return std::hypot(x + vx * when, y + vy * when) < kWide;
     }
 
     void Hit(const Frame& f, const Registry::Copy& c, DamageKind kind, int32_t amount, uint8_t component) {
@@ -1288,6 +1365,7 @@ private:
     std::vector<In> inbox_;
     std::vector<Registry::Out> outbox_;
     std::atomic<Mode> mode_{Mode::Off};
+    std::atomic<uint32_t> liveParts_{0};
     std::atomic<bool> othersCell_{false}, busy_{false}, wants_{false}, pursuit_{false};
     std::function<NativeHandle(const std::string&)> attackers_;
     std::set<uint32_t> hurt_;

@@ -254,7 +254,7 @@ def write_header(rows, places):
         f.write("\n".join(out))
 
 
-CPP = {"e": ("abi::NativeHandle", "E"), "v": ("const abi::Vec3&", "V"), "f": ("float", "F"), "d": ("float", "F"), "i": ("int32_t", "I"),
+CPP = {"e": ("abi::NativeHandle", "E"), "v": ("const abi::Vec3&", "V"), "r": ("const abi::Vec3&", "V"), "f": ("float", "F"), "d": ("float", "F"), "i": ("int32_t", "I"),
        "b": ("bool", "B"), "h": ("uint32_t", "H"), "m": ("uint64_t", "M"), "P": ("const void*", "P")}
 CPP_RESULT = {"0": ("void", ""), "e": ("abi::NativeHandle", ".E()"), "v": ("abi::Vec3", ".V()"), "f": ("float", ".F()"), "d": ("float", ".F()"),
               "i": ("int32_t", ".I()"), "b": ("bool", ".B()"), "h": ("uint32_t", ".H()"), "m": ("uint64_t", ".M()")}

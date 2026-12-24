@@ -23,6 +23,7 @@ inline int ObjectsNear(uintptr_t base, const abi::Vec3& c, float radius, bool on
     }
     return n;
 }
+inline int ObjectsAround(uintptr_t base, const abi::Vec3& c, float radius, ObjectSeen* out, int max) { return ObjectsNear(base, c, radius, false, out, max); }
 inline bool VehicleMark(uintptr_t base, abi::NativeHandle veh, uint32_t mark) { const abi::Ent* e = abi::E(base, veh); return e && e->marks.count(mark) != 0; }
 inline uint32_t MeleeAction(uintptr_t base, abi::NativeHandle ped) { const abi::Ent* e = abi::E(base, ped); return e ? e->blow : 0; }
 
@@ -59,7 +60,7 @@ inline bool CheckBlows(uintptr_t base) {
            abi::MatchesPrologue(base, abi::kRvaPedResolve, c, sizeof(c));
 }
 
-inline int ReadObjects(uintptr_t base, float cx, float cy, float cz, float radius, bool onlyBroken, ObjectSeen* out, int max) noexcept {
+inline int ReadObjects(uintptr_t base, float cx, float cy, float cz, float radius, bool onlyBroken, ObjectSeen* out, int max, bool refers = true) noexcept {
     __try {
         const uintptr_t pool = *reinterpret_cast<const uintptr_t*>(base + kObjectPool);
         if (pool < 0x10000) return 0;
@@ -86,8 +87,8 @@ inline int ReadObjects(uintptr_t base, float cx, float cy, float cz, float radiu
                 if (!(dx * dx + dy * dy + dz * dz <= radius * radius)) continue;
                 // A reference only for the few that are going to be used.
                 alignas(16) abi::NativeHandle h{};
-                refer(e, &h, 2);
-                if (!h.IsValid()) continue;
+                if (refers) refer(e, &h, 2);
+                if (refers && !h.IsValid()) continue;
                 out[n].handle = h;
                 out[n].key = static_cast<uint64_t>(e) ^ (static_cast<uint64_t>(used[i]) << 48);
                 out[n].x = at[0]; out[n].y = at[1]; out[n].z = at[2];
@@ -143,11 +144,19 @@ inline uint32_t MeleeAction(uintptr_t base, abi::NativeHandle ped) {
     if (detail::ReadBlow(base, ped, &blow) < 0) detail::Blows().state.store(-1);
     return blow;
 }
-/// For the log: which of the three is not available, once.
+/// Only where they are, without a reference to each one: this may be asked many times each second.
+inline int ObjectsAround(uintptr_t base, const abi::Vec3& c, float radius, ObjectSeen* out, int max) {
+    if (!detail::Good(detail::Objects(), &abi::VerifySpatialEnumPrologues, base)) return 0;
+    const int n = detail::ReadObjects(base, c.x, c.y, c.z, radius, false, out, max, false);
+    if (n < 0) detail::Objects().state.store(-1);
+    return n < 0 ? 0 : n;
+}
+namespace detail { inline Part& Shapes(); }
+/// For the log: which of them is not available, once.
 inline const char* TakeMissing() {
-    static bool told[3]{};
-    const std::pair<const char*, detail::Part*> all[] = {{"broken objects", &detail::Objects()}, {"lights", &detail::Marks()}, {"blows", &detail::Blows()}};
-    for (int i = 0; i < 3; ++i) if (all[i].second->state.load() < 0 && !told[i]) { told[i] = true; return all[i].first; }
+    static bool told[4]{};
+    const std::pair<const char*, detail::Part*> all[] = {{"broken objects", &detail::Objects()}, {"lights", &detail::Marks()}, {"blows", &detail::Blows()}, {"dents", &detail::Shapes()}};
+    for (int i = 0; i < 4; ++i) if (all[i].second->state.load() < 0 && !told[i]) { told[i] = true; return all[i].first; }
     return nullptr;
 }
 

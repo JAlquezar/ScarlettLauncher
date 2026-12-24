@@ -320,6 +320,97 @@ static void TestLateCarThatNobodyWants() {
     Check(pending && g->world.created == 1 && g->Cars() == 0, "a car that arrives late, when it is no longer wanted, goes away");
 }
 
+/// How many times it asked for a vehicle for that reason, and what it said that it broke, since the last question.
+static int Claims(Game& g, ClaimReason why, std::vector<Damage>* hits = nullptr) {
+    int n = 0;
+    for (const auto& out : g.sync.TakeOutgoing()) {
+        if (out.tag == static_cast<uint8_t>(Msg::ClaimReq) && out.payload.size() > 8 && out.payload[8] == static_cast<uint8_t>(why)) ++n;
+        Damage d;
+        if (hits != nullptr && out.tag == static_cast<uint8_t>(Msg::Damage) && Decode(out.payload.data(), out.payload.size(), d)) hits->push_back(d);
+    }
+    return n;
+}
+
+/// Somebody else has the wheel. The server says so once a second, and one of the answers arrives late.
+static void TestWheelOfAnother() {
+    auto g = std::make_unique<Game>();
+    g->Rules();
+    g->Car(kId, 3, 0);
+    g->Step(2);
+    const uint64_t copy = g->Copy(kId).lo;
+    const auto seat = [&] { const NativeHandle me = H(g->world.player); for (int s = -1; s < 3; ++s) if (abi::GetPedInVehicleSeat(g->Base(), H(copy), s) == me) return s; return -9; };
+    const auto no = [&] {
+        detail::Writer w;
+        w.U32(kId); w.U32(1); w.U8(2); w.U8(static_cast<uint8_t>(TransferReason::Denied)); w.U16(0);
+        w.Peer("other");
+        g->Tell(Msg::Transfer, w);
+    };
+    g->world.Sit(g->world.player, copy, -1);
+    no();
+    g->Step(1.0);
+    Check(seat() == -1, "one refusal may be old news: it stays at the wheel");
+    g->Step(0.9);
+    no();
+    g->Step(0.2);
+    Check(seat() >= 0, "a second one, although it comes late, moves this player to another seat");
+    g->world.Leave(g->world.player);
+    g->Step(1);
+    g->world.Sit(g->world.player, copy, -1);
+    no();
+    g->Step(0.5);
+    Check(seat() == -1, "and the next time it starts again");
+}
+
+static void TestCrash() {
+    const auto drive = [](Game& g, double y, uint32_t parts) {
+        g.Rules();
+        g.sync.SetLiveParts(parts);
+        g.Car(kId, 40, y);
+        g.Step(1);
+        const uint64_t own = g.world.Add(true, kCar, 0, 0, 0);
+        g.world.Sit(g.world.player, own, -1);
+        Claims(g, ClaimReason::Impact);
+        double asked = -1;
+        int n = 0;
+        for (int i = 0; i < 260 && g.world.Get(own)->x < 60; ++i) {
+            g.world.Get(own)->vx = 15;
+            g.Step(0.016);
+            const int now = Claims(g, ClaimReason::Impact);
+            if (now > 0 && asked < 0) asked = g.world.Get(own)->x;
+            n += now;
+        }
+        return std::pair<int, double>(n, asked);
+    };
+    auto g = std::make_unique<Game>();
+    const auto hit = drive(*g, 0, ~0u);
+    Check(hit.first == 1 && hit.second > 22 && hit.second < 34, "a car that this player is about to hit is asked for just before, and once");
+    auto side = std::make_unique<Game>();
+    Check(drive(*side, 8, ~0u).first == 0, "not the ones that it drives past");
+    auto off = std::make_unique<Game>();
+    Check(drive(*off, 0, 0).first == 0, "nor with that part switched off");
+}
+
+static void TestGlass() {
+    auto g = std::make_unique<Game>();
+    g->Rules();
+    g->sync.SetLiveParts(~0u);
+    g->Car(kId, 4, 0);
+    g->Step(2);
+    Claims(*g, ClaimReason::Interaction);
+    abi::Ent& e = *g->world.Get(g->Copy(kId).lo);
+    e.windows = 1;                          // it was its owner
+    g->Step(2);
+    std::vector<Damage> hits;
+    Claims(*g, ClaimReason::Interaction, &hits);
+    Check(hits.empty(), "a window that somebody else broke is not told");
+    e.windows |= 4;
+    e.hurtBy = g->world.player;
+    g->Step(0.5);
+    const int asks = Claims(*g, ClaimReason::Interaction, &hits);
+    Check(hits.size() == 1 && hits[0].kind == DamageKind::Window && hits[0].component == 2, "the one that this player breaks is told to the owner of the car");
+    Check(asks == 1, "and an empty car beside this player is asked for, so its dents are told from here");
+}
+
 int main() {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     TestLateCar();
@@ -333,6 +424,9 @@ int main() {
     TestFarPedestrian();
     TestAdoptedCopyGoesAway();
     TestLateCarThatNobodyWants();
+    TestWheelOfAnother();
+    TestCrash();
+    TestGlass();
     std::printf(g_failed == 0 ? "selfcheck_world: OK\n" : "selfcheck_world: %d FAILED\n", g_failed);
     return g_failed == 0 ? 0 : 1;
 }

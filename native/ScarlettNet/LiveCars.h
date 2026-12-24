@@ -69,6 +69,8 @@ public:
     /// Takes away what only makes sense in a copy.
     void LetGo(uintptr_t base) { for (auto& kv : cars_) if (kv.second.vehicle.IsValid() && abi::DoesEntityExist(base, kv.second.vehicle)) Release(base, kv.second); }
     void Clear() { cars_.clear(); }
+    /// It has just been made whole: everything has to be given to it again.
+    void Again(uint32_t netId) { const auto it = cars_.find(netId); if (it != cars_.end()) it->second.applied = false; }
     size_t Known() const { return cars_.size(); }
     bool WreckForOwner(uint32_t netId) const { const auto it = cars_.find(netId); return it != cars_.end() && it->second.known && (it->second.act.flags & kCarWreck) != 0; }
 
@@ -99,6 +101,7 @@ private:
         if (!driven && game::VehicleMark(base, h, game::kMarkHighBeam)) a.flags |= kCarHighBeam;
         if (!driven && night && abi::GetIsVehicleEngineRunning(base, h)) a.flags |= kCarLights;
         if (abi::IsVehicleSirenOn(base, h) && game::IsSirenAudioOn(base, h)) a.flags |= kCarSirenAudio;
+        if (game::IsVehicleAlarmActivated(base, h)) a.flags |= kCarAlarm;
         const int32_t roof = game::GetRoofState(base, h);
         if (roof == 1 || roof == 2) a.flags |= kCarRoofDown;
         for (int i = 0; i < kDoors; ++i) a.doors[i] = Share(game::GetVehicleDoorAngle(base, h, i), 1.0f);
@@ -138,6 +141,10 @@ private:
             abi::SetVehicleFullbeam(base, h, on(kCarHighBeam));
         }
         if ((changed & kCarSirenAudio) != 0) game::SetSirenMuted(base, h, !on(kCarSirenAudio));
+        if ((changed & kCarAlarm) != 0 && !(first && !on(kCarAlarm))) {
+            game::SetVehicleAlarm(base, h, on(kCarAlarm));
+            if (on(kCarAlarm)) game::StartVehicleAlarm(base, h);
+        }
         if ((changed & kCarRoofDown) != 0 && !(first && !on(kCarRoofDown))) {
             if (on(kCarRoofDown)) game::LowerRoof(base, h, first);
             else game::RaiseRoof(base, h, first);

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Written by tools/natives/natives.py. Do not edit: change plugin.txt and run it again.
-// Table ac3489f50f0c1fd4a6449657fdd79e0de5eaba584a3ed4ed8c55031abec73fcb
+// Table 351f389e29c6902e63b218acc9d74e209b8548a3e89b0797564f35db06eb6566
 #pragma once
 
 namespace scarlett::game {
@@ -28,6 +28,16 @@ enum class Fn : uint16_t {
     IsWeaponAGun,
     IsWeaponThrowable,
     GetProjectileOfPed,
+    GetPedWetness,
+    IsPedBloody,
+    IsPedOnVehicle,
+    IsPedOnSpecificVehicle,
+    GetWeaponObjectFromPed,
+    IsWeaponFlashlightOn,
+    IsEntityAttached,
+    IsAttachedToEntity,
+    GetOffsetFromEntity,
+    GetInteriorFromEntity,
     TaskJump,
     TaskJumpTo,
     TaskClimb,
@@ -49,6 +59,16 @@ enum class Fn : uint16_t {
     TaskShootWithWeapon,
     TaskDriveBy,
     SetIkTarget,
+    TaskPutPedIntoMelee,
+    SetPedWetness,
+    ClearPedWetness,
+    ApplyPedDamagePack,
+    ClearPedBloodDamage,
+    SetWeaponFlashlight,
+    AttachEntityToEntity,
+    DetachEntity,
+    ForceRoomForEntity,
+    ClearRoomForEntity,
     PlayHorn,
     StopHorn,
     IsSirenAudioOn,
@@ -67,6 +87,12 @@ enum class Fn : uint16_t {
     StopEntityFire,
     GetPetrolTankHealth,
     SetPetrolTankHealth,
+    IsVehicleAlarmActivated,
+    SetVehicleAlarm,
+    StartVehicleAlarm,
+    TakeVehicleCondition,
+    PutVehicleCondition,
+    DropVehicleCondition,
     AddExplosion,
     IsExplosionInSphere,
     IsExplosionInArea,
@@ -77,9 +103,12 @@ enum class Fn : uint16_t {
     BreakWholeObject,
     IsEntityAnObject,
     DeleteObject,
+    GetInteriorAtCoords,
+    IsValidInterior,
+    IsInteriorReady,
 };
 
-/// 71 functions. Build 1.0.2.1.
+/// 100 functions. Build 1.0.2.1.
 inline constexpr Row kRows[] = {
     {"IsPedJumping", 0xFF5F4068312543A6ull, 0x04BD0EA0u, 105},  // e -> b
     {"IsPedClimbing", 0xB74019DCAC1734B0ull, 0x04BCFF40u, 105},  // e -> b
@@ -103,6 +132,16 @@ inline constexpr Row kRows[] = {
     {"IsWeaponAGun", 0x114246A28FA41D68ull, 0x04A8AE30u, 69},  // h -> b
     {"IsWeaponThrowable", 0xED257DEECF183E94ull, 0x04A8B9D0u, 69},  // h -> b
     {"GetProjectileOfPed", 0x45C31B9F8782A497ull, 0x04A857D0u, 117},  // e -> e
+    {"GetPedWetness", 0x4C68AA237855126Aull, 0x04BCDBA0u, 114},  // e -> f
+    {"IsPedBloody", 0xE63EAC6E775AA9B4ull, 0x04BCF4C0u, 105},  // e -> b
+    {"IsPedOnVehicle", 0x8671A054988DD514ull, 0x04BF5C80u, 115},  // e b -> b
+    {"IsPedOnSpecificVehicle", 0xA650C44D13A0991Bull, 0x04BF5BF0u, 121},  // e e -> b
+    {"GetWeaponObjectFromPed", 0x4BFA2EE339598764ull, 0x04A87B70u, 117},  // e -> e
+    {"IsWeaponFlashlightOn", 0x0EDAF24C4F42011Dull, 0x04A88E90u, 80},  // e -> b
+    {"IsEntityAttached", 0x40A63F48119529C5ull, 0x03C0DC90u, 80},  // e -> b
+    {"IsAttachedToEntity", 0x6B68FAC1EAB5C3ADull, 0x03C0DC20u, 94},  // e e -> b
+    {"GetOffsetFromEntity", 0xD3651963B68394E5ull, 0x03C0BC90u, 107},  // e v -> v
+    {"GetInteriorFromEntity", 0xA89B909E4BE89767ull, 0x03E85E00u, 79},  // e -> i
     {"TaskJump", 0xFB1F984EF51BF79Eull, 0x044C6EF0u, 70},  // e -> 0
     {"TaskJumpTo", 0xEC828DAB6EF7CEFCull, 0x044C6E60u, 127},  // e v e -> 0
     {"TaskClimb", 0xBCAEED0E7626033Dull, 0x044C4720u, 70},  // e -> 0
@@ -124,6 +163,16 @@ inline constexpr Row kRows[] = {
     {"TaskShootWithWeapon", 0xD675188DF7556A17ull, 0x044C8CF0u, 74},  // e P -> 0
     {"TaskDriveBy", 0xD88C5E8ED0750F17ull, 0x04BF9E30u, 163},  // e e e v f i b h -> 0
     {"SetIkTarget", 0x903113263CD8863Eull, 0x04BD7220u, 138},  // e i e i v i i i -> 0
+    {"TaskPutPedIntoMelee", 0x789001C6E3932EB5ull, 0x044C7DD0u, 60},  // P -> 0
+    {"SetPedWetness", 0x8F175D3406300A44ull, 0x04BDAAC0u, 116},  // e f -> 0
+    {"ClearPedWetness", 0x255BC181638DF889ull, 0x04BC8650u, 95},  // e -> 0
+    {"ApplyPedDamagePack", 0x7734F6C0B9206E78ull, 0x04BC69E0u, 142},  // e h f f -> 0
+    {"ClearPedBloodDamage", 0x5A5BA7E8701DD98Aull, 0x04BC7CA0u, 95},  // e -> 0
+    {"SetWeaponFlashlight", 0xF293FF178DF6CD4Bull, 0x04A8F6D0u, 77},  // e b -> 0
+    {"AttachEntityToEntity", 0x54F86920946442C7ull, 0x03C05B90u, 195},  // e e i v r b b b b i -> 0
+    {"DetachEntity", 0x4071352C9B321629ull, 0x03C071E0u, 85},  // e b b -> 0
+    {"ForceRoomForEntity", 0xB36896BA43D65676ull, 0x03E84810u, 73},  // e i -> 0
+    {"ClearRoomForEntity", 0x4035EC575E89D2A4ull, 0x03E83270u, 70},  // e -> 0
     {"PlayHorn", 0x73018455AC002583ull, 0x04A8C540u, 73},  // e i -> 0
     {"StopHorn", 0xF11E7CCD193A47CCull, 0x04A95A40u, 70},  // e -> 0
     {"IsSirenAudioOn", 0xC32047AEEAF9E21Bull, 0x04A8A780u, 80},  // e -> b
@@ -142,6 +191,12 @@ inline constexpr Row kRows[] = {
     {"StopEntityFire", 0x3BF3E1677C6F8AE2ull, 0x03C17470u, 85},  // e b b -> 0
     {"GetPetrolTankHealth", 0x92AF6741E1A564CAull, 0x04A87020u, 89},  // e -> f
     {"SetPetrolTankHealth", 0x1C4136B3954D6E71ull, 0x04A94170u, 75},  // e f -> 0
+    {"IsVehicleAlarmActivated", 0xBADBA0A62170658Bull, 0x04A89C70u, 80},  // e -> b
+    {"SetVehicleAlarm", 0xAF1B44ADE11A2AB3ull, 0x04A91BA0u, 77},  // e b -> 0
+    {"StartVehicleAlarm", 0x8CE5AE8F25EDCFF7ull, 0x04A95860u, 70},  // e -> 0
+    {"TakeVehicleCondition", 0x22F74E670A7452D6ull, 0x04A95AA0u, 79},  // e -> h
+    {"PutVehicleCondition", 0x14E5F2782BB15189ull, 0x04A8DA00u, 87},  // e i b -> b
+    {"DropVehicleCondition", 0x18E5C2204FFA7A1Full, 0x04A8CC00u, 59},  // i -> 0
     {"AddExplosion", 0x6256DACF8290A709ull, 0x03C04930u, 109},  // v i f b b f -> 0
     {"IsExplosionInSphere", 0x27D3446F29D227B9ull, 0x03C0E9D0u, 88},  // i v f -> b
     {"IsExplosionInArea", 0xEC5DA52C7C6E45BCull, 0x03C0E900u, 98},  // i v v -> b
@@ -152,6 +207,9 @@ inline constexpr Row kRows[] = {
     {"BreakWholeObject", 0xBE5AA4907B9D41DCull, 0x04C15F00u, 70},  // e -> 0
     {"IsEntityAnObject", 0x5C8A0210F5D85AB9ull, 0x03C0D940u, 80},  // e -> b
     {"DeleteObject", 0x78DD3D9C6CE6EBD9ull, 0x04C12DE0u, 60},  // P -> 0
+    {"GetInteriorAtCoords", 0xA3B96F8F322C9361ull, 0x03E85D40u, 79},  // v -> i
+    {"IsValidInterior", 0xA6086093FE83E4CEull, 0x03E8C660u, 69},  // i -> b
+    {"IsInteriorReady", 0x2BA240376BEA9F2Dull, 0x03E8BDF0u, 69},  // i -> b
 };
 
 inline bool IsPedJumping(uintptr_t base, abi::NativeHandle p1) { Args a; a.E(p1); return Ask(base, Fn::IsPedJumping, a).B(); }
@@ -176,6 +234,16 @@ inline bool GetIsTaskActive(uintptr_t base, abi::NativeHandle p1, int32_t p2) { 
 inline bool IsWeaponAGun(uintptr_t base, uint32_t p1) { Args a; a.H(p1); return Ask(base, Fn::IsWeaponAGun, a).B(); }
 inline bool IsWeaponThrowable(uintptr_t base, uint32_t p1) { Args a; a.H(p1); return Ask(base, Fn::IsWeaponThrowable, a).B(); }
 inline abi::NativeHandle GetProjectileOfPed(uintptr_t base, abi::NativeHandle p1) { Args a; a.E(p1); return Ask(base, Fn::GetProjectileOfPed, a).E(); }
+inline float GetPedWetness(uintptr_t base, abi::NativeHandle p1) { Args a; a.E(p1); return Ask(base, Fn::GetPedWetness, a).F(); }
+inline bool IsPedBloody(uintptr_t base, abi::NativeHandle p1) { Args a; a.E(p1); return Ask(base, Fn::IsPedBloody, a).B(); }
+inline bool IsPedOnVehicle(uintptr_t base, abi::NativeHandle p1, bool p2) { Args a; a.E(p1); a.B(p2); return Ask(base, Fn::IsPedOnVehicle, a).B(); }
+inline bool IsPedOnSpecificVehicle(uintptr_t base, abi::NativeHandle p1, abi::NativeHandle p2) { Args a; a.E(p1); a.E(p2); return Ask(base, Fn::IsPedOnSpecificVehicle, a).B(); }
+inline abi::NativeHandle GetWeaponObjectFromPed(uintptr_t base, abi::NativeHandle p1) { Args a; a.E(p1); return Ask(base, Fn::GetWeaponObjectFromPed, a).E(); }
+inline bool IsWeaponFlashlightOn(uintptr_t base, abi::NativeHandle p1) { Args a; a.E(p1); return Ask(base, Fn::IsWeaponFlashlightOn, a).B(); }
+inline bool IsEntityAttached(uintptr_t base, abi::NativeHandle p1) { Args a; a.E(p1); return Ask(base, Fn::IsEntityAttached, a).B(); }
+inline bool IsAttachedToEntity(uintptr_t base, abi::NativeHandle p1, abi::NativeHandle p2) { Args a; a.E(p1); a.E(p2); return Ask(base, Fn::IsAttachedToEntity, a).B(); }
+inline abi::Vec3 GetOffsetFromEntity(uintptr_t base, abi::NativeHandle p1, const abi::Vec3& p2) { Args a; a.E(p1); a.V(p2); return Ask(base, Fn::GetOffsetFromEntity, a).V(); }
+inline int32_t GetInteriorFromEntity(uintptr_t base, abi::NativeHandle p1) { Args a; a.E(p1); return Ask(base, Fn::GetInteriorFromEntity, a).I(); }
 inline void TaskJump(uintptr_t base, abi::NativeHandle p1) { Args a; a.E(p1); Ask(base, Fn::TaskJump, a); }
 inline void TaskJumpTo(uintptr_t base, abi::NativeHandle p1, const abi::Vec3& p2, abi::NativeHandle p3) { Args a; a.E(p1); a.V(p2); a.E(p3); Ask(base, Fn::TaskJumpTo, a); }
 inline void TaskClimb(uintptr_t base, abi::NativeHandle p1) { Args a; a.E(p1); Ask(base, Fn::TaskClimb, a); }
@@ -197,6 +265,16 @@ inline void TaskCombatPed(uintptr_t base, abi::NativeHandle p1, abi::NativeHandl
 inline void TaskShootWithWeapon(uintptr_t base, abi::NativeHandle p1, const void* p2) { Args a; a.E(p1); a.P(p2); Ask(base, Fn::TaskShootWithWeapon, a); }
 inline void TaskDriveBy(uintptr_t base, abi::NativeHandle p1, abi::NativeHandle p2, abi::NativeHandle p3, const abi::Vec3& p4, float p5, int32_t p6, bool p7, uint32_t p8) { Args a; a.E(p1); a.E(p2); a.E(p3); a.V(p4); a.F(p5); a.I(p6); a.B(p7); a.H(p8); Ask(base, Fn::TaskDriveBy, a); }
 inline void SetIkTarget(uintptr_t base, abi::NativeHandle p1, int32_t p2, abi::NativeHandle p3, int32_t p4, const abi::Vec3& p5, int32_t p6, int32_t p7, int32_t p8) { Args a; a.E(p1); a.I(p2); a.E(p3); a.I(p4); a.V(p5); a.I(p6); a.I(p7); a.I(p8); Ask(base, Fn::SetIkTarget, a); }
+inline void TaskPutPedIntoMelee(uintptr_t base, const void* p1) { Args a; a.P(p1); Ask(base, Fn::TaskPutPedIntoMelee, a); }
+inline void SetPedWetness(uintptr_t base, abi::NativeHandle p1, float p2) { Args a; a.E(p1); a.F(p2); Ask(base, Fn::SetPedWetness, a); }
+inline void ClearPedWetness(uintptr_t base, abi::NativeHandle p1) { Args a; a.E(p1); Ask(base, Fn::ClearPedWetness, a); }
+inline void ApplyPedDamagePack(uintptr_t base, abi::NativeHandle p1, uint32_t p2, float p3, float p4) { Args a; a.E(p1); a.H(p2); a.F(p3); a.F(p4); Ask(base, Fn::ApplyPedDamagePack, a); }
+inline void ClearPedBloodDamage(uintptr_t base, abi::NativeHandle p1) { Args a; a.E(p1); Ask(base, Fn::ClearPedBloodDamage, a); }
+inline void SetWeaponFlashlight(uintptr_t base, abi::NativeHandle p1, bool p2) { Args a; a.E(p1); a.B(p2); Ask(base, Fn::SetWeaponFlashlight, a); }
+inline void AttachEntityToEntity(uintptr_t base, abi::NativeHandle p1, abi::NativeHandle p2, int32_t p3, const abi::Vec3& p4, const abi::Vec3& p5, bool p6, bool p7, bool p8, bool p9, int32_t p10) { Args a; a.E(p1); a.E(p2); a.I(p3); a.V(p4); a.V(p5); a.B(p6); a.B(p7); a.B(p8); a.B(p9); a.I(p10); Ask(base, Fn::AttachEntityToEntity, a); }
+inline void DetachEntity(uintptr_t base, abi::NativeHandle p1, bool p2, bool p3) { Args a; a.E(p1); a.B(p2); a.B(p3); Ask(base, Fn::DetachEntity, a); }
+inline void ForceRoomForEntity(uintptr_t base, abi::NativeHandle p1, int32_t p2) { Args a; a.E(p1); a.I(p2); Ask(base, Fn::ForceRoomForEntity, a); }
+inline void ClearRoomForEntity(uintptr_t base, abi::NativeHandle p1) { Args a; a.E(p1); Ask(base, Fn::ClearRoomForEntity, a); }
 inline void PlayHorn(uintptr_t base, abi::NativeHandle p1, int32_t p2) { Args a; a.E(p1); a.I(p2); Ask(base, Fn::PlayHorn, a); }
 inline void StopHorn(uintptr_t base, abi::NativeHandle p1) { Args a; a.E(p1); Ask(base, Fn::StopHorn, a); }
 inline bool IsSirenAudioOn(uintptr_t base, abi::NativeHandle p1) { Args a; a.E(p1); return Ask(base, Fn::IsSirenAudioOn, a).B(); }
@@ -215,6 +293,12 @@ inline void StartEntityFire(uintptr_t base, abi::NativeHandle p1, float p2, int3
 inline void StopEntityFire(uintptr_t base, abi::NativeHandle p1, bool p2, bool p3) { Args a; a.E(p1); a.B(p2); a.B(p3); Ask(base, Fn::StopEntityFire, a); }
 inline float GetPetrolTankHealth(uintptr_t base, abi::NativeHandle p1) { Args a; a.E(p1); return Ask(base, Fn::GetPetrolTankHealth, a).F(); }
 inline void SetPetrolTankHealth(uintptr_t base, abi::NativeHandle p1, float p2) { Args a; a.E(p1); a.F(p2); Ask(base, Fn::SetPetrolTankHealth, a); }
+inline bool IsVehicleAlarmActivated(uintptr_t base, abi::NativeHandle p1) { Args a; a.E(p1); return Ask(base, Fn::IsVehicleAlarmActivated, a).B(); }
+inline void SetVehicleAlarm(uintptr_t base, abi::NativeHandle p1, bool p2) { Args a; a.E(p1); a.B(p2); Ask(base, Fn::SetVehicleAlarm, a); }
+inline void StartVehicleAlarm(uintptr_t base, abi::NativeHandle p1) { Args a; a.E(p1); Ask(base, Fn::StartVehicleAlarm, a); }
+inline uint32_t TakeVehicleCondition(uintptr_t base, abi::NativeHandle p1) { Args a; a.E(p1); return Ask(base, Fn::TakeVehicleCondition, a).H(); }
+inline bool PutVehicleCondition(uintptr_t base, abi::NativeHandle p1, int32_t p2, bool p3) { Args a; a.E(p1); a.I(p2); a.B(p3); return Ask(base, Fn::PutVehicleCondition, a).B(); }
+inline void DropVehicleCondition(uintptr_t base, int32_t p1) { Args a; a.I(p1); Ask(base, Fn::DropVehicleCondition, a); }
 inline void AddExplosion(uintptr_t base, const abi::Vec3& p1, int32_t p2, float p3, bool p4, bool p5, float p6) { Args a; a.V(p1); a.I(p2); a.F(p3); a.B(p4); a.B(p5); a.F(p6); Ask(base, Fn::AddExplosion, a); }
 inline bool IsExplosionInSphere(uintptr_t base, int32_t p1, const abi::Vec3& p2, float p3) { Args a; a.I(p1); a.V(p2); a.F(p3); return Ask(base, Fn::IsExplosionInSphere, a).B(); }
 inline bool IsExplosionInArea(uintptr_t base, int32_t p1, const abi::Vec3& p2, const abi::Vec3& p3) { Args a; a.I(p1); a.V(p2); a.V(p3); return Ask(base, Fn::IsExplosionInArea, a).B(); }
@@ -225,5 +309,8 @@ inline void DamageObjectPart(uintptr_t base, abi::NativeHandle p1, int32_t p2) {
 inline void BreakWholeObject(uintptr_t base, abi::NativeHandle p1) { Args a; a.E(p1); Ask(base, Fn::BreakWholeObject, a); }
 inline bool IsEntityAnObject(uintptr_t base, abi::NativeHandle p1) { Args a; a.E(p1); return Ask(base, Fn::IsEntityAnObject, a).B(); }
 inline void DeleteObject(uintptr_t base, const void* p1) { Args a; a.P(p1); Ask(base, Fn::DeleteObject, a); }
+inline int32_t GetInteriorAtCoords(uintptr_t base, const abi::Vec3& p1) { Args a; a.V(p1); return Ask(base, Fn::GetInteriorAtCoords, a).I(); }
+inline bool IsValidInterior(uintptr_t base, int32_t p1) { Args a; a.I(p1); return Ask(base, Fn::IsValidInterior, a).B(); }
+inline bool IsInteriorReady(uintptr_t base, int32_t p1) { Args a; a.I(p1); return Ask(base, Fn::IsInteriorReady, a).B(); }
 
 }  // namespace scarlett::game
