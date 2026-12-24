@@ -2,6 +2,8 @@
 
 Desktop launcher for Windows that installs, updates, and launches open-source compatibility runners (starting with **LarpCity** and extensible via a configurable multi-port catalog). Scarlett Launcher **never includes, downloads, or distributes any game files**: it only locates the user's own installation and manages external compatibility runtimes, mods, and co-op tools.
 
+**Website:** https://scarlett.jalquezar.com · **Community and support:** [Discord](https://discord.gg/QuKAtzvj3Q)
+
 - **Platform:** Windows 10 / 11 x64
 - **Stack:** .NET 8 (`net8.0-windows`), WPF, zero external NuGet packages
 - **License:** **Apache-2.0** (see [`LICENSE`](LICENSE) and [`NOTICE.md`](NOTICE.md) for required attribution on forks and derivative works)
