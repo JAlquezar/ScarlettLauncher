@@ -17,6 +17,8 @@ TABLE = os.path.join(HERE, "natives.txt")
 NATIVE = os.path.normpath(os.path.join(HERE, "..", "..", "native", "ScarlettNet"))
 HEADER = os.path.join(NATIVE, "ScriptNatives.gen.h")
 PLUGIN_TABLE = os.path.join(HERE, "plugin.txt")
+# They look like questions and change the game. The plugin asks in every frame, so there they do damage.
+NOT_IN_THE_PLUGIN = {0x4BFA2EE339598764: "it takes the weapon out of the hand; to look at it, use GetCurrentPedWeaponEntity"}
 PLUGIN_HEADER = os.path.join(NATIVE, "PluginNatives.gen.h")
 BUILD = "1.0.2.1"
 STAMP = 1794606036  # PE timestamp of that build
@@ -325,6 +327,9 @@ def main():
         rows = read_table(f.read())
     with open(PLUGIN_TABLE, encoding="utf-8") as f:
         own = read_table(f.read(), "plugin.txt")
+    for r in own:
+        if r.hash in NOT_IN_THE_PLUGIN:
+            sys.exit(f"plugin.txt:{r.line}: {r.name}: {NOT_IN_THE_PLUGIN[r.hash]}")
     if a.check:
         with open(HEADER, encoding="utf-8") as f:
             text = f.read()

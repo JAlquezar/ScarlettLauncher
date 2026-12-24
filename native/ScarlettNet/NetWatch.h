@@ -13,14 +13,19 @@ namespace scarlett::net {
 class NetWatch {
 public:
     static constexpr uint64_t kCutMs = 1500, kEveryMs = 30000;
+    static constexpr uint32_t kSteady = 8;  // messages in one second
 
     void Reset() { *this = NetWatch{}; }
 
     /// Something came from the server.
     void Heard(uint64_t now) {
         ++packets_;
+        // Alone in the server there is almost nothing to tell. Only a silence after a steady flow is a cut.
+        const bool steady = (std::max)(before_, inSecond_) >= kSteady;
+        if (now - secondMs_ >= 1000) { before_ = inSecond_; inSecond_ = 0; secondMs_ = now; }
+        ++inSecond_;
         if (heardMs_ != 0) silence_ = (std::max)(silence_, now - heardMs_);
-        if (heardMs_ != 0 && now - heardMs_ >= kCutMs) {
+        if (steady && heardMs_ != 0 && now - heardMs_ >= kCutMs) {
             ++cuts_;
             cutMs_ = now - heardMs_;
             cutLoop_ = (std::max)(loopSince_, turnMs_ != 0 ? now - turnMs_ : 0);  // this turn has not been counted yet
@@ -51,8 +56,8 @@ public:
     }
 
 private:
-    uint64_t heardMs_ = 0, turnMs_ = 0, saidMs_ = 0, silence_ = 0, loop_ = 0, loopSince_ = 0, cutMs_ = 0, cutLoop_ = 0;
-    uint32_t packets_ = 0, cuts_ = 0;
+    uint64_t secondMs_ = 0, heardMs_ = 0, turnMs_ = 0, saidMs_ = 0, silence_ = 0, loop_ = 0, loopSince_ = 0, cutMs_ = 0, cutLoop_ = 0;
+    uint32_t packets_ = 0, cuts_ = 0, inSecond_ = 0, before_ = 0;
 };
 
 }  // namespace scarlett::net

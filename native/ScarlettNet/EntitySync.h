@@ -361,10 +361,18 @@ private:
     };
     /// The game made it and the answer was missed. It appears later with nobody in charge of it.
     struct Lost { Task task; ULONGLONG since = 0, nextMs = 0; };
+    /// Not to be asked for until then. A player that gets into it does not wait for what was said to the traffic.
+    struct Wait { ULONGLONG until = 0; bool traffic = false; };
     struct Leaving { NativeHandle handle{}; Kind kind = Kind::Vehicle; ULONGLONG since = 0; };
 
-    static constexpr size_t kMaxOwnTraffic = 24, kMaxOwnPeds = 32;
-    static constexpr double kRegisterMeters = 150.0, kRegisterPedMeters = 100.0, kRemoveMeters = 150.0;
+    // The server says when there is no room, and makes it when the new one is closer. These only keep a client from asking for a city.
+    static constexpr size_t kMaxOwnTraffic = 48, kMaxOwnPeds = 48;
+    static constexpr double kRegisterMeters = 180.0, kRegisterPedMeters = 110.0, kRemoveMeters = 180.0;
+    static constexpr int kAsksPerScan = 8;
+    // How the traffic of the game itself drives: the value that its own code gives to drivers without a destination.
+    static constexpr uint32_t kDriveLikeTraffic = 0x00104083;
+    static constexpr int kMostOrders = 3;
+    static constexpr ULONGLONG kOrderAgainMs = 5000ULL, kIdleMs = 8000ULL, kStandingMs = 45000ULL;
     static constexpr ULONGLONG kTaskTimeoutMs = 1500ULL, kLostMs = 10000ULL;
 
     static bool IsRegistryId(uint32_t id) { return (id & 0xFFF00000u) == 0xE0000000u; }
@@ -476,9 +484,11 @@ private:
         const NativeHandle h = it->second;
         asked_.erase(it);
         if (a.permit.result != Permit::Granted) {
-            waitUntil_[KeyOf(h)] = f.now + (a.permit.result == Permit::Quota ? 8000ULL : 2500ULL);
+            const bool traffic = a.request.origin == Origin::Ambient;
+            waitUntil_[KeyOf(h)] = Wait{f.now + (a.permit.result == Permit::Quota ? (traffic ? 3000ULL : 8000ULL) : 2500ULL), traffic};
             ++refused_;
-            if (h == f.vehicle) {
+            // One of the traffic that had no room. Now that a player is in it, it is asked for again as the car of a player.
+            if (h == f.vehicle && !traffic) {
                 refusedCar_ = h;
                 Log("the server refused this vehicle, result=" + std::to_string(static_cast<int>(a.permit.result)));
             }
@@ -721,7 +731,8 @@ private:
         const Key key = KeyOf(h);
         for (const auto& kv : asked_) if (kv.second == h) return false;
         const auto wait = waitUntil_.find(key);
-        if (wait != waitUntil_.end() && f.now < wait->second) return false;
+        const bool traffic = origin == Origin::Ambient;
+        if (wait != waitUntil_.end() && f.now < wait->second.until && (traffic || !wait->second.traffic)) return false;
         SpawnReq q;
         q.kind = kind;
         q.origin = origin;
@@ -734,7 +745,7 @@ private:
         q.health = (std::max)(1, abi::GetEntityHealth(f.base, h));
         q.metadata = kind == Kind::Vehicle ? VehicleLook(f.base, h) : PedLook(f.base, h);
         asked_[rules_.RequestSpawn(q)] = h;
-        waitUntil_[key] = f.now + 6000ULL;  // the answer normally arrives long before
+        waitUntil_[key] = Wait{f.now + 6000ULL, traffic};  // the answer normally arrives long before
         return true;
     }
 
@@ -785,6 +796,7 @@ private:
             // As a copy it only listened to orders. Now nobody gives them.
             if (attackers_ && c.kind == Kind::Ped) abi::SetBlockingOfNonTemporaryEvents(f.base, b.handle, false);
         }
+        if (b.inheritedMs != 0 && attackers_ && c.kind == Kind::Ped) SendOnItsWay(f, c, b);
         const float steer = c.pose.steer;
         c.pose = ReadPose(f.base, b.handle);
         // Whoever travels in a registered vehicle is moved by it: once per second is enough.
@@ -853,7 +865,44 @@ private:
         c.stateFlags = (cop ? kFlagCop : 0u) | (walking && abi::IsPedFleeing(f.base, b.handle) ? kFlagFleeing : 0u);
     }
 
-    /// There is no verified way to make an NPC go on driving, so inherited traffic is removed when nobody here is looking.
+    /// A copy does nothing by itself. When it changes hands, its driver goes on driving and whoever walked goes on walking.
+    void SendOnItsWay(const Frame& f, const Registry::Copy& c, Body& b) {
+        const NativeHandle car = abi::GetVehiclePedIsIn(f.base, b.handle);
+        const abi::Vec3 v = abi::GetEntityVelocity(f.base, car.IsValid() ? car : b.handle);
+        const float speed = std::hypot(v.x, v.y);
+        // What it still moves at the beginning is what it had as a copy.
+        if (b.sent > 0 && f.now - b.sentMs > 2500ULL && speed > 0.6f) b.wentMs = f.now;
+        const ULONGLONG last = (std::max)(b.sentMs, b.wentMs);
+        if (b.sent >= kMostOrders || (b.sent > 0 && f.now - last < kOrderAgainMs)) return;
+        if (f.now < b.busyUntilMs || abi::IsPedDeadOrDying(f.base, b.handle)) return;
+        if (car.IsValid()) {
+            const uint32_t id = IdOf(car);
+            const Registry::Copy* ride = id != 0 ? rules_.Find(id) : nullptr;
+            if (ride == nullptr || !rules_.Mine(*ride) || abi::GetPedInVehicleSeat(f.base, car, -1) != b.handle || abi::IsEntityDead(f.base, car)) return;
+            // As a copy its engine was off.
+            abi::SetVehicleEngineOn(f.base, car, true, true, false);
+            const auto body = bodies_.find(id);
+            if (body != bodies_.end()) body->second.stateApplied = false;
+            game::TaskVehicleDriveWander(f.base, b.handle, car, (std::max)(9.0f, (std::min)(28.0f, speed)), kDriveLikeTraffic, false);
+        } else if (c.linked == 0) {
+            game::TaskWanderStandard(f.base, b.handle, 10.0f, 10);
+        } else {
+            return;
+        }
+        ++b.sent;
+        b.sentMs = f.now;
+        Trace("sent", c.netId, car.IsValid() ? "drives on" : "walks on");
+    }
+
+    /// It is somebody else's again: from here on it only does what arrives.
+    void BackToCopy(const Frame& f, Body& b) {
+        if (b.inheritedMs != 0) abi::SetBlockingOfNonTemporaryEvents(f.base, b.handle, true);
+        if (b.sent > 0) abi::ClearPedTasks(f.base, b.handle, false);
+        b.inheritedMs = b.sentMs = b.wentMs = 0;
+        b.sent = 0;
+    }
+
+    /// What it did not manage to make go on, or got stuck, is removed when nobody here is looking.
     void RetireInherited(const Frame& f) {
         if (abi::ElapsedMs(f.now, lastRetireMs_) < 1000ULL) return;
         lastRetireMs_ = f.now;
@@ -863,7 +912,8 @@ private:
             if (it == bodies_.end() || c.origin != Origin::Ambient || !rules_.Mine(c)) continue;
             Body& b = it->second;
             const bool idle = c.kind == Kind::Vehicle && c.seats.empty();
-            if (!b.created || idle || b.inheritedMs == 0 || f.now - b.inheritedMs < 8000ULL || b.handle == f.vehicle) continue;
+            if (!b.created || idle || b.inheritedMs == 0 || f.now - b.inheritedMs < kIdleMs || b.handle == f.vehicle) continue;
+            if (Goes(f, c, b)) continue;
             const bool seated = c.kind == Kind::Ped && abi::IsPedInAnyVehicle(f.base, b.handle);
             if (seated || Seen(f, c.pose, 60.0f)) continue;
             const uint32_t id = kv.first;
@@ -881,6 +931,19 @@ private:
             Trace("retired", id, "inherited traffic");
             return;  // the list changed
         }
+    }
+
+    /// It does what it was told, or it is only waiting for a moment, as at a traffic light.
+    bool Goes(const Frame& f, const Registry::Copy& c, const Body& b) const {
+        const Body* who = &b;
+        if (c.kind == Kind::Vehicle) {
+            who = nullptr;
+            for (const Seat& s : c.seats) {
+                const auto it = bodies_.find(s.netId);
+                if (s.seat == 0 && it != bodies_.end()) who = &it->second;
+            }
+        }
+        return who != nullptr && who->wentMs != 0 && f.now - who->wentMs < kStandingMs;
     }
 
     static bool Seen(const Frame& f, const Pose& p, float closeMeters) {
@@ -942,8 +1005,14 @@ private:
     }
 
     void MovePed(const Frame& f, Registry::Copy& c, Body& b) {
-        if (b.inheritedMs != 0) abi::SetBlockingOfNonTemporaryEvents(f.base, b.handle, true);  // it goes back to somebody else
-        b.inheritedMs = 0;
+        BackToCopy(f, b);
+        // It changed hands while it was sitting there. Taking it for somebody on foot would pull it out of a car that is moving.
+        if (b.seatedIn == 0) {
+            const uint32_t in = IdOf(abi::GetVehiclePedIsIn(f.base, b.handle));
+            const Registry::Copy* car = in != 0 ? rules_.Find(in) : nullptr;
+            // Both messages say the same, and either of them may get lost.
+            if (car != nullptr && (c.linked == in || std::any_of(car->seats.begin(), car->seats.end(), [&](const Seat& s) { return s.netId == c.netId; }))) b.seatedIn = in;
+        }
         if (b.seatedIn != 0) {
             const auto veh = bodies_.find(b.seatedIn);
             if (veh != bodies_.end() && veh->second.handle.IsValid() && abi::IsPedInAnyVehicle(f.base, b.handle)) {
@@ -992,7 +1061,10 @@ private:
         for (auto& kv : bodies_) {
             Body& b = kv.second;
             if (b.seatedIn == 0 || seated.count(kv.first) != 0) continue;
+            // Given to this player with its vehicle: it stays where it sits, and from here on this game moves it.
+            const Registry::Copy *who = rules_.Find(kv.first), *ride = rules_.Find(b.seatedIn);
             b.seatedIn = 0;
+            if ((who != nullptr && rules_.Mine(*who)) || (ride != nullptr && rules_.Mine(*ride))) continue;
             b.placed = false;
             if (abi::DoesEntityExist(f.base, b.handle)) abi::ClearPedTasksImmediately(f.base, b.handle);
         }
@@ -1236,7 +1308,7 @@ private:
         for (const NativeHandle& h : foreign) skip.insert(KeyOf(h));
         for (const Leaving& l : leaving_) skip.insert(KeyOf(l.handle));
         for (const auto& kv : asked_) skip.insert(KeyOf(kv.second));
-        for (auto it = waitUntil_.begin(); it != waitUntil_.end();) it = f.now >= it->second ? waitUntil_.erase(it) : std::next(it);
+        for (auto it = waitUntil_.begin(); it != waitUntil_.end();) it = f.now >= it->second.until ? waitUntil_.erase(it) : std::next(it);
 
         const std::vector<Seen_> around = Nearby(f, Kind::Vehicle, kRegisterMeters);
         std::set<Key> pulled;
@@ -1250,7 +1322,7 @@ private:
             ++(kv.second.kind == Kind::Vehicle ? vehicles : peds);
         }
         std::set<Key> stillThere;
-        int asks = 4;
+        int asks = kAsksPerScan;
         for (const Seen_& s : around) {
             if (s.h == f.vehicle || skip.count(KeyOf(s.h)) != 0) continue;
             const uint32_t id = IdOf(s.h);
@@ -1399,7 +1471,8 @@ private:
     std::map<Key, uint32_t> byHandle_;
     std::map<uint32_t, NativeHandle> asked_;
     std::map<uint32_t, uint32_t> rides_;  // pedestrian copy -> vehicle copy
-    std::map<Key, ULONGLONG> waitUntil_, toClear_;
+    std::map<Key, Wait> waitUntil_;
+    std::map<Key, ULONGLONG> toClear_;
     std::vector<Leaving> leaving_;
     std::set<Key> made_;     // what we created and still exists
     std::vector<Task> orphans_;

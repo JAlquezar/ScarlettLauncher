@@ -57,20 +57,124 @@ struct Order {
     double x = 0, y = 0;  // Go: the goal. Ease: where to put it in this frame.
 };
 
+/// When a copy is put in its place instead of walking there, and whether it goes on running when that happens.
+///
+/// Try with two people of 2026-12-24: whoever sprinted was put 4 to 10 m further on every three seconds. Each time the copy was
+/// stopped, lost the same metres while it picked up speed again, and had to be put forward again.
+class Placer {
+public:
+    enum class Do : uint8_t { Walk, Put, PutRunning };
+    static constexpr double kHardMeters = 8.0, kHardUp = 3.0, kFastMeters = 5.0, kFastSpeed = 3.5, kFarMeters = 5.0, kStandMeters = 0.6, kFloorMeters = 1.2, kCloseMeters = 0.8;
+    static constexpr uint64_t kFastMs = 1000, kFarMs = 1500, kFloorMs = 2000, kLevelMs = 4000, kStandMs = 6000;
+
+    struct Look {
+        double gap = 0, up = 0, speed = 0;  // how far it is from its place, how much higher that is, and how fast its player goes
+        bool appeared = false;              // it was not on foot here until now
+        bool sure = true;                   // the news are recent
+        bool going = false, armed = false;
+    };
+
+    void Reset() { fastMs_ = farMs_ = floorMs_ = levelMs_ = stillMs_ = 0; stands_ = floors_ = 0; }
+    const char* Why() const { return why_; }
+
+    Do Step(uint64_t now, const Look& l) {
+        const auto lasts = [&](uint64_t& since, bool is, uint64_t ms) {
+            if (!is) { since = 0; return false; }
+            if (since == 0) since = now;
+            return now - since >= ms;
+        };
+        const double up = std::fabs(l.up);
+        const bool fast = lasts(fastMs_, l.speed > kFastSpeed && l.gap > kFastMeters, kFastMs);
+        const bool away = lasts(farMs_, l.speed >= 0.5 && l.gap > kFarMeters, kFarMs);
+        // On top of something, or under it: walking does not take it there.
+        const bool floor = lasts(floorMs_, up > kFloorMeters, kFloorMs << (std::min)(floors_, 4));
+        if (lasts(levelMs_, up <= kFloorMeters, kLevelMs)) floors_ = 0;
+        const bool still = lasts(stillMs_, l.speed < 0.18, kStandMs << (std::min)(stands_, 4));
+        if (l.speed >= 0.18) stands_ = 0;
+        if (l.appeared) {
+            why_ = "firstSnap";
+            Reset();
+            return l.gap > kCloseMeters || up > kCloseMeters ? Do::Put : Do::Walk;
+        }
+        if (!l.sure) return Do::Walk;
+        why_ = l.gap > kHardMeters || up > kHardUp ? "hardDesync" : fast ? "fastSnap" : away ? "farSnap" : floor ? "floorSnap" : still && l.gap > kStandMeters && !l.armed ? "standSnap" : nullptr;
+        if (why_ == nullptr) return Do::Walk;
+        // Whatever does not let it stay there would push it out again, and it would be put there without end.
+        // The same with something to stand on that only exists in the other game: it would fall and be put up again.
+        const int stands = still ? stands_ + 1 : stands_, floors = floor ? floors_ + 1 : floors_;
+        Reset();
+        stands_ = stands;
+        floors_ = floors;
+        return l.going && l.speed > 2.0 && up < kFloorMeters && l.gap < 4.0 * kHardMeters ? Do::PutRunning : Do::Put;
+    }
+
+private:
+    uint64_t fastMs_ = 0, farMs_ = 0, floorMs_ = 0, levelMs_ = 0, stillMs_ = 0;
+    int stands_ = 0, floors_ = 0;
+    const char* why_ = nullptr;
+};
+
+/// A copy that was told to stop and goes on. What its body does by itself, like staggering from a blow or landing, is not that:
+/// cutting it was one of the reasons for blows and jumps that ended halfway.
+class Runaway {
+public:
+    enum class Do : uint8_t { Nothing, Ask, Stop };
+    static constexpr double kMps = 0.8;
+    static constexpr uint64_t kSureMs = 700;
+    void Reset() { sinceMs_ = 0; asked_ = false; }
+    /// @param told it has been told to stop, and nothing else moves it
+    template <class Busy> Do Step(uint64_t now, bool told, double own, Busy busy) {
+        if (!told || own < kMps || busy()) { Reset(); return Do::Nothing; }
+        if (sinceMs_ == 0) sinceMs_ = now;
+        if (now - sinceMs_ < kSureMs) return Do::Nothing;
+        sinceMs_ = now;
+        asked_ = !asked_;
+        return asked_ ? Do::Ask : Do::Stop;
+    }
+
+private:
+    uint64_t sinceMs_ = 0;
+    bool asked_ = false;
+};
+
 class Follower {
 public:
     static constexpr double kNearMeters = 0.12;   // closer than this it is well placed
     static constexpr double kEaseMeters = 0.8;    // up to here a body at rest is slid, further away it walks
     static constexpr double kEaseSpeed = 0.5;
+    static constexpr double kCatchSpeed = 2.5, kCatchStep = 0.06;
     static constexpr double kTrail = 0.07;        // seconds. The news of a stop comes late: going a bit behind, it does not go past.
 
     /// The copy has lost its order: somebody else moved it, or it has just appeared.
-    void Reset() { going_ = false; easing_ = false; coasting_ = false; peak_ = 0; restMs_ = 0; trim_ = 0; patience_.Reset(); }
+    void Reset() { going_ = false; easing_ = false; catching_ = false; coasting_ = false; peak_ = 0; restMs_ = 0; trim_ = 0; patience_.Reset(); }
     bool Going() const { return going_; }
     /// How hard it has to move while it goes: 1 walks, 2 runs, 3 sprints.
     float Ratio() const { return static_cast<float>(ratio_); }
     /// How much is missing to its speed, 0..1.
     double Lack() const { return lack_; }
+    /// For the log: how a copy keeps up with somebody that runs. What it is asked for, what it does and how far behind it is.
+    struct Running { double asked = 0, own = 0, behind = 0; int frames = 0, pushes = 0; };
+    Running TakeRunning() { const Running r = running_; running_ = Running{}; return r; }
+
+    /// It was put further on without stopping: it goes on from there, with a new goal.
+    void Moved() { orderMs_ = 0; trim_ = 0; }
+
+    /// A body that sprints goes as fast as its player at the most, so what it lost at the start would be lost until the end.
+    /// Now and then it is put a few centimetres further on: so little does not stop its legs.
+    /// @returns true when it has to be put `x`, `y` from where it is
+    bool CatchUp(double dt, const Body& b, double& x, double& y) {
+        const double own = std::hypot(b.vx, b.vy);
+        if (!going_ || behind_ < 0.5 || own < kCatchSpeed || own < 0.5 * want_) catching_ = false;
+        else if (behind_ > 1.5) catching_ = true;
+        if (!catching_ || ++frames_ < 3) return false;
+        frames_ = 0;
+        ++running_.pushes;
+        // The frame in which it is put somewhere does not count its own step.
+        const double step = (std::min)(kCatchStep, behind_ * 0.1);
+        x = b.vx * dt + along_[0] * step;
+        y = b.vy * dt + along_[1] * step;
+        return true;
+    }
 
     Order Step(uint64_t now, const Heard& news, const Body& b) {
         // In a silence others take the player for stopped. How they were going when they were last heard is what counts here.
@@ -95,6 +199,7 @@ public:
         const bool braking = peak_ - speed > 0.8 && (slowing_ > 3.0 || fade < 1.0), resting = speed < (going_ && !braking ? 0.25 : 0.35);
         const double gx = tx - b.x, gy = ty - b.y, gap = std::hypot(gx, gy);
 
+        behind_ = 0;
         if (resting) return Rest(now, dt, b, own, tx, ty, gx, gy, gap);
         restMs_ = 0;
         easing_ = false;
@@ -106,7 +211,9 @@ public:
         // It also stops for an instant when its player only changes to a walk: waiting to be sure costs half a metre in every stop.
         if (braking && going_ && behind + left <= Coast(own)) return Halt(b, own);
         if (braking && !going_ && behind < kEaseMeters) return {};
+        if (!braking) { behind_ = behind; along_[0] = ux; along_[1] = uy; }
         Pace(dt, now, speed + 1.0 * behind, own, p.sprint || speed > 4.6 || behind > 2.0);
+        if (speed > 5.0 && going_ && now - startMs_ > 1500) { running_.asked += speed; running_.own += own; running_.behind += behind; ++running_.frames; }
         // Towards a point of its way that is in front of it, so that it joins the way little by little.
         const double front = (std::max)(2.0, speed * 0.8);
         double wx = gx + ux * front, wy = gy + uy * front;
@@ -150,6 +257,7 @@ private:
         // The game may forget it, for example when somebody knocks the character down: then it does not move, and it is told again.
         const bool forgotten = stands_ && since >= 600;
         if (going_ && !forgotten && !(off > 0.44 && since >= 60) && !(off > 0.17 && since >= 200) && !((spent || moved) && since >= 200) && since < 5000) return {};
+        if (!going_) startMs_ = now;
         going_ = true;
         easing_ = coasting_ = false;
         orderMs_ = now;
@@ -202,10 +310,13 @@ private:
         known = (std::max)(0.03, (std::min)(0.6, known * 0.6 + took * 0.4));
     }
 
-    bool going_ = false, easing_ = false, coasting_ = false, stands_ = false;
+    bool going_ = false, easing_ = false, coasting_ = false, stands_ = false, catching_ = false;
+    int frames_ = 0;
+    double behind_ = 0, along_[2]{1, 0};  // how far its player is, and which way they go
     Patience patience_;
     double want_ = 0, heardX_ = 0, heardY_ = 0;
-    uint64_t lastMs_ = 0, orderMs_ = 0, restMs_ = 0;
+    uint64_t lastMs_ = 0, orderMs_ = 0, restMs_ = 0, startMs_ = 0;
+    Running running_;
     double way_[2]{1, 0}, goal_[2]{}, lead_ = 0, from_[2]{}, fromSpeed_ = 1;
     uint64_t heardAt_ = 0;
     double heardSpeed_ = 0, slowing_ = 0;

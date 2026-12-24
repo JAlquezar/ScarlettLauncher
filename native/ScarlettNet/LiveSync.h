@@ -46,6 +46,7 @@ public:
     // ---- Any thread
 
     bool On() const { return on_.load(std::memory_order_acquire); }
+    bool CatchesUp() const { return Has(kPartRunning); }
     bool WantsToCreate() const { return wants_.load(std::memory_order_relaxed); }
 
     // ---- Game thread
@@ -84,6 +85,10 @@ public:
             if (rides) still.vx = still.vy = still.vz = 0;  // it does not walk: the vehicle goes
             Hold hold = a.Step(f.base, f.now, still, target, f.pos, Has(kPartBlows));
             if (rides && hold == Hold::None) hold = Hold::Place;
+            for (const std::string& note : a.TakeNotes()) {
+                Trace("copy", p.id, 0, At(p.x, p.y, p.z), note);
+                if (++noted_ <= 60) Log("copy of " + p.id.substr(0, 8) + ": " + note);
+            }
             if (heard && p.alive) {
                 if (Has(kPartMarks)) look.marks.Show(f.base, f.now, p, a.Act());
                 if (Has(kPartRooms)) look.marks.Enter(f.base, f.now, p, a.Act());
@@ -247,6 +252,7 @@ private:
         char without[40]{};
         if (on && off_ != 0) std::snprintf(without, sizeof(without), ", without parts 0x%X", off_);
         Log(std::string(on ? "full synchronization on" : "full synchronization off") + without);
+        if (h.on && !on) Log("the server speaks version " + std::to_string(h.version) + " of it and this game version " + std::to_string(kVersion) + ": update both");
         if (!on) return;
         entities_.SetLiveParts(~off_);
         entities_.SetAttackers([this](const std::string& id) { return CopyOf(id); });
@@ -374,7 +380,12 @@ private:
             const bool steady = !r.inAir && !r.climbing && !r.ladder && !r.ragdoll && !r.swimming && !r.cover && !r.dead;
             const abi::Vec3 head = abi::GetPedBoneCoords(b, me, abi::kBoneHead, 0.0f, 0.0f, 0.0f);
             r.crouch = crouch_.Update(head.z - r.z, steady, steady && std::hypot(v.x, v.y) > 2.5, f.now);
-            r.strike = game::MeleeAction(b, me);
+            // How a body takes a blow is a blow too for the game. The copy already takes it here from whoever hits it.
+            const game::Melee blow = game::MeleeNow(b, me);
+            r.strike = blow.taken ? 0u : blow.action;
+            r.strikeSet = blow.plays ? blow.set : 0u;
+            if (blow.taken && blow.action != taken_) Trace("blow-taken", "", 0, f.pos, Hex(blow.action));
+            taken_ = blow.taken ? blow.action : 0u;
             if (r.strike != 0) {
                 const NativeHandle whom = game::GetMeleeTargetForPed(b, me);
                 for (const PeerView& p : peers) if (whom.IsValid() && p.ped == whom) r.targetPlayer = p.id;
@@ -382,7 +393,7 @@ private:
             }
             if (abi::IsPedActiveInScenario(b, me, false)) r.scenario = abi::GetPedScenarioType(b, me);
         }
-        if (Has(kPartMarks)) Marks::Read(b, me, r);
+        if (Has(kPartMarks)) ownMarks_.Read(b, lastMs_, me, r);
         r.indoors = Has(kPartRooms) && !r.seated && game::GetInteriorFromEntity(b, me) != 0;
         if (Has(kPartRiding)) {
             std::vector<std::pair<uint32_t, NativeHandle>> cars;
@@ -395,6 +406,8 @@ private:
         r.aimX = at.x; r.aimY = at.y; r.aimZ = at.z;
         return r;
     }
+
+    static std::string Hex(uint32_t v) { char t[12]; std::snprintf(t, sizeof(t), "%08X", v); return t; }
 
     void Local(const Frame& f, const std::vector<PeerView>& peers) {
         const Move before = tracker_.Now().move;
@@ -554,7 +567,9 @@ private:
     std::vector<std::string> logs_;
     Stats stats_;
     NativeHandle doors_{}, seatedIn_{};
-    uint32_t ids_ = 0;
+    uint32_t ids_ = 0, taken_ = 0;
+    Marks ownMarks_;                       // what the others have to see on this player
+    int noted_ = 0;                        // lines of the log about jumps and blows: the rest only go to the trace
     uint64_t firedMs_ = 0, doorsMs_ = 0, wantedMs_ = 0, lastWantedMs_ = 0, summaryMs_ = 0, lastMs_ = 0;
     bool coverSeen_ = false;
 };

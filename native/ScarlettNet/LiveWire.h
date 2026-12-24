@@ -11,10 +11,10 @@ using ent::Bytes;
 
 enum class Tag : uint8_t { Hello = 0x23, PlayerAct = 0x24, WorldEvent = 0x25, NpcAct = 0x26, NpcHit = 0x27, VehicleAct = 0x28, VehicleShape = 0x29, ObjectMove = 0x2A };
 inline bool IsLiveTag(uint8_t tag) { return tag >= 0x23 && tag <= 0x2A; }
-constexpr uint8_t kVersion = 2;
+constexpr uint8_t kVersion = 3;
 
 /// Parts that the server can switch off one by one.
-constexpr uint32_t kPartDents = 1, kPartBlows = 2, kPartObjects = 4, kPartRiding = 8, kPartMarks = 16, kPartRooms = 32, kPartCrashes = 64, kPartGlass = 128;
+constexpr uint32_t kPartDents = 1, kPartBlows = 2, kPartObjects = 4, kPartRiding = 8, kPartMarks = 16, kPartRooms = 32, kPartCrashes = 64, kPartGlass = 128, kPartRunning = 256;
 
 /// Offer of the server, and the answer of the client. Without the answer nothing else is sent.
 struct Hello { uint8_t version = kVersion; bool on = false; uint32_t generation = 0, off = 0; };
@@ -33,6 +33,7 @@ struct PlayerAct {
     uint8_t jumps = 0, climbs = 0, reloads = 0, strikes = 0;  // each one adds one: a lost message does not lose the action
     double x = 0, y = 0, z = 0, heading = 0;                  // where the movement began
     uint32_t strike = 0;                                      // the blow, with the number that the game gives it
+    uint32_t strikeSet = 0;                                   // the animations it comes from: 0 until its own game chose them
     std::string targetPlayer;
     uint32_t targetNet = 0;
     uint32_t scenario = 0;
@@ -60,7 +61,7 @@ struct NpcAct {
     uint32_t netId = 0, seq = 0;
     uint16_t flags = 0;
     uint8_t shots = 0, strikes = 0;
-    uint32_t weapon = 0, strike = 0;
+    uint32_t weapon = 0, strike = 0, strikeSet = 0;
     std::string targetPlayer;
     uint32_t targetNet = 0;
     double aimX = 0, aimY = 0, aimZ = 0;
@@ -107,7 +108,7 @@ inline Bytes Encode(const PlayerAct& m) {
     w.Peer(m.player); w.U32(m.seq); w.U8(static_cast<uint8_t>(m.move)); w.U16(m.flags);
     w.U8(m.jumps); w.U8(m.climbs); w.U8(m.reloads); w.U8(m.strikes);
     detail::Place(w, m.x, m.y, m.z); w.Heading(m.heading);
-    w.U32(m.strike); w.Peer(m.targetPlayer); w.U32(m.targetNet); w.U32(m.scenario);
+    w.U32(m.strike); w.U32(m.strikeSet); w.Peer(m.targetPlayer); w.U32(m.targetNet); w.U32(m.scenario);
     detail::Place(w, m.aimX, m.aimY, m.aimZ);
     w.U8(m.wet); w.U32(m.ride);
     if (m.ride != 0) { w.Centi(m.rideX); w.Centi(m.rideY); w.Centi(m.rideZ); w.Heading(m.rideTurn); }
@@ -122,7 +123,7 @@ inline Bytes Encode(const WorldEvent& m) {
 }
 inline Bytes Encode(const NpcAct& m) {
     detail::Writer w;
-    w.U32(m.netId); w.U32(m.seq); w.U16(m.flags); w.U8(m.shots); w.U8(m.strikes); w.U32(m.weapon); w.U32(m.strike);
+    w.U32(m.netId); w.U32(m.seq); w.U16(m.flags); w.U8(m.shots); w.U8(m.strikes); w.U32(m.weapon); w.U32(m.strike); w.U32(m.strikeSet);
     w.Peer(m.targetPlayer); w.U32(m.targetNet);
     detail::Place(w, m.aimX, m.aimY, m.aimZ);
     return std::move(w.b);
@@ -161,7 +162,7 @@ inline bool Decode(const Bytes& b, PlayerAct& m) {
     m.move = static_cast<Move>(move); m.flags = r.U16();
     m.jumps = r.U8(); m.climbs = r.U8(); m.reloads = r.U8(); m.strikes = r.U8();
     detail::Place(r, m.x, m.y, m.z); m.heading = r.U16() * (ent::detail::kTwoPi / 65536.0);
-    m.strike = r.U32(); m.targetPlayer = r.Peer(); m.targetNet = r.U32(); m.scenario = r.U32();
+    m.strike = r.U32(); m.strikeSet = r.U32(); m.targetPlayer = r.Peer(); m.targetNet = r.U32(); m.scenario = r.U32();
     detail::Place(r, m.aimX, m.aimY, m.aimZ);
     m.wet = r.U8(); m.ride = r.U32();
     if (m.ride != 0) { m.rideX = r.I16() * 0.01; m.rideY = r.I16() * 0.01; m.rideZ = r.I16() * 0.01; m.rideTurn = r.U16() * (ent::detail::kTwoPi / 65536.0); }
@@ -178,7 +179,7 @@ inline bool Decode(const Bytes& b, WorldEvent& m) {
 }
 inline bool Decode(const Bytes& b, NpcAct& m) {
     detail::Reader r(b.data(), b.size());
-    m.netId = r.U32(); m.seq = r.U32(); m.flags = r.U16(); m.shots = r.U8(); m.strikes = r.U8(); m.weapon = r.U32(); m.strike = r.U32();
+    m.netId = r.U32(); m.seq = r.U32(); m.flags = r.U16(); m.shots = r.U8(); m.strikes = r.U8(); m.weapon = r.U32(); m.strike = r.U32(); m.strikeSet = r.U32();
     m.targetPlayer = r.Peer(); m.targetNet = r.U32();
     detail::Place(r, m.aimX, m.aimY, m.aimZ);
     return r.Ok();

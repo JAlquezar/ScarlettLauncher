@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Written by tools/natives/natives.py. Do not edit: change plugin.txt and run it again.
-// Table 351f389e29c6902e63b218acc9d74e209b8548a3e89b0797564f35db06eb6566
+// Table b55329b341a5d0293d13a3c9afcdf6e3dc0d9f08461fa18a238cf717e1994c1d
 #pragma once
 
 namespace scarlett::game {
@@ -32,7 +32,7 @@ enum class Fn : uint16_t {
     IsPedBloody,
     IsPedOnVehicle,
     IsPedOnSpecificVehicle,
-    GetWeaponObjectFromPed,
+    GetCurrentPedWeaponEntity,
     IsWeaponFlashlightOn,
     IsEntityAttached,
     IsAttachedToEntity,
@@ -51,6 +51,8 @@ enum class Fn : uint16_t {
     TaskParachute,
     ForcePedToOpenParachute,
     ForcePedMotionState,
+    TaskVehicleDriveWander,
+    TaskWanderStandard,
     TaskReloadWeapon,
     GetPedWeaponGuid,
     SetAmmoInClip,
@@ -108,7 +110,7 @@ enum class Fn : uint16_t {
     IsInteriorReady,
 };
 
-/// 100 functions. Build 1.0.2.1.
+/// 102 functions. Build 1.0.2.1.
 inline constexpr Row kRows[] = {
     {"IsPedJumping", 0xFF5F4068312543A6ull, 0x04BD0EA0u, 105},  // e -> b
     {"IsPedClimbing", 0xB74019DCAC1734B0ull, 0x04BCFF40u, 105},  // e -> b
@@ -136,7 +138,7 @@ inline constexpr Row kRows[] = {
     {"IsPedBloody", 0xE63EAC6E775AA9B4ull, 0x04BCF4C0u, 105},  // e -> b
     {"IsPedOnVehicle", 0x8671A054988DD514ull, 0x04BF5C80u, 115},  // e b -> b
     {"IsPedOnSpecificVehicle", 0xA650C44D13A0991Bull, 0x04BF5BF0u, 121},  // e e -> b
-    {"GetWeaponObjectFromPed", 0x4BFA2EE339598764ull, 0x04A87B70u, 117},  // e -> e
+    {"GetCurrentPedWeaponEntity", 0x650F4A03C4C6F56Cull, 0x04A82850u, 125},  // e i -> e
     {"IsWeaponFlashlightOn", 0x0EDAF24C4F42011Dull, 0x04A88E90u, 80},  // e -> b
     {"IsEntityAttached", 0x40A63F48119529C5ull, 0x03C0DC90u, 80},  // e -> b
     {"IsAttachedToEntity", 0x6B68FAC1EAB5C3ADull, 0x03C0DC20u, 94},  // e e -> b
@@ -155,6 +157,8 @@ inline constexpr Row kRows[] = {
     {"TaskParachute", 0x68117E542D0E3AC3ull, 0x044C7670u, 70},  // e -> 0
     {"ForcePedToOpenParachute", 0xF4B8DDDEE91BD17Full, 0x04BCA190u, 95},  // e -> 0
     {"ForcePedMotionState", 0xB0A8F2350D769A2Full, 0x04BCA100u, 131},  // e h x i b -> b
+    {"TaskVehicleDriveWander", 0x62CC82FFB7FEBD6Aull, 0x044C9430u, 105},  // e e f h b -> 0
+    {"TaskWanderStandard", 0xD8B095E444631F88ull, 0x044CA780u, 79},  // e f i -> 0
     {"TaskReloadWeapon", 0xA94632D29D2D6E90ull, 0x044C7F90u, 70},  // e -> 0
     {"GetPedWeaponGuid", 0xA71ADD9A96D61DDEull, 0x04A853E0u, 133},  // e P i b -> b
     {"SetAmmoInClip", 0x29A34B68232D56CBull, 0x04A8E1C0u, 122},  // e P i -> b
@@ -238,7 +242,7 @@ inline float GetPedWetness(uintptr_t base, abi::NativeHandle p1) { Args a; a.E(p
 inline bool IsPedBloody(uintptr_t base, abi::NativeHandle p1) { Args a; a.E(p1); return Ask(base, Fn::IsPedBloody, a).B(); }
 inline bool IsPedOnVehicle(uintptr_t base, abi::NativeHandle p1, bool p2) { Args a; a.E(p1); a.B(p2); return Ask(base, Fn::IsPedOnVehicle, a).B(); }
 inline bool IsPedOnSpecificVehicle(uintptr_t base, abi::NativeHandle p1, abi::NativeHandle p2) { Args a; a.E(p1); a.E(p2); return Ask(base, Fn::IsPedOnSpecificVehicle, a).B(); }
-inline abi::NativeHandle GetWeaponObjectFromPed(uintptr_t base, abi::NativeHandle p1) { Args a; a.E(p1); return Ask(base, Fn::GetWeaponObjectFromPed, a).E(); }
+inline abi::NativeHandle GetCurrentPedWeaponEntity(uintptr_t base, abi::NativeHandle p1, int32_t p2) { Args a; a.E(p1); a.I(p2); return Ask(base, Fn::GetCurrentPedWeaponEntity, a).E(); }
 inline bool IsWeaponFlashlightOn(uintptr_t base, abi::NativeHandle p1) { Args a; a.E(p1); return Ask(base, Fn::IsWeaponFlashlightOn, a).B(); }
 inline bool IsEntityAttached(uintptr_t base, abi::NativeHandle p1) { Args a; a.E(p1); return Ask(base, Fn::IsEntityAttached, a).B(); }
 inline bool IsAttachedToEntity(uintptr_t base, abi::NativeHandle p1, abi::NativeHandle p2) { Args a; a.E(p1); a.E(p2); return Ask(base, Fn::IsAttachedToEntity, a).B(); }
@@ -257,6 +261,8 @@ inline void TaskSkyDive(uintptr_t base, abi::NativeHandle p1) { Args a; a.E(p1);
 inline void TaskParachute(uintptr_t base, abi::NativeHandle p1) { Args a; a.E(p1); Ask(base, Fn::TaskParachute, a); }
 inline void ForcePedToOpenParachute(uintptr_t base, abi::NativeHandle p1) { Args a; a.E(p1); Ask(base, Fn::ForcePedToOpenParachute, a); }
 inline bool ForcePedMotionState(uintptr_t base, abi::NativeHandle p1, uint32_t p2, int32_t p3, bool p4) { Args a; a.E(p1); a.H(p2); a.Skip(); a.I(p3); a.B(p4); return Ask(base, Fn::ForcePedMotionState, a).B(); }
+inline void TaskVehicleDriveWander(uintptr_t base, abi::NativeHandle p1, abi::NativeHandle p2, float p3, uint32_t p4, bool p5) { Args a; a.E(p1); a.E(p2); a.F(p3); a.H(p4); a.B(p5); Ask(base, Fn::TaskVehicleDriveWander, a); }
+inline void TaskWanderStandard(uintptr_t base, abi::NativeHandle p1, float p2, int32_t p3) { Args a; a.E(p1); a.F(p2); a.I(p3); Ask(base, Fn::TaskWanderStandard, a); }
 inline void TaskReloadWeapon(uintptr_t base, abi::NativeHandle p1) { Args a; a.E(p1); Ask(base, Fn::TaskReloadWeapon, a); }
 inline bool GetPedWeaponGuid(uintptr_t base, abi::NativeHandle p1, const void* p2, int32_t p3, bool p4) { Args a; a.E(p1); a.P(p2); a.I(p3); a.B(p4); return Ask(base, Fn::GetPedWeaponGuid, a).B(); }
 inline bool SetAmmoInClip(uintptr_t base, abi::NativeHandle p1, const void* p2, int32_t p3) { Args a; a.E(p1); a.P(p2); a.I(p3); return Ask(base, Fn::SetAmmoInClip, a).B(); }

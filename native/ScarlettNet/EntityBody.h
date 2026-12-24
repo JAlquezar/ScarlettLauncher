@@ -11,6 +11,7 @@
 #include "RemotePeerTypes.h"
 #endif
 #include "CarHealth.h"
+#include "GameCalls.h"
 #include "SyncTraceLog.h"
 
 #include <algorithm>
@@ -49,6 +50,9 @@ struct Body {
     bool placed = false;
     ULONGLONG inheritedMs = 0, handsOffUntilMs = 0, lastPushMs = 0, lastSnapLogMs = 0;
     ULONGLONG sampledMs = 0, detailsMs = 0;
+    // Somebody else's character that is ours now. It gets something to do, and is left alone while it does it.
+    ULONGLONG sentMs = 0, wentMs = 0;
+    int sent = 0;
     // Vehicles
     bool stateApplied = false;
     uint32_t appliedFlags = 0;

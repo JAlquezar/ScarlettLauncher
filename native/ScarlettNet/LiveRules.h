@@ -23,7 +23,7 @@ struct RawAct {
     bool swimming = false, underWater = false, freeFall = false, parachute = false, cover = false;
     bool crouch = false, reloading = false, driveBy = false, horn = false, firing = false;
     double x = 0, y = 0, z = 0, heading = 0, vz = 0;
-    uint32_t strike = 0, scenario = 0, targetNet = 0;
+    uint32_t strike = 0, strikeSet = 0, scenario = 0, targetNet = 0;
     std::string targetPlayer;
     bool looks = false;
     double aimX = 0, aimY = 0, aimZ = 0;
@@ -39,7 +39,7 @@ constexpr uint16_t kActDoing = kActCrouch | kActReload | kActDriveBy | kActStrik
 /// Turns what the game says in each frame into what the others need to know, and decides when to tell it.
 class ActTracker {
 public:
-    static constexpr uint64_t kJumpHoldMs = 300, kJumpAgainMs = 700, kCalmMs = 1000, kAirMs = 350;
+    static constexpr uint64_t kJumpHoldMs = 300, kJumpMostMs = 2500, kJumpAgainMs = 700, kCalmMs = 1000, kAirMs = 350;
 
     /// Everything is told again: a new session, or somebody new.
     void Repeat() { repeats_ = 0; sentMs_ = 0; }
@@ -79,7 +79,12 @@ public:
         if (r.strike != 0 && r.strike != strike_) {
             ++act_.strikes;
             act_.strike = r.strike;
+            act_.strikeSet = r.strikeSet;
             Anchor(r);
+            changed_ = true;
+        } else if (r.strike != 0 && r.strikeSet != 0 && r.strikeSet != act_.strikeSet) {
+            // The game chooses the animations a moment after the blow began, and nobody waits for that to tell it.
+            act_.strikeSet = r.strikeSet;
             changed_ = true;
         }
         strike_ = r.strike;
@@ -144,7 +149,8 @@ private:
         if (r.climbing) return Move::Climb;
         if (r.underWater) return Move::Dive;
         if (r.swimming) return Move::Swim;
-        if (now < jumpUntil_ || (act_.move == Move::Jump && r.inAir && now < jumpUntil_ + 1500)) return Move::Jump;
+        // The body bends its knees for a third of a second before it leaves the ground, and that is part of the jump too.
+        if (now < jumpUntil_ || (act_.move == Move::Jump && (r.jumping || r.inAir) && now < jumpUntil_ + kJumpMostMs)) return Move::Jump;
         if (now >= calmUntil_ && airSince_ != 0 && now - airSince_ >= kAirMs && (r.falling || r.vz < -3.0)) return Move::Fall;
         if (r.cover) return Move::Cover;
         return Move::Normal;

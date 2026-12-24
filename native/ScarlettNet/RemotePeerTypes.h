@@ -181,7 +181,10 @@ struct RemotePeer {
     FootTaskMode footTaskMode = FootTaskMode::Idle;
     foot::Follower foot;  // with the full synchronization, who says how it walks
     foot::Patience aimBack;
-    int standSnaps = 0;
+    foot::Placer place;
+    foot::Runaway runaway;
+    uint32_t putOnFoot = 0;           // how many times it had to be put in its place
+    ULONGLONG lastRunningLogMs = 0;
     int gaitTier = 0;
     ULONGLONG idleSinceMs = 0;
     ULONGLONG footFarSinceMs = 0;

@@ -45,8 +45,10 @@ public:
                     if (now - o.shotMs >= 60) { ++a.shots; o.shotMs = now; }
                     o.firedMs = now;
                 }
-                const uint32_t blow = game::MeleeAction(base, n.ped);
-                if (blow != 0 && blow != o.blow) { ++a.strikes; a.strike = blow; }
+                const game::Melee m = game::MeleeNow(base, n.ped);
+                const uint32_t blow = m.taken ? 0u : m.action;
+                if (blow != 0 && blow != o.blow) { ++a.strikes; a.strike = blow; a.strikeSet = 0; }
+                if (blow != 0 && m.plays) a.strikeSet = m.set;
                 o.blow = blow;
                 if (now >= o.weaponMs) { o.weaponMs = now + 500; a.weapon = abi::GetCurrentPedWeapon(base, n.ped); }
                 const bool gun = Armed(a.weapon);
@@ -60,7 +62,7 @@ public:
                     a.aimX = at.x; a.aimY = at.y; a.aimZ = at.z + 0.3;
                 }
             }
-            const bool changed = a.flags != o.act.flags || a.shots != o.act.shots || a.strikes != o.act.strikes || a.weapon != o.act.weapon || a.targetPlayer != o.act.targetPlayer;
+            const bool changed = a.flags != o.act.flags || a.shots != o.act.shots || a.strikes != o.act.strikes || a.strikeSet != o.act.strikeSet || a.weapon != o.act.weapon || a.targetPlayer != o.act.targetPlayer;
             if (changed) o.repeats = 0;
             const uint32_t seq = o.act.seq;
             o.act = a;
@@ -229,7 +231,9 @@ private:
             c.strikes = 0;
             if (victim.IsValid() && !seated) c.blow.Start(a.strike, now);
         }
-        if (c.blow.On()) { c.blow.Step(base, n.ped, victim, now); c.orderMs = 0; return; }
+        if (c.blow.On()) {
+            if (a.strike == c.blow.Which()) c.blow.Lend(a.strikeSet);
+            c.blow.Step(base, n.ped, victim, now); c.orderMs = 0; return; }
         if (!Armed(a.weapon) || (a.flags & (kNpcAiming | kNpcFiring)) == 0) return;
         if (abi::GetCurrentPedWeapon(base, n.ped) != a.weapon) {
             if (abi::HasPedGotWeapon(base, n.ped, a.weapon)) abi::SetCurrentPedWeapon(base, n.ped, a.weapon, true);

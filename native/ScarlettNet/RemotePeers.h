@@ -68,6 +68,9 @@ public:
     /// With it on, what the characters of this game do to a copy has to be seen, also where players cannot hurt each other.
     void SetFullSync(bool on) { fullSync_.store(on, std::memory_order_relaxed); }
 
+    /// Whether a copy that runs and falls behind is put a few centimetres further on now and then. Only a game shows whether its legs like it.
+    void SetCatchUp(bool on) { catchUp_.store(on, std::memory_order_relaxed); }
+
     /// The copies that are standing in the world, and where their players are now.
     std::vector<live::PeerView> LivePeers(uintptr_t base, ULONGLONG nowMs) const {
         std::vector<live::PeerView> out;
@@ -1995,6 +1998,13 @@ private:
             peer.smoothFootZ = cur.z;
             peer.needsImmediateTaskClear = false;
             peer.foot.Reset();
+            peer.place.Reset();
+            peer.runaway.Reset();
+            ShowFootNametag(base, localPos, nowMs, peer, cur, outNametags);
+            return;
+        }
+        if (fullSync_.load(std::memory_order_relaxed)) {
+            FollowOnFoot(base, nowMs, peer, cur, scarlett::abi::Vec3{predX, predY, predZ, 0.0f}, speed2d, packetAge, !hadSmoothFoot, dt);
             ShowFootNametag(base, localPos, nowMs, peer, cur, outNametags);
             return;
         }
@@ -2008,7 +2018,6 @@ private:
             if (peer.idleSinceMs == 0) peer.idleSinceMs = nowMs;
         } else {
             peer.idleSinceMs = 0;
-            peer.standSnaps = 0;
         }
 
         // The block above may have just initialized hasSmoothFoot. Keep the pre-block
@@ -2039,9 +2048,7 @@ private:
             (scarlett::abi::ElapsedMs(nowMs, peer.footFastSinceMs) >= 750ULL);
         const bool farElapsed = (peer.footFarSinceMs != 0) &&
             (scarlett::abi::ElapsedMs(nowMs, peer.footFarSinceMs) >= 1500ULL);
-        // With the full synchronization it walks there by itself, and it is only placed when something does not let it get there.
-        const bool walks = fullSync_.load(std::memory_order_relaxed);
-        const bool idleElapsed = (peer.idleSinceMs != 0) && (scarlett::abi::ElapsedMs(nowMs, peer.idleSinceMs) >= (walks ? 6000ULL << (std::min)(peer.standSnaps, 4) : 3000ULL));
+        const bool idleElapsed = (peer.idleSinceMs != 0) && (scarlett::abi::ElapsedMs(nowMs, peer.idleSinceMs) >= 3000ULL);
         const bool idleSnap = freshPacket && !inSmoothRecovery && (speed2d < 0.15f) && idleElapsed &&
                               !peer.isAiming && !peer.isShooting && (err2d > 0.6f);
         const bool sustainedSnap = freshPacket && !inSmoothRecovery &&
@@ -2065,8 +2072,6 @@ private:
             peer.settleIssued = false;
             peer.needsImmediateTaskClear = false;
             peer.foot.Reset();
-            // Whatever does not let it stay there would push it out again, and it would be placed in every frame.
-            if (walks && idleSnap) { peer.idleSinceMs = nowMs; ++peer.standSnaps; }
             peer.lastAimTaskMs = 0;
             peer.footFarSinceMs = 0;
             peer.footFastSinceMs = 0;
@@ -2091,11 +2096,10 @@ private:
             peer.smoothFootX = cur.x;
             peer.smoothFootY = cur.y;
             peer.smoothFootZ = cur.z;
-            if (walks) WalkCopy(base, nowMs, peer, cur, predZ, packetAge, dt);
             // Per-frame velocity/position correction breaks the gait (the copy slides
             // without legs). Keep only the gentle assist used by v2.5.4 and never call
             // SetEntityCoordsNoOffset during motion.
-            if (!walks && speed2d >= 0.18f && err2d > 0.65f) {
+            if (speed2d >= 0.18f && err2d > 0.65f) {
                 scarlett::abi::Vec3 curVel = scarlett::abi::GetEntityVelocity(base, peer.ped);
                 float tgtVx = (std::max)(-9.5f, (std::min)(9.5f, peer.packetVelX + errX * 1.8f));
                 float tgtVy = (std::max)(-9.5f, (std::min)(9.5f, peer.packetVelY + errY * 1.8f));
@@ -2108,16 +2112,80 @@ private:
             }
         }
 
-        if (speed2d < 0.18f && !peer.isAiming && !peer.isShooting && !(walks && peer.foot.Going())) {
-            float curHdg = scarlett::abi::GetEntityHeading(base, peer.ped);
-            float diff = WrapRadians(peer.targetHeadingRad - curHdg);
-            if (std::fabs(diff) > 0.05f) {
-                float maxStep = 8.0f * dt;
-                float step = (std::max)(-maxStep, (std::min)(maxStep, diff));
-                scarlett::abi::SetEntityHeading(base, peer.ped, WrapRadians(curHdg + step));
+        if (speed2d < 0.18f && !peer.isAiming && !peer.isShooting) TurnOnFoot(base, peer, dt);
+        ShowFootNametag(base, localPos, nowMs, peer, cur, outNametags);
+    }
+
+    static void TurnOnFoot(uintptr_t base, const RemotePeer& peer, float dt) {
+        const float is = scarlett::abi::GetEntityHeading(base, peer.ped), off = WrapRadians(peer.targetHeadingRad - is), most = 8.0f * dt;
+        if (std::fabs(off) > 0.05f) scarlett::abi::SetEntityHeading(base, peer.ped, WrapRadians(is + (std::max)(-most, (std::min)(most, off))));
+    }
+
+    /// With the full synchronization a copy walks by itself, and it is only put in its place when it cannot get there.
+    void FollowOnFoot(uintptr_t base, ULONGLONG nowMs, RemotePeer& peer, scarlett::abi::Vec3& cur, const scarlett::abi::Vec3& to, float speed, ULONGLONG ageMs, bool appeared, float dt) {
+        const auto arrive = [&] {
+            scarlett::abi::SetEntityCoordsNoOffset(base, peer.ped, to.x, to.y, to.z);
+            cur = to;
+        };
+        peer.hasSmoothFoot = true;
+        if (peer.needsImmediateTaskClear) {
+            scarlett::abi::ClearPedTasksImmediately(base, peer.ped);
+            RestFoot(peer);
+            peer.needsImmediateTaskClear = false;
+            appeared = true;
+        }
+        if (peer.seat >= 0) {
+            // It sits in a vehicle that is not here yet: it goes along without it. An order in every frame would shake it.
+            if (peer.foot.Going() || peer.footTaskMode != FootTaskMode::Idle) { scarlett::abi::ClearPedTasks(base, peer.ped, false); RestFoot(peer); }
+            arrive();
+            scarlett::abi::SetEntityVelocity(base, peer.ped, peer.packetVelX, peer.packetVelY, peer.packetVelZ);
+            peer.smoothFootX = cur.x; peer.smoothFootY = cur.y; peer.smoothFootZ = cur.z;
+            return;
+        }
+        foot::Placer::Look look;
+        look.gap = std::hypot(to.x - cur.x, to.y - cur.y);
+        look.up = to.z - cur.z;
+        look.speed = speed;
+        look.appeared = appeared;
+        look.sure = ageMs < 220ULL && nowMs >= peer.smoothRecoveryUntilMs;
+        look.going = peer.foot.Going();
+        look.armed = peer.isAiming || peer.isShooting;
+        const foot::Placer::Do what = peer.place.Step(nowMs, look);
+        if (what == foot::Placer::Do::Walk) {
+            WalkCopy(base, nowMs, peer, cur, to.z, ageMs, dt);
+        } else {
+            ++peer.putOnFoot;
+            if (what == foot::Placer::Do::PutRunning) {
+                arrive();
+                scarlett::abi::SetEntityVelocity(base, peer.ped, peer.packetVelX, peer.packetVelY, scarlett::abi::GetEntityVelocity(base, peer.ped).z);
+                peer.foot.Moved();
+            } else {
+                if (!look.armed || appeared || look.gap > foot::Placer::kHardMeters) scarlett::abi::ClearPedTasksImmediately(base, peer.ped);
+                scarlett::abi::SetEntityVelocity(base, peer.ped, 0.0f, 0.0f, 0.0f);
+                arrive();
+                RestFoot(peer);
+            }
+            if (scarlett::abi::ElapsedMs(nowMs, peer.lastRunawayLogMs) >= 2000ULL) {
+                peer.lastRunawayLogMs = nowMs;
+                char text[224];
+                std::snprintf(text, sizeof(text), "[peer-foot] snap %s reason=%s err=%.2fm up=%.2fm spd=%.2f ageMs=%llu running=%d total=%u", peer.displayName.c_str(),
+                    peer.place.Why(), look.gap, look.up, speed, static_cast<unsigned long long>(ageMs), what == foot::Placer::Do::PutRunning ? 1 : 0, peer.putOnFoot);
+                pendingLogs_.push_back(text);
+                scarlett::trace::GlobalSyncTrace().Emit("peer_foot", "snap", peer.id, peer.activeModel64, 0U, to.x, to.y, to.z, text);
             }
         }
-        ShowFootNametag(base, localPos, nowMs, peer, cur, outNametags);
+        if (speed < 0.18f && !look.armed && !peer.foot.Going()) TurnOnFoot(base, peer, dt);
+        peer.smoothFootX = cur.x; peer.smoothFootY = cur.y; peer.smoothFootZ = cur.z;
+        if (scarlett::abi::ElapsedMs(nowMs, peer.lastRunningLogMs) >= 10000ULL) {
+            peer.lastRunningLogMs = nowMs;
+            const foot::Follower::Running r = peer.foot.TakeRunning();
+            if (r.frames > 30) {
+                char text[192];
+                std::snprintf(text, sizeof(text), "[peer-foot] running %s: asked %.2f m/s, did %.2f m/s, %.2f m behind, %d frames, pushed on %d times, put %u times", peer.displayName.c_str(),
+                    r.asked / r.frames, r.own / r.frames, r.behind / r.frames, r.frames, r.pushes, peer.putOnFoot);
+                pendingLogs_.push_back(text);
+            }
+        }
     }
 
     static bool AimsOnFoot(const RemotePeer& peer) {
@@ -2169,11 +2237,23 @@ private:
         if (peer.foot.Going()) {
             scarlett::abi::SetPedDesiredMoveBlendRatio(base, peer.ped, peer.foot.Ratio());
             scarlett::abi::SetPedMoveRateOverride(base, peer.ped, 1.0f + 0.15f * static_cast<float>(peer.foot.Lack()));
-        } else if (own > 0.5f && scarlett::abi::ElapsedMs(nowMs, peer.lastGaitTaskMs) >= 900ULL && scarlett::abi::ElapsedMs(nowMs, peer.lastRunawayStopMs) >= 900ULL) {
-            // It was told to stop and it did not.
+            double nx = 0, ny = 0;
+            if (catchUp_.load(std::memory_order_relaxed) && peer.foot.CatchUp(dt, {cur.x, cur.y, v.x, v.y}, nx, ny)) {
+                cur.x += static_cast<float>(nx);
+                cur.y += static_cast<float>(ny);
+                scarlett::abi::SetEntityCoordsNoOffset(base, peer.ped, cur.x, cur.y, cur.z);
+            }
+        }
+        const foot::Runaway::Do stop = peer.runaway.Step(nowMs, !peer.foot.Going(), own, [&] {
+            return game::MeleeNow(base, peer.ped).action != 0 || game::IsPedJumping(base, peer.ped) || game::IsEntityInAir(base, peer.ped) ||
+                scarlett::abi::IsPedRagdoll(base, peer.ped);
+        });
+        if (stop == foot::Runaway::Do::Ask) {
+            scarlett::abi::ClearPedTasks(base, peer.ped, false);
+            scarlett::abi::SetPedDesiredMoveBlendRatio(base, peer.ped, 0.0f);
+        } else if (stop == foot::Runaway::Do::Stop) {
             scarlett::abi::ClearPedTasksImmediately(base, peer.ped);
             scarlett::abi::SetEntityVelocity(base, peer.ped, 0.0f, 0.0f, v.z);
-            peer.lastRunawayStopMs = nowMs;
             char text[160];
             std::snprintf(text, sizeof(text), "[peer-foot] %s went on at %.2f m/s after the order to stop", peer.displayName.c_str(), own);
             pendingLogs_.push_back(text);
@@ -2184,6 +2264,8 @@ private:
     /// As if the copy had just appeared, except that it stays where it is.
     static void RestFoot(RemotePeer& peer) {
         peer.foot.Reset();
+        peer.place.Reset();
+        peer.runaway.Reset();
         peer.footTaskMode = FootTaskMode::Idle;
         peer.gaitTier = 0;
         peer.gaitTaskActive = false;
@@ -3904,6 +3986,7 @@ private:
     EvictDupAmbientFn evictDupAmbientFn_;
     std::atomic<float> adaptiveExtrapMaxSec_{0.14f};
     std::atomic<bool> fullSync_{false};
+    std::atomic<bool> catchUp_{true};
     scarlett::abi::Vec3 blastAt_{};   // the last explosion of this game
     ULONGLONG blastMs_ = 0;
     std::map<std::string, RemotePeer> peers_;

@@ -13,7 +13,7 @@ namespace scarlett::live {
 
 class Dents {
 public:
-    static constexpr uint64_t kDrivenMs = 500, kNearMs = 1500, kFarMs = 6000, kBetweenReadsMs = 60, kBetweenWritesMs = 100, kSettleMs = 1000, kStrangeMs = 3000, kPieceMs = 25;
+    static constexpr uint64_t kDrivenMs = 500, kNearMs = 1500, kFarMs = 6000, kBetweenReadsMs = 60, kBetweenWritesMs = 100, kSettleMs = 1000, kStrangeMs = 3000, kPieceMs = 25, kBetweenFixesMs = 15000;
     static constexpr double kNearMeters = 60.0, kNewsMm = 5.0, kStrangeMm = 12.0;
     static constexpr int kTries = 4, kFixes = 3;
 
@@ -48,6 +48,8 @@ public:
         c.seenMs = now;
         Shape s;
         if (!c.join.Add(p, s)) return;
+        // It has something again that it had lost, or it is like new: somebody repaired the real one.
+        c.mended = c.heard && ((s.Whole() && !c.known.Whole()) || Shape::MoreLost(c.known, s));
         c.known = std::move(s);
         c.heard = true;
         c.done = c.repaired = false;
@@ -79,9 +81,10 @@ private:
         uint32_t version = 0;
         ShapeJoin join;
         // Copies
-        bool done = false, repaired = false, based = false;
+        bool done = false, repaired = false, based = false, mended = false;
+        bool owed = false;                 // it lacks something that its original has, and it was not a good moment to repair it
         Shape base;                        // how it stayed after bending it: the game moves the points a little by itself
-        uint64_t seenMs = 0, nextMs = 0, strangeMs = 0;
+        uint64_t seenMs = 0, nextMs = 0, strangeMs = 0, fixedMs = 0;
         int tries = 0, fixes = 0;
     };
 
@@ -91,7 +94,7 @@ private:
         if (c.vehicle != v.vehicle || c.mine != mine) {
             // Another body, or another one in charge. A new copy that nobody has bent has nothing to be done.
             c.done = mine || (c.vehicle == v.vehicle ? c.done : !c.heard);
-            c.based = c.repaired = false;
+            c.based = c.repaired = c.owed = false;
             c.tries = c.fixes = 0;
             c.strangeMs = 0;
             c.nextMs = now + kSettleMs;
@@ -132,7 +135,16 @@ private:
         return game::WriteBodywork(base, h, *raw_);
     }
 
-    void Repair(uintptr_t base, const CarView& v, std::vector<uint32_t>& repaired) {
+    /// A copy bumps into things that only exist here, and loses parts that its original keeps. It gets them back, but making a
+    /// vehicle whole and breaking it again is seen: only at rest, and not again and again.
+    static bool MayFix(uintptr_t base, uint64_t now, const CarView& v, const Car& c) {
+        const abi::Vec3 s = abi::GetEntityVelocity(base, v.vehicle);
+        return (c.fixedMs == 0 || now - c.fixedMs >= kBetweenFixesMs) && std::hypot(s.x, s.y) < 1.0f;
+    }
+
+    void Repair(uintptr_t base, uint64_t now, const CarView& v, Car& c, std::vector<uint32_t>& repaired) {
+        c.fixedMs = now;
+        c.mended = c.owed = false;
         abi::SetVehicleFixed(base, v.vehicle);
         repaired.push_back(v.netId);
         ++stats_.repaired;
@@ -142,8 +154,9 @@ private:
         const auto finish = [&] { c.done = true; c.based = false; c.strangeMs = 0; c.nextMs = now + kSettleMs; };
         Shape is;
         const bool read = Read(base, v.vehicle, is);
-        if (read && !c.repaired && (c.known.Whole() ? !is.Whole() : Shape::MoreLost(is, c.known))) {
-            Repair(base, v, repaired);
+        c.owed = read && !c.repaired && (c.known.Whole() ? !is.Whole() : Shape::MoreLost(is, c.known));
+        if (c.owed && (c.mended || MayFix(base, now, v, c))) {
+            Repair(base, now, v, c, repaired);
             c.repaired = true;
             c.nextMs = now + 200;          // the game needs a moment to put everything back
             return;
@@ -161,15 +174,24 @@ private:
         c.nextMs = now + (close ? kNearMs : kFarMs);
         Shape is;
         if (!close || !Read(base, v.vehicle, is)) return;
+        if (c.owed && MayFix(base, now, v, c)) {
+            Repair(base, now, v, c, repaired);
+            c.done = false;
+            c.repaired = true;
+            c.nextMs = now + 200;
+            return;
+        }
         if (!c.based) { c.base = is; c.based = true; return; }
         if (Shape::Apart(is, c.base) <= kStrangeMm && !Shape::MoreLost(is, c.base)) { c.strangeMs = 0; return; }
         if (c.strangeMs == 0) { c.strangeMs = now; return; }
         if (now - c.strangeMs < kStrangeMs) return;
         c.strangeMs = 0;
+        const bool whole = c.known.points.empty() || Shape::MoreLost(is, c.known);
+        if (whole && !MayFix(base, now, v, c)) return;
         if (++c.fixes > kFixes) { c.base = is; return; }  // something here bends it again and again
         c.based = false;
         c.nextMs = now + kSettleMs;
-        if (c.known.points.empty() || Shape::MoreLost(is, c.known)) Repair(base, v, repaired);
+        if (whole) Repair(base, now, v, c, repaired);
         if (!c.known.points.empty()) { c.done = false; c.repaired = true; c.nextMs = now + 200; }
     }
 

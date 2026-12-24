@@ -10,16 +10,14 @@ namespace scarlett::live {
 /// Water, blood, fire, torch and building.
 class Marks {
 public:
-    static constexpr uint64_t kLookMs = 250, kWetAgainMs = 5000, kDryMs = 3000, kFlamesMs = 1500, kRoomMs = 1000;
+    static constexpr uint64_t kReadMs = 100, kLookMs = 250, kWetAgainMs = 5000, kDryMs = 3000, kFlamesMs = 1500, kRoomMs = 1000;
     static constexpr int kWetStep = 20, kRoomTries = 4;
     static constexpr uint32_t kBloodPack = 0xFA2CAD42u;
 
-    static void Read(uintptr_t base, NativeHandle me, RawAct& r) {
-        r.wet = static_cast<uint8_t>((std::max)(0.0f, (std::min)(1.0f, game::GetPedWetness(base, me))) * 255.0f);
-        r.bloody = game::IsPedBloody(base, me);
-        r.burning = game::IsEntityOnFire(base, me);
-        const NativeHandle weapon = r.seated ? NativeHandle{} : game::GetWeaponObjectFromPed(base, me);
-        r.torch = weapon.IsValid() && game::IsWeaponFlashlightOn(base, weapon);
+    /// None of this changes from one frame to the next.
+    void Read(uintptr_t base, uint64_t now, NativeHandle me, RawAct& r) {
+        if (now >= readMs_ || me != read_) { readMs_ = now + kReadMs; read_ = me; Look(base, me, r.seated); }
+        r.wet = own_.wet; r.bloody = own_.bloody; r.burning = own_.burning; r.torch = own_.torch;
     }
 
     void Show(uintptr_t base, uint64_t now, const PeerView& p, const PlayerAct& a) {
@@ -53,7 +51,7 @@ public:
         else if (flamesMs_ == 0) flamesMs_ = now;
         else if (now - flamesMs_ > kFlamesMs) { flamesMs_ = 0; game::StopEntityFire(base, p.ped, false, false); }
         if (on(kActTorch) != torch_ && p.seat < 0) {
-            const NativeHandle weapon = game::GetWeaponObjectFromPed(base, p.ped);
+            const NativeHandle weapon = game::GetCurrentPedWeaponEntity(base, p.ped, 0);
             if (weapon.IsValid()) { torch_ = on(kActTorch); game::SetWeaponFlashlight(base, weapon, torch_); }
         }
     }
@@ -81,12 +79,23 @@ public:
     }
 
 private:
+    void Look(uintptr_t base, NativeHandle me, bool seated) {
+        own_.wet = static_cast<uint8_t>((std::max)(0.0f, (std::min)(1.0f, game::GetPedWetness(base, me))) * 255.0f);
+        own_.bloody = game::IsPedBloody(base, me);
+        own_.burning = game::IsEntityOnFire(base, me);
+        const NativeHandle weapon = seated ? NativeHandle{} : game::GetCurrentPedWeaponEntity(base, me, 0);
+        own_.torch = weapon.IsValid() && game::IsWeaponFlashlightOn(base, weapon);
+    }
+
     void Forget() { *this = Marks{}; }
 
     NativeHandle body_{};
     int wet_ = 0, tries_ = 0;
     bool blood_ = false, fire_ = false, torch_ = false, wanted_ = false;
     uint64_t marksMs_ = 0, wetMs_ = 0, cleanMs_ = 0, flamesMs_ = 0, roomMs_ = 0, apartMs_ = 0;
+    struct { uint8_t wet = 0; bool bloody = false, burning = false, torch = false; } own_;
+    NativeHandle read_{};
+    uint64_t readMs_ = 0;
 };
 
 /// Somebody that stands on a vehicle goes with it. By its place alone it would always be a bit behind, and it would fall off.

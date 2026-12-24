@@ -7,6 +7,7 @@
 #endif
 #include <windows.h>
 
+#include "LineFile.h"
 #include "SessionLogs.h"
 
 #include <cstdint>
@@ -84,6 +85,7 @@ public:
     void Configure(const std::wstring& modDir) {
         std::lock_guard<std::mutex> lock(mu_);
         std::wstring base = modDir.empty() ? L"." : modDir;
+        file_.Close();
         tracePath_ = base + L"\\scarlett_sync_trace.jsonl";
         prevPath_ = base + L"\\scarlett_sync_trace.prev.jsonl";
         ArchiveSessionLog(base, L"scarlett_sync_trace", L".jsonl", kSessionsKept);
@@ -134,16 +136,12 @@ public:
             safeExtra.c_str());
         if (n <= 0) return;
 
-        FILE* fp = nullptr;
-        if (_wfopen_s(&fp, tracePath_.c_str(), L"ab") == 0 && fp != nullptr) {
-            size_t writeLen = static_cast<size_t>((n < static_cast<int>(sizeof(lineBuf))) ? n : (sizeof(lineBuf) - 1));
-            fwrite(lineBuf, 1, writeLen, fp);
-            fclose(fp);
-        }
+        file_.Append(tracePath_, std::string(lineBuf, static_cast<size_t>((n < static_cast<int>(sizeof(lineBuf))) ? n : (sizeof(lineBuf) - 1))));
     }
 
 private:
     std::mutex mu_;
+    LineFile file_;
     std::wstring tracePath_;
     std::wstring prevPath_;
     bool configured_ = false;

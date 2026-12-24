@@ -38,7 +38,7 @@ static void Wire() {
     h.off = kPartDents | kPartBlows;
     PlayerAct a;
     a.player = "p1"; a.seq = 9; a.move = Move::Climb; a.flags = kActReload | kActHorn; a.jumps = 1; a.climbs = 2; a.reloads = 3; a.strikes = 255;
-    a.x = 1.5; a.y = -2.25; a.z = 30; a.heading = 3.14159265358979323846; a.strike = 0xAABBCCDDu; a.targetPlayer = "p2"; a.targetNet = 0xE0000001u; a.scenario = 5;
+    a.x = 1.5; a.y = -2.25; a.z = 30; a.heading = 3.14159265358979323846; a.strike = 0xAABBCCDDu; a.strikeSet = 0x01020304u; a.targetPlayer = "p2"; a.targetNet = 0xE0000001u; a.scenario = 5;
     a.aimX = 10; a.aimY = 20; a.aimZ = -1;
     a.wet = 200; a.ride = 0xE0000003u; a.rideX = 0.5; a.rideY = -1.25; a.rideZ = 1; a.rideTurn = 3.14159265358979323846 / 2;
     Shape bent;
@@ -48,7 +48,7 @@ static void Wire() {
     WorldEvent e;
     e.player = "p1"; e.id = 3; e.kind = Event::Thrown; e.what = 200; e.model = 0x1122334455667788ull; e.x = 1; e.y = 2; e.z = 3; e.vx = 1.5; e.vy = -1.5; e.vz = 0.25;
     NpcAct n;
-    n.netId = 0xE0000002u; n.seq = 4; n.flags = kNpcAiming | kNpcFiring; n.shots = 6; n.strikes = 1; n.weapon = 50; n.strike = 77; n.targetPlayer = "p2"; n.targetNet = 0; n.aimX = 4; n.aimY = 5; n.aimZ = 6;
+    n.netId = 0xE0000002u; n.seq = 4; n.flags = kNpcAiming | kNpcFiring; n.shots = 6; n.strikes = 1; n.weapon = 50; n.strike = 77; n.strikeSet = 78; n.targetPlayer = "p2"; n.targetNet = 0; n.aimX = 4; n.aimY = 5; n.aimZ = 6;
     NpcHit k;
     k.netId = 0xE0000002u; k.victim = "p2"; k.weapon = 50; k.amount = 25;
     VehicleAct v;
@@ -142,6 +142,26 @@ struct Pair {
         if (!s.trails && s.last.holds.empty() && p.ped.IsValid() && p.seat < 0) { abi::Ent& c = s.Copy(); if (std::hypot(c.x - o.x, c.y - o.y) > 0.3f) { c.x = o.x; c.y = o.y; } }
     }
 
+    /// A real jump: the game says it at once, and the body leaves the ground a third of a second later.
+    /// @returns how high the copy got
+    float Leap(double after = 1.2) {
+        const float from = b.Copy().z;
+        float top = from;
+        abi::Ent& me = a.Me();
+        me.says["IsPedJumping"] = 1;
+        for (int i = 0; i < 62; ++i) {
+            if (i == 21) me.says["IsEntityInAir"] = 1;
+            me.z = i < 21 ? 0.0f : static_cast<float>((std::max)(0.0, 4.0 * (i - 21) * 0.016 - 4.9 * (i - 21) * 0.016 * (i - 21) * 0.016));
+            Run(0.015);
+            top = (std::max)(top, b.Copy().z);
+        }
+        me.z = 0;
+        me.says.erase("IsPedJumping");
+        me.says.erase("IsEntityInAir");
+        for (double t = 0; t < after; t += 0.016) { Run(0.015); top = (std::max)(top, b.Copy().z); }
+        return top - from;
+    }
+
     /// The server writes who says it and gives it to the other one.
     void Carry(Side& from, Side& to) {
         for (LiveSync::Out& o : from.live.TakeOutgoing()) {
@@ -196,17 +216,9 @@ static void Moves() {
     p.Run(1.5);
     abi::Ent& me = p.a.Me();
 
-    const auto leap = [&] {
-        p.a.Me().says["IsPedJumping"] = 1;
-        p.a.Me().says["IsEntityInAir"] = 1;
-        p.Run(0.5);
-        p.a.Me().says.erase("IsPedJumping");
-        p.a.Me().says.erase("IsEntityInAir");
-        p.Run(1.2);
-    };
     me.vy = 5;
-    leap();
-    Check(p.b.Orders("TaskJump") == 1 && p.b.Orders("TaskJumpTo") == 0, "a running jump: one order");
+    float high = p.Leap();
+    Check(p.b.Orders("TaskJump") == 1 && p.b.Orders("TaskJumpTo") == 0 && high > 0.6f, "a running jump: one order, and the copy leaves the ground");
     Check(p.b.holds > 5 && p.b.last.holds.empty(), "during the jump nobody else moves the copy, and afterwards they do");
     // The copy comes two metres behind: it runs on to the place where its player jumped.
     p.b.trails = true;
@@ -215,15 +227,25 @@ static void Moves() {
     p.a.Me().says["IsPedJumping"] = 1;
     p.Run(0.15);
     const int early = p.b.Orders("TaskJump");
-    p.Run(0.5);
+    p.Run(0.9);
     p.a.Me().says.erase("IsPedJumping");
     p.b.trails = false;
     p.Run(1.2);
     Check(early == 1 && p.b.Orders("TaskJump") == 2, "a running copy jumps where its player did, not as soon as it knows");
     me.vy = 0;
     p.b.Copy().vy = 0;
-    leap();
-    Check(p.b.Orders("TaskJumpTo") == 1 && p.b.Orders("ForcePedMotionState") == 2, "a jump from rest: it gets the body moving first, and leaves it standing");
+    int stops = p.b.Orders("ClearPedTasks");
+    high = p.Leap();
+    Check(p.b.Orders("TaskJumpTo") == 1 && p.b.Orders("ForcePedMotionState") == 1 && high > 0.6f, "a jump from rest: it gets the body moving first, and it goes up");
+    Check(p.b.Orders("ClearPedTasks") == stops && p.b.last.holds.empty(), "nobody cuts it, neither on the way up nor when it lands");
+    p.b.world.warm = 0.1;
+    high = p.Leap();
+    Check(p.b.Orders("TaskJumpTo") == 3 && high > 0.6f, "a body that needs longer to begin gets a second order, and jumps");
+    p.b.world.warm = 99;
+    stops = p.b.Orders("ClearPedTasks");
+    high = p.Leap(2.5);
+    Check(high < 0.1f && p.b.last.holds.empty() && p.b.Orders("ClearPedTasks") == stops + 1, "one that cannot jump is left standing");
+    p.b.world.warm = 0;
 
     p.Say("IsPedClimbing", 1);
     p.Run(0.9);
@@ -332,6 +354,32 @@ static void Fight() {
     p.a.Me().blow = 0;
     p.Run(1);
     Check(p.b.Orders("TaskPutPedIntoMelee") == 1 && p.b.Copy().nextBlow == 0xABCD, "a blow: the copy gives the same one");
+    // The second blow of a combo: the game of the other one does not know its animations.
+    p.b.world.setsMissing = true;
+    p.a.Me().blow = 0xABD0;
+    p.a.Me().blowSet = 0x77;
+    p.Run(0.5);
+    p.a.Me().blow = 0;
+    p.Run(0.6);
+    Check(p.b.Copy().nextBlow == 0xABD0 && p.b.Copy().lentSet == 0x77, "with the animations of whoever gave it, a blow that this game would not find is seen");
+    p.b.world.setsMissing = false;
+    // The one that is hit moves too, and for the game that is a blow like any other.
+    const int given = p.b.Orders("TaskPutPedIntoMelee");
+    p.a.Me().blow = 0xABD1;
+    p.a.Me().blowTaken = true;
+    p.Run(0.5);
+    p.a.Me().blow = 0;
+    p.a.Me().blowTaken = false;
+    p.Run(0.5);
+    Check(p.b.Orders("TaskPutPedIntoMelee") == given, "how somebody takes a blow is not given back as a blow");
+    p.b.Copy().blow = 0xABD2;
+    p.b.Copy().blowTaken = true;
+    p.Run(0.3);
+    const bool lets = !p.b.last.holds.empty();
+    p.Run(1.6);
+    Check(lets && p.b.last.holds.empty(), "a copy that takes a blow is left alone, but not for ever");
+    p.b.Copy().blow = 0;
+    p.b.Copy().blowTaken = false;
     bool right = false;
     for (const auto& o : p.b.world.orders) if (o.name == "TaskPutPedIntoMelee") right = o.cells[0] == p.b.world.player;
     Check(right, "and to the same person");
@@ -450,6 +498,32 @@ static void Explosions() {
     int left = 0;
     for (const auto& kv : p.b.world.ents) left += kv.second.object ? 1 : 0;
     Check(left == 0, "and it goes away when it explodes");
+
+    // The engine of a damaged car burns while it drives away. Each game does that by itself.
+    const auto type = [](Side& s, uint32_t t) { int n = 0; for (const auto& b : s.world.blasts) n += b.type == t ? 1 : 0; return n; };
+    for (const uint32_t t : {57u, 30u}) {
+        p.a.world.Explode(t, 20, 0, 0);
+        for (int i = 0; i < 60; ++i) { auto& b = p.a.world.blasts.back(); b.at = p.a.world.now; b.x += 1.2f; p.Run(0.05); }
+        p.Run(4);
+    }
+    Check(type(p.b, 57) == 0, "what burns in a damaged car that drives away is not an explosion every few meters");
+    Check(type(p.b, 30) == 1, "and any other one that moves is still only one");
+
+    // A car that smokes and then blows up in the same place, and the next one of the row a moment later.
+    const int blown = type(p.b, 7);
+    p.a.world.Explode(57, 40, 0, 0);
+    for (int i = 0; i < 20; ++i) { p.a.world.blasts.back().at = p.a.world.now; p.Run(0.05); }
+    const bool smokes = type(p.b, 57) == 0;
+    p.a.world.Explode(7, 40, 0.4f, 0);
+    for (int i = 0; i < 20; ++i) { for (auto& b : p.a.world.blasts) if (b.type == 57) b.at = p.a.world.now; p.Run(0.05); }
+    Check(smokes && type(p.b, 7) == blown + 1, "a car that was smoking is seen when it blows up, once");
+    p.Run(4);
+    p.a.world.Explode(7, 40, 0, 0);
+    p.Run(1.7);
+    p.a.world.Explode(7, 49, 0, 0);
+    p.Run(2);
+    Check(type(p.b, 7) == blown + 3, "and the next car of a row too");
+    p.Run(4);
 
     // Two at the same place, one after the other, and then one that lands where the other player already has one.
     const auto count = [](Side& s) { int n = 0; for (const auto& b : s.world.blasts) n += b.type == 11 ? 1 : 0; return n; };
@@ -668,8 +742,8 @@ static void Marked() {
     abi::Ent& real = p.a.Me();
     const uint64_t gun = p.a.world.Add(false, 5, 0, 0, 0), seen = p.b.world.Add(false, 5, 0, 0, 0);
     p.a.world.Get(gun)->object = p.b.world.Get(seen)->object = true;
-    real.says["GetWeaponObjectFromPed"] = gun;
-    p.b.Copy().says["GetWeaponObjectFromPed"] = seen;
+    real.says["GetCurrentPedWeaponEntity"] = gun;
+    p.b.Copy().says["GetCurrentPedWeaponEntity"] = seen;
     p.a.world.Get(gun)->says["IsWeaponFlashlightOn"] = 1;
     real.says["GetPedWetness"] = abi::World::Bits(0.8f);
     real.says["IsPedBloody"] = 1;

@@ -33,6 +33,7 @@ struct Ent {
     bool vehicle = false, mission = false, player = false, dead = false, engineOn = false, siren = false;
     bool native = false;        // the game drives it
     bool stubborn = false;      // ignores the speed that it is given
+    float cruise = 0;           // its driver was told to go on at this speed
     uint64_t model = 0;
     float x = 0, y = 0, z = 0, yaw = 0, pitch = 0, roll = 0, vx = 0, vy = 0, vz = 0, wz = 0;
     int health = 200;
@@ -46,7 +47,10 @@ struct Ent {
     bool object = false, broken = false, shooting = false, ragdoll = false;
     int armour = 0, proofs = 0, lights = 0;
     uint32_t weapon = 0, blow = 0, nextBlow = 0;  // the one it gives, and the one it was told to give
+    uint32_t blowSet = 0, lentSet = 0;            // animations of the first one, and those lent for the second
+    bool blowTaken = false;                       // the first one is how it takes a blow
     double blowFrom = 0;
+    double leapAt = 0, warmFrom = -1;             // when it leaves the ground, and since when it was made to walk
     std::set<uint32_t> weapons, marks;
     std::map<std::string, uint64_t> says;         // answers of the game about this entity
     std::map<std::string, double> until;          // yes until that moment
@@ -84,6 +88,10 @@ public:
     float camX = 0, camY = 0, camZ = 1, camPitch = 0, camYaw = 0;
     int wantedLevel = 0;
     bool outOfReach = false;     // no blow begins
+    bool deafDrivers = false;    // told to drive, they do nothing
+    double knees = 0.35;         // seconds that a body bends its knees before it leaves the ground
+    double warm = 0;             // seconds that it has to be walking before a jump from rest
+    bool setsMissing = false;    // like in the game: the blow of a copy is not seen until it is lent the animations
     float roomFrom = 1e9f;       // to the right of it everything is inside a building
 
     int Count(const char* name, uint64_t ent) const {
@@ -134,7 +142,7 @@ public:
             std::memcpy(who, reinterpret_cast<const void*>(c[0]), sizeof(who));
             std::memcpy(&move, reinterpret_cast<const char*>(c[0]) + 0x24, 4);
             Note(name, who[0], {who[2], move});
-            if (Ent* p = Get(who[0])) { p->nextBlow = move; p->blowFrom = now + 0.03; }
+            if (Ent* p = Get(who[0])) { p->nextBlow = move; p->lentSet = 0; p->blowFrom = now + 0.03; }
             return;
         }
 
@@ -153,6 +161,7 @@ public:
             ret[1] = Bits(Num(c[3]) - e->z);
             return;
         }
+        if (n == "IsPedJumping") { ret[0] = e->leapAt != 0 || (e->on == 0 && e->z > 0.05f) ? 1 : 0; return; }
         if (n == "IsEntityInAir") { ret[0] = e->on == 0 && e->z > 0.05f ? 1 : 0; return; }
         if (n == "GetEntityProofs") { ret[0] = static_cast<uint64_t>(e->proofs); return; }
         if (n == "HasObjectBeenBroken") { ret[0] = e->broken ? 1 : 0; return; }
@@ -193,7 +202,11 @@ public:
         else if (n == "DamageObjectPart" || n == "BreakWholeObject") e->broken = true;
         else if (n == "TaskReloadWeapon") e->until["IsPedReloading"] = now + 1.5;
         else if (n == "TaskClimb") e->until["IsPedClimbing"] = now + 0.8;
-        else if (n == "TaskJump" || n == "TaskJumpTo") e->vz = 4.0f;
+        else if (n == "ForcePedMotionState") e->warmFrom = c[2] == 0xD827C3DBu ? now : -1;
+        else if (n == "TaskJump") e->leapAt = now + knees;
+        else if (n == "TaskJumpTo") { if (e->warmFrom >= 0 && now - e->warmFrom >= warm) e->leapAt = now + knees; }
+        else if (n == "TaskVehicleDriveWander") { if (Ent* v = Get(c[2])) if (!deafDrivers) v->cruise = Num(c[4]); }
+        else if (n == "TaskWanderStandard") { e->walkSpeed = 1.4f; e->walkX = e->x - std::sin(e->yaw) * 900; e->walkY = e->y + std::cos(e->yaw) * 900; }
         else if (n == "SetPedMeleeAction") e->nextBlow = static_cast<uint32_t>(c[2]);
         else if (n == "TaskCombatPed") e->blowFrom = now + 0.1;
     }
@@ -259,6 +272,7 @@ public:
                 if (d > 230) { tooFar.push_back(kv.first); continue; }
                 ++(e.vehicle ? cars : peds);
             }
+            if (e.leapAt != 0 && now >= e.leapAt) { e.leapAt = 0; e.vz = 4.0f; }
             if (!e.mission || d < physicsMeters) Move(e, k);
         }
         // Seen in the game, with players: a vehicle without tank explodes at once, whoever took it away.
@@ -290,9 +304,9 @@ private:
 
     void Move(Ent& e, float dt) {
         const bool driven = e.vehicle && e.seats.count(0 - 1) != 0;
-        if (e.vehicle && e.native && driven) {
+        if (e.vehicle && driven && (e.native || (e.cruise > 0 && e.engineOn))) {
             // Straight on, with a gentle turn: enough to be somewhere else all the time.
-            const float want = 11.0f;
+            const float want = e.cruise > 0 ? e.cruise : 11.0f;
             const float speed = std::hypot(e.vx, e.vy) + (want - std::hypot(e.vx, e.vy)) * (std::min)(1.0f, dt);
             e.yaw += 0.05f * dt;
             e.vx = -std::sin(e.yaw) * speed;
@@ -356,7 +370,7 @@ inline Vec3 GetEntityCoords(uintptr_t b, NativeHandle h, bool = true) {
 }
 inline Vec3 GetEntityVelocity(uintptr_t b, NativeHandle h) {
     const Ent* e = E(b, h);
-    if (const Ent* v = e && e->in != 0 ? W(b).Get(e->in) : nullptr) e = v;
+    if (e && e->in != 0) return Vec3{};  // nobody knows what the real one says of whoever sits: the worst case
     return e ? Vec3{e->vx, e->vy, e->vz, 0} : Vec3{};
 }
 inline Vec3 GetEntityRotation(uintptr_t b, NativeHandle h, int32_t = 2) { const Ent* e = E(b, h); return e ? Vec3{e->pitch, e->roll, e->yaw, 0} : Vec3{}; }
@@ -450,7 +464,7 @@ inline int EnumNearbyPeds(uintptr_t b, const Vec3& c, float r, NativeHandle* out
 inline void SafeDeletePed(uintptr_t b, NativeHandle& h) { W(b).Delete(h.lo); h = {}; }
 inline void SafeDeleteVehicle(uintptr_t b, NativeHandle& h) { W(b).Delete(h.lo); h = {}; }
 inline void SetEntityAsMissionEntity(uintptr_t b, NativeHandle h, bool, bool) { if (Ent* e = E(b, h)) e->mission = true; }
-inline void SetEntityCoordsNoOffset(uintptr_t b, NativeHandle h, float x, float y, float z) { if (Ent* e = E(b, h)) { e->x = x; e->y = y; e->z = z; e->vx = e->vy = e->vz = 0; } }
+inline void SetEntityCoordsNoOffset(uintptr_t b, NativeHandle h, float x, float y, float z) { if (Ent* e = E(b, h)) { e->x = x; e->y = y; e->z = z; e->vx = e->vy = e->vz = 0; e->leapAt = 0; e->in = 0; } }  // whoever sits may come out: the worst case
 inline void SetEntityCollision(uintptr_t, NativeHandle, bool, bool = true, bool = false) {}
 inline void SetEntityHeading(uintptr_t b, NativeHandle h, float v) { if (Ent* e = E(b, h)) e->yaw = v; }
 inline void SetEntityRotation(uintptr_t b, NativeHandle h, float p, float r, float y, int32_t = 2) { if (Ent* e = E(b, h)) { e->pitch = p; e->roll = r; e->yaw = y; } }
@@ -458,7 +472,7 @@ inline void SetEntityVelocity(uintptr_t b, NativeHandle h, float x, float y, flo
 inline void SetEntityAngularVelocity(uintptr_t b, NativeHandle h, float, float, float z) { if (Ent* e = E(b, h)) e->wz = z; }
 inline void SetPedIntoVehicle(uintptr_t b, NativeHandle p, NativeHandle v, int32_t seat) { W(b).Sit(p.lo, v.lo, seat); }
 inline void TaskWarpPedIntoVehicle(uintptr_t b, NativeHandle p, NativeHandle v, int32_t seat) { W(b).Sit(p.lo, v.lo, seat); }
-inline void ClearPedTasksImmediately(uintptr_t b, NativeHandle p, bool = false, bool = false) { W(b).Leave(p.lo); if (Ent* e = E(b, p)) e->walkSpeed = 0; }
+inline void ClearPedTasksImmediately(uintptr_t b, NativeHandle p, bool = false, bool = false) { W(b).Leave(p.lo); if (Ent* e = E(b, p)) { e->walkSpeed = 0; e->leapAt = 0; } }
 inline void TaskGoStraightToCoord(uintptr_t b, NativeHandle p, float x, float y, float, float blend, int32_t, float, bool = true) {
     if (Ent* e = E(b, p)) { e->walkX = x; e->walkY = y; e->walkSpeed = blend <= 2.0f ? 1.6f + (blend - 1.0f) * 2.9f : 4.5f + (blend - 2.0f) * 2.5f; }
 }
@@ -496,7 +510,7 @@ inline uint32_t GetCurrentPedWeapon(uintptr_t b, NativeHandle h) { const Ent* e 
 inline bool HasPedGotWeapon(uintptr_t b, NativeHandle h, uint32_t w) { const Ent* e = E(b, h); return e && e->weapons.count(w) != 0; }
 inline void SetCurrentPedWeapon(uintptr_t b, NativeHandle h, uint32_t w, bool) { if (Ent* e = E(b, h)) if (e->weapons.count(w) != 0) e->weapon = w; }
 inline uint64_t GiveWeaponToPedAsync(uintptr_t b, NativeHandle h, uint32_t w, int32_t, int32_t) { if (Ent* e = E(b, h)) { e->weapons.insert(w); W(b).Note("GiveWeapon", h.lo, {w}); } return 1; }
-inline void ClearPedTasks(uintptr_t b, NativeHandle h, bool = false) { if (Ent* e = E(b, h)) { e->walkSpeed = 0; W(b).Note("ClearPedTasks", h.lo); } }
+inline void ClearPedTasks(uintptr_t b, NativeHandle h, bool = false) { if (Ent* e = E(b, h)) { e->walkSpeed = 0; e->leapAt = 0; if (Ent* v = W(b).Get(e->in)) v->cruise = 0; W(b).Note("ClearPedTasks", h.lo); } }
 inline void TaskAimGunAtCoord(uintptr_t b, NativeHandle h, const Vec3&, int32_t = 0, uint64_t = 0) { W(b).Note("Aim", h.lo); }
 /// The bullets of a copy are real in the game too: whoever is where it aims gets hurt.
 inline void FakeShot(uintptr_t b, NativeHandle h, const Vec3& at) {

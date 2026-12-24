@@ -20,8 +20,9 @@ struct GameBody {
     double wait = 0;
     bool goes = false;
     double wall = 1e9;  // nothing gets past this x
+    double lazy = 0.12, grip = 9.0;  // how long it takes to start, and how fast it gains speed
     static double SpeedOf(double r) { return r <= 1 ? 1.75 * r : r <= 2 ? 1.75 + 3.0 * (r - 1) : 4.75 + 2.4 * (r - 2); }
-    void Go(double tx, double ty) { if (!goes) wait = 0.12; goes = true; gx = tx; gy = ty; }
+    void Go(double tx, double ty) { if (!goes) wait = lazy; goes = true; gx = tx; gy = ty; }
     void Stop() { goes = false; }
     void Step(double dt) {
         double wx = 0, wy = 0;
@@ -29,7 +30,7 @@ struct GameBody {
             const double d = std::hypot(gx - x, gy - y), s = (std::min)(SpeedOf(ratio) * quick, d * 2.0);
             if (d < 0.1) goes = false; else { wx = (gx - x) / d * s; wy = (gy - y) / d * s; }
         }
-        const double ax = wx - vx, ay = wy - vy, a = std::hypot(ax, ay), most = (goes ? 9.0 : 12.0) * dt;
+        const double ax = wx - vx, ay = wy - vy, a = std::hypot(ax, ay), most = (goes ? grip : 12.0) * dt;
         if (a <= most) { vx = wx; vy = wy; } else { vx += ax / a * most; vy += ay / a * most; }
         x += vx * dt; y += vy * dt;
         if (x > wall) { x = wall; vx = 0; }
@@ -107,8 +108,101 @@ static void Say(const char* what, const Result& r) {
     std::printf("     %s: %.2f m away at worst, %.2f m past a stop, %.2f m at rest, %.2f m back in silence, %d orders, %d stops\n", what, r.worst, r.past, r.rest, r.after, r.orders, r.stops);
 }
 
+struct Sprint { int placed = 0; double worst = 0, end = 0, back = 0; };
+
+/// Somebody that sprints for a long time, and a copy that needs a while to get to that speed and cannot go any faster.
+/// @param stops as before: whenever it is put further on, it is stopped
+static Sprint Sprints(bool stops, bool catches) {
+    Follower f;
+    Placer place;
+    GameBody b;
+    b.lazy = 0.35; b.grip = 5.0;
+    Sprint r;
+    double px = 0, pv = 0;
+    int frame = 0;
+    for (double t = 0; t < 25.0; t += 1.0 / 60.0, ++frame) {
+        const double dt = 1.0 / 60.0;
+        pv = (std::min)(7.1, pv + 14.0 * dt);
+        px += pv * dt;
+        const uint64_t now = static_cast<uint64_t>(t * 1000) + 1000;
+        Heard h;
+        h.x = px - pv * 0.04; h.vx = pv; h.ageMs = 40; h.sprint = true;
+        Placer::Look l;
+        l.gap = std::fabs(px - b.x); l.speed = pv; l.going = f.Going();
+        const Placer::Do what = place.Step(now, l);
+        if (what != Placer::Do::Walk) {
+            ++r.placed;
+            b.x = px;
+            if (stops || what == Placer::Do::Put) { b.vx = 0; b.Stop(); f.Reset(); }
+            else { b.vx = pv; f.Moved(); }
+            continue;
+        }
+        const Order o = f.Step(now, h, {b.x, b.y, b.vx, b.vy});
+        if (o.kind == Order::Kind::Go) b.Go(o.x, o.y);
+        if (o.kind == Order::Kind::Stop) b.Stop();
+        b.ratio = f.Ratio();
+        double x = 0, y = 0;
+        const double was = b.x;
+        b.Step(dt);
+        // Whoever is put somewhere loses its own step of that frame.
+        if (catches && f.CatchUp(dt, {was, b.y, b.vx, b.vy}, x, y)) b.x = was + x;
+        r.back += (std::max)(0.0, was - b.x);
+        const double gap = px - b.x;
+        if (t > 1) r.worst = (std::max)(r.worst, gap);
+        if (t > 15) r.end = (std::max)(r.end, gap);
+    }
+    return r;
+}
+
+static void Placing() {
+    const Sprint before = Sprints(true, false), now = Sprints(false, true);
+    std::printf("     25 seconds of a sprint: stopping it %d times put further on; without stopping it %d times, %.2f m behind at worst, %.2f m at the end\n", before.placed, now.placed, now.worst, now.end);
+    Check(before.placed >= 4, "a copy that is stopped whenever it is put further on falls behind again and again");
+    Check(now.placed <= 1 && now.end < 1.7 && now.back == 0, "without stopping it, it stays with its player until the end");
+
+    Placer p;
+    Placer::Look l;
+    l.appeared = true; l.gap = 0.2;
+    Check(p.Step(1000, l) == Placer::Do::Walk, "whoever gets out of a car and is already in its place is not touched");
+    l.gap = 3;
+    Check(p.Step(1100, l) == Placer::Do::Put, "and further away it is put there once");
+    l = {}; l.up = 1.8;
+    const bool waits = p.Step(1200, l) == Placer::Do::Walk;
+    Check(waits && p.Step(3300, l) == Placer::Do::Put, "a copy that stays below its player gets up there");
+    l = {}; l.gap = 20; l.sure = false;
+    Check(p.Step(3400, l) == Placer::Do::Walk, "old news do not move anybody");
+    l = {}; l.gap = 0.7;
+    int times = 0;
+    for (uint64_t t = 10000; t < 130000; t += 16) times += p.Step(t, l) != Placer::Do::Walk ? 1 : 0;
+    Check(times >= 2 && times <= 4, "somebody pushed out of its place is not put there without end");
+
+    // Its player stands on something that only exists in the other game: the copy goes up and falls.
+    p.Reset();
+    times = 0;
+    uint64_t fallsAt = 0;
+    for (uint64_t t = 200000; t < 320000; t += 16) {
+        l = {};
+        l.up = t < fallsAt ? 0.2 : 1.8;
+        if (p.Step(t, l) != Placer::Do::Walk) { ++times; fallsAt = t + 600; }
+    }
+    Check(times >= 3 && times <= 7, "a copy that falls from something that is not there is not put up there without end");
+    for (uint64_t t = 320000; t < 326000; t += 16) { l = {}; p.Step(t, l); }
+    l.up = 1.8;
+    p.Step(326000, l);
+    Check(p.Step(328100, l) == Placer::Do::Put, "and once it is level again, it goes up at once the next time");
+
+    Runaway r;
+    int cuts = 0;
+    for (uint64_t t = 0; t < 3000; t += 16) cuts += r.Step(t + 1, true, 1.5, [] { return true; }) != Runaway::Do::Nothing ? 1 : 0;
+    Check(cuts == 0, "a body that staggers from a blow is left alone");
+    std::vector<Runaway::Do> did;
+    for (uint64_t t = 5000; t < 7000; t += 16) if (const auto d = r.Step(t, true, 1.5, [] { return false; }); d != Runaway::Do::Nothing) did.push_back(d);
+    Check(did.size() == 2 && did[0] == Runaway::Do::Ask && did[1] == Runaway::Do::Stop, "one that goes on walking is asked first, and stopped later");
+}
+
 int main() {
     const double kNone = 1e9;
+    Placing();
     std::vector<Leg> stops;
     for (int i = 0; i < 6; ++i) for (double s : {1.8, 4.4, 6.8}) { stops.push_back({2.5, s, 0.7 * i}); stops.push_back({3.0, 0, 0.7 * i}); }
     const Result home = Walk(stops, 0.0, 0.03, 0.01, kNone, 0, 1.0, 1);

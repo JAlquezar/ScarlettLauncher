@@ -10,6 +10,13 @@ namespace scarlett::game {
 
 struct ObjectSeen { abi::NativeHandle handle{}; uint64_t key = 0; float x = 0, y = 0, z = 0; bool broken = false; };
 
+/// The blow that a body is giving, or taking.
+struct Melee {
+    uint32_t action = 0, set = 0;  // which one, and the animations that it comes from
+    bool taken = false;            // it is how the body takes the blow of somebody else
+    bool plays = false;            // its animation is running: before that the game only looks for it
+};
+
 constexpr uint32_t kMarkLeft = 0xE91D4563u, kMarkRight = 0xF9C8D7FCu, kMarkHighBeam = 0xE3A0BAC9u;
 
 #ifdef SCARLETT_FAKE_GAME
@@ -25,13 +32,23 @@ inline int ObjectsNear(uintptr_t base, const abi::Vec3& c, float radius, bool on
 }
 inline int ObjectsAround(uintptr_t base, const abi::Vec3& c, float radius, ObjectSeen* out, int max) { return ObjectsNear(base, c, radius, false, out, max); }
 inline bool VehicleMark(uintptr_t base, abi::NativeHandle veh, uint32_t mark) { const abi::Ent* e = abi::E(base, veh); return e && e->marks.count(mark) != 0; }
-inline uint32_t MeleeAction(uintptr_t base, abi::NativeHandle ped) { const abi::Ent* e = abi::E(base, ped); return e ? e->blow : 0; }
+inline Melee MeleeNow(uintptr_t base, abi::NativeHandle ped) {
+    const abi::Ent* e = abi::E(base, ped);
+    return e ? Melee{e->blow, e->blow != 0 ? e->blowSet : 0u, e->blowTaken, e->blow != 0} : Melee{};
+}
+inline Melee LendMelee(uintptr_t base, abi::NativeHandle ped, uint32_t action, uint32_t set, uint32_t before) {
+    abi::Ent* e = abi::E(base, ped);
+    const abi::World& w = abi::W(base);
+    if (!e || w.outOfReach || e->nextBlow == 0 || w.now < e->blowFrom || w.now >= e->blowFrom + 0.5) return Melee{};
+    if (set != 0 && e->nextBlow == action && (e->lentSet == 0 || e->lentSet == before)) e->lentSet = set;
+    return Melee{e->nextBlow, e->lentSet, false, !w.setsMissing || e->lentSet != 0};
+}
 
 #else
 
 namespace detail {
 constexpr uintptr_t kObjectPool = 0x0ABBE7E0, kVehicleObject = 0x00D35050, kVehicleStore = 0x04E9DBE0, kStoreMark = 0x0006BD00,
-                    kPedTasks = 0x04DA10F0, kMeleeTask = 0x052F0240;
+                    kPedTasks = 0x04DA10F0, kMeleeTask = 0x052F0240, kMeleeClass = 0x066605F0;
 
 /// 0 not looked at yet, 1 good, -1 another build or it failed once.
 struct Part { std::atomic<int> state{0}; };
@@ -110,8 +127,10 @@ inline int ReadMark(uintptr_t base, abi::NativeHandle veh, uint32_t mark) noexce
     } __except (EXCEPTION_EXECUTE_HANDLER) { return -1; }
 }
 
-/// The path that IS_PED_PERFORMING_MELEE_ACTION follows, up to the number of the blow.
-inline int ReadBlow(uintptr_t base, abi::NativeHandle ped, uint32_t* out) noexcept {
+/// The path that IS_PED_PERFORMING_MELEE_ACTION follows, up to the task of the blow: its state is in the bits 18 to 24 of +0xD0
+/// (2 looks for the animation, 3 plays it), the set of animations in +0x500 and the animation itself in +0x188.
+/// @param lend set for a body that did not find one, and `before` the one that it was lent earlier. With 0 it only reads.
+inline int ReadMelee(uintptr_t base, abi::NativeHandle ped, Melee* out, uint32_t action, uint32_t lend, uint32_t before) noexcept {
     alignas(16) abi::NativeHandle h = ped;
     __try {
         const uintptr_t p = reinterpret_cast<uintptr_t(__fastcall*)(const abi::NativeHandle*)>(base + abi::kRvaPedResolve)(&h);
@@ -119,8 +138,16 @@ inline int ReadBlow(uintptr_t base, abi::NativeHandle ped, uint32_t* out) noexce
         const uintptr_t tasks = reinterpret_cast<uintptr_t(__fastcall*)(uint32_t)>(base + kPedTasks)(*reinterpret_cast<const uint32_t*>(p + 0x9C));
         const uintptr_t manager = tasks != 0 ? *reinterpret_cast<const uintptr_t*>(tasks + 0x650) : 0;
         const uintptr_t task = manager != 0 ? reinterpret_cast<uintptr_t(__fastcall*)(uintptr_t)>(base + kMeleeTask)(manager) : 0;
-        const uintptr_t action = task != 0 ? *reinterpret_cast<const uintptr_t*>(task + 0x128) : 0;
-        if (action != 0) *out = *reinterpret_cast<const uint32_t*>(action + 0x10);
+        const uintptr_t blow = task != 0 ? *reinterpret_cast<const uintptr_t*>(task + 0x128) : 0;
+        if (blow == 0) return 0;
+        out->action = *reinterpret_cast<const uint32_t*>(blow + 0x10);
+        out->taken = (*reinterpret_cast<const uint8_t*>(blow + 0x7D) & 1) != 0;
+        if (*reinterpret_cast<const uintptr_t*>(task) != base + kMeleeClass) return 0;
+        uint32_t* set = reinterpret_cast<uint32_t*>(task + 0x500);
+        const uint32_t state = *reinterpret_cast<const uint32_t*>(task + 0xD0) >> 18 & 0x7F;
+        out->plays = state >= 3;
+        if (lend != 0 && out->action == action && state <= 2 && (*set == 0 || *set == before) && *reinterpret_cast<const uintptr_t*>(task + 0x188) == 0) *set = lend;
+        out->set = *set;
         return 0;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return -1; }
 }
@@ -138,12 +165,15 @@ inline bool VehicleMark(uintptr_t base, abi::NativeHandle veh, uint32_t mark) {
     if (r < 0) detail::Marks().state.store(-1);
     return r > 0;
 }
-inline uint32_t MeleeAction(uintptr_t base, abi::NativeHandle ped) {
-    uint32_t blow = 0;
-    if (!ped.IsValid() || !detail::Good(detail::Blows(), &detail::CheckBlows, base)) return 0;
-    if (detail::ReadBlow(base, ped, &blow) < 0) detail::Blows().state.store(-1);
-    return blow;
+/// A body that the plugin told to give a blow may not have its animations: the game waits a second for them and nothing is seen.
+/// With the set of whoever gave the real one it finds them.
+inline Melee LendMelee(uintptr_t base, abi::NativeHandle ped, uint32_t action, uint32_t set, uint32_t before) {
+    Melee m;
+    if (!ped.IsValid() || !detail::Good(detail::Blows(), &detail::CheckBlows, base)) return m;
+    if (detail::ReadMelee(base, ped, &m, action, set, before) < 0) { detail::Blows().state.store(-1); return Melee{}; }
+    return m;
 }
+inline Melee MeleeNow(uintptr_t base, abi::NativeHandle ped) { return LendMelee(base, ped, 0, 0, 0); }
 /// Only where they are, without a reference to each one: this may be asked many times each second.
 inline int ObjectsAround(uintptr_t base, const abi::Vec3& c, float radius, ObjectSeen* out, int max) {
     if (!detail::Good(detail::Objects(), &abi::VerifySpatialEnumPrologues, base)) return 0;

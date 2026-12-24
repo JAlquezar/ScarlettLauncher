@@ -7,6 +7,7 @@
 #include "LiveRules.h"
 
 #include <algorithm>
+#include <cstdio>
 
 namespace scarlett::live {
 
@@ -38,12 +39,23 @@ class Blow {
 public:
     static constexpr uint64_t kGiveUpMs = 900, kLongestMs = 2500, kAskAgainMs = 150;
 
-    void Start(uint32_t action, uint64_t now, bool direct = false) { action_ = action; since_ = now; orderMs_ = 0; begun_ = false; direct_ = direct; target_ = NativeHandle{}; }
-    void Stop() { action_ = 0; }
+    /// How one went: whether it began, and when it was seen.
+    struct Outcome { uint32_t action = 0, set = 0; bool begun = false, seen = false; uint32_t afterMs = 0; };
+
+    void Start(uint32_t action, uint64_t now, bool direct = false) {
+        End();
+        action_ = action; since_ = now; orderMs_ = 0; begun_ = seen_ = false; direct_ = direct; target_ = NativeHandle{};
+        set_ = lent_ = 0;
+    }
+    /// The animations of the real one, for a game that does not find them by itself.
+    void Lend(uint32_t set) { if (set != 0) set_ = set; }
+    uint32_t Which() const { return action_; }
+    bool TakeOutcome(Outcome& out) { if (last_.action == 0) return false; out = last_; last_ = Outcome{}; return true; }
+    void Stop() { End(); }
     /// Without this a copy that was told to fight would go on by itself.
     void Cancel(uintptr_t base, NativeHandle copy) {
         if (action_ != 0 && orderMs_ != 0 && !begun_) abi::ClearPedTasks(base, copy, false);
-        action_ = 0;
+        End();
     }
     bool On() const { return action_ != 0; }
     bool Begun() const { return begun_; }
@@ -53,9 +65,14 @@ public:
         // The news of the end of the blow has no target any more.
         if (target.IsValid()) target_ = target;
         const bool giving = game::IsPedPerformingMelee(base, copy, 0, action_);
+        if (giving && !seen_) {
+            const game::Melee m = game::LendMelee(base, copy, action_, set_, lent_);
+            if (m.set != 0 && m.set == set_) lent_ = set_;
+            if (m.action == action_ && m.plays) { seen_ = true; seenMs_ = now - since_; }
+        }
         if (begun_ ? !giving || now - since_ > kLongestMs : now - since_ > kGiveUpMs) {
             if (!begun_) abi::ClearPedTasks(base, copy, false);
-            action_ = 0;
+            End();
             return;
         }
         if (begun_) return;
@@ -75,6 +92,11 @@ public:
     }
 
 private:
+    void End() {
+        if (action_ != 0 && orderMs_ != 0) last_ = Outcome{action_, lent_, begun_, seen_, static_cast<uint32_t>(seenMs_)};
+        action_ = 0;
+        seenMs_ = 0;
+    }
     /// The game copies it field by field before it comes back.
     static void Put(uintptr_t base, NativeHandle copy, NativeHandle target, uint32_t action) {
         struct alignas(16) Order {
@@ -90,9 +112,10 @@ private:
         game::TaskPutPedIntoMelee(base, &order);
     }
 
-    uint32_t action_ = 0;
-    uint64_t since_ = 0, orderMs_ = 0;
-    bool begun_ = false, direct_ = false;
+    uint32_t action_ = 0, set_ = 0, lent_ = 0;
+    uint64_t since_ = 0, orderMs_ = 0, seenMs_ = 0;
+    bool begun_ = false, direct_ = false, seen_ = false;
+    Outcome last_;
     NativeHandle target_{};
 };
 
@@ -119,7 +142,13 @@ private:
 
 class BodyActor {
 public:
-    static constexpr uint64_t kSilenceMs = 5000;
+    static constexpr uint64_t kSilenceMs = 5000, kStaggerMs = 1500;
+    /// How long the game may take to begin a jump, what a body needs to be walking before one from rest, and how long it is on the ground when it is over.
+    static constexpr uint64_t kNoJumpMs = 700, kWarmMs = 120, kLandedMs = 80, kJumpMostMs = 4000;
+    static constexpr int kJumpTries = 3;
+
+    /// What happened with the jumps and the blows of this copy, for the log.
+    std::vector<std::string> TakeNotes() { return std::exchange(notes_, {}); }
 
     void Tell(const PlayerAct& a, uint64_t now) {
         const bool first = !known_ || now - news_.At() > 10000;
@@ -161,12 +190,20 @@ public:
         Look(base, p, at, me);
         if (strikes_ > 0) {
             strikes_ = 0;
-            if ((target.IsValid() || direct) && act_.strike != 0 && doing_ == Move::Normal) blow_.Start(act_.strike, now, direct);
+            if ((target.IsValid() || direct) && act_.strike != 0 && doing_ == Move::Normal) {
+                blow_.Start(act_.strike, now, direct);
+                // With nobody in front, the way in which it hits is the one in which its player looked.
+                if (!target.IsValid()) abi::SetEntityHeading(base, p.ped, static_cast<float>(act_.heading));
+            }
         }
         if (blow_.On()) {
+            if (act_.strike == blow_.Which()) blow_.Lend(act_.strikeSet);
             blow_.Step(base, p.ped, target, now);
+            NoteBlow();
             return blow_.On() ? Hold::Body : Hold::None;
         }
+        NoteBlow();
+        if (Staggers(base, now, p, at)) return Hold::Body;
         Choose(base, now, p, at);
         // Behind cover it also reloads, and goes back to it. In the other movements a reload is not seen, nor kept for later.
         if (doing_ == Move::Cover && Reload(base, now, p)) { step_ = 0; return Hold::Tasks; }
@@ -197,6 +234,29 @@ public:
     }
 
 private:
+    void NoteBlow() {
+        Blow::Outcome o;
+        if (!blow_.TakeOutcome(o)) return;
+        char t[120];
+        std::snprintf(t, sizeof(t), "blow %08X set=%08X begun=%d seen=%d after=%ums", o.action, o.set, o.begun ? 1 : 0, o.seen ? 1 : 0, o.afterMs);
+        Note(t);
+    }
+    void NoteJump(uint64_t now, bool took) {
+        char t[120];
+        std::snprintf(t, sizeof(t), "jump from %s took=%d tries=%d after=%llums lasted=%llums rise=%.2fm", stands_ ? "rest" : "a run", took ? 1 : 0, tries_ + 1,
+            static_cast<unsigned long long>(took ? tookMs_ : 0), static_cast<unsigned long long>(now - since_), peak_ - fromZ_);
+        Note(t);
+    }
+    void Note(const char* text) { if (notes_.size() < 20) notes_.push_back(text); }
+
+    /// Somebody of this game hit the copy, and its body takes the blow. An order to walk in the middle would cut it.
+    bool Staggers(uintptr_t base, uint64_t now, const PeerView& p, const abi::Vec3& at) {
+        const bool hit = doing_ == Move::Normal && act_.move == Move::Normal && std::hypot(p.x - at.x, p.y - at.y) < 2.5 && game::MeleeNow(base, p.ped).taken;
+        if (!hit) { staggerMs_ = 0; return false; }
+        if (staggerMs_ == 0) staggerMs_ = now;
+        return now - staggerMs_ < kStaggerMs;
+    }
+
     static bool Lasts(Move m) { return m == Move::Ladder || m == Move::Fall || m == Move::Ragdoll || m == Move::Dive || m == Move::FreeFall || m == Move::Parachute || m == Move::Cover; }
 
     void Forget(NativeHandle body) {
@@ -239,7 +299,51 @@ private:
         }
     }
 
-    void Begin(Move m, uint64_t now) { doing_ = m; since_ = now; step_ = 0; stepMs_ = now; left_ = false; }
+    void Begin(Move m, uint64_t now) { doing_ = m; since_ = now; step_ = 0; stepMs_ = now; left_ = false; tries_ = 0; landMs_ = tookMs_ = 0; }
+
+    /// @returns true when it is over
+    bool Leap(uintptr_t base, uint64_t now, const PeerView& p, const abi::Vec3& at) {
+        if (step_ == 0) {
+            if (tries_ == 0) { stands_ = p.Speed() < 1.2; fromZ_ = peak_ = at.z; }
+            // From rest the jump task does nothing: it needs a body that is already walking and a point in front.
+            if (stands_) { game::ForcePedMotionState(base, p.ped, kWalking, 0, false); step_ = 1; }
+            else { game::TaskJump(base, p.ped); step_ = 2; }
+            stepMs_ = now;
+            return false;
+        }
+        if (step_ == 1) {
+            // The first time it is told at once. If that was too early for the game, the next one gives it time to walk.
+            if (tries_ > 0 && now - stepMs_ < kWarmMs) return false;
+            game::TaskJumpTo(base, p.ped, At(at.x - std::sin(p.heading) * 0.05, at.y + std::cos(p.heading) * 0.05, at.z), NativeHandle{});
+            step_ = 2;
+            stepMs_ = now;
+            return false;
+        }
+        const bool air = game::IsEntityInAir(base, p.ped), leaps = air || game::IsPedJumping(base, p.ped);
+        peak_ = (std::max)(peak_, static_cast<double>(at.z));
+        if (step_ == 2) {
+            if (leaps) { step_ = 3; tookMs_ = now - since_; }
+            else if (now - stepMs_ > kNoJumpMs) {
+                if (++tries_ < kJumpTries && act_.move == Move::Jump) { step_ = 0; stands_ = p.Speed() < 1.2; return false; }
+                --tries_;
+                NoteJump(now, false);
+                return true;
+            }
+            return false;
+        }
+        // Putting a body somewhere ends its jump, so in the air it is only pushed.
+        if (air) {
+            const double ex = p.x - at.x, ey = p.y - at.y, aside = std::hypot(ex, ey);
+            const float up = abi::GetEntityVelocity(base, p.ped).z;
+            const double k = aside > 0.15 ? (std::min)(3.0, aside * 2.0) / aside : 0.0;
+            if (stands_ || aside > 0.6) abi::SetEntityVelocity(base, p.ped, static_cast<float>(p.vx + ex * k), static_cast<float>(p.vy + ey * k), up);
+        }
+        if (leaps) landMs_ = 0;
+        else if (landMs_ == 0) landMs_ = now;
+        const bool over = (landMs_ != 0 && now - landMs_ >= kLandedMs) || now - since_ > kJumpMostMs;
+        if (over) NoteJump(now, true);
+        return over;
+    }
 
     void Place(uintptr_t base, const PeerView& p, double x, double y, double z, double heading) {
         abi::SetEntityVelocity(base, p.ped, 0.0f, 0.0f, 0.0f);
@@ -263,25 +367,7 @@ private:
     void Run(uintptr_t base, uint64_t now, const PeerView& p, const abi::Vec3& at) {
         const double aside = std::hypot(p.x - at.x, p.y - at.y), away = Apart(at, p.x, p.y, p.z);
         switch (doing_) {
-            case Move::Jump:
-                if (step_ == 0) {
-                    stands_ = p.Speed() < 1.2;
-                    // From rest the jump task does nothing: it needs a body that is already walking and a point in front.
-                    if (stands_) { game::ForcePedMotionState(base, p.ped, kWalking, 0, false); step_ = 1; }
-                    else { game::TaskJump(base, p.ped); step_ = 2; }
-                    stepMs_ = now;
-                    return;
-                }
-                if (step_ == 1) {
-                    game::TaskJumpTo(base, p.ped, At(at.x - std::sin(p.heading) * 0.05, at.y + std::cos(p.heading) * 0.05, at.z), NativeHandle{});
-                    step_ = 2;
-                    stepMs_ = now;
-                    return;
-                }
-                if (game::IsEntityInAir(base, p.ped)) { left_ = true; if (aside > 1.0) Follow(base, p, at, 1.5, 6.0, false); }
-                else if (left_ || now - stepMs_ > 500) Finish(base, now, p);
-                if (now - since_ > 3000) Finish(base, now, p);
-                return;
+            case Move::Jump: if (Leap(base, now, p, at)) Finish(base, now, p); return;
             case Move::Climb:
                 if (step_ == 0) {
                     Place(base, p, act_.x, act_.y, act_.z, act_.heading);
@@ -362,7 +448,8 @@ private:
         const bool off = std::fabs(p.z - at.z) > 0.8 || std::hypot(p.x - at.x, p.y - at.y) > 1.5;
         switch (was) {
             case Move::Jump:
-                if (stands_) { abi::ClearPedTasks(base, p.ped, false); game::ForcePedMotionState(base, p.ped, kIdle, 0, false); }
+                // Whoever was made to walk for the jump must not go on. After a good jump the body lands by itself.
+                if (stands_ && step_ < 3) { abi::ClearPedTasks(base, p.ped, false); game::ForcePedMotionState(base, p.ped, kIdle, 0, false); }
                 break;
             case Move::Climb:
             case Move::Ladder:
@@ -461,8 +548,10 @@ private:
     bool known_ = false, crouched_ = false, stands_ = false, left_ = false, looks_ = false;
     NativeHandle body_{}, horn_{};
     Move doing_ = Move::Normal;
-    int step_ = 0;
-    uint64_t since_ = 0, stepMs_ = 0, reloadMs_ = 0, hornMs_ = 0;
+    int step_ = 0, tries_ = 0;
+    uint64_t since_ = 0, stepMs_ = 0, reloadMs_ = 0, hornMs_ = 0, landMs_ = 0, tookMs_ = 0, staggerMs_ = 0;
+    double fromZ_ = 0, peak_ = 0;
+    std::vector<std::string> notes_;
     uint32_t scenario_ = 0;
     double lookX_ = 0, lookY_ = 0, lookZ_ = 0;
     Blow blow_;

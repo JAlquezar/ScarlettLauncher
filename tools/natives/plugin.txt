@@ -34,7 +34,8 @@ GetPedWetness             | 0x4C68AA237855126A | e                     | f
 IsPedBloody               | 0xE63EAC6E775AA9B4 | e                     | b
 IsPedOnVehicle            | 0x8671A054988DD514 | e b                   | b
 IsPedOnSpecificVehicle    | 0xA650C44D13A0991B | e e                   | b
-GetWeaponObjectFromPed    | 0x4BFA2EE339598764 | e                     | e
+# GetWeaponObjectFromPed is not a question: it takes the weapon out of the hand and gives it away. Nobody may ask it to look.
+GetCurrentPedWeaponEntity | 0x650F4A03C4C6F56C | e i                   | e
 IsWeaponFlashlightOn      | 0x0EDAF24C4F42011D | e                     | b
 IsEntityAttached          | 0x40A63F48119529C5 | e                     | b
 IsAttachedToEntity        | 0x6B68FAC1EAB5C3AD | e e                   | b
@@ -55,6 +56,8 @@ TaskSkyDive               | 0x1AC94F5F9FE8C930 | e                     | 0
 TaskParachute             | 0x68117E542D0E3AC3 | e                     | 0
 ForcePedToOpenParachute   | 0xF4B8DDDEE91BD17F | e                     | 0
 ForcePedMotionState       | 0xB0A8F2350D769A2F | e h x i b             | b
+TaskVehicleDriveWander    | 0x62CC82FFB7FEBD6A | e e f h b             | 0
+TaskWanderStandard        | 0xD8B095E444631F88 | e f i                 | 0
 TaskReloadWeapon          | 0xA94632D29D2D6E90 | e                     | 0
 GetPedWeaponGuid          | 0xA71ADD9A96D61DDE | e P i b               | b
 SetAmmoInClip             | 0x29A34B68232D56CB | e P i                 | b

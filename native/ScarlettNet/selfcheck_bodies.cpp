@@ -6,6 +6,7 @@
 
 #include "LiveDents.h"
 #include "LivePushed.h"
+#include "FrameWatch.h"
 #include "NetWatch.h"
 
 #include <cstdio>
@@ -102,7 +103,11 @@ static void Bent() {
     Check(!Car2::Same(c.Real(), c.Copy()), "a bump on the copy waits for its owner");
     c.Run(6);
     Check(Car2::Same(c.Real(), c.Copy()), "and goes away when the owner says nothing");
+    c.Copy().vx = 12;
     c.Copy().loose.push_back(0x333);
+    for (int i = 0; i < 60; ++i) { c.Copy().vx = 12; c.Run(0.15); }
+    Check(c.repaired.size() == fixes, "a part that only came off there does not make a car whole again while it drives");
+    c.Copy().vx = 0;
     c.Run(9);
     Check(Car2::Same(c.Real(), c.Copy()) && c.repaired.size() == fixes + 1, "a part that only came off there is put back with a repair");
 
@@ -111,6 +116,21 @@ static void Bent() {
     Check(c.Copy().bent.empty() && c.Copy().loose.empty() && c.repaired.size() == fixes + 2, "repaired: the copy too");
     c.Run(10);
     Check(c.repaired.size() == fixes + 2, "once");
+
+    // The copy loses a part, and before it can get it back there is news of a dent.
+    Car2 d;
+    d.Run(5);
+    d.Real().bent.assign(156, {0.1f, 1.0f, 0.5f});
+    d.Run(3);
+    d.Copy().loose.push_back(0x333);
+    d.Real().bent[3][0] += 0.05f;
+    for (int i = 0; i < 40; ++i) { d.Copy().vx = 12; d.Run(0.15); }
+    const bool waits = d.repaired.empty() && !d.Copy().loose.empty();
+    d.Copy().vx = 0;
+    d.Run(4);
+    Check(waits && Car2::Same(d.Real(), d.Copy()) && d.repaired.size() == 1, "a part that it could not get back while it was moving is put back when it stops");
+    d.Run(20);
+    Check(d.repaired.size() == 1, "and only once");
 
     // The other one gets into it.
     c.Real().bent.assign(20, {0.1f, 0.2f, 0.3f});
@@ -295,8 +315,41 @@ static void Network() {
     Check(said.size() == 3 && said[2].find("ping=21 ms jitter=3 ms") != std::string::npos && said[2].find("cuts=2") != std::string::npos, "and every thirty seconds, how it goes");
 }
 
+/// Two in one second and then nothing, like alone in a server.
+static void Alone() {
+    net::NetWatch w;
+    uint64_t now = 1000;
+    int said = 0;
+    for (int i = 0; i < 3000; ++i) { now += 8; if (i % 250 < 3) w.Heard(now); const std::string s = w.Turn(now, 21, 3); said += s.find("nothing arrived") != std::string::npos ? 1 : 0; }
+    Check(said == 0, "alone in the server the silence is not a cut");
+}
+
+static void Frames() {
+    trace::FrameWatch w;
+    double now = 1000;
+    std::vector<std::string> said;
+    const auto frame = [&](double ms, double copies, double dents) {
+        if (copies > 0) w.Spent("copies", copies);
+        if (dents > 0) w.Spent("dents", dents);
+        now += ms;
+        w.Frame(now);
+        for (auto& l : w.TakeLines()) said.push_back(l);
+    };
+    for (int i = 0; i < 200; ++i) frame(16, 1, 0.5);
+    Check(said.empty(), "a smooth game says nothing");
+    frame(140, 1, 0.5);
+    Check(said.size() == 1 && said[0].find("140 ms between two frames, ours 1.5 ms: copies 1.0, dents 0.5") != std::string::npos, "a pause of the game says how much of it was ours");
+    for (int i = 0; i < 100; ++i) frame(16, 1, 0.5);
+    frame(30, 1, 12);
+    Check(said.size() == 2 && said[1].find("dents 12.0") != std::string::npos, "and one that we cause, in what");
+    for (int i = 0; i < 1700; ++i) frame(16, 1, 0.5);
+    Check(said.size() == 3 && said[2].find("longest 140 ms, 1 of 80 ms or more") != std::string::npos && said[2].find("longest 13.0 ms (dents)") != std::string::npos, "every thirty seconds, how it goes");
+}
+
 int main() {
     Network();
+    Alone();
+    Frames();
     Shapes();
     Bent();
     Many();

@@ -15,8 +15,13 @@ class Blasts {
 public:
     /// Two of this game may be close to each other. One of somebody else is looked for in a wider place, or it would be sent back.
     static constexpr double kFindMeters = 250.0, kBoxMeters = 0.5, kShieldMeters = 20.0, kFireMeters = 8.0, kOwnMeters = 2.0, kOtherMeters = 4.0;
-    static constexpr uint64_t kLookMs = 50, kOwnOverMs = 500, kOtherOverMs = 3000, kLandedMs = 400, kRepeatedMs = 700;
+    static constexpr uint64_t kLookMs = 50, kQuietLookMs = 150, kMovedMs = 400, kOwnOverMs = 500, kOtherOverMs = 3000, kLandedMs = 400, kRepeatedMs = 700;
     static constexpr float kTypeMeters = 2.0f;
+    /// What burns in the engine of a damaged vehicle. For the game it is an explosion that goes on and on and moves with the vehicle.
+    /// The other games light it by themselves from the damage, so telling it was a real explosion every few meters.
+    static constexpr uint32_t kSmoulder = 57;
+    static constexpr double kFastest = 45.0;       // meters a second, of the vehicle that carries one
+    static constexpr double kMovesMeters = 0.6;    // from one look to the next
     static constexpr int kTypes = 83, kMaxAsks = 1000, kMaxFound = 10;
     /// Fire and explosions. The one of the explosions is known from tests; the one of the fire comes from the usual order of these bits.
     static constexpr int kProofs = 4 | 2;
@@ -30,26 +35,45 @@ public:
         std::vector<Found> out;
         for (const abi::Vec3& at : landed) landed_.push_back(Landed{at, now});
         if (now < lookMs_) return out;
-        lookMs_ = now + kLookMs;
+        lookMs_ = now + (landed_.empty() && flying.empty() ? every_ : kLookMs);
         landed_.erase(std::remove_if(landed_.begin(), landed_.end(), [&](const Landed& l) { return now - l.atMs > kLandedMs; }), landed_.end());
+        every_ = kLookMs;
         if (!game::IsExplosionInSphere(base, -1, me, static_cast<float>(kFindMeters))) return out;
+        std::vector<abi::Vec3> fresh;
+        bool moving = false;
         for (const abi::Vec3& at : Locate(base, me)) {
-            if (One* known = Touch(at, now)) {
+            const abi::Vec3 seen = at;
+            if (One* known = Touch(at, now, &moving)) {
+                if (known->type == kSmoulder) {
+                    // What was smoking blows up where its smoke is.
+                    if (now - known->askedMs < kQuietLookMs) continue;
+                    known->askedMs = now;
+                    if (RealTypeAt(base, seen) >= 0) fresh.push_back(seen);
+                    continue;
+                }
                 // A fire lasts long after it began, and the one of somebody else must not burn here either.
                 // When a rocket of this player is about to arrive, whatever it hits must feel it.
                 const bool mine = std::any_of(flying.begin(), flying.end(), [&](const abi::Vec3& f) { return Apart(f, at.x, at.y, at.z) < 40.0; });
                 if (!known->own && !mine && now - known->shieldMs >= 250) { known->shieldMs = now; Shield(base, now, known->at, also, kFireMeters); }
                 continue;
             }
+            fresh.push_back(at);
+        }
+        // Finding them asks the game a lot. While everything that burns is known there is no hurry.
+        if (fresh.empty() && !moving) every_ = kQuietLookMs;
+        for (const abi::Vec3& at : fresh) {
             const bool thrown = std::any_of(landed_.begin(), landed_.end(), [&](const Landed& l) { return Apart(l.at, at.x, at.y, at.z) < kOtherMeters; });
-            if (!thrown && ofCopy(at)) { Remember(at, now, true); ++kept; continue; }
-            Tell(base, now, at, out);
+            const uint32_t type = TypeAt(base, at);
+            if (!thrown && Moved(at, type, now)) continue;
+            if (type == kSmoulder || (!thrown && ofCopy(at))) { Remember(at, now, true, type); ++kept; continue; }
+            Tell(now, at, type, out);
         }
         // Something of this player landed where another one was already burning: from outside they look like only one.
         for (auto it = landed_.begin(); it != landed_.end();) {
-            const bool told = std::any_of(ones_.begin(), ones_.end(), [&](const One& o) { return o.own && o.sinceMs + 100 >= it->atMs && Apart(o.at, it->at.x, it->at.y, it->at.z) < kOtherMeters; });
-            const bool burning = !told && std::any_of(ones_.begin(), ones_.end(), [&](const One& o) { return now - o.seenMs < 200 && Apart(o.at, it->at.x, it->at.y, it->at.z) < kOtherMeters; });
-            if (burning) Tell(base, now, it->at, out);
+            const bool told = std::any_of(ones_.begin(), ones_.end(), [&](const One& o) { return o.own && o.type != kSmoulder && o.sinceMs + 100 >= it->atMs && Apart(o.at, it->at.x, it->at.y, it->at.z) < kOtherMeters; });
+            const uint32_t type = told ? kPlain : TypeAt(base, it->at);
+            const bool burning = !told && type != kSmoulder && std::any_of(ones_.begin(), ones_.end(), [&](const One& o) { return now - o.seenMs < 200 && Apart(o.at, it->at.x, it->at.y, it->at.z) < kOtherMeters; });
+            if (burning) Tell(now, it->at, type, out);
             it = told || burning ? landed_.erase(it) : std::next(it);
         }
         return out;
@@ -59,9 +83,10 @@ public:
 
     /// Returns false when this game already had the same one.
     bool Show(uintptr_t base, uint64_t now, const WorldEvent& e, const abi::Vec3& me, const std::vector<NativeHandle>& also) {
+        if (e.what == kSmoulder) return false;
         const abi::Vec3 at = At(e.x, e.y, e.z);
-        for (const One& o : ones_) if (o.own && now - o.sinceMs < kRepeatedMs && Apart(o.at, e.x, e.y, e.z) < kOtherMeters) return false;
-        Remember(at, now, false);
+        for (const One& o : ones_) if (o.own && o.type != kSmoulder && now - o.sinceMs < kRepeatedMs && Apart(o.at, e.x, e.y, e.z) < kOtherMeters) return false;
+        Remember(at, now, false, e.what);
         if (Apart(me, e.x, e.y, e.z) > 400.0) return false;
         Shield(base, now, at, also, kShieldMeters);
         game::AddExplosion(base, at, e.what < static_cast<uint32_t>(kTypes) ? static_cast<int32_t>(e.what) : static_cast<int32_t>(kPlain), 1.0f, true, false, 1.0f);
@@ -70,7 +95,7 @@ public:
 
     /// Something of this game is going to explode as a repetition, like the wreck of a copy.
     void Expect(uintptr_t base, uint64_t now, const abi::Vec3& at, NativeHandle what) {
-        Remember(at, now, false);
+        Remember(at, now, false, kPlain);
         // The message of its explosion came first, and protected it.
         for (auto it = shields_.begin(); it != shields_.end();) {
             if (it->who != what && !(abi::DoesEntityExist(base, it->who) && abi::GetVehiclePedIsIn(base, it->who) == what)) { ++it; continue; }
@@ -81,7 +106,7 @@ public:
     }
 
     bool Near(const abi::Vec3& at, uint64_t now, double meters, uint64_t ms) const {
-        for (const One& o : ones_) if (now - o.sinceMs < ms && Apart(o.at, at.x, at.y, at.z) < meters) return true;
+        for (const One& o : ones_) if (o.type != kSmoulder && now - o.sinceMs < ms && Apart(o.at, at.x, at.y, at.z) < meters) return true;
         return false;
     }
 
@@ -105,30 +130,60 @@ public:
 
 private:
     static constexpr uint32_t kPlain = 2;
-    struct One { abi::Vec3 at{}; uint64_t sinceMs = 0, seenMs = 0; bool own = false; uint64_t shieldMs = 0; };
+    struct One { abi::Vec3 at{}; uint64_t sinceMs = 0, seenMs = 0; bool own = false; uint64_t shieldMs = 0; uint32_t type = 0; uint64_t askedMs = 0; };
     struct Landed { abi::Vec3 at{}; uint64_t atMs = 0; };
     struct Shielded { NativeHandle who{}; uint64_t untilMs = 0; int frames = 0, added = 0; };
 
-    void Remember(const abi::Vec3& at, uint64_t now, bool own) { ones_.push_back(One{at, now, now, own, now}); if (ones_.size() > 64) ones_.erase(ones_.begin()); }
+    void Remember(const abi::Vec3& at, uint64_t now, bool own, uint32_t type) { ones_.push_back(One{at, now, now, own, now, type}); if (ones_.size() > 64) ones_.erase(ones_.begin()); }
 
-    void Tell(uintptr_t base, uint64_t now, const abi::Vec3& at, std::vector<Found>& out) {
-        uint32_t type = kPlain;
-        for (int t = 0; t < kTypes; ++t) if (game::IsExplosionInSphere(base, t, at, kTypeMeters)) { type = static_cast<uint32_t>(t); break; }
-        Remember(at, now, true);
+    static uint32_t TypeAt(uintptr_t base, const abi::Vec3& at) {
+        for (int t = 0; t < kTypes; ++t) if (game::IsExplosionInSphere(base, t, at, kTypeMeters)) return static_cast<uint32_t>(t);
+        return kPlain;
+    }
+
+    /// Something besides the smoke, or -1. The ones of a car that blows up, 7 and 10, come before it in the list.
+    static int RealTypeAt(uintptr_t base, const abi::Vec3& at) {
+        for (int t = 0; t < static_cast<int>(kSmoulder); ++t) if (game::IsExplosionInSphere(base, t, at, kTypeMeters)) return t;
+        return -1;
+    }
+
+    void Tell(uint64_t now, const abi::Vec3& at, uint32_t type, std::vector<Found>& out) {
+        Remember(at, now, true, type);
         out.push_back(Found{type, at});
     }
 
+    /// The smoke of a car was close a moment ago, and in this look there is nothing in its place: it goes with a car that moves.
+    /// Only the smoke: of any other type it may be the next car of a row that blows up.
+    bool Moved(const abi::Vec3& at, uint32_t type, uint64_t now) {
+        if (type != kSmoulder) return false;
+        for (One& o : ones_) {
+            if (o.type != type || o.seenMs == now || now - o.seenMs > kMovedMs) continue;
+            if (Apart(o.at, at.x, at.y, at.z) > kOtherMeters + kFastest * static_cast<double>(now - o.seenMs) * 0.001) continue;
+            o.at = at;
+            o.seenMs = now;
+            return true;
+        }
+        return false;
+    }
+
     /// The same explosion is seen in many frames. While it lasts it stays known, also when it goes with a vehicle that moves.
-    One* Touch(const abi::Vec3& at, uint64_t now) {
+    /// @param moving one that is not smoke goes with something that moves: it has to be looked for often, or it would be lost
+    One* Touch(const abi::Vec3& at, uint64_t now, bool* moving) {
         One* best = nullptr;
         double meters = 0;
         for (One& o : ones_) {
             const double d = Apart(o.at, at.x, at.y, at.z);
-            if (d < (o.own ? kOwnMeters : kOtherMeters) && (best == nullptr || d < meters)) { best = &o; meters = d; }
+            if (d >= (o.own ? kOwnMeters : kOtherMeters)) continue;
+            // The smoke goes on while its car blows up. There, the explosion is the one that counts.
+            const bool smoke = o.type == kSmoulder, bestSmoke = best != nullptr && best->type == kSmoulder;
+            if (best == nullptr || (smoke == bestSmoke ? d < meters : bestSmoke)) { best = &o; meters = d; }
         }
         if (best == nullptr) return nullptr;
         best->seenMs = now;
-        if (best->own) best->at = at;
+        if (best->own) {
+            if (best->type != kSmoulder && meters > kMovesMeters) *moving = true;
+            best->at = at;
+        }
         return best;
     }
 
@@ -178,6 +233,7 @@ private:
     std::vector<Landed> landed_;
     std::vector<Shielded> shields_;
     uint64_t lookMs_ = 0;
+    uint64_t every_ = kLookMs;
 };
 
 /// Grenades, bottles and rockets in the air. The game of whoever throws them says where they are; the others move an object with

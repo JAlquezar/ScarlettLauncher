@@ -47,7 +47,7 @@ public:
                 for (const auto& c : kv.second) if (c.first == p.get()) copy = p->world.Get(c.second.handle.lo);
                 const std::pair<Player*, ent::Kind> key{p.get(), truth->vehicle ? ent::Kind::Vehicle : ent::Kind::Ped};
                 const int have = others[key];
-                const bool full = have >= 14 && have + own[key] >= 30;  // the server shows up to 32, and at least 16 of the others
+                const bool full = have >= 14 && have + own[key] >= 38;  // the server shows up to 40, and at least 16 of the others
                 std::snprintf(detail_, sizeof(detail_), " %s at %.0f m, copies of its kind=%d", truth->vehicle ? "car" : "ped", std::hypot(at.x - me.x, at.y - me.y), have);
                 Count(close && copy == nullptr && !full, "missing " + name + " in " + p->id, dt, 8.0);
                 if (!close || copy == nullptr || copy->in != 0) continue;

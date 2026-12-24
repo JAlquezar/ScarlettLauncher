@@ -22,6 +22,8 @@
 #include "NametagOverlay.h"
 #include "NativeI18n.h"
 #include "NetTransport.h"
+#include "FrameWatch.h"
+#include "LineFile.h"
 #include "NetWatch.h"
 #include "NuiHost.h"
 #include "PedCatalog.h"
@@ -496,6 +498,25 @@ void AppendFileLine(const std::wstring& path, const std::string& line) {
     }
 }
 
+scarlett::trace::LineFile g_logFile;  // with g_logMutex
+
+/// How long the game takes and how much of it is ours. Only the thread of the game.
+scarlett::trace::FrameWatch g_frames;
+double PreciseMs() {
+    static const double perMs = [] { LARGE_INTEGER f{}; QueryPerformanceFrequency(&f); return static_cast<double>(f.QuadPart) / 1000.0; }();
+    LARGE_INTEGER t{};
+    QueryPerformanceCounter(&t);
+    return static_cast<double>(t.QuadPart) / perMs;
+}
+struct PartOfFrame {
+    const char* name;
+    double since = PreciseMs();
+    explicit PartOfFrame(const char* n) : name(n) {}
+    PartOfFrame(const PartOfFrame&) = delete;
+    PartOfFrame& operator=(const PartOfFrame&) = delete;
+    ~PartOfFrame() { g_frames.Spent(name, PreciseMs() - since); }
+};
+
 void SetStatus(const std::string& status) {
     std::lock_guard<std::mutex> lock(g_statusMutex);
     g_lastStatus = status;
@@ -505,7 +526,7 @@ void LogLine(const std::wstring& dir, const std::string& msg) {
     std::string prefix = scarlett::trace::FormatUtcPrefix(GetTickCount64());
     {
         std::lock_guard<std::mutex> lock(g_logMutex);
-        AppendFileLine(dir + L"\\scarlett_net.log", prefix + msg);
+        g_logFile.Append(dir + L"\\scarlett_net.log", prefix + msg + "\n");
     }
     SetStatus(msg);
 }
@@ -1458,10 +1479,12 @@ void StepFullSync(uintptr_t base, ULONGLONG now) {
     f.night = hour >= 20 || hour < 6;
     const LiveSync::Result r = g_live.Step(f, g_live.On() ? g_remotePeers.LivePeers(base, now) : std::vector<scarlett::live::PeerView>{});
     g_remotePeers.SetFullSync(g_live.On());
+    g_remotePeers.SetCatchUp(g_live.CatchesUp());
     g_remotePeers.SetHolds(r.holds);
     for (const scarlett::abi::Vec3& at : r.blasts) g_remotePeers.SetBlast(at, now);
     for (const LiveSync::Wound& w : r.wounds) g_nametagOverlay.ShowDamageFlash(w.amount, "NPC");
     std::vector<std::string> logs = g_live.TakeLogs();
+    for (std::string& line : g_frames.TakeLines()) logs.push_back(std::move(line));
     if (logs.empty()) return;
     std::lock_guard<std::mutex> lock(g_stateMutex);
     g_pendingTickLogs.insert(g_pendingTickLogs.end(), logs.begin(), logs.end());
@@ -1561,6 +1584,7 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
             !g_charStudio.IsActive() && !localAsyncBusy && !g_remotePeers.HasPendingAsyncWork();
         if (!g_charStudio.IsActive() && !localAsyncBusy && !g_ambientSync.HasActiveSpawnTask() &&
             !g_remotePeers.HasTaskInFlight()) {
+            PartOfFrame part("creating");
             g_entitySync.Create(base, cachedPedTaskId);
             g_live.Create(base, now, cachedPedTaskId);
         }
@@ -1607,8 +1631,9 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
         }
         g_backend.Invoker().DrainTick(base);
         if (g_scriptGame.NewFrame(base, now)) {
-            StepFullSync(base, now);
-            g_scripts.Step(now);
+            g_frames.Frame(PreciseMs());
+            { PartOfFrame part("full sync"); StepFullSync(base, now); }
+            { PartOfFrame part("scripts"); g_scripts.Step(now); }
         }
         const bool liveMenus = LiveMenusOn() && g_worldKeeper.Ready();
         if (liveMenus) KeepAbilityOff(base);
@@ -1719,11 +1744,11 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
                 frame.nativeSeat = fastNativeSeat;
                 frame.pos = fastPos;
                 g_entitySync.SetSelf(fastSelfId);
-                g_entitySync.Fast(frame);
+                { PartOfFrame part("copies"); g_entitySync.Fast(frame); }
                 g_ambientSync.SetRegistry(g_entitySync.HandlesTraffic(), g_entitySync.HandlesPeds());
             }
             std::vector<scarlett::ui::NametagItem> fastNametags;
-            g_remotePeers.TickVisualsFast(base, fastPos, now, fastNametags);
+            { PartOfFrame part("players"); g_remotePeers.TickVisualsFast(base, fastPos, now, fastNametags); }
             const bool d3dActive = g_d3d12Overlay.IsActivelyCompositing();
             g_nametagOverlay.SetExternalD3dCompositing(
                 d3dActive, g_d3d12Overlay.CanvasWidth(), g_d3d12Overlay.CanvasHeight());
@@ -1827,9 +1852,9 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
             std::lock_guard<std::mutex> lock(g_stateMutex);
             srvName = g_cachedServerName;
         }
-        std::string connectedPrefix = scarlett::i18n::Tr("ScarlettNet v2.34.0 connected", "ScarlettNet v2.34.0 conectado");
+        std::string connectedPrefix = scarlett::i18n::Tr("ScarlettNet v2.35.0 connected", "ScarlettNet v2.35.0 conectado");
         g_nametagOverlay.ShowToast(
-            srvName.empty() ? connectedPrefix : ("ScarlettNet v2.34.0 -> " + srvName),
+            srvName.empty() ? connectedPrefix : ("ScarlettNet v2.35.0 -> " + srvName),
             4500);
         g_nametagOverlay.PushEvent(
             scarlett::ui::EventKind::Info,
@@ -2725,10 +2750,13 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
         if (tp.IsValid()) peerExcluded.push_back(tp);
     }
 
-    g_remotePeers.Tick(
-        base, ped, pos, localNameCopy, localPedModel, now, activePedTaskTypeId,
-        pvpAllowed, localVehicle, localVehNetId, localWeapon, recentFire, localNativeSeat,
-        allowPeerSpawns, peerExcluded);
+    {
+        PartOfFrame part("players, slow");
+        g_remotePeers.Tick(
+            base, ped, pos, localNameCopy, localPedModel, now, activePedTaskTypeId,
+            pvpAllowed, localVehicle, localVehNetId, localWeapon, recentFire, localNativeSeat,
+            allowPeerSpawns, peerExcluded);
+    }
 
     if (!g_loggedSpatialStatus.exchange(true)) {
         bool spOk = scarlett::abi::VerifySpatialEnumPrologues(base);
@@ -2758,6 +2786,7 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
         frame.studio = g_charStudio.IsActive();
         std::vector<scarlett::abi::NativeHandle> foreign = excludedAmbient;
         g_ambientSync.CollectManagedEntityHandles(foreign);
+        PartOfFrame part("traffic");
         g_entitySync.Slow(frame, g_remotePeers.IsPeerOwnCopy(localVehicle), foreign, tickLogs);
     }
     g_entitySync.CollectHandles(excludedAmbient);
@@ -4050,6 +4079,7 @@ DWORD WINAPI UdpSyncThread(LPVOID) {
 
 DWORD WINAPI WorkerThread(LPVOID) {
     std::wstring modDir = ResolveModsDirectory();
+    { std::lock_guard<std::mutex> lock(g_logMutex); g_logFile.Close(); }
     scarlett::trace::ArchiveSessionLog(modDir, L"scarlett_net", L".log", scarlett::trace::SyncTraceLogger::kSessionsKept);
     scarlett::trace::GlobalSyncTrace().Configure(modDir);
     scarlett::input::Install();
@@ -4085,7 +4115,7 @@ DWORD WINAPI WorkerThread(LPVOID) {
         g_d3d12Overlay.Install();
     }
     g_voiceEngine.Start();
-    LogLine(modDir, std::string("ScarlettNet.asi v2.34.0 loaded (Layer 1-5 D3D12=") +
+    LogLine(modDir, std::string("ScarlettNet.asi v2.35.0 loaded (Layer 1-5 D3D12=") +
         (enableD3dHook ? "ON" : "OFF") + " + grcViewport + NUI + libopus 48kHz + SNET2 + AmbientFix)");
     {
         std::string why;
@@ -4665,7 +4695,7 @@ DWORD WINAPI WorkerThread(LPVOID) {
     g_remotePeers.SetAmbientBridge(nullptr, nullptr);
     g_remotePeers.SetGameBackend(nullptr);
     g_backend.Shutdown();
-    LogLine(modDir, "ScarlettNet.asi v2.34.0 unloaded cleanly.");
+    LogLine(modDir, "ScarlettNet.asi v2.35.0 unloaded cleanly.");
     return 0;
 }
 

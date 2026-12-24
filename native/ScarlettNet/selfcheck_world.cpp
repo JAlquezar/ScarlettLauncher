@@ -91,6 +91,24 @@ struct Game {
         }
         return false;
     }
+    /// The server says whose it is from now on.
+    void Give(uint32_t id, uint32_t epoch, const char* owner) {
+        detail::Writer w;
+        w.U32(id); w.U32(epoch); w.U8(1); w.U8(3); w.U16(0); w.Peer(owner);
+        Tell(Msg::Transfer, w);
+    }
+    int States(uint32_t id, StateKind what) {
+        int n = 0;
+        for (const auto& out : sync.TakeOutgoing()) {
+            if (out.tag != static_cast<uint8_t>(Msg::State)) continue;
+            for (size_t i = 0; i + 9 <= out.payload.size(); ++i) {
+                uint32_t at = 0;
+                std::memcpy(&at, out.payload.data() + i, 4);
+                n += at == id && out.payload[i + 8] == static_cast<uint8_t>(what) ? 1 : 0;
+            }
+        }
+        return n;
+    }
     void Despawn(uint32_t id) {
         detail::Writer w;
         w.U32(id); w.U8(1); w.U8(0); w.U8(0); w.U8(0);
@@ -490,6 +508,91 @@ static void TestGlass() {
     Check(asks == 1, "and an empty car beside this player is asked for, so its dents are told from here");
 }
 
+/// The traffic of somebody else, with its driver, and a pedestrian. Then the server gives them to this player.
+static std::unique_ptr<Game> Inherits(bool deaf) {
+    constexpr uint32_t kDriver = 0xE0000009u, kWalker = 0xE000000Au;
+    auto g = std::make_unique<Game>();
+    g->Rules(3);
+    g->sync.SetLiveParts(~0u);
+    g->sync.SetAttackers([](const std::string&) { return NativeHandle{}; });
+    g->world.deafDrivers = deaf;
+    g->Car(kDriver, 40, 0, Kind::Ped);
+    g->Car(kWalker, 30, 10, Kind::Ped);
+    g->Car(kId, 40, 0, Kind::Vehicle, kDriver);
+    g->Step(2.5);
+    for (const uint32_t id : {kId, kDriver, kWalker}) g->Give(id, 2, "me");
+    g->sync.TakeOutgoing();
+    return g;
+}
+
+/// Before, whoever inherited traffic had a driver that did nothing: it was removed and handed back, once and again.
+static void TestInheritedTrafficGoesOn() {
+    auto g = Inherits(false);
+    const NativeHandle car = g->Copy(kId), driver = g->Copy(0xE0000009u), walker = g->Copy(0xE000000Au);
+    Check(car.IsValid() && g->world.Get(driver.lo)->in == car.lo && walker.IsValid(), "the traffic of somebody else is there, with its driver");
+    const float from = g->world.Get(car.lo)->x, fromY = g->world.Get(car.lo)->y, walked = g->world.Get(walker.lo)->y;
+    g->Step(20);
+    const abi::Ent* now = g->world.Get(car.lo);
+    Check(now != nullptr && std::hypot(now->x - from, now->y - fromY) > 100 && g->world.Get(walker.lo) != nullptr && std::fabs(g->world.Get(walker.lo)->y - walked) > 15,
+        "when it is given to this player, its driver drives on and whoever walked goes on walking");
+    Check(g->world.Count("TaskVehicleDriveWander", driver.lo) == 1 && g->world.Count("TaskWanderStandard", walker.lo) == 1 && g->States(kId, StateKind::Gone) == 0,
+        "with one order each, and nobody gives it up");
+    g->Give(kId, 3, "other");
+    g->Give(0xE0000009u, 3, "other");
+    g->Step(0.5);
+    Check(g->world.Get(driver.lo)->in == car.lo, "and it stays in its seat when it changes hands");
+    Check(g->world.Count("ClearPedTasks", driver.lo) == 1 && g->world.Get(car.lo)->cruise == 0 && !g->world.Get(car.lo)->engineOn, "somebody else's again: the driver stops driving here");
+
+    // The news of the car comes first, and the one of its driver a moment later.
+    auto late = Inherits(false);
+    const NativeHandle wheel = late->Copy(kId), whose = late->Copy(0xE0000009u);
+    late->Step(6);
+    late->Give(0xE0000009u, 3, "other");
+    late->Step(0.5);
+    const bool sits = late->world.Get(whose.lo)->in == wheel.lo;
+    late->Give(kId, 3, "other");
+    late->Step(0.5);
+    Check(sits && late->world.Get(whose.lo)->in == wheel.lo, "also when the driver and the car do not change hands at the same time");
+
+    auto stuck = Inherits(true);
+    const NativeHandle parked = stuck->Copy(kId);
+    stuck->Step(6);
+    const bool waits = stuck->world.Get(parked.lo) != nullptr;
+    stuck->Step(8);
+    Check(waits && stuck->world.Get(parked.lo) == nullptr && stuck->States(kId, StateKind::Gone) >= 1, "one that does not go on is given up after a while, when nobody looks");
+}
+
+/// The server had no room for one of the traffic. A player gets into it.
+static void TestGettingIntoRefusedTraffic() {
+    auto g = std::make_unique<Game>();
+    g->Rules(3);
+    const uint64_t car = g->world.Add(true, kCar, 5, 0, 0);
+    detail::Writer rules;
+    const uint8_t head[] = {3, 1, 0xA0, 0x00, 1, 0, 0, 0, 1, 0, 0, 0, 0};
+    for (const uint8_t b : head) rules.U8(b);
+    g->Tell(Msg::Rules, rules);
+    g->Step(0.6);
+    int asked = 0;
+    const auto answer = [&](Permit what) {
+        for (const auto& out : g->sync.TakeOutgoing()) {
+            if (out.tag != static_cast<uint8_t>(Msg::SpawnReq) || out.payload.size() < 4) continue;
+            ++asked;
+            detail::Writer w;
+            for (int i = 0; i < 4; ++i) w.U8(out.payload[static_cast<size_t>(i)]);
+            w.U32(what == Permit::Granted ? kId : 0u); w.U32(1); w.U8(static_cast<uint8_t>(what)); w.U8(1); w.U8(what == Permit::Granted ? 2 : 1); w.U8(0);
+            g->Tell(Msg::SpawnPermit, w);
+        }
+    };
+    answer(Permit::Quota);
+    const int first = asked;
+    g->Step(0.1);
+    g->world.Sit(g->world.player, car, -1);
+    g->Step(0.1);
+    answer(Permit::Granted);
+    g->Step(0.1);
+    Check(first == 1 && asked == 2 && g->Copy(kId) == H(car), "a car that had no room as traffic is asked for at once when a player gets into it");
+}
+
 int main() {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     TestLateCar();
@@ -509,6 +612,8 @@ int main() {
     TestOldDamageIsNotAHit();
     TestOneHitOneClaim();
     TestGlass();
+    TestInheritedTrafficGoesOn();
+    TestGettingIntoRefusedTraffic();
     std::printf(g_failed == 0 ? "selfcheck_world: OK\n" : "selfcheck_world: %d FAILED\n", g_failed);
     return g_failed == 0 ? 0 : 1;
 }
