@@ -1,6 +1,8 @@
-# Scarlett Launcher v2.5.32
+# Scarlett Launcher v2.5.33
 
-Incluye ScarlettNet v2.35.1. Es una revisión general antes de la siguiente partida, sin sistemas nuevos. Usa la misma versión en todos los PCs, con el servidor v2.5.28.
+Incluye ScarlettNet v2.35.2. Es la v2.5.32 con un texto corregido: en español, el juego decía que el plugin era el de la versión anterior.
+
+Todo lo que sigue llegó con la v2.5.32, una revisión general antes de la siguiente partida, sin sistemas nuevos. Usa la misma versión en todos los PCs, con el servidor v2.5.28.
 
 ## Corregido en el juego
 
@@ -29,14 +31,14 @@ Incluye ScarlettNet v2.35.1. Es una revisión general antes de la siguiente part
 
 ## English
 
-General review before the next session, with no new systems. Use the same version on every PC, with server v2.5.28. Tested with simulated clients, not yet in a real session.
+The same as v2.5.32 with one text fixed, and everything from its general review. Use the same version on every PC, with server v2.5.28. Tested with simulated clients, not yet in a real session.
 
+- Fixed: in Spanish, the game showed the previous version of the plugin.
 - Fixed: the body of a downed player disappeared and fell again every few seconds.
 - Fixed: a car could disappear while you were getting into it.
 - Fixed: leaving a server could leave other players in the world, or you without controls.
 - Fixed: the plugin is also updated when you press Play, not only when you join a server.
 - Fixed: restoring your identity from a backup created a new one.
-- The launcher keeps its whole log on disk, and the plugin no longer looks for a gamepad all the time.
 
 ## Estado
 
