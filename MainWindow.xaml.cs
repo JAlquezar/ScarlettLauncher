@@ -181,24 +181,6 @@ public partial class MainWindow : Window
         return false;
     }
 
-    private void AppendLog(string line)
-    {
-        _recentLines.Add(line);
-        if (_recentLines.Count > MaxRecentLines)
-            _recentLines.RemoveAt(0);
-
-        _log.AppendLine(line);
-        if (_log.Length > 600_000)
-        {
-            string text = _log.ToString();
-            _log.Clear();
-            _log.Append(text[^300_000..]);
-        }
-
-        LogBox.Text = _log.ToString();
-        LogBox.ScrollToEnd();
-    }
-
     // ---------------------------------------------------------------- navigation
 
     private void OnNav(object sender, RoutedEventArgs e)
@@ -234,15 +216,6 @@ public partial class MainWindow : Window
 
     // ---------------------------------------------------------------- folders
 
-    private void OnClearLog(object sender, RoutedEventArgs e) => ClearLog();
-
-    private void ClearLog()
-    {
-        _log.Clear();
-        _recentLines.Clear();
-        LogBox.Clear();
-    }
-
     private void OnClosing(object? sender, System.ComponentModel.CancelEventArgs e)
     {
         I18n.LanguageChanged -= OnLanguageChanged;
@@ -269,5 +242,6 @@ public partial class MainWindow : Window
         _sessionMonitor.Dispose();
         _relayHost.Dispose();
         _runner.Dispose();
+        FlushLog();
     }
 }

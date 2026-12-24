@@ -288,6 +288,18 @@ static void TestMotionRules() {
     parked.At(20000, at);
     Check(at.vx == 0 && at.x < 5.4 + 8 * 0.26, "playback: without news it stops soon");
 
+    PosePlayback silent;
+    Pose q;
+    q.x = 1;
+    silent.Add(q, 1000, 10000);
+    silent.Add(q, 1050, 10050);
+    for (uint64_t late = 45000; late < 46000; late += 50) {  // more than half a turn of its clock
+        q.x = 90;
+        silent.Add(q, static_cast<uint16_t>(late - 9000), late);
+    }
+    silent.At(46000, at);
+    Check(at.x == 90, "playback: after a long silence it goes on where it is, not where it was");
+
     Check(SnapMeters(10) == 6 && Near(SnapMeters(34), 13.6) && PullLimit(10) == 12 && PullLimit(50) == 25, "copy: limits grow with speed");
 
     MotionWatch w;

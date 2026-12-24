@@ -317,6 +317,7 @@ public partial class MainWindow
 
         try
         {
+            PrepareRunnerFolder(active, preload);
             _runner.Start(_config, active, Path.Combine(_config.GameDir, GameLocator.ExeName), preload, dataDirOverride);
             SetStatus(preload ? "Precompilando pipelines…" : $"Jugando ({active.Name})");
         }

@@ -72,7 +72,8 @@ public static class CrashBundleService
 
             if (!string.IsNullOrWhiteSpace(gameInstallPath))
             {
-                included += TryAddRedactedFile(zip, Path.Combine(gameInstallPath, "mods", "ScarlettNet.log"), "ScarlettNet.redacted.log");
+                included += TryAddRedactedFile(zip, Path.Combine(gameInstallPath, "mods", "scarlett_net.log"), "scarlett_net.redacted.log");
+                included += TryAddRedactedFile(zip, Path.Combine(gameInstallPath, "mods", "ScarlettNet.log"), "ScarlettNet.redacted.log"); // old versions
                 included += TryAddRedactedFile(zip, Path.Combine(gameInstallPath, "mods", "ScarlettNet_crashes.log"), "crashes.redacted.log");
                 included += TryAddRedactedFile(zip, Path.Combine(gameInstallPath, "mods", "scarlett-signatures.json"), "scarlett-signatures.json", redact: false);
             }

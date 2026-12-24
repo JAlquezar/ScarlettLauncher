@@ -247,6 +247,22 @@ public static class ScarlettEd25519
         return CryptographicOperations.FixedTimeEquals(EncodePoint(lhs), signature64[..32]);
     }
 
+    /// <summary>The restoring of a backup used to write a document instead of the key itself.</summary>
+    private static byte[]? SeedOfRestoredFile(string text)
+    {
+        if (!text.StartsWith('{')) return null;
+        try
+        {
+            using var doc = System.Text.Json.JsonDocument.Parse(text);
+            return doc.RootElement.TryGetProperty("SeedBase64", out var value) && value.GetString() is { } seed
+                && Convert.FromBase64String(seed) is { Length: 32 } bytes ? bytes : null;
+        }
+        catch (Exception ex) when (ex is System.Text.Json.JsonException or FormatException or InvalidOperationException)
+        {
+            return null;
+        }
+    }
+
     public static (byte[] Seed, byte[] PublicKey) LoadOrCreateIdentity(string keyFilePath)
     {
         if (File.Exists(keyFilePath))
@@ -259,6 +275,9 @@ public static class ScarlettEd25519
                 byte[] seed = Convert.FromHexString(txt);
                 return (seed, PublicKeyFromSeed(seed));
             }
+            if (SeedOfRestoredFile(txt) is { } restored) return (restored, PublicKeyFromSeed(restored));
+            // Not understood is not a reason to lose it: it may be the only copy of who this player is.
+            File.Copy(keyFilePath, $"{keyFilePath}.unknown-{DateTime.UtcNow:yyyyMMddHHmmss}", overwrite: true);
         }
         string? dir = Path.GetDirectoryName(keyFilePath);
         if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);

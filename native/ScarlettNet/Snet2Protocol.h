@@ -285,7 +285,7 @@ inline bool TryDecodeMovement(const uint8_t* b, size_t len, MovementNode& out) {
     if (len < 1) return false;
     size_t p = 0;
     size_t pidLen = b[p++];
-    if (len < 1 + pidLen + 70) return false;
+    if (len < 1 + pidLen + 75) return false;  // what is read without asking again
     out = MovementNode{};
     out.playerId.assign(reinterpret_cast<const char*>(b + p), pidLen); p += pidLen;
     out.sequence = crypto::Load32LE(b + p); p += 4;
@@ -797,7 +797,7 @@ class Snet2ClientSession {
 public:
     static constexpr ULONGLONG kHandshakeTimeoutMs = 2500;
     static constexpr ULONGLONG kSilenceTimeoutMs = 12000;  // the server answers a ping every 2 s
-    static constexpr const char* kClientTag = "v2.35.0";
+    static constexpr const char* kClientTag = "v2.35.1";
 
     /// What this client announces. The development tools change it to act as an older one.
     static uint32_t SupportedCaps() { return kCapsAllImplemented | (crypto::AesGcm256::Available() ? kCapAesGcm : 0u); }

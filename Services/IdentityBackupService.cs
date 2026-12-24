@@ -84,13 +84,11 @@ public static class IdentityBackupService
 
             string? dir = Path.GetDirectoryName(destinationKeyFilePath);
             if (!string.IsNullOrWhiteSpace(dir)) Directory.CreateDirectory(dir);
-            var keyDoc = new
-            {
-                SeedBase64 = payload.SeedBase64,
-                PublicKeyBase64 = payload.PublicKeyBase64,
-                RestoredUtc = DateTimeOffset.UtcNow,
-            };
-            File.WriteAllText(destinationKeyFilePath, JsonSerializer.Serialize(keyDoc, JsonOptions), new UTF8Encoding(false));
+            // The same as LoadOrCreateIdentity reads. The key that was there stays beside it.
+            string tmp = destinationKeyFilePath + ".tmp";
+            File.WriteAllText(tmp, Convert.ToHexString(seed).ToLowerInvariant(), new UTF8Encoding(false));
+            if (File.Exists(destinationKeyFilePath)) File.Copy(destinationKeyFilePath, destinationKeyFilePath + ".before-restore", overwrite: true);
+            File.Move(tmp, destinationKeyFilePath, overwrite: true);
             return new IdentityRestoreResult(true, payload.PlayerId, payload.Nickname, "Identity restored.");
         }
         catch (Exception ex)

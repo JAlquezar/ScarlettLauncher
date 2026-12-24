@@ -158,7 +158,8 @@ private:
 
     void Push(uint8_t tag, Bytes payload) {
         std::lock_guard<std::mutex> lock(netMu_);
-        if (inbox_.size() < 8000) inbox_.push_back(In{tag, std::move(payload)});
+        const bool again = tag == static_cast<uint8_t>(Tag::PlayerAct) || tag == static_cast<uint8_t>(Tag::NpcAct);
+        if (inbox_.size() < 8000 || !again) inbox_.push_back(In{tag, std::move(payload)});  // the rest is only told once
     }
     template <class M> void Send(Tag tag, const M& m, bool reliable) {
         Out o{static_cast<uint8_t>(tag), Encode(m), reliable};

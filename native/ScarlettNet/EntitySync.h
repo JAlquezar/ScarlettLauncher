@@ -278,8 +278,8 @@ public:
                 lastSeatsMs_ = f.now;
                 SeatPeds(f);
                 AttachTrailers(f);
+                SendHits(f);  // before the news of its owner, which would wipe a hit of this same moment
                 ApplyDamage(f);
-                SendHits(f);
                 if (Has(kCrashes)) TakeBeforeCrash(f);
             }
             TakeHits(f);
@@ -385,7 +385,8 @@ private:
 
     void Push(In in) {
         std::lock_guard<std::mutex> lock(netMu_);
-        if (inbox_.size() < 20000) inbox_.push_back(std::move(in));
+        // While the game loads nobody reads. A pose can be lost; who appears, leaves or changes hands is only told once.
+        if (inbox_.size() < 20000 || in.tag != static_cast<uint8_t>(Msg::Snapshot)) inbox_.push_back(std::move(in));
     }
 
     void Log(const std::string& text) { if (logs_.size() < 200) logs_.push_back("[ent] " + text); }
@@ -716,8 +717,9 @@ private:
         int budget = 4;
         for (auto it = leaving_.begin(); it != leaving_.end();) {
             if (!it->handle.IsValid() || !abi::DoesEntityExist(f.base, it->handle) || IdOf(it->handle) != 0) { it = leaving_.erase(it); continue; }
-            const bool wait = it->handle == f.vehicle ||
-                (it->kind == Kind::Vehicle && f.now - it->since < 3000ULL && HasOccupant(f.base, it->handle));
+            // Nor while this player gets in: it would disappear with the door open.
+            const bool wait = it->kind == Kind::Vehicle ?
+                Uses(f, it->handle) || (f.now - it->since < 3000ULL && HasOccupant(f.base, it->handle)) : it->handle == f.vehicle;
             if (wait || budget <= 0) { ++it; continue; }
             --budget;
             DeleteNow(f.base, it->handle, it->kind, f.vehicle);
@@ -860,6 +862,7 @@ private:
 
     void SamplePedDetails(const Frame& f, Registry::Copy& c, Body& b) {
         const bool walking = !abi::IsPedInAnyVehicle(f.base, b.handle);
+        if (walking) c.linked = 0;  // it got out: before, it went on belonging to that vehicle and never got the order to walk
         c.scenario = walking && abi::IsPedActiveInScenario(f.base, b.handle, false) ? abi::GetPedScenarioType(f.base, b.handle) : 0u;
         const bool cop = abi::GetPedRelationshipGroupHash(f.base, b.handle) == abi::JoaatLower("COP");
         c.stateFlags = (cop ? kFlagCop : 0u) | (walking && abi::IsPedFleeing(f.base, b.handle) ? kFlagFleeing : 0u);
@@ -1426,7 +1429,7 @@ private:
         const ULONGLONG since = toClear_.emplace(KeyOf(s.h), f.now).first->second;
         Pose p;
         p.x = at.x; p.y = at.y; p.z = at.z;
-        if (leaving_.size() >= 16 || (Seen(f, p, 90.0f) && f.now - since < 4000ULL)) return;
+        if (leaving_.size() >= 16 || (Seen(f, p, 90.0f) && f.now - since < 4000ULL) || (kind == Kind::Vehicle && Uses(f, s.h))) return;
         if (kind == Kind::Vehicle) {
             for (int32_t seat = -1; seat <= 3; ++seat) {
                 NativeHandle who = abi::GetPedInVehicleSeat(f.base, s.h, seat);

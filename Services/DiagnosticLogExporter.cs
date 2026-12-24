@@ -128,6 +128,7 @@ public static class DiagnosticLogExporter
 
             string diskLauncherLog = Path.Combine(ConfigStore.Dir, "launcher.log");
             count += TryAddSharedText(zip, diskLauncherLog, "launcher.log");
+            count += TryAddSharedText(zip, Path.ChangeExtension(diskLauncherLog, ".old.log"), "launcher.old.log");
 
             return new SessionLogExportResult(true, zipPath, count, "OK");
         }
@@ -256,7 +257,7 @@ public static class DiagnosticLogExporter
         return truncated ? $"[truncated to last {maxBytes / (1024 * 1024)} MB]\n{body}" : body;
     }
 
-    private static string ScrubTokens(string text)
+    internal static string ScrubTokens(string text)
     {
         if (string.IsNullOrEmpty(text))
             return "";

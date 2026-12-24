@@ -315,6 +315,7 @@
     "str.telemetry.running_fmt": "● Running · ⏱ {0}",
     "str.telemetry.total_fmt": "⏱ Total played: {0}",
     "str.online.connect_and_play": "▶  Connect & Play",
+    "str.session.plugin_in_use": "The game is open with an older version of the Scarlett plugin. Close the game and join the server again.",
     "str.session.active_fmt": "Online session: {0}",
     "str.session.listening": "Listening for server announcements and admin events…",
     "str.session.disconnect": "Leave session",

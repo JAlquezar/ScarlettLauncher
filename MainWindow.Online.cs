@@ -202,15 +202,18 @@ public partial class MainWindow
                 remember = rem;
             }
 
-            JoinServerResult res = await ScarlettServerClient.JoinServerAsync(address, _config.Profile, password, InstalledModTokens(), cts.Token);
+            // Reading the rules or writing the password does not use up the time of the connection.
+            using var joinCts = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+            JoinServerResult res = await ScarlettServerClient.JoinServerAsync(address, _config.Profile, password, InstalledModTokens(), joinCts.Token);
             if (!res.Ok && res.RulesRequired && !string.IsNullOrWhiteSpace(res.RulesVersion))
             {
                 string? promptRules = string.IsNullOrWhiteSpace(res.RulesText) ? rules : res.RulesText;
                 if (MessageBox.Show(this, $"{promptRules}\n\n{I18n.T("str.online.rules_accept_prompt")}",
                         info?.Name ?? endpoint?.Name ?? address, MessageBoxButton.YesNo, MessageBoxImage.Information) == MessageBoxResult.Yes)
                 {
-                    await ScarlettServerClient.AcceptRulesAsync(address, _config.Profile.PlayerId, res.RulesVersion, cts.Token);
-                    res = await ScarlettServerClient.JoinServerAsync(address, _config.Profile, password, InstalledModTokens(), cts.Token, res.RulesVersion);
+                    using var rulesCts = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+                    await ScarlettServerClient.AcceptRulesAsync(address, _config.Profile.PlayerId, res.RulesVersion, rulesCts.Token);
+                    res = await ScarlettServerClient.JoinServerAsync(address, _config.Profile, password, InstalledModTokens(), rulesCts.Token, res.RulesVersion);
                 }
                 else
                 {

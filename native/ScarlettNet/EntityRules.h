@@ -28,6 +28,7 @@ public:
     static constexpr double kMaxDelayMs = 300.0;
     static constexpr double kMaxAheadMs = 250.0;
     static constexpr double kRestGapMs = 400.0;
+    static constexpr uint64_t kLostClockMs = 30000;
 
     void Clear() { count_ = 0; next_ = 0; hasClock_ = false; jitterMs_ = 0.0; stepMs_ = 0.0; }
     bool Empty() const { return count_ == 0; }
@@ -37,6 +38,9 @@ public:
 
     void Add(const Pose& pose, uint16_t sentMs, uint64_t nowMs) {
         double sent = static_cast<double>(sentMs);
+        // The clock has 16 bits. After half a turn without news nobody knows which one is newer, and all of them were thrown away.
+        if (hasClock_ && nowMs > addedMs_ + kLostClockMs) Clear();
+        addedMs_ = nowMs;
         if (hasClock_) {
             const int16_t step = static_cast<int16_t>(static_cast<uint16_t>(sentMs - lastSent16_));
             sent = lastSent_ + step;
@@ -119,6 +123,7 @@ private:
     size_t next_ = 0, count_ = 0;
     bool hasClock_ = false;
     uint16_t lastSent16_ = 0;
+    uint64_t addedMs_ = 0;  // when the last one arrived, also those that are not used
     double lastSent_ = 0.0, offset_ = 0.0, jitterMs_ = 0.0, stepMs_ = 0.0;
 };
 

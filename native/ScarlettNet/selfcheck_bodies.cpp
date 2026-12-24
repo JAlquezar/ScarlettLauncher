@@ -7,6 +7,7 @@
 #include "LiveDents.h"
 #include "LivePushed.h"
 #include "FrameWatch.h"
+#include "PadPoll.h"
 #include "NetWatch.h"
 
 #include <cstdio>
@@ -344,9 +345,29 @@ static void Frames() {
     Check(said.size() == 2 && said[1].find("dents 12.0") != std::string::npos, "and one that we cause, in what");
     for (int i = 0; i < 1700; ++i) frame(16, 1, 0.5);
     Check(said.size() == 3 && said[2].find("longest 140 ms, 1 of 80 ms or more") != std::string::npos && said[2].find("longest 13.0 ms (dents)") != std::string::npos, "every thirty seconds, how it goes");
+    const double before = w.Told();
+    frame(16, 2, 1);
+    Check(w.Told() - before == 3, "what was told is added up, so the rest can be known");
+}
+
+static void Pads() {
+    input::PadPoll pads;
+    int asked = 0, plugged = -1;
+    const auto ask = [&](uint64_t now) { return pads.First(now, [&](int slot) { ++asked; return slot == plugged; }); };
+    bool any = false;
+    for (uint64_t t = 1000; t < 11000; t += 33) any = ask(t) || any;
+    Check(!any && asked == 16, "without a gamepad the empty slots are asked every three seconds, not every time");
+    plugged = 2;
+    asked = 0;
+    uint64_t found = 0;
+    for (uint64_t t = 11000; t < 21000; t += 33) if (ask(t) && found == 0) found = t;
+    Check(found != 0 && found < 14100 && asked < 320, "one that is plugged in is found soon, and then only it is asked");
+    plugged = 0;
+    Check(ask(21000), "and if it changes slot it is found at once");
 }
 
 int main() {
+    Pads();
     Network();
     Alone();
     Frames();

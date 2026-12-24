@@ -156,7 +156,8 @@ public partial class MainWindow
         string? installRoot = LarpInstaller.IsInstalled(ActiveRunner, _config)
             ? LarpInstaller.RunnerRootDir(ActiveRunner, _config)
             : null;
-        string launcherLog = Path.Combine(ConfigStore.Dir, "launcher.log");
+        FlushLog();
+        string launcherLog = _logFile.FilePath;
         CrashBundleResult result = CrashBundleService.ExportRedactedBundle(_config, installRoot, dlg.FileName, launcherLog);
         if (result.Ok)
         {
@@ -177,6 +178,7 @@ public partial class MainWindow
         try
         {
             RunnerProfile runner = ActiveRunner;
+            FlushLog();
             string uiLog = _log.ToString();
             SessionLogExportResult res = await Task.Run(() =>
                 DiagnosticLogExporter.ExportSessionLogsZip(_config, runner, uiLog));

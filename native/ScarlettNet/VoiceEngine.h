@@ -852,7 +852,11 @@ private:
     bool MixChunk(int32_t* mixL, int32_t* mixR, int count) {
         ULONGLONG now = GetTickCount64();
         std::lock_guard<std::mutex> lock(mu_);
-        if (!clientEnabled_ || !serverEnabled_) { speakers_.clear(); return false; }
+        if (!clientEnabled_ || !serverEnabled_) {
+            for (auto& kv : speakers_) if (kv.second.opusDec && opus_.decDestroy) opus_.decDestroy(kv.second.opusDec);
+            speakers_.clear();
+            return false;
+        }
 
         float effRange = (std::min)(clientRangeMeters_, serverRangeMeters_);
         float rightX = std::cos(camYawRad_), rightY = std::sin(camYawRad_);

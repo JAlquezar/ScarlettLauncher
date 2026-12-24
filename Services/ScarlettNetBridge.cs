@@ -185,8 +185,25 @@ public static class ScarlettNetBridge
         if (bundled is null)
             return (false, "ScarlettNet.asi not bundled");
 
-        string target = PluginTargetPath(runner, config);
-        bool copyNeeded = CopyIfShaDiffers(bundled, target);
+        bool copyNeeded = DeployPluginFiles(bundled, runner, config);
+
+        if (!runner.IsLarpCompatible)
+            EnsureProxyDeployed(runner, config, enableMultiplayer: true);
+
+        return (true, copyNeeded ? "ScarlettNet.asi deployed" : "ScarlettNet.asi active");
+    }
+
+    /// <summary>
+    /// The game loads the plugin when it starts. Whoever updated the launcher and started the game before joining a server went on
+    /// with the old one. Where there is none it stays like that: story mode does not need it.
+    /// </summary>
+    /// <returns>True when an older one was replaced.</returns>
+    public static bool RefreshPlugin(RunnerProfile runner, AppConfig config) =>
+        File.Exists(PluginTargetPath(runner, config)) && FindBundledPluginPath() is { } bundled && DeployPluginFiles(bundled, runner, config);
+
+    private static bool DeployPluginFiles(string bundled, RunnerProfile runner, AppConfig config)
+    {
+        bool copied = CopyIfShaDiffers(bundled, PluginTargetPath(runner, config));
 
         DeployOptionalCatalogFile("scarlett-signatures.json", SignaturesTargetPath(runner, config));
         DeployOptionalCatalogFile("scarlett-nativedb.json", NativeDbTargetPath(runner, config));
@@ -196,11 +213,7 @@ public static class ScarlettNetBridge
         string? opusDll = FindBundledOpusRuntimePath();
         if (opusDll is not null)
             CopyIfShaDiffers(opusDll, OpusRuntimeTargetPath(runner, config));
-
-        if (!runner.IsLarpCompatible)
-            EnsureProxyDeployed(runner, config, enableMultiplayer: true);
-
-        return (true, copyNeeded ? "ScarlettNet.asi deployed" : "ScarlettNet.asi active");
+        return copied;
     }
 
     public static bool EnsureProxyDeployed(

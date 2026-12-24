@@ -61,6 +61,7 @@ public partial class MainWindow
 
     private async Task OnServerSessionJoinedAsync(string address, JoinServerResult res)
     {
+        string before = _activeSessionAddress;
         _activeSessionAddress = address;
         string pluginStatus = "ScarlettNet.asi (no runner)";
         string? backendUrl = null;
@@ -94,6 +95,7 @@ public partial class MainWindow
 
         if (LarpInstaller.IsInstalled(ActiveRunner, _config))
         {
+            if (!TryDeployPlugin(out pluginStatus)) { _activeSessionAddress = before; return; }
             string baseUrl = ScarlettServerClient.NormalizeBaseUrl(address);
             string charModel = CharacterCatalog.NormalizeModelSelection(_config.Profile.CharacterModel);
             _activeSessionFile = new ScarlettSessionFile(
@@ -128,8 +130,6 @@ public partial class MainWindow
             if (res.SessionKeySeed is { } sessionSeed)
                 ScarlettNetBridge.WriteSessionKey(ActiveRunner, _config, sessionSeed);
             ScarlettNetBridge.WriteSessionFile(ActiveRunner, _config, _activeSessionFile);
-
-            (_, pluginStatus) = ScarlettNetBridge.EnsurePluginDeployed(ActiveRunner, _config);
             AppendLog($"[scarlett-net] session -> {ScarlettNetBridge.SessionFilePath(ActiveRunner, _config)} ({pluginStatus}, lang={I18n.CurrentCode})");
         }
 

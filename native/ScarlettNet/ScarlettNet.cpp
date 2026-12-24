@@ -26,6 +26,7 @@
 #include "LineFile.h"
 #include "NetWatch.h"
 #include "NuiHost.h"
+#include "PadPoll.h"
 #include "PedCatalog.h"
 #include "RemotePeers.h"
 #include "HttpDownload.h"
@@ -368,14 +369,13 @@ static bool PollFirstXInput(ScarlettXInputState& outSt) {
         }
     }
     if (!s_xiGetState) return false;
-    for (DWORD padIdx = 0; padIdx < 4; ++padIdx) {
+    static scarlett::input::PadPoll s_pads;
+    return s_pads.First(GetTickCount64(), [&](int slot) {
         ScarlettXInputState st{};
-        if (s_xiGetState(padIdx, &st) == 0) {
-            outSt = st;
-            return true;
-        }
-    }
-    return false;
+        if (s_xiGetState(static_cast<DWORD>(slot), &st) != 0) return false;
+        outSt = st;
+        return true;
+    });
 }
 
 static bool SampleLocalAimInputHeld() {
@@ -515,6 +515,15 @@ struct PartOfFrame {
     PartOfFrame(const PartOfFrame&) = delete;
     PartOfFrame& operator=(const PartOfFrame&) = delete;
     ~PartOfFrame() { g_frames.Spent(name, PreciseMs() - since); }
+};
+
+/// What none of the parts measures. Without it, time of ours looked like time of the game.
+struct RestOfFrame {
+    double since = PreciseMs(), told = g_frames.Told();
+    RestOfFrame() = default;
+    RestOfFrame(const RestOfFrame&) = delete;
+    RestOfFrame& operator=(const RestOfFrame&) = delete;
+    ~RestOfFrame() { g_frames.Spent("the rest", (std::max)(0.0, PreciseMs() - since - (g_frames.Told() - told))); }
 };
 
 void SetStatus(const std::string& status) {
@@ -1490,14 +1499,39 @@ void StepFullSync(uintptr_t base, ULONGLONG now) {
     g_pendingTickLogs.insert(g_pendingTickLogs.end(), logs.begin(), logs.end());
 }
 
+/// Nothing of the others stays in the world. The vehicle where this player sits is not taken away.
+void CleanUpSession(uintptr_t base) {
+    const scarlett::abi::NativeHandle ped = scarlett::abi::GetLocalPlayerPed(base);
+    const scarlett::abi::NativeHandle inside = ped.IsValid() && scarlett::abi::IsPedInAnyVehicle(base, ped)
+        ? scarlett::abi::GetVehiclePedIsIn(base, ped) : scarlett::abi::NativeHandle{};
+    g_remotePeers.CleanupAll(base, inside, ped);
+    g_ambientSync.CleanupAll(base);
+    g_live.CleanupAll(base);
+    g_entitySync.CleanupAll(base);
+    CleanupOldMorphedTempPeds(base, ped);
+    g_pendingMorph = PendingPlayerMorph{};
+    g_spawnedVehicles.clear();
+    g_nametagOverlay.Update({});
+}
+
 void OnGameTick(uintptr_t base, void* scrVmContext) {
+    static bool s_leftClean = false;
     if (!g_running.load()) return;
     if (!g_sessionActive.load()) {
         // The player left: the scripts stop now, and undo what they did, not when the next session begins.
         if (g_scripts.Active() && g_scriptGame.NewFrame(base, GetTickCount64())) g_scripts.Step(GetTickCount64());
         if (g_live.On()) g_live.CleanupAll(base);
+        // With the chat or the shop open when the session ended, the player stayed without controls.
+        if (g_controlsLocked.exchange(false)) scarlett::abi::SetPlayerControl(base, true, 0);
+        if (!s_leftClean && g_cleanupPeersRequested.load() && g_gameplayReady.load() &&
+            !scarlett::abi::IsLoadingScreenActive(base) && scarlett::abi::IsInGameplay(base)) {
+            CleanUpSession(base);  // the request stays: the next session begins with another one, as always
+            s_leftClean = true;
+        }
         return;
     }
+    s_leftClean = false;
+    RestOfFrame rest;
 
     g_sawFirstTick.store(true);
 
@@ -1835,16 +1869,7 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
     g_gameplayReady.store(true);
     g_nametagOverlay.SetGameplayReady(true);
 
-    if (g_cleanupPeersRequested.exchange(false)) {
-        g_remotePeers.CleanupAll(base);
-        g_ambientSync.CleanupAll(base);
-        g_live.CleanupAll(base);
-        g_entitySync.CleanupAll(base);
-        CleanupOldMorphedTempPeds(base, scarlett::abi::GetLocalPlayerPed(base));
-        g_pendingMorph = PendingPlayerMorph{};
-        g_spawnedVehicles.clear();
-        g_nametagOverlay.Update({});
-    }
+    if (g_cleanupPeersRequested.exchange(false)) CleanUpSession(base);
 
     if (!g_loggedWelcomeToast.exchange(true)) {
         std::string srvName;
@@ -1852,9 +1877,9 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
             std::lock_guard<std::mutex> lock(g_stateMutex);
             srvName = g_cachedServerName;
         }
-        std::string connectedPrefix = scarlett::i18n::Tr("ScarlettNet v2.35.0 connected", "ScarlettNet v2.35.0 conectado");
+        std::string connectedPrefix = scarlett::i18n::Tr("ScarlettNet v2.35.1 connected", "ScarlettNet v2.35.0 conectado");
         g_nametagOverlay.ShowToast(
-            srvName.empty() ? connectedPrefix : ("ScarlettNet v2.35.0 -> " + srvName),
+            srvName.empty() ? connectedPrefix : ("ScarlettNet v2.35.1 -> " + srvName),
             4500);
         g_nametagOverlay.PushEvent(
             scarlett::ui::EventKind::Info,
@@ -1897,8 +1922,13 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
     if (env.dirty) {
         scarlett::abi::SetClockTime(base, env.hour, env.minute, 0);
         g_currentWorldHour.store(env.hour);
+        static bool s_clockStopped = false;
         if (env.timeScale == 0) {
             scarlett::abi::PauseClock(base, true);
+            s_clockStopped = true;
+        } else if (s_clockStopped) {
+            scarlett::abi::PauseClock(base, false);
+            s_clockStopped = false;
         }
         scarlett::abi::SetWeatherType(base, env.weather.c_str());
         g_nametagOverlay.SetModeStatus(env.gameMode, env.friendlyFire);
@@ -4115,7 +4145,7 @@ DWORD WINAPI WorkerThread(LPVOID) {
         g_d3d12Overlay.Install();
     }
     g_voiceEngine.Start();
-    LogLine(modDir, std::string("ScarlettNet.asi v2.35.0 loaded (Layer 1-5 D3D12=") +
+    LogLine(modDir, std::string("ScarlettNet.asi v2.35.1 loaded (Layer 1-5 D3D12=") +
         (enableD3dHook ? "ON" : "OFF") + " + grcViewport + NUI + libopus 48kHz + SNET2 + AmbientFix)");
     {
         std::string why;
@@ -4146,6 +4176,8 @@ DWORD WINAPI WorkerThread(LPVOID) {
     int tick = 0;
     std::string activeSessionToken;
     std::string endedToken;
+    SessionConfig lastCfg{};
+    ULONGLONG lastCfgMs = 0;
     bool fetchedProfileForToken = false;
     bool liveMenusLogged = false;
     while (g_running.load()) {
@@ -4259,7 +4291,18 @@ DWORD WINAPI WorkerThread(LPVOID) {
         drainAllLogs();
 
         SessionConfig cfg{};
-        if (LoadSessionConfig(modDir, cfg) && (endedToken.empty() || cfg.sessionToken != endedToken)) {
+        bool haveCfg = LoadSessionConfig(modDir, cfg);
+        const ULONGLONG readMs = GetTickCount64();
+        if (haveCfg) {
+            lastCfg = cfg;
+            lastCfgMs = readMs;
+        } else if (lastCfgMs != 0 && scarlett::abi::ElapsedMs(readMs, lastCfgMs) < 2000ULL &&
+            GetFileAttributesW((modDir + L"\\scarlett_session.json").c_str()) != INVALID_FILE_ATTRIBUTES) {
+            // It is there, but somebody has it open for a moment. That is not leaving the server.
+            cfg = lastCfg;
+            haveCfg = true;
+        }
+        if (haveCfg && (endedToken.empty() || cfg.sessionToken != endedToken)) {
             {
                 std::lock_guard<std::mutex> lk(g_udpCfgMutex);
                 g_udpCfg = cfg;
@@ -4695,7 +4738,7 @@ DWORD WINAPI WorkerThread(LPVOID) {
     g_remotePeers.SetAmbientBridge(nullptr, nullptr);
     g_remotePeers.SetGameBackend(nullptr);
     g_backend.Shutdown();
-    LogLine(modDir, "ScarlettNet.asi v2.35.0 unloaded cleanly.");
+    LogLine(modDir, "ScarlettNet.asi v2.35.1 unloaded cleanly.");
     return 0;
 }
 

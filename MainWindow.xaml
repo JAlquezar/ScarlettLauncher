@@ -1209,7 +1209,7 @@
 
                     <Border Grid.Row="3" Background="#07080A" BorderBrush="{StaticResource Stroke}" BorderThickness="1" CornerRadius="8">
                         <TextBox x:Name="LogBox" Background="Transparent" BorderThickness="0" Foreground="#CBD3DE"
-                                 FontFamily="Consolas" FontSize="12" IsReadOnly="True" AcceptsReturn="True"
+                                 FontFamily="Consolas" FontSize="12" IsReadOnly="True" IsUndoEnabled="False" AcceptsReturn="True"
                                  TextWrapping="NoWrap" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto"
                                  Padding="10" />
                     </Border>

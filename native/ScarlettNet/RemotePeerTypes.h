@@ -128,7 +128,7 @@ struct RemotePeer {
     float renderY = 0.0f;
     float renderZ = 0.0f;
     float renderHdg = 0.0f;
-    float lastRenderMs = 0.0f;
+    ULONGLONG lastRenderMs = 0;  // in a float it jumped 32 ms at a time after some days without restarting the PC
     bool hasRender = false;
     bool vehicleNeedsRespawn = false;
     bool vehicleNeedsSnap = false;

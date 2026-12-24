@@ -315,6 +315,7 @@
     "str.telemetry.running_fmt": "● En ejecución · ⏱ {0}",
     "str.telemetry.total_fmt": "⏱ Tiempo jugado: {0}",
     "str.online.connect_and_play": "▶  Conectar y Jugar",
+    "str.session.plugin_in_use": "El juego está abierto con una versión anterior del plugin de Scarlett. Cierra el juego y vuelve a unirte al servidor.",
     "str.session.active_fmt": "Sesión online: {0}",
     "str.session.listening": "Escuchando anuncios globales y eventos del servidor…",
     "str.session.disconnect": "Salir de sesión",

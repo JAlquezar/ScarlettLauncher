@@ -186,6 +186,8 @@ public sealed class Tanda39UxProTests
                 Path.Combine(modsDir, "ScarlettNet.log"),
                 "Connecting from C:\\Users\\SecretOperator\\AppData\\Local\\ScarlettLauncher\\config.json to http://203.0.113.99:27020 with session_token=super-secret-xyz and scarlett://connect?server=198.51.100.12");
 
+            File.WriteAllText(Path.Combine(modsDir, "scarlett_net.log"), "ScarlettNet v2.35.0 to 203.0.113.99 with session_token=super-secret-xyz");
+
             var cfg = new AppConfig
             {
                 MasterServerUrl = "https://203.0.113.10:27020",
@@ -212,6 +214,11 @@ public sealed class Tanda39UxProTests
             Assert.DoesNotContain("super-secret-xyz", logText);
             Assert.DoesNotContain("198.51.100.12", logText);
             Assert.DoesNotContain("SecretOperator", logText);
+            using var realReader = new StreamReader(archive.GetEntry("scarlett_net.redacted.log")!.Open()); // the name that the plugin writes
+            string realText = realReader.ReadToEnd();
+            Assert.Contains("v2.35.0", realText);
+            Assert.DoesNotContain("203.0.113.99", realText);
+            Assert.DoesNotContain("super-secret-xyz", realText);
         }
         finally
         {
@@ -235,6 +242,19 @@ public sealed class Tanda39UxProTests
             Assert.True(okRes.Ok, okRes.Message);
             Assert.Equal("player-main-01", okRes.PlayerId);
             Assert.Equal("JasonV", okRes.Nickname);
+            // It is the same player afterwards, and still is the next time.
+            byte[] original = ScarlettEd25519.LoadOrCreateIdentity(keyFile).PublicKey;
+            Assert.Equal(original, ScarlettEd25519.LoadOrCreateIdentity(restoredKeyFile).PublicKey);
+            Assert.Equal(original, ScarlettEd25519.LoadOrCreateIdentity(restoredKeyFile).PublicKey);
+            // Files that older versions restored.
+            string older = Path.Combine(tmp, "older.json");
+            await File.WriteAllTextAsync(older, JsonSerializer.Serialize(new { SeedBase64 = Convert.ToBase64String(ScarlettEd25519.LoadOrCreateIdentity(keyFile).Seed) }));
+            Assert.Equal(original, ScarlettEd25519.LoadOrCreateIdentity(older).PublicKey);
+            // What is not understood is kept.
+            string strange = Path.Combine(tmp, "strange.json");
+            await File.WriteAllTextAsync(strange, "something else");
+            ScarlettEd25519.LoadOrCreateIdentity(strange);
+            Assert.Equal("something else", await File.ReadAllTextAsync(Assert.Single(Directory.GetFiles(tmp, "strange.json.unknown-*"))));
 
             // Tampering invalidates self-signature
             string tamperedJson = (await File.ReadAllTextAsync(backupFile)).Replace("JasonV", "Spoofed");

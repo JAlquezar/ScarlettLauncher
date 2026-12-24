@@ -71,6 +71,7 @@ public:
     std::map<uint64_t, Ent> ents;
     std::map<uint64_t, Task> tasks;
     std::map<uint64_t, double> models;
+    uint64_t entering = 0;  // the vehicle that the player is getting into
     uint64_t player = 0, next = 0x1000;
     double now = 0, lastSpawn = 0;
     int wantedCars = 0, wantedPeds = 0;
@@ -383,7 +384,7 @@ inline bool IsEntityAMissionEntity(uintptr_t b, NativeHandle h) { const Ent* e =
 inline bool IsPedAPlayer(uintptr_t b, NativeHandle h) { const Ent* e = E(b, h); return e && e->player; }
 inline bool IsPedInAnyVehicle(uintptr_t b, NativeHandle h) { const Ent* e = E(b, h); return e && e->in != 0; }
 inline NativeHandle GetVehiclePedIsIn(uintptr_t b, NativeHandle h) { const Ent* e = E(b, h); return e ? H(e->in) : NativeHandle{}; }
-inline NativeHandle GetVehiclePedIsEntering(uintptr_t, NativeHandle) { return {}; }
+inline NativeHandle GetVehiclePedIsEntering(uintptr_t b, NativeHandle h) { return h.lo == W(b).player ? H(W(b).entering) : NativeHandle{}; }
 inline NativeHandle GetLocalPlayerPed(uintptr_t b) { return H(W(b).player); }
 inline NativeHandle GetPedInVehicleSeat(uintptr_t b, NativeHandle v, int32_t seat) {
     const Ent* e = E(b, v);

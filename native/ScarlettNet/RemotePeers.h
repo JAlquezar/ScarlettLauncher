@@ -1706,11 +1706,11 @@ private:
             peer.renderZ = vehPos.z;
             peer.hasRender = true;
         } else {
-            float dt = (peer.lastRenderMs > 0.0f)
-                ? (static_cast<float>(nowMs) - peer.lastRenderMs) / 1000.0f
+            float dt = (peer.lastRenderMs != 0)
+                ? static_cast<float>(scarlett::abi::ElapsedMs(nowMs, peer.lastRenderMs)) / 1000.0f
                 : 0.016f;
             dt = (std::max)(0.001f, (std::min)(0.10f, dt));
-            peer.lastRenderMs = static_cast<float>(nowMs);
+            peer.lastRenderMs = nowMs;
 
             // 1. Engine, handbrake, headlights/highbeams, siren and brake lights.
             bool wantEngine = peer.hasVehDynamics ? ((peer.vehFlags & kVehFlagEngineOn) != 0) : true;
@@ -3522,15 +3522,8 @@ private:
                 pendingLogs_.push_back("Remote peer respawned/revived (authoritative HP > 0): " + peer.displayName);
                 return;
             }
+            // It stays there until its player gets up or leaves. Taking it away after a while made another one, which fell again.
             scarlett::abi::SetEntityHealth(base, peer.ped, 0);
-            if (scarlett::abi::ElapsedMs(nowMs, peer.deadSinceMs) >= 12000ULL) {
-                if (peer.blipHandle != 0) {
-                    scarlett::abi::RemoveBlip(base, peer.blipHandle);
-                }
-                scarlett::abi::SafeDeletePed(base, peer.ped);
-                peer.stage = SpawnStage::Idle;
-                peer.nextRetryMs = nowMs + 500;
-            }
             return;
         }
 

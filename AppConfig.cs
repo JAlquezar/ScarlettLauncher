@@ -130,16 +130,8 @@ public static class ConfigStore
 
     public static AppConfig Load()
     {
-        AppConfig config = new();
-        try
-        {
-            if (File.Exists(FilePath))
-                config = JsonSerializer.Deserialize<AppConfig>(File.ReadAllText(FilePath)) ?? new AppConfig();
-        }
-        catch
-        {
-            // A corrupt file must never stop the launcher; fall back to defaults.
-        }
+        // A corrupt file must never stop the launcher: the copy of the last good one, and then the defaults.
+        AppConfig config = Read(FilePath) ?? Read(FilePath + BackupSuffix) ?? new AppConfig();
 
         if (string.IsNullOrWhiteSpace(config.ActiveRunnerId))
             config.ActiveRunnerId = string.Equals(config.Channel, "amd", StringComparison.OrdinalIgnoreCase)
@@ -216,6 +208,29 @@ public static class ConfigStore
     public static void Save(AppConfig config)
     {
         Directory.CreateDirectory(Dir);
-        File.WriteAllText(FilePath, JsonSerializer.Serialize(config, Json));
+        Write(FilePath, JsonSerializer.Serialize(config, Json));
+    }
+
+    private const string BackupSuffix = ".bak";
+
+    public static AppConfig? Read(string path)
+    {
+        try
+        {
+            return File.Exists(path) ? JsonSerializer.Deserialize<AppConfig>(File.ReadAllText(path)) : null;
+        }
+        catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>Never leaves half a file: the identity of the player is in there. The previous one stays as a copy, if it was good.</summary>
+    public static void Write(string path, string text)
+    {
+        string tmp = $"{path}.{Environment.ProcessId}.tmp";
+        File.WriteAllText(tmp, text);
+        if (Read(path) is not null) File.Copy(path, path + BackupSuffix, overwrite: true);
+        File.Move(tmp, path, overwrite: true);
     }
 }

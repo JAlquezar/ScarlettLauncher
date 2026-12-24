@@ -1,43 +1,48 @@
-# Scarlett Launcher v2.5.31
+# Scarlett Launcher v2.5.32
 
-Incluye ScarlettNet v2.35.0. Para la sincronización total, todos los jugadores necesitan esta versión y el servidor la v2.5.27: las anteriores entran y juegan, pero sin ella.
+Incluye ScarlettNet v2.35.1. Es una revisión general antes de la siguiente partida, sin sistemas nuevos. Usa la misma versión en todos los PCs, con el servidor v2.5.28.
 
-Arregla lo que falló en la última partida entre dos. Todo lo de sincronización está dentro de `/entities` y `/fullsync`, que se encienden en el servidor y siguen apagados por defecto.
+## Corregido en el juego
 
-## Corregido
+- **El cuerpo de un jugador caído** desaparecía a los 12 segundos y volvía a caer, una y otra vez. Ahora se queda hasta que se levanta o se va.
+- **Un coche podía desaparecer mientras te subías a él**, si en ese momento dejaba de ser de este PC.
+- **Golpes y disparos a un coche de otro** que se perdían si llegaban a la vez que las noticias de su dueño.
+- **Al salir de un servidor** los otros jugadores y sus coches se quedaban en el mundo, y con el chat o la tienda abiertos podías quedarte sin controles.
+- **Cargas largas:** se podían perder avisos de quién aparece o se va.
+- **Tras un corte de más de medio minuto** una copia podía quedarse quieta hasta un minuto más.
+- **Peatones** que habían bajado de un coche y cambiaban de PC se quedaban parados.
+- El reloj parado por el servidor ahora vuelve a andar.
 
-- **Armas a pie.** Con la v2.5.30 y `/fullsync on`, el arma desaparecía de la mano al sacarla. Era un fallo nuestro de esa versión.
-- **Correr.** La copia de un jugador que corría en línea recta daba un tirón cada pocos segundos. Ahora recupera el retraso poco a poco y sin dejar de correr. Si se le ven mal las piernas, se apaga con `/fullsync running off` en el servidor.
-- **Saltar.** El salto se cortaba a medias y se veía como una subida y una bajada de golpe. Ahora se ve entero, parado y corriendo.
-- **Puñetazos.** Los golpes seguidos se ven con su animación, quien recibe uno se tambalea sin que nada lo corte, y encajar un golpe ya no se repite como si lo diera.
-- **Explosiones de un coche dañado.** El humo de su motor se repetía en el otro PC como una explosión real cada pocos metros.
-- **Tráfico.** Los conductores siguen su camino cuando un coche pasa de un PC a otro. Antes salían del coche y este se retiraba al rato. También se comparte desde más lejos.
-- **El coche del tráfico al que te subes** se comparte al momento. Antes podía tardar varios segundos en existir para los demás.
-- **Coches que se arreglaban solos** por un instante al recibir una abolladura.
+## Corregido en el launcher
 
-## Nuevo
+- **El plugin se actualiza también al pulsar Jugar.** Antes solo al unirte a un servidor: con el juego ya abierto te quedabas con el anterior, sin un aviso claro. Ahora lo dice y no te mete con una versión distinta.
+- **El registro completo se guarda en disco.** Antes se borraba cada vez que arrancaba el juego, y en partidas largas se perdía el principio.
+- **Restaurar tu identidad** desde una copia creaba una identidad nueva. Ahora recupera la tuya, también si la restauraste con una versión anterior y el archivo sigue ahí.
+- **Los ajustes** se guardan sin poder quedar a medias, con una copia del último bueno.
+- Leer las normas o escribir la contraseña ya no agota el tiempo para conectar.
 
-- **Diagnóstico de tirones.** El log del plugin dice cuánto se ha parado el juego entre dos imágenes y cuánto de ese tiempo es del plugin, y en qué.
-- Escribir los registros le quita menos tiempo al juego.
-- Los cortes de red ya no se cuentan cuando estás solo en el servidor.
+## Rendimiento
+
+- Sin mando conectado, el plugin lo buscaba 30 veces por segundo. Ahora, cada 3 segundos.
+- El launcher repinta su registro por grupos de líneas y solo si se está viendo.
+- El diagnóstico de tirones cuenta ahora todo el tiempo del plugin, no solo las partes principales.
 
 ## English
 
-Every player needs this version, and the server needs v2.5.27. The synchronization is turned on by the server and is off by default. Tested with simulated clients, not yet in a real session.
+General review before the next session, with no new systems. Use the same version on every PC, with server v2.5.28. Tested with simulated clients, not yet in a real session.
 
-- Fixed: with the full synchronization on, v2.5.30 took the weapon out of your hand.
-- Fixed: other players running in a straight line jerked every few seconds.
-- Fixed: jumps of other players were cut halfway.
-- Fixed: combos and reactions to punches are now seen properly.
-- Fixed: a smoking engine was seen as real explosions by the others.
-- Traffic drivers go on driving when their car changes hands, and traffic is shared from farther away.
-- The plugin log now shows stutters, and how much of each one comes from the plugin.
+- Fixed: the body of a downed player disappeared and fell again every few seconds.
+- Fixed: a car could disappear while you were getting into it.
+- Fixed: leaving a server could leave other players in the world, or you without controls.
+- Fixed: the plugin is also updated when you press Play, not only when you join a server.
+- Fixed: restoring your identity from a backup created a new one.
+- The launcher keeps its whole log on disk, and the plugin no longer looks for a gamepad all the time.
 
 ## Estado
 
 | Comprobación | Resultado |
 |---|---|
 | Compilado | Sí |
-| Tests automáticos | Sí, 54 de 54, y las comprobaciones nativas |
+| Tests automáticos | Sí, 57 de 57, y las comprobaciones nativas |
 | Cliente real y servidor real, sin el juego | Sí, con clientes simulados, pérdida y retardo |
 | Estos cambios en partida | Pendiente |

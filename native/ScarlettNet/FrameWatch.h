@@ -20,9 +20,13 @@ public:
     /// Time spent in one part. Parts do not go inside others.
     void Spent(const char* part, double ms) {
         ours_ += ms;
+        told_ += ms;
         for (auto& p : parts_) if (p.first == part) { p.second += ms; return; }
         parts_.emplace_back(part, ms);
     }
+
+    /// All that was told until now, whatever the frame.
+    double Told() const { return told_; }
 
     /// Once per frame of the game.
     void Frame(double nowMs) {
@@ -77,7 +81,7 @@ private:
         return out;
     }
 
-    double lastMs_ = 0, saidMs_ = 0, lineMs_ = 0, ours_ = 0, worst_ = 0, worstOurs_ = 0, total_ = 0;
+    double lastMs_ = 0, saidMs_ = 0, lineMs_ = 0, ours_ = 0, told_ = 0, worst_ = 0, worstOurs_ = 0, total_ = 0;
     uint32_t frames_ = 0, pauses_ = 0;
     const char* worstPart_ = "-";
     std::vector<std::pair<const char*, double>> parts_;

@@ -474,6 +474,34 @@ static void TestOldDamageIsNotAHit() {
     Check(hits.size() == 1 && hits[0].kind == DamageKind::Engine && std::abs(static_cast<int>(hits[0].amount) - 100) <= 2, "a new hit is told, and only that one");
 }
 
+/// Two people hit the same car at the same time. What the owner tells of its state does not wipe the hit of this player.
+static void TestHitWhileTheOwnerTellsDamage() {
+    auto g = std::make_unique<Game>();
+    g->Rules();
+    g->Car(kId, 3, 0);
+    g->Step(2);
+    std::vector<Damage> hits;
+    Claims(*g, ClaimReason::Impact, &hits);
+    hits.clear();
+    Snapshot s;
+    s.netId = kId; s.epoch = 1; s.sequence = ++g->sequence; s.pose.x = 3; s.health = 1000;
+    s.sentMs = static_cast<uint16_t>(g->now);
+    s.hasDamage = true; s.damage.engine = 800; s.damage.body = 1000;
+    g->sync.OnMessage(static_cast<uint8_t>(Msg::Snapshot), Encode(s));
+    abi::Ent& car = *g->world.Get(g->Copy(kId).lo);
+    car.engine -= 0.3f;
+    car.tyres |= 2;
+    car.hurtBy = g->world.player;
+    g->Step(0.5);
+    Claims(*g, ClaimReason::Impact, &hits);
+    int engine = 0, tyres = 0;
+    for (const Damage& d : hits) { if (d.kind == DamageKind::Engine) engine += d.amount; if (d.kind == DamageKind::Tyre) ++tyres; }
+    Check(std::abs(engine - 300) <= 2 && tyres == 1, "a hit that crosses with the news of the owner still counts");
+    g->Step(2);
+    Claims(*g, ClaimReason::Impact, &hits);
+    Check(std::fabs(car.engine - 0.8f) < 0.03f && hits.size() == 2, "and afterwards the copy is again as its owner says, without a second hit");
+}
+
 /// Two people that beat the same parked car do not take it from each other for ever.
 static void TestOneHitOneClaim() {
     auto g = std::make_unique<Game>();
@@ -593,6 +621,64 @@ static void TestGettingIntoRefusedTraffic() {
     Check(first == 1 && asked == 2 && g->Copy(kId) == H(car), "a car that had no room as traffic is asked for at once when a player gets into it");
 }
 
+/// The server takes a car away, or asks for the place of one, just when this player is getting into it.
+static void TestGettingIntoOneThatLeaves() {
+    auto g = std::make_unique<Game>();
+    g->Rules();
+    g->Car(kId, 5, 0);
+    g->Step(2.0);
+    const NativeHandle car = g->Copy(kId);
+    g->world.entering = car.lo;
+    g->Despawn(kId);
+    g->Step(1.0);
+    const bool waits = car.IsValid() && g->world.Get(car.lo) != nullptr;
+    g->world.entering = 0;
+    g->Step(1.0);
+    Check(waits && g->world.Get(car.lo) == nullptr, "a copy that leaves waits while this player is getting into it");
+
+    auto local = std::make_unique<Game>();
+    const uint64_t mine = local->world.Add(true, kCar, 5, 0, 0), other = local->world.Add(true, kCar, 5, 12, 0);
+    detail::Writer rules;
+    const uint8_t head[] = {3, 1, 0xA0, 0x00, 1, 0, 0, 0, 0};  // no cell of the map is ours
+    for (const uint8_t b : head) rules.U8(b);
+    local->world.entering = mine;
+    local->Tell(Msg::Rules, rules);
+    local->Step(8.0);
+    Check(local->world.Get(mine) != nullptr && local->world.Get(other) == nullptr, "and so does one of this game that was in the place of the traffic of another");
+}
+
+/// It sat in a car as a copy. On foot, and given to this player, it has to go on like the others.
+static void TestInheritedOnFootAfterACar() {
+    auto g = std::make_unique<Game>();
+    g->Rules(3);
+    g->sync.SetLiveParts(~0u);
+    g->sync.SetAttackers([](const std::string&) { return NativeHandle{}; });
+    g->Car(kId, 30, 10, Kind::Ped);
+    g->Step(1.0);
+    Snapshot s;
+    s.netId = kId; s.epoch = 1; s.sequence = 1; s.pose.x = 30; s.pose.y = 10; s.health = 200; s.linked = 0xE0000077u;
+    s.sentMs = static_cast<uint16_t>(g->now);
+    g->sync.OnMessage(static_cast<uint8_t>(Msg::Snapshot), Encode(s));
+    g->Step(1.0);
+    const NativeHandle ped = g->Copy(kId);
+    g->Give(kId, 2, "me");
+    g->Step(2.0);
+    Check(ped.IsValid() && g->world.Count("TaskWanderStandard", ped.lo) == 1, "whoever got out of a car and is given to this player walks on");
+}
+
+/// The game was loading for a long time, with the session open.
+static void TestLongLoad() {
+    auto g = std::make_unique<Game>();
+    g->Rules();
+    Snapshot s;
+    s.netId = 0xE0000500u; s.epoch = 1;
+    const auto pose = Encode(s);
+    for (int i = 0; i < 21000; ++i) g->sync.OnMessage(static_cast<uint8_t>(Msg::Snapshot), pose);
+    g->Car(kId, 20, 0);
+    g->Step(2.0);
+    Check(g->Copy(kId).IsValid(), "what appears while the game loads is not lost among the poses");
+}
+
 int main() {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     TestLateCar();
@@ -610,10 +696,14 @@ int main() {
     TestCrash();
     TestTrafficIsNotTakenForNothing();
     TestOldDamageIsNotAHit();
+    TestHitWhileTheOwnerTellsDamage();
     TestOneHitOneClaim();
     TestGlass();
     TestInheritedTrafficGoesOn();
     TestGettingIntoRefusedTraffic();
+    TestGettingIntoOneThatLeaves();
+    TestInheritedOnFootAfterACar();
+    TestLongLoad();
     std::printf(g_failed == 0 ? "selfcheck_world: OK\n" : "selfcheck_world: %d FAILED\n", g_failed);
     return g_failed == 0 ? 0 : 1;
 }
