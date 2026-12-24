@@ -13,7 +13,7 @@ namespace scarlett::live {
 
 class Dents {
 public:
-    static constexpr uint64_t kDrivenMs = 500, kNearMs = 1500, kFarMs = 6000, kBetweenReadsMs = 60, kBetweenWritesMs = 100, kSettleMs = 1000, kStrangeMs = 3000;
+    static constexpr uint64_t kDrivenMs = 500, kNearMs = 1500, kFarMs = 6000, kBetweenReadsMs = 60, kBetweenWritesMs = 100, kSettleMs = 1000, kStrangeMs = 3000, kPieceMs = 25;
     static constexpr double kNearMeters = 60.0, kNewsMm = 5.0, kStrangeMm = 12.0;
     static constexpr int kTries = 4, kFixes = 3;
 
@@ -30,7 +30,7 @@ public:
             due = &c;
             which = &v;
         }
-        if (due == nullptr || now < readMs_) return;
+        if (due == nullptr || now < readMs_ || now < tellMs_) return;
         readMs_ = now + kBetweenReadsMs;
         due->nextMs = now + (which->driven ? kDrivenMs : Near(base, me, which->vehicle) ? kNearMs : kFarMs);
         Shape s;
@@ -38,7 +38,8 @@ public:
         if (Shape::Apart(s, due->known) <= kNewsMm && Shape::SameLost(s, due->known)) return;
         due->known = s;
         due->version = due->version == 0 ? FirstSeq(now) : due->version + 1;
-        for (ShapePart& p : Split(which->netId, due->version, s)) out.push_back(std::move(p));
+        // The server takes so many pieces a second, and one that it refuses is a car that stays smooth for the rest.
+        for (ShapePart& p : Split(which->netId, due->version, s)) { out.push_back(std::move(p)); tellMs_ = (std::max)(tellMs_, now) + kPieceMs; }
         ++stats_.told;
     }
 
@@ -175,7 +176,7 @@ private:
     std::unique_ptr<game::Bodywork> raw_ = std::make_unique<game::Bodywork>();
     std::map<uint32_t, Car> cars_;
     Stats stats_;
-    uint64_t readMs_ = 0, writeMs_ = 0;
+    uint64_t readMs_ = 0, writeMs_ = 0, tellMs_ = 0;
 };
 
 }  // namespace scarlett::live

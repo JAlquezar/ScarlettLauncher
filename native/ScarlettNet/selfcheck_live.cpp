@@ -691,6 +691,17 @@ static void Marked() {
     p.Run(1.5);
     Check(still && says["IsEntityOnFire"] == 0, "flames that only reached the copy go out");
 
+    // Nothing comes from it any more, with the body still there.
+    real.says["IsEntityOnFire"] = 1;
+    p.Run(1);
+    const bool lit = says["IsEntityOnFire"] == 1;
+    p.loss = 2;
+    p.Run(8);
+    Check(lit && says["IsEntityOnFire"] == 0, "somebody that goes silent is not left burning");
+    p.loss = 0;
+    real.says["IsEntityOnFire"] = 0;
+    p.Run(2);
+
     p.b.world.roomFrom = -5;
     real.says["GetInteriorFromEntity"] = 4;     // each game has its own numbers
     p.Run(2.5);

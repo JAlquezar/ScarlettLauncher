@@ -13,7 +13,7 @@ class PushedThings {
 public:
     static constexpr uint64_t kScanMs = 200, kBusyMs = 100, kSettleMs = 500, kStopMs = 600, kTheirsMs = 1500, kForgetMs = 8000;
     static constexpr float kOnFootMeters = 18.0f, kDrivingMeters = 30.0f;
-    static constexpr double kMovedMeters = 0.04, kReachOnFoot = 3.0, kReachDriving = 8.0, kSameMeters = 0.6, kApplyMeters = 70.0;
+    static constexpr double kMovedMeters = 0.04, kReachOnFoot = 3.0, kReachDriving = 8.0, kSameMeters = 0.25, kApplyMeters = 70.0;
     static constexpr int kMost = 96, kNewsPerLook = 10, kSearches = 3;
 
     void Sample(uintptr_t base, uint64_t now, const abi::Vec3& me, bool driving, std::vector<ObjectMove>& out) {
@@ -121,8 +121,14 @@ private:
     static double Deg(float radians) { return std::remainder(radians * 57.29577951308232, 360.0); }
 
     One* Find(uint64_t model, const abi::Vec3& home) {
-        for (One& o : list_) if (o.act.model == model && Apart(home, o.act.homeX, o.act.homeY, o.act.homeZ) < kSameMeters) return &o;
-        return nullptr;
+        One* found = nullptr;
+        double best = kSameMeters;  // two boxes of a pile are half a metre apart
+        for (One& o : list_) {
+            if (o.act.model != model) continue;
+            const double d = Apart(home, o.act.homeX, o.act.homeY, o.act.homeZ);
+            if (d < best) { best = d; found = &o; }
+        }
+        return found;
     }
 
     bool Theirs(const Thing& t, uint64_t now) {
@@ -189,7 +195,7 @@ private:
         for (const abi::Vec3& place : {At(o.act.homeX, o.act.homeY, o.act.homeZ), At(o.act.x, o.act.y, o.act.z)}) {
             game::ObjectSeen here[12];
             const int n = game::ObjectsNear(base, place, 1.0f, false, here, 12);
-            double best = 1.0;
+            double best = 0.4;
             for (int i = 0; i < n; ++i) {
                 const double d = Apart(place, here[i].x, here[i].y, here[i].z);
                 if (d >= best || abi::GetEntityModel(base, here[i].handle) != o.act.model) continue;

@@ -60,6 +60,7 @@ struct Body {
     uint8_t probeTyres = 0;
     uint8_t probeGlass = 0;       // windows that are gone
     ULONGLONG glassMs = 0, impactMs = 0;
+    bool wasMine = false;
     uint32_t attachedTo = 0;
     // Pedestrians
     int32_t probeHealth = 200;

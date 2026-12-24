@@ -96,7 +96,7 @@ struct Game {
         w.U32(id); w.U8(1); w.U8(0); w.U8(0); w.U8(0);
         Tell(Msg::Despawn, w);
     }
-    void Car(uint32_t id, double x, double y, Kind kind = Kind::Vehicle) {
+    void Car(uint32_t id, double x, double y, Kind kind = Kind::Vehicle, uint32_t driver = 0) {
         detail::Writer w;
         w.U32(id); w.I32(0); w.U8(1); w.U8(static_cast<uint8_t>(kind)); w.U8(2); w.U8(0);
         w.U64(kind == Kind::Vehicle ? kCar : abi::kFakePeds[0]);
@@ -106,7 +106,10 @@ struct Game {
         p.x = x;
         p.y = y;
         w.PoseBlock(p);
-        w.I32(1000); w.U32(1); w.U32(0); w.I16(0); w.I16(0); w.U32(0); w.U8(0); w.U16(0);
+        w.I32(1000); w.U32(1); w.U32(0); w.I16(0); w.I16(0); w.U32(0);
+        w.U8(driver != 0 ? 1 : 0);
+        if (driver != 0) { w.U8(0); w.U8(1); w.U32(driver); }
+        w.U16(0);
         Tell(Msg::Create, w);
     }
     int Cars() {
@@ -390,6 +393,82 @@ static void TestCrash() {
     Check(drive(*off, 0, 0).first == 0, "nor with that part switched off");
 }
 
+/// A driver of the game that changes hands does not go on driving, so the traffic is only taken when there is a crash.
+static void TestTrafficIsNotTakenForNothing() {
+    auto g = std::make_unique<Game>();
+    g->Rules(3);
+    g->sync.SetLiveParts(~0u);
+    g->Car(kId, 40, 0, Kind::Vehicle, 0xE0000009u);
+    g->Step(1);
+    const uint64_t own = g->world.Add(true, kCar, 0, 0, 0);
+    g->world.Sit(g->world.player, own, -1);
+    Claims(*g, ClaimReason::Impact);
+    int n = 0;
+    for (int i = 0; i < 260 && g->world.Get(own)->x < 34; ++i) { g->world.Get(own)->vx = 15; g->Step(0.016); n += Claims(*g, ClaimReason::Impact); }
+    Check(n == 0, "driving up behind the traffic does not take it");
+    abi::Ent& hit = *g->world.Get(g->Copy(kId).lo);
+    hit.engine -= 0.1f;
+    hit.hurtBy = own;
+    g->Step(0.1);
+    Check(Claims(*g, ClaimReason::Impact) == 1, "crashing into it does");
+    // A friend is in the other one.
+    auto friends = std::make_unique<Game>();
+    friends->Rules();
+    friends->sync.SetLiveParts(~0u);
+    friends->Car(kId, 40, 0);
+    friends->Step(1);
+    friends->world.Sit(friends->world.Add(false, abi::kFakePeds[0], 40, 0, 0), friends->Copy(kId).lo, -1);
+    const uint64_t mine = friends->world.Add(true, kCar, 0, 0, 0);
+    friends->world.Sit(friends->world.player, mine, -1);
+    n = 0;
+    for (int i = 0; i < 260 && friends->world.Get(mine)->x < 60; ++i) { friends->world.Get(mine)->vx = 15; friends->Step(0.016); n += Claims(*friends, ClaimReason::Impact); }
+    Check(n == 0, "and the car of another player is never asked for");
+}
+
+/// What happened to a car while it was ours was told as its state. When it goes to somebody else it is not told again as hits.
+static void TestOldDamageIsNotAHit() {
+    auto g = std::make_unique<Game>();
+    g->Rules();
+    const uint64_t own = g->world.Add(true, kCar, 2, 0, 0);
+    g->world.Sit(g->world.player, own, -1);
+    g->Step(0.5);
+    Check(g->Grant(kId), "a car of ours is registered");
+    g->Step(1);
+    abi::Ent& car = *g->world.Get(own);
+    car.engine = car.body = 0.6f;
+    car.windows = 5;
+    car.hurtBy = own;                       // against a wall
+    g->Step(1);
+    g->world.Leave(g->world.player);
+    g->Step(1);
+    std::vector<Damage> hits;
+    Claims(*g, ClaimReason::Impact, &hits);
+    detail::Writer w;
+    w.U32(kId); w.U32(2); w.U8(2); w.U8(static_cast<uint8_t>(TransferReason::Claim)); w.U16(0); w.Peer("other");
+    g->Tell(Msg::Transfer, w);
+    g->Step(3);
+    Claims(*g, ClaimReason::Impact, &hits);
+    Check(hits.empty() && std::fabs(car.engine - 0.6f) < 0.03f, "a car that changes hands does not take its old damage twice");
+    car.engine -= 0.1f;
+    car.hurtBy = g->world.player;
+    g->Step(0.5);
+    Claims(*g, ClaimReason::Impact, &hits);
+    Check(hits.size() == 1 && hits[0].kind == DamageKind::Engine && std::abs(static_cast<int>(hits[0].amount) - 100) <= 2, "a new hit is told, and only that one");
+}
+
+/// Two people that beat the same parked car do not take it from each other for ever.
+static void TestOneHitOneClaim() {
+    auto g = std::make_unique<Game>();
+    g->Rules();
+    g->sync.SetLiveParts(~0u);
+    g->Car(kId, 3, 0);
+    g->Step(2);
+    Claims(*g, ClaimReason::Interaction);
+    g->world.Get(g->Copy(kId).lo)->hurtBy = g->world.player;   // a kick that takes nothing
+    g->Step(10);
+    Check(Claims(*g, ClaimReason::Interaction) == 1, "one kick asks for the car once");
+}
+
 static void TestGlass() {
     auto g = std::make_unique<Game>();
     g->Rules();
@@ -426,6 +505,9 @@ int main() {
     TestLateCarThatNobodyWants();
     TestWheelOfAnother();
     TestCrash();
+    TestTrafficIsNotTakenForNothing();
+    TestOldDamageIsNotAHit();
+    TestOneHitOneClaim();
     TestGlass();
     std::printf(g_failed == 0 ? "selfcheck_world: OK\n" : "selfcheck_world: %d FAILED\n", g_failed);
     return g_failed == 0 ? 0 : 1;

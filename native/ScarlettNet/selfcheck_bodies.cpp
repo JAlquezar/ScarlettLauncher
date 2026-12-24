@@ -156,6 +156,21 @@ static void Many() {
         for (const ShapePart& p : out) told.insert(p.netId);
     }
     Check(told.size() == cars.size() && most <= 2, "forty cars are looked at one by one, and none is forgotten");
+
+    // Large ones, all at once: the server takes so many pieces a second.
+    Dents all;
+    for (const CarView& c : cars) w.Get(c.vehicle.lo)->bent.assign(1500, {0.1f, 0.2f, 0.3f});
+    std::vector<uint64_t> at;
+    told.clear();
+    for (double t = 0; t < 14; t += 0.016) {
+        now += 16;
+        std::vector<ShapePart> out;
+        all.Sample(Base(w), now, {}, cars, out);
+        for (const ShapePart& p : out) { at.push_back(now); told.insert(p.netId); }
+    }
+    size_t busiest = 0;
+    for (size_t i = 0, j = 0; i < at.size(); ++i) { while (at[i] - at[j] >= 1000) ++j; busiest = (std::max)(busiest, i - j + 1); }
+    Check(told.size() == cars.size() && busiest <= 60, "and their news never go over what the server takes");
 }
 
 struct Street {
@@ -235,6 +250,15 @@ static void Pushed() {
     Check(s.a.Get(first)->x > 55 && std::fabs(std::next(s.b.ents.begin())->second.x - s.a.Get(first)->x) < 0.01f && s.rests == restsBefore + 1, "one that flies away is followed until it stops");
     cone.x = 4;
     s.Run(1);
+
+    // A pile: two boxes of the same kind, one on the other.
+    const uint64_t low = Street::Put(s.a, 6, 88), high = Street::Put(s.a, 6, 88), low2 = Street::Put(s.b, 6, 88), high2 = Street::Put(s.b, 6, 88);
+    s.a.Get(high)->z = s.b.Get(high2)->z = 0.5f;
+    s.Run(1.5);
+    for (int i = 0; i < 60; ++i) { s.a.Get(low)->x += 0.02f; s.a.Get(high)->x += 0.03f; s.Run(0.016); }
+    s.Run(2);
+    const auto same = [&](uint64_t x, uint64_t y) { return std::fabs(s.a.Get(x)->x - s.b.Get(y)->x) < 0.01f && std::fabs(s.a.Get(x)->z - s.b.Get(y)->z) < 0.01f; };
+    Check(same(low, low2) && same(high, high2), "of a pile of boxes, each one is itself");
 
     // Things that are not of the map.
     const uint64_t held = Street::Put(s.a, 3, 66);

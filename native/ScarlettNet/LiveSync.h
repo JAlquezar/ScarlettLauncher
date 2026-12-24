@@ -78,6 +78,8 @@ public:
             const bool heard = p.ped.IsValid() && a.Heard(f.now);
             Look& look = looks_[p.id];
             const bool rides = heard && look.rider.Carry(f.base, f.now, p, a.Act(), a.Act().ride != 0 ? Here(a.Act().ride) : NativeHandle{});
+            // Nothing is known of it: it is not left tied to a vehicle, nor burning.
+            if (!heard) { look.rider.LetGo(f.base); look.marks.LetGo(f.base); }
             PeerView still = p;
             if (rides) still.vx = still.vy = still.vz = 0;  // it does not walk: the vehicle goes
             Hold hold = a.Step(f.base, f.now, still, target, f.pos, Has(kPartBlows));

@@ -1043,13 +1043,19 @@ private:
         for (const auto& kv : rules_.Copies()) {
             const Registry::Copy& c = kv.second;
             const auto it = bodies_.find(kv.first);
-            if (rules_.Mine(c) || it == bodies_.end() || !it->second.handle.IsValid() || it->second.replacing) continue;
+            if (it == bodies_.end() || !it->second.handle.IsValid() || it->second.replacing) continue;
             Body& b = it->second;
+            if (rules_.Mine(c)) { b.wasMine = true; continue; }
+            if (b.wasMine) { b.wasMine = false; CountFromHere(f, c, b); }
             if (std::hypot(F(c.pose.x) - f.pos.x, F(c.pose.y) - f.pos.y) > 200.0f) continue;
             const bool broken = c.health > 0 && (c.stateFlags & kFlagDead) == 0 && b.handle != f.vehicle && abi::IsEntityDead(f.base, b.handle);
             bool ours = abi::HasEntityBeenDamagedByEntity(f.base, b.handle, f.ped, true, true) ||
                 (f.vehicle.IsValid() && abi::HasEntityBeenDamagedByEntity(f.base, b.handle, f.vehicle, true, true));
+            // The mark stays until somebody removes it: left there, one shot would be a shot in every frame from then on.
+            if (c.kind == Kind::Vehicle && ours) abi::ClearEntityLastDamageEntity(f.base, b.handle);
+            const bool hitNow = ours;
             if (ours) b.oursMs = f.now;
+            else if (c.kind == Kind::Vehicle) ours = b.oursMs != 0 && f.now - b.oursMs < 500ULL;
             const bool justBroke = broken && b.brokenSinceMs == 0;
             if (!broken) b.brokenSinceMs = 0;
             else if (justBroke) {
@@ -1094,7 +1100,6 @@ private:
                 continue;
             }
             if (ours && (engineLost > 20.0f || bodyLost > 20.0f || burst != 0 || justBroke)) {
-                abi::ClearEntityLastDamageEntity(f.base, b.handle);
                 // What is left to it here is not what is left to it there, so a sum of hits would not always destroy it.
                 if (justBroke) Hit(f, c, DamageKind::Wreck, 1000, 0);
                 // What is not told yet, because it is little, is told together with the next hit.
@@ -1106,17 +1111,35 @@ private:
                 // If the server or the owner refuses it, the next details put the copy back as it was.
                 if (backend_ != nullptr) backend_->SampleVehicleVisualDamage(b.handle, b.damage);
                 b.holdDamageUntilMs = f.now + 1200ULL;
+                // A real crash with somebody of the game at the wheel: from here on it is of whoever crashed into it.
+                if (!broken && f.nativeSeat == -1 && Has(kCrashes) && !c.seats.empty() && abi::ElapsedMs(f.now, b.impactMs) >= 1000ULL &&
+                    std::hypot(F(c.pose.x) - f.pos.x, F(c.pose.y) - f.pos.y) < 12.0f) {
+                    b.impactMs = f.now;
+                    rules_.Claim(c.netId, ClaimReason::Impact);
+                }
             }
             if (broken) b.probeEngine = b.probeBody = 0.0f;
             b.probeTyres = tyres;
             if (!broken && Has(kGlass)) SendGlass(f, c, b);
             // What this player does to an empty vehicle beside them is seen first here: its body is told from here.
-            if (ours && !broken && Has(kDents) && c.seats.empty() && !c.pose.Moving() && b.handle != f.vehicle &&
+            if (hitNow && !broken && Has(kDents) && c.seats.empty() && !HasOccupant(f.base, b.handle) && !c.pose.Moving() &&
                 abi::ElapsedMs(f.now, b.lastPushMs) >= 2000ULL && std::hypot(F(c.pose.x) - f.pos.x, F(c.pose.y) - f.pos.y) < 7.0f) {
                 b.lastPushMs = f.now;
                 rules_.Claim(c.netId, ClaimReason::Interaction);
             }
         }
+    }
+
+    /// It was ours until now. What happened to it while it was is known by everybody: telling it again would take it off twice.
+    void CountFromHere(const Frame& f, const Registry::Copy& c, Body& b) {
+        abi::ClearEntityLastDamageEntity(f.base, b.handle);
+        b.oursMs = 0;
+        if (c.kind == Kind::Ped) { b.probeHealth = (std::max)(0, abi::GetEntityHealth(f.base, b.handle)); return; }
+        b.probeEngine = scarlett::carhealth::Engine(f.base, b.handle);
+        b.probeBody = scarlett::carhealth::Body(f.base, b.handle);
+        b.probeTyres = ReadBurstTyres(f.base, b.handle);
+        b.probeGlass = 0;
+        for (int w = 0; w < 8; ++w) if (!abi::IsVehicleWindowIntact(f.base, b.handle, w)) b.probeGlass = static_cast<uint8_t>(b.probeGlass | 1u << w);
     }
 
     /// A shot through a window may leave the rest as it was. They are looked at more often while this player is hitting it.
@@ -1134,7 +1157,8 @@ private:
     }
 
     /// A copy does not give way like a real car: its owner knows of the crash too late, and it is a wall until then. Whoever
-    /// drives towards a vehicle without players takes it a moment before, so the whole crash happens in one game.
+    /// drives towards an empty vehicle takes it a moment before, so the whole crash happens in one game. Not the traffic: a driver
+    /// that changes hands does not go on driving, so those are only taken when the crash is a fact (SendHits).
     void TakeBeforeCrash(const Frame& f) {
         if (!f.vehicle.IsValid() || f.nativeSeat != -1) return;
         const abi::Vec3 v = abi::GetEntityVelocity(f.base, f.vehicle);
@@ -1146,7 +1170,7 @@ private:
             if (it == bodies_.end() || !it->second.handle.IsValid() || it->second.handle == f.vehicle || it->second.attachedTo != 0) continue;
             Body& b = it->second;
             if (abi::ElapsedMs(f.now, b.impactMs) < 1000ULL) continue;
-            if (std::any_of(c.seats.begin(), c.seats.end(), [](const Seat& s) { return s.occupant == 2; })) continue;
+            if (!c.seats.empty() || HasOccupant(f.base, b.handle)) continue;
             const abi::Vec3 at = abi::GetEntityCoords(f.base, b.handle, true);
             if (!OnTheWay(at.x - f.pos.x, at.y - f.pos.y, at.z - f.pos.z, F(c.pose.vx) - v.x, F(c.pose.vy) - v.y)) continue;
             b.impactMs = f.now;
