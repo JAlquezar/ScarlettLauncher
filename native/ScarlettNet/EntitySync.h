@@ -1059,6 +1059,8 @@ private:
             const float engine = broken ? 0.0f : scarlett::carhealth::Engine(f.base, b.handle), body = broken ? 0.0f : scarlett::carhealth::Body(f.base, b.handle);
             const uint8_t tyres = ReadBurstTyres(f.base, b.handle);
             const uint8_t burst = static_cast<uint8_t>(tyres & ~b.probeTyres);
+            b.probeEngine = (std::max)(b.probeEngine, engine);
+            b.probeBody = (std::max)(b.probeBody, body);
             const float engineLost = b.probeEngine - engine, bodyLost = b.probeBody - body;
             if (!ours && !broken && (engineLost > 20.0f || bodyLost > 20.0f)) {
                 // It bumped into something that only exists here. For its owner nothing happened, so it does not add up until it burns.
@@ -1067,24 +1069,28 @@ private:
                 b.probeTyres = tyres;
                 continue;
             }
-            if (ours && (engineLost > 20.0f || bodyLost > 20.0f || burst != 0)) {
+            if (ours && (engineLost > 20.0f || bodyLost > 20.0f || burst != 0 || justBroke)) {
                 abi::ClearEntityLastDamageEntity(f.base, b.handle);
-                if (engineLost > 20.0f) Hit(f, c, DamageKind::Engine, static_cast<int32_t>(engineLost), 0);
-                if (bodyLost > 20.0f) Hit(f, c, DamageKind::Body, static_cast<int32_t>(bodyLost), 0);
+                // What is left to it here is not what is left to it there, so a sum of hits would not always destroy it.
+                if (justBroke) Hit(f, c, DamageKind::Wreck, 1000, 0);
+                // What is not told yet, because it is little, is told together with the next hit.
+                else {
+                    if (engineLost > 20.0f) { Hit(f, c, DamageKind::Engine, static_cast<int32_t>(engineLost), 0); b.probeEngine -= std::floor(engineLost); }
+                    if (bodyLost > 20.0f) { Hit(f, c, DamageKind::Body, static_cast<int32_t>(bodyLost), 0); b.probeBody -= std::floor(bodyLost); }
+                }
                 for (uint8_t w = 0; w < 8; ++w) if ((burst & (1u << w)) != 0) Hit(f, c, DamageKind::Tyre, 100, w);
                 // If the server or the owner refuses it, the next details put the copy back as it was.
                 if (backend_ != nullptr) backend_->SampleVehicleVisualDamage(b.handle, b.damage);
                 b.holdDamageUntilMs = f.now + 1200ULL;
             }
-            b.probeEngine = engine;
-            b.probeBody = body;
+            if (broken) b.probeEngine = b.probeBody = 0.0f;
             b.probeTyres = tyres;
         }
     }
 
     void Hit(const Frame& f, const Registry::Copy& c, DamageKind kind, int32_t amount, uint8_t component) {
         // The server does not let more than this through in one go.
-        const int32_t most = kind == DamageKind::Health ? 200 : 500;
+        const int32_t most = kind == DamageKind::Health ? 200 : kind == DamageKind::Wreck ? 1000 : 500;
         for (int32_t left = (std::min)(kind == DamageKind::Health ? most : 1000, amount); left > 0; left -= most) {
             Damage d;
             d.netId = c.netId;
@@ -1113,6 +1119,7 @@ private:
                 case DamageKind::Body: scarlett::carhealth::SetBody(f.base, h, scarlett::carhealth::Body(f.base, h) - d.amount); break;
                 case DamageKind::Engine: scarlett::carhealth::SetEngine(f.base, h, scarlett::carhealth::Engine(f.base, h) - d.amount); break;
                 case DamageKind::Tyre: if (d.component < 8) abi::SetVehicleTyreBurst(f.base, h, d.component, true, 1000.0f); break;
+                case DamageKind::Wreck: scarlett::carhealth::SetEngine(f.base, h, 0.0f); scarlett::carhealth::SetBody(f.base, h, 0.0f); break;
                 case DamageKind::Window: if (d.component < 8) abi::SmashVehicleWindow(f.base, h, d.component); break;
             }
             it->second.detailsMs = 0;

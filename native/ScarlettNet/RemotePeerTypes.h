@@ -163,7 +163,8 @@ struct RemotePeer {
     uint64_t wornModel = 0;          // on which body
     int wornTries = 0;
     bool wornDone = false;
-    std::deque<uint32_t> pendingOutfitQueue;
+    bool wornStripped = false;       // what its player took off was already taken away once
+    std::deque<uint64_t> pendingOutfitQueue;  // the piece, and its variant in the upper half
     std::unordered_set<uint32_t> appliedOutfitSet;
     float renderPitch = 0.0f;
     float renderRoll = 0.0f;
@@ -179,6 +180,8 @@ struct RemotePeer {
     float lastGaitDirY = 0.0f;
     FootTaskMode footTaskMode = FootTaskMode::Idle;
     foot::Follower foot;  // with the full synchronization, who says how it walks
+    foot::Patience aimBack;
+    int standSnaps = 0;
     int gaitTier = 0;
     ULONGLONG idleSinceMs = 0;
     ULONGLONG footFarSinceMs = 0;

@@ -25,6 +25,32 @@ struct Heard {
 /// Where the copy is, and how fast it goes in this game.
 struct Body { double x = 0, y = 0, vx = 0, vy = 0; };
 
+/// Something that its player does not have in front stands in the way: the copy of a car, a door, this same player. After a while
+/// without getting any nearer the copy stays where it got to, until its player goes somewhere else.
+class Patience {
+public:
+    static constexpr uint64_t kMs = 1400;
+    static constexpr double kElsewhere = 0.3;
+    void Reset() { sinceMs_ = 0; gaveUp_ = false; }
+    /// It begins to try from here.
+    void Again() { sinceMs_ = 0; }
+    bool GaveUp(uint64_t now, double gap, double x, double y) {
+        if (gaveUp_ && std::hypot(x - x_, y - y_) < kElsewhere) return true;
+        gaveUp_ = false;
+        if (sinceMs_ == 0 || gap < best_ - 0.05) { sinceMs_ = now; best_ = gap; }
+        if (now - sinceMs_ < kMs) return false;
+        gaveUp_ = true;
+        sinceMs_ = 0;
+        x_ = x; y_ = y;
+        return true;
+    }
+
+private:
+    bool gaveUp_ = false;
+    uint64_t sinceMs_ = 0;
+    double best_ = 0, x_ = 0, y_ = 0;
+};
+
 struct Order {
     enum class Kind : uint8_t { Nothing, Go, Stop, Ease };
     Kind kind = Kind::Nothing;
@@ -39,19 +65,23 @@ public:
     static constexpr double kTrail = 0.07;        // seconds. The news of a stop comes late: going a bit behind, it does not go past.
 
     /// The copy has lost its order: somebody else moved it, or it has just appeared.
-    void Reset() { going_ = false; easing_ = false; coasting_ = false; peak_ = 0; restMs_ = 0; trim_ = 0; }
+    void Reset() { going_ = false; easing_ = false; coasting_ = false; peak_ = 0; restMs_ = 0; trim_ = 0; patience_.Reset(); }
     bool Going() const { return going_; }
     /// How hard it has to move while it goes: 1 walks, 2 runs, 3 sprints.
     float Ratio() const { return static_cast<float>(ratio_); }
     /// How much is missing to its speed, 0..1.
     double Lack() const { return lack_; }
 
-    Order Step(uint64_t now, const Heard& p, const Body& b) {
+    Order Step(uint64_t now, const Heard& news, const Body& b) {
+        // In a silence others take the player for stopped. How they were going when they were last heard is what counts here.
+        Heard p = news;
+        if (p.ageMs < 400) { heardX_ = p.vx; heardY_ = p.vy; } else { p.vx = heardX_; p.vy = heardY_; }
         if (now - lastMs_ > 300) Reset();  // it was in a car, or on the ground: its order is no longer that one
         const double dt = lastMs_ == 0 || now <= lastMs_ ? 0.0 : (std::min)(0.1, (now - lastMs_) / 1000.0);
         lastMs_ = now;
         const double own = std::hypot(b.vx, b.vy);
         Learn(b, own);
+        stands_ = own < 0.2 * want_;
 
         // In silence it goes on as it was for a moment and then slows down, instead of running on and coming back.
         const double age = static_cast<double>(p.ageMs), late = (std::min)(kFadeMs, (std::max)(0.0, age - kTrustMs));
@@ -68,10 +98,12 @@ public:
         if (resting) return Rest(now, dt, b, own, tx, ty, gx, gy, gap);
         restMs_ = 0;
         easing_ = false;
+        patience_.Reset();
 
         const double ux = p.vx / heard, uy = p.vy / heard, behind = gx * ux + gy * uy - speed * kTrail;
         // The player also takes a while to stop: this is what is left to them.
         const double left = braking && slowing_ > 3.0 ? (std::min)(3.0, speed * speed / (2.0 * slowing_)) : 0.0;
+        // It also stops for an instant when its player only changes to a walk: waiting to be sure costs half a metre in every stop.
         if (braking && going_ && behind + left <= Coast(own)) return Halt(b, own);
         if (braking && !going_ && behind < kEaseMeters) return {};
         Pace(dt, now, speed + 1.0 * behind, own, p.sprint || speed > 4.6 || behind > 2.0);
@@ -88,6 +120,8 @@ private:
     static constexpr double kTrustMs = 200.0, kFadeMs = 300.0;
 
     Order Rest(uint64_t now, double dt, const Body& b, double own, double tx, double ty, double gx, double gy, double gap) {
+        if (gap < kNearMeters) patience_.Again();
+        else if (patience_.GaveUp(now, gap, tx, ty)) { easing_ = false; return going_ ? Halt(b, own) : Order{}; }
         if (going_) {
             // How much is left in the direction in which it goes. Past the place it stops at once.
             const double along = own > 0.3 ? (gx * b.vx + gy * b.vy) / own : gap;
@@ -97,7 +131,7 @@ private:
         }
         if (own > 0.4) { restMs_ = 0; return {}; }  // it is still stopping
         if (restMs_ == 0) restMs_ = now;
-        if (now - restMs_ < 200) return {};
+        if (now - restMs_ < 200) { patience_.Again(); return {}; }
         if (gap > kEaseMeters) { easing_ = false; trim_ = 0; Pace(dt, now, (std::max)(1.2, 1.3 * gap), own, gap > 3.0); return Go(now, b, gx / gap, gy / gap, gap, tx, ty); }
         if (gap < (easing_ ? 0.03 : kNearMeters)) { easing_ = false; return {}; }
         easing_ = true;
@@ -113,7 +147,9 @@ private:
         const double off = std::fabs(Turn(std::atan2(way_[1], way_[0]), std::atan2(wy, wx)));
         const bool spent = std::hypot(goal_[0] - b.x, goal_[1] - b.y) < 0.4 * lead_ && lead > 0.6 * lead_;
         const bool moved = lead < 6.0 && std::hypot(goal_[0] - x, goal_[1] - y) > 0.5;
-        if (going_ && !(off > 0.44 && since >= 60) && !(off > 0.17 && since >= 200) && !((spent || moved) && since >= 200) && since < 5000) return {};
+        // The game may forget it, for example when somebody knocks the character down: then it does not move, and it is told again.
+        const bool forgotten = stands_ && since >= 600;
+        if (going_ && !forgotten && !(off > 0.44 && since >= 60) && !(off > 0.17 && since >= 200) && !((spent || moved) && since >= 200) && since < 5000) return {};
         going_ = true;
         easing_ = coasting_ = false;
         orderMs_ = now;
@@ -128,6 +164,7 @@ private:
         restMs_ = 0;
         trim_ = 0;
         lack_ = 0;
+        patience_.Again();
         coasting_ = own > 0.8;
         from_[0] = b.x; from_[1] = b.y;
         fromSpeed_ = own;
@@ -136,7 +173,7 @@ private:
 
     /// The speed of each pace is not the same in every character, so what is missing is added little by little.
     void Pace(double dt, uint64_t now, double want, double own, bool fast) {
-        want = (std::min)(7.5, (std::max)(0.6, want));
+        want_ = want = (std::min)(7.5, (std::max)(0.6, want));
         const double usual = want < 1.7 ? 0.6 + 0.4 * want / 1.7 : want < 4.4 ? 1.0 + (want - 1.7) / 2.7 : 2.0 + (want - 4.4) / 2.6;
         if (going_ && now - orderMs_ > 400) trim_ = (std::max)(-0.5, (std::min)(0.6, trim_ + (want - own) * 0.5 * dt));
         ratio_ = (std::max)(0.6, (std::min)(fast ? 3.0 : 2.2, usual + trim_));
@@ -165,7 +202,9 @@ private:
         known = (std::max)(0.03, (std::min)(0.6, known * 0.6 + took * 0.4));
     }
 
-    bool going_ = false, easing_ = false, coasting_ = false;
+    bool going_ = false, easing_ = false, coasting_ = false, stands_ = false;
+    Patience patience_;
+    double want_ = 0, heardX_ = 0, heardY_ = 0;
     uint64_t lastMs_ = 0, orderMs_ = 0, restMs_ = 0;
     double way_[2]{1, 0}, goal_[2]{}, lead_ = 0, from_[2]{}, fromSpeed_ = 1;
     uint64_t heardAt_ = 0;

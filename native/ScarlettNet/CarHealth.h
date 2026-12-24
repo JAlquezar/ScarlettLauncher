@@ -15,6 +15,9 @@ constexpr float kWhole = 1000.0f;
 /// A vehicle without tank explodes at once. That is only decided in the game of its owner, so a copy always keeps a part.
 constexpr float kLeastTankOfCopy = 0.15f;
 
+/// Nor does a copy get to zero while its owner still has it in one piece.
+constexpr float kLeastOfCopy = 15.0f;
+
 inline float FromGame(float v) { return std::isfinite(v) ? (std::max)(0.0f, (std::min)(kWhole, v * kWhole)) : kWhole; }
 inline float ToGame(float v) { return std::isfinite(v) ? (std::max)(0.0f, (std::min)(1.0f, v / kWhole)) : 1.0f; }
 

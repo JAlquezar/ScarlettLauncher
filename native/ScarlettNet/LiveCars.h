@@ -70,6 +70,7 @@ public:
     void LetGo(uintptr_t base) { for (auto& kv : cars_) if (kv.second.vehicle.IsValid() && abi::DoesEntityExist(base, kv.second.vehicle)) Release(base, kv.second); }
     void Clear() { cars_.clear(); }
     size_t Known() const { return cars_.size(); }
+    bool WreckForOwner(uint32_t netId) const { const auto it = cars_.find(netId); return it != cars_.end() && it->second.known && (it->second.act.flags & kCarWreck) != 0; }
 
 private:
     struct Car {
@@ -169,6 +170,39 @@ private:
     }
 
     std::map<uint32_t, Car> cars_;
+};
+
+/// Vehicles that have just been destroyed. The explosion of a copy that its owner still has in one piece is not told to anybody.
+class NewWrecks {
+public:
+    static constexpr uint64_t kNewMs = 1500;
+
+    void Look(uintptr_t base, uint64_t now, const std::vector<CarView>& cars) {
+        for (const CarView& c : cars) {
+            if (!c.vehicle.IsValid() || !abi::IsEntityDead(base, c.vehicle)) { since_.erase(c.netId); continue; }
+            since_.emplace(c.netId, One{now, now}).first->second.seenMs = now;
+        }
+        for (auto it = since_.begin(); it != since_.end();) it = now - it->second.seenMs > 5000 ? since_.erase(it) : std::next(it);
+    }
+
+    /// @param known whether its owner also has it destroyed
+    template <class Known> bool OnlyHere(uintptr_t base, uint64_t now, const std::vector<CarView>& cars, const abi::Vec3& at, Known known) const {
+        bool copy = false;
+        for (const CarView& c : cars) {
+            const auto it = since_.find(c.netId);
+            if (it == since_.end() || now - it->second.sinceMs > kNewMs) continue;
+            const abi::Vec3 p = abi::GetEntityCoords(base, c.vehicle, true);
+            if (Apart(p, at.x, at.y, at.z) >= 5.0) continue;
+            if (c.mine) return false;  // that one is the real one
+            copy = copy || !known(c.netId);
+        }
+        return copy;
+    }
+    void Clear() { since_.clear(); }
+
+private:
+    struct One { uint64_t sinceMs = 0, seenMs = 0; };
+    std::map<uint32_t, One> since_;
 };
 
 }  // namespace scarlett::live

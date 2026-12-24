@@ -159,6 +159,7 @@ private:
         peers_.clear();
         fights_.Clear();
         cars_.Clear();
+        wrecks_.Clear();
         blasts_.Clear(base);
         flights_.Clear(base);
         broken_.Clear();
@@ -412,12 +413,9 @@ private:
         std::vector<WorldEvent> out;
         std::vector<abi::Vec3> landed;
         flights_.Sample(f.base, f.now, f.ped, abi::GetCurrentPedWeapon(f.base, f.ped), ids_, out, landed);
+        wrecks_.Look(f.base, f.now, cars);
         for (const Blasts::Found& b : blasts_.Look(f.base, f.now, f.pos, {f.ped, f.vehicle}, landed, flights_.Flying(), [&](const abi::Vec3& at) {
-                 return std::any_of(cars.begin(), cars.end(), [&](const CarView& c) {
-                     if (c.mine || !c.vehicle.IsValid() || !abi::IsEntityDead(f.base, c.vehicle)) return false;
-                     const abi::Vec3 p = abi::GetEntityCoords(f.base, c.vehicle, true);
-                     return Apart(p, at.x, at.y, at.z) < 5.0;
-                 });
+                 return wrecks_.OnlyHere(f.base, f.now, cars, at, [&](uint32_t netId) { return cars_.WreckForOwner(netId); });
              })) {
             WorldEvent e;
             e.id = ++ids_;
@@ -475,6 +473,7 @@ private:
     Shelter shelter_;
     NpcFights fights_;
     CarStates cars_;
+    NewWrecks wrecks_;
     Blasts blasts_;
     Flights flights_;
     BrokenThings broken_;

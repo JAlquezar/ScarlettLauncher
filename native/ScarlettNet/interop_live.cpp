@@ -63,6 +63,8 @@ int main(int argc, char** argv) {
 
     uint64_t cop = 0, second = 0, car = 0, other = 0;
     uint32_t copId = 0, carId = 0, otherId = 0;
+    double nickAt = 0;
+    int nicks = 0;
     size_t heard[2]{};
     int stage = 0, wasHurt = 0, wasShot = 0;
     double onAt[3]{}, heardAt[2]{};
@@ -185,6 +187,11 @@ int main(int argc, char** argv) {
             e.engine = 0.6f;
             e.body = 0.97f;
         }
+        // Many small hits before the last one: none of them is worth a message by itself.
+        if (g_now > nickAt && nicks < 10 && otherId != 0 && g_now > 33.0) {
+            nickAt = g_now + 0.25;
+            if (abi::Ent* e = c.world.Get(EntOf(c, otherId))) { ++nicks; e->engine -= 0.017f; e->body -= 0.017f; e->hurtBy = c.world.player; }
+        }
         if (at(36.0, 12)) {
             bool same = carId != 0;
             for (Player* p : {&b, &c}) {
@@ -196,8 +203,9 @@ int main(int argc, char** argv) {
             }
             Expect(same, "doors, windows, indicators, dirt, tank, engine and body of a car are the same in the three worlds");
             const abi::Ent& real = *b.world.Get(other);
-            Expect(a.world.burst == 1 && !real.dead && real.engine > 0.99f && b.world.blasts.size() == heard[0] && c.world.blasts.size() == heard[1],
+            Expect(a.world.burst == 1 && !real.dead && b.world.blasts.size() == heard[0] && c.world.blasts.size() == heard[1],
                 "a copy that breaks where it is only a copy breaks nothing else, and nobody hears it");
+            Expect(nicks == 10 && std::fabs(real.engine - 0.83f) < 0.04f, "many small hits of another player add up on the car of its owner");
             b.world.Leave(b.world.player);
             abi::Ent* copy = c.world.Get(EntOf(c, otherId));
             if (copy != nullptr) { copy->health = 0; copy->dead = true; copy->engine = copy->body = 0; copy->hurtBy = c.world.player; }

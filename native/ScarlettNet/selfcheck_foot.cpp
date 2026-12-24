@@ -19,6 +19,7 @@ struct GameBody {
     double x = 0, y = 0, vx = 0, vy = 0, gx = 0, gy = 0, ratio = 1, quick = 1;
     double wait = 0;
     bool goes = false;
+    double wall = 1e9;  // nothing gets past this x
     static double SpeedOf(double r) { return r <= 1 ? 1.75 * r : r <= 2 ? 1.75 + 3.0 * (r - 1) : 4.75 + 2.4 * (r - 2); }
     void Go(double tx, double ty) { if (!goes) wait = 0.12; goes = true; gx = tx; gy = ty; }
     void Stop() { goes = false; }
@@ -31,14 +32,18 @@ struct GameBody {
         const double ax = wx - vx, ay = wy - vy, a = std::hypot(ax, ay), most = (goes ? 9.0 : 12.0) * dt;
         if (a <= most) { vx = wx; vy = wy; } else { vx += ax / a * most; vy += ay / a * most; }
         x += vx * dt; y += vy * dt;
+        if (x > wall) { x = wall; vx = 0; }
     }
 };
 
 struct Leg { double seconds, speed, way; };
 
-struct Result { double worst = 0, past = 0, rest = 0, back = 0; int orders = 0, stops = 0; };
+/// What goes wrong on the way: a wall that its player does not have, and the moment in which the game forgets its order.
+struct Trouble { double wall = 1e9, forgetAt = 1e9; bool stopsInSilence = false; };
 
-static Result Walk(const std::vector<Leg>& legs, double loss, double delay, double jitter, double cutAt, double cutFor, double quick, uint32_t seed) {
+struct Result { double worst = 0, past = 0, rest = 0, back = 0, after = 0; int orders = 0, stops = 0, late = 0; };
+
+static Result Walk(const std::vector<Leg>& legs, double loss, double delay, double jitter, double cutAt, double cutFor, double quick, uint32_t seed, Trouble trouble = {}) {
     std::mt19937 rng(seed);
     std::uniform_real_distribution<double> dice(0.0, 1.0);
     struct Mail { double at; Heard h; double sent; };
@@ -46,6 +51,7 @@ static Result Walk(const std::vector<Leg>& legs, double loss, double delay, doub
     Follower f;
     GameBody b;
     b.quick = quick;
+    b.wall = trouble.wall;
     Result r;
     Heard last;
     double px = 0, py = 0, pvx = 0, pvy = 0, lastAt = 0, lastSent = -1, nextSend = 0, t = 0, stillFor = 0;
@@ -69,7 +75,10 @@ static Result Walk(const std::vector<Leg>& legs, double loss, double delay, doub
             it = way.erase(it);
         }
         last.ageMs = static_cast<uint64_t>((t - lastAt) * 1000);
+        if (last.ageMs >= 500) last.vx = last.vy = 0;  // RemotePeers.h does this
         const Order o = f.Step(static_cast<uint64_t>(t * 1000) + 1000, last, {b.x, b.y, b.vx, b.vy});
+        if (t >= trouble.forgetAt) { b.Stop(); trouble.forgetAt = 1e9; }
+        if (o.kind != Order::Kind::Nothing && stillFor > 4.0) ++r.late;
         if (o.kind == Order::Kind::Go) { b.Go(o.x, o.y); ++r.orders; }
         if (o.kind == Order::Kind::Stop) { b.Stop(); ++r.stops; }
         if (o.kind == Order::Kind::Ease) { b.x = o.x; b.y = o.y; }
@@ -77,6 +86,8 @@ static Result Walk(const std::vector<Leg>& legs, double loss, double delay, doub
         b.quick = quick * (1.0 + 0.15 * f.Lack());
         const double ox = b.x, oy = b.y;
         b.Step(dt);
+        // In the silence: how much it turns round and comes back.
+        if (t >= cutAt && t < cutAt + cutFor) r.after += (std::max)(0.0, -((b.x - ox) * std::cos(leg.way) + (b.y - oy) * std::sin(leg.way)));
         const double gap = std::hypot(px - b.x, py - b.y);
         const bool cutNow = t >= cutAt && t < cutAt + cutFor + 1.5;
         if (!cutNow) r.worst = (std::max)(r.worst, gap);
@@ -93,7 +104,7 @@ static Result Walk(const std::vector<Leg>& legs, double loss, double delay, doub
 }
 
 static void Say(const char* what, const Result& r) {
-    std::printf("     %s: %.2f m away at worst, %.2f m past a stop, %.2f m at rest, %d orders, %d stops\n", what, r.worst, r.past, r.rest, r.orders, r.stops);
+    std::printf("     %s: %.2f m away at worst, %.2f m past a stop, %.2f m at rest, %.2f m back in silence, %d orders, %d stops\n", what, r.worst, r.past, r.rest, r.after, r.orders, r.stops);
 }
 
 int main() {
@@ -131,6 +142,30 @@ int main() {
     const Result cut = Walk({{3.0, 6.8, 0}, {1.0, 6.8, 0}, {6.0, 0, 0}}, 0.0, 0.05, 0.02, 3.2, 3.0, 1.0, 7);
     Say("the network goes silent for three seconds and the player stops meanwhile", cut);
     Check(cut.past < 0.8 && cut.rest < 0.2, "in silence it does not run away");
+
+    const Result silent = Walk({{6.0, 6.8, 0}}, 0.0, 0.05, 0.02, 3.0, 2.0, 1.0, 8);
+    Say("two seconds of silence while it runs", silent);
+    Check(silent.after < 0.05, "in silence it does not turn round and walk back");
+
+    Trouble wall;
+    for (const double x : {3.4, 4.1, 4.4}) {
+        wall.wall = x;
+        const Result stuck = Walk({{2.5, 1.8, 0}, {12.0, 0, 0}}, 0.0, 0.04, 0.02, kNone, 0, 1.0, 9, wall);
+        char what[96];
+        std::snprintf(what, sizeof(what), "something stops it %.2f m before its place", stuck.rest);
+        Say(what, stuck);
+        Check(stuck.late == 0, "it does not walk on the spot against an obstacle");
+    }
+
+    Trouble forgets;
+    forgets.forgetAt = 4.0;
+    const Result lost = Walk({{9.0, 4.4, 0}}, 0.0, 0.04, 0.02, kNone, 0, 1.0, 10, forgets);
+    Say("the game forgets its order while it runs", lost);
+    Check(lost.worst < 6.0, "it is told again to walk before it falls behind for good");
+
+    const Result eases = Walk({{2.0, 6.8, 0}, {4.0, 1.8, 0}, {2.0, 4.4, 0}, {4.0, 1.8, 0}}, 0.0, 0.05, 0.02, kNone, 0, 1.0, 11);
+    Say("from running to walking, without stopping", eases);
+    Check(eases.stops <= 3 && eases.worst < 2.4, "when its player only slows down it goes on with them");
 
     Follower car;
     Heard here;

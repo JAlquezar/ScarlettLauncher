@@ -1442,6 +1442,7 @@ private:
         peer.wornModel = it != worn_.end() ? it->second.model : 0;
         peer.wornTries = 0;
         peer.wornDone = false;
+        peer.wornStripped = false;
         peer.nextOutfitApplyMs = 0;
     }
 
@@ -1454,7 +1455,7 @@ private:
     /// Dresses the copy like its player, looks at what it ended up wearing and tries again if something is missing.
     /// @return whether this is how it is dressed. If not, the list of pieces of the older versions is used.
     static bool WearLikePlayer(uintptr_t base, ULONGLONG nowMs, RemotePeer& peer, std::vector<std::string>& logs) {
-        constexpr int kTries = 3;
+        constexpr int kTries = 4;
         if (peer.wornKeys.empty() || !peer.ped.IsValid() || (peer.wornModel != 0 && peer.wornModel != peer.activeModel64)) return false;
         if (peer.wornDone) return false;
         if (peer.spawnedAtMs == 0 || scarlett::abi::ElapsedMs(nowMs, peer.spawnedAtMs) < 900ULL || nowMs < peer.nextOutfitApplyMs) return true;
@@ -1464,7 +1465,9 @@ private:
         for (uint64_t k : peer.wornKeys) if (std::find(has.begin(), has.end(), k) == has.end()) lacks.push_back(k);
         size_t extra = 0;
         for (uint64_t k : has) if (std::find(peer.wornKeys.begin(), peer.wornKeys.end(), k) == peer.wornKeys.end()) ++extra;
-        const bool right = read && lacks.empty();
+        // Nothing is missing, but it has something that its player took off, or that this body has from the beginning.
+        const bool strip = read && lacks.empty() && extra != 0 && !peer.wornStripped;
+        const bool right = read && lacks.empty() && !strip;
         char text[256];
         if (right || peer.wornTries >= kTries) {
             peer.wornDone = true;
@@ -1475,16 +1478,19 @@ private:
                 peer.wornKeys.size() - lacks.size(), peer.wornKeys.size(), extra, peer.wornTries, which.empty() ? "" : "; missing", which.c_str());
             logs.push_back(text);
             // One by one, which is how the clothes of these two were always put on.
-            if (!right && lead) for (uint64_t k : lacks) peer.pendingOutfitQueue.push_back(static_cast<uint32_t>(k));
+            if (!right && lead) for (uint64_t k : lacks) { peer.appliedOutfitSet.erase(static_cast<uint32_t>(k)); peer.pendingOutfitQueue.push_back(k); }
             return false;
         }
         int step = 0;
         uint32_t filled = 0;
-        const bool ok = lead ? scarlett::abi::DressPedLiveKeys(base, peer.ped, peer.wornKeys, step, filled) : scarlett::abi::ApplyPedOutfitItems(base, peer.ped, peer.wornKeys);
+        // The way of the leads adds to what they wear. The other one puts on the whole list and nothing else.
+        const bool ok = lead && !strip ? scarlett::abi::DressPedLiveKeys(base, peer.ped, peer.wornKeys, step, filled) : scarlett::abi::ApplyPedOutfitItems(base, peer.ped, peer.wornKeys);
         ++peer.wornTries;
-        peer.nextOutfitApplyMs = nowMs + 1500ULL;
-        std::snprintf(text, sizeof(text), "[peer-outfit] %s model=0x%llX pieces=%zu missing=%zu try=%d ok=%d step=%d filled=%u", peer.displayName.c_str(),
-            static_cast<unsigned long long>(peer.activeModel64), peer.wornKeys.size(), lacks.size(), peer.wornTries, ok ? 1 : 0, step, filled);
+        if (strip) peer.wornStripped = true;
+        // Pieces that this game had not loaded yet take a while, and asking again too soon begins from nothing.
+        peer.nextOutfitApplyMs = nowMs + 1000ULL + 1000ULL * static_cast<ULONGLONG>(peer.wornTries);
+        std::snprintf(text, sizeof(text), "[peer-outfit] %s model=0x%llX pieces=%zu missing=%zu extra=%zu try=%d ok=%d step=%d filled=%u", peer.displayName.c_str(),
+            static_cast<unsigned long long>(peer.activeModel64), peer.wornKeys.size(), lacks.size(), extra, peer.wornTries, ok ? 1 : 0, step, filled);
         scarlett::trace::GlobalSyncTrace().Emit("peer_outfit", "wear", peer.id, peer.activeModel64, 0U, peer.targetX, peer.targetY, peer.targetZ, text);
         if (!ok) logs.push_back(text);
         return true;
@@ -1522,14 +1528,15 @@ private:
             peer.pendingOutfitQueue.clear();
             return;
         }
-        uint32_t itemHash = peer.pendingOutfitQueue.front();
+        const uint32_t piece[1][2] = {{static_cast<uint32_t>(peer.pendingOutfitQueue.front()), static_cast<uint32_t>(peer.pendingOutfitQueue.front() >> 32)}};
+        const uint32_t itemHash = piece[0][0];
         peer.pendingOutfitQueue.pop_front();
         if (itemHash == 0 || peer.appliedOutfitSet.count(itemHash)) {
             return;
         }
         int step = 0;
         uint32_t fillRc = 0;
-        bool ok = scarlett::abi::DressPedLiveItem(base, peer.ped, itemHash, step, fillRc);
+        bool ok = scarlett::abi::DressPedLivePieces(base, peer.ped, piece, 1, step, fillRc);
         peer.nextOutfitApplyMs = nowMs + 220ULL;
         peer.appliedOutfitSet.insert(itemHash);
         {
@@ -2000,6 +2007,7 @@ private:
             if (peer.idleSinceMs == 0) peer.idleSinceMs = nowMs;
         } else {
             peer.idleSinceMs = 0;
+            peer.standSnaps = 0;
         }
 
         // The block above may have just initialized hasSmoothFoot. Keep the pre-block
@@ -2032,7 +2040,7 @@ private:
             (scarlett::abi::ElapsedMs(nowMs, peer.footFarSinceMs) >= 1500ULL);
         // With the full synchronization it walks there by itself, and it is only placed when something does not let it get there.
         const bool walks = fullSync_.load(std::memory_order_relaxed);
-        const bool idleElapsed = (peer.idleSinceMs != 0) && (scarlett::abi::ElapsedMs(nowMs, peer.idleSinceMs) >= (walks ? 6000ULL : 3000ULL));
+        const bool idleElapsed = (peer.idleSinceMs != 0) && (scarlett::abi::ElapsedMs(nowMs, peer.idleSinceMs) >= (walks ? 6000ULL << (std::min)(peer.standSnaps, 4) : 3000ULL));
         const bool idleSnap = freshPacket && !inSmoothRecovery && (speed2d < 0.15f) && idleElapsed &&
                               !peer.isAiming && !peer.isShooting && (err2d > 0.6f);
         const bool sustainedSnap = freshPacket && !inSmoothRecovery &&
@@ -2056,6 +2064,8 @@ private:
             peer.settleIssued = false;
             peer.needsImmediateTaskClear = false;
             peer.foot.Reset();
+            // Whatever does not let it stay there would push it out again, and it would be placed in every frame.
+            if (walks && idleSnap) { peer.idleSinceMs = nowMs; ++peer.standSnaps; }
             peer.lastAimTaskMs = 0;
             peer.footFarSinceMs = 0;
             peer.footFastSinceMs = 0;
@@ -3526,6 +3536,7 @@ private:
             scarlett::abi::ResurrectPed(base, peer.ped);
             ResetDamageProbe(base, peer.ped, peer, nowMs, false);
             hp = peer.probeBaselineHp;
+            peer.foot.Reset();  // it does not remember where it was going
         }
 
         // Combat damage probe: only report real damage attributable to the local player (post-spawn grace).
@@ -3635,7 +3646,9 @@ private:
         const float aimAway = (std::max)(1.0f, std::hypot(aimPt.x - curFoot.x, std::hypot(aimPt.y - curFoot.y, aimPt.z - curFoot.z)));
         const float aimTurn = aimShift / aimAway;
         // It aims from where its player is, not from where it was when they began to aim.
-        const bool aimBack = fullSync && speed2d < 0.25f && err2d > (peer.footTaskMode == FootTaskMode::AimMove ? 0.35f : 0.9f);
+        const bool aimApart = fullSync && speed2d < 0.25f && err2d > (peer.footTaskMode == FootTaskMode::AimMove ? 0.35f : 0.9f);
+        if (!aimApart || !holdAim) peer.aimBack.Reset();
+        const bool aimBack = aimApart && (!holdAim || !peer.aimBack.GaveUp(nowMs, err2d, peer.targetX, peer.targetY));
 
         if (!holdAim &&
             (peer.footTaskMode == FootTaskMode::AimStand ||

@@ -146,11 +146,11 @@ public:
         }
 
         if (std::abs(applied.engHp - target.engHp) > 25) {
-            scarlett::carhealth::SetEngine(gameBase_, veh, static_cast<float>(target.engHp));
+            scarlett::carhealth::SetEngine(gameBase_, veh, (std::max)(scarlett::carhealth::kLeastOfCopy, static_cast<float>(target.engHp)));
             applied.engHp = target.engHp;
         }
         if (std::abs(applied.bodyHp - target.bodyHp) > 25) {
-            scarlett::carhealth::SetBody(gameBase_, veh, static_cast<float>(target.bodyHp));
+            scarlett::carhealth::SetBody(gameBase_, veh, (std::max)(scarlett::carhealth::kLeastOfCopy, static_cast<float>(target.bodyHp)));
             applied.bodyHp = target.bodyHp;
         }
         if (applied.tyreMask != target.tyreMask) {

@@ -29,7 +29,8 @@ enum class TransferReason : uint8_t {
 };
 enum class Mode : uint8_t { Off = 0, Vehicles = 1, Traffic = 2, All = 3 };
 enum class StateKind : uint8_t { Ready = 1, Failed = 2, Gone = 3 };
-enum class DamageKind : uint8_t { Health = 1, Body = 2, Engine = 3, Tyre = 4, Window = 5 };
+/// Wreck: this game saw it blow up because of its player. Its owner decides, and then it blows up for everybody.
+enum class DamageKind : uint8_t { Health = 1, Body = 2, Engine = 3, Tyre = 4, Window = 5, Wreck = 6 };
 
 constexpr uint16_t kSpawnTrailer = 1;
 constexpr uint16_t kSpawnSeated = 2, kSpawnPursuit = 4;
@@ -428,7 +429,7 @@ inline bool Decode(const uint8_t* data, size_t size, Damage& n) {
     const uint8_t kind = r.U8();
     n.component = r.U8();
     n.attacker = r.Peer();
-    if (kind < 1 || kind > 5) return false;
+    if (kind < 1 || kind > static_cast<uint8_t>(DamageKind::Wreck)) return false;
     n.kind = static_cast<DamageKind>(kind);
     return r.Ok();
 }

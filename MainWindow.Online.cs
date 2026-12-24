@@ -168,7 +168,8 @@ public partial class MainWindow
         bool rememberPassOverride = false,
         bool launchGameAfter = false)
     {
-        if (!_joinGate.TryEnter(launchGameAfter)) { SetStatus(I18n.T("str.online.already_connecting")); return; }
+        if (!_joinGate.TryEnter(address, launchGameAfter)) { SetStatus(I18n.T("str.online.already_connecting")); return; }
+        bool left = false;
         BtnDirectConnect.IsEnabled = false;
         SetStatus(I18n.F("str.online.connecting_fmt", StreamerPrivacyService.MaskServerAddress(address, _config.StreamerPrivacyMode)));
         try
@@ -288,11 +289,21 @@ public partial class MainWindow
                 SetStatus(outdatedWarn);
                 AppendLog($"[scarlett-net] WARNING: {outdatedWarn}");
             }
-            if (!_joinGate.LaunchAfter)
+            bool launched = _joinGate.LaunchAfter;
+            Leave();  // it is inside: while the message waits for an answer, another server can be asked for
+            if (!launched)
                 MessageBox.Show(this, summary, res.ServerName, MessageBoxButton.OK, MessageBoxImage.Information);
         }
         catch (Exception ex) { MessageBox.Show(this, ex.Message, "Scarlett Launcher", MessageBoxButton.OK, MessageBoxImage.Error); }
-        finally { _joinGate.Leave(); BtnDirectConnect.IsEnabled = true; }
+        finally { Leave(); }
+
+        void Leave()
+        {
+            if (left) return;
+            left = true;
+            _joinGate.Leave();
+            BtnDirectConnect.IsEnabled = true;
+        }
     }
 
     private void RecordRecentServer(string serverId, string address, string name, string region)
