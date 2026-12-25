@@ -2529,7 +2529,8 @@ inline uint64_t GiveWeaponToPedAsync(
     NativeHandle ped,
     uint32_t weaponHash,
     int32_t ammoCount,
-    int32_t taskTypeId) {
+    int32_t taskTypeId,
+    bool toHand = true) {
     if (!base || !ped.IsValid() || weaponHash == 0 || taskTypeId < 0) return 0;
     uint64_t args[10]{};
     args[0] = ped.lo;
@@ -2538,7 +2539,7 @@ inline uint64_t GiveWeaponToPedAsync(
     // +0x10 (args[4] lo32): weaponHash, +0x18/+0x1C (args[5]): mode=0 | ammoCount, +0x20 (args[6] lo32): equip=1
     args[4] = static_cast<uint64_t>(weaponHash);
     args[5] = (static_cast<uint64_t>(static_cast<uint32_t>(ammoCount)) << 32);
-    args[6] = 1ULL;
+    args[6] = toHand ? 1ULL : 0ULL;
     args[8] = 0ULL;
     args[9] = static_cast<uint64_t>(static_cast<uint32_t>(taskTypeId));
     uint64_t ret[4]{};

@@ -38,13 +38,15 @@ inline double Apart(const abi::Vec3& a, double x, double y, double z) { return s
 class Blow {
 public:
     static constexpr uint64_t kGiveUpMs = 900, kLongestMs = 2500, kAskAgainMs = 150;
+    static constexpr int kMostAsks = 5, kAsksWithTarget = 2;
 
-    /// How one went: whether it began, and when it was seen.
-    struct Outcome { uint32_t action = 0, set = 0; bool begun = false, seen = false; uint32_t afterMs = 0; };
+    /// How one went: whether it began, and when it was seen. If it did not, what the copy was doing instead.
+    struct Outcome { uint32_t action = 0, told = 0, set = 0; bool begun = false, seen = false; uint32_t afterMs = 0; int asks = 0; uint32_t doing = 0; };
 
     void Start(uint32_t action, uint64_t now, bool direct = false) {
         End();
         action_ = action; since_ = now; orderMs_ = 0; begun_ = seen_ = false; direct_ = direct; target_ = NativeHandle{};
+        asks_ = 0; doing_ = 0; begunMs_ = 0;
         set_ = lent_ = 0;
     }
     /// The animations of the real one, for a game that does not find them by itself.
@@ -59,14 +61,17 @@ public:
     }
     bool On() const { return action_ != 0; }
     bool Begun() const { return begun_; }
+    uint64_t BegunFor(uint64_t now) const { return begun_ ? now - begunMs_ : 0; }
 
     void Step(uintptr_t base, NativeHandle copy, NativeHandle target, uint64_t now) {
         if (action_ == 0) return;
         // The news of the end of the blow has no target any more.
         if (target.IsValid()) target_ = target;
-        const bool giving = game::IsPedPerformingMelee(base, copy, 0, action_);
-        if (giving && !seen_) {
+        bool giving = game::IsPedPerformingMelee(base, copy, 0, action_);
+        if (!seen_) {
             const game::Melee m = game::LendMelee(base, copy, action_, set_, lent_);
+            giving = giving || m.action == action_;
+            if (m.action != 0) doing_ = m.action;
             if (m.set != 0 && m.set == set_) lent_ = set_;
             if (m.action == action_ && m.plays) { seen_ = true; seenMs_ = now - since_; }
         }
@@ -77,12 +82,19 @@ public:
         }
         if (begun_) return;
         if (direct_) {
-            if (giving) begun_ = true;
-            else if (orderMs_ == 0 || now - orderMs_ >= kAskAgainMs) { orderMs_ = now; Put(base, copy, target_, action_); }
+            if (giving) { begun_ = true; begunMs_ = now; }
+            else if (asks_ < kMostAsks && (orderMs_ == 0 || now - orderMs_ >= kAskAgainMs)) {
+                // Something that it was doing did not let it begin. And there are people that the game does not let anybody hit.
+                if (asks_ > 0) abi::ClearPedTasksImmediately(base, copy);
+                orderMs_ = now;
+                Put(base, copy, asks_ < kAsksWithTarget ? target_ : NativeHandle{}, action_);
+                ++asks_;
+            }
             return;
         }
         if (giving) {
             begun_ = true;
+            begunMs_ = now;
             abi::ClearPedTasks(base, copy, false);  // the blow goes on by itself, and no second one follows
             return;
         }
@@ -93,7 +105,7 @@ public:
 
 private:
     void End() {
-        if (action_ != 0 && orderMs_ != 0) last_ = Outcome{action_, lent_, begun_, seen_, static_cast<uint32_t>(seenMs_)};
+        if (action_ != 0 && orderMs_ != 0) last_ = Outcome{action_, set_, lent_, begun_, seen_, static_cast<uint32_t>(seenMs_), asks_, doing_};
         action_ = 0;
         seenMs_ = 0;
     }
@@ -113,7 +125,9 @@ private:
     }
 
     uint32_t action_ = 0, set_ = 0, lent_ = 0;
-    uint64_t since_ = 0, orderMs_ = 0, seenMs_ = 0;
+    uint32_t doing_ = 0;
+    int asks_ = 0;
+    uint64_t since_ = 0, orderMs_ = 0, seenMs_ = 0, begunMs_ = 0;
     bool begun_ = false, direct_ = false, seen_ = false;
     Outcome last_;
     NativeHandle target_{};
@@ -143,9 +157,12 @@ private:
 class BodyActor {
 public:
     static constexpr uint64_t kSilenceMs = 5000, kStaggerMs = 1500;
-    /// How long the game may take to begin a jump, what a body needs to be walking before one from rest, and how long it is on the ground when it is over.
-    static constexpr uint64_t kNoJumpMs = 700, kWarmMs = 120, kLandedMs = 80, kJumpMostMs = 4000;
+    /// How long the game may take to begin a jump (with players it was 60 ms), what a body needs to be walking before one from rest,
+    /// how long it is on the ground when it is over, and how long somebody who stays there is left to land.
+    static constexpr uint64_t kNoJumpMs = 120, kWarmMs = 120, kLandedMs = 80, kRestMs = 700, kJumpMostMs = 4000, kJumpAskMs = 700;
     static constexpr int kJumpTries = 3;
+    static constexpr double kRunsFrom = 2.5;  // m/s. A copy that went at 1.9 was told to jump and did nothing.
+    static constexpr uint64_t kRiseAgainMs = 40, kRiseMs = 300, kRiseMostMs = 2000, kBlowMostMs = 900;
 
     /// What happened with the jumps and the blows of this copy, for the log.
     std::vector<std::string> TakeNotes() { return std::exchange(notes_, {}); }
@@ -192,13 +209,17 @@ public:
             strikes_ = 0;
             if ((target.IsValid() || direct) && act_.strike != 0 && doing_ == Move::Normal) {
                 blow_.Start(act_.strike, now, direct);
-                // With nobody in front, the way in which it hits is the one in which its player looked.
-                if (!target.IsValid()) abi::SetEntityHeading(base, p.ped, static_cast<float>(act_.heading));
+                abi::SetEntityHeading(base, p.ped, static_cast<float>(act_.heading));
+                // Whoever has a gun in the hand does not give the blows of the fists.
+                held_ = abi::GetCurrentPedWeapon(base, p.ped);
+                if (!Armed(p.weapon) && Armed(held_)) { abi::SetCurrentPedWeapon(base, p.ped, kUnarmed, true); game::HidePedWeapons(base, p.ped, true); }
             }
         }
         if (blow_.On()) {
             if (act_.strike == blow_.Which()) blow_.Lend(act_.strikeSet);
             blow_.Step(base, p.ped, target, now);
+            // Its player hit and went on: the end of the movement must not keep the copy there.
+            if (p.Speed() > 1.5 && blow_.BegunFor(now) > kBlowMostMs) blow_.Stop();
             NoteBlow();
             return blow_.On() ? Hold::Body : Hold::None;
         }
@@ -237,14 +258,15 @@ private:
     void NoteBlow() {
         Blow::Outcome o;
         if (!blow_.TakeOutcome(o)) return;
-        char t[120];
-        std::snprintf(t, sizeof(t), "blow %08X set=%08X begun=%d seen=%d after=%ums", o.action, o.set, o.begun ? 1 : 0, o.seen ? 1 : 0, o.afterMs);
+        char t[176];
+        std::snprintf(t, sizeof(t), "blow %08X set=%08X lent=%08X begun=%d seen=%d after=%ums asks=%d doing=%08X held=%08X", o.action, o.told, o.set, o.begun ? 1 : 0, o.seen ? 1 : 0, o.afterMs,
+            o.asks, o.doing, held_);
         Note(t);
     }
-    void NoteJump(uint64_t now, bool took) {
-        char t[120];
-        std::snprintf(t, sizeof(t), "jump from %s took=%d tries=%d after=%llums lasted=%llums rise=%.2fm", stands_ ? "rest" : "a run", took ? 1 : 0, tries_ + 1,
-            static_cast<unsigned long long>(took ? tookMs_ : 0), static_cast<unsigned long long>(now - since_), peak_ - fromZ_);
+    void NoteJump(uint64_t now, const PeerView& p, bool took) {
+        char t[176];
+        std::snprintf(t, sizeof(t), "jump from %s took=%d tries=%d after=%llums lasted=%llums rise=%.2fm, its player %.2fm at %.1f m/s, the copy went at %.1f", stands_ ? "rest" : "a run", took ? 1 : 0, tries_ + 1,
+            static_cast<unsigned long long>(took ? tookMs_ : 0), static_cast<unsigned long long>(now - since_), peak_ - fromZ_, playerPeak_ - playerFrom_, p.Speed(), ownSpeed_);
         Note(t);
     }
     void Note(const char* text) { if (notes_.size() < 20) notes_.push_back(text); }
@@ -294,18 +316,27 @@ private:
             if (want == Move::Fall && (doing_ == Move::Jump || doing_ == Move::Climb)) return;
             Finish(base, now, p);
             Begin(want, now);
+        } else if (doing_ == Move::Ragdoll && want == Move::Normal) {
+            if (step_ < 2) step_ = 2;  // it gets up, and that takes a while
         } else if (Lasts(doing_) && doing_ != want) {
             Finish(base, now, p);
+        } else if (doing_ == Move::Ragdoll && step_ >= 2) {
+            step_ = 0;  // down again before it was up
         }
     }
 
-    void Begin(Move m, uint64_t now) { doing_ = m; since_ = now; step_ = 0; stepMs_ = now; left_ = false; tries_ = 0; landMs_ = tookMs_ = 0; }
+    void Begin(Move m, uint64_t now) { doing_ = m; since_ = now; step_ = 0; stepMs_ = now; left_ = false; tries_ = 0; landMs_ = tookMs_ = airMs_ = 0; }
 
     /// @returns true when it is over
     bool Leap(uintptr_t base, uint64_t now, const PeerView& p, const abi::Vec3& at) {
+        playerPeak_ = (std::max)(playerPeak_, p.z);
         if (step_ == 0) {
-            if (tries_ == 0) { stands_ = p.Speed() < 1.2; fromZ_ = peak_ = at.z; }
-            // From rest the jump task does nothing: it needs a body that is already walking and a point in front.
+            const abi::Vec3 v = abi::GetEntityVelocity(base, p.ped);
+            ownSpeed_ = std::hypot(v.x, v.y);
+            if (tries_ == 0) { fromZ_ = peak_ = at.z; playerFrom_ = playerPeak_ = p.z; }
+            // From rest the jump task does nothing: it needs a body that is already walking and a point in front. How the copy
+            // goes decides, not how its player goes.
+            stands_ = tries_ > 0 || ownSpeed_ < kRunsFrom;
             if (stands_) { game::ForcePedMotionState(base, p.ped, kWalking, 0, false); step_ = 1; }
             else { game::TaskJump(base, p.ped); step_ = 2; }
             stepMs_ = now;
@@ -314,7 +345,9 @@ private:
         if (step_ == 1) {
             // The first time it is told at once. If that was too early for the game, the next one gives it time to walk.
             if (tries_ > 0 && now - stepMs_ < kWarmMs) return false;
-            game::TaskJumpTo(base, p.ped, At(at.x - std::sin(p.heading) * 0.05, at.y + std::cos(p.heading) * 0.05, at.z), NativeHandle{});
+            const double speed = p.Speed(), ahead = (std::max)(0.05, speed < 1.2 ? 0.0 : speed * 0.5);
+            const double wx = speed < 1.2 ? -std::sin(p.heading) : p.vx / speed, wy = speed < 1.2 ? std::cos(p.heading) : p.vy / speed;
+            game::TaskJumpTo(base, p.ped, At(at.x + wx * ahead, at.y + wy * ahead, at.z), NativeHandle{});
             step_ = 2;
             stepMs_ = now;
             return false;
@@ -324,9 +357,9 @@ private:
         if (step_ == 2) {
             if (leaps) { step_ = 3; tookMs_ = now - since_; }
             else if (now - stepMs_ > kNoJumpMs) {
-                if (++tries_ < kJumpTries && act_.move == Move::Jump) { step_ = 0; stands_ = p.Speed() < 1.2; return false; }
+                if (++tries_ < kJumpTries && (act_.move == Move::Jump || now - since_ < kJumpAskMs)) { step_ = 0; return false; }
                 --tries_;
-                NoteJump(now, false);
+                NoteJump(now, p, false);
                 return true;
             }
             return false;
@@ -334,14 +367,27 @@ private:
         // Putting a body somewhere ends its jump, so in the air it is only pushed.
         if (air) {
             const double ex = p.x - at.x, ey = p.y - at.y, aside = std::hypot(ex, ey);
-            const float up = abi::GetEntityVelocity(base, p.ped).z;
+            if (airMs_ == 0) airMs_ = now;
+            // The jump of a copy that is told to is higher and longer than the one of its player, so the height is taken from there.
+            const float own = abi::GetEntityVelocity(base, p.ped).z;
+            float up = own;
+            const bool above = act_.move == Move::Jump || act_.move == Move::Fall;
+            if (now - news_.At() < 600 && now - airMs_ >= (stands_ ? 80u : 0u)) {
+                up = static_cast<float>((std::max)(-8.0, (std::min)(5.0, p.vz + (std::max)(-3.5, (std::min)(3.5, (p.z - at.z) * 10.0)))));
+                if (!above) up = (std::min)(own, up);
+            }
             const double k = aside > 0.15 ? (std::min)(3.0, aside * 2.0) / aside : 0.0;
-            if (stands_ || aside > 0.6) abi::SetEntityVelocity(base, p.ped, static_cast<float>(p.vx + ex * k), static_cast<float>(p.vy + ey * k), up);
+            const abi::Vec3 v = abi::GetEntityVelocity(base, p.ped);
+            const bool pushed = stands_ || aside > 0.6;
+            if (pushed || up != own) abi::SetEntityVelocity(base, p.ped, pushed ? static_cast<float>(p.vx + ex * k) : v.x, pushed ? static_cast<float>(p.vy + ey * k) : v.y, up);
         }
-        if (leaps) landMs_ = 0;
-        else if (landMs_ == 0) landMs_ = now;
-        const bool over = (landMs_ != 0 && now - landMs_ >= kLandedMs) || now - since_ > kJumpMostMs;
-        if (over) NoteJump(now, true);
+        // The game goes on saying that it jumps while it gets its balance back. Whoever stays there is left to do so, and whoever
+        // runs on is not.
+        if (air) landMs_ = 0;
+        else if (landMs_ == 0 && (airMs_ != 0 || !leaps)) landMs_ = now;
+        const bool rests = leaps && p.Speed() < 0.8 && landMs_ != 0 && now - landMs_ < kRestMs;
+        const bool over = (landMs_ != 0 && now - landMs_ >= kLandedMs && !rests) || now - since_ > kJumpMostMs;
+        if (over) NoteJump(now, p, true);
         return over;
     }
 
@@ -403,6 +449,21 @@ private:
                     game::TaskKnockedOut(base, p.ped, -1, true);
                     step_ = 1;
                 }
+                if (step_ == 2) {
+                    // The order to be down for a while is the one that has a way up. Cutting it leaves the body standing at once.
+                    game::TaskKnockedOut(base, p.ped, 3600000, false);
+                    step_ = 3;
+                    stepMs_ = now;
+                } else if (step_ == 3 && now - stepMs_ >= kRiseAgainMs) {
+                    game::TaskKnockedOutSetDuration(base, p.ped, 0);
+                    step_ = 4;
+                    stepMs_ = now;
+                } else if (step_ == 4) {
+                    const bool up = now - stepMs_ >= kRiseMs && !abi::IsPedRagdoll(base, p.ped);
+                    if (up && now - stepMs_ < kRiseMostMs && away < 2.5) { doing_ = Move::Normal; crouched_ = false; return; }
+                    if (now - stepMs_ >= kRiseMostMs || away >= 2.5) { doing_ = Move::Normal; crouched_ = false; abi::ClearPedTasks(base, p.ped, false); return; }
+                }
+                if (step_ >= 2) return;
                 if (away > 0.4) Follow(base, p, at, 1.5, 2.5, away > 1.0);
                 return;
             case Move::Dive: {
@@ -418,12 +479,17 @@ private:
                 return;
             }
             case Move::FreeFall:
-                if (step_ == 0) { game::TaskSkyDive(base, p.ped); step_ = 1; }
+                if (step_ == 0) { game::GiveParachute(base, p.ped, true, 0); game::TaskSkyDive(base, p.ped); step_ = 1; }
                 Follow(base, p, at, 1.5, 15.0, true);
                 return;
             case Move::Parachute:
-                if (step_ == 0) { game::TaskParachute(base, p.ped); step_ = 1; stepMs_ = now; }
-                else if (step_ == 1 && now - stepMs_ > 500) { game::ForcePedToOpenParachute(base, p.ped); step_ = 2; }
+                if (step_ == 0) { game::GiveParachute(base, p.ped, true, 0); game::TaskParachute(base, p.ped); step_ = 1; stepMs_ = now; }
+                else if (step_ < 4 && now - stepMs_ > (step_ == 1 ? 500u : 1800u)) {
+                    // Asked too early it stays closed, so it is asked again until it opens.
+                    const int32_t chute = game::GetPedParachuteState(base, p.ped);
+                    if (step_ > 1 && chute >= 1 && chute <= 3) step_ = 4;
+                    else { game::ForcePedToOpenParachute(base, p.ped); ++step_; stepMs_ = now; }
+                }
                 Follow(base, p, at, 1.5, 15.0, true);
                 return;
             case Move::Cover:
@@ -462,7 +528,11 @@ private:
                 break;
             case Move::Dive: game::ForcePedMotionState(base, p.ped, kTreading, 0, false); break;
             case Move::FreeFall:
-            case Move::Parachute: if (was != Move::FreeFall || act_.move != Move::Parachute) abi::ClearPedTasksImmediately(base, p.ped); break;
+            case Move::Parachute:
+                if (was == Move::FreeFall && act_.move == Move::Parachute) break;
+                abi::ClearPedTasksImmediately(base, p.ped);
+                game::TakeParachute(base, p.ped, true, true);
+                break;
             case Move::Cover: abi::ClearPedTasks(base, p.ped, false); break;
             default: break;
         }
@@ -515,6 +585,7 @@ private:
         if (want == crouched_) return;
         crouched_ = want;
         game::TaskCrouch(base, p.ped, want ? 1 : 0, false);
+        game::SetPedCrouch(base, p.ped, want ? 1 : 0, false);
     }
 
     /// A magazine that is not empty would not be changed, so the one of the copy is emptied first.
@@ -549,8 +620,9 @@ private:
     NativeHandle body_{}, horn_{};
     Move doing_ = Move::Normal;
     int step_ = 0, tries_ = 0;
-    uint64_t since_ = 0, stepMs_ = 0, reloadMs_ = 0, hornMs_ = 0, landMs_ = 0, tookMs_ = 0, staggerMs_ = 0;
-    double fromZ_ = 0, peak_ = 0;
+    uint64_t since_ = 0, stepMs_ = 0, reloadMs_ = 0, hornMs_ = 0, landMs_ = 0, tookMs_ = 0, staggerMs_ = 0, airMs_ = 0;
+    double fromZ_ = 0, peak_ = 0, playerFrom_ = 0, playerPeak_ = 0, ownSpeed_ = 0;
+    uint32_t held_ = 0;  // what the copy had in its hand when it was told to hit
     std::vector<std::string> notes_;
     uint32_t scenario_ = 0;
     double lookX_ = 0, lookY_ = 0, lookZ_ = 0;

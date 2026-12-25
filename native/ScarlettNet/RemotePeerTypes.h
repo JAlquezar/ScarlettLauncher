@@ -2,6 +2,7 @@
 // Clean-room data types for remote 3D peers in ScarlettNet.
 #pragma once
 
+#include "CopyWeapon.h"
 #include "FootFollow.h"
 #include "GameAbi.h"
 #include "LiveBody.h"
@@ -103,8 +104,7 @@ struct RemotePeer {
     int32_t seat = scarlett::abi::kNoSeat;
     uint32_t vehNetId = 0;
     uint32_t weaponHash = 0;
-    uint32_t givenWeaponHash = 0;
-    uint32_t appliedWeaponHash = 0;
+    live::HandWeapon hand;  // the weapon of the copy
     int32_t syncedHealth = 200;
     scarlett::abi::NativeHandle vehicle{};
     bool vehicleIsShared = false;
@@ -155,7 +155,6 @@ struct RemotePeer {
     ULONGLONG spawnedAtMs = 0;
     ULONGLONG lastHitSentMs = 0;
     ULONGLONG lastModelChangeMs = 0;
-    ULONGLONG lastWeaponGiveMs = 0;
     ULONGLONG nextOutfitApplyMs = 0;
     bool loggedOutfitApply = false;
     bool loggedOutfitIgnored = false;
@@ -235,7 +234,6 @@ struct RemotePeer {
     ULONGLONG lastVehDmgAuditMs = 0;
     ULONGLONG lastVehDmgAuditLogMs = 0;
     ULONGLONG lastAimActiveMs = 0;
-    ULONGLONG lastWeaponVerifyMs = 0;
     bool loggedFirstAim = false;
     bool needsImmediateTaskClear = false;
     ULONGLONG lastRunawayStopMs = 0;

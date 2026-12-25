@@ -50,6 +50,8 @@ struct Ent {
     uint32_t blowSet = 0, lentSet = 0;            // animations of the first one, and those lent for the second
     bool blowTaken = false;                       // the first one is how it takes a blow
     double blowFrom = 0;
+    uint32_t drawing = 0;                         // the weapon that it is taking out, and when it has it
+    double drawnAt = 0;
     double leapAt = 0, warmFrom = -1;             // when it leaves the ground, and since when it was made to walk
     std::set<uint32_t> weapons, marks;
     std::map<std::string, uint64_t> says;         // answers of the game about this entity
@@ -91,7 +93,12 @@ public:
     bool outOfReach = false;     // no blow begins
     bool deafDrivers = false;    // told to drive, they do nothing
     double knees = 0.35;         // seconds that a body bends its knees before it leaves the ground
+    float spring = 4.0f;         // speed with which a body leaves the ground
+    double drawTakes = 0.6;      // seconds to take a weapon out. Below zero this game does nothing when it is asked to show it
+    bool handsStay = false;      // a hand cannot be emptied by asking for no weapon
+    int slowDraws = 0;           // weapons that were taken out in sight of everybody
     double warm = 0;             // seconds that it has to be walking before a jump from rest
+    bool gunsDoNotHit = false;   // whoever has a gun in the hand does not give a blow
     bool setsMissing = false;    // like in the game: the blow of a copy is not seen until it is lent the animations
     float roomFrom = 1e9f;       // to the right of it everything is inside a building
 
@@ -143,7 +150,7 @@ public:
             std::memcpy(who, reinterpret_cast<const void*>(c[0]), sizeof(who));
             std::memcpy(&move, reinterpret_cast<const char*>(c[0]) + 0x24, 4);
             Note(name, who[0], {who[2], move});
-            if (Ent* p = Get(who[0])) { p->nextBlow = move; p->lentSet = 0; p->blowFrom = now + 0.03; }
+            if (Ent* p = Get(who[0]); p && (p->weapon == 0 || p->weapon >= 100 || !gunsDoNotHit)) { p->nextBlow = move; p->lentSet = 0; p->blowFrom = now + 0.03; }
             return;
         }
 
@@ -204,7 +211,8 @@ public:
         else if (n == "TaskReloadWeapon") e->until["IsPedReloading"] = now + 1.5;
         else if (n == "TaskClimb") e->until["IsPedClimbing"] = now + 0.8;
         else if (n == "ForcePedMotionState") e->warmFrom = c[2] == 0xD827C3DBu ? now : -1;
-        else if (n == "TaskJump") e->leapAt = now + knees;
+        else if (n == "TaskJump") { if (std::hypot(e->vx, e->vy) >= 2.5f) e->leapAt = now + knees; }  // seen in the game: below a run nothing happens
+        else if (n == "HidePedWeapons") { if (c[3] != 0) e->weapon = 0; }
         else if (n == "TaskJumpTo") { if (e->warmFrom >= 0 && now - e->warmFrom >= warm) e->leapAt = now + knees; }
         else if (n == "TaskVehicleDriveWander") { if (Ent* v = Get(c[2])) if (!deafDrivers) v->cruise = Num(c[4]); }
         else if (n == "TaskWanderStandard") { e->walkSpeed = 1.4f; e->walkX = e->x - std::sin(e->yaw) * 900; e->walkY = e->y + std::cos(e->yaw) * 900; }
@@ -273,7 +281,8 @@ public:
                 if (d > 230) { tooFar.push_back(kv.first); continue; }
                 ++(e.vehicle ? cars : peds);
             }
-            if (e.leapAt != 0 && now >= e.leapAt) { e.leapAt = 0; e.vz = 4.0f; }
+            if (e.leapAt != 0 && now >= e.leapAt) { e.leapAt = 0; e.vz = spring; }
+            if (e.drawing != 0 && now >= e.drawnAt) { e.weapon = e.drawing == 0xA2719263u ? 0 : e.drawing; e.drawing = 0; ++slowDraws; }
             if (!e.mission || d < physicsMeters) Move(e, k);
         }
         // Seen in the game, with players: a vehicle without tank explodes at once, whoever took it away.
@@ -509,8 +518,14 @@ inline void SetEntityInvincible(uintptr_t, NativeHandle, bool) {}
 inline bool IsWeaponValid(uintptr_t, uint32_t w) { return w != 0; }
 inline uint32_t GetCurrentPedWeapon(uintptr_t b, NativeHandle h) { const Ent* e = E(b, h); return e ? e->weapon : 0; }
 inline bool HasPedGotWeapon(uintptr_t b, NativeHandle h, uint32_t w) { const Ent* e = E(b, h); return e && e->weapons.count(w) != 0; }
-inline void SetCurrentPedWeapon(uintptr_t b, NativeHandle h, uint32_t w, bool) { if (Ent* e = E(b, h)) if (e->weapons.count(w) != 0) e->weapon = w; }
-inline uint64_t GiveWeaponToPedAsync(uintptr_t b, NativeHandle h, uint32_t w, int32_t, int32_t) { if (Ent* e = E(b, h)) { e->weapons.insert(w); W(b).Note("GiveWeapon", h.lo, {w}); } return 1; }
+inline void SetCurrentPedWeapon(uintptr_t b, NativeHandle h, uint32_t w, bool now = true) {
+    Ent* e = E(b, h);
+    const bool none = w == 0xA2719263u;
+    if (!e || (none ? W(b).handsStay : e->weapons.count(w) == 0)) return;
+    if (now) { e->drawing = 0; e->weapon = none ? 0 : w; }
+    else if (W(b).drawTakes >= 0) { e->drawing = w; e->drawnAt = W(b).now + W(b).drawTakes; }
+}
+inline uint64_t GiveWeaponToPedAsync(uintptr_t b, NativeHandle h, uint32_t w, int32_t, int32_t, bool toHand = true) { if (Ent* e = E(b, h)) { e->weapons.insert(w); if (toHand) e->weapon = w; W(b).Note("GiveWeapon", h.lo, {w}); } return 1; }
 inline void ClearPedTasks(uintptr_t b, NativeHandle h, bool = false) { if (Ent* e = E(b, h)) { e->walkSpeed = 0; e->leapAt = 0; if (Ent* v = W(b).Get(e->in)) v->cruise = 0; W(b).Note("ClearPedTasks", h.lo); } }
 inline void TaskAimGunAtCoord(uintptr_t b, NativeHandle h, const Vec3&, int32_t = 0, uint64_t = 0) { W(b).Note("Aim", h.lo); }
 /// The bullets of a copy are real in the game too: whoever is where it aims gets hurt.

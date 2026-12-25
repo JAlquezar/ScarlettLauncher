@@ -8,6 +8,7 @@
 #endif
 #include <windows.h>
 
+#include "CopyWeapon.h"
 #include "LiveSync.h"
 
 #include <cstdio>
@@ -92,6 +93,7 @@ struct Side {
     LiveSync::Result last;
     int holds = 0;
     bool trails = false;  // nobody corrects the copy: it comes behind its player
+    bool lazy = false;    // the copy does not run with its player
     std::map<uint8_t, int> sent;
 
     Side(std::string name, uint32_t seed) : id(std::move(name)), world(seed) {
@@ -110,6 +112,7 @@ struct Side {
 struct Pair {
     Side a{"A", 1}, b{"B", 2};
     double loss = 0;
+    float apart = 0;  // the most that the copy was above or below its player in the last jump
     std::mt19937 rng{5};
 
     Pair() { a.Me().x = 0; b.Me().x = 5; b.Copy().x = 0; a.Me().weapon = b.Me().weapon = 50; }
@@ -135,6 +138,8 @@ struct Pair {
         f.ped = H(s.world.player);
         f.vehicle = H(s.Me().in);
         f.pos = abi::GetEntityCoords(f.base, f.ped);
+        // A copy that follows somebody who runs has their speed.
+        if (abi::Ent* c = s.world.Get(s.copy); c && c->in == 0 && c->z <= 0 && !s.lazy) { c->vx = o.vx; c->vy = o.vy; }
         s.live.Create(f.base, now, 1);
         s.last = s.live.Step(f, {p});
         s.holds += static_cast<int>(s.last.holds.size());
@@ -146,16 +151,19 @@ struct Pair {
     /// @returns how high the copy got
     float Leap(double after = 1.2) {
         const float from = b.Copy().z;
+        apart = 0;
         float top = from;
         abi::Ent& me = a.Me();
         me.says["IsPedJumping"] = 1;
         for (int i = 0; i < 62; ++i) {
             if (i == 21) me.says["IsEntityInAir"] = 1;
             me.z = i < 21 ? 0.0f : static_cast<float>((std::max)(0.0, 4.0 * (i - 21) * 0.016 - 4.9 * (i - 21) * 0.016 * (i - 21) * 0.016));
+            me.vz = me.z > 0 ? static_cast<float>(4.0 - 9.8 * (i - 21) * 0.016) : 0.0f;
             Run(0.015);
             top = (std::max)(top, b.Copy().z);
+            apart = (std::max)(apart, std::fabs(b.Copy().z - me.z));
         }
-        me.z = 0;
+        me.z = me.vz = 0;
         me.says.erase("IsPedJumping");
         me.says.erase("IsEntityInAir");
         for (double t = 0; t < after; t += 0.016) { Run(0.015); top = (std::max)(top, b.Copy().z); }
@@ -240,12 +248,29 @@ static void Moves() {
     Check(p.b.Orders("ClearPedTasks") == stops && p.b.last.holds.empty(), "nobody cuts it, neither on the way up nor when it lands");
     p.b.world.warm = 0.1;
     high = p.Leap();
+    std::printf("     a body that needs longer: %d orders, %.2f m high, at most %.2f m apart\n", p.b.Orders("TaskJumpTo"), high, p.apart);
     Check(p.b.Orders("TaskJumpTo") == 3 && high > 0.6f, "a body that needs longer to begin gets a second order, and jumps");
     p.b.world.warm = 99;
     stops = p.b.Orders("ClearPedTasks");
     high = p.Leap(2.5);
     Check(high < 0.1f && p.b.last.holds.empty() && p.b.Orders("ClearPedTasks") == stops + 1, "one that cannot jump is left standing");
     p.b.world.warm = 0;
+
+    // As it was with players: the copy of somebody who runs had not begun to, and the order to jump did nothing.
+    me.vy = 5;
+    p.b.lazy = p.b.trails = true;
+    const int ran = p.b.Orders("TaskJump");
+    high = p.Leap();
+    Check(high > 0.6f && p.b.Orders("TaskJump") == ran && p.b.last.holds.empty(), "a copy that still stands when its player jumps in a run jumps too");
+    me.vy = 0;
+    p.b.lazy = p.b.trails = false;
+    p.Run(0.5);
+    // And the jump of a copy went twice as high as the one of its player.
+    p.b.world.spring = 5.6f;
+    high = p.Leap();
+    std::printf("     a copy that would jump 1.60 m high goes up %.2f m with a player that goes up 0.82, at most %.2f m apart\n", high, p.apart);
+    Check(high > 0.6f && high < 1.0f && p.apart < 0.45f, "it goes as high as its player, not as high as it could");
+    p.b.world.spring = 4.0f;
 
     p.Say("IsPedClimbing", 1);
     p.Run(0.9);
@@ -399,6 +424,19 @@ static void Fight() {
     p.a.Me().blow = 0;
     p.Run(1);
     Check(p.b.Orders("TaskPutPedIntoMelee") == before + 1 && p.b.Copy().nextBlow == 0xABCF, "a blow in the air is seen too");
+
+    // As it was with players: the copy still had a gun in its hand, and no blow began.
+    p.b.world.gunsDoNotHit = true;
+    p.a.Me().weapon = 0;
+    p.b.Copy().weapon = 50;
+    p.a.Me().blow = 0xABD5;
+    p.Run(0.3);
+    p.a.Me().blow = 0;
+    p.Run(0.8);
+    Check(p.b.Copy().nextBlow == 0xABD5 && p.b.Copy().weapon == 0, "the fists of somebody are not given with a gun in the hand");
+    p.b.world.gunsDoNotHit = false;
+    p.a.Me().weapon = p.b.Copy().weapon = 50;
+    p.Run(0.3);
 
     // The bullets of the copy are real in the game too.
     p.b.Me().health = 150;
@@ -858,8 +896,54 @@ static void Riding() {
     Check(!carried && b.on == 0, "when its player gets off, so does it");
 }
 
+/// What a copy has in its hand.
+static void Hands() {
+    struct Try {
+        abi::World world{9};
+        HandWeapon hand;
+        HandWeapon::Habits habits;
+        std::vector<std::string> log;
+        uint64_t copy = 0, now = 1000;
+        Try() { copy = world.Add(false, abi::kFakePeds[0], 5, 0, 0); }
+        abi::Ent& Copy() { return *world.Get(copy); }
+        void Run(double seconds, uint32_t weapon, bool hurried = false, int32_t taskType = 1) {
+            for (double t = 0; t < seconds; t += 0.016) { now += 16; world.Step(0.016); hand.Step(reinterpret_cast<uintptr_t>(&world), now, H(copy), weapon, hurried, taskType, habits, "A", log); }
+        }
+    };
+    Try t;
+    t.Run(1, 50);
+    Check(t.Copy().weapon == 50 && t.world.slowDraws == 0, "a body that was just made has the weapon of its player at once");
+    t.Run(2, 0);
+    Check(t.Copy().weapon == 0 && t.world.slowDraws == 1, "it is put away in sight of everybody");
+    t.Run(2, 51);
+    Check(t.Copy().weapon == 51 && t.world.slowDraws == 2, "and another one is taken out the same way, also when it did not have it yet");
+    t.Run(0.2, 50, true);
+    Check(t.Copy().weapon == 50 && t.world.slowDraws == 2, "whoever aims has it at once");
+    t.Run(0.1, 51);
+    t.Run(0.1, 51, true);
+    Check(t.Copy().weapon == 51 && t.world.slowDraws == 2, "also when it was being taken out");
+    t.Copy().weapon = 0;
+    t.Run(0.5, 51);
+    Check(t.Copy().weapon == 51, "if the game puts it away it comes back");
+    const int gives = t.world.Count("GiveWeapon", t.copy);
+    t.Run(5, 51);
+    Check(t.world.Count("GiveWeapon", t.copy) == gives, "and nothing is asked while everything is right");
+    t.world.handsStay = true;
+    t.Run(3, 0);
+    Check(t.Copy().weapon == 0 && t.world.Count("HidePedWeapons", t.copy) == 1, "a hand that is not emptied has its weapon hidden");
+    Check(!t.log.empty(), "what was done is told");
+
+    Try deaf;
+    deaf.world.drawTakes = -1;
+    deaf.Run(1, 50);
+    for (int i = 0; i < 6; ++i) { deaf.Run(2.5, i % 2 == 0 ? 51 : 50); Check(deaf.Copy().weapon == (i % 2 == 0 ? 51u : 50u), "in a game that does not show it the copy has the weapon anyway"); }
+    deaf.Run(0.2, 51);
+    Check(!deaf.habits.Shows() && deaf.Copy().weapon == 51, "and after a few times nobody waits for it any more");
+}
+
 int main() {
     Wire();
+    Hands();
     Off();
     Moves();
     Loss();

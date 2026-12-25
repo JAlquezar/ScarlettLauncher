@@ -422,8 +422,7 @@ public:
                     !p.vehicle.IsValid() && !p.vehicleIsShared && !InRegistryUnlocked(p.vehNetId)) {
                     return true;
                 }
-                if (p.weaponHash != 0 && p.weaponHash != 0xA2719263U && p.weaponHash != 0x5595784FU &&
-                    p.weaponHash != p.appliedWeaponHash && p.weaponHash != p.givenWeaponHash) {
+                if (p.hand.WantsToGive(p.weaponHash)) {
                     return true;
                 }
             }
@@ -650,7 +649,7 @@ public:
                         }
                     }
                 }
-                ApplyPeerWeapon(base, pedTaskTypeId, nowMs, peer);
+                if (peer.hold != live::Hold::Body) ApplyPeerWeapon(base, pedTaskTypeId, nowMs, peer);
             }
         }
     }
@@ -1385,52 +1384,9 @@ private:
         }
     }
 
-    static void ApplyPeerWeapon(uintptr_t base, int32_t pedTaskTypeId, ULONGLONG nowMs, RemotePeer& peer) {
-        if (!peer.ped.IsValid()) {
-            return;
-        }
-        constexpr uint32_t kUnarmedHash = 0xA2719263U;
-        if (peer.weaponHash == 0 || peer.weaponHash == kUnarmedHash || peer.weaponHash == 0x5595784FU) {
-            if (peer.appliedWeaponHash != kUnarmedHash &&
-                scarlett::abi::ElapsedMs(nowMs, peer.lastWeaponVerifyMs) >= 150ULL) {
-                peer.lastWeaponVerifyMs = nowMs;
-                if (scarlett::abi::GetCurrentPedWeapon(base, peer.ped) != kUnarmedHash) {
-                    scarlett::abi::SetCurrentPedWeapon(base, peer.ped, kUnarmedHash, true);
-                }
-                peer.givenWeaponHash = kUnarmedHash;
-                peer.appliedWeaponHash = kUnarmedHash;
-            }
-            return;
-        }
-        if (peer.weaponHash == peer.appliedWeaponHash && scarlett::abi::HasPedGotWeapon(base, peer.ped, peer.weaponHash)) {
-            if (scarlett::abi::ElapsedMs(nowMs, peer.lastWeaponVerifyMs) >= 150ULL) {
-                peer.lastWeaponVerifyMs = nowMs;
-                if (scarlett::abi::GetCurrentPedWeapon(base, peer.ped) != peer.weaponHash) {
-                    scarlett::abi::SetCurrentPedWeapon(base, peer.ped, peer.weaponHash, true);
-                }
-            }
-            return;
-        }
-        if (!scarlett::abi::IsWeaponValid(base, peer.weaponHash)) {
-            peer.appliedWeaponHash = peer.weaponHash;
-            return;
-        }
-        if (scarlett::abi::HasPedGotWeapon(base, peer.ped, peer.weaponHash)) {
-            scarlett::abi::SetCurrentPedWeapon(base, peer.ped, peer.weaponHash, true);
-            peer.givenWeaponHash = peer.weaponHash;
-            peer.appliedWeaponHash = peer.weaponHash;
-            peer.lastWeaponVerifyMs = nowMs;
-            return;
-        }
-        if (pedTaskTypeId >= 0 &&
-            (peer.givenWeaponHash != peer.weaponHash ||
-             scarlett::abi::ElapsedMs(nowMs, peer.lastWeaponGiveMs) >= 600ULL)) {
-            uint64_t task = scarlett::abi::GiveWeaponToPedAsync(base, peer.ped, peer.weaponHash, 120, pedTaskTypeId);
-            peer.lastWeaponGiveMs = nowMs;
-            if (task != 0) {
-                peer.givenWeaponHash = peer.weaponHash;
-            }
-        }
+    void ApplyPeerWeapon(uintptr_t base, int32_t pedTaskTypeId, ULONGLONG nowMs, RemotePeer& peer) {
+        const bool hurried = peer.isAiming || peer.isShooting || peer.seat >= 0 || !fullSync_.load(std::memory_order_relaxed);
+        peer.hand.Step(base, nowMs, peer.ped, peer.weaponHash, hurried, pedTaskTypeId, handHabits_, peer.displayName, pendingLogs_);
     }
 
     static bool IsProtagonistModel64(uint64_t m) {
@@ -3563,8 +3519,7 @@ private:
             }
             DetachPedAndReleaseVehicleUnlocked(base, peer, localVehicle, nowMs, true);
             peer.ped = scarlett::abi::NativeHandle{};
-            peer.givenWeaponHash = 0;
-            peer.appliedWeaponHash = 0;
+            peer.hand.Forget();
             peer.stage = SpawnStage::Idle;
             peer.nextRetryMs = nowMs + 1000;
             return;
@@ -3578,8 +3533,7 @@ private:
             peer.deadSinceMs = nowMs;
             peer.lastObservedHp = 0;
             pendingLogs_.push_back("Remote peer downed (authoritative syncedHealth<=0): " + peer.displayName);
-            peer.givenWeaponHash = 0;
-            peer.appliedWeaponHash = 0;
+            peer.hand.Forget();
             return;
         }
 
@@ -3602,8 +3556,7 @@ private:
             if (peer.blipHandle != 0) scarlett::abi::RemoveBlip(base, peer.blipHandle);
             DetachPedAndReleaseVehicleUnlocked(base, peer, localVehicle, nowMs, true);
             scarlett::abi::SafeDeletePed(base, peer.ped);
-            peer.givenWeaponHash = 0;
-            peer.appliedWeaponHash = 0;
+            peer.hand.Forget();
             const uint64_t oldModel = peer.activeModel64;
             peer.activeModel64 = peer.requestedModel64;
             peer.lastModelChangeMs = nowMs;
@@ -3996,6 +3949,7 @@ private:
     EvictDupAmbientFn evictDupAmbientFn_;
     std::atomic<float> adaptiveExtrapMaxSec_{0.14f};
     std::atomic<bool> fullSync_{false};
+    live::HandWeapon::Habits handHabits_;
     std::atomic<bool> catchUp_{true};
     scarlett::abi::Vec3 blastAt_{};   // the last explosion of this game
     ULONGLONG blastMs_ = 0;
