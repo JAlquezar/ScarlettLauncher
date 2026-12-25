@@ -27,6 +27,26 @@ public sealed class ReviewBeforeSessionTests : IDisposable
         Assert.Empty(Directory.GetFiles(_dir, "*.tmp"));
     }
 
+    /// <summary>The plugin deletes the session file when the player picks Disconnect in the menu of the game.</summary>
+    [Fact]
+    public async Task SessionMonitor_NoticesThatThePlayerLeftFromTheGame()
+    {
+        string file = Path.Combine(_dir, "scarlett_session.json");
+        File.WriteAllText(file, "{}");
+        int left = 0;
+        using var monitor = new LiveSessionMonitor { PollInterval = TimeSpan.FromMilliseconds(20) };
+        monitor.LeftFromGame += () => Interlocked.Increment(ref left);
+        monitor.Start("http://127.0.0.1:9", "token", "Test", file);
+        await Task.Delay(300);
+        Assert.Equal(0, left);
+        Assert.True(monitor.IsActive);
+
+        File.Delete(file);
+        for (int i = 0; i < 250 && Volatile.Read(ref left) == 0; i++) await Task.Delay(20);
+        Assert.Equal(1, left);
+        Assert.False(monitor.IsActive);
+    }
+
     [Fact]
     public void LogFile_KeepsEverything_RotatesAndHidesTokens()
     {

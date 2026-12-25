@@ -275,6 +275,7 @@ constexpr uintptr_t kNatGetGroundZAndNormal    = 0x03E85910ULL; // v3, f32*, v3*
 
 // Verified Build 1.0.2.1 Vehicle Customization / Color / Livery / Police Extras RVAs
 constexpr uintptr_t kRvaVehicleResolve         = 0x00D35050ULL; // const NativeHandle* -> CVehicle*
+constexpr uintptr_t kRvaVehicleControls        = 0x04EC2D10ULL; // u32 entityId -> what the driver does with it, or null
 constexpr uintptr_t kRvaGetVehCustomComp       = 0x04E68150ULL; // u32 entityId -> CVehicleCustomization*
 constexpr uintptr_t kNatApplyVehModItem        = 0x04A7E390ULL; // veh, u32 itemHash -> (3 cells, hash 0xF8D9720AB9633C40)
 constexpr uintptr_t kNatRemoveVehModItem       = 0x04A8CF40ULL; // veh, u32 itemHash -> (3 cells, hash 0xBAF45734DD937C4E)
@@ -969,8 +970,21 @@ inline void SetVehicleFullbeam(uintptr_t base, NativeHandle veh, bool on) {
     InvokeNative(base, kNatSetVehicleFullbeam, args, 3, nullptr);
 }
 
+/// The steering and the handbrake of a vehicle are in a store that not all of them have. The natives that use it do not look, and
+/// they break holding a lock of the game: it waits for that lock and closes half a minute later (2026-12-25).
+inline bool HasVehicleControls(uintptr_t base, NativeHandle veh) noexcept {
+    if (!base || !veh.IsValid()) return false;
+    alignas(16) NativeHandle h = veh;
+    __try {
+        const uintptr_t v = reinterpret_cast<uintptr_t(__fastcall*)(const NativeHandle*)>(base + kRvaVehicleResolve)(&h);
+        return v != 0 && reinterpret_cast<uintptr_t(__fastcall*)(uint32_t)>(base + kRvaVehicleControls)(*reinterpret_cast<const uint32_t*>(v + 0x9C)) != 0;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
 inline void SetVehicleHandbrake(uintptr_t base, NativeHandle veh, bool on) {
-    if (!base || !veh.IsValid()) return;
+    if (!HasVehicleControls(base, veh)) return;
     uint64_t args[3] = {veh.lo, veh.hi, on ? 1ULL : 0ULL};
     InvokeNative(base, kNatSetVehicleHandbrake, args, 3, nullptr);
 }
@@ -994,7 +1008,7 @@ inline void SetVehicleSiren(uintptr_t base, NativeHandle veh, bool on) {
 }
 
 inline void SetVehicleSteerBias(uintptr_t base, NativeHandle veh, float bias) {
-    if (!base || !veh.IsValid()) return;
+    if (!HasVehicleControls(base, veh)) return;
     float b = (bias == bias) ? bias : 0.0f;
     if (b < -1.0f) b = -1.0f;
     if (b > 1.0f) b = 1.0f;
@@ -2726,7 +2740,7 @@ inline void SmashVehicleWindow(uintptr_t base, NativeHandle veh, int32_t windowI
 }
 
 inline bool IsVehicleDoorDamaged(uintptr_t base, NativeHandle veh, int32_t doorIdx) {
-    if (!base || !veh.IsValid()) return false;
+    if (!HasVehicleControls(base, veh)) return false;
     uint64_t args[3] = {veh.lo, veh.hi, static_cast<uint64_t>(static_cast<uint32_t>(doorIdx))};
     uint64_t ret[4]{};
     InvokeNative(base, kNatIsVehicleDoorDamaged, args, 3, ret);

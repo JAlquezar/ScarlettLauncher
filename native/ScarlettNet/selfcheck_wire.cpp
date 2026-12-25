@@ -52,6 +52,13 @@ static bool AppearanceVector() {
     return ok && wire::EncodeAppearance(std::string(64, 'x'), 1, std::vector<uint32_t>(40, 1), std::vector<uint64_t>(90, 1)).size() == 1 + 64 + 8 + 1 + 32 * 4 + 1 + 64 * 8;
 }
 
+/// Same tag and content as Goodbye_RemovesThePlayerAtOnce in UdpSessionSecurityTests.cs.
+static bool Goodbye() {
+    const uint8_t bytes[] = {5, 0, 0};
+    const std::vector<Tlv> read = wire::ParseTlvs(bytes, sizeof(bytes));
+    return uint8_t(Tag::Goodbye) == 5 && read.size() == 1 && read[0].tag == 5 && read[0].payload.empty();
+}
+
 int main() {
     std::string detail;
     const bool wire = SelfCheckSnet2Wire(detail);
@@ -62,6 +69,9 @@ int main() {
     std::printf("%s lane: 400 messages in order with 40%% loss both ways\n", lane ? "OK  " : "FAIL");
     const bool look = AppearanceVector();
     std::printf("%s appearance: with and without what the character wears\n", look ? "OK  " : "FAIL");
-    std::printf(wire && crypto && lane && look ? "selfcheck_wire: OK\n" : "selfcheck_wire: FAILED\n");
-    return wire && crypto && lane && look ? 0 : 1;
+    const bool bye = Goodbye();
+    std::printf("%s goodbye: the same message as the server waits for\n", bye ? "OK  " : "FAIL");
+    const bool all = wire && crypto && lane && look && bye;
+    std::printf(all ? "selfcheck_wire: OK\n" : "selfcheck_wire: FAILED\n");
+    return all ? 0 : 1;
 }

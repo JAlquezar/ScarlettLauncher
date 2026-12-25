@@ -27,6 +27,7 @@
 #include "NetWatch.h"
 #include "NuiHost.h"
 #include "PadPoll.h"
+#include "PauseMenu.h"
 #include "PedCatalog.h"
 #include "RemotePeers.h"
 #include "HttpDownload.h"
@@ -3772,6 +3773,59 @@ void DispatchPolledCommands(const std::string& body, const std::wstring& modDir)
     }
 }
 
+std::string g_leftToken;  // the session that the player left on purpose, under g_udpCfgMutex
+
+bool WasLeft(const std::string& token) {
+    std::lock_guard<std::mutex> lk(g_udpCfgMutex);
+    return !g_leftToken.empty() && token == g_leftToken;
+}
+
+/// The server is told, so that the others do not see this player standing there for half a minute. A message can be lost: it goes
+/// three times, and the ones that arrive late belong to a session that is already closed.
+void SayGoodbye(SOCKET udpSock) {
+    std::string relay;
+    {
+        std::lock_guard<std::mutex> lk(g_udpCfgMutex);
+        relay = g_udpCfg.relayAddress;
+    }
+    for (int i = 0; i < 3 && !relay.empty(); ++i) {
+        if (i > 0) Sleep(20);
+        for (const auto& d : g_snet2.SealMessages({scarlett::net::Tlv{uint8_t(scarlett::net::Tag::Goodbye), {}}}))
+            SendRawUdpBytes(udpSock, relay, d.data(), d.size());
+    }
+}
+
+/// Leaves the server and stays in the game.
+void LeaveServer(SOCKET udpSock) {
+    if (!g_sessionActive.load()) {
+        g_nametagOverlay.ShowToast(scarlett::i18n::Tr("You are not on a server.", "No est\xC3\xA1s en ning\xC3\xBAn servidor."), 3000);
+        return;
+    }
+    SayGoodbye(udpSock);
+    {
+        std::lock_guard<std::mutex> lk(g_udpCfgMutex);
+        g_leftToken = g_udpCfg.sessionToken;
+    }
+    g_inGameBrowser.TriggerDisconnectToBrowser();
+    g_snet2.Reset();
+    g_scripts.OnSessionEnd();
+    g_sessionActive.store(false);
+    g_cleanupPeersRequested.store(true);
+    g_nametagOverlay.ShowToast(
+        scarlett::i18n::Tr("You left the server and you are still in your game. To come back, join from the launcher.",
+                           "Has salido del servidor y sigues en tu partida. Para volver, entra desde el launcher."), 7000);
+}
+
+void TakeMenuPick(SOCKET udpSock) {
+    using scarlett::menu::Pick;
+    const Pick pick = scarlett::menu::PauseMenu::TakePick();
+    if (pick == Pick::None) return;
+    LogLine(ResolveModsDirectory(), pick == Pick::Quit ? "pause menu: close the game" : "pause menu: leave the server");
+    if (pick == Pick::Leave) return LeaveServer(udpSock);
+    SayGoodbye(udpSock);
+    TerminateProcess(GetCurrentProcess(), 0);  // the build of a console has no row to close itself, and no function for it
+}
+
 DWORD WINAPI UdpSyncThread(LPVOID) {
     WSADATA wsa{};
     bool wsaReady = (WSAStartup(MAKEWORD(2, 2), &wsa) == 0);
@@ -3787,6 +3841,7 @@ DWORD WINAPI UdpSyncThread(LPVOID) {
     uint64_t lastAppearancePedModel = 0;
     uint64_t lastAppearanceSig = 0;
     while (g_running.load()) {
+        TakeMenuPick(udpSock);
         if (!g_sessionActive.load() || !g_hasUdpCfg.load()) {
             g_netWatch.Reset();
             Sleep(50);
@@ -3798,7 +3853,7 @@ DWORD WINAPI UdpSyncThread(LPVOID) {
             std::lock_guard<std::mutex> lk(g_udpCfgMutex);
             cfg = g_udpCfg;
         }
-        if (cfg.relayAddress.empty()) {
+        if (cfg.relayAddress.empty() || WasLeft(cfg.sessionToken)) {
             Sleep(50);
             continue;
         }
@@ -3912,12 +3967,7 @@ DWORD WINAPI UdpSyncThread(LPVOID) {
             }
             for (std::string msg : outChats) {
                 if (msg == "/disconnect") {
-                    g_inGameBrowser.TriggerDisconnectToBrowser();
-                    g_snet2.Reset();
-                    g_scripts.OnSessionEnd();
-                    g_sessionActive.store(false);
-                    g_cleanupPeersRequested.store(true);
-                    g_nametagOverlay.ShowToast("Disconnected -> Server Browser", 3000);
+                    LeaveServer(udpSock);
                     continue;
                 }
                 if (msg.rfind("/blockvoice ", 0) == 0 && msg.size() > 12) {
@@ -4283,6 +4333,7 @@ DWORD WINAPI WorkerThread(LPVOID) {
                 }
             }
             g_worldKeeper.TakeLines(drained);
+            scarlett::menu::PauseMenu::TakeLines(drained);
             for (std::string& line : g_scriptGame.TakeLines()) drained.push_back(std::move(line));
             for (const std::string& line : drained) {
                 LogLine(modDir, line);
@@ -4302,7 +4353,8 @@ DWORD WINAPI WorkerThread(LPVOID) {
             cfg = lastCfg;
             haveCfg = true;
         }
-        if (haveCfg && (endedToken.empty() || cfg.sessionToken != endedToken)) {
+        scarlett::menu::PauseMenu::Say(haveCfg && g_sessionActive.load() && !WasLeft(cfg.sessionToken), scarlett::i18n::IsEs());
+        if (haveCfg && (endedToken.empty() || cfg.sessionToken != endedToken) && !WasLeft(cfg.sessionToken)) {
             {
                 std::lock_guard<std::mutex> lk(g_udpCfgMutex);
                 g_udpCfg = cfg;
@@ -4323,6 +4375,13 @@ DWORD WINAPI WorkerThread(LPVOID) {
             if (liveMenus != liveMenusLogged) {
                 liveMenusLogged = liveMenus;
                 LogLine(modDir, liveMenus ? "live menus: ON (the menu opens, the world goes on)" : "live menus: OFF");
+                // Its rows come with the menu that can be opened on a server, and then they stay until the game closes.
+                static bool s_rowsTried = false;
+                if (liveMenus && !s_rowsTried) {
+                    s_rowsTried = true;
+                    LogLine(modDir, scarlett::menu::PauseMenu::Install(g_gameBase.load()) ? "pause menu: ready to add our rows"
+                                                                                        : "pause menu: not in this build, it stays as the game has it");
+                }
             }
             if (scarlett::input::ConsumeBlockedPauseNotify()) {
                 g_nametagOverlay.ShowToast(

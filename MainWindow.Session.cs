@@ -44,6 +44,12 @@ public partial class MainWindow
             MessageBox.Show(this, msg, "Scarlett Launcher", MessageBoxButton.OK, MessageBoxImage.Warning);
         });
 
+        _sessionMonitor.LeftFromGame += () => Dispatcher.BeginInvoke(() =>
+        {
+            AppendLog("[scarlett-net] left the server from the menu of the game");
+            EndActiveSession();
+        });
+
         _sessionMonitor.ConnectionLost += server => Dispatcher.BeginInvoke(() =>
         {
             TxtActiveSessionNotice.Text = I18n.F("str.session.reconnecting_fmt", server);
@@ -93,6 +99,7 @@ public partial class MainWindow
             _activeSessionTemplateSource = "local";
         }
 
+        string? sessionFile = null;
         if (LarpInstaller.IsInstalled(ActiveRunner, _config))
         {
             if (!TryDeployPlugin(out pluginStatus)) { _activeSessionAddress = before; return; }
@@ -130,11 +137,12 @@ public partial class MainWindow
             if (res.SessionKeySeed is { } sessionSeed)
                 ScarlettNetBridge.WriteSessionKey(ActiveRunner, _config, sessionSeed);
             ScarlettNetBridge.WriteSessionFile(ActiveRunner, _config, _activeSessionFile);
-            AppendLog($"[scarlett-net] session -> {ScarlettNetBridge.SessionFilePath(ActiveRunner, _config)} ({pluginStatus}, lang={I18n.CurrentCode})");
+            sessionFile = ScarlettNetBridge.SessionFilePath(ActiveRunner, _config);
+            AppendLog($"[scarlett-net] session -> {sessionFile} ({pluginStatus}, lang={I18n.CurrentCode})");
         }
 
         if (!string.IsNullOrWhiteSpace(res.SessionToken))
-            _sessionMonitor.Start(address, res.SessionToken, res.ServerName);
+            _sessionMonitor.Start(address, res.SessionToken, res.ServerName, sessionFile);
 
         BorderActiveSession.Visibility = Visibility.Visible;
         TxtActiveSessionTitle.Text = $"{I18n.F("str.session.active_fmt", res.ServerName)} · {pluginStatus}";
@@ -297,7 +305,9 @@ public partial class MainWindow
         }
     }
 
-    private void OnDisconnectActiveSession(object sender, RoutedEventArgs e)
+    private void OnDisconnectActiveSession(object sender, RoutedEventArgs e) => EndActiveSession();
+
+    private void EndActiveSession()
     {
         _sessionMonitor.Stop();
         _activeSessionFile = null;

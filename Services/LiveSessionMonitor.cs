@@ -1,3 +1,4 @@
+using System.IO;
 using System.Net.Http;
 using System.Text.Json;
 
@@ -15,6 +16,7 @@ public sealed class LiveSessionMonitor : IDisposable
     private int _failureStreak;
     private bool _offlineNoticeRaised;
 
+    public TimeSpan PollInterval { get; init; } = TimeSpan.FromSeconds(2);
     public bool IsActive { get; private set; }
     public string ServerName { get; private set; } = "";
     public string ServerUrl { get; private set; } = "";
@@ -25,8 +27,11 @@ public sealed class LiveSessionMonitor : IDisposable
     public event Action<string>? Kicked;
     public event Action<string>? ConnectionLost;
     public event Action<string>? Reconnected;
+    /// <summary>The player left from the menu of the game: the plugin deletes the session file.</summary>
+    public event Action? LeftFromGame;
 
-    public void Start(string serverAddress, string sessionToken, string serverName)
+    /// <param name="sessionFile">The file that the plugin reads, or null when none was written.</param>
+    public void Start(string serverAddress, string sessionToken, string serverName, string? sessionFile = null)
     {
         Stop();
         string baseUrl = ScarlettServerClient.NormalizeBaseUrl(serverAddress);
@@ -41,7 +46,7 @@ public sealed class LiveSessionMonitor : IDisposable
         IsActive = true;
 
         _cts = new CancellationTokenSource();
-        _ = PollLoopAsync(_cts.Token);
+        _ = PollLoopAsync(sessionFile, _cts.Token);
     }
 
     public void Stop()
@@ -56,13 +61,21 @@ public sealed class LiveSessionMonitor : IDisposable
         }
     }
 
-    private async Task PollLoopAsync(CancellationToken ct)
+    private async Task PollLoopAsync(string? sessionFile, CancellationToken ct)
     {
+        int missing = 0;
         while (!ct.IsCancellationRequested)
         {
             try
             {
-                await Task.Delay(TimeSpan.FromSeconds(2), ct);
+                await Task.Delay(PollInterval, ct);
+                missing = sessionFile is null || File.Exists(sessionFile) ? 0 : missing + 1;
+                if (missing >= 2)
+                {
+                    Stop();
+                    LeftFromGame?.Invoke();
+                    return;
+                }
                 string url = $"{ServerUrl}/api/commands/poll?token={Uri.EscapeDataString(SessionToken)}&consumer=launcher";
                 using HttpResponseMessage res = await Http.GetAsync(url, ct);
                 string body = await res.Content.ReadAsStringAsync(ct);

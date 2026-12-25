@@ -42,6 +42,7 @@ enum class Tag : uint8_t {
     Pong = 0x02,
     ReliableFrame = 0x03,
     ReliableAck = 0x04,
+    Goodbye = 0x05,  // the player leaves now: the server does not have to wait until it misses them
     NodeMovement = 0x10,
     NodeVehicleDamage = 0x11,
     NodeAppearance = 0x12,
