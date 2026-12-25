@@ -241,10 +241,11 @@ private:
             return;
         }
         // A single shot between two messages is also seen.
-        const bool firing = ((a.flags & kNpcFiring) != 0 || c.shots > 0) && game::IsWeaponAGun(base, a.weapon);
+        const bool firing = ((a.flags & kNpcFiring) != 0 || c.shots > 0) && !game::IsWeaponThrowable(base, a.weapon);
         c.shots = 0;
         if (seated) { c.gun.Step(base, n.ped, firing, x, y, z, now); return; }
         c.gun.Forget();
+        if (!game::IsWeaponAGun(base, a.weapon)) return;  // the orders to aim are only for guns
         const double speed = std::hypot(n.vx, n.vy);
         if (c.reload) { c.reload = false; if (speed < 0.4) { game::TaskReloadWeapon(base, n.ped); c.reloadMs = now; } }
         if (c.reloadMs != 0) {

@@ -3644,12 +3644,12 @@ private:
         auto isFirearm = [](uint32_t w) {
             return w != 0 && w != 0xA2719263U && w != 0x5595784FU;
         };
-        const bool armed = isFirearm(peer.weaponHash) &&
+        // Whoever holds a bat says that it aims too, and the order to aim is only for guns. A launcher is not one for the game
+        // either: the copy of whoever fires a rocket must not fire another one.
+        const bool armed = isFirearm(peer.weaponHash) && scarlett::game::IsWeaponAGun(base, peer.weaponHash) &&
                            scarlett::abi::HasPedGotWeapon(base, peer.ped, peer.weaponHash);
         const bool wantAim = armed && peer.isAiming;
-        // The copy of whoever fires a rocket does not fire another one: what explodes is told by its player.
-        const bool wantShoot = armed && (peer.isShooting || (peer.shotSeenMs != 0 && scarlett::abi::ElapsedMs(nowMs, peer.shotSeenMs) < 120ULL)) &&
-                               (!fullSync || scarlett::game::IsWeaponAGun(base, peer.weaponHash));
+        const bool wantShoot = armed && (peer.isShooting || (peer.shotSeenMs != 0 && scarlett::abi::ElapsedMs(nowMs, peer.shotSeenMs) < 120ULL));
         if (wantAim || wantShoot) {
             peer.lastAimActiveMs = nowMs;
         }
