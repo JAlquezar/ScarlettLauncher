@@ -2,6 +2,7 @@
 // The state of a vehicle that the poses and the damage do not carry: doors, indicators, dirt, roof, siren sound, fire, wreck.
 #pragma once
 
+#include "CarLights.h"
 #include "LiveBody.h"
 
 #include <map>
@@ -87,7 +88,7 @@ private:
         if (!c.applied) return;
         c.applied = false;
         if ((c.shown.flags & kCarSirenAudio) == 0) game::SetSirenMuted(base, c.vehicle, false);
-        if ((c.shown.flags & (kCarLights | kCarHighBeam)) != 0) { abi::SetVehicleLights(base, c.vehicle, 0); abi::SetVehicleFullbeam(base, c.vehicle, false); }
+        if ((c.shown.flags & (kCarLights | kCarHighBeam)) != 0) FreeLights(base, c.vehicle);
     }
 
     static uint8_t Share(float v, float whole) { return static_cast<uint8_t>((std::max)(0.0f, (std::min)(255.0f, v / whole * 255.0f + 0.5f))); }
@@ -96,10 +97,11 @@ private:
         VehicleAct a;
         if (abi::IsEntityDead(base, h)) a.flags |= kCarWreck;
         if (game::IsEntityOnFire(base, h)) a.flags |= kCarFire;
-        if (game::VehicleMark(base, h, game::kMarkLeft)) a.flags |= kCarLeft;
-        if (game::VehicleMark(base, h, game::kMarkRight)) a.flags |= kCarRight;
+        const bool both = game::VehicleMark(base, h, game::kMarkHazard);
+        if (both || game::VehicleMark(base, h, game::kMarkLeft)) a.flags |= kCarLeft;
+        if (both || game::VehicleMark(base, h, game::kMarkRight)) a.flags |= kCarRight;
         if (!driven && game::VehicleMark(base, h, game::kMarkHighBeam)) a.flags |= kCarHighBeam;
-        if (!driven && night && abi::GetIsVehicleEngineRunning(base, h)) a.flags |= kCarLights;
+        if (!driven && (game::VehicleMark(base, h, game::kMarkLow) || (night && abi::GetIsVehicleEngineRunning(base, h)))) a.flags |= kCarLights;
         if (abi::IsVehicleSirenOn(base, h) && game::IsSirenAudioOn(base, h)) a.flags |= kCarSirenAudio;
         if (game::IsVehicleAlarmActivated(base, h)) a.flags |= kCarAlarm;
         const int32_t roof = game::GetRoofState(base, h);
@@ -137,8 +139,9 @@ private:
         // The game lowers the lights of a car without a driver of its own, so they are given again now and then.
         if (((changed & (kCarLights | kCarHighBeam)) != 0 && !(first && !on(kCarLights | kCarHighBeam))) || (on(kCarLights | kCarHighBeam) && now - c.lightsMs > 2000)) {
             c.lightsMs = now;
-            abi::SetVehicleLights(base, h, on(kCarLights) || on(kCarHighBeam) ? 2 : 0);
-            abi::SetVehicleFullbeam(base, h, on(kCarHighBeam));
+            ShowLights(base, h, on(kCarLights), on(kCarHighBeam));
+        } else if (on(kCarHighBeam) && !game::VehicleMark(base, h, game::kMarkHighBeam)) {
+            abi::SetVehicleFullbeam(base, h, true);  // the game chooses again about once a second
         }
         if ((changed & kCarSirenAudio) != 0) game::SetSirenMuted(base, h, !on(kCarSirenAudio));
         if ((changed & kCarAlarm) != 0 && !(first && !on(kCarAlarm))) {

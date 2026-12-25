@@ -310,7 +310,7 @@ ULONGLONG g_prevVehSampleMs = 0;
 float g_prevVehHeading = 0.0f;
 float g_prevVehFwdSpeed = 0.0f;
 float g_smoothLocalSteer = 0.0f;
-int32_t g_localLightMode = 0;  // 0=auto, 1=on, 2=highbeam
+scarlett::live::OwnLights g_ownLights;
 bool g_prevHKeyDown = false;
 std::atomic<int32_t> g_currentWorldHour{12};
 std::atomic<float> g_targetTrafficDensity{1.0f};
@@ -2093,9 +2093,7 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
                     inBrake,
                     inHandbrake,
                     toggleLights);
-                if (toggleLights) {
-                    g_localLightMode = (g_localLightMode + 1) % 3;
-                }
+                g_ownLights.Step(base, now, veh, toggleLights, engineOn, tickLogs);
 
                 float dt = 0.05f;
                 float yawRate = 0.0f;
@@ -2128,13 +2126,10 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
                 if (inHandbrake) {
                     localVehFlags |= scarlett::peers::kVehFlagHandbrake;
                 }
-                int32_t worldHour = g_currentWorldHour.load();
-                bool wantLights = (g_localLightMode == 1 || g_localLightMode == 2) ||
-                                  (g_localLightMode == 0 && engineOn && (worldHour >= 19 || worldHour < 6));
-                if (wantLights) {
+                if (g_ownLights.Low() || g_ownLights.High()) {
                     localVehFlags |= scarlett::peers::kVehFlagHeadlights;
                 }
-                if (g_localLightMode == 2) {
+                if (g_ownLights.High()) {
                     localVehFlags |= scarlett::peers::kVehFlagHighbeams;
                 }
                 if (sirenOn) {
@@ -2176,6 +2171,7 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
         g_lastLocalRawSeat = scarlett::abi::kNativeNoSeat;
         g_prevVehSampleMs = 0;
         g_smoothLocalSteer = 0.0f;
+        g_ownLights.Step(base, now, scarlett::abi::NativeHandle{}, false, false, tickLogs);
     }
     uint32_t localWeapon = scarlett::abi::GetCurrentPedWeapon(base, ped);
     bool localShooting = scarlett::abi::IsPedShooting(base, ped);

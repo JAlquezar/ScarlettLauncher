@@ -983,6 +983,10 @@ private:
             carried_ += wasCarried ? 0u : 1u;
             Trace(wasCarried ? "carry-end" : "carry", c.netId, "");
         }
+        if ((result == Moved::Snapped || result == Moved::Ignores) && c.origin == Origin::Ambient && (b.appliedFlags & scarlett::peers::kVehFlagEngineOn) != 0) {
+            if (b.jumpedMs != 0 && f.now - b.jumpedMs < 10000ULL) { b.engineRestMs = f.now + 20000ULL; b.jumpedMs = 0; Trace("engine-rest", c.netId, ""); }
+            else b.jumpedMs = f.now;
+        }
         if (result == Moved::Snapped) {
             ++snaps_;
             if (abi::ElapsedMs(f.now, b.lastSnapLogMs) >= 1000ULL) {

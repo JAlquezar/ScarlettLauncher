@@ -941,8 +941,48 @@ static void Hands() {
     Check(!deaf.habits.Shows() && deaf.Copy().weapon == 51, "and after a few times nobody waits for it any more");
 }
 
+/// The lights of the vehicle that this player drives.
+static void Lamps() {
+    abi::World world(11);
+    const uint64_t car = world.Add(true, abi::kFakeCars[0], 0, 0, 0), next = world.Add(true, abi::kFakeCars[1], 9, 0, 0);
+    abi::Ent& c = *world.Get(car);
+    c.engineOn = true;
+    OwnLights lights;
+    std::vector<std::string> log;
+    uint64_t now = 1000;
+    const auto run = [&](uint64_t in, bool pressed) { for (int i = 0; i < 25; ++i) { now += 16; world.Step(0.016); lights.Step(reinterpret_cast<uintptr_t>(&world), now, H(in), pressed && i == 0, true, log); } };
+    run(car, false);
+    Check(!lights.Low() && c.lights == 0 && world.Count("SetVehicleLightSwitch", car) == 0, "nobody touches the lights until the key is used");
+    run(car, true);
+    Check(lights.Low() && !lights.High() && c.lights == 2, "the key lights them");
+    run(car, true);
+    Check(lights.High(), "again: the long ones");
+    c.marks.clear();
+    run(car, false);
+    Check(lights.High(), "and they stay, although the game chooses the short ones");
+    run(car, true);
+    Check(!lights.Low() && !lights.High() && c.lights == 1, "and again: dark");
+    run(next, false);
+    Check(c.lights == 0, "in another car the first one goes back to its usual life");
+    abi::Ent& n = *world.Get(next);
+    now += 16;
+    lights.Step(reinterpret_cast<uintptr_t>(&world), now, H(next), true, true, log);
+    n.marks.insert(game::kMarkLow);  // the game answered to the key by itself
+    const int before = world.Count("SetVehicleLightSwitch", next);
+    run(next, false);
+    Check(lights.Low() && world.Count("SetVehicleLightSwitch", next) == before, "when the game answers to the key, nothing else is done");
+
+    // A copy whose owner has them out was lit by this game: 0 did nothing.
+    n.marks.clear();
+    n.engineOn = true;
+    n.lights = 2;
+    ShowLights(reinterpret_cast<uintptr_t>(&world), H(next), false, false);
+    Check(n.lights == 1, "the lights of a copy go out when those of its owner do");
+}
+
 int main() {
     Wire();
+    Lamps();
     Hands();
     Off();
     Moves();

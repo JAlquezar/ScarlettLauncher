@@ -11,6 +11,7 @@
 #include "RemotePeerTypes.h"
 #endif
 #include "CarHealth.h"
+#include "CarLights.h"
 #include "GameCalls.h"
 #include "SyncTraceLog.h"
 
@@ -77,6 +78,8 @@ struct Body {
     ULONGLONG gaitMs = 0, seatMs = 0, dressMs = 0;
     ULONGLONG busyUntilMs = 0;    // it is fighting, and somebody else gives it orders
     ULONGLONG lightsUntilMs = 0;  // somebody else gives its lights
+    ULONGLONG engineRestMs = 0;   // until then it goes without engine
+    ULONGLONG jumpedMs = 0;       // when it was last put in its place with the engine on
     float gaitX = 0, gaitY = 0;
 };
 
@@ -139,14 +142,17 @@ inline uint8_t ReadBurstTyres(uintptr_t base, NativeHandle veh) {
 inline void ApplyVehicleState(uintptr_t base, Body& b, uint32_t flags, float steer, bool ambient, ULONGLONG now) {
     using namespace scarlett::peers;
     // With the engine on, the physics of a car with an NPC at the wheel fights the speed that arrives.
-    if (ambient) flags &= ~kVehFlagEngineOn;
+    // But without it the car has no lights, so in the dark it is on, unless this copy does not follow with it.
+    if (ambient) {
+        const bool lit = (flags & (kVehFlagHeadlights | kVehFlagHighbeams)) != 0 || now < b.lightsUntilMs;
+        flags = lit && now >= b.engineRestMs ? flags | kVehFlagEngineOn : flags & ~kVehFlagEngineOn;
+    }
     const bool all = !b.stateApplied || abi::ElapsedMs(now, b.stateMs) >= 2000ULL;
     uint32_t changed = all ? ~0u : (flags ^ b.appliedFlags);
     if (now < b.lightsUntilMs) changed &= ~static_cast<uint32_t>(kVehFlagHeadlights | kVehFlagHighbeams);
     if (changed != 0) {
         if (changed & kVehFlagEngineOn) abi::SetVehicleEngineOn(base, b.handle, (flags & kVehFlagEngineOn) != 0, true, false);
-        if (changed & kVehFlagHeadlights) abi::SetVehicleLights(base, b.handle, (flags & kVehFlagHeadlights) != 0 ? 2 : 0);
-        if (changed & kVehFlagHighbeams) abi::SetVehicleFullbeam(base, b.handle, (flags & kVehFlagHighbeams) != 0);
+        if (changed & (kVehFlagHeadlights | kVehFlagHighbeams)) live::ShowLights(base, b.handle, (flags & kVehFlagHeadlights) != 0, (flags & kVehFlagHighbeams) != 0);
         if (changed & kVehFlagHandbrake) abi::SetVehicleHandbrake(base, b.handle, (flags & kVehFlagHandbrake) != 0);
         if (changed & kVehFlagSiren) {
             abi::SetVehicleSiren(base, b.handle, (flags & kVehFlagSiren) != 0);

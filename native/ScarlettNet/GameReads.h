@@ -17,7 +17,8 @@ struct Melee {
     bool plays = false;            // its animation is running: before that the game only looks for it
 };
 
-constexpr uint32_t kMarkLeft = 0xE91D4563u, kMarkRight = 0xF9C8D7FCu, kMarkHighBeam = 0xE3A0BAC9u;
+constexpr uint32_t kMarkLeft = 0xE91D4563u, kMarkRight = 0xF9C8D7FCu, kMarkHighBeam = 0xE3A0BAC9u, kMarkLow = 0xC6A2C4F2u,
+                   kMarkHazard = 0x45497C0Du, kMarkInDark = 0x3EDD8F5Cu;  // the last one: the engine is on and it is not day
 
 #ifdef SCARLETT_FAKE_GAME
 
@@ -31,7 +32,7 @@ inline int ObjectsNear(uintptr_t base, const abi::Vec3& c, float radius, bool on
     return n;
 }
 inline int ObjectsAround(uintptr_t base, const abi::Vec3& c, float radius, ObjectSeen* out, int max) { return ObjectsNear(base, c, radius, false, out, max); }
-inline bool VehicleMark(uintptr_t base, abi::NativeHandle veh, uint32_t mark) { const abi::Ent* e = abi::E(base, veh); return e && e->marks.count(mark) != 0; }
+inline bool VehicleMark(uintptr_t base, abi::NativeHandle veh, uint32_t mark) { const abi::Ent* e = abi::E(base, veh); return e && (e->marks.count(mark) != 0 || (mark == kMarkLow && e->lights == 2 && e->engineOn)); }
 inline Melee MeleeNow(uintptr_t base, abi::NativeHandle ped) {
     const abi::Ent* e = abi::E(base, ped);
     return e ? Melee{e->blow, e->blow != 0 ? e->blowSet : 0u, e->blowTaken, e->blow != 0} : Melee{};

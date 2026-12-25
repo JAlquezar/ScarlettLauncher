@@ -1672,7 +1672,7 @@ private:
             bool wantEngine = peer.hasVehDynamics ? ((peer.vehFlags & kVehFlagEngineOn) != 0) : true;
             bool wantBrake = peer.hasVehDynamics && ((peer.vehFlags & kVehFlagBrake) != 0);
             bool wantHandbrake = peer.hasVehDynamics && ((peer.vehFlags & kVehFlagHandbrake) != 0);
-            int32_t wantLightMode = (peer.hasVehDynamics && (peer.vehFlags & kVehFlagHeadlights) != 0) ? 2 : 0;
+            int32_t wantLightMode = (peer.hasVehDynamics && (peer.vehFlags & kVehFlagHeadlights) != 0) ? live::kLightsOn : live::kLightsOff;
             bool wantHighbeams = peer.hasVehDynamics && ((peer.vehFlags & kVehFlagHighbeams) != 0);
             bool wantSiren = peer.hasVehDynamics && ((peer.vehFlags & kVehFlagSiren) != 0);
 
@@ -1681,12 +1681,9 @@ private:
                 scarlett::abi::SetVehicleEngineOn(base, peer.vehicle, wantEngine, true, false);
                 peer.appliedEngineOn = wantEngine;
             }
-            if (statePeriodic || peer.appliedLightMode != wantLightMode) {
-                scarlett::abi::SetVehicleLights(base, peer.vehicle, wantLightMode);
+            if (statePeriodic || peer.appliedLightMode != wantLightMode || peer.appliedHighbeams != wantHighbeams) {
+                live::ShowLights(base, peer.vehicle, wantLightMode == live::kLightsOn, wantHighbeams);
                 peer.appliedLightMode = wantLightMode;
-            }
-            if (statePeriodic || peer.appliedHighbeams != wantHighbeams) {
-                scarlett::abi::SetVehicleFullbeam(base, peer.vehicle, wantHighbeams);
                 peer.appliedHighbeams = wantHighbeams;
             }
             if (statePeriodic || peer.appliedSiren != wantSiren) {

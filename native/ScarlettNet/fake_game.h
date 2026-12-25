@@ -197,6 +197,7 @@ public:
         else if (n == "RaiseRoof") e->says["GetRoofState"] = 0;
         else if (n == "StartEntityFire") e->says["IsEntityOnFire"] = 1;
         else if (n == "StopEntityFire") e->says["IsEntityOnFire"] = 0;
+        else if (n == "SetVehicleLightSwitch") e->lights = static_cast<int>(c[2]);
         else if (n == "SetSirenMuted") e->says["IsSirenAudioOn"] = c[2] != 0 ? 0 : 1;
         else if (n == "SetVehicleDoorShut") e->door[c[2] % 6] = 0;
         else if (n == "RemoveVehicleWindow") e->windows = static_cast<uint16_t>(e->windows | 1u << c[2]);
@@ -494,7 +495,7 @@ inline void SetVehicleForwardSpeed(uintptr_t, NativeHandle, float, bool = false)
 inline void SetVehicleBrakeLights(uintptr_t, NativeHandle, bool) {}
 inline void SetVehicleFullbeam(uintptr_t b, NativeHandle h, bool v) { if (Ent* e = E(b, h)) { if (v) e->marks.insert(0xE3A0BAC9u); else e->marks.erase(0xE3A0BAC9u); } }
 inline void SetVehicleHandbrake(uintptr_t, NativeHandle, bool) {}
-inline void SetVehicleLights(uintptr_t b, NativeHandle h, int32_t mode) { if (Ent* e = E(b, h)) { e->lights = mode; W(b).Note("Lights", h.lo, {static_cast<uint64_t>(mode)}); } }
+inline void SetVehicleLights(uintptr_t b, NativeHandle h, int32_t mode) { if (Ent* e = E(b, h)) { if (mode == 1 || mode == 2) e->lights = mode; W(b).Note("Lights", h.lo, {static_cast<uint64_t>(mode)}); } }
 inline void SetVehicleSteerBias(uintptr_t, NativeHandle, float) {}
 inline void SetBlockingOfNonTemporaryEvents(uintptr_t, NativeHandle, bool) {}
 inline void SetPedFleeAttributes(uintptr_t, NativeHandle, int32_t, bool) {}
