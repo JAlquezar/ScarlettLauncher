@@ -1,50 +1,39 @@
-# Scarlett Launcher v2.5.33
+# Scarlett Launcher v2.5.34
 
-Incluye ScarlettNet v2.35.2. Es la v2.5.32 con un texto corregido: en español, el juego decía que el plugin era el de la versión anterior.
+Incluye ScarlettNet v2.36.0. Corrige lo que salió en la tercera partida entre dos. Usa la misma versión en todos los PCs, con el servidor v2.5.29.
 
-Todo lo que sigue llegó con la v2.5.32, una revisión general antes de la siguiente partida, sin sistemas nuevos. Usa la misma versión en todos los PCs, con el servidor v2.5.28.
+## Nuevo
 
-## Corregido en el juego
+- **"Desconectarse" y "Salir del juego" en el menú de pausa**, debajo de Ajustes, con una pantalla de confirmación. "Desconectarse" solo sale si estás en un servidor. Se ven con la sincronización total encendida (`/fullsync on`).
+- Al salir, el servidor lo sabe al momento y los demás dejan de verte enseguida.
 
-- **El cuerpo de un jugador caído** desaparecía a los 12 segundos y volvía a caer, una y otra vez. Ahora se queda hasta que se levanta o se va.
-- **Un coche podía desaparecer mientras te subías a él**, si en ese momento dejaba de ser de este PC.
-- **Golpes y disparos a un coche de otro** que se perdían si llegaban a la vez que las noticias de su dueño.
-- **Al salir de un servidor** los otros jugadores y sus coches se quedaban en el mundo, y con el chat o la tienda abiertos podías quedarte sin controles.
-- **Cargas largas:** se podían perder avisos de quién aparece o se va.
-- **Tras un corte de más de medio minuto** una copia podía quedarse quieta hasta un minuto más.
-- **Peatones** que habían bajado de un coche y cambiaban de PC se quedaban parados.
-- El reloj parado por el servidor ahora vuelve a andar.
+## Corregido
 
-## Corregido en el launcher
-
-- **El plugin se actualiza también al pulsar Jugar.** Antes solo al unirte a un servidor: con el juego ya abierto te quedabas con el anterior, sin un aviso claro. Ahora lo dice y no te mete con una versión distinta.
-- **El registro completo se guarda en disco.** Antes se borraba cada vez que arrancaba el juego, y en partidas largas se perdía el principio.
-- **Restaurar tu identidad** desde una copia creaba una identidad nueva. Ahora recupera la tuya, también si la restauraste con una versión anterior y el archivo sigue ahí.
-- **Los ajustes** se guardan sin poder quedar a medias, con una copia del último bueno.
-- Leer las normas o escribir la contraseña ya no agota el tiempo para conectar.
-
-## Rendimiento
-
-- Sin mando conectado, el plugin lo buscaba 30 veces por segundo. Ahora, cada 3 segundos.
-- El launcher repinta su registro por grupos de líneas y solo si se está viendo.
-- El diagnóstico de tirones cuenta ahora todo el tiempo del plugin, no solo las partes principales.
+- **Un cierre del juego** al leer la dirección de un vehículo que no la tiene.
+- **Correr:** la copia arrancaba andando y volvía a empezar una y otra vez. Ahora corre desde el principio.
+- **Salto:** sube lo mismo que su jugador, y el salto corriendo se hace corriendo.
+- **Armas:** se ve cómo se sacan y se guardan. Al apuntar, la copia recibía por error la orden de huir de ese punto; por eso no apuntaba bien ni disparaba parada.
+- **Peleas:** la copia guarda el arma antes de pegar, y repite el golpe si no ha salido.
+- **Luces de los coches:** las del tráfico las ve todo el mundo, con cortas, largas e intermitentes de verdad. La tecla de las luces vuelve a funcionar aunque el juego no responda.
+- **Tráfico:** caben muchos más coches de los demás en una calle llena. Un coche que se rompía solo una y otra vez queda protegido.
+- **Peatones que huyen:** corren por el mismo sitio en todos los PCs.
 
 ## English
 
-The same as v2.5.32 with one text fixed, and everything from its general review. Use the same version on every PC, with server v2.5.28. Tested with simulated clients, not yet in a real session.
+Fixes from the third session between two players, and two new entries in the pause menu. Use the same version on every PC, with server v2.5.29. Tested with simulated clients, not yet in a real session.
 
-- Fixed: in Spanish, the game showed the previous version of the plugin.
-- Fixed: the body of a downed player disappeared and fell again every few seconds.
-- Fixed: a car could disappear while you were getting into it.
-- Fixed: leaving a server could leave other players in the world, or you without controls.
-- Fixed: the plugin is also updated when you press Play, not only when you join a server.
-- Fixed: restoring your identity from a backup created a new one.
+- New: "Disconnect" and "Quit game" in the pause menu, under Settings, when full synchronization is on.
+- Fixed: a crash when reading the steering of a vehicle that has none.
+- Fixed: other players run, jump, aim, shoot and draw their weapons much closer to what they really do.
+- Fixed: car lights are seen by everybody, and the lights key works again.
+- Fixed: many more cars of the traffic are shared on a busy street.
+- Fixed: pedestrians that run away take the same way on every PC.
 
 ## Estado
 
 | Comprobación | Resultado |
 |---|---|
 | Compilado | Sí |
-| Tests automáticos | Sí, 57 de 57, y las comprobaciones nativas |
+| Tests automáticos | Sí, 58 de 58, y las comprobaciones nativas |
 | Cliente real y servidor real, sin el juego | Sí, con clientes simulados, pérdida y retardo |
 | Estos cambios en partida | Pendiente |
