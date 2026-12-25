@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Written by tools/natives/natives.py. Do not edit: change plugin.txt and run it again.
-// Table b55329b341a5d0293d13a3c9afcdf6e3dc0d9f08461fa18a238cf717e1994c1d
+// Table eddf8ad6fa3d21b317b71d86ba092b11430ea496c8e5e1af8dfdca69d11619ce
 #pragma once
 
 namespace scarlett::game {
@@ -108,9 +108,20 @@ enum class Fn : uint16_t {
     GetInteriorAtCoords,
     IsValidInterior,
     IsInteriorReady,
+    SetPedMaxMoveBlendRatio,
+    ForcePedUpdate,
+    HidePedWeapons,
+    SetPedCrouch,
+    GiveParachute,
+    TakeParachute,
+    TaskFlinch,
+    SetPedInjuredWalk,
+    SetPedEndlessAmmo,
+    SetVehicleLightSwitch,
+    TaskFleeCoord,
 };
 
-/// 102 functions. Build 1.0.2.1.
+/// 113 functions. Build 1.0.2.1.
 inline constexpr Row kRows[] = {
     {"IsPedJumping", 0xFF5F4068312543A6ull, 0x04BD0EA0u, 105},  // e -> b
     {"IsPedClimbing", 0xB74019DCAC1734B0ull, 0x04BCFF40u, 105},  // e -> b
@@ -214,6 +225,17 @@ inline constexpr Row kRows[] = {
     {"GetInteriorAtCoords", 0xA3B96F8F322C9361ull, 0x03E85D40u, 79},  // v -> i
     {"IsValidInterior", 0xA6086093FE83E4CEull, 0x03E8C660u, 69},  // i -> b
     {"IsInteriorReady", 0x2BA240376BEA9F2Dull, 0x03E8BDF0u, 69},  // i -> b
+    {"SetPedMaxMoveBlendRatio", 0xBD882D146BFE0D2Dull, 0x04BD9930u, 116},  // e f -> 0
+    {"ForcePedUpdate", 0xEDB7D5E5DDF7BC7Full, 0x04BC9FF0u, 114},  // e b b -> 0
+    {"HidePedWeapons", 0x21C39C1303337791ull, 0x04A885A0u, 77},  // e x b -> 0
+    {"SetPedCrouch", 0xD1E1C64DF6DEA04Full, 0x04BDA0C0u, 111},  // e i b -> 0
+    {"GiveParachute", 0xECDECAA4EBA97F19ull, 0x04BCEB40u, 111},  // e b i -> 0
+    {"TakeParachute", 0x85733301156C236Full, 0x04BD4190u, 114},  // e b b -> 0
+    {"TaskFlinch", 0xD4EBCC4AF61C873Aull, 0x04BDC610u, 89},  // e v f -> 0
+    {"SetPedInjuredWalk", 0xA7167B7E74C34F7Eull, 0x04BC9C30u, 124},  // e b f -> 0
+    {"SetPedEndlessAmmo", 0xB97496400434A90Cull, 0x04A90BD0u, 77},  // e b -> 0
+    {"SetVehicleLightSwitch", 0x4F5D183C846CFE99ull, 0x04A8FB40u, 81},  // e i i i -> 0
+    {"TaskFleeCoord", 0x40B49B1BA7BD7DB7ull, 0x044C5010u, 92},  // e v i m -> 0
 };
 
 inline bool IsPedJumping(uintptr_t base, abi::NativeHandle p1) { Args a; a.E(p1); return Ask(base, Fn::IsPedJumping, a).B(); }
@@ -318,5 +340,16 @@ inline void DeleteObject(uintptr_t base, const void* p1) { Args a; a.P(p1); Ask(
 inline int32_t GetInteriorAtCoords(uintptr_t base, const abi::Vec3& p1) { Args a; a.V(p1); return Ask(base, Fn::GetInteriorAtCoords, a).I(); }
 inline bool IsValidInterior(uintptr_t base, int32_t p1) { Args a; a.I(p1); return Ask(base, Fn::IsValidInterior, a).B(); }
 inline bool IsInteriorReady(uintptr_t base, int32_t p1) { Args a; a.I(p1); return Ask(base, Fn::IsInteriorReady, a).B(); }
+inline void SetPedMaxMoveBlendRatio(uintptr_t base, abi::NativeHandle p1, float p2) { Args a; a.E(p1); a.F(p2); Ask(base, Fn::SetPedMaxMoveBlendRatio, a); }
+inline void ForcePedUpdate(uintptr_t base, abi::NativeHandle p1, bool p2, bool p3) { Args a; a.E(p1); a.B(p2); a.B(p3); Ask(base, Fn::ForcePedUpdate, a); }
+inline void HidePedWeapons(uintptr_t base, abi::NativeHandle p1, bool p2) { Args a; a.E(p1); a.Skip(); a.B(p2); Ask(base, Fn::HidePedWeapons, a); }
+inline void SetPedCrouch(uintptr_t base, abi::NativeHandle p1, int32_t p2, bool p3) { Args a; a.E(p1); a.I(p2); a.B(p3); Ask(base, Fn::SetPedCrouch, a); }
+inline void GiveParachute(uintptr_t base, abi::NativeHandle p1, bool p2, int32_t p3) { Args a; a.E(p1); a.B(p2); a.I(p3); Ask(base, Fn::GiveParachute, a); }
+inline void TakeParachute(uintptr_t base, abi::NativeHandle p1, bool p2, bool p3) { Args a; a.E(p1); a.B(p2); a.B(p3); Ask(base, Fn::TakeParachute, a); }
+inline void TaskFlinch(uintptr_t base, abi::NativeHandle p1, const abi::Vec3& p2, float p3) { Args a; a.E(p1); a.V(p2); a.F(p3); Ask(base, Fn::TaskFlinch, a); }
+inline void SetPedInjuredWalk(uintptr_t base, abi::NativeHandle p1, bool p2, float p3) { Args a; a.E(p1); a.B(p2); a.F(p3); Ask(base, Fn::SetPedInjuredWalk, a); }
+inline void SetPedEndlessAmmo(uintptr_t base, abi::NativeHandle p1, bool p2) { Args a; a.E(p1); a.B(p2); Ask(base, Fn::SetPedEndlessAmmo, a); }
+inline void SetVehicleLightSwitch(uintptr_t base, abi::NativeHandle p1, int32_t p2, int32_t p3, int32_t p4) { Args a; a.E(p1); a.I(p2); a.I(p3); a.I(p4); Ask(base, Fn::SetVehicleLightSwitch, a); }
+inline void TaskFleeCoord(uintptr_t base, abi::NativeHandle p1, const abi::Vec3& p2, int32_t p3, uint64_t p4) { Args a; a.E(p1); a.V(p2); a.I(p3); a.M(p4); Ask(base, Fn::TaskFleeCoord, a); }
 
 }  // namespace scarlett::game

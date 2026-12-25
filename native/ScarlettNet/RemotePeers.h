@@ -2158,6 +2158,7 @@ private:
             if (what == foot::Placer::Do::PutRunning) {
                 arrive();
                 scarlett::abi::SetEntityVelocity(base, peer.ped, peer.packetVelX, peer.packetVelY, scarlett::abi::GetEntityVelocity(base, peer.ped).z);
+                game::ForcePedUpdate(base, peer.ped, false, false);
                 peer.foot.Moved();
             } else {
                 if (!look.armed || appeared || look.gap > foot::Placer::kHardMeters) scarlett::abi::ClearPedTasksImmediately(base, peer.ped);
@@ -2180,9 +2181,11 @@ private:
             peer.lastRunningLogMs = nowMs;
             const foot::Follower::Running r = peer.foot.TakeRunning();
             if (r.frames > 30) {
-                char text[192];
-                std::snprintf(text, sizeof(text), "[peer-foot] running %s: asked %.2f m/s, did %.2f m/s, %.2f m behind, %d frames, pushed on %d times, put %u times", peer.displayName.c_str(),
-                    r.asked / r.frames, r.own / r.frames, r.behind / r.frames, r.frames, r.pushes, peer.putOnFoot);
+                char text[288];
+                std::snprintf(text, sizeof(text), "[peer-foot] running %s: asked %.2f m/s, did %.2f m/s, %.2f m behind, %d frames, pushed on %d times, put %u times; "
+                    "orders new=%d pace=%d forgotten=%d turn=%d spent=%d old=%d; last run ordered at %.2f, %.2f m/s after 1 s", peer.displayName.c_str(),
+                    r.asked / r.frames, r.own / r.frames, r.behind / r.frames, r.frames, r.pushes, peer.putOnFoot,
+                    r.orders[0], r.orders[1], r.orders[2], r.orders[3], r.orders[4], r.orders[5], r.given, r.after);
                 pendingLogs_.push_back(text);
             }
         }
@@ -2191,6 +2194,8 @@ private:
     static bool AimsOnFoot(const RemotePeer& peer) {
         return peer.footTaskMode == FootTaskMode::AimStand || peer.footTaskMode == FootTaskMode::ShootStand || peer.footTaskMode == FootTaskMode::AimMove;
     }
+
+    static constexpr uint32_t kRunningState = 0xFFF7E7A4u;  // beside the one of walking in the code that chooses the state of a body
 
     /// Gives the game what FootFollow.h decides. While it aims, the order is the one of the weapon and here it is only put right.
     void WalkCopy(uintptr_t base, ULONGLONG nowMs, RemotePeer& peer, scarlett::abi::Vec3& cur, float z, ULONGLONG ageMs, float dt) {
@@ -2220,7 +2225,7 @@ private:
         switch (order.kind) {
             case foot::Order::Kind::Go:
                 scarlett::abi::TaskGoStraightToCoord(base, peer.ped, static_cast<float>(order.x), static_cast<float>(order.y), peer.targetZ,
-                    peer.foot.Ratio(), 6000, peer.targetHeadingRad, false);
+                    peer.foot.OrderRatio(), -1, peer.targetHeadingRad, false);
                 peer.footTaskMode = FootTaskMode::Move;
                 peer.lastGaitTaskMs = nowMs;
                 break;
@@ -2235,6 +2240,18 @@ private:
             default: break;
         }
         if (peer.foot.Going()) {
+            if (peer.foot.Kick(nowMs)) {
+                const bool took = game::ForcePedMotionState(base, peer.ped, kRunningState, 0, false);
+                peer.kickMs = nowMs;
+                peer.kickTook = took;
+            }
+            if (peer.kickMs != 0 && nowMs - peer.kickMs >= 400ULL) {
+                char text[160];
+                std::snprintf(text, sizeof(text), "[peer-foot] %s put in a run: taken=%d, %.2f m/s after 400 ms", peer.displayName.c_str(), peer.kickTook ? 1 : 0, own);
+                if (++peer.kicksTold <= 12) pendingLogs_.push_back(text);
+                peer.kickMs = 0;
+            }
+            game::SetPedMaxMoveBlendRatio(base, peer.ped, 3.0f);
             scarlett::abi::SetPedDesiredMoveBlendRatio(base, peer.ped, peer.foot.Ratio());
             scarlett::abi::SetPedMoveRateOverride(base, peer.ped, 1.0f + 0.15f * static_cast<float>(peer.foot.Lack()));
             double nx = 0, ny = 0;

@@ -117,3 +117,16 @@ DeleteObject              | 0x78DD3D9C6CE6EBD9 | P                     | 0
 GetInteriorAtCoords       | 0xA3B96F8F322C9361 | v                     | i
 IsValidInterior           | 0xA6086093FE83E4CE | i                     | b
 IsInteriorReady           | 0x2BA240376BEA9F2D | i                     | b
+
+[later]
+SetPedMaxMoveBlendRatio    | 0xBD882D146BFE0D2D | e f                   | 0
+ForcePedUpdate             | 0xEDB7D5E5DDF7BC7F | e b b                 | 0
+HidePedWeapons             | 0x21C39C1303337791 | e x b                 | 0
+SetPedCrouch               | 0xD1E1C64DF6DEA04F | e i b                 | 0
+GiveParachute              | 0xECDECAA4EBA97F19 | e b i                 | 0
+TakeParachute              | 0x85733301156C236F | e b b                 | 0
+TaskFlinch                 | 0xD4EBCC4AF61C873A | e v f                 | 0
+SetPedInjuredWalk          | 0xA7167B7E74C34F7E | e b f                 | 0
+SetPedEndlessAmmo          | 0xB97496400434A90C | e b                   | 0
+SetVehicleLightSwitch      | 0x4F5D183C846CFE99 | e i i i               | 0
+TaskFleeCoord              | 0x40B49B1BA7BD7DB7 | e v i m               | 0

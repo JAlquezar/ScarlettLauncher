@@ -184,7 +184,9 @@ struct RemotePeer {
     foot::Placer place;
     foot::Runaway runaway;
     uint32_t putOnFoot = 0;           // how many times it had to be put in its place
-    ULONGLONG lastRunningLogMs = 0;
+    ULONGLONG lastRunningLogMs = 0, kickMs = 0;  // when it was last put in a run, to see what came of it
+    bool kickTook = false;
+    int kicksTold = 0;
     int gaitTier = 0;
     ULONGLONG idleSinceMs = 0;
     ULONGLONG footFarSinceMs = 0;

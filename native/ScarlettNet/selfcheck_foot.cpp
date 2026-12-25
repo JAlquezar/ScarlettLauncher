@@ -22,12 +22,20 @@ struct GameBody {
     double wall = 1e9;  // nothing gets past this x
     double lazy = 0.12, grip = 9.0;  // how long it takes to start, and how fast it gains speed
     static double SpeedOf(double r) { return r <= 1 ? 1.75 * r : r <= 2 ? 1.75 + 3.0 * (r - 1) : 4.75 + 2.4 * (r - 2); }
-    void Go(double tx, double ty) { if (!goes) wait = lazy; goes = true; gx = tx; gy = ty; }
+    /// As the game turned out to be on 2026-12-25: whoever stands begins again with each order, and one that was given at a walk
+    /// stays a walk, whatever is asked for afterwards.
+    bool stubborn = false;
+    double given = 3;
+    void Go(double tx, double ty) {
+        if (!goes || (stubborn && std::hypot(vx, vy) < 1.5)) wait = lazy;
+        goes = true; gx = tx; gy = ty;
+        given = stubborn ? ratio + 0.35 : 3;
+    }
     void Stop() { goes = false; }
     void Step(double dt) {
         double wx = 0, wy = 0;
         if (goes && (wait -= dt) <= 0) {
-            const double d = std::hypot(gx - x, gy - y), s = (std::min)(SpeedOf(ratio) * quick, d * 2.0);
+            const double d = std::hypot(gx - x, gy - y), s = (std::min)(SpeedOf((std::min)(ratio, given)) * quick, d * 2.0);
             if (d < 0.1) goes = false; else { wx = (gx - x) / d * s; wy = (gy - y) / d * s; }
         }
         const double ax = wx - vx, ay = wy - vy, a = std::hypot(ax, ay), most = (goes ? grip : 12.0) * dt;
@@ -154,6 +162,70 @@ static Sprint Sprints(bool stops, bool catches) {
     return r;
 }
 
+struct Start { double worst = 0, own = 0, worstEnd = 0; int orders = 0, placed = 0, kicks = 0; };
+
+/// Somebody who starts to run from rest, as heard over the network, and a body that is as stubborn as the ones of the game.
+static Start Starts(double top, double lazy, double gain, double seconds, double knockedAt = 1e9) {
+    Follower f;
+    Placer place;
+    GameBody b;
+    b.stubborn = true; b.lazy = lazy; b.grip = 7.0;
+    Start r;
+    std::deque<std::pair<double, Heard>> way;
+    Heard last;
+    double px = 0, pv = 0, lastAt = 0, sent = -1, owns = 0;
+    int frame = 0, owned = 0;
+    const double dt = 1.0 / 35.0;
+    for (double t = 0; t < seconds; t += dt, ++frame) {
+        pv = t < 0.5 ? 0 : (std::min)(top, pv + gain * dt);
+        px += pv * dt;
+        if (t >= sent + 0.038) {
+            sent = t;
+            Heard h;
+            h.x = px; h.vx = pv; h.sprint = top > 6 && pv > 5;
+            way.push_back({t + 0.03, h});
+        }
+        while (!way.empty() && way.front().first <= t) { last = way.front().second; lastAt = t; way.pop_front(); }
+        last.ageMs = static_cast<uint64_t>((t - lastAt) * 1000);
+        if (t >= knockedAt) { b.goes = false; b.vx = 0; knockedAt = 1e9; }
+        Placer::Look l;
+        l.gap = std::fabs(last.x + last.vx * last.ageMs / 1000.0 - b.x); l.speed = last.vx; l.going = f.Going();
+        if (const Placer::Do what = place.Step(static_cast<uint64_t>(t * 1000) + 1000, l); what != Placer::Do::Walk) {
+            ++r.placed;
+            b.x += l.gap;
+            if (what == Placer::Do::Put) { b.vx = 0; b.Stop(); f.Reset(); } else { b.vx = l.speed; f.Moved(); }
+            continue;
+        }
+        if (f.Kick(static_cast<uint64_t>(t * 1000) + 1000)) ++r.kicks;
+        const Order o = f.Step(static_cast<uint64_t>(t * 1000) + 1000, last, {b.x, b.y, b.vx, b.vy});
+        if (f.Going()) b.ratio = o.kind == Order::Kind::Go ? f.OrderRatio() : f.Ratio();
+        if (o.kind == Order::Kind::Go) { b.Go(o.x, o.y); ++r.orders; }
+        if (o.kind == Order::Kind::Stop) b.Stop();
+        if (f.Going()) b.ratio = f.Ratio();
+        const double was = b.x;
+        b.Step(dt);
+        double x = 0, y = 0;
+        if (f.CatchUp(dt, {was, b.y, b.vx, b.vy}, x, y)) b.x = was + x;
+        r.worst = (std::max)(r.worst, px - b.x);
+        if (t > seconds - 1.0) r.worstEnd = (std::max)(r.worstEnd, px - b.x);
+        if (t > 3.0) { owns += b.vx; ++owned; }
+    }
+    r.own = owns / (std::max)(1, owned);
+    return r;
+}
+
+static void Setting() {
+    for (const double lazy : {0.35, 0.6, 1.0}) for (const double gain : {4.0, 14.0}) for (const double top : {1.8, 4.4, 6.8}) {
+        const Start s = Starts(top, lazy, gain, 9.0);
+        std::printf("     %.1f m/s, sets off after %.2f s, gaining %.0f: it does %.2f m/s, %.2f m behind at worst and %.2f at the end, %d orders, put %d times\n", top, lazy, gain, s.own, s.worst, s.worstEnd, s.orders, s.placed);
+        Check(s.own > 0.93 * top && s.worst < 9.0 && s.worstEnd < 1.0 && s.orders <= 6 && s.placed <= 1, "whoever starts to run is followed at a run, with few orders");
+        Check(s.kicks == (top > 3.5 ? 1 : 0), "and only somebody who runs is put in a run, once");
+    }
+    const Start knocked = Starts(6.8, 0.5, 14.0, 9.0, 4.0);
+    std::printf("     knocked down on the way: %.2f m behind at worst, %d orders, put %d times\n", knocked.worst, knocked.orders, knocked.placed);
+    Check(knocked.orders <= 9 && knocked.placed <= 3 && knocked.worstEnd < 1.0, "and one that lost its order gets another, but not one after another");
+}
+
 static void Placing() {
     const Sprint before = Sprints(true, false), now = Sprints(false, true);
     std::printf("     25 seconds of a sprint: stopping it %d times put further on; without stopping it %d times, %.2f m behind at worst, %.2f m at the end\n", before.placed, now.placed, now.worst, now.end);
@@ -203,6 +275,7 @@ static void Placing() {
 int main() {
     const double kNone = 1e9;
     Placing();
+    Setting();
     std::vector<Leg> stops;
     for (int i = 0; i < 6; ++i) for (double s : {1.8, 4.4, 6.8}) { stops.push_back({2.5, s, 0.7 * i}); stops.push_back({3.0, 0, 0.7 * i}); }
     const Result home = Walk(stops, 0.0, 0.03, 0.01, kNone, 0, 1.0, 1);
