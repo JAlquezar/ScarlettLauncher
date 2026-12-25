@@ -72,12 +72,16 @@ struct Body {
     ULONGLONG brokenSinceMs = 0;  // destroyed here but fine for its owner
     ULONGLONG oursMs = 0;         // the last time that this player hurt it
     int rebuilt = 0;              // how many times in a row it was made again because it broke here
-    bool dead = false, fleeing = false, dressed = false;
+    bool dead = false, dressed = false;
     int dressTries = 0;
     uint32_t scenario = 0, seatedIn = 0;
+    float wayX = 0.0f, wayY = 0.0f;  // of its last order to walk
+    bool faraway = false;            // it was sent farther than where its owner was going to be
     ULONGLONG gaitMs = 0, seatMs = 0, dressMs = 0;
     ULONGLONG busyUntilMs = 0;    // it is fighting, and somebody else gives it orders
     ULONGLONG lightsUntilMs = 0;  // somebody else gives its lights
+    bool unexplained = false;     // it broke, and nobody of this game did it
+    bool tough = false;           // something here broke it again and again: until its owner says so, nothing does
     ULONGLONG engineRestMs = 0;   // until then it goes without engine
     ULONGLONG jumpedMs = 0;       // when it was last put in its place with the engine on
     float gaitX = 0, gaitY = 0;
@@ -237,12 +241,8 @@ inline void WalkCopy(uintptr_t base, Body& b, const Registry::Copy& c, const Pos
         b.dressMs = now + 500ULL;
         b.dressed = WearPedLook(base, b.handle, c.metadata) || ++b.dressTries >= 3;
     }
-    if ((c.stateFlags & kFlagFleeing) != 0) {
-        if (!b.fleeing && localPed.IsValid()) abi::TaskFleePed(base, b.handle, localPed, 0, 0);
-        b.fleeing = true;
-        return;
-    }
-    b.fleeing = false;
+    // Whoever flees is not told to flee: from whom is not known here, and each game would choose another way. It runs where its
+    // owner sees it.
     if (now < b.busyUntilMs) {
         const abi::Vec3 at = abi::GetEntityCoords(base, b.handle, false);
         b.scenario = 0;
@@ -266,14 +266,21 @@ inline void WalkCopy(uintptr_t base, Body& b, const Registry::Copy& c, const Pos
         abi::SetEntityHeading(base, b.handle, F(p.yaw));
         b.placed = true;
     } else if (speed > 0.35f) {
-        if (abi::ElapsedMs(now, b.gaitMs) < 350ULL) return;
-        const abi::Vec3 me = localPed.IsValid() ? abi::GetEntityCoords(base, localPed) : at;
+        const abi::Vec3 v = abi::GetEntityVelocity(base, b.handle);
+        const float own = std::hypot(v.x, v.y), wx = F(p.vx) / speed, wy = F(p.vy) / speed;
+        // A body at rest needs up to a second to set off, and another order in the meantime makes it begin again.
         // Far from the player the game does not move what a script made, whatever its task says: it goes from step to step.
+        const abi::Vec3 me = localPed.IsValid() ? abi::GetEntityCoords(base, localPed) : at;
+        const bool distant = std::hypot(at.x - me.x, at.y - me.y) > 40.0f;
+        const bool setsOff = !distant && own < 0.3f && abi::ElapsedMs(now, b.gaitMs) < 1300ULL && wx * b.wayX + wy * b.wayY > 0.8f;
+        if (abi::ElapsedMs(now, b.gaitMs) < 350ULL || setsOff) return;
+        b.wayX = wx;
+        b.wayY = wy;
         const bool still = abi::ElapsedMs(now, b.gaitMs) < 1000ULL && std::hypot(at.x - b.gaitX, at.y - b.gaitY) < 0.1f;
         b.gaitMs = now;
         b.gaitX = at.x;
         b.gaitY = at.y;
-        if (still && error > 0.6f && std::hypot(at.x - me.x, at.y - me.y) > 40.0f) {
+        if (still && distant && error > 0.6f) {
             abi::SetEntityCoordsNoOffset(base, b.handle, F(p.x), F(p.y), F(p.z));
             abi::SetEntityHeading(base, b.handle, F(p.yaw));
             return;
@@ -281,7 +288,14 @@ inline void WalkCopy(uintptr_t base, Body& b, const Registry::Copy& c, const Pos
         // Half a second ahead: the task slows down when it reaches its target. Whoever falls behind walks faster until it is there.
         const float behind = (ex * F(p.vx) + ey * F(p.vy)) / speed;
         const float hurry = (std::min)(1.0f, (std::max)(0.0f, (behind - 0.6f) * 0.4f));
-        abi::TaskGoStraightToCoord(base, b.handle, F(p.x + p.vx * 0.5), F(p.y + p.vy * 0.5), F(p.z), (speed > 3.2f ? 2.0f : 1.0f) + hurry, 1200, F(p.yaw), false);
+        const bool rests = own < 0.3f && !distant;
+        const double ahead = rests ? 2.5 : 0.5;
+        abi::TaskGoStraightToCoord(base, b.handle, F(p.x + p.vx * ahead), F(p.y + p.vy * ahead), F(p.z), (std::min)(3.0f, (speed > 4.6f ? 3.0f : speed > 3.2f ? 2.0f : 1.0f) + hurry), rests ? 3000 : 1200, F(p.yaw), false);
+        b.faraway = rests;
+    } else if (b.faraway) {
+        // It was sent far and its owner has stopped.
+        b.faraway = false;
+        abi::TaskGoStraightToCoord(base, b.handle, F(p.x), F(p.y), F(p.z), 1.0f, 1200, F(p.yaw), true);
     } else if (error > 0.6f) {
         abi::SetEntityCoordsNoOffset(base, b.handle, at.x + ex * 0.25f, at.y + ey * 0.25f, at.z + ez * 0.25f);
         abi::SetEntityHeading(base, b.handle, F(p.yaw));

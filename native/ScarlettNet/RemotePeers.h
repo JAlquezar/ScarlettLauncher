@@ -1554,9 +1554,7 @@ private:
             scarlett::abi::Vec3 end{shot.ex, shot.ey, shot.ez, 0.0f};
             scarlett::abi::ShootSingleBulletBetweenCoordsIgnore(
                 base, start, end, 0, wpn, peer.ped, peer.ped);
-            if (peer.seat < 0 && !peer.isAiming && peer.hold == live::Hold::None && std::hypot(peer.packetVelX, peer.packetVelY) < 0.25f) {
-                scarlett::abi::TaskForceShootAtCoord(base, peer.ped, end, 250, 0x5D60E4E0U, true);
-            }
+            peer.shotSeenMs = nowMs;  // its copy fires too, even if no pose said so
         }
         peer.pendingShots.clear();
     }
@@ -3649,7 +3647,9 @@ private:
         const bool armed = isFirearm(peer.weaponHash) &&
                            scarlett::abi::HasPedGotWeapon(base, peer.ped, peer.weaponHash);
         const bool wantAim = armed && peer.isAiming;
-        const bool wantShoot = armed && peer.isShooting;
+        // The copy of whoever fires a rocket does not fire another one: what explodes is told by its player.
+        const bool wantShoot = armed && (peer.isShooting || (peer.shotSeenMs != 0 && scarlett::abi::ElapsedMs(nowMs, peer.shotSeenMs) < 120ULL)) &&
+                               (!fullSync || scarlett::game::IsWeaponAGun(base, peer.weaponHash));
         if (wantAim || wantShoot) {
             peer.lastAimActiveMs = nowMs;
         }
@@ -3668,6 +3668,19 @@ private:
                 pendingLogs_.push_back(aimLog);
             }
         };
+
+        // Whether the game really fires the weapon of a copy is only seen in the game.
+        if (peer.footTaskMode == FootTaskMode::ShootStand) {
+            if (scarlett::abi::IsPedShooting(base, peer.ped)) ++peer.fireFrames;
+            if (!wantShoot && peer.firesTold < 12) {
+                ++peer.firesTold;
+                char text[160];
+                std::snprintf(text, sizeof(text), "[peer-weapon] %s fired standing: orders=%d, had to aim first=%d, frames shooting=%d",
+                    peer.displayName.c_str(), peer.fireOrders, peer.fireLate, peer.fireFrames);
+                pendingLogs_.push_back(text);
+                peer.fireOrders = peer.fireLate = peer.fireFrames = 0;
+            }
+        }
 
         scarlett::abi::Vec3 aimPt{};
         if (peer.hasAimTarget && IsFinite3(peer.aimX, peer.aimY, peer.aimZ)) {
@@ -3711,7 +3724,9 @@ private:
             float dirX = aimBack ? (peer.targetX - curFoot.x) / err2d : peer.packetVelX / speed2d;
             float dirY = aimBack ? (peer.targetY - curFoot.y) / err2d : peer.packetVelY / speed2d;
             float dot = dirX * peer.lastGaitDirX + dirY * peer.lastGaitDirY;
-            float leadDist = aimBack ? 0.0f : (std::max)(2.5f, (std::min)(8.0f, speed2d * 2.0f));
+            // Each new order begins the step again, so they are few and the way is long. When its player stops there is another order.
+            const ULONGLONG since = scarlett::abi::ElapsedMs(nowMs, peer.lastGaitTaskMs);
+            float leadDist = aimBack ? 0.0f : fullSync ? (std::max)(4.0f, (std::min)(12.0f, speed2d * 4.0f)) : (std::max)(2.5f, (std::min)(8.0f, speed2d * 2.0f));
             scarlett::abi::Vec3 goal{
                 peer.targetX + dirX * leadDist,
                 peer.targetY + dirY * leadDist,
@@ -3719,10 +3734,11 @@ private:
                 0.0f};
             float blend = (speed2d > 2.4f) ? 2.0f : 1.0f;
             if (peer.footTaskMode != FootTaskMode::AimMove ||
-                scarlett::abi::ElapsedMs(nowMs, peer.lastGaitTaskMs) >= 550ULL ||
-                dot < 0.90f ||
-                (fullSync ? aimTurn > 0.10f && scarlett::abi::ElapsedMs(nowMs, peer.lastGaitTaskMs) >= 200ULL : aimShift > 3.5f)) {
-                scarlett::abi::TaskGoToCoordWhileAimingAtCoord(
+                since >= (fullSync && !aimBack ? 2500ULL : 550ULL) ||
+                (dot < 0.90f && (!fullSync || since >= 200ULL)) || (fullSync && blend != peer.aimBlend && since >= 300ULL) ||
+                (fullSync ? (aimTurn > 0.35f && since >= 200ULL) || (aimTurn > 0.10f && since >= 500ULL) : aimShift > 3.5f)) {
+                peer.aimBlend = blend;
+                game::WalkAndAim(
                     base, peer.ped, goal, aimPt, blend, wantShoot, 0x5D60E4E0U);
                 peer.footTaskMode = FootTaskMode::AimMove;
                 peer.lastGaitTaskMs = nowMs;
@@ -3739,9 +3755,10 @@ private:
             if (wantShoot) {
                 if (peer.footTaskMode != FootTaskMode::ShootStand ||
                     scarlett::abi::ElapsedMs(nowMs, peer.lastAimTaskMs) >= 260ULL) {
-                    scarlett::abi::TaskForceShootAtCoord(base, peer.ped, aimPt, 350, 0x5D60E4E0U, true);
+                    const bool fired = game::FireAt(base, peer.ped, aimPt, 350, 0x5D60E4E0U);
+                    ++(fired ? peer.fireOrders : peer.fireLate);
                     peer.footTaskMode = FootTaskMode::ShootStand;
-                    peer.lastAimTaskMs = nowMs;
+                    peer.lastAimTaskMs = fired ? nowMs : nowMs - 140ULL;  // it was not aiming yet: soon again
                     peer.lastAimX = aimPt.x;
                     peer.lastAimY = aimPt.y;
                     peer.lastAimZ = aimPt.z;
@@ -3750,10 +3767,11 @@ private:
                     logFirstAimOnce(static_cast<int>(FootTaskMode::ShootStand));
                 }
             } else if (peer.footTaskMode != FootTaskMode::AimStand ||
-                       scarlett::abi::ElapsedMs(nowMs, peer.lastAimTaskMs) >= 900ULL ||
+                       (scarlett::abi::ElapsedMs(nowMs, peer.lastAimTaskMs) >= 700ULL && !game::HoldsItUp(base, peer.ped)) ||
+                       scarlett::abi::ElapsedMs(nowMs, peer.lastAimTaskMs) >= 3000ULL ||
                        ((fullSync ? aimTurn > 0.05f : aimShift > 0.75f) &&
-                        scarlett::abi::ElapsedMs(nowMs, peer.lastAimTaskMs) >= (fullSync ? 150ULL : 220ULL))) {
-                scarlett::abi::TaskAimGunAtCoord(base, peer.ped, aimPt, 0, 0ULL);
+                        scarlett::abi::ElapsedMs(nowMs, peer.lastAimTaskMs) >= 300ULL)) {
+                game::AimAt(base, peer.ped, aimPt);
                 peer.footTaskMode = FootTaskMode::AimStand;
                 peer.lastAimTaskMs = nowMs;
                 peer.lastAimX = aimPt.x;

@@ -10,7 +10,8 @@
 namespace scarlett::live {
 
 /// @param driven by this player: the pose of the vehicle already says how its lights are.
-struct CarView { uint32_t netId = 0; NativeHandle vehicle{}; bool mine = false, driven = false; };
+/// @param tough what its owner says broke it here and not there, so it only gets what cannot break it.
+struct CarView { uint32_t netId = 0; NativeHandle vehicle{}; bool mine = false, driven = false, tough = false; };
 
 class CarStates {
 public:
@@ -59,6 +60,7 @@ public:
             if (v.mine || !v.vehicle.IsValid() || !c.known) continue;
             c.seenMs = now;
             c.mine = false;
+            if (v.tough) { c.act.flags &= ~kCarFire; c.act.tank = 255; }
             const bool first = c.vehicle != v.vehicle || !c.applied;
             if (first) { c.vehicle = v.vehicle; c.shown = VehicleAct{}; c.shown.flags = 0; c.sinceMs = now; c.wreckMs = 0; c.wrecks = 0; }
             Apply(base, now, v.vehicle, c, first, v.vehicle == handsOff, blownNear);

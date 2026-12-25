@@ -8,6 +8,48 @@
 
 namespace scarlett::game {
 
+/// What TASK_SHOOT_WITH_WEAPON reads (0x044DBE60), field by field and in its place.
+struct alignas(16) WeaponOrder {
+    uint32_t mode = 0;               // 0 raises the weapon and holds it there, 1 fires
+    uint32_t somebody[4]{};          // instead of a point
+    uint32_t a = 0, b[2]{};
+    float from[4]{}, at[4]{};
+    int32_t ms = -1;                 // until it is told something else
+    uint32_t pattern = 0;
+    uint8_t flags[8]{};
+    float rate = 1.0f;
+    uint32_t d = 0, e = 0, f = 1, g = 0, h = 0, rest[2]{};
+};
+static_assert(offsetof(WeaponOrder, from) == 0x20 && offsetof(WeaponOrder, at) == 0x30 && offsetof(WeaponOrder, ms) == 0x40 && offsetof(WeaponOrder, flags) == 0x48 &&
+              offsetof(WeaponOrder, rate) == 0x50 && offsetof(WeaponOrder, f) == 0x5C && offsetof(WeaponOrder, h) == 0x64 && sizeof(WeaponOrder) == 0x70);
+
+/// Raises the weapon towards a point and keeps it there. Until 2026-12-25 this was asked with 0x40B49B1BA7BD7DB7, that is to flee
+/// from the point: it ends in the same place as TASK_FLEE_PED (0x05B4DBC0).
+inline void AimAt(uintptr_t base, abi::NativeHandle ped, const abi::Vec3& at) {
+    if (!ped.IsValid()) return;
+    WeaponOrder order;
+    order.at[0] = at.x; order.at[1] = at.y; order.at[2] = at.z;
+    TaskShootWithWeapon(base, ped, &order);
+}
+
+/// The task of whoever has a weapon up.
+constexpr int32_t kGunTask = 0x152;
+inline bool HoldsItUp(uintptr_t base, abi::NativeHandle ped) { return GetIsTaskActive(base, ped, kGunTask); }
+
+/// Only a body that already aims obeys the order to fire (0x044E7950 looks for its task and, without it, goes away). Whoever does
+/// not is told to aim, and this gives false: ask again in a moment.
+inline bool FireAt(uintptr_t base, abi::NativeHandle ped, const abi::Vec3& at, int32_t ms, uint32_t pattern) {
+    if (!HoldsItUp(base, ped)) { AimAt(base, ped, at); return false; }
+    abi::TaskForceShootAtCoord(base, ped, at, ms, pattern, true);
+    return true;
+}
+
+/// Walks with the weapon towards a point. The one that was used until 2026-12-25 (0xE14CCE035AAAB87F) aims at the enemies that it
+/// finds around that point, and copies have none.
+inline void WalkAndAim(uintptr_t base, abi::NativeHandle ped, const abi::Vec3& to, const abi::Vec3& at, float blend, bool fire, uint32_t pattern) {
+    if (ped.IsValid()) TaskGoWhileAimingAt(base, ped, to, at, blend, 0.5f, 0, fire ? 0x40 : 0, fire ? pattern : 0u, abi::NativeHandle{});
+}
+
 struct ObjectSeen { abi::NativeHandle handle{}; uint64_t key = 0; float x = 0, y = 0, z = 0; bool broken = false; };
 
 /// The blow that a body is giving, or taking.

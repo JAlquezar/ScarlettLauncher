@@ -53,6 +53,7 @@ struct Ent {
     uint32_t drawing = 0;                         // the weapon that it is taking out, and when it has it
     double drawnAt = 0;
     double leapAt = 0, warmFrom = -1;             // when it leaves the ground, and since when it was made to walk
+    double gunUntil = 0;                          // until then it aims
     std::set<uint32_t> weapons, marks;
     std::map<std::string, uint64_t> says;         // answers of the game about this entity
     std::map<std::string, double> until;          // yes until that moment
@@ -111,6 +112,12 @@ public:
 
     static float Num(uint64_t cell) { const uint32_t b = static_cast<uint32_t>(cell); float v = 0; std::memcpy(&v, &b, 4); return v; }
     static uint64_t Bits(float v) { uint32_t b = 0; std::memcpy(&b, &v, 4); return b; }
+
+    /// The bullets of a copy are real in the game too: whoever is where it aims gets hurt.
+    void Shot(uint64_t from, float x, float y) {
+        for (auto& kv : ents)
+            if (!kv.second.vehicle && !kv.second.object && kv.first != from && kv.second.in == 0 && std::hypot(kv.second.x - x, kv.second.y - y) < 1.0f) { kv.second.health = (std::max)(0, kv.second.health - 20); kv.second.hurtBy = from; }
+    }
 
     void Explode(uint32_t type, float x, float y, float z) {
         blasts.push_back(Blast{type, x, y, z, now});
@@ -172,6 +179,7 @@ public:
         if (n == "IsPedJumping") { ret[0] = e->leapAt != 0 || (e->on == 0 && e->z > 0.05f) ? 1 : 0; return; }
         if (n == "IsEntityInAir") { ret[0] = e->on == 0 && e->z > 0.05f ? 1 : 0; return; }
         if (n == "GetEntityProofs") { ret[0] = static_cast<uint64_t>(e->proofs); return; }
+        if (n == "GetIsTaskActive" && c[2] == 0x152) { ret[0] = now < e->gunUntil ? 1 : 0; return; }
         if (n == "HasObjectBeenBroken") { ret[0] = e->broken ? 1 : 0; return; }
         if (n == "GetVehicleDoorAngle") { ret[0] = Bits(e->door[c[2] % 6]); return; }
         if (n == "GetPetrolTankHealth") { ret[0] = Bits(e->tank); return; }
@@ -179,7 +187,20 @@ public:
         if (n.compare(0, 2, "Is") == 0 || n.compare(0, 3, "Get") == 0) return;
 
         Note(name, id, std::vector<uint64_t>(c, c + count));
-        if (n == "SetEntityProofs") e->proofs = static_cast<int>(c[2]);
+        if (n == "TaskShootWithWeapon") {
+            uint32_t mode = 0;
+            std::memcpy(&mode, reinterpret_cast<const void*>(c[2]), 4);
+            Note(mode == 0 ? "Aim" : "Shoot", id);
+            e->gunUntil = 1e18;
+            e->walkSpeed = 0;
+        }
+        else if (n == "TaskGoWhileAimingAt") {
+            Note("AimMove", id);
+            e->walkX = Num(c[2]); e->walkY = Num(c[2] >> 32); e->walkSpeed = 1.6f;
+            e->gunUntil = 1e18;
+            if ((c[9] & 0x40) != 0) Shot(id, Num(c[4]), Num(c[4] >> 32));
+        }
+        else if (n == "SetEntityProofs") e->proofs = static_cast<int>(c[2]);
         else if (n == "AttachEntityToEntity") { e->on = c[2]; e->onX = Num(c[5]); e->onY = Num(c[5] >> 32); e->onZ = Num(c[6]); }
         else if (n == "DetachEntity") e->on = 0;
         else if (n == "SetPedWetness") e->says["GetPedWetness"] = c[2];
@@ -483,9 +504,9 @@ inline void SetEntityVelocity(uintptr_t b, NativeHandle h, float x, float y, flo
 inline void SetEntityAngularVelocity(uintptr_t b, NativeHandle h, float, float, float z) { if (Ent* e = E(b, h)) e->wz = z; }
 inline void SetPedIntoVehicle(uintptr_t b, NativeHandle p, NativeHandle v, int32_t seat) { W(b).Sit(p.lo, v.lo, seat); }
 inline void TaskWarpPedIntoVehicle(uintptr_t b, NativeHandle p, NativeHandle v, int32_t seat) { W(b).Sit(p.lo, v.lo, seat); }
-inline void ClearPedTasksImmediately(uintptr_t b, NativeHandle p, bool = false, bool = false) { W(b).Leave(p.lo); if (Ent* e = E(b, p)) { e->walkSpeed = 0; e->leapAt = 0; } }
+inline void ClearPedTasksImmediately(uintptr_t b, NativeHandle p, bool = false, bool = false) { W(b).Leave(p.lo); if (Ent* e = E(b, p)) { e->walkSpeed = 0; e->leapAt = 0; e->gunUntil = 0; } }
 inline void TaskGoStraightToCoord(uintptr_t b, NativeHandle p, float x, float y, float, float blend, int32_t, float, bool = true) {
-    if (Ent* e = E(b, p)) { e->walkX = x; e->walkY = y; e->walkSpeed = blend <= 2.0f ? 1.6f + (blend - 1.0f) * 2.9f : 4.5f + (blend - 2.0f) * 2.5f; }
+    if (Ent* e = E(b, p)) { e->gunUntil = 0; e->walkX = x; e->walkY = y; e->walkSpeed = blend <= 2.0f ? 1.6f + (blend - 1.0f) * 2.9f : 4.5f + (blend - 2.0f) * 2.5f; }
 }
 inline void TaskFleePed(uintptr_t, NativeHandle, NativeHandle, int32_t = 0, uint64_t = 0) {}
 inline void TaskStartScenarioInPlace(uintptr_t, NativeHandle, uint32_t) {}
@@ -527,18 +548,14 @@ inline void SetCurrentPedWeapon(uintptr_t b, NativeHandle h, uint32_t w, bool no
     else if (W(b).drawTakes >= 0) { e->drawing = w; e->drawnAt = W(b).now + W(b).drawTakes; }
 }
 inline uint64_t GiveWeaponToPedAsync(uintptr_t b, NativeHandle h, uint32_t w, int32_t, int32_t, bool toHand = true) { if (Ent* e = E(b, h)) { e->weapons.insert(w); if (toHand) e->weapon = w; W(b).Note("GiveWeapon", h.lo, {w}); } return 1; }
-inline void ClearPedTasks(uintptr_t b, NativeHandle h, bool = false) { if (Ent* e = E(b, h)) { e->walkSpeed = 0; e->leapAt = 0; if (Ent* v = W(b).Get(e->in)) v->cruise = 0; W(b).Note("ClearPedTasks", h.lo); } }
-inline void TaskAimGunAtCoord(uintptr_t b, NativeHandle h, const Vec3&, int32_t = 0, uint64_t = 0) { W(b).Note("Aim", h.lo); }
-/// The bullets of a copy are real in the game too: whoever is where it aims gets hurt.
-inline void FakeShot(uintptr_t b, NativeHandle h, const Vec3& at) {
-    for (auto& kv : W(b).ents)
-        if (!kv.second.vehicle && !kv.second.object && kv.first != h.lo && kv.second.in == 0 && std::hypot(kv.second.x - at.x, kv.second.y - at.y) < 1.0f) { kv.second.health = (std::max)(0, kv.second.health - 20); kv.second.hurtBy = h.lo; }
-}
-inline void TaskForceShootAtCoord(uintptr_t b, NativeHandle h, const Vec3& at, int32_t = 350, uint32_t = 0, bool = true) { W(b).Note("Shoot", h.lo, {World::Bits(at.x), World::Bits(at.y)}); FakeShot(b, h, at); }
-inline void TaskGoToCoordWhileAimingAtCoord(uintptr_t b, NativeHandle h, const Vec3& to, const Vec3& at, float, bool shoot = false, uint32_t = 0) {
-    W(b).Note("AimMove", h.lo);
-    if (Ent* e = E(b, h)) { e->walkX = to.x; e->walkY = to.y; e->walkSpeed = 1.6f; }
-    if (shoot) FakeShot(b, h, at);
+inline void ClearPedTasks(uintptr_t b, NativeHandle h, bool = false) { if (Ent* e = E(b, h)) { e->gunUntil = 0; e->walkSpeed = 0; e->leapAt = 0; if (Ent* v = W(b).Get(e->in)) v->cruise = 0; W(b).Note("ClearPedTasks", h.lo); } }
+/// Like in the game: it changes the task of whoever is already aiming, and nobody else hears it.
+inline void TaskForceShootAtCoord(uintptr_t b, NativeHandle h, const Vec3& at, int32_t ms = 350, uint32_t = 0, bool = true) {
+    Ent* e = E(b, h);
+    if (e == nullptr || W(b).now >= e->gunUntil) { W(b).Note("ShootInVain", h.lo); return; }
+    W(b).Note("Shoot", h.lo, {World::Bits(at.x), World::Bits(at.y)});
+    if (ms > 0) e->gunUntil = W(b).now + ms / 1000.0;
+    W(b).Shot(h.lo, at.x, at.y);
 }
 inline bool IsVehicleWindowIntact(uintptr_t b, NativeHandle h, int32_t w) { const Ent* e = E(b, h); return e && (e->windows >> w & 1) == 0; }
 inline void SetVehicleDoorOpen(uintptr_t b, NativeHandle h, int32_t d, bool = false, bool = false) { if (Ent* e = E(b, h)) { e->door[d % 6] = 1; W(b).Note("DoorOpen", h.lo); } }

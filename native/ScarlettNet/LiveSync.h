@@ -289,7 +289,7 @@ private:
     std::vector<CarView> Vehicles(const Frame& f) const {
         std::vector<CarView> out;
         for (const auto& k : known_)
-            if (k.kind == ent::Kind::Vehicle && k.handle.IsValid() && abi::DoesEntityExist(f.base, k.handle)) out.push_back(CarView{k.netId, k.handle, k.mine, k.mine && k.handle == f.vehicle});
+            if (k.kind == ent::Kind::Vehicle && k.handle.IsValid() && abi::DoesEntityExist(f.base, k.handle)) out.push_back(CarView{k.netId, k.handle, k.mine, k.mine && k.handle == f.vehicle, k.tough});
         return out;
     }
 
@@ -327,11 +327,7 @@ private:
             if (!flights_.Tell(e, f.now)) return;
             ++stats_.thrownIn;
             Trace("thrown-in", e.player, e.what, at, "");
-            for (const PeerView& p : peers_) {
-                if (p.id != e.player || !p.alive || p.seat >= 0 || !p.ped.IsValid() || p.Speed() > 0.6) continue;
-                if (game::IsWeaponThrowable(f.base, e.what) && abi::GetCurrentPedWeapon(f.base, p.ped) == e.what)
-                    abi::TaskForceShootAtCoord(f.base, p.ped, At(e.x + e.vx, e.y + e.vy, e.z + e.vz), 600, kAnyPattern, true);
-            }
+            // The arm of the copy does not move: the order to fire would throw another one, and that one would explode here too.
         } else {
             ++stats_.brokenIn;
             broken_.Tell(e);

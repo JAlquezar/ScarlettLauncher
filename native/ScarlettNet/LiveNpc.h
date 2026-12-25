@@ -241,7 +241,7 @@ private:
             return;
         }
         // A single shot between two messages is also seen.
-        const bool firing = ((a.flags & kNpcFiring) != 0 || c.shots > 0) && !game::IsWeaponThrowable(base, a.weapon);
+        const bool firing = ((a.flags & kNpcFiring) != 0 || c.shots > 0) && game::IsWeaponAGun(base, a.weapon);
         c.shots = 0;
         if (seated) { c.gun.Step(base, n.ped, firing, x, y, z, now); return; }
         c.gun.Forget();
@@ -253,19 +253,20 @@ private:
         }
         const bool moving = speed > 0.6;
         const double moved = std::sqrt((x - c.aimX) * (x - c.aimX) + (y - c.aimY) * (y - c.aimY) + (z - c.aimZ) * (z - c.aimZ));
-        const uint64_t every = moving ? 550u : firing ? 260u : 900u;
+        const uint64_t every = moving ? 550u : firing ? 260u : 3000u;
         const bool same = c.orderMs != 0 && firing == c.firing && moving == c.moving && moved < 2.0;
         if (now - c.orderMs < (same ? every : 120u) && c.orderMs != 0) return;
         const abi::Vec3 aim = At(x, y, z);
+        uint64_t again = 0;  // how much sooner than usual it is asked
         if (moving) {
             const double lead = (std::max)(2.0, (std::min)(6.0, speed * 1.5));
-            abi::TaskGoToCoordWhileAimingAtCoord(base, n.ped, At(n.x + n.vx / speed * lead, n.y + n.vy / speed * lead, n.z), aim, speed > 2.4 ? 2.0f : 1.0f, firing, kAnyPattern);
+            game::WalkAndAim(base, n.ped, At(n.x + n.vx / speed * lead, n.y + n.vy / speed * lead, n.z), aim, speed > 2.4 ? 2.0f : 1.0f, firing, kAnyPattern);
         } else if (firing) {
-            abi::TaskForceShootAtCoord(base, n.ped, aim, 350, kAnyPattern, true);
+            if (!game::FireAt(base, n.ped, aim, 350, kAnyPattern)) again = 140;
         } else {
-            abi::TaskAimGunAtCoord(base, n.ped, aim, 0, 0);
+            game::AimAt(base, n.ped, aim);
         }
-        c.orderMs = now;
+        c.orderMs = now - again;
         c.firing = firing;
         c.moving = moving;
         c.aimX = x; c.aimY = y; c.aimZ = z;

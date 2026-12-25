@@ -185,6 +185,9 @@ struct RemotePeer {
     uint32_t putOnFoot = 0;           // how many times it had to be put in its place
     ULONGLONG lastRunningLogMs = 0, kickMs = 0;  // when it was last put in a run, to see what came of it
     bool kickTook = false;
+    ULONGLONG shotSeenMs = 0;  // when the last shot of its player arrived
+    int fireOrders = 0, fireLate = 0, fireFrames = 0, firesTold = 0;
+    float aimBlend = 0.0f;  // pace of the last order to walk while it aims
     int kicksTold = 0;
     int gaitTier = 0;
     ULONGLONG idleSinceMs = 0;

@@ -95,7 +95,7 @@ public:
         return id == 0 && refusedCar_ == h ? previousSystem : id;
     }
 
-    struct Known { uint32_t netId = 0; NativeHandle handle{}; bool mine = false; Kind kind = Kind::Vehicle; Origin origin = Origin::Player; Pose pose; bool alive = true; std::string owner; };
+    struct Known { uint32_t netId = 0; NativeHandle handle{}; bool mine = false; Kind kind = Kind::Vehicle; Origin origin = Origin::Player; Pose pose; bool alive = true; std::string owner; bool tough = false; };
     /// Everything registered. The handle is empty while this game has not created it.
     std::vector<Known> List() const {
         std::lock_guard<std::mutex> lock(mu_);
@@ -103,7 +103,7 @@ public:
         for (const auto& kv : rules_.Copies()) {
             const auto it = bodies_.find(kv.first);
             out.push_back(Known{kv.first, it == bodies_.end() ? NativeHandle{} : it->second.handle, rules_.Mine(kv.second), kv.second.kind, kv.second.origin,
-                kv.second.pose, kv.second.health > 0 && (kv.second.stateFlags & kFlagDead) == 0, kv.second.owner});
+                kv.second.pose, kv.second.health > 0 && (kv.second.stateFlags & kFlagDead) == 0, kv.second.owner, it != bodies_.end() && it->second.tough});
         }
         return out;
     }
@@ -323,6 +323,7 @@ public:
         byHandle_.clear();
         asked_.clear();
         waitUntil_.clear();
+        refusedTimes_.clear();
         toClear_.clear();
         lost_.clear();
         refusedCar_ = NativeHandle{};
@@ -366,9 +367,10 @@ private:
     struct Leaving { NativeHandle handle{}; Kind kind = Kind::Vehicle; ULONGLONG since = 0; };
 
     // The server says when there is no room, and makes it when the new one is closer. These only keep a client from asking for a city.
-    static constexpr size_t kMaxOwnTraffic = 48, kMaxOwnPeds = 48;
+    static constexpr size_t kMaxOwnTraffic = 72, kMaxOwnPeds = 72;
     static constexpr double kRegisterMeters = 180.0, kRegisterPedMeters = 110.0, kRemoveMeters = 180.0;
-    static constexpr int kAsksPerScan = 8;
+    static constexpr int kAsksPerScan = 12, kRefusedMost = 3;
+    static constexpr double kRefusedMeters = 60.0;
     // How the traffic of the game itself drives: the value that its own code gives to drivers without a destination.
     static constexpr uint32_t kDriveLikeTraffic = 0x00104083;
     static constexpr int kMostOrders = 3;
@@ -486,6 +488,7 @@ private:
         asked_.erase(it);
         if (a.permit.result != Permit::Granted) {
             const bool traffic = a.request.origin == Origin::Ambient;
+            if (traffic && a.permit.result == Permit::Quota && refusedTimes_.size() < 400) ++refusedTimes_[KeyOf(h)];
             waitUntil_[KeyOf(h)] = Wait{f.now + (a.permit.result == Permit::Quota ? (traffic ? 3000ULL : 8000ULL) : 2500ULL), traffic};
             ++refused_;
             // One of the traffic that had no room. Now that a player is in it, it is asked for again as the car of a player.
@@ -643,6 +646,7 @@ private:
             return;
         }
         const int replaced = b.replaced, rebuilt = b.rebuilt;
+        const bool tough = b.tough || (b.replacing && b.unexplained);
         if (b.replacing && b.handle.IsValid()) {
             const NativeHandle old = b.handle;
             Unbind(b);
@@ -652,6 +656,8 @@ private:
         b = Body{};
         b.replaced = replaced;
         b.rebuilt = rebuilt;
+        b.tough = tough;
+        if (tough) abi::SetEntityInvincible(f.base, h, true);
         b.created = true;
         b.createdMs = f.now;
         made_.insert(KeyOf(h));
@@ -793,6 +799,7 @@ private:
         // In between it is enough to notice that something parked starts to move.
         if (!Registry::PoseDue(c, f.now) && abi::ElapsedMs(f.now, b.sampledMs) < 90ULL) return;
         b.sampledMs = f.now;
+        if (b.tough) { b.tough = false; abi::SetEntityInvincible(f.base, b.handle, false); }
         if (b.created && b.inheritedMs == 0) {
             b.inheritedMs = f.now;
             // As a copy it only listened to orders. Now nobody gives them.
@@ -1106,7 +1113,7 @@ private:
             const auto it = bodies_.find(kv.first);
             if (c.kind != Kind::Vehicle || !c.hasDamage || rules_.Mine(c) || backend_ == nullptr || it == bodies_.end()) continue;
             Body& b = it->second;
-            if (!b.handle.IsValid() || f.now < b.holdDamageUntilMs) continue;
+            if (!b.handle.IsValid() || b.tough || f.now < b.holdDamageUntilMs) continue;
             const auto target = ToGame(c.damage);
             if (std::abs(target.engHp - b.damage.engHp) <= 25 && std::abs(target.bodyHp - b.damage.bodyHp) <= 25 &&
                 target.tyreMask == b.damage.tyreMask && target.doorMask == b.damage.doorMask && target.winMask == b.damage.winMask) continue;
@@ -1142,8 +1149,12 @@ private:
                 if (f.now - b.createdMs > 60000ULL) b.rebuilt = 0;
                 // What it had lit goes on burning for a while, and the fire has no name.
                 ours = ours || (b.oursMs != 0 && f.now - b.oursMs < 8000ULL);
-                char why[96];
-                std::snprintf(why, sizeof(why), "ours=%d age=%llums times=%d", ours ? 1 : 0, static_cast<unsigned long long>(f.now - b.createdMs), b.rebuilt);
+                char why[224];
+                std::snprintf(why, sizeof(why), "ours=%d age=%llums times=%d here engine=%.0f body=%.0f tank=%.2f fire=%d owner health=%d damage=%d engine=%d body=%d flags=%X tough=%d", ours ? 1 : 0,
+                    static_cast<unsigned long long>(f.now - b.createdMs), b.rebuilt, scarlett::carhealth::Engine(f.base, b.handle), scarlett::carhealth::Body(f.base, b.handle),
+                    c.kind == Kind::Vehicle ? game::GetPetrolTankHealth(f.base, b.handle) : 0.0f, game::IsEntityOnFire(f.base, b.handle) ? 1 : 0, c.health, c.hasDamage ? 1 : 0,
+                    c.hasDamage ? ToGame(c.damage).engHp : 0, c.hasDamage ? ToGame(c.damage).bodyHp : 0, c.stateFlags, b.tough ? 1 : 0);
+                b.unexplained = !ours && c.kind == Kind::Vehicle;
                 Trace("broke", c.netId, why);
                 if (!ours) Log("copy 0x" + Hex(c.netId) + " broke here and not for its owner: " + why);
             } else if (f.now - b.brokenSinceMs > (std::min)(60000ULL, 3000ULL << (std::min)(b.rebuilt, 5))) {
@@ -1316,6 +1327,7 @@ private:
         for (const Leaving& l : leaving_) skip.insert(KeyOf(l.handle));
         for (const auto& kv : asked_) skip.insert(KeyOf(kv.second));
         for (auto it = waitUntil_.begin(); it != waitUntil_.end();) it = f.now >= it->second.until ? waitUntil_.erase(it) : std::next(it);
+        for (auto it = refusedTimes_.begin(); it != refusedTimes_.end();) it = !abi::DoesEntityExist(f.base, NativeHandle{it->first.first, it->first.second}) || byHandle_.count(it->first) != 0 ? refusedTimes_.erase(it) : std::next(it);
 
         const std::vector<Seen_> around = Nearby(f, Kind::Vehicle, kRegisterMeters);
         std::set<Key> pulled;
@@ -1346,6 +1358,14 @@ private:
             seen.meters = s.meters;
             const bool chase = !seen.busy && !trailer && rules_.ShareAmbient() && ChasesIn(f, s.h);
             const LocalUse use = chase ? LocalUse::Register : DecideLocal(rules_.ShareAmbient(), seen, kRegisterMeters, kRemoveMeters);
+            // There was no room for it several times: nobody else sees it, and a street that is not the same for everybody is worse
+            // than one car less. Not one that is near or that somebody uses.
+            const auto refused = refusedTimes_.find(KeyOf(s.h));
+            if (use == LocalUse::Register && !chase && rules_.ShareAmbient() && refused != refusedTimes_.end() && refused->second >= kRefusedMost && s.meters > kRefusedMeters) {
+                stillThere.insert(KeyOf(s.h));
+                MakeRoom(f, s, Kind::Vehicle, at);
+                continue;
+            }
             if (use == LocalUse::Register && asks > 0 && (chase || vehicles < kMaxOwnTraffic) && !abi::IsEntityDead(f.base, s.h)) {
                 if (Ask(f, s.h, Kind::Vehicle, Origin::Ambient, chase ? kSpawnPursuit : trailer ? kSpawnTrailer : static_cast<uint16_t>(0))) { vehicles += chase ? 0u : 1u; --asks; }
             } else if (use == LocalUse::Remove) {
@@ -1376,9 +1396,10 @@ private:
     }
 
     std::vector<Seen_> Nearby(const Frame& f, Kind kind, double meters) const {
-        NativeHandle raw[96]{};
-        const int n = kind == Kind::Vehicle ? abi::EnumNearbyVehicles(f.base, f.pos, F(meters), raw, 96)
-                                            : abi::EnumNearbyPeds(f.base, f.pos, F(meters), raw, 96);
+        // In the order of the game, not by distance: with a short list, the car beside this player may not be in it.
+        NativeHandle raw[256]{};
+        const int n = kind == Kind::Vehicle ? abi::EnumNearbyVehicles(f.base, f.pos, F(meters), raw, 256)
+                                            : abi::EnumNearbyPeds(f.base, f.pos, F(meters), raw, 256);
         std::vector<Seen_> out;
         for (int i = 0; i < n; ++i) {
             if (!raw[i].IsValid() || !abi::DoesEntityExist(f.base, raw[i])) continue;
@@ -1479,6 +1500,7 @@ private:
     std::map<uint32_t, NativeHandle> asked_;
     std::map<uint32_t, uint32_t> rides_;  // pedestrian copy -> vehicle copy
     std::map<Key, Wait> waitUntil_;
+    std::map<Key, int> refusedTimes_;  // how often there was no room for one of the traffic
     std::map<Key, ULONGLONG> toClear_;
     std::vector<Leaving> leaving_;
     std::set<Key> made_;     // what we created and still exists

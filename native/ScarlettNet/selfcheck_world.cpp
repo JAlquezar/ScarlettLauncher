@@ -66,12 +66,13 @@ struct Game {
         for (double t = 0; t < seconds; t += 0.05) {
             Snapshot s;
             x += speed * 0.05;
-            s.netId = id; s.epoch = 1; s.sequence = ++sequence; s.pose.x = x; s.pose.vx = static_cast<float>(speed); s.health = 1000;
+            s.netId = id; s.epoch = 1; s.sequence = ++sequence; s.pose.x = x; s.pose.vx = static_cast<float>(speed); s.health = 1000; s.stateFlags = flags;
             s.sentMs = static_cast<uint16_t>(now);
             sync.OnMessage(static_cast<uint8_t>(Msg::Snapshot), Encode(s));
             Step(0.05);
         }
     }
+    uint32_t flags = 0;  // of what Drive() moves
     void Tell(Msg tag, detail::Writer& w) { sync.OnMessage(static_cast<uint8_t>(tag), w.b); }
     void Rules(uint8_t mode = 1, uint8_t generation = 1) {
         detail::Writer w;
@@ -274,6 +275,28 @@ static void TestFarCopyIsCarried() {
         if (car != nullptr && i > 20) worst = (std::max)(worst, std::fabs(car->x - (x - 3.0)));
     }
     Check(first.IsValid() && g->Copy(kId) == first && g->world.created == 1 && worst < 3.0, "a far copy without physics follows its owner and is not made again");
+}
+
+/// Whoever flees in the game of its owner runs along the same street in the others, and stops where its owner stops.
+static void TestFleeingPedestrian() {
+    auto g = std::make_unique<Game>();
+    g->world.models[abi::kFakePeds[0]] = 0;
+    g->Rules(3);
+    g->Car(kId, 5, 0, Kind::Ped);
+    g->Step(2.0);
+    const NativeHandle first = g->Copy(kId);
+    g->flags = kFlagFleeing;
+    double x = 5, worst = 0;
+    for (int i = 0; i < 120; ++i) {
+        g->Drive(kId, x, 0.05, 5.0);
+        const abi::Ent* ped = g->world.Get(first.lo);
+        if (ped != nullptr && i > 30) worst = (std::max)(worst, std::fabs(ped->x - x));
+    }
+    for (int i = 0; i < 40; ++i) g->Drive(kId, x, 0.05, 0.0);
+    const abi::Ent* ped = g->world.Get(first.lo);
+    std::printf("     a pedestrian that flees for 6 s: %.2f m behind at worst, %.2f m when it stops\n", worst, ped != nullptr ? std::fabs(ped->x - x) : -1.0);
+    Check(first.IsValid() && g->Copy(kId) == first && worst < 3.5, "a pedestrian that flees goes where its owner sees it");
+    Check(ped != nullptr && std::fabs(ped->x - x) < 0.8, "and stops where it stops");
 }
 
 /// Found with interop.ps1 too: far away the game does not move a pedestrian either, whatever its task says.
@@ -690,6 +713,7 @@ int main() {
     TestGetInWhileReplaced();
     TestFarCopyIsCarried();
     TestFarPedestrian();
+    TestFleeingPedestrian();
     TestAdoptedCopyGoesAway();
     TestLateCarThatNobodyWants();
     TestWheelOfAnother();
