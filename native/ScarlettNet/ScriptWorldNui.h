@@ -39,6 +39,9 @@ inline void World::ClosePage(Resource& r) {
 /// Before the threads of the scripts run in this frame.
 inline void World::StepPages() {
     if (!pages_) return;
+    const auto mode = convars_.find(kPagesConvar);
+    const bool window = mode != convars_.end() && mode->second == "window";
+    if (window != pagesWindow_) { pagesWindow_ = window; pages_->PagesInWindow(window); }
     const bool allowed = PagesAllowed();
     if (allowed != pagesWere_) {
         pagesWere_ = allowed;

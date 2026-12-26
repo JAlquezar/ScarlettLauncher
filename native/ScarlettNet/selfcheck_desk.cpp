@@ -38,6 +38,7 @@ static bool Until(const std::function<bool()>& done, int ms = 20000) {
 }
 
 static std::atomic<bool> g_keyDown[256];
+static std::atomic<bool> g_front{true};
 static SHORT WINAPI FakeKeys(int vk) { return vk > 0 && vk < 256 && g_keyDown[vk] ? SHORT(-32768) : SHORT(0); }
 
 /// The game: it counts what reaches it, and shows green frames.
@@ -173,6 +174,7 @@ static const char kPage[] = R"(<!doctype html><html><body style="margin:0;backgr
 document.getElementById('in').focus();
 addEventListener('message', e => { document.getElementById('box').style.background = e.data.colour; console.log('message ' + e.data.colour); });
 addEventListener('keydown', e => console.log('key ' + e.key));
+addEventListener('keyup', e => console.log('up ' + e.key));
 addEventListener('mousedown', e => console.log('click ' + e.clientX + ' ' + e.clientY));
 document.getElementById('in').addEventListener('input', e => console.log('typed ' + e.target.value));
 fetch('https://menu/hello', { method: 'POST', body: '{}' }).then(r => r.text()).then(t => console.log('answer ' + t));
@@ -230,7 +232,9 @@ int main() {
     static d3d12::D3D12OverlayHost frame;
     nui::Desk::Plugin plugin;
     plugin.version = "test";
+    plugin.front = [] { return g_front.load(); };
     plugin.log = [](const std::string& s) { std::lock_guard<std::mutex> l(g_logMu); g_log.push_back(s); };
+    const auto clear = [] { std::lock_guard<std::mutex> l(g_logMu); g_log.clear(); };
     const std::wstring trial = g_folder + L"\\" + nui::Desk::kTrial;
     const auto there = [](const std::wstring& p) { return GetFileAttributesW(p.c_str()) != INVALID_FILE_ATTRIBUTES; };
     {
@@ -296,6 +300,22 @@ int main() {
         Check(Until([&] { return game.pixel == 0xFF0000; }, 40000) && desk.ProcessId() != pid && !desk.Any(), "fall: the page comes back in another process, without the control");
 
         Check(Until([&] { return Said("inside the frame"); }, 25000) && !there(trial), "frame: after fifteen seconds without a fall, the trial is over");
+        // Alt+Tab in the middle: Windows does not send the end of the keys to the game that goes to the back.
+        clear();
+        desk.HoldInput(Hold{"menu", true, true, false});
+        PostMessageW(game.window, WM_SYSKEYDOWN, VK_MENU, 1 | 0x38 << 16 | 1 << 29);
+        const bool alt = Until([&] { return Said("key Alt"); }, 5000);
+        g_front = false;
+        Check(alt && Until([&] { return Said("up Alt"); }, 5000) && desk.Any() && !desk.KeysForGame(), "alt-tab: the page does not go on with Alt down, and it is still open");
+        g_front = true;
+        clear();
+        game.Click(130, 110);
+        game.Press('J');
+        Check(Until([&] { return Said("key j") && Said("click 130 110"); }, 5000), "alt-tab: when the player comes back, it goes on where it was");
+        desk.PagesInWindow(true);
+        Check(Until([&] { const HWND over = FindWindowW(L"ScarlettPages", nullptr); return over && IsWindowVisible(over) && game.pixel == 0x00FF00; }, 5000), "frame: with /nui window they leave the frame while they are open");
+        desk.PagesInWindow(false);
+        Check(Until([&] { const HWND over = FindWindowW(L"ScarlettPages", nullptr); return over && !IsWindowVisible(over) && game.pixel == 0xFF0000; }, 5000), "frame: and with /nui on they come back");
         desk.ClosePage("menu");
         Check(Until([&] { return game.pixel == 0x00FF00; }, 3000), "desk: a page that closes is not seen any more");
         desk.HoldInput(Hold{"menu", true, true, false});
@@ -305,7 +325,6 @@ int main() {
     }
 
     // Two starts of the game that ended badly while the frame was on trial.
-    const auto clear = [] { std::lock_guard<std::mutex> l(g_logMu); g_log.clear(); };
     clear();
     Put(trial, "test 2");
     {
@@ -324,6 +343,16 @@ int main() {
         Check(Until(above, 2000), "window: right above the game, below whatever is in front of it");
         SetWindowPos(game.window, HWND_BOTTOM, 90, 70, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE);
         Check(Until([&] { GetWindowRect(over, &a); GetWindowRect(game.window, &b); return EqualRect(&a, &b) && above(); }, 3000), "window: it follows the game when it moves");
+        Check(AreDpiAwarenessContextsEqual(GetWindowDpiAwarenessContext(over), GetWindowDpiAwarenessContext(game.window)) != 0, "window: it measures as the window of the game does");
+        std::vector<RECT> screens;
+        EnumDisplayMonitors(nullptr, nullptr, [](HMONITOR, HDC, LPRECT r, LPARAM to) -> BOOL { reinterpret_cast<std::vector<RECT>*>(to)->push_back(*r); return TRUE; }, reinterpret_cast<LPARAM>(&screens));
+        bool every = !screens.empty();
+        for (const RECT& s : screens) {
+            SetWindowPos(game.window, HWND_BOTTOM, s.right - 330, s.bottom - 260, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE);
+            every = every && Until([&] { GetWindowRect(over, &a); GetWindowRect(game.window, &b); return EqualRect(&a, &b) && b.left == s.right - 330; }, 3000);
+        }
+        Check(every, "window: in each one of the " + std::to_string(screens.size()) + " screens of this computer");
+        SetWindowPos(game.window, HWND_BOTTOM, 90, 70, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE);
         ShowWindow(game.window, SW_HIDE);
         Check(Until([&] { return !IsWindowVisible(over); }, 3000), "window: and goes away with it");
         ShowWindow(game.window, SW_SHOWNOACTIVATE);
@@ -348,6 +377,25 @@ int main() {
         desk.OnExit();
         Check(!there(trial), "frame: closing the game in the meantime is not a fall");
         desk.Stop();
+    }
+
+    // The units of a window are its own, also for a thread that measures in another way.
+    {
+        const auto made = [](DPI_AWARENESS_CONTEXT c) {
+            const DPI_AWARENESS_CONTEXT was = SetThreadDpiAwarenessContext(c);
+            const HWND w = CreateWindowExW(WS_EX_NOACTIVATE, L"FakeGame", L"", WS_POPUP, 0, 0, 10, 10, nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
+            SetThreadDpiAwarenessContext(was);
+            return w;
+        };
+        const DPI_AWARENESS_CONTEXT before = GetThreadDpiAwarenessContext();
+        bool same = true;
+        for (const DPI_AWARENESS_CONTEXT c : {DPI_AWARENESS_CONTEXT_UNAWARE, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2}) {
+            const HWND w = made(c);
+            { const nui::InUnitsOf units(w); same = same && w && AreDpiAwarenessContextsEqual(GetThreadDpiAwarenessContext(), c); }
+            same = same && AreDpiAwarenessContextsEqual(GetThreadDpiAwarenessContext(), before);
+            DestroyWindow(w);
+        }
+        Check(same, "scale: what is measured is in the units of the window of the game, and the thread keeps its own");
     }
 
     // The emergency key when the window of the game does not even look at its messages: another thread sees it.

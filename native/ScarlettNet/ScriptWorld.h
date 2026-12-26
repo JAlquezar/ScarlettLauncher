@@ -792,7 +792,7 @@ private:
     std::map<int64_t, abi::NativeHandle> handles_;
     nui::Focus focus_;
     nui::Hold held_;
-    bool pagesWere_ = true;
+    bool pagesWere_ = true, pagesWindow_ = false;
     std::map<int64_t, uint32_t> pageCalls_;
     KeyChoices choices_;
     std::map<std::string, Mapping> mappings_;

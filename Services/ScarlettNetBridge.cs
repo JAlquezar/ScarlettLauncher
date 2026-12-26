@@ -68,6 +68,16 @@ public static class ScarlettNetBridge
     public static string OpusRuntimeTargetPath(RunnerProfile runner, AppConfig config) =>
         Path.Combine(ModsDirectory(runner, config), "scarlett_opus.dll");
 
+    /// <summary>The process that draws the pages of the resources. The plugin starts it from its own folder.</summary>
+    public static string PageHostTargetPath(RunnerProfile runner, AppConfig config) =>
+        Path.Combine(ModsDirectory(runner, config), "ScarlettNui.exe");
+
+    public static string? FindBundledPageHostPath()
+    {
+        string candidate = Path.Combine(AppContext.BaseDirectory, "plugins", "ScarlettNui.exe");
+        return File.Exists(candidate) ? candidate : null;
+    }
+
     public static string? FindBundledScriptRuntimePath()
     {
         string candidate = Path.Combine(AppContext.BaseDirectory, "plugins", "scarlett_script.dll");
@@ -213,6 +223,8 @@ public static class ScarlettNetBridge
         string? opusDll = FindBundledOpusRuntimePath();
         if (opusDll is not null)
             CopyIfShaDiffers(opusDll, OpusRuntimeTargetPath(runner, config));
+        if (FindBundledPageHostPath() is { } pageHost)
+            CopyIfShaDiffers(pageHost, PageHostTargetPath(runner, config));
         return copied;
     }
 

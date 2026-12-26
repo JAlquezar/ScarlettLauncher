@@ -170,6 +170,7 @@ struct FakePages : PageLink {
     bool TakeReleased() override { if (std::exchange(released, false)) { hold = {}; return true; } return false; }
     std::vector<nui::PageCall> TakeCalls() override { return std::exchange(calls, {}); }
     void PageSession(const std::string& server) override { log.push_back("session " + server); }
+    void PagesInWindow(bool window) override { log.push_back(window ? "window" : "frame"); }
     bool KeyDown(int code) override { return down.count(code) != 0; }
     bool KeysForGame() override { return forGame && hold.GameKeys(); }
     bool PointerAt(int& x, int& y) override { x = 640; y = 360; return true; }
@@ -584,10 +585,20 @@ static void Demo() {
     Client c(L"demo");
     c.Join();
     c.Player(4, "you", "You");
-    Check(!code.empty() && c.Run("scarlett-demo", code) && c.Said("chat Demo: En marcha") && c.Sent(MessageKind::ClientEvent, "demo:ready"), "demo: starts, greets and tells the server");
+    Check(!code.empty() && c.Run("scarlett-demo", code, "file " + c.offer.Put(B("<p>")) + " 3 html/index.html\nmeta ui_page html/index.html\n") && c.Said("chat Demo: En marcha") && c.Sent(MessageKind::ClientEvent, "demo:ready"), "demo: starts, greets and tells the server");
     const auto type = [&](const std::string& line) { c.link.log.clear(); c.world.OfferCommand("/" + line); c.Step(2); };
     type("demo visitas");
     Check(c.Said("chat Demo: Has entrado 1 veces"), "demo: what this computer keeps");
+    c.pages.log.clear();
+    type("demo pantalla");
+    Check(c.pages.hold.Any() && c.pages.Saw("\"type\":\"open\""), "demo: opens its page");
+    c.pages.Call("scarlett-demo", "echo", R"({"text":"a\u00f1o"})");
+    c.pages.Call("scarlett-demo", "walk");
+    c.Step(2);
+    Check(c.pages.Saw("El juego ha leido: a\xC3\xB1o") && c.pages.hold.keep, "demo: its text comes and goes with accents, and walking with the page open");
+    c.pages.released = true;
+    c.Step(2);
+    Check(!c.pages.hold.Any() && c.pages.Saw("\"type\":\"close\""), "demo: with the emergency key the page goes too");
     type("demo saludo");
     const Message* order = c.Sent(MessageKind::ClientEvent, "demo:order");
     Check(order && Hex(order->data) == "91a673616c75646f", "demo: an order for the server");
@@ -691,10 +702,12 @@ static void Pages() {
     Check(d.pages.Count("open menu index.html") == 1 && d.pages.hold.Any(), "pages: with /nui on it appears, without starting anything again");
     turn("off");
     Check(d.pages.Count("close menu") == 1 && !d.pages.hold.Any(), "pages: and /nui off takes it away and gives the control back");
+    turn("window");
+    Check(d.pages.Saw("window") && d.pages.Count("open menu") == 2 && !d.pages.Saw("frame"), "pages: /nui window opens them out of the frame");
     turn("on");
     d.world.OfferCommand("/open");
     d.Step(2);
-    const bool had = d.pages.hold.Any();
+    const bool had = d.pages.hold.Any() && d.pages.log.back() == "frame";
     d.world.OnSessionEnd();
     d.Step();
     Check(had && !d.pages.hold.Any(), "pages: leaving the server gives the control back");

@@ -35,6 +35,8 @@
     <None Include="locales\README.md" CopyToOutputDirectory="PreserveNewest" />
     <None Include="plugins\ScarlettNet.asi" CopyToOutputDirectory="PreserveNewest" ExcludeFromSingleFile="true" Condition="Exists('plugins\ScarlettNet.asi')" />
     <None Include="plugins\scarlett_script.dll" CopyToOutputDirectory="PreserveNewest" ExcludeFromSingleFile="true" Condition="Exists('plugins\scarlett_script.dll')" />
+    <None Include="plugins\ScarlettNui.exe" CopyToOutputDirectory="PreserveNewest" ExcludeFromSingleFile="true" Condition="Exists('plugins\ScarlettNui.exe')" />
+    <None Include="native\ScarlettNui\LICENSE-WebView2.txt" Link="plugins\LICENSE-WebView2.txt" CopyToOutputDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
     <None Include="plugins\scarlett_opus.dll" CopyToOutputDirectory="PreserveNewest" ExcludeFromSingleFile="true" Condition="Exists('plugins\scarlett_opus.dll')" />
     <None Include="plugins\proxy\*.dll" CopyToOutputDirectory="PreserveNewest" ExcludeFromSingleFile="true" Condition="Exists('plugins\proxy\version.dll')" />
   </ItemGroup>

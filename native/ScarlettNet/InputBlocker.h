@@ -252,6 +252,14 @@ inline SHORT RawGetAsyncKeyState(int vKey) {
     return fn(vKey);
 }
 
+/// A key for our own menus and actions: what is typed in a page is not for them.
+inline bool PlayerKeyDown(int vKey) {
+    const SHORT raw = RawGetAsyncKeyState(vKey);
+    return !detail::HeldByPage(vKey, raw) && (raw & 0x8000) != 0;
+}
+/// The keyboard and the gamepad are of a page.
+inline bool PageHasKeys() { return detail::g_pageKeys.load(std::memory_order_acquire); }
+
 inline void SetCaptureActive(bool active) {
     bool prev = detail::g_captureActive.exchange(active, std::memory_order_acq_rel);
     if (active || prev) {

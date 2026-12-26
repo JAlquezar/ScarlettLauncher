@@ -82,6 +82,8 @@ public static class DiagnosticLogExporter
                     bundledScarlettNet = InspectBinary(bundledPath),
                     hubCacheScarlettNet = InspectBinary(hubCachePath),
                     modsScriptRuntime = InspectSimpleBinary(string.IsNullOrWhiteSpace(modsDir) ? "" : Path.Combine(modsDir, "scarlett_script.dll")),
+                    modsPageHost = InspectSimpleBinary(string.IsNullOrWhiteSpace(modsDir) ? "" : Path.Combine(modsDir, "ScarlettNui.exe")),
+                    webView2 = SystemReadinessService.WebView2Version() ?? "",
                     modsOpusRuntime = InspectSimpleBinary(string.IsNullOrWhiteSpace(modsDir) ? "" : Path.Combine(modsDir, "scarlett_opus.dll")),
                 },
             };

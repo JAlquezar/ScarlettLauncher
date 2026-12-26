@@ -26,10 +26,12 @@ jobs:
         with:
           dotnet-version: '8.0.x'
 
-      - name: Build Native ScarlettNet.asi, Proxy & scarlett_opus.dll
+      - name: Build Native ScarlettNet.asi, Proxy, ScarlettNui.exe & scarlett_opus.dll
         shell: pwsh
         run: |
           powershell -ExecutionPolicy Bypass -File native/ScarlettNet/build.ps1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          powershell -ExecutionPolicy Bypass -File native/ScarlettNui/build_nui.ps1
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           powershell -ExecutionPolicy Bypass -File native/ScarlettOpus/build_opus.ps1
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -46,7 +48,7 @@ jobs:
           $pluginsDir = (Resolve-Path "plugins").Path
           powershell -ExecutionPolicy Bypass -File (Join-Path $scriptRepo "native\ScarlettScript\build_script.ps1") -CopyToDir $pluginsDir
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          foreach ($f in @("plugins/ScarlettNet.asi", "plugins/scarlett_opus.dll", "plugins/scarlett_script.dll", "plugins/proxy/version.dll")) {
+          foreach ($f in @("plugins/ScarlettNet.asi", "plugins/ScarlettNui.exe", "plugins/scarlett_opus.dll", "plugins/scarlett_script.dll", "plugins/proxy/version.dll")) {
             if (-not (Test-Path $f)) { throw "Missing required native runtime: $f" }
           }
           dotnet test tests/ScarlettLauncher.Tests/ScarlettLauncher.Tests.csproj -c Release --nologo

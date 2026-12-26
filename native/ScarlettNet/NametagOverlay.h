@@ -1684,10 +1684,10 @@ private:
 
         bool ctrlAltDown = ((scarlett::input::RawGetAsyncKeyState(VK_CONTROL) & 0x8000) != 0) ||
                            ((scarlett::input::RawGetAsyncKeyState(VK_MENU) & 0x8000) != 0);
-        uint32_t padMask = (ready && gameFocused) ? padReader_.PollMask() : 0;
+        uint32_t padMask = (ready && gameFocused && !scarlett::input::PageHasKeys()) ? padReader_.PollMask() : 0;
 
         if (gameActive) {
-            bool keyChatDown = !ctrlAltDown && bindsSnap.vkChat > 0 && ((scarlett::input::RawGetAsyncKeyState(bindsSnap.vkChat) & 0x8000) != 0);
+            bool keyChatDown = !ctrlAltDown && bindsSnap.vkChat > 0 && scarlett::input::PlayerKeyDown(bindsSnap.vkChat);
             bool padChatDown = bindsSnap.padChat != 0 && ((padMask & bindsSnap.padChat) == bindsSnap.padChat);
             bool chatTrig = (keyChatDown || padChatDown);
             if (ready && !studioReqSnap && !chatOpen_ && !charMenuOpen_ && !shopMenuOpen_ && chatTrig && !prevChatTrig_ && gameFocused) {
@@ -1695,7 +1695,7 @@ private:
             }
             prevChatTrig_ = chatTrig;
 
-            bool keyCharDown = !ctrlAltDown && bindsSnap.vkCharacter > 0 && ((scarlett::input::RawGetAsyncKeyState(bindsSnap.vkCharacter) & 0x8000) != 0);
+            bool keyCharDown = !ctrlAltDown && bindsSnap.vkCharacter > 0 && scarlett::input::PlayerKeyDown(bindsSnap.vkCharacter);
             bool padCharDown = bindsSnap.padCharacter != 0 && ((padMask & bindsSnap.padCharacter) == bindsSnap.padCharacter);
             bool charTrig = (keyCharDown || padCharDown);
             if (ready && !studioInitSnap && !chatOpen_ && charTrig && !prevCharTrig_ && gameFocused) {
@@ -1705,7 +1705,7 @@ private:
             }
             prevCharTrig_ = charTrig;
 
-            bool keyShopDown = !ctrlAltDown && bindsSnap.vkShop > 0 && ((scarlett::input::RawGetAsyncKeyState(bindsSnap.vkShop) & 0x8000) != 0);
+            bool keyShopDown = !ctrlAltDown && bindsSnap.vkShop > 0 && scarlett::input::PlayerKeyDown(bindsSnap.vkShop);
             bool padShopDown = bindsSnap.padShop != 0 && ((padMask & bindsSnap.padShop) == bindsSnap.padShop);
             bool shopTrig = (keyShopDown || padShopDown);
             if (ready && !studioReqSnap && !chatOpen_ && shopTrig && !prevShopTrig_ && gameFocused) {
@@ -1835,7 +1835,7 @@ private:
         }
         prevPadMask_ = padMask;
 
-        bool keySbDown = !ctrlAltDown && bindsSnap.vkScoreboard > 0 && ((scarlett::input::RawGetAsyncKeyState(bindsSnap.vkScoreboard) & 0x8000) != 0);
+        bool keySbDown = !ctrlAltDown && bindsSnap.vkScoreboard > 0 && scarlett::input::PlayerKeyDown(bindsSnap.vkScoreboard);
         bool padSbDown = bindsSnap.padScoreboard != 0 && ((padMask & bindsSnap.padScoreboard) == bindsSnap.padScoreboard);
         bool showScoreboard = ready && gameFocused && !chatOpen_ && !charMenuOpen_ && !shopMenuOpen_ && (keySbDown || padSbDown);
         scoreboardOpenAtomic_.store(showScoreboard);

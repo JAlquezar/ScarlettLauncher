@@ -70,6 +70,7 @@ public static partial class SystemReadinessService
             checks.Add(CheckGpuPreference(exePath));
 
         checks.Add(CheckVcRedist());
+        checks.Add(EvaluateWebView2(WebView2Version()));
         checks.Add(CheckDefenderExclusions(runnerRoot, config.GameDir));
         checks.Add(CheckMemoryAndDisk(ramBytes, config.GameDir, config.RunnerDir));
 
@@ -318,6 +319,30 @@ public static partial class SystemReadinessService
             : new ReadinessCheck("vcredist", "Visual C++ Redistributable x64", ReadinessStatus.Bad,
                 "Falta VC++ Redistributable x64.", "Instalar VC++ x64 (winget)", RequiresAdmin: true);
     }
+
+    /// <summary>The version of the WebView2 of Windows, or null. It draws the pages of the resources, and Windows keeps it up to date.</summary>
+    public static string? WebView2Version()
+    {
+        const string client = @"Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}";
+        foreach ((RegistryKey root, string path) in new[] { (Registry.LocalMachine, @"SOFTWARE\WOW6432Node\" + client), (Registry.LocalMachine, @"SOFTWARE\" + client), (Registry.CurrentUser, @"Software\" + client) })
+        {
+            try
+            {
+                using RegistryKey? key = root.OpenSubKey(path);
+                if (key?.GetValue("pv") is string version && version.Length > 0 && version != "0.0.0.0") return version;
+            }
+            catch (Exception ex) when (ex is System.Security.SecurityException or UnauthorizedAccessException or IOException)
+            {
+                // It cannot be read there: the next place decides.
+            }
+        }
+        return null;
+    }
+
+    public static ReadinessCheck EvaluateWebView2(string? version) => version is not null
+        ? new ReadinessCheck("webview2", "Microsoft Edge WebView2", ReadinessStatus.Ok, $"WebView2 {version}: las páginas de los servidores se pueden ver.")
+        : new ReadinessCheck("webview2", "Microsoft Edge WebView2", ReadinessStatus.Warn,
+            "Falta WebView2: el juego funciona, pero no se verán las páginas de los servidores (menús, inventarios).", "Instalar WebView2 (winget)", RequiresAdmin: true);
 
     private static ReadinessCheck CheckDefenderExclusions(string runnerRoot, string gameDir)
     {

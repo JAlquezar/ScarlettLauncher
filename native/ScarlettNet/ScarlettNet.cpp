@@ -385,7 +385,7 @@ static bool SampleLocalAimInputHeld() {
     DWORD fgPid = 0;
     if (fg) GetWindowThreadProcessId(fg, &fgPid);
     if (fgPid != GetCurrentProcessId()) return false;
-    if ((scarlett::input::RawGetAsyncKeyState(VK_RBUTTON) & 0x8000) != 0) return true;
+    if (scarlett::input::PlayerKeyDown(VK_RBUTTON)) return true;
     ScarlettXInputState st{};
     return PollFirstXInput(st) && st.Gamepad.bLeftTrigger > 60;
 }
@@ -2088,7 +2088,7 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
                 bool inHandbrake = false;
                 bool toggleLights = false;
                 SampleLocalDriverInputs(
-                    !g_nametagOverlay.IsInputCaptured(),
+                    !g_nametagOverlay.IsInputCaptured() && !scarlett::input::PageHasKeys(),
                     inSteer,
                     inThrottle,
                     inBrake,
@@ -3012,7 +3012,7 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
             promptSet = true;
             static bool s_prevE = false;
             static ULONGLONG s_lastReviveMs = 0;
-            bool curE = (scarlett::input::RawGetAsyncKeyState('E') & 0x8000) != 0;
+            bool curE = scarlett::input::PlayerKeyDown('E');
             if (curE && !s_prevE && scarlett::abi::ElapsedMs(now, s_lastReviveMs) >= 1500ULL) {
                 s_lastReviveMs = now;
                 std::string revName;
@@ -3045,7 +3045,7 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
                 std::string(scarlett::i18n::Tr("[G] Enter as passenger (", "[G] Subir de pasajero (")) + nearPeerName + ")");
             promptSet = true;
             static bool s_prevG = false;
-            bool curG = (scarlett::input::RawGetAsyncKeyState('G') & 0x8000) != 0;
+            bool curG = scarlett::input::PlayerKeyDown('G');
             if (curG && !s_prevG && scarlett::abi::ElapsedMs(now, g_lastAutoPassMs.load()) >= 1200ULL) {
                 g_lastAutoPassMs.store(now);
                 int32_t maxPass = scarlett::abi::GetVehicleMaxNumberOfPassengers(base, nearVeh);

@@ -37,6 +37,8 @@ struct PageLink {
     virtual std::vector<nui::PageCall> TakeCalls() = 0;
     /// The scripts of a server end: nothing of its pages stays.
     virtual void PageSession(const std::string& server) = 0;
+    /// The server asked for the pages in a window, never inside the frame of the game.
+    virtual void PagesInWindow(bool) {}
 
     /// Whether a key is down now, and whether the keys are for the game: it is in front, and neither a page nor the chat has them.
     virtual bool KeyDown(int code) = 0;

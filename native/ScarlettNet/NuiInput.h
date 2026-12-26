@@ -16,6 +16,18 @@ namespace scarlett::nui {
 constexpr int kEmergencyKey = VK_ESCAPE, kEmergencyWith = VK_SHIFT;
 
 /// The window of the game: the biggest one of this process that is not ours.
+/// Coordinates in the unit of the window of the game, whatever the scale of each monitor and whatever thread asks.
+class InUnitsOf {
+public:
+    explicit InUnitsOf(HWND w) : was_(w ? SetThreadDpiAwarenessContext(GetWindowDpiAwarenessContext(w)) : nullptr) {}
+    ~InUnitsOf() { if (was_) SetThreadDpiAwarenessContext(was_); }
+    InUnitsOf(const InUnitsOf&) = delete;
+    InUnitsOf& operator=(const InUnitsOf&) = delete;
+
+private:
+    DPI_AWARENESS_CONTEXT was_;
+};
+
 inline HWND FindGameWindow() {
     struct Search { DWORD pid; HWND best; int64_t area; } s{GetCurrentProcessId(), nullptr, 0};
     EnumWindows([](HWND h, LPARAM l) -> BOOL {
@@ -81,6 +93,7 @@ public:
     bool PointerAt(int& x, int& y) const {
         POINT p{};
         HWND g = game_.load();
+        const InUnitsOf units(g);
         if (!g || !GetCursorPos(&p) || !ScreenToClient(g, &p)) return false;
         x = p.x;
         y = p.y;
@@ -89,6 +102,7 @@ public:
     void MovePointer(double x, double y) const {
         RECT r{};
         HWND g = game_.load();
+        const InUnitsOf units(g);
         if (!g || !GetClientRect(g, &r)) return;
         POINT p{LONG(x * r.right), LONG(y * r.bottom)};
         if (ClientToScreen(g, &p)) input::detail::Real().place(p.x, p.y);

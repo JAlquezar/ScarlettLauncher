@@ -27,6 +27,7 @@ public:
         std::function<void(const std::string&)> log;
         std::function<bool()> busy;       // the chat, or a menu of ours, has the keys
         std::function<PadState()> pad;
+        std::function<bool()> front;      // whether the game is in front of the other programs; without it, Windows says it
         bool window = false;              // never inside the frame
     };
 
@@ -70,6 +71,7 @@ public:
     void AnswerPage(int64_t number, int status, const std::string& headers, const std::string& body) override { pages_.Answer(number, status, headers, body); }
     void PageLayer(const std::string& resource, int layer) override { pages_.Layer(resource, layer); }
     void PageSession(const std::string& server) override { pages_.Session(server); }
+    void PagesInWindow(bool window) override { onlyWindow_ = window; }
     void HoldInput(const Hold& hold) override {
         std::lock_guard<std::mutex> lock(mu_);
         wanted_ = hold;
@@ -94,7 +96,8 @@ public:
     void MovePointer(double x, double y) override { input_.MovePointer(x, y); }
 
 private:
-    static bool InFront() {
+    bool InFront() const {
+        if (plugin_.front) return plugin_.front();
         DWORD pid = 0;
         if (const HWND h = GetForegroundWindow()) GetWindowThreadProcessId(h, &pid);
         return pid == GetCurrentProcessId();
@@ -139,6 +142,7 @@ private:
             }
             HWND game = input_.Game();
             if (now >= nextLook) { game = FindGameWindow(); nextLook = now + 500; if (any) input_.Attach(game); }
+            const InUnitsOf units(game);
             RECT r{};
             const bool seen = game && IsWindowVisible(game) && !IsIconic(game) && GetClientRect(game, &r) && r.right > 0 && r.bottom > 0;
             if (seen) pages_.Resize(r.right, r.bottom);
@@ -154,7 +158,8 @@ private:
                 Apply();
             }
             input_.Watch(InFront());
-            if (any && pages_.Drawn()) Frame(now);
+            if (const bool out = onlyWindow_; out != out_) { out_ = out; frame_.SetPages(out || way_ == Way::Untried || way_ == Way::Window ? nullptr : &pages_); Log(out ? "the server wants them in a window" : "inside the frame again"); }
+            if (any && pages_.Drawn() && !out_) Frame(now);
             if (pages_.Drawn() && seen && !frame_.PagesInFrame()) window.Draw(pages_, game); else window.Hide();
             PageWindow::Pump();
         }
@@ -226,7 +231,8 @@ private:
     std::wstring directory_;
     std::thread thread_;
     HANDLE wake_ = nullptr;
-    std::atomic<bool> stop_{false};
+    std::atomic<bool> stop_{false}, onlyWindow_{false};
+    bool out_ = false;
 
     std::mutex mu_, callsMu_;
     Hold wanted_, applied_;

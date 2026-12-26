@@ -1465,6 +1465,14 @@ public sealed class LauncherCoreTests
     }
 
     [Fact]
+    public void WebView2_WhenItIsMissing_IsAWarningThatCanBeFixed_AndNotAReasonToStop()
+    {
+        ReadinessCheck missing = SystemReadinessService.EvaluateWebView2(null), there = SystemReadinessService.EvaluateWebView2("150.0.1.2");
+        Assert.Equal((ReadinessStatus.Warn, true), (missing.Status, missing.FixActionLabel is not null));
+        Assert.Equal((ReadinessStatus.Ok, true), (there.Status, there.Detail.Contains("150.0.1.2")));
+    }
+
+    [Fact]
     public void ScarlettNetBridge_DeploysBundledScriptRuntimeDllWhenPresent()
     {
         string? bundledScript = ScarlettNetBridge.FindBundledScriptRuntimePath();
@@ -1482,6 +1490,8 @@ public sealed class LauncherCoreTests
             Assert.True(File.Exists(ScarlettNetBridge.ScriptRuntimeTargetPath(profile, cfg)));
             Assert.NotNull(ScarlettNetBridge.FindBundledOpusRuntimePath());
             Assert.True(File.Exists(ScarlettNetBridge.OpusRuntimeTargetPath(profile, cfg)));
+            Assert.NotNull(ScarlettNetBridge.FindBundledPageHostPath());
+            Assert.True(File.Exists(ScarlettNetBridge.PageHostTargetPath(profile, cfg)));
         }
         finally
         {

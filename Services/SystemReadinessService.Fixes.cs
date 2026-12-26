@@ -132,6 +132,13 @@ public static partial class SystemReadinessService
                     ct);
                 return "Instalación de VC++ x64 lanzada correctamente.";
             }
+            case "webview2":
+            {
+                await RunElevatedPowerShellAsync(
+                    "winget install --id Microsoft.EdgeWebView2Runtime --accept-package-agreements --accept-source-agreements --silent",
+                    ct);
+                return "Instalación de WebView2 lanzada correctamente.";
+            }
             case "defender":
             {
                 var paths = new List<string>();
