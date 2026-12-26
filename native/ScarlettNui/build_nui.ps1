@@ -22,8 +22,9 @@ if ([string]::IsNullOrWhiteSpace($vsPath)) { throw 'MSVC C++ x64 toolset not fou
 $vcvars = Join-Path $vsPath 'VC\Auxiliary\Build\vcvars64.bat'
 $obj = Join-Path $env:TEMP ('scarlett_nui_' + [guid]::NewGuid().ToString('N').Substring(0, 8))
 New-Item -ItemType Directory -Path $obj -Force | Out-Null
+# C++20: las cabeceras de Windows usan corrutinas, y Visual Studio 2026 ya no acepta las de antes de esa norma.
 try {
-    & cmd.exe /c "`"$vcvars`" >nul && cl.exe /nologo /O2 /EHsc /MT /W4 /WX /std:c++17 /DUNICODE /D_UNICODE /external:W0 /external:I `"$sdk\build\native\include`" /Fo`"$obj\\`" /Fe`"$outDir\ScarlettNui.exe`" `"$root\ScarlettNui.cpp`" /link /SUBSYSTEM:WINDOWS `"$sdk\build\native\x64\WebView2LoaderStatic.lib`" windowsapp.lib d3d11.lib dxgi.lib shell32.lib shlwapi.lib user32.lib gdi32.lib advapi32.lib version.lib bcrypt.lib ole32.lib"
+    & cmd.exe /c "`"$vcvars`" >nul && cl.exe /nologo /O2 /EHsc /MT /W4 /WX /std:c++20 /DUNICODE /D_UNICODE /external:W0 /external:I `"$sdk\build\native\include`" /Fo`"$obj\\`" /Fe`"$outDir\ScarlettNui.exe`" `"$root\ScarlettNui.cpp`" /link /SUBSYSTEM:WINDOWS `"$sdk\build\native\x64\WebView2LoaderStatic.lib`" windowsapp.lib d3d11.lib dxgi.lib shell32.lib shlwapi.lib user32.lib gdi32.lib advapi32.lib version.lib bcrypt.lib ole32.lib"
     if ($LASTEXITCODE -ne 0) { throw "cl.exe exited with code $LASTEXITCODE" }
 }
 finally { Remove-Item $obj -Recurse -Force -ErrorAction SilentlyContinue }
