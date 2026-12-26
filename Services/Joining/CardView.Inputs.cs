@@ -55,7 +55,13 @@ public sealed partial class CardView
             }
             case "Input.Date":
             {
-                var box = new DatePicker { SelectedDate = Day(start), DisplayDateStart = Day(Str(e, "min")), DisplayDateEnd = Day(Str(e, "max")) };
+                var box = new DatePicker { SelectedDate = Day(start), DisplayDateStart = Day(Str(e, "min")), DisplayDateEnd = Day(Str(e, "max")), Height = 32, Background = _brush("Panel2"), BorderBrush = _brush("Stroke"), Foreground = _brush("Text"), Padding = new Thickness(6, 4, 2, 2) };
+                var inside = new Style(typeof(System.Windows.Controls.Primitives.DatePickerTextBox));
+                inside.Setters.Add(new Setter(Control.BackgroundProperty, _brush("Panel2")));
+                inside.Setters.Add(new Setter(Control.ForegroundProperty, _brush("Text")));
+                inside.Setters.Add(new Setter(Control.BorderThicknessProperty, new Thickness(0)));
+                inside.Setters.Add(new Setter(System.Windows.Controls.Primitives.TextBoxBase.CaretBrushProperty, _brush("Text")));
+                box.Resources[typeof(System.Windows.Controls.Primitives.DatePickerTextBox)] = inside;
                 (control, value) = (box, () => box.SelectedDate?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) ?? "");
                 break;
             }
