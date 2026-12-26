@@ -192,6 +192,8 @@ scarlett::d3d12::D3D12OverlayHost g_d3d12Overlay;
 // It is never destroyed: when the game closes, its threads are already gone and its locks may be taken.
 scarlett::nui::Desk& g_pages = *new scarlett::nui::Desk(g_d3d12Overlay);
 scarlett::script::World g_scripts{g_scriptGame, g_scriptEngine, &g_pages};
+scarlett::script::DiscordLink g_discord;
+bool g_scriptMenuOpen = false;  // the menu of the game, for the scripts
 scarlett::browser::InGameBrowserManager g_inGameBrowser;
 scarlett::voice::VoiceEngine g_voiceEngine;
 scarlett::studio::CharacterStudio g_charStudio;
@@ -1526,6 +1528,54 @@ void CleanUpSession(uintptr_t base) {
     g_nametagOverlay.Update({});
 }
 
+// What the scripts of the server need from the rest of the plugin.
+scarlett::script::ScriptGame::Hooks ScriptHooks() {
+    scarlett::script::ScriptGame::Hooks h;
+    h.changeModel = [](uint64_t model) {
+        const uintptr_t base = g_gameBase.load();
+        const auto ped = scarlett::abi::GetLocalPlayerPed(base);
+        if (!ped.IsValid() || g_charStudio.IsActive() || scarlett::abi::IsPedInAnyVehicle(base, ped) || g_pendingMorph.phase != PlayerMorphPhase::None) return false;
+        if (!scarlett::abi::IsModelInCdImage64(base, model) || !scarlett::abi::IsModelAPed64(base, model)) return false;
+        StartMorphToModel(base, ped, model, "script", scarlett::abi::GetEntityCoords(base, ped), scarlett::abi::GetEntityHeading(base, ped), GetTickCount64());
+        return g_pendingMorph.phase != PlayerMorphPhase::None;
+    };
+    h.changing = [] { return g_pendingMorph.phase != PlayerMorphPhase::None; };
+    h.menu = [] { return g_scriptMenuOpen; };
+    h.taken = [](scarlett::abi::NativeHandle e) { return g_ambientSync.IsManagedAmbientEntity(e) || IsMorphedTempPed(e); };
+    h.made = [](scarlett::abi::NativeHandle e, scarlett::script::SpawnKind kind) {
+        if (kind != scarlett::script::SpawnKind::Vehicle) return;
+        if (g_spawnedVehicles.size() >= 32) g_spawnedVehicles.erase(g_spawnedVehicles.begin());
+        g_spawnedVehicles.push_back(e);  // the traffic of before leaves it alone
+    };
+    h.language = [] { return std::string(scarlett::i18n::IsEs() ? "es" : "en"); };
+    h.voice = [] {
+        scarlett::script::VoiceNow v;
+        int channel = -1;
+        g_voiceEngine.GetLocalHudState(GetTickCount64(), v.on, v.muted, channel, v.key);
+        v.talking = channel >= 0;
+        v.open = g_voiceEngine.OpenMic();
+        v.level = g_voiceEngine.MicLevel();
+        return v;
+    };
+    h.tones = [](const std::map<std::string, scarlett::script::VoiceTone>& tones) {
+        std::unordered_map<std::string, scarlett::voice::VoiceEngine::Tone> all;
+        for (const auto& t : tones) all[t.first] = {t.second.volume, t.second.radio};
+        g_voiceEngine.SetTones(std::move(all));
+    };
+    h.gate = [](bool open) { g_voiceEngine.SetGate(open); };
+    h.talk = [] { g_voiceEngine.HoldTalk(GetTickCount64()); };
+    h.presence = [](const scarlett::script::Presence& p) { g_discord.Show(p); };
+    return h;
+}
+
+// The player decides whether a server may write in their Discord. It is kept in a file: on until they say no.
+void AllowDiscord(const std::wstring& modDir, bool on) {
+    const std::wstring path = modDir + L"\\scarlett_discord_off.txt";
+    if (on) DeleteFileW(path.c_str());
+    else if (HANDLE f = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, 0, nullptr); f != INVALID_HANDLE_VALUE) CloseHandle(f);
+    g_discord.Allow(on);
+}
+
 void OnGameTick(uintptr_t base, void* scrVmContext) {
     static bool s_leftClean = false;
     if (!g_running.load()) return;
@@ -1684,7 +1734,8 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
         }
         const bool liveMenus = LiveMenusOn() && g_worldKeeper.Ready();
         if (liveMenus) KeepAbilityOff(base);
-        g_nametagOverlay.SetGameMenuOpen(g_worldKeeper.ScriptsRan(now) && liveMenus);
+        g_scriptMenuOpen = g_worldKeeper.ScriptsRan(now) && liveMenus;
+        g_nametagOverlay.SetGameMenuOpen(g_scriptMenuOpen);
         {
             bool pauseNotice = false;
             const ULONGLONG swapUntil = g_allowPartnerSwapUntilMs.load(std::memory_order_acquire);
@@ -2264,6 +2315,7 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
         ExecuteAdminCommandsOnTick(base, ped, pos, heading, activePedTaskTypeId, now, cmds, tickLogs);
     }
     TickPendingModelSpawn(base, ped, activePedTaskTypeId, now, tickLogs);
+    g_scriptGame.StepSpawns(base, activePedTaskTypeId, now);
 
     if (!g_appliedInitialChar.exchange(true)) {
         uint64_t initHash = g_initialCharHash.load();
@@ -3978,6 +4030,13 @@ DWORD WINAPI UdpSyncThread(LPVOID) {
                 if (ch == '|' || ch == '\r' || ch == '\n') ch = '_';
             }
             for (std::string msg : outChats) {
+                if (msg == "/discord on" || msg == "/discord off") {
+                    const bool on = msg == "/discord on";
+                    AllowDiscord(modDir, on);
+                    g_nametagOverlay.ShowToast(on ? scarlett::i18n::Tr("Your Discord shows what the server says about your game", "Tu Discord muestra lo que el servidor dice de tu partida")
+                                                  : scarlett::i18n::Tr("Your Discord does not show anything from the servers", "Tu Discord no muestra nada de los servidores"), 4000);
+                    continue;
+                }
                 if (msg == "/disconnect") {
                     LeaveServer(udpSock);
                     continue;
@@ -4241,6 +4300,7 @@ DWORD WINAPI WorkerThread(LPVOID) {
         std::string why;
         LogLine(modDir, g_scriptEngine.Load(modDir, why) ? "script engine ready: it runs when the server turns client scripts on" : "script engine: " + why);
         g_scripts.Open(modDir, FetchBlob);
+        if (GetFileAttributesW((modDir + L"\\scarlett_discord_off.txt").c_str()) != INVALID_FILE_ATTRIBUTES) g_discord.Allow(false);
         g_scriptGame.SetVoice(
             [](const std::string& id) {
                 if (!id.empty()) return g_voiceEngine.IsPeerSpeaking(id, GetTickCount64());
@@ -4251,6 +4311,7 @@ DWORD WINAPI WorkerThread(LPVOID) {
                 return channel >= 0;
             },
             [](double metres) { g_voiceEngine.SetScriptRange(metres); });
+        g_scriptGame.SetHooks(ScriptHooks());
         g_nametagOverlay.SetSuggester([](const std::string& text) {
             std::vector<scarlett::ui::NametagOverlay::ChatSuggestion> out;
             for (auto& hint : g_scripts.Suggest(text, 6)) {
@@ -4843,6 +4904,7 @@ DWORD WINAPI WorkerThread(LPVOID) {
     }
     scarlett::input::Uninstall();
     g_voiceEngine.Stop();
+    g_discord.Stop();
     g_pages.Stop();
     g_d3d12Overlay.Shutdown();
     g_nametagOverlay.Stop();
@@ -4886,6 +4948,7 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD reason, LPVOID) {
         }
         scarlett::input::Uninstall();
         g_voiceEngine.Stop();
+    g_discord.Stop();
         g_d3d12Overlay.Shutdown();
         g_nametagOverlay.Stop();
         g_remotePeers.SetGameBackend(nullptr);

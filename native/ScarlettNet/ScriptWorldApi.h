@@ -12,6 +12,7 @@ inline void World::DefineAll() {
     DefineStorage();
     DefinePages();
     DefineHud();
+    DefineCompat();
 }
 
 /// A player is its number of the server, also where FiveM uses an index: that way both are always the same. -1 is oneself.

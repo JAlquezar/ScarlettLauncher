@@ -139,7 +139,7 @@ inline void World::DefineHud() {
             const bool there = PlayerAt(a, n);
             out.Array(1).Bool(there && game_.Talking(n == self_ ? std::string() : players_[n].id));
         });
-    for (const char* name : {"MumbleIsConnected", "MumbleIsActive", "NetworkIsVoiceActive"})
+    for (const char* name : {"MumbleIsConnected", "NetworkIsVoiceActive"})
         Define(name, [this](Resource&, mp::Reader&, mp::Writer& out) { out.Array(1).Bool((Hud() & kHudVoice) != 0); });
 }
 

@@ -8,6 +8,7 @@
 #include "GamepadInput.h"
 #include "InputBlocker.h"
 #include "PedCatalog.h"
+#include "ScriptPainter.h"
 #include "WardrobeCatalog.h"
 
 #include <algorithm>
@@ -153,6 +154,13 @@ public:
     void Update(std::vector<NametagItem> items) {
         std::lock_guard<std::mutex> lock(mu_);
         items_ = std::move(items);
+    }
+
+    /// What the scripts drew in the last frame of the game. If the game stops they do not stay painted.
+    void SetShapes(std::vector<script::Shape> shapes) {
+        std::lock_guard<std::mutex> lock(mu_);
+        shapes_ = std::move(shapes);
+        shapesUntilMs_ = GetTickCount64() + 400;
     }
 
     void SetExternalD3dCompositing(bool active, int canvasW, int canvasH) {
@@ -1547,6 +1555,7 @@ private:
 
         ULONGLONG now = GetTickCount64();
         std::vector<NametagItem> snapshot;
+        std::vector<script::Shape> shapesSnap;
         std::string activeToast;
         std::vector<FeedEntry> activeFeed;
         std::vector<ScoreboardRow> scoreboardSnap;
@@ -1576,6 +1585,7 @@ private:
         {
             std::lock_guard<std::mutex> lock(mu_);
             snapshot = items_;
+            if (now < shapesUntilMs_) shapesSnap = shapes_;
             bindsSnap = binds_;
             econCashSnap = econCash_;
             econBankSnap = econBank_;
@@ -1914,7 +1924,7 @@ private:
         scarlett::input::UpdateLarpTrainerHold(anyCapture);
 
         const bool showVoicePill = ready && voiceEnSnap && (voiceMutSnap || voiceChSnap >= 0);
-        const bool nothingToShow = snapshot.empty() && activeToast.empty() && activeFeed.empty() && reviveSnap.empty() && !showScoreboard && !chatOpen_ && !charMenuOpen_ && !shopMenuOpen_ && !showHitSnap && !showDmgSnap && !showVoicePill;
+        const bool nothingToShow = shapesSnap.empty() && snapshot.empty() && activeToast.empty() && activeFeed.empty() && reviveSnap.empty() && !showScoreboard && !chatOpen_ && !charMenuOpen_ && !shopMenuOpen_ && !showHitSnap && !showDmgSnap && !showVoicePill;
         if (d3dActive) {
             if (nothingToShow) {
                 {
@@ -1933,6 +1943,7 @@ private:
             for (const auto& item : snapshot) {
                 DrawSingleTag(item);
             }
+            if (!studioReqSnap) painter_.Paint(dibBits_, dibW_, dibH_, shapesSnap);
             if (showHitSnap || showDmgSnap) {
                 DrawCombatFeedback(showHitSnap, hitDmgSnap, hitKillSnap, showDmgSnap, dmgFlashSnap, dmgAttackerSnap);
             }
@@ -1982,6 +1993,7 @@ private:
             for (const auto& item : snapshot) {
                 DrawSingleTag(item);
             }
+            if (!studioReqSnap) painter_.Paint(dibBits_, dibW_, dibH_, shapesSnap);
             if (showHitSnap || showDmgSnap) {
                 DrawCombatFeedback(showHitSnap, hitDmgSnap, hitKillSnap, showDmgSnap, dmgFlashSnap, dmgAttackerSnap);
             }
@@ -2238,6 +2250,9 @@ private:
 
     std::mutex mu_;
     std::vector<NametagItem> items_;
+    std::vector<script::Shape> shapes_;
+    ULONGLONG shapesUntilMs_ = 0;
+    script::ShapePainter painter_;  // only in the thread that paints
     std::string toastText_;
     ULONGLONG toastExpiryMs_ = 0;
     int32_t hitMarkerDamage_ = 0;

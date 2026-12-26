@@ -8,6 +8,7 @@
 #include <windows.h>
 
 #include "fake_game.h"
+#include "ScriptPainter.h"
 #include "ScriptWorld.h"
 
 #include <cstdio>
@@ -144,6 +145,44 @@ struct FakeLink : GameLink {
     std::set<std::string> talking;
     double voice = -1;
     int cleared = 0, left = 0;
+
+    std::vector<Seen> around, objects;
+    std::vector<SpawnOrder> orders;
+    std::vector<uint64_t> dropped, worn, wearing;
+    std::vector<NativeHandle> unmade;
+    int wait = 3, waited = 0, model = 0, draws = 0, holds = 0;
+    bool whole = false, menu = false, gate = true;
+    uint64_t wantModel = 0;
+    std::vector<Shape> shapes;
+    Presence presence;
+    std::map<std::string, VoiceTone> tones;
+    std::string language, armed;
+
+    std::vector<Seen> Around(bool o) override { return o ? objects : around; }
+    bool MenuOpen() override { return menu; }
+    std::string Language() override { return language; }
+    uint64_t Make(const SpawnOrder& o) override { orders.push_back(o); waited = 0; return orders.size(); }
+    SpawnAnswer MadeNow(uint64_t ticket) override {
+        SpawnAnswer a;
+        if (++waited < wait) return a;
+        a.state = orders[size_t(ticket - 1)].model == 0xBAD000000000ull ? SpawnAnswer::Failed : SpawnAnswer::Made;
+        a.why = "the game refused it";
+        a.entity = NativeHandle{1000 + ticket, 1};
+        return a;
+    }
+    void DropMade(uint64_t t) override { dropped.push_back(t); }
+    void Unmake(SpawnKind, NativeHandle h) override { unmade.push_back(h); }
+    bool Arm(NativeHandle h, uint32_t w, int32_t r, bool hand) override { armed = std::to_string(h.lo) + " " + std::to_string(w) + " " + std::to_string(r) + (hand ? " hand" : ""); return true; }
+    bool ChangeModel(uint64_t m) override { wantModel = m; model = 1; return true; }
+    int ModelState() override { return model; }
+    std::vector<uint64_t> Worn() override { return worn; }
+    bool Wear(const std::vector<uint64_t>& k, bool w) override { wearing = k; whole = w; return true; }
+    void Draw(std::vector<Shape>&& s) override { shapes = std::move(s); ++draws; }
+    void ShowPresence(const Presence& p) override { presence = p; }
+    void VoiceTones(const std::map<std::string, VoiceTone>& t) override { tones = t; }
+    void VoiceGate(bool open) override { gate = open; }
+    void HoldTalk() override { ++holds; }
+    VoiceNow Voice() override { VoiceNow v; v.on = true; v.key = "V"; v.level = 0.25; return v; }
 
     void ClearChat() override { ++cleared; }
     bool Talking(const std::string& id) override { return talking.count(id) != 0; }
@@ -995,6 +1034,222 @@ static void Keys() {
     Check(KeyCode("f5") == VK_F5 && KeyCode("NUMPAD7") == VK_NUMPAD7 && KeyCode("F25") == 0 && KeyCode("") == 0 && KeyCode("ESCAPE") == VK_ESCAPE && NameOfKey(VK_F24) == "F24", "keys: names");
 }
 
+// ---------------------------------------------------------------- what the resources of FiveM and VI-MP ask for besides the game
+
+static void Compat() {
+    Client c(L"compat");
+    c.Join();
+    c.Player(4, "ana", "Ana");
+    c.link.language = "es";
+    c.link.around = {Seen{c.link.me, 11, 1, 2, 3}, Seen{c.link.other, 11, 50, 0, 0}, Seen{c.link.car, 0, 5, 0, 0}};
+    c.link.objects = {Seen{NativeHandle{9, 1}, 3, 0, 0, 0}};
+    c.Convar("speed", "1");
+    Check(c.Run("around", R"LUA(
+        print('names', GetGameName(), IsVimp(), IsScarlett(), GetPlayerLanguage(), IsPauseMenuActive(), GetCurrentServerEndpoint(), NetworkIsPlayerConnected(4), NetworkIsPlayerConnected(9))
+        print('near', #GetEntitiesInRadius(0, 0, 0, 10.0, 1), #GetEntitiesInRadius(0, 0, 0, 10.0, 2), #GetGamePool('CPed'), #GetGamePool('CVehicle'), #GetGamePool('CObject'))
+        local search, first = FindFirstVehicle()
+        print('find', first == GetGamePool('CVehicle')[1], FindNextVehicle(search)) EndFindVehicle(search)
+        AddConvarChangeListener('sp*', function(name) print('changed', name, GetConvarInt(name, 0)) end)
+        local ball = CreateColshapeSphere(0.0, 0.0, 0.0, 10.0)
+        AddEventHandler('onColshapeEnter', function(e, s) print('enter', e == PlayerPedId(), s == ball) end)
+        AddEventHandler('onColshapeExit', function(e, s) print('exit', e == PlayerPedId(), s == ball) end)
+        print('pointer', Citizen.PointerValueEntity() ~= nil)
+    )LUA") && c.Said("names\tfivem\tfalse\ttrue\tes\tfalse\tserver-1\ttrue\tfalse") && c.Said("near\t1\t1\t2\t1\t1") && c.Said("find\ttrue\tfalse"), "compat: what is around, and the names");
+    c.Convar("speed", "7");
+    c.Convar("other", "7");
+    Check(c.Said("changed\tspeed\t7") && !c.Said("changed\tother") && c.Until([&] { return c.Said("enter\ttrue\ttrue"); }), "compat: a setting that changes, and a zone that somebody enters");
+    c.link.around[0].x = 90;
+    Check(c.Until([&] { return c.Said("exit\ttrue\ttrue"); }) && c.Said("pointer\ttrue"), "compat: and leaves");
+
+    // Callbacks: both ways, with the events of always.
+    Check(c.Run("calls", R"LUA(
+        RegisterClientCallback('mode', function(a) Wait(10) return a .. '!', nil end)
+        CreateThread(function() local r = table.pack(TriggerServerCallbackAwait('money', 5)) print('money', r.n, r[1], r[2]) end)
+        CreateThread(function() print('late', TriggerServerCallbackAwait({ name = 'nobody', timeout = 50 })) end)
+    )LUA"), "compat: a resource with callbacks");
+    c.Step(3);
+    const Message* asked = c.Sent(MessageKind::ClientEvent, "__scarlett_ask:calls");
+    bool ok = asked != nullptr;
+    int64_t ticket = 0;
+    for (const Message& m : c.sent) if (m.name == "__scarlett_ask:calls") { mp::Reader a(m.data); a.Array(); if (a.Text() == "money") { ticket = a.Int(); ok = a.Int() == 5; } }
+    c.Event("__scarlett_reply:calls", mp::Writer().Array(4).Int(ticket).Text("ok").Nil().Int(250).Take());
+    c.Event("__scarlett_ask:calls", mp::Writer().Array(3).Text("mode").Int(77).Text("hi").Take());
+    Check(ok && c.Until([&] { return c.Said("money\t2\tnil\t250") && c.Said("late\tnil\ttimeout") && c.Sent(MessageKind::ClientEvent, "__scarlett_reply:calls") != nullptr; }), "compat: asks the server and waits, with its limit");
+    const Message* reply = c.Sent(MessageKind::ClientEvent, "__scarlett_reply:calls");
+    Check(reply && reply->data == mp::Writer().Array(4).Int(77).Text("ok").Text("hi!").Nil().Take(), "compat: answers what the server asks, with its last nil");
+
+    // Things that take the game a while.
+    Check(c.Run("maker", R"LUA(
+        print('outside', pcall(table.sort, { 1, 2 }, function() return CreateVehicle(0xE35F4C932B2E9C3F, 1, 2, 3, 90.0) end))
+        CreateThread(function()
+            local car = CreateVehicle(0xE35F4C932B2E9C3F, vector3(1, 2, 3), 90.0, true, false)
+            print('car', car ~= 0, GiveWeaponToPed(car, 'WEAPON_X', 5))
+            print('plate', GetVehicleNumberPlateText(car), SetVehicleNumberPlateText(car, 'abc 1234567'), GetVehicleNumberPlateText(car), SetVehicleNumberPlateText(car, 'a-b'))
+            print('refused', CreateObject(0xBAD000000000, 1, 2, 3))
+            print('name', pcall(CreateObject, GetHashKey('prop'), 1, 2, 3))
+            local who = CreatePed(4, '0x1111000011110000', 1.0, 2.0, 3.0, 180.0)
+            print('armed', GiveWeaponToPed(who, 77, nil, false, true), GiveWeaponToPed(PlayerPedId(), 78, 30))
+            CreateVehicle(0xE35F4C932B2E9C3F, 0, 0, 0)
+        end)
+    )LUA") && c.Until([&] { return c.link.orders.size() == 4 && c.link.armed == "1 78 30"; }), "compat: a script makes a car, an object and somebody");
+    c.link.wait = 1000000;
+    const auto& o = c.link.orders;
+    Check(c.Said("outside\tfalse") && c.Said("call it inside a thread") && o.size() == 4 && o[0].kind == SpawnKind::Vehicle && o[0].shared && std::fabs(o[0].heading - 1.5708f) < 0.001f && o[0].z == 3 && !o[3].shared && std::fabs(o[2].heading - 3.14159f) < 0.001f,
+          "compat: only inside a thread, with the heading of its dialect, and shared only when it says so");
+    Check(c.Said("car\ttrue\tfalse\tnot allowed") && c.Said("refused\t0") && c.Said("the game refused it") && c.Said("a model of this game is a number of 64 bits") && c.Said("armed\ttrue\ttrue"), "compat: what is refused says why");
+    c.link.play = [](const std::string& n, const Cells&, uint64_t* ret) { if (n != "DoesEntityExist") return false; ret[0] = 1; return true; };
+    Check(c.Run("plates", "CreateThread(function() local car = GetGamePool('CVehicle')[1] print('plate', GetVehicleNumberPlateText(car), SetVehicleNumberPlateText(car, 'abc 1234567'), GetVehicleNumberPlateText(car), SetVehicleNumberPlateText(car, 'a-b')) end)") &&
+          c.Until([&] { return c.Said("plate\tnil\ttrue\tABC 1234\tfalse"); }) && c.Sent(MessageKind::ClientBagSet, "entity:77"), "compat: the plate is a state that everybody knows");
+    c.link.play = nullptr;
+    c.Stop("maker");
+    c.Step(2);
+    Check(c.link.unmade.size() == 2 && c.link.dropped.size() == 1 && c.link.dropped[0] == 4, "compat: what it made goes with it, also what was on its way");
+
+    // The body of the player.
+    c.link.worn = {0x200000001ull, 0x5ull, 0x6ull};
+    Check(c.Run("looks", R"LUA(
+        print('model', GetPlayerModelChangeState(), SetPlayerModel(PlayerId(), '0x2222000022220000'), GetPlayerModelChangeState(), SetPlayerModel(4, 0x2222000022220000))
+        local worn = GetPlayerOutfit() print('worn', #worn, worn[1].hash, worn[1].variant)
+        print('all', SetPlayerOutfit({ 1, '0x10', 0 }, { 3 }), SetPlayerOutfit({ 1 }))
+        CreateThread(function() Wait(1100) print('piece', SetPlayerOutfitPiece(9, 2)) Wait(300) print('without', SetPlayerOutfitPiece(5, nil, true)) Wait(1100) print('not', SetPlayerOutfitPiece(99, 0, true)) end)
+    )LUA") && c.Said("model\t0\ttrue\t1\tfalse") && c.link.wantModel == 0x2222000022220000ull && c.Said("worn\t3\t1\t2") && c.Said("all\ttrue\tfalse\tbusy") && c.link.wearing == std::vector<uint64_t>({0x300000001ull, 0x10ull}) && c.link.whole,
+          "compat: the model and the clothes of the player");
+    ok = c.Until([&] { return c.Said("piece\ttrue"); }) && !c.link.whole && c.link.wearing == std::vector<uint64_t>({0x200000009ull});
+    Check(ok && c.Until([&] { return c.Said("not\tfalse\tnot worn"); }) && c.link.whole && c.link.wearing == std::vector<uint64_t>({0x200000001ull, 0x6ull}), "compat: one piece on and one off");
+
+    // Drawing.
+    const int before = c.link.draws;
+    Check(c.Run("draws", R"LUA(
+        local on = true
+        CreateThread(function() while on do DrawVimpRect(10, 20, 30, 40, 0x112233, 0.5) DrawVimpPlate(0, 0, 100, 20, 0xFFFFFF) DrawVimpText('Hola', 1900, 5, 20, 'plain', 0xFFFFFF, 1, 2) Wait(0) end end)
+        RegisterCommand('off', function() on = false end)
+        RegisterCommand('many', function() print('many', pcall(function() for _ = 1, 300 do DrawVimpRect(0, 0, 1, 1, 0) end end)) end)
+        print('width', MeasureVimpText('iiii', 20, 'plain') < MeasureVimpText('MMMM', 20, 'plain'), pcall(DrawVimpText, 'x', 0, 0, 20, 'other', 0))
+    )LUA") && c.Said("width\ttrue\tfalse") && c.link.shapes.size() == 3 && c.link.shapes[0].alpha == 0.5f && c.link.shapes[2].align == 2 && c.link.draws > before, "compat: draws each frame");
+    c.world.OfferCommand("/many");
+    c.Step(2);
+    Check(c.Said("up to 256 things"), "compat: with a limit in each frame");
+    c.world.OfferCommand("/off");
+    c.Step(3);
+    const int after = c.link.draws;
+    c.Step(5);
+    Check(c.link.shapes.empty() && c.link.draws == after, "compat: nothing stays when nobody draws");
+
+    // Voice by channels.
+    Check(c.Run("radio", R"LUA(
+        MumbleSetVoiceChannel(5) MumbleAddVoiceChannelListen(7) MumbleAddVoiceChannelListen(8) MumbleRemoveVoiceChannelListen(8)
+        MumbleSetVoiceTarget(1) MumbleAddVoiceTargetChannel(1, 9) MumbleAddVoiceTargetPlayerByServerId(1, 4) MumbleAddVoiceTargetChannel(2, 99)
+        MumbleSetVolumeOverrideByServerId(4, 0.5) local mix = CreateAudioSubmix('Radio') SetAudioSubmixEffectRadioFx(mix, 0) MumbleSetSubmixForServerId(4, mix)
+        SetControlNormal(0, 249, 1.0) SetControlNormal(0, 24, 1.0) MumbleSetActive(false)
+        local v = GetVimpVoiceState() print('voice', v.key, v.mode, v.micLevel, v.muted, v.channel, MumbleGetVoiceChannelFromServerId(3), MumbleGetVoiceChannelFromServerId(4), MumbleIsActive(), NetworkIsVoiceActive())
+    )LUA"), "compat: a radio");
+    const Bytes lines = mp::Writer().Array(4).Int(5).Array(1).Int(7).Array(1).Int(9).Array(1).Int(4).Take();
+    ok = c.Until([&] { const Message* m = c.Sent(MessageKind::ClientEvent, "scarlett:voice"); return m && m->data == lines; });
+    Check(ok && c.link.tones["ana"].volume == 0.5f && c.link.tones["ana"].radio && c.link.holds == 1 && !c.link.gate && c.Said("voice\tV\tptt\t0.25\ttrue\t5\t5\t0\tfalse\ttrue"), "compat: the server knows its channels, and how the others sound");
+    const size_t sent = c.sent.size();
+    c.Step(40);
+    Check(c.sent.size() == sent, "compat: and it is only told when something changes");
+    c.Stop("radio");
+    ok = c.Until([&] { const Message* m = c.Sent(MessageKind::ClientEvent, "scarlett:voice"); return m && m->data == mp::Writer().Array(4).Int(0).Array(0).Array(0).Array(0).Take(); });
+    Check(ok && c.link.tones.empty() && c.link.gate, "compat: without the resource the voice is as before");
+
+    // Discord.
+    Check(c.Run("one", "SetDiscordAppId('123456789') SetRichPresence('Playing \"x\"', 'Two') SetDiscordRichPresenceAsset('logo') SetDiscordRichPresenceAction(0, 'Join', 'https://example.com') print('bad', pcall(SetDiscordRichPresenceAction, 1, 'x', 'http://x'))") &&
+          c.link.presence.text == "Playing \"x\"" && c.link.presence.app == "123456789" && c.Said("bad\tfalse"), "compat: what Discord shows");
+    c.Run("two", "SetDiscordAppId('55') SetRichPresence('Second')");
+    const bool second = c.link.presence.text == "Second";
+    c.Stop("two");
+    c.Step(2);
+    ok = second && c.link.presence.app == "123456789";
+    c.Stop("one");
+    c.Step(2);
+    Check(ok && !c.link.presence.Shown(), "compat: the last one that speaks is seen, and nothing stays when they stop");
+}
+
+/// The game that makes things, with its cells that are used again.
+static void Making() {
+    abi::World game(5);
+    const uintptr_t base = reinterpret_cast<uintptr_t>(&game);
+    Spawner s;
+    Spawner::Made made;
+    uint64_t now = 1000;
+    std::set<uint64_t> others;
+    const auto run = [&](uint64_t ticket, int type = 3) {
+        SpawnAnswer a;
+        for (int i = 0; i < 900 && a.state == SpawnAnswer::Waiting; ++i) { now += 16; game.Step(0.016); s.Step(base, type, now, [&](NativeHandle h) { return others.count(h.lo) != 0; }, made); a = s.Answer(ticket); }
+        return a;
+    };
+    SpawnOrder o;
+    o.model = abi::kFakeCars[0]; o.x = 5; o.heading = 1;
+    SpawnAnswer a = run(s.Ask(o, now));
+    const abi::Ent* e = game.Get(a.entity.lo);
+    Check(a.state == SpawnAnswer::Made && e && e->vehicle && e->mission && made.size() == 1, "making: a car, that the game does not take back");
+    o.kind = SpawnKind::Ped; o.model = abi::kFakePeds[1];
+    a = run(s.Ask(o, now));
+    Check(a.state == SpawnAnswer::Made && game.Get(a.entity.lo) && !game.Get(a.entity.lo)->vehicle, "making: somebody");
+    Check(run(s.Ask(o, now), -1).state == SpawnAnswer::Failed, "making: without the script that may create it ends with a no");
+    game.failRate = 1;
+    Check(run(s.Ask(o, now)).state == SpawnAnswer::Failed, "making: the game says no");
+    game.failRate = 0;
+    const int before = int(game.ents.size());
+    const uint64_t gone = s.Ask(o, now);
+    s.Drop(gone);
+    for (int i = 0; i < 600; ++i) { now += 16; game.Step(0.016); s.Step(base, 3, now, [](NativeHandle) { return false; }, made); }
+    Check(int(game.ents.size()) == before && s.Waiting() == 0, "making: nobody waits for it, nothing stays");
+    for (size_t i = 0; i < Spawner::kMaxWaiting; ++i) s.Ask(o, now);
+    Check(s.Ask(o, now) == 0, "making: with a limit");
+}
+
+static void Painting() {
+    std::vector<uint32_t> px(320 * 180);
+    ShapePainter p;
+    Shape box, text, half;
+    box.x = 60; box.y = 60; box.w = 600; box.h = 120; box.colour = 0x102030;
+    half = box; half.y = 600; half.alpha = 0.5f; half.kind = Shape::Slanted;
+    text.kind = Shape::Text; text.x = 960; text.y = 300; text.h = 120; text.align = 1; text.text = "\xC3\x91" "andu"; text.colour = 0xFF0000;
+    p.Paint(px.data(), 320, 180, {box, half, text});
+    const auto at = [&](int x, int y) { return px[size_t(y) * 320 + size_t(x)]; };
+    int red = 0, left = 320, right = 0;
+    for (int y = 48; y < 80; ++y) for (int x = 0; x < 320; ++x) if ((at(x, y) >> 16 & 0xFF) > 100) { ++red; left = (std::min)(left, x); right = (std::max)(right, x); }
+    Check(at(15, 15) == 0xFF102030 && at(5, 15) == 0 && at(111, 15) == 0 && (at(15, 105) >> 24) == 128 && at(108, 118) == 0 && at(108, 101) != 0, "painting: a box, and one with its end cut");
+    Check(red > 60 && std::abs((left + right) / 2 - 160) <= 3, "painting: a text in the middle of where it says");
+    Shape out = text; out.x = -5000; out.y = -40;
+    p.Paint(px.data(), 320, 180, {out, box});
+    for (int i = 1; i < 60; ++i) { text.h = float(6 + i * 3); p.Paint(px.data(), 320, 180, {text}); }
+    Check(true, "painting: outside of the screen, and with many sizes");
+}
+
+/// A Discord that only listens.
+static void DiscordCheck() {
+    Presence p;
+    p.app = "42"; p.text = "A \"b\"\n"; p.large = "logo"; p.buttons[0] = {"Join", "https://example.com"};
+    Check(PresenceOrder(p, 7, 9, 1) == "{\"cmd\":\"SET_ACTIVITY\",\"args\":{\"pid\":7,\"activity\":{\"details\":\"A \\\"b\\\"\\u000a\",\"timestamps\":{\"start\":9},\"assets\":{\"large_image\":\"logo\"},\"buttons\":[{\"label\":\"Join\",\"url\":\"https://example.com\"}]}},\"nonce\":\"1\"}" &&
+          PresenceOrder(Presence{}, 7, 9, 2) == "{\"cmd\":\"SET_ACTIVITY\",\"args\":{\"pid\":7,\"activity\":null},\"nonce\":\"2\"}", "discord: the order");
+    const std::wstring name = L"\\\\.\\pipe\\scarlett-check-" + std::to_wstring(GetCurrentProcessId()) + L"-";
+    HANDLE pipe = CreateNamedPipeW((name + L"0").c_str(), PIPE_ACCESS_DUPLEX, PIPE_TYPE_BYTE | PIPE_NOWAIT, 1, 65536, 65536, 0, nullptr);
+    DiscordLink link;
+    link.pipe = name;
+    link.Show(p);
+    std::string got;
+    const auto until = [&](const char* what) {
+        for (int i = 0; i < 700; ++i) {
+            ConnectNamedPipe(pipe, nullptr);
+            char part[4096];
+            DWORD n = 0;
+            if (ReadFile(pipe, part, sizeof(part), &n, nullptr) && n > 0) got.append(part, n);
+            if (got.find(what) != std::string::npos) return true;
+            Sleep(10);
+        }
+        return false;
+    };
+    Check(until("SET_ACTIVITY") && got.find("{\"v\":1,\"client_id\":\"42\"}") == 8 && got[0] == 0, "discord: says which application it is and then what is shown");
+    got.clear();
+    link.Allow(false);
+    Check(until("\"activity\":null"), "discord: the player says no, and it goes away");
+    link.Stop();
+    CloseHandle(pipe);
+}
+
 int main() {
     wchar_t exe[MAX_PATH]{}, temp[MAX_PATH]{};
     GetTempPathW(MAX_PATH, temp);
@@ -1004,7 +1259,10 @@ int main() {
     std::string why;
     Check(g_engine.Load(exe, why), "engine: version 2 " + why);
     Wire();
-    if (g_engine.Ready()) { Packages(); Talk(); Limits(); Natives(); Dialects(); Hud(); Base(); Demo(); Pages(); Keys(); }
+    if (g_engine.Ready()) { Packages(); Talk(); Limits(); Natives(); Dialects(); Hud(); Base(); Demo(); Pages(); Keys(); Compat(); }
+    Making();
+    Painting();
+    DiscordCheck();
     std::printf("%s (%d failed)\n", g_failed ? "FAILED" : "ALL OK", g_failed);
     return g_failed ? 1 : 0;
 }

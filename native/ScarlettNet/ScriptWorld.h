@@ -3,10 +3,13 @@
 // The network thread only leaves messages and takes others. Scripts run in the thread of the game, with a time limit.
 #pragma once
 
+#include "DiscordLink.h"
+#include "ScriptDraw.h"
 #include "ScriptEngine.h"
 #include "ScriptKeys.h"
 #include "ScriptNatives.h"
 #include "ScriptPackage.h"
+#include "ScriptSpawner.h"
 #include "ScriptStorage.h"
 
 #include <atomic>
@@ -15,6 +18,13 @@
 #include <tuple>
 
 namespace scarlett::script {
+
+/// Something that is near. 11 is a player, 6 somebody else, 0 a vehicle and 3 an object, as in FiveM's callbacks of entities.
+struct Seen { abi::NativeHandle entity{}; int type = 0; float x = 0, y = 0, z = 0; };
+/// How a player sounds here. A volume below zero is the one of the distance.
+struct VoiceTone { float volume = -1; bool radio = false; bool operator==(const VoiceTone& o) const { return volume == o.volume && radio == o.radio; } };
+/// The microphone of this player.
+struct VoiceNow { bool on = false, open = false, talking = false, muted = false; double level = 0; std::string key; };
 
 /// What the scripts need from the game and from the rest of the plugin. The checks use an invented one.
 struct GameLink {
@@ -36,6 +46,32 @@ struct GameLink {
     virtual void VoiceRange(double) {}
     /// "/disconnect", from a script.
     virtual void Leave() {}
+
+    // ---- ScriptWorldCompat.h and ScriptWorldVoice.h.
+
+    virtual bool Exists(abi::NativeHandle h) { return h.IsValid(); }
+    virtual std::vector<Seen> Around(bool /*objects*/) { return {}; }
+    virtual bool MenuOpen() { return false; }
+    /// The one of the launcher, like "es". Empty when it is not known.
+    virtual std::string Language() { return {}; }
+    /// Something new in the game. Zero when it cannot begin; the answer comes some frames later.
+    virtual uint64_t Make(const SpawnOrder&) { return 0; }
+    virtual SpawnAnswer MadeNow(uint64_t) { SpawnAnswer a; a.state = SpawnAnswer::Failed; return a; }
+    virtual void DropMade(uint64_t) {}
+    virtual void Unmake(SpawnKind, abi::NativeHandle) {}
+    virtual bool Arm(abi::NativeHandle, uint32_t /*weapon*/, int32_t /*rounds*/, bool /*inHand*/) { return false; }
+    virtual bool ChangeModel(uint64_t) { return false; }
+    /// 0 nothing was asked for, 1 on its way, 2 done, -1 it was not possible.
+    virtual int ModelState() { return 0; }
+    /// Each piece in the low half and its style in the high one.
+    virtual std::vector<uint64_t> Worn() { return {}; }
+    virtual bool Wear(const std::vector<uint64_t>&, bool /*whole*/) { return false; }
+    virtual void Draw(std::vector<Shape>&&) {}
+    virtual void ShowPresence(const Presence&) {}
+    virtual void VoiceTones(const std::map<std::string, VoiceTone>&) {}
+    virtual void VoiceGate(bool) {}
+    virtual void HoldTalk() {}
+    virtual VoiceNow Voice() { return {}; }
 };
 
 /// The parts of the screen that the plugin draws and a resource can take over.
@@ -63,6 +99,8 @@ public:
     static constexpr const char* kNativesConvar = "scarlett_natives";
     static constexpr const char* kNativesOffConvar = "scarlett_natives_off";
     static constexpr const char* kChatEvent = "scarlett:chat";
+    static constexpr const char* kVoiceEvent = "scarlett:voice";
+    static constexpr size_t kMadeVehicles = 32, kMadePeds = 32, kMadeObjects = 256;
     static constexpr size_t kMaxHints = 1024;
     static constexpr size_t kMaxPageCalls = 256, kMaxPageMessage = 8u << 20;
 
@@ -127,6 +165,8 @@ public:
         Frame();
         ApplyFocus();
         CheckCuts();
+        ApplyVoice();
+        ShowDrawing();
         TellLoading();
         kvp_.Step(now);
     }
@@ -146,6 +186,13 @@ public:
         finds_.clear();
         calls_.clear();
         pageCalls_.clear();
+        lines_ = {};
+        linesTold_.clear();
+        linesChanged_ = false;
+        submixes_.clear();
+        game_.VoiceTones({});
+        game_.VoiceGate(true);
+        ShowDrawing();
         focus_.Clear();
         ApplyFocus();
         generation_ = 0;
@@ -184,6 +231,17 @@ private:
     struct RawKey { int code = 0; bool down = false; };
     struct Waiting { uint32_t ticket; std::string id; bool ready = false; PackageStore::Ready result; };
     struct Player { std::string id, name; };
+    struct Made { uint64_t ticket = 0; uint32_t instance = 0; SpawnKind kind = SpawnKind::Vehicle; enum State : uint8_t { Asked, There } state = Asked; abi::NativeHandle entity{}; };
+    /// Whom this player hears and speaks to besides those who are near.
+    struct VoiceLines {
+        struct Target { std::set<int64_t> channels, players; };
+        uint32_t owner = 0;
+        bool active = true;
+        int64_t channel = 0, target = 0;
+        std::set<int64_t> listens;
+        std::map<int64_t, Target> targets;
+        std::map<int64_t, VoiceTone> tones;
+    };
     struct Call { uint32_t caller, target; };
     struct In { uint8_t tag = 0; Bytes payload; };
     struct Command { std::string name; uint32_t instance; };
@@ -207,6 +265,7 @@ private:
             if (i.tag == 0) {
                 const std::string server(i.payload.begin(), i.payload.end());
                 StopAll();
+                server_ = server;
                 parts_.Reset();
                 kvp_.Open(directory_ + L"\\script_kvp", server);
                 if (pages_) pages_->PageSession(server);
@@ -271,10 +330,12 @@ private:
                 convars_[Lower(m.name)] = m.text;
                 if (Lower(m.name) == kHudConvar) ChooseHud();
                 if (Lower(m.name) == kNativesConvar || Lower(m.name) == kNativesOffConvar) ChooseNatives();
+                for (const uint32_t instance : std::set<uint32_t>(convarWatchers_)) if (Resource* r = Find(instance)) Whisper(*r, "#convar", OneText(m.name));
                 break;
             case MessageKind::PlayerIn: {
                 const bool known = players_.count(m.number) != 0;
                 players_[m.number] = Player{m.key, m.name};
+                if (lines_.tones.count(m.number) != 0) linesChanged_ = true;
                 if (!known && m.number != self_) PlayerEvent("onPlayerJoining", m.number, m.name);
                 break;
             }
@@ -366,6 +427,7 @@ private:
         Say(r, 0, reason);
         ClosePage(r);
         ForgetKeys(instance);
+        ForgetCompat(instance);
         const auto it = std::find_if(resources_.begin(), resources_.end(), [&](const auto& x) { return x.get() == &r; });
         const std::unique_ptr<Resource> gone = std::move(*it);
         resources_.erase(it);
@@ -581,6 +643,13 @@ private:
         lastCancelled_ = cancelled_.back();
         cancelled_.pop_back();
         return !lastCancelled_;
+    }
+
+    /// Something that only one machine has to know.
+    void Whisper(Resource& r, const char* what, const Bytes& args) {
+        mp::Writer w;
+        w.Array(4).Text(what).Text(std::string_view()).Bool(false).Text(args);
+        Enter(r, SCARLETT_ENTRY_EVENT, w.Data());
     }
 
     /// In FiveM a resource called chat does this. Here the plugin has its own chat: { args = { author, text } }, or a text.
@@ -804,6 +873,22 @@ private:
     std::vector<std::string> ReadHintWords(mp::Reader& a);
     bool PlayerAt(mp::Reader& a, uint32_t& number);
 
+    // ---------------------------------------------------------------- the rest of FiveM and VI-MP: ScriptWorldCompat.h, ScriptWorldVoice.h
+
+    static uint64_t ModelAt(mp::Reader& a);
+    void DefineCompat();
+    void DefineAround();
+    void DefineMade();
+    void DefineLooks();
+    void DefineDrawing();
+    void DefineDiscord();
+    void DefineVoice();
+    void ForgetMade(uint32_t instance);
+    void ForgetCompat(uint32_t instance);
+    void ShowDrawing();
+    void ShowPresence();
+    void ApplyVoice();
+
     static constexpr size_t kMaxHandles = 16384;
     static constexpr uint64_t kMaxReadBytes = 2u << 20;  // LoadResourceFile runs in the thread of the game
     static constexpr int kLogLines = 40;
@@ -829,6 +914,19 @@ private:
     mutable std::mutex hintMu_;
     std::map<std::string, ChatHint> hints_;
     double voiceMetres_ = 35.0;
+    std::string server_;
+    std::set<uint32_t> convarWatchers_;
+    std::vector<Made> made_;
+    uint64_t dressAt_ = 0;
+    std::vector<Shape> drawing_;
+    bool drew_ = false;
+    std::map<uint32_t, Presence> presence_;
+    uint32_t presenceOf_ = 0;
+    VoiceLines lines_;
+    std::vector<bool> submixes_;
+    Bytes linesTold_;
+    bool linesChanged_ = false;
+    uint64_t linesAt_ = 0;
 
     uint64_t now_ = 0;
     uint32_t generation_ = 0, self_ = 0, lastTicket_ = 0, lastInstance_ = 0;
@@ -874,3 +972,5 @@ private:
 #include "ScriptWorldApi.h"
 #include "ScriptWorldNui.h"
 #include "ScriptWorldHud.h"
+#include "ScriptWorldCompat.h"
+#include "ScriptWorldVoice.h"

@@ -6,6 +6,7 @@
 #include "NametagOverlay.h"
 #include "NativeInvoker.h"
 #include "RemotePeers.h"
+#include "ScriptSpawner.h"
 #include "ScriptWorld.h"
 
 #include <atomic>
@@ -37,6 +38,96 @@ public:
         ped_ = abi::GetLocalPlayerPed(base);
         return true;
     }
+    /// What is in other parts of the plugin, for the functions of ScriptWorldCompat.h. Whatever is missing answers nothing.
+    struct Hooks {
+        std::function<bool(uint64_t)> changeModel;
+        std::function<bool()> changing, menu;
+        std::function<bool(abi::NativeHandle)> taken;
+        std::function<void(abi::NativeHandle, SpawnKind)> made;
+        std::function<std::string()> language;
+        std::function<VoiceNow()> voice;
+        std::function<void(const std::map<std::string, VoiceTone>&)> tones;
+        std::function<void(bool)> gate;
+        std::function<void()> talk;
+        std::function<void(const Presence&)> presence;
+    };
+    void SetHooks(Hooks hooks) { hooks_ = std::move(hooks); }
+
+    /// From the script of the game that may create things, with the type of its tasks.
+    void StepSpawns(uintptr_t base, int32_t taskType, uint64_t now) {
+        taskType_ = taskType;
+        if (spawner_.Waiting() == 0) return;
+        Spawner::Made made;
+        spawner_.Step(base, taskType, now, [this](abi::NativeHandle h) { return h == ped_ || peers_.OwnsEntity(h) || entities_.Knows(h) || (hooks_.taken && hooks_.taken(h)); }, made);
+        for (const auto& m : made) {
+            if (hooks_.made) hooks_.made(m.second, m.first.kind);
+            if (m.first.kind == SpawnKind::Vehicle && m.first.shared) entities_.Share(m.second);
+        }
+    }
+
+    bool Exists(abi::NativeHandle h) override { return h.IsValid() && base_ != 0 && abi::DoesEntityExist(base_, h); }
+    std::vector<Seen> Around(bool objects) override {
+        std::vector<Seen> out;
+        if (base_ == 0 || !ped_.IsValid()) return out;
+        const abi::Vec3 me = abi::GetEntityCoords(base_, ped_);
+        if (objects) {
+            static game::ObjectSeen seen[256];
+            const int n = game::ObjectsNear(base_, me, 100.0f, false, seen, int(std::size(seen)));
+            for (int i = 0; i < n; ++i) out.push_back(Seen{seen[i].handle, 3, seen[i].x, seen[i].y, seen[i].z});
+            return out;
+        }
+        out.push_back(Seen{ped_, 11, me.x, me.y, me.z});
+        static abi::NativeHandle found[256];
+        for (const bool cars : {false, true}) {
+            const int n = cars ? abi::EnumNearbyVehicles(base_, me, 400.0f, found, int(std::size(found))) : abi::EnumNearbyPeds(base_, me, 400.0f, found, int(std::size(found)));
+            for (int i = 0; i < n; ++i) {
+                if (found[i] == ped_) continue;
+                const abi::Vec3 p = abi::GetEntityCoords(base_, found[i]);
+                out.push_back(Seen{found[i], cars ? 0 : peers_.OwnsEntity(found[i]) ? 11 : 6, p.x, p.y, p.z});
+            }
+        }
+        return out;
+    }
+    bool MenuOpen() override { return hooks_.menu && hooks_.menu(); }
+    std::string Language() override { return hooks_.language ? hooks_.language() : std::string(); }
+    uint64_t Make(const SpawnOrder& o) override { return spawner_.Ask(o, GetTickCount64()); }
+    SpawnAnswer MadeNow(uint64_t ticket) override { return spawner_.Answer(ticket); }
+    void DropMade(uint64_t ticket) override { spawner_.Drop(ticket); }
+    void Unmake(SpawnKind kind, abi::NativeHandle h) override {
+        if (base_ == 0 || (kind == SpawnKind::Vehicle && abi::GetVehiclePedIsIn(base_, ped_) == h)) return;  // the player goes on with the one they drive
+        Spawner::Delete(base_, kind, h);
+    }
+    bool Arm(abi::NativeHandle h, uint32_t weapon, int32_t rounds, bool inHand) override {
+        return base_ != 0 && taskType_ >= 0 && abi::IsWeaponValid(base_, weapon) && abi::GiveWeaponToPedAsync(base_, h, weapon, rounds, taskType_, inHand) != 0;
+    }
+    bool ChangeModel(uint64_t model) override {
+        if (base_ == 0 || !hooks_.changeModel || (hooks_.changing && hooks_.changing()) || !hooks_.changeModel(model)) return false;
+        wantedModel_ = model;
+        return true;
+    }
+    int ModelState() override {
+        if (wantedModel_ == 0) return 0;
+        if (hooks_.changing && hooks_.changing()) return 1;
+        return abi::GetEntityModel(base_, ped_) == wantedModel_ ? 2 : -1;
+    }
+    std::vector<uint64_t> Worn() override {
+        std::vector<uint64_t> keys;
+        if (base_ != 0 && ped_.IsValid()) abi::CapturePedOutfitItems(base_, ped_, keys);
+        return keys;
+    }
+    bool Wear(const std::vector<uint64_t>& keys, bool whole) override {
+        if (base_ == 0 || !ped_.IsValid()) return false;
+        int step = 0;
+        uint32_t filled = 0;
+        return whole ? abi::ApplyPedOutfitItems(base_, ped_, keys) : abi::DressPedLiveKeys(base_, ped_, keys, step, filled);
+    }
+    void Draw(std::vector<Shape>&& shapes) override { screen_.SetShapes(std::move(shapes)); }
+    void ShowPresence(const Presence& p) override { if (hooks_.presence) hooks_.presence(p); }
+    void VoiceTones(const std::map<std::string, VoiceTone>& t) override { if (hooks_.tones) hooks_.tones(t); }
+    void VoiceGate(bool open) override { if (hooks_.gate) hooks_.gate(open); }
+    void HoldTalk() override { if (hooks_.talk) hooks_.talk(); }
+    VoiceNow Voice() override { return hooks_.voice ? hooks_.voice() : VoiceNow{}; }
+
     std::vector<std::string> TakeLines() { std::lock_guard<std::mutex> lock(mu_); return std::exchange(lines_, {}); }
 
     abi::NativeHandle LocalPed() override { return ped_; }
@@ -102,6 +193,10 @@ private:
     peers::RemotePeerManager& peers_;
     ui::NametagOverlay& screen_;
     uintptr_t base_ = 0;
+    Hooks hooks_;
+    Spawner spawner_;
+    int32_t taskType_ = -1;
+    uint64_t wantedModel_ = 0;
     uint64_t frame_ = ~0ull;
     abi::NativeHandle ped_{};
     std::function<bool(const std::string&)> talking_;

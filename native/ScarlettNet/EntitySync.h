@@ -114,6 +114,12 @@ public:
         return it != rules_.Copies().end() && rules_.Mine(it->second);
     }
 
+    /// A script made it for everybody: the server is asked for it although nobody drives it.
+    void Share(NativeHandle h) {
+        std::lock_guard<std::mutex> lock(mu_);
+        if (h.IsValid() && sharing_.size() < 32) sharing_.push_back(Sharing{h, Clock() + 15000ULL});
+    }
+
     bool Knows(NativeHandle h) const {
         if (!Active()) return false;
         std::lock_guard<std::mutex> lock(mu_);
@@ -273,6 +279,11 @@ public:
         FinishLeaving(f);
         if (Active() && !f.studio) {
             if (!peersCar) RegisterLocalVehicle(f);
+            for (auto it = sharing_.begin(); it != sharing_.end();) {
+                const bool over = IdOf(it->handle) != 0 || f.now > it->until || !abi::DoesEntityExist(f.base, it->handle);
+                if (!over) Ask(f, it->handle, Kind::Vehicle, Origin::Player, 0);  // the answer, and a wait after a no, are in there
+                it = over ? sharing_.erase(it) : std::next(it);
+            }
             TakeTheOtherSeat(f);
             if (abi::ElapsedMs(f.now, lastSeatsMs_) >= 200ULL) {
                 lastSeatsMs_ = f.now;
@@ -318,6 +329,7 @@ public:
         for (Leaving& l : leaving_) DeleteNow(base, l.handle, l.kind, inside);
         for (NativeHandle h : kept_) DeleteNow(base, h, Kind::Vehicle, inside);
         leaving_.clear();
+        sharing_.clear();
         kept_.clear();
         bodies_.clear();
         byHandle_.clear();
@@ -364,6 +376,7 @@ private:
     struct Lost { Task task; ULONGLONG since = 0, nextMs = 0; };
     /// Not to be asked for until then. A player that gets into it does not wait for what was said to the traffic.
     struct Wait { ULONGLONG until = 0; bool traffic = false; };
+    struct Sharing { NativeHandle handle{}; ULONGLONG until = 0; };
     struct Leaving { NativeHandle handle{}; Kind kind = Kind::Vehicle; ULONGLONG since = 0; };
 
     // The server says when there is no room, and makes it when the new one is closer. These only keep a client from asking for a city.
@@ -1503,6 +1516,7 @@ private:
     std::map<Key, int> refusedTimes_;  // how often there was no room for one of the traffic
     std::map<Key, ULONGLONG> toClear_;
     std::vector<Leaving> leaving_;
+    std::vector<Sharing> sharing_;
     std::set<Key> made_;     // what we created and still exists
     std::vector<Task> orphans_;
     std::vector<Lost> lost_;

@@ -61,6 +61,15 @@ struct RemoteSpeakerStream {
     float x = 0.0f;
     float y = 0.0f;
     float z = 0.0f;
+    float low[2]{}, high[2]{};
+
+    /// Only what goes through a radio: between 400 and 2800 Hz, twice each side, and a bit louder.
+    float Radio(float s) {
+        constexpr float kUp = 0.0510f, kDown = 0.3068f;  // 1 - e^(-2 pi f / 48000)
+        for (float& h : high) { h += kUp * (s - h); s -= h; }
+        for (float& l : low) { l += kDown * (s - l); s = l; }
+        return (std::max)(-32767.0f, (std::min)(32767.0f, s * 1.8f));
+    }
 };
 
 inline int ResolveVoiceKeyVk(const std::string& token, int fallbackVk) {
@@ -388,6 +397,14 @@ public:
     void SetScriptRange(double meters) { scriptRangeMeters_.store(meters > 0.0 && std::isfinite(meters) ? static_cast<float>(meters) : 1.0e6f); }
     /// Without a voice resource in the server nobody talks and nobody is heard.
     void SetWanted(bool wanted) { wanted_.store(wanted); }
+    /// From the scripts: who sounds the same from anywhere, or as through a radio.
+    struct Tone { float volume = -1.0f; bool radio = false; };
+    void SetTones(std::unordered_map<std::string, Tone> tones) { std::lock_guard<std::mutex> lock(mu_); tones_ = std::move(tones); }
+    /// A script can close the microphone, and hold the key to speak for a moment. It cannot open what the player turned off.
+    void SetGate(bool open) { gate_.store(open); }
+    void HoldTalk(ULONGLONG nowMs) { heldUntilMs_.store(nowMs + 150ULL); }
+    float MicLevel() const { return micLevel_.load(); }
+    bool OpenMic() const { std::lock_guard<std::mutex> lock(mu_); return !pushToTalk_; }
     void SetServerMuted(bool muted) { serverMuted_.store(muted); }
     void SetInputCaptured(bool captured) { inputCaptured_.store(captured); }
 
@@ -531,7 +548,10 @@ private:
     mutable std::mutex mu_;
     std::atomic<bool> running_{false};
     std::atomic<bool> serverMuted_{false}, wanted_{true};
-    std::atomic<float> scriptRangeMeters_{1.0e6f};
+    std::atomic<float> scriptRangeMeters_{1.0e6f}, micLevel_{0.0f};
+    std::atomic<bool> gate_{true};
+    std::atomic<ULONGLONG> heldUntilMs_{0};
+    std::unordered_map<std::string, Tone> tones_;
     std::atomic<bool> inputCaptured_{false};
     std::atomic<bool> captureInvalidated_{false};
     std::atomic<bool> renderInvalidated_{false};
@@ -715,7 +735,11 @@ private:
     }
 
     void ProcessCapturedFrame(const int16_t* pcm960, ULONGLONG& openMicHoldUntilMs) {
-        if (serverMuted_.load() || inputCaptured_.load()) { localTalkChannel_.store(-1); return; }
+        if (serverMuted_.load() || inputCaptured_.load() || !gate_.load()) { localTalkChannel_.store(-1); micLevel_.store(0.0f); return; }
+        double power = 0;
+        for (int i = 0; i < kOpusFrameSamples; ++i) power += double(pcm960[i]) * pcm960[i];
+        const double loud = std::sqrt(power / kOpusFrameSamples);
+        micLevel_.store(static_cast<float>(loud / 32768.0));
         bool enabled = false, ptt = true;
         int vkPtt = 0, vkRadio = 0;
         std::string selfId;
@@ -732,11 +756,10 @@ private:
 
         int channel = -1;
         if (radioDown) channel = 1;
+        else if (now < heldUntilMs_.load()) channel = 0;
         else if (ptt) { if (pttDown) channel = 0; }
         else {
-            int64_t sqSum = 0;
-            for (int i = 0; i < kOpusFrameSamples; ++i) { int64_t s = pcm960[i]; sqSum += s * s; }
-            if (std::sqrt(double(sqSum) / kOpusFrameSamples) >= 240.0) openMicHoldUntilMs = now + 260ULL;
+            if (loud >= 240.0) openMicHoldUntilMs = now + 260ULL;
             if (now <= openMicHoldUntilMs) channel = 0;
         }
         if (channel < 0) { localTalkChannel_.store(-1); return; }
@@ -887,7 +910,10 @@ private:
             if (!st.primed) { ++it; continue; }
 
             float gainL = volumeGain_ * 0.85f, gainR = volumeGain_ * 0.85f;
-            if (st.lastChannel == 0 && st.hasPos) {
+            const auto toneAt = tones_.find(it->first);
+            const Tone tone = toneAt == tones_.end() ? Tone{} : toneAt->second;
+            if (tone.volume >= 0.0f) gainL = gainR = volumeGain_ * tone.volume;
+            else if (st.lastChannel == 0 && st.hasPos) {
                 float dx = st.x - listenerPos_.x, dy = st.y - listenerPos_.y, dz = st.z - listenerPos_.z;
                 float dist = std::sqrt(dx * dx + dy * dy + dz * dz);
                 if (dist >= effRange) {
@@ -909,7 +935,7 @@ private:
 
             size_t avail = (std::min)(st.ring.size(), size_t(count));
             for (size_t i = 0; i < avail; ++i) {
-                float s = float(st.ring[i]);
+                float s = tone.radio ? st.Radio(float(st.ring[i])) : float(st.ring[i]);
                 mixL[i] += int32_t(s * gainL);
                 mixR[i] += int32_t(s * gainR);
             }
