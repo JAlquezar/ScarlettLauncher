@@ -35,7 +35,7 @@ struct Link {
 inline double g_now = 0.0;
 
 /// What the scripts see of an invented world. Only the functions that the test resource uses.
-struct ScriptLink final : script::GameLink {
+struct ScriptLink : script::GameLink {
     ScriptLink(abi::World& w, ent::EntitySync& s) : world(w), sync(s) {}
     uintptr_t Base() { return reinterpret_cast<uintptr_t>(&world); }
     abi::NativeHandle LocalPed() override { return H(world.player); }
@@ -76,8 +76,9 @@ struct Player {
     std::map<std::string, uint64_t> bodies;           // the copies of the players, only when the program makes them
     bool makesBodies = false, reloads = false;
     int wounds = 0;
-    ScriptLink link{world, sync};
-    script::World scripts{link, g_engine};
+    std::unique_ptr<ScriptLink> linked;
+    ScriptLink& link;
+    script::World scripts;
     bool runsScripts = true;
     std::unique_ptr<backend::IGameBackend> backend;
     net::Snet2ClientSession session;
@@ -89,7 +90,10 @@ struct Player {
     double nextSlow = 0.0, nextMove = 0.0;
     std::vector<std::string> logs;
 
-    explicit Player(uint32_t seed) : world(seed) {}
+    explicit Player(uint32_t seed) : world(seed), linked(std::make_unique<ScriptLink>(world, sync)), link(*linked), scripts(link, g_engine) {}
+    /// With another game for the scripts, and pages. `make` gets the world and the entities of this player.
+    template <class Make>
+    Player(uint32_t seed, Make&& make, script::PageLink* pages) : world(seed), linked(make(world, sync)), link(*linked), scripts(link, g_engine, pages) {}
     uintptr_t Base() { return reinterpret_cast<uintptr_t>(&world); }
     uint64_t Car() { return world.Get(world.player)->in; }
     int Seat() {
@@ -167,6 +171,9 @@ struct Player {
     }
 };
 
+inline void Enter(Player& p, uint64_t car) {
+    if (abi::Ent* c = p.world.Get(car)) { p.world.ents[p.world.player].x = c->x; p.world.ents[p.world.player].y = c->y; p.world.Sit(p.world.player, car, -1); }
+}
 inline std::mt19937 g_rng(7);
 inline double Chance() { return std::uniform_real_distribution<double>(0, 1)(g_rng); }
 

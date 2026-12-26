@@ -208,6 +208,7 @@ public:
 
     /// Every name that the scripts may call, besides what the engine itself has.
     std::vector<std::string> FunctionNames() const { std::vector<std::string> out; for (const auto& f : functionIds_) out.push_back(f.first); return out; }
+    std::vector<std::string> RunningNames() const { std::vector<std::string> out; for (const auto& r : resources_) out.push_back(r->id); return out; }
     size_t RunningCount() const { return resources_.size(); }
     bool IsRunning(const std::string& id) { return Named(id) != nullptr; }
 

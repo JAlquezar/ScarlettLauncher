@@ -114,9 +114,7 @@ uint64_t EntOf(Player& p, uint32_t id) {
     for (const auto& k : p.sync.List()) if (k.netId == id) return k.handle.lo;
     return 0;
 }
-void Enter(Player& p, uint64_t car) {
-    if (abi::Ent* c = p.world.Get(car)) { p.world.ents[p.world.player].x = c->x; p.world.ents[p.world.player].y = c->y; p.world.Sit(p.world.player, car, -1); }
-}
+
 
 }  // namespace
 
