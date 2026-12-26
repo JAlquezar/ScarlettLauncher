@@ -15,3 +15,5 @@ CONTEXT.md
 CHECKPOINTS.md
 .agents/
 *.obj
+plugins/*.exe
+native/ScarlettNui/third_party/

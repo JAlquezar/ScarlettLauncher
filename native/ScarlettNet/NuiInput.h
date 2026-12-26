@@ -1,0 +1,192 @@
+// SPDX-License-Identifier: Apache-2.0
+// The keyboard and the mouse, from the window of the game to the page that holds them. The game never loses its place in
+// front: its messages are read on the way, in its own thread. The emergency key is looked at here and in another thread.
+#pragma once
+
+#include "InputBlocker.h"
+#include "NuiFocus.h"
+#include "NuiLink.h"
+
+#include <atomic>
+#include <functional>
+
+namespace scarlett::nui {
+
+/// Shift and Escape together: the player takes the control back, whatever the page or its resource want.
+constexpr int kEmergencyKey = VK_ESCAPE, kEmergencyWith = VK_SHIFT;
+
+/// The window of the game: the biggest one of this process that is not ours.
+inline HWND FindGameWindow() {
+    struct Search { DWORD pid; HWND best; int64_t area; } s{GetCurrentProcessId(), nullptr, 0};
+    EnumWindows([](HWND h, LPARAM l) -> BOOL {
+        auto& f = *reinterpret_cast<Search*>(l);
+        DWORD pid = 0;
+        GetWindowThreadProcessId(h, &pid);
+        wchar_t name[64] = {};
+        RECT r{};
+        if (pid != f.pid || !IsWindowVisible(h) || GetClassNameW(h, name, 63) == 0 || wcsncmp(name, L"Scarlett", 8) == 0 || (GetWindowLongPtrW(h, GWL_EXSTYLE) & (WS_EX_TOOLWINDOW | WS_EX_LAYERED)) != 0 || !GetClientRect(h, &r)) return TRUE;
+        const int64_t area = int64_t(r.right) * r.bottom;
+        if (area > f.area) { f.area = area; f.best = h; }
+        return TRUE;
+    }, reinterpret_cast<LPARAM>(&s));
+    return s.best;
+}
+
+class Input {
+public:
+    explicit Input(Pages& pages) : pages_(pages) { self_ = this; }
+    ~Input() { Detach(); if (self_ == this) self_ = nullptr; }
+    Input(const Input&) = delete;
+    Input& operator=(const Input&) = delete;
+
+    /// The thread of the pages, now and then: the window may be another one after a change of mode.
+    bool Attach(HWND game) {
+        if (game == game_.load() && hook_) return true;
+        Detach();
+        if (!game) return false;
+        thread_ = GetWindowThreadProcessId(game, nullptr);
+        hook_ = SetWindowsHookExW(WH_GETMESSAGE, &Input::Hook, nullptr, thread_);
+        if (hook_) game_ = game;
+        return hook_ != nullptr;
+    }
+    void Detach() {
+        if (hook_) UnhookWindowsHookEx(hook_);
+        hook_ = nullptr;
+        game_ = nullptr;
+    }
+    bool Attached() const { return hook_ != nullptr; }
+    HWND Game() const { return game_.load(); }
+
+    /// Any thread. What the pages hold from now on.
+    void Set(const Hold& h) {
+        const Hold use = hook_ ? h : Hold{};  // without a way to give it the keys, a page cannot take them from the game
+        flags_.store((use.keyboard ? 1u : 0u) | (use.pointer ? 2u : 0u) | (use.keep ? 4u : 0u), std::memory_order_release);
+        input::SetPageHold(!use.GameKeys(), !use.GamePointer(), use.pointer);
+        if (HWND g = game_.load()) PostMessageW(g, WM_NULL, 0, 0);  // the cursor changes in the thread of the window
+    }
+    bool Any() const { return (flags_.load(std::memory_order_acquire) & 3u) != 0; }
+    bool KeysReachGame() const { const uint32_t f = flags_.load(std::memory_order_acquire); return (f & 1u) == 0 || (f & 4u) != 0; }
+
+    /// Any thread, and it needs nobody else: neither the scripts nor the process of the pages.
+    void TakeBack() {
+        Set(Hold{});
+        released_.store(true, std::memory_order_release);
+    }
+    bool TakeReleased() { return released_.exchange(false, std::memory_order_acq_rel); }
+    /// If the thread of the window were stopped, the key would still be seen here.
+    void Watch(bool inFront) {
+        const bool down = inFront && (input::RawGetAsyncKeyState(kEmergencyKey) & 0x8000) != 0 && (input::RawGetAsyncKeyState(kEmergencyWith) & 0x8000) != 0;
+        if (down && !watched_ && Any()) TakeBack();
+        watched_ = down;
+        if (!inFront && front_) LetGo();
+        front_ = inFront;
+    }
+
+    bool PointerAt(int& x, int& y) const {
+        POINT p{};
+        HWND g = game_.load();
+        if (!g || !GetCursorPos(&p) || !ScreenToClient(g, &p)) return false;
+        x = p.x;
+        y = p.y;
+        return true;
+    }
+    void MovePointer(double x, double y) const {
+        RECT r{};
+        HWND g = game_.load();
+        if (!g || !GetClientRect(g, &r)) return;
+        POINT p{LONG(x * r.right), LONG(y * r.bottom)};
+        if (ClientToScreen(g, &p)) SetCursorPos(p.x, p.y);
+    }
+
+    /// One message of the window of the game, on its way. Public for the checks, that have a window of their own.
+    void OnMessage(MSG& m) {
+        const uint32_t f = flags_.load(std::memory_order_acquire);
+        Cursor((f & 2u) != 0);
+        if (m.message >= WM_KEYFIRST && m.message <= WM_KEYLAST) OnKey(m, (f & 1u) != 0, (f & 4u) != 0);
+        else if (m.message >= WM_MOUSEFIRST && m.message <= WM_MOUSELAST && (f & 2u) != 0) OnMouse(m, (f & 4u) != 0);
+    }
+
+private:
+    static LRESULT CALLBACK Hook(int code, WPARAM removed, LPARAM message) {
+        if (code == HC_ACTION && removed == PM_REMOVE && self_) self_->OnMessage(*reinterpret_cast<MSG*>(message));
+        return CallNextHookEx(nullptr, code, removed, message);
+    }
+
+    static uint32_t Modifiers() {
+        return (GetKeyState(VK_SHIFT) < 0 ? uint32_t(kShift) : 0u) | (GetKeyState(VK_CONTROL) < 0 ? uint32_t(kCtrl) : 0u) | (GetKeyState(VK_MENU) < 0 ? uint32_t(kAlt) : 0u) | ((GetKeyState(VK_CAPITAL) & 1) != 0 ? uint32_t(kCaps) : 0u);
+    }
+
+    void OnKey(MSG& m, bool held, bool keep) {
+        const bool down = m.message == WM_KEYDOWN || m.message == WM_SYSKEYDOWN, up = m.message == WM_KEYUP || m.message == WM_SYSKEYUP;
+        const uint32_t vk = uint32_t(m.wParam) & 0xFF;
+        if (down && vk == uint32_t(kEmergencyKey) && GetKeyState(kEmergencyWith) < 0 && Any()) {
+            TakeBack();
+            m.message = WM_NULL;
+            return;
+        }
+        // What was pressed for the page is finished for the page, although it already let go.
+        if (up && sent_[vk].exchange(false)) { pages_.Key(m.message, m.wParam, uint64_t(m.lParam), Modifiers()); if (!held || !keep) { m.message = WM_NULL; return; } }
+        if (!held) { if (down && input::detail::g_stale[vk].load()) m.message = WM_NULL; return; }
+        if (down && vk == VK_F4 && GetKeyState(VK_MENU) < 0) return;  // closing the game is always possible
+        if (down) sent_[vk] = true;
+        if (!up) pages_.Key(m.message, m.wParam, uint64_t(m.lParam), Modifiers());
+        if (keep) return;
+        if (down) TranslateMessage(&m);  // the letter, with its accents, comes in another message
+        m.message = WM_NULL;
+    }
+
+    void OnMouse(MSG& m, bool keep) {
+        POINT p{short(LOWORD(m.lParam)), short(HIWORD(m.lParam))};
+        const HWND game = game_.load();
+        const bool wheel = m.message == WM_MOUSEWHEEL || m.message == WM_MOUSEHWHEEL;
+        if (wheel) ScreenToClient(game ? game : m.hwnd, &p);
+        const uint32_t extra = wheel ? uint32_t(int32_t(GET_WHEEL_DELTA_WPARAM(m.wParam))) : m.message >= WM_XBUTTONDOWN && m.message <= WM_XBUTTONDBLCLK ? uint32_t(HIWORD(m.wParam)) : 0u;
+        pages_.Mouse(m.message, uint32_t(LOWORD(m.wParam)), extra, p.x, p.y);
+        if (m.message == WM_MOUSEMOVE) SetCursor(LoadCursorW(nullptr, MAKEINTRESOURCEW(pages_.Pointer() ? pages_.Pointer() : 32512)));
+        if (!keep) m.message = WM_NULL;
+    }
+
+    /// In the thread of the window: Windows counts there who shows the cursor and who hides it.
+    void Cursor(bool page) {
+        if (page == pageCursor_) return;
+        pageCursor_ = page;
+        auto& w = input::detail::Wishes();
+        std::lock_guard<std::mutex> lock(w.mu);
+        if (page) {
+            RECT screen{GetSystemMetrics(SM_XVIRTUALSCREEN), GetSystemMetrics(SM_YVIRTUALSCREEN), 0, 0};
+            screen.right = screen.left + GetSystemMetrics(SM_CXVIRTUALSCREEN);
+            screen.bottom = screen.top + GetSystemMetrics(SM_CYVIRTUALSCREEN);
+            w.clipped = GetClipCursor(&w.clip) && !EqualRect(&w.clip, &screen);
+            w.clipAsked = false;
+            w.count = ShowCursor(TRUE) - 1;
+            added_ = 1;
+            while (ShowCursor(TRUE) <= 0 && added_ < 64) ++added_;
+            ++added_;
+            ClipCursor(nullptr);
+            SetCursor(LoadCursorW(nullptr, MAKEINTRESOURCEW(32512)));
+        } else {
+            int now = 0;
+            for (; added_ > 0; --added_) now = ShowCursor(FALSE);
+            for (int i = 0; i < 64 && now != w.count; ++i) now = ShowCursor(now < w.count);  // what the game asked for meanwhile
+            if (w.clipped) ClipCursor(&w.clip);
+        }
+    }
+
+    /// The game went to the back: a page must not think that Alt is still down.
+    void LetGo() {
+        for (uint32_t vk = 1; vk < 256; ++vk) if (sent_[vk].exchange(false)) pages_.Key(WM_KEYUP, vk, 0xC0000001u | uint64_t(MapVirtualKeyW(vk, MAPVK_VK_TO_VSC)) << 16, 0);
+    }
+
+    static inline Input* self_ = nullptr;
+    Pages& pages_;
+    HHOOK hook_ = nullptr;
+    DWORD thread_ = 0;
+    std::atomic<HWND> game_{nullptr};
+    std::atomic<uint32_t> flags_{0};
+    std::atomic<bool> released_{false};
+    std::atomic<bool> sent_[256]{};
+    bool watched_ = false, front_ = false, pageCursor_ = false;
+    int added_ = 0;
+};
+
+}  // namespace scarlett::nui

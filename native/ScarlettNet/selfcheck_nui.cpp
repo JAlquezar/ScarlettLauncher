@@ -1,0 +1,384 @@
+// SPDX-License-Identifier: Apache-2.0
+// Pages for real: ScarlettNui.exe with WebView2, two resources, and one of them trying everything that it should not.
+#include "../ScarlettNui/NuiSites.h"
+#include "../ScarlettNui/NuiKeys.h"
+#include "NuiFocus.h"
+#include "NuiLink.h"
+
+#include <cstdio>
+#include <functional>
+
+#pragma comment(lib, "user32.lib")
+#pragma comment(lib, "advapi32.lib")
+
+using namespace scarlett;
+using namespace scarlett::nui;
+
+namespace {
+
+int failures = 0, checks = 0;
+void Check(bool ok, const std::string& what) {
+    ++checks;
+    if (!ok) { ++failures; std::printf("  FAIL: %s\n", what.c_str()); }
+}
+
+std::wstring g_dir;
+
+script::PackageFile Put(const std::string& path, const std::string& text, bool isScript = false) {
+    const Bytes data(text.begin(), text.end());
+    script::PackageFile f;
+    f.path = path;
+    f.sha = script::HexOf(data);
+    f.bytes = data.size();
+    f.script = isScript;
+    const std::wstring folder = g_dir + L"\\cache\\" + std::wstring(f.sha.begin(), f.sha.begin() + 2);
+    CreateDirectoryW((g_dir + L"\\cache").c_str(), nullptr);
+    CreateDirectoryW(folder.c_str(), nullptr);
+    const HANDLE h = CreateFileW((folder + L"\\" + std::wstring(f.sha.begin(), f.sha.end())).c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, 0, nullptr);
+    DWORD done = 0;
+    WriteFile(h, data.data(), DWORD(data.size()), &done, nullptr);
+    CloseHandle(h);
+    return f;
+}
+
+struct Player final : Pages::Listener {
+    Pages& pages;
+    std::vector<PageCall> calls;
+    std::vector<std::string> logs, loaded;
+    std::function<bool(PageCall&)> answer;
+    explicit Player(Pages& p) : pages(p) {}
+    void OnPageCall(PageCall& c) override { if (!answer || !answer(c)) pages.Answer(c.number, 200, "Content-Type: application/json; charset=utf-8", "{\"heard\":\"" + c.name + "\"}"); calls.push_back(c); }
+    void OnPageLog(int level, const std::string& who, const std::string& text) override { logs.push_back(std::to_string(level) + " " + who + ": " + text); }
+    void OnPageLoaded(const std::string& r) override { loaded.push_back(r); }
+
+    bool Wait(const std::function<bool()>& done, uint64_t ms = 30000) {
+        const uint64_t end = GetTickCount64() + ms;
+        while (GetTickCount64() < end) {
+            pages.Step(GetTickCount64(), *this);
+            if (done()) return true;
+            Sleep(5);
+        }
+        return false;
+    }
+    const PageCall* Got(const std::string& resource, const std::string& name) const { for (const PageCall& c : calls) if (c.resource == resource && c.name == name) return &c; return nullptr; }
+    bool Logged(const std::string& part) const { for (const std::string& l : logs) if (l.find(part) != std::string::npos) return true; return false; }
+};
+
+uint32_t PixelAt(Pages& pages, int x, int y) {
+    uint32_t v = 0;
+    pages.Borrow([&](const PictureReader& p, uint32_t) { std::memcpy(&v, p.Pixels() + size_t(y) * p.Head()->stride + size_t(x) * 4, 4); });
+    return v;
+}
+
+void Rules() {
+    std::printf("rules of the pages\n");
+    Sites sites;
+    std::string why;
+    const auto file = [](const char* path, bool isScript = false) { script::PackageFile f; f.path = path; f.sha = std::string(64, 'a'); f.script = isScript; return f; };
+    Site a;
+    a.resource = "Menu_One";
+    a.page = "html/index.html";
+    for (const auto& f : {file("html/index.html"), file("html/app.js"), file("client.lua", true), file("fxmanifest.lua"), file("Html/Pic One.png")}) a.files[LowerOf(f.path)] = f;
+    Check(sites.Open(a, why), "a page that is among the files opens");
+    Site b = a;
+    b.resource = "other";
+    Check(sites.Open(b, why), "another resource");
+    Site c = a;
+    c.resource = "bad name";
+    Check(!sites.Open(c, why), "a name that cannot be a host");
+    c.resource = "missing";
+    c.page = "nothing.html";
+    Check(!sites.Open(c, why), "a page that is not among the files");
+    c.page = "file:///C:/Windows/win.ini";
+    Check(!sites.Open(c, why), "a page of this computer");
+    c.page = "http://example.com/";
+    Check(!sites.Open(c, why), "a page without https");
+    c.resource = "web";
+    c.page = "https://panel.example.com/a?b=1";
+    Check(sites.Open(c, why), "a page of the web, declared by the server");
+
+    using K = Sites::Kind;
+    const std::string own = "https://cfx-nui-menu_one", other = "https://cfx-nui-other";
+    Check(sites.Decide("GET", own + "/html/index.html", "").kind == K::File, "its page");
+    Check(sites.Decide("GET", own + "/HTML/pic%20one.png?v=2", "").kind == K::File, "capitals, spaces and what follows");
+    Check(sites.Decide("GET", "nui://Menu_One/html/app.js", "").kind == K::File, "nui://");
+    Check(sites.Decide("GET", own + "/client.lua", "").kind == K::Missing, "the code of the client is not for pages");
+    Check(sites.Decide("GET", own + "/fxmanifest.lua", "").kind == K::Missing, "nor its manifest");
+    Check(sites.Decide("GET", own + "/../other/html/index.html", "").kind == K::Missing, "nor what is above");
+    Check(sites.Decide("GET", own + "/..%2f..%2fsecret", "").kind == K::Missing, "nor hidden in escapes");
+    Check(sites.Decide("GET", other + "/html/index.html", own).kind == K::Refused, "a page does not read the files of another");
+    Check(sites.Decide("GET", other + "/html/index.html", "null").kind == K::Refused, "nor does a page without origin");
+    Check(sites.Decide("OPTIONS", other + "/.scarlett/call/other/x", own).kind == K::Refused, "nor may it ask");
+    Check(sites.Decide("OPTIONS", own + "/.scarlett/call/menu_one/x", own).kind == K::Allowed, "its own may");
+    const auto call = sites.Decide("POST", own + "/.scarlett/call/menu_one/buy/7?x=1", own);
+    Check(call.kind == K::Call && call.name == "buy/7?x=1" && call.site->resource == "Menu_One", "a call to its resource");
+    Check(sites.Decide("POST", own + "/.scarlett/call/other/buy", own).kind == K::Refused, "a call to another resource");
+    Check(sites.Decide("POST", own + "/.scarlett/call/menu_one/buy", other).kind == K::Refused, "a call from another resource");
+    Check(sites.Decide("POST", own + "/buy", "").kind == K::Refused, "a call from nobody");
+    Check(sites.Decide("POST", "https://cfx-nui-web/.scarlett/call/web/buy", "https://panel.example.com").kind == K::Call, "the page of the web calls its resource");
+    Check(sites.Decide("POST", "https://cfx-nui-web/.scarlett/call/web/buy", "https://evil.example.com").kind == K::Refused, "and no other place does");
+    Check(sites.Decide("GET", "https://cdn.example.com/lib.js", own).kind == K::Pass, "the web is left to Chromium");
+    Check(sites.MayGo("Menu_One", own + "/html/index.html") && !sites.MayGo("Menu_One", other + "/html/index.html") && !sites.MayGo("Menu_One", "https://example.com/") && !sites.MayGo("Menu_One", "file:///C:/"), "a page stays in its resource");
+    Check(!sites.MayGo("Menu_One", "https://cfx-nui-menu_one@example.com/") && !sites.MayGo("Menu_One", "https://cfx-nui-menu_one.example.com/") && !sites.MayGo("Menu_One", "https://cfx-nui-menu_one:444/"), "addresses that only look like it");
+    Check(sites.MayGo("web", "https://panel.example.com/other") && !sites.MayGo("web", "https://example.com/"), "a page of the web stays in its place");
+    Check(Sites::IsLink("https://example.com/a?b=1") && !Sites::IsLink("file:///C:/a.exe") && !Sites::IsLink("https://a\" --x") && !Sites::IsLink("ms-settings:x") && !Sites::IsLink("C:\\a.exe"), "only the web opens in the browser");
+    const auto part = ParsePart("bytes=2-4", 10), tail = ParsePart("bytes=-3", 10), out = ParsePart("bytes=20-", 10), rest = ParsePart("bytes=4-", 10);
+    Check(part && part->from == 2 && part->to == 5 && tail && tail->from == 7 && tail->to == 10 && out && !out->valid && rest && rest->to == 10 && !ParsePart("bytes=0-1,3-4", 10) && !ParsePart("lines=1-2", 10), "parts of a file");
+    Check(KeyEvent(WM_KEYDOWN, 'A', 0x001E0001, kShift).find("\"code\":\"KeyA\",\"key\":\"A\"") != std::string::npos && KeyEvent(WM_KEYDOWN, VK_LEFT, 0x014B0001, 0).find("ArrowLeft") != std::string::npos && KeyEvent(WM_CHAR, 8, 0, 0).empty(), "keys");
+}
+
+void WhoHasTheControl() {
+    std::printf("who has the control\n");
+    Focus f;
+    Check(!f.Now().Any() && f.Now().GameKeys(), "at the beginning, the game");
+    Check(f.Ask("a", true, true, 0) && f.Now().resource == "a" && !f.Now().GameKeys() && !f.Now().GamePointer(), "one asks");
+    f.Keep("a", true);
+    Check(f.Now().GameKeys() && f.Now().GamePointer() && f.Now().keyboard, "both hear");
+    f.Keep("a", false);
+    f.Ask("b", false, true, 1);
+    Check(f.Now().resource == "b" && f.Now().keyboard && f.Now().pointer, "the last one is the one that hears");
+    f.Ask("b", false, false, 2);
+    Check(f.Now().resource == "a" && f.Now().keyboard, "it goes back to the one before");
+    f.Forget("a");
+    Check(!f.Now().Any(), "a resource that stops leaves nothing behind");
+    f.Keep("a", true);
+    f.Ask("a", true, false, 3);
+    Check(f.Now().keep, "keeping can be asked for before");
+    f.Ask("c", true, true, 4);
+    const auto had = f.TakeBack(100);
+    Check(had.size() == 2 && !f.Now().Any(), "the emergency key takes it from everybody");
+    bool never = true;
+    for (uint64_t t = 101; t < 60000; t += 16) never = never && !f.Ask("a", true, true, t) && !f.Now().Any();
+    Check(never, "who asks in every frame does not get it back");
+    Check(f.Ask("a", true, true, 60000 + Focus::kRestMs) && f.Now().Any(), "who asks later, does");
+    f.TakeBack(70000);
+    Check(!f.Now().Any(), "and the key works again");
+}
+
+void Pictures() {
+    std::printf("the picture\n");
+    const uint32_t w = 40, h = 100;
+    std::vector<uint8_t> memory(PictureBytes(w, h) + 64);
+    auto* head = reinterpret_cast<PictureHead*>((reinterpret_cast<uintptr_t>(memory.data()) + 63) & ~uintptr_t(63));
+    FormatPicture(head, w, h);
+    PictureWriter writer;
+    PictureReader reader;
+    writer.Attach(head);
+    reader.Attach(head);
+    Bytes canvas(size_t(w) * h * 4, 0), copy(canvas.size(), 0xEE);
+    uint32_t seen = 0;
+    size_t strips = 0;
+    const auto draw = [&] {
+        for (uint32_t s = 0; s < StripsOf(h); ++s) {
+            if (!reader.StripIsNew(s, seen)) continue;
+            ++strips;
+            const size_t from = size_t(s) * kStripRows * w * 4, end = size_t((std::min)(h, (s + 1) * kStripRows)) * w * 4;
+            std::memcpy(&copy[from], reader.Pixels() + from, end - from);
+        }
+        seen = reader.Number();
+    };
+    Check(!reader.Take() && writer.Publish(canvas.data(), w * 4) && reader.Take(), "the first one");
+    draw();
+    Check(copy == canvas && strips == StripsOf(h), "arrives whole");
+    Check(!writer.Publish(canvas.data(), w * 4) && !reader.Take(), "the same one again is not news");
+    uint32_t seed = 7;
+    bool same = true;
+    for (int i = 0; i < 3000; ++i) {
+        seed = seed * 1664525 + 1013904223;
+        canvas[seed % canvas.size()] = uint8_t(seed >> 9);
+        writer.Publish(canvas.data(), w * 4);
+        if ((seed >> 20) % 3 == 0 && reader.Take()) { draw(); same = same && copy == canvas; }
+    }
+    if (reader.Take()) draw();
+    Check(same && copy == canvas, "whoever skips pictures still ends with the last one");
+    strips = 0;
+    canvas[0] ^= 1;
+    writer.Publish(canvas.data(), w * 4);
+    reader.Take();
+    draw();
+    Check(strips == 1 && copy == canvas, "only what changed is copied");
+}
+
+const char* const kGood = R"html(<!doctype html><html><head><meta charset="utf-8"><style>
+body{margin:0;background:transparent}#box{position:absolute;left:10px;top:10px;width:100px;height:100px;background:#ff0000;cursor:pointer}
+#type{position:absolute;left:10px;top:200px;width:300px;height:30px}#pic{position:absolute;left:300px;top:10px;width:50px;height:50px}</style></head><body>
+<div id="box"></div><input id="type"><img id="pic" src="nui://Alpha/pic.svg">
+<script>
+const own = GetParentResourceName();
+const send = (name, body) => fetch(`https://${own}/${name}`, { method: 'POST', headers: { 'Content-Type': 'application/json; charset=UTF-8' }, body: JSON.stringify(body || {}) }).then(r => r.json());
+window.addEventListener('message', e => {
+  if (e.data.ask === 'echo') send('echo', { got: e.data.value });
+  if (e.data.ask === 'color') document.getElementById('box').style.background = e.data.value;
+  if (e.data.ask === 'type') { const t = document.getElementById('type'); t.focus(); send('typing'); }
+});
+document.getElementById('box').addEventListener('click', e => send('click', { x: e.clientX, y: e.clientY }));
+document.getElementById('type').addEventListener('keyup', e => { if (e.key === 'Enter') send('typed', { text: e.target.value, code: e.code }); });
+(async () => {
+  const out = {};
+  out.reply = (await send('hello', { a: 1 })).heard;
+  out.get = (await (await fetch(`https://${own}/plain`)).json()).heard;
+  out.xhr = await new Promise(ok => { const x = new XMLHttpRequest(); x.open('POST', 'http://' + own + '/old'); x.onload = () => ok(JSON.parse(x.responseText).heard); x.onerror = () => ok('error'); x.send('{}'); });
+  const raw = await fetch(`https://${own}/raw/7?q=1`, { method: 'PUT', body: 'as it is' });
+  out.raw = raw.status + ' ' + raw.headers.get('x-made-by') + ' ' + await raw.text();
+  out.file = await (await fetch('data.json')).json();
+  const part = await fetch('data.json', { headers: { Range: 'bytes=1-3' } });
+  out.part = part.status + ' ' + await part.text();
+  out.code = (await fetch('client.lua')).status;
+  await new Promise(ok => { const i = document.getElementById('pic'); if (i.complete) ok(); else i.onload = i.onerror = ok; });
+  out.pic = document.getElementById('pic').naturalWidth;
+  localStorage.setItem('mine', '1');
+  out.width = innerWidth + 'x' + innerHeight + ' ' + devicePixelRatio;
+  send('good', out);
+})().catch(e => send('good', { error: String(e) }));
+</script></body></html>)html";
+
+const char* const kBad = R"html(<!doctype html><html><body><script>
+const own = GetParentResourceName();
+const send = (name, body) => fetch(`https://${own}/${name}`, { method: 'POST', body: JSON.stringify(body || {}) });
+const attempt = async (f) => { try { return 'WORKED ' + await f(); } catch (e) { return 'no'; } };
+const frame = src => new Promise(ok => { const f = document.createElement('iframe'); f.src = src; f.onload = () => { try { ok(f.contentDocument && f.contentDocument.body.innerText ? 'WORKED ' + f.contentDocument.body.innerText.slice(0, 20) : 'no'); } catch { ok('no'); } }; setTimeout(() => ok('no'), 3000); document.body.append(f); });
+(async () => {
+  const out = {};
+  out.read = await attempt(async () => (await fetch('https://cfx-nui-alpha/data.json')).text());
+  out.readNui = await attempt(async () => (await fetch('nui://alpha/data.json')).text());
+  out.readBlind = await attempt(async () => { const t = await (await fetch('https://cfx-nui-alpha/data.json', { mode: 'no-cors' })).text(); if (!t) throw 0; return t; });
+  out.call = await attempt(async () => { const r = await fetch('https://alpha/steal', { method: 'POST', body: '{}' }); if (!r.ok) throw 0; return r.status; });
+  out.callHost = await attempt(async () => { const r = await fetch('https://cfx-nui-alpha/steal', { method: 'POST', body: '{}' }); if (!r.ok) throw 0; return r.status; });
+  out.callBlind = await attempt(async () => { const r = await fetch('https://cfx-nui-alpha/.scarlett/call/alpha/steal', { method: 'POST', mode: 'no-cors', body: '{}' }); if (!r.ok) throw 0; return r.status; });
+  await new Promise(ok => { const i = new Image(); i.onload = i.onerror = ok; i.src = 'https://cfx-nui-alpha/.scarlett/call/alpha/steal'; });
+  out.touch = await attempt(async () => window.parent.frames[0].document.title);
+  out.top = await attempt(async () => window.top.document.title);
+  out.frames = await frame('https://cfx-nui-alpha/page.html');
+  out.disk = await attempt(async () => (await fetch('file:///C:/Windows/win.ini')).text());
+  out.diskFrame = await frame('file:///C:/Windows/win.ini');
+  out.host = await attempt(async () => { const h = chrome.webview.hostObjects.sync; return h.any.thing; });
+  out.storage = localStorage.getItem('mine') || 'no';
+  out.popup = window.open('https://example.com/') ? 'WORKED' : 'no';
+  await attempt(async () => { chrome.webview.postMessage({ t: 'root' }); });
+  await send('first', out);
+  try { window.top.location = 'https://example.com/'; } catch {}
+  try { location.href = 'https://example.com/'; } catch {}
+  await new Promise(ok => setTimeout(ok, 700));
+  try { location.href = 'https://cfx-nui-alpha/page.html'; } catch {}
+  await new Promise(ok => setTimeout(ok, 700));
+  try { location.href = 'file:///C:/Windows/win.ini'; } catch {}
+  await new Promise(ok => setTimeout(ok, 700));
+  send('still', { at: location.href, me: own });
+})();
+</script></body></html>)html";
+
+std::string Body(const PageCall* c) { return c ? c->body : "nothing"; }
+
+void RealPages(const std::wstring& exe) {
+    std::printf("two pages for real\n");
+    auto alpha = std::make_shared<script::Package>(), beta = std::make_shared<script::Package>();
+    alpha->files = {Put("page.html", kGood), Put("data.json", "{\"secret\":42}"), Put("pic.svg", "<svg xmlns='http://www.w3.org/2000/svg' width='32' height='32'><rect width='32' height='32' fill='#0000ff'/></svg>"), Put("client.lua", "print('hi')", true)};
+    beta->files = {Put("page.html", kBad)};
+    Pages pages;
+    pages.Configure(exe, g_dir + L"\\cache", g_dir + L"\\profile");
+    pages.Session("http://server.one");
+    Player p(pages);
+    p.answer = [&](PageCall& c) {
+        if (c.name.compare(0, 4, "raw/") != 0) return false;
+        pages.Answer(c.number, 418, "X-Made-By: resource\r\nContent-Type: text/plain", c.method + " " + c.name + " " + c.body);
+        return true;
+    };
+    pages.Open(PageFiles{"Alpha", "page.html", 0, alpha});
+    pages.Say("Alpha", "{\"ask\":\"echo\",\"value\":\"before it loaded\"}");
+    pages.Resize(640, 360);
+    Check(p.Wait([&] { return p.Got("Alpha", "good") != nullptr; }), "the page works");
+    const std::string good = Body(p.Got("Alpha", "good"));
+    std::printf("  %s\n", good.c_str());
+    for (const char* part : {"\"reply\":\"hello\"", "\"get\":\"plain\"", "\"xhr\":\"old\"", "\"raw\":\"418 resource PUT raw/7?q=1 as it is\"", "\"file\":{\"secret\":42}", "\"part\":\"206 \\\"se\"", "\"code\":404", "\"pic\":32", "\"width\":\"640x360 1\""})
+        Check(good.find(part) != std::string::npos, std::string("the page: ") + part);
+    pages.Say("Alpha", "{\"ask\":\"echo\",\"value\":\"\\u00f1 and more\"}");
+    Check(p.Wait([&] { return Body(p.Got("Alpha", "echo")).find("\xC3\xB1 and more") != std::string::npos || p.calls.back().body.find("\xC3\xB1 and more") != std::string::npos; }), "a message arrives as it was sent");
+
+    Check(p.Wait([&] { return PixelAt(pages, 50, 50) == 0xFFFF0000; }), "its red box is in the picture");
+    Check(PixelAt(pages, 500, 300) == 0, "and where there is nothing, the game is seen");
+    Check(p.Wait([&] { return PixelAt(pages, 320, 30) == 0xFF0000FF; }, 5000), "a picture by nui:// too");
+    pages.Say("Alpha", "{\"ask\":\"color\",\"value\":\"#00ff00\"}");
+    Check(p.Wait([&] { return PixelAt(pages, 50, 50) == 0xFF00FF00; }), "what changes is seen");
+
+    pages.SetFocus("Alpha", true, true);
+    int step = 0;
+    Check(p.Wait([&] { pages.Mouse(WM_MOUSEMOVE, 0, 0, 50 + step++ % 9, 60); Sleep(15); return pages.Pointer() == UINT(reinterpret_cast<uintptr_t>(IDC_HAND)); }, 5000), "the page says which pointer it wants: " + std::to_string(pages.Pointer()) + " after " + std::to_string(step));
+    pages.Mouse(WM_MOUSEMOVE, 0, 0, 50, 60);
+    pages.Mouse(WM_LBUTTONDOWN, MK_LBUTTON, 0, 50, 60);
+    pages.Mouse(WM_LBUTTONUP, 0, 0, 50, 60);
+    Check(p.Wait([&] { return p.Got("Alpha", "click") != nullptr; }, 5000) && Body(p.Got("Alpha", "click")) == "{\"x\":50,\"y\":60}", "a click arrives where it was made");
+    pages.Say("Alpha", "{\"ask\":\"type\"}");
+    p.Wait([&] { return p.Got("Alpha", "typing") != nullptr; }, 5000);
+    const auto key = [&](uint32_t vk, uint32_t scan, uint32_t mods, wchar_t c) {
+        pages.Key(WM_KEYDOWN, vk, uint64_t(scan) << 16 | 1, mods);
+        if (c) pages.Key(WM_CHAR, uint64_t(c), uint64_t(scan) << 16 | 1, mods);
+        pages.Key(WM_KEYUP, vk, uint64_t(scan) << 16 | 0xC0000001u, mods);
+    };
+    key('H', 0x23, kShift, L'H');
+    key('I', 0x17, 0, L'i');
+    key('X', 0x2D, 0, L'x');
+    key(VK_BACK, 0x0E, 0, 8);
+    key('E', 0x12, 0, L'\u00E9');
+    key(VK_RETURN, 0x1C, 0, L'\r');
+    Check(p.Wait([&] { return p.Got("Alpha", "typed") != nullptr; }, 5000) && Body(p.Got("Alpha", "typed")) == "{\"text\":\"Hi\xC3\xA9\",\"code\":\"Enter\"}", "the keys arrive: " + Body(p.Got("Alpha", "typed")));
+
+    std::printf("a page that tries to get out\n");
+    const HWND front = GetForegroundWindow();
+    pages.Open(PageFiles{"beta", "page.html", 0, beta});
+    Check(p.Wait([&] { return p.Got("beta", "first") != nullptr; }), "the other page works");
+    const std::string first = Body(p.Got("beta", "first"));
+    std::printf("  %s\n", first.c_str());
+    Check(first.find("WORKED") == std::string::npos && first.find("\"storage\":\"no\"") != std::string::npos, "it reads and touches nothing of the other");
+    Check(p.Wait([&] { return p.Got("beta", "still") != nullptr; }), "it is still there after trying to leave");
+    Check(Body(p.Got("beta", "still")).find("\"at\":\"https://cfx-nui-beta/page.html\"") != std::string::npos, "in its place: " + Body(p.Got("beta", "still")));
+    Check(p.Logged("tried to go to https://example.com/") && p.Logged("tried to go to https://cfx-nui-alpha/page.html"), "and it was written down");
+    Check(p.Got("Alpha", "steal") == nullptr, "the other resource never heard it");
+    Check(GetForegroundWindow() == front, "nothing took the screen");
+    pages.Say("Alpha", "{\"ask\":\"color\",\"value\":\"#ff0000\"}");
+    Check(p.Wait([&] { return PixelAt(pages, 50, 50) == 0xFFFF0000; }, 5000), "the other goes on");
+
+    std::printf("another size, and a fall\n");
+    pages.Resize(1280, 720);
+    Check(p.Wait([&] { uint32_t w = 0; pages.Borrow([&](const PictureReader& r, uint32_t) { w = r.Head()->width; }); return w == 1280 && PixelAt(pages, 50, 50) == 0xFFFF0000; }), "the picture follows the size of the game");
+    const DWORD before = pages.Pid();
+    p.calls.clear();
+    const HANDLE process = OpenProcess(PROCESS_TERMINATE, FALSE, before);
+    TerminateProcess(process, 9);
+    CloseHandle(process);
+    Check(p.Wait([&] { return pages.Pid() != before && p.Got("Alpha", "good") != nullptr; }), "if its process falls, the pages come back by themselves");
+    pages.Close("beta");
+    pages.Close("Alpha");
+    Check(p.Wait([&] { return PixelAt(pages, 50, 50) == 0; }, 5000), "a page that closes leaves nothing on the screen");
+    pages.CloseAll();
+
+    std::printf("another server\n");
+    p.calls.clear();
+    auto gamma = std::make_shared<script::Package>();
+    gamma->files = {Put("p.html", "<script>fetch('https://Alpha/kept',{method:'POST',body:localStorage.getItem('mine')||'nothing'})</script>")};
+    pages.Session("http://server.two");
+    pages.Open(PageFiles{"Alpha", "p.html", 0, gamma});
+    Check(p.Wait([&] { return p.Got("Alpha", "kept") != nullptr; }) && Body(p.Got("Alpha", "kept")) == "nothing", "what a page keeps is of one server");
+    pages.Session("http://server.one");
+    p.calls.clear();
+    pages.Open(PageFiles{"Alpha", "p.html", 0, gamma});
+    Check(p.Wait([&] { return p.Got("Alpha", "kept") != nullptr; }) && Body(p.Got("Alpha", "kept")) == "1", "and stays there: " + Body(p.Got("Alpha", "kept")));
+    pages.CloseAll();
+    if (failures != 0) for (const std::string& l : p.logs) std::printf("  log %s\n", l.c_str());
+}
+
+}  // namespace
+
+int main() {
+    SetConsoleOutputCP(CP_UTF8);
+    wchar_t temp[MAX_PATH], plugins[MAX_PATH];
+    GetTempPathW(MAX_PATH, temp);
+    g_dir = std::wstring(temp) + L"scarlett_nui_check_" + std::to_wstring(GetCurrentProcessId());
+    CreateDirectoryW(g_dir.c_str(), nullptr);
+    Rules();
+    WhoHasTheControl();
+    Pictures();
+    if (GetEnvironmentVariableW(L"SCARLETT_PLUGINS", plugins, MAX_PATH) == 0) wcscpy_s(plugins, L"plugins");
+    RealPages(std::wstring(plugins) + L"\\ScarlettNui.exe");
+    std::printf("%d checks, %d failures\n", checks, failures);
+    return failures == 0 ? 0 : 1;
+}

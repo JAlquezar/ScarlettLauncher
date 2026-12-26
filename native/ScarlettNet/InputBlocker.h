@@ -4,10 +4,12 @@
 
 #include <windows.h>
 
+#include <algorithm>
 #include <atomic>
 #include <cstdint>
 #include <cstring>
 #include <mutex>
+#include <string>
 #include <vector>
 
 namespace scarlett::input {
@@ -63,6 +65,84 @@ struct LarpTrainerPage {
     volatile LONG heartbeat;
 };
 
+// ---- What a page of a resource holds.
+
+inline std::atomic<bool> g_pageKeys{false}, g_pageMouse{false};
+inline std::atomic<bool> g_pagePointer{false};  // the cursor of Windows belongs to the page
+inline std::atomic<uint32_t> g_mouseHeld{0}, g_keysHeld{0};
+/// Keys that were down when the page let go: the game does not hear them until they are pressed again.
+inline std::atomic<bool> g_stale[256];
+
+inline bool IsMouseKey(int vKey) { return vKey == VK_LBUTTON || vKey == VK_RBUTTON || vKey == VK_MBUTTON || vKey == VK_XBUTTON1 || vKey == VK_XBUTTON2; }
+/// Whether the page keeps this key from the game.
+inline bool HeldByPage(int vKey, SHORT raw) {
+    if (vKey <= 0 || vKey > 255) return false;
+    if (IsMouseKey(vKey) ? g_pageMouse.load(std::memory_order_acquire) : g_pageKeys.load(std::memory_order_acquire)) return true;
+    if (!g_stale[vKey].load(std::memory_order_relaxed)) return false;
+    if ((raw & 0x8000) != 0) return true;
+    g_stale[vKey].store(false, std::memory_order_relaxed);
+    return false;
+}
+
+/// What the game asked of the cursor meanwhile, to give it back.
+struct CursorWishes {
+    std::mutex mu;
+    bool clipAsked = false, clipped = false;
+    RECT clip{};
+    int count = 0;
+};
+inline CursorWishes& Wishes() { static CursorWishes w; return w; }
+
+inline void CleanRaw(RAWINPUT& r) {
+    if (r.header.dwType == RIM_TYPEMOUSE && g_pageMouse.load(std::memory_order_acquire)) {
+        const bool moved = r.data.mouse.lLastX != 0 || r.data.mouse.lLastY != 0 || r.data.mouse.usButtonFlags != 0;
+        const USHORT up = r.data.mouse.usButtonFlags & (RI_MOUSE_LEFT_BUTTON_UP | RI_MOUSE_RIGHT_BUTTON_UP | RI_MOUSE_MIDDLE_BUTTON_UP | RI_MOUSE_BUTTON_4_UP | RI_MOUSE_BUTTON_5_UP);
+        r.data.mouse.usFlags = MOUSE_MOVE_RELATIVE;
+        r.data.mouse.lLastX = r.data.mouse.lLastY = 0;
+        r.data.mouse.usButtonFlags = up;  // a button that was down before the page may still be let go
+        r.data.mouse.usButtonData = 0;
+        if (moved) g_mouseHeld.fetch_add(1, std::memory_order_relaxed);
+    } else if (r.header.dwType == RIM_TYPEKEYBOARD && g_pageKeys.load(std::memory_order_acquire) && (r.data.keyboard.Flags & RI_KEY_BREAK) == 0) {
+        r.data.keyboard.VKey = 0xFF;  // the number with which Windows marks a key that is none
+        r.data.keyboard.MakeCode = 0;
+        r.data.keyboard.Message = WM_NULL;
+        g_keysHeld.fetch_add(1, std::memory_order_relaxed);
+    }
+}
+inline UINT WINAPI HookedGetRawInputData(HRAWINPUT h, UINT command, LPVOID data, PUINT size, UINT header) {
+    const UINT n = ::GetRawInputData(h, command, data, size, header);
+    if (command == RID_INPUT && data && n != UINT(-1) && n >= sizeof(RAWINPUTHEADER)) CleanRaw(*static_cast<RAWINPUT*>(data));
+    return n;
+}
+inline UINT WINAPI HookedGetRawInputBuffer(PRAWINPUT data, PUINT size, UINT header) {
+    const UINT n = ::GetRawInputBuffer(data, size, header);
+    if (data && n != UINT(-1)) {
+        RAWINPUT* r = data;
+        for (UINT i = 0; i < n; ++i) {
+            CleanRaw(*r);
+            r = reinterpret_cast<RAWINPUT*>((reinterpret_cast<uintptr_t>(r) + r->header.dwSize + sizeof(void*) - 1) & ~(sizeof(void*) - 1));
+        }
+    }
+    return n;
+}
+inline BOOL WINAPI HookedClipCursor(const RECT* rect) {
+    if (!g_pagePointer.load(std::memory_order_acquire)) return ::ClipCursor(rect);
+    CursorWishes& w = Wishes();
+    std::lock_guard<std::mutex> lock(w.mu);
+    w.clipAsked = true;
+    w.clipped = rect != nullptr;
+    if (rect) w.clip = *rect;
+    return TRUE;
+}
+inline BOOL WINAPI HookedSetCursorPos(int x, int y) { return g_pagePointer.load(std::memory_order_acquire) ? TRUE : ::SetCursorPos(x, y); }
+inline int WINAPI HookedShowCursor(BOOL show) {
+    if (!g_pagePointer.load(std::memory_order_acquire)) return ::ShowCursor(show);
+    CursorWishes& w = Wishes();
+    std::lock_guard<std::mutex> lock(w.mu);
+    return w.count += show ? 1 : -1;
+}
+inline HCURSOR WINAPI HookedSetCursor(HCURSOR cursor) { return g_pagePointer.load(std::memory_order_acquire) ? ::GetCursor() : ::SetCursor(cursor); }
+
 inline bool IsCaptureOrGrace() {
     if (g_captureActive.load(std::memory_order_acquire)) return true;
     ULONGLONG until = g_captureGraceUntilMs.load(std::memory_order_acquire);
@@ -82,6 +162,7 @@ inline SHORT WINAPI HookedGetAsyncKeyState(int vKey) {
     GetAsyncKeyStateFn orig = g_origGetAsyncKeyState.load(std::memory_order_acquire);
     SHORT raw = orig ? orig(vKey) : ::GetAsyncKeyState(vKey);
 
+    if (HeldByPage(vKey, raw)) return 0;
     if (IsCaptureOrGrace()) {
         if (vKey == VK_F10) return raw;
         return 0;
@@ -102,7 +183,7 @@ inline DWORD WINAPI HookedXInputGetState(DWORD dwUserIndex, void* pState) {
     if (rc != ERROR_SUCCESS || pState == nullptr) return rc;
 
     auto* st = reinterpret_cast<XInputStateLayout*>(pState);
-    if (IsCaptureOrGrace()) {
+    if (IsCaptureOrGrace() || g_pageKeys.load(std::memory_order_acquire)) {
         st->wButtons = 0;
         st->bLeftTrigger = 0;
         st->bRightTrigger = 0;
@@ -182,74 +263,99 @@ inline void UpdateLarpTrainerHold(bool holdActive) {
     }
 }
 
-inline void Install() {
-    std::lock_guard<std::mutex> lock(detail::PatchMutex());
-    if (detail::g_installed.load(std::memory_order_relaxed)) return;
+namespace detail {
 
-    HMODULE exeMod = GetModuleHandleW(nullptr);
-    if (!exeMod) return;
-    auto base = reinterpret_cast<uintptr_t>(exeMod);
+/// Points the imports of one module at the functions above. True when it changed something.
+inline bool PatchModule(HMODULE module) {
+    const auto base = reinterpret_cast<uintptr_t>(module);
     auto* dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(base);
-    if (dos->e_magic != IMAGE_DOS_SIGNATURE) return;
+    if (dos->e_magic != IMAGE_DOS_SIGNATURE) return false;
     auto* nt = reinterpret_cast<const IMAGE_NT_HEADERS64*>(base + static_cast<uintptr_t>(dos->e_lfanew));
-    if (nt->Signature != IMAGE_NT_SIGNATURE) return;
-
-    const IMAGE_DATA_DIRECTORY& impDir = nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT];
-    if (impDir.VirtualAddress == 0 || impDir.Size < sizeof(IMAGE_IMPORT_DESCRIPTOR)) return;
-
-    auto* desc = reinterpret_cast<const IMAGE_IMPORT_DESCRIPTOR*>(base + impDir.VirtualAddress);
-    for (; desc->Name != 0; ++desc) {
-        const char* dllName = reinterpret_cast<const char*>(base + desc->Name);
-        if (!dllName) continue;
-
-        bool isUser32 = (_stricmp(dllName, "user32.dll") == 0);
-        bool isXInput = (_stricmp(dllName, "xinput1_4.dll") == 0 ||
-                         _stricmp(dllName, "xinput9_1_0.dll") == 0 ||
-                         _stricmp(dllName, "xinput1_3.dll") == 0);
-        if (!isUser32 && !isXInput) continue;
-
-        uintptr_t oftRva = desc->OriginalFirstThunk ? desc->OriginalFirstThunk : desc->FirstThunk;
-        if (!oftRva || !desc->FirstThunk) continue;
-
-        auto* oft = reinterpret_cast<const IMAGE_THUNK_DATA64*>(base + oftRva);
-        auto* ft = reinterpret_cast<uintptr_t*>(base + desc->FirstThunk);
-        for (size_t i = 0; oft[i].u1.AddressOfData != 0 && ft[i] != 0; ++i) {
-            if (IMAGE_SNAP_BY_ORDINAL64(oft[i].u1.Ordinal)) continue;
-            auto* impByName = reinterpret_cast<const IMAGE_IMPORT_BY_NAME*>(
-                base + static_cast<uintptr_t>(oft[i].u1.AddressOfData));
-            const char* fnName = impByName->Name;
-            if (!fnName) continue;
-
-            if (isUser32 && std::strcmp(fnName, "GetAsyncKeyState") == 0) {
-                if (ft[i] != reinterpret_cast<uintptr_t>(&detail::HookedGetAsyncKeyState)) {
-                    uintptr_t orig = 0;
-                    if (detail::WriteIatSlot(&ft[i], reinterpret_cast<uintptr_t>(&detail::HookedGetAsyncKeyState), orig)) {
-                        detail::GetAsyncKeyStateFn expected = nullptr;
-                        detail::g_origGetAsyncKeyState.compare_exchange_strong(
-                            expected, reinterpret_cast<detail::GetAsyncKeyStateFn>(orig));
-                        detail::PatchedSlots().push_back(detail::PatchedSlot{&ft[i], orig});
-                    }
-                }
-            } else if (isXInput && std::strcmp(fnName, "XInputGetState") == 0) {
-                if (ft[i] != reinterpret_cast<uintptr_t>(&detail::HookedXInputGetState)) {
-                    uintptr_t orig = 0;
-                    if (detail::WriteIatSlot(&ft[i], reinterpret_cast<uintptr_t>(&detail::HookedXInputGetState), orig)) {
-                        detail::XInputGetStateFn expected = nullptr;
-                        detail::g_origXInputGetState.compare_exchange_strong(
-                            expected, reinterpret_cast<detail::XInputGetStateFn>(orig));
-                        detail::PatchedSlots().push_back(detail::PatchedSlot{&ft[i], orig});
-                    }
-                }
+    if (nt->Signature != IMAGE_NT_SIGNATURE) return false;
+    const IMAGE_DATA_DIRECTORY& imports = nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT];
+    if (imports.VirtualAddress == 0 || imports.Size < sizeof(IMAGE_IMPORT_DESCRIPTOR)) return false;
+    struct Route { bool user32; const char* name; uintptr_t hook; };
+    const Route routes[] = {
+        {true, "GetAsyncKeyState", reinterpret_cast<uintptr_t>(&HookedGetAsyncKeyState)}, {false, "XInputGetState", reinterpret_cast<uintptr_t>(&HookedXInputGetState)},
+        {true, "GetRawInputData", reinterpret_cast<uintptr_t>(&HookedGetRawInputData)}, {true, "GetRawInputBuffer", reinterpret_cast<uintptr_t>(&HookedGetRawInputBuffer)},
+        {true, "ClipCursor", reinterpret_cast<uintptr_t>(&HookedClipCursor)}, {true, "SetCursorPos", reinterpret_cast<uintptr_t>(&HookedSetCursorPos)},
+        {true, "ShowCursor", reinterpret_cast<uintptr_t>(&HookedShowCursor)}, {true, "SetCursor", reinterpret_cast<uintptr_t>(&HookedSetCursor)}};
+    bool changed = false;
+    for (auto* d = reinterpret_cast<const IMAGE_IMPORT_DESCRIPTOR*>(base + imports.VirtualAddress); d->Name != 0; ++d) {
+        const char* dll = reinterpret_cast<const char*>(base + d->Name);
+        const bool user32 = _stricmp(dll, "user32.dll") == 0;
+        const bool xinput = _stricmp(dll, "xinput1_4.dll") == 0 || _stricmp(dll, "xinput9_1_0.dll") == 0 || _stricmp(dll, "xinput1_3.dll") == 0;
+        const uintptr_t names = d->OriginalFirstThunk ? d->OriginalFirstThunk : d->FirstThunk;
+        if ((!user32 && !xinput) || !names || !d->FirstThunk) continue;
+        auto* name = reinterpret_cast<const IMAGE_THUNK_DATA64*>(base + names);
+        auto* slot = reinterpret_cast<uintptr_t*>(base + d->FirstThunk);
+        for (size_t i = 0; name[i].u1.AddressOfData != 0 && slot[i] != 0; ++i) {
+            if (IMAGE_SNAP_BY_ORDINAL64(name[i].u1.Ordinal)) continue;
+            const char* fn = reinterpret_cast<const IMAGE_IMPORT_BY_NAME*>(base + static_cast<uintptr_t>(name[i].u1.AddressOfData))->Name;
+            for (const Route& r : routes) {
+                if (r.user32 != user32 || std::strcmp(fn, r.name) != 0 || slot[i] == r.hook) continue;
+                uintptr_t before = 0;
+                if (!WriteIatSlot(&slot[i], r.hook, before)) continue;
+                GetAsyncKeyStateFn noKey = nullptr;
+                XInputGetStateFn noPad = nullptr;
+                if (r.hook == routes[0].hook) g_origGetAsyncKeyState.compare_exchange_strong(noKey, reinterpret_cast<GetAsyncKeyStateFn>(before));
+                if (r.hook == routes[1].hook) g_origXInputGetState.compare_exchange_strong(noPad, reinterpret_cast<XInputGetStateFn>(before));
+                PatchedSlots().push_back(PatchedSlot{&slot[i], before});
+                changed = true;
             }
         }
     }
+    return changed;
+}
+
+inline std::wstring LowerPath(HMODULE module) {
+    wchar_t path[1024] = {};
+    GetModuleFileNameW(module, path, 1023);
+    CharLowerW(path);
+    return path;
+}
+
+}  // namespace detail
+
+/// The program of the game and what came with it, such as the library that reads its mouse. Not Windows, nor the mods.
+/// It can be called again: some libraries arrive later. It says in which modules it did something.
+inline std::vector<std::string> Install() {
+    std::lock_guard<std::mutex> lock(detail::PatchMutex());
+    std::vector<std::string> changed;
+    HMODULE exe = GetModuleHandleW(nullptr);
+    if (!exe) return changed;
+    const std::wstring program = detail::LowerPath(exe), folder = program.substr(0, program.rfind(L'\\') + 1), mods = folder + L"mods\\";
+    HMODULE modules[1024];
+    DWORD bytes = 0;
+    static const auto list = reinterpret_cast<BOOL(WINAPI*)(HANDLE, HMODULE*, DWORD, LPDWORD)>(GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "K32EnumProcessModules"));
+    if (!list || !list(GetCurrentProcess(), modules, sizeof(modules), &bytes)) { modules[0] = exe; bytes = sizeof(HMODULE); }
+    for (size_t i = 0; i < (std::min)(size_t(bytes) / sizeof(HMODULE), size_t(1024)); ++i) {
+        const std::wstring path = detail::LowerPath(modules[i]);
+        if (path.compare(0, folder.size(), folder) != 0 || path.compare(0, mods.size(), mods) == 0) continue;
+        const std::wstring name = path.substr(folder.size());
+        if (detail::PatchModule(modules[i])) changed.emplace_back(name.begin(), name.end());
+    }
     detail::g_installed.store(true, std::memory_order_release);
+    return changed;
+}
+
+/// What the page holds. When it lets go, the keys that are still down do not reach the game: closing with Escape does not open its menu.
+inline void SetPageHold(bool keys, bool mouse, bool pointer) {
+    const bool hadKeys = detail::g_pageKeys.load(), hadMouse = detail::g_pageMouse.load();
+    for (int vk = 1; vk < 256; ++vk) {
+        const bool lets = detail::IsMouseKey(vk) ? hadMouse && !mouse : hadKeys && !keys;
+        if (lets && (RawGetAsyncKeyState(vk) & 0x8000) != 0) detail::g_stale[vk].store(true);
+    }
+    detail::g_pageKeys.store(keys, std::memory_order_release);
+    detail::g_pageMouse.store(mouse, std::memory_order_release);
+    detail::g_pagePointer.store(pointer, std::memory_order_release);
 }
 
 inline void Uninstall() {
     detail::g_captureActive.store(false, std::memory_order_release);
     detail::g_captureGraceUntilMs.store(0, std::memory_order_release);
     detail::g_antiPauseActive.store(false, std::memory_order_release);
+    detail::g_pageKeys = detail::g_pageMouse = detail::g_pagePointer = false;
     UpdateLarpTrainerHold(false);
 
     std::lock_guard<std::mutex> lock(detail::PatchMutex());

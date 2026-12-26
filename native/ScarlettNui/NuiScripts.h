@@ -1,0 +1,104 @@
+// SPDX-License-Identifier: Apache-2.0
+// The page that holds the others, and what every page of a resource finds already there.
+#pragma once
+
+namespace scarlett::nui {
+
+/// One frame per resource, each with its own origin. This page only places them and hands them their messages.
+inline constexpr const char* kRootPage = R"html(<!doctype html>
+<html><head><meta charset="utf-8"><title>Scarlett</title>
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'nonce-scarlett'; style-src 'nonce-scarlett'; frame-src https: http: nui:">
+<style nonce="scarlett">html,body{margin:0;height:100%;overflow:hidden;background:transparent}
+iframe{position:absolute;left:0;top:0;width:100%;height:100%;border:0;background:transparent;pointer-events:none}iframe.pointer{pointer-events:auto}</style></head>
+<body><script nonce="scarlett">
+'use strict';
+const pages = new Map();
+const tell = (t, id, ok) => chrome.webview.postMessage({ t, id, ok });
+const drop = id => { const p = pages.get(id); if (p) { pages.delete(id); p.frame.remove(); } };
+const orders = {
+  open(m) {
+    drop(m.id);
+    const frame = document.createElement('iframe');
+    const page = { frame, origin: m.origin, waiting: [], ready: false };
+    frame.name = 'scarlett:' + m.id;
+    frame.sandbox = 'allow-scripts allow-same-origin allow-forms allow-pointer-lock';
+    frame.allow = 'autoplay *; clipboard-write *; fullscreen *; encrypted-media *';
+    frame.style.zIndex = m.layer;
+    frame.addEventListener('load', () => {
+      page.ready = true;
+      for (const d of page.waiting.splice(0)) frame.contentWindow.postMessage(d, page.origin);
+      tell('loaded', m.id, true);
+    });
+    pages.set(m.id, page);
+    frame.src = m.url;
+    document.body.append(frame);
+  },
+  close(m) { drop(m.id); },
+  say(m) {
+    const p = pages.get(m.id);
+    if (!p) return;
+    if (p.ready) p.frame.contentWindow.postMessage(m.d, p.origin); else if (p.waiting.length < 1000) p.waiting.push(m.d);
+  },
+  layer(m) { const p = pages.get(m.id); if (p) p.frame.style.zIndex = m.layer; },
+  focus(m) {
+    for (const [id, p] of pages) p.frame.classList.toggle('pointer', m.pointer && id === m.id);
+    const p = pages.get(m.id);
+    if (p && (m.keyboard || m.pointer)) p.frame.focus(); else if (document.activeElement) document.activeElement.blur();
+  },
+};
+chrome.webview.addEventListener('message', e => { const f = orders[e.data.t]; if (f) f(e.data); });
+tell('root', '', true);
+</script></body></html>)html";
+
+/// Runs in every frame before its own scripts. Calls such as https://<resource>/<name> are not places of any network:
+/// they are sent to the origin of the page itself, where the program that draws it answers them.
+inline constexpr const char* kPageScript = R"js((() => {
+  'use strict';
+  if (window === window.top) return;
+  const prefix = 'cfx-nui-', host = location.hostname, tag = /^scarlett:(.+)$/.exec(window.name || '');
+  let id = tag ? tag[1] : '';
+  if (host.startsWith(prefix)) { if (id.toLowerCase() !== host.slice(prefix.length)) id = host.slice(prefix.length); }
+  else if (!tag || window.parent !== window.top) return;
+  const base = 'https://' + prefix + id.toLowerCase(), own = id.toLowerCase();
+  const realFetch = window.fetch.bind(window), RealRequest = window.Request;
+  const placeOf = raw => {
+    let u;
+    try { u = new URL(raw, document.baseURI); } catch { return null; }
+    if ((u.protocol !== 'https:' && u.protocol !== 'http:') || u.port || u.hostname.startsWith(prefix)) return null;
+    if (u.hostname !== own && (u.hostname.includes('.') || u.hostname === 'localhost')) return null;
+    return base + '/.scarlett/call/' + u.hostname + u.pathname + u.search;
+  };
+  const mode = location.origin === base ? 'same-origin' : 'cors';
+  window.fetch = (input, init) => {
+    const request = input instanceof RealRequest ? input : null;
+    const to = placeOf(request ? request.url : String(input));
+    if (!to) return realFetch(input, init);
+    const headers = new Headers((init && init.headers) || (request ? request.headers : undefined));
+    headers.set('X-Scarlett', '1');
+    const more = Object.assign({}, init, { headers, mode, credentials: 'omit' });
+    if (!request) return realFetch(to, more);
+    const method = more.method || request.method;
+    if (method === 'GET' || method === 'HEAD' || more.body !== undefined) return realFetch(to, Object.assign({ method }, more));
+    return request.clone().arrayBuffer().then(body => realFetch(to, Object.assign({}, more, { method, body })));
+  };
+  const open = XMLHttpRequest.prototype.open;
+  XMLHttpRequest.prototype.open = function (method, url, ...rest) {
+    const to = placeOf(String(url));
+    open.call(this, method, to || url, ...rest);
+    if (to) this.setRequestHeader('X-Scarlett', '1');
+  };
+  const beacon = navigator.sendBeacon.bind(navigator);
+  navigator.sendBeacon = (url, data) => beacon(placeOf(String(url)) || url, data);
+  const post = (path, body, level) => realFetch(base + path, { method: 'POST', headers: { 'X-Scarlett': String(level || 0) }, body: String(body).slice(0, 4000), mode, credentials: 'omit' }).catch(() => {});
+  window.GetParentResourceName = () => id;
+  window.invokeNative = (what, value) => { if (what === 'openUrl') post('/.scarlett/link', value); };
+  const text = v => { if (typeof v === 'string') return v; if (v instanceof Error) return v.stack || String(v); try { return JSON.stringify(v); } catch { return String(v); } };
+  for (const [name, level] of [['log', 0], ['info', 0], ['warn', 1], ['error', 2]]) {
+    const real = console[name].bind(console);
+    console[name] = (...all) => { real(...all); post('/.scarlett/log', all.map(text).join(' '), level); };
+  }
+  window.addEventListener('error', e => { if (e.message) post('/.scarlett/log', e.message + (e.filename ? ' (' + e.filename.replace(base + '/', '') + ':' + e.lineno + ')' : ''), 2); });
+  window.addEventListener('unhandledrejection', e => post('/.scarlett/log', 'unhandled rejection: ' + text(e.reason), 2));
+})();)js";
+
+}  // namespace scarlett::nui

@@ -12,6 +12,7 @@
 #include <dxgi1_4.h>
 #include <d3dcompiler.h>
 
+#include "NuiDraw.h"
 #include "ViewportProjection.h"
 
 #include <algorithm>
@@ -227,6 +228,15 @@ public:
         voicePill_ = voicePill;
     }
 
+    /// The pages of the resources go into the frame through here. Without them, the hooks do nothing else than let pass.
+    void SetPages(nui::PictureSource* pages) { std::lock_guard<std::mutex> lock(gpuMu_); pages_ = pages; }
+    /// The names and the signs drawn inside the frame too, instead of in their window. Only for tests until it is seen in a game.
+    void SetCanvas(bool on) { canvasOn_.store(on); }
+    /// Whether the pages were in one of the last frames.
+    bool PagesInFrame(ULONGLONG withinMs = 400) const { const ULONGLONG last = lastPagesMs_.load(); return last != 0 && GetTickCount64() - last < withinMs; }
+    uint64_t FramesWithPages() const { return framesWithPages_.load(); }
+    uint64_t FramesSeen() const { return framesSeen_.load(); }
+
     void SetCustomRenderer(RenderCallback cb, void* userData) {
         std::lock_guard<std::mutex> lock(stateMu_);
         customCb_ = cb;
@@ -302,19 +312,20 @@ public:
                         PatchVtableSlot(cqVtbl, 10, reinterpret_cast<void*>(&HookExecuteCommandLists), reinterpret_cast<void**>(&origExecCmdLists_));
 
                     if (patchedAll && sc3Vtbl) {
+                        PatchVtableSlot(sc3Vtbl, 38, reinterpret_cast<void*>(&HookSetColorSpace), reinterpret_cast<void**>(&origColor_));
                         if (PatchVtableSlot(sc3Vtbl, 39, reinterpret_cast<void*>(&HookResizeBuffers1), reinterpret_cast<void**>(&origResize1_))) {
                             patchedSc3Vtbl_ = sc3Vtbl;
                         }
                     }
-                    if (sc3Temp) sc3Temp->Release();
-
                     if (patchedAll) {
+                        queueAt_ = FindQueueIn(sc3Temp ? static_cast<void*>(sc3Temp) : static_cast<void*>(sc1), queue);
                         patchedScVtbl_ = scVtbl;
                         patchedCqVtbl_ = cqVtbl;
                         installed_ = true;
                         ok = true;
-                        lastStatus_ = "D3D12 dynamic COM vtable hooks installed (Present/Present1/SetFullscreen/Resize/Resize1/Exec)";
+                        lastStatus_ = "D3D12 dynamic COM vtable hooks installed (Present/Present1/SetFullscreen/Resize/Resize1/Exec)" + std::string(queueAt_ ? "" : ", queue by thread");
                     }
+                    if (sc3Temp) sc3Temp->Release();
                 }
             }
         }
@@ -337,6 +348,7 @@ public:
             if (patchedScVtbl_ && origResize_) PatchVtableSlot(patchedScVtbl_, 13, reinterpret_cast<void*>(origResize_), &ignored);
             if (patchedScVtbl_ && origPresent1_) PatchVtableSlot(patchedScVtbl_, 22, reinterpret_cast<void*>(origPresent1_), &ignored);
             if (patchedSc3Vtbl_ && origResize1_) PatchVtableSlot(patchedSc3Vtbl_, 39, reinterpret_cast<void*>(origResize1_), &ignored);
+            if (patchedSc3Vtbl_ && origColor_) PatchVtableSlot(patchedSc3Vtbl_, 38, reinterpret_cast<void*>(origColor_), &ignored);
             if (patchedCqVtbl_ && origExecCmdLists_) PatchVtableSlot(patchedCqVtbl_, 10, reinterpret_cast<void*>(origExecCmdLists_), &ignored);
             patchedScVtbl_ = nullptr;
             patchedSc3Vtbl_ = nullptr;
@@ -367,6 +379,7 @@ private:
     using FnSetFullscreen = HRESULT(STDMETHODCALLTYPE*)(IDXGISwapChain*, BOOL, IDXGIOutput*);
     using FnResize = HRESULT(STDMETHODCALLTYPE*)(IDXGISwapChain*, UINT, UINT, UINT, DXGI_FORMAT, UINT);
     using FnResize1 = HRESULT(STDMETHODCALLTYPE*)(IDXGISwapChain3*, UINT, UINT, UINT, DXGI_FORMAT, UINT, const UINT*, IUnknown* const*);
+    using FnColor = HRESULT(STDMETHODCALLTYPE*)(IDXGISwapChain3*, DXGI_COLOR_SPACE_TYPE);
     using FnExecCmdLists = void(STDMETHODCALLTYPE*)(ID3D12CommandQueue*, UINT, ID3D12CommandList* const*);
     using FnD3DCompile = HRESULT(WINAPI*)(LPCVOID, SIZE_T, LPCSTR, const D3D_SHADER_MACRO*, ID3DInclude*, LPCSTR, LPCSTR, UINT, UINT, ID3DBlob**, ID3DBlob**);
 
@@ -398,10 +411,18 @@ private:
     FnSetFullscreen origSetFullscreen_ = nullptr;
     FnResize origResize_ = nullptr;
     FnResize1 origResize1_ = nullptr;
+    FnColor origColor_ = nullptr;
     FnExecCmdLists origExecCmdLists_ = nullptr;
     bool installed_ = false;
     std::atomic<bool> activelyCompositing_{false};
     std::atomic<ULONGLONG> lastCompositeMs_{0};
+    nui::PictureSource* pages_ = nullptr;
+    nui::FrameDraw draw_;
+    std::atomic<bool> canvasOn_{false};
+    std::atomic<ULONGLONG> lastPagesMs_{0};
+    std::atomic<uint64_t> framesWithPages_{0}, framesSeen_{0};
+    std::atomic<DXGI_COLOR_SPACE_TYPE> color_{DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709};
+    size_t queueAt_ = 0;
     std::string lastStatus_ = "uninitialized";
 
     // Captured live D3D12 device/queue & reusable overlay GPU state (zero retained SwapChain/BackBuffer refs)
@@ -448,11 +469,9 @@ private:
     }
 
     static void STDMETHODCALLTYPE HookExecuteCommandLists(ID3D12CommandQueue* q, UINT num, ID3D12CommandList* const* lists) {
-        if (s_instance_ && q && !s_instance_->queue_) {
-            D3D12_COMMAND_QUEUE_DESC desc = q->GetDesc();
-            if (desc.Type == D3D12_COMMAND_LIST_TYPE_DIRECT) {
-                s_instance_->TryCaptureQueue(q);
-            }
+        if (s_instance_ && q && q != LastQueueHere() && q->GetDesc().Type == D3D12_COMMAND_LIST_TYPE_DIRECT) {
+            LastQueueHere() = q;
+            if (!s_instance_->queue_) s_instance_->TryCaptureQueue(q);
         }
         if (s_instance_ && s_instance_->origExecCmdLists_) {
             s_instance_->origExecCmdLists_(q, num, lists);
@@ -513,6 +532,65 @@ private:
             : S_OK;
     }
 
+    static HRESULT STDMETHODCALLTYPE HookSetColorSpace(IDXGISwapChain3* sc, DXGI_COLOR_SPACE_TYPE space) {
+        if (!s_instance_ || !s_instance_->origColor_) return S_OK;
+        const HRESULT hr = s_instance_->origColor_(sc, space);
+        if (SUCCEEDED(hr)) s_instance_->color_.store(space);
+        return hr;
+    }
+
+    static ID3D12CommandQueue*& LastQueueHere() noexcept { thread_local ID3D12CommandQueue* last = nullptr; return last; }
+    static bool ReadPointer(const void* at, void*& out) noexcept {
+        __try { out = *static_cast<void* const*>(at); return true; }
+        __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+    }
+    /// Where a swap chain keeps the queue with which it was made. Direct3D does not say it, so it is looked for in ours.
+    static size_t FindQueueIn(const void* chain, const void* queue) noexcept {
+        for (size_t at = 0; at < 0x1000; at += sizeof(void*)) {
+            void* p = nullptr;
+            if (!ReadPointer(static_cast<const uint8_t*>(chain) + at, p)) return 0;
+            if (p == queue) return at;
+        }
+        return 0;
+    }
+    /// Drawing with another queue would lose the graphics device, so what is read has to be a queue of drawing of the same device.
+    static bool IsQueueOf(void* p, void** vtable, ID3D12Device* device) noexcept {
+        void* first = nullptr;
+        if (!p || !vtable || !ReadPointer(p, first) || first != vtable) return false;
+        auto* q = static_cast<ID3D12CommandQueue*>(p);
+        ID3D12Device* its = nullptr;
+        if (q->GetDesc().Type != D3D12_COMMAND_LIST_TYPE_DIRECT || FAILED(q->GetDevice(__uuidof(ID3D12Device), reinterpret_cast<void**>(&its)))) return false;
+        its->Release();
+        return its == device;
+    }
+    /// The queue with which the game shows its frames. When its chain is not one of Windows, the last one that drew in this thread.
+    ID3D12CommandQueue* QueueOf(IDXGISwapChain3* sc, ID3D12Device* device) {
+        void *vtable = nullptr, *p = nullptr;
+        if (queueAt_ != 0 && ReadPointer(sc, vtable) && (vtable == patchedScVtbl_ || vtable == patchedSc3Vtbl_)
+            && ReadPointer(reinterpret_cast<const uint8_t*>(sc) + queueAt_, p) && IsQueueOf(p, patchedCqVtbl_, device)) {
+            static_cast<ID3D12CommandQueue*>(p)->AddRef();
+            return static_cast<ID3D12CommandQueue*>(p);
+        }
+        p = LastQueueHere();
+        if (!IsQueueOf(p, patchedCqVtbl_, device)) return nullptr;
+        static_cast<ID3D12CommandQueue*>(p)->AddRef();
+        return static_cast<ID3D12CommandQueue*>(p);
+    }
+
+    void DrawPages(IDXGISwapChain3* sc) {
+        ID3D12Device* device = nullptr;
+        if (FAILED(sc->GetDevice(IID_PPV_ARGS(&device))) || !device) return;
+        ID3D12CommandQueue* queue = QueueOf(sc, device);
+        const auto serialize = reinterpret_cast<nui::FrameDraw::Serialize>(GetProcAddress(modD3d12_, "D3D12SerializeRootSignature"));
+        const nui::FrameSpace space = color_.load() == DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020 ? nui::FrameSpace::Pq : nui::FrameSpace::Sdr;
+        if (queue && serialize && draw_.Draw(device, queue, sc, origExecCmdLists_, fnD3DCompile_, serialize, space, *pages_)) {
+            lastPagesMs_.store(GetTickCount64());
+            framesWithPages_.fetch_add(1);
+        }
+        if (queue) queue->Release();
+        device->Release();
+    }
+
     void TryCaptureQueue(ID3D12CommandQueue* q) {
         if (queue_ || !dev_) return;
         ID3D12Device* qDev = nullptr;
@@ -535,6 +613,7 @@ private:
 
     void OnResizeBuffers() {
         std::lock_guard<std::mutex> lock(gpuMu_);
+        draw_.Settle();
         WaitForGpu();
         ReleaseSwapchainOnly();
     }
@@ -564,6 +643,7 @@ private:
 
     void ReleaseGpuResources() {
         std::lock_guard<std::mutex> lock(gpuMu_);
+        draw_.Release();
         ReleaseGpuResourcesUnlocked();
     }
 
@@ -826,6 +906,9 @@ private:
         if (FAILED(sc->QueryInterface(__uuidof(IDXGISwapChain3), reinterpret_cast<void**>(&rawSc3))) || !rawSc3)
             return;
         ComPtrGuard<IDXGISwapChain3> sc3Guard(rawSc3);
+        framesSeen_.fetch_add(1);
+        if (pages_) DrawPages(rawSc3);
+        if (!canvasOn_.load()) return;
 
         if (!EnsureGpuInitialized(rawSc3)) return;
 
