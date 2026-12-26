@@ -4385,6 +4385,7 @@ DWORD WINAPI WorkerThread(LPVOID) {
             g_worldKeeper.TakeLines(drained);
             scarlett::menu::PauseMenu::TakeLines(drained);
             for (std::string& line : g_scriptGame.TakeLines()) drained.push_back(std::move(line));
+            if (std::string line = g_scriptGame.Stuck(GetTickCount64()); !line.empty()) drained.push_back(std::move(line));
             for (const std::string& line : drained) {
                 LogLine(modDir, line);
             }

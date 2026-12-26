@@ -244,6 +244,7 @@ struct Client {
     void Start(const std::string& id, const Bytes& digest) { Message m; m.kind = MessageKind::ResourceStart; m.name = id; m.data = digest; Send(m); }
     void Stop(const std::string& id) { Message m; m.kind = MessageKind::ResourceStop; m.name = id; Send(m); }
     void Event(const std::string& name, const Bytes& args) { Message m; m.kind = MessageKind::Event; m.name = name; m.data = args; Send(m); }
+    void Convar(const std::string& name, const std::string& value) { Message m; m.kind = MessageKind::Convar; m.name = name; m.text = value; Send(m); Step(); }
     void Bag(const std::string& bag, const std::string& key, const Bytes& v) { Message m; m.kind = MessageKind::BagSet; m.name = bag; m.key = key; m.data = v; Send(m); }
 
     void Step(int frames = 1) {
@@ -570,6 +571,33 @@ static void Natives() {
     Check(run("print('bad', pcall(SetEntityCoords, ped)) print('nan', pcall(SetEntityHeading, ped, 0/0)) print('text', pcall(SetEntityHeading, ped, 'x'))") && c.Said("bad\tfalse") && c.Said("nan\tfalse") && c.Said("text\tfalse"), "natives: arguments that are missing or are not numbers are errors of the script");
     Check(run("print('none', AFunctionThatDoesNotExist, pcall(function() DoSomethingElse() end))") && c.Said("none\tnil\tfalse"), "natives: a function that is not there is nil");
     Check(run("print('player', IsPedAPlayer(ped), NetworkGetPlayerIndexFromPed(ped), GetPlayerWantedLevel(PlayerId()))") && in.at[0] == 1 && in.at[1] == 1 && c.Said("player\ttrue\t3\t1"), "natives: a player where the game wants its character");
+
+    // The functions that nobody has gone over one by one: natives_bulk.txt.
+    Check(std::size(kNatives) > 2000 && kFirstOfBulk < 400, "bulk: more than two thousand functions (" + std::to_string(std::size(kNatives)) + ")");
+    c.link.answer[0] = c.link.answer[1] = 0;
+    Check(run("SetTimecycleModifier('Some_Name') SetTimecycleModifier(7)") && in.at[0] == 7 && run("SetTimecycleModifier('Some_Name')") && in.at[0] == script::detail::Joaat("some_name"), "bulk: where nobody has said if it is a number or a name, both work");
+    Check(run("TaskClimb(ped, true) TaskGoToCoordAnyMeans(ped, vector3(1.0, 2.0, 3.0), 2.5, 0, false, 5, 0.5)") && in.count == 10 && F(in.at[4]) == 2.5f && in.at[5] == 0 && in.at[8] == 5 && F(in.at[9]) == 0.5f, "bulk: a cell that the game does not read keeps its place");
+    Check(run("SetEntityLodDist(ped)") && in.count == 3 && in.at[2] == 0, "bulk: what the script leaves out is 0, as in FiveM");
+    Check(run("SetEntityCoordsAndHeading(ped, 1.0, 2.0, 3.0, 90.0)") && Near(F(in.at[4]), 1.5707963), "bulk: a heading is in degrees also there");
+    Check(run("print('hog', IsPedBeingHogtied(ped))") && c.Said("hog\tfalse"), "bulk: a question answers yes or no, and never 0");
+    Check(run("print('crash', ViCrashNowInt, SetGamePaused, SetAmmoInClip, QueueSavegameOperation, TerminateThread)") && c.Said("crash\tnil\tnil\tnil\tnil\tnil"), "bulk: the ones that close the game or touch the saved one do not exist");
+    c.link.log.clear();
+    Check(run("SetAnimalMood(ped, true) SetAnimalMood(ped, false)") && std::count_if(c.link.log.begin(), c.link.log.end(), [](const std::string& s) { return s.find("only one public source") != std::string::npos; }) == 1, "bulk: a name that one source gives is said, once");
+
+    c.link.answer[0] = 200;
+    Check(run("print('byhash', Citizen.InvokeNative(0x158C3F087DC97878, ped, Citizen.ResultAsInteger()))") && c.link.called == "GetEntityHealth" && in.count == 2 && c.Said("byhash\t200"), "hash: the function is found by it, and the marks of FiveM are not arguments");
+    Check(run("print('text', Citizen.InvokeNative('0x158C3F087DC97878', ped))") && c.Said("text\t200"), "hash: written as a text");
+    Check(run("Citizen.InvokeNative(0xD42BD6EB2E0F1677, ped)") && c.link.called == "DoesEntityExist", "hash: the one of Red Dead Redemption 2 is the same function");
+    Check(run("print('v', pcall(Citizen.InvokeNative, 0x7239B21A38F536BA, ped))") && c.Said("v\tfalse") && c.Said("call it by its name"), "hash: the one of GTA V is not, and it says so");
+
+    c.Convar("scarlett_natives_off", "SetEntityLodDist, SetEntityHeading");
+    c.link.called.clear();
+    Check(run("print('off', pcall(SetEntityLodDist, ped, 5), select(2, pcall(SetEntityHeading, ped, 1.0)))") && c.link.called.empty() && c.Said("off\tfalse") && c.Said("turned off in this server"), "off: the server closes a function while people play");
+    c.Convar("scarlett_natives_off", "");
+    c.Convar("scarlett_natives", "checked");
+    Check(run("SetEntityHeading(ped, 1.0) print('bulk', pcall(SetEntityLodDist, ped, 5))") && c.link.called == "SetEntityHeading" && c.Said("bulk\tfalse"), "off: or all that nobody has gone over");
+    c.Convar("scarlett_natives", "all");
+    Check(run("SetEntityLodDist(ped, 5)") && c.link.called == "SetEntityLodDist", "off: and opens them again");
 
     size_t packed = 0;
     for (const Native& n : kNatives) {  // the whole table, with what each one asks for

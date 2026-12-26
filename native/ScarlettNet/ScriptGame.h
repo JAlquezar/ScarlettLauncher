@@ -60,10 +60,22 @@ public:
             if (!same) Log(2, "scripts", std::string(n.name) + " is not where it should be: it will not be called");
         }
         if (state_[i] == State::Bad) return false;
-        if (backend::detail::InvokeNativeAddressPod(base_ + n.rva, cells.at, cells.count, ret)) return true;
+        since_.store(GetTickCount64(), std::memory_order_relaxed);
+        inside_.store(n.name, std::memory_order_release);
+        const bool done = backend::detail::InvokeNativeAddressPod(base_ + n.rva, cells.at, cells.count, ret);
+        inside_.store(nullptr, std::memory_order_release);
+        if (done) return true;
         state_[i] = State::Bad;
         Log(2, "scripts", std::string(n.name) + " failed inside the game: it will not be called again");
         return false;
+    }
+
+    /// From the network thread, which goes on when the game does not: the function that has not come back, said once. Empty if there is none.
+    std::string Stuck(uint64_t now) {
+        const char* name = inside_.load(std::memory_order_acquire);
+        if (name == nullptr || name == stuck_ || now < since_.load(std::memory_order_relaxed) + kStuckMs) return {};
+        stuck_ = name;
+        return std::string("[scripts] ERROR the game has stopped inside ") + name + ", called by a resource. The server can close it with: /natives off " + name;
     }
 
     void Chat(const std::string& text) override { screen_.PushEvent(ui::EventKind::Chat, text); }
@@ -84,6 +96,7 @@ public:
 
 private:
     enum class State : uint8_t { Unknown, Good, Bad };
+    static constexpr uint64_t kStuckMs = 5000;
 
     ent::EntitySync& entities_;
     peers::RemotePeerManager& peers_;
@@ -94,6 +107,9 @@ private:
     std::function<bool(const std::string&)> talking_;
     std::function<void(double)> range_;
     std::atomic<bool> leave_{false};
+    std::atomic<const char*> inside_{nullptr};
+    std::atomic<uint64_t> since_{0};
+    const char* stuck_ = nullptr;
     std::array<State, std::size(kNatives)> state_{};
     std::mutex mu_;
     std::vector<std::string> lines_;

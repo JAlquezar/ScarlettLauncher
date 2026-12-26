@@ -14,23 +14,6 @@ inline void World::DefineAll() {
     DefineHud();
 }
 
-inline void World::DefineNatives() {
-    for (const Native& n : kNatives)
-        Define(n.name, [this, &n](Resource& r, mp::Reader& a, mp::Writer& out) {
-            Cells cells;
-            uint64_t ret[4]{};
-            const bool there = PackCells(n, a, [this](int64_t number, uint64_t half[2]) {
-                const abi::NativeHandle h = number == kOwnPed ? game_.LocalPed() : EntityAt(number);
-                half[0] = h.lo;
-                half[1] = h.hi;
-                return h.IsValid();
-            }, cells, r.dialect);
-            // An entity that is gone gives zero, false or nothing, as in FiveM. The game never sees it.
-            if (there && !game_.Call(n, cells, ret)) throw mp::Error(std::string(n.name) + " is not available in this game");
-            UnpackResult(n, ret, cells, [this](uint64_t lo, uint64_t hi) { return HandleOf(abi::NativeHandle{lo, hi}); }, out, r.dialect);
-        });
-}
-
 /// A player is its number of the server, also where FiveM uses an index: that way both are always the same. -1 is oneself.
 inline bool World::PlayerAt(mp::Reader& a, uint32_t& number) {
     const Bytes raw = a.Raw();

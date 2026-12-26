@@ -12,10 +12,12 @@ namespace scarlett::script {
 /// Arguments, one word each, in the order of the game:
 ///   e entity (2 cells)          v place, x|y and z (2 cells)    r turn: like v, in degrees here and in radians in the game
 ///   f number                    d heading, also in degrees      i whole number      b yes or no
-///   h hash of 32 bits, or name  m model of 64 bits              p player and q its character: always those of this computer
+///   h hash of 32 bits, or name  w whole number or name: the game reads 32 bits and nobody has said which
+///   m model of 64 bits          p player and q its character: always those of this computer
 ///   E, J  pointer to an entity or to a whole number of the script
 ///   F V O H I  pointer to where the game writes a number, a place, an entity, a hash or a whole number
 ///   _  the script gives it, the game does not have it            x  a cell that the game does not read
+///   z  a cell that the game does not read either, but the script gives it
 /// "=x" gives what is used when the script does not say it. "#x" is always x and the script does not see it. "V#" is
 /// written by the game and not given to the script.
 /// Result: 0 nothing, or e v r f i b h m as above, d heading from 0 to 360, g degrees with sign, n number without decimals.
@@ -30,6 +32,7 @@ struct Native {
     uint16_t mark;  // where the function carries its own hash: it is looked at before the first call
     const char* args;
     char result;
+    bool sure = true;  // false: only one public source gives this name
 };
 
 /// The server decides it for each resource and writes it in its package.
@@ -96,7 +99,7 @@ inline float CellFloat(uint64_t v) { const uint32_t bits = uint32_t(v); float f 
 }  // namespace detail
 
 constexpr double kDegrees = 57.295779513082320876;
-constexpr int kMaxCells = 16, kMaxPointers = 5;
+constexpr int kMaxCells = 32, kMaxPointers = 5;
 constexpr int64_t kOwnPed = -1;  // for `entity`: the character of this player
 
 struct Cells {
@@ -189,6 +192,7 @@ bool PackCells(const Native& n, mp::Reader& a, EntityOf&& entity, Cells& out, Di
             case 's': out.Add(detail::FloatCell(std::clamp(next().AsNumber() / 1000.0, 0.0, 1.0))); break;
             case 'i': out.Add(uint64_t(uint32_t(int32_t(next().AsInt())))); break;
             case 'b': { const detail::Given g = next(); out.Add(g.type == detail::Given::Text ? !g.s.empty() : g.AsNumber() != 0); break; }
+            case 'w':
             case 'h': { const detail::Given g = next(); out.Add(g.type == detail::Given::Text ? detail::Joaat(g.s) : uint32_t(g.AsInt())); break; }
             case 'm': {
                 const detail::Given g = next();
@@ -202,6 +206,7 @@ bool PackCells(const Native& n, mp::Reader& a, EntityOf&& entity, Cells& out, Di
             case 'J': out.Point(0, uint64_t(uint32_t(int32_t(next().AsInt())))); break;
             case 'F': case 'V': case 'O': case 'H': case 'I': out.Point(fixed ? 0 : kind); break;
             case '_': take("0", false); break;
+            case 'z': next(); out.Add(0); break;
             case 'x': out.Add(0); break;
             default: throw mp::Error("the table of functions is wrong");
         }

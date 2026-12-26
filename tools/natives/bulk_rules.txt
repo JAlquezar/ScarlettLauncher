@@ -1,0 +1,126 @@
+# What bulk.py cannot see in the executable, written by hand. natives.py checks the result like any other line.
+#
+#   deny <name or pattern> | why no resource can call it
+#   fix  <name> | <position>=<letter> ...      position 1 is the first argument, "result" is what it gives back
+#   mine <name> ...                            its first argument is this player, or the character of this player
+#
+# The letters are the ones of natives.txt. An angle is "d" or "r": natives.py refuses it if the function converts degrees itself.
+
+# ---- it hangs or closes the game
+deny SetAmmoInClip                  | in this game it takes no weapon: given one, it fails while it holds a lock and the game stops for good (seen by VI-MP, 2026-12)
+deny ViCrashNowInt                  | it closes the game on purpose
+deny SetGamePaused                  | the scripts stop with the game, and nobody is left to start it again
+deny RequestThreadExit              | it ends the script of the game that lends its turn to the resources
+deny TerminateThread                | it ends scripts of the game, also the one that lends its turn to the resources
+deny SetThisThreadPriority          | it changes the script of the game that lends its turn to the resources
+deny SetThisScriptCanBePaused       | the same script
+deny SetMissionFlag                 | the same script: the game would take it for a mission
+deny NetworkSetScriptIsSafeForNetworkGame | the same script
+deny NetworkSetScriptReadyForEvents | the same script
+deny RegisterScriptWithAudio        | the same script
+deny SetScriptWithNameHashAsNoLongerNeeded | it lets go of scripts that the story still uses
+deny SetGlobalBlockCanBeAccessed    | it closes memory that the scripts of the game read
+deny ViGetScript*                   | it looks inside the script of the game that is running, which is not the one of the resource
+deny ViSetScript*                   | it writes inside the script of the game that is running
+deny ChangePlayerPed                | the player ends in a character that the rest of the plugin has not prepared
+
+# ---- it changes what the player keeps: saved game, progress, photos
+deny QueueSavegameOperation         | it writes the saved game of the player
+deny SaveHighQualityPhoto           | it writes in the folder of the player
+deny BeginTakeHighQualityPhoto      | it takes the photo that the one above writes
+deny BeginCreateMissionCreatorPhotoPreview | the photos of the player
+deny QueueOperationToCreateSortedListOfPhotos | the photos of the player
+deny FreeMemoryForHighQualityPhoto  | the photos of the player
+deny StatSetCheatIsActive           | it marks the saved game
+deny Chal*AddGoalProgress*          | the progress of the story
+deny CollectableIncrement*          | the progress of the story
+deny SetPlayerHasDiscoveredCharacterNameSp | the progress of the story
+deny UnlockMissionNewsStory         | the progress of the story
+
+# ---- it talks to the services of the maker of the game, or to its menus
+deny OpenReportugcMenu              | it opens a menu of the online service
+deny NetworkCheckAccessAndAlertIfFail | it shows a notice of the online service
+deny SetCloudSettingsOverride       | settings of the online service
+deny ReleaseAllCommerceItemImages   | the shop of the online service
+
+# ---- it cannot be undone
+deny DecorRegisterLock              | after it no resource can register a decorator until the game is closed
+
+# ---- angles
+fix SetEntityCoordsAndHeading         | 3=d
+fix SetEntityCoordsAndHeadingNoOffset | 3=d
+fix SetPedDesiredHeading              | 2=d
+fix TaskAchieveHeading                | 2=d
+fix IsPedFacingPed                    | 3=d
+fix IsPedHeadingTowardsPosition       | 3=d
+fix IsEntityUpright                   | 2=d
+fix GetHeadingFromVector2d            | result=d
+fix GetAngleBetween2dVectors          | result=g
+fix GetOffsetFromCoordAndHeadingInWorldCoords | 2=d
+fix CutGameplayCamToRelativeHeadingAndPitch   | 1=d 2=d
+fix SetVolumeRotation                 | 2=r
+fix GetVolumeRotation                 | result=r
+fix CreateVolumeByHash                | 3=r
+fix CreateAntiGriefVolume             | 3=r
+fix AttachVolumeToEntity              | 4=r
+fix StartShapeTestBox                 | 3=r
+fix SetCamParams                      | 3=r
+fix SetPlayerSwitchOutro              | 2=r
+fix SetParticleFxLoopedOffsets        | 3=r
+fix TaskStartScenarioAtPosition       | 4=d
+fix CreateScenarioPointHash           | 4=d
+fix CreateScenarioPointHashAttachedToEntity | 5=d
+fix AddCoverPoint                     | 3=d
+fix AddNavmeshBlockingObject          | 3=d
+fix UpdateNavmeshBlockingObject       | 4=d
+fix RotateObject                      | 2=d 3=d
+fix StartPlayerTeleport               | 3=d
+fix NetworkResurrectLocalPlayer       | 2=d 5=e=0
+
+# ---- a target or a culprit that can be nobody
+fix TaskHeliMission                   | 3=e=0 4=e=0 9=d
+fix TaskPlaneMission                  | 3=e=0 4=e=0
+fix TaskBoatMission                   | 3=e=0 4=e=0
+fix TaskDriveBy                       | 2=e=0 3=e=0
+fix SetMountedWeaponTarget            | 2=e=0 3=e=0
+fix SetIkTarget                       | 3=e=0
+fix TaskPutPedDirectlyIntoCoverFromCoords | 2=e=0 3=e=0
+fix ShootSingleBulletBetweenCoords    | 6=e=0
+fix ShootSingleBulletBetweenCoordsIgnoreEntity    | 6=e=0 10=e=0 11=e=0
+fix ShootSingleBulletBetweenCoordsIgnoreEntityNew | 6=e=0 9=e=0 13=e=0
+fix ExplodeVehicle                    | 4=e=0
+fix ForcePedDeath                     | 2=e=0
+fix SetVehicleOutOfControl            | 4=e=0
+fix IsPositionOccupied                | 8=e=0
+fix IsAreaOccupied                    | 8=e=0
+fix AddVegModifierSphere              | 5=e=0
+fix AddVegModifierZone                | 4=e=0
+fix TaskGoToCoordAnyMeans             | 4=e=0
+fix TaskGoToCoordAnyMeansExtraParams  | 4=e=0
+fix TaskGoToCoordWhileAimingAtCoord   | 9=e=0
+fix TaskCower                         | 3=e=0
+fix TaskJump2                         | 3=e=0
+fix SetPlayerForcedAim                | 3=e=0
+fix HasCollisionForModelLoaded        | 2=e=0
+
+# ---- the list calls them entities and they are places
+fix IsNavmeshLoadedInArea             | 2=v
+fix GetCollisionNormalOfLastHitForEntity | result=v
+
+# ---- this player
+mine DisablePlayerInteractiveFocusPreset GetTimeSinceLastNearMiss GetTimeSincePlayerDroveAgainstTraffic GetTimeSincePlayerDroveOnPavement
+mine GetTimeSincePlayerHitPed GetTimeSincePlayerHitVehicle IsPlayerControlOn IsPlayerFreeAimingAtEntity IsPlayerFreeFocusing
+mine IsPlayerFreeForAmbientTask IsPlayerPlaying IsPlayerTargettingAnything IsPlayerTargettingEntity ModifyPlayerUiPrompt
+mine ModifyPlayerUiPromptForPed ResetPlayerInputGait SetAiPlayerDefenseModifierAgainstAi SetAirDragMultiplierForPlayersVehicle
+mine SetDispatchCopsForPlayer SetPlayerActionPaused SetPlayerCanLeaveParachuteSmokeTrail SetPlayerCanPickupHat
+mine SetPlayerDefenseTypeModifier SetPlayerForcedAim SetPlayerForcedZoom SetPlayerInvincible SetPlayerLocalAccuracyFloorModifier
+mine SetPlayerNoiseMultiplier SetPlayerParachuteSmokeTrailColor SetPlayerSimulateAiming SetPlayerVehicleDefenseModifier
+mine SimulatePlayerInputGait StartPlayerTeleport UpdatePlayerTeleport ViGetPlayerCharacterHash
+mine ResetWantedLevelDifficulty SetWantedLevelDifficulty SetDisablePlayerWantedLevel IsSpecialAbilityActive IsSpecialAbilityEnabled
+mine SpecialAbilitySetActivate SpecialAbilitySetDisabled SetSpecialAbilityType ViChargeSpecialAbility ViFillPlayerSpecialAbilityPart
+mine ViResetPlayerSpecialAbility ViGetPlayerSpecialAbilityAmount ViRaisePlayerWantedLevel SetEveryoneIgnorePlayer
+mine SetAllNeutralRandomPedsFleeThisFrame SetAllRandomPedsFleeThisFrame ReportPoliceSpottedPlayer SuppressCrimeThisFrame
+mine NumCrimesSuppressed IsPlayerWantedLevelGreater IsPlayerBeingArrested ResetPlayerArrestState GetWantedScore
+mine GetCrimeDispatchTypeForPlayer HasPlayerBeenFoundByLawActiveSearch IsLawIncidentActive GetTimeSinceLastSeenByLaw
+mine AreWitnessesActive AreAnyLawPedsInvestigating EnableDispatchLaw2 ForceLawOnLocalPlayerImmediately
+mine SetCustomLawDispatchResponse SetPlayerDeadEyeAuraByHash CreateLawDispatchResponseForCoords

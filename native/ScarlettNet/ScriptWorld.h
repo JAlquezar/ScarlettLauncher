@@ -11,6 +11,7 @@
 
 #include <atomic>
 #include <set>
+#include <unordered_map>
 #include <tuple>
 
 namespace scarlett::script {
@@ -59,6 +60,8 @@ public:
 
     static constexpr const char* kPagesConvar = "scarlett_pages";
     static constexpr const char* kHudConvar = "scarlett_hud";
+    static constexpr const char* kNativesConvar = "scarlett_natives";
+    static constexpr const char* kNativesOffConvar = "scarlett_natives_off";
     static constexpr const char* kChatEvent = "scarlett:chat";
     static constexpr size_t kMaxHints = 1024;
     static constexpr size_t kMaxPageCalls = 256, kMaxPageMessage = 8u << 20;
@@ -137,6 +140,7 @@ public:
         bags_.clear();
         convars_.clear();
         ClearHud();
+        ChooseNatives();
         handles_.clear();
         numbers_.clear();
         finds_.clear();
@@ -266,6 +270,7 @@ private:
             case MessageKind::Convar:
                 convars_[Lower(m.name)] = m.text;
                 if (Lower(m.name) == kHudConvar) ChooseHud();
+                if (Lower(m.name) == kNativesConvar || Lower(m.name) == kNativesOffConvar) ChooseNatives();
                 break;
             case MessageKind::PlayerIn: {
                 const bool known = players_.count(m.number) != 0;
@@ -786,6 +791,8 @@ private:
     void DefineStorage();
     void DefineEntities();
     void DefineNatives();
+    void ChooseNatives();
+    void CallNative(size_t i, Resource& r, mp::Reader& a, mp::Writer& out);
     void DefinePages();
     void DefineHud();
     void ChooseHud();
@@ -855,12 +862,15 @@ private:
     std::map<std::pair<uint32_t, int64_t>, RawKey> rawKeys_;
     std::map<int, KeyState> keys_;
     std::set<int> disabledKeys_;
+    std::array<bool, std::size(kNatives)> nativeOff_{}, nativeTold_{};
+    std::unordered_map<uint64_t, size_t> nativeByHash_;
     std::map<std::string, int64_t> functionIds_;
     std::vector<Function> functions_;
 };
 
 }  // namespace scarlett::script
 
+#include "ScriptWorldNatives.h"
 #include "ScriptWorldApi.h"
 #include "ScriptWorldNui.h"
 #include "ScriptWorldHud.h"

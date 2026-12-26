@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Checks natives.txt and plugin.txt against the executable of the game and writes their headers for the plugin.
+"""Checks natives.txt, natives_bulk.txt and plugin.txt against the executable of the game and writes their headers for the plugin.
 
   python natives.py --exe <game exe> [--names <json>] [--dump <json>]   check and write the headers (needs capstone)
   python natives.py --check                                            the headers match the tables (CI)
@@ -14,6 +14,7 @@ import argparse, bisect, collections, hashlib, json, os, re, struct, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 TABLE = os.path.join(HERE, "natives.txt")
+BULK = os.path.join(HERE, "natives_bulk.txt")  # written by bulk.py
 NATIVE = os.path.normpath(os.path.join(HERE, "..", "..", "native", "ScarlettNet"))
 HEADER = os.path.join(NATIVE, "ScriptNatives.gen.h")
 PLUGIN_TABLE = os.path.join(HERE, "plugin.txt")
@@ -23,9 +24,9 @@ PLUGIN_HEADER = os.path.join(NATIVE, "PluginNatives.gen.h")
 BUILD = "1.0.2.1"
 STAMP = 1794606036  # PE timestamp of that build
 
-KINDS = "evrdsfibhmpqEJFVOHIP_x"
+KINDS = "evrdsfibhwmpqEJFVOHIP_xz"
 RESULTS = "0evrdgsfibhmn"
-Row = collections.namedtuple("Row", "group name hash args result line")
+Row = collections.namedtuple("Row", "group name hash args result line sure", defaults=(True,))
 
 
 def read_table(text, file="natives.txt"):
@@ -38,6 +39,9 @@ def read_table(text, file="natives.txt"):
             group = line[1:-1]
             continue
         parts = [p.strip() for p in line.split("|")]
+        sure = parts[4:] != ["?"]
+        if not sure:
+            parts.pop()
         if len(parts) != 4 or not re.fullmatch(r"\w+", parts[0]) or not re.fullmatch(r"0x[0-9A-F]{16}", parts[1]):
             sys.exit(f"{file}:{n}: name | hash | arguments | result")
         name, args, result = parts[0], " ".join(parts[2].split()), parts[3]
@@ -49,12 +53,12 @@ def read_table(text, file="natives.txt"):
         if name.lower() in seen:
             sys.exit(f"{file}:{n}: {name} is twice")
         seen.add(name.lower())
-        rows.append(Row(group, name, int(parts[1], 16), args, result, n))
+        rows.append(Row(group, name, int(parts[1], 16), args, result, n, sure))
     return rows
 
 
 def digest(rows):
-    return hashlib.sha256("\n".join(f"{r.name}|{r.hash:016X}|{r.args}|{r.result}" for r in rows).encode()).hexdigest()
+    return hashlib.sha256("\n".join(f"{r.name}|{r.hash:016X}|{r.args}|{r.result}{'' if r.sure else '|?'}" for r in rows).encode()).hexdigest()
 
 
 class Game:
@@ -195,7 +199,7 @@ class Game:
 
 
 INT = {("int", 1), ("int", 4), ("cmp", 4), ("cmp", 1)}
-FITS = {"f": {("float", 4)}, "d": {("float", 4)}, "s": {("float", 4)}, "i": INT, "b": INT, "h": {("int", 4)}, "m": {("int", 8)}, "p": INT}
+FITS = {"f": {("float", 4)}, "d": {("float", 4)}, "s": {("float", 4)}, "i": INT, "b": INT, "w": INT, "h": {("int", 4)}, "m": {("int", 8)}, "p": INT}
 FITS.update({k: {("int", 8)} for k in "EJFVOHIP"})
 GIVES = {"e": {"pair"}, "v": {"pair"}, "r": {"pair"}, "f": {"float"}, "d": {"float"}, "s": {"float"}, "g": {"float"}, "n": {"float"},
          "i": {"int32"}, "b": {"int32"}, "h": {"int32"}, "m": {"int64"}, "0": set()}
@@ -216,7 +220,7 @@ def check(game, row):
         k = a[0]
         if k == "_":
             continue
-        if k == "x":
+        if k in "xz":
             if reads.pop(cell, None):
                 return f"cell {cell} is read"
             cell += 1
@@ -234,7 +238,8 @@ def check(game, row):
     if reads:
         return f"it also reads {reads}"
     given = {w for w in writes if w != "zero"}
-    if row.result != "0" and given != GIVES[row.result]:
+    # Some functions of this game are empty and always answer 0.
+    if row.result != "0" and given != GIVES[row.result] and not (row.result in "ibh" and set(writes) == {"zero"}):
         return f"its result is not {row.result}: {writes}"
     if row.result == "0" and given:
         return f"it gives a result that the table does not say: {writes}"
@@ -243,14 +248,16 @@ def check(game, row):
     return rva, mark
 
 
-def write_header(rows, places):
+def write_header(rows, places, first):
+    """The first ones are those of natives.txt; the ones of the bulk go behind."""
     out = ["// SPDX-License-Identifier: Apache-2.0",
            "// Written by tools/natives/natives.py. Do not edit: change natives.txt and run it again.",
            f"// Table {digest(rows)}", "#pragma once", "", "namespace scarlett::script {", "",
-           f"/// {len(rows)} functions, {len({r.hash for r in rows})} different in the game. Build {BUILD}.", "inline constexpr Native kNatives[] = {"]
+           f"/// {len(rows)} functions, {len({r.hash for r in rows})} different in the game. Build {BUILD}. From row {first} on nobody has gone over them one by one.",
+           f"inline constexpr size_t kFirstOfBulk = {first};", "inline constexpr Native kNatives[] = {"]
     for r in rows:
         rva, mark = places[r.name]
-        out.append(f'    {{"{r.name}", 0x{r.hash:016X}ull, 0x{rva:08X}u, {mark}, "{r.args}", \'{r.result}\'}},')
+        out.append(f'    {{"{r.name}", 0x{r.hash:016X}ull, 0x{rva:08X}u, {mark}, "{r.args}", \'{r.result}\'{"" if r.sure else ", false"}}},')
     out += ["};", "", "}  // namespace scarlett::script", ""]
     with open(HEADER, "w", encoding="utf-8", newline="\n") as f:
         f.write("\n".join(out))
@@ -315,6 +322,16 @@ def check_names(rows, path):
     return out
 
 
+def check_bulk(bulk, own):
+    """No line of the bulk is one that bulk_rules.txt denies, also by its hash."""
+    import bulk as tool
+    deny, _, _ = tool.read_rules()
+    for r in bulk:
+        why = tool.denied(r.name, deny) or (r.hash in {o.hash for o in own} and "natives.txt has it")
+        if why:
+            sys.exit(f"natives_bulk.txt:{r.line}: {r.name}: {why}")
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--exe")
@@ -325,6 +342,11 @@ def main():
     a = p.parse_args()
     with open(TABLE, encoding="utf-8") as f:
         rows = read_table(f.read())
+    first = len(rows)
+    with open(BULK, encoding="utf-8") as f:
+        rows += read_table(f.read(), "natives_bulk.txt")
+    if len({r.name.lower() for r in rows}) != len(rows):
+        sys.exit("natives_bulk.txt has names that natives.txt also has: run bulk.py")
     with open(PLUGIN_TABLE, encoding="utf-8") as f:
         own = read_table(f.read(), "plugin.txt")
     for r in own:
@@ -333,16 +355,18 @@ def main():
     if a.check:
         with open(HEADER, encoding="utf-8") as f:
             text = f.read()
-        lines = re.findall(r'^    \{"(\w+)", 0x([0-9A-F]{16})ull, 0x[0-9A-F]{8}u, \d+, "([^"]*)", \'(.)\'\},$', text, re.M)
-        if f"// Table {digest(rows)}\n" not in text or lines != [(r.name, f"{r.hash:016X}", r.args, r.result) for r in rows]:
-            sys.exit("ScriptNatives.gen.h does not match natives.txt: run natives.py --exe")
+        lines = re.findall(r'^    \{"(\w+)", 0x([0-9A-F]{16})ull, 0x[0-9A-F]{8}u, \d+, "([^"]*)", \'(.)\'(, false)?\},$', text, re.M)
+        if (f"// Table {digest(rows)}\n" not in text or f"kFirstOfBulk = {first};" not in text
+                or lines != [(r.name, f"{r.hash:016X}", r.args, r.result, "" if r.sure else ", false") for r in rows]):
+            sys.exit("ScriptNatives.gen.h does not match natives.txt and natives_bulk.txt: run natives.py --exe")
+        check_bulk(rows[first:], rows[:first])
         check_plugin_header(own)
-        print(f"natives: {len(rows)} functions for scripts and {len(own)} for the plugin, the headers match the tables")
+        print(f"natives: {len(rows)} functions for scripts ({len(rows) - first} of the bulk, {sum(not r.sure for r in rows)} with a name to be reviewed) and {len(own)} for the plugin, the headers match the tables")
         return
     if not a.exe:
         p.error("--exe or --check")
     game, places, own_places, bad = Game(a.exe), {}, {}, []
-    for file, table, put in (("natives.txt", rows, places), ("plugin.txt", own, own_places)):
+    for file, table, put in (("natives.txt", rows[:first], places), ("natives_bulk.txt", rows[first:], places), ("plugin.txt", own, own_places)):
         for r in table:
             got = check(game, r)
             if isinstance(got, str):
@@ -352,18 +376,19 @@ def main():
     names = check_names(rows, a.names) if a.names else {}
     with open(a.plugin, encoding="utf-8") as f:
         used = {int(v, 16) for v in re.findall(r"0x([0-9A-Fa-f]{8})ULL", f.read())}
-    for r in rows:
+    for r in rows[:first]:
         if r.name in places and names and names[r.name][1] not in ("verified", "corroborated") and places[r.name][0] not in used:
             bad.append(f"natives.txt:{r.line}: {r.name}: only one source gives that name ({names[r.name][1]})")
     if bad:
         sys.exit("\n".join(bad) + f"\n{len(bad)} of {len(rows)} wrong: nothing written")
-    write_header(rows, places)
+    check_bulk(rows[first:], rows[:first])
+    write_header(rows, places, first)
     write_plugin_header(own, own_places)
     if a.dump:
         with open(a.dump, "w", encoding="utf-8") as f:
             json.dump([dict(r._asdict(), rva=places[r.name][0], game=names.get(r.name, ("", ""))[0], source=names.get(r.name, ("", ""))[1],
                             plugin=places[r.name][0] in used) for r in rows], f, indent=0)
-    print(f"natives: {len(rows)} functions for scripts and {len(own)} for the plugin checked against the executable, 0 wrong")
+    print(f"natives: {len(rows)} functions for scripts ({len(rows) - first} of the bulk) and {len(own)} for the plugin checked against the executable, 0 wrong")
 
 
 if __name__ == "__main__":

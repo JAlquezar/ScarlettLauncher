@@ -55,8 +55,8 @@ inline bool InvokeNativeAddressPod(
     const uint64_t* args,
     int32_t argCount,
     uint64_t* outRet) noexcept {
-    if (!fnAddr || argCount < 0 || argCount > 16) return false;
-    uint64_t localArgs[16]{};
+    if (!fnAddr || argCount < 0 || argCount > 32) return false;
+    uint64_t localArgs[32]{};
     uint64_t localRet[4]{};
     for (int32_t i = 0; i < argCount; ++i) {
         localArgs[i] = args ? args[i] : 0ULL;
