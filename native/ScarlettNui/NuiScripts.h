@@ -46,6 +46,7 @@ const orders = {
     for (const [id, p] of pages) p.frame.classList.toggle('pointer', m.pointer && id === m.id);
     const p = pages.get(m.id);
     if (p && (m.keyboard || m.pointer)) p.frame.focus(); else if (document.activeElement) document.activeElement.blur();
+    tell('focus', m.id, true);
   },
 };
 chrome.webview.addEventListener('message', e => { const f = orders[e.data.t]; if (f) f(e.data); });

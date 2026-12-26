@@ -365,12 +365,21 @@ private:
             if (at == std::string::npos) return;
             const std::string id = json.substr(at + 6, json.find('"', at + 6) - at - 6);
             if (json.find("\"t\":\"bad\"") != std::string::npos) { LogOf(ResourceOf(id), 2, "a message for its page is not valid JSON"); return; }
+            if (json.find("\"t\":\"focus\"") != std::string::npos) { if (id == focus_) PlayKeys(); return; }
             if (json.find("\"t\":\"loaded\"") == std::string::npos) return;
             mp::Writer w;
             w.Array(2).Text(id).Bool(true);
             Send(ToGame::Loaded, w);
         }
     }
+    void Press(const std::string& event) { view_->CallDevToolsProtocolMethod(L"Input.dispatchKeyEvent", Wide(event).c_str(), nullptr); }
+
+    /// What the player pressed while the focus was on its way to the page. A key that arrives before it is lost, and the ones after it too.
+    void PlayKeys() {
+        keysWait_ = 0;
+        for (const std::string& event : std::exchange(early_, {})) Press(event);
+    }
+
     bool Order(const std::string& json) { return SUCCEEDED(view_->PostWebMessageAsJson(Wide(json).c_str())); }
 
     // ---------------------------------------------------------------- what the game says
@@ -407,10 +416,12 @@ private:
                 break;
             }
             case ToPages::Focus: {
+                PlayKeys();
                 focus_ = r.Text();
                 keyboard_ = r.Truth();
                 pointer_ = r.Truth();
                 Order("{\"t\":\"focus\",\"id\":" + Quoted(focus_) + ",\"keyboard\":" + (keyboard_ ? "true" : "false") + ",\"pointer\":" + (pointer_ ? "true" : "false") + "}");
+                keysWait_ = keyboard_ ? GetTickCount64() + 500 : 0;
                 if (!pointer_) composition_->SendMouseInput(COREWEBVIEW2_MOUSE_EVENT_KIND_LEAVE, COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS_NONE, 0, POINT{0, 0});
                 break;
             }
@@ -418,7 +429,9 @@ private:
                 const uint32_t message = uint32_t(r.Int());
                 const uint64_t w = uint64_t(r.Int()), l = uint64_t(r.Int());
                 const std::string event = KeyEvent(message, w, l, uint32_t(r.Int()));
-                if (!event.empty()) view_->CallDevToolsProtocolMethod(L"Input.dispatchKeyEvent", Wide(event).c_str(), nullptr);
+                if (event.empty()) break;
+                if (GetTickCount64() >= keysWait_) PlayKeys();
+                if (keysWait_) early_.push_back(event); else Press(event);
                 break;
             }
             case ToPages::Mouse: {
@@ -585,6 +598,7 @@ private:
     /// Nobody answered: the page must not wait for ever.
     void Expire() {
         const uint64_t now = GetTickCount64();
+        if (keysWait_ && now >= keysWait_) PlayKeys();
         for (auto it = calls_.begin(); it != calls_.end();) {
             if (now - it->second.since < kCallMs) { ++it; continue; }
             RespondText(it->second.args.Get(), 504, "nobody answered", it->second.allow);
@@ -661,6 +675,8 @@ private:
     std::map<std::string, uint64_t> checked_;
     std::map<std::string, int> logs_;
     std::string focus_;
+    uint64_t keysWait_ = 0;           // until when the keys wait for the page to say that it has the focus
+    std::vector<std::string> early_;  // the ones that wait
     int64_t lastCall_ = 0;
     uint64_t logSecond_ = 0, lastLink_ = 0;
     bool ready_ = false, shown_ = true, links_ = true, keyboard_ = false, pointer_ = false;
