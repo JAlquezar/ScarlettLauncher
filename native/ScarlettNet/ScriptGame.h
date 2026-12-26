@@ -42,6 +42,7 @@ public:
     struct Hooks {
         std::function<bool(uint64_t)> changeModel;
         std::function<bool()> changing, menu;
+        std::function<bool(double*)> sticks;
         std::function<bool(abi::NativeHandle)> taken;
         std::function<void(abi::NativeHandle, SpawnKind)> made;
         std::function<std::string()> language;
@@ -89,6 +90,7 @@ public:
         return out;
     }
     bool MenuOpen() override { return hooks_.menu && hooks_.menu(); }
+    bool Sticks(double axes[4]) override { return hooks_.sticks && hooks_.sticks(axes); }
     std::string Language() override { return hooks_.language ? hooks_.language() : std::string(); }
     uint64_t Make(const SpawnOrder& o) override { return spawner_.Ask(o, GetTickCount64()); }
     SpawnAnswer MadeNow(uint64_t ticket) override { return spawner_.Answer(ticket); }

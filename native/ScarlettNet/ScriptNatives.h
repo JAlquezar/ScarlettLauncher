@@ -3,11 +3,14 @@
 // The table is generated: tools/natives checks every row against the executable of build 1.0.2.1 before writing it.
 #pragma once
 
+#include "ModelKey.h"
 #include "MsgPack.h"
 
 #include <map>
 
 namespace scarlett::script {
+
+constexpr const char* kNotAModel = "a model of this game is its name, or a number of 64 bits like 0xE35F4C932B2E9C3F: GetHashKey does not work here";
 
 /// Arguments, one word each, in the order of the game:
 ///   e entity (2 cells)          v place, x|y and z (2 cells)    r turn: like v, in degrees here and in radians in the game
@@ -196,9 +199,9 @@ bool PackCells(const Native& n, mp::Reader& a, EntityOf&& entity, Cells& out, Di
             case 'h': { const detail::Given g = next(); out.Add(g.type == detail::Given::Text ? detail::Joaat(g.s) : uint32_t(g.AsInt())); break; }
             case 'm': {
                 const detail::Given g = next();
-                const uint64_t m = g.type == detail::Given::Text ? std::strtoull(g.s.c_str(), nullptr, 16) : uint64_t(g.AsInt());
+                const uint64_t m = g.type == detail::Given::Text ? abi::ModelFromText(g.s) : uint64_t(g.AsInt());
                 // A hash of 32 bits, with sign or without it.
-                if ((m <= UINT32_MAX || m >= UINT64_MAX - UINT32_MAX) && !(m == 0 && !value.empty())) throw mp::Error("a model of this game is a number of 64 bits, like 0xE35F4C932B2E9C3F: names and GetHashKey do not work here");
+                if ((m <= UINT32_MAX || m >= UINT64_MAX - UINT32_MAX) && !(m == 0 && !value.empty())) throw mp::Error(kNotAModel);
                 out.Add(m);
                 break;
             }

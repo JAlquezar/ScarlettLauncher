@@ -1541,6 +1541,13 @@ scarlett::script::ScriptGame::Hooks ScriptHooks() {
     };
     h.changing = [] { return g_pendingMorph.phase != PlayerMorphPhase::None; };
     h.menu = [] { return g_scriptMenuOpen; };
+    h.sticks = [](double* axes) {
+        ScarlettXInputState st{};
+        if (!PollFirstXInput(st)) return false;
+        const SHORT raw[4] = {st.Gamepad.sThumbLX, st.Gamepad.sThumbLY, st.Gamepad.sThumbRX, st.Gamepad.sThumbRY};
+        for (int i = 0; i < 4; ++i) axes[i] = (std::max)(-1.0, raw[i] / 32767.0);
+        return true;
+    };
     h.taken = [](scarlett::abi::NativeHandle e) { return g_ambientSync.IsManagedAmbientEntity(e) || IsMorphedTempPed(e); };
     h.made = [](scarlett::abi::NativeHandle e, scarlett::script::SpawnKind kind) {
         if (kind != scarlett::script::SpawnKind::Vehicle) return;

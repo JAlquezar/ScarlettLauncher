@@ -155,6 +155,8 @@ GetPedMaxHealth                      | 0x17CDB10CB8FF5BE9 | e                   
 SetPedMaxHealth                      | 0xB0CBE62C0A09C873 | e i                             | 0
 GetPedArmour                         | 0x8A0D044446E8FB87 | e i#0                           | n
 SetPedArmour                         | 0xC3357AF4A6E5DEC9 | e f i#0                         | 0
+ViGetPedVital                        | 0x8A0D044446E8FB87 | e i                             | f
+ViSetPedVital                        | 0xC3357AF4A6E5DEC9 | e f i                           | 0
 GetPedMoney                          | 0x45784518C096EBA4 | e                               | i
 SetPedMoney                          | 0x797B3E4A563769F1 | e i                             | 0
 GetPedAccuracy                       | 0x1343F329C80B52A9 | e                               | i
@@ -252,6 +254,7 @@ SetParkedVehicleDensityMultiplierThisFrame | 0xC729E2B501205689 | f             
 
 [weapon]
 GetSelectedPedWeapon                 | 0xA8FED2547BDA3A0F | e                               | h
+GetPedCurrentHeldWeapon              | 0xA8FED2547BDA3A0F | e                               | h
 GetCurrentPedWeapon                  | 0x465FE2ABC5781BB4 | e H i#0 b#0                     | b
 SetCurrentPedWeapon                  | 0xAB6883F352096D4D | e h b=1 i#0 b#0 b#0 i#4         | 0
 SetPedCurrentWeaponVisible           | 0x0212658FF8DA5B33 | e b b=1 b=1                     | 0
@@ -367,6 +370,7 @@ SetFocusEntity                       | 0x70B42CF66AA5122A | e                   
 [world]
 GetGroundZFor_3dCoord                | 0x9CE61954D5D63565 | v F V#                          | b
 GetGroundZAndNormalFor_3dCoord       | 0x9CE61954D5D63565 | v F V                           | b
+GetGroundZAndNormalFor3dCoord        | 0x9CE61954D5D63565 | v F V                           | b
 GetScreenCoordFromWorldCoord         | 0x3374F13934AF2850 | v F F                           | b
 World3dToScreen2d                    | 0x3374F13934AF2850 | v F F                           | b
 GetStreetNameAtCoord                 | 0x4B3E1B3FD14BEF8D | v H H                           | 0

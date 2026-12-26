@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 // Written by tools/natives/natives.py. Do not edit: change natives.txt and run it again.
-// Table 173a722de9ee81d12d24ad2c446b50c6bc272aee77b9ef2e97d4c742996fa6d2
+// Table b2cbffff0bfcd5af54b6a877aa49e61de3ff21c03af11f9dc456cf1e6d81ab3d
 #pragma once
 
 namespace scarlett::script {
 
-/// 2084 functions, 2075 different in the game. Build 1.0.2.1. From row 357 on nobody has gone over them one by one.
-inline constexpr size_t kFirstOfBulk = 357;
+/// 2088 functions, 2075 different in the game. Build 1.0.2.1. From row 361 on nobody has gone over them one by one.
+inline constexpr size_t kFirstOfBulk = 361;
 inline constexpr Native kNatives[] = {
     {"DoesEntityExist", 0xD1F0E9882BD42914ull, 0x03C07510u, 80, "e", 'b'},
     {"GetEntityCoords", 0x6C660BB25792A0F9ull, 0x03C09D00u, 100, "e b=1", 'v'},
@@ -144,6 +144,8 @@ inline constexpr Native kNatives[] = {
     {"SetPedMaxHealth", 0xB0CBE62C0A09C873ull, 0x04BD9830u, 100, "e i", '0'},
     {"GetPedArmour", 0x8A0D044446E8FB87ull, 0x04BCB960u, 121, "e i#0", 'n'},
     {"SetPedArmour", 0xC3357AF4A6E5DEC9ull, 0x04BD79E0u, 122, "e f i#0", '0'},
+    {"ViGetPedVital", 0x8A0D044446E8FB87ull, 0x04BCB960u, 121, "e i", 'f'},
+    {"ViSetPedVital", 0xC3357AF4A6E5DEC9ull, 0x04BD79E0u, 122, "e f i", '0'},
     {"GetPedMoney", 0x45784518C096EBA4ull, 0x04BCD440u, 104, "e", 'i'},
     {"SetPedMoney", 0x797B3E4A563769F1ull, 0x04BDA140u, 100, "e i", '0'},
     {"GetPedAccuracy", 0x1343F329C80B52A9ull, 0x04BCB8E0u, 104, "e", 'i'},
@@ -235,6 +237,7 @@ inline constexpr Native kNatives[] = {
     {"SetRandomVehicleDensityMultiplierThisFrame", 0x6F1E15F3E06E2BBBull, 0x04A90FD0u, 61, "f", '0'},
     {"SetParkedVehicleDensityMultiplierThisFrame", 0xC729E2B501205689ull, 0x04A908C0u, 61, "f", '0'},
     {"GetSelectedPedWeapon", 0xA8FED2547BDA3A0Full, 0x04A85C40u, 104, "e", 'h'},
+    {"GetPedCurrentHeldWeapon", 0xA8FED2547BDA3A0Full, 0x04A85C40u, 104, "e", 'h'},
     {"GetCurrentPedWeapon", 0x465FE2ABC5781BB4ull, 0x04A82950u, 96, "e H i#0 b#0", 'b'},
     {"SetCurrentPedWeapon", 0xAB6883F352096D4Dull, 0x04A8ECA0u, 164, "e h b=1 i#0 b#0 b#0 i#4", '0'},
     {"SetPedCurrentWeaponVisible", 0x0212658FF8DA5B33ull, 0x04A90A10u, 93, "e b b=1 b=1", '0'},
@@ -338,6 +341,7 @@ inline constexpr Native kNatives[] = {
     {"SetFocusEntity", 0x70B42CF66AA5122Aull, 0x0446A1C0u, 70, "e", '0'},
     {"GetGroundZFor_3dCoord", 0x9CE61954D5D63565ull, 0x03E85910u, 64, "v F V#", 'b'},
     {"GetGroundZAndNormalFor_3dCoord", 0x9CE61954D5D63565ull, 0x03E85910u, 64, "v F V", 'b'},
+    {"GetGroundZAndNormalFor3dCoord", 0x9CE61954D5D63565ull, 0x03E85910u, 64, "v F V", 'b'},
     {"GetScreenCoordFromWorldCoord", 0x3374F13934AF2850ull, 0x03C0C570u, 88, "v F F", 'b'},
     {"World3dToScreen2d", 0x3374F13934AF2850ull, 0x03C0C570u, 88, "v F F", 'b'},
     {"GetStreetNameAtCoord", 0x4B3E1B3FD14BEF8Dull, 0x0445D900u, 78, "v H H", '0'},

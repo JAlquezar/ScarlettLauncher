@@ -40,6 +40,14 @@ inline void World::DefineAround() {
     });
     Define("GetCurrentServerEndpoint", [this](Resource&, mp::Reader&, mp::Writer& out) { out.Array(1); if (server_.empty()) out.Nil(); else out.Text(server_); });
     Define("GetGameBuildNumber", [](Resource&, mp::Reader&, mp::Writer& out) { out.Array(1).Int(1021); });
+    Define("GetModelKey", [](Resource&, mp::Reader& a, mp::Writer& out) { out.Array(1).Int(int64_t(ModelAt(a))); });
+    // Left and right stick, from -1 to 1. Nothing without a pad, or while something else has the keys.
+    Define("GetGamepadAxes", [this](Resource&, mp::Reader&, mp::Writer& out) {
+        double axes[4]{};
+        if (!pages_ || !pages_->KeysForGame() || !game_.Sticks(axes)) { out.Array(0); return; }
+        out.Array(4);
+        for (const double v : axes) out.Number(v);
+    });
     Define("NetworkIsInSpectatorMode", [](Resource&, mp::Reader&, mp::Writer& out) { out.Array(1).Bool(false); });
     Define("NetworkIsPlayerConnected", [this](Resource&, mp::Reader& a, mp::Writer& out) { uint32_t n = 0; out.Array(1).Bool(PlayerAt(a, n)); });
     // The name that FiveM gives to one that this game writes in another way.
@@ -49,10 +57,10 @@ inline void World::DefineAround() {
 
 // ---------------------------------------------------------------- what a script makes
 
-/// A model of this game: its number of 64 bits, or that number written.
+/// A model of this game: its number of 64 bits, that number written, or its name.
 inline uint64_t World::ModelAt(mp::Reader& a) {
-    const uint64_t m = a.NextIsText() ? std::strtoull(a.Text().c_str(), nullptr, 16) : uint64_t(a.Int());
-    if (m <= UINT32_MAX || m >= UINT64_MAX - UINT32_MAX) throw mp::Error("a model of this game is a number of 64 bits, like 0xE35F4C932B2E9C3F: names and GetHashKey do not work here");
+    const uint64_t m = a.NextIsText() ? abi::ModelFromText(a.Text()) : uint64_t(a.Int());
+    if (m <= UINT32_MAX || m >= UINT64_MAX - UINT32_MAX) throw mp::Error(kNotAModel);
     return m;
 }
 
@@ -125,7 +133,7 @@ inline void World::DefineLooks() {
     });
     Define("GetPlayerModelChangeState", [this](Resource&, mp::Reader&, mp::Writer& out) { out.Array(1).Int(game_.ModelState()); });
     // Piece and style. The place of the body where each one goes is not something that this client can read.
-    Define("GetPlayerOutfit", [this](Resource&, mp::Reader&, mp::Writer& out) {
+    for (const char* name : {"GetPlayerOutfit", "GetPlayerOutfitNow"}) Define(name, [this](Resource&, mp::Reader&, mp::Writer& out) {
         const std::vector<uint64_t> worn = game_.Worn();
         out.Array(1).Array(worn.size());
         for (const uint64_t k : worn) out.Map(2).Text("hash").Int(int64_t(uint32_t(k))).Text("variant").Int(int64_t(k >> 32));

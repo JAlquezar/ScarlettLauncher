@@ -160,6 +160,8 @@ struct FakeLink : GameLink {
 
     std::vector<Seen> Around(bool o) override { return o ? objects : around; }
     bool MenuOpen() override { return menu; }
+    std::vector<double> sticks;
+    bool Sticks(double axes[4]) override { if (sticks.size() != 4) return false; std::copy(sticks.begin(), sticks.end(), axes); return true; }
     std::string Language() override { return language; }
     uint64_t Make(const SpawnOrder& o) override { orders.push_back(o); waited = 0; return orders.size(); }
     SpawnAnswer MadeNow(uint64_t ticket) override {
@@ -591,7 +593,7 @@ static void Natives() {
     Check(run("SetPedArmour(ped, 50) print('armour', GetPedArmour(ped))") && c.Said("armour\t50"), "natives: a number that FiveM gives without decimals");
     c.link.answer[0] = 0xE35F4C932B2E9C3Full;
     Check(run("local m = GetEntityModel(ped) RequestModel(m) print('model', m == 0xE35F4C932B2E9C3F)") && in.at[0] == 0xE35F4C932B2E9C3Full && c.Said("model\ttrue"), "natives: a model of 64 bits goes and comes back whole");
-    Check(run("print('small', pcall(RequestModel, GetHashKey('adder')))") && c.Said("small\tfalse") && c.Said("number of 64 bits"), "natives: a hash of 32 bits is not a model of this game, and it says so");
+    Check(run("print('small', pcall(RequestModel, GetHashKey('adder')))") && c.Said("small\tfalse") && c.Said("GetHashKey does not work here"), "natives: a hash of 32 bits is not a model of this game, and it says so");
     Check(run("RequestAnimDict('Some@Dict')") && in.at[0] == script::detail::Joaat("some@dict") && run("RequestAnimDict(GetHashKey('some@dict'))") && in.at[0] == script::detail::Joaat("some@dict"), "natives: a name and its hash are the same");
     c.link.answer[0] = script::detail::Joaat("adder");  // its highest bit is set
     Check(run("print('same', GetSelectedPedWeapon(ped) == GetHashKey('adder'), IsWeaponValid(GetHashKey('adder')))") && in.at[0] == script::detail::Joaat("adder") && c.Said("same\ttrue\ttrue"), "natives: a hash comes back as GetHashKey gives it");
@@ -1086,7 +1088,7 @@ static void Compat() {
             print('car', car ~= 0, GiveWeaponToPed(car, 'WEAPON_X', 5))
             print('plate', GetVehicleNumberPlateText(car), SetVehicleNumberPlateText(car, 'abc 1234567'), GetVehicleNumberPlateText(car), SetVehicleNumberPlateText(car, 'a-b'))
             print('refused', CreateObject(0xBAD000000000, 1, 2, 3))
-            print('name', pcall(CreateObject, GetHashKey('prop'), 1, 2, 3))
+            print('name', GetModelKey('prop_am_rub_litter_33a') == 0xB9523A38520D, not pcall(CreateObject, GetHashKey('prop'), 1, 2, 3))
             local who = CreatePed(4, '0x1111000011110000', 1.0, 2.0, 3.0, 180.0)
             print('armed', GiveWeaponToPed(who, 77, nil, false, true), GiveWeaponToPed(PlayerPedId(), 78, 30))
             CreateVehicle(0xE35F4C932B2E9C3F, 0, 0, 0)
@@ -1096,7 +1098,7 @@ static void Compat() {
     const auto& o = c.link.orders;
     Check(c.Said("outside\tfalse") && c.Said("call it inside a thread") && o.size() == 4 && o[0].kind == SpawnKind::Vehicle && o[0].shared && std::fabs(o[0].heading - 1.5708f) < 0.001f && o[0].z == 3 && !o[3].shared && std::fabs(o[2].heading - 3.14159f) < 0.001f,
           "compat: only inside a thread, with the heading of its dialect, and shared only when it says so");
-    Check(c.Said("car\ttrue\tfalse\tnot allowed") && c.Said("refused\t0") && c.Said("the game refused it") && c.Said("a model of this game is a number of 64 bits") && c.Said("armed\ttrue\ttrue"), "compat: what is refused says why");
+    Check(c.Said("car\ttrue\tfalse\tnot allowed") && c.Said("refused\t0") && c.Said("the game refused it") && c.Said("name\ttrue\ttrue") && o[1].model == 0xBAD000000000ull && c.Said("armed\ttrue\ttrue"), "compat: what is refused says why");
     c.link.play = [](const std::string& n, const Cells&, uint64_t* ret) { if (n != "DoesEntityExist") return false; ret[0] = 1; return true; };
     Check(c.Run("plates", "CreateThread(function() local car = GetGamePool('CVehicle')[1] print('plate', GetVehicleNumberPlateText(car), SetVehicleNumberPlateText(car, 'abc 1234567'), GetVehicleNumberPlateText(car), SetVehicleNumberPlateText(car, 'a-b')) end)") &&
           c.Until([&] { return c.Said("plate\tnil\ttrue\tABC 1234\tfalse"); }) && c.Sent(MessageKind::ClientBagSet, "entity:77"), "compat: the plate is a state that everybody knows");
@@ -1106,6 +1108,7 @@ static void Compat() {
     Check(c.link.unmade.size() == 2 && c.link.dropped.size() == 1 && c.link.dropped[0] == 4, "compat: what it made goes with it, also what was on its way");
 
     // The body of the player.
+    c.link.sticks = {0.5, -1, 0, 0};
     c.link.worn = {0x200000001ull, 0x5ull, 0x6ull};
     Check(c.Run("looks", R"LUA(
         print('model', GetPlayerModelChangeState(), SetPlayerModel(PlayerId(), '0x2222000022220000'), GetPlayerModelChangeState(), SetPlayerModel(4, 0x2222000022220000))
@@ -1116,6 +1119,11 @@ static void Compat() {
           "compat: the model and the clothes of the player");
     ok = c.Until([&] { return c.Said("piece\ttrue"); }) && !c.link.whole && c.link.wearing == std::vector<uint64_t>({0x200000009ull});
     Check(ok && c.Until([&] { return c.Said("not\tfalse\tnot worn"); }) && c.link.whole && c.link.wearing == std::vector<uint64_t>({0x200000001ull, 0x6ull}), "compat: one piece on and one off");
+
+    // The pad, and a function by its number.
+    c.Run("pad", "print('pad', GetGamepadAxes()) print('number', pcall(function() return N_0xE2DA35F466854298 ~= nil, N_0x1234 == nil end))");
+    Check(c.Said("pad\t0.5\t-1.0\t0.0\t0.0") && c.Said("number\ttrue\ttrue\ttrue"), "compat: the sticks of the pad, and a function by its number");
+    c.link.sticks.clear();
 
     // Drawing.
     const int before = c.link.draws;
@@ -1164,6 +1172,46 @@ static void Compat() {
     c.Stop("one");
     c.Step(2);
     Check(ok && !c.link.presence.Shown(), "compat: the last one that speaks is seen, and nothing stays when they stop");
+}
+
+/// tools/compat of ScarlettServer crosses this list with what the resources of others call. After adding a function run selfcheck.ps1
+/// with SCARLETT_WRITE_LISTS=1.
+static void Lists() {
+    wchar_t folder[MAX_PATH]{};
+    if (GetEnvironmentVariableW(L"SCARLETT_LISTS", folder, MAX_PATH) == 0) { std::printf("     the list of functions was not checked: SCARLETT_LISTS says where it is\n"); return; }
+    Client c(L"lists");
+    c.Join();
+    c.Run("list", "local names = {} for name, value in next, _G do local t = type(value) == 'table' and value ~= _G if t or type(value) == 'function' then names[#names + 1] = name end if t then for field, f in next, value do if type(f) == 'function' then names[#names + 1] = name .. '.' .. tostring(field) end end end end TriggerServerEvent('names', table.concat(names, '\\n') .. '\\n')");
+    std::set<std::string> names;
+    for (const std::string& n : c.world.FunctionNames()) names.insert(n);
+    if (const Message* m = c.Sent(MessageKind::ClientEvent, "names")) {
+        mp::Reader a(m->data);
+        a.Array();
+        std::string word;
+        for (const char ch : a.Text()) if (ch == '\n') { names.insert(word); word.clear(); } else word += ch;
+    }
+    std::string text;
+    for (const std::string& n : names) if (n.compare(0, 8, "Scarlett") != 0) text += n + "\n";
+    const std::wstring file = std::wstring(folder) + L"\\functions-client.txt";
+    wchar_t write[4]{};
+    if (GetEnvironmentVariableW(L"SCARLETT_WRITE_LISTS", write, 4) != 0)
+        if (HANDLE f = CreateFileW(file.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, 0, nullptr); f != INVALID_HANDLE_VALUE) { DWORD n = 0; WriteFile(f, text.data(), DWORD(text.size()), &n, nullptr); CloseHandle(f); }
+    std::string had;
+    if (HANDLE f = CreateFileW(file.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr); f != INVALID_HANDLE_VALUE) {
+        char part[8192];
+        for (DWORD n = 0; ReadFile(f, part, sizeof(part), &n, nullptr) && n > 0;) had.append(part, n);
+        CloseHandle(f);
+    }
+    had.erase(std::remove(had.begin(), had.end(), '\r'), had.end());
+    Check(names.size() > 2200 && had == text, "lists: docs/compat/functions-client.txt is what this client offers (" + std::to_string(names.size()) + ")");
+}
+
+/// The same pairs as CompatFunctionsTests.cs of the server.
+static void ModelNames() {
+    Check(abi::MurmurHash3_x64_128_Lo("prop_am_rub_litter_33a") == 0x0000B9523A38520Dull && abi::MurmurHash3_x64_128_Lo("PROP_AM_CARWASH_WAX_01A") == 0x0002211C5409A72Aull &&
+          abi::MurmurHash3_x64_128_Lo("prefab_am_sign_ramp2_b2_01e") == 0x0004951B2498EF89ull && abi::MurmurHash3_x64_128_Lo("player_story000_00") == 0x6B13B6B43F959856ull, "models: a name is the number of the game");
+    Check(abi::ModelFromText("0xE35F4C932B2E9C3F") == 0xE35F4C932B2E9C3Full && abi::ModelFromText("E35F4C932B2E9C3F") == 0xE35F4C932B2E9C3Full && abi::ModelFromText("0x77") == 0x77 &&
+          abi::ModelFromText("player_story000_00") == 0x6B13B6B43F959856ull && abi::ModelFromText("") == 0, "models: written as a number, or by name");
 }
 
 /// The game that makes things, with its cells that are used again.
@@ -1259,7 +1307,8 @@ int main() {
     std::string why;
     Check(g_engine.Load(exe, why), "engine: version 2 " + why);
     Wire();
-    if (g_engine.Ready()) { Packages(); Talk(); Limits(); Natives(); Dialects(); Hud(); Base(); Demo(); Pages(); Keys(); Compat(); }
+    if (g_engine.Ready()) { Packages(); Talk(); Limits(); Natives(); Dialects(); Hud(); Base(); Demo(); Pages(); Keys(); Compat(); Lists(); }
+    ModelNames();
     Making();
     Painting();
     DiscordCheck();

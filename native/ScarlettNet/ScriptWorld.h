@@ -52,6 +52,7 @@ struct GameLink {
     virtual bool Exists(abi::NativeHandle h) { return h.IsValid(); }
     virtual std::vector<Seen> Around(bool /*objects*/) { return {}; }
     virtual bool MenuOpen() { return false; }
+    virtual bool Sticks(double /*axes*/[4]) { return false; }
     /// The one of the launcher, like "es". Empty when it is not known.
     virtual std::string Language() { return {}; }
     /// Something new in the game. Zero when it cannot begin; the answer comes some frames later.
@@ -205,6 +206,8 @@ public:
         store_.Stop();
     }
 
+    /// Every name that the scripts may call, besides what the engine itself has.
+    std::vector<std::string> FunctionNames() const { std::vector<std::string> out; for (const auto& f : functionIds_) out.push_back(f.first); return out; }
     size_t RunningCount() const { return resources_.size(); }
     bool IsRunning(const std::string& id) { return Named(id) != nullptr; }
 
@@ -581,7 +584,11 @@ private:
                 break;
             }
             case SCARLETT_HOST_FIND: {
-                const auto it = functionIds_.find(a.Text());
+                const std::string name = a.Text();
+                auto it = functionIds_.find(name);
+                // FiveM calls N_0x... to one that nobody has given a name yet.
+                if (it == functionIds_.end() && name.compare(0, 4, "N_0x") == 0)
+                    if (const auto native = nativeByHash_.find(std::strtoull(name.c_str() + 4, nullptr, 16)); native != nativeByHash_.end()) it = functionIds_.find(kNatives[native->second].name);
                 out.Array(1);
                 if (it == functionIds_.end()) out.Nil(); else out.Int(it->second);
                 break;

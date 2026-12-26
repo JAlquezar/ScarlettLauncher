@@ -98,6 +98,7 @@ def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--exe", required=True)
     p.add_argument("--names", required=True)
+    p.add_argument("--why", nargs="*", default=[], help="say why these functions are left out")
     a = p.parse_args()
     deny, fix, mine = read_rules()
     with open(natives.TABLE, encoding="utf-8") as f:
@@ -106,7 +107,7 @@ def main():
     with open(a.names, encoding="utf-8") as f:
         known = json.load(f)["natives"]
     game, out, groups = natives.Game(a.exe), collections.Counter(), collections.defaultdict(list)
-    used, refused = set(), []
+    used, refused, left = set(), [], {}
     for x in sorted(known, key=lambda x: x["n"]):
         name, hash_ = x["n"], int(x["id"], 16)
         if hash_ in have or name.lower() in taken:
@@ -114,19 +115,23 @@ def main():
             continue
         if (why := denied(name, deny)):
             refused.append(name)
+            left[name] = why
             continue
         found = game.find(hash_)
         if len(found) != 1:
-            out["it is not in the executable"] += 1
+            left[name] = "it is not in the executable"
+            out[left[name]] += 1
             continue
         try:
             reads, writes = game.use(found[0][0])
         except ValueError:
-            out["the executable is not understood there"] += 1
+            left[name] = "the executable is not understood there"
+            out[left[name]] += 1
             continue
         args, gives = letters(x["p"], reads), result(name, x["r"], writes)
         if isinstance(args, str) or gives is None:
-            out[args if isinstance(args, str) else "what it gives back is not what the list says"] += 1
+            left[name] = args if isinstance(args, str) else "what it gives back is not what the list says"
+            out[left[name]] += 1
             continue
         if name in mine:
             used.add(name)
@@ -153,6 +158,8 @@ def main():
     print(f"bulk: {rows} functions, {unsure} with a name that only one source gives; {len(refused)} denied: {', '.join(refused)}")
     for why, n in out.most_common():
         print(f"  {n:5} out: {why}")
+    for name in a.why:
+        print(f"  {name}: {left.get(name, 'it is in the table, or nobody has published it')}")
 
 
 if __name__ == "__main__":
