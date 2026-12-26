@@ -1,6 +1,6 @@
 # Une el codigo real del plugin (SNET2, EntitySync y LiveSync) con un servidor real, sobre un mundo inventado. No necesita el juego.
 # Necesita el repo ScarlettServer al lado de ScarlettLauncher y plugins\scarlett_script.dll. Tarda unos dos minutos.
-#   .\interop.ps1                                    los tres modos con perdida y retardo, y cambios de modo, cifrado, reparto y scripts en caliente
+#   .\interop.ps1                                    el servidor tal como viene (default), los tres modos con perdida y retardo, y cambios de modo, cifrado, reparto y scripts en caliente
 #   .\interop.ps1 -Mode all -Players 4 -Loss 10 -Delay 100
 param([string]$Mode = '', [int]$Players = 4, [int]$Loss = 10, [int]$Delay = 100, [int]$Cars = 10, [int]$Peds = 6, [string[]]$Commands = @())
 $ErrorActionPreference = 'Stop'
@@ -25,7 +25,8 @@ try {
     # Un elemento por ensayo. Se asigna dentro del if porque PowerShell deshace la lista exterior al devolverla.
     if ($Mode) { $runs = , (@($Mode, $Players, $Loss, $Delay, $Cars, $Peds) + $Commands) }
     else {
-        $runs = @('vehicles', 4, 10, 100, 10, 6),
+        $runs = @('default', 4, 10, 100, 10, 6),
+                @('vehicles', 4, 10, 100, 10, 6),
                 @('traffic', 4, 10, 100, 10, 6),
                 @('all', 4, 10, 100, 10, 6),
                 @('all', 3, 3, 50, 14, 10, '@47 /entities off', '@62 /entities all'),
