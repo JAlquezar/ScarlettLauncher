@@ -59,7 +59,8 @@ public sealed partial class CardView
                 var inside = new Style(typeof(System.Windows.Controls.Primitives.DatePickerTextBox));
                 inside.Setters.Add(new Setter(Control.BackgroundProperty, _brush("Panel2")));
                 inside.Setters.Add(new Setter(Control.ForegroundProperty, _brush("Text")));
-                inside.Setters.Add(new Setter(Control.BorderThicknessProperty, new Thickness(0)));
+                // Its own look has a white frame that no colour changes: only the text stays.
+                inside.Setters.Add(new Setter(Control.TemplateProperty, new ControlTemplate(typeof(System.Windows.Controls.Primitives.DatePickerTextBox)) { VisualTree = new FrameworkElementFactory(typeof(ScrollViewer), "PART_ContentHost") }));
                 inside.Setters.Add(new Setter(System.Windows.Controls.Primitives.TextBoxBase.CaretBrushProperty, _brush("Text")));
                 box.Resources[typeof(System.Windows.Controls.Primitives.DatePickerTextBox)] = inside;
                 (control, value) = (box, () => box.SelectedDate?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) ?? "");

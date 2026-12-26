@@ -860,6 +860,18 @@ static void Demo() {
     Check(c.Said("chat Demo: Coche de You a 0 metros"), "demo: the car of the server is found and marked");
     type("demo puertas");
     Check(c.Until([&] { return c.Said("chat Demo: Puertas abiertas y cerradas"); }), "demo: doors, heading and speed");
+    type("demo dibujo");
+    Check(c.Until([&] { return c.Said("chat Demo: Dibujo terminado"); }), "demo: draws for a while");
+    c.link.worn = {0x200000001ull, 0x5ull, 0x6ull};
+    type("demo ropa");
+    Check(c.Until([&] { return c.Said("chat Demo: Llevas 3 prendas. Quito la ultima: true"); }) && c.link.wearing == std::vector<uint64_t>({0x200000001ull, 0x5ull}) &&
+          c.Until([&] { return c.Said("chat Demo: Vuelve toda la ropa: true"); }) && c.link.wearing == c.link.worn, "demo: takes a piece of clothes off, and puts it back");
+    c.link.play = [](const std::string& n, const Cells&, uint64_t* ret) { if (n != "GetEntityModel") return false; ret[0] = 0xE35F4C932B2E9C3Full; return true; };
+    type("demo copia");
+    Check(c.Until([&] { return c.Said("chat Demo: Coche creado por el script"); }) && c.link.orders.size() == 1 && c.link.orders[0].model == 0xE35F4C932B2E9C3Full && c.link.orders[0].shared, "demo: makes a car like the one of the player");
+    c.link.play = nullptr;
+    type("demo objeto");
+    Check(c.Until([&] { return c.Said("chat Demo: Objeto creado"); }) && c.link.orders.size() == 2 && c.link.orders[1].kind == SpawnKind::Object, "demo: makes an object, by its name");
     c.link.answer[0] = 0;
     type("demo puertas");
     Check(c.Said("chat Demo: Sube antes a un coche"), "demo: without a car it says so");
