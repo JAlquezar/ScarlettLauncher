@@ -13,9 +13,9 @@ inline bool World::PagesAllowed() const {
 }
 
 inline void World::OpenPage(Resource& r) {
-    const auto it = r.package->metadata.find("ui_page");
-    if (it == r.package->metadata.end() || it->second.empty() || !PagesAllowed()) return;
-    std::string page = it->second;
+    const std::string* const written = r.package->Meta("ui_page");
+    if (!written || written->empty() || !PagesAllowed()) return;
+    std::string page = *written;
     std::replace(page.begin(), page.end(), '\\', '/');
     const std::string own = "nui://" + Lower(r.id) + "/";
     if (Lower(page).compare(0, own.size(), own) == 0) page = page.substr(own.size());

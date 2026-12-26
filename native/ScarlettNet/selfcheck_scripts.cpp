@@ -585,6 +585,43 @@ static void Natives() {
     Check(packed == std::size(kNatives), "natives: every line of the table can be packed (" + std::to_string(packed) + ")");
 }
 
+/// The same resource in both dialects. ScriptWorldTests.cs of ScarlettServer has the same numbers for its side.
+static void Dialects() {
+    Client c(L"dialects");
+    c.Join();
+    int count = 0;
+    const auto run = [&](const char* dialect, const std::string& code, const std::string& more = "") {
+        c.link.log.clear();
+        return c.Run("d" + std::to_string(++count), "local ped = PlayerPedId() " + code, std::string("meta scarlett_dialect ") + dialect + "\nmeta scarlett_dialect other\n" + more);
+    };
+    Cells& in = c.link.last;
+    const std::string turn = "print('h', ('%.3f'):format(GetEntityHeading(ped))) SetEntityHeading(ped, TURN)";
+    c.link.answer[0] = Two(4.712389f, 0);
+    Check(run("fivem", "TURN = 90.0 " + turn) && Near(F(in.at[2]), 1.5707963) && c.Said("h\t270.000"), "dialect: fivem speaks in degrees");
+    Check(run("gta6", "TURN = math.pi / 2 " + turn) && Near(F(in.at[2]), 1.5707963) && c.Said("h\t4.712"), "dialect: gta6 speaks in radians, and the game gets the same");
+
+    const std::string rotation = "SetEntityRotation(ped, TURN, 0.0, 0.0) local r = GetEntityRotation(ped) print('r', ('%.3f %.3f %.3f'):format(r.x, r.y, r.z))";
+    c.link.answer[0] = Two(0.5f, -0.25f);
+    c.link.answer[1] = Two(3.1415927f, 0);
+    Check(run("fivem", "TURN = 90.0 " + rotation) && c.Said("r\t28.648 -14.324 180.000"), "dialect: a turn in degrees");
+    Check(run("gta6", "TURN = math.pi / 2 " + rotation) && c.Said("r\t0.500 -0.250 3.142"), "dialect: a turn in radians");
+
+    const std::string engine = "print('e', ('%.2f'):format(GetVehicleEngineHealth(ped))) SetVehicleBodyHealth(ped, FULL)";
+    c.link.answer[0] = Two(0.9f, 0);
+    Check(run("fivem", "FULL = 650.0 " + engine) && Near(F(in.at[2]), 0.65) && c.Said("e\t900.00"), "dialect: an engine up to 1000");
+    Check(run("gta6", "FULL = 0.65 " + engine) && Near(F(in.at[2]), 0.65) && c.Said("e\t0.90"), "dialect: an engine up to 1");
+
+    // The game has arguments that FiveM does not, and the other way round.
+    Check(run("fivem", "SetEntityHealth(ped, 150, 77)") && in.at[2] == 150 && in.at[3] == 0, "dialect: what FiveM does not have stays hidden");
+    Check(run("gta6", "SetEntityHealth(ped, 150, ped, true)") && in.at[2] == 150 && in.at[3] == 1 && in.at[4] == 1 && in.at[5] == 1, "dialect: the arguments of the game, each one in its place");
+    Check(run("gta6", "SetEntityHealth(ped, 150)") && in.at[3] == 0 && in.at[5] == 0, "dialect: and they are still optional");
+
+    const std::string meta = "print('m', GetNumResourceMetadata(GetCurrentResourceName(), 'kind'), GetResourceMetadata(GetCurrentResourceName(), 'KIND', 1), GetResourceMetadata(GetCurrentResourceName(), 'kind', 2), GetResourceState('old-name'))";
+    Check(run("fivem", meta, "meta kind one\nmeta kind two\nmeta provide old-name\n") && c.Said("m\t2\ttwo\tnil\tstarted"), "metadata: a field written twice, and a resource called by the name that it provides");
+    c.world.OnMessage(kTagHello, EncodeHello(Hello{false, 5, 3, 1}));
+    c.Step();
+}
+
 // ---------------------------------------------------------------- the resource that people try first
 
 /// The client side of scarlett-demo, which lives in ScarlettServer. Without that repository there is nothing to check.
@@ -814,7 +851,7 @@ int main() {
     std::string why;
     Check(g_engine.Load(exe, why), "engine: version 2 " + why);
     Wire();
-    if (g_engine.Ready()) { Packages(); Talk(); Limits(); Natives(); Demo(); Pages(); Keys(); }
+    if (g_engine.Ready()) { Packages(); Talk(); Limits(); Natives(); Dialects(); Demo(); Pages(); Keys(); }
     std::printf("%s (%d failed)\n", g_failed ? "FAILED" : "ALL OK", g_failed);
     return g_failed ? 1 : 0;
 }

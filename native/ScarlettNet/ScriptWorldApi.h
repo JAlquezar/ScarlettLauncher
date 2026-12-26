@@ -15,7 +15,7 @@ inline void World::DefineAll() {
 
 inline void World::DefineNatives() {
     for (const Native& n : kNatives)
-        Define(n.name, [this, &n](Resource&, mp::Reader& a, mp::Writer& out) {
+        Define(n.name, [this, &n](Resource& r, mp::Reader& a, mp::Writer& out) {
             Cells cells;
             uint64_t ret[4]{};
             const bool there = PackCells(n, a, [this](int64_t number, uint64_t half[2]) {
@@ -23,10 +23,10 @@ inline void World::DefineNatives() {
                 half[0] = h.lo;
                 half[1] = h.hi;
                 return h.IsValid();
-            }, cells);
+            }, cells, r.dialect);
             // An entity that is gone gives zero, false or nothing, as in FiveM. The game never sees it.
             if (there && !game_.Call(n, cells, ret)) throw mp::Error(std::string(n.name) + " is not available in this game");
-            UnpackResult(n, ret, cells, [this](uint64_t lo, uint64_t hi) { return HandleOf(abi::NativeHandle{lo, hi}); }, out);
+            UnpackResult(n, ret, cells, [this](uint64_t lo, uint64_t hi) { return HandleOf(abi::NativeHandle{lo, hi}); }, out, r.dialect);
         });
 }
 
@@ -134,13 +134,13 @@ inline void World::DefineResources() {
         Resource* r = Find(a.Text());
         const std::string key = a.Text();
         const int64_t index = a.NextIsNil() ? 0 : a.Int();
-        const auto it = r ? r->package->metadata.find(key) : std::map<std::string, std::string>::const_iterator();
+        const std::string* const value = r && index >= 0 ? r->package->Meta(key, index) : nullptr;
         out.Array(1);
-        if (r && index == 0 && it != r->package->metadata.end()) out.Text(it->second); else out.Nil();
+        if (value) out.Text(*value); else out.Nil();
     });
     Define("GetNumResourceMetadata", [this](Resource&, mp::Reader& a, mp::Writer& out) {
         Resource* r = Find(a.Text());
-        out.Array(1).Int(r && r->package->metadata.count(a.Text()) != 0 ? 1 : 0);
+        out.Array(1).Int(r ? r->package->MetaCount(a.Text()) : 0);
     });
     // Only what the server declared for the client, by the name that it has there.
     Define("LoadResourceFile", [this](Resource&, mp::Reader& a, mp::Writer& out) {

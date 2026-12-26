@@ -25,7 +25,19 @@ struct Package {
     std::string id, version;
     std::vector<PackageFile> files;  // the scripts in the order in which they load
     std::vector<std::string> exports;
-    std::map<std::string, std::string> metadata;
+    std::vector<std::pair<std::string, std::string>> metadata;  // in the order of the manifest: a field may appear many times
+
+    /// Null when there is no such entry. The name does not mind the capital letters.
+    const std::string* Meta(const std::string& key, int64_t index = 0) const {
+        for (const auto& m : metadata) if (_stricmp(m.first.c_str(), key.c_str()) == 0 && index-- == 0) return &m.second;
+        return nullptr;
+    }
+    int64_t MetaCount(const std::string& key) const {
+        return std::count_if(metadata.begin(), metadata.end(), [&](const auto& m) { return _stricmp(m.first.c_str(), key.c_str()) == 0; });
+    }
+    bool Provides(const std::string& name) const {
+        return std::any_of(metadata.begin(), metadata.end(), [&](const auto& m) { return m.first == "provide" && _stricmp(m.second.c_str(), name.c_str()) == 0; });
+    }
 
     const PackageFile* Find(const std::string& path) const {
         for (const PackageFile& f : files) if (f.path == path) return &f;
@@ -81,7 +93,7 @@ inline bool ParsePackage(const Bytes& text, const std::string& id, Package& out,
         } else if (word == "export") out.exports.push_back(rest);
         else if (word == "meta") {
             const size_t k = rest.find(' ');
-            if (k != std::string::npos) out.metadata.emplace(rest.substr(0, k), rest.substr(k + 1));
+            if (k != std::string::npos) out.metadata.emplace_back(rest.substr(0, k), rest.substr(k + 1));
         }  // other words belong to later versions
     }
     if (out.id != id) { why = "the package belongs to another resource"; return false; }

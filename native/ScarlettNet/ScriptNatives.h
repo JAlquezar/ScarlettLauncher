@@ -20,6 +20,9 @@ namespace scarlett::script {
 /// written by the game and not given to the script.
 /// Result: 0 nothing, or e v r f i b h m as above, d heading from 0 to 360, g degrees with sign, n number without decimals.
 /// What the game writes through pointers comes after the result, in order, as in FiveM.
+///
+/// All of that is for the resources that speak as in FiveM. The ones that speak as GTA VI itself get what the game has: radians, 0 to 1,
+/// the arguments of "#x" in their place and those of "_" nowhere, and a character where "q" is.
 struct Native {
     const char* name;
     uint64_t hash;
@@ -28,6 +31,9 @@ struct Native {
     const char* args;
     char result;
 };
+
+/// The server decides it for each resource and writes it in its package.
+enum class Dialect : uint8_t { FiveM, Gta6 };
 
 namespace detail {
 
@@ -115,7 +121,8 @@ struct Cells {
 /// Puts the arguments in their cells. False when one of the entities does not exist: the game is not called.
 /// `entity` turns the number that the script has into the two halves of the handle. `out` cannot be moved afterwards.
 template <class EntityOf>
-bool PackCells(const Native& n, mp::Reader& a, EntityOf&& entity, Cells& out) {
+bool PackCells(const Native& n, mp::Reader& a, EntityOf&& entity, Cells& out, Dialect dialect = Dialect::FiveM) {
+    const bool raw = dialect == Dialect::Gta6;
     const std::vector<detail::Given> given = detail::Flatten(a);
     size_t at = 0;
     bool there = true;
@@ -132,10 +139,13 @@ bool PackCells(const Native& n, mp::Reader& a, EntityOf&& entity, Cells& out) {
     for (const char* p = n.args; *p;) {
         const char* end = p;
         while (*end && *end != ' ') ++end;
-        const char kind = *p;
+        const char letter = *p;
         const std::string rest(p + 1, end);
         p = *end ? end + 1 : end;
-        const bool fixed = !rest.empty() && rest[0] == '#';
+        const bool written = std::strchr("FVOHI", letter) != nullptr;
+        const bool fixed = !rest.empty() && rest[0] == '#' && (!raw || written);
+        if (raw && letter == '_') continue;
+        const char kind = !raw ? letter : letter == 'r' ? 'v' : letter == 'd' || letter == 's' ? 'f' : letter;
         const std::string value = rest.empty() ? "" : rest.substr(1);
         const bool number = kind == 'f' || kind == 'd' || kind == 'v' || kind == 'r';
         const auto next = [&] {
@@ -160,8 +170,8 @@ bool PackCells(const Native& n, mp::Reader& a, EntityOf&& entity, Cells& out) {
             }
             case 'q': {
                 uint64_t half[2]{};
-                take("0", false);
-                if (!entity(kOwnPed, half)) there = false;
+                const int64_t who = take("0", false).AsInt();
+                if (!entity(raw && who != 0 ? who : kOwnPed, half)) there = false;
                 out.Add(half[0]);
                 out.Add(half[1]);
                 break;
@@ -201,9 +211,10 @@ bool PackCells(const Native& n, mp::Reader& a, EntityOf&& entity, Cells& out) {
 
 /// `handle` turns the two halves of an entity into the number that the scripts use.
 template <class HandleOf>
-void UnpackResult(const Native& n, const uint64_t ret[4], const Cells& cells, HandleOf&& handle, mp::Writer& out) {
+void UnpackResult(const Native& n, const uint64_t ret[4], const Cells& cells, HandleOf&& handle, mp::Writer& out, Dialect dialect = Dialect::FiveM) {
     const auto number = [](uint64_t cell) { const double d = detail::CellFloat(cell); return std::isfinite(d) ? d : 0.0; };
     const auto give = [&](char kind, const uint64_t* at) {
+        if (dialect == Dialect::Gta6) kind = kind == 'r' ? 'v' : std::strchr("dsgn", kind) ? 'f' : kind;
         const double unit = kind == 'r' ? kDegrees : 1.0;
         switch (kind) {
             case 'e': case 'O': out.Int(handle(at[0], at[1])); break;

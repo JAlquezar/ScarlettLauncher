@@ -134,7 +134,7 @@ public:
     }
 
     size_t RunningCount() const { return resources_.size(); }
-    bool IsRunning(const std::string& id) { return Find(id) != nullptr; }
+    bool IsRunning(const std::string& id) { return Named(id) != nullptr; }
 
 private:
     static constexpr uint8_t kTagCommand = 0xFF;  // never on the network
@@ -145,6 +145,7 @@ private:
         std::string id;
         uint32_t instance = 0;
         std::shared_ptr<const Package> package;
+        Dialect dialect = Dialect::FiveM;
         std::unique_ptr<Machine> vm;
         std::deque<uint64_t> cuts;
         uint32_t cutsSeen = 0;
@@ -234,7 +235,7 @@ private:
             case MessageKind::ResourceStart: Want(m.name, m.data); break;
             case MessageKind::ResourceStop:
                 waiting_.erase(std::remove_if(waiting_.begin(), waiting_.end(), [&](const Waiting& w) { return w.id == m.name; }), waiting_.end());
-                if (Resource* r = Find(m.name)) Remove(*r, "stopped");
+                if (Resource* r = Named(m.name)) Remove(*r, "stopped");
                 if (pages_) pages_->EndLoading(m.name, false);
                 break;
             case MessageKind::Event: if (mp::IsList(m.data)) Deliver(m.name, m.data, kNetSource, true); break;
@@ -268,7 +269,7 @@ private:
 
     void Want(const std::string& id, const Bytes& digest) {
         waiting_.erase(std::remove_if(waiting_.begin(), waiting_.end(), [&](const Waiting& w) { return w.id == id; }), waiting_.end());
-        if (Resource* r = Find(id)) Remove(*r, "stopped");
+        if (Resource* r = Named(id)) Remove(*r, "stopped");
         if (resources_.size() + waiting_.size() >= kMaxResources) { Report(id, 1, "this client runs up to " + std::to_string(kMaxResources) + " resources"); return; }
         waiting_.push_back(Waiting{++lastTicket_, id, false, {}});
         store_.Want(lastTicket_, id, digest);
@@ -295,6 +296,7 @@ private:
         r->id = w.id;
         r->instance = ++lastInstance_;
         r->package = w.result.package;
+        if (const std::string* const d = r->package->Meta("scarlett_dialect")) r->dialect = *d == "gta6" ? Dialect::Gta6 : Dialect::FiveM;
         std::string why;
         r->vm = std::make_unique<Machine>(engine_, w.id, r->instance, limits, &World::OnHost, r.get(), why);
         if (!r->vm->Alive()) { game_.Log(2, "script:" + w.id, why); Report(w.id, 1, why); return; }
@@ -303,7 +305,7 @@ private:
         OpenPage(mine);  // before its scripts: what they say to it while they load waits for it
         std::string problem;
         size_t script = 0;
-        for (const PackageFile& f : mine.package->files) if (f.script) LoadInto(mine, "@" + w.id + "/" + f.path, w.result.scripts[script++], problem);
+        for (const PackageFile& f : mine.package->files) if (f.script) LoadInto(mine, f.path[0] == '@' ? f.path : "@" + w.id + "/" + f.path, w.result.scripts[script++], problem);
         for (const std::string& name : mine.package->exports)
             if (IsIdentifier(name)) {
                 const std::string code = "exports('" + name + "', function(...) return " + name + "(...) end)";
@@ -355,8 +357,15 @@ private:
         }
     }
 
-    Resource* Find(const std::string& id) {
+    /// Only by its own name.
+    Resource* Named(const std::string& id) {
         for (const auto& r : resources_) if (_stricmp(r->id.c_str(), id.c_str()) == 0) return r.get();
+        return nullptr;
+    }
+    /// Also by a name that it provides, as scripts look for the others.
+    Resource* Find(const std::string& id) {
+        if (Resource* r = Named(id)) return r;
+        for (const auto& r : resources_) if (r->package->Provides(id)) return r.get();
         return nullptr;
     }
     Resource* Find(uint32_t instance) {
