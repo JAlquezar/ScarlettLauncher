@@ -79,6 +79,8 @@ public:
     bool End() const { return at_ >= n_; }
     bool NextIsNil() const { return End() || d_[at_] == kNil; }
     bool NextIsText() const { return !End() && ((d_[at_] & 0xE0) == 0xA0 || (d_[at_] >= 0xD9 && d_[at_] <= 0xDB)); }
+    bool NextIsList() const { return !End() && ((d_[at_] & 0xF0) == 0x90 || d_[at_] == 0xDC || d_[at_] == 0xDD); }
+    bool NextIsMap() const { return !End() && ((d_[at_] & 0xF0) == 0x80 || d_[at_] == 0xDE || d_[at_] == 0xDF); }
     bool NextIsVector() const { return !End() && (d_[at_] == 0xC7 || d_[at_] == 0xD8); }
 
     /// The whole value as it came. Nil when there is nothing left.

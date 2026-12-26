@@ -136,7 +136,7 @@ public:
             if (r.ticket != ticket_ || ticket_ == 0) continue;
             ticket_ = 0;
             std::string page;
-            if (r.package) if (const auto it = r.package->metadata.find("loadscreen"); it != r.package->metadata.end()) page = it->second;
+            if (r.package) if (const std::string* named = r.package->Meta("loadscreen", 0)) page = *named;
             if (page.empty()) { log(2, screen_.resource, "no loading screen: " + (r.error.empty() ? "its package does not name one" : r.error)); continue; }
             name_ = screen_.resource + kLoadingMark;
             PageFiles f;

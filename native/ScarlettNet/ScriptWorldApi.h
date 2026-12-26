@@ -11,6 +11,7 @@ inline void World::DefineAll() {
     DefineResources();
     DefineStorage();
     DefinePages();
+    DefineHud();
 }
 
 inline void World::DefineNatives() {

@@ -12,6 +12,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <functional>
 #include <cstdio>
 #include <cstring>
 #include <mutex>
@@ -250,6 +251,18 @@ public:
             feed_.erase(feed_.begin(), feed_.begin() + (feed_.size() - 6));
         }
     }
+
+    void ClearChat() {
+        std::lock_guard<std::mutex> lock(mu_);
+        feed_.erase(std::remove_if(feed_.begin(), feed_.end(), [](const FeedEntry& e) { return e.kind == EventKind::Chat; }), feed_.end());
+    }
+
+    /// Which of these are drawn here. The others are off, or a resource draws its own.
+    void SetParts(bool chat, bool list) { chatWanted_.store(chat); listWanted_.store(list); }
+
+    struct ChatSuggestion { std::string name, rest; };
+    /// What to show under the chat while an order is written. Once, before anything else.
+    void SetSuggester(std::function<std::vector<ChatSuggestion>(const std::string&)> suggester) { suggester_ = std::move(suggester); }
 
     void UpdateScoreboard(std::vector<ScoreboardRow> rows, const std::string& serverTitle) {
         std::lock_guard<std::mutex> lock(mu_);
@@ -1351,6 +1364,10 @@ private:
                 if (msg == WM_KEYDOWN) self->CommitChatInput(false);
                 return 0;
             }
+            if (wp == VK_TAB) {
+                if (msg == WM_KEYDOWN) self->CompleteChatOrder();
+                return 0;
+            }
         }
         WNDPROC orig = self ? self->origEditProc_ : nullptr;
         return orig ? CallWindowProcW(orig, hwnd, msg, wp, lp) : DefWindowProcW(hwnd, msg, wp, lp);
@@ -1372,6 +1389,23 @@ private:
         SetActiveWindow(chatHwnd_);
         SetFocus(chatEdit_);
         if (gameTid && gameTid != myTid) AttachThreadInput(gameTid, myTid, FALSE);
+    }
+
+    std::string ChatText() const {
+        wchar_t text[256] = {};
+        if (chatEdit_) GetWindowTextW(chatEdit_, text, 255);
+        return WideToUtf8(text);
+    }
+
+    /// Tab writes the first of the orders that are shown.
+    void CompleteChatOrder() {
+        const std::string text = ChatText();
+        if (!suggester_ || text.empty() || text[0] != '/' || text.find(' ') != std::string::npos) return;
+        const auto found = suggester_(text);
+        if (found.empty()) return;
+        const std::wstring whole = Utf8ToWide((found[0].name + " ").c_str());
+        SetWindowTextW(chatEdit_, whole.c_str());
+        SendMessageW(chatEdit_, EM_SETSEL, whole.size(), static_cast<LPARAM>(whole.size()));
     }
 
     void CommitChatInput(bool submit) {
@@ -1407,6 +1441,21 @@ private:
             SetForegroundWindow(ownerHwnd_);
             SetFocus(ownerHwnd_);
             if (gameTid && gameTid != myTid) AttachThreadInput(gameTid, myTid, FALSE);
+        }
+    }
+
+    void DrawChatSuggestions(int x0, int y) {
+        const std::string text = ChatText();
+        if (!suggester_ || text.empty() || text[0] != '/') return;
+        constexpr int kRow = 20, kWidth = 460;
+        for (const ChatSuggestion& s : suggester_(text)) {
+            if (y + kRow > dibH_ - 6) return;
+            FillRoundedPill(dibBits_, dibW_, dibW_, dibH_, x0, y, kWidth, kRow, 4, 14, 17, 24, 215, 56, 66, 84, 160, false);
+            int nw = 0, nh = 0, rw = 0, rh = 0;
+            if (RasterizeToScratch(Utf8ToWide(s.name.c_str()), kWidth - 20, nw, nh)) BlitScratchText(x0 + 10, y + (kRow - nh) / 2, nw, nh, 248, 250, 252);
+            const int left = kWidth - 30 - nw;
+            if (!s.rest.empty() && left > 40 && RasterizeToScratch(Utf8ToWide(s.rest.c_str()), left, rw, rh)) BlitScratchText(x0 + 20 + nw, y + (kRow - rh) / 2, rw, rh, 148, 163, 184);
+            y += kRow + 2;
         }
     }
 
@@ -1447,6 +1496,7 @@ private:
                     false);
                 BlitScratchText(x0 + 10, by + (boxH - ith) / 2, itw, ith, 248, 250, 252);
             }
+            DrawChatSuggestions(x0, by + boxH + 4);
         }
     }
 
@@ -1587,7 +1637,7 @@ private:
         bool gameActive = gameVisible && inOurProc;
         bool gameFocused = gameActive && (fg == search.best || (fgPid == GetCurrentProcessId() && fg != chatHwnd_ && fg != chatEdit_));
 
-        if (chatOpen_ && (!gameActive || (fg != chatHwnd_ && fg != chatEdit_))) {
+        if (chatOpen_ && (!chatWanted_.load() || !gameActive || (fg != chatHwnd_ && fg != chatEdit_))) {
             CloseChatInput();
         }
 
@@ -1690,7 +1740,7 @@ private:
             bool keyChatDown = !ctrlAltDown && bindsSnap.vkChat > 0 && scarlett::input::PlayerKeyDown(bindsSnap.vkChat);
             bool padChatDown = bindsSnap.padChat != 0 && ((padMask & bindsSnap.padChat) == bindsSnap.padChat);
             bool chatTrig = (keyChatDown || padChatDown);
-            if (ready && !studioReqSnap && !chatOpen_ && !charMenuOpen_ && !shopMenuOpen_ && chatTrig && !prevChatTrig_ && gameFocused) {
+            if (ready && chatWanted_.load() && !studioReqSnap && !chatOpen_ && !charMenuOpen_ && !shopMenuOpen_ && chatTrig && !prevChatTrig_ && gameFocused) {
                 OpenChatInput(search.best, origin, winW, winH);
             }
             prevChatTrig_ = chatTrig;
@@ -1837,7 +1887,7 @@ private:
 
         bool keySbDown = !ctrlAltDown && bindsSnap.vkScoreboard > 0 && scarlett::input::PlayerKeyDown(bindsSnap.vkScoreboard);
         bool padSbDown = bindsSnap.padScoreboard != 0 && ((padMask & bindsSnap.padScoreboard) == bindsSnap.padScoreboard);
-        bool showScoreboard = ready && gameFocused && !chatOpen_ && !charMenuOpen_ && !shopMenuOpen_ && (keySbDown || padSbDown);
+        bool showScoreboard = ready && listWanted_.load() && gameFocused && !chatOpen_ && !charMenuOpen_ && !shopMenuOpen_ && (keySbDown || padSbDown);
         scoreboardOpenAtomic_.store(showScoreboard);
 
         auto logMenuToggle = [&](const char* name, bool nowState, bool& prevState) {
@@ -2219,6 +2269,8 @@ private:
     std::atomic<bool> charMenuOpenAtomic_{false};
     std::atomic<bool> shopMenuOpenAtomic_{false};
     std::atomic<bool> scoreboardOpenAtomic_{false};
+    std::atomic<bool> chatWanted_{true}, listWanted_{true};
+    std::function<std::vector<ChatSuggestion>(const std::string&)> suggester_;
     scarlett::input::GamepadReader padReader_;
     ULONGLONG startMs_ = 0;
     bool loggedFirstRender_ = false;

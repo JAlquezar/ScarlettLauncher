@@ -1,0 +1,146 @@
+// SPDX-License-Identifier: Apache-2.0
+// What the plugin draws by itself (chat, list, names, marks, voice): the resources of the server decide which parts there are, and
+// the functions of FiveM that talk about them.
+#pragma once
+
+namespace scarlett::script {
+
+/// From any thread: a line of the chat that is not an order. True when the server will give it back to everybody, also here.
+inline bool World::OfferChat(const std::string& line) {
+    if (!Active() || !serverChat_.load(std::memory_order_acquire) || line.empty()) return false;
+    std::lock_guard<std::mutex> lock(netMu_);
+    inbox_.push_back(In{kTagChat, Bytes(line.begin(), line.end())});
+    return true;
+}
+
+inline void World::Said(const std::string& line) {
+    if (!open_) return;
+    Message m;
+    m.kind = MessageKind::ClientEvent;
+    m.name = kChatEvent;
+    mp::Writer w;
+    w.Array(1).Text(line);
+    m.data = w.Data();
+    Send(m);
+}
+
+/// Without this setting the server is one of before, or runs no resources: everything is drawn.
+inline void World::ChooseHud() {
+    const auto it = convars_.find(kHudConvar);
+    uint32_t hud = it == convars_.end() ? uint32_t(kHudAll) : 0;
+    if (it != convars_.end()) {
+        static constexpr const char* kParts[] = {"chat", "playerlist", "playernames", "playerblips", "voice"};
+        const std::string all = "," + it->second + ",";
+        for (uint32_t i = 0; i < std::size(kParts); ++i) if (all.find("," + std::string(kParts[i]) + ",") != std::string::npos) hud |= 1u << i;
+    }
+    hud_.store(hud, std::memory_order_release);
+    serverChat_.store(it != convars_.end(), std::memory_order_release);
+}
+
+// ---------------------------------------------------------------- what is shown while an order is written
+
+inline std::vector<ChatHint> World::Suggest(const std::string& line, size_t most) const {
+    std::vector<ChatHint> out;
+    if (line.empty() || line[0] != '/') return out;
+    const std::string word = Lower(line.substr(0, line.find(' ')));
+    const bool whole = line.find(' ') != std::string::npos;
+    std::lock_guard<std::mutex> lock(hintMu_);
+    for (auto it = hints_.lower_bound(word); it != hints_.end() && out.size() < most; ++it) {
+        if (it->first.compare(0, word.size(), word) != 0) break;
+        if (!whole || it->first == word) out.push_back(it->second);
+    }
+    return out;
+}
+
+inline void World::AddHint(const std::string& name, const std::string& help, std::vector<std::string> words) {
+    if (name.size() < 2 || name[0] != '/' || name.size() > 64) return;
+    std::lock_guard<std::mutex> lock(hintMu_);
+    ChatHint& h = hints_[Lower(name)];
+    // The server only knows the name: it does not erase what a resource explains.
+    if (help.empty() && words.empty() && !h.name.empty()) return;
+    if (hints_.size() > kMaxHints) { hints_.erase(Lower(name)); return; }
+    h = ChatHint{name, help.substr(0, 200), std::move(words)};
+}
+
+/// One command: { name = '/x', help = '...', params = { { name = 'player', help = '...' } } }
+inline void World::ReadHint(mp::Reader& a) {
+    std::string name, help;
+    std::vector<std::string> words;
+    for (size_t n = a.Map(); n > 0; --n) {
+        const std::string key = a.Text();
+        if (key == "name" && a.NextIsText()) name = a.Text();
+        else if (key == "help" && a.NextIsText()) help = a.Text();
+        else if (key == "params") words = ReadHintWords(a);
+        else a.Skip();
+    }
+    AddHint(name, help, std::move(words));
+}
+
+inline std::vector<std::string> World::ReadHintWords(mp::Reader& a) {
+    std::vector<std::string> words;
+    if (!a.NextIsList()) { a.Skip(); return words; }
+    for (size_t k = a.Array(); k > 0; --k) {
+        if (!a.NextIsMap()) { a.Skip(); continue; }
+        std::string word;
+        for (size_t n = a.Map(); n > 0; --n) {
+            if (a.Text() == "name" && a.NextIsText()) word = a.Text();
+            else a.Skip();
+        }
+        if (!word.empty() && words.size() < 12) words.push_back(word.substr(0, 40));
+    }
+    return words;
+}
+
+/// The events of the chat of FiveM, that the resources send without asking who draws it.
+inline void World::ChatOrder(const std::string& name, const Bytes& args) {
+    if (name == "chat:addMessage") { if (Hud() & kHudChat) ShowChat(args); return; }
+    if (name == "chat:clear") { game_.ClearChat(); return; }
+    try {
+        mp::Reader a(args);
+        size_t n = a.Array();
+        if (n == 0) return;
+        if (name == "chat:addSuggestions") {
+            if (a.NextIsList()) for (size_t k = a.Array(); k > 0; --k) { if (a.NextIsMap()) ReadHint(a); else a.Skip(); }
+            else if (a.NextIsMap()) ReadHint(a);
+        } else if (name == "chat:addSuggestion") {
+            if (a.NextIsMap()) { ReadHint(a); return; }
+            if (!a.NextIsText()) return;
+            const std::string command = a.Text();
+            std::string help;
+            if (--n > 0) { if (a.NextIsText()) help = a.Text(); else a.Skip(); }
+            AddHint(command, help, n > 1 ? ReadHintWords(a) : std::vector<std::string>{});
+        } else if (name == "chat:removeSuggestion" && a.NextIsText()) {
+            std::lock_guard<std::mutex> lock(hintMu_);
+            hints_.erase(Lower(a.Text()));
+        }
+    } catch (const mp::Error&) {}  // whatever does not have that shape is not a suggestion
+}
+
+inline void World::ClearHud() {
+    ChooseHud();
+    game_.VoiceRange(0);
+    std::lock_guard<std::mutex> lock(hintMu_);
+    hints_.clear();
+}
+
+inline void World::DefineHud() {
+    // How far the voices of the others are heard, in metres. The server has its own limit, and the player another one.
+    for (const char* name : {"NetworkSetTalkerProximity", "MumbleSetTalkerProximity", "MumbleSetAudioInputDistance", "MumbleSetAudioOutputDistance"})
+        Define(name, [this, name](Resource&, mp::Reader& a, mp::Writer& out) {
+            const double metres = a.Number();
+            if (std::strcmp(name, "MumbleSetAudioInputDistance") != 0) { voiceMetres_ = metres; game_.VoiceRange(metres); }
+            out.Array(0);
+        });
+    for (const char* name : {"NetworkGetTalkerProximity", "MumbleGetTalkerProximity"})
+        Define(name, [this](Resource&, mp::Reader&, mp::Writer& out) { out.Array(1).Number(voiceMetres_); });
+    for (const char* name : {"NetworkIsPlayerTalking", "MumbleIsPlayerTalking"})
+        Define(name, [this](Resource&, mp::Reader& a, mp::Writer& out) {
+            uint32_t n = 0;
+            const bool there = PlayerAt(a, n);
+            out.Array(1).Bool(there && game_.Talking(n == self_ ? std::string() : players_[n].id));
+        });
+    for (const char* name : {"MumbleIsConnected", "MumbleIsActive", "NetworkIsVoiceActive"})
+        Define(name, [this](Resource&, mp::Reader&, mp::Writer& out) { out.Array(1).Bool((Hud() & kHudVoice) != 0); });
+}
+
+}  // namespace scarlett::script

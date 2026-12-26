@@ -384,6 +384,10 @@ public:
         serverRangeMeters_ = (std::max)(10.0f, (std::min)(120.0f, static_cast<float>(serverRangeMeters)));
     }
 
+    /// A resource may shorten how far the others are heard. Zero: it says nothing.
+    void SetScriptRange(double meters) { scriptRangeMeters_.store(meters > 0.0 && std::isfinite(meters) ? static_cast<float>(meters) : 1.0e6f); }
+    /// Without a voice resource in the server nobody talks and nobody is heard.
+    void SetWanted(bool wanted) { wanted_.store(wanted); }
     void SetServerMuted(bool muted) { serverMuted_.store(muted); }
     void SetInputCaptured(bool captured) { inputCaptured_.store(captured); }
 
@@ -433,7 +437,7 @@ public:
     void OnSnet2VoiceFrame(const scarlett::net::VoiceFrame& vf, ULONGLONG nowMs) {
         if (vf.senderId.empty() || vf.payload.empty()) return;
         std::lock_guard<std::mutex> lock(mu_);
-        if (!clientEnabled_ || !serverEnabled_ || vf.senderId == selfId_) return;
+        if (!clientEnabled_ || !serverEnabled_ || !wanted_.load() || vf.senderId == selfId_) return;
         if (blockedIds_.count(detail::ToLowerId(vf.senderId)) > 0) return;
 
         RemoteSpeakerStream& st = speakers_[vf.senderId];
@@ -515,7 +519,7 @@ public:
     void GetLocalHudState(
         ULONGLONG nowMs, bool& outEnabled, bool& outMuted, int& outTalkChannel, std::string& outKeyLabel) const {
         std::lock_guard<std::mutex> lock(mu_);
-        outEnabled = clientEnabled_ && serverEnabled_;
+        outEnabled = clientEnabled_ && serverEnabled_ && wanted_.load();
         outMuted = serverMuted_.load();
         int ch = localTalkChannel_.load();
         ULONGLONG exp = localTalkExpiryMs_.load();
@@ -526,7 +530,8 @@ public:
 private:
     mutable std::mutex mu_;
     std::atomic<bool> running_{false};
-    std::atomic<bool> serverMuted_{false};
+    std::atomic<bool> serverMuted_{false}, wanted_{true};
+    std::atomic<float> scriptRangeMeters_{1.0e6f};
     std::atomic<bool> inputCaptured_{false};
     std::atomic<bool> captureInvalidated_{false};
     std::atomic<bool> renderInvalidated_{false};
@@ -716,7 +721,7 @@ private:
         std::string selfId;
         {
             std::lock_guard<std::mutex> lock(mu_);
-            enabled = clientEnabled_ && serverEnabled_;
+            enabled = clientEnabled_ && serverEnabled_ && wanted_.load();
             ptt = pushToTalk_; vkPtt = vkPtt_; vkRadio = vkRadio_; selfId = selfId_;
         }
         if (!enabled || selfId.empty()) { localTalkChannel_.store(-1); return; }
@@ -852,13 +857,13 @@ private:
     bool MixChunk(int32_t* mixL, int32_t* mixR, int count) {
         ULONGLONG now = GetTickCount64();
         std::lock_guard<std::mutex> lock(mu_);
-        if (!clientEnabled_ || !serverEnabled_) {
+        if (!clientEnabled_ || !serverEnabled_ || !wanted_.load()) {
             for (auto& kv : speakers_) if (kv.second.opusDec && opus_.decDestroy) opus_.decDestroy(kv.second.opusDec);
             speakers_.clear();
             return false;
         }
 
-        float effRange = (std::min)(clientRangeMeters_, serverRangeMeters_);
+        float effRange = (std::min)({clientRangeMeters_, serverRangeMeters_, scriptRangeMeters_.load()});
         float rightX = std::cos(camYawRad_), rightY = std::sin(camYawRad_);
         bool any = false;
 

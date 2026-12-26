@@ -8,6 +8,8 @@
 #include "RemotePeers.h"
 #include "ScriptWorld.h"
 
+#include <atomic>
+#include <functional>
 #include <string_view>
 
 namespace scarlett::script {
@@ -65,6 +67,14 @@ public:
     }
 
     void Chat(const std::string& text) override { screen_.PushEvent(ui::EventKind::Chat, text); }
+    void ClearChat() override { screen_.ClearChat(); }
+    bool Talking(const std::string& playerId) override { return talking_ && talking_(playerId); }
+    void VoiceRange(double metres) override { if (range_) range_(metres); }
+    void Leave() override { leave_.store(true, std::memory_order_release); }
+
+    void SetVoice(std::function<bool(const std::string&)> talking, std::function<void(double)> range) { talking_ = std::move(talking); range_ = std::move(range); }
+    /// From the network thread, which is the one that leaves.
+    bool TakeLeave() { return leave_.exchange(false, std::memory_order_acq_rel); }
     void Log(int level, const std::string& who, const std::string& text) override {
         std::string line = "[" + who + "] " + (level == 2 ? "ERROR " : level == 1 ? "WARNING " : "") + text;
         std::replace(line.begin(), line.end(), '\n', ' ');
@@ -81,6 +91,9 @@ private:
     uintptr_t base_ = 0;
     uint64_t frame_ = ~0ull;
     abi::NativeHandle ped_{};
+    std::function<bool(const std::string&)> talking_;
+    std::function<void(double)> range_;
+    std::atomic<bool> leave_{false};
     std::array<State, std::size(kNatives)> state_{};
     std::mutex mu_;
     std::vector<std::string> lines_;

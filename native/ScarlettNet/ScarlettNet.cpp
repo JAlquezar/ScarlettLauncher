@@ -1451,6 +1451,16 @@ void ExecuteAdminCommandsOnTick(
     }
 }
 
+/// Whether the server wants that the plugin draws that part, or a resource draws its own.
+bool DrawsPart(uint32_t part) { return (g_scripts.Hud() & part) != 0; }
+
+void ApplyHudParts() {
+    using namespace scarlett::script;
+    g_nametagOverlay.SetParts(DrawsPart(kHudChat), DrawsPart(kHudList));
+    g_remotePeers.SetBlipsWanted(DrawsPart(kHudBlips));
+    g_voiceEngine.SetWanted(DrawsPart(kHudVoice));
+}
+
 bool LiveMenusOn() { return g_liveMenus.load() && g_sessionActive.load() && g_gameplayReady.load(); }
 
 DWORD WINAPI WorldKeeperThread(LPVOID) {
@@ -1670,6 +1680,7 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
             g_frames.Frame(PreciseMs());
             { PartOfFrame part("full sync"); StepFullSync(base, now); }
             { PartOfFrame part("scripts"); g_scripts.Step(now); }
+            ApplyHudParts();
         }
         const bool liveMenus = LiveMenusOn() && g_worldKeeper.Ready();
         if (liveMenus) KeepAbilityOff(base);
@@ -1785,6 +1796,7 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
             }
             std::vector<scarlett::ui::NametagItem> fastNametags;
             { PartOfFrame part("players"); g_remotePeers.TickVisualsFast(base, fastPos, now, fastNametags); }
+            if (!DrawsPart(scarlett::script::kHudNames)) fastNametags.clear();
             const bool d3dActive = g_d3d12Overlay.IsActivelyCompositing();
             g_nametagOverlay.SetExternalD3dCompositing(
                 d3dActive, g_d3d12Overlay.CanvasWidth(), g_d3d12Overlay.CanvasHeight());
@@ -3102,6 +3114,7 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
     g_remotePeers.CollectWorldTagSnapshots(base, pos, speakingIds, worldTagSnaps);
     std::vector<scarlett::d3d12::DrawWorldTag> d3dTags;
     d3dTags.reserve(worldTagSnaps.size());
+    if (!DrawsPart(scarlett::script::kHudNames)) worldTagSnaps.clear();
     for (const auto& wt : worldTagSnaps) {
         scarlett::d3d12::DrawWorldTag dtag{};
         dtag.label = wt.label;
@@ -3956,6 +3969,7 @@ DWORD WINAPI UdpSyncThread(LPVOID) {
             }
         }
 
+        if (g_scriptGame.TakeLeave()) LeaveServer(udpSock);
         std::vector<std::string> outChats;
         g_nametagOverlay.DrainOutgoingChats(outChats);
         if (!outChats.empty()) {
@@ -3974,7 +3988,7 @@ DWORD WINAPI UdpSyncThread(LPVOID) {
                     g_nametagOverlay.ShowToast("Voice blocked: " + targetId, 3000);
                     continue;
                 }
-                if (g_scripts.OfferCommand(msg)) continue;
+                if (g_scripts.OfferCommand(msg) || g_scripts.OfferChat(msg)) continue;
                 for (char& ch : msg) {
                     if (ch == '|' || ch == '\r' || ch == '\n') ch = ' ';
                 }
@@ -4227,6 +4241,25 @@ DWORD WINAPI WorkerThread(LPVOID) {
         std::string why;
         LogLine(modDir, g_scriptEngine.Load(modDir, why) ? "script engine ready: it runs when the server turns client scripts on" : "script engine: " + why);
         g_scripts.Open(modDir, FetchBlob);
+        g_scriptGame.SetVoice(
+            [](const std::string& id) {
+                if (!id.empty()) return g_voiceEngine.IsPeerSpeaking(id, GetTickCount64());
+                bool on = false, muted = false;
+                int channel = -1;
+                std::string key;
+                g_voiceEngine.GetLocalHudState(GetTickCount64(), on, muted, channel, key);
+                return channel >= 0;
+            },
+            [](double metres) { g_voiceEngine.SetScriptRange(metres); });
+        g_nametagOverlay.SetSuggester([](const std::string& text) {
+            std::vector<scarlett::ui::NametagOverlay::ChatSuggestion> out;
+            for (auto& hint : g_scripts.Suggest(text, 6)) {
+                std::string rest;
+                for (const std::string& word : hint.words) rest += "[" + word + "] ";
+                out.push_back({hint.name, rest + hint.help});
+            }
+            return out;
+        });
     }
     {
         std::string selfCheckDetail;

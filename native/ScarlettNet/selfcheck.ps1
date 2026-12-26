@@ -8,6 +8,8 @@ $vcvars = Join-Path $vsPath 'VC\Auxiliary\Build\vcvars64.bat'
 # Los scripts y las paginas usan lo de verdad: hacen falta plugins\scarlett_script.dll y plugins\ScarlettNui.exe.
 $env:SCARLETT_PLUGINS = (Resolve-Path (Join-Path $root '..\..\plugins')).Path
 $demo = Join-Path $root '..\..\..\ScarlettServer\resources\scarlett-demo\client.lua'
+$base = Join-Path $PSScriptRoot '..\..\..\ScarlettServer\src\ScarlettServer.Core\BaseResources'
+if (Test-Path $base) { $env:SCARLETT_BASE = (Resolve-Path $base).Path } else { Remove-Item Env:SCARLETT_BASE -ErrorAction SilentlyContinue }
 if (Test-Path $demo) { $env:SCARLETT_DEMO = (Resolve-Path $demo).Path } else { Remove-Item Env:SCARLETT_DEMO -ErrorAction SilentlyContinue }
 $out = Join-Path $env:TEMP ('scarlett_selfcheck_' + [guid]::NewGuid().ToString('N').Substring(0, 8))
 New-Item -ItemType Directory -Path $out -Force | Out-Null

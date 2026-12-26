@@ -591,6 +591,9 @@ public:
         }
     }
 
+    /// The mark of each player on the map. The change is made in the next frame.
+    void SetBlipsWanted(bool wanted) { blipsWanted_.store(wanted); }
+
     void SetSpeakingPeerIds(std::unordered_set<std::string> ids) {
         std::lock_guard<std::mutex> lock(mu_);
         speakingIds_ = std::move(ids);
@@ -928,6 +931,18 @@ public:
         prevLocalVehicle_ = localVehicle;
 
         PumpOrphanVehiclesUnlocked(base, nowMs, localPed, localVehicle, excludedHandles);
+
+        if (blipsWanted_.load() != blipsShown_) {
+            blipsShown_ = !blipsShown_;
+            for (auto& kv : peers_) {
+                RemotePeer& peer = kv.second;
+                if (blipsShown_ && peer.blipHandle == 0 && peer.ped.IsValid()) AddBlipUnlocked(base, peer, peer.ped);
+                if (blipsShown_ || peer.blipHandle == 0) continue;
+                scarlett::abi::RemoveBlip(base, peer.blipHandle);
+                peer.blipHandle = 0;
+                peer.blipIsCoord = false;
+            }
+        }
 
         for (auto it = peers_.begin(); it != peers_.end();) {
             RemotePeer& peer = it->second;
@@ -3336,13 +3351,7 @@ private:
         peer.lastTaskTargetX = 0.0f;
         peer.lastTaskTargetY = 0.0f;
         peer.lastTaskTargetZ = 0.0f;
-        peer.blipHandle = scarlett::abi::BlipAddForEntity(base, scarlett::abi::kBlipStyleDebugPink, candidate);
-        peer.blipIsCoord = false;
-        if (peer.blipHandle == 0) {
-            peer.blipHandle = scarlett::abi::BlipAddForCoords(
-                base, scarlett::abi::kBlipStyleDebugPink, peer.targetX, peer.targetY, peer.targetZ);
-            peer.blipIsCoord = (peer.blipHandle != 0);
-        }
+        AddBlipUnlocked(base, peer, candidate);
 
         char spawnBuf[280];
         std::snprintf(
@@ -3982,6 +3991,19 @@ private:
     std::vector<OrphanVehTask> orphanVehTasks_;
     std::vector<scarlett::abi::NativeHandle> pendingDeleteVehicles_;
     std::unordered_set<std::string> speakingIds_;
+    std::atomic<bool> blipsWanted_{true};
+    bool blipsShown_ = true;
+
+    void AddBlipUnlocked(uintptr_t base, RemotePeer& peer, const scarlett::abi::NativeHandle& ped) {
+        peer.blipHandle = 0;
+        peer.blipIsCoord = false;
+        if (!blipsShown_) return;
+        peer.blipHandle = scarlett::abi::BlipAddForEntity(base, scarlett::abi::kBlipStyleDebugPink, ped);
+        if (peer.blipHandle != 0) return;
+        peer.blipHandle = scarlett::abi::BlipAddForCoords(
+            base, scarlett::abi::kBlipStyleDebugPink, peer.targetX, peer.targetY, peer.targetZ);
+        peer.blipIsCoord = (peer.blipHandle != 0);
+    }
     uint32_t remoteRelGroup_ = 0;
     bool studioIsolated_ = false;
     scarlett::abi::NativeHandle prevLocalVehicle_{};

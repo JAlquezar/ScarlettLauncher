@@ -140,7 +140,15 @@ struct FakeLink : GameLink {
     uint64_t answer[4]{};
     uint64_t written[kMaxPointers][2]{};
     bool simulates = true;
+    std::function<bool(const std::string&, const Cells&, uint64_t*)> play;  // a game that answers
+    std::set<std::string> talking;
+    double voice = -1;
+    int cleared = 0, left = 0;
 
+    void ClearChat() override { ++cleared; }
+    bool Talking(const std::string& id) override { return talking.count(id) != 0; }
+    void VoiceRange(double metres) override { voice = metres; }
+    void Leave() override { ++left; }
     NativeHandle LocalPed() override { return me; }
     NativeHandle PedOf(const std::string& id) override { return id == "far" ? NativeHandle{} : other; }
     uint32_t NetIdOf(NativeHandle h) override { return h == car ? 77u : 0u; }
@@ -150,6 +158,7 @@ struct FakeLink : GameLink {
         called = n.name;
         last = cells;
         std::memcpy(ret, answer, sizeof(answer));
+        if (play && play(n.name, cells, ret)) return true;
         // As the game does: through the pointers of the cells.
         int p = 0;
         for (int i = 0; i < cells.count; ++i)
@@ -624,15 +633,131 @@ static void Dialects() {
 
 // ---------------------------------------------------------------- the resource that people try first
 
+static std::string FileText(const std::wstring& path) {
+    std::string text;
+    HANDLE f = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+    char part[4096];
+    for (DWORD n = 0; f != INVALID_HANDLE_VALUE && ReadFile(f, part, sizeof(part), &n, nullptr) && n > 0;) text.append(part, n);
+    if (f != INVALID_HANDLE_VALUE) CloseHandle(f);
+    return text;
+}
+
+/// What the plugin draws, and the client side of the resources that come with the server.
+static void Hud() {
+    Client c(L"hud");
+    c.Join();
+    const auto setting = [&](const char* name, const char* value) { Message m; m.kind = MessageKind::Convar; m.name = name; m.text = value; c.Send(m); c.Step(2); };
+    Check(c.world.Hud() == kHudAll && !c.world.OfferChat("hi"), "hud: with a server of before everything is drawn, and the chat goes as always");
+    setting("scarlett_hud", "chat,playernames,voice");
+    Check(c.world.Hud() == (kHudChat | kHudNames | kHudVoice), "hud: only what the server says");
+    Check(c.world.OfferChat("hola") && (c.Step(2), true) && c.Sent(MessageKind::ClientEvent, "scarlett:chat") && Hex(c.Sent(MessageKind::ClientEvent, "scarlett:chat")->data) == "91a4686f6c61", "hud: the line goes to the server, that gives it back to everybody");
+
+    c.Event("chat:addSuggestion", mp::Writer().Array(3).Text("/car").Text("A car").Array(1).Map(2).Text("name").Text("model").Text("help").Text("which").Take());
+    c.Event("chat:addSuggestions", mp::Writer().Array(1).Array(3).Map(2).Text("name").Text("/care").Text("help").Text("").Map(1).Text("name").Text("/car").Int(5).Take());
+    c.Step(2);
+    auto seen = c.world.Suggest("/CA", 6);
+    Check(seen.size() == 2 && seen[0].name == "/car" && seen[0].help == "A car" && seen[0].words == std::vector<std::string>{"model"} && seen[1].name == "/care", "hud: the orders that begin like that, and the server does not erase what a resource explains");
+    Check(c.world.Suggest("/car blista", 6).size() == 1 && c.world.Suggest("car", 6).empty() && c.world.Suggest("/x", 6).empty(), "hud: with the order written, only that one");
+    Check(c.Run("cmd", "RegisterCommand('here', function() end) RegisterCommand('+hold', function() end) TriggerEvent('chat:removeSuggestion', '/care') TriggerEvent('chat:clear') TriggerEvent('chat:addSuggestions', 7) TriggerEvent('chat:addSuggestion')")
+          && c.world.Suggest("/h", 6).size() == 1 && c.world.Suggest("/+", 6).empty() && c.world.Suggest("/care", 6).empty() && c.link.cleared == 1, "hud: the orders of this game, and the ones that are taken out");
+    c.Event("chat:addMessage", mp::Writer().Array(1).Map(1).Text("args").Array(1).Text("drawn").Take());
+    c.Step(2);
+    setting("scarlett_hud", "none");
+    c.Event("chat:addMessage", mp::Writer().Array(1).Map(1).Text("args").Array(1).Text("not drawn").Take());
+    c.Step(2);
+    Check(c.world.Hud() == 0 && c.Said("chat drawn") && !c.Said("chat not drawn"), "hud: when a resource has its own chat, the messages are for it");
+
+    c.link.talking = {"", "you"};
+    c.Player(4, "you", "You");
+    c.Player(5, "far", "Far");
+    setting("scarlett_hud", "voice");
+    Check(c.Run("v", "MumbleSetTalkerProximity(12.5) print('voice', MumbleGetTalkerProximity(), NetworkIsPlayerTalking(PlayerId()), MumbleIsPlayerTalking(4), MumbleIsPlayerTalking(5), MumbleIsConnected())")
+          && c.Said("voice\t12.5\ttrue\ttrue\tfalse\ttrue") && c.link.voice == 12.5, "hud: who talks, and how far");
+    Check(c.Run("bye", "ExecuteCommand('disconnect')") && c.link.left == 1 && !c.Sent(MessageKind::ClientCommand, ""), "hud: a script may take the player out, as in the console of FiveM");
+    c.world.OnNewSession("another");
+    c.Step(2);
+    Check(c.world.Hud() == kHudAll && c.world.Suggest("/", 6).empty() && c.link.voice == 0, "hud: nothing stays for the next server");
+}
+
+static void Base() {
+    wchar_t folder[MAX_PATH]{};
+    if (!GetEnvironmentVariableW(L"SCARLETT_BASE", folder, MAX_PATH)) { std::printf("--   base resources: ScarlettServer is not beside this repository, not checked\n"); return; }
+    const auto code = [&](const wchar_t* name) { return FileText(std::wstring(folder) + L"\\" + name + L"\\client.lua"); };
+
+    Client c(L"base");
+    bool dead = false, loaded = true;
+    float at[3] = {1, 2, 3};
+    int blips = 0, moved = 0;
+    std::set<uint32_t> marks;
+    c.link.play = [&](const std::string& name, const Cells& in, uint64_t* ret) {
+        const auto pack = [](float v) { uint32_t b = 0; std::memcpy(&b, &v, 4); return uint64_t(b); };
+        ret[0] = 0;
+        if (name == "IsEntityDead") ret[0] = dead;
+        else if (name == "IsScreenFadedIn") ret[0] = loaded;
+        else if (name == "ResurrectPed") dead = false;
+        else if (name == "HasCollisionLoadedAroundEntity") ret[0] = 1;
+        else if (name == "GetEntityCoords") { ret[0] = pack(at[0]) | pack(at[1]) << 32; ret[1] = pack(at[2]); }
+        else if (name == "SetEntityCoords") { at[0] = detail::CellFloat(in.at[2]); at[1] = detail::CellFloat(in.at[2] >> 32); at[2] = detail::CellFloat(in.at[3]); ++moved; }
+        else if (name == "AddBlipForCoord") { ret[0] = uint64_t(++blips); marks.insert(uint32_t(blips)); }
+        else if (name == "RemoveBlip") marks.erase(uint32_t(in.memory[0][0]));
+        return true;
+    };
+    c.Join();
+    c.Player(4, "you", "You");
+    c.Player(5, "far", "Far");
+    Check(c.Run("watch", "AddEventHandler('playerSpawned', function(where) print('spawned', math.floor(where.x), math.floor(where.y), math.floor(where.z)) end)"), "base: somebody waits for the player");
+    Check(c.Run("spawnmanager", code(L"spawnmanager")) && c.Until([&] { return c.Said("spawned\t1\t2\t3"); }) && moved == 0, "base: spawnmanager tells that the player is in the world, without moving anybody");
+    c.link.log.clear();
+    dead = true;
+    c.Step(300);
+    Check(dead, "base: by itself it does not wake up the player: the game and the revives of Scarlett do");
+    dead = false;
+    Check(c.Until([&] { return c.Said("spawned\t1\t2\t3"); }) && moved == 0, "base: after each death it tells it again");
+    c.link.log.clear();
+    Check(c.Run("mode", R"(
+        local id = exports.spawnmanager:addSpawnPoint({ x = 10, y = 20, z = 30, heading = 90 })
+        print('point', id, #exports.spawnmanager:getSpawnPoints(), pcall(exports.spawnmanager.addSpawnPoint, exports.spawnmanager, { x = 1 }))
+        exports.spawnmanager:spawnPlayer(id, function(where) print('called', where.x) end)
+        exports.spawnmanager:setAutoSpawn(true)
+    )") && c.Until([&] { return c.Said("called\t10.0"); }) && at[0] == 10 && at[2] == 30 && c.Said("point\t1\t1\tfalse") && c.Said("spawned\t10\t20\t30"), "base: a game mode puts the player where it wants");
+    at[0] = 500;
+    dead = true;
+    Check(c.Until([&] { return !dead && at[0] == 10; }), "base: with the automatic spawn, who dies comes back at the point");
+    c.link.log.clear();
+    Check(c.Run("own", "exports.spawnmanager:setAutoSpawnCallback(function() print('my turn') exports.spawnmanager:spawnPlayer({ x = 7.0, y = 8.0, z = 9.0 }) end)"), "base: with a callback");
+    dead = true;
+    Check(c.Until([&] { return !dead && at[0] == 7; }) && c.Said("my turn"), "base: the mode decides each time");
+    c.link.log.clear();
+    Check(c.Run("force", "exports.spawnmanager:loadSpawns('{\"spawns\":[{\"x\":1,\"y\":1,\"z\":1}]}') exports.spawnmanager:removeSpawnPoint(1) exports.spawnmanager:forceRespawn() print('left', #exports.spawnmanager:getSpawnPoints())") && c.Said("left\t1")
+          && c.Until([&] { return c.Said("my turn"); }), "base: the points of a file, and starting again");
+
+    const auto place = [](mp::Writer& w, int player, double x, int bucket) { w.Array(5).Int(player).Number(x).Number(0).Number(0).Int(bucket); };
+    const auto places = [&](int bucketOfFar) { mp::Writer w; w.Array(1).Array(3); place(w, 3, 0, 0); place(w, 4, 5, 0); place(w, 5, 900, bucketOfFar); c.Event("scarlett:playerblips", w.Take()); c.Step(3); };
+    Check(c.Run("playerblips", code(L"playerblips")), "base: playerblips starts");
+    places(0);
+    Check(marks.size() == 1 && blips == 1, "base: a mark for who is far away, and none for who is here, that has one already");
+    places(0);
+    Check(marks.size() == 1 && blips == 1, "base: the same mark moves");
+    places(2);
+    Check(marks.empty(), "base: another world is not seen");
+    places(0);
+    c.Stop("playerblips");
+    Check(c.Until([&] { return !c.world.IsRunning("playerblips"); }) && marks.empty(), "base: and takes its marks with it");
+
+    { Message m; m.kind = MessageKind::Convar; m.name = "voice_range"; m.text = "18"; c.Send(m); }
+    Check(c.Run("voice", code(L"voice")) && c.Until([&] { return c.link.voice == 18; }), "base: the range of server.cfg");
+    c.link.log.clear();
+    Check(c.Run("chat", code(L"chat")) && c.Sent(MessageKind::ClientEvent, "chat:init"), "base: chat asks for the orders");
+    c.Event("chatMessage", mp::Writer().Array(3).Text("Ana").Array(3).Int(255).Int(0).Int(0).Text("old way").Take());
+    Check(c.Until([&] { return c.Said("chat Ana: old way"); }) && c.Run("ex", "exports.chat:addMessage({ args = { 'Bea', 'by export' } })") && c.Until([&] { return c.Said("chat Bea: by export"); }), "base: the message of the old resources, and the export");
+    Check(std::none_of(c.link.log.begin(), c.link.log.end(), [](const std::string& l) { return l[0] == '2'; }), "base: no errors");
+}
+
 /// The client side of scarlett-demo, which lives in ScarlettServer. Without that repository there is nothing to check.
 static void Demo() {
     wchar_t path[MAX_PATH]{};
     if (!GetEnvironmentVariableW(L"SCARLETT_DEMO", path, MAX_PATH)) { std::printf("--   demo: ScarlettServer is not beside this repository, not checked\n"); return; }
-    std::string code;
-    HANDLE f = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
-    char part[4096];
-    for (DWORD n = 0; f != INVALID_HANDLE_VALUE && ReadFile(f, part, sizeof(part), &n, nullptr) && n > 0;) code.append(part, n);
-    if (f != INVALID_HANDLE_VALUE) CloseHandle(f);
+    const std::string code = FileText(path);
 
     Client c(L"demo");
     c.Join();
@@ -851,7 +976,7 @@ int main() {
     std::string why;
     Check(g_engine.Load(exe, why), "engine: version 2 " + why);
     Wire();
-    if (g_engine.Ready()) { Packages(); Talk(); Limits(); Natives(); Dialects(); Demo(); Pages(); Keys(); }
+    if (g_engine.Ready()) { Packages(); Talk(); Limits(); Natives(); Dialects(); Hud(); Base(); Demo(); Pages(); Keys(); }
     std::printf("%s (%d failed)\n", g_failed ? "FAILED" : "ALL OK", g_failed);
     return g_failed ? 1 : 0;
 }

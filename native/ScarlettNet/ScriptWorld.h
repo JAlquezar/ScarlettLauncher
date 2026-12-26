@@ -28,7 +28,20 @@ struct GameLink {
     virtual void Log(int level, const std::string& who, const std::string& text) = 0;
     /// A line in the chat of this player only.
     virtual void Chat(const std::string& text) = 0;
+    virtual void ClearChat() {}
+    /// Whether that player is heard now. Without a name, the one of this computer.
+    virtual bool Talking(const std::string&) { return false; }
+    /// How far the others are heard. Zero: what the server says.
+    virtual void VoiceRange(double) {}
+    /// "/disconnect", from a script.
+    virtual void Leave() {}
 };
+
+/// The parts of the screen that the plugin draws and a resource can take over.
+enum HudPart : uint32_t { kHudChat = 1, kHudList = 2, kHudNames = 4, kHudBlips = 8, kHudVoice = 16, kHudAll = 31 };
+
+/// An order that the chat shows while it is written.
+struct ChatHint { std::string name, help; std::vector<std::string> words; };
 
 class World {
 public:
@@ -45,6 +58,9 @@ public:
     struct Out { bool hello = false; Bytes bytes; };
 
     static constexpr const char* kPagesConvar = "scarlett_pages";
+    static constexpr const char* kHudConvar = "scarlett_hud";
+    static constexpr const char* kChatEvent = "scarlett:chat";
+    static constexpr size_t kMaxHints = 1024;
     static constexpr size_t kMaxPageCalls = 256, kMaxPageMessage = 8u << 20;
 
     /// Without pages everything else works the same, and the functions of the pages say that there are none.
@@ -94,6 +110,10 @@ public:
         return true;
     }
 
+    bool OfferChat(const std::string& line);
+    uint32_t Hud() const { return hud_.load(std::memory_order_acquire); }
+    std::vector<ChatHint> Suggest(const std::string& line, size_t most) const;
+
     // ---- Game thread.
 
     void Step(uint64_t now) {
@@ -116,6 +136,7 @@ public:
         players_.clear();
         bags_.clear();
         convars_.clear();
+        ClearHud();
         handles_.clear();
         numbers_.clear();
         finds_.clear();
@@ -137,7 +158,7 @@ public:
     bool IsRunning(const std::string& id) { return Named(id) != nullptr; }
 
 private:
-    static constexpr uint8_t kTagCommand = 0xFF;  // never on the network
+    static constexpr uint8_t kTagCommand = 0xFF, kTagChat = 0xFE;  // never on the network
     using Key = std::pair<uint64_t, uint64_t>;
 
     struct Resource {
@@ -188,6 +209,7 @@ private:
             }
             else if (i.tag == kTagHello) OnHello(i.payload);
             else if (i.tag == kTagCommand) Typed(std::string(i.payload.begin(), i.payload.end()));
+            else if (i.tag == kTagChat) Said(std::string(i.payload.begin(), i.payload.end()));
             else if (const auto whole = parts_.Add(i.payload)) {
                 Message m;
                 if (generation_ != 0 && Decode(*whole, m)) Handle(m);
@@ -241,7 +263,10 @@ private:
             case MessageKind::Event: if (mp::IsList(m.data)) Deliver(m.name, m.data, kNetSource, true); break;
             case MessageKind::BagSet: if (mp::IsOneValue(m.data)) BagStore(m.name, m.key, m.data, true); break;
             case MessageKind::BagDrop: bags_.erase(m.name); break;
-            case MessageKind::Convar: convars_[Lower(m.name)] = m.text; break;
+            case MessageKind::Convar:
+                convars_[Lower(m.name)] = m.text;
+                if (Lower(m.name) == kHudConvar) ChooseHud();
+                break;
             case MessageKind::PlayerIn: {
                 const bool known = players_.count(m.number) != 0;
                 players_[m.number] = Player{m.key, m.name};
@@ -513,7 +538,10 @@ private:
                 const std::string name = a.Text();
                 if (name.empty() || name.size() > 64 || std::any_of(name.begin(), name.end(), [](char c) { return uint8_t(c) <= 32; })) throw mp::Error("a command is one word of up to 64 letters");
                 if (a.Truth()) Say(r, 1, "command '" + name + "': only the server can restrict a command, and here it is not registered");
-                else commands_[Lower(name)] = Command{name, r.instance};
+                else {
+                    commands_[Lower(name)] = Command{name, r.instance};
+                    if (!name.empty() && name[0] != '+' && name[0] != '-') AddHint("/" + name, "", {});
+                }
                 out.Array(0);
                 break;
             }
@@ -535,7 +563,7 @@ private:
 
     /// With net, only the resources that opened the event with RegisterNetEvent get it.
     bool Deliver(const std::string& name, const Bytes& args, int source, bool net) {
-        if (name == "chat:addMessage") ShowChat(args);
+        if (name.compare(0, 5, "chat:") == 0) ChatOrder(name, args);
         const auto it = listeners_.find(name);
         if (it == listeners_.end()) return true;
         mp::Writer w;
@@ -696,6 +724,7 @@ private:
     /// From the chat, or from ExecuteCommand: what is not from here is from the server.
     void Typed(const std::string& line) {
         if (!open_ || RunCommand(line) || KeyOrders(line)) return;
+        if (Lower(line) == "disconnect") { game_.Leave(); return; }
         Message m;
         m.kind = MessageKind::ClientCommand;
         m.text = line;
@@ -758,6 +787,14 @@ private:
     void DefineEntities();
     void DefineNatives();
     void DefinePages();
+    void DefineHud();
+    void ChooseHud();
+    void ClearHud();
+    void Said(const std::string& line);
+    void ChatOrder(const std::string& name, const Bytes& args);
+    void AddHint(const std::string& name, const std::string& help, std::vector<std::string> words);
+    void ReadHint(mp::Reader& a);
+    std::vector<std::string> ReadHintWords(mp::Reader& a);
     bool PlayerAt(mp::Reader& a, uint32_t& number);
 
     static constexpr size_t kMaxHandles = 16384;
@@ -780,7 +817,11 @@ private:
     std::vector<In> inbox_;
     std::vector<Out> outbox_;
     size_t inboxBytes_ = 0;
-    std::atomic<bool> active_{false};
+    std::atomic<bool> active_{false}, serverChat_{false};
+    std::atomic<uint32_t> hud_{kHudAll};
+    mutable std::mutex hintMu_;
+    std::map<std::string, ChatHint> hints_;
+    double voiceMetres_ = 35.0;
 
     uint64_t now_ = 0;
     uint32_t generation_ = 0, self_ = 0, lastTicket_ = 0, lastInstance_ = 0;
@@ -822,3 +863,4 @@ private:
 
 #include "ScriptWorldApi.h"
 #include "ScriptWorldNui.h"
+#include "ScriptWorldHud.h"
