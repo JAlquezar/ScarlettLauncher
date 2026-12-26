@@ -104,46 +104,4 @@ public sealed class SignedJoinTests : IDisposable
     }
 
     private static string Hex(byte[] b) => Convert.ToHexString(b).ToLowerInvariant();
-
-    private sealed class FakeServer : IAsyncDisposable
-    {
-        private readonly HttpListener _listener = new();
-        private readonly Task _loop;
-
-        public FakeServer(Func<string, (int Status, string Json)> reply, List<string> posts)
-        {
-            var probe = new TcpListener(IPAddress.Loopback, 0);
-            probe.Start();
-            Address = $"127.0.0.1:{((IPEndPoint)probe.LocalEndpoint).Port}";
-            probe.Stop();
-            _listener.Prefixes.Add($"http://{Address}/");
-            _listener.Start();
-            _loop = Task.Run(async () =>
-            {
-                while (true)
-                {
-                    HttpListenerContext ctx;
-                    try { ctx = await _listener.GetContextAsync(); }
-                    catch (Exception ex) when (ex is HttpListenerException or ObjectDisposedException) { return; }
-                    if (ctx.Request.HttpMethod == "POST")
-                    {
-                        using var reader = new StreamReader(ctx.Request.InputStream);
-                        posts.Add(await reader.ReadToEndAsync());
-                    }
-                    (int status, string json) = reply(ctx.Request.Url!.AbsolutePath);
-                    ctx.Response.StatusCode = status;
-                    await ctx.Response.OutputStream.WriteAsync(Encoding.UTF8.GetBytes(json));
-                    ctx.Response.Close();
-                }
-            });
-        }
-
-        public string Address { get; }
-
-        public async ValueTask DisposeAsync()
-        {
-            _listener.Close();
-            await _loop;
-        }
-    }
 }

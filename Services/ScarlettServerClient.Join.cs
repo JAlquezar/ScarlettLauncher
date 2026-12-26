@@ -3,6 +3,7 @@ using System.Net.Http;
 using System.Net.Http.Json;
 using System.Text;
 using System.Text.Json;
+using ScarlettLauncher.Services.Joining;
 using ScarlettLauncher.Services.Security;
 
 namespace ScarlettLauncher.Services;
@@ -20,7 +21,8 @@ public static partial class ScarlettServerClient
         string[] installedModIds,
         CancellationToken ct,
         string? rulesAcceptedVersion = null,
-        string? identityKeyPath = null)
+        string? identityKeyPath = null,
+        JoinDoor? door = null)
     {
         string baseUrl = NormalizeBaseUrl(address);
         if (string.IsNullOrEmpty(baseUrl))
@@ -53,10 +55,14 @@ public static partial class ScarlettServerClient
                 sessionPublicKeyHex = sessionHex,
                 joinChallenge = challenge,
                 identitySignatureHex = Convert.ToHexString(signature).ToLowerInvariant(),
+                canWait = door is not null,
             };
 
             using HttpResponseMessage res = await Http.PostAsJsonAsync($"{baseUrl}/api/join", payload, ct);
-            JoinServerResult? parsed = JsonSerializer.Deserialize<JoinServerResult>(await res.Content.ReadAsStringAsync(ct), JsonOptions);
+            string text = await res.Content.ReadAsStringAsync(ct);
+            JoinServerResult? parsed = JsonSerializer.Deserialize<JoinServerResult>(text, JsonOptions);
+            if (parsed is { Ok: false, Code: "waiting" } && door is not null)
+                parsed = await WaitAtTheDoorAsync(baseUrl, text, door);
             if (parsed is null)
                 return JoinFailure(null, $"HTTP {(int)res.StatusCode}");
             return parsed.Ok
@@ -67,6 +73,37 @@ public static partial class ScarlettServerClient
         catch (Exception ex)
         {
             return JoinFailure(null, I18n.F("str.online.join_unreachable_fmt", ex.Message));
+        }
+    }
+
+    /// <summary>Until the server decides, or the player leaves. The time of the connection does not count: a queue may be long.</summary>
+    private static async Task<JoinServerResult?> WaitAtTheDoorAsync(string baseUrl, string first, JoinDoor door)
+    {
+        string text = first;
+        int misses = 0;
+        while (true)
+        {
+            JoinServerResult? now = JsonSerializer.Deserialize<JoinServerResult>(text, JsonOptions);
+            if (now is not { Ok: false, Code: "waiting" } || JsonSerializer.Deserialize<JoinWait>(text, JsonOptions) is not { Ticket.Length: > 0 } wait) return now;
+            door.Show(wait with { Message = wait.Message ?? "", Card = wait.Card ?? "" });
+            (int Card, System.Text.Json.Nodes.JsonObject Data)? answer = null;
+            while (true)
+            {
+                answer ??= door.TakeAnswer();
+                var ask = new { ticket = wait.Ticket, seen = wait.Version, cardId = answer?.Card ?? 0, answer = answer?.Data, giveUp = door.GaveUp };
+                try
+                {
+                    using HttpResponseMessage res = await Http.PostAsJsonAsync($"{baseUrl}/api/join/wait", ask, CancellationToken.None);
+                    text = await res.Content.ReadAsStringAsync(CancellationToken.None);
+                    misses = 0;
+                    break;
+                }
+                catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException && ++misses < 5 && !door.GaveUp)
+                {
+                    await Task.Delay(1000);  // a hiccup of the network does not lose the place
+                }
+            }
+            if (door.GaveUp) return JoinFailure("gave_up", I18n.T("str.online.connect_cancelled"));
         }
     }
 

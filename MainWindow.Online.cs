@@ -204,7 +204,7 @@ public partial class MainWindow
 
             // Reading the rules or writing the password does not use up the time of the connection.
             using var joinCts = new CancellationTokenSource(TimeSpan.FromSeconds(8));
-            JoinServerResult res = await ScarlettServerClient.JoinServerAsync(address, _config.Profile, password, InstalledModTokens(), joinCts.Token);
+            JoinServerResult res = await JoinWithDoorAsync(address, info?.Name ?? endpoint?.Name ?? address, password, joinCts.Token);
             if (!res.Ok && res.RulesRequired && !string.IsNullOrWhiteSpace(res.RulesVersion))
             {
                 string? promptRules = string.IsNullOrWhiteSpace(res.RulesText) ? rules : res.RulesText;
@@ -213,7 +213,7 @@ public partial class MainWindow
                 {
                     using var rulesCts = new CancellationTokenSource(TimeSpan.FromSeconds(8));
                     await ScarlettServerClient.AcceptRulesAsync(address, _config.Profile.PlayerId, res.RulesVersion, rulesCts.Token);
-                    res = await ScarlettServerClient.JoinServerAsync(address, _config.Profile, password, InstalledModTokens(), rulesCts.Token, res.RulesVersion);
+                    res = await JoinWithDoorAsync(address, info?.Name ?? endpoint?.Name ?? address, password, rulesCts.Token, res.RulesVersion);
                 }
                 else
                 {
@@ -221,6 +221,7 @@ public partial class MainWindow
                     return;
                 }
             }
+            if (res.Code == "gave_up") { SetStatus(res.Message); return; }
             if (!res.Ok)
             {
                 if (res.MissingMods is { Length: > 0 })
