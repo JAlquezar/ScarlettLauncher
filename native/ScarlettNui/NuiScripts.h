@@ -13,6 +13,7 @@ iframe{position:absolute;left:0;top:0;width:100%;height:100%;border:0;background
 <body><script nonce="scarlett">
 'use strict';
 const pages = new Map();
+let typing = '';
 const tell = (t, id, ok) => chrome.webview.postMessage({ t, id, ok });
 const drop = id => { const p = pages.get(id); if (p) { pages.delete(id); p.frame.remove(); } };
 const orders = {
@@ -43,6 +44,7 @@ const orders = {
   },
   layer(m) { const p = pages.get(m.id); if (p) p.frame.style.zIndex = m.layer; },
   focus(m) {
+    typing = m.keyboard ? m.id : '';
     for (const [id, p] of pages) p.frame.classList.toggle('pointer', m.pointer && id === m.id);
     const p = pages.get(m.id);
     if (p && (m.keyboard || m.pointer)) p.frame.focus(); else if (document.activeElement) document.activeElement.blur();
@@ -50,6 +52,8 @@ const orders = {
   },
 };
 chrome.webview.addEventListener('message', e => { const f = orders[e.data.t]; if (f) f(e.data); });
+// A key that comes here is one that a resource should have: the next ones go to it again.
+addEventListener('keydown', () => { const p = pages.get(typing); if (p) { if (document.activeElement) document.activeElement.blur(); p.frame.focus(); } });
 tell('root', '', true);
 </script></body></html>)html";
 
