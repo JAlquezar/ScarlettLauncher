@@ -75,6 +75,7 @@ struct Body {
     bool dead = false, dressed = false;
     int dressTries = 0;
     uint32_t scenario = 0, seatedIn = 0;
+    ULONGLONG standingMs = 0;     // since when it is known in which vehicle it goes, and not in which seat
     float wayX = 0.0f, wayY = 0.0f;  // of its last order to walk
     bool faraway = false;            // it was sent farther than where its owner was going to be
     ULONGLONG gaitMs = 0, seatMs = 0, dressMs = 0;

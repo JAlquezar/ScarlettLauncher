@@ -528,6 +528,10 @@ public:
     // oldest unconfirmed message: past that point no acknowledgement could name it.
     static constexpr uint32_t kAckWindow = 32;
     static constexpr size_t kMaxInflight = 64;  // of an unbounded lane
+    // With this many on their way, or fewer, there is no jam to make room for: the first retries keep the same pace.
+    static constexpr size_t kFewInflight = 8;
+    static constexpr int kSteadyRetries = 4;
+    static constexpr int kLaterToRetry = 3;  // later messages confirmed that make a missing one lost, and not only out of order
 
     explicit ReliableLane(uint8_t laneId = 0, bool bounded = false) : bounded_(bounded), laneId_(laneId) {}
 
@@ -539,7 +543,7 @@ public:
 
     void Enqueue(uint8_t tag, std::vector<uint8_t> payload) {
         std::lock_guard<std::mutex> lk(mu_);
-        pending_.push_back(OutItem{nextSeq_++, tag, std::move(payload), 0, 0, 0});
+        pending_.push_back(OutItem{nextSeq_++, tag, std::move(payload), 0, 0, 0, 0});
     }
 
     std::vector<Tlv> PollOutgoing(ULONGLONG nowMs, int maxFrames = 12) {
@@ -550,7 +554,8 @@ public:
             if (int(out.size()) >= maxFrames) break;
             if (nowMs >= kv.second.nextRetryMs) {
                 kv.second.retries++;
-                kv.second.nextRetryMs = nowMs + (std::min)(1500ULL, rto * static_cast<uint64_t>((std::min)(4, kv.second.retries + 1)));
+                kv.second.lastSentMs = nowMs;
+                kv.second.nextRetryMs = nowMs + WaitAfterUnlocked(kv.second.retries, rto);
                 out.push_back(Wrap(kv.second));
             }
         }
@@ -559,7 +564,7 @@ public:
                          : inflight_.size() < kMaxInflight)) {
             OutItem item = std::move(pending_.front());
             pending_.pop_front();
-            item.sentAtMs = nowMs;
+            item.sentAtMs = item.lastSentMs = nowMs;
             item.nextRetryMs = nowMs + rto;
             uint32_t s = item.seq;
             out.push_back(Wrap(item));
@@ -587,6 +592,15 @@ public:
                 }
             }
             ++it;
+        }
+        // The other side already has later ones: what is missing goes again with the next packet, once per trip.
+        for (auto& kv : inflight_) {
+            if (kv.first >= ackSeq) break;
+            const uint32_t behind = ackSeq - kv.first;
+            uint32_t later = behind < 32 ? ackBits & ((1u << behind) - 1) : ackBits;
+            int count = 0;
+            for (; later != 0; later &= later - 1) ++count;
+            if (count >= kLaterToRetry && double(nowMs) - double(kv.second.lastSentMs) >= srtt_) kv.second.nextRetryMs = (std::min)(kv.second.nextRetryMs, nowMs);
         }
     }
 
@@ -640,7 +654,7 @@ public:
 
 private:
     bool bounded_ = false;
-    struct OutItem { uint32_t seq; uint8_t tag; std::vector<uint8_t> payload; ULONGLONG sentAtMs; ULONGLONG nextRetryMs; int retries; };
+    struct OutItem { uint32_t seq; uint8_t tag; std::vector<uint8_t> payload; ULONGLONG sentAtMs; ULONGLONG lastSentMs; ULONGLONG nextRetryMs; int retries; };
 
     std::vector<Tlv> FinishAckUnlocked(Tlv& outAck, std::vector<Tlv> delivered) const {
         outAck.tag = uint8_t(Tag::ReliableAck);
@@ -673,6 +687,11 @@ private:
             uint32_t d = highestRecv_ - seq;
             if (d < 32) recvBits_ |= (1u << d);
         }
+    }
+
+    uint64_t WaitAfterUnlocked(int retries, uint64_t rto) const {
+        const int steady = inflight_.size() <= kFewInflight ? kSteadyRetries : 1;
+        return (std::min)(uint64_t(1500), rto * static_cast<uint64_t>((std::min)(4, (std::max)(1, retries - steady + 1))));
     }
 
     uint64_t ComputeRtoUnlocked() const {

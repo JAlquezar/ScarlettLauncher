@@ -115,9 +115,9 @@ struct Game {
         w.U32(id); w.U8(1); w.U8(0); w.U8(0); w.U8(0);
         Tell(Msg::Despawn, w);
     }
-    void Car(uint32_t id, double x, double y, Kind kind = Kind::Vehicle, uint32_t driver = 0) {
+    void Car(uint32_t id, double x, double y, Kind kind = Kind::Vehicle, uint32_t driver = 0, Origin origin = Origin::Player) {
         detail::Writer w;
-        w.U32(id); w.I32(0); w.U8(1); w.U8(static_cast<uint8_t>(kind)); w.U8(2); w.U8(0);
+        w.U32(id); w.I32(0); w.U8(1); w.U8(static_cast<uint8_t>(kind)); w.U8(static_cast<uint8_t>(origin)); w.U8(0);
         w.U64(kind == Kind::Vehicle ? kCar : abi::kFakePeds[0]);
         w.Peer("other");
         w.U32(1);
@@ -689,6 +689,65 @@ static void TestInheritedOnFootAfterACar() {
     Check(ped.IsValid() && g->world.Count("TaskWanderStandard", ped.lo) == 1, "whoever got out of a car and is given to this player walks on");
 }
 
+/// The message that says who sits where was lost. The poses still say in which vehicle it goes.
+static void TestDriverWhoseSeatWasLost() {
+    auto g = std::make_unique<Game>();
+    const uint32_t one = kId + 1, two = kId + 2;
+    uint32_t sequence = 0;
+    const auto rides = [&](uint32_t ped, uint32_t car) {
+        Snapshot s;
+        s.netId = ped; s.epoch = 1; s.sequence = ++sequence; s.pose.x = 20; s.health = 200; s.linked = car;
+        s.sentMs = static_cast<uint16_t>(g->now);
+        g->sync.OnMessage(static_cast<uint8_t>(Msg::Snapshot), Encode(s));
+    };
+    const auto seat = [&](uint32_t ped) {  // -1 is the driver, and -9 on foot
+        for (int i = -1; i < 3; ++i) if (abi::GetPedInVehicleSeat(g->Base(), g->Copy(kId), i) == g->Copy(ped)) return i;
+        return -9;
+    };
+    g->Rules(3);
+    g->Car(kId, 20, 0, Kind::Vehicle, 0, Origin::Ambient);
+    g->Car(one, 20, 0, Kind::Ped);
+    g->Step(2.0);
+    Check(g->Copy(kId).IsValid() && g->Copy(one).IsValid() && seat(one) == -9, "seat: whoever is beside a car is not put inside");
+    rides(one, kId);
+    g->Step(0.3);
+    const int soon = seat(one);
+    g->Step(0.8);
+    Check(soon == -9 && seat(one) == -1, "seat: without the list of seats, whoever goes alone in a car of the traffic drives it");
+
+    Snapshot list;
+    Seat behind;
+    behind.netId = one;
+    behind.seat = 2;
+    list.netId = kId; list.epoch = 1; list.sequence = ++sequence; list.pose.x = 20; list.health = 1000; list.hasSeats = true; list.seats = {behind};
+    list.sentMs = static_cast<uint16_t>(g->now);
+    g->sync.OnMessage(static_cast<uint8_t>(Msg::Snapshot), Encode(list));
+    g->Step(1.5);
+    Check(seat(one) == 1, "seat: the list corrects it when it arrives");
+
+    list.sequence = ++sequence;
+    list.seats.clear();
+    rides(one, 0);
+    g->sync.OnMessage(static_cast<uint8_t>(Msg::Snapshot), Encode(list));
+    g->Step(1.0);
+    Check(seat(one) == -9, "seat: and whoever gets out is on foot");
+
+    g->Car(two, 20, 0, Kind::Ped);
+    g->Step(1.0);
+    rides(one, kId);
+    rides(two, kId);
+    g->Step(2.0);
+    Check(seat(one) == -9 && seat(two) == -9, "seat: of two, nobody guesses who drives");
+
+    const uint32_t owned = kId + 3, guest = kId + 4;
+    g->Car(owned, 30, 0);
+    g->Car(guest, 30, 0, Kind::Ped);
+    g->Step(1.0);
+    rides(guest, owned);
+    g->Step(2.0);
+    Check(abi::IsVehicleSeatFree(g->Base(), g->Copy(owned), -1), "seat: nor in the car of a player, that has its own driver");
+}
+
 /// The game was loading for a long time, with the session open.
 static void TestLongLoad() {
     auto g = std::make_unique<Game>();
@@ -727,6 +786,7 @@ int main() {
     TestGettingIntoRefusedTraffic();
     TestGettingIntoOneThatLeaves();
     TestInheritedOnFootAfterACar();
+    TestDriverWhoseSeatWasLost();
     TestLongLoad();
     std::printf(g_failed == 0 ? "selfcheck_world: OK\n" : "selfcheck_world: %d FAILED\n", g_failed);
     return g_failed == 0 ? 0 : 1;

@@ -1061,6 +1061,33 @@ private:
         WalkCopy(f.base, b, c, p, f.ped, f.now);
     }
 
+    /// The poses of a pedestrian say all the time in which vehicle it goes. In which seat, only now and then, and that may get lost.
+    /// Of the traffic, whoever goes alone drives: better at the wheel than standing on the roof. The list of seats corrects it.
+    void SeatLoneDrivers(const Frame& f, std::set<uint32_t>& seated) {
+        std::map<uint32_t, std::vector<uint32_t>> alone;
+        for (const auto& kv : rules_.Copies()) {
+            const Registry::Copy& c = kv.second;
+            if (c.kind != Kind::Ped || rules_.Mine(c)) continue;
+            const Registry::Copy* car = c.linked != 0 ? rules_.Find(c.linked) : nullptr;
+            if (car != nullptr && car->kind == Kind::Vehicle && !rules_.Mine(*car) && car->seats.empty() && car->origin == Origin::Ambient) alone[c.linked].push_back(kv.first);
+            else if (const auto b = bodies_.find(kv.first); b != bodies_.end()) b->second.standingMs = 0;
+        }
+        for (const auto& kv : alone) {
+            const auto vb = bodies_.find(kv.first), pb = bodies_.find(kv.second.front());
+            if (kv.second.size() != 1 || vb == bodies_.end() || pb == bodies_.end() || !vb->second.handle.IsValid() || !pb->second.handle.IsValid()) continue;
+            Body& p = pb->second;
+            if (p.standingMs == 0) p.standingMs = f.now;
+            const bool drives = abi::GetPedInVehicleSeat(f.base, vb->second.handle, -1) == p.handle;
+            if (!drives && (f.now - p.standingMs < kSeatNewsMs || f.now < p.seatMs || !abi::IsVehicleSeatFree(f.base, vb->second.handle, -1))) continue;
+            seated.insert(pb->first);
+            if (!drives) {
+                p.seatMs = f.now + 1000ULL;
+                abi::SetPedIntoVehicle(f.base, p.handle, vb->second.handle, -1);
+            }
+            p.seatedIn = kv.first;
+        }
+    }
+
     void SeatPeds(const Frame& f) {
         std::set<uint32_t> seated;
         rides_.clear();
@@ -1085,6 +1112,7 @@ private:
                 p.seatedIn = kv.first;
             }
         }
+        SeatLoneDrivers(f, seated);
         for (auto& kv : bodies_) {
             Body& b = kv.second;
             if (b.seatedIn == 0 || seated.count(kv.first) != 0) continue;
@@ -1512,6 +1540,7 @@ private:
     std::map<Key, uint32_t> byHandle_;
     std::map<uint32_t, NativeHandle> asked_;
     std::map<uint32_t, uint32_t> rides_;  // pedestrian copy -> vehicle copy
+    static constexpr ULONGLONG kSeatNewsMs = 500;  // what the list of seats may take to arrive
     std::map<Key, Wait> waitUntil_;
     std::map<Key, int> refusedTimes_;  // how often there was no room for one of the traffic
     std::map<Key, ULONGLONG> toClear_;

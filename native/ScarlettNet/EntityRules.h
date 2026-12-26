@@ -273,9 +273,11 @@ public:
 
     // A stop is told at the usual pace a few times: without it the others would see the car go past for a second.
     static constexpr int kStopPoses = 3;
-    static constexpr int kNewsTimes = 3;  // poses may get lost and the next regular details are two seconds away
+    // Who sits where and what is broken, told again and again: a message may get lost, and three in a row too. Without it a driver
+    // stands on its car until the next regular details. The first ones follow each other closely.
+    static constexpr int kNewsTimes = 6, kCloseNews = 3;
     static constexpr uint64_t kPlayerPoseMs = 50, kAmbientPoseMs = 100, kParkedPoseMs = 1000;
-    static constexpr uint64_t kDetailsMs = 2000, kChangedDetailsMs = 200, kConfirmMs = 5000;
+    static constexpr uint64_t kDetailsMs = 2000, kChangedDetailsMs = 200, kLaterNewsMs = 500, kConfirmMs = 5000;
 
     explicit Registry(uint32_t firstRequest = 1) : nextRequest_(firstRequest) {}
 
@@ -425,7 +427,8 @@ private:
     void SendPoseIfDue(Copy& c, uint64_t nowMs) {
         const uint64_t sinceDetails = nowMs - c.lastDetailsMs;
         if (c.detailsChanged) { c.newsLeft = kNewsTimes; c.detailsChanged = false; }
-        const bool news = c.newsLeft > 0 && (c.lastDetailsMs == 0 || sinceDetails >= kChangedDetailsMs);
+        const uint64_t pace = c.newsLeft >= kNewsTimes - kCloseNews + 1 ? kChangedDetailsMs : kLaterNewsMs;
+        const bool news = c.newsLeft > 0 && (c.lastDetailsMs == 0 || sinceDetails >= pace);
         if (!news && !PoseDue(c, nowMs)) return;
         c.lastSentMs = nowMs;
         c.restSent = c.pose.Moving() ? 0 : c.restSent + 1;

@@ -371,6 +371,37 @@ static void TestLocalUse() {
     Check(r.OwnsCellAt(-1000, -2100) && !r.OwnsCellAt(-1000, 2100) && !r.OwnsCellAt(0, 0) && r.ShareAmbient(), "traffic: cells of the map");
 }
 
+/// Who sits in a car is not confirmed by anybody. Six in a row lost, with 19 of each 100 lost on the way, is one of each twenty thousand.
+static void TestNews() {
+    Registry r;
+    r.SetSelf("me");
+    std::vector<Registry::Out> out;
+    Give(r, Msg::Rules, Hexed("0100a0000100000000"), 1000);
+    SpawnReq q;
+    q.model = 5;
+    const uint32_t req = r.RequestSpawn(q);
+    r.Step(1000, out);
+    detail::Writer w;
+    w.U32(req); w.U32(0xE0000001u); w.U32(1); w.U8(0); w.U8(1); w.U8(2); w.U8(0);
+    Give(r, Msg::SpawnPermit, w.b, 1000);
+    r.Step(1000, out);  // the first details, still without a driver
+    Seat driver;
+    driver.netId = 0xE0000002u;
+    Registry::Copy& car = *r.Find(0xE0000001u);
+    car.seats = {driver};
+    car.detailsChanged = true;
+    std::vector<uint64_t> told;
+    for (uint64_t now = 1010; now < 6500; now += 10) {
+        out.clear();
+        r.Step(now, out);
+        for (const auto& o : out) {
+            Snapshot s;
+            if (o.tag == static_cast<uint8_t>(Msg::Snapshot) && Decode(o.payload.data(), o.payload.size(), s) && s.hasSeats && s.seats.size() == 1) told.push_back(now - 1000);
+        }
+    }
+    Check(told == std::vector<uint64_t>{200, 400, 600, 1100, 1600, 2100, 4100}, "news: who drives a car is told six times in two seconds, and then as always");
+}
+
 static void TestRevive() {
     ReviveWindow w;
     w.See(200, 1000);
@@ -417,6 +448,7 @@ int main() {
     TestPlayback(0.15, 120, 80, 0.40, "playback: 15% loss and 80 ms of jitter");
     TestMotionRules();
     TestLocalUse();
+    TestNews();
     TestRevive();
     std::printf(g_failed == 0 ? "selfcheck_entities: OK\n" : "selfcheck_entities: %d FAILED\n", g_failed);
     return g_failed == 0 ? 0 : 1;

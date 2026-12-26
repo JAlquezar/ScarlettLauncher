@@ -12,6 +12,11 @@ Incluye ScarlettNet v2.37.0. Páginas dentro del juego y scripts de FiveM y de V
 - **`/keys` y `/bind`** enseñan y cambian las teclas de los recursos.
 - **Discord:** un servidor puede enseñar en tu perfil que juegas en él. Se apaga en el juego con `/discord off`.
 
+## Cambia
+
+- **Con mala conexión, menos retrasos largos:** un mensaje que se pierde varias veces seguidas se repite antes. Medido sin el juego, con un 10 % de pérdida: el peor retraso baja de 3,5 a 1,4 segundos.
+- **Conductores de pie sobre su coche:** con mala conexión podía faltar el dato de quién va en cada asiento. Ahora se repite más veces y, mientras no llega, quien va solo en un coche del tráfico se sienta a conducir.
+
 ## Seguridad
 
 - Cada página solo ve los archivos de su recurso. No puede abrir otra dirección, descargar archivos ni leer lo de otro recurso.

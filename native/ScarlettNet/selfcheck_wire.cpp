@@ -34,6 +34,36 @@ static bool LaneSurvivesLoss() {
     return next == 400;
 }
 
+/// The same rules as in Snet2ReliableWindowTests.cs of the server: when a message that nobody confirms goes again.
+static bool LaneTriesAgainInTime() {
+    const auto first = [](const Tlv& f) { return f.payload[1] == 1; };
+    const auto retries = [&](int messages) {
+        ReliableLane lane(0);
+        lane.SetBounded(true);
+        for (int i = 0; i < messages; ++i) lane.Enqueue(1, {1});
+        std::vector<ULONGLONG> at;
+        for (ULONGLONG now = 1000; now <= 6000; now += 5) for (const Tlv& f : lane.PollOutgoing(now, 40)) if (first(f)) at.push_back(now - 1000);
+        return at;
+    };
+    const std::vector<ULONGLONG> few = retries(1), many = retries(32);  // 360 ms: what is waited before knowing the other side
+    if (few.size() < 7 || many.size() < 4) return false;
+    for (int i = 0; i < 5; ++i) if (few[i] != 360ULL * i) return false;
+    if (few[6] - few[5] <= 360 || many[3] - many[2] <= many[2] - many[1]) return false;
+
+    ReliableLane sender(0), receiver(0);
+    for (uint8_t i = 0; i < 4; ++i) sender.Enqueue(1, {i});
+    const std::vector<Tlv> sent = sender.PollOutgoing(1000);
+    if (sent.size() != 4) return false;
+    Tlv ack{};
+    for (size_t i = 1; i < 4; ++i) {
+        if (!receiver.OnIncomingFrame(sent[i].payload.data(), sent[i].payload.size(), ack).empty()) return false;
+        sender.OnIncomingAck(ack.payload.data(), ack.payload.size(), 1121);
+        if (sender.PollOutgoing(1121).size() != (i == 3 ? 1u : 0u)) return false;  // two may be only out of order
+    }
+    sender.OnIncomingAck(ack.payload.data(), ack.payload.size(), 1126);
+    return sender.PollOutgoing(1126).empty() && receiver.OnIncomingFrame(sent[0].payload.data(), sent[0].payload.size(), ack).size() == 4;
+}
+
 /// The same bytes as in LiveWireTests.cs of the server.
 static bool AppearanceVector() {
     namespace wire = scarlett::net::wire;
@@ -65,7 +95,7 @@ int main() {
     std::printf("%s wire: %s\n", wire ? "OK  " : "FAIL", wire ? "shared vectors" : detail.c_str());
     const bool crypto = scarlett::net::crypto::SelfCheckSnet2Crypto(detail);
     std::printf("%s crypto: %s\n", crypto ? "OK  " : "FAIL", crypto ? "published vectors, AES-256-GCM included" : detail.c_str());
-    const bool lane = LaneSurvivesLoss();
+    const bool lane = LaneSurvivesLoss() && LaneTriesAgainInTime();
     std::printf("%s lane: 400 messages in order with 40%% loss both ways\n", lane ? "OK  " : "FAIL");
     const bool look = AppearanceVector();
     std::printf("%s appearance: with and without what the character wears\n", look ? "OK  " : "FAIL");
