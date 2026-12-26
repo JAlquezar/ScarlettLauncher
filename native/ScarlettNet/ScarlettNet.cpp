@@ -1869,7 +1869,7 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
     }
 
     g_gameplayReady.store(true);
-    g_nametagOverlay.SetGameplayReady(true);
+    g_nametagOverlay.SetGameplayReady(!g_pages.Covers());
 
     if (g_cleanupPeersRequested.exchange(false)) CleanUpSession(base);
 
@@ -3500,12 +3500,13 @@ void DrainUdpInbox(SOCKET sock, const std::wstring& modDir, const std::string& r
                 LogLine(modDir, "SNET2 encrypted AEAD session established (Ed25519+X25519+ChaCha20-Poly1305)");
                 g_entitySync.OnNewSession();
                 g_live.OnNewSession();
+                g_pages.NewSession(relayAddress);
                 g_scripts.OnNewSession(relayAddress);
             }
             for (auto& em : res.entityMessages) {
                 g_entitySync.OnMessage(em.tag, std::move(em.payload));
             }
-            for (auto& sm : res.scriptMessages) g_scripts.OnMessage(sm.tag, std::move(sm.payload));
+            for (auto& sm : res.scriptMessages) if (sm.tag == scarlett::script::kTagLoadScreen) g_pages.OnLoadScreen(sm.payload); else g_scripts.OnMessage(sm.tag, std::move(sm.payload));
             for (auto& lm : res.liveMessages) g_live.OnMessage(lm.tag, std::move(lm.payload));
             for (const auto& mv : res.movements) {
                 if (mv.playerId.empty() || mv.playerId == selfId) continue;
@@ -3804,6 +3805,7 @@ void LeaveServer(SOCKET udpSock) {
     }
     g_inGameBrowser.TriggerDisconnectToBrowser();
     g_snet2.Reset();
+    g_pages.NewSession("");
     g_scripts.OnSessionEnd();
     g_sessionActive.store(false);
     g_cleanupPeersRequested.store(true);
@@ -4153,6 +4155,18 @@ DWORD WINAPI UdpSyncThread(LPVOID) {
     return 0;
 }
 
+/// A file of a resource, asked by its digest to the server of this session. Whoever asks checks what arrives.
+static bool FetchBlob(const std::string& sha, uint64_t maxBytes, std::vector<uint8_t>& out) {
+    std::string server;
+    {
+        std::lock_guard<std::mutex> lk(g_udpCfgMutex);
+        server = g_udpCfg.serverUrl;
+    }
+    if (server.empty()) return false;
+    if (server.back() == '/') server.pop_back();
+    return HttpDownload(server + "/api/resources/blob/" + sha, maxBytes, out);
+}
+
 DWORD WINAPI WorkerThread(LPVOID) {
     std::wstring modDir = ResolveModsDirectory();
     { std::lock_guard<std::mutex> lock(g_logMutex); g_logFile.Close(); }
@@ -4201,6 +4215,8 @@ DWORD WINAPI WorkerThread(LPVOID) {
             if (PollFirstXInput(st)) out = {st.Gamepad.wButtons, st.Gamepad.bLeftTrigger > 60, st.Gamepad.bRightTrigger > 60};
             return out;
         };
+        plugin.world = [] { return g_gameplayReady.load(); };
+        plugin.fetch = FetchBlob;
         plugin.window = GetEnvironmentVariableW(L"SCARLETT_PAGES_WINDOW", windowEnv, 8) > 0 && windowEnv[0] == L'1';
         g_pages.Start(modDir, std::move(plugin));
     }
@@ -4210,16 +4226,7 @@ DWORD WINAPI WorkerThread(LPVOID) {
     {
         std::string why;
         LogLine(modDir, g_scriptEngine.Load(modDir, why) ? "script engine ready: it runs when the server turns client scripts on" : "script engine: " + why);
-        g_scripts.Open(modDir, [](const std::string& sha, uint64_t maxBytes, std::vector<uint8_t>& out) {
-            std::string server;
-            {
-                std::lock_guard<std::mutex> lk(g_udpCfgMutex);
-                server = g_udpCfg.serverUrl;
-            }
-            if (server.empty()) return false;
-            if (server.back() == '/') server.pop_back();
-            return HttpDownload(server + "/api/resources/blob/" + sha, maxBytes, out);
-        });
+        g_scripts.Open(modDir, FetchBlob);
     }
     {
         std::string selfCheckDetail;
@@ -4773,6 +4780,7 @@ DWORD WINAPI WorkerThread(LPVOID) {
             g_voiceEngine.Configure(false, true, "V", "B", 100, 35.0, "");
             g_voiceEngine.SetServerMuted(false);
             if (g_sessionActive.exchange(false)) {
+                g_pages.NewSession("");
                 g_scripts.OnSessionEnd();
                 g_cleanupPeersRequested.store(true);
             }

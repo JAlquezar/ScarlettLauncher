@@ -40,6 +40,13 @@ struct PageLink {
     /// The server asked for the pages in a window, never inside the frame of the game.
     virtual void PagesInWindow(bool) {}
 
+    /// The loading screen of the server. How many of its resources already run here, in each change.
+    virtual void LoadingState(bool, int, int) {}
+    virtual bool LoadingShown() { return false; }
+    virtual bool SayToLoading(const std::string&) { return false; }
+    /// Of one resource, or of any with "". An automatic one ends when the scripts say it; a manual one, only when its own function is called.
+    virtual void EndLoading(const std::string&, bool /*unlessManual*/) {}
+
     /// Whether a key is down now, and whether the keys are for the game: it is in front, and neither a page nor the chat has them.
     virtual bool KeyDown(int code) = 0;
     virtual bool KeysForGame() = 0;

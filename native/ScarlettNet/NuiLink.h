@@ -141,8 +141,8 @@ private:
     std::thread reader_, writer_;
 };
 
-/// What a page asked its resource.
-struct PageFiles { std::string resource, page; int layer = 0; std::shared_ptr<const script::Package> package; };
+/// One page: its name (the resource, or its loading screen), where it begins and the files that it may read.
+struct PageFiles { std::string resource, page; int layer = 0; std::shared_ptr<const script::Package> package; std::string data; std::vector<std::string> early = {}; };
 
 /// The pages as the game sees them. It remembers what is open, to open it again in another process.
 /// One thread calls Step and Resize and does the slow work. The rest may be called from anywhere: they only leave messages.
@@ -150,6 +150,7 @@ class Pages final : public PictureSource {
 public:
     static constexpr int kLives = 4;                    // starts within the time below; afterwards, no pages until the next session
     static constexpr uint64_t kLivesMs = 10 * 60000, kRestartMs = 1500, kReadyMs = 30000, kIdleMs = 60000;
+    static constexpr size_t kMaxEarly = 1000;
 
     struct Listener {
         virtual ~Listener() = default;
@@ -174,13 +175,15 @@ public:
     /// What a page keeps belongs to one server. The name is only a digest.
     void Session(const std::string& server) {
         const std::string digest = script::HexOf(Bytes(server.begin(), server.end())).substr(0, 24);
+        const std::wstring profile = L"s" + std::wstring(digest.begin(), digest.end());
         std::lock_guard<std::mutex> lock(mu_);
+        starts_.clear();
+        failed_ = false;
+        if (profile == profile_) return;  // the same server: whoever opened a page closes it
         open_.clear();
         count_ = 0;
         focus_ = {};
-        profile_ = L"s" + std::wstring(digest.begin(), digest.end());
-        starts_.clear();
-        failed_ = false;
+        profile_ = profile;
         drop_ = true;
     }
     void Open(PageFiles page) {
@@ -205,7 +208,11 @@ public:
     size_t Count() const { std::lock_guard<std::mutex> lock(mu_); return open_.size(); }
 
     /// Before the page is ready its messages wait: they arrive in order and none is lost.
-    void Say(const std::string& resource, const std::string& json) { mp::Writer w; w.Array(2).Text(resource).Text(json); Post(ToPages::Say, w); }
+    void Say(const std::string& resource, const std::string& json) {
+        std::lock_guard<std::mutex> lock(mu_);
+        if (process_ && !drop_) { SendSay(resource, json); return; }
+        for (PageFiles& p : open_) if (p.resource == resource && p.early.size() < kMaxEarly) p.early.push_back(json);  // its process starts later
+    }
     void Answer(int64_t number, int status, const std::string& headers, const std::string& body) { mp::Writer w; w.Array(4).Int(number).Int(status).Text(headers).Text(body); Post(ToPages::Answer, w); }
     void Layer(const std::string& resource, int layer) {
         std::lock_guard<std::mutex> lock(mu_);
@@ -319,7 +326,10 @@ private:
         SendSize();
         SendShown();
         SendLinks();
-        for (const PageFiles& page : open_) SendOpen(page);
+        for (PageFiles& page : open_) {
+            SendOpen(page);
+            for (const std::string& json : std::exchange(page.early, {})) SendSay(page.resource, json);
+        }
         SendFocus();
     }
 
@@ -351,10 +361,12 @@ private:
 
     void SendOpen(const PageFiles& p) {
         mp::Writer w;
-        w.Array(4).Text(p.resource).Text(p.page).Int(p.layer).Array(p.package->files.size());
+        w.Array(5).Text(p.resource).Text(p.page).Int(p.layer).Array(p.package->files.size());
         for (const script::PackageFile& f : p.package->files) w.Array(4).Text(f.path).Text(f.sha).Int(int64_t(f.bytes)).Bool(f.script);
+        w.Text(p.data);
         Send(ToPages::Open, w);
     }
+    void SendSay(const std::string& resource, const std::string& json) { mp::Writer w; w.Array(2).Text(resource).Text(json); Send(ToPages::Say, w); }
     void SendShown() { mp::Writer w; w.Array(1).Bool(shown_); Send(ToPages::Shown, w); }
     void SendLinks() { mp::Writer w; w.Array(1).Bool(links_); Send(ToPages::Links, w); }
     void SendFocus() { mp::Writer w; w.Array(3).Text(focus_.resource).Bool(focus_.keyboard).Bool(focus_.pointer); Send(ToPages::Focus, w); }

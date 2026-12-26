@@ -324,6 +324,70 @@ int main() {
         Check(!desk.Any() && !frame.PagesInFrame(100), "desk: when it stops, the control is of the game");
     }
 
+    // The loading screen: announced by the network, before the game runs a single script.
+    clear();
+    {
+        std::map<std::string, script::Bytes> blobs;
+        const auto offer = [&](const std::string& text) { const script::Bytes b(text.begin(), text.end()); const std::string name = script::HexOf(b); blobs[name] = b; return name; };
+        const std::string load = R"(<body style="margin:0;background:#00ffff"><script>
+            const say = s => fetch('https://carz/' + encodeURIComponent(s), { method: 'POST', body: '' });
+            addEventListener('message', e => say(e.data.eventName + ' ' + (e.data.loadFraction || e.data.hostname || e.data.message)));
+            addEventListener('keydown', e => say('key ' + e.key));</script></body>)";
+        const std::string list = "scarlett-package 1\nid carz\nversion 1\nfile " + offer(load) + " " + std::to_string(load.size()) + " load.html\nmeta loadscreen load.html\n";
+        const auto digest = offer(list);
+        script::LoadScreen screen;
+        screen.resource = "carz";
+        for (size_t i = 0; i < digest.size(); i += 2) screen.digest.push_back(uint8_t(std::stoul(digest.substr(i, 2), nullptr, 16)));
+        screen.facts = R"({"server":{"hostname":"Casa"},"handover":{}})";
+        std::atomic<bool> world{false};
+        nui::Desk::Plugin loads = plugin;
+        loads.world = [&] { return world.load(); };
+        loads.fetch = [&](const std::string& s, uint64_t max, script::Bytes& out) { const auto it = blobs.find(s); if (it == blobs.end() || it->second.size() > max) return false; out = it->second; return true; };
+        const auto announce = [&](nui::Desk& d) { for (const script::Bytes& part : script::Split(script::EncodeLoadScreen(screen))) d.OnLoadScreen(part); };
+        std::vector<std::string> told;
+        nui::Desk desk(frame);
+        desk.Start(g_folder, loads);
+        const auto Told = [&](const std::string& what) { for (auto& c : desk.TakeCalls()) told.push_back(c.name); return std::find(told.begin(), told.end(), what) != told.end(); };
+        desk.NewSession("server-1");
+        announce(desk);
+        Check(desk.LoadingShown() && Until([&] { return game.pixel == 0x00FFFF && desk.Covers(); }, 40000), "loading: it is seen without the scripts of the game");
+        Check(Until([&] { return Told("vimpServer Casa"); }) && Until([&] { return Told("loadProgress 0.1"); }), "loading: its page knows the server and how far it is");
+        const int keys = game.keys;
+        game.Press('Q');
+        Check(Until([&] { return Told("key q"); }) && Until([&] { return game.keys == keys + 1; }), "loading: until the world is there, the game also hears the keyboard");
+        desk.PageSession("server-1");  // the scripts say later which server they are of
+        desk.LoadingState(true, 0, 2);
+        Check(desk.Covers() && Until([&] { return Told("onLogLine 0 / 2"); }), "loading: the resources that run are told");
+        world = true;
+        Sleep(200);
+        const int still = game.keys, clicks = game.clicks;
+        game.Press('Q');
+        game.Click(130, 110);
+        Sleep(200);
+        Check(game.keys == still && game.clicks == clicks && desk.Any(), "loading: with the world behind it, the player does not play blind");
+        desk.LoadingState(true, 2, 2);
+        Check(Until([&] { return !desk.LoadingShown() && game.pixel == 0x00FF00 && !desk.Any(); }, 5000), "loading: everything is ready, and it goes away by itself");
+        announce(desk);
+        Sleep(300);
+        Check(!desk.LoadingShown(), "loading: a connection that was cut and comes back does not cover the game");
+
+        desk.NewSession("server-2");
+        screen.manual = true;
+        announce(desk);
+        Check(Until([&] { return desk.Covers() && desk.Any(); }, 40000), "loading: another server");
+        desk.EndLoading("", true);
+        desk.EndLoading("other", false);
+        Check(desk.LoadingShown(), "loading: a manual one waits for its resource");
+        game.Press(VK_ESCAPE, true);
+        Check(Until([&] { return !desk.LoadingShown() && !desk.Any(); }, 2000) && Until([&] { return game.pixel == 0x00FF00; }, 3000), "loading: the key of emergency closes it");
+        desk.NewSession("server-3");
+        announce(desk);
+        Check(Until([&] { return desk.Covers(); }, 40000), "loading: and another");
+        desk.NewSession("");
+        Check(!desk.LoadingShown() && Until([&] { return game.pixel == 0x00FF00 && !desk.Any(); }, 3000), "loading: leaving the server closes it");
+        desk.Stop();
+    }
+
     // Two starts of the game that ended badly while the frame was on trial.
     clear();
     Put(trial, "test 2");

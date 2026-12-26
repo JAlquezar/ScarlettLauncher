@@ -31,12 +31,16 @@ constexpr uint32_t kProtocol = 1;
 constexpr uint32_t kMaxFrame = 32u << 20;
 constexpr int kMaxSide = 7680;
 
+/// A page is named as its resource. The loading screen of a resource is another page of the same origin, with this behind.
+constexpr const char* kLoadingMark = "#loading";
+inline std::string ResourceOf(const std::string& page) { return page.substr(0, page.find('#')); }
+
 /// Each one is a MessagePack list, in the order that its line says.
 enum class ToPages : uint8_t {
     Size = 1,  // width, height, handle of the shared memory, handle of the event that says "new picture"
-    Open,      // resource, page, layer, [[path, sha, bytes]...]
-    Close,     // resource
-    Say,       // resource, JSON
+    Open,      // page name, page, layer, [[path, sha, bytes, script]...], JSON that the page finds at its beginning or ""
+    Close,     // page name
+    Say,       // page name, JSON
     Focus,     // resource or "", keyboard, pointer
     Key,       // message of Windows, wParam, lParam, modifiers
     Mouse,     // message of Windows, buttons, data, x, y

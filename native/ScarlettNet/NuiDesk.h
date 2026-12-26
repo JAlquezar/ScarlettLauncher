@@ -6,6 +6,7 @@
 #include "D3D12Overlay.h"
 #include "NuiInput.h"
 #include "NuiLink.h"
+#include "NuiLoading.h"
 #include "NuiWindow.h"
 
 #include <cstdio>
@@ -19,6 +20,7 @@ public:
     static constexpr const wchar_t* kProgram = L"ScarlettNui.exe";
     static constexpr const wchar_t* kTrial = L"scarlett_frame.trial";
     static constexpr int kTrials = 2;             // falls with the frame before staying in the window
+    static constexpr uint64_t kBlindMs = 300000;  // without seeing a single frame of the game: there is no way in
     static constexpr uint64_t kProvenMs = 15000;  // drawing for this long without a fall: the way in is good
 
     /// What it needs from the rest of the plugin.
@@ -28,10 +30,12 @@ public:
         std::function<bool()> busy;       // the chat, or a menu of ours, has the keys
         std::function<PadState()> pad;
         std::function<bool()> front;      // whether the game is in front of the other programs; without it, Windows says it
+        std::function<bool()> world;      // whether the player can already see the world
+        script::PackageStore::Fetch fetch;
         bool window = false;              // never inside the frame
     };
 
-    explicit Desk(d3d12::D3D12OverlayHost& frame) : frame_(frame), input_(pages_) {}
+    explicit Desk(d3d12::D3D12OverlayHost& frame) : frame_(frame), input_(pages_), loading_(pages_) {}
     ~Desk() override { if (thread_.joinable()) thread_.detach(); }  // when the process ends, its threads are already gone
 
     void Start(const std::wstring& directory, Plugin plugin) {
@@ -39,6 +43,7 @@ public:
         directory_ = directory;
         plugin_ = std::move(plugin);
         pages_.Configure(directory + L"\\" + kProgram, directory + L"\\script_cache", directory + L"\\nui_data");
+        loading_.Open(directory + L"\\script_cache", plugin_.fetch);
         wake_ = CreateEventW(nullptr, FALSE, FALSE, nullptr);
         thread_ = std::thread([this] { Work(); });
     }
@@ -46,6 +51,7 @@ public:
         stop_ = true;
         if (wake_) SetEvent(wake_);
         if (thread_.joinable()) thread_.join();
+        loading_.Stop();
         frame_.SetPages(nullptr);
         if (wake_) { CloseHandle(wake_); wake_ = nullptr; }
     }
@@ -55,6 +61,18 @@ public:
 
     bool Any() const { return input_.Any(); }
     DWORD ProcessId() const { return pages_.Pid(); }
+
+    // ---- The thread of the network.
+
+    /// Another session, or none with "": nothing of the previous one is seen any more, although the game runs no scripts yet.
+    void NewSession(const std::string& server) {
+        loading_.Session(server);
+        pages_.Session(server);
+    }
+    void OnLoadScreen(const Bytes& part) { if (loading_.Hear(part) && wake_) SetEvent(wake_); }
+
+    /// The loading screen is over everything: our own menus and names are not drawn over it.
+    bool Covers() const { return loading_.Covers(); }
 
     // ---- For the scripts, in the thread of the game.
 
@@ -70,7 +88,11 @@ public:
     void SayToPage(const std::string& resource, const std::string& json) override { pages_.Say(resource, json); }
     void AnswerPage(int64_t number, int status, const std::string& headers, const std::string& body) override { pages_.Answer(number, status, headers, body); }
     void PageLayer(const std::string& resource, int layer) override { pages_.Layer(resource, layer); }
-    void PageSession(const std::string& server) override { pages_.Session(server); }
+    void PageSession(const std::string& server) override { pages_.Session(server); loading_.ScriptsKnow(); }
+    void LoadingState(bool on, int started, int total) override { loading_.Scripts(on, started, total); }
+    bool LoadingShown() override { return loading_.Shown(); }
+    bool SayToLoading(const std::string& json) override { return loading_.Say(json); }
+    void EndLoading(const std::string& resource, bool unlessManual) override { loading_.End(resource, unlessManual); }
     void PagesInWindow(bool window) override { onlyWindow_ = window; }
     void HoldInput(const Hold& hold) override {
         std::lock_guard<std::mutex> lock(mu_);
@@ -113,11 +135,12 @@ private:
         applied_ = {};
         pages_.SetFocus("", false, false);
         released_ = true;
+        if (loading_.Covers()) { loading_.End(); Log("the player closed the loading screen"); }
     }
     /// A page that cannot be seen does not hold anything: neither while it starts, nor if its process ends.
     void Apply() {
         Collect();
-        const Hold now = pages_.Drawn() ? wanted_ : Hold{};
+        const Hold now = !pages_.Drawn() ? Hold{} : loading_.Covers() ? loading_.Holds() : wanted_;
         if (now == applied_) return;
         applied_ = now;
         input_.Set(now);
@@ -147,6 +170,7 @@ private:
             const bool seen = game && IsWindowVisible(game) && !IsIconic(game) && GetClientRect(game, &r) && r.right > 0 && r.bottom > 0;
             if (seen) pages_.Resize(r.right, r.bottom);
             pages_.Show(seen);
+            loading_.Step(now, plugin_.world && plugin_.world(), [this](int level, const std::string& r, const std::string& text) { OnPageLog(level, r, text); });
             const bool was = pages_.Drawn();
             if (!warned) pages_.Step(now, *this);
             {
@@ -204,11 +228,15 @@ private:
             if (!in) DeleteFileW(TrialPath().c_str());
             return;
         }
-        if (way_ != Way::Trying || now - since_ < kProvenMs) return;
+        if (way_ != Way::Trying) return;
+        if (frame_.FramesSeen() == 0 && now - since_ < kBlindMs) return;  // the game did not draw anything yet
+        if (provenFrom_ == 0) provenFrom_ = now;
+        if (now - provenFrom_ < kProvenMs) return;
         const bool drawn = frame_.FramesWithPages() > 60;
         way_ = drawn ? Way::Good : Way::Window;
         DeleteFileW(TrialPath().c_str());
         Log(drawn ? "inside the frame, " + std::to_string(frame_.FramesWithPages()) + " frames so far" : "they did not get into the frame in 15 seconds (" + std::to_string(frame_.FramesSeen()) + " frames seen): they go in a window");
+        provenFrom_ = 0;
     }
 
     // ---- What the pages say.
@@ -217,6 +245,7 @@ private:
         std::lock_guard<std::mutex> lock(callsMu_);
         if (calls_.size() < 1024) calls_.push_back(std::move(call)); else pages_.Answer(call.number, 503, "", "");
     }
+    void OnPageLoaded(const std::string& page) override { loading_.Loaded(page); }
     void OnPageLog(int level, const std::string& resource, const std::string& text) override {
         const uint64_t second = GetTickCount64() / 1000;
         if (second != logSecond_) { logSecond_ = second; logLines_ = 0; }
@@ -227,6 +256,7 @@ private:
     d3d12::D3D12OverlayHost& frame_;
     Pages pages_;
     Input input_;
+    Loading loading_;
     Plugin plugin_;
     std::wstring directory_;
     std::thread thread_;
@@ -239,7 +269,7 @@ private:
     bool released_ = false;
     std::vector<PageCall> calls_;
     PadState pad_;
-    uint64_t padAt_ = 0, logSecond_ = 0, since_ = 0;
+    uint64_t padAt_ = 0, logSecond_ = 0, since_ = 0, provenFrom_ = 0;
     int logLines_ = 0;
     Way way_ = Way::Untried;
 };

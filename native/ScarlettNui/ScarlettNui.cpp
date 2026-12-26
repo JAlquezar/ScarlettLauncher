@@ -303,11 +303,11 @@ private:
             const std::string name = TextOf(frame.Get(), &ICoreWebView2Frame::get_Name);
             if (name.compare(0, 9, "scarlett:") != 0 || FAILED(frame.As(&frame2))) return S_OK;
             EventRegistrationToken token{};
-            frame2->add_NavigationStarting(Callback<ICoreWebView2FrameNavigationStartingEventHandler>([this, id = name.substr(9)](ICoreWebView2Frame*, ICoreWebView2NavigationStartingEventArgs* n) {
+            frame2->add_NavigationStarting(Callback<ICoreWebView2FrameNavigationStartingEventHandler>([this, id = name.substr(9, name.find('\n') == std::string::npos ? std::string::npos : name.find('\n') - 9)](ICoreWebView2Frame*, ICoreWebView2NavigationStartingEventArgs* n) {
                 const std::string url = TextOf(n, &ICoreWebView2NavigationStartingEventArgs::get_Uri);
                 if (sites_.MayGo(id, url)) return S_OK;
                 n->put_Cancel(TRUE);
-                Log(1, id, "its page tried to go to " + url.substr(0, 200) + ": a page stays in its resource");
+                Log(1, ResourceOf(id), "its page tried to go to " + url.substr(0, 200) + ": a page stays in its resource");
                 return S_OK;
             }).Get(), &token);
             return S_OK;
@@ -360,10 +360,12 @@ private:
             w.Array(2).Int(kProtocol).Text(version ? Utf8(version, int(wcslen(version))) : "");
             Send(ToGame::Ready, w);
             Receive();
-        } else if (json.find("\"t\":\"loaded\"") != std::string::npos) {
+        } else {
             const size_t at = json.find("\"id\":\"");
             if (at == std::string::npos) return;
             const std::string id = json.substr(at + 6, json.find('"', at + 6) - at - 6);
+            if (json.find("\"t\":\"bad\"") != std::string::npos) { LogOf(ResourceOf(id), 2, "a message for its page is not valid JSON"); return; }
+            if (json.find("\"t\":\"loaded\"") == std::string::npos) return;
             mp::Writer w;
             w.Array(2).Text(id).Bool(true);
             Send(ToGame::Loaded, w);
@@ -401,7 +403,7 @@ private:
             }
             case ToPages::Say: {
                 const std::string id = r.Text(), json = r.Text();
-                if (!Order("{\"t\":\"say\",\"id\":" + Quoted(id) + ",\"d\":" + json + "}")) Log(2, id, "a message for its page is not valid JSON");
+                Order("{\"t\":\"say\",\"id\":" + Quoted(id) + ",\"d\":" + Quoted(json) + "}");  // as a text: what a resource writes never becomes an order
                 break;
             }
             case ToPages::Focus: {
@@ -477,12 +479,12 @@ private:
             f.script = r.Truth();
             if (script::IsSha(f.sha) && script::IsPackagePath(f.path)) s.files[LowerOf(f.path)] = std::move(f);
         }
-        const std::string id = s.resource;
+        const std::string id = s.resource, data = r.Text();
         const int layer = s.layer;
         std::string why;
-        if (!sites_.Open(std::move(s), why)) { Log(2, id, why); return; }
+        if (!sites_.Open(std::move(s), why)) { Log(2, ResourceOf(id), why); return; }
         const Site& site = *sites_.Of(id);
-        Order("{\"t\":\"open\",\"id\":" + Quoted(id) + ",\"url\":" + Quoted(sites_.UrlOf(site)) + ",\"origin\":" + Quoted(site.outside.empty() ? OriginOf(id) : site.outside) + ",\"layer\":" + std::to_string(layer) + "}");
+        Order("{\"t\":\"open\",\"id\":" + Quoted(id) + ",\"url\":" + Quoted(sites_.UrlOf(site)) + ",\"origin\":" + Quoted(site.outside.empty() ? OriginOf(site.resource) : site.outside) + ",\"layer\":" + std::to_string(layer) + ",\"data\":" + Quoted(data) + "}");
         Visible();
     }
 
@@ -601,7 +603,7 @@ private:
 
     void Link(const std::string& resource, const std::string& url) {
         const uint64_t now = GetTickCount64();
-        if (!links_ || LowerOf(focus_) != LowerOf(resource) || !Sites::IsLink(url) || now - lastLink_ < 2000) { LogOf(resource, 1, "a link was not opened: " + url.substr(0, 200)); return; }
+        if (!links_ || LowerOf(ResourceOf(focus_)) != LowerOf(resource) || !Sites::IsLink(url) || now - lastLink_ < 2000) { LogOf(resource, 1, "a link was not opened: " + url.substr(0, 200)); return; }
         lastLink_ = now;
         Log(0, resource, "opens in the browser: " + url.substr(0, 200));
         ShellExecuteW(nullptr, L"open", Wide(url).c_str(), nullptr, nullptr, SW_SHOWNORMAL);

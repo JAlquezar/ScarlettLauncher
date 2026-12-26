@@ -4,6 +4,7 @@
 #include "../ScarlettNui/NuiKeys.h"
 #include "NuiFocus.h"
 #include "NuiLink.h"
+#include "NuiLoading.h"
 
 #include <cstdio>
 #include <functional>
@@ -125,6 +126,27 @@ void Rules() {
     const auto part = ParsePart("bytes=2-4", 10), tail = ParsePart("bytes=-3", 10), out = ParsePart("bytes=20-", 10), rest = ParsePart("bytes=4-", 10);
     Check(part && part->from == 2 && part->to == 5 && tail && tail->from == 7 && tail->to == 10 && out && !out->valid && rest && rest->to == 10 && !ParsePart("bytes=0-1,3-4", 10) && !ParsePart("lines=1-2", 10), "parts of a file");
     Check(KeyEvent(WM_KEYDOWN, 'A', 0x001E0001, kShift).find("\"code\":\"KeyA\",\"key\":\"A\"") != std::string::npos && KeyEvent(WM_KEYDOWN, VK_LEFT, 0x014B0001, 0).find("ArrowLeft") != std::string::npos && KeyEvent(WM_CHAR, 8, 0, 0).empty(), "keys");
+}
+
+void WhenTheLoadingEnds() {
+    std::printf("when the loading screen ends\n");
+    using E = LoadRules::End;
+    const auto at = [](bool world, bool scripts, int started, int total) { LoadState s; s.world = world; s.scripts = scripts; s.started = started; s.total = total; return s; };
+    LoadRules r;
+    r.Begin(false);
+    Check(r.Step(1000, at(false, true, 3, 3)) == E::No && r.Step(900000, at(false, true, 3, 3)) == E::No, "without a world there is nothing to show yet");
+    Check(r.Step(900100, at(true, true, 3, 3)) == E::No && r.Step(901200, at(true, true, 3, 3)) == E::Ready, "the world is there and the resources run");
+    r.Begin(false);
+    Check(r.Step(1000, at(true, true, 0, 0)) == E::No && r.Step(1500, at(true, true, 0, 9)) == E::No && r.Step(2600, at(true, true, 1, 9)) == E::No, "a list that was still arriving");
+    Check(r.Step(21000, at(true, true, 2, 9)) == E::No && r.Step(40000, at(true, true, 2, 9)) == E::No && r.Step(41000, at(true, true, 2, 9)) == E::Stuck, "a resource that does not advance leaves the player out for twenty seconds at most");
+    r.Begin(false);
+    Check(r.Step(1000, at(true, false, 0, 0)) == E::No && r.Step(21000, at(true, false, 0, 0)) == E::Stuck, "a server that turned the scripts off");
+    r.Begin(true);
+    Check(r.Step(1000, at(true, true, 3, 3)) == E::No && r.Step(180000, at(true, true, 3, 3)) == E::No && r.Step(181000, at(true, true, 3, 3)) == E::Stuck, "one that its resource closes, and never does");
+    double last = 0;
+    bool grows = true;
+    for (const LoadState& s : {at(false, false, 0, 0), at(false, true, 0, 4), at(false, true, 2, 4), at(false, true, 4, 4), at(true, true, 4, 4)}) { grows = grows && LoadRules::Fraction(s) > last; last = LoadRules::Fraction(s); }
+    Check(grows && last > 0.999 && last < 1.001, "the bar only advances, up to the end");
 }
 
 void WhoHasTheControl() {
@@ -291,6 +313,7 @@ void RealPages(const std::wstring& exe) {
     std::printf("  %s\n", good.c_str());
     for (const char* part : {"\"reply\":\"hello\"", "\"get\":\"plain\"", "\"xhr\":\"old\"", "\"raw\":\"418 resource PUT raw/7?q=1 as it is\"", "\"file\":{\"secret\":42}", "\"part\":\"206 \\\"se\"", "\"code\":404", "\"pic\":32", "\"width\":\"640x360 1\""})
         Check(good.find(part) != std::string::npos, std::string("the page: ") + part);
+    Check(p.Wait([&] { return p.Got("Alpha", "echo") != nullptr; }, 5000) && Body(p.Got("Alpha", "echo")).find("before it loaded") != std::string::npos, "what was said before its process started is not lost");
     pages.Say("Alpha", "{\"ask\":\"echo\",\"value\":\"\\u00f1 and more\"}");
     Check(p.Wait([&] { return Body(p.Got("Alpha", "echo")).find("\xC3\xB1 and more") != std::string::npos || p.calls.back().body.find("\xC3\xB1 and more") != std::string::npos; }), "a message arrives as it was sent");
 
@@ -337,6 +360,26 @@ void RealPages(const std::wstring& exe) {
     pages.Say("Alpha", "{\"ask\":\"color\",\"value\":\"#ff0000\"}");
     Check(p.Wait([&] { return PixelAt(pages, 50, 50) == 0xFFFF0000; }, 5000), "the other goes on");
 
+    std::printf("a loading screen, and a message that wants to be an order\n");
+    beta->files.push_back(Put("load.html", R"html(<body style="margin:0;background:#0000ff"><script>
+const first = JSON.stringify(window.nuiHandoverData || null), all = [];
+window.addEventListener('message', e => { all.push(e.data.eventName + ':' + (e.data.loadFraction || e.data.hostname || '')); if (e.data.eventName === 'last') fetch(`https://${GetParentResourceName()}/loading`, { method: 'POST', body: JSON.stringify({ first, all, name: GetParentResourceName() }) }); });
+</script></body>)html"));
+    pages.Open(PageFiles{"beta#loading", "load.html", 100000, beta, "{\"address\":\"1.2.3.4:30120\",\"facts\":{\"server\":{\"hostname\":\"Mi \\\"casa\\\"\"},\"handover\":{\"name\":\"Ana\"}}}"});
+    pages.Say("beta#loading", "{\"eventName\":\"loadProgress\",\"loadFraction\":0.5}");
+    Check(p.Wait([&] { return std::find(p.loaded.begin(), p.loaded.end(), "beta#loading") != p.loaded.end() && PixelAt(pages, 600, 300) == 0xFF0000FF; }), "it opens beside the page of its resource, over everything");
+    pages.Say("beta#loading", "{\"eventName\":\"last\"}");
+    Check(p.Wait([&] { return p.Got("beta", "loading") != nullptr; }, 5000), "it calls its resource");
+    const std::string told = Body(p.Got("beta", "loading"));
+    std::printf("  %s\n", told.c_str());
+    Check(told.find("\\\"name\\\":\\\"Ana\\\"") != std::string::npos && told.find("\\\"serverAddress\\\":\\\"1.2.3.4:30120\\\"") != std::string::npos, "what the server hands over is there from the beginning");
+    Check(told.find("vimpServer:Mi \\\"casa\\\"") != std::string::npos && told.find("loadProgress:0.5") != std::string::npos && told.find("\"name\":\"beta\"") != std::string::npos, "and its messages");
+    pages.Close("beta#loading");
+    Check(p.Wait([&] { return PixelAt(pages, 600, 300) != 0xFF0000FF; }, 5000), "it closes, and the page of its resource stays");
+    pages.Say("beta", "{},\"t\":\"close\",\"id\":\"Alpha\"");
+    pages.Say("beta", "1,\"t\":\"close\",\"id\":\"Alpha\",\"d\":1");
+    Check(p.Wait([&] { return p.Logged("beta: a message for its page is not valid JSON"); }, 5000) && PixelAt(pages, 50, 50) == 0xFFFF0000, "what a resource writes is never an order: the page of the other is still there");
+
     std::printf("another size, and a fall\n");
     pages.Resize(1280, 720);
     Check(p.Wait([&] { uint32_t w = 0; pages.Borrow([&](const PictureReader& r, uint32_t) { w = r.Head()->width; }); return w == 1280 && PixelAt(pages, 50, 50) == 0xFFFF0000; }), "the picture follows the size of the game");
@@ -376,6 +419,7 @@ int main() {
     CreateDirectoryW(g_dir.c_str(), nullptr);
     Rules();
     WhoHasTheControl();
+    WhenTheLoadingEnds();
     Pictures();
     if (GetEnvironmentVariableW(L"SCARLETT_PLUGINS", plugins, MAX_PATH) == 0) wcscpy_s(plugins, L"plugins");
     RealPages(std::wstring(plugins) + L"\\ScarlettNui.exe");

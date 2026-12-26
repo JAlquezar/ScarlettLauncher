@@ -73,6 +73,16 @@ static void Wire() {
     Check(Hex(hello) == "0101ddccbbaa0700" && DecodeHello(hello, h) && h.on && h.generation == 0xAABBCCDDu && h.player == 7, "wire: offer of the server");
     Check(!DecodeHello(Bytes(hello.begin(), hello.end() - 1), h), "wire: an offer cut short is refused");
 
+    LoadScreen screen, back;
+    screen.resource = "carz";
+    screen.manual = screen.cursor = true;
+    for (int i = 0; i < 32; ++i) screen.digest.push_back(uint8_t(i));
+    screen.facts = "{\"a\":\"\xC3\xB1\"}";
+    const Bytes wire = EncodeLoadScreen(screen);
+    Check(Hex(wire) == "0103000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f046361727a7b2261223a22c3b1227d", "wire: the loading screen, the same bytes as the server");
+    Check(DecodeLoadScreen(wire, back) && back.resource == "carz" && back.manual && back.cursor && back.digest == screen.digest && back.facts == screen.facts, "wire: the loading screen is read");
+    Check(!DecodeLoadScreen(Bytes(wire.begin(), wire.begin() + 37), back) && !DecodeLoadScreen({}, back) && IsScriptTag(kTagLoadScreen), "wire: one cut short is refused");
+
     Bytes big(2500);
     for (size_t i = 0; i < big.size(); ++i) big[i] = uint8_t(i);
     const auto parts = Split(big);
@@ -170,6 +180,11 @@ struct FakePages : PageLink {
     bool TakeReleased() override { if (std::exchange(released, false)) { hold = {}; return true; } return false; }
     std::vector<nui::PageCall> TakeCalls() override { return std::exchange(calls, {}); }
     void PageSession(const std::string& server) override { log.push_back("session " + server); }
+    bool loading = true;
+    void LoadingState(bool on, int started, int total) override { log.push_back("loading " + std::to_string(on) + " " + std::to_string(started) + "/" + std::to_string(total)); }
+    bool LoadingShown() override { return loading; }
+    bool SayToLoading(const std::string& json) override { log.push_back("tell " + json); return loading; }
+    void EndLoading(const std::string& r, bool unlessManual) override { log.push_back("end [" + r + "]" + (unlessManual ? " unless manual" : "")); }
     void PagesInWindow(bool window) override { log.push_back(window ? "window" : "frame"); }
     bool KeyDown(int code) override { return down.count(code) != 0; }
     bool KeysForGame() override { return forGame && hold.GameKeys(); }
@@ -672,6 +687,14 @@ static void Pages() {
     const int64_t old = c.pages.Call("menu", "old", R"({"n":7})");
     c.Step(3);
     Check(answer(n) == "201 POST /raw/a/b body [X-Kind: raw]" && answer(old).find("{\"got\":7}") != std::string::npos, "pages: raw callbacks and the oldest way");
+
+    Check(c.pages.Saw("loading 1 0/1") && c.pages.Saw("loading 1 1/1"), "loading: how many resources run");
+    Check(c.Run("screen", "SendLoadingScreenMessage({ eventName = 'hi', n = 1 }) SendLoadingScreenMessage('{\"raw\":2}') print('shown', VimpIsLoadingScreenShown()) ShutdownLoadingScreen() ShutdownLoadingScreenNui()"), "loading: a resource that handles it");
+    Check(c.pages.Saw("\"eventName\":\"hi\"") && c.pages.Saw("tell {\"raw\":2}") && c.Said("shown\ttrue") && c.pages.Saw("end [] unless manual") && c.pages.Count("end []") == 2, "loading: messages, and the two ways to close it");
+    Check(c.Run("tv", "local d = CreateDui('https://example.com', 512, 512) print('tv', type(d), IsDuiAvailable(d), GetDuiHandle(d) == '') SetDuiUrl(d, 'x') DestroyDui(d) print('tv goes on')") && c.Said("tv\tnumber\tfalse\ttrue") && c.Said("tv goes on") && c.Said("not available yet"), "dui: it says that there is none, and the resource goes on");
+    c.Stop("screen");
+    c.Step(3);
+    Check(c.pages.Saw("end [screen]"), "loading: it goes with its resource");
 
     // The key of emergency. A resource that insists in every frame does not get the control back.
     type("open");

@@ -189,7 +189,7 @@ inline void Network(Player& p, const Link& l, const sockaddr_in& to) {
         it = p.fromServer.erase(it);
         for (auto& rep : replies) Queue(p.toServer, l, std::move(rep));
         if (res.handshakeCompletedNow) { p.sync.OnNewSession(); p.live.OnNewSession(); p.scripts.OnNewSession("interop"); }
-        if (p.runsScripts) for (auto& m : res.scriptMessages) p.scripts.OnMessage(m.tag, std::move(m.payload));
+        if (p.runsScripts) for (auto& m : res.scriptMessages) if (m.tag != script::kTagLoadScreen) p.scripts.OnMessage(m.tag, std::move(m.payload));
         for (auto& m : res.entityMessages) p.sync.OnMessage(m.tag, std::move(m.payload));
         for (auto& m : res.liveMessages) p.live.OnMessage(m.tag, std::move(m.payload));
         for (auto& m : res.movements) if (m.playerId != p.id) p.others[m.playerId] = m;

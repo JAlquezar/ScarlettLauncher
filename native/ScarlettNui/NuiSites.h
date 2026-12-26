@@ -9,6 +9,7 @@
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
+#include "NuiProtocol.h"
 #include "../ScarlettNet/ScriptPackage.h"
 
 #include <cctype>
@@ -73,6 +74,7 @@ inline std::string OriginOf(const Url& u) { return u.scheme + "://" + u.host + (
 
 struct Site {
     std::string resource;     // as the server wrote it
+    std::string name;         // the same, or with the mark of the loading screen
     std::string page;         // the path of its page, or a whole address when the page lives in another place
     std::string outside;      // the origin of that other place, or nothing
     int layer = 0;
@@ -88,6 +90,9 @@ inline bool IsServable(const script::PackageFile& f) {
 class Sites {
 public:
     bool Open(Site s, std::string& why) {
+        s.name = s.resource;
+        s.resource = ResourceOf(s.name);
+        if (s.name != s.resource && s.name != s.resource + kLoadingMark) { why = "a page with an unknown name"; return false; }
         if (!IsResourceName(s.resource)) { why = "this name cannot have a page: letters, numbers, '-', '_', '.' and '+' only"; return false; }
         s.outside.clear();
         if (const auto u = ParseUrl(s.page)) {
@@ -100,20 +105,24 @@ public:
             const std::string file = LowerOf(s.page.substr(0, s.page.find_first_of("?#")));
             if (s.files.count(file) == 0) { why = "ui_page '" + s.page + "' is not among the files that the resource sends"; return false; }
         }
-        sites_[LowerOf(s.resource)] = std::move(s);
+        const std::string name = LowerOf(s.name);
+        sites_[name] = std::move(s);
         return true;
     }
-    void Close(const std::string& resource) { sites_.erase(LowerOf(resource)); }
+    void Close(const std::string& name) { sites_.erase(LowerOf(name)); }
     void Clear() { sites_.clear(); }
     size_t Count() const { return sites_.size(); }
 
-    const Site* Of(const std::string& resource) const { const auto it = sites_.find(LowerOf(resource)); return it == sites_.end() ? nullptr : &it->second; }
+    const Site* Of(const std::string& name) const { const auto it = sites_.find(LowerOf(name)); return it == sites_.end() ? nullptr : &it->second; }
     Site* Of(const std::string& resource) { return const_cast<Site*>(std::as_const(*this).Of(resource)); }
 
     const Site* OfHost(const std::string& host) const {
         const size_t n = std::strlen(kSitePrefix);
-        return host.compare(0, n, kSitePrefix) == 0 ? Of(host.substr(n)) : nullptr;
+        return host.compare(0, n, kSitePrefix) == 0 ? OfResource(host.substr(n)) : nullptr;
     }
+    /// Its page, or its loading screen while there is nothing else.
+    const Site* OfResource(const std::string& resource) const { const Site* s = Of(resource); return s ? s : Of(resource + kLoadingMark); }
+    static bool SameResource(const Site* a, const Site* b) { return a == b || (a && b && LowerOf(a->resource) == LowerOf(b->resource)); }
     /// Whose page an origin is. Nothing when it belongs to nobody.
     const Site* OfOrigin(const std::string& origin) const {
         const auto u = ParseUrl(origin);
@@ -131,7 +140,7 @@ public:
         const Site* s = Of(resource);
         const auto u = ParseUrl(url);
         if (!s || !u) return false;
-        if (u->scheme == "https" && u->port.empty() && OfHost(u->host) == s && u->path.compare(0, 11, "/.scarlett/") != 0) return true;
+        if (u->scheme == "https" && u->port.empty() && SameResource(OfHost(u->host), s) && u->path.compare(0, 11, "/.scarlett/") != 0) return true;
         return !s->outside.empty() && OriginOf(*u) == s->outside;
     }
 
@@ -153,9 +162,9 @@ public:
         if (u->host == kRootHost) { v.kind = u->path == "/" ? Kind::Root : Kind::Missing; return v; }
         const bool ours = u->host.compare(0, std::strlen(kSitePrefix), kSitePrefix) == 0 || u->scheme == "nui";
         if (!ours) return v;
-        const Site* site = u->scheme == "nui" ? Of(u->host) : OfHost(u->host);
+        const Site* site = u->scheme == "nui" ? OfResource(u->host) : OfHost(u->host);
         const Site* asker = origin.empty() ? nullptr : OfOrigin(origin);
-        if (!origin.empty() && asker != site) { v.kind = Kind::Refused; v.site = asker; v.why = "it belongs to another resource"; return v; }
+        if (!origin.empty() && !SameResource(asker, site)) { v.kind = Kind::Refused; v.site = asker; v.why = "it belongs to another resource"; return v; }
         if (!site) { v.kind = Kind::Missing; return v; }
         v.site = site;
         v.allow = origin;
@@ -182,7 +191,9 @@ public:
         }
         std::string path = LowerOf(u->path.substr(1));
         if (path.empty() && site->outside.empty()) path = LowerOf(site->page);
-        const auto f = script::IsPackagePath(path) ? site->files.find(path) : site->files.end();
+        auto f = script::IsPackagePath(path) ? site->files.find(path) : site->files.end();
+        if (f == site->files.end())  // its loading screen can be of the version before
+            if (const Site* first = Of(site->resource + kLoadingMark); first && script::IsPackagePath(path) && first->files.count(path)) { site = first; f = site->files.find(path); }
         if (f == site->files.end() || !IsServable(f->second)) { v.kind = Kind::Missing; return v; }
         v.kind = Kind::File;
         v.file = &f->second;

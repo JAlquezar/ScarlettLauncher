@@ -114,7 +114,10 @@ public:
         Cursor((f & 2u) != 0);
         if (m.message == WM_MOUSEWHEEL && (f & 2u) == 0) wheel_[GET_WHEEL_DELTA_WPARAM(m.wParam) > 0 ? 1 : 0].store(true, std::memory_order_relaxed);
         if (m.message >= WM_KEYFIRST && m.message <= WM_KEYLAST) OnKey(m, (f & 1u) != 0, (f & 4u) != 0);
-        else if (m.message >= WM_MOUSEFIRST && m.message <= WM_MOUSELAST && (f & 2u) != 0) OnMouse(m, (f & 4u) != 0);
+        else if (m.message >= WM_MOUSEFIRST && m.message <= WM_MOUSELAST) {
+            if ((f & 2u) != 0) OnMouse(m, (f & 4u) != 0);
+            else if ((f & 12u) == 8u) m.message = WM_NULL;
+        }
     }
 
 private:
@@ -127,7 +130,7 @@ private:
     /// Without a way to give it the keys, a page cannot take them from the game.
     void Apply(const Hold& h) {
         const Hold use = hook_ ? h : Hold{};
-        flags_.store((use.keyboard ? 1u : 0u) | (use.pointer ? 2u : 0u) | (use.keep ? 4u : 0u), std::memory_order_release);
+        flags_.store((use.keyboard ? 1u : 0u) | (use.pointer ? 2u : 0u) | (use.keep ? 4u : 0u) | (use.quiet ? 8u : 0u), std::memory_order_release);
         input::SetPageHold(!use.GameKeys(), !use.GamePointer(), use.pointer);
         if (HWND g = game_.load()) PostMessageW(g, WM_NULL, 0, 0);  // the cursor changes in the thread of the window
     }

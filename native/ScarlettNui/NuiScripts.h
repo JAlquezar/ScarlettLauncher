@@ -20,7 +20,7 @@ const orders = {
     drop(m.id);
     const frame = document.createElement('iframe');
     const page = { frame, origin: m.origin, waiting: [], ready: false };
-    frame.name = 'scarlett:' + m.id;
+    frame.name = 'scarlett:' + m.id + (m.data ? '\n' + m.data : '');
     frame.sandbox = 'allow-scripts allow-same-origin allow-forms allow-pointer-lock';
     frame.allow = 'autoplay *; clipboard-write *; fullscreen *; encrypted-media *';
     frame.style.zIndex = m.layer;
@@ -37,7 +37,9 @@ const orders = {
   say(m) {
     const p = pages.get(m.id);
     if (!p) return;
-    if (p.ready) p.frame.contentWindow.postMessage(m.d, p.origin); else if (p.waiting.length < 1000) p.waiting.push(m.d);
+    let d;
+    try { d = JSON.parse(m.d); } catch { tell('bad', m.id, false); return; }
+    if (p.ready) p.frame.contentWindow.postMessage(d, p.origin); else if (p.waiting.length < 1000) p.waiting.push(d);
   },
   layer(m) { const p = pages.get(m.id); if (p) p.frame.style.zIndex = m.layer; },
   focus(m) {
@@ -55,11 +57,18 @@ tell('root', '', true);
 inline constexpr const char* kPageScript = R"js((() => {
   'use strict';
   if (window === window.top) return;
-  const prefix = 'cfx-nui-', host = location.hostname, tag = /^scarlett:(.+)$/.exec(window.name || '');
+  const prefix = 'cfx-nui-', host = location.hostname, tag = /^scarlett:([^\n#]+)(#loading)?(?:\n([^]+))?$/.exec(window.name || '');
   let id = tag ? tag[1] : '';
   if (host.startsWith(prefix)) { if (id.toLowerCase() !== host.slice(prefix.length)) id = host.slice(prefix.length); }
   else if (!tag || window.parent !== window.top) return;
   const base = 'https://' + prefix + id.toLowerCase(), own = id.toLowerCase();
+  if (tag && tag[3] && window.parent === window.top) {  // a loading screen finds what the server says of itself
+    let told = {};
+    try { told = JSON.parse(tag[3]); } catch { /* without it */ }
+    const address = String(told.address || ''), facts = Object(told.facts);
+    window.nuiHandoverData = Object.assign({}, facts.handover, { serverAddress: address });
+    window.addEventListener('load', () => window.postMessage(Object.assign({}, facts.server, { address, type: 'vimpServer', eventName: 'vimpServer' }), location.origin));
+  }
   const realFetch = window.fetch.bind(window), RealRequest = window.Request;
   const placeOf = raw => {
     let u;

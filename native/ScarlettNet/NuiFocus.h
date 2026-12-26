@@ -13,10 +13,11 @@ namespace scarlett::nui {
 struct Hold {
     std::string resource;  // the last one that asked, which gets the keys and the clicks
     bool keyboard = false, pointer = false, keep = false;
+    bool quiet = false;    // the game does not hear the mouse, although no page asked for the pointer
     bool GameKeys() const { return !keyboard || keep; }                // the game hears the keyboard and the pad
-    bool GamePointer() const { return !pointer || keep; }              // the game hears the mouse
+    bool GamePointer() const { return keep || (!pointer && !quiet); }            // the game hears the mouse
     bool Any() const { return keyboard || pointer; }
-    bool operator==(const Hold& o) const { return resource == o.resource && keyboard == o.keyboard && pointer == o.pointer && keep == o.keep; }
+    bool operator==(const Hold& o) const { return resource == o.resource && keyboard == o.keyboard && pointer == o.pointer && keep == o.keep && quiet == o.quiet; }
 };
 
 /// Each resource asks for itself. With several at once, the last one that asked is the one that hears the player.

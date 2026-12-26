@@ -11,6 +11,7 @@
 
 #include <atomic>
 #include <set>
+#include <tuple>
 
 namespace scarlett::script {
 
@@ -103,6 +104,7 @@ public:
         Frame();
         ApplyFocus();
         CheckCuts();
+        TellLoading();
         kvp_.Step(now);
     }
 
@@ -149,7 +151,7 @@ private:
         uint64_t next = 0;
         uint64_t logSecond = 0;
         int logLines = 0;
-        bool page = false, warnedFocus = false;
+        bool page = false, warnedFocus = false, warnedDui = false;
     };
     struct KeyState { bool down = false, before = false, ours = true; };
     struct Mapping { std::string command, description; uint32_t instance = 0; int fallback = 0, code = 0; bool down = false; };
@@ -233,6 +235,7 @@ private:
             case MessageKind::ResourceStop:
                 waiting_.erase(std::remove_if(waiting_.begin(), waiting_.end(), [&](const Waiting& w) { return w.id == m.name; }), waiting_.end());
                 if (Resource* r = Find(m.name)) Remove(*r, "stopped");
+                if (pages_) pages_->EndLoading(m.name, false);
                 break;
             case MessageKind::Event: if (mp::IsList(m.data)) Deliver(m.name, m.data, kNetSource, true); break;
             case MessageKind::BagSet: if (mp::IsOneValue(m.data)) BagStore(m.name, m.key, m.data, true); break;
@@ -714,6 +717,7 @@ private:
     void OpenPage(Resource& r);
     void ClosePage(Resource& r);
     void StepPages();
+    void TellLoading();
     void ApplyFocus();
     void OnPageCall(const nui::PageCall& c);
     KeyState& Watched(int code);
@@ -793,6 +797,8 @@ private:
     nui::Focus focus_;
     nui::Hold held_;
     bool pagesWere_ = true, pagesWindow_ = false;
+    std::tuple<bool, int, int> loadingTold_{};
+    int64_t lastDui_ = 0;
     std::map<int64_t, uint32_t> pageCalls_;
     KeyChoices choices_;
     std::map<std::string, Mapping> mappings_;

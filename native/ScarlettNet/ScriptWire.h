@@ -11,12 +11,12 @@ namespace scarlett::script {
 
 using mp::Bytes;
 
-constexpr uint8_t kTagHello = 0x21, kTagPart = 0x22;
+constexpr uint8_t kTagHello = 0x21, kTagPart = 0x22, kTagLoadScreen = 0x2B;
 constexpr uint8_t kWireVersion = 1;
 constexpr size_t kPartBytes = 1000, kDigestBytes = 32;
 constexpr size_t kMaxMessageBytes = 512 << 10;
 
-inline bool IsScriptTag(uint8_t tag) { return tag == kTagHello || tag == kTagPart; }
+inline bool IsScriptTag(uint8_t tag) { return tag == kTagHello || tag == kTagPart || tag == kTagLoadScreen; }
 
 /// Offer of the server to run client scripts, and the answer of the client.
 struct Hello { bool on = false; uint32_t generation = 0; uint16_t player = 0; uint8_t version = kWireVersion; };
@@ -34,6 +34,34 @@ inline bool DecodeHello(const Bytes& b, Hello& h) {
     h.on = b[1] == 1;
     h.generation = uint32_t(b[2]) | uint32_t(b[3]) << 8 | uint32_t(b[4]) << 16 | uint32_t(b[5]) << 24;
     h.player = uint16_t(b[6] | b[7] << 8);
+    return true;
+}
+
+/// The loading screen of the server. It arrives as soon as the player connects, cut in the same parts as the messages.
+struct LoadScreen {
+    std::string resource, facts;  // facts: a JSON object with what its page may show
+    Bytes digest;                 // the package of the resource
+    bool manual = false, cursor = false;
+};
+
+inline Bytes EncodeLoadScreen(const LoadScreen& s) {
+    Bytes b{1, uint8_t((s.manual ? 1 : 0) | (s.cursor ? 2 : 0))};
+    b.insert(b.end(), s.digest.begin(), s.digest.end());
+    b.push_back(uint8_t(s.resource.size()));
+    b.insert(b.end(), s.resource.begin(), s.resource.end());
+    b.insert(b.end(), s.facts.begin(), s.facts.end());
+    return b;
+}
+
+inline bool DecodeLoadScreen(const Bytes& b, LoadScreen& s) {
+    constexpr size_t head = 3 + kDigestBytes;
+    if (b.size() < head || b[0] == 0 || b[head - 1] == 0 || b.size() < head + b[head - 1]) return false;
+    const auto name = b.begin() + head, facts = name + b[head - 1];
+    s.manual = (b[1] & 1) != 0;
+    s.cursor = (b[1] & 2) != 0;
+    s.digest.assign(b.begin() + 2, b.begin() + 2 + kDigestBytes);
+    s.resource.assign(name, facts);
+    s.facts.assign(facts, b.end());
     return true;
 }
 

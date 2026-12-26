@@ -222,7 +222,7 @@ private:
 
     /// First with another name: a file cut halfway never carries the name of a digest.
     void Keep(const std::string& sha, const Bytes& data) const {
-        const std::wstring path = PathOf(sha), part = path + L".part";
+        const std::wstring path = PathOf(sha), part = path + L".part" + std::to_wstring(GetCurrentThreadId());
         CreateDirectoryW(directory_.c_str(), nullptr);
         CreateDirectoryW(path.substr(0, path.rfind(L'\\')).c_str(), nullptr);
         HANDLE h = CreateFileW(part.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);

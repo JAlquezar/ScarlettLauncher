@@ -47,6 +47,7 @@ inline void World::StepPages() {
         pagesWere_ = allowed;
         game_.Log(0, "scripts", allowed ? "pages on" : "the server turned the pages off");
         for (const auto& r : resources_) if (allowed) OpenPage(*r); else ClosePage(*r);
+        if (!allowed) pages_->EndLoading("", false);
     }
     if (pages_->TakeReleased()) {
         const std::vector<std::string> had = focus_.TakeBack(now_);
@@ -58,6 +59,14 @@ inline void World::StepPages() {
     }
     for (const nui::PageCall& c : pages_->TakeCalls()) OnPageCall(c);
     StepKeys();
+}
+
+/// How many resources are running, for the loading screen.
+inline void World::TellLoading() {
+    const std::tuple<bool, int, int> now{open_, int(resources_.size()), int(resources_.size() + waiting_.size())};
+    if (!pages_ || now == loadingTold_) return;
+    loadingTold_ = now;
+    pages_->LoadingState(std::get<0>(now), std::get<1>(now), std::get<2>(now));
 }
 
 /// After them: what they asked for is applied once.
@@ -215,6 +224,27 @@ inline void World::DefinePages() {
             if (can) pages_->MovePointer(x, y);
             out.Array(1).Bool(can);
         });
+
+    Define("ScarlettTellLoadingScreen", [this](Resource&, mp::Reader& a, mp::Writer& out) {
+        const std::string json = a.Text();
+        if (json.size() > kMaxPageMessage) throw mp::Error("a message for the page may have up to " + std::to_string(kMaxPageMessage >> 20) + " MB");
+        out.Array(1).Bool(pages_ && pages_->SayToLoading(json));
+    });
+    Define("ShutdownLoadingScreenNui", [this](Resource&, mp::Reader&, mp::Writer& out) { if (pages_) pages_->EndLoading("", false); out.Array(0); });
+    // The one of the game itself, in FiveM. There it also ends the page, unless the manifest says that its resource does it.
+    Define("ShutdownLoadingScreen", [this](Resource&, mp::Reader&, mp::Writer& out) { if (pages_) pages_->EndLoading("", true); out.Array(0); });
+    Define("VimpIsLoadingScreenShown", [this](Resource&, mp::Reader&, mp::Writer& out) { out.Array(1).Bool(pages_ && pages_->LoadingShown()); });
+
+    // Pages painted on the objects of the world. Which texture of the game is each screen is not known in this version of it, so nothing
+    // is painted; a resource that asks first (IsDuiAvailable) knows it, and the others go on without their screen.
+    Define("CreateDui", [this](Resource& r, mp::Reader&, mp::Writer& out) {
+        if (!r.warnedDui) { r.warnedDui = true; Say(r, 1, "CreateDui: pages on the objects of the world are not available yet; the resource goes on without them"); }
+        out.Array(1).Int(++lastDui_);
+    });
+    Define("IsDuiAvailable", [](Resource&, mp::Reader&, mp::Writer& out) { out.Array(1).Bool(false); });
+    Define("GetDuiHandle", [](Resource&, mp::Reader&, mp::Writer& out) { out.Array(1).Text(""); });
+    for (const char* name : {"DestroyDui", "SetDuiUrl", "SendDuiMessage", "SendDuiMouseMove", "SendDuiMouseDown", "SendDuiMouseUp", "SendDuiMouseWheel"})
+        Define(name, [](Resource&, mp::Reader&, mp::Writer& out) { out.Array(0); });
 
     Define("RegisterKeyMapping", [this](Resource& r, mp::Reader& a, mp::Writer& out) {
         std::string command = a.Text();
