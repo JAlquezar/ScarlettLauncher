@@ -84,6 +84,26 @@ inline bool HeldByPage(int vKey, SHORT raw) {
     return false;
 }
 
+/// The functions of Windows themselves, never through imports that may have been redirected.
+struct RealUser32 {
+    decltype(&::GetRawInputData) rawData;
+    decltype(&::GetRawInputBuffer) rawBuffer;
+    decltype(&::ClipCursor) clip;
+    decltype(&::SetCursorPos) place;
+    decltype(&::ShowCursor) show;
+    decltype(&::SetCursor) set;
+};
+inline const RealUser32& Real() {
+    static const RealUser32 real = [] {
+        const HMODULE u = GetModuleHandleW(L"user32.dll");
+        const auto at = [u](const char* name) { return reinterpret_cast<void*>(GetProcAddress(u, name)); };
+        return RealUser32{reinterpret_cast<decltype(&::GetRawInputData)>(at("GetRawInputData")), reinterpret_cast<decltype(&::GetRawInputBuffer)>(at("GetRawInputBuffer")),
+                          reinterpret_cast<decltype(&::ClipCursor)>(at("ClipCursor")), reinterpret_cast<decltype(&::SetCursorPos)>(at("SetCursorPos")),
+                          reinterpret_cast<decltype(&::ShowCursor)>(at("ShowCursor")), reinterpret_cast<decltype(&::SetCursor)>(at("SetCursor"))};
+    }();
+    return real;
+}
+
 /// What the game asked of the cursor meanwhile, to give it back.
 struct CursorWishes {
     std::mutex mu;
@@ -110,12 +130,12 @@ inline void CleanRaw(RAWINPUT& r) {
     }
 }
 inline UINT WINAPI HookedGetRawInputData(HRAWINPUT h, UINT command, LPVOID data, PUINT size, UINT header) {
-    const UINT n = ::GetRawInputData(h, command, data, size, header);
+    const UINT n = Real().rawData(h, command, data, size, header);
     if (command == RID_INPUT && data && n != UINT(-1) && n >= sizeof(RAWINPUTHEADER)) CleanRaw(*static_cast<RAWINPUT*>(data));
     return n;
 }
 inline UINT WINAPI HookedGetRawInputBuffer(PRAWINPUT data, PUINT size, UINT header) {
-    const UINT n = ::GetRawInputBuffer(data, size, header);
+    const UINT n = Real().rawBuffer(data, size, header);
     if (data && n != UINT(-1)) {
         RAWINPUT* r = data;
         for (UINT i = 0; i < n; ++i) {
@@ -126,7 +146,7 @@ inline UINT WINAPI HookedGetRawInputBuffer(PRAWINPUT data, PUINT size, UINT head
     return n;
 }
 inline BOOL WINAPI HookedClipCursor(const RECT* rect) {
-    if (!g_pagePointer.load(std::memory_order_acquire)) return ::ClipCursor(rect);
+    if (!g_pagePointer.load(std::memory_order_acquire)) return Real().clip(rect);
     CursorWishes& w = Wishes();
     std::lock_guard<std::mutex> lock(w.mu);
     w.clipAsked = true;
@@ -134,14 +154,14 @@ inline BOOL WINAPI HookedClipCursor(const RECT* rect) {
     if (rect) w.clip = *rect;
     return TRUE;
 }
-inline BOOL WINAPI HookedSetCursorPos(int x, int y) { return g_pagePointer.load(std::memory_order_acquire) ? TRUE : ::SetCursorPos(x, y); }
+inline BOOL WINAPI HookedSetCursorPos(int x, int y) { return g_pagePointer.load(std::memory_order_acquire) ? TRUE : Real().place(x, y); }
 inline int WINAPI HookedShowCursor(BOOL show) {
-    if (!g_pagePointer.load(std::memory_order_acquire)) return ::ShowCursor(show);
+    if (!g_pagePointer.load(std::memory_order_acquire)) return Real().show(show);
     CursorWishes& w = Wishes();
     std::lock_guard<std::mutex> lock(w.mu);
     return w.count += show ? 1 : -1;
 }
-inline HCURSOR WINAPI HookedSetCursor(HCURSOR cursor) { return g_pagePointer.load(std::memory_order_acquire) ? ::GetCursor() : ::SetCursor(cursor); }
+inline HCURSOR WINAPI HookedSetCursor(HCURSOR cursor) { return g_pagePointer.load(std::memory_order_acquire) ? ::GetCursor() : Real().set(cursor); }
 
 inline bool IsCaptureOrGrace() {
     if (g_captureActive.load(std::memory_order_acquire)) return true;
@@ -215,15 +235,21 @@ inline bool WriteIatSlot(uintptr_t* slot, uintptr_t newVal, uintptr_t& outOld) {
     return true;
 }
 
+/// The one of Windows, found the first time. The checks put another one here.
+inline std::atomic<GetAsyncKeyStateFn> g_rawKeys{nullptr};
+
 }  // namespace detail
 
 inline SHORT RawGetAsyncKeyState(int vKey) {
-    static detail::GetAsyncKeyStateFn s_user32Fn = []() -> detail::GetAsyncKeyStateFn {
+    detail::GetAsyncKeyStateFn fn = detail::g_rawKeys.load(std::memory_order_acquire);
+    if (!fn) {
         HMODULE u32 = GetModuleHandleW(L"user32.dll");
         if (!u32) u32 = LoadLibraryW(L"user32.dll");
-        return u32 ? reinterpret_cast<detail::GetAsyncKeyStateFn>(GetProcAddress(u32, "GetAsyncKeyState")) : nullptr;
-    }();
-    return s_user32Fn ? s_user32Fn(vKey) : ::GetAsyncKeyState(vKey);
+        fn = u32 ? reinterpret_cast<detail::GetAsyncKeyStateFn>(GetProcAddress(u32, "GetAsyncKeyState")) : nullptr;
+        if (!fn) return 0;
+        detail::g_rawKeys.store(fn, std::memory_order_release);
+    }
+    return fn(vKey);
 }
 
 inline void SetCaptureActive(bool active) {
@@ -333,7 +359,7 @@ inline std::vector<std::string> Install() {
         const std::wstring path = detail::LowerPath(modules[i]);
         if (path.compare(0, folder.size(), folder) != 0 || path.compare(0, mods.size(), mods) == 0) continue;
         const std::wstring name = path.substr(folder.size());
-        if (detail::PatchModule(modules[i])) changed.emplace_back(name.begin(), name.end());
+        if (detail::PatchModule(modules[i])) { std::string plain; for (const wchar_t c : name) plain += c < 128 ? char(c) : (char)0x3F; changed.push_back(plain); }
     }
     detail::g_installed.store(true, std::memory_order_release);
     return changed;

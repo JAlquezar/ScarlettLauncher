@@ -25,7 +25,7 @@
 #include "FrameWatch.h"
 #include "LineFile.h"
 #include "NetWatch.h"
-#include "NuiHost.h"
+#include "NuiDesk.h"
 #include "PadPoll.h"
 #include "PauseMenu.h"
 #include "PedCatalog.h"
@@ -188,10 +188,11 @@ scarlett::live::LiveSync g_live{g_entitySync};
 scarlett::ui::NametagOverlay g_nametagOverlay;
 scarlett::script::Engine g_scriptEngine;
 scarlett::script::ScriptGame g_scriptGame{g_entitySync, g_remotePeers, g_nametagOverlay};
-scarlett::script::World g_scripts{g_scriptGame, g_scriptEngine};
 scarlett::d3d12::D3D12OverlayHost g_d3d12Overlay;
+// It is never destroyed: when the game closes, its threads are already gone and its locks may be taken.
+scarlett::nui::Desk& g_pages = *new scarlett::nui::Desk(g_d3d12Overlay);
+scarlett::script::World g_scripts{g_scriptGame, g_scriptEngine, &g_pages};
 scarlett::browser::InGameBrowserManager g_inGameBrowser;
-scarlett::nui::NuiHostManager g_nuiHost;
 scarlett::voice::VoiceEngine g_voiceEngine;
 scarlett::studio::CharacterStudio g_charStudio;
 scarlett::net::Snet2ClientSession g_snet2;
@@ -3080,8 +3081,7 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
         g_nametagOverlay.SetRevivePrompt("");
     }
 
-    g_nuiHost.PollEmergencyEscape();
-    g_voiceEngine.SetInputCaptured(g_nametagOverlay.IsInputCaptured() || g_nuiHost.HasFocus());
+    g_voiceEngine.SetInputCaptured(g_nametagOverlay.IsInputCaptured() || g_pages.Any());
     std::vector<std::tuple<std::string, float, float, float>> rawSpeakers;
     g_remotePeers.CollectSpeakerPositions(rawSpeakers);
     std::vector<scarlett::voice::SpeakerPos> voiceSpeakers;
@@ -4178,17 +4178,31 @@ DWORD WINAPI WorkerThread(LPVOID) {
     });
     g_voiceEngine.SetModDir(modDir);
     g_inGameBrowser.SetModDir(modDir);
-    g_nuiHost.InitializeRuntime(nullptr, modDir + L"\\nui_cache");
     g_d3d12Overlay.SetCustomRenderer([](void*, scarlett::d3d12::OverlayCanvas& c, int, int) {
         const bool hud = g_nametagOverlay.CompositeOntoRgba(c.MutableData(), c.Width(), c.Height());
         g_inGameBrowser.RenderToCanvas(c);
-        g_nuiHost.RenderFallbackToCanvas(c, GetTickCount64());
         return hud || c.IsDirty();
     }, nullptr);
     wchar_t d3dHookEnv[8] = {};
     const bool enableD3dHook = (GetEnvironmentVariableW(L"SCARLETT_D3D12_HOOK", d3dHookEnv, 8) > 0 && d3dHookEnv[0] == L'1');
     if (enableD3dHook) {
+        g_d3d12Overlay.SetCanvas(true);
         g_d3d12Overlay.Install();
+    }
+    {
+        wchar_t windowEnv[8] = {};
+        scarlett::nui::Desk::Plugin plugin;
+        plugin.version = scarlett::net::Snet2ClientSession::kClientTag;
+        plugin.log = [modDir](const std::string& line) { LogLine(modDir, line); };
+        plugin.busy = [] { return g_nametagOverlay.IsInputCaptured(); };
+        plugin.pad = [] {
+            ScarlettXInputState st{};
+            scarlett::nui::PadState out;
+            if (PollFirstXInput(st)) out = {st.Gamepad.wButtons, st.Gamepad.bLeftTrigger > 60, st.Gamepad.bRightTrigger > 60};
+            return out;
+        };
+        plugin.window = GetEnvironmentVariableW(L"SCARLETT_PAGES_WINDOW", windowEnv, 8) > 0 && windowEnv[0] == L'1';
+        g_pages.Start(modDir, std::move(plugin));
     }
     g_voiceEngine.Start();
     LogLine(modDir, std::string("ScarlettNet.asi v2.36.0 loaded (Layer 1-5 D3D12=") +
@@ -4787,8 +4801,8 @@ DWORD WINAPI WorkerThread(LPVOID) {
     }
     scarlett::input::Uninstall();
     g_voiceEngine.Stop();
+    g_pages.Stop();
     g_d3d12Overlay.Shutdown();
-    g_nuiHost.Shutdown();
     g_nametagOverlay.Stop();
     g_remotePeers.SetAmbientBridge(nullptr, nullptr);
     g_remotePeers.SetGameBackend(nullptr);
@@ -4817,6 +4831,7 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD reason, LPVOID) {
         g_worker = CreateThread(nullptr, 0, WorkerThread, nullptr, 0, nullptr);
     } else if (reason == DLL_PROCESS_DETACH) {
         g_running.store(false);
+        g_pages.OnExit();
         if (g_worker != nullptr) {
             WaitForSingleObject(g_worker, 1500);
             CloseHandle(g_worker);
@@ -4830,7 +4845,6 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD reason, LPVOID) {
         scarlett::input::Uninstall();
         g_voiceEngine.Stop();
         g_d3d12Overlay.Shutdown();
-        g_nuiHost.Shutdown();
         g_nametagOverlay.Stop();
         g_remotePeers.SetGameBackend(nullptr);
         g_backend.Shutdown();

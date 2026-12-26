@@ -304,27 +304,36 @@ public:
                         sc3Vtbl = *reinterpret_cast<void***>(sc3Temp);
                     }
 
-                    bool patchedAll =
-                        PatchVtableSlot(scVtbl, 8, reinterpret_cast<void*>(&HookPresent), reinterpret_cast<void**>(&origPresent_)) &&
-                        PatchVtableSlot(scVtbl, 10, reinterpret_cast<void*>(&HookSetFullscreenState), reinterpret_cast<void**>(&origSetFullscreen_)) &&
-                        PatchVtableSlot(scVtbl, 13, reinterpret_cast<void*>(&HookResizeBuffers), reinterpret_cast<void**>(&origResize_)) &&
-                        PatchVtableSlot(scVtbl, 22, reinterpret_cast<void*>(&HookPresent1), reinterpret_cast<void**>(&origPresent1_)) &&
-                        PatchVtableSlot(cqVtbl, 10, reinterpret_cast<void*>(&HookExecuteCommandLists), reinterpret_cast<void**>(&origExecCmdLists_));
-
-                    if (patchedAll && sc3Vtbl) {
-                        PatchVtableSlot(sc3Vtbl, 38, reinterpret_cast<void*>(&HookSetColorSpace), reinterpret_cast<void**>(&origColor_));
-                        if (PatchVtableSlot(sc3Vtbl, 39, reinterpret_cast<void*>(&HookResizeBuffers1), reinterpret_cast<void**>(&origResize1_))) {
-                            patchedSc3Vtbl_ = sc3Vtbl;
-                        }
+                    // The game may be showing a frame right now, in another thread: everything is known before the first change.
+                    origPresent_ = reinterpret_cast<decltype(origPresent_)>(scVtbl[8]);
+                    origSetFullscreen_ = reinterpret_cast<decltype(origSetFullscreen_)>(scVtbl[10]);
+                    origResize_ = reinterpret_cast<decltype(origResize_)>(scVtbl[13]);
+                    origPresent1_ = reinterpret_cast<decltype(origPresent1_)>(scVtbl[22]);
+                    origExecCmdLists_ = reinterpret_cast<decltype(origExecCmdLists_)>(cqVtbl[10]);
+                    if (sc3Vtbl) {
+                        origColor_ = reinterpret_cast<decltype(origColor_)>(sc3Vtbl[38]);
+                        origResize1_ = reinterpret_cast<decltype(origResize1_)>(sc3Vtbl[39]);
                     }
+                    queueAt_ = FindQueueIn(sc3Temp ? static_cast<void*>(sc3Temp) : static_cast<void*>(sc1), queue);
+                    patchedScVtbl_ = scVtbl;
+                    patchedSc3Vtbl_ = sc3Vtbl;
+                    patchedCqVtbl_ = cqVtbl;
+                    const bool patchedAll =
+                        PatchVtableSlot(cqVtbl, 10, reinterpret_cast<void*>(&HookExecuteCommandLists), nullptr) &&
+                        PatchVtableSlot(scVtbl, 10, reinterpret_cast<void*>(&HookSetFullscreenState), nullptr) &&
+                        PatchVtableSlot(scVtbl, 13, reinterpret_cast<void*>(&HookResizeBuffers), nullptr) &&
+                        (!sc3Vtbl || (PatchVtableSlot(sc3Vtbl, 38, reinterpret_cast<void*>(&HookSetColorSpace), nullptr) &&
+                                      PatchVtableSlot(sc3Vtbl, 39, reinterpret_cast<void*>(&HookResizeBuffers1), nullptr))) &&
+                        PatchVtableSlot(scVtbl, 22, reinterpret_cast<void*>(&HookPresent1), nullptr) &&
+                        PatchVtableSlot(scVtbl, 8, reinterpret_cast<void*>(&HookPresent), nullptr);
+
                     if (patchedAll) {
-                        queueAt_ = FindQueueIn(sc3Temp ? static_cast<void*>(sc3Temp) : static_cast<void*>(sc1), queue);
-                        patchedScVtbl_ = scVtbl;
-                        patchedCqVtbl_ = cqVtbl;
                         installed_ = true;
                         ok = true;
+                        armed_.store(true, std::memory_order_release);
                         lastStatus_ = "D3D12 dynamic COM vtable hooks installed (Present/Present1/SetFullscreen/Resize/Resize1/Exec)" + std::string(queueAt_ ? "" : ", queue by thread");
                     }
+                    else RestoreVtables();
                     if (sc3Temp) sc3Temp->Release();
                 }
             }
@@ -342,17 +351,8 @@ public:
     void Shutdown() {
         std::lock_guard<std::mutex> lock(hookMu_);
         if (installed_) {
-            void* ignored = nullptr;
-            if (patchedScVtbl_ && origPresent_) PatchVtableSlot(patchedScVtbl_, 8, reinterpret_cast<void*>(origPresent_), &ignored);
-            if (patchedScVtbl_ && origSetFullscreen_) PatchVtableSlot(patchedScVtbl_, 10, reinterpret_cast<void*>(origSetFullscreen_), &ignored);
-            if (patchedScVtbl_ && origResize_) PatchVtableSlot(patchedScVtbl_, 13, reinterpret_cast<void*>(origResize_), &ignored);
-            if (patchedScVtbl_ && origPresent1_) PatchVtableSlot(patchedScVtbl_, 22, reinterpret_cast<void*>(origPresent1_), &ignored);
-            if (patchedSc3Vtbl_ && origResize1_) PatchVtableSlot(patchedSc3Vtbl_, 39, reinterpret_cast<void*>(origResize1_), &ignored);
-            if (patchedSc3Vtbl_ && origColor_) PatchVtableSlot(patchedSc3Vtbl_, 38, reinterpret_cast<void*>(origColor_), &ignored);
-            if (patchedCqVtbl_ && origExecCmdLists_) PatchVtableSlot(patchedCqVtbl_, 10, reinterpret_cast<void*>(origExecCmdLists_), &ignored);
-            patchedScVtbl_ = nullptr;
-            patchedSc3Vtbl_ = nullptr;
-            patchedCqVtbl_ = nullptr;
+            armed_.store(false, std::memory_order_release);
+            RestoreVtables();
             installed_ = false;
         }
         ReleaseGpuResources();
@@ -423,6 +423,7 @@ private:
     std::atomic<uint64_t> framesWithPages_{0}, framesSeen_{0};
     std::atomic<DXGI_COLOR_SPACE_TYPE> color_{DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709};
     size_t queueAt_ = 0;
+    std::atomic<bool> armed_{false};
     std::string lastStatus_ = "uninitialized";
 
     // Captured live D3D12 device/queue & reusable overlay GPU state (zero retained SwapChain/BackBuffer refs)
@@ -457,6 +458,17 @@ private:
     RenderCallback customCb_ = nullptr;
     void* customUser_ = nullptr;
 
+    void RestoreVtables() noexcept {
+        PatchVtableSlot(patchedScVtbl_, 8, reinterpret_cast<void*>(origPresent_), nullptr);
+        PatchVtableSlot(patchedScVtbl_, 10, reinterpret_cast<void*>(origSetFullscreen_), nullptr);
+        PatchVtableSlot(patchedScVtbl_, 13, reinterpret_cast<void*>(origResize_), nullptr);
+        PatchVtableSlot(patchedScVtbl_, 22, reinterpret_cast<void*>(origPresent1_), nullptr);
+        PatchVtableSlot(patchedSc3Vtbl_, 38, reinterpret_cast<void*>(origColor_), nullptr);
+        PatchVtableSlot(patchedSc3Vtbl_, 39, reinterpret_cast<void*>(origResize1_), nullptr);
+        PatchVtableSlot(patchedCqVtbl_, 10, reinterpret_cast<void*>(origExecCmdLists_), nullptr);
+        patchedScVtbl_ = patchedSc3Vtbl_ = patchedCqVtbl_ = nullptr;
+    }
+
     static bool PatchVtableSlot(void** vtbl, size_t slot, void* newFn, void** outOld) noexcept {
         if (!vtbl || !newFn) return false;
         DWORD oldProt = 0;
@@ -485,7 +497,7 @@ private:
 
     static HRESULT STDMETHODCALLTYPE HookPresent(IDXGISwapChain* sc, UINT syncInterval, UINT flags) {
         bool& inPresent = InPresentFlag();
-        if (!inPresent && s_instance_ && sc && (flags & DXGI_PRESENT_TEST) == 0) {
+        if (!inPresent && s_instance_ && s_instance_->armed_.load(std::memory_order_acquire) && sc && (flags & DXGI_PRESENT_TEST) == 0) {
             inPresent = true;
             s_instance_->OnPresent(sc);
             inPresent = false;
@@ -495,7 +507,7 @@ private:
 
     static HRESULT STDMETHODCALLTYPE HookPresent1(IDXGISwapChain1* sc, UINT syncInterval, UINT flags, const DXGI_PRESENT_PARAMETERS* params) {
         bool& inPresent = InPresentFlag();
-        if (!inPresent && s_instance_ && sc && (flags & DXGI_PRESENT_TEST) == 0) {
+        if (!inPresent && s_instance_ && s_instance_->armed_.load(std::memory_order_acquire) && sc && (flags & DXGI_PRESENT_TEST) == 0) {
             inPresent = true;
             s_instance_->OnPresent(sc);
             inPresent = false;

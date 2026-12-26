@@ -10,6 +10,7 @@ inline void World::DefineAll() {
     DefineEntities();
     DefineResources();
     DefineStorage();
+    DefinePages();
 }
 
 inline void World::DefineNatives() {

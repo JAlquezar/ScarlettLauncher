@@ -1,0 +1,241 @@
+// SPDX-License-Identifier: Apache-2.0
+// The pages of the resources in the real game: their process, the way into the frame, the window for when there is no way,
+// and the keyboard and the mouse. One thread of its own does everything that could take time.
+#pragma once
+
+#include "D3D12Overlay.h"
+#include "NuiInput.h"
+#include "NuiLink.h"
+#include "NuiWindow.h"
+
+#include <cstdio>
+
+namespace scarlett::nui {
+
+struct PadState { uint32_t buttons = 0; bool left = false, right = false; };
+
+class Desk final : public script::PageLink, private Pages::Listener {
+public:
+    static constexpr const wchar_t* kProgram = L"ScarlettNui.exe";
+    static constexpr const wchar_t* kTrial = L"scarlett_frame.trial";
+    static constexpr int kTrials = 2;             // falls with the frame before staying in the window
+    static constexpr uint64_t kProvenMs = 15000;  // drawing for this long without a fall: the way in is good
+
+    /// What it needs from the rest of the plugin.
+    struct Plugin {
+        std::string version;
+        std::function<void(const std::string&)> log;
+        std::function<bool()> busy;       // the chat, or a menu of ours, has the keys
+        std::function<PadState()> pad;
+        bool window = false;              // never inside the frame
+    };
+
+    explicit Desk(d3d12::D3D12OverlayHost& frame) : frame_(frame), input_(pages_) {}
+    ~Desk() override { if (thread_.joinable()) thread_.detach(); }  // when the process ends, its threads are already gone
+
+    void Start(const std::wstring& directory, Plugin plugin) {
+        if (thread_.joinable()) return;
+        directory_ = directory;
+        plugin_ = std::move(plugin);
+        pages_.Configure(directory + L"\\" + kProgram, directory + L"\\script_cache", directory + L"\\nui_data");
+        wake_ = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+        thread_ = std::thread([this] { Work(); });
+    }
+    void Stop() {
+        stop_ = true;
+        if (wake_) SetEvent(wake_);
+        if (thread_.joinable()) thread_.join();
+        frame_.SetPages(nullptr);
+        if (wake_) { CloseHandle(wake_); wake_ = nullptr; }
+    }
+
+    /// The process ends in order, without its threads: that is not a fall. Nothing else may be touched here.
+    void OnExit() { if (way_ == Way::Trying) DeleteFileW(TrialPath().c_str()); }
+
+    bool Any() const { return input_.Any(); }
+    DWORD ProcessId() const { return pages_.Pid(); }
+
+    // ---- For the scripts, in the thread of the game.
+
+    void OpenPage(const std::string& resource, const std::string& page, std::shared_ptr<const script::Package> package) override {
+        PageFiles f;
+        f.resource = resource;
+        f.page = page;
+        f.package = std::move(package);
+        pages_.Open(std::move(f));
+        if (wake_) SetEvent(wake_);
+    }
+    void ClosePage(const std::string& resource) override { pages_.Close(resource); }
+    void SayToPage(const std::string& resource, const std::string& json) override { pages_.Say(resource, json); }
+    void AnswerPage(int64_t number, int status, const std::string& headers, const std::string& body) override { pages_.Answer(number, status, headers, body); }
+    void PageLayer(const std::string& resource, int layer) override { pages_.Layer(resource, layer); }
+    void PageSession(const std::string& server) override { pages_.Session(server); }
+    void HoldInput(const Hold& hold) override {
+        std::lock_guard<std::mutex> lock(mu_);
+        wanted_ = hold;
+        Apply();
+    }
+    bool TakeReleased() override {
+        std::lock_guard<std::mutex> lock(mu_);
+        Collect();
+        return std::exchange(released_, false);
+    }
+    std::vector<PageCall> TakeCalls() override { std::lock_guard<std::mutex> lock(callsMu_); return std::exchange(calls_, {}); }
+
+    bool KeyDown(int code) override {
+        if (code == script::kWheelUp || code == script::kWheelDown) return input_.TakeWheel(code == script::kWheelUp);
+        if (code < 256) return code > 0 && (input::RawGetAsyncKeyState(code) & 0x8000) != 0;
+        const uint64_t now = GetTickCount64();
+        if (now != padAt_ && plugin_.pad) { padAt_ = now; pad_ = plugin_.pad(); }
+        return code == script::kPadLeftTrigger ? pad_.left : code == script::kPadRightTrigger ? pad_.right : code < script::kPadLeftTrigger && (pad_.buttons >> (code - script::kPadCode) & 1u) != 0;
+    }
+    bool KeysForGame() override { return InFront() && input_.KeysReachGame() && !(plugin_.busy && plugin_.busy()); }
+    bool PointerAt(int& x, int& y) override { return input_.PointerAt(x, y); }
+    void MovePointer(double x, double y) override { input_.MovePointer(x, y); }
+
+private:
+    static bool InFront() {
+        DWORD pid = 0;
+        if (const HWND h = GetForegroundWindow()) GetWindowThreadProcessId(h, &pid);
+        return pid == GetCurrentProcessId();
+    }
+    void Log(const std::string& s) { if (plugin_.log) plugin_.log("pages: " + s); }
+
+    // ---- Who has the control. With the lock.
+
+    /// What the player took back with the emergency key is not given again by anybody here.
+    void Collect() {
+        if (!input_.TakeReleased()) return;
+        wanted_ = {};
+        applied_ = {};
+        pages_.SetFocus("", false, false);
+        released_ = true;
+    }
+    /// A page that cannot be seen does not hold anything: neither while it starts, nor if its process ends.
+    void Apply() {
+        Collect();
+        const Hold now = pages_.Drawn() ? wanted_ : Hold{};
+        if (now == applied_) return;
+        applied_ = now;
+        input_.Set(now);
+        pages_.SetFocus(now.resource, now.keyboard, now.pointer);
+    }
+
+    // ---- The thread of the pages.
+
+    void Work() {
+        PageWindow window;
+        uint64_t nextLook = 0;
+        bool warned = false;
+        while (!stop_) {
+            const bool any = pages_.Count() != 0 || pages_.Pid() != 0;
+            const HANDLE signs[2] = {wake_, pages_.Fresh()};
+            WaitForMultipleObjects(any ? 2 : 1, signs, FALSE, any ? 16 : 250);
+            if (stop_) break;
+            const uint64_t now = GetTickCount64();
+            if (any && !warned && GetFileAttributesW((directory_ + L"\\" + kProgram).c_str()) == INVALID_FILE_ATTRIBUTES) {
+                warned = true;
+                Log("ScarlettNui.exe is missing: the resources run without their pages");
+            }
+            HWND game = input_.Game();
+            if (now >= nextLook) { game = FindGameWindow(); nextLook = now + 500; if (any) input_.Attach(game); }
+            RECT r{};
+            const bool seen = game && IsWindowVisible(game) && !IsIconic(game) && GetClientRect(game, &r) && r.right > 0 && r.bottom > 0;
+            if (seen) pages_.Resize(r.right, r.bottom);
+            pages_.Show(seen);
+            const bool was = pages_.Drawn();
+            if (!warned) pages_.Step(now, *this);
+            {
+                std::lock_guard<std::mutex> lock(mu_);
+                if (was && !pages_.Drawn() && wanted_.Any()) {  // it ended with the control in its hands
+                    wanted_ = {};
+                    released_ = true;
+                }
+                Apply();
+            }
+            input_.Watch(InFront());
+            if (any && pages_.Drawn()) Frame(now);
+            if (pages_.Drawn() && seen && !frame_.PagesInFrame()) window.Draw(pages_, game); else window.Hide();
+            PageWindow::Pump();
+        }
+        window.Destroy();
+        { std::lock_guard<std::mutex> lock(mu_); wanted_ = {}; Apply(); }
+        input_.Detach();
+        pages_.Drop();
+        if (way_ == Way::Trying) DeleteFileW(TrialPath().c_str());  // the game closes: it was not a fall
+    }
+
+    // ---- The way into the frame.
+
+    enum class Way { Untried, Trying, Good, Window };
+    std::wstring TrialPath() const { return directory_ + L"\\" + kTrial; }
+
+    /// If the game fell while the way in was being tried, the next time it knows: after two falls, only the window.
+    int Falls() const {
+        FILE* f = nullptr;
+        if (_wfopen_s(&f, TrialPath().c_str(), L"rb") != 0 || !f) return 0;
+        char line[64]{};
+        const size_t n = std::fread(line, 1, sizeof(line) - 1, f);
+        std::fclose(f);
+        const std::string s(line, n);
+        const size_t space = s.find(' ');
+        return space != std::string::npos && s.substr(0, space) == plugin_.version ? std::atoi(s.c_str() + space + 1) : 0;
+    }
+    void Frame(uint64_t now) {
+        if (way_ == Way::Untried) {
+            const int falls = Falls();
+            if (plugin_.window || falls >= kTrials) {
+                way_ = Way::Window;
+                Log(falls >= kTrials ? "the game closed twice while they were drawn inside its frame: with this version they go in a window" : "in a window, as asked");
+                return;
+            }
+            FILE* f = nullptr;
+            if (_wfopen_s(&f, TrialPath().c_str(), L"wb") == 0 && f) { std::fprintf(f, "%s %d", plugin_.version.c_str(), falls + 1); std::fclose(f); }
+            frame_.SetPages(&pages_);
+            const bool in = frame_.IsInstalled() || frame_.Install();
+            Log("into the frame: " + std::string(in ? "ready, " : "no way, so in a window: ") + frame_.LastStatus());
+            way_ = in ? Way::Trying : Way::Window;
+            since_ = now;
+            if (!in) DeleteFileW(TrialPath().c_str());
+            return;
+        }
+        if (way_ != Way::Trying || now - since_ < kProvenMs) return;
+        const bool drawn = frame_.FramesWithPages() > 60;
+        way_ = drawn ? Way::Good : Way::Window;
+        DeleteFileW(TrialPath().c_str());
+        Log(drawn ? "inside the frame, " + std::to_string(frame_.FramesWithPages()) + " frames so far" : "they did not get into the frame in 15 seconds (" + std::to_string(frame_.FramesSeen()) + " frames seen): they go in a window");
+    }
+
+    // ---- What the pages say.
+
+    void OnPageCall(PageCall& call) override {
+        std::lock_guard<std::mutex> lock(callsMu_);
+        if (calls_.size() < 1024) calls_.push_back(std::move(call)); else pages_.Answer(call.number, 503, "", "");
+    }
+    void OnPageLog(int level, const std::string& resource, const std::string& text) override {
+        const uint64_t second = GetTickCount64() / 1000;
+        if (second != logSecond_) { logSecond_ = second; logLines_ = 0; }
+        if (++logLines_ > 60) return;
+        Log((resource.empty() ? "" : "[" + resource + "] ") + std::string(level == 2 ? "ERROR " : level == 1 ? "WARNING " : "") + text.substr(0, 2048));
+    }
+
+    d3d12::D3D12OverlayHost& frame_;
+    Pages pages_;
+    Input input_;
+    Plugin plugin_;
+    std::wstring directory_;
+    std::thread thread_;
+    HANDLE wake_ = nullptr;
+    std::atomic<bool> stop_{false};
+
+    std::mutex mu_, callsMu_;
+    Hold wanted_, applied_;
+    bool released_ = false;
+    std::vector<PageCall> calls_;
+    PadState pad_;
+    uint64_t padAt_ = 0, logSecond_ = 0, since_ = 0;
+    int logLines_ = 0;
+    Way way_ = Way::Untried;
+};
+
+}  // namespace scarlett::nui

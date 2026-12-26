@@ -41,29 +41,22 @@ public:
 
     /// The thread of the pages, now and then: the window may be another one after a change of mode.
     bool Attach(HWND game) {
+        std::lock_guard<std::mutex> lock(mu_);
         if (game == game_.load() && hook_) return true;
-        Detach();
+        Unhook();
         if (!game) return false;
         thread_ = GetWindowThreadProcessId(game, nullptr);
         hook_ = SetWindowsHookExW(WH_GETMESSAGE, &Input::Hook, nullptr, thread_);
         if (hook_) game_ = game;
+        if (hook_ && asked_.Any()) Apply(asked_);  // it was asked for while there was no window
         return hook_ != nullptr;
     }
-    void Detach() {
-        if (hook_) UnhookWindowsHookEx(hook_);
-        hook_ = nullptr;
-        game_ = nullptr;
-    }
+    void Detach() { std::lock_guard<std::mutex> lock(mu_); Unhook(); }
     bool Attached() const { return hook_ != nullptr; }
     HWND Game() const { return game_.load(); }
 
     /// Any thread. What the pages hold from now on.
-    void Set(const Hold& h) {
-        const Hold use = hook_ ? h : Hold{};  // without a way to give it the keys, a page cannot take them from the game
-        flags_.store((use.keyboard ? 1u : 0u) | (use.pointer ? 2u : 0u) | (use.keep ? 4u : 0u), std::memory_order_release);
-        input::SetPageHold(!use.GameKeys(), !use.GamePointer(), use.pointer);
-        if (HWND g = game_.load()) PostMessageW(g, WM_NULL, 0, 0);  // the cursor changes in the thread of the window
-    }
+    void Set(const Hold& h) { std::lock_guard<std::mutex> lock(mu_); asked_ = h; Apply(h); }
     bool Any() const { return (flags_.load(std::memory_order_acquire) & 3u) != 0; }
     bool KeysReachGame() const { const uint32_t f = flags_.load(std::memory_order_acquire); return (f & 1u) == 0 || (f & 4u) != 0; }
 
@@ -82,6 +75,9 @@ public:
         front_ = inFront;
     }
 
+    /// Whether the wheel moved since the last time that somebody asked.
+    bool TakeWheel(bool up) { return wheel_[up ? 1 : 0].exchange(false, std::memory_order_relaxed); }
+
     bool PointerAt(int& x, int& y) const {
         POINT p{};
         HWND g = game_.load();
@@ -95,18 +91,33 @@ public:
         HWND g = game_.load();
         if (!g || !GetClientRect(g, &r)) return;
         POINT p{LONG(x * r.right), LONG(y * r.bottom)};
-        if (ClientToScreen(g, &p)) SetCursorPos(p.x, p.y);
+        if (ClientToScreen(g, &p)) input::detail::Real().place(p.x, p.y);
     }
 
     /// One message of the window of the game, on its way. Public for the checks, that have a window of their own.
     void OnMessage(MSG& m) {
         const uint32_t f = flags_.load(std::memory_order_acquire);
         Cursor((f & 2u) != 0);
+        if (m.message == WM_MOUSEWHEEL && (f & 2u) == 0) wheel_[GET_WHEEL_DELTA_WPARAM(m.wParam) > 0 ? 1 : 0].store(true, std::memory_order_relaxed);
         if (m.message >= WM_KEYFIRST && m.message <= WM_KEYLAST) OnKey(m, (f & 1u) != 0, (f & 4u) != 0);
         else if (m.message >= WM_MOUSEFIRST && m.message <= WM_MOUSELAST && (f & 2u) != 0) OnMouse(m, (f & 4u) != 0);
     }
 
 private:
+    void Unhook() {
+        if (hook_) UnhookWindowsHookEx(hook_);
+        hook_ = nullptr;
+        game_ = nullptr;
+        Apply(Hold{});
+    }
+    /// Without a way to give it the keys, a page cannot take them from the game.
+    void Apply(const Hold& h) {
+        const Hold use = hook_ ? h : Hold{};
+        flags_.store((use.keyboard ? 1u : 0u) | (use.pointer ? 2u : 0u) | (use.keep ? 4u : 0u), std::memory_order_release);
+        input::SetPageHold(!use.GameKeys(), !use.GamePointer(), use.pointer);
+        if (HWND g = game_.load()) PostMessageW(g, WM_NULL, 0, 0);  // the cursor changes in the thread of the window
+    }
+
     static LRESULT CALLBACK Hook(int code, WPARAM removed, LPARAM message) {
         if (code == HC_ACTION && removed == PM_REMOVE && self_) self_->OnMessage(*reinterpret_cast<MSG*>(message));
         return CallNextHookEx(nullptr, code, removed, message);
@@ -142,7 +153,7 @@ private:
         if (wheel) ScreenToClient(game ? game : m.hwnd, &p);
         const uint32_t extra = wheel ? uint32_t(int32_t(GET_WHEEL_DELTA_WPARAM(m.wParam))) : m.message >= WM_XBUTTONDOWN && m.message <= WM_XBUTTONDBLCLK ? uint32_t(HIWORD(m.wParam)) : 0u;
         pages_.Mouse(m.message, uint32_t(LOWORD(m.wParam)), extra, p.x, p.y);
-        if (m.message == WM_MOUSEMOVE) SetCursor(LoadCursorW(nullptr, MAKEINTRESOURCEW(pages_.Pointer() ? pages_.Pointer() : 32512)));
+        if (m.message == WM_MOUSEMOVE) input::detail::Real().set(LoadCursorW(nullptr, MAKEINTRESOURCEW(pages_.Pointer() ? pages_.Pointer() : 32512)));
         if (!keep) m.message = WM_NULL;
     }
 
@@ -158,17 +169,17 @@ private:
             screen.bottom = screen.top + GetSystemMetrics(SM_CYVIRTUALSCREEN);
             w.clipped = GetClipCursor(&w.clip) && !EqualRect(&w.clip, &screen);
             w.clipAsked = false;
-            w.count = ShowCursor(TRUE) - 1;
+            w.count = input::detail::Real().show(TRUE) - 1;
             added_ = 1;
-            while (ShowCursor(TRUE) <= 0 && added_ < 64) ++added_;
+            while (input::detail::Real().show(TRUE) <= 0 && added_ < 64) ++added_;
             ++added_;
-            ClipCursor(nullptr);
-            SetCursor(LoadCursorW(nullptr, MAKEINTRESOURCEW(32512)));
+            input::detail::Real().clip(nullptr);
+            input::detail::Real().set(LoadCursorW(nullptr, MAKEINTRESOURCEW(32512)));
         } else {
             int now = 0;
-            for (; added_ > 0; --added_) now = ShowCursor(FALSE);
-            for (int i = 0; i < 64 && now != w.count; ++i) now = ShowCursor(now < w.count);  // what the game asked for meanwhile
-            if (w.clipped) ClipCursor(&w.clip);
+            for (; added_ > 0; --added_) now = input::detail::Real().show(FALSE);
+            for (int i = 0; i < 64 && now != w.count; ++i) now = input::detail::Real().show(now < w.count);  // what the game asked for meanwhile
+            if (w.clipped) input::detail::Real().clip(&w.clip);
         }
     }
 
@@ -179,12 +190,14 @@ private:
 
     static inline Input* self_ = nullptr;
     Pages& pages_;
+    std::mutex mu_;
+    Hold asked_;
     HHOOK hook_ = nullptr;
     DWORD thread_ = 0;
     std::atomic<HWND> game_{nullptr};
     std::atomic<uint32_t> flags_{0};
     std::atomic<bool> released_{false};
-    std::atomic<bool> sent_[256]{};
+    std::atomic<bool> sent_[256]{}, wheel_[2]{};
     bool watched_ = false, front_ = false, pageCursor_ = false;
     int added_ = 0;
 };

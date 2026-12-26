@@ -4,6 +4,7 @@
 #pragma once
 
 #include "ScriptEngine.h"
+#include "ScriptKeys.h"
 #include "ScriptNatives.h"
 #include "ScriptPackage.h"
 #include "ScriptStorage.h"
@@ -42,13 +43,18 @@ public:
 
     struct Out { bool hello = false; Bytes bytes; };
 
-    World(GameLink& game, Engine& engine) : game_(game), engine_(engine) { DefineAll(); }
+    static constexpr const char* kPagesConvar = "scarlett_pages";
+    static constexpr size_t kMaxPageCalls = 256, kMaxPageMessage = 8u << 20;
+
+    /// Without pages everything else works the same, and the functions of the pages say that there are none.
+    World(GameLink& game, Engine& engine, PageLink* pages = nullptr) : game_(game), engine_(engine), pages_(pages) { DefineAll(); }
     World(const World&) = delete;
     World& operator=(const World&) = delete;
 
     void Open(const std::wstring& directory, PackageStore::Fetch fetch) {
         directory_ = directory;
         store_.Open(directory + L"\\script_cache", std::move(fetch));
+        choices_.Open(directory + L"\\script_keys.txt");
     }
 
     // ---- Network thread.
@@ -93,7 +99,9 @@ public:
         now_ = now;
         Receive();
         StartReady();
+        StepPages();
         Frame();
+        ApplyFocus();
         CheckCuts();
         kvp_.Step(now);
     }
@@ -110,6 +118,9 @@ public:
         numbers_.clear();
         finds_.clear();
         calls_.clear();
+        pageCalls_.clear();
+        focus_.Clear();
+        ApplyFocus();
         generation_ = 0;
         open_ = false;
         active_.store(false, std::memory_order_release);
@@ -138,7 +149,11 @@ private:
         uint64_t next = 0;
         uint64_t logSecond = 0;
         int logLines = 0;
+        bool page = false, warnedFocus = false;
     };
+    struct KeyState { bool down = false, before = false, ours = true; };
+    struct Mapping { std::string command, description; uint32_t instance = 0; int fallback = 0, code = 0; bool down = false; };
+    struct RawKey { int code = 0; bool down = false; };
     struct Waiting { uint32_t ticket; std::string id; bool ready = false; PackageStore::Ready result; };
     struct Player { std::string id, name; };
     struct Call { uint32_t caller, target; };
@@ -161,7 +176,13 @@ private:
             flooded = std::exchange(inboxBytes_, 0) > kMaxInboxBytes;
         }
         for (In& i : in) {
-            if (i.tag == 0) { StopAll(); parts_.Reset(); kvp_.Open(directory_ + L"\\script_kvp", std::string(i.payload.begin(), i.payload.end())); }
+            if (i.tag == 0) {
+                const std::string server(i.payload.begin(), i.payload.end());
+                StopAll();
+                parts_.Reset();
+                kvp_.Open(directory_ + L"\\script_kvp", server);
+                if (pages_) pages_->PageSession(server);
+            }
             else if (i.tag == kTagHello) OnHello(i.payload);
             else if (i.tag == kTagCommand) Typed(std::string(i.payload.begin(), i.payload.end()));
             else if (const auto whole = parts_.Add(i.payload)) {
@@ -276,6 +297,7 @@ private:
         if (!r->vm->Alive()) { game_.Log(2, "script:" + w.id, why); Report(w.id, 1, why); return; }
         Resource& mine = *r;
         resources_.push_back(std::move(r));
+        OpenPage(mine);  // before its scripts: what they say to it while they load waits for it
         std::string problem;
         size_t script = 0;
         for (const PackageFile& f : mine.package->files) if (f.script) LoadInto(mine, "@" + w.id + "/" + f.path, w.result.scripts[script++], problem);
@@ -307,6 +329,8 @@ private:
         Emit("onClientResourceStop", OneText(id));
         const uint32_t instance = r.instance;
         Say(r, 0, reason);
+        ClosePage(r);
+        ForgetKeys(instance);
         const auto it = std::find_if(resources_.begin(), resources_.end(), [&](const auto& x) { return x.get() == &r; });
         const std::unique_ptr<Resource> gone = std::move(*it);
         resources_.erase(it);
@@ -659,7 +683,7 @@ private:
     }
     /// From the chat, or from ExecuteCommand: what is not from here is from the server.
     void Typed(const std::string& line) {
-        if (!open_ || RunCommand(line)) return;
+        if (!open_ || RunCommand(line) || KeyOrders(line)) return;
         Message m;
         m.kind = MessageKind::ClientCommand;
         m.text = line;
@@ -684,6 +708,19 @@ private:
         return it == handles_.end() ? abi::NativeHandle{} : it->second;
     }
 
+    // ---------------------------------------------------------------- pages and keys: ScriptWorldNui.h
+
+    bool PagesAllowed() const;
+    void OpenPage(Resource& r);
+    void ClosePage(Resource& r);
+    void StepPages();
+    void ApplyFocus();
+    void OnPageCall(const nui::PageCall& c);
+    KeyState& Watched(int code);
+    void StepKeys();
+    void ForgetKeys(uint32_t instance);
+    bool KeyOrders(const std::string& line);
+
     // ---------------------------------------------------------------- small things
 
     static Bytes OneText(const std::string& s) { mp::Writer w; w.Array(1).Text(s); return w.Take(); }
@@ -707,6 +744,7 @@ private:
     void DefineStorage();
     void DefineEntities();
     void DefineNatives();
+    void DefinePages();
     bool PlayerAt(mp::Reader& a, uint32_t& number);
 
     static constexpr size_t kMaxHandles = 16384;
@@ -719,6 +757,7 @@ public:
 private:
     GameLink& game_;
     Engine& engine_;
+    PageLink* pages_ = nullptr;
     std::wstring directory_;
     PackageStore store_;
     KvpStore kvp_;
@@ -751,6 +790,15 @@ private:
     std::map<int64_t, std::deque<std::string>> finds_;
     std::map<Key, int64_t> numbers_;
     std::map<int64_t, abi::NativeHandle> handles_;
+    nui::Focus focus_;
+    nui::Hold held_;
+    bool pagesWere_ = true;
+    std::map<int64_t, uint32_t> pageCalls_;
+    KeyChoices choices_;
+    std::map<std::string, Mapping> mappings_;
+    std::map<std::pair<uint32_t, int64_t>, RawKey> rawKeys_;
+    std::map<int, KeyState> keys_;
+    std::set<int> disabledKeys_;
     std::map<std::string, int64_t> functionIds_;
     std::vector<Function> functions_;
 };
@@ -758,3 +806,4 @@ private:
 }  // namespace scarlett::script
 
 #include "ScriptWorldApi.h"
+#include "ScriptWorldNui.h"

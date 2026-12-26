@@ -152,13 +152,48 @@ struct FakeLink : GameLink {
     bool Said(const std::string& what) const { return std::any_of(log.begin(), log.end(), [&](const std::string& s) { return s.find(what) != std::string::npos; }); }
 };
 
+/// Pages and a keyboard that nobody sees: it writes down what the scripts ask for.
+struct FakePages : PageLink {
+    std::vector<std::string> log;
+    std::vector<nui::PageCall> calls;
+    nui::Hold hold;
+    std::set<int> down;
+    bool released = false, forGame = true;
+    int64_t lastCall = 0;
+
+    void OpenPage(const std::string& r, const std::string& page, std::shared_ptr<const Package>) override { log.push_back("open " + r + " " + page); }
+    void ClosePage(const std::string& r) override { log.push_back("close " + r); }
+    void SayToPage(const std::string& r, const std::string& json) override { log.push_back("say " + r + " " + json); }
+    void AnswerPage(int64_t n, int status, const std::string& headers, const std::string& body) override { log.push_back("answer " + std::to_string(n) + " " + std::to_string(status) + " " + body + " [" + headers.substr(0, headers.find('\r')) + "]"); }
+    void PageLayer(const std::string& r, int layer) override { log.push_back("layer " + r + " " + std::to_string(layer)); }
+    void HoldInput(const nui::Hold& h) override { hold = h; }
+    bool TakeReleased() override { if (std::exchange(released, false)) { hold = {}; return true; } return false; }
+    std::vector<nui::PageCall> TakeCalls() override { return std::exchange(calls, {}); }
+    void PageSession(const std::string& server) override { log.push_back("session " + server); }
+    bool KeyDown(int code) override { return down.count(code) != 0; }
+    bool KeysForGame() override { return forGame && hold.GameKeys(); }
+    bool PointerAt(int& x, int& y) override { x = 640; y = 360; return true; }
+    void MovePointer(double x, double y) override { char t[40]; std::snprintf(t, sizeof(t), "move %.2f %.2f", x, y); log.push_back(t); }
+
+    int64_t Call(const std::string& resource, const std::string& name, const std::string& body = "") {
+        nui::PageCall c;
+        c.number = ++lastCall; c.resource = resource; c.name = name; c.method = "POST"; c.body = body;
+        c.headers = {{"Content-Type", "application/json"}};
+        calls.push_back(c);
+        return lastCall;
+    }
+    size_t Count(const std::string& what) const { return size_t(std::count_if(log.begin(), log.end(), [&](const std::string& l) { return l.find(what) != std::string::npos; })); }
+    bool Saw(const std::string& what) const { return Count(what) != 0; }
+};
+
 static Engine g_engine;
 static std::wstring g_folder;
 
 struct Client {
     Offer offer;
     FakeLink link;
-    World world{link, g_engine};
+    FakePages pages;
+    World world{link, g_engine, &pages};
     Assembler parts;
     std::vector<Message> sent;
     std::vector<Hello> hellos;
@@ -576,6 +611,164 @@ static void Demo() {
     Check(c.Until([&] { return !c.world.IsRunning("scarlett-demo"); }, 60000) && c.Said("stopped: it blocked the game"), "demo: a loop without end only stops the resource");
 }
 
+// ---------------------------------------------------------------- pages
+
+static void Pages() {
+    Client c(L"pages");
+    c.Join();
+    const std::string html = "file " + c.offer.Put(B("<p>hi</p>")) + " 9 html/index.html\n";
+    Check(c.pages.Saw("session server-1") && c.Run("menu", R"(
+        SendNUIMessage({ early = true })
+        RegisterNUICallback('close', function(data, cb) SetNuiFocus(false, false) print('closed', data.why) cb('ok') end)
+        RegisterNUICallback('later', function(data, cb) Wait(100) cb({ list = { 1, 2 }, name = data.name }) end)
+        RegisterNUICallback('breaks', function() error('bad button') end)
+        RegisterNUICallback('nothing', function(data, cb) cb() cb('twice') end)
+        RegisterRawNuiCallback('raw', function(req, cb) req.setDataHandler(function(body) cb({ status = 201, body = req.method .. ' ' .. req.path .. ' ' .. body, headers = { ['X-Kind'] = 'raw' } }) end) end)
+        RegisterNuiCallbackType('old')
+        AddEventHandler('__cfx_nui:old', function(data, cb) cb({ got = data.n }) end)
+        AddEventHandler('scarlett:focusTaken', function(name) print('taken from', name) end)
+        RegisterCommand('open', function() SetNuiFocus(true, true) SendNUIMessage({ type = 'open' }) end)
+        RegisterCommand('keep', function() SetNuiFocusKeepInput(true) print('focus', IsNuiFocused(), IsNuiFocusKeepingInput(), GetNuiCursorPosition()) end)
+        RegisterCommand('move', function() print('moved', SetCursorLocation(0.5, 0.25)) end)
+        RegisterCommand('front', function() SetNuiZindex(5) end)
+        RegisterCommand('again', function() CreateThread(function() while true do SetNuiFocus(true, true) Wait(0) end end) end)
+    )", html + "meta ui_page html/index.html\n"), "pages: a resource with a page starts");
+    const auto type = [&](const std::string& line) { c.world.OfferCommand("/" + line); c.Step(2); };
+    const auto answer = [&](int64_t n) { for (const std::string& l : c.pages.log) if (l.compare(0, 7 + std::to_string(n).size() + 1, "answer " + std::to_string(n) + " ") == 0) return l.substr(8 + std::to_string(n).size()); return std::string(); };
+    const auto line = [&](const std::string& what) { return std::find(c.pages.log.begin(), c.pages.log.end(), what); };
+    Check(line("open menu html/index.html") < line("say menu {\"early\":true}") && c.pages.Saw("say menu {\"early\":true}"), "pages: it opens before the scripts load, and what they say first is not lost");
+    type("open");
+    Check(c.pages.hold.keyboard && c.pages.hold.pointer && c.pages.hold.resource == "menu" && c.pages.Saw("say menu {\"type\":\"open\"}"), "pages: SetNuiFocus and SendNUIMessage");
+    type("keep");
+    type("move");
+    type("front");
+    Check(c.pages.hold.keep && c.Said("focus\ttrue\ttrue\t640\t360") && c.pages.Saw("move 0.50 0.25") && c.Said("moved\ttrue") && c.pages.Saw("layer menu 5"), "pages: shared keys, the pointer and the order of the pages");
+
+    int64_t n = c.pages.Call("menu", "close", R"({"why":"button"})");
+    c.Step(2);
+    Check(answer(n) == "200 \"ok\" [Content-Type: application/json; charset=utf-8]" && c.Said("closed\tbutton") && !c.pages.hold.Any(), "pages: a call of the page closes it, and the player has the control in the same frame");
+    n = c.pages.Call("menu", "later", R"({"name":"Ana"})");
+    c.Step();
+    const bool waits = answer(n).empty();
+    Check(waits && c.Until([&] { return !answer(n).empty(); }) && answer(n).find("\"list\":[1,2]") != std::string::npos && answer(n).find("\"name\":\"Ana\"") != std::string::npos, "pages: an answer that takes its time");
+    n = c.pages.Call("menu", "breaks");
+    const int64_t twice = c.pages.Call("menu", "nothing", "this is not json"), nobody = c.pages.Call("menu", "typo"), stranger = c.pages.Call("ghost", "close");
+    c.Step(2);
+    Check(answer(n).compare(0, 3, "500") == 0 && c.Said("bad button"), "pages: a callback that breaks answers with an error, and the log says where");
+    Check(answer(twice).compare(0, 8, "200 null") == 0 && c.pages.Count("answer " + std::to_string(twice) + " ") == 1, "pages: only the first answer counts");
+    Check(answer(nobody).compare(0, 3, "404") == 0 && c.Said("called 'typo'") && answer(stranger).compare(0, 3, "404") == 0, "pages: a name that nobody registered, and a resource that is not here");
+    n = c.pages.Call("menu", "raw/a/b?x=1", "body");
+    const int64_t old = c.pages.Call("menu", "old", R"({"n":7})");
+    c.Step(3);
+    Check(answer(n) == "201 POST /raw/a/b body [X-Kind: raw]" && answer(old).find("{\"got\":7}") != std::string::npos, "pages: raw callbacks and the oldest way");
+
+    // The key of emergency. A resource that insists in every frame does not get the control back.
+    type("open");
+    c.pages.released = true;
+    c.Step();
+    Check(!c.pages.hold.Any() && c.Said("taken from\tmenu") && c.Said("the player took the control back"), "pages: Shift+Escape gives the control back, and the resource knows it");
+    type("again");
+    c.Step(400);  // more than six seconds
+    Check(!c.pages.hold.Any() && c.Said("just took the control back"), "pages: who insists does not get it");
+
+    // Another resource, without a page.
+    Check(c.Run("plain", "SetNuiFocus(true, true) SendNUIMessage({ a = 1 }) print('plain', IsNuiFocused())") && c.Said("plain\tfalse") && c.Said("no page open") && !c.pages.hold.Any() && !c.pages.Saw("say plain"), "pages: without a page nobody takes the control");
+    Check(c.Run("lost", "print('goes on')", "meta ui_page html/nothing.html\n") && c.Said("'html/nothing.html' did not arrive") && !c.pages.Saw("open lost"), "pages: a page that did not come, and its scripts go on");
+    c.Stop("menu");
+    c.Step(3);
+    Check(c.pages.Count("close menu") == 1, "pages: it goes with its resource");
+
+    // Turned off by the server, and on again.
+    Client d(L"pages_off");
+    d.Join();
+    const std::string page = "file " + d.offer.Put(B("<p>hi</p>")) + " 9 index.html\nmeta ui_page index.html\n";
+    const auto turn = [&](const char* v) { Message m; m.kind = MessageKind::Convar; m.name = "scarlett_pages"; m.text = v; d.Send(m); d.Step(2); };
+    turn("off");
+    Check(d.Run("menu", "RegisterCommand('open', function() SetNuiFocus(true, true) end)", page) && !d.pages.Saw("open menu"), "pages: with /nui off the page is not opened and the resource runs");
+    turn("on");
+    d.world.OfferCommand("/open");
+    d.Step(2);
+    Check(d.pages.Count("open menu index.html") == 1 && d.pages.hold.Any(), "pages: with /nui on it appears, without starting anything again");
+    turn("off");
+    Check(d.pages.Count("close menu") == 1 && !d.pages.hold.Any(), "pages: and /nui off takes it away and gives the control back");
+    turn("on");
+    d.world.OfferCommand("/open");
+    d.Step(2);
+    const bool had = d.pages.hold.Any();
+    d.world.OnSessionEnd();
+    d.Step();
+    Check(had && !d.pages.hold.Any(), "pages: leaving the server gives the control back");
+}
+
+static void Keys() {
+    Client c(L"keys");
+    c.Join();
+    const std::string code = R"(
+        RegisterCommand('menu', function() print('menu!') end)
+        RegisterCommand('+hands', function() print('hands up') end)
+        RegisterCommand('-hands', function() print('hands down') end)
+        RegisterKeyMapping('menu', 'Open the menu', 'keyboard', 'F5')
+        RegisterKeyMapping('+hands', 'Hands up', 'keyboard', 'x')
+        RegisterKeyMapping('~!+hands', 'Hands up, with the pad', 'PAD_DIGITALBUTTON', 'LUP_INDEX')
+        RegisterKeyMapping('strange', 'What', 'keyboard', 'NOKEY')
+        RegisterRawKeymap('map', function() print('raw down') end, function() print('raw up') end, 0x4D, true)
+        CreateThread(function() while true do
+            if IsRawKeyPressed(0x4B) then print('K pressed') end
+            if IsRawKeyReleased(0x4B) then print('K released') end
+            if IsRawKeyDown(0x4B) then DisableRawKeyThisFrame(0x4B) print('K off', IsRawKeyDown(0x4B), IsDisabledRawKeyDown(0x4B)) end
+            Wait(0)
+        end end)
+    )";
+    Check(c.Run("keys", code) && c.Said("'keyboard NOKEY' is not known"), "keys: a resource offers its keys");
+    c.Step(3);
+    const auto count = [&](const std::string& what) { return std::count_if(c.link.log.begin(), c.link.log.end(), [&](const std::string& l) { return l.size() >= what.size() && l.compare(l.size() - what.size(), what.size(), what) == 0; }); };
+    const auto press = [&](int key, int frames = 3) { c.pages.down.insert(key); c.Step(frames); c.pages.down.erase(key); c.Step(2); };
+    press(VK_F5, 20);
+    Check(count("menu!") == 1, "keys: one press, one time, however long it lasts");
+    c.pages.down.insert('X');
+    c.Step(3);
+    Check(count("hands up") == 1 && count("hands down") == 0, "keys: +command while it is down");
+    c.pages.forGame = false;  // the chat opens with the key down
+    c.Step(2);
+    Check(count("hands down") == 1, "keys: and -command when the keys are not for the game any more");
+    press(VK_F5);
+    Check(count("menu!") == 1, "keys: what is written in the chat or in a page does nothing here");
+    c.pages.forGame = true;
+    c.Step(3);
+    Check(count("hands up") == 1, "keys: a key that stayed down is not a new press");
+    c.pages.down.clear();
+    c.Step(2);
+    press(kPadCode);
+    Check(count("hands up") == 2 && count("hands down") == 2, "keys: the second key of a command, here in the pad");
+    press(0x4D);
+    Check(count("raw down") == 1 && count("raw up") == 1, "keys: RegisterRawKeymap");
+    press(0x4B);
+    Check(count("K pressed") == 1 && count("K released") == 1 && c.Said("K off\tfalse\ttrue"), "keys: IsRawKey and its family");
+
+    const auto type = [&](const std::string& line) { c.link.log.clear(); c.world.OfferCommand("/" + line); c.Step(2); };
+    type("keys");
+    Check(c.Said("chat F5: Open the menu (menu)") && c.Said("chat -: What (strange)"), "keys: /keys tells them all");
+    type("bind menu nokey");
+    const bool refused = c.Said("That key is not known");
+    type("bind menu F7");
+    press(VK_F5);
+    press(VK_F7);
+    Check(refused && c.Said("chat F7: Open the menu") && count("menu!") == 1, "keys: the player chooses another one with /bind");
+    c.world.Shutdown();
+
+    Client again(L"keys");
+    again.Join();
+    again.Run("keys", code);
+    again.Step(2);
+    again.pages.down.insert(VK_F7);
+    again.Step(2);
+    Check(again.Said("menu!"), "keys: and it is remembered the next day");
+    again.world.OfferCommand("/bind menu default");
+    again.Step(2);
+    Check(again.Said("chat F5: Open the menu"), "keys: and the one of the resource comes back");
+    Check(KeyCode("f5") == VK_F5 && KeyCode("NUMPAD7") == VK_NUMPAD7 && KeyCode("F25") == 0 && KeyCode("") == 0 && KeyCode("ESCAPE") == VK_ESCAPE && NameOfKey(VK_F24) == "F24", "keys: names");
+}
+
 int main() {
     wchar_t exe[MAX_PATH]{}, temp[MAX_PATH]{};
     GetTempPathW(MAX_PATH, temp);
@@ -585,7 +778,7 @@ int main() {
     std::string why;
     Check(g_engine.Load(exe, why), "engine: version 2 " + why);
     Wire();
-    if (g_engine.Ready()) { Packages(); Talk(); Limits(); Natives(); Demo(); }
+    if (g_engine.Ready()) { Packages(); Talk(); Limits(); Natives(); Demo(); Pages(); Keys(); }
     std::printf("%s (%d failed)\n", g_failed ? "FAILED" : "ALL OK", g_failed);
     return g_failed ? 1 : 0;
 }

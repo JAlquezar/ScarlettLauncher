@@ -4,6 +4,7 @@
 
 #include "../ScarlettNui/NuiProtocol.h"
 #include "NuiPicture.h"
+#include "ScriptPages.h"
 #include "ScriptPackage.h"
 
 #include <atomic>
@@ -141,12 +142,6 @@ private:
 };
 
 /// What a page asked its resource.
-struct PageCall {
-    int64_t number = 0;
-    std::string resource, name, method, body;
-    std::vector<std::pair<std::string, std::string>> headers;
-};
-
 struct PageFiles { std::string resource, page; int layer = 0; std::shared_ptr<const script::Package> package; };
 
 /// The pages as the game sees them. It remembers what is open, to open it again in another process.
@@ -181,6 +176,7 @@ public:
         const std::string digest = script::HexOf(Bytes(server.begin(), server.end())).substr(0, 24);
         std::lock_guard<std::mutex> lock(mu_);
         open_.clear();
+        count_ = 0;
         focus_ = {};
         profile_ = L"s" + std::wstring(digest.begin(), digest.end());
         starts_.clear();
@@ -191,6 +187,7 @@ public:
         std::lock_guard<std::mutex> lock(mu_);
         open_.erase(std::remove_if(open_.begin(), open_.end(), [&](const PageFiles& p) { return p.resource == page.resource; }), open_.end());
         open_.push_back(std::move(page));
+        count_ = open_.size();
         if (process_ && !drop_) SendOpen(open_.back());
     }
     void Close(const std::string& resource) {
@@ -198,12 +195,13 @@ public:
         const auto it = std::find_if(open_.begin(), open_.end(), [&](const PageFiles& p) { return p.resource == resource; });
         if (it == open_.end()) return;
         open_.erase(it);
+        count_ = open_.size();
         mp::Writer w;
         w.Array(1).Text(resource);
         Send(ToPages::Close, w);
         if (open_.empty()) idleSince_ = now_;
     }
-    void CloseAll() { std::lock_guard<std::mutex> lock(mu_); open_.clear(); focus_ = {}; drop_ = true; }
+    void CloseAll() { std::lock_guard<std::mutex> lock(mu_); open_.clear(); count_ = 0; focus_ = {}; drop_ = true; }
     size_t Count() const { std::lock_guard<std::mutex> lock(mu_); return open_.size(); }
 
     /// Before the page is ready its messages wait: they arrive in order and none is lost.
@@ -234,6 +232,7 @@ public:
 
     /// Lends the picture to whoever draws it. Returns false, without calling, when there is none.
     bool Borrow(const std::function<void(const PictureReader&, uint32_t)>& use) override {
+        if (count_.load() == 0) return false;  // nothing is open: an empty picture is not worth a turn of the card
         std::lock_guard<std::mutex> lock(pictureMu_);
         if (!picture_.Attached() || !Drawn()) return false;
         picture_.Take();
@@ -391,6 +390,7 @@ private:
     uint64_t now_ = 0, nextStart_ = 0, startedAt_ = 0, idleSince_ = 0;
     bool failed_ = false, shown_ = true, links_ = true, drop_ = false;
     std::atomic<bool> ready_{false}, drawn_{false};
+    std::atomic<size_t> count_{0};
     std::atomic<UINT> pointer_{0};
     Wants focus_;
     int width_ = 0, height_ = 0;

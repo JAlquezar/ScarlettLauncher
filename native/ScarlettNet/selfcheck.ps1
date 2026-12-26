@@ -5,14 +5,14 @@ $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.e
 $vsPath = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath | Select-Object -First 1
 if ([string]::IsNullOrWhiteSpace($vsPath)) { throw 'MSVC C++ x64 toolset not found.' }
 $vcvars = Join-Path $vsPath 'VC\Auxiliary\Build\vcvars64.bat'
-# Los scripts usan el motor de verdad: sin plugins\scarlett_script.dll su comprobacion falla.
+# Los scripts y las paginas usan lo de verdad: hacen falta plugins\scarlett_script.dll y plugins\ScarlettNui.exe.
 $env:SCARLETT_PLUGINS = (Resolve-Path (Join-Path $root '..\..\plugins')).Path
 $demo = Join-Path $root '..\..\..\ScarlettServer\resources\scarlett-demo\client.lua'
 if (Test-Path $demo) { $env:SCARLETT_DEMO = (Resolve-Path $demo).Path } else { Remove-Item Env:SCARLETT_DEMO -ErrorAction SilentlyContinue }
 $out = Join-Path $env:TEMP ('scarlett_selfcheck_' + [guid]::NewGuid().ToString('N').Substring(0, 8))
 New-Item -ItemType Directory -Path $out -Force | Out-Null
 try {
-    foreach ($name in 'selfcheck_sync', 'selfcheck_entities', 'selfcheck_world', 'selfcheck_wire', 'selfcheck_scripts', 'selfcheck_live', 'selfcheck_bodies', 'selfcheck_foot', 'selfcheck_menu') {
+    foreach ($name in 'selfcheck_sync', 'selfcheck_entities', 'selfcheck_world', 'selfcheck_wire', 'selfcheck_scripts', 'selfcheck_live', 'selfcheck_bodies', 'selfcheck_foot', 'selfcheck_menu', 'selfcheck_nui', 'selfcheck_frame', 'selfcheck_desk') {
         & cmd.exe /c "`"$vcvars`" >nul && cl.exe /nologo /O2 /EHsc /MT /W4 /WX /std:c++17 /Fo`"$out\\`" /Fe`"$out\$name.exe`" `"$root\$name.cpp`""
         if ($LASTEXITCODE -ne 0) { throw "cl.exe exited with code $LASTEXITCODE" }
         & "$out\$name.exe"

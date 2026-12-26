@@ -1,0 +1,48 @@
+// SPDX-License-Identifier: Apache-2.0
+// What the scripts need from the pages and from the keyboard. The checks use an invented one.
+#pragma once
+
+#include "NuiFocus.h"
+#include "ScriptPackage.h"
+
+#include <utility>
+
+namespace scarlett::nui {
+
+/// A page called its resource: https://<resource>/<name>.
+struct PageCall {
+    int64_t number = 0;
+    std::string resource, name, method, body;
+    std::vector<std::pair<std::string, std::string>> headers;
+};
+
+}  // namespace scarlett::nui
+
+namespace scarlett::script {
+
+/// Besides the keys of Windows, from 1 to 255.
+constexpr int kPadCode = 0x100, kPadLeftTrigger = 0x110, kPadRightTrigger = 0x111, kWheelUp = 0x120, kWheelDown = 0x121, kCodes = 0x122;
+
+struct PageLink {
+    virtual ~PageLink() = default;
+    virtual void OpenPage(const std::string& resource, const std::string& page, std::shared_ptr<const Package> package) = 0;
+    virtual void ClosePage(const std::string& resource) = 0;
+    virtual void SayToPage(const std::string& resource, const std::string& json) = 0;
+    virtual void AnswerPage(int64_t number, int status, const std::string& headers, const std::string& body) = 0;
+    virtual void PageLayer(const std::string& resource, int layer) = 0;
+    /// What the pages hold from now on. It is asked for once for each change.
+    virtual void HoldInput(const nui::Hold& hold) = 0;
+    /// The player used the emergency key since the last time.
+    virtual bool TakeReleased() = 0;
+    virtual std::vector<nui::PageCall> TakeCalls() = 0;
+    /// The scripts of a server end: nothing of its pages stays.
+    virtual void PageSession(const std::string& server) = 0;
+
+    /// Whether a key is down now, and whether the keys are for the game: it is in front, and neither a page nor the chat has them.
+    virtual bool KeyDown(int code) = 0;
+    virtual bool KeysForGame() = 0;
+    virtual bool PointerAt(int& x, int& y) = 0;
+    virtual void MovePointer(double x, double y) = 0;
+};
+
+}  // namespace scarlett::script

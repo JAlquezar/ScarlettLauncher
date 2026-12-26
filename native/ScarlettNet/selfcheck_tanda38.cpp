@@ -10,7 +10,6 @@
 
 #include "ViewportProjection.h"
 #include "InGameBrowser.h"
-#include "NuiHost.h"
 #include "Snet2Protocol.h"
 #include "VoiceEngine.h"
 
@@ -54,59 +53,6 @@ static bool TestViewportProjection() {
     // Verify 16 entries in DefaultBuild1021Profile
     auto prof = scarlett::aob::DefaultBuild1021Profile();
     if (prof.signatures.size() != 16) return false;
-    return true;
-}
-
-static bool TestNuiHostSecurityAndFallback() {
-    using namespace scarlett::nui;
-    fs::path tmp = fs::temp_directory_path() / "scarlett_t38_nui_check";
-    fs::create_directories(tmp);
-    fs::path htmlFile = tmp / "index.html";
-    const std::string html = "<html><body><h1>Scarlett NUI</h1></body></html>";
-    {
-        std::ofstream f(htmlFile, std::ios::binary);
-        f.write(html.data(), std::streamsize(html.size()));
-    }
-
-    std::string sha;
-    if (!scarlett::browser::ComputeBufferSha256Hex(reinterpret_cast<const uint8_t*>(html.data()), html.size(), sha)) return false;
-
-    NuiHostManager nui;
-    nui.RegisterVirtualAsset("hud/index.html", htmlFile.string(), sha);
-
-    // 1. Valid HTTPS virtual host + valid SHA-256 -> 200 with strict CSP
-    auto okResp = nui.ServeRequest("https://scarlett-nui.local/hud/index.html");
-    if (okResp.statusCode != 200 || okResp.cspHeader.find("default-src 'none'") == std::string::npos) return false;
-
-    // 2. Reject file://, http://, external origin, and .. path traversal
-    if (nui.ServeRequest("file:///C:/Windows/win.ini").statusCode != 403) return false;
-    if (nui.ServeRequest("http://scarlett-nui.local/hud/index.html").statusCode != 403) return false;
-    if (nui.ServeRequest("https://scarlett-nui.local/hud/../../secret").statusCode != 403) return false;
-
-    // 3. Reject tampered backing file via SHA-256 mismatch (412)
-    {
-        std::ofstream f(htmlFile, std::ios::binary | std::ios::trunc);
-        f << "TAMPERED";
-    }
-    if (nui.ServeRequest("https://scarlett-nui.local/hud/index.html").statusCode != 412) return false;
-
-    // 4. Focus + Emergency ForceEscapeFocus (Shift+Esc action) + Callback + D3D12 fallback
-    nui.SetNuiFocus(true, true);
-    nui.SetNuiFocusKeepInput(true);
-    if (!nui.HasFocus() || !nui.HasCursor() || !nui.ForceEscapeFocus()) return false;
-    if (nui.HasFocus() || nui.HasCursor()) return false;
-
-    bool cbHit = false;
-    nui.RegisterNuiCallback("ping", [&](const std::string& body) { cbHit = true; return "{\"pong\":" + body + "}"; });
-    std::string cbOut;
-    if (!nui.InvokeNuiCallback("ping", "1", cbOut) || !cbHit || cbOut != "{\"pong\":1}") return false;
-
-    nui.SendNuiMessage("{\"type\":\"hud\",\"hp\":95}");
-    scarlett::d3d12::OverlayCanvas canvas;
-    canvas.Resize(1280, 720);
-    nui.RenderFallbackToCanvas(canvas, GetTickCount64());
-
-    fs::remove_all(tmp);
     return true;
 }
 
@@ -166,8 +112,7 @@ static bool TestBrowserAndSnet2Voice() {
 
 int main() {
     if (!TestViewportProjection()) { std::printf("FAIL ViewportProjection\n"); return 1; }
-    if (!TestNuiHostSecurityAndFallback()) { std::printf("FAIL NuiHostSecurityAndFallback\n"); return 2; }
     if (!TestBrowserAndSnet2Voice()) { std::printf("FAIL BrowserAndSnet2Voice\n"); return 3; }
-    std::printf("TANDA38 SELF-CHECK OK (Viewport+16AOB + NUI/CSP/SHA256/ShiftEsc + Browser + Snet2VoiceOpus + VoiceBlocks)\n");
+    std::printf("TANDA38 SELF-CHECK OK (Viewport+16AOB + Browser + Snet2VoiceOpus + VoiceBlocks)\n");
     return 0;
 }

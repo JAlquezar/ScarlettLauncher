@@ -38,7 +38,7 @@ public:
         if (!Done(t, 50)) return false;  // the card is far behind: this frame goes without the pages
         bool ready = false;
         source.Borrow([&](const PictureReader& p, uint32_t generation) { ready = Measures(p, generation) && Upload(p, t); });
-        if (!ready && !(texture_ && seen_ != 0)) return false;
+        if (!ready) return false;  // there is no picture now: the last one must not stay
         ID3D12Resource* back = nullptr;
         if (FAILED(chain->GetBuffer(chain->GetCurrentBackBufferIndex(), IID_PPV_ARGS(&back)))) return false;
         D3D12_CPU_DESCRIPTOR_HANDLE target = targets_->GetCPUDescriptorHandleForHeapStart();
