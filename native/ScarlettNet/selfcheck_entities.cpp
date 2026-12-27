@@ -38,7 +38,11 @@ static void TestVectors() {
               rules.cellSize == 160 && rules.generation == 0x01020304u && rules.cells.size() == 2 &&
               rules.cells[0] == Cell{-7, -14} && rules.cells[1] == Cell{3, 300},
           "wire: rules");
+    Check(rules.rates == Rates{}, "wire: rules of an older server, without rates");
     Check(!Decode(b.data(), b.size() - 1, rules), "wire: rules cut short");
+    b = Raw("0201a0000403020102f9fff2ff03002c013c1e0f");
+    Check(Decode(b.data(), b.size(), rules) && rules.rates == Rates{60, 30, 15} && rules.cells.size() == 2, "wire: rules with rates");
+    Check(!Decode(b.data(), b.size() - 1, rules), "wire: rates cut short");
 
     Check(Hex(Encode(std::vector<StateItem>{{0xE0000001u, 2, StateKind::Ready}, {0xE0000002u, 1, StateKind::Gone}})) ==
               "02010000e00200000001020000e00100000003",
@@ -283,7 +287,7 @@ static void TestMotionRules() {
     p.vx = 8;
     parked.Add(p, 2900, 11900);
     Pose at;
-    parked.At(11850, at);
+    parked.At(11820, at);
     Check(at.x == 5, "playback: a parked car does not creep before it starts");
     parked.At(20000, at);
     Check(at.vx == 0 && at.x < 5.4 + 8 * 0.26, "playback: without news it stops soon");
@@ -427,22 +431,45 @@ static void TestPoseTiming() {
     Registry::Copy& c = *r.Find(0xE0000001u);
     c.pose.vx = 20;
     std::vector<Registry::Out> out;
-    Check(Registry::PoseDue(c, 1000), "timing: the first pose is due at once");
+    Check(r.PoseDue(c, 1000), "timing: the first pose is due at once");
     r.Step(1000, out, false);
     Check(Count(out, Msg::Snapshot) == 0 && Count(out, Msg::State) == 1, "timing: a pose that was not just read is not sent");
     r.Step(1010, out);
-    Check(Count(out, Msg::Snapshot) == 1 && !Registry::PoseDue(c, 1059) && Registry::PoseDue(c, 1060), "timing: 50 ms while it moves");
+    Check(Count(out, Msg::Snapshot) == 1 && !r.PoseDue(c, 1059) && r.PoseDue(c, 1060), "timing: 50 ms while it moves");
     c.pose.vx = 0;
     out.clear();
     for (uint64_t t = 1020; t <= 1500; t += 10) r.Step(t, out);
     Check(Count(out, Msg::Snapshot) == 3, "timing: a stop is told three times without waiting");
-    Check(!Registry::PoseDue(c, 2159) && Registry::PoseDue(c, 2160), "timing: one second while it is parked");
+    Check(!r.PoseDue(c, 2159) && r.PoseDue(c, 2160), "timing: one second while it is parked");
+}
+
+/// Poses that leave in ten seconds, with a game that draws so many times each second.
+static void TestPaceByFrames() {
+    const auto count = [](double fps, const char* rates) {
+        Registry r(1);
+        r.SetSelf("me");
+        Give(r, Msg::Rules, Hexed((std::string("0100a0000100000000") + rates).c_str()), 1000);
+        Give(r, Msg::Create, MakeCreate(0xE0000001u, "me", 1), 1000);
+        r.Ready(0xE0000001u);
+        std::vector<Registry::Out> out;
+        for (double t = 2000; t < 12000; t += 1000.0 / fps) {
+            r.Find(0xE0000001u)->pose.vx = 20;
+            r.Step(static_cast<uint64_t>(t), out);
+        }
+        return Count(out, Msg::Snapshot) / 10.0;
+    };
+    const double slow = count(21, ""), usual = count(60, ""), more = count(60, "282d0a"), wild = count(60, "ffffff");
+    std::printf("     poses each second: %.1f at 21 FPS, %.1f at 60; asked for 45: %.1f; asked for 255: %.1f\n", slow, usual, more, wild);
+    Check(slow > 18, "pace: at 21 FPS a car is told in almost every frame, not in every second one");
+    Check(usual > 18 && usual < 22, "pace: at 60 FPS, 20 times each second");
+    Check(more > 42 && more < 48 && wild <= 61, "pace: what the server asks for, within limits");
 }
 
 int main() {
     TestVectors();
     TestRegistry();
     TestPoseTiming();
+    TestPaceByFrames();
     TestPlayback(0.0, 40, 10, 0.05, "playback: good network");
     TestPlayback(0.05, 80, 40, 0.10, "playback: 5% loss");
     TestPlayback(0.15, 120, 80, 0.40, "playback: 15% loss and 80 ms of jitter");

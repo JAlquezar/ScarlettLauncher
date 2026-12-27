@@ -24,7 +24,7 @@ inline double WrapDegrees(double a) { return WrapPi(a * detail::kTwoPi / 360.0) 
 /// The arrival time jumps with the network; the sender's clock, included in each pose, does not.
 class PosePlayback {
 public:
-    static constexpr double kMinDelayMs = 60.0;
+    static constexpr double kMinDelayMs = 30.0;  // with 20 poses a second it is 60 anyway; more of them are of use only if it goes down
     static constexpr double kMaxDelayMs = 300.0;
     static constexpr double kMaxAheadMs = 250.0;
     static constexpr double kRestGapMs = 400.0;
@@ -277,6 +277,7 @@ public:
         int lookLeft = 0;            // the same with what it wears, which is hardly ever told again
         uint32_t lookVersion = 0;    // another one each time that its owner says that it wears something else
         uint64_t lastPoseMs = 0, lastSentMs = 0, lastDetailsMs = 0;
+        uint64_t lateMs = 0;         // that the last one waited for a frame, so the next one waits less
         uint64_t heardMs = 0;        // when this game knew of it
         PosePlayback playback;
     };
@@ -292,7 +293,8 @@ public:
     // Who sits where and what is broken, told again and again: a message may get lost, and three in a row too. Without it a driver
     // stands on its car until the next regular details. The first ones follow each other closely.
     static constexpr int kNewsTimes = 6, kCloseNews = 3;
-    static constexpr uint64_t kPlayerPoseMs = 50, kAmbientPoseMs = 100, kParkedPoseMs = 1000;
+    static constexpr Rates kUsualRates{40, 20, 10};
+    static constexpr uint64_t kParkedPoseMs = 1000;
     static constexpr uint64_t kDetailsMs = 2000, kChangedDetailsMs = 200, kLaterNewsMs = 500, kConfirmMs = 5000;
 
     explicit Registry(uint32_t firstRequest = 1) : nextRequest_(firstRequest) {}
@@ -382,7 +384,10 @@ public:
     }
 
     /// Its pose goes out in this frame, so it has to be read now. An older one would arrive with a wrong time.
-    static bool PoseDue(const Copy& c, uint64_t nowMs) { return c.lastSentMs == 0 || nowMs - c.lastSentMs >= PoseEvery(c); }
+    /// A game sends only when it draws. At 21 frames per second, waiting each time for the whole 50 ms meant every second frame: 10
+    /// poses a second instead of 20. What one waited too long counts for the next one, so the pace is right on average.
+    bool PoseDue(const Copy& c, uint64_t nowMs) const { return c.lastSentMs == 0 || nowMs - c.lastSentMs + c.lateMs >= PoseEvery(c); }
+    const Rates& Pace() const { return rates_; }
 
     /// One frame. Fills what has to be sent. Without "poses" it only sends notices and requests.
     void Step(uint64_t nowMs, std::vector<Out>& out, bool poses = true) {
@@ -439,8 +444,9 @@ private:
         copies_.erase(it);
     }
 
-    static uint64_t PoseEvery(const Copy& c) {
-        return !c.pose.Moving() && c.restSent >= kStopPoses ? kParkedPoseMs : c.origin == Origin::Ambient && !c.brisk ? kAmbientPoseMs : kPlayerPoseMs;
+    uint64_t PoseEvery(const Copy& c) const {
+        if (!c.pose.Moving() && c.restSent >= kStopPoses) return kParkedPoseMs;
+        return 1000u / static_cast<uint64_t>(c.origin == Origin::Ambient && !c.brisk ? rates_.traffic : rates_.cars);
     }
 
     void SendPoseIfDue(Copy& c, uint64_t nowMs) {
@@ -449,6 +455,8 @@ private:
         const uint64_t pace = c.newsLeft >= kNewsTimes - kCloseNews + 1 ? kChangedDetailsMs : kLaterNewsMs;
         const bool news = c.newsLeft > 0 && (c.lastDetailsMs == 0 || sinceDetails >= pace);
         if (!news && !PoseDue(c, nowMs)) return;
+        const uint64_t every = PoseEvery(c), passed = c.lastSentMs == 0 ? every : nowMs - c.lastSentMs + c.lateMs;
+        c.lateMs = passed <= every ? 0 : (std::min)(passed - every, (std::min)(every * 9 / 10, uint64_t{100}));
         c.lastSentMs = nowMs;
         c.restSent = c.pose.Moving() ? 0 : c.restSent + 1;
         const bool details = news || c.lastDetailsMs == 0 || sinceDetails >= kDetailsMs;
@@ -494,6 +502,8 @@ private:
         if (mode_ != Mode::Off) states_.push_back(StateItem{0, generation_, StateKind::Ready});  // accepts the offer
         shareAmbient_ = (r.flags & kRulesShareAmbient) != 0;
         cells_ = r.cells;
+        const auto fit = [](int hz, int usual, int most) { return hz <= 0 ? usual : (std::max)(5, (std::min)(most, hz)); };
+        rates_ = Rates{fit(r.rates.foot, kUsualRates.foot, 60), fit(r.rates.cars, kUsualRates.cars, 60), fit(r.rates.traffic, kUsualRates.traffic, 30)};
         if (r.cellSize > 0) cellSize_ = r.cellSize;
     }
 
@@ -616,6 +626,7 @@ private:
     bool shareAmbient_ = false, rulesSeen_ = false;
     int cellSize_ = 160;
     std::vector<Cell> cells_;
+    Rates rates_ = kUsualRates;
     std::map<uint32_t, Copy> copies_;
     std::map<uint32_t, SpawnReq> requests_;
     std::vector<Out> out_;

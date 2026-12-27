@@ -1689,7 +1689,7 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
             !g_remotePeers.HasTaskInFlight()) {
             PartOfFrame part("creating");
             // One at a time while a player waits for a copy: with several, there would always be one on its way before theirs.
-            g_entitySync.Create(base, cachedPedTaskId, g_remotePeers.HasPendingAsyncWork() ? 1 : 3);
+            g_entitySync.Create(base, cachedPedTaskId, g_remotePeers.HasPendingAsyncWork() ? 1 : 5);
             g_live.Create(base, now, cachedPedTaskId);
         }
         if (allowAmbientSpawns && !g_entitySync.HasActiveTask()) {
@@ -4065,10 +4065,12 @@ DWORD WINAPI UdpSyncThread(LPVOID) {
             }
         }
 
+        // The server says how often on foot (25 ms if it does not). In a fight or at the wheel somewhat more often, and standing still less.
+        const ULONGLONG onFootMs = static_cast<ULONGLONG>(g_entitySync.FootMs());
         ULONGLONG syncInterval =
             (g_localDrivingFast.load(std::memory_order_relaxed) || g_localCombatFast.load(std::memory_order_relaxed))
-                ? 20ULL
-                : (g_localMovingOnFoot.load(std::memory_order_relaxed) ? 25ULL : 35ULL);
+                ? onFootMs * 4ULL / 5ULL
+                : (g_localMovingOnFoot.load(std::memory_order_relaxed) ? onFootMs : onFootMs * 7ULL / 5ULL);
         {
             std::lock_guard<std::mutex> lock(g_stateMutex);
             if (g_localState.valid && now - g_localState.sampleMs >= scarlett::rules::kStaleSampleMs &&

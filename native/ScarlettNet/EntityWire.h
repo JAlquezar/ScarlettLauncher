@@ -125,12 +125,19 @@ struct Cell {
     bool operator==(const Cell& o) const { return x == o.x && y == o.y; }
 };
 
+/// Times per second that a game tells how it goes. Zeros when the server did not say it.
+struct Rates {
+    int foot = 0, cars = 0, traffic = 0;
+    bool operator==(const Rates& o) const { return foot == o.foot && cars == o.cars && traffic == o.traffic; }
+};
+
 struct Rules {
     Mode mode = Mode::Off;
     uint8_t flags = 0;
     uint16_t cellSize = 0;
     uint32_t generation = 0;
     std::vector<Cell> cells;
+    Rates rates;
 };
 
 struct StateItem {
@@ -418,6 +425,13 @@ inline bool Decode(const uint8_t* data, size_t size, Rules& n) {
         c.x = r.I16();
         c.y = r.I16();
         n.cells.push_back(c);
+    }
+    n.rates = Rates{};
+    // They go at the end since Server v2.6.2. An older one ends here.
+    if (r.Ok() && size > 9 + count * 4) {
+        n.rates.foot = r.U8();
+        n.rates.cars = r.U8();
+        n.rates.traffic = r.U8();
     }
     return r.Ok();
 }

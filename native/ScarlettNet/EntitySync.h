@@ -144,6 +144,9 @@ public:
         for (uint32_t id : ids) { const auto it = bodies_.find(id); if (it != bodies_.end()) it->second.busyUntilMs = until; }
     }
 
+    /// How often the server wants to know about the player, on foot and moving.
+    int FootMs() const { return footMs_.load(std::memory_order_relaxed); }
+
     /// The lights of these copies are given by the full synchronization.
     void KeepLights(const std::vector<uint32_t>& ids, ULONGLONG ms) {
         std::lock_guard<std::mutex> lock(mu_);
@@ -189,10 +192,11 @@ public:
 
     /// Creation needs the script whose type table is known, so it runs apart from the rest. The game takes some frames for each one,
     /// so there are several on their way at the same time. "most": fewer when somebody else has something to create.
-    void Create(uintptr_t base, int32_t taskType, size_t most = kMostTasks) {
+    /// @param most at the same time. At speed a car appears closer the longer it waits for the ones before.
+    void Create(uintptr_t base, int32_t taskType, size_t most = kMostTasksFast) {
         std::lock_guard<std::mutex> lock(mu_);
         const ULONGLONG now = Clock();
-        if (!base || taskType < 0 || !Active() || tasks_.size() >= (std::min)(most, kMostTasks)) return;
+        if (!base || taskType < 0 || !Active() || tasks_.size() >= (std::min)(most, Fast() ? kMostTasksFast : kMostTasks)) return;
         std::set<uint32_t> waiting;  // their vehicle goes first
         for (const auto& kv : rules_.Copies()) {
             const auto it = bodies_.find(kv.first);
@@ -306,7 +310,7 @@ public:
             }
             TakeHits(f);
             RetireInherited(f);
-            if (HandlesTraffic() && abi::ElapsedMs(f.now, lastScanMs_) >= 400ULL) {
+            if (HandlesTraffic() && abi::ElapsedMs(f.now, lastScanMs_) >= (Fast() ? 250ULL : 400ULL)) {
                 lastScanMs_ = f.now;
                 ScanTraffic(f, foreign);
             }
@@ -402,7 +406,7 @@ private:
     static constexpr int kAsksPerScan = 12, kRefusedMost = 3;
     static constexpr double kRefusedMeters = 60.0;
     static constexpr ULONGLONG kRefusedMs = 6000ULL;
-    static constexpr size_t kMostTasks = 3, kMostModels = 12, kMostBrisk = 32;
+    static constexpr size_t kMostTasks = 3, kMostTasksFast = 5, kMostModels = 12, kMostBrisk = 32;
     static constexpr double kBriskSpeed = 8.0, kFastSpeed = 12.0, kFarthestRegister = 270.0;
 
     bool Fast() const { return std::hypot(lastSpeed_.x, lastSpeed_.y) > kFastSpeed; }
@@ -470,6 +474,7 @@ private:
         };
         std::string cars, npcs, own;
         int waiting = 0, empty = 0;
+        std::vector<double> delays;
         for (const auto& kv : rules_.Copies()) {
             const Registry::Copy& c = kv.second;
             const auto b = bodies_.find(kv.first);
@@ -477,6 +482,7 @@ private:
             abi::Vec3 at{F(c.pose.x), F(c.pose.y), F(c.pose.z), 0.0f};
             if (here) at = abi::GetEntityCoords(f.base, b->second.handle, true);
             waiting += here ? 0 : 1;
+            if (here && !rules_.Mine(c) && c.pose.Moving()) delays.push_back(c.playback.DelayMs());
             empty += here && c.kind == Kind::Vehicle && c.origin == Origin::Ambient && c.pose.Speed() > 3.0 && !abi::GetPedInVehicleSeat(f.base, b->second.handle, -1).IsValid() ? 1 : 0;
             if (std::hypot(at.x - f.pos.x, at.y - f.pos.y) > 400.0f) continue;
             std::string& to = c.kind == Kind::Vehicle ? cars : npcs;
@@ -492,6 +498,8 @@ private:
         journal_.Place(l, f.pos.x, f.pos.y, f.pos.z);
         if (f.vehicle.IsValid()) l.Hex("car", IdOf(f.vehicle)).Int("seat", f.nativeSeat);
         l.Int("fps", frames_).Int("cell", rules_.OwnsCellAt(f.pos.x, f.pos.y) ? 1 : 0).Int("company", rules_.ShareAmbient() ? 1 : 0).Int("waiting", waiting).Int("empty", empty);
+        std::sort(delays.begin(), delays.end());
+        l.Raw("hz", "[" + std::to_string(pace_.foot) + "," + std::to_string(pace_.cars) + "," + std::to_string(pace_.traffic) + "]").Int("delay", delays.empty() ? 0 : static_cast<int>(delays[delays.size() / 2]));
         l.Raw("cars", "[" + cars + "]").Raw("npcs", "[" + npcs + "]").Raw("own", "[" + own + "]");
         journal_.Write(l);
         frames_ = 0;
@@ -523,10 +531,18 @@ private:
         std::vector<Registry::Out> out;
         rules_.Step(now, out, poses);
         mode_.store(rules_.CurrentMode(), std::memory_order_release);
+        if (!(rules_.Pace() == pace_)) {
+            pace_ = rules_.Pace();
+            footMs_.store(1000 / pace_.foot, std::memory_order_relaxed);
+            Log("this server wants: on foot " + std::to_string(pace_.foot) + " Hz, cars " + std::to_string(pace_.cars) + " Hz, traffic and NPCs " + std::to_string(pace_.traffic) + " Hz");
+        }
         if (out.empty()) return;
         std::lock_guard<std::mutex> lock(netMu_);
         if (outbox_.size() > 4000) outbox_.clear();
-        for (Registry::Out& o : out) outbox_.push_back(std::move(o));
+        for (Registry::Out& o : out) {
+            if (o.tag == static_cast<uint8_t>(Msg::Snapshot)) ++poses_;
+            outbox_.push_back(std::move(o));
+        }
     }
 
     // ---- News from the server
@@ -949,7 +965,7 @@ private:
         const bool atWheel = b.handle == f.vehicle && f.nativeSeat == -1;
         if (b.lightsHeld) { b.lightsHeld = false; live::FreeLights(f.base, b.handle); }
         // In between it is enough to notice that something parked starts to move.
-        if (!Registry::PoseDue(c, f.now) && abi::ElapsedMs(f.now, b.sampledMs) < 90ULL) return;
+        if (!rules_.PoseDue(c, f.now) && abi::ElapsedMs(f.now, b.sampledMs) < 90ULL) return;
         b.sampledMs = f.now;
         if (b.tough) { b.tough = false; abi::SetEntityInvincible(f.base, b.handle, false); }
         if (b.created && b.inheritedMs == 0) {
@@ -1721,6 +1737,7 @@ private:
 
     void Summary(ULONGLONG now) {
         if (abi::ElapsedMs(now, lastSummaryMs_) < 10000ULL) return;
+        const double seconds = lastSummaryMs_ == 0 ? 10.0 : static_cast<double>(now - lastSummaryMs_) / 1000.0;
         lastSummaryMs_ = now;
         int mineV = 0, mineP = 0, copyV = 0, copyP = 0, waiting = 0, carried = 0;
         for (const auto& kv : rules_.Copies()) {
@@ -1730,11 +1747,13 @@ private:
             if (it == bodies_.end() || !it->second.handle.IsValid()) ++waiting;
             else if (!mine && it->second.carry.On()) ++carried;
         }
-        char t[360];
+        char t[420];
         std::snprintf(t, sizeof(t),
-            "mode=%d gen=%u mine=%dv/%dp copies=%dv/%dp waiting=%d created=%u failed=%u replaced=%u snaps=%u refused=%u hits=%u/%u cleared=%u late=%u carried=%d/%u cells=%zu company=%d alike=%u/%u",
+            "mode=%d gen=%u mine=%dv/%dp copies=%dv/%dp waiting=%d created=%u failed=%u replaced=%u snaps=%u refused=%u hits=%u/%u cleared=%u late=%u carried=%d/%u cells=%zu company=%d alike=%u/%u hz=%d/%d/%d poses=%.0f/s",
             static_cast<int>(rules_.CurrentMode()), rules_.Generation(), mineV, mineP, copyV, copyP, waiting, created_, failed_, replaced_, snaps_,
-            refused_, hitsSent_, hitsTaken_, cleared_, late_, carried, carried_, rules_.OwnCells().size(), rules_.ShareAmbient() ? 1 : 0, alike_, alike_ + unlike_);
+            refused_, hitsSent_, hitsTaken_, cleared_, late_, carried, carried_, rules_.OwnCells().size(), rules_.ShareAmbient() ? 1 : 0, alike_, alike_ + unlike_,
+            pace_.foot, pace_.cars, pace_.traffic, poses_ / seconds);
+        poses_ = 0;
         Log(t);
     }
 
@@ -1744,6 +1763,9 @@ private:
     std::vector<Registry::Out> outbox_;
     std::atomic<Mode> mode_{Mode::Off};
     std::atomic<uint32_t> liveParts_{0};
+    std::atomic<int> footMs_{1000 / Registry::kUsualRates.foot};
+    Rates pace_ = Registry::kUsualRates;
+    uint32_t poses_ = 0;  // sent since the last summary
     std::atomic<bool> othersCell_{false}, busy_{false}, wants_{false}, pursuit_{false};
     std::function<NativeHandle(const std::string&)> attackers_;
     std::set<uint32_t> hurt_;
