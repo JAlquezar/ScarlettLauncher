@@ -56,6 +56,7 @@ struct Ent {
     double drawnAt = 0;
     double leapAt = 0, warmFrom = -1;             // when it leaves the ground, and since when it was made to walk
     float leapSpeed = 0;                          // with which it will
+    int leaps = 0;                                // times that it really left the ground in a jump
     bool leaping = false, strides = false;        // in a jump of its own, and made to walk: it goes on until it is told to stop
     double gunUntil = 0;                          // until then it aims
     std::set<uint32_t> weapons, marks;
@@ -319,7 +320,7 @@ public:
                 ++(e.vehicle ? cars : peds);
             }
             if (e.vehicle && e.lightSwitch == 0) e.lights = 0;  // it is always day here
-            if (e.leapAt != 0 && now >= e.leapAt) { e.leapAt = 0; e.vz = e.leapSpeed; e.leaping = true; }
+            if (e.leapAt != 0 && now >= e.leapAt) { e.leapAt = 0; e.vz = e.leapSpeed; e.leaping = true; ++e.leaps; }
             if (e.drawing != 0 && now >= e.drawnAt) { e.weapon = e.drawing == 0xA2719263u ? 0 : e.drawing; e.drawing = 0; ++slowDraws; }
             if (!e.mission || d < physicsMeters) Move(e, k);
         }

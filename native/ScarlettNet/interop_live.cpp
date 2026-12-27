@@ -89,7 +89,9 @@ int main(int argc, char** argv) {
         }
         if (at(7.3, 1)) me().says.erase("IsPedJumping");
         if (at(8.5, 2)) {
-            const bool once = orders(b, "TaskJumpTo") == 1 && orders(c, "TaskJumpTo") == 1;
+            // A copy tries more than one order until it finds the one that works in this game: what counts is how often it goes up.
+            const auto leaps = [&](Player& p) { return p.world.ents[p.bodies[a.id]].leaps; };
+            const bool once = leaps(b) == 1 && leaps(c) == 1;
             Expect(once, "one jump is one jump in the other two worlds");
             if (!once) std::printf("     native: jumps=%d/%d on since %.1f/%.1f/%.1f heard since %.1f/%.1f\n", orders(b, "TaskJumpTo"), orders(c, "TaskJumpTo"), onAt[0], onAt[1], onAt[2], heardAt[0], heardAt[1]);
             me().says["GetIsTaskActive"] = 1;
