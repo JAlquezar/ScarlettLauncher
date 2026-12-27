@@ -1695,7 +1695,7 @@ private:
                 peer.appliedEngineOn = wantEngine;
             }
             if (statePeriodic || peer.appliedLightMode != wantLightMode || peer.appliedHighbeams != wantHighbeams) {
-                live::ShowLights(base, peer.vehicle, wantLightMode == live::kLightsOn, wantHighbeams);
+                live::ShowLights(base, peer.vehicle, wantLightMode == live::kLightsOn, wantHighbeams, true);
                 peer.appliedLightMode = wantLightMode;
                 peer.appliedHighbeams = wantHighbeams;
             }
@@ -2523,6 +2523,7 @@ private:
                 if (peer.appliedVehInvincible) {
                     scarlett::abi::SetEntityInvincible(base, peer.vehicle, false);
                 }
+                if (peer.vehicleIsShared && !peer.vehicleFromRegistry && peer.appliedLightMode >= 0) live::FreeLights(base, peer.vehicle);
             }
             if (deleteOwnedVehicle && !peer.vehicleIsShared) {
                 bool pedStillIn = peer.ped.IsValid() && scarlett::abi::IsPedInAnyVehicle(base, peer.ped);

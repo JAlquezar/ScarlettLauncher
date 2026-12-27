@@ -62,7 +62,7 @@ public:
             c.mine = false;
             if (v.tough) { c.act.flags &= ~kCarFire; c.act.tank = 255; }
             const bool first = c.vehicle != v.vehicle || !c.applied;
-            if (first) { c.vehicle = v.vehicle; c.shown = VehicleAct{}; c.shown.flags = 0; c.sinceMs = now; c.wreckMs = 0; c.wrecks = 0; }
+            if (first) { c.vehicle = v.vehicle; c.shown = VehicleAct{}; c.shown.flags = 0; c.held = false; c.sinceMs = now; c.wreckMs = 0; c.wrecks = 0; }
             Apply(base, now, v.vehicle, c, first, v.vehicle == handsOff, blownNear);
             c.applied = true;
             if ((c.act.flags & (kCarLights | kCarHighBeam)) != 0) lit.push_back(v.netId);
@@ -80,7 +80,7 @@ public:
 private:
     struct Car {
         VehicleAct act, shown;
-        bool told = false, mine = false, known = false, applied = false;
+        bool told = false, mine = false, known = false, applied = false, held = false;
         NativeHandle vehicle{};
         uint64_t seenMs = 0, lookMs = 0, doorsMs = 0, sinceMs = 0, lightsMs = 0, wreckMs = 0;
         int wrecks = 0;
@@ -90,7 +90,8 @@ private:
         if (!c.applied) return;
         c.applied = false;
         if ((c.shown.flags & kCarSirenAudio) == 0) game::SetSirenMuted(base, c.vehicle, false);
-        if ((c.shown.flags & (kCarLights | kCarHighBeam)) != 0) FreeLights(base, c.vehicle);
+        if (c.held) FreeLights(base, c.vehicle);
+        c.held = false;
     }
 
     static uint8_t Share(float v, float whole) { return static_cast<uint8_t>((std::max)(0.0f, (std::min)(255.0f, v / whole * 255.0f + 0.5f))); }
@@ -141,7 +142,8 @@ private:
         // The game lowers the lights of a car without a driver of its own, so they are given again now and then.
         if (((changed & (kCarLights | kCarHighBeam)) != 0 && !(first && !on(kCarLights | kCarHighBeam))) || (on(kCarLights | kCarHighBeam) && now - c.lightsMs > 2000)) {
             c.lightsMs = now;
-            ShowLights(base, h, on(kCarLights), on(kCarHighBeam));
+            ShowLights(base, h, on(kCarLights), on(kCarHighBeam), true);
+            c.held = true;
         } else if (on(kCarHighBeam) && !game::VehicleMark(base, h, game::kMarkHighBeam)) {
             abi::SetVehicleFullbeam(base, h, true);  // the game chooses again about once a second
         }

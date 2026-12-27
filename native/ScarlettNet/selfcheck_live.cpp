@@ -993,8 +993,11 @@ static void Lamps() {
     n.marks.clear();
     n.engineOn = true;
     n.lights = 2;
-    ShowLights(reinterpret_cast<uintptr_t>(&world), H(next), false, false);
-    Check(n.lights == 1, "the lights of a copy go out when those of its owner do");
+    ShowLights(reinterpret_cast<uintptr_t>(&world), H(next), false, false, false);
+    Check(n.lights == 1 && n.lightSwitch == 0, "the lights of a copy go out when those of its owner do");
+    ShowLights(reinterpret_cast<uintptr_t>(&world), H(next), true, false, true);
+    world.Step(0.016);
+    Check(n.lights == 2 && n.lightSwitch == kLightsOn, "and with its switch moved they stay lit by day");
 }
 
 int main() {

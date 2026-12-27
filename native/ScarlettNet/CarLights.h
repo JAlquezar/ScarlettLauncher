@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // The lights of vehicles. For this game 2 lights them and 1 puts them out; 0 does nothing. Without a driver of its own and with the
 // engine off they stay dark, whatever is asked. Afterwards a vehicle has to be told to decide by itself again.
+// Lighting them is not enough: until its switch is moved, the game goes on deciding by the hour and undoes it at once.
 #pragma once
 
 #include "GameReads.h"
@@ -21,7 +22,9 @@ inline void FreeLights(uintptr_t base, abi::NativeHandle veh) {
 }
 
 /// The lights of a copy. One that is already dark is not touched.
-inline void ShowLights(uintptr_t base, abi::NativeHandle veh, bool low, bool high) {
+/// @param hold moves the switch too, so they stay as they are told until FreeLights().
+inline void ShowLights(uintptr_t base, abi::NativeHandle veh, bool low, bool high, bool hold) {
+    if (hold) game::SetVehicleLightSwitch(base, veh, low || high ? kLightsOn : kLightsOff, 0, 0);
     if (low || high) abi::SetVehicleLights(base, veh, kLightsOn);
     else if (game::VehicleMark(base, veh, game::kMarkLow)) abi::SetVehicleLights(base, veh, kLightsOff);
     abi::SetVehicleFullbeam(base, veh, high);

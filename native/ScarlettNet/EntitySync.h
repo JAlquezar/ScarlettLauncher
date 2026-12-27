@@ -512,7 +512,7 @@ private:
         b.handle = NativeHandle{};
         b.placed = false;
         b.replacing = false;
-        b.stateApplied = false;
+        b.stateApplied = b.lightsHeld = false;
         b.attachedTo = 0;
         b.seatedIn = 0;
         b.dresser = PedDresser{};
@@ -947,6 +947,7 @@ private:
 
     void SampleOwned(const Frame& f, Registry::Copy& c, Body& b) {
         const bool atWheel = b.handle == f.vehicle && f.nativeSeat == -1;
+        if (b.lightsHeld) { b.lightsHeld = false; live::FreeLights(f.base, b.handle); }
         // In between it is enough to notice that something parked starts to move.
         if (!Registry::PoseDue(c, f.now) && abi::ElapsedMs(f.now, b.sampledMs) < 90ULL) return;
         b.sampledMs = f.now;
@@ -1166,6 +1167,15 @@ private:
         Pose p;
         if (!c.playback.At(f.now, p)) p = Still(c.pose);
         ApplyVehicleState(f.base, b, c.stateFlags, p.steer, c.origin == Origin::Ambient, f.now);
+        if (b.lightsAskedMs != 0 && f.now - b.lightsAskedMs >= 400ULL) {
+            b.lightsAskedMs = 0;
+            using namespace scarlett::peers;
+            char t[112];
+            std::snprintf(t, sizeof(t), "lights of 0x%08X: its driver has low=%d high=%d engine=%d, this game shows low=%d high=%d", c.netId,
+                (c.stateFlags & kVehFlagHeadlights) != 0 ? 1 : 0, (c.stateFlags & kVehFlagHighbeams) != 0 ? 1 : 0, (c.stateFlags & kVehFlagEngineOn) != 0 ? 1 : 0,
+                game::VehicleMark(f.base, b.handle, game::kMarkLow) ? 1 : 0, game::VehicleMark(f.base, b.handle, game::kMarkHighBeam) ? 1 : 0);
+            Log(t);
+        }
         if (b.attachedTo != 0 || f.now < b.handsOffUntilMs) { b.watch.Reset(); return; }
         if (!inside && !p.Moving() && abi::GetVehiclePedIsEntering(f.base, f.ped) == b.handle) return;
         float error = 0.0f;

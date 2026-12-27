@@ -240,6 +240,40 @@ static void TestGrace() {
     Check(g->Copy(kId).IsValid() && g->Copy(kId) != first && g->Cars() == 1, "one that does not obey later on is still replaced");
 }
 
+/// The driver of another game uses the key of the lights by day.
+static void TestLampsOfAPlayersCar() {
+    using namespace scarlett::peers;
+    const auto high = [](const abi::Ent* e) { return e->marks.count(game::kMarkHighBeam) != 0; };
+    auto g = std::make_unique<Game>();
+    g->Rules();
+    g->Car(kId, 20, 0);
+    g->Step(2.0);
+    abi::Ent* car = g->world.Get(g->Copy(kId).lo);
+    Check(car != nullptr, "the copy to light exists");
+    if (car == nullptr) return;
+    double x = 20;
+    g->flags = kVehFlagEngineOn;
+    g->Drive(kId, x, 1.0);
+    Check(car->lights != 2, "a copy whose driver has them out is dark");
+    g->flags = kVehFlagEngineOn | kVehFlagHeadlights;
+    g->Drive(kId, x, 0.6);
+    int lit = 0;
+    for (int i = 0; i < 60; ++i) { g->Drive(kId, x, 0.05); lit += car->lights == 2 ? 1 : 0; }
+    Check(lit == 60, "it is lit by day all the time that its driver has them on, although this game would put them out");
+    g->flags |= kVehFlagHighbeams;
+    g->Drive(kId, x, 0.6);
+    const bool first = high(car);
+    car->marks.erase(game::kMarkHighBeam);  // the game chooses the short ones
+    g->Drive(kId, x, 0.3);
+    Check(first && high(car), "the long ones too, and they stay");
+    g->flags = kVehFlagEngineOn;
+    g->Drive(kId, x, 0.6);
+    Check(car->lights == 1 && !high(car), "and out again");
+    g->Give(kId, 2, "me");
+    g->Step(0.5);
+    Check(car->lightSwitch == 0, "whoever gets it has a car whose lights are the game's");
+}
+
 static void TestGetInWhileReplaced() {
     auto g = std::make_unique<Game>();
     g->Rules();
@@ -969,6 +1003,7 @@ int main() {
     TestOwnBumps();
     TestBreaksAgain();
     TestGrace();
+    TestLampsOfAPlayersCar();
     TestGetInWhileReplaced();
     TestFarCopyIsCarried();
     TestFarPedestrian();

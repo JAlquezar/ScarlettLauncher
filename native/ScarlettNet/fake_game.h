@@ -47,6 +47,7 @@ struct Ent {
     uint32_t outfit = 0, pieces = 0;              // the one of the game that it wears, and the one that somebody tried to copy piece by piece
     bool object = false, broken = false, shooting = false, ragdoll = false;
     int armour = 0, proofs = 0, lights = 0;
+    int lightSwitch = 0;                          // 0: the game decides by itself all the time, and undoes what anybody else lit
     uint32_t weapon = 0, blow = 0, nextBlow = 0;  // the one it gives, and the one it was told to give
     uint32_t blowSet = 0, lentSet = 0;            // animations of the first one, and those lent for the second
     bool blowTaken = false;                       // the first one is how it takes a blow
@@ -226,7 +227,7 @@ public:
         else if (n == "RaiseRoof") e->says["GetRoofState"] = 0;
         else if (n == "StartEntityFire") e->says["IsEntityOnFire"] = 1;
         else if (n == "StopEntityFire") e->says["IsEntityOnFire"] = 0;
-        else if (n == "SetVehicleLightSwitch") e->lights = static_cast<int>(c[2]);
+        else if (n == "SetVehicleLightSwitch") e->lights = e->lightSwitch = static_cast<int>(c[2]);
         else if (n == "SetSirenMuted") e->says["IsSirenAudioOn"] = c[2] != 0 ? 0 : 1;
         else if (n == "SetVehicleDoorShut") e->door[c[2] % 6] = 0;
         else if (n == "RemoveVehicleWindow") e->windows = static_cast<uint16_t>(e->windows | 1u << c[2]);
@@ -312,6 +313,7 @@ public:
                 if (d > 230) { tooFar.push_back(kv.first); continue; }
                 ++(e.vehicle ? cars : peds);
             }
+            if (e.vehicle && e.lightSwitch == 0) e.lights = 0;  // it is always day here
             if (e.leapAt != 0 && now >= e.leapAt) { e.leapAt = 0; e.vz = e.leapSpeed; e.leaping = true; }
             if (e.drawing != 0 && now >= e.drawnAt) { e.weapon = e.drawing == 0xA2719263u ? 0 : e.drawing; e.drawing = 0; ++slowDraws; }
             if (!e.mission || d < physicsMeters) Move(e, k);

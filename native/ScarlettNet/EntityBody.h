@@ -84,6 +84,9 @@ struct Body {
     ULONGLONG gaitMs = 0, seatMs = 0;
     ULONGLONG busyUntilMs = 0;    // it is fighting, and somebody else gives it orders
     ULONGLONG lightsUntilMs = 0;  // somebody else gives its lights
+    bool lightsOwed = false;      // and meanwhile nobody gave it the ones of its pose
+    bool lightsHeld = false;      // its switch was moved here, so its game does not decide by itself
+    ULONGLONG lightsAskedMs = 0;  // when it was last given others, until somebody looks whether it has them
     bool unexplained = false;     // it broke, and nobody of this game did it
     bool tough = false;           // something here broke it again and again: until its owner says so, nothing does
     ULONGLONG engineRestMs = 0;   // until then it goes without engine
@@ -141,10 +144,17 @@ inline void ApplyVehicleState(uintptr_t base, Body& b, uint32_t flags, float ste
     }
     const bool all = !b.stateApplied || abi::ElapsedMs(now, b.stateMs) >= 2000ULL;
     uint32_t changed = all ? ~0u : (flags ^ b.appliedFlags);
-    if (now < b.lightsUntilMs) changed &= ~static_cast<uint32_t>(kVehFlagHeadlights | kVehFlagHighbeams);
+    constexpr uint32_t kLamps = kVehFlagHeadlights | kVehFlagHighbeams;
+    if (now < b.lightsUntilMs) { changed &= ~kLamps; b.lightsOwed = true; }
+    else if (b.lightsOwed) { changed |= kLamps; b.lightsOwed = false; }
     if (changed != 0) {
         if (changed & kVehFlagEngineOn) abi::SetVehicleEngineOn(base, b.handle, (flags & kVehFlagEngineOn) != 0, true, false);
-        if (changed & (kVehFlagHeadlights | kVehFlagHighbeams)) live::ShowLights(base, b.handle, (flags & kVehFlagHeadlights) != 0, (flags & kVehFlagHighbeams) != 0);
+        if (changed & kLamps) {
+            // Traffic decides by itself in every game, by the same hour. What a player drives is as that player has it.
+            live::ShowLights(base, b.handle, (flags & kVehFlagHeadlights) != 0, (flags & kVehFlagHighbeams) != 0, !ambient);
+            if (!ambient && (!b.lightsHeld || ((flags ^ b.appliedFlags) & kLamps) != 0)) b.lightsAskedMs = now;
+            b.lightsHeld = b.lightsHeld || !ambient;
+        }
         if (changed & kVehFlagHandbrake) abi::SetVehicleHandbrake(base, b.handle, (flags & kVehFlagHandbrake) != 0);
         if (changed & kVehFlagSiren) {
             abi::SetVehicleSiren(base, b.handle, (flags & kVehFlagSiren) != 0);
@@ -154,6 +164,9 @@ inline void ApplyVehicleState(uintptr_t base, Body& b, uint32_t flags, float ste
         b.stateApplied = true;
         if (all) b.stateMs = now;
     }
+    // The game chooses the short ones again about once a second.
+    if (b.lightsHeld && now >= b.lightsUntilMs && (flags & kVehFlagHighbeams) != 0 && !game::VehicleMark(base, b.handle, game::kMarkHighBeam))
+        abi::SetVehicleFullbeam(base, b.handle, true);
     if ((flags & kVehFlagBrake) != 0 || (changed & kVehFlagBrake) != 0)
         abi::SetVehicleBrakeLights(base, b.handle, (flags & kVehFlagBrake) != 0);
     b.steer += (steer - b.steer) * 0.25f;
