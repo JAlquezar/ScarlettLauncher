@@ -2,7 +2,6 @@ using System.Diagnostics;
 using System.IO;
 using System.IO.Compression;
 using System.Security.Cryptography;
-using System.Text.RegularExpressions;
 
 namespace ScarlettLauncher.Services;
 
@@ -18,7 +17,7 @@ public sealed record LauncherUpdateInfo(
 /// Checks GitHub Releases for Scarlett Launcher updates, verifies SHA-256 integrity, applies files
 /// with rename-and-rollback safety, and handles <c>--wait-pid</c> process handoff.
 /// </summary>
-public static class LauncherUpdater
+public static partial class LauncherUpdater
 {
     public const string RepoOwner = "JAlquezar";
     public const string RepoName = "ScarlettLauncher";
@@ -33,31 +32,6 @@ public static class LauncherUpdater
 
     public static string RepoUrl => $"https://github.com/{RepoOwner}/{RepoName}";
 
-    public static async Task<LauncherUpdateInfo?> CheckForUpdateAsync(CancellationToken ct)
-    {
-        string hubUrl = BackendDiscoveryService.DefaultMasterBackendUrl;
-        ReleaseInfo? release = await SignedUpdateService.FetchReleaseWithHubFallbackAsync(RepoOwner, RepoName, hubUrl, ct: ct);
-        if (release is null)
-            return null;
-
-        if (!LarpInstaller.IsUpdateAvailable(CurrentTag, release.Tag))
-            return null;
-
-        ReleaseAsset? asset = SelectWindowsZip(release.Assets);
-        if (asset is null)
-            return null;
-
-        string? sha256 = await ResolveSha256Async(asset, release.Assets, ct);
-        if (string.IsNullOrWhiteSpace(sha256))
-            throw new InvalidDataException($"La release {release.Tag} no incluye checksum SHA-256 verificable.");
-
-        string url = string.IsNullOrWhiteSpace(release.HtmlUrl)
-            ? $"{RepoUrl}/releases/tag/{release.Tag}"
-            : release.HtmlUrl;
-
-        return new LauncherUpdateInfo(CurrentTag, release.Tag, release.Body, url, asset, sha256);
-    }
-
     public static async Task<string> DownloadAndApplyAsync(
         LauncherUpdateInfo update,
         IProgress<string> log,
@@ -67,7 +41,8 @@ public static class LauncherUpdater
         string tempZip = Path.Combine(Path.GetTempPath(), $"scarlett-selfupdate-{Guid.NewGuid():N}.zip");
         try
         {
-            log.Report($"[scarlett] descargando {update.Asset.Name} ({update.Asset.Size / 1048576.0:F1} MB)");
+            string size = update.Asset.Size > 0 ? $" ({update.Asset.Size / 1048576.0:F1} MB)" : "";
+            log.Report($"[scarlett] descargando {update.Asset.Name}{size}");
             await GitHubReleases.DownloadAsync(update.Asset, tempZip, progress, ct);
             await ApplyFromZipAsync(tempZip, update.ExpectedSha256, update.Asset.Size, InstallDir, log, ct);
             return Path.Combine(InstallDir, ExeFileName);
@@ -204,19 +179,7 @@ public static class LauncherUpdater
         if (sumsAsset is null)
             return null;
 
-        string sumsText = await GitHubReleases.DownloadTextAsync(sumsAsset.Url, ct);
-        foreach (string rawLine in sumsText.Split('\n', StringSplitOptions.RemoveEmptyEntries))
-        {
-            Match m = Regex.Match(rawLine.Trim(), @"^([0-9a-fA-F]{64})\s+\*?(.+)$");
-            if (!m.Success)
-                continue;
-
-            string fileName = Path.GetFileName(m.Groups[2].Value.Trim());
-            if (fileName.Equals(asset.Name, StringComparison.OrdinalIgnoreCase))
-                return m.Groups[1].Value;
-        }
-
-        return null;
+        return ShaFromSums(await GitHubReleases.DownloadTextAsync(sumsAsset.Url, ct), asset.Name);
     }
 
     private static void ExtractSafely(string zipPath, string stageDir)
@@ -281,8 +244,8 @@ public static class LauncherUpdater
                     renamed.Add((target, backup));
                 }
 
+                created.Add(target); // before: a copy that fails halfway leaves a file to undo too
                 File.Copy(sourceFile, target, overwrite: true);
-                created.Add(target);
             }
         }
         catch (Exception ex)

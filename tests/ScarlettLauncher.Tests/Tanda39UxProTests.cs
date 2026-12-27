@@ -111,7 +111,7 @@ public sealed class Tanda39UxProTests
             Assert.Equal(targetSha, deltaRes.FinalSha256);
             Assert.Equal(v2, await File.ReadAllBytesAsync(targetExe));
 
-            // Rate-limit fallback: GitHub 403 -> Hub mirror
+            // The copy that the hub keeps, for when GitHub does not answer
             using var fallbackHttp = new HttpClient(new StubHttpHandler(req =>
             {
                 Assert.Contains("/api/v1/releases/latest", req.RequestUri!.ToString());
@@ -129,12 +129,7 @@ public sealed class Tanda39UxProTests
                 };
             }));
 
-            ReleaseInfo? rel = await SignedUpdateService.FetchReleaseWithHubFallbackAsync(
-                "Jalquezar",
-                "ScarlettLauncher",
-                "https://hub.example",
-                fallbackHttp,
-                githubFetcher: _ => throw new HttpRequestException("Rate limit exceeded", null, HttpStatusCode.Forbidden));
+            ReleaseInfo? rel = await SignedUpdateService.FetchReleaseFromHubAsync("ScarlettLauncher", "https://hub.example", fallbackHttp);
             Assert.NotNull(rel);
             Assert.Equal("v2.4.0", rel!.Tag);
         }

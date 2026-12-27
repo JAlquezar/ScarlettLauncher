@@ -47,6 +47,10 @@ public static class I18n
     private static readonly Dictionary<string, string> FallbackStrings = new(StringComparer.OrdinalIgnoreCase);
     private static ResourceDictionary? _activeResourceDict;
 
+    /// <summary>Before a language is chosen, and with a pack from an older version, the text exists too.</summary>
+    private static readonly Lazy<Dictionary<string, string>> BuiltIn = new(() =>
+        TryLoadEmbedded("en", out LocalePack? pack) && pack?.Strings is { } strings ? new(strings, StringComparer.OrdinalIgnoreCase) : []);
+
     public static event Action? LanguageChanged;
 
     public static string CurrentCode { get; private set; } = "es";
@@ -139,7 +143,7 @@ public static class I18n
     {
         if (ActiveStrings.TryGetValue(key, out string? val))
             return val;
-        if (FallbackStrings.TryGetValue(key, out string? fb))
+        if (FallbackStrings.TryGetValue(key, out string? fb) || BuiltIn.Value.TryGetValue(key, out fb))
             return fb;
         return key;
     }

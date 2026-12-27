@@ -32,62 +32,60 @@ public partial class MainWindow
 
         try
         {
-            LauncherUpdateInfo? update = await LauncherUpdater.CheckForUpdateAsync(ct);
-            _pendingLauncherUpdate = update;
-
-            if (update is not null)
+            LauncherUpdateCheck found = await LauncherUpdater.CheckAsync(ct);
+            switch (found.State)
             {
-                TxtLauncherUpdateBanner.Text =
-                    I18n.F("str.home.update_banner_fmt", update.LatestTag, update.CurrentTag);
-                BorderLauncherUpdate.Visibility = Visibility.Visible;
-                BtnSidebarUpdate.Content = I18n.F("str.home.update_sidebar_fmt", update.LatestTag);
-                BtnSidebarUpdate.Visibility = Visibility.Visible;
-                BtnHeaderUpdate.Content = I18n.F("str.home.update_sidebar_fmt", update.LatestTag);
-                BtnHeaderUpdate.Visibility = Visibility.Visible;
-
-                TxtLauncherUpdateStatus.Text = I18n.F("str.home.latest_avail_fmt", update.LatestTag);
-                TxtLauncherUpdateStatus.Foreground = FindBrush("Warn");
-                TxtLauncherUpdateStatus.Visibility = Visibility.Visible;
-
-                AppendLog($"[scarlett] launcher update available: {update.LatestTag}");
-                if (!silent)
-                    SetStatus($"Nueva versión disponible: {update.LatestTag}");
-            }
-            else
-            {
-                BorderLauncherUpdate.Visibility = Visibility.Collapsed;
-                BtnSidebarUpdate.Visibility = Visibility.Collapsed;
-                BtnHeaderUpdate.Visibility = Visibility.Collapsed;
-
-                if (!silent)
-                {
-                    TxtLauncherUpdateStatus.Text = $"Estás en la última versión ({LauncherUpdater.CurrentTag}).";
-                    TxtLauncherUpdateStatus.Foreground = FindBrush("Ok");
-                    TxtLauncherUpdateStatus.Visibility = Visibility.Visible;
-                    SetStatus("Scarlett Launcher está actualizado");
-                }
+                case LauncherCheckState.Available:
+                    ShowLauncherUpdate(found.Update!, silent);
+                    break;
+                case LauncherCheckState.Unreachable:  // a notice that is already on screen stays
+                    string text = I18n.F("str.home.update_unreachable_fmt", found.Reason);
+                    AppendLog($"[scarlett] launcher update check failed: {found.Reason}");
+                    ShowLauncherUpdateStatus(text, "Warn");
+                    if (!silent) SetStatus(text);
+                    break;
+                default:
+                    _pendingLauncherUpdate = null;
+                    BorderLauncherUpdate.Visibility = Visibility.Collapsed;
+                    BtnSidebarUpdate.Visibility = Visibility.Collapsed;
+                    BtnHeaderUpdate.Visibility = Visibility.Collapsed;
+                    ShowLauncherUpdateStatus($"Estás en la última versión ({LauncherUpdater.CurrentTag}).", "Ok");
+                    if (!silent) SetStatus("Scarlett Launcher está actualizado");
+                    break;
             }
         }
         catch (OperationCanceledException)
         {
             // Cancelled by a newer check or closing window.
         }
-        catch (Exception ex)
-        {
-            AppendLog($"[scarlett] launcher update check failed: {ex.Message}");
-            if (!silent)
-            {
-                TxtLauncherUpdateStatus.Text = $"No se pudo comprobar: {ex.Message}";
-                TxtLauncherUpdateStatus.Foreground = FindBrush("Muted");
-                TxtLauncherUpdateStatus.Visibility = Visibility.Visible;
-                SetStatus("Error al comprobar actualización del launcher");
-            }
-        }
         finally
         {
             if (!silent)
                 BtnCheckLauncherUpdate.IsEnabled = !_busy;
         }
+    }
+
+    private void ShowLauncherUpdate(LauncherUpdateInfo update, bool silent)
+    {
+        _pendingLauncherUpdate = update;
+        TxtLauncherUpdateBanner.Text = I18n.F("str.home.update_banner_fmt", update.LatestTag, update.CurrentTag);
+        BorderLauncherUpdate.Visibility = Visibility.Visible;
+        BtnSidebarUpdate.Content = I18n.F("str.home.update_sidebar_fmt", update.LatestTag);
+        BtnSidebarUpdate.Visibility = Visibility.Visible;
+        BtnHeaderUpdate.Content = I18n.F("str.home.update_sidebar_fmt", update.LatestTag);
+        BtnHeaderUpdate.Visibility = Visibility.Visible;
+        ShowLauncherUpdateStatus(I18n.F("str.home.latest_avail_fmt", update.LatestTag), "Warn");
+
+        AppendLog($"[scarlett] launcher update available: {update.LatestTag}");
+        if (!silent)
+            SetStatus($"Nueva versión disponible: {update.LatestTag}");
+    }
+
+    private void ShowLauncherUpdateStatus(string text, string brush)
+    {
+        TxtLauncherUpdateStatus.Text = text;
+        TxtLauncherUpdateStatus.Foreground = FindBrush(brush);
+        TxtLauncherUpdateStatus.Visibility = Visibility.Visible;
     }
 
     private async void OnApplyLauncherUpdate(object sender, RoutedEventArgs e)

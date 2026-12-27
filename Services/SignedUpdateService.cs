@@ -1,5 +1,4 @@
 using System.IO;
-using System.Net;
 using System.Net.Http;
 using System.Security.Cryptography;
 using System.Text;
@@ -24,7 +23,7 @@ public sealed record SignedUpdateApplyResult(bool UsedDelta, string FinalSha256,
 
 /// <summary>
 /// Clean-room Ed25519 + SHA-256 verified update downloader with compact binary delta support
-/// and transparent Hub fallback when GitHub REST API hits HTTP 403/429 rate limits.
+/// and the copy of the releases that the Hub keeps.
 /// </summary>
 public static class SignedUpdateService
 {
@@ -117,31 +116,10 @@ public static class SignedUpdateService
         }
     }
 
-    public static async Task<ReleaseInfo?> FetchReleaseWithHubFallbackAsync(
-        string owner,
-        string repo,
-        string? hubBaseUrl,
-        HttpClient? http = null,
-        CancellationToken ct = default,
-        Func<CancellationToken, Task<ReleaseInfo?>>? githubFetcher = null)
+    /// <summary>The copy of a release that the hub keeps, or null if it has none or does not answer.</summary>
+    public static async Task<ReleaseInfo?> FetchReleaseFromHubAsync(string repo, string? hubBaseUrl, HttpClient? http = null, CancellationToken ct = default)
     {
         HttpClient client = http ?? DefaultHttp;
-        try
-        {
-            ReleaseInfo? direct = githubFetcher is not null
-                ? await githubFetcher(ct)
-                : await GitHubReleases.GetLatestReleaseAsync(owner, repo, ct);
-            if (direct is not null) return direct;
-        }
-        catch (HttpRequestException ex) when (ex.StatusCode is HttpStatusCode.Forbidden or HttpStatusCode.TooManyRequests)
-        {
-            // Fall through to ScarlettBackend Hub mirror below.
-        }
-        catch (HttpRequestException) when (!string.IsNullOrWhiteSpace(hubBaseUrl))
-        {
-            // Fall through when offline/rate-limited and a Hub fallback URL is configured.
-        }
-
         if (string.IsNullOrWhiteSpace(hubBaseUrl)) return null;
         string cleanHub = ScarlettServerClient.NormalizeBaseUrl(hubBaseUrl, 27050);
         if (string.IsNullOrEmpty(cleanHub)) return null;
@@ -173,6 +151,9 @@ public static class SignedUpdateService
             }
             return new ReleaseInfo(tag, title, DateTimeOffset.UtcNow, false, assets, body, html);
         }
-        catch { return null; }
+        catch (Exception ex) when (ex is HttpRequestException or JsonException or IOException || (ex is OperationCanceledException && !ct.IsCancellationRequested))
+        {
+            return null;
+        }
     }
 }
