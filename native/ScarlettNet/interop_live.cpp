@@ -51,6 +51,7 @@ int main(int argc, char** argv) {
         ioctlsocket(p->sock, FIONBIO, &nonBlocking);
         const std::string mods = dir + "\\" + p->id;
         p->session.Configure(std::wstring(mods.begin(), mods.end()), endpoint, p->id, arg.substr(arg.find(':') + 1));
+        p->KeepDiary(mods);
         posts[i - 7] = p->world.Add(false, 0x9999, 20, 20, 0);
         p->world.Get(posts[i - 7])->object = true;
         bins[i - 7] = p->world.Add(false, 0x5555, 52, 0, 0);

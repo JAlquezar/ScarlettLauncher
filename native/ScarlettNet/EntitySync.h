@@ -488,6 +488,7 @@ private:
             own += (own.empty() ? "[" : ",[") + std::string(kv.second.kind == Kind::Vehicle ? "0," : "1,") + place(abi::GetEntityCoords(f.base, h, true));
         }
         Journal::Line l = scarlett::trace::WorldLog::Event("me", "view");
+        l.Text("who", rules_.Self().substr(0, 8));
         journal_.Place(l, f.pos.x, f.pos.y, f.pos.z);
         if (f.vehicle.IsValid()) l.Hex("car", IdOf(f.vehicle)).Int("seat", f.nativeSeat);
         l.Int("fps", frames_).Int("cell", rules_.OwnsCellAt(f.pos.x, f.pos.y) ? 1 : 0).Int("company", rules_.ShareAmbient() ? 1 : 0).Int("waiting", waiting).Int("empty", empty);

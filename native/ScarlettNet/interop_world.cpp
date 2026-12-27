@@ -165,6 +165,7 @@ int main(int argc, char** argv) {
         ioctlsocket(p->sock, FIONBIO, &nonBlocking);
         const std::string mods = dir + "\\" + p->id;
         p->session.Configure(std::wstring(mods.begin(), mods.end()), endpoint, p->id, arg.substr(arg.find(':') + 1));
+        p->KeepDiary(mods);
         if (i - 7 == kOldClient) { p->session.SetRequestedCaps(net::kCapsAllImplemented); p->runsScripts = false; }
         CreateDirectoryW(std::wstring(mods.begin(), mods.end()).c_str(), nullptr);
         p->scripts.Open(std::wstring(mods.begin(), mods.end()), [api](const std::string& sha, uint64_t max, std::vector<uint8_t>& out) {

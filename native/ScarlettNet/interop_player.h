@@ -69,6 +69,7 @@ inline script::Engine g_engine;
 struct Player {
     std::string id;
     abi::World world;
+    scarlett::trace::WorldLog diary;
     ent::EntitySync sync;
     live::LiveSync live{sync};
     live::LiveSync::Result lived;
@@ -101,7 +102,18 @@ struct Player {
         return -99;
     }
 
+    /// With SCARLETT_LOGS the log of the world is written like in the game, to compare it with the one of the server.
+    void KeepDiary(const std::string& mods) {
+        if (std::getenv("SCARLETT_LOGS") == nullptr) return;
+        const std::wstring folder(mods.begin(), mods.end());
+        CreateDirectoryW(folder.c_str(), nullptr);
+        diary.Configure(folder);
+        sync.SetLog(&diary);
+        live.SetLog(&diary);
+    }
+
     ent::EntitySync::Frame Frame() {
+        diary.Flush();
         ent::EntitySync::Frame f;
         f.base = Base();
         f.now = ent::EntitySync::Clock();

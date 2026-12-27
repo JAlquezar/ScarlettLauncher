@@ -2,6 +2,7 @@
 # Necesita el repo ScarlettServer al lado de ScarlettLauncher y plugins\scarlett_script.dll. Tarda unos dos minutos.
 #   .\interop.ps1                                    el servidor tal como viene (default), los tres modos con perdida y retardo, y cambios de modo, cifrado, reparto y scripts en caliente
 #   .\interop.ps1 -Mode all -Players 4 -Loss 10 -Delay 100
+#   $env:SCARLETT_LOGS='D:\carpeta'                 guarda ahi el registro del mundo de cada jugador y del servidor, para tools\logs\cruzar.py
 param([string]$Mode = '', [int]$Players = 4, [int]$Loss = 10, [int]$Delay = 100, [int]$Cars = 10, [int]$Peds = 6, [string[]]$Commands = @())
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $MyInvocation.MyCommand.Path

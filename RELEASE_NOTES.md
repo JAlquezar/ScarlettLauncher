@@ -1,41 +1,29 @@
-# Scarlett Launcher v2.6.0
+# Scarlett Launcher v2.6.1
 
-Incluye ScarlettNet v2.37.0. Páginas dentro del juego y scripts de FiveM y de VI-MP. Usa la misma versión en todos los PCs, con el servidor v2.6.0.
+Incluye ScarlettNet v2.38.0. Arreglos tras la cuarta partida entre dos (25 de diciembre). Usa la misma versión en todos los PCs, con el servidor v2.6.1.
+
+## Arreglado
+
+- **Saltar sin moverse:** el otro jugador se veía saltar hacia delante y volver de golpe a su sitio. Ahora sube y baja donde está.
+- **Correr:** la copia de otro jugador ya no se para un instante al corregir su posición ni en los giros pequeños.
+- **NPC con el mismo aspecto:** llevan el vestuario exacto de su original, también los que van en coche. Antes acertaba la mitad y los sentados no se vestían.
+- **Tráfico en autopista:** se crean hasta tres coches a la vez, primero los que vienen de frente, y los rápidos se actualizan 20 veces por segundo en vez de 10.
+- **Conductores:** cada coche del tráfico lleva el suyo también con la calle llena.
 
 ## Nuevo
 
-- **Páginas (NUI):** los recursos del servidor pueden abrir menús, paneles y pantallas de carga hechos en HTML. Corren en un programa aparte, `ScarlettNui.exe`, que el launcher instala junto al plugin: si una página falla, el juego sigue.
-- **Mayús+Escape** devuelve siempre el control, también si el recurso se ha quedado parado.
-- **Cola y formularios antes de entrar:** el launcher enseña los mensajes del servidor y las preguntas que haga.
-- **Más funciones para los scripts:** unas 2.000 del juego, antes 357, y las de FiveM y VI-MP para crear cosas, dibujar, cambiar la ropa, la voz y Discord.
-- **El chat sugiere las órdenes** de los recursos mientras escribes.
-- **`/keys` y `/bind`** enseñan y cambian las teclas de los recursos.
-- **Discord:** un servidor puede enseñar en tu perfil que juegas en él. Se apaga en el juego con `/discord off`.
-
-## Cambia
-
-- **Con mala conexión, menos retrasos largos:** un mensaje que se pierde varias veces seguidas se repite antes. Medido sin el juego, con un 10 % de pérdida: el peor retraso baja de 3,5 a 1,4 segundos.
-- **Conductores de pie sobre su coche:** con mala conexión podía faltar el dato de quién va en cada asiento. Ahora se repite más veces y, mientras no llega, quien va solo en un coche del tráfico se sienta a conducir.
-
-## Seguridad
-
-- Cada página solo ve los archivos de su recurso. No puede abrir otra dirección, descargar archivos ni leer lo de otro recurso.
-- Los scripts no pueden usar direcciones de memoria ni las 45 funciones que cuelgan el juego, tocan la partida guardada o abren servicios de Rockstar.
-
-## Qué hace falta
-
-- WebView2 de Microsoft para las páginas. Windows 10 y 11 lo traen; si falta, el launcher ofrece instalarlo. Sin él, los recursos funcionan sin páginas.
+- **Registro del mundo**, en `mods\scarlett_world.jsonl`: cada coche, NPC y acción, con la hora del servidor, la distancia y el motivo. Distingue lo que crea el juego, lo que llega de otros y lo que se borra. Va en el ZIP de logs, hasta 48 MB por archivo.
+- `tools/logs/cruzar.py` lee juntos los ZIP de cada PC y el del servidor y dice en qué no coincidieron.
 
 ## English
 
-Use the same version on every PC, with server v2.6.0. Tested without the game: with the real server, the real script engine and a real browser process.
+Use the same version on every PC, with server v2.6.1. Tested without the game: with the real server and an invented world.
 
-- New: servers can show web pages in the game (menus, panels, loading screens). They run in a separate program, so a broken page does not close the game.
-- New: Shift+Escape always gives the control back to you.
-- New: queues and questions before joining, shown by the launcher.
-- New: scripts can use about 2,000 functions of the game, up from 357, and most of the ones of FiveM and VI-MP.
-- New: chat suggestions, and `/keys` and `/bind` to see and change the keys of the resources.
-- Pages cannot leave their own resource, and the server can turn them off with `/nui off`.
+- Fixed: a player who jumped on the spot was seen jumping forward and snapping back.
+- Fixed: running copies no longer stop for a moment when their position is corrected.
+- Fixed: pedestrians and drivers wear the exact outfit of the original.
+- Better: traffic at highway speed appears earlier, what comes towards you goes first, and it is updated 20 times per second.
+- New: a log of everything that appears and disappears, with times and distances, included in the exported ZIP.
 
 ## Estado
 
@@ -43,5 +31,5 @@ Use the same version on every PC, with server v2.6.0. Tested without the game: w
 |---|---|
 | Compilado | Sí |
 | Tests automáticos | Sí, 63 de 63, y las comprobaciones nativas |
-| Cliente real y servidor real, sin el juego | Sí, con 53 recursos ajenos |
+| Cliente real y servidor real, sin el juego | Sí, 12 ensayos con pérdida y retraso |
 | Validado en partida | Pendiente |
