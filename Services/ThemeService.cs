@@ -59,11 +59,11 @@ public static class ThemeService
             }
             catch
             {
-                // Fall back to embedded AI backdrop on unreadable image files.
+                // Fall back to built-in backdrop on unreadable image files.
             }
         }
 
-        return new BitmapImage(new Uri("pack://application:,,,/assets/backdrop.png", UriKind.Absolute));
+        return new BitmapImage(new Uri("pack://application:,,,/ScarlettLauncher;component/assets/backdrop.jpg", UriKind.Absolute));
     }
 
     private static Color ParseColor(string hex, Color fallback)

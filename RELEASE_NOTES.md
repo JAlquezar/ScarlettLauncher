@@ -1,25 +1,25 @@
-# Scarlett Launcher v2.6.3
+# Scarlett Launcher v2.6.4
 
-Arreglos del actualizador. Incluye ScarlettNet v2.39.0, el mismo de la v2.6.2: la partida no cambia.
+Cambio de aspecto. Incluye ScarlettNet v2.39.0, el mismo de la v2.6.3: la partida no cambia.
 
-## Arreglado
+## Nuevo
 
-- **Decía "Estás en la última versión" sin haber podido comprobarlo.** Ahora dice que no ha podido y el motivo.
-- **Si GitHub agota las consultas de tu conexión**, 60 por hora para toda la casa, el launcher lo mira por otra vía.
-- **La comprobación ya no se queda pensando:** termina a los 25 segundos como mucho.
-- Si una actualización falla justo al copiar un archivo, ese archivo también se restaura.
+- **Fotos reales de Miami** en lugar de las ilustraciones: de noche en el fondo de la ventana y al atardecer en el banner del inicio y en las carátulas de los ports. Son las mismas que en la web.
+- El fondo va algo desenfocado para que el texto de las tarjetas se lea bien.
+- Si pusiste tu propio fondo o tus propias carátulas, se quedan como estaban.
+
+La fotografía es de Joe deSousa, con licencia CC0. No es una imagen del juego. Detalles en `NOTICE.md`.
 
 ## English
 
-- Fixed: it said "you have the last version" when it had not been able to check. Now it says so, and why.
-- Fixed: when GitHub limits the checks of your connection, the launcher finds the new version another way.
-- Fixed: a check could go on forever. It now ends in 25 seconds at most.
-- Fixed: if an update fails while copying a file, that file is restored too.
+- New look: real photos of Miami replace the illustrations. Night in the window background, sunset in the home banner and the port covers.
+- The background is slightly blurred, so the text on top is easy to read.
+- Your own background and covers stay as they are.
 
 ## Estado
 
 | Comprobación | Resultado |
 |---|---|
 | Compilado | Sí |
-| Tests automáticos | Sí, 70 de 70 |
+| Tests automáticos | Sí, 71 de 71 |
 | Validado en partida | No hace falta: la partida no cambia |

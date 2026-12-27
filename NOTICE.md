@@ -8,7 +8,7 @@ This product includes software developed by JAlquezar for the Scarlett Launcher 
 Clean-Room Design & Functional Reference Traceability
 ================================================================================
 
-All source code, XAML views, visual assets (app.ico / app.png), and UI strings
+All source code, XAML views, the icon (app.ico / app.png), and UI strings
 in Scarlett Launcher are original clean-room implementations. No code, XAML,
 assets, or translations have been copied from third-party launchers or mods.
 
@@ -68,6 +68,19 @@ level (what features and file contracts exist, not how they are implemented):
 | 2026-12-25 | Revisión conceptual de la sincronización de VI-MP 0.3.9 (GPL-3.0, commit `20f8e410`), que indica como origen de su apuntado a gecko-vimp y ReVIved-MP, nombres de su tabla de funciones y desmontaje propio de la orden del arma (`0x044DBE60`), de andar apuntando (`0x044E65E0`) y de disparar (`0x044E7950`) en Build `1.0.2.1` | Ideas consideradas: poner en carrera a una copia parada, no repetir la orden mientras arranca, sacar el arma con su animación, apuntar con la orden del arma, avisar al salir y proteger la copia que se rompe sola. Descartadas: predecir la carretera y volver invulnerable al jugador local. | `CopyWeapon.h`, `CarLights.h`, `WeaponOrder`, `FireAt` y los cambios de `FootFollow.h` y `LiveBody.h` son implementación original Apache-2.0. No se ha copiado código, texto ni assets, ni se usan sus constantes |
 | 2026-12-27 | Revisión conceptual de VI-MP 0.3.9 (GPL-3.0) y desmontaje propio de la carga y puesta de vestuarios por referencia (`0x7A0E80` y las funciones de `[clothes]` en `tools/natives/plugin.txt`) en Build `1.0.2.1` | Ideas consideradas: vestir a una copia con la referencia de su vestuario y no pieza a pieza, y separar en un salto el impulso del aterrizaje. Los tiempos del salto y de la carrera salen de nuestras partidas | `PedLook.h`, `EntityJournal.h`, `WorldLog.h`, `ServerClock.h`, `tools/logs/cruzar.py` y los cambios de `LiveBody.h`, `FootFollow.h` y `EntitySync.h` son implementación original Apache-2.0. No se ha copiado código, texto ni assets, ni se usan sus constantes |
 | 2026-12-27 | Segunda revisión conceptual de VI-MP 0.3.9 (GPL-3.0), nombres de la NativeDB de **ScriptHook VI** (CC BY 4.0) y desmontaje propio de las luces de un vehículo, del salto parado y de bajar a alguien de un vehículo en Build `1.0.2.1` (`tools/natives/plugin.txt`) | Ideas consideradas: dar a la copia el salto propio del juego y parar antes la zancada, y que en un robo sea el juego de quien conduce el que lo baja, avisado por el servidor. Que cada juego pruebe varias formas de saltar y se quede con la mejor, el reparto del ritmo con pocos fotogramas y los tiempos salen de nuestras partidas | `WheelWish.h` y los cambios de `LiveBody.h`, `EntityRules.h`, `EntitySync.h`, `RemotePeers.h` y `NuiScripts.h` son implementación original Apache-2.0. No se ha copiado código, texto ni assets, ni se usan sus constantes |
+
+================================================================================
+Photographs
+================================================================================
+
+`assets/backdrop.jpg`, `assets/port-hero-default.jpg` and
+`assets/port-cover-default.jpg` come from one photograph of Miami taken from
+Dodge Island on 2019-01-01 by Joe deSousa, released under CC0 1.0
+(https://creativecommons.org/publicdomain/zero/1.0/):
+https://commons.wikimedia.org/wiki/File:Miami_Sunset_(45863661094).jpg
+
+Changes: cropped, colours graded, a blurred night version made from the same
+photo, and company signs on the buildings removed. It is not an image of the game.
 
 ================================================================================
 External Runtimes & Game Files Notice

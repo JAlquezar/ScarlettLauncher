@@ -15,9 +15,9 @@ public static class PortCoverService
     public static string CoversDir => Path.Combine(ConfigStore.Dir, "covers");
 
     private static readonly string DefaultPosterPackUri =
-        "pack://application:,,,/ScarlettLauncher;component/assets/port-cover-default.png";
+        "pack://application:,,,/ScarlettLauncher;component/assets/port-cover-default.jpg";
     private static readonly string DefaultHeroPackUri =
-        "pack://application:,,,/ScarlettLauncher;component/assets/port-hero-default.png";
+        "pack://application:,,,/ScarlettLauncher;component/assets/port-hero-default.jpg";
 
     public static bool HasCustomPortCover(AppConfig config, string runnerId) =>
         !string.IsNullOrWhiteSpace(runnerId)

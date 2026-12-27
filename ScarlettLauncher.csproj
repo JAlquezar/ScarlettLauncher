@@ -8,7 +8,7 @@
     <UseWPF>true</UseWPF>
     <AssemblyName>ScarlettLauncher</AssemblyName>
     <RootNamespace>ScarlettLauncher</RootNamespace>
-    <Version>2.6.3</Version>
+    <Version>2.6.4</Version>
     <DefaultItemExcludes>$(DefaultItemExcludes);tests\**;native\**</DefaultItemExcludes>
     <Authors>JAlquezar</Authors>
     <Company>Scarlett</Company>
@@ -20,9 +20,9 @@
 
   <ItemGroup>
     <Resource Include="app.png" />
-    <Resource Include="assets\backdrop.png" />
-    <Resource Include="assets\port-cover-default.png" />
-    <Resource Include="assets\port-hero-default.png" />
+    <Resource Include="assets\backdrop.jpg" />
+    <Resource Include="assets\port-cover-default.jpg" />
+    <Resource Include="assets\port-hero-default.jpg" />
     <EmbeddedResource Include="locales\en.json" />
     <EmbeddedResource Include="locales\es.json" />
     <None Include="catalog\backend.json" CopyToOutputDirectory="PreserveNewest" />

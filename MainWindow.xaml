@@ -15,8 +15,8 @@
 
     <Border x:Name="BorderWindowFrame" BorderBrush="{StaticResource Stroke}" BorderThickness="1">
     <Grid x:Name="RootFrame">
-        <!-- Original AI-generated twilight coastal backdrop + balanced vignette -->
-        <Image x:Name="ImgBackdrop" Source="assets/backdrop.png" Stretch="UniformToFill" Opacity="0.78" IsHitTestVisible="False" />
+        <!-- Miami at night (CC0 photograph, see NOTICE.md) + balanced vignette -->
+        <Image x:Name="ImgBackdrop" Source="assets/backdrop.jpg" Stretch="UniformToFill" Opacity="0.78" IsHitTestVisible="False" />
         <Rectangle IsHitTestVisible="False">
             <Rectangle.Fill>
                 <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
@@ -209,7 +209,7 @@
                         <Border x:Name="BorderHeroBanner" CornerRadius="16" MinHeight="236"
                                 BorderBrush="{DynamicResource ScarletBorder}" BorderThickness="1">
                             <Border.Background>
-                                <ImageBrush x:Name="BrushHeroArtwork" ImageSource="assets/port-hero-default.png" Stretch="UniformToFill" />
+                                <ImageBrush x:Name="BrushHeroArtwork" ImageSource="assets/port-hero-default.jpg" Stretch="UniformToFill" />
                             </Border.Background>
                             <Border.Effect>
                                 <DropShadowEffect Color="#000000" BlurRadius="26" ShadowDepth="5" Opacity="0.5" />
