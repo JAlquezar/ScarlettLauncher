@@ -103,6 +103,10 @@ TakeVehicleCondition      | 0x22F74E670A7452D6 | e                     | h
 PutVehicleCondition       | 0x14E5F2782BB15189 | e i b                 | b
 DropVehicleCondition      | 0x18E5C2204FFA7A1F | i                     | 0
 
+[clothes]
+IsOutfitAssetLoaded       | 0xFCB8DFE9665755DB | m h                   | b
+WearOutfitAsset           | 0x33E80177B03DA5B6 | e m h b               | b
+
 [world]
 AddExplosion              | 0x6256DACF8290A709 | v i f b b f           | 0
 IsExplosionInSphere       | 0x27D3446F29D227B9 | i v f                 | b

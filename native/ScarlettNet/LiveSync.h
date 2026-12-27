@@ -9,6 +9,7 @@
 #include "LiveMarks.h"
 #include "LivePushed.h"
 #include "LiveWorld.h"
+#include "WorldLog.h"
 
 #include <atomic>
 #include <mutex>
@@ -34,6 +35,9 @@ public:
 
     explicit LiveSync(ent::EntitySync& entities) : entities_(entities) {}
 
+    /// For the tests. Without this, the log of the session.
+    void SetLog(scarlett::trace::WorldLog* log) { log_ = log; }
+
     // ---- Network thread
 
     void OnNewSession() { Push(0, {}); }
@@ -58,6 +62,7 @@ public:
         if (!On() || f.base == 0 || !f.ped.IsValid()) return out;
         peers_ = peers;
         lastMs_ = f.now;
+        Track(f, peers);
         const std::vector<NpcView> npcs = Characters(f.base);
         const std::vector<CarView> cars = Vehicles(f);
 
@@ -87,6 +92,7 @@ public:
             if (rides && hold == Hold::None) hold = Hold::Place;
             for (const std::string& note : a.TakeNotes()) {
                 Trace("copy", p.id, 0, At(p.x, p.y, p.z), note);
+                if (log_->On()) log_->Write(scarlett::trace::WorldLog::Event("act", "shown").Text("who", p.id.substr(0, 8)).Text("why", note));
                 if (++noted_ <= 60) Log("copy of " + p.id.substr(0, 8) + ": " + note);
             }
             if (heard && p.alive) {
@@ -148,6 +154,7 @@ public:
 
 private:
     struct In { uint8_t tag = 0; Bytes payload; };
+    struct Tracked { uint64_t ms = 0; abi::Vec3 at{}; };
 
     struct Stats { uint32_t acts = 0, actsIn = 0, npcs = 0, npcsIn = 0, hits = 0, hitsIn = 0, cars = 0, carsIn = 0, blasts = 0, blastsIn = 0, thrown = 0, thrownIn = 0, broken = 0, brokenIn = 0, removed = 0, pushed = 0, pushedIn = 0; };
 
@@ -186,6 +193,7 @@ private:
             cars_.LetGo(base);
         }
         actors_.clear();
+        tracked_.clear();
         looks_.clear();
         peers_.clear();
         dents_.Clear();
@@ -222,7 +230,13 @@ private:
             if (m.tag == static_cast<uint8_t>(Tag::Hello)) { Offered(f, m.payload); continue; }
             if (!On()) continue;
             switch (static_cast<Tag>(m.tag)) {
-                case Tag::PlayerAct: { PlayerAct a; if (Decode(m.payload, a)) { ++stats_.actsIn; actors_[a.player].Tell(a, f.now); } break; }
+                case Tag::PlayerAct: { PlayerAct a; if (Decode(m.payload, a)) {
+                    ++stats_.actsIn;
+                    BodyActor& actor = actors_[a.player];
+                    const PlayerAct before = actor.Act();
+                    actor.Tell(a, f.now);
+                    if (Differs(before, actor.Act())) Write("heard", a.player, actor.Act());
+                } break; }
                 case Tag::WorldEvent: { WorldEvent e; if (Decode(m.payload, e)) events_.push_back(e); break; }
                 case Tag::NpcAct: {
                     NpcAct a;
@@ -404,6 +418,42 @@ private:
         return r;
     }
 
+    scarlett::trace::WorldLog* log_ = &scarlett::trace::WorldLog::Global();
+    std::map<std::string, Tracked> tracked_;
+
+    static bool Differs(const PlayerAct& a, const PlayerAct& b) {
+        return a.move != b.move || a.jumps != b.jumps || a.climbs != b.climbs || a.strikes != b.strikes || a.reloads != b.reloads;
+    }
+
+    /// In the log of the world: "did" where it happens and "heard" in the other games, with the same numbers.
+    void Write(const char* what, const std::string& who, const PlayerAct& a) const {
+        if (!log_->On()) return;
+        scarlett::trace::JsonLine l = scarlett::trace::WorldLog::Event("act", what);
+        if (!who.empty()) l.Text("who", who.substr(0, 8));
+        l.Int("move", static_cast<int>(a.move)).Int("jumps", a.jumps).Int("climbs", a.climbs).Int("strikes", a.strikes).Int("reloads", a.reloads).Int("flags", a.flags);
+        l.Num("x", a.x, 2).Num("y", a.y, 2).Num("z", a.z, 2);
+        log_->Write(l);
+    }
+
+    /// The way of this player, and the way that the others are drawn here. In two logs, one against the other: what each one sees wrong.
+    void Track(const Frame& f, const std::vector<PeerView>& peers) {
+        if (!log_->On()) return;
+        const auto line = [&](Tracked& t, const char* tag, const std::string& who, NativeHandle ped, NativeHandle vehicle) {
+            if (!ped.IsValid() || f.now - t.ms < 100 || !abi::DoesEntityExist(f.base, ped)) return;
+            const abi::Vec3 at = abi::GetEntityCoords(f.base, ped, true);
+            if (f.now - t.ms < 1000 && std::hypot(at.x - t.at.x, at.y - t.at.y) + std::fabs(at.z - t.at.z) < 0.05f) return;
+            t.ms = f.now;
+            t.at = at;
+            scarlett::trace::JsonLine l = scarlett::trace::WorldLog::Event(tag, "pos");
+            if (!who.empty()) l.Text("who", who.substr(0, 8)).Num("d", std::hypot(at.x - f.pos.x, at.y - f.pos.y));
+            l.Num("x", at.x, 2).Num("y", at.y, 2).Num("z", at.z, 2).Num("h", abi::GetEntityHeading(f.base, ped), 2);
+            if (vehicle.IsValid()) l.Hex("car", entities_.NetIdOf(vehicle, 0));
+            log_->Write(l);
+        };
+        line(tracked_[""], "me", "", f.ped, f.vehicle);
+        for (const PeerView& p : peers) line(tracked_[p.id], "peer", p.id, p.ped, p.vehicle);
+    }
+
     static std::string Hex(uint32_t v) { char t[12]; std::snprintf(t, sizeof(t), "%08X", v); return t; }
 
     void Local(const Frame& f, const std::vector<PeerView>& peers) {
@@ -415,6 +465,7 @@ private:
             char t[96];
             std::snprintf(t, sizeof(t), "move=%d flags=%d jumps=%d strikes=%d reloads=%d blow=%08X", static_cast<int>(a.move), a.flags, a.jumps, a.strikes, a.reloads, a.strike);
             Trace("act", "", 0, f.pos, t);
+            Write("did", "", a);
         }
         if (!tracker_.Due(f.now)) return;
         Send(Tag::PlayerAct, a, false);

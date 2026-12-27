@@ -4252,6 +4252,7 @@ DWORD WINAPI WorkerThread(LPVOID) {
     { std::lock_guard<std::mutex> lock(g_logMutex); g_logFile.Close(); }
     scarlett::trace::ArchiveSessionLog(modDir, L"scarlett_net", L".log", scarlett::trace::SyncTraceLogger::kSessionsKept);
     scarlett::trace::GlobalSyncTrace().Configure(modDir);
+    scarlett::trace::WorldLog::Global().Configure(modDir);
     scarlett::input::Install();
     g_remotePeers.SetGameBackend(&g_backend);
     g_remotePeers.SetAmbientBridge(
@@ -4349,6 +4350,7 @@ DWORD WINAPI WorkerThread(LPVOID) {
     bool fetchedProfileForToken = false;
     bool liveMenusLogged = false;
     while (g_running.load()) {
+        scarlett::trace::WorldLog::Global().Flush();
         if (!g_backend.IsTickHookInstalled()) {
             uintptr_t base = scarlett::hook::LocateGameBase();
             if (base != 0) {
@@ -4899,6 +4901,7 @@ DWORD WINAPI WorkerThread(LPVOID) {
         Sleep(50);
     }
 
+    scarlett::trace::WorldLog::Global().Flush();
     if (g_udpWorker != nullptr) {
         WaitForSingleObject(g_udpWorker, 1500);
         CloseHandle(g_udpWorker);

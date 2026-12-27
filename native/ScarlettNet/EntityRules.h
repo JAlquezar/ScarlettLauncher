@@ -263,12 +263,17 @@ public:
         bool detailsChanged = false;
         int restSent = 0;            // poses sent since it stopped
         int newsLeft = 0;            // times that changed details are still to be repeated
+        int lookLeft = 0;            // the same with what it wears, which is hardly ever told again
+        uint32_t lookVersion = 0;    // another one each time that its owner says that it wears something else
         uint64_t lastPoseMs = 0, lastSentMs = 0, lastDetailsMs = 0;
+        uint64_t heardMs = 0;        // when this game knew of it
         PosePlayback playback;
     };
     struct Out { uint8_t tag = 0; Bytes payload; bool reliable = false; };
     enum class Gone { Ended, Reset };
-    struct Removed { Copy copy; bool mine = false; Gone why = Gone::Ended; };
+    struct Removed { Copy copy; bool mine = false; Gone why = Gone::Ended; uint8_t reason = 0; };
+    /// For the log only: one appeared (no reason) or changed hands.
+    struct News { uint32_t netId = 0; std::string before; uint8_t reason = 0; bool appeared = false; };
     struct Answer { SpawnReq request; SpawnPermit permit; };
 
     // A stop is told at the usual pace a few times: without it the others would see the car go past for a second.
@@ -320,7 +325,7 @@ public:
             case Msg::Despawn: {
                 uint32_t id = 0;
                 uint8_t reason = 0;
-                if (DecodeDespawn(data, size, id, reason)) Remove(id, Gone::Ended);
+                if (DecodeDespawn(data, size, id, reason)) Remove(id, Gone::Ended, reason);
                 break;
             }
             case Msg::Transfer: { Transfer m; if (Decode(data, size, m)) ApplyTransfer(m); break; }
@@ -391,6 +396,7 @@ public:
     std::vector<Answer> TakeAnswers() { return Take(answers_); }
     std::vector<Damage> TakeHits() { return Take(hits_); }
     std::vector<uint32_t> TakeDenied() { return Take(denied_); }
+    std::vector<News> TakeNews() { return Take(news_); }
 
     static bool SameId(const std::string& a, const std::string& b) {
         if (a.size() != b.size()) return false;
@@ -412,11 +418,13 @@ private:
         out_.push_back(Out{static_cast<uint8_t>(tag), std::move(payload), reliable});
     }
 
-    void Remove(uint32_t netId, Gone why) {
+    void Tell(News n) { if (news_.size() < 4000) news_.push_back(std::move(n)); }
+
+    void Remove(uint32_t netId, Gone why, uint8_t reason = 0) {
         auto it = copies_.find(netId);
         if (it == copies_.end()) return;
         const bool mine = Mine(it->second);
-        removed_.push_back(Removed{std::move(it->second), mine, why});
+        removed_.push_back(Removed{std::move(it->second), mine, why, reason});
         copies_.erase(it);
     }
 
@@ -446,6 +454,11 @@ private:
         if (details) {
             c.lastDetailsMs = nowMs;
             if (c.newsLeft > 0) --c.newsLeft;
+            if (c.lookLeft > 0) {
+                --c.lookLeft;
+                s.hasMetadata = true;
+                s.metadata = c.metadata;
+            }
             if (c.kind == Kind::Vehicle) {
                 s.hasSeats = true;
                 s.seats = c.seats;
@@ -480,6 +493,8 @@ private:
             c->netId = m.netId;
             c->kind = m.kind;
             c->model = m.model;
+            c->heardMs = nowMs;
+            Tell(News{m.netId, {}, 0, true});
         } else if (c->ready) {
             // The server forgot that we have it, for example after a new connection.
             states_.push_back(StateItem{m.netId, (std::max)(c->epoch, m.epoch), StateKind::Ready});
@@ -497,6 +512,7 @@ private:
         c->scenario = m.scenario;
         c->linked = m.linked;
         c->trailer = m.trailer;
+        if (c->metadata != m.metadata) ++c->lookVersion;
         c->metadata = m.metadata;
         c->seats = PedsOnly(m.seats);
         c->hasDamage = m.hasDamage;
@@ -514,6 +530,7 @@ private:
         }
         if (t.epoch < c->epoch) return;
         c->origin = t.origin;
+        if (!SameId(c->owner, t.owner)) Tell(News{t.netId, c->owner, static_cast<uint8_t>(t.reason), false});
         SetOwner(*c, t.owner, t.epoch);
     }
 
@@ -550,6 +567,7 @@ private:
             c.metadata = req.metadata;
             c.trailer = (req.flags & kSpawnTrailer) != 0;
             c.ready = true;
+            c.heardMs = nowMs;
             c.lastPoseMs = nowMs;
             copies_[p.netId] = std::move(c);
         }
@@ -569,7 +587,7 @@ private:
         c->scenario = s.scenario;
         c->linked = s.linked;
         if (s.hasSeats) c->seats = PedsOnly(s.seats);
-        if (s.hasMetadata) c->metadata = s.metadata;
+        if (s.hasMetadata && c->metadata != s.metadata) { ++c->lookVersion; c->metadata = s.metadata; }
         if (s.hasDamage) { c->hasDamage = true; c->damage = s.damage; }
         c->lastPoseMs = nowMs;
         c->playback.Add(s.pose, s.sentMs, nowMs);
@@ -595,6 +613,7 @@ private:
     std::vector<Answer> answers_;
     std::vector<Damage> hits_;
     std::vector<uint32_t> denied_;
+    std::vector<News> news_;
     uint32_t nextRequest_ = 0;
     uint64_t confirmUntilMs_ = 0;
 };

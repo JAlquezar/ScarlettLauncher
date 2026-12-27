@@ -6,6 +6,7 @@
 #include "EntityWire.h"
 #include "LiveWire.h"
 #include "ScriptWire.h"
+#include "ServerClock.h"
 #include "Snet2Crypto.h"
 
 #include <algorithm>
@@ -1040,6 +1041,7 @@ public:
             crypto::SecureZero(shared.data(), shared.size());
             answerWithAes_ = false;
             newestReceived_ = 0;
+            scarlett::trace::ServerClock::Global().Forget();  // another server may have another time
             replay_.Reset();
             lane0_.Reset();
             lane1_.Reset();
@@ -1071,7 +1073,8 @@ public:
             for (const Tlv& tlv : wire::ParseTlvs(plain.data(), plain.size())) {
                 switch (static_cast<Tag>(tlv.tag)) {
                     case Tag::Pong:
-                        if (tlv.payload.size() >= 8) UpdateQpcRttLocked(wire::ReadU64LE(tlv.payload.data()));
+                        if (tlv.payload.size() >= 8)
+                            UpdateQpcRttLocked(wire::ReadU64LE(tlv.payload.data()), tlv.payload.size() >= 16 ? wire::ReadU64LE(tlv.payload.data() + 8) : 0ULL);
                         break;
                     case Tag::ReliableAck:
                         LaneOf(tlv).OnIncomingAck(tlv.payload.data(), tlv.payload.size(), nowMs);
@@ -1141,13 +1144,15 @@ private:
         return cipher_.Seal(sessionId_, ++nextSendSeq_, tlvs, answerWithAes_);
     }
 
-    void UpdateQpcRttLocked(uint64_t sentQpc) {
+    /// The answer to a ping: how long it took and, from newer servers, what time it was there.
+    void UpdateQpcRttLocked(uint64_t sentQpc, uint64_t serverMs) {
         LARGE_INTEGER now{}, freq{};
         QueryPerformanceCounter(&now);
         QueryPerformanceFrequency(&freq);
         if (freq.QuadPart <= 0 || static_cast<uint64_t>(now.QuadPart) < sentQpc) return;
         double rttMs = double(uint64_t(now.QuadPart) - sentQpc) * 1000.0 / double(freq.QuadPart);
         rttMs = (std::max)(1.0, (std::min)(1000.0, rttMs));
+        scarlett::trace::ServerClock::Global().Heard(serverMs, rttMs);
         if (!hasQpcRtt_) {
             hasQpcRtt_ = true; qpcRttMs_ = rttMs; qpcJitterMs_ = 5.0;
         } else {

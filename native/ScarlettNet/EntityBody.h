@@ -13,6 +13,7 @@
 #include "CarHealth.h"
 #include "CarLights.h"
 #include "GameCalls.h"
+#include "PedLook.h"
 #include "SyncTraceLog.h"
 
 #include <algorithm>
@@ -72,13 +73,15 @@ struct Body {
     ULONGLONG brokenSinceMs = 0;  // destroyed here but fine for its owner
     ULONGLONG oursMs = 0;         // the last time that this player hurt it
     int rebuilt = 0;              // how many times in a row it was made again because it broke here
-    bool dead = false, dressed = false;
-    int dressTries = 0;
+    bool dead = false;
+    PedDresser dresser;
+    ULONGLONG lookMs = 0;         // when what it wears was last read, being ours
+    int looks = 0;
     uint32_t scenario = 0, seatedIn = 0;
     ULONGLONG standingMs = 0;     // since when it is known in which vehicle it goes, and not in which seat
     float wayX = 0.0f, wayY = 0.0f;  // of its last order to walk
     bool faraway = false;            // it was sent farther than where its owner was going to be
-    ULONGLONG gaitMs = 0, seatMs = 0, dressMs = 0;
+    ULONGLONG gaitMs = 0, seatMs = 0;
     ULONGLONG busyUntilMs = 0;    // it is fighting, and somebody else gives it orders
     ULONGLONG lightsUntilMs = 0;  // somebody else gives its lights
     bool unexplained = false;     // it broke, and nobody of this game did it
@@ -108,22 +111,6 @@ inline void WearVehicleLook(uintptr_t base, NativeHandle veh, const Bytes& look)
     for (size_t i = 4; i < look.size(); i += 4) items.push_back(r.U32());
     if (!items.empty()) abi::SyncVehicleCustomItems(base, veh, items.data(), items.size());
     else if (preset != 0) abi::ApplyVehiclePreset(base, veh, preset);
-}
-
-inline Bytes PedLook(uintptr_t base, NativeHandle ped) {
-    std::vector<uint64_t> items;
-    detail::Writer w;
-    if (abi::IsPedHuman(base, ped) && abi::CapturePedOutfitItems(base, ped, items) && items.size() * 8 <= kMaxMetadata)
-        for (uint64_t i : items) w.U64(i);
-    return std::move(w.b);
-}
-
-inline bool WearPedLook(uintptr_t base, NativeHandle ped, const Bytes& look) {
-    if (look.empty() || look.size() % 8 != 0) return true;
-    detail::Reader r(look.data(), look.size());
-    std::vector<uint64_t> items;
-    for (size_t i = 0; i < look.size(); i += 8) items.push_back(r.U64());
-    return abi::ApplyPedOutfitItems(base, ped, items);
 }
 
 inline Pose ReadPose(uintptr_t base, NativeHandle h) {
@@ -237,10 +224,6 @@ inline void WalkCopy(uintptr_t base, Body& b, const Registry::Copy& c, const Pos
     if ((c.stateFlags & kFlagDead) != 0 || c.health <= 0) {
         if (!b.dead) { abi::SetEntityHealth(base, b.handle, 0); b.dead = true; }
         return;
-    }
-    if (!b.dressed && now >= b.dressMs) {
-        b.dressMs = now + 500ULL;
-        b.dressed = WearPedLook(base, b.handle, c.metadata) || ++b.dressTries >= 3;
     }
     // Whoever flees is not told to flee: from whom is not known here, and each game would choose another way. It runs where its
     // owner sees it.

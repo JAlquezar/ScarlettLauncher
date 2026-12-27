@@ -115,7 +115,7 @@ struct Game {
         w.U32(id); w.U8(1); w.U8(0); w.U8(0); w.U8(0);
         Tell(Msg::Despawn, w);
     }
-    void Car(uint32_t id, double x, double y, Kind kind = Kind::Vehicle, uint32_t driver = 0, Origin origin = Origin::Player) {
+    void Car(uint32_t id, double x, double y, Kind kind = Kind::Vehicle, uint32_t driver = 0, Origin origin = Origin::Player, const Bytes& look = {}) {
         detail::Writer w;
         w.U32(id); w.I32(0); w.U8(1); w.U8(static_cast<uint8_t>(kind)); w.U8(static_cast<uint8_t>(origin)); w.U8(0);
         w.U64(kind == Kind::Vehicle ? kCar : abi::kFakePeds[0]);
@@ -128,7 +128,7 @@ struct Game {
         w.I32(1000); w.U32(1); w.U32(0); w.I16(0); w.I16(0); w.U32(0);
         w.U8(driver != 0 ? 1 : 0);
         if (driver != 0) { w.U8(0); w.U8(1); w.U32(driver); }
-        w.U16(0);
+        w.Meta(look);
         Tell(Msg::Create, w);
     }
     int Cars() {
@@ -761,6 +761,85 @@ static void TestLongLoad() {
     Check(g->Copy(kId).IsValid(), "what appears while the game loads is not lost among the poses");
 }
 
+/// Two pedestrians of the same model are told apart by their clothes, and each game chooses them on its own.
+static void TestSameClothes() {
+    PedLook wears;
+    wears.assets.push_back(abi::OutfitAsset{{4242u, 7u, 0xFF000004u}});
+    for (uint64_t p = 1; p <= 4; ++p) wears.pieces.push_back(42420 + p);
+    const Bytes look = Encode(wears);
+    PedLook back;
+    Check(look.size() % 8 != 0 && Decode(look, back) && back.pieces == wears.pieces && back.assets.size() == 1 && back.assets[0] == wears.assets[0], "clothes: they go and come back whole");
+    Check(!Decode(Bytes{1, 2, 3}, back) && !Decode(Bytes{0, 0, 9, kLookMark}, back) && Decode({}, back) && back.Empty(), "clothes: what is not understood is left alone");
+
+    constexpr uint32_t kDriver = kId + 1, kWalker = kId + 2;
+    const auto wornBy = [](Game& g, uint32_t id) { const auto h = g.Copy(id); const abi::Ent* e = h.IsValid() ? g.world.Get(h.lo) : nullptr; return e == nullptr ? 0u : e->pieces != 0 ? 1u : e->outfit; };
+    Game g;
+    g.Rules(3);
+    g.Car(kId, 30, 0, Kind::Vehicle, kDriver, Origin::Ambient);
+    g.Car(kDriver, 30, 0, Kind::Ped, 0, Origin::Ambient, look);
+    g.Car(kWalker, 20, 5, Kind::Ped, 0, Origin::Ambient, look);
+    g.Step(4);
+    Check(g.world.Get(g.Copy(kDriver).lo)->in == g.Copy(kId).lo && wornBy(g, kDriver) == 4242u, "clothes: a driver wears those of its original");
+    Check(wornBy(g, kWalker) == 4242u, "clothes: and somebody on foot too, whole and not by pieces");
+
+    Game old;
+    old.world.noOutfits = true;
+    old.Rules(3);
+    old.Car(kWalker, 20, 5, Kind::Ped, 0, Origin::Ambient, look);
+    old.Step(4);
+    Check(wornBy(old, kWalker) == 1u, "clothes: if the game does not take the whole outfit, by pieces");
+
+    // The game was still dressing it when it was registered.
+    Snapshot s;
+    s.netId = kWalker; s.epoch = 1; s.sequence = 50; s.pose.x = 20; s.pose.y = 5; s.health = 200;
+    s.hasMetadata = true;
+    wears.assets[0].w[0] = 777u;
+    s.metadata = Encode(wears);
+    g.sync.OnMessage(static_cast<uint8_t>(Msg::Snapshot), Encode(s));
+    g.Step(4);
+    Check(wornBy(g, kWalker) == 777u, "clothes: its owner tells later that it wears something else");
+}
+
+/// Everything that appears or goes away leaves a line with when, how far and why: without that, two games cannot be compared.
+static void TestLogOfTheWorld() {
+    trace::WorldLog log;
+    std::vector<std::string> lines;
+    log.Keep(&lines);
+    const auto has = [&](std::initializer_list<const char*> parts) {
+        return std::any_of(lines.begin(), lines.end(), [&](const std::string& l) {
+            return std::all_of(parts.begin(), parts.end(), [&](const char* p) { return l.find(p) != std::string::npos; });
+        });
+    };
+    trace::ServerClock::Global().Forget();
+    trace::ServerClock::Global().Heard(1800000000000ULL, 10.0);
+
+    Game g;
+    g.sync.SetLog(&log);
+    g.Rules(3);
+    const uint64_t made = g.world.Add(true, kCar, 30, 0, 0);
+    g.Step(1);
+    Check(has({"\"t\":18000000", "\"tag\":\"car\"", "\"ev\":\"game+\"", "\"d\":30.0"}), "log: what the game makes, with the time of the server and the distance");
+    g.world.ents.erase(made);
+    g.Step(1);
+    Check(has({"\"ev\":\"game-\"", "\"d\":30.0", "\"age\":"}), "log: what the game removes on its own");
+
+    g.Car(kId, 80, 0, Kind::Vehicle, 0, Origin::Ambient);
+    g.Step(2.2);
+    Check(has({"\"ev\":\"heard\"", "\"net\":\"0xE0000001\"", "\"d\":80.0", "\"own\":\"other\""}) && has({"\"ev\":\"made\"", "\"net\":\"0xE0000001\"", "\"ms\":", "\"task\":"}),
+        "log: the copy, when the server asked for it and when it was made");
+    trace::ServerClock::Global().Heard(1800000005000ULL, 5.0);  // the clock of this test does not move the one of the server
+    g.Step(0.05);
+    Check(has({"\"ev\":\"view\"", "\"cars\":[[1,0,80.0,0.0,"}), "log: once per second, all there is");
+    g.Give(kId, 2, "third");
+    g.Step(0.1);
+    Check(has({"\"ev\":\"owner\"", "\"before\":\"other\"", "\"own\":\"third\"", "\"why\":\"owner silent\""}) || has({"\"ev\":\"owner\"", "\"before\":\"other\"", "\"own\":\"third\""}), "log: who has it now, and why");
+    g.Despawn(kId);
+    g.Step(0.5);
+    Check(has({"\"ev\":\"despawn\"", "\"why\":\"out of scope\"", "\"here\":1"}) && has({"\"ev\":\"deleted\"", "\"why\":\"out of scope\"", "\"net\":\"0xE0000001\""}),
+        "log: why the server took it away, and when it really went");
+    trace::ServerClock::Global().Forget();
+}
+
 int main() {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     TestLateCar();
@@ -788,6 +867,8 @@ int main() {
     TestInheritedOnFootAfterACar();
     TestDriverWhoseSeatWasLost();
     TestLongLoad();
+    TestSameClothes();
+    TestLogOfTheWorld();
     std::printf(g_failed == 0 ? "selfcheck_world: OK\n" : "selfcheck_world: %d FAILED\n", g_failed);
     return g_failed == 0 ? 0 : 1;
 }

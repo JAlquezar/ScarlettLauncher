@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Written by tools/natives/natives.py. Do not edit: change plugin.txt and run it again.
-// Table 045c3f51df664120c90092542d0917aba1c80262f27c5e651b0622215b3413e2
+// Table f753f1e6d1b6a7bf3d62f858ce0308d47b7f20635c0f1857297d7d5c42575964
 #pragma once
 
 namespace scarlett::game {
@@ -95,6 +95,8 @@ enum class Fn : uint16_t {
     TakeVehicleCondition,
     PutVehicleCondition,
     DropVehicleCondition,
+    IsOutfitAssetLoaded,
+    WearOutfitAsset,
     AddExplosion,
     IsExplosionInSphere,
     IsExplosionInArea,
@@ -119,7 +121,7 @@ enum class Fn : uint16_t {
     TaskGoWhileAimingAt,
 };
 
-/// 111 functions. Build 1.0.2.1.
+/// 113 functions. Build 1.0.2.1.
 inline constexpr Row kRows[] = {
     {"IsPedJumping", 0xFF5F4068312543A6ull, 0x04BD0EA0u, 105},  // e -> b
     {"IsPedClimbing", 0xB74019DCAC1734B0ull, 0x04BCFF40u, 105},  // e -> b
@@ -210,6 +212,8 @@ inline constexpr Row kRows[] = {
     {"TakeVehicleCondition", 0x22F74E670A7452D6ull, 0x04A95AA0u, 79},  // e -> h
     {"PutVehicleCondition", 0x14E5F2782BB15189ull, 0x04A8DA00u, 87},  // e i b -> b
     {"DropVehicleCondition", 0x18E5C2204FFA7A1Full, 0x04A8CC00u, 59},  // i -> 0
+    {"IsOutfitAssetLoaded", 0xFCB8DFE9665755DBull, 0x03E89020u, 84},  // m h -> b
+    {"WearOutfitAsset", 0x33E80177B03DA5B6ull, 0x03E82A30u, 106},  // e m h b -> b
     {"AddExplosion", 0x6256DACF8290A709ull, 0x03C04930u, 109},  // v i f b b f -> 0
     {"IsExplosionInSphere", 0x27D3446F29D227B9ull, 0x03C0E9D0u, 88},  // i v f -> b
     {"IsExplosionInArea", 0xEC5DA52C7C6E45BCull, 0x03C0E900u, 98},  // i v v -> b
@@ -323,6 +327,8 @@ inline void StartVehicleAlarm(uintptr_t base, abi::NativeHandle p1) { Args a; a.
 inline uint32_t TakeVehicleCondition(uintptr_t base, abi::NativeHandle p1) { Args a; a.E(p1); return Ask(base, Fn::TakeVehicleCondition, a).H(); }
 inline bool PutVehicleCondition(uintptr_t base, abi::NativeHandle p1, int32_t p2, bool p3) { Args a; a.E(p1); a.I(p2); a.B(p3); return Ask(base, Fn::PutVehicleCondition, a).B(); }
 inline void DropVehicleCondition(uintptr_t base, int32_t p1) { Args a; a.I(p1); Ask(base, Fn::DropVehicleCondition, a); }
+inline bool IsOutfitAssetLoaded(uintptr_t base, uint64_t p1, uint32_t p2) { Args a; a.M(p1); a.H(p2); return Ask(base, Fn::IsOutfitAssetLoaded, a).B(); }
+inline bool WearOutfitAsset(uintptr_t base, abi::NativeHandle p1, uint64_t p2, uint32_t p3, bool p4) { Args a; a.E(p1); a.M(p2); a.H(p3); a.B(p4); return Ask(base, Fn::WearOutfitAsset, a).B(); }
 inline void AddExplosion(uintptr_t base, const abi::Vec3& p1, int32_t p2, float p3, bool p4, bool p5, float p6) { Args a; a.V(p1); a.I(p2); a.F(p3); a.B(p4); a.B(p5); a.F(p6); Ask(base, Fn::AddExplosion, a); }
 inline bool IsExplosionInSphere(uintptr_t base, int32_t p1, const abi::Vec3& p2, float p3) { Args a; a.I(p1); a.V(p2); a.F(p3); return Ask(base, Fn::IsExplosionInSphere, a).B(); }
 inline bool IsExplosionInArea(uintptr_t base, int32_t p1, const abi::Vec3& p2, const abi::Vec3& p3) { Args a; a.I(p1); a.V(p2); a.V(p3); return Ask(base, Fn::IsExplosionInArea, a).B(); }

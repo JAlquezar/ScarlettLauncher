@@ -4,6 +4,7 @@
 #pragma once
 
 #include "EntityBody.h"
+#include "EntityJournal.h"
 #include "GameCalls.h"
 
 #include <atomic>
@@ -51,6 +52,9 @@ public:
         forget_ = std::move(forget);
         evict_ = std::move(evict);
     }
+
+    /// For the tests. Without this, the log of the session.
+    void SetLog(scarlett::trace::WorldLog* log) { std::lock_guard<std::mutex> lock(mu_); journal_.SetLog(log); }
 
     // ---- Network thread. It only touches the queues.
 
@@ -234,13 +238,15 @@ public:
     /// Every frame: news from the network, movement of the copies and poses of what is ours.
     void Fast(const Frame& f) {
         std::lock_guard<std::mutex> lock(mu_);
-        lastPos_ = f.pos;
+        Here(f);
         Receive(f);
         if (CurrentMode() == Mode::Off && bodies_.empty() && leaving_.empty() && orphans_.empty() && lost_.empty() && task_.ptr == 0) return;
         PollTask(f);
         FindLost(f);
         busy_.store(task_.ptr != 0, std::memory_order_relaxed);
         bool wants = false;
+        int loading = 0;
+        for (const auto& kv : bodies_) loading += kv.second.dresser.Loading() ? 1 : 0;
         std::vector<uint32_t> lost;
         for (auto& kv : rules_.Copies()) {
             Registry::Copy& c = kv.second;
@@ -256,15 +262,18 @@ public:
                 Unbind(b);
                 continue;
             }
+            if (c.kind == Kind::Ped && b.created) Dress(f, c, b, loading);
             if (mine) SampleOwned(f, c, b);
             else if (c.kind == Kind::Vehicle) MoveVehicle(f, c, b);
             else MovePed(f, c, b);
         }
         for (uint32_t id : lost) {
-            Trace("gone", id, "the game no longer has it");
+            const Registry::Copy& c = *rules_.Find(id);
+            Tell("gone", c, [&](Journal::Line& l) { l.Int("age", static_cast<long long>(f.now - c.heardMs)).Text("why", "the game removed it"); });
             rules_.Report(id, StateKind::Gone);
             bodies_.erase(id);
         }
+        View(f);
         wants_.store(wants, std::memory_order_relaxed);
         Send(f.now, true);
     }
@@ -272,7 +281,7 @@ public:
     /// 30 times per second at most: registration, seats, damage, traffic and cleaning.
     void Slow(const Frame& f, bool peersCar, const std::vector<NativeHandle>& foreign, std::vector<std::string>& logs) {
         std::lock_guard<std::mutex> lock(mu_);
-        lastPos_ = f.pos;
+        Here(f);
         foreign_.clear();
         for (NativeHandle h : foreign) foreign_.insert(KeyOf(h));
         Receive(f);
@@ -338,6 +347,7 @@ public:
         refusedTimes_.clear();
         toClear_.clear();
         lost_.clear();
+        journal_.Clear();
         refusedCar_ = NativeHandle{};
         const std::string self = rules_.Self();
         rules_ = Registry(FirstRequest());
@@ -377,7 +387,8 @@ private:
     /// Not to be asked for until then. A player that gets into it does not wait for what was said to the traffic.
     struct Wait { ULONGLONG until = 0; bool traffic = false; };
     struct Sharing { NativeHandle handle{}; ULONGLONG until = 0; };
-    struct Leaving { NativeHandle handle{}; Kind kind = Kind::Vehicle; ULONGLONG since = 0; };
+    struct Leaving { NativeHandle handle{}; Kind kind = Kind::Vehicle; ULONGLONG since = 0; const char* why = ""; uint32_t netId = 0; };
+    struct Asked { NativeHandle handle{}; ULONGLONG since = 0; };
 
     // The server says when there is no room, and makes it when the new one is closer. These only keep a client from asking for a city.
     static constexpr size_t kMaxOwnTraffic = 72, kMaxOwnPeds = 72;
@@ -406,10 +417,63 @@ private:
 
     void Log(const std::string& text) { if (logs_.size() < 200) logs_.push_back("[ent] " + text); }
 
+    // ---- The log of the world: scarlett_world.jsonl
+
+    void Here(const Frame& f) {
+        lastPos_ = f.pos;
+        lastSpeed_ = abi::GetEntityVelocity(f.base, f.vehicle.IsValid() ? f.vehicle : f.ped);
+        journal_.Here(f.pos, lastSpeed_);
+    }
+
+    template <class More>
+    void Tell(const char* what, const Registry::Copy& c, More more) const {
+        journal_.Tell(what, c.kind, c.netId, c.model, F(c.pose.x), F(c.pose.y), F(c.pose.z), [&](Journal::Line& l) {
+            l.Text("own", c.owner.substr(0, 8));
+            if (c.origin != Origin::Ambient) l.Int("o", static_cast<int>(c.origin));
+            more(l);
+        });
+    }
     void Trace(const char* what, uint32_t netId, const std::string& extra) {
         const Registry::Copy* c = rules_.Find(netId);
-        scarlett::trace::GlobalSyncTrace().Emit("ent", what, c ? c->owner : "", c ? c->model : 0ULL, netId,
-            c ? F(c->pose.x) : 0.0f, c ? F(c->pose.y) : 0.0f, c ? F(c->pose.z) : 0.0f, extra);
+        if (c != nullptr) Tell(what, *c, [&](Journal::Line& l) { if (!extra.empty()) l.Text("why", extra); });
+    }
+
+    /// Once per second, at the same time in every game: all there is and where. The differences between two games come from here.
+    /// Each one: number, 1 of this game, 0 a copy or 2 not made yet, and its place.
+    void View(const Frame& f) {
+        ++frames_;
+        const int64_t second = scarlett::trace::ServerClock::Global().NowMs() / 1000;
+        if (second == viewed_ || !journal_.On() || !HandlesTraffic()) return;
+        viewed_ = second;
+        const auto place = [&](const abi::Vec3& at) {
+            using L = Journal::Line;
+            return L::Number(at.x, 1) + "," + L::Number(at.y, 1) + "," + L::Number(at.z, 1) + "]";
+        };
+        std::string cars, npcs, own;
+        int waiting = 0;
+        for (const auto& kv : rules_.Copies()) {
+            const Registry::Copy& c = kv.second;
+            const auto b = bodies_.find(kv.first);
+            const bool here = b != bodies_.end() && b->second.handle.IsValid();
+            abi::Vec3 at{F(c.pose.x), F(c.pose.y), F(c.pose.z), 0.0f};
+            if (here) at = abi::GetEntityCoords(f.base, b->second.handle, true);
+            waiting += here ? 0 : 1;
+            if (std::hypot(at.x - f.pos.x, at.y - f.pos.y) > 400.0f) continue;
+            std::string& to = c.kind == Kind::Vehicle ? cars : npcs;
+            to += (to.empty() ? "[" : ",[") + std::to_string(kv.first & 0xFFFFFu) + (rules_.Mine(c) ? ",1," : here ? ",0," : ",2,") + place(at);
+        }
+        for (const auto& kv : journal_.Locals()) {
+            const NativeHandle h{kv.first.first, kv.first.second};
+            if (!abi::DoesEntityExist(f.base, h)) continue;
+            own += (own.empty() ? "[" : ",[") + std::string(kv.second.kind == Kind::Vehicle ? "0," : "1,") + place(abi::GetEntityCoords(f.base, h, true));
+        }
+        Journal::Line l = scarlett::trace::WorldLog::Event("me", "view");
+        journal_.Place(l, f.pos.x, f.pos.y, f.pos.z);
+        if (f.vehicle.IsValid()) l.Hex("car", IdOf(f.vehicle)).Int("seat", f.nativeSeat);
+        l.Int("fps", frames_).Int("cell", rules_.OwnsCellAt(f.pos.x, f.pos.y) ? 1 : 0).Int("company", rules_.ShareAmbient() ? 1 : 0).Int("waiting", waiting);
+        l.Raw("cars", "[" + cars + "]").Raw("npcs", "[" + npcs + "]").Raw("own", "[" + own + "]");
+        journal_.Write(l);
+        frames_ = 0;
     }
 
     uint32_t IdOf(NativeHandle h) const {
@@ -430,7 +494,7 @@ private:
         b.stateApplied = false;
         b.attachedTo = 0;
         b.seatedIn = 0;
-        b.dressed = false;
+        b.dresser = PedDresser{};
         b.damage = scarlett::backend::VehicleVisualDamageState{};
     }
 
@@ -463,6 +527,12 @@ private:
                 " generation=" + std::to_string(rules_.Generation()));
             mode_.store(rules_.CurrentMode(), std::memory_order_release);
         }
+        for (const Registry::News& n : rules_.TakeNews()) {
+            const Registry::Copy* c = rules_.Find(n.netId);
+            if (c == nullptr) continue;
+            if (n.appeared) Tell("heard", *c, [](Journal::Line&) {});
+            else Tell("owner", *c, [&](Journal::Line& l) { l.Text("before", n.before.substr(0, 8)).Text("why", NamedTransfer(n.reason)); });
+        }
         for (const Registry::Removed& r : rules_.TakeRemoved()) Dispose(f, r);
         for (const Registry::Answer& a : rules_.TakeAnswers()) Answered(f, a);
         // It got the wheel after all, or left it: what was refused before says nothing of the next time.
@@ -481,26 +551,38 @@ private:
 
     void Dispose(const Frame& f, const Registry::Removed& r) {
         const auto it = bodies_.find(r.copy.netId);
+        const char* why = r.why == Registry::Gone::Reset ? "another mode or session" : NamedDespawn(r.reason);
+        Tell("despawn", r.copy, [&](Journal::Line& l) {
+            l.Text("why", why).Int("mine", r.mine ? 1 : 0).Int("here", it != bodies_.end() && it->second.handle.IsValid() ? 1 : 0).Int("age", static_cast<long long>(f.now - r.copy.heardMs));
+        });
         if (it == bodies_.end()) return;
         const Body b = it->second;
         bodies_.erase(it);
         if (!b.handle.IsValid()) return;
         byHandle_.erase(KeyOf(b.handle));
-        scarlett::trace::GlobalSyncTrace().Emit("ent", "removed", r.copy.owner, r.copy.model, r.copy.netId,
-            F(r.copy.pose.x), F(r.copy.pose.y), F(r.copy.pose.z), r.mine ? "mine" : "copy");
         // What this game generated and is still ours stays in the world, like before being registered.
         if (!b.created && (r.mine || r.why == Registry::Gone::Reset)) return;
         if (b.handle == f.vehicle && r.mine) { kept_.push_back(b.handle); return; }
-        leaving_.push_back(Leaving{b.handle, r.copy.kind, f.now});
+        leaving_.push_back(Leaving{b.handle, r.copy.kind, f.now, why, r.copy.netId});
     }
 
     void Answered(const Frame& f, const Registry::Answer& a) {
         const auto it = asked_.find(a.request.requestId);
         if (it == asked_.end()) return;
-        const NativeHandle h = it->second;
+        const NativeHandle h = it->second.handle;
+        const ULONGLONG waited = f.now - it->second.since;
         asked_.erase(it);
+        const auto tell = [&](const char* what, uint32_t netId) {
+            const SpawnReq& q = a.request;
+            journal_.Tell(what, q.kind, netId, q.model, F(q.x), F(q.y), F(q.z), [&](Journal::Line& l) {
+                Journal::Handled(l, KeyOf(h));
+                l.Int("rq", q.requestId).Int("ms", static_cast<long long>(waited));
+                if (netId == 0) l.Text("why", Named(a.permit.result));
+            });
+        };
         if (a.permit.result != Permit::Granted) {
             const bool traffic = a.request.origin == Origin::Ambient;
+            tell("refused", 0);
             if (traffic && a.permit.result == Permit::Quota && refusedTimes_.size() < 400) ++refusedTimes_[KeyOf(h)];
             waitUntil_[KeyOf(h)] = Wait{f.now + (a.permit.result == Permit::Quota ? (traffic ? 3000ULL : 8000ULL) : 2500ULL), traffic};
             ++refused_;
@@ -524,10 +606,12 @@ private:
         b.created = made_.count(KeyOf(h)) != 0;
         Bind(a.permit.netId, b, h);
         b.placed = true;
+        b.lookMs = f.now;
         bodies_[a.permit.netId] = b;
         if (forget_) forget_(h);
         if (c->origin != Origin::Ambient) Log("registered 0x" + Hex(a.permit.netId) + " model=0x" + Hex(c->model));
-        Trace("registered", a.permit.netId, "");
+        tell("registered", a.permit.netId);
+        journal_.Numbered(KeyOf(h));
     }
 
     static std::string Hex(uint64_t v) {
@@ -544,6 +628,7 @@ private:
         ++failed_;
         const bool again = it->second.retry.Failed(now);
         const Registry::Copy* c = rules_.Find(netId);
+        if (c != nullptr) Tell("failed", *c, [&](Journal::Line& l) { l.Text("why", why).Int("times", it->second.retry.Fails()); });
         Log("create 0x" + Hex(netId) + " model=0x" + Hex(c ? c->model : 0) + " failed (" + why + ") attempt " +
             std::to_string(it->second.retry.Fails()) + (again ? "" : ", giving up"));
         if (again) return;
@@ -566,7 +651,7 @@ private:
             }
             if (done && h.IsValid() && IdOf(h) == 0 && foreign_.count(KeyOf(h)) == 0 && h != f.vehicle && h != f.ped && abi::DoesEntityExist(f.base, h) &&
                 abi::GetEntityModel(f.base, h) == it->model)
-                leaving_.push_back(Leaving{h, it->kind, f.now});
+                leaving_.push_back(Leaving{h, it->kind, f.now, "its answer came late", it->netId});
             if (done || state == 6 || state == 7 || f.now - it->since > 20000ULL) it = orphans_.erase(it);
             else ++it;
         }
@@ -598,7 +683,7 @@ private:
             CreateFailed(t.netId, done ? "another entity came back" : state >= 6 ? "the game cancelled it" : "no answer", f.now);
             return;
         }
-        Created(f, *c, it->second, h);
+        Created(f, *c, it->second, h, t);
     }
 
     /// We are in this vehicle, or on our way in.
@@ -641,21 +726,20 @@ private:
             const Registry::Copy* c = rules_.Find(t.netId);
             const auto b = bodies_.find(t.netId);
             const bool useful = c != nullptr && !rules_.Mine(*c) && c->model == t.model && b != bodies_.end() && !b->second.handle.IsValid();
-            Trace("late", t.netId, useful ? "used" : "removed");
             ++late_;
-            if (useful) Created(f, *c, b->second, h);
-            else leaving_.push_back(Leaving{h, t.kind, f.now});
+            if (useful) Created(f, *c, b->second, h, t);
+            else leaving_.push_back(Leaving{h, t.kind, f.now, "found late and not needed", t.netId});
             it = lost_.erase(it);
         }
     }
 
-    void Created(const Frame& f, const Registry::Copy& c, Body& b, NativeHandle h) {
+    void Created(const Frame& f, const Registry::Copy& c, Body& b, NativeHandle h, const Task& t) {
         abi::SetEntityAsMissionEntity(f.base, h, true, true);
         if (b.replacing && b.handle.IsValid() && Uses(f, b.handle)) {
             // We got in while the new one was on its way. Changing it now would leave us in a car that nobody else sees.
             b.replacing = false;
             Trace("kept", c.netId, "we are in it");
-            leaving_.push_back(Leaving{h, c.kind, f.now});
+            leaving_.push_back(Leaving{h, c.kind, f.now, "we are in the old one", c.netId});
             return;
         }
         const int replaced = b.replaced, rebuilt = b.rebuilt;
@@ -664,8 +748,9 @@ private:
             const NativeHandle old = b.handle;
             Unbind(b);
             abi::SetEntityCollision(f.base, old, false);  // both are in the same place for a moment
-            leaving_.push_back(Leaving{old, c.kind, f.now});
+            leaving_.push_back(Leaving{old, c.kind, f.now, "replaced", c.netId});
         }
+        const int fails = b.retry.Fails();
         b = Body{};
         b.replaced = replaced;
         b.rebuilt = rebuilt;
@@ -693,7 +778,12 @@ private:
         ++created_;
         rules_.Ready(c.netId);
         if (c.origin != Origin::Ambient) Log("copy 0x" + Hex(c.netId) + " of " + c.owner + " created, model=0x" + Hex(c.model));
-        Trace("created", c.netId, replaced > 0 ? "replacement" : "");
+        Tell("made", c, [&](Journal::Line& l) {
+            // Since this game knew of it, since the game was asked for it, and how often that went wrong before.
+            l.Int("ms", static_cast<long long>(f.now - c.heardMs)).Int("task", static_cast<long long>(f.now - t.since));
+            if (fails > 0) l.Int("fails", fails);
+            if (replaced > 0 || rebuilt > 0) l.Text("why", "instead of another one");
+        });
     }
 
     /// This game may have generated the same parked car on its own. Two in one place would push each other away.
@@ -705,7 +795,7 @@ private:
             const NativeHandle h = around[i];
             if (!h.IsValid() || h == keep || h == f.vehicle || IdOf(h) != 0 || !abi::DoesEntityExist(f.base, h) ||
                 abi::GetEntityModel(f.base, h) != c.model || abi::IsEntityAMissionEntity(f.base, h) || HasOccupant(f.base, h)) continue;
-            leaving_.push_back(Leaving{h, Kind::Vehicle, f.now});
+            leaving_.push_back(Leaving{h, Kind::Vehicle, f.now, "twin of a copy", c.netId});
         }
     }
 
@@ -729,7 +819,7 @@ private:
             const bool gone = !abi::DoesEntityExist(f.base, *it);
             if (!gone && IdOf(*it) == 0) {
                 if (*it == f.vehicle || HasOccupant(f.base, *it) || Seen(f, ReadPose(f.base, *it), 150.0f)) { ++it; continue; }
-                leaving_.push_back(Leaving{*it, Kind::Vehicle, f.now});
+                leaving_.push_back(Leaving{*it, Kind::Vehicle, f.now, "left behind"});
             }
             it = kept_.erase(it);
         }
@@ -741,6 +831,16 @@ private:
                 Uses(f, it->handle) || (f.now - it->since < 3000ULL && HasOccupant(f.base, it->handle)) : it->handle == f.vehicle;
             if (wait || budget <= 0) { ++it; continue; }
             --budget;
+            if (journal_.On()) {
+                const abi::Vec3 at = abi::GetEntityCoords(f.base, it->handle, true);
+                Pose p;
+                p.x = at.x; p.y = at.y; p.z = at.z;
+                journal_.Tell("deleted", it->kind, it->netId, abi::GetEntityModel(f.base, it->handle), at.x, at.y, at.z, [&](Journal::Line& l) {
+                    l.Text("why", it->why).Int("sight", Seen(f, p, 150.0f) ? 1 : 0);
+                    if (it->netId == 0) Journal::Handled(l, KeyOf(it->handle));
+                });
+                journal_.Ours(KeyOf(it->handle));
+            }
             DeleteNow(f.base, it->handle, it->kind, f.vehicle);
             it = leaving_.erase(it);
         }
@@ -750,7 +850,7 @@ private:
 
     bool Ask(const Frame& f, NativeHandle h, Kind kind, Origin origin, uint16_t flags) {
         const Key key = KeyOf(h);
-        for (const auto& kv : asked_) if (kv.second == h) return false;
+        for (const auto& kv : asked_) if (kv.second.handle == h) return false;
         const auto wait = waitUntil_.find(key);
         const bool traffic = origin == Origin::Ambient;
         if (wait != waitUntil_.end() && f.now < wait->second.until && (traffic || !wait->second.traffic)) return false;
@@ -764,8 +864,8 @@ private:
         q.x = p.x; q.y = p.y; q.z = p.z;
         q.heading = p.yaw;
         q.health = (std::max)(1, abi::GetEntityHealth(f.base, h));
-        q.metadata = kind == Kind::Vehicle ? VehicleLook(f.base, h) : PedLook(f.base, h);
-        asked_[rules_.RequestSpawn(q)] = h;
+        q.metadata = kind == Kind::Vehicle ? VehicleLook(f.base, h) : Encode(ReadPedLook(f.base, h));
+        asked_[rules_.RequestSpawn(q)] = Asked{h, f.now};
         waitUntil_[key] = Wait{f.now + 6000ULL, traffic};  // the answer normally arrives long before
         return true;
     }
@@ -880,7 +980,43 @@ private:
         }
     }
 
+    /// A copy puts on what its original wears, also when it goes in a car.
+    void Dress(const Frame& f, const Registry::Copy& c, Body& b, int& loading) {
+        const bool before = b.dresser.Loading();
+        PedDresser::Result r;
+        if (b.dresser.Step(f.base, b.handle, c.metadata, c.lookVersion, b.createdMs, f.now, loading, r)) {
+            ++(r.exact ? alike_ : unlike_);
+            Tell("dressed", c, [&](Journal::Line& l) {
+                l.Text("how", r.how).Int("exact", r.exact ? 1 : 0).Int("same", r.same).Int("of", r.of).Int("ms", static_cast<long long>(r.ms)).Int("tries", r.tries);
+            });
+        }
+        loading += (b.dresser.Loading() ? 1 : 0) - (before ? 1 : 0);
+    }
+
+    /// What it wears was read when it was registered, and one that has just appeared may still be without clothes.
+    void ReadLookAgain(const Frame& f, Registry::Copy& c, Body& b) {
+        if (b.created || b.looks >= 4 || abi::ElapsedMs(f.now, b.lookMs) < 2000ULL) return;
+        b.lookMs = f.now;
+        ++b.looks;
+        const PedLook look = ReadPedLook(f.base, b.handle);
+        if (look.Empty()) return;
+        const Bytes now = Encode(look);
+        const bool other = now != c.metadata;
+        if (other) {
+            c.metadata = now;
+            c.lookLeft = 3;  // a message may get lost
+            c.detailsChanged = true;
+        } else {
+            b.looks = 4;
+        }
+        Tell("look", c, [&](Journal::Line& l) {
+            l.Int("changed", other ? 1 : 0).Int("pieces", static_cast<long long>(look.pieces.size())).Int("outfits", static_cast<long long>(look.assets.size()));
+            if (!look.assets.empty()) l.Hex("outfit", look.assets.front().w[0]);
+        });
+    }
+
     void SamplePedDetails(const Frame& f, Registry::Copy& c, Body& b) {
+        ReadLookAgain(f, c, b);
         const bool walking = !abi::IsPedInAnyVehicle(f.base, b.handle);
         if (walking) c.linked = 0;  // it got out: before, it went on belonging to that vehicle and never got the order to walk
         c.scenario = walking && abi::IsPedActiveInScenario(f.base, b.handle, false) ? abi::GetPedScenarioType(f.base, b.handle) : 0u;
@@ -946,12 +1082,11 @@ private:
                 const auto m = bodies_.find(member);
                 const Registry::Copy* mc = rules_.Find(member);
                 if (m == bodies_.end() || mc == nullptr) continue;
-                leaving_.push_back(Leaving{m->second.handle, mc->kind, f.now - 3000ULL});
+                leaving_.push_back(Leaving{m->second.handle, mc->kind, f.now - 3000ULL, "it stood still", member});
                 byHandle_.erase(KeyOf(m->second.handle));
                 bodies_.erase(m);
                 rules_.Report(member, StateKind::Gone);
             }
-            Trace("retired", id, "inherited traffic");
             return;  // the list changed
         }
     }
@@ -1366,7 +1501,7 @@ private:
         std::set<Key> skip;
         for (const NativeHandle& h : foreign) skip.insert(KeyOf(h));
         for (const Leaving& l : leaving_) skip.insert(KeyOf(l.handle));
-        for (const auto& kv : asked_) skip.insert(KeyOf(kv.second));
+        for (const auto& kv : asked_) skip.insert(KeyOf(kv.second.handle));
         for (auto it = waitUntil_.begin(); it != waitUntil_.end();) it = f.now >= it->second.until ? waitUntil_.erase(it) : std::next(it);
         for (auto it = refusedTimes_.begin(); it != refusedTimes_.end();) it = !abi::DoesEntityExist(f.base, NativeHandle{it->first.first, it->first.second}) || byHandle_.count(it->first) != 0 ? refusedTimes_.erase(it) : std::next(it);
 
@@ -1393,6 +1528,7 @@ private:
             }
             const abi::Vec3 at = abi::GetEntityCoords(f.base, s.h, true);
             LocalSeen seen;
+            journal_.Seen(KeyOf(s.h), Kind::Vehicle, abi::GetEntityModel(f.base, s.h), at, rules_.OwnsCellAt(at.x, at.y), f.now);
             const bool trailer = pulled.count(KeyOf(s.h)) != 0;
             seen.busy = PlayerInside(f, s.h, skip) || abi::IsEntityAMissionEntity(f.base, s.h) || (trailer && !HandlesPeds());
             seen.ownCell = rules_.OwnsCellAt(at.x, at.y);
@@ -1404,14 +1540,14 @@ private:
             const auto refused = refusedTimes_.find(KeyOf(s.h));
             if (use == LocalUse::Register && !chase && rules_.ShareAmbient() && refused != refusedTimes_.end() && refused->second >= kRefusedMost && s.meters > kRefusedMeters) {
                 stillThere.insert(KeyOf(s.h));
-                MakeRoom(f, s, Kind::Vehicle, at);
+                MakeRoom(f, s, Kind::Vehicle, at, "no room for it");
                 continue;
             }
             if (use == LocalUse::Register && asks > 0 && (chase || vehicles < kMaxOwnTraffic) && !abi::IsEntityDead(f.base, s.h)) {
                 if (Ask(f, s.h, Kind::Vehicle, Origin::Ambient, chase ? kSpawnPursuit : trailer ? kSpawnTrailer : static_cast<uint16_t>(0))) { vehicles += chase ? 0u : 1u; --asks; }
             } else if (use == LocalUse::Remove) {
                 stillThere.insert(KeyOf(s.h));
-                MakeRoom(f, s, Kind::Vehicle, at);
+                MakeRoom(f, s, Kind::Vehicle, at, "cell of another");
             }
         }
         if (HandlesPeds()) {
@@ -1420,6 +1556,7 @@ private:
                     abi::IsPedInAnyVehicle(f.base, s.h)) continue;
                 const abi::Vec3 at = abi::GetEntityCoords(f.base, s.h, false);
                 LocalSeen seen;
+                journal_.Seen(KeyOf(s.h), Kind::Ped, abi::GetEntityModel(f.base, s.h), at, rules_.OwnsCellAt(at.x, at.y), f.now);
                 seen.busy = abi::IsEntityAMissionEntity(f.base, s.h) || !SharedPedModel(f, s.h);
                 seen.ownCell = rules_.OwnsCellAt(at.x, at.y);
                 seen.meters = s.meters;
@@ -1429,10 +1566,14 @@ private:
                     if (Ask(f, s.h, Kind::Ped, Origin::Ambient, chase ? kSpawnPursuit : static_cast<uint16_t>(0))) { peds += chase ? 0u : 1u; --asks; }
                 } else if (use == LocalUse::Remove) {
                     stillThere.insert(KeyOf(s.h));
-                    MakeRoom(f, s, Kind::Ped, at);
+                    MakeRoom(f, s, Kind::Ped, at, "cell of another");
                 }
             }
         }
+        journal_.Sweep(f.now, [&](const Key& k, const Journal::Local& l) {
+            const NativeHandle h{k.first, k.second};
+            return byHandle_.count(k) == 0 && abi::DoesEntityExist(f.base, h) && abi::GetEntityModel(f.base, h) == l.model;
+        });
         for (auto it = toClear_.begin(); it != toClear_.end();) it = stillThere.count(it->first) == 0 ? toClear_.erase(it) : std::next(it);
     }
 
@@ -1491,7 +1632,7 @@ private:
     }
 
     /// Removes something local from a cell that belongs to another player. In view, it waits a moment for the player to look away.
-    void MakeRoom(const Frame& f, const Seen_& s, Kind kind, const abi::Vec3& at) {
+    void MakeRoom(const Frame& f, const Seen_& s, Kind kind, const abi::Vec3& at, const char* why) {
         const ULONGLONG since = toClear_.emplace(KeyOf(s.h), f.now).first->second;
         Pose p;
         p.x = at.x; p.y = at.y; p.z = at.z;
@@ -1502,7 +1643,7 @@ private:
                 if (who.IsValid()) abi::SafeDeletePed(f.base, who);
             }
         }
-        leaving_.push_back(Leaving{s.h, kind, f.now});
+        leaving_.push_back(Leaving{s.h, kind, f.now, why});
         ++cleared_;
     }
 
@@ -1517,11 +1658,11 @@ private:
             if (it == bodies_.end() || !it->second.handle.IsValid()) ++waiting;
             else if (!mine && it->second.carry.On()) ++carried;
         }
-        char t[320];
+        char t[360];
         std::snprintf(t, sizeof(t),
-            "mode=%d gen=%u mine=%dv/%dp copies=%dv/%dp waiting=%d created=%u failed=%u replaced=%u snaps=%u refused=%u hits=%u/%u cleared=%u late=%u carried=%d/%u cells=%zu company=%d",
+            "mode=%d gen=%u mine=%dv/%dp copies=%dv/%dp waiting=%d created=%u failed=%u replaced=%u snaps=%u refused=%u hits=%u/%u cleared=%u late=%u carried=%d/%u cells=%zu company=%d alike=%u/%u",
             static_cast<int>(rules_.CurrentMode()), rules_.Generation(), mineV, mineP, copyV, copyP, waiting, created_, failed_, replaced_, snaps_,
-            refused_, hitsSent_, hitsTaken_, cleared_, late_, carried, carried_, rules_.OwnCells().size(), rules_.ShareAmbient() ? 1 : 0);
+            refused_, hitsSent_, hitsTaken_, cleared_, late_, carried, carried_, rules_.OwnCells().size(), rules_.ShareAmbient() ? 1 : 0, alike_, alike_ + unlike_);
         Log(t);
     }
 
@@ -1538,7 +1679,7 @@ private:
     Registry rules_;
     std::map<uint32_t, Body> bodies_;
     std::map<Key, uint32_t> byHandle_;
-    std::map<uint32_t, NativeHandle> asked_;
+    std::map<uint32_t, Asked> asked_;
     std::map<uint32_t, uint32_t> rides_;  // pedestrian copy -> vehicle copy
     static constexpr ULONGLONG kSeatNewsMs = 500;  // what the list of seats may take to arrive
     std::map<Key, Wait> waitUntil_;
@@ -1557,13 +1698,16 @@ private:
     ULONGLONG deniedSinceMs_ = 0, lastDeniedMs_ = 0;
     NativeHandle refusedCar_{};
     std::vector<NativeHandle> kept_;
-    abi::Vec3 lastPos_{};
+    abi::Vec3 lastPos_{}, lastSpeed_{};
+    Journal journal_;
+    int64_t viewed_ = 0;
+    int frames_ = 0;
     scarlett::backend::IGameBackend* backend_ = nullptr;
     EvictFn evict_;
     ForgetFn forget_;
     std::vector<std::string> logs_;
     ULONGLONG lastSeatsMs_ = 0, lastScanMs_ = 0, lastRetireMs_ = 0, lastSummaryMs_ = 0;
-    uint32_t created_ = 0, failed_ = 0, replaced_ = 0, snaps_ = 0, refused_ = 0, hitsSent_ = 0, hitsTaken_ = 0, cleared_ = 0, late_ = 0, carried_ = 0;
+    uint32_t created_ = 0, failed_ = 0, replaced_ = 0, snaps_ = 0, refused_ = 0, hitsSent_ = 0, hitsTaken_ = 0, cleared_ = 0, late_ = 0, carried_ = 0, alike_ = 0, unlike_ = 0;
 };
 
 }  // namespace scarlett::ent

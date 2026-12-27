@@ -44,6 +44,7 @@ struct Ent {
     uint64_t in = 0, trailer = 0, hurtBy = 0;
     float walkX = 0, walkY = 0, walkSpeed = 0;
     std::vector<uint32_t> look;
+    uint32_t outfit = 0, pieces = 0;              // the one of the game that it wears, and the one that somebody tried to copy piece by piece
     bool object = false, broken = false, shooting = false, ragdoll = false;
     int armour = 0, proofs = 0, lights = 0;
     uint32_t weapon = 0, blow = 0, nextBlow = 0;  // the one it gives, and the one it was told to give
@@ -79,6 +80,8 @@ public:
     uint64_t entering = 0;  // the vehicle that the player is getting into
     uint64_t player = 0, next = 0x1000;
     double now = 0, lastSpawn = 0;
+    std::map<uint32_t, double> outfits;           // the clothes that were asked for, and when they are loaded
+    bool noOutfits = false;                       // the game does not take that request
     int wantedCars = 0, wantedPeds = 0;
     double failRate = 0.0, stubbornRate = 0.0;
     double physicsMeters = 1e9;  // beyond it, what a script made keeps its speed and does not move
@@ -256,6 +259,7 @@ public:
         e.model = model;
         e.health = vehicle ? 1000 : 200;
         e.x = static_cast<float>(x); e.y = static_cast<float>(y); e.yaw = static_cast<float>(yaw);
+        if (!vehicle) e.outfit = 1 + static_cast<uint32_t>(id * 2654435761u % 1000u);  // each game dresses them as it likes
         return id;
     }
     Ent* Get(uint64_t id) { const auto it = ents.find(id); return it == ents.end() ? nullptr : &it->second; }
@@ -584,8 +588,24 @@ inline bool ReadVehicleCustomItemsSeh(uintptr_t b, NativeHandle h, uint32_t* out
 inline bool ReadVehiclePresetSeh(uintptr_t, NativeHandle, uint32_t& p) { p = 0; return true; }
 inline bool ApplyVehiclePreset(uintptr_t, NativeHandle, uint32_t) { return true; }
 inline void SyncVehicleCustomItems(uintptr_t b, NativeHandle h, const uint32_t* v, size_t n) { if (Ent* e = E(b, h)) e->look.assign(v, v + n); }
-inline bool CapturePedOutfitItems(uintptr_t, NativeHandle, std::vector<uint64_t>& out) { out = {1, 2, 3}; return true; }
-inline bool ApplyPedOutfitItems(uintptr_t, NativeHandle, const std::vector<uint64_t>&) { return true; }
+struct OutfitAsset {
+    uint32_t w[3]{};
+    bool Plausible() const { return w[0] != 0 && (w[2] >> 24) == 0xFFu && (w[2] & 0xFu) == 4u; }
+    bool operator==(const OutfitAsset& o) const { return w[0] == o.w[0] && w[1] == o.w[1] && w[2] == o.w[2]; }
+};
+inline bool CapturePedOutfitItems(uintptr_t b, NativeHandle h, std::vector<uint64_t>& out, std::vector<OutfitAsset>* assets = nullptr) {
+    const Ent* e = E(b, h);
+    if (e == nullptr) return false;
+    // Piece by piece only half of them turn out right.
+    out = {e->outfit * 10ull + 1, e->outfit * 10ull + 2, (e->pieces != 0 ? e->pieces : e->outfit) * 10ull + 3, (e->pieces != 0 ? e->pieces : e->outfit) * 10ull + 4};
+    if (assets != nullptr) *assets = {OutfitAsset{{e->outfit, 7, 0xFF000004u}}};
+    return true;
+}
+inline bool ApplyPedOutfitItems(uintptr_t b, NativeHandle h, const std::vector<uint64_t>& v) { if (Ent* e = E(b, h); e != nullptr && !v.empty()) { e->pieces = static_cast<uint32_t>(v[0] / 10); return true; } return false; }
+/// They take a moment to load.
+inline bool StreamOutfitAsset(uintptr_t b, const OutfitAsset& a) { World& w = W(b); if (w.noOutfits) return false; w.outfits.emplace(a.w[0], w.now + 0.3); return true; }
+inline bool IsOutfitAssetLoaded(uintptr_t b, const OutfitAsset& a) { const auto it = W(b).outfits.find(a.w[0]); return it != W(b).outfits.end() && W(b).now >= it->second; }
+inline bool WearOutfitAsset(uintptr_t b, NativeHandle h, const OutfitAsset& a) { Ent* e = E(b, h); if (e == nullptr || !IsOutfitAssetLoaded(b, a)) return false; e->outfit = a.w[0]; e->pieces = 0; return true; }
 
 }  // namespace scarlett::abi
 

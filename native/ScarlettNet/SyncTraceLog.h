@@ -8,6 +8,7 @@
 #include <windows.h>
 
 #include "LineFile.h"
+#include "ServerClock.h"
 #include "SessionLogs.h"
 
 #include <cstdint>
@@ -124,8 +125,9 @@ public:
         int n = std::snprintf(
             lineBuf,
             sizeof(lineBuf),
-            "{\"ts\":\"%s\",\"monoMs\":%llu,\"cat\":\"%s\",\"ev\":\"%s\",\"id\":\"%s\",\"model\":\"0x%llX\",\"netId\":\"0x%08X\",\"x\":%.2f,\"y\":%.2f,\"z\":%.2f,\"extra\":\"%s\"}\n",
+            "{\"ts\":\"%s\",\"t\":%lld,\"monoMs\":%llu,\"cat\":\"%s\",\"ev\":\"%s\",\"id\":\"%s\",\"model\":\"0x%llX\",\"netId\":\"0x%08X\",\"x\":%.2f,\"y\":%.2f,\"z\":%.2f,\"extra\":\"%s\"}\n",
             ts.c_str(),
+            static_cast<long long>(ServerClock::Global().NowMs()),
             static_cast<unsigned long long>(monoMs),
             safeCat.c_str(),
             safeEv.c_str(),

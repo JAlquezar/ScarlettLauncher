@@ -172,6 +172,9 @@ constexpr uintptr_t kRvaOutfitLookup           = 0x02772490ULL;
 constexpr uintptr_t kRvaOutfitLockEnter        = 0x00004B40ULL;
 constexpr uintptr_t kRvaOutfitLockLeave        = 0x04D9DAB0ULL;
 constexpr uintptr_t kOutfitPoolLockAddress      = 0x07895AB8ULL;
+// Asks for an outfit of the game to be loaded: (out 12 bytes, asked 12 bytes, who asks, 16 bytes, two callbacks that may be empty).
+constexpr uintptr_t kRvaStreamOutfit            = 0x007A0E80ULL;
+constexpr uint8_t kStreamOutfitHead[16] = {0x56, 0x57, 0x48, 0x83, 0xEC, 0x78, 0x4C, 0x89, 0xC8, 0x4C, 0x8B, 0x8C, 0x24, 0xB8, 0x00, 0x00};
 constexpr uintptr_t kRvaLookNewInv              = 0x01AD8D40ULL;
 constexpr uintptr_t kRvaLookAttachPed           = 0x01AD8A60ULL;
 constexpr uintptr_t kRvaLookFillItem            = 0x02772770ULL;
@@ -1933,13 +1936,24 @@ inline void ReleaseOutfitCollection(uintptr_t base, uint32_t coll) {
     InvokeNative(base, kNatReleaseOutfitColl, args, 1, nullptr);
 }
 
+/// The name that the game gives to an outfit of its files.
+struct OutfitAsset {
+    uint32_t w[3]{};
+    bool Plausible() const { return w[0] != 0 && (w[2] >> 24) == 0xFFu && (w[2] & 0xFu) == 4u; }
+    bool operator==(const OutfitAsset& o) const { return w[0] == o.w[0] && w[1] == o.w[1] && w[2] == o.w[2]; }
+};
+
 inline size_t CaptureOutfitItemsPod(
     uintptr_t base,
     NativeHandle ped,
     uint64_t* outKeys,
     size_t maxKeys,
-    bool* outCaptured = nullptr) noexcept {
+    bool* outCaptured = nullptr,
+    OutfitAsset* outAssets = nullptr,
+    size_t maxAssets = 0,
+    size_t* outAssetCount = nullptr) noexcept {
     if (outCaptured) *outCaptured = false;
+    if (outAssetCount) *outAssetCount = 0;
     if (!base || !ped.IsValid() || !outKeys || maxKeys == 0) return 0;
     uint32_t coll = RequestOutfitCollection(base);
     if (!IsValidOutfitCollection(coll)) return 0;
@@ -1971,6 +1985,16 @@ inline size_t CaptureOutfitItemsPod(
                         if (hash != 0U) outKeys[count++] = static_cast<uint64_t>(hash) | (static_cast<uint64_t>(variant) << 32);
                     }
                 }
+                // Behind them, the outfits that they came from.
+                const uint32_t outfits = *reinterpret_cast<const uint32_t*>(entry + 0x6CULL);
+                const uintptr_t first = *reinterpret_cast<const uintptr_t*>(entry + 0x70ULL);
+                if (outAssets != nullptr && outAssetCount != nullptr && outfits > 0U && outfits <= 64U && first >= 0x10000ULL) {
+                    for (uint32_t i = 0; i < outfits && *outAssetCount < maxAssets; ++i) {
+                        OutfitAsset a;
+                        for (uint32_t k = 0; k < 3U; ++k) a.w[k] = *reinterpret_cast<const uint32_t*>(first + static_cast<uintptr_t>(i) * 12ULL + k * 4ULL);
+                        if (a.Plausible()) outAssets[(*outAssetCount)++] = a;
+                    }
+                }
             }
             leave(base + kOutfitPoolLockAddress);
             locked = false;
@@ -1980,6 +2004,7 @@ inline size_t CaptureOutfitItemsPod(
                 __try { leave(base + kOutfitPoolLockAddress); } __except (EXCEPTION_EXECUTE_HANDLER) {}
             }
             count = 0;
+            if (outAssetCount) *outAssetCount = 0;
         }
     }
     if (outCaptured) *outCaptured = captured;
@@ -1990,11 +2015,15 @@ inline size_t CaptureOutfitItemsPod(
 inline bool CapturePedOutfitItems(
     uintptr_t base,
     NativeHandle ped,
-    std::vector<uint64_t>& outKeys) noexcept {
+    std::vector<uint64_t>& outKeys,
+    std::vector<OutfitAsset>* outAssets = nullptr) noexcept {
     outKeys.clear();
     uint64_t keys[64]{};
+    OutfitAsset assets[8]{};
+    size_t assetCount = 0;
     bool captured = false;
-    size_t n = CaptureOutfitItemsPod(base, ped, keys, 64, &captured);
+    size_t n = CaptureOutfitItemsPod(base, ped, keys, 64, &captured, assets, 8, &assetCount);
+    if (outAssets != nullptr) outAssets->assign(assets, assets + assetCount);
     if (n > 0) {
         outKeys.reserve(n);
         for (size_t i = 0; i < n; ++i) outKeys.push_back(keys[i]);
@@ -2016,6 +2045,23 @@ inline bool ApplyPedOutfitItems(
     if (!ok) ok = ForceApplyOutfitFromCollection(base, coll, ped);
     ReleaseOutfitCollection(base, coll);
     return ok;
+}
+
+/// Asks the game to load an outfit, as its own scripts do. False if it did not take it, or if that function is not the one of this build.
+inline bool StreamOutfitAsset(uintptr_t base, const OutfitAsset& asset) noexcept {
+    if (!base || !asset.Plausible()) return false;
+    alignas(16) uint8_t taken[16]{}, asked[16]{}, none[16]{};
+    alignas(16) uint64_t done[4]{}, failed[4]{};
+    std::memcpy(asked, asset.w, 12);
+    __try {
+        if (std::memcmp(reinterpret_cast<const void*>(base + kRvaStreamOutfit), kStreamOutfitHead, sizeof(kStreamOutfitHead)) != 0) return false;
+        using Fn = uint8_t* (*)(uint8_t*, const uint8_t*, uint8_t, const uint8_t*, const uint64_t*, const uint64_t*);
+        constexpr uint8_t kForScripts = 6;
+        reinterpret_cast<Fn>(base + kRvaStreamOutfit)(taken, asked, kForScripts, none, done, failed);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+    return std::memcmp(taken, asked, 12) == 0;
 }
 
 inline void SetOutfitDirtLevel(uintptr_t base, NativeHandle ped, float level) {
