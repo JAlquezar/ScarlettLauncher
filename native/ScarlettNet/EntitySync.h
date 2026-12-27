@@ -187,11 +187,12 @@ public:
         driving_ = d;
     }
 
-    /// Creation needs the script whose type table is known, so it runs apart from the rest.
-    void Create(uintptr_t base, int32_t taskType) {
+    /// Creation needs the script whose type table is known, so it runs apart from the rest. The game takes some frames for each one,
+    /// so there are several on their way at the same time. "most": fewer when somebody else has something to create.
+    void Create(uintptr_t base, int32_t taskType, size_t most = kMostTasks) {
         std::lock_guard<std::mutex> lock(mu_);
         const ULONGLONG now = Clock();
-        if (!base || taskType < 0 || !Active() || task_.ptr != 0) return;
+        if (!base || taskType < 0 || !Active() || tasks_.size() >= (std::min)(most, kMostTasks)) return;
         std::set<uint32_t> waiting;  // their vehicle goes first
         for (const auto& kv : rules_.Copies()) {
             const auto it = bodies_.find(kv.first);
@@ -202,8 +203,8 @@ public:
             const Registry::Copy& c = kv.second;
             Body& b = bodies_[kv.first];
             if ((b.handle.IsValid() && !b.replacing) || rules_.Mine(c) || !b.retry.Due(now) || waiting.count(kv.first) != 0) continue;
-            const float dx = F(c.pose.x) - lastPos_.x, dy = F(c.pose.y) - lastPos_.y;
-            float order = std::sqrt(dx * dx + dy * dy);
+            if (std::any_of(tasks_.begin(), tasks_.end(), [&](const Task& t) { return t.netId == kv.first; })) continue;
+            float order = F(Soon(c.pose));
             if (c.origin == Origin::Ambient) order += 1000.0f;       // a player's car never waits for traffic
             if (c.kind == Kind::Ped) order += 60.0f;
             if (b.replacing) order += 300.0f;
@@ -216,7 +217,7 @@ public:
             Body& b = bodies_[w.second];
             if (!abi::IsModelInCdImage64(base, c.model)) { CreateFailed(w.second, "not in the image yet", now); continue; }
             if (!abi::HasModelLoaded64(base, c.model)) {
-                if (++asked > 8) break;
+                if (++asked > kMostModels) break;
                 abi::RequestModel64(base, c.model);
                 if (b.modelAskedMs == 0) b.modelAskedMs = now;
                 else if (now - b.modelAskedMs > 5000ULL) { b.modelAskedMs = 0; CreateFailed(w.second, "model does not load", now); }
@@ -224,12 +225,13 @@ public:
             }
             b.modelAskedMs = 0;
             const float x = F(c.pose.x), y = F(c.pose.y), z = F(c.pose.z), yaw = F(c.pose.yaw);
+            if (BeingMade(c.kind, c.model, x, y)) continue;
             const std::vector<NativeHandle> before = LikeIt(base, c.kind, c.model, x, y, z);
             const uint64_t ptr = c.kind == Kind::Vehicle
                 ? abi::CreateVehicleAsync(base, c.model, x, y, z, yaw, taskType)
                 : abi::CreatePedOutfitAsync(base, c.model, x, y, z, yaw, taskType);
             if (ptr == 0) { CreateFailed(w.second, "the game refused", now); continue; }
-            task_ = Task{w.second, c.kind, c.model, ptr, now, 0, x, y, z, abi::TaskSlots::Global().Turn(ptr), before};
+            tasks_.push_back(Task{w.second, c.kind, c.model, ptr, now, 0, x, y, z, abi::TaskSlots::Global().Turn(ptr), before});
             busy_.store(true, std::memory_order_relaxed);
             return;
         }
@@ -240,10 +242,10 @@ public:
         std::lock_guard<std::mutex> lock(mu_);
         Here(f);
         Receive(f);
-        if (CurrentMode() == Mode::Off && bodies_.empty() && leaving_.empty() && orphans_.empty() && lost_.empty() && task_.ptr == 0) return;
-        PollTask(f);
+        if (CurrentMode() == Mode::Off && bodies_.empty() && leaving_.empty() && orphans_.empty() && lost_.empty() && tasks_.empty()) return;
+        PollTasks(f);
         FindLost(f);
-        busy_.store(task_.ptr != 0, std::memory_order_relaxed);
+        busy_.store(!tasks_.empty(), std::memory_order_relaxed);
         bool wants = false;
         int loading = 0;
         for (const auto& kv : bodies_) loading += kv.second.dresser.Loading() ? 1 : 0;
@@ -310,7 +312,9 @@ public:
             }
             Summary(f.now);
         }
-        othersCell_.store(HandlesTraffic() && rules_.ShareAmbient() && !rules_.OwnsCellAt(f.pos.x, f.pos.y), std::memory_order_relaxed);
+        // At speed the game makes its traffic where this player is going to be. If that place is of another, it makes none.
+        const bool there = Fast() && !rules_.OwnsCellAt(f.pos.x + lastSpeed_.x * 2.0f, f.pos.y + lastSpeed_.y * 2.0f);
+        othersCell_.store(HandlesTraffic() && rules_.ShareAmbient() && (there || !rules_.OwnsCellAt(f.pos.x, f.pos.y)), std::memory_order_relaxed);
         Send(f.now, false);
         logs.insert(logs.end(), logs_.begin(), logs_.end());
         logs_.clear();
@@ -344,7 +348,7 @@ public:
         byHandle_.clear();
         asked_.clear();
         waitUntil_.clear();
-        refusedTimes_.clear();
+        refusals_.clear();
         toClear_.clear();
         lost_.clear();
         journal_.Clear();
@@ -386,6 +390,8 @@ private:
     struct Lost { Task task; ULONGLONG since = 0, nextMs = 0; };
     /// Not to be asked for until then. A player that gets into it does not wait for what was said to the traffic.
     struct Wait { ULONGLONG until = 0; bool traffic = false; };
+    /// How often there was no room for one of the traffic, and since when.
+    struct Refusals { int times = 0; ULONGLONG since = 0; };
     struct Sharing { NativeHandle handle{}; ULONGLONG until = 0; };
     struct Leaving { NativeHandle handle{}; Kind kind = Kind::Vehicle; ULONGLONG since = 0; const char* why = ""; uint32_t netId = 0; };
     struct Asked { NativeHandle handle{}; ULONGLONG since = 0; };
@@ -395,6 +401,19 @@ private:
     static constexpr double kRegisterMeters = 180.0, kRegisterPedMeters = 110.0, kRemoveMeters = 180.0;
     static constexpr int kAsksPerScan = 12, kRefusedMost = 3;
     static constexpr double kRefusedMeters = 60.0;
+    static constexpr ULONGLONG kRefusedMs = 6000ULL;
+    static constexpr size_t kMostTasks = 3, kMostModels = 12, kMostBrisk = 32;
+    static constexpr double kBriskSpeed = 8.0, kFastSpeed = 12.0, kFarthestRegister = 270.0;
+
+    bool Fast() const { return std::hypot(lastSpeed_.x, lastSpeed_.y) > kFastSpeed; }
+    /// How far it is for what matters: what comes counts as nearer.
+    double Soon(const Pose& p) const { return NearSoon(p.x - lastPos_.x, p.y - lastPos_.y, p.vx - lastSpeed_.x, p.vy - lastSpeed_.y); }
+    /// At speed the others have to be told of what is farther away, so that it is there when they arrive.
+    double ReachMeters() const { return (std::min)(kFarthestRegister, kRegisterMeters + 1.5 * std::hypot(lastSpeed_.x, lastSpeed_.y)); }
+    /// Two equal ones in one place could not be told apart when the answer of the game is missed.
+    bool BeingMade(Kind kind, uint64_t model, float x, float y) const {
+        return std::any_of(tasks_.begin(), tasks_.end(), [&](const Task& t) { return t.kind == kind && t.model == model && std::hypot(t.x - x, t.y - y) < 12.0f; });
+    }
     // How the traffic of the game itself drives: the value that its own code gives to drivers without a destination.
     static constexpr uint32_t kDriveLikeTraffic = 0x00104083;
     static constexpr int kMostOrders = 3;
@@ -583,8 +602,15 @@ private:
         if (a.permit.result != Permit::Granted) {
             const bool traffic = a.request.origin == Origin::Ambient;
             tell("refused", 0);
-            if (traffic && a.permit.result == Permit::Quota && refusedTimes_.size() < 400) ++refusedTimes_[KeyOf(h)];
-            waitUntil_[KeyOf(h)] = Wait{f.now + (a.permit.result == Permit::Quota ? (traffic ? 3000ULL : 8000ULL) : 2500ULL), traffic};
+            if (traffic && a.permit.result == Permit::Quota && refusals_.size() < 400) {
+                Refusals& r = refusals_[KeyOf(h)];
+                if (r.times++ == 0) r.since = f.now;
+            }
+            // What comes at speed is here before the usual wait is over, and what was refused was the moment and not the car.
+            const Pose there = abi::DoesEntityExist(f.base, h) ? ReadPose(f.base, h) : Pose{};
+            const bool comes = traffic && Fast() && Soon(there) + 20.0 < std::hypot(there.x - f.pos.x, there.y - f.pos.y);
+            const ULONGLONG wait = comes ? 500ULL : a.permit.result == Permit::Quota ? (traffic ? 3000ULL : 8000ULL) : 2500ULL;
+            waitUntil_[KeyOf(h)] = Wait{f.now + wait, traffic};
             ++refused_;
             // One of the traffic that had no room. Now that a player is in it, it is asked for again as the car of a player.
             if (h == f.vehicle && !traffic) {
@@ -637,7 +663,7 @@ private:
         bodies_.erase(it);
     }
 
-    void PollTask(const Frame& f) {
+    void PollTasks(const Frame& f) {
         for (auto it = orphans_.begin(); it != orphans_.end();) {
             NativeHandle h{};
             uint8_t state = 0;
@@ -655,23 +681,33 @@ private:
             if (done || state == 6 || state == 7 || f.now - it->since > 20000ULL) it = orphans_.erase(it);
             else ++it;
         }
-        if (task_.ptr == 0) return;
-        const Registry::Copy* c = rules_.Find(task_.netId);
-        const auto it = bodies_.find(task_.netId);
+        for (size_t i = 0; i < tasks_.size();) {
+            const size_t before = tasks_.size();
+            PollTask(f, i);
+            if (tasks_.size() == before) ++i;
+        }
+    }
+
+    /// It takes it out of the list when there is an answer, or when there will be none.
+    void PollTask(const Frame& f, size_t index) {
+        Task& task = tasks_[index];
+        const auto take = [&] { const Task t = task; tasks_.erase(tasks_.begin() + static_cast<std::ptrdiff_t>(index)); return t; };
+        const Registry::Copy* c = rules_.Find(task.netId);
+        const auto it = bodies_.find(task.netId);
         if (c == nullptr || it == bodies_.end() || rules_.Mine(*c)) {
-            orphans_.push_back(task_);
-            task_ = Task{};
+            orphans_.push_back(take());
             return;
         }
         NativeHandle h{};
         uint8_t state = 0;
-        const bool done = abi::ReadCompletedPedTask(f.base, task_.ptr, h, state);
-        const ULONGLONG age = abi::ElapsedMs(f.now, task_.since);
-        task_.peak = (std::max)(task_.peak, state);
-        const bool swept = state == 0 && (task_.peak != 0 || age >= 450ULL);  // the game already recycled the task
+        // With several on their way, the game may give the slot of one that it has recycled to the next one.
+        const bool reused = abi::TaskSlots::Global().Turn(task.ptr) != task.turn;
+        const bool done = !reused && abi::ReadCompletedPedTask(f.base, task.ptr, h, state);
+        const ULONGLONG age = abi::ElapsedMs(f.now, task.since);
+        task.peak = (std::max)(task.peak, state);
+        const bool swept = reused || (state == 0 && (task.peak != 0 || age >= 450ULL));  // the game already recycled the task
         if (!done && !swept && state != 6 && state != 7 && age <= kTaskTimeoutMs) return;
-        const Task t = task_;
-        task_ = Task{};
+        const Task t = take();
         if (!done && swept) h = FindUnclaimed(f, t);
         const bool good = h.IsValid() && IdOf(h) == 0 && h != f.vehicle && h != f.ped && abi::DoesEntityExist(f.base, h) &&
             abi::GetEntityModel(f.base, h) == t.model;
@@ -718,7 +754,7 @@ private:
             if (f.now - it->since > kLostMs) { it = lost_.erase(it); continue; }
             const Task& t = it->task;
             // Another equal one is being made right there. It could be that one.
-            const bool wait = f.now < it->nextMs || (task_.ptr != 0 && task_.model == t.model && std::hypot(task_.x - t.x, task_.y - t.y) < 12.0f);
+            const bool wait = f.now < it->nextMs || BeingMade(t.kind, t.model, t.x, t.y);
             if (wait) { ++it; continue; }
             it->nextMs = f.now + 200ULL;
             const NativeHandle h = FindUnclaimed(f, t);
@@ -1495,7 +1531,7 @@ private:
 
     // ---- Traffic that this game generates
 
-    struct Seen_ { NativeHandle h{}; float meters = 0.0f; };
+    struct Seen_ { NativeHandle h{}; float meters = 0.0f, soon = 0.0f; };
 
     void ScanTraffic(const Frame& f, const std::vector<NativeHandle>& foreign) {
         std::set<Key> skip;
@@ -1503,9 +1539,11 @@ private:
         for (const Leaving& l : leaving_) skip.insert(KeyOf(l.handle));
         for (const auto& kv : asked_) skip.insert(KeyOf(kv.second.handle));
         for (auto it = waitUntil_.begin(); it != waitUntil_.end();) it = f.now >= it->second.until ? waitUntil_.erase(it) : std::next(it);
-        for (auto it = refusedTimes_.begin(); it != refusedTimes_.end();) it = !abi::DoesEntityExist(f.base, NativeHandle{it->first.first, it->first.second}) || byHandle_.count(it->first) != 0 ? refusedTimes_.erase(it) : std::next(it);
+        for (auto it = refusals_.begin(); it != refusals_.end();) it = !abi::DoesEntityExist(f.base, NativeHandle{it->first.first, it->first.second}) || byHandle_.count(it->first) != 0 ? refusals_.erase(it) : std::next(it);
+        ChooseBrisk();
 
-        const std::vector<Seen_> around = Nearby(f, Kind::Vehicle, kRegisterMeters);
+        const double reach = ReachMeters();
+        const std::vector<Seen_> around = Nearby(f, Kind::Vehicle, reach);
         std::set<Key> pulled;
         for (const Seen_& s : around) {
             NativeHandle trailer{};
@@ -1532,13 +1570,15 @@ private:
             const bool trailer = pulled.count(KeyOf(s.h)) != 0;
             seen.busy = PlayerInside(f, s.h, skip) || abi::IsEntityAMissionEntity(f.base, s.h) || (trailer && !HandlesPeds());
             seen.ownCell = rules_.OwnsCellAt(at.x, at.y);
-            seen.meters = s.meters;
+            // What is being left behind would arrive at the others when nobody is there any more.
+            seen.meters = seen.ownCell ? (std::max)(s.meters, s.soon) : s.meters;
             const bool chase = !seen.busy && !trailer && rules_.ShareAmbient() && ChasesIn(f, s.h);
-            const LocalUse use = chase ? LocalUse::Register : DecideLocal(rules_.ShareAmbient(), seen, kRegisterMeters, kRemoveMeters);
+            const LocalUse use = chase ? LocalUse::Register : DecideLocal(rules_.ShareAmbient(), seen, reach, (std::max)(kRemoveMeters, reach));
             // There was no room for it several times: nobody else sees it, and a street that is not the same for everybody is worse
             // than one car less. Not one that is near or that somebody uses.
-            const auto refused = refusedTimes_.find(KeyOf(s.h));
-            if (use == LocalUse::Register && !chase && rules_.ShareAmbient() && refused != refusedTimes_.end() && refused->second >= kRefusedMost && s.meters > kRefusedMeters) {
+            const auto refused = refusals_.find(KeyOf(s.h));
+            if (use == LocalUse::Register && !chase && rules_.ShareAmbient() && refused != refusals_.end() && refused->second.times >= kRefusedMost &&
+                f.now - refused->second.since >= kRefusedMs && s.meters > kRefusedMeters) {
                 stillThere.insert(KeyOf(s.h));
                 MakeRoom(f, s, Kind::Vehicle, at, "no room for it");
                 continue;
@@ -1577,6 +1617,18 @@ private:
         for (auto it = toClear_.begin(); it != toClear_.end();) it = stillThere.count(it->first) == 0 ? toClear_.erase(it) : std::next(it);
     }
 
+    /// Of ours, the fast ones nearest to this player. With ten poses per second a car at 200 km/h goes six meters between two of them.
+    void ChooseBrisk() {
+        std::vector<std::pair<double, Registry::Copy*>> fast;
+        for (auto& kv : rules_.Copies()) {
+            Registry::Copy& c = kv.second;
+            c.brisk = false;
+            if (c.kind == Kind::Vehicle && c.origin == Origin::Ambient && rules_.Mine(c) && rules_.ShareAmbient() && c.pose.Speed() > kBriskSpeed) fast.emplace_back(Soon(c.pose), &c);
+        }
+        std::sort(fast.begin(), fast.end());
+        for (size_t i = 0; i < fast.size() && i < kMostBrisk; ++i) fast[i].second->brisk = true;
+    }
+
     std::vector<Seen_> Nearby(const Frame& f, Kind kind, double meters) const {
         // In the order of the game, not by distance: with a short list, the car beside this player may not be in it.
         NativeHandle raw[256]{};
@@ -1586,9 +1638,15 @@ private:
         for (int i = 0; i < n; ++i) {
             if (!raw[i].IsValid() || !abi::DoesEntityExist(f.base, raw[i])) continue;
             const abi::Vec3 at = abi::GetEntityCoords(f.base, raw[i], true);
-            out.push_back(Seen_{raw[i], std::hypot(at.x - f.pos.x, at.y - f.pos.y)});
+            const float away = std::hypot(at.x - f.pos.x, at.y - f.pos.y);
+            Seen_ s{raw[i], away, away};
+            if (Fast()) {
+                const abi::Vec3 v = abi::GetEntityVelocity(f.base, raw[i]);
+                s.soon = F(NearSoon(at.x - f.pos.x, at.y - f.pos.y, v.x - lastSpeed_.x, v.y - lastSpeed_.y));
+            }
+            out.push_back(s);
         }
-        std::sort(out.begin(), out.end(), [](const Seen_& a, const Seen_& b) { return a.meters < b.meters; });
+        std::sort(out.begin(), out.end(), [](const Seen_& a, const Seen_& b) { return a.soon < b.soon; });
         return out;
     }
 
@@ -1636,7 +1694,8 @@ private:
         const ULONGLONG since = toClear_.emplace(KeyOf(s.h), f.now).first->second;
         Pose p;
         p.x = at.x; p.y = at.y; p.z = at.z;
-        if (leaving_.size() >= 16 || (Seen(f, p, 90.0f) && f.now - since < 4000ULL) || (kind == Kind::Vehicle && Uses(f, s.h))) return;
+        // At speed it would be gone before the usual wait is over, and until then it is one more to bump into.
+        if (leaving_.size() >= 16 || (Seen(f, p, 90.0f) && f.now - since < (Fast() ? 1000ULL : 4000ULL)) || (kind == Kind::Vehicle && Uses(f, s.h))) return;
         if (kind == Kind::Vehicle) {
             for (int32_t seat = -1; seat <= 3; ++seat) {
                 NativeHandle who = abi::GetPedInVehicleSeat(f.base, s.h, seat);
@@ -1683,7 +1742,7 @@ private:
     std::map<uint32_t, uint32_t> rides_;  // pedestrian copy -> vehicle copy
     static constexpr ULONGLONG kSeatNewsMs = 500;  // what the list of seats may take to arrive
     std::map<Key, Wait> waitUntil_;
-    std::map<Key, int> refusedTimes_;  // how often there was no room for one of the traffic
+    std::map<Key, Refusals> refusals_;
     std::map<Key, ULONGLONG> toClear_;
     std::vector<Leaving> leaving_;
     std::vector<Sharing> sharing_;
@@ -1691,7 +1750,7 @@ private:
     std::vector<Task> orphans_;
     std::vector<Lost> lost_;
     std::set<Key> foreign_;  // what other parts of the plugin take care of
-    Task task_;
+    std::vector<Task> tasks_;
     Driving driving_;
     bool moveOver_ = false;
     uint32_t deniedId_ = 0;

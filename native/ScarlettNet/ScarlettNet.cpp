@@ -1688,7 +1688,8 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
         if (!g_charStudio.IsActive() && !localAsyncBusy && !g_ambientSync.HasActiveSpawnTask() &&
             !g_remotePeers.HasTaskInFlight()) {
             PartOfFrame part("creating");
-            g_entitySync.Create(base, cachedPedTaskId);
+            // One at a time while a player waits for a copy: with several, there would always be one on its way before theirs.
+            g_entitySync.Create(base, cachedPedTaskId, g_remotePeers.HasPendingAsyncWork() ? 1 : 3);
             g_live.Create(base, now, cachedPedTaskId);
         }
         if (allowAmbientSpawns && !g_entitySync.HasActiveTask()) {

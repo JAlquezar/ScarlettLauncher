@@ -761,6 +761,100 @@ static void TestLongLoad() {
     Check(g->Copy(kId).IsValid(), "what appears while the game loads is not lost among the poses");
 }
 
+/// On a highway everything is left behind in seconds: what counts is what comes, and it has to be there before this player is.
+static void TestTrafficAtSpeed() {
+    constexpr float kFast = 55;  // 200 km/h
+    // This player at the wheel, going along the x axis. Straight on: the game of the test has no road.
+    const auto race = [&](Game& g, float speed) {
+        g.Rules(3);
+        const uint64_t own = g.world.Add(true, abi::kFakeCars[1], 0, 0, 0);
+        g.world.Sit(g.world.player, own, -1);
+        g.world.Get(own)->vx = speed;
+        g.Step(0.1);
+        return own;
+    };
+    const auto hold = [&](Game& g, uint64_t own, float speed, double seconds) {
+        for (double t = 0; t < seconds; t += 0.016) { g.world.Get(own)->vx = speed; g.Step(0.016); }
+    };
+
+    Check(NearSoon(100, 0, -55, 0) < 1 && NearSoon(-60, 0, -55, 0) > 165 && std::fabs(NearSoon(100, 0, 1, 1) - 100) < 0.01 && std::fabs(NearSoon(200, 10, -55, 0) - 90.5) < 1,
+        "at speed: what comes is near, what was left behind is far");
+
+    auto order = std::make_unique<Game>();
+    const uint64_t mine = race(*order, kFast);
+    const float x = order->world.Get(mine)->x;
+    order->Car(kId, x - 40, 3, Kind::Vehicle, 0, Origin::Ambient);
+    order->Car(kId + 1, x + 150, 3, Kind::Vehicle, 0, Origin::Ambient);
+    bool ahead = false, behind = false;
+    for (int i = 0; i < 100 && !ahead && !behind; ++i) { hold(*order, mine, kFast, 0.016); ahead = order->Copy(kId + 1).IsValid(); behind = order->Copy(kId).IsValid(); }
+    Check(ahead && !behind, "at speed: a copy 150 m ahead is made before one 40 m behind");
+
+    auto many = std::make_unique<Game>();
+    many->Rules(3);
+    many->Step(0.1);
+    for (uint32_t i = 0; i < 24; ++i) many->Car(kId + i, 20.0 + 15.0 * i, 0, Kind::Vehicle, 0, Origin::Ambient);
+    double took = 0;
+    const auto missing = [&] { int n = 0; for (uint32_t i = 0; i < 24; ++i) n += many->Copy(kId + i).IsValid() ? 0 : 1; return n; };
+    while (took < 10 && missing() > 0) { many->Step(0.05); took += 0.05; }
+    std::printf("     24 copies in %.2f s\n", took);
+    Check(took < 1.3 && many->Cars() == 24, "at speed: several copies are made at the same time, and none twice");
+
+    // The server has no room. What comes is asked for again at once: in three seconds it would be behind.
+    const auto again = [&](float speed) {
+        auto g = std::make_unique<Game>();
+        const uint64_t own = race(*g, speed);
+        detail::Writer rules;
+        const uint8_t head[] = {3, 1, 0xA0, 0x00, 1, 0, 0, 0, 4, 0, 0, 0, 0, 1, 0, 0, 0, 2, 0, 0, 0, 3, 0, 0, 0};
+        for (const uint8_t b : head) rules.U8(b);
+        g->Tell(Msg::Rules, rules);
+        g->world.Add(true, kCar, g->world.Get(own)->x + 170, 3, 0);
+        double asked[2] = {-1, -1}, t = 0;
+        for (int n = 0; t < 5 && n < 2; t += 0.016) {
+            hold(*g, own, speed, 0.016);
+            for (const auto& out : g->sync.TakeOutgoing()) {
+                // The car of this player is asked for too, as one of a player.
+                if (n >= 2 || out.tag != static_cast<uint8_t>(Msg::SpawnReq) || out.payload.size() < 6 || out.payload[5] != static_cast<uint8_t>(Origin::Ambient)) continue;
+                asked[n++] = t;
+                detail::Writer w;
+                for (int i = 0; i < 4; ++i) w.U8(out.payload[static_cast<size_t>(i)]);
+                w.U32(0u); w.U32(1); w.U8(static_cast<uint8_t>(Permit::Quota)); w.U8(1); w.U8(1); w.U8(0);
+                g->Tell(Msg::SpawnPermit, w);
+            }
+        }
+        return asked[1] < 0 ? 99.0 : asked[1] - asked[0];
+    };
+    const double fast = again(kFast), slow = again(3);
+    std::printf("     refused, asked again after %.2f s at 200 km/h and %.2f s at 10 km/h\n", fast, slow);
+    Check(fast < 1.3 && slow > 2.9, "at speed: what had no room and comes this way is asked for again at once");
+}
+
+/// Of the traffic that somebody else sees, what goes fast is told twice as often.
+static void TestPaceOfPoses() {
+    const auto poses = [](float speed, bool company) {
+        auto g = std::make_unique<Game>();
+        detail::Writer rules;
+        const uint8_t head[] = {3, static_cast<uint8_t>(company ? 1 : 0), 0xA0, 0x00, 1, 0, 0, 0, 1, 0, 0, 0, 0};
+        for (const uint8_t b : head) rules.U8(b);
+        g->Tell(Msg::Rules, rules);
+        g->Car(kId, 30, 20, Kind::Vehicle, 0, Origin::Ambient);
+        g->Step(1);
+        g->Give(kId, 2, "me");
+        g->Step(0.5);
+        const uint64_t own = g->Copy(kId).lo;
+        g->sync.TakeOutgoing();
+        int n = 0;
+        for (int i = 0; i < 125; ++i) {
+            g->world.Get(own)->vx = i % 40 < 20 ? speed : -speed;
+            g->Step(0.016);
+            for (const auto& out : g->sync.TakeOutgoing()) n += out.tag == static_cast<uint8_t>(Msg::Snapshot) ? 1 : 0;
+        }
+        return n / 2;
+    };
+    const int fast = poses(20, true), slow = poses(4, true), alone = poses(20, false);
+    std::printf("     poses per second: %d fast, %d slow, %d with nobody around\n", fast, slow, alone);
+    Check(fast >= 14 && slow <= 11 && alone <= 11, "poses: fast traffic is told twice as often, if there is somebody to see it");
+}
+
 /// Two pedestrians of the same model are told apart by their clothes, and each game chooses them on its own.
 static void TestSameClothes() {
     PedLook wears;
@@ -867,6 +961,8 @@ int main() {
     TestInheritedOnFootAfterACar();
     TestDriverWhoseSeatWasLost();
     TestLongLoad();
+    TestTrafficAtSpeed();
+    TestPaceOfPoses();
     TestSameClothes();
     TestLogOfTheWorld();
     std::printf(g_failed == 0 ? "selfcheck_world: OK\n" : "selfcheck_world: %d FAILED\n", g_failed);

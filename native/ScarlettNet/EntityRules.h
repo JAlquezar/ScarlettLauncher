@@ -243,6 +243,16 @@ private:
     uint64_t next_ = 0;
 };
 
+/// How far something is, counting on where both will be in a moment. On a highway what comes from far away is here in two seconds,
+/// and what is beside this player is already behind. (dx, dy) is where it is seen from here, and (vx, vy) how it moves seen from here.
+inline double NearSoon(double dx, double dy, double vx, double vy) {
+    constexpr double kSeconds = 2.0, kSlow = 5.0;
+    const double fast = vx * vx + vy * vy, coming = -(dx * vx + dy * vy);
+    if (fast < kSlow * kSlow) return std::hypot(dx, dy);
+    const double when = coming <= 0.0 ? kSeconds : (std::min)(kSeconds, coming / fast);
+    return std::hypot(dx + vx * when, dy + vy * when);
+}
+
 class Registry {
 public:
     struct Copy {
@@ -261,6 +271,7 @@ public:
         bool hasDamage = false, trailer = false;
         bool ready = false, confirmed = true;
         bool detailsChanged = false;
+        bool brisk = false;          // it goes fast and somebody may be near: told as often as the car of a player
         int restSent = 0;            // poses sent since it stopped
         int newsLeft = 0;            // times that changed details are still to be repeated
         int lookLeft = 0;            // the same with what it wears, which is hardly ever told again
@@ -429,7 +440,7 @@ private:
     }
 
     static uint64_t PoseEvery(const Copy& c) {
-        return !c.pose.Moving() && c.restSent >= kStopPoses ? kParkedPoseMs : c.origin == Origin::Ambient ? kAmbientPoseMs : kPlayerPoseMs;
+        return !c.pose.Moving() && c.restSent >= kStopPoses ? kParkedPoseMs : c.origin == Origin::Ambient && !c.brisk ? kAmbientPoseMs : kPlayerPoseMs;
     }
 
     void SendPoseIfDue(Copy& c, uint64_t nowMs) {
