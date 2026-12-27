@@ -2236,16 +2236,21 @@ private:
         }
         if (peer.foot.Going()) {
             if (peer.foot.Kick(nowMs)) {
-                // Nobody knows yet which one gets a body going sooner, and with two people it was seen that being put in a run may do
-                // nothing. They take turns, and the log says how each one went.
-                peer.kickWay = static_cast<uint8_t>((peer.kickWay + 1) % 3);
-                peer.kickTook = peer.kickWay != 0 && game::ForcePedMotionState(base, peer.ped, peer.kickWay == 1 ? kRunningState : kWalkingState, 0, false);
+                // Fifth game with two people, three ways in turns: 400 ms later one of 15 put in a walk still stood there, against 8
+                // of 15 left alone and 9 of 14 put in a run. Whether a run takes hold once it walks is what takes turns now.
+                peer.kickWay ^= 1;
+                peer.kickTook = game::ForcePedMotionState(base, peer.ped, kWalkingState, 0, false);
                 peer.kickMs = nowMs;
+                peer.kickOwn = -1.0f;
             }
-            if (peer.kickMs != 0 && nowMs - peer.kickMs >= 400ULL) {
-                char text[160];
-                static const char* kWays[] = {"left alone", "put in a run", "put in a walk"};
-                std::snprintf(text, sizeof(text), "[peer-foot] %s sets off, %s: taken=%d, %.2f m/s after 400 ms, frame=%.0fms", peer.displayName.c_str(), kWays[peer.kickWay], peer.kickTook ? 1 : 0, own, dt * 1000.0f);
+            if (peer.kickMs != 0 && peer.kickOwn < 0 && nowMs - peer.kickMs >= 300ULL) {
+                peer.kickOwn = own;
+                if (peer.kickWay != 0 && own > 0.5f && own < 3.0f) game::ForcePedMotionState(base, peer.ped, kRunningState, 0, false);
+            }
+            if (peer.kickMs != 0 && nowMs - peer.kickMs >= 800ULL) {
+                char text[176];
+                std::snprintf(text, sizeof(text), "[peer-foot] %s sets off, put in a walk%s: taken=%d, %.2f m/s after 300 ms and %.2f after 800, frame=%.0fms", peer.displayName.c_str(), peer.kickWay != 0 ? " and then in a run" : "",
+                    peer.kickTook ? 1 : 0, peer.kickOwn, own, dt * 1000.0f);
                 if (++peer.kicksTold <= 60) pendingLogs_.push_back(text);
                 peer.kickMs = 0;
             }

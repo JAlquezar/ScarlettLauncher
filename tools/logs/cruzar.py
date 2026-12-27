@@ -232,6 +232,40 @@ def streets(games):
                 if bad: print(f"    peores momentos: {', '.join(bad)}")
 
 
+def rates(games):
+    """Con que ritmo de /synchz va mejor: lo mismo, separado por los Hz que habia en cada momento."""
+    if not any("hz" in r for g in games.values() for r in g.by["me", "view"]): return
+    print("\n== Segun los Hz (a pie, coches, trafico): /synchz")
+    print("    Hz            juego          segundos  FPS  retraso de las copias  coche de verdad y copia  NPC de verdad y copia  (solo lo que se mueve)")
+    for g in games.values():
+        per = collections.defaultdict(lambda: {"fps": [], "delay": [], "cars": [], "npcs": []})
+        for s, v in g.views.items():
+            if "hz" not in v: continue
+            now = per[tuple(v["hz"])]
+            now["fps"].append(v["fps"])
+            if v.get("delay"): now["delay"].append(v["delay"])
+            for other in games.values():
+                o = other.views.get(s)
+                if other is g or o is None: continue
+                past = other.views.get(s - 1)
+                if past is None: continue
+                for key, step in (("cars", 2.0), ("npcs", 0.5)):
+                    # Lo aparcado siempre coincide: solo cuenta lo que se mueve.
+                    was = {e[0]: e for e in past[key]}
+                    real = {e[0]: e for e in o[key] if e[1] == 1 and e[0] in was and math.hypot(e[2] - was[e[0]][2], e[3] - was[e[0]][3]) > step}
+                    now[key] += [math.hypot(e[2] - real[e[0]][2], e[3] - real[e[0]][3]) for e in v[key] if e[1] == 0 and e[0] in real]
+        for hz, n in sorted(per.items()):
+            far = lambda v: f"{median(v):.2f} m, peor {median(v, 0.9):.2f}" if v else "-"
+            print(f"    {'/'.join(map(str, hz)):<13} {g.who:<14} {len(n['fps']):8} {median(n['fps']):4} {(str(median(n['delay'])) + ' ms') if n['delay'] else '-':>22}  {far(n['cars']):>23}  {far(n['npcs']):>21}")
+
+
+def thefts(server):
+    rows = server.of("steal")
+    if not rows: return
+    print("\n== Coches quitados a otro jugador")
+    for r in rows: print(f"  {clock(r['t'])} {r.get('who', '?')} {r.get('net', '')}: {'si' if r.get('why') == 'yes' else 'no, ' + str(r.get('why'))}")
+
+
 def clothes(games):
     print("\n== Aspecto de los NPC copiados")
     for g in games.values():
@@ -320,6 +354,8 @@ def main():
     births(games, server)
     if server.rows: in_time(games, server)
     streets(games)
+    rates(games)
+    thefts(server)
     clothes(games)
     players(games)
     if a.por_minuto: minutes(games, server)

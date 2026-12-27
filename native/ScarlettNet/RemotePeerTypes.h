@@ -187,6 +187,7 @@ struct RemotePeer {
     ULONGLONG lastRunningLogMs = 0, kickMs = 0;  // when it was last put in a run, to see what came of it
     bool kickTook = false;
     uint8_t kickWay = 0;  // how it was helped to set off
+    float kickOwn = -1.0f;  // its speed a moment later
     ULONGLONG shotSeenMs = 0;  // when the last shot of its player arrived
     int fireOrders = 0, fireLate = 0, fireFrames = 0, firesTold = 0;
     float aimBlend = 0.0f;  // pace of the last order to walk while it aims
