@@ -112,7 +112,7 @@ struct Side {
 struct Pair {
     Side a{"A", 1}, b{"B", 2};
     double loss = 0;
-    float apart = 0;  // the most that the copy was above or below its player in the last jump
+    float apart = 0, aside = 0;  // the most that the copy was above or below its player in the last jump, and beside it
     std::mt19937 rng{5};
 
     Pair() { a.Me().x = 0; b.Me().x = 5; b.Copy().x = 0; a.Me().weapon = b.Me().weapon = 50; }
@@ -149,25 +149,31 @@ struct Pair {
 
     /// A real jump: the game says it at once, and the body leaves the ground a third of a second later.
     /// @returns how high the copy got
-    float Leap(double after = 1.2) {
+    float Leap(double after = 1.2, double up = 4.0) {
         const float from = b.Copy().z;
-        apart = 0;
+        apart = aside = 0;
         float top = from;
         abi::Ent& me = a.Me();
         me.says["IsPedJumping"] = 1;
         for (int i = 0; i < 62; ++i) {
             if (i == 21) me.says["IsEntityInAir"] = 1;
-            me.z = i < 21 ? 0.0f : static_cast<float>((std::max)(0.0, 4.0 * (i - 21) * 0.016 - 4.9 * (i - 21) * 0.016 * (i - 21) * 0.016));
-            me.vz = me.z > 0 ? static_cast<float>(4.0 - 9.8 * (i - 21) * 0.016) : 0.0f;
+            me.z = i < 21 ? 0.0f : static_cast<float>((std::max)(0.0, up * (i - 21) * 0.016 - 4.9 * (i - 21) * 0.016 * (i - 21) * 0.016));
+            me.vz = me.z > 0 ? static_cast<float>(up - 9.8 * (i - 21) * 0.016) : 0.0f;
             Run(0.015);
             top = (std::max)(top, b.Copy().z);
             apart = (std::max)(apart, std::fabs(b.Copy().z - me.z));
+            Aside();
         }
         me.z = me.vz = 0;
         me.says.erase("IsPedJumping");
         me.says.erase("IsEntityInAir");
-        for (double t = 0; t < after; t += 0.016) { Run(0.015); top = (std::max)(top, b.Copy().z); }
+        for (double t = 0; t < after; t += 0.016) { Run(0.015); top = (std::max)(top, b.Copy().z); Aside(); }
         return top - from;
+    }
+    float Aside() {
+        const float now = std::hypot(b.Copy().x - a.Me().x, b.Copy().y - a.Me().y);
+        aside = (std::max)(aside, now);
+        return now;
     }
 
     /// The server writes who says it and gives it to the other one.
@@ -244,12 +250,24 @@ static void Moves() {
     p.b.Copy().vy = 0;
     int stops = p.b.Orders("ClearPedTasks");
     high = p.Leap();
-    Check(p.b.Orders("TaskJumpTo") == 1 && p.b.Orders("ForcePedMotionState") == 1 && high > 0.6f, "a jump from rest: it gets the body moving first, and it goes up");
-    Check(p.b.Orders("ClearPedTasks") == stops && p.b.last.holds.empty(), "nobody cuts it, neither on the way up nor when it lands");
+    Check(p.b.Orders("TaskJumpTo") == 1 && p.b.Orders("ForcePedMotionState") == 2 && high > 0.6f, "a jump from rest: it gets the body moving first, and it goes up");
+    Check(p.b.Orders("ClearPedTasks") == stops + 1 && p.b.last.holds.empty(), "nobody cuts it on the way up, and once it is down it is told to stand");
+    // As it was with players: a jump on the spot looked like one forward, and afterwards the copy was put back where its player is.
+    p.b.trails = true;
+    p.b.Copy().x = me.x;
+    p.b.Copy().y = me.y;
+    high = p.Leap(1.2, 1.85);
+    std::printf("     on the spot: %.2f m high with a player that goes up 0.17, at most %.2f m aside and %.2f m at the end\n", high, p.aside, p.Aside());
+    Check(high > 0.05f && high < 0.35f, "a jump on the spot goes as high as the one of its player");
+    Check(p.aside < 0.35f, "and up, not forward");
+    p.Run(3);
+    Check(p.Aside() < 0.2f, "and afterwards the copy does not walk away");
+    p.b.trails = false;
     p.b.world.warm = 0.1;
+    const int asked = p.b.Orders("TaskJumpTo");
     high = p.Leap();
-    std::printf("     a body that needs longer: %d orders, %.2f m high, at most %.2f m apart\n", p.b.Orders("TaskJumpTo"), high, p.apart);
-    Check(p.b.Orders("TaskJumpTo") == 3 && high > 0.6f, "a body that needs longer to begin gets a second order, and jumps");
+    std::printf("     a body that needs longer: %d orders, %.2f m high, at most %.2f m apart\n", p.b.Orders("TaskJumpTo") - asked, high, p.apart);
+    Check(p.b.Orders("TaskJumpTo") == asked + 2 && high > 0.6f, "a body that needs longer to begin gets a second order, and jumps");
     p.b.world.warm = 99;
     stops = p.b.Orders("ClearPedTasks");
     high = p.Leap(2.5);
@@ -261,16 +279,15 @@ static void Moves() {
     p.b.lazy = p.b.trails = true;
     const int ran = p.b.Orders("TaskJump");
     high = p.Leap();
+    std::printf("     a copy that stood: %.2f m high, %d orders, %d holds\n", high, p.b.Orders("TaskJump") - ran, static_cast<int>(p.b.last.holds.size()));
     Check(high > 0.6f && p.b.Orders("TaskJump") == ran && p.b.last.holds.empty(), "a copy that still stands when its player jumps in a run jumps too");
     me.vy = 0;
     p.b.lazy = p.b.trails = false;
     p.Run(0.5);
     // And the jump of a copy went twice as high as the one of its player.
-    p.b.world.spring = 5.6f;
     high = p.Leap();
     std::printf("     a copy that would jump 1.60 m high goes up %.2f m with a player that goes up 0.82, at most %.2f m apart\n", high, p.apart);
     Check(high > 0.6f && high < 1.0f && p.apart < 0.45f, "it goes as high as its player, not as high as it could");
-    p.b.world.spring = 4.0f;
 
     p.Say("IsPedClimbing", 1);
     p.Run(0.9);

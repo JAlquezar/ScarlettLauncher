@@ -162,6 +162,11 @@ public:
     static constexpr uint64_t kNoJumpMs = 120, kWarmMs = 120, kLandedMs = 80, kRestMs = 700, kJumpMostMs = 4000, kJumpAskMs = 700;
     static constexpr int kJumpTries = 3;
     static constexpr double kRunsFrom = 2.5;  // m/s. A copy that went at 1.9 was told to jump and did nothing.
+    static constexpr double kStays = 0.8;     // m/s. Slower than this somebody stays where they are.
+    /// How much later than it is known the copy is told to jump: when its player stands, and at the most when they run and are
+    /// not seen to go up. And for how long the jump is left alone to begin.
+    static constexpr uint64_t kKneesMs = 180, kLastStepMs = 450, kFreeMs = 80;
+    static constexpr double kRoseMeters = 0.02;
     static constexpr uint64_t kRiseAgainMs = 40, kRiseMs = 300, kRiseMostMs = 2000, kBlowMostMs = 900;
 
     /// What happened with the jumps and the blows of this copy, for the log.
@@ -174,8 +179,8 @@ public:
             jumps_ += fresh;
             jumpMs_ = now;
             jumpFrom_ = a.move == Move::Jump;
-            jumpX_ = a.x;
-            jumpY_ = a.y;
+            jumpLow_ = 1e9;
+            roseMs_ = 0;
         }
         climbs_ += countClimbs_.Take(a.climbs, first);
         reloads_ += countReloads_.Take(a.reloads, first);
@@ -264,9 +269,9 @@ private:
         Note(t);
     }
     void NoteJump(uint64_t now, const PeerView& p, bool took) {
-        char t[176];
-        std::snprintf(t, sizeof(t), "jump from %s took=%d tries=%d after=%llums lasted=%llums rise=%.2fm, its player %.2fm at %.1f m/s, the copy went at %.1f", stands_ ? "rest" : "a run", took ? 1 : 0, tries_ + 1,
-            static_cast<unsigned long long>(took ? tookMs_ : 0), static_cast<unsigned long long>(now - since_), peak_ - fromZ_, playerPeak_ - playerFrom_, p.Speed(), ownSpeed_);
+        char t[256];
+        std::snprintf(t, sizeof(t), "jump from %s took=%d tries=%d after=%llums lasted=%llums rise=%.2fm, its player %.2fm at %.1f m/s, the copy went at %.1f, at most %.2fm aside and %.2fm at the end, air=%d", stands_ ? "rest" : "a run", took ? 1 : 0, tries_ + 1,
+            static_cast<unsigned long long>(took ? tookMs_ : 0), static_cast<unsigned long long>(now - since_), peak_ - fromZ_, playerPeak_ - playerFrom_, p.Speed(), ownSpeed_, asideMost_, aside_, airMs_ != 0 ? 1 : 0);
         Note(t);
     }
     void Note(const char* text) { if (notes_.size() < 20) notes_.push_back(text); }
@@ -293,12 +298,18 @@ private:
         looks_ = false;
     }
 
-    /// The copy comes a bit behind. If it jumped as soon as it knows, it would do so before the kerb or the gap of its player.
-    bool ShortOfJump(uint64_t now, const PeerView& p, const abi::Vec3& at) const {
+    /// A player bends the knees, or takes a last step, before leaving the ground. A copy that is told to jump goes up almost at
+    /// once: told as soon as it is known, it would be down again before its player is up, and before the kerb or the gap.
+    bool TooSoonToJump(uint64_t now, const PeerView& p, const abi::Vec3& at) {
         const double speed = p.Speed();
-        if (!jumpFrom_ || doing_ != Move::Normal || speed < 1.2 || now - jumpMs_ > 400) return false;
+        jumpLow_ = (std::min)(jumpLow_, p.z);
+        if (roseMs_ == 0 && p.z > jumpLow_ + kRoseMeters) { roseMs_ = now; jumpX_ = p.x; jumpY_ = p.y; }
+        if (!jumpFrom_ || doing_ != Move::Normal) return false;
+        if (speed < kStays) return now - jumpMs_ < kKneesMs;
+        if (roseMs_ == 0) return now - jumpMs_ < kLastStepMs;
+        // The copy comes a bit behind: it runs on to where its player left the ground.
         const double left = ((jumpX_ - at.x) * p.vx + (jumpY_ - at.y) * p.vy) / speed;
-        return left > 0.4 && left < 4.0;
+        return now - roseMs_ <= 400 && left > 0.4 && left < 4.0;
     }
 
     void Choose(uintptr_t base, uint64_t now, const PeerView& p, const abi::Vec3& at) {
@@ -307,7 +318,7 @@ private:
             climbs_ = 0;
             if (want == Move::Climb || want == Move::Ladder) { Finish(base, now, p); Begin(want, now); return; }
         }
-        if (jumps_ > 0 && !ShortOfJump(now, p, at)) {
+        if (jumps_ > 0 && !TooSoonToJump(now, p, at)) {
             jumps_ = 0;
             if (doing_ == Move::Normal || doing_ == Move::Cover) { Finish(base, now, p); Begin(Move::Jump, now); return; }
         }
@@ -325,7 +336,7 @@ private:
         }
     }
 
-    void Begin(Move m, uint64_t now) { doing_ = m; since_ = now; step_ = 0; stepMs_ = now; left_ = false; tries_ = 0; landMs_ = tookMs_ = airMs_ = 0; }
+    void Begin(Move m, uint64_t now) { doing_ = m; since_ = now; step_ = 0; stepMs_ = now; left_ = false; tries_ = 0; landMs_ = tookMs_ = airMs_ = leapMs_ = 0; aside_ = asideMost_ = 0; }
 
     /// @returns true when it is over
     bool Leap(uintptr_t base, uint64_t now, const PeerView& p, const abi::Vec3& at) {
@@ -333,7 +344,7 @@ private:
         if (step_ == 0) {
             const abi::Vec3 v = abi::GetEntityVelocity(base, p.ped);
             ownSpeed_ = std::hypot(v.x, v.y);
-            if (tries_ == 0) { fromZ_ = peak_ = at.z; playerFrom_ = playerPeak_ = p.z; }
+            if (tries_ == 0) { fromZ_ = peak_ = at.z; playerFrom_ = (std::min)(jumpLow_, p.z); playerPeak_ = p.z; }
             // From rest the jump task does nothing: it needs a body that is already walking and a point in front. How the copy
             // goes decides, not how its player goes.
             stands_ = tries_ > 0 || ownSpeed_ < kRunsFrom;
@@ -355,37 +366,41 @@ private:
         const bool air = game::IsEntityInAir(base, p.ped), leaps = air || game::IsPedJumping(base, p.ped);
         peak_ = (std::max)(peak_, static_cast<double>(at.z));
         if (step_ == 2) {
-            if (leaps) { step_ = 3; tookMs_ = now - since_; }
+            if (leaps) { step_ = 3; tookMs_ = now - since_; leapMs_ = now; }
             else if (now - stepMs_ > kNoJumpMs) {
                 if (++tries_ < kJumpTries && (act_.move == Move::Jump || now - since_ < kJumpAskMs)) { step_ = 0; return false; }
                 --tries_;
                 NoteJump(now, p, false);
                 return true;
-            }
-            return false;
+            } else return false;
         }
-        // Putting a body somewhere ends its jump, so in the air it is only pushed.
-        if (air) {
-            const double ex = p.x - at.x, ey = p.y - at.y, aside = std::hypot(ex, ey);
-            if (airMs_ == 0) airMs_ = now;
-            // The jump of a copy that is told to is higher and longer than the one of its player, so the height is taken from there.
-            const float own = abi::GetEntityVelocity(base, p.ped).z;
-            float up = own;
-            const bool above = act_.move == Move::Jump || act_.move == Move::Fall;
-            if (now - news_.At() < 600 && now - airMs_ >= (stands_ ? 80u : 0u)) {
-                up = static_cast<float>((std::max)(-8.0, (std::min)(5.0, p.vz + (std::max)(-3.5, (std::min)(3.5, (p.z - at.z) * 10.0)))));
-                if (!above) up = (std::min)(own, up);
-            }
-            const double k = aside > 0.15 ? (std::min)(3.0, aside * 2.0) / aside : 0.0;
+        const double ex = p.x - at.x, ey = p.y - at.y;
+        aside_ = std::hypot(ex, ey);
+        asideMost_ = (std::max)(asideMost_, aside_);
+        if (air && airMs_ == 0) airMs_ = now;
+        // Putting a body somewhere ends its jump, so while it lasts it is only pushed. The game does not always say that a body
+        // that jumps is in the air: whoever waits for that leaves the copy to jump as high and as far as it likes.
+        if (leaps) {
             const abi::Vec3 v = abi::GetEntityVelocity(base, p.ped);
-            const bool pushed = stands_ || aside > 0.6;
-            if (pushed || up != own) abi::SetEntityVelocity(base, p.ped, pushed ? static_cast<float>(p.vx + ex * k) : v.x, pushed ? static_cast<float>(p.vy + ey * k) : v.y, up);
+            // The jump of a copy that is told to is higher and longer than the one of its player, so the height is taken from
+            // there. From where each one left the ground: the two are not at the same height while they stand.
+            float up = v.z;
+            const bool above = act_.move == Move::Jump || act_.move == Move::Fall;
+            if (now - news_.At() < 600 && now - leapMs_ >= kFreeMs) {
+                const double left = (p.z - playerFrom_) - (at.z - fromZ_);
+                up = static_cast<float>((std::max)(-8.0, (std::min)(5.0, p.vz + (std::max)(-3.5, (std::min)(3.5, left * 10.0)))));
+                if (!above) up = (std::min)(v.z, up);
+            }
+            // The body walks, to be able to jump. Without this it would go forward.
+            const bool pushed = stands_ || aside_ > 0.6;
+            const double k = (std::min)(10.0, (p.Speed() < kStays ? 2.0 : 3.0) / (std::max)(0.01, aside_));
+            if (pushed || up != v.z) abi::SetEntityVelocity(base, p.ped, pushed ? static_cast<float>(p.vx + ex * k) : v.x, pushed ? static_cast<float>(p.vy + ey * k) : v.y, up);
         }
         // The game goes on saying that it jumps while it gets its balance back. Whoever stays there is left to do so, and whoever
         // runs on is not.
         if (air) landMs_ = 0;
         else if (landMs_ == 0 && (airMs_ != 0 || !leaps)) landMs_ = now;
-        const bool rests = leaps && p.Speed() < 0.8 && landMs_ != 0 && now - landMs_ < kRestMs;
+        const bool rests = leaps && p.Speed() < kStays && landMs_ != 0 && now - landMs_ < kRestMs;
         const bool over = (landMs_ != 0 && now - landMs_ >= kLandedMs && !rests) || now - since_ > kJumpMostMs;
         if (over) NoteJump(now, p, true);
         return over;
@@ -514,8 +529,8 @@ private:
         const bool off = std::fabs(p.z - at.z) > 0.8 || std::hypot(p.x - at.x, p.y - at.y) > 1.5;
         switch (was) {
             case Move::Jump:
-                // Whoever was made to walk for the jump must not go on. After a good jump the body lands by itself.
-                if (stands_ && step_ < 3) { abi::ClearPedTasks(base, p.ped, false); game::ForcePedMotionState(base, p.ped, kIdle, 0, false); }
+                // Whoever was made to walk for the jump goes on walking until somebody stops it.
+                if (stands_ && (step_ < 3 || p.Speed() < kStays)) { abi::ClearPedTasks(base, p.ped, false); game::ForcePedMotionState(base, p.ped, kIdle, 0, false); }
                 break;
             case Move::Climb:
             case Move::Ladder:
@@ -613,15 +628,16 @@ private:
     Freshness news_;
     Counter countJumps_, countClimbs_, countReloads_, countStrikes_;
     int jumps_ = 0, climbs_ = 0, reloads_ = 0, strikes_ = 0;
-    uint64_t jumpMs_ = 0;
-    double jumpX_ = 0, jumpY_ = 0;
+    uint64_t jumpMs_ = 0, roseMs_ = 0;  // when its jump was known, and when it was seen to leave the ground
+    double jumpX_ = 0, jumpY_ = 0, jumpLow_ = 1e9;
     bool jumpFrom_ = false;
     bool known_ = false, crouched_ = false, stands_ = false, left_ = false, looks_ = false;
     NativeHandle body_{}, horn_{};
     Move doing_ = Move::Normal;
     int step_ = 0, tries_ = 0;
-    uint64_t since_ = 0, stepMs_ = 0, reloadMs_ = 0, hornMs_ = 0, landMs_ = 0, tookMs_ = 0, staggerMs_ = 0, airMs_ = 0;
+    uint64_t since_ = 0, stepMs_ = 0, reloadMs_ = 0, hornMs_ = 0, landMs_ = 0, tookMs_ = 0, staggerMs_ = 0, airMs_ = 0, leapMs_ = 0;
     double fromZ_ = 0, peak_ = 0, playerFrom_ = 0, playerPeak_ = 0, ownSpeed_ = 0;
+    double aside_ = 0, asideMost_ = 0;  // how far beside its player the copy was in the jump
     uint32_t held_ = 0;  // what the copy had in its hand when it was told to hit
     std::vector<std::string> notes_;
     uint32_t scenario_ = 0;

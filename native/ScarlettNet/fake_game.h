@@ -53,6 +53,8 @@ struct Ent {
     uint32_t drawing = 0;                         // the weapon that it is taking out, and when it has it
     double drawnAt = 0;
     double leapAt = 0, warmFrom = -1;             // when it leaves the ground, and since when it was made to walk
+    float leapSpeed = 0;                          // with which it will
+    bool leaping = false, strides = false;        // in a jump of its own, and made to walk: it goes on until it is told to stop
     double gunUntil = 0;                          // until then it aims
     std::set<uint32_t> weapons, marks;
     std::map<std::string, uint64_t> says;         // answers of the game about this entity
@@ -93,8 +95,11 @@ public:
     int wantedLevel = 0;
     bool outOfReach = false;     // no blow begins
     bool deafDrivers = false;    // told to drive, they do nothing
-    double knees = 0.35;         // seconds that a body bends its knees before it leaves the ground
+    double knees = 0.12;         // seconds from the order to jump until a body leaves the ground
     float spring = 4.0f;         // speed with which a body leaves the ground
+    // Measured with players: a body that is made to walk for its jump leaves the ground faster and going forward, and the game
+    // does not say that it is in the air.
+    float strideSpring = 5.6f, stride = 1.6f;
     double drawTakes = 0.6;      // seconds to take a weapon out. Below zero this game does nothing when it is asked to show it
     bool handsStay = false;      // a hand cannot be emptied by asking for no weapon
     int slowDraws = 0;           // weapons that were taken out in sight of everybody
@@ -177,7 +182,7 @@ public:
             return;
         }
         if (n == "IsPedJumping") { ret[0] = e->leapAt != 0 || (e->on == 0 && e->z > 0.05f) ? 1 : 0; return; }
-        if (n == "IsEntityInAir") { ret[0] = e->on == 0 && e->z > 0.05f ? 1 : 0; return; }
+        if (n == "IsEntityInAir") { ret[0] = e->on == 0 && e->z > 0.05f && !e->leaping ? 1 : 0; return; }
         if (n == "GetEntityProofs") { ret[0] = static_cast<uint64_t>(e->proofs); return; }
         if (n == "GetIsTaskActive" && c[2] == 0x152) { ret[0] = now < e->gunUntil ? 1 : 0; return; }
         if (n == "HasObjectBeenBroken") { ret[0] = e->broken ? 1 : 0; return; }
@@ -232,10 +237,10 @@ public:
         else if (n == "DamageObjectPart" || n == "BreakWholeObject") e->broken = true;
         else if (n == "TaskReloadWeapon") e->until["IsPedReloading"] = now + 1.5;
         else if (n == "TaskClimb") e->until["IsPedClimbing"] = now + 0.8;
-        else if (n == "ForcePedMotionState") e->warmFrom = c[2] == 0xD827C3DBu ? now : -1;
-        else if (n == "TaskJump") { if (std::hypot(e->vx, e->vy) >= 2.5f) e->leapAt = now + knees; }  // seen in the game: below a run nothing happens
+        else if (n == "ForcePedMotionState") { e->strides = c[2] == 0xD827C3DBu; e->warmFrom = e->strides ? now : -1; }
+        else if (n == "TaskJump") { if (std::hypot(e->vx, e->vy) >= 2.5f) { e->leapAt = now + knees; e->leapSpeed = spring; } }  // seen in the game: below a run nothing happens
         else if (n == "HidePedWeapons") { if (c[3] != 0) e->weapon = 0; }
-        else if (n == "TaskJumpTo") { if (e->warmFrom >= 0 && now - e->warmFrom >= warm) e->leapAt = now + knees; }
+        else if (n == "TaskJumpTo") { if (e->warmFrom >= 0 && now - e->warmFrom >= warm) { e->leapAt = now + knees; e->leapSpeed = strideSpring; } }
         else if (n == "TaskVehicleDriveWander") { if (Ent* v = Get(c[2])) if (!deafDrivers) v->cruise = Num(c[4]); }
         else if (n == "TaskWanderStandard") { e->walkSpeed = 1.4f; e->walkX = e->x - std::sin(e->yaw) * 900; e->walkY = e->y + std::cos(e->yaw) * 900; }
         else if (n == "SetPedMeleeAction") e->nextBlow = static_cast<uint32_t>(c[2]);
@@ -303,7 +308,7 @@ public:
                 if (d > 230) { tooFar.push_back(kv.first); continue; }
                 ++(e.vehicle ? cars : peds);
             }
-            if (e.leapAt != 0 && now >= e.leapAt) { e.leapAt = 0; e.vz = spring; }
+            if (e.leapAt != 0 && now >= e.leapAt) { e.leapAt = 0; e.vz = e.leapSpeed; e.leaping = true; }
             if (e.drawing != 0 && now >= e.drawnAt) { e.weapon = e.drawing == 0xA2719263u ? 0 : e.drawing; e.drawing = 0; ++slowDraws; }
             if (!e.mission || d < physicsMeters) Move(e, k);
         }
@@ -343,6 +348,11 @@ private:
             e.yaw += 0.05f * dt;
             e.vx = -std::sin(e.yaw) * speed;
             e.vy = std::cos(e.yaw) * speed;
+        } else if (e.leaping) {
+            // Nothing holds it in the air: it goes as it left the ground, or as it is pushed.
+        } else if (!e.vehicle && e.strides && e.walkSpeed <= 0) {
+            e.vx = -std::sin(e.yaw) * stride;
+            e.vy = std::cos(e.yaw) * stride;
         } else if (!e.vehicle && e.walkSpeed > 0) {
             const float dx = e.walkX - e.x, dy = e.walkY - e.y, d = std::hypot(dx, dy);
             if (d < 0.2f) { e.vx = e.vy = 0; }
@@ -359,6 +369,7 @@ private:
         e.vz -= 9.8f * dt;
         e.x += e.vx * dt; e.y += e.vy * dt; e.z += e.vz * dt;
         if (e.z < 0) { e.z = 0; e.vz = 0; }
+        if (e.z <= 0 && e.vz <= 0) e.leaping = false;
         e.yaw += e.wz * dt;
         e.wz -= e.wz * 2.0f * dt;
     }
