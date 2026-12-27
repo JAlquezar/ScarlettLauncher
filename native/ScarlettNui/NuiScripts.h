@@ -74,6 +74,24 @@ inline constexpr const char* kPageScript = R"js((() => {
     window.nuiHandoverData = Object.assign({}, facts.handover, { serverAddress: address });
     window.addEventListener('load', () => window.postMessage(Object.assign({}, facts.server, { address, type: 'vimpServer', eventName: 'vimpServer' }), location.origin));
   }
+  if (window.parent === window.top) {
+    // Chromium paints an opaque background under a frame whose colour scheme is not the one of the page that holds it: a dark page
+    // would cover the game. So its root goes without one, and its body, with everything inside, has the one that the page asked for.
+    const clear = new CSSStyleSheet(), wanted = new CSSStyleSheet();
+    clear.replaceSync(':root:root:root{color-scheme:light only!important}');
+    const see = () => {
+      const root = document.documentElement;
+      if (!root) return;
+      document.adoptedStyleSheets = document.adoptedStyleSheets.filter(s => s !== clear && s !== wanted);
+      const own = getComputedStyle(root), meta = document.querySelector('meta[name="color-scheme" i]');
+      const scheme = own.colorScheme === 'normal' ? (meta && meta.content) || 'normal' : own.colorScheme, colour = own.color;
+      wanted.replaceSync(`:where(:root){color:${colour}}:where(body){color-scheme:${CSS.supports('color-scheme', scheme) ? scheme : 'normal'}}`);
+      document.adoptedStyleSheets = [wanted, ...document.adoptedStyleSheets, clear];
+    };
+    document.adoptedStyleSheets = [clear];
+    document.addEventListener('DOMContentLoaded', see);
+    window.addEventListener('load', see);
+  }
   const realFetch = window.fetch.bind(window), RealRequest = window.Request;
   const placeOf = raw => {
     let u;

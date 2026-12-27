@@ -392,6 +392,30 @@ window.addEventListener('message', e => { all.push(e.data.eventName + ':' + (e.d
     pages.Close("beta");
     pages.Close("Alpha");
     Check(p.Wait([&] { return PixelAt(pages, 50, 50) == 0; }, 5000), "a page that closes leaves nothing on the screen");
+
+    // On 2026-12-27 the page of the demonstration, dark and with nothing drawn, covered the whole game in grey.
+    std::printf("dark pages\n");
+    struct Dark { const char* name; const char* head; const char* scheme; };
+    for (const Dark& d : {Dark{"night", "<style>:root{color-scheme:dark}</style>", "dark"}, Dark{"night2", "<meta name=\"color-scheme\" content=\"dark\">", "dark"},
+             Dark{"night3", "<style>html{color-scheme:dark!important}</style>", "dark"}, Dark{"day", "<style>:root{color-scheme:light}</style>", "light"},
+             Dark{"both", "<style>body{color-scheme:dark}</style>", "dark"}, Dark{"none", "", "normal"}}) {
+        auto pack = std::make_shared<script::Package>();
+        pack->files = {Put("p.html", std::string("<!doctype html><html><head>") + d.head + R"html(</head><body style="margin:0"><div style="width:100px;height:100px;background:#ff0000"></div><script>
+addEventListener('load', () => setTimeout(() => { const s = getComputedStyle(document.body), t = document.createElement('i'); document.body.append(t);
+fetch(`https://${GetParentResourceName()}/seen`, { method: 'POST', body: s.colorScheme + ' ' + getComputedStyle(t).color }); }, 50));
+</script></body></html>)html")};
+        p.calls.clear();
+        pages.Open(PageFiles{d.name, "p.html", 0, pack});
+        Check(p.Wait([&] { return p.Got(d.name, "seen") != nullptr && PixelAt(pages, 50, 50) == 0xFFFF0000; }, 8000), std::string(d.name) + ": it is drawn");
+        const uint32_t empty = PixelAt(pages, 600, 300);
+        const std::string seen = Body(p.Got(d.name, "seen"));
+        std::printf("  %s: where there is nothing %08X, %s\n", d.name, empty, seen.c_str());
+        Check(empty == 0, std::string(d.name) + ": and the game is seen where there is nothing");
+        const bool white = seen.find("rgb(255, 255, 255)") != std::string::npos;
+        Check(seen.rfind(d.scheme, 0) == 0 && white == (d.scheme[0] == 'd' && d.name[0] == 'n'), std::string(d.name) + ": with the colours it asked for");
+        pages.Close(d.name);
+        Check(p.Wait([&] { return PixelAt(pages, 50, 50) == 0; }, 5000), std::string(d.name) + ": closed");
+    }
     pages.CloseAll();
 
     std::printf("another server\n");
