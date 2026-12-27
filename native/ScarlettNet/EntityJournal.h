@@ -28,8 +28,8 @@ inline const char* NamedDespawn(uint8_t reason) {
     return reason < 5 ? kNames[reason] : "?";
 }
 inline const char* NamedTransfer(uint8_t reason) {
-    static const char* const kNames[] = {"?", "claim", "owner left", "out of range", "spawn", "script", "denied", "adopted", "owner silent"};
-    return reason < 9 ? kNames[reason] : "?";
+    static const char* const kNames[] = {"?", "claim", "owner left", "out of range", "spawn", "script", "denied", "adopted", "owner silent", "stolen"};
+    return reason < 10 ? kNames[reason] : "?";
 }
 
 class Journal {

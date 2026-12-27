@@ -2,8 +2,10 @@
 // Checks of SessionRules.h without the game. Each case comes from something seen in a playtest.
 #include "LiveMenus.h"
 #include "SessionRules.h"
+#include "WheelWish.h"
 
 #include <cstdio>
+#include <vector>
 
 using namespace scarlett::rules;
 
@@ -187,7 +189,49 @@ static void TestLiveMenus() {
     Check(!elsewhere && !Holds(code, mark), "menus: another address or another instruction is refused");
 }
 
+/// Going for the wheel of a car that another player drives. Until the fifth game it was always a passenger seat.
+static void TestWheelWish() {
+    using scarlett::WheelWish;
+    using Do = WheelWish::Do;
+    struct Run {
+        WheelWish wish;
+        WheelWish::Seen s;
+        std::vector<Do> did;
+        Run() { s.now = 1000; s.car = 7; s.shared = s.busy = s.key = true; }
+        void For(int ms) { for (int t = 0; t < ms; t += 16) { s.now += 16; const Do d = wish.Step(s); if (d != Do::Nothing) did.push_back(d); } }
+        bool Is(std::initializer_list<Do> what) const { return did == std::vector<Do>(what); }
+    };
+    { Run r; r.For(100); r.s.key = false; r.For(16); r.s.car = 0; r.For(3000); Check(r.Is({Do::Passenger}), "wheel: a short press is a seat beside the driver"); }
+    { Run r; r.s.key = false; r.For(32); Check(!r.did.empty() && r.did[0] == Do::Passenger, "wheel: without knowing the key it is as before"); }
+    { Run r; r.s.shared = false; r.For(16); Check(r.Is({Do::Passenger}), "wheel: a car that the server does not know cannot be taken"); }
+    {
+        Run r;
+        r.For(600);
+        Check(r.did.empty(), "wheel: it is not asked for on the way");
+        r.s.key = false; r.s.beside = true;
+        r.For(200);
+        Check(r.Is({Do::Ask}), "wheel: beside the car it is, although the key is not held any more");
+        r.s.answer = 1;
+        r.For(1000);
+        Check(r.Is({Do::Ask, Do::Allowed}) && r.wish.Taking(), "wheel: the server says yes, and the game pulls the driver out");
+        r.s.busy = false;
+        r.For(1000);
+        Check(r.did.size() == 2, "wheel: nobody is told to get in while the driver is still there");
+        r.s.wheelFree = true;
+        r.For(1000);
+        Check(r.Is({Do::Ask, Do::Allowed, Do::GetIn}), "wheel: if the game left it half way, it is told once the seat is empty");
+        r.s.atWheel = true;
+        r.For(100);
+        Check(!r.wish.Taking(), "wheel: and that is all");
+    }
+    { Run r; r.s.beside = true; r.For(500); r.s.answer = -1; r.For(16); Check(r.Is({Do::Ask, Do::Refused}), "wheel: refused, so it is a passenger seat"); }
+    { Run r; r.s.beside = true; r.For(2200); Check(r.did.size() >= 2 && r.did[1] == Do::Refused, "wheel: a server that does not answer is a no"); }
+    { Run r; r.For(600); r.s.busy = false; r.s.car = 0; r.s.key = false; r.For(200); Check(r.did.empty() && !r.wish.Deciding(), "wheel: whoever stops on the way gave it up"); }
+    { Run r; r.s.beside = true; r.For(500); r.s.answer = 1; r.s.busy = false; r.s.wheelFree = true; r.s.car = 0; r.For(12000); Check(!r.wish.Taking() && r.did.size() < 9, "wheel: it does not go on for ever"); }
+}
+
 int main() {
+    TestWheelWish();
     TestLiveMenus();
     TestPeerLeft();
     TestWanted();

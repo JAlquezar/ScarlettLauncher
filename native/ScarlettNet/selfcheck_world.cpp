@@ -409,6 +409,40 @@ static int Claims(Game& g, ClaimReason why, std::vector<Damage>* hits = nullptr)
     return n;
 }
 
+/// A player takes the car of another one, seen from the two games.
+static void TestTakenByForce() {
+    auto g = std::make_unique<Game>();
+    g->Rules();
+    g->Car(kId, 3, 0);
+    g->Step(2);
+    const auto give = [&](uint32_t epoch, const char* owner, TransferReason why) {
+        detail::Writer w;
+        w.U32(kId); w.U32(epoch); w.U8(1); w.U8(static_cast<uint8_t>(why)); w.U16(0); w.Peer(owner);
+        g->Tell(Msg::Transfer, w);
+        g->Step(0.1);
+    };
+    const auto out = [&] { int n = 0; for (const auto& o : g->world.orders) n += o.name == "TaskLeaveAnyVehicle" ? 1 : 0; return n; };
+    g->sync.TakeOutgoing();
+    g->sync.AskForWheel(kId);
+    g->Step(0.1);
+    int asked = 0;
+    for (const auto& o : g->sync.TakeOutgoing()) if (o.tag == static_cast<uint8_t>(Msg::ClaimReq) && o.payload.size() > 8 && o.payload[8] == 5) ++asked;
+    Check(asked == 1 && g->sync.WheelAnswer() == 0, "taken by force: it is asked for once, and it waits");
+    give(1, "other", TransferReason::Denied);
+    Check(g->sync.WheelAnswer() == -1, "taken by force: the server says no");
+    g->sync.AskForWheel(kId);
+    give(2, "me", TransferReason::Stolen);
+    Check(g->sync.WheelAnswer() == 1 && out() == 0, "taken by force: the server says yes, and whoever takes it does not get out of anywhere");
+    // And now the other way round.
+    g->world.Sit(g->world.player, g->Copy(kId).lo, -1);
+    g->Step(0.5);
+    give(3, "other", TransferReason::Stolen);
+    Check(out() == 1 && g->sync.TakeRobber() == "other" && g->sync.TakeRobber().empty(), "taken by force: whoever drove gets out, once, and knows who it was");
+    g->world.Leave(g->world.player);
+    give(4, "third", TransferReason::Stolen);
+    Check(out() == 1 && g->sync.TakeRobber().empty(), "taken by force: what happens to others is not for this player");
+}
+
 /// Somebody else has the wheel. The server says so once a second, and one of the answers arrives late.
 static void TestWheelOfAnother() {
     auto g = std::make_unique<Game>();
@@ -1011,6 +1045,7 @@ int main() {
     TestAdoptedCopyGoesAway();
     TestLateCarThatNobodyWants();
     TestWheelOfAnother();
+    TestTakenByForce();
     TestCrash();
     TestTrafficIsNotTakenForNothing();
     TestOldDamageIsNotAHit();

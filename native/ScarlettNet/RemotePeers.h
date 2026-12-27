@@ -31,6 +31,7 @@ class RemotePeerManager {
 public:
     static constexpr size_t kMaxRemotePeers = 32;
     static constexpr ULONGLONG kPeerTimeoutMs = 30000;
+    static constexpr ULONGLONG kWheelSilentMs = 5000;  // SeatSilentMs of the server
     static constexpr ULONGLONG kDepartedQuarantineMs = 2000;
     static constexpr float kSpawnRangeMeters = 340.0f;
     static constexpr int32_t kDamageProbeHealth = 1000;
@@ -858,6 +859,7 @@ public:
                 continue;
             }
 
+            if (PulledOutUnlocked(base, nowMs, peer)) continue;
             if (peer.seat < 0 && scarlett::abi::IsPedInAnyVehicle(base, peer.ped)) {
                 scarlett::abi::ClearPedTasksImmediately(base, peer.ped);
                 scarlett::abi::SetEntityCoordsNoOffset(
@@ -873,12 +875,13 @@ public:
         scarlett::abi::NativeHandle localPed,
         scarlett::abi::NativeHandle localVeh,
         bool cameFromPassengerSeat,
+        ULONGLONG nowMs,
         std::string& outDriverName) {
         if (!base || !localPed.IsValid() || !localVeh.IsValid()) return false;
         std::lock_guard<std::mutex> lock(mu_);
         for (const auto& kv : peers_) {
             const RemotePeer& p = kv.second;
-            if (p.stage != SpawnStage::Active || p.seat != 0) continue;
+            if (p.stage != SpawnStage::Active || p.seat != 0 || LeavesWheel(p, nowMs)) continue;
             // In a registered vehicle the server decides who drives. Only the game moving us over by itself is undone.
             if (p.vehicleIsShared && !(p.vehicleFromRegistry && cameFromPassengerSeat)) continue;
             if (!p.vehicle.IsValid() || p.vehicle != localVeh) continue;
@@ -1058,6 +1061,12 @@ public:
         }
     }
 
+    std::string NameOf(const std::string& peerId) {
+        std::lock_guard<std::mutex> lock(mu_);
+        const auto it = peers_.find(peerId);
+        return it != peers_.end() && !it->second.displayName.empty() ? it->second.displayName : peerId;
+    }
+
     scarlett::abi::NativeHandle FindPeerPedById(const std::string& peerId) {
         std::lock_guard<std::mutex> lock(mu_);
         auto it = peers_.find(peerId);
@@ -1080,13 +1089,26 @@ public:
         return 0;
     }
 
-    bool FindDriverOccupiedPeerVehicle(const scarlett::abi::NativeHandle& veh, std::string& outPeerName) {
+    /// This player takes that car: whoever drives it here stops holding on to the wheel until then.
+    void YieldWheel(uintptr_t base, const scarlett::abi::NativeHandle& veh, ULONGLONG nowMs, ULONGLONG forMs) {
+        std::lock_guard<std::mutex> lock(mu_);
+        for (auto& kv : peers_) {
+            RemotePeer& p = kv.second;
+            if (!p.vehicle.IsValid() || p.vehicle != veh || p.seat != 0) continue;
+            p.wheelYieldUntilMs = nowMs + forMs;
+            HoldWheelUnlocked(base, nowMs, p, false);
+            scarlett::abi::SetVehicleIndividualDoorsLocked(base, veh, 0, 1);
+            p.appliedDriverDoorLock = 1;
+        }
+    }
+
+    bool FindDriverOccupiedPeerVehicle(const scarlett::abi::NativeHandle& veh, ULONGLONG nowMs, std::string& outPeerName) {
         if (!veh.IsValid()) return false;
         std::lock_guard<std::mutex> lock(mu_);
         for (const auto& kv : peers_) {
             if (kv.second.vehicle.IsValid() &&
                 kv.second.vehicle == veh &&
-                kv.second.seat == 0 &&
+                kv.second.seat == 0 && !LeavesWheel(kv.second, nowMs) &&
                 kv.second.ped.IsValid()) {
                 outPeerName = kv.second.displayName;
                 return true;
@@ -2507,6 +2529,7 @@ private:
 
         if (peer.ped.IsValid() &&
             scarlett::abi::DoesEntityExist(base, peer.ped) &&
+            !PulledOutUnlocked(base, nowMs, peer) &&
             scarlett::abi::IsPedInAnyVehicle(base, peer.ped)) {
             scarlett::abi::NativeHandle curVeh = scarlett::abi::GetVehiclePedIsIn(base, peer.ped);
             scarlett::abi::ClearPedTasksImmediately(base, peer.ped);
@@ -2685,6 +2708,16 @@ private:
 
     /// Reserves the wheel for the ped that drives it. A second or two after sitting next to another driver, the game
     /// starts a struggle for the wheel by itself, and whoever sits there ends up on the ground.
+    /// Somebody is taking the car from this player, or their connection has been silent for as long as the server waits for them.
+    static bool LeavesWheel(const RemotePeer& p, ULONGLONG nowMs) {
+        return nowMs < p.wheelYieldUntilMs || (p.lastPacketMs != 0 && scarlett::abi::ElapsedMs(nowMs, p.lastPacketMs) >= kWheelSilentMs);
+    }
+
+    /// The game of this player is pulling them out of the car. Placing the copy would cut that.
+    static bool PulledOutUnlocked(uintptr_t base, ULONGLONG nowMs, const RemotePeer& p) {
+        return nowMs < p.wheelYieldUntilMs && p.ped.IsValid() && scarlett::game::IsPedBeingJacked(base, p.ped);
+    }
+
     static void HoldWheelUnlocked(uintptr_t base, ULONGLONG nowMs, RemotePeer& peer, bool wanted) {
         const bool held = peer.wheelHeldIn.IsValid();
         if (held && (!wanted || peer.wheelHeldIn != peer.vehicle)) {
@@ -2829,7 +2862,8 @@ private:
         const int32_t nativeSeat = peer.seat - 1;
         // Two people want the same seat: the server decides, and whoever loses moves on its own.
         const bool localHasIt = peer.vehicle == localVehicle && localNativeSeat == nativeSeat;
-        const bool due = peer.appliedSeat != peer.seat || scarlett::abi::ElapsedMs(nowMs, peer.lastSeatApplyMs) > 700ULL;
+        const bool leaves = peer.seat == 0 && LeavesWheel(peer, nowMs);
+        const bool due = !leaves && (peer.appliedSeat != peer.seat || scarlett::abi::ElapsedMs(nowMs, peer.lastSeatApplyMs) > 700ULL);
         if (!localHasIt && due) {
             if (scarlett::abi::GetPedInVehicleSeat(base, peer.vehicle, nativeSeat) != peer.ped) {
                 scarlett::abi::SetPedIntoVehicle(base, peer.ped, peer.vehicle, nativeSeat);
@@ -2837,13 +2871,13 @@ private:
             peer.appliedSeat = peer.seat;
             peer.lastSeatApplyMs = nowMs;
         }
-        const int32_t wantDoorLock = (peer.seat == 0 && peer.vehicle != localVehicle) ? 2 : 1;
+        const int32_t wantDoorLock = (peer.seat == 0 && !leaves && peer.vehicle != localVehicle) ? 2 : 1;
         if (peer.seat == 0 && peer.appliedDriverDoorLock != wantDoorLock) {
             scarlett::abi::SetVehicleIndividualDoorsLocked(base, peer.vehicle, 0, wantDoorLock);
             peer.appliedDriverDoorLock = wantDoorLock;
         }
         // Never against ourselves: at the wheel, the server is about to say whose it is.
-        HoldWheelUnlocked(base, nowMs, peer, peer.seat == 0 && !(peer.vehicle == localVehicle && localNativeSeat == -1));
+        HoldWheelUnlocked(base, nowMs, peer, peer.seat == 0 && !leaves && !(peer.vehicle == localVehicle && localNativeSeat == -1));
     }
 
     // Handles vehicle lifecycle, driver protection and passenger seating (at 30 Hz).

@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 // Written by tools/natives/natives.py. Do not edit: change plugin.txt and run it again.
-// Table 6502122d3941c0bfed460d8952c73afdfeb7cd2e7854b35300c71ec2ff81678d
+// Table 60e22f67ac5f6a5478878d80de9cad509fd18f78d26977b7f2dd6acaeb65cf1c
 #pragma once
 
 namespace scarlett::game {
 
 enum class Fn : uint16_t {
     IsPedJumping,
+    IsPedBeingJacked,
     IsPedClimbing,
     IsPedVaulting,
     IsPedClimbingLadder,
@@ -40,6 +41,7 @@ enum class Fn : uint16_t {
     GetInteriorFromEntity,
     TaskJump,
     TaskJumpTo,
+    TaskLeaveAnyVehicle,
     TaskJumpOwn,
     SetPedDesiredMoveBlendRatio,
     TaskClimb,
@@ -123,9 +125,10 @@ enum class Fn : uint16_t {
     TaskGoWhileAimingAt,
 };
 
-/// 115 functions. Build 1.0.2.1.
+/// 117 functions. Build 1.0.2.1.
 inline constexpr Row kRows[] = {
     {"IsPedJumping", 0xFF5F4068312543A6ull, 0x04BD0EA0u, 105},  // e -> b
+    {"IsPedBeingJacked", 0x20E676EC65B6801Dull, 0x04BCFCC0u, 105},  // e -> b
     {"IsPedClimbing", 0xB74019DCAC1734B0ull, 0x04BCFF40u, 105},  // e -> b
     {"IsPedVaulting", 0x0A8CF4A1EE838F2Eull, 0x04BD1CD0u, 105},  // e -> b
     {"IsPedClimbingLadder", 0x4972AD4AA69BCBDBull, 0x04BCFEC0u, 105},  // e -> b
@@ -159,6 +162,7 @@ inline constexpr Row kRows[] = {
     {"GetInteriorFromEntity", 0xA89B909E4BE89767ull, 0x03E85E00u, 79},  // e -> i
     {"TaskJump", 0xFB1F984EF51BF79Eull, 0x044C6EF0u, 70},  // e -> 0
     {"TaskJumpTo", 0xEC828DAB6EF7CEFCull, 0x044C6E60u, 127},  // e v e -> 0
+    {"TaskLeaveAnyVehicle", 0xC090DDB8AFB2AB20ull, 0x044C7440u, 77},  // e i i -> 0
     {"TaskJumpOwn", 0xD55E176AFBCE32A7ull, 0x044C7BB0u, 70},  // e -> 0
     {"SetPedDesiredMoveBlendRatio", 0x8E96ED3AE167D537ull, 0x044C3900u, 116},  // e f -> 0
     {"TaskClimb", 0xBCAEED0E7626033Dull, 0x044C4720u, 70},  // e -> 0
@@ -243,6 +247,7 @@ inline constexpr Row kRows[] = {
 };
 
 inline bool IsPedJumping(uintptr_t base, abi::NativeHandle p1) { Args a; a.E(p1); return Ask(base, Fn::IsPedJumping, a).B(); }
+inline bool IsPedBeingJacked(uintptr_t base, abi::NativeHandle p1) { Args a; a.E(p1); return Ask(base, Fn::IsPedBeingJacked, a).B(); }
 inline bool IsPedClimbing(uintptr_t base, abi::NativeHandle p1) { Args a; a.E(p1); return Ask(base, Fn::IsPedClimbing, a).B(); }
 inline bool IsPedVaulting(uintptr_t base, abi::NativeHandle p1) { Args a; a.E(p1); return Ask(base, Fn::IsPedVaulting, a).B(); }
 inline bool IsPedClimbingLadder(uintptr_t base, abi::NativeHandle p1) { Args a; a.E(p1); return Ask(base, Fn::IsPedClimbingLadder, a).B(); }
@@ -276,6 +281,7 @@ inline abi::Vec3 GetOffsetFromEntity(uintptr_t base, abi::NativeHandle p1, const
 inline int32_t GetInteriorFromEntity(uintptr_t base, abi::NativeHandle p1) { Args a; a.E(p1); return Ask(base, Fn::GetInteriorFromEntity, a).I(); }
 inline void TaskJump(uintptr_t base, abi::NativeHandle p1) { Args a; a.E(p1); Ask(base, Fn::TaskJump, a); }
 inline void TaskJumpTo(uintptr_t base, abi::NativeHandle p1, const abi::Vec3& p2, abi::NativeHandle p3) { Args a; a.E(p1); a.V(p2); a.E(p3); Ask(base, Fn::TaskJumpTo, a); }
+inline void TaskLeaveAnyVehicle(uintptr_t base, abi::NativeHandle p1, int32_t p2, int32_t p3) { Args a; a.E(p1); a.I(p2); a.I(p3); Ask(base, Fn::TaskLeaveAnyVehicle, a); }
 inline void TaskJumpOwn(uintptr_t base, abi::NativeHandle p1) { Args a; a.E(p1); Ask(base, Fn::TaskJumpOwn, a); }
 inline void SetPedDesiredMoveBlendRatio(uintptr_t base, abi::NativeHandle p1, float p2) { Args a; a.E(p1); a.F(p2); Ask(base, Fn::SetPedDesiredMoveBlendRatio, a); }
 inline void TaskClimb(uintptr_t base, abi::NativeHandle p1) { Args a; a.E(p1); Ask(base, Fn::TaskClimb, a); }

@@ -9,6 +9,7 @@
 
 [character]
 IsPedJumping              | 0xFF5F4068312543A6 | e                     | b
+IsPedBeingJacked          | 0x20E676EC65B6801D | e                     | b
 IsPedClimbing             | 0xB74019DCAC1734B0 | e                     | b
 IsPedVaulting             | 0x0A8CF4A1EE838F2E | e                     | b
 IsPedClimbingLadder       | 0x4972AD4AA69BCBDB | e                     | b
@@ -45,6 +46,7 @@ GetInteriorFromEntity     | 0xA89B909E4BE89767 | e                     | i
 [orders]
 TaskJump                  | 0xFB1F984EF51BF79E | e                     | 0
 TaskJumpTo                | 0xEC828DAB6EF7CEFC | e v e                 | 0
+TaskLeaveAnyVehicle       | 0xC090DDB8AFB2AB20 | e i i                 | 0
 TaskJumpOwn               | 0xD55E176AFBCE32A7 | e                     | 0
 SetPedDesiredMoveBlendRatio | 0x8E96ED3AE167D537 | e f                 | 0
 TaskClimb                 | 0xBCAEED0E7626033D | e                     | 0

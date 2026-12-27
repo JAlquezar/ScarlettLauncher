@@ -123,6 +123,7 @@ struct RemotePeer {
     scarlett::abi::NativeHandle wheelHeldIn{};  // vehicle whose wheel is reserved for wheelHeldBy
     scarlett::abi::NativeHandle wheelHeldBy{};
     ULONGLONG wheelHeldMs = 0;
+    ULONGLONG wheelYieldUntilMs = 0;           // this player is taking the car from them
     ULONGLONG lastFootNudgeMs = 0;
     float renderX = 0.0f;
     float renderY = 0.0f;

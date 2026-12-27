@@ -23,9 +23,9 @@ inline bool IsEntityTag(uint8_t tag) { return tag >= 0x16 && tag <= 0x1F; }
 enum class Kind : uint8_t { Vehicle = 1, Ped = 2 };
 enum class Origin : uint8_t { Ambient = 1, Player = 2, Script = 3 };
 enum class Permit : uint8_t { Granted = 0, Quota = 1, NotSpawner = 2, Model = 3, Scope = 4, RateLimit = 5 };
-enum class ClaimReason : uint8_t { DriverSeat = 1, Interaction = 2, Script = 3, Impact = 4 };
+enum class ClaimReason : uint8_t { DriverSeat = 1, Interaction = 2, Script = 3, Impact = 4, Steal = 5 };
 enum class TransferReason : uint8_t {
-    Claim = 1, OwnerDisconnect = 2, OutOfRange = 3, Spawn = 4, Script = 5, Denied = 6, Adopted = 7, OwnerSilent = 8,
+    Claim = 1, OwnerDisconnect = 2, OutOfRange = 3, Spawn = 4, Script = 5, Denied = 6, Adopted = 7, OwnerSilent = 8, Stolen = 9,
 };
 enum class Mode : uint8_t { Off = 0, Vehicles = 1, Traffic = 2, All = 3 };
 enum class StateKind : uint8_t { Ready = 1, Failed = 2, Gone = 3 };

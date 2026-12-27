@@ -91,6 +91,18 @@ public:
         return true;
     }
 
+    /// This player wants the wheel of a car that another one drives. WheelAnswer says what the server thinks of it.
+    void AskForWheel(uint32_t netId) {
+        wantedId_ = netId;
+        wheelAnswer_ = 0;
+        rules_.Claim(netId, ClaimReason::Steal);
+    }
+    /// @returns 1 it is theirs, -1 no, 0 nothing yet
+    int WheelAnswer() const { return wheelAnswer_; }
+    void Note(const std::string& text) { Log(text); }
+    /// Who took the car of this player, once.
+    std::string TakeRobber() { return std::exchange(robber_, {}); }
+
     /// The number that others know this vehicle by. Zero while the server has not answered.
     /// If the server refuses it, the previous system carries it.
     uint32_t NetIdOf(NativeHandle h, uint32_t previousSystem) const {
@@ -569,6 +581,7 @@ private:
             if (c == nullptr) continue;
             if (n.appeared) Tell("heard", *c, [](Journal::Line&) {});
             else Tell("owner", *c, [&](Journal::Line& l) { l.Text("before", n.before.substr(0, 8)).Text("why", NamedTransfer(n.reason)); });
+            if (n.reason == static_cast<uint8_t>(TransferReason::Stolen)) Stolen(f, *c);
         }
         for (const Registry::Removed& r : rules_.TakeRemoved()) Dispose(f, r);
         for (const Registry::Answer& a : rules_.TakeAnswers()) Answered(f, a);
@@ -576,6 +589,7 @@ private:
         if (const Registry::Copy* c = deniedId_ != 0 ? rules_.Find(deniedId_) : nullptr; c == nullptr || rules_.Mine(*c) || f.nativeSeat != -1) deniedId_ = 0;
         for (uint32_t id : rules_.TakeDenied()) {
             Trace("denied", id, "");
+            if (id == wantedId_ && wheelAnswer_ == 0) wheelAnswer_ = -1;
             const auto it = bodies_.find(id);
             if (it == bodies_.end() || !it->second.handle.IsValid() || it->second.handle != f.vehicle || f.nativeSeat != -1) continue;
             // The first refusals may only mean that the news of the previous driver leaving is still on its way.
@@ -584,6 +598,17 @@ private:
             lastDeniedMs_ = f.now;
             moveOver_ = f.now - deniedSinceMs_ >= 700ULL;
         }
+    }
+
+    /// The wheel changed hands by force: either this player got it, or whoever took it is about to pull this player out.
+    void Stolen(const Frame& f, const Registry::Copy& c) {
+        if (rules_.Mine(c)) { if (c.netId == wantedId_) wheelAnswer_ = 1; return; }
+        const auto it = bodies_.find(c.netId);
+        if (it == bodies_.end() || !it->second.handle.IsValid() || it->second.handle != f.vehicle || f.nativeSeat != -1) return;
+        robber_ = c.owner;
+        moveOver_ = false;
+        game::TaskLeaveAnyVehicle(f.base, f.ped, 0, 0);
+        Log("somebody took this car: getting out");
     }
 
     void Dispose(const Frame& f, const Registry::Removed& r) {
@@ -1788,6 +1813,9 @@ private:
     std::vector<Task> tasks_;
     Driving driving_;
     bool moveOver_ = false;
+    uint32_t wantedId_ = 0;
+    int wheelAnswer_ = 0;
+    std::string robber_;
     uint32_t deniedId_ = 0;
     ULONGLONG deniedSinceMs_ = 0, lastDeniedMs_ = 0;
     NativeHandle refusedCar_{};

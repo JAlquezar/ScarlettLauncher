@@ -38,6 +38,7 @@
 #include "ViewportProjection.h"
 #include "VoiceEngine.h"
 #include "WardrobeCatalog.h"
+#include "WheelWish.h"
 
 #include <atomic>
 #include <cctype>
@@ -390,6 +391,87 @@ static bool SampleLocalAimInputHeld() {
     if (scarlett::input::PlayerKeyDown(VK_RBUTTON)) return true;
     ScarlettXInputState st{};
     return PollFirstXInput(st) && st.Gamepad.bLeftTrigger > 60;
+}
+
+/// The key or the button to get into a car.
+static bool SampleGetInHeld() {
+    HWND fg = GetForegroundWindow();
+    DWORD fgPid = 0;
+    if (fg) GetWindowThreadProcessId(fg, &fgPid);
+    if (fgPid != GetCurrentProcessId() || g_nametagOverlay.IsInputCaptured()) return false;
+    if (scarlett::input::PlayerKeyDown('F')) return true;
+    ScarlettXInputState st{};
+    return PollFirstXInput(st) && (st.Gamepad.wButtons & 0x8000U) != 0;  // Y
+}
+
+static scarlett::WheelWish g_wheelWish;
+
+static void GetInAsPassenger(uintptr_t base, ULONGLONG now, scarlett::abi::NativeHandle ped, scarlett::abi::NativeHandle veh, const std::string& driver) {
+    g_lastAutoPassMs.store(now);
+    int32_t freeSeat = scarlett::abi::kNativeNoSeat;
+    const int32_t maxPass = scarlett::abi::GetVehicleMaxNumberOfPassengers(base, veh);
+    for (int32_t s = 0; s < maxPass && freeSeat < 0; ++s) if (scarlett::abi::IsVehicleSeatFree(base, veh, s)) freeSeat = s;
+    scarlett::abi::ClearPedTasksImmediately(base, ped);
+    if (freeSeat < 0) { g_nametagOverlay.ShowToast(scarlett::i18n::Tr("Vehicle full", "Veh\xC3\xAD" "culo lleno"), 2500); return; }
+    scarlett::abi::TaskEnterVehicle(base, ped, veh, 6000, freeSeat, 2.0f, 1);
+    g_nametagOverlay.ShowToast(std::string(scarlett::i18n::Tr("Entering as passenger (", "Subiendo de pasajero (")) + driver + ")", 2500);
+}
+
+/// The player goes for the wheel of a car that another player drives: a short press is a seat beside them, and holding the key
+/// takes the car, if the server allows it.
+static void WishForWheel(
+    uintptr_t base, ULONGLONG now, scarlett::abi::NativeHandle ped, const scarlett::abi::Vec3& pos,
+    scarlett::abi::NativeHandle inside, int32_t nativeSeat) {
+    using Do = scarlett::WheelWish::Do;
+    static scarlett::abi::NativeHandle s_car{};
+    static std::string s_driver;
+    scarlett::WheelWish::Seen w;
+    w.now = now;
+    const scarlett::abi::NativeHandle going = inside.IsValid() ? scarlett::abi::NativeHandle{} : scarlett::abi::GetVehiclePedIsEntering(base, ped);
+    w.busy = going.IsValid();
+    const bool engaged = g_wheelWish.Deciding() || g_wheelWish.Taking();
+    if (!engaged && going.IsValid() && scarlett::abi::ElapsedMs(now, g_lastAutoPassMs.load()) >= 1200ULL &&
+        scarlett::abi::GetSeatPedIsTryingToEnter(base, ped) == -1 && g_remotePeers.FindDriverOccupiedPeerVehicle(going, now, s_driver)) {
+        s_car = going;
+        const uint32_t id = g_entitySync.Active() ? g_entitySync.NetIdOf(going, 0) : 0;
+        w.shared = id != 0;
+        w.car = w.shared ? id : 1;
+    }
+    if (!engaged && w.car == 0) return;
+    if (!scarlett::abi::DoesEntityExist(base, s_car)) s_car = scarlett::abi::NativeHandle{};
+    w.key = !g_wheelWish.Taking() && SampleGetInHeld();
+    if (s_car.IsValid()) {
+        const scarlett::abi::Vec3 at = scarlett::abi::GetEntityCoords(base, s_car, true);
+        w.beside = std::hypot(at.x - pos.x, at.y - pos.y) < 5.0f;
+        w.atWheel = inside == s_car && nativeSeat == -1;
+        w.wheelFree = !scarlett::abi::GetPedInVehicleSeat(base, s_car, -1).IsValid();
+    }
+    w.answer = g_entitySync.WheelAnswer();
+    const bool taking = g_wheelWish.Taking();
+    const Do what = g_wheelWish.Step(w);
+    if (taking && !g_wheelWish.Taking()) g_entitySync.Note(w.atWheel ? "wheel: this player drives it now" : "wheel: it did not get in");
+    if (what == Do::Nothing || !s_car.IsValid()) return;
+    switch (what) {
+        case Do::Refused:
+            g_entitySync.Note(w.answer < 0 ? "wheel: the server says no" : "wheel: the server does not answer");
+            g_nametagOverlay.ShowToast(scarlett::i18n::Tr("That car cannot be taken now", "Ahora no se puede quitar ese coche"), 2500);
+            [[fallthrough]];
+        case Do::Passenger: GetInAsPassenger(base, now, ped, s_car, s_driver); break;
+        case Do::Ask:
+            g_entitySync.Note("wheel: asks for the car of " + s_driver);
+            g_entitySync.AskForWheel(g_wheelWish.Car());
+            break;
+        case Do::Allowed:
+            g_entitySync.Note("wheel: the server says yes");
+            g_remotePeers.YieldWheel(base, s_car, now, scarlett::WheelWish::kGetInMs);
+            g_nametagOverlay.ShowToast(std::string(scarlett::i18n::Tr("Taking the car of ", "Quitando el coche a ")) + s_driver, 2500);
+            break;
+        case Do::GetIn:
+            g_entitySync.Note("wheel: told to get in");
+            scarlett::abi::TaskEnterVehicle(base, ped, s_car, 6000, -1, 2.0f, 1);
+            break;
+        default: break;
+    }
 }
 
 static void SampleLocalDriverInputs(
@@ -1863,34 +1945,12 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
                 ? std::vector<scarlett::ui::NametagItem>{}
                 : std::move(fastNametags));
 
-            if (!scarlett::abi::IsPedInAnyVehicle(base, fastPed) &&
-                scarlett::abi::ElapsedMs(now, g_lastAutoPassMs.load()) >= 1200ULL) {
-                scarlett::abi::NativeHandle enteringVeh = scarlett::abi::GetVehiclePedIsEntering(base, fastPed);
-                std::string drvName;
-                if (enteringVeh.IsValid() && g_remotePeers.FindDriverOccupiedPeerVehicle(enteringVeh, drvName)) {
-                    int32_t trySeat = scarlett::abi::GetSeatPedIsTryingToEnter(base, fastPed);
-                    if (trySeat == -1) {
-                        g_lastAutoPassMs.store(now);
-                        int32_t freeSeat = scarlett::abi::kNativeNoSeat;
-                        int32_t maxPass = scarlett::abi::GetVehicleMaxNumberOfPassengers(base, enteringVeh);
-                        for (int32_t s = 0; s < maxPass; ++s) {
-                            if (scarlett::abi::IsVehicleSeatFree(base, enteringVeh, s)) {
-                                freeSeat = s;
-                                break;
-                            }
-                        }
-                        scarlett::abi::ClearPedTasksImmediately(base, fastPed);
-                        if (freeSeat >= 0) {
-                            scarlett::abi::TaskEnterVehicle(base, fastPed, enteringVeh, 6000, freeSeat, 2.0f, 1);
-                            g_nametagOverlay.ShowToast(
-                                std::string(scarlett::i18n::Tr("Entering as passenger (", "Subiendo de pasajero (")) + drvName + ")", 2500);
-                        } else {
-                            g_nametagOverlay.ShowToast(
-                                scarlett::i18n::Tr("Vehicle full", "Veh\xC3\xAD" "culo lleno"), 2500);
-                        }
-                    }
-                }
-            } else if (scarlett::abi::IsPedInAnyVehicle(base, fastPed)) {
+            const bool aboard = scarlett::abi::IsPedInAnyVehicle(base, fastPed);
+            if (!aboard || g_wheelWish.Taking()) WishForWheel(base, now, fastPed, fastPos, fastVeh, fastNativeSeat);
+            if (const std::string robber = g_entitySync.TakeRobber(); !robber.empty()) {
+                g_nametagOverlay.ShowToast(g_remotePeers.NameOf(robber) + scarlett::i18n::Tr(" takes your car", " te quita el coche"), 3000);
+            }
+            if (aboard) {
                 static scarlett::abi::NativeHandle s_rodeIn{};
                 static ULONGLONG s_rodeMs = 0;
                 scarlett::abi::NativeHandle curVeh = scarlett::abi::GetVehiclePedIsIn(base, fastPed);
@@ -1903,7 +1963,7 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
                     scarlett::abi::ElapsedMs(now, g_lastAutoPassMs.load()) >= 600ULL) {
                     std::string drvName;
                     const bool rode = s_rodeIn == curVeh && scarlett::abi::ElapsedMs(now, s_rodeMs) < 1500ULL;
-                    if (g_remotePeers.EnforceLocalPassengerSeat(base, fastPed, curVeh, rode, drvName)) {
+                    if (g_remotePeers.EnforceLocalPassengerSeat(base, fastPed, curVeh, rode, now, drvName)) {
                         g_lastAutoPassMs.store(now);
                         g_nametagOverlay.ShowToast(
                             std::string(scarlett::i18n::Tr("Passenger seat (driver: ", "Asiento de pasajero (conductor: ")) + drvName + ")", 2500);
