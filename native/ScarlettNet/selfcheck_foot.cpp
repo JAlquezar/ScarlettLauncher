@@ -26,8 +26,12 @@ struct GameBody {
     /// stays a walk, whatever is asked for afterwards.
     bool stubborn = false;
     double given = 3;
+    /// And as it was on the same day at a run: each new order begins the stride again, and putting it somewhere ends its order.
+    bool shaken = false;
+    void Put(double tx, double ty) { x = tx; y = ty; if (shaken) { goes = false; vx = vy = 0; } }
     void Go(double tx, double ty) {
         if (!goes || (stubborn && std::hypot(vx, vy) < 1.5)) wait = lazy;
+        if (shaken && goes) { vx *= 0.5; vy *= 0.5; }
         goes = true; gx = tx; gy = ty;
         given = stubborn ? ratio + 0.35 : 3;
     }
@@ -214,6 +218,65 @@ static Start Starts(double top, double lazy, double gain, double seconds, double
     return r;
 }
 
+struct Weave { double own = 0, worst = 0; int orders = 0, placed = 0; };
+
+/// Somebody who runs through a street: never quite straight, and with a corner now and then.
+static Weave Weaves(double lazy, double sway, double fps) {
+    Follower f;
+    Placer place;
+    GameBody b;
+    b.stubborn = b.shaken = true; b.lazy = lazy; b.grip = 9.0;
+    Weave r;
+    std::deque<std::pair<double, Heard>> way;
+    Heard last;
+    double px = 0, py = 0, pv = 0, lastAt = 0, sent = -1, owns = 0;
+    int counted = 0;
+    const double dt = 1.0 / fps;
+    for (double t = 0; t < 30.0; t += dt) {
+        pv = t < 0.5 ? 0 : (std::min)(6.9, pv + 9.0 * dt);
+        const double heads = sway * std::sin(t * 1.3) + 0.8 * std::floor(t / 6.0);
+        px += std::cos(heads) * pv * dt; py += std::sin(heads) * pv * dt;
+        if (t >= sent + 0.045) {
+            sent = t;
+            Heard h;
+            h.x = px; h.y = py; h.vx = std::cos(heads) * pv; h.vy = std::sin(heads) * pv; h.sprint = pv > 5;
+            way.push_back({t + 0.03, h});
+        }
+        while (!way.empty() && way.front().first <= t) { last = way.front().second; lastAt = t; way.pop_front(); }
+        last.ageMs = static_cast<uint64_t>((t - lastAt) * 1000);
+        const uint64_t now = static_cast<uint64_t>(t * 1000) + 1000;
+        const double sx = last.x + last.vx * last.ageMs / 1000.0, sy = last.y + last.vy * last.ageMs / 1000.0;
+        Placer::Look l;
+        l.gap = std::hypot(sx - b.x, sy - b.y); l.speed = std::hypot(last.vx, last.vy); l.going = f.Going();
+        if (const Placer::Do what = place.Step(now, l); what != Placer::Do::Walk) {
+            ++r.placed;
+            const double ahead = what == Placer::Do::PutRunning ? Placer::Ahead(l.speed) : 0.0;
+            b.Put(sx + last.vx * ahead, sy + last.vy * ahead);
+            if (what == Placer::Do::Put) f.Reset(); else f.Moved();
+        }
+        const Order o = f.Step(now, last, {b.x, b.y, b.vx, b.vy});
+        if (f.Going()) b.ratio = o.kind == Order::Kind::Go ? f.OrderRatio() : f.Ratio();
+        if (o.kind == Order::Kind::Go) { b.Go(o.x, o.y); ++r.orders; }
+        if (o.kind == Order::Kind::Stop) b.Stop();
+        if (f.Going()) b.ratio = f.Ratio();
+        const double wx = b.x, wy = b.y;
+        b.Step(dt);
+        double x = 0, y = 0;
+        if (f.CatchUp(dt, {wx, wy, b.vx, b.vy}, x, y)) { b.x = wx + x; b.y = wy + y; }
+        if (t > 3.0) { r.worst = (std::max)(r.worst, std::hypot(px - b.x, py - b.y)); owns += std::hypot(b.vx, b.vy); ++counted; }
+    }
+    r.own = owns / counted;
+    return r;
+}
+
+static void Streets() {
+    for (const double lazy : {0.5, 0.8}) for (const double sway : {0.1, 0.35, 0.6}) for (const double fps : {18.0, 40.0}) {
+        const Weave w = Weaves(lazy, sway, fps);
+        std::printf("     through a street, swaying %.2f, sets off after %.1f s, at %.0f fps: it does %.2f m/s, %.1f m away at worst, %d orders, put %d times\n", sway, lazy, fps, w.own, w.worst, w.orders, w.placed);
+        Check(w.own > 5.5 && w.placed <= 2, "a copy keeps on running after somebody who does not run straight");
+    }
+}
+
 static void Setting() {
     for (const double lazy : {0.35, 0.6, 1.0}) for (const double gain : {4.0, 14.0}) for (const double top : {1.8, 4.4, 6.8}) {
         const Start s = Starts(top, lazy, gain, 9.0);
@@ -276,6 +339,7 @@ int main() {
     const double kNone = 1e9;
     Placing();
     Setting();
+    Streets();
     std::vector<Leg> stops;
     for (int i = 0; i < 6; ++i) for (double s : {1.8, 4.4, 6.8}) { stops.push_back({2.5, s, 0.7 * i}); stops.push_back({3.0, 0, 0.7 * i}); }
     const Result home = Walk(stops, 0.0, 0.03, 0.01, kNone, 0, 1.0, 1);

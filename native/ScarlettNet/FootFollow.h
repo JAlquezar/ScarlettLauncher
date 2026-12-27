@@ -6,6 +6,8 @@
 //
 // And what went wrong on 2026-12-25: copies of somebody at 7 m/s that went at 1.5. An order given at a walk stays a walk, whatever
 // pace is asked for afterwards; and a body that stands needs up to a second to set off, and begins again with each new order.
+// Seen later in the logs of that same day: putting a body somewhere ends its order too. It got another one 600 ms later, needed a
+// second to set off, and by then it was far enough to be put again: it never ran. And an order for each small turn cut its stride.
 #pragma once
 #include <algorithm>
 #include <cmath>
@@ -68,7 +70,7 @@ class Placer {
 public:
     enum class Do : uint8_t { Walk, Put, PutRunning };
     static constexpr double kHardMeters = 8.0, kHardUp = 3.0, kFastMeters = 5.0, kFastSpeed = 3.5, kFarMeters = 5.0, kStandMeters = 0.6, kFloorMeters = 1.2, kCloseMeters = 0.8;
-    static constexpr uint64_t kFastMs = 1000, kFarMs = 1500, kFloorMs = 2000, kLevelMs = 4000, kStandMs = 6000;
+    static constexpr uint64_t kFastMs = 1000, kFarMs = 1500, kFloorMs = 2000, kLevelMs = 4000, kStandMs = 6000, kSettleMs = 2500;
 
     struct Look {
         double gap = 0, up = 0, speed = 0;  // how far it is from its place, how much higher that is, and how fast its player goes
@@ -77,7 +79,9 @@ public:
         bool going = false, armed = false;
     };
 
-    void Reset() { fastMs_ = farMs_ = floorMs_ = levelMs_ = stillMs_ = 0; stands_ = floors_ = 0; }
+    /// Seconds of its way that a copy which runs is put in front: the game has to set it going again, and that is lost.
+    static double Ahead(double speed) { return (std::min)(0.35, 2.5 / (std::max)(0.1, speed)); }
+    void Reset() { fastMs_ = farMs_ = floorMs_ = levelMs_ = stillMs_ = settlesMs_ = 0; stands_ = floors_ = 0; }
     const char* Why() const { return why_; }
 
     Do Step(uint64_t now, const Look& l) {
@@ -87,8 +91,10 @@ public:
             return now - since >= ms;
         };
         const double up = std::fabs(l.up);
-        const bool fast = lasts(fastMs_, l.speed > kFastSpeed && l.gap > kFastMeters, kFastMs);
-        const bool away = lasts(farMs_, l.speed >= 0.5 && l.gap > kFarMeters, kFarMs);
+        // One that has just been put further on is still setting off. Putting it again would only make it begin once more.
+        const bool settles = settlesMs_ != 0 && now - settlesMs_ < kSettleMs;
+        const bool fast = lasts(fastMs_, l.speed > kFastSpeed && l.gap > kFastMeters && !settles, kFastMs);
+        const bool away = lasts(farMs_, l.speed >= 0.5 && l.gap > kFarMeters && !settles, kFarMs);
         // On top of something, or under it: walking does not take it there.
         const bool floor = lasts(floorMs_, up > kFloorMeters, kFloorMs << (std::min)(floors_, 4));
         if (lasts(levelMs_, up <= kFloorMeters, kLevelMs)) floors_ = 0;
@@ -108,11 +114,13 @@ public:
         Reset();
         stands_ = stands;
         floors_ = floors;
-        return l.going && l.speed > 2.0 && up < kFloorMeters && l.gap < 4.0 * kHardMeters ? Do::PutRunning : Do::Put;
+        const bool runs = l.going && l.speed > 2.0 && up < kFloorMeters && l.gap < 4.0 * kHardMeters;
+        settlesMs_ = runs ? now : 0;
+        return runs ? Do::PutRunning : Do::Put;
     }
 
 private:
-    uint64_t fastMs_ = 0, farMs_ = 0, floorMs_ = 0, levelMs_ = 0, stillMs_ = 0;
+    uint64_t fastMs_ = 0, farMs_ = 0, floorMs_ = 0, levelMs_ = 0, stillMs_ = 0, settlesMs_ = 0;
     int stands_ = 0, floors_ = 0;
     const char* why_ = nullptr;
 };
@@ -145,11 +153,11 @@ public:
     static constexpr double kNearMeters = 0.12;   // closer than this it is well placed
     static constexpr double kEaseMeters = 0.8;    // up to here a body at rest is slid, further away it walks
     static constexpr double kEaseSpeed = 0.5;
-    static constexpr double kCatchSpeed = 2.5, kCatchStep = 0.06;
+    static constexpr double kCatchSpeed = 2.5, kCatchStep = 0.2, kCatchPace = 1.2;  // m/s from which it is done, metres of each time, and m/s gained
     static constexpr double kTrail = 0.07;        // seconds. The news of a stop comes late: going a bit behind, it does not go past.
 
     /// The copy has lost its order: somebody else moved it, or it has just appeared.
-    void Reset() { going_ = false; moved_ = false; stillMs_ = 0; gain_ = 0; easing_ = false; catching_ = false; coasting_ = false; peak_ = 0; restMs_ = 0; trim_ = 0; patience_.Reset(); }
+    void Reset() { going_ = false; moved_ = false; stillMs_ = 0; gain_ = 0; easing_ = false; catching_ = false; coasting_ = false; peak_ = 0; restMs_ = 0; trim_ = 0; placed_ = false; patience_.Reset(); }
     bool Going() const { return going_; }
     /// How hard it has to move while it goes: 1 walks, 2 runs, 3 sprints.
     float Ratio() const { return static_cast<float>(ratio_); }
@@ -161,20 +169,20 @@ public:
     struct Running {
         double asked = 0, own = 0, behind = 0;
         int frames = 0, pushes = 0;
-        int orders[6]{};  // by reason, as in Why
+        int orders[7]{};  // by reason, as in Why
         double given = 0, after = 0;  // the last run that began: the pace of its order, and its own speed one second later
     };
-    enum Why : uint8_t { kBegins, kPace, kForgotten, kTurn, kSpent, kOld };
+    enum Why : uint8_t { kBegins, kPace, kForgotten, kTurn, kSpent, kOld, kPlaced };
     Running TakeRunning() { const Running r = running_; running_ = Running{}; return r; }
 
-    /// A body at rest needs up to a second to break into a run. Once for each run it can be put in one, if it has not begun yet.
+    /// A body at rest needs up to a second to break into a run. Once for each run, if it has not begun yet, it can be helped.
     bool Kick(uint64_t now) {
-        if (!going_ || kicked_ || moved_ || given_ < 2.0 || heardSpeed_ < 3.5 || now - orderMs_ < 150) return false;
+        if (!going_ || kicked_ || stillMs_ == 0 || given_ < 2.0 || heardSpeed_ < 3.5 || now - orderMs_ < 150) return false;
         return kicked_ = true;
     }
 
-    /// It was put further on without stopping: it goes on from there, with a new goal.
-    void Moved() { trim_ = 0; }
+    /// It was put further on. That ended its order, so it gets another one at once, at full pace.
+    void Moved() { trim_ = 0; placed_ = going_; }
 
     /// A body that sprints goes as fast as its player at the most, so what it lost at the start would be lost until the end.
     /// Now and then it is put a few centimetres further on: so little does not stop its legs.
@@ -184,11 +192,13 @@ public:
         // One that is still gaining speed would lose it.
         if (!going_ || behind_ < 0.5 || own < kCatchSpeed || own < 0.8 * heardSpeed_) catching_ = false;
         else if (behind_ > 1.5) catching_ = true;
-        if (!catching_ || ++frames_ < 3) return false;
+        waited_ += dt;
+        if (!catching_ || ++frames_ < 3) { if (!catching_) waited_ = 0; return false; }
         frames_ = 0;
         ++running_.pushes;
         // The frame in which it is put somewhere does not count its own step.
-        const double step = (std::min)(kCatchStep, behind_ * 0.1);
+        const double step = (std::min)((std::min)(kCatchStep, kCatchPace * waited_), behind_ * 0.1);
+        waited_ = 0;
         x = b.vx * dt + along_[0] * step;
         y = b.vy * dt + along_[1] * step;
         return true;
@@ -280,15 +290,18 @@ private:
         const bool spent = std::hypot(goal_[0] - b.x, goal_[1] - b.y) < 0.4 * lead_ && lead > 0.6 * lead_;
         const bool moved = lead < 6.0 && std::hypot(goal_[0] - x, goal_[1] - y) > 0.5;
         // The game may forget it, for example when somebody knocks the character down: then it does not move, and it is told again.
-        const bool forgotten = stillMs_ != 0 && now - (std::max)(stillMs_, orderMs_) >= (moved_ ? kDeadMs : kSetOffMs);
-        // While it sets off, only a turn that is seen is worth beginning again.
-        const bool turned = moved_ ? (off > 0.44 && since >= 60) || (off > 0.17 && since >= 300) : off > 0.7 && since >= 200;
+        const bool forgotten = stillMs_ != 0 && now - (std::max)(stillMs_, orderMs_) >= (moved_ && now - startMs_ >= kSetOffMs ? kDeadMs : kSetOffMs);
+        // Each order begins the stride again, so a turn has to be worth it. And much more so while it sets off.
+        const double own = std::hypot(b.vx, b.vy);
+        const bool setsOff = !moved_ || (own < 0.6 * want_ && now - startMs_ < kSetOffMs);
+        const bool turned = setsOff ? off > 0.7 && since >= 200 : (off > 0.6 && since >= 60) || (off > (want_ > 3.5 ? 0.35 : 0.17) && since >= 300);
         const bool faster = ratio_ > given_ + kHalfPace && since >= 150;
-        const Why why = !going_ ? kBegins : faster ? kPace : forgotten ? kForgotten : turned ? kTurn : (spent || moved) && since >= 200 ? kSpent : kOld;
+        const Why why = !going_ ? kBegins : placed_ ? kPlaced : faster ? kPace : forgotten ? kForgotten : turned ? kTurn : (spent || moved) && since >= 200 ? kSpent : kOld;
         if (why == kOld && since < 5000) return {};
         ++running_.orders[why];
-        if (!going_) { startMs_ = now; timed_ = kicked_ = false; }
-        if (!going_ || forgotten) moved_ = false;
+        if (!going_ || placed_) { startMs_ = now; timed_ = kicked_ = false; }
+        if (!going_ || placed_ || forgotten) { moved_ = false; stillMs_ = 0; }
+        placed_ = false;
         // Whoever begins to run has hardly any speed in the first news: how fast they gain it tells.
         given_ = (std::max)(ratio_, gain_ > kRunGain || (going_ && ratio_ > 1.6) ? 3.0 : ratio_);
         going_ = true;
@@ -344,11 +357,11 @@ private:
         known = (std::max)(0.03, (std::min)(0.6, known * 0.6 + took * 0.4));
     }
 
-    bool going_ = false, easing_ = false, coasting_ = false, moved_ = false, catching_ = false, timed_ = false, kicked_ = false;
+    bool going_ = false, easing_ = false, coasting_ = false, moved_ = false, catching_ = false, timed_ = false, kicked_ = false, placed_ = false;
     uint64_t stillMs_ = 0;  // since when its body does not move
     double given_ = 1, gain_ = 0;
     int frames_ = 0;
-    double behind_ = 0, along_[2]{1, 0};  // how far its player is, and which way they go
+    double waited_ = 0, behind_ = 0, along_[2]{1, 0};  // how far its player is, and which way they go
     Patience patience_;
     double want_ = 0, heardX_ = 0, heardY_ = 0;
     uint64_t lastMs_ = 0, orderMs_ = 0, restMs_ = 0, startMs_ = 0;

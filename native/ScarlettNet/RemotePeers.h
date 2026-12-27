@@ -2121,11 +2121,16 @@ private:
             WalkCopy(base, nowMs, peer, cur, to.z, ageMs, dt);
         } else {
             ++peer.putOnFoot;
+            const scarlett::abi::Vec3 was = scarlett::abi::GetEntityVelocity(base, peer.ped);
             if (what == foot::Placer::Do::PutRunning) {
-                arrive();
-                scarlett::abi::SetEntityVelocity(base, peer.ped, peer.packetVelX, peer.packetVelY, scarlett::abi::GetEntityVelocity(base, peer.ped).z);
+                // A bit in front: what it takes to set off again would be lost. And its new order goes in this same frame.
+                const float ahead = static_cast<float>(foot::Placer::Ahead(speed));
+                cur = scarlett::abi::Vec3{to.x + peer.packetVelX * ahead, to.y + peer.packetVelY * ahead, to.z + (std::max)(-1.0f, (std::min)(1.0f, peer.packetVelZ * ahead)), 0.0f};
+                scarlett::abi::SetEntityCoordsNoOffset(base, peer.ped, cur.x, cur.y, cur.z);
+                scarlett::abi::SetEntityVelocity(base, peer.ped, peer.packetVelX, peer.packetVelY, was.z);
                 game::ForcePedUpdate(base, peer.ped, false, false);
                 peer.foot.Moved();
+                WalkCopy(base, nowMs, peer, cur, cur.z, ageMs, dt);
             } else {
                 if (!look.armed || appeared || look.gap > foot::Placer::kHardMeters) scarlett::abi::ClearPedTasksImmediately(base, peer.ped);
                 scarlett::abi::SetEntityVelocity(base, peer.ped, 0.0f, 0.0f, 0.0f);
@@ -2134,9 +2139,10 @@ private:
             }
             if (scarlett::abi::ElapsedMs(nowMs, peer.lastRunawayLogMs) >= 2000ULL) {
                 peer.lastRunawayLogMs = nowMs;
-                char text[224];
-                std::snprintf(text, sizeof(text), "[peer-foot] snap %s reason=%s err=%.2fm up=%.2fm spd=%.2f ageMs=%llu running=%d total=%u", peer.displayName.c_str(),
-                    peer.place.Why(), look.gap, look.up, speed, static_cast<unsigned long long>(ageMs), what == foot::Placer::Do::PutRunning ? 1 : 0, peer.putOnFoot);
+                char text[288];
+                std::snprintf(text, sizeof(text), "[peer-foot] snap %s reason=%s err=%.2fm up=%.2fm spd=%.2f own=%.2f ageMs=%llu running=%d total=%u air=%d down=%d jump=%d frame=%.0fms", peer.displayName.c_str(),
+                    peer.place.Why(), look.gap, look.up, speed, std::hypot(was.x, was.y), static_cast<unsigned long long>(ageMs), what == foot::Placer::Do::PutRunning ? 1 : 0, peer.putOnFoot,
+                    game::IsEntityInAir(base, peer.ped) ? 1 : 0, scarlett::abi::IsPedRagdoll(base, peer.ped) ? 1 : 0, game::IsPedJumping(base, peer.ped) ? 1 : 0, dt * 1000.0f);
                 pendingLogs_.push_back(text);
                 scarlett::trace::GlobalSyncTrace().Emit("peer_foot", "snap", peer.id, peer.activeModel64, 0U, to.x, to.y, to.z, text);
             }
@@ -2147,11 +2153,11 @@ private:
             peer.lastRunningLogMs = nowMs;
             const foot::Follower::Running r = peer.foot.TakeRunning();
             if (r.frames > 30) {
-                char text[288];
+                char text[320];
                 std::snprintf(text, sizeof(text), "[peer-foot] running %s: asked %.2f m/s, did %.2f m/s, %.2f m behind, %d frames, pushed on %d times, put %u times; "
-                    "orders new=%d pace=%d forgotten=%d turn=%d spent=%d old=%d; last run ordered at %.2f, %.2f m/s after 1 s", peer.displayName.c_str(),
+                    "orders new=%d pace=%d forgotten=%d turn=%d spent=%d old=%d placed=%d; last run ordered at %.2f, %.2f m/s after 1 s", peer.displayName.c_str(),
                     r.asked / r.frames, r.own / r.frames, r.behind / r.frames, r.frames, r.pushes, peer.putOnFoot,
-                    r.orders[0], r.orders[1], r.orders[2], r.orders[3], r.orders[4], r.orders[5], r.given, r.after);
+                    r.orders[0], r.orders[1], r.orders[2], r.orders[3], r.orders[4], r.orders[5], r.orders[6], r.given, r.after);
                 pendingLogs_.push_back(text);
             }
         }
@@ -2161,6 +2167,7 @@ private:
         return peer.footTaskMode == FootTaskMode::AimStand || peer.footTaskMode == FootTaskMode::ShootStand || peer.footTaskMode == FootTaskMode::AimMove;
     }
 
+    static constexpr uint32_t kWalkingState = 0xD827C3DBu;
     static constexpr uint32_t kRunningState = 0xFFF7E7A4u;  // beside the one of walking in the code that chooses the state of a body
 
     /// Gives the game what FootFollow.h decides. While it aims, the order is the one of the weapon and here it is only put right.
@@ -2207,14 +2214,17 @@ private:
         }
         if (peer.foot.Going()) {
             if (peer.foot.Kick(nowMs)) {
-                const bool took = game::ForcePedMotionState(base, peer.ped, kRunningState, 0, false);
+                // Nobody knows yet which one gets a body going sooner, and with two people it was seen that being put in a run may do
+                // nothing. They take turns, and the log says how each one went.
+                peer.kickWay = static_cast<uint8_t>((peer.kickWay + 1) % 3);
+                peer.kickTook = peer.kickWay != 0 && game::ForcePedMotionState(base, peer.ped, peer.kickWay == 1 ? kRunningState : kWalkingState, 0, false);
                 peer.kickMs = nowMs;
-                peer.kickTook = took;
             }
             if (peer.kickMs != 0 && nowMs - peer.kickMs >= 400ULL) {
                 char text[160];
-                std::snprintf(text, sizeof(text), "[peer-foot] %s put in a run: taken=%d, %.2f m/s after 400 ms", peer.displayName.c_str(), peer.kickTook ? 1 : 0, own);
-                if (++peer.kicksTold <= 12) pendingLogs_.push_back(text);
+                static const char* kWays[] = {"left alone", "put in a run", "put in a walk"};
+                std::snprintf(text, sizeof(text), "[peer-foot] %s sets off, %s: taken=%d, %.2f m/s after 400 ms, frame=%.0fms", peer.displayName.c_str(), kWays[peer.kickWay], peer.kickTook ? 1 : 0, own, dt * 1000.0f);
+                if (++peer.kicksTold <= 60) pendingLogs_.push_back(text);
                 peer.kickMs = 0;
             }
             game::SetPedMaxMoveBlendRatio(base, peer.ped, 3.0f);
