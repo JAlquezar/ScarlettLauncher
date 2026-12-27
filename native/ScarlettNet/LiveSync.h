@@ -80,6 +80,7 @@ public:
         Local(f, peers);
         for (const PeerView& p : peers) {
             BodyActor& a = actors_[p.id];
+            a.Learn(&jumpWays_);
             const NativeHandle target = a.Act().strike != 0 ? Whom(f, a.Act()) : NativeHandle{};
             const bool heard = p.ped.IsValid() && a.Heard(f.now);
             Look& look = looks_[p.id];
@@ -595,6 +596,7 @@ private:
     std::vector<PeerView> peers_;
     std::vector<ent::EntitySync::Known> known_;
     std::map<std::string, BodyActor> actors_;
+    JumpWays jumpWays_;
     std::map<std::string, Look> looks_;
     Rider standing_;                       // this player
     Dents dents_;

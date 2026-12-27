@@ -224,6 +224,43 @@ static void Off() {
     Check(!p.a.live.On() && p.a.sent[static_cast<uint8_t>(Tag::PlayerAct)] <= before + 1, "off again: it stops at once");
 }
 
+/// Nobody knows before being in the game which order makes a copy jump on the spot: each one is tried, and the best one stays.
+static void JumpsOnTheSpot() {
+    {
+        JumpWays w;
+        Check(w.Next(0) == JumpWays::Own && w.Next(1u << JumpWays::Own) == JumpWays::Still, "ways to jump: first the one of the game");
+        for (int i = 0; i < JumpWays::kChances; ++i) { w.Failed(JumpWays::Own); w.Failed(JumpWays::Still); }
+        Check(w.Next(0) == JumpWays::Stride, "ways to jump: what does nothing is not asked for again");
+        w.Took(JumpWays::Stride, 0.45);
+        Check(w.Next(0) == JumpWays::Stride, "ways to jump: the one that is left");
+        JumpWays all;
+        all.Took(JumpWays::Own, 0.30); all.Took(JumpWays::Still, 0.05); all.Took(JumpWays::Stride, 0.45);
+        Check(all.Next(0) == JumpWays::Still && all.Next(1u << JumpWays::Still) == JumpWays::Own, "ways to jump: the one that stays most on its place, and then the next");
+    }
+    const auto jumps = [](bool own, bool spoils, const char* what) {
+        Pair p;
+        p.Offer();
+        p.Run(1.5);
+        p.b.trails = true;
+        p.b.world.ownJump = own;
+        p.b.world.stillSpoils = spoils;
+        p.b.Copy().x = p.a.Me().x;
+        p.b.Copy().y = p.a.Me().y;
+        float least = 9;
+        for (int i = 0; i < 6; ++i) least = (std::min)(least, p.Leap(1.2, 1.85));
+        const int ownAsked = p.b.Orders("TaskJumpOwn"), strides = p.b.Orders("TaskJumpTo");
+        std::printf("     %s: at least %.2f m high, the last one %.2f m aside, %d orders of the game and %d strides\n", what, least, p.aside, ownAsked, strides);
+        Check(least > 0.05f && p.aside < 0.35f && p.b.last.holds.empty(), what);
+        return std::make_pair(ownAsked, strides);
+    };
+    const auto game = jumps(true, true, "the order of the game works");
+    Check(game.first >= 4 && game.second <= 3, "and it is the one that stays in use");
+    const auto still = jumps(false, false, "only the stride told to stand works");
+    Check(still.first == JumpWays::kChances, "and the other one is left alone after two attempts");
+    const auto stride = jumps(false, true, "only the stride works, as until now");
+    Check(stride.first == JumpWays::kChances, "and nothing else is asked for");
+}
+
 static void Moves() {
     Pair p;
     p.Offer();
@@ -248,9 +285,12 @@ static void Moves() {
     Check(early == 1 && p.b.Orders("TaskJump") == 2, "a running copy jumps where its player did, not as soon as it knows");
     me.vy = 0;
     p.b.Copy().vy = 0;
+    // Here only the stride works. The first two times the other ways are tried.
+    for (int i = 0; i < 2; ++i) Check(p.Leap() > 0.6f, "a jump from rest while the ways are being tried");
     int stops = p.b.Orders("ClearPedTasks");
+    const int strides = p.b.Orders("TaskJumpTo"), told = p.b.Orders("ForcePedMotionState");
     high = p.Leap();
-    Check(p.b.Orders("TaskJumpTo") == 1 && p.b.Orders("ForcePedMotionState") == 2 && high > 0.6f, "a jump from rest: it gets the body moving first, and it goes up");
+    Check(p.b.Orders("TaskJumpTo") == strides + 1 && p.b.Orders("ForcePedMotionState") == told + 2 && high > 0.6f, "a jump from rest: it gets the body moving first, and it goes up");
     Check(p.b.Orders("ClearPedTasks") == stops + 1 && p.b.last.holds.empty(), "nobody cuts it on the way up, and once it is down it is told to stand");
     // As it was with players: a jump on the spot looked like one forward, and afterwards the copy was put back where its player is.
     p.b.trails = true;
@@ -1005,6 +1045,7 @@ int main() {
     Lamps();
     Hands();
     Off();
+    JumpsOnTheSpot();
     Moves();
     Loss();
     Fight();

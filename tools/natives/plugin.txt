@@ -45,6 +45,8 @@ GetInteriorFromEntity     | 0xA89B909E4BE89767 | e                     | i
 [orders]
 TaskJump                  | 0xFB1F984EF51BF79E | e                     | 0
 TaskJumpTo                | 0xEC828DAB6EF7CEFC | e v e                 | 0
+TaskJumpOwn               | 0xD55E176AFBCE32A7 | e                     | 0
+SetPedDesiredMoveBlendRatio | 0x8E96ED3AE167D537 | e f                 | 0
 TaskClimb                 | 0xBCAEED0E7626033D | e                     | 0
 TaskClimbLadder           | 0xD7A5C7EB49367806 | e f b b f b v         | 0
 TaskStandStill            | 0x126CE6A66E641EC1 | e i                   | 0

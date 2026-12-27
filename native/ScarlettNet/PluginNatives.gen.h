@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Written by tools/natives/natives.py. Do not edit: change plugin.txt and run it again.
-// Table f753f1e6d1b6a7bf3d62f858ce0308d47b7f20635c0f1857297d7d5c42575964
+// Table 6502122d3941c0bfed460d8952c73afdfeb7cd2e7854b35300c71ec2ff81678d
 #pragma once
 
 namespace scarlett::game {
@@ -40,6 +40,8 @@ enum class Fn : uint16_t {
     GetInteriorFromEntity,
     TaskJump,
     TaskJumpTo,
+    TaskJumpOwn,
+    SetPedDesiredMoveBlendRatio,
     TaskClimb,
     TaskClimbLadder,
     TaskStandStill,
@@ -121,7 +123,7 @@ enum class Fn : uint16_t {
     TaskGoWhileAimingAt,
 };
 
-/// 113 functions. Build 1.0.2.1.
+/// 115 functions. Build 1.0.2.1.
 inline constexpr Row kRows[] = {
     {"IsPedJumping", 0xFF5F4068312543A6ull, 0x04BD0EA0u, 105},  // e -> b
     {"IsPedClimbing", 0xB74019DCAC1734B0ull, 0x04BCFF40u, 105},  // e -> b
@@ -157,6 +159,8 @@ inline constexpr Row kRows[] = {
     {"GetInteriorFromEntity", 0xA89B909E4BE89767ull, 0x03E85E00u, 79},  // e -> i
     {"TaskJump", 0xFB1F984EF51BF79Eull, 0x044C6EF0u, 70},  // e -> 0
     {"TaskJumpTo", 0xEC828DAB6EF7CEFCull, 0x044C6E60u, 127},  // e v e -> 0
+    {"TaskJumpOwn", 0xD55E176AFBCE32A7ull, 0x044C7BB0u, 70},  // e -> 0
+    {"SetPedDesiredMoveBlendRatio", 0x8E96ED3AE167D537ull, 0x044C3900u, 116},  // e f -> 0
     {"TaskClimb", 0xBCAEED0E7626033Dull, 0x044C4720u, 70},  // e -> 0
     {"TaskClimbLadder", 0xD7A5C7EB49367806ull, 0x044C4690u, 130},  // e f b b f b v -> 0
     {"TaskStandStill", 0x126CE6A66E641EC1ull, 0x044C84E0u, 73},  // e i -> 0
@@ -272,6 +276,8 @@ inline abi::Vec3 GetOffsetFromEntity(uintptr_t base, abi::NativeHandle p1, const
 inline int32_t GetInteriorFromEntity(uintptr_t base, abi::NativeHandle p1) { Args a; a.E(p1); return Ask(base, Fn::GetInteriorFromEntity, a).I(); }
 inline void TaskJump(uintptr_t base, abi::NativeHandle p1) { Args a; a.E(p1); Ask(base, Fn::TaskJump, a); }
 inline void TaskJumpTo(uintptr_t base, abi::NativeHandle p1, const abi::Vec3& p2, abi::NativeHandle p3) { Args a; a.E(p1); a.V(p2); a.E(p3); Ask(base, Fn::TaskJumpTo, a); }
+inline void TaskJumpOwn(uintptr_t base, abi::NativeHandle p1) { Args a; a.E(p1); Ask(base, Fn::TaskJumpOwn, a); }
+inline void SetPedDesiredMoveBlendRatio(uintptr_t base, abi::NativeHandle p1, float p2) { Args a; a.E(p1); a.F(p2); Ask(base, Fn::SetPedDesiredMoveBlendRatio, a); }
 inline void TaskClimb(uintptr_t base, abi::NativeHandle p1) { Args a; a.E(p1); Ask(base, Fn::TaskClimb, a); }
 inline void TaskClimbLadder(uintptr_t base, abi::NativeHandle p1, float p2, bool p3, bool p4, float p5, bool p6, const abi::Vec3& p7) { Args a; a.E(p1); a.F(p2); a.B(p3); a.B(p4); a.F(p5); a.B(p6); a.V(p7); Ask(base, Fn::TaskClimbLadder, a); }
 inline void TaskStandStill(uintptr_t base, abi::NativeHandle p1, int32_t p2) { Args a; a.E(p1); a.I(p2); Ask(base, Fn::TaskStandStill, a); }

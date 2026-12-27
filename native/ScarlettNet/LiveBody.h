@@ -154,13 +154,37 @@ private:
     double x_ = 0, y_ = 0, z_ = 0;
 };
 
+/// Ways of making a copy that stands jump on the spot. A player's own jump is one that nobody can order, and which order looks
+/// like it is only seen in the game: each way is tried once, and from then on the one that is nearest to its player is used.
+class JumpWays {
+public:
+    enum Way { Own, Still, Stride, Count };  // the order that the game gives itself; a stride told to stand; only the stride
+    static constexpr int kChances = 2;
+
+    Way Next(unsigned tried) const {
+        for (int w = 0; w < Count; ++w) if ((tried & 1u << w) == 0 && all_[w].took == 0 && all_[w].failed < kChances) return static_cast<Way>(w);
+        int best = -1;
+        for (int w = 0; w < Count; ++w)
+            if ((tried & 1u << w) == 0 && all_[w].took > 0 && (best < 0 || all_[w].off / all_[w].took < all_[best].off / all_[best].took)) best = w;
+        return best < 0 ? Stride : static_cast<Way>(best);
+    }
+    void Failed(Way w) { ++all_[w].failed; }
+    /// @param off how far the copy was from what its player did, aside and in height
+    void Took(Way w, double off) { ++all_[w].took; all_[w].off += off; }
+    static const char* Name(Way w) { return w == Own ? "own" : w == Still ? "still" : "stride"; }
+
+private:
+    struct Seen { int took = 0, failed = 0; double off = 0; };
+    Seen all_[Count];
+};
+
 class BodyActor {
 public:
     static constexpr uint64_t kSilenceMs = 5000, kStaggerMs = 1500;
     /// How long the game may take to begin a jump (with players it was 60 ms), what a body needs to be walking before one from rest,
     /// how long it is on the ground when it is over, and how long somebody who stays there is left to land.
     static constexpr uint64_t kNoJumpMs = 120, kWarmMs = 120, kLandedMs = 80, kRestMs = 700, kJumpMostMs = 4000, kJumpAskMs = 700;
-    static constexpr int kJumpTries = 3;
+    static constexpr int kJumpTries = 4;
     static constexpr double kRunsFrom = 2.5;  // m/s. A copy that went at 1.9 was told to jump and did nothing.
     static constexpr double kStays = 0.8;     // m/s. Slower than this somebody stays where they are.
     /// How much later than it is known the copy is told to jump: when its player stands, and at the most when they run and are
@@ -188,6 +212,8 @@ public:
         act_ = a;
         known_ = true;
     }
+    /// What the jumps of all the copies teach.
+    void Learn(JumpWays* ways) { ways_ = ways; }
     const PlayerAct& Act() const { return act_; }
     bool Heard(uint64_t now) const { return known_ && now - news_.At() <= kSilenceMs; }
     Move Doing() const { return doing_; }
@@ -269,9 +295,10 @@ private:
         Note(t);
     }
     void NoteJump(uint64_t now, const PeerView& p, bool took) {
-        char t[256];
-        std::snprintf(t, sizeof(t), "jump from %s took=%d tries=%d after=%llums lasted=%llums rise=%.2fm, its player %.2fm at %.1f m/s, the copy went at %.1f, at most %.2fm aside and %.2fm at the end, air=%d", stands_ ? "rest" : "a run", took ? 1 : 0, tries_ + 1,
-            static_cast<unsigned long long>(took ? tookMs_ : 0), static_cast<unsigned long long>(now - since_), peak_ - fromZ_, playerPeak_ - playerFrom_, p.Speed(), ownSpeed_, asideMost_, aside_, airMs_ != 0 ? 1 : 0);
+        if (onSpot_ && took && ways_ != nullptr) ways_->Took(way_, asideMost_ + std::fabs((peak_ - fromZ_) - (playerPeak_ - playerFrom_)));
+        char t[288];
+        std::snprintf(t, sizeof(t), "jump from %s way=%s took=%d tries=%d after=%llums lasted=%llums rise=%.2fm, its player %.2fm at %.1f m/s, the copy went at %.1f, at most %.2fm aside and %.2fm at the end, air=%d task=%d", stands_ ? "rest" : "a run", stands_ ? JumpWays::Name(way_) : "run", took ? 1 : 0, tries_ + 1,
+            static_cast<unsigned long long>(took ? tookMs_ : 0), static_cast<unsigned long long>(now - since_), peak_ - fromZ_, playerPeak_ - playerFrom_, p.Speed(), ownSpeed_, asideMost_, aside_, airMs_ != 0 ? 1 : 0, sawTask_ ? 1 : 0);
         Note(t);
     }
     void Note(const char* text) { if (notes_.size() < 20) notes_.push_back(text); }
@@ -336,7 +363,7 @@ private:
         }
     }
 
-    void Begin(Move m, uint64_t now) { doing_ = m; since_ = now; step_ = 0; stepMs_ = now; left_ = false; tries_ = 0; landMs_ = tookMs_ = airMs_ = leapMs_ = 0; aside_ = asideMost_ = 0; }
+    void Begin(Move m, uint64_t now) { doing_ = m; since_ = now; step_ = 0; stepMs_ = now; left_ = false; tries_ = 0; landMs_ = tookMs_ = airMs_ = leapMs_ = 0; aside_ = asideMost_ = 0; tried_ = 0; sawTask_ = onSpot_ = false; }
 
     /// @returns true when it is over
     bool Leap(uintptr_t base, uint64_t now, const PeerView& p, const abi::Vec3& at) {
@@ -348,26 +375,36 @@ private:
             // From rest the jump task does nothing: it needs a body that is already walking and a point in front. How the copy
             // goes decides, not how its player goes.
             stands_ = tries_ > 0 || ownSpeed_ < kRunsFrom;
-            if (stands_) { game::ForcePedMotionState(base, p.ped, kWalking, 0, false); step_ = 1; }
+            onSpot_ = stands_ && p.Speed() < kStays && ways_ != nullptr;
+            way_ = onSpot_ ? ways_->Next(tried_) : JumpWays::Stride;
+            if (stands_ && way_ == JumpWays::Own) { game::TaskJumpOwn(base, p.ped); step_ = 2; }
+            else if (stands_) { game::ForcePedMotionState(base, p.ped, kWalking, 0, false); step_ = 1; }
             else { game::TaskJump(base, p.ped); step_ = 2; }
             stepMs_ = now;
             return false;
         }
         if (step_ == 1) {
             // The first time it is told at once. If that was too early for the game, the next one gives it time to walk.
-            if (tries_ > 0 && now - stepMs_ < kWarmMs) return false;
+            if ((tried_ & 1u << JumpWays::Stride) != 0 && now - stepMs_ < kWarmMs) return false;
             const double speed = p.Speed(), ahead = (std::max)(0.05, speed < 1.2 ? 0.0 : speed * 0.5);
             const double wx = speed < 1.2 ? -std::sin(p.heading) : p.vx / speed, wy = speed < 1.2 ? std::cos(p.heading) : p.vy / speed;
             game::TaskJumpTo(base, p.ped, At(at.x + wx * ahead, at.y + wy * ahead, at.z), NativeHandle{});
+            if (way_ == JumpWays::Still) game::SetPedDesiredMoveBlendRatio(base, p.ped, 0.0f);
             step_ = 2;
             stepMs_ = now;
             return false;
         }
-        const bool air = game::IsEntityInAir(base, p.ped), leaps = air || game::IsPedJumping(base, p.ped);
+        // The task that jumps, and not the one around it that decides whether to jump or to climb: that one runs without any jump.
+        const bool task = stands_ && game::GetIsTaskActive(base, p.ped, kJumpTask);
+        sawTask_ = sawTask_ || task;
+        const bool own = stands_ && way_ == JumpWays::Own;
+        const bool air = game::IsEntityInAir(base, p.ped), leaps = air || task || (!own && game::IsPedJumping(base, p.ped));
         peak_ = (std::max)(peak_, static_cast<double>(at.z));
         if (step_ == 2) {
             if (leaps) { step_ = 3; tookMs_ = now - since_; leapMs_ = now; }
             else if (now - stepMs_ > kNoJumpMs) {
+                tried_ |= 1u << way_;
+                if (onSpot_) ways_->Failed(way_);
                 if (++tries_ < kJumpTries && (act_.move == Move::Jump || now - since_ < kJumpAskMs)) { step_ = 0; return false; }
                 --tries_;
                 NoteJump(now, p, false);
@@ -380,7 +417,7 @@ private:
         if (air && airMs_ == 0) airMs_ = now;
         // Putting a body somewhere ends its jump, so while it lasts it is only pushed. The game does not always say that a body
         // that jumps is in the air: whoever waits for that leaves the copy to jump as high and as far as it likes.
-        if (leaps) {
+        if (leaps && (!own || aside_ > 0.6)) {
             const abi::Vec3 v = abi::GetEntityVelocity(base, p.ped);
             // The jump of a copy that is told to is higher and longer than the one of its player, so the height is taken from
             // there. From where each one left the ground: the two are not at the same height while they stand.
@@ -392,7 +429,7 @@ private:
                 if (!above) up = (std::min)(v.z, up);
             }
             // The body walks, to be able to jump. Without this it would go forward.
-            const bool pushed = stands_ || aside_ > 0.6;
+            const bool pushed = (stands_ && !own) || aside_ > 0.6;
             const double k = (std::min)(10.0, (p.Speed() < kStays ? 2.0 : 3.0) / (std::max)(0.01, aside_));
             if (pushed || up != v.z) abi::SetEntityVelocity(base, p.ped, pushed ? static_cast<float>(p.vx + ex * k) : v.x, pushed ? static_cast<float>(p.vy + ey * k) : v.y, up);
         }
@@ -530,7 +567,7 @@ private:
         switch (was) {
             case Move::Jump:
                 // Whoever was made to walk for the jump goes on walking until somebody stops it.
-                if (stands_ && (step_ < 3 || p.Speed() < kStays)) { abi::ClearPedTasks(base, p.ped, false); game::ForcePedMotionState(base, p.ped, kIdle, 0, false); }
+                if (stands_ && way_ != JumpWays::Own && (step_ < 3 || p.Speed() < kStays)) { abi::ClearPedTasks(base, p.ped, false); game::ForcePedMotionState(base, p.ped, kIdle, 0, false); }
                 break;
             case Move::Climb:
             case Move::Ladder:
@@ -621,6 +658,7 @@ private:
         return false;
     }
 
+    static constexpr int32_t kJumpTask = 437;
     static constexpr uint32_t kWalking = 0xD827C3DBu, kIdle = 0x9072A713u, kDiving = 0x916E828Cu, kDivingStill = 0x4848CDEDu, kTreading = 0xD1BF11C7u;
     static constexpr int32_t kHead = 1;
 
@@ -631,6 +669,10 @@ private:
     uint64_t jumpMs_ = 0, roseMs_ = 0;  // when its jump was known, and when it was seen to leave the ground
     double jumpX_ = 0, jumpY_ = 0, jumpLow_ = 1e9;
     bool jumpFrom_ = false;
+    JumpWays* ways_ = nullptr;
+    JumpWays::Way way_ = JumpWays::Stride;
+    unsigned tried_ = 0;             // ways that did nothing in this jump
+    bool onSpot_ = false, sawTask_ = false;
     bool known_ = false, crouched_ = false, stands_ = false, left_ = false, looks_ = false;
     NativeHandle body_{}, horn_{};
     Move doing_ = Move::Normal;

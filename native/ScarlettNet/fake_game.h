@@ -108,6 +108,8 @@ public:
     bool handsStay = false;      // a hand cannot be emptied by asking for no weapon
     int slowDraws = 0;           // weapons that were taken out in sight of everybody
     double warm = 0;             // seconds that it has to be walking before a jump from rest
+    bool ownJump = false;        // whether the order that the game gives itself makes a copy jump
+    bool stillSpoils = true;     // whether being told to stand ends the jump that was just ordered
     bool gunsDoNotHit = false;   // whoever has a gun in the hand does not give a blow
     bool setsMissing = false;    // like in the game: the blow of a copy is not seen until it is lent the animations
     float roomFrom = 1e9f;       // to the right of it everything is inside a building
@@ -188,6 +190,7 @@ public:
         if (n == "IsPedJumping") { ret[0] = e->leapAt != 0 || (e->on == 0 && e->z > 0.05f) ? 1 : 0; return; }
         if (n == "IsEntityInAir") { ret[0] = e->on == 0 && e->z > 0.05f && !e->leaping ? 1 : 0; return; }
         if (n == "GetEntityProofs") { ret[0] = static_cast<uint64_t>(e->proofs); return; }
+        if (n == "GetIsTaskActive" && c[2] == 437) { ret[0] = e->leapAt != 0 || e->leaping ? 1 : 0; return; }
         if (n == "GetIsTaskActive" && c[2] == 0x152) { ret[0] = now < e->gunUntil ? 1 : 0; return; }
         if (n == "HasObjectBeenBroken") { ret[0] = e->broken ? 1 : 0; return; }
         if (n == "GetVehicleDoorAngle") { ret[0] = Bits(e->door[c[2] % 6]); return; }
@@ -244,6 +247,8 @@ public:
         else if (n == "ForcePedMotionState") { e->strides = c[2] == 0xD827C3DBu; e->warmFrom = e->strides ? now : -1; }
         else if (n == "TaskJump") { if (std::hypot(e->vx, e->vy) >= 2.5f) { e->leapAt = now + knees; e->leapSpeed = spring; } }  // seen in the game: below a run nothing happens
         else if (n == "HidePedWeapons") { if (c[3] != 0) e->weapon = 0; }
+        else if (n == "TaskJumpOwn") { if (ownJump) { e->leapAt = now + knees; e->leapSpeed = 1.85f; e->strides = false; } }
+        else if (n == "SetPedDesiredMoveBlendRatio") { if (Num(c[2]) <= 0) { e->strides = false; if (stillSpoils) e->leapAt = 0; } }
         else if (n == "TaskJumpTo") { if (e->warmFrom >= 0 && now - e->warmFrom >= warm) { e->leapAt = now + knees; e->leapSpeed = strideSpring; } }
         else if (n == "TaskVehicleDriveWander") { if (Ent* v = Get(c[2])) if (!deafDrivers) v->cruise = Num(c[4]); }
         else if (n == "TaskWanderStandard") { e->walkSpeed = 1.4f; e->walkX = e->x - std::sin(e->yaw) * 900; e->walkY = e->y + std::cos(e->yaw) * 900; }
