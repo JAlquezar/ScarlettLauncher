@@ -1569,6 +1569,8 @@ public sealed class LauncherCoreTests
             File.WriteAllText(oldSession, "{\"ts\":0}\n");
             File.SetLastWriteTimeUtc(oldSession, DateTime.UtcNow.AddDays(-21));
             File.WriteAllText(Path.Combine(logsDir, "scarlett_sync_trace-20261222-100007.jsonl"), "{\"ts\":7}\n");
+            File.WriteAllText(Path.Combine(modsDir, "scarlett_world.jsonl"), "{\"t\":9}\n");
+            for (int i = 1; i <= 4; i++) File.WriteAllText(Path.Combine(logsDir, $"scarlett_world-20261222-10000{i}.jsonl"), $"{{\"t\":{i}}}\n");
             File.WriteAllText(Path.Combine(logsDir, "scarlett_identity.key"), "SUPER-SECRET-PRIVATE-ED25519-KEY");
             File.WriteAllText(Path.Combine(modsDir, "scarlett_identity.key"), "SUPER-SECRET-PRIVATE-ED25519-KEY");
             File.WriteAllText(Path.Combine(modsDir, "scarlett_session.json"),
@@ -1598,8 +1600,10 @@ public sealed class LauncherCoreTests
             // The five newest previous sessions, without secrets and without those of other weeks.
             Assert.Equal(["mods/logs/scarlett_net-20261222-100003.log", "mods/logs/scarlett_net-20261222-100004.log",
                 "mods/logs/scarlett_net-20261222-100005.log", "mods/logs/scarlett_net-20261222-100006.log",
-                "mods/logs/scarlett_net-20261222-100007.log", "mods/logs/scarlett_sync_trace-20261222-100007.jsonl"],
+                "mods/logs/scarlett_net-20261222-100007.log", "mods/logs/scarlett_sync_trace-20261222-100007.jsonl",
+                "mods/logs/scarlett_world-20261222-100002.jsonl", "mods/logs/scarlett_world-20261222-100003.jsonl", "mods/logs/scarlett_world-20261222-100004.jsonl"],
                 names.Where(n => n.StartsWith("mods/logs/", StringComparison.Ordinal)).Order(StringComparer.Ordinal));
+            using (var world = new StreamReader(zip.GetEntry("mods/scarlett_world.jsonl")!.Open())) Assert.Equal("{\"t\":9}\n", world.ReadToEnd());
             using var archivedReader = new StreamReader(zip.GetEntry("mods/logs/scarlett_net-20261222-100007.log")!.Open());
             Assert.DoesNotContain("SECRET-ARCHIVED-TOKEN-ABC", archivedReader.ReadToEnd());
 

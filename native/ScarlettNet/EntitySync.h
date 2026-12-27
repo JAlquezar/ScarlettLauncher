@@ -469,7 +469,7 @@ private:
             return L::Number(at.x, 1) + "," + L::Number(at.y, 1) + "," + L::Number(at.z, 1) + "]";
         };
         std::string cars, npcs, own;
-        int waiting = 0;
+        int waiting = 0, empty = 0;
         for (const auto& kv : rules_.Copies()) {
             const Registry::Copy& c = kv.second;
             const auto b = bodies_.find(kv.first);
@@ -477,6 +477,7 @@ private:
             abi::Vec3 at{F(c.pose.x), F(c.pose.y), F(c.pose.z), 0.0f};
             if (here) at = abi::GetEntityCoords(f.base, b->second.handle, true);
             waiting += here ? 0 : 1;
+            empty += here && c.kind == Kind::Vehicle && c.origin == Origin::Ambient && c.pose.Speed() > 3.0 && !abi::GetPedInVehicleSeat(f.base, b->second.handle, -1).IsValid() ? 1 : 0;
             if (std::hypot(at.x - f.pos.x, at.y - f.pos.y) > 400.0f) continue;
             std::string& to = c.kind == Kind::Vehicle ? cars : npcs;
             to += (to.empty() ? "[" : ",[") + std::to_string(kv.first & 0xFFFFFu) + (rules_.Mine(c) ? ",1," : here ? ",0," : ",2,") + place(at);
@@ -489,7 +490,7 @@ private:
         Journal::Line l = scarlett::trace::WorldLog::Event("me", "view");
         journal_.Place(l, f.pos.x, f.pos.y, f.pos.z);
         if (f.vehicle.IsValid()) l.Hex("car", IdOf(f.vehicle)).Int("seat", f.nativeSeat);
-        l.Int("fps", frames_).Int("cell", rules_.OwnsCellAt(f.pos.x, f.pos.y) ? 1 : 0).Int("company", rules_.ShareAmbient() ? 1 : 0).Int("waiting", waiting);
+        l.Int("fps", frames_).Int("cell", rules_.OwnsCellAt(f.pos.x, f.pos.y) ? 1 : 0).Int("company", rules_.ShareAmbient() ? 1 : 0).Int("waiting", waiting).Int("empty", empty);
         l.Raw("cars", "[" + cars + "]").Raw("npcs", "[" + npcs + "]").Raw("own", "[" + own + "]");
         journal_.Write(l);
         frames_ = 0;
@@ -1555,13 +1556,14 @@ private:
             ++(kv.second.kind == Kind::Vehicle ? vehicles : peds);
         }
         std::set<Key> stillThere;
-        int asks = kAsksPerScan;
+        // Those inside have their own: on a highway the cars used up all of it, and most of them went without a driver for the others.
+        int asks = kAsksPerScan, seated = kAsksPerScan;
         for (const Seen_& s : around) {
             if (s.h == f.vehicle || skip.count(KeyOf(s.h)) != 0) continue;
             const uint32_t id = IdOf(s.h);
             if (id != 0) {
                 const Registry::Copy* c = rules_.Find(id);
-                if (c != nullptr && rules_.Mine(*c) && c->origin == Origin::Ambient) asks -= RegisterOccupants(f, s.h, skip, peds, asks);
+                if (c != nullptr && rules_.Mine(*c) && c->origin == Origin::Ambient) seated -= RegisterOccupants(f, s.h, skip, peds, seated);
                 continue;
             }
             const abi::Vec3 at = abi::GetEntityCoords(f.base, s.h, true);

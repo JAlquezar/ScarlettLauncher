@@ -826,6 +826,33 @@ static void TestTrafficAtSpeed() {
     const double fast = again(kFast), slow = again(3);
     std::printf("     refused, asked again after %.2f s at 200 km/h and %.2f s at 10 km/h\n", fast, slow);
     Check(fast < 1.3 && slow > 2.9, "at speed: what had no room and comes this way is asked for again at once");
+
+    // A car is not much without somebody at the wheel. With a lot of traffic at once both are asked for at the same pace.
+    auto full = std::make_unique<Game>();
+    full->Rules(3);
+    detail::Writer mineToo;
+    const uint8_t cells[] = {3, 1, 0xA0, 0x00, 1, 0, 0, 0, 2, 0, 0, 0, 0, 1, 0, 0, 0};
+    for (const uint8_t b : cells) mineToo.U8(b);
+    full->Tell(Msg::Rules, mineToo);
+    for (int i = 0; i < 36; ++i) {
+        const float at = 6.0f + 4.0f * static_cast<float>(i);
+        full->world.Sit(full->world.Add(false, abi::kFakePeds[0], at, 20, 0), full->world.Add(true, kCar, at, 20, 0), -1);
+    }
+    int cars = 0, drivers = 0;
+    double all = 0;
+    for (uint32_t given = 0; all < 6 && drivers < 36; all += 0.016) {
+        full->Step(0.016);
+        for (const auto& out : full->sync.TakeOutgoing()) {
+            if (out.tag != static_cast<uint8_t>(Msg::SpawnReq) || out.payload.size() < 6) continue;
+            ++(out.payload[4] == static_cast<uint8_t>(Kind::Vehicle) ? cars : drivers);
+            detail::Writer w;
+            for (int i = 0; i < 4; ++i) w.U8(out.payload[static_cast<size_t>(i)]);
+            w.U32(kId + 100 + given++); w.U32(1); w.U8(static_cast<uint8_t>(Permit::Granted)); w.U8(1); w.U8(2); w.U8(0);
+            full->Tell(Msg::SpawnPermit, w);
+        }
+    }
+    std::printf("     %d cars and %d drivers in %.2f s\n", cars, drivers, all);
+    Check(cars == 36 && drivers == 36 && all < 1.7, "a street full of cars: each one with its driver, soon");
 }
 
 /// Of the traffic that somebody else sees, what goes fast is told twice as often.

@@ -18,6 +18,7 @@ public static class DiagnosticLogExporter
 {
     private const int MaxTailBytes = 6 * 1024 * 1024;
     private const int MaxArchivedSessions = 5;
+    private const int MaxWorldSessions = 3;
 
     private static readonly JsonSerializerOptions PrettyJson = new()
     {
@@ -115,6 +116,7 @@ public static class DiagnosticLogExporter
                 count += TryAddRecentSharedText(zip, Path.Combine(modsDir, "scarlett_sync_trace.prev.jsonl"), "mods/scarlett_sync_trace.prev.jsonl", TimeSpan.FromHours(48));
                 count += TryAddRecentSharedText(zip, Path.Combine(modsDir, "scarlett_sync_trace.jsonl.1"), "mods/scarlett_sync_trace.jsonl.1", TimeSpan.FromHours(48));
                 count += AddArchivedSessions(zip, Path.Combine(modsDir, "logs"));
+                count += AddWorldLogs(zip, modsDir);
                 count += TryAddSharedText(zip, Path.Combine(modsDir, "scarlett_events.jsonl"), "mods/scarlett_events.jsonl");
                 count += TryAddSharedText(zip, Path.Combine(modsDir, "scarlett_known_servers.json"), "mods/scarlett_known_servers.json");
                 count += TryAddSharedText(zip, Path.Combine(modsDir, "scarlett-signatures.json"), "mods/scarlett-signatures.json");
@@ -182,6 +184,35 @@ public static class DiagnosticLogExporter
             foreach (string path in Directory.EnumerateFiles(logsDir, pattern)
                          .OrderByDescending(Path.GetFileName, StringComparer.Ordinal).Take(MaxArchivedSessions))
                 count += TryAddRecentSharedText(zip, path, "mods/logs/" + Path.GetFileName(path), TimeSpan.FromHours(48));
+        }
+        return count;
+    }
+
+    /// <summary>
+    /// What appeared, moved and disappeared in the game: the one of this session and those of the last days. The plugin limits their
+    /// size and there is nothing secret in them, so they go whole: they are read against those of the server and of the other games.
+    /// </summary>
+    private static int AddWorldLogs(ZipArchive zip, string modsDir)
+    {
+        int count = 0;
+        var logs = new DirectoryInfo(Path.Combine(modsDir, "logs"));
+        IEnumerable<FileInfo> before = !logs.Exists ? [] : logs.EnumerateFiles("scarlett_world-*.jsonl")
+            .Where(f => DateTime.UtcNow - f.LastWriteTimeUtc < TimeSpan.FromHours(48))
+            .OrderByDescending(f => f.Name, StringComparer.Ordinal).Take(MaxWorldSessions);
+        foreach (FileInfo file in before.Prepend(new FileInfo(Path.Combine(modsDir, "scarlett_world.jsonl"))).Where(f => f.Exists).ToList())
+        {
+            try
+            {
+                using var from = new FileStream(file.FullName, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                string name = file.DirectoryName == logs.FullName ? "mods/logs/" : "mods/";
+                using Stream to = zip.CreateEntry(name + file.Name, CompressionLevel.Optimal).Open();
+                from.CopyTo(to);
+                count++;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                // The rest of the files are worth sending without this one.
+            }
         }
         return count;
     }
