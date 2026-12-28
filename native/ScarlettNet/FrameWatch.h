@@ -29,7 +29,8 @@ public:
     double Told() const { return told_; }
 
     /// Once per frame of the game.
-    void Frame(double nowMs) {
+    /// @param call the function of the game that took the longest, when one took long.
+    void Frame(double nowMs, const std::string& call = {}, double callMs = 0) {
         const double gap = lastMs_ == 0 ? 0 : nowMs - lastMs_;
         lastMs_ = nowMs;
         if (saidMs_ == 0) saidMs_ = nowMs;
@@ -42,9 +43,10 @@ public:
             const bool say = gap >= kPauseMs || ours_ >= kOursMs;
             if (say && (lineMs_ == 0 || nowMs - lineMs_ >= kBetweenLinesMs)) {
                 lineMs_ = nowMs;
-                char t[200];
+                char t[200], c[120] = "";
                 std::snprintf(t, sizeof(t), "[frame] %.0f ms between two frames, ours %.1f ms%s%s", gap, ours_, ours_ > 0 ? ": " : "", ours_ > 0 ? Parts().c_str() : "");
-                lines_.push_back(t);
+                if (!call.empty()) std::snprintf(c, sizeof(c), "; slowest call %s %.1f ms", call.c_str(), callMs);
+                lines_.push_back(std::string(t) + c);
             }
         }
         ours_ = 0;

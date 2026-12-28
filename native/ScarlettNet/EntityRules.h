@@ -658,6 +658,31 @@ inline LocalUse DecideLocal(bool shareAmbient, const LocalSeen& s, double regist
     return s.meters <= removeMeters ? LocalUse::Remove : LocalUse::Leave;
 }
 
+/// The game makes more than can be shared: on a highway it wanted 250 cars and there was room for 90. What did not fit was seen by
+/// one player only, and cost its frames. So the game is asked for fewer while something is waiting for room, and for all of them again
+/// when nothing is.
+class Crowd {
+public:
+    static constexpr double kLeast = 0.35, kDown = 0.06, kUp = 0.03;
+    static constexpr int kMany = 4;
+    static constexpr uint64_t kEveryMs = 1000;
+
+    /// @param waiting how many of this game are near and have no room in the server.
+    void Step(int waiting, uint64_t nowMs) {
+        if (nowMs < nextMs_) return;
+        nextMs_ = nowMs + kEveryMs;
+        if (waiting >= kMany) share_ = (std::max)(kLeast, share_ - kDown);
+        else if (waiting == 0) share_ = (std::min)(1.0, share_ + kUp);
+    }
+    void Forget() { share_ = 1.0; }
+    /// Of what the game would make by itself.
+    double Share() const { return share_; }
+
+private:
+    double share_ = 1.0;
+    uint64_t nextMs_ = 0;
+};
+
 /// A player can be revived only while the game still runs scripts for the dead player.
 class ReviveWindow {
 public:

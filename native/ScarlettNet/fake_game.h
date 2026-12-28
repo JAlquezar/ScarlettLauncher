@@ -581,6 +581,11 @@ inline void TaskForceShootAtCoord(uintptr_t b, NativeHandle h, const Vec3& at, i
     W(b).Shot(h.lo, at.x, at.y);
 }
 inline bool IsVehicleWindowIntact(uintptr_t b, NativeHandle h, int32_t w) { const Ent* e = E(b, h); return e && (e->windows >> w & 1) == 0; }
+inline bool IsVehicleDoorBroken(uintptr_t b, NativeHandle h, int32_t d) { const Ent* e = E(b, h); return e != nullptr && (e->doors >> d & 1) != 0; }
+/// Like in the game: with a piece, it breaks the whole car in parts.
+inline void SetVehicleDoorBroken(uintptr_t b, NativeHandle h, int32_t d, bool deleteDoor = false) {
+    if (Ent* e = E(b, h)) { e->doors = static_cast<uint8_t>(e->doors | 1u << d); W(b).Note(deleteDoor ? "DoorGone" : "DoorInPieces", h.lo); }
+}
 inline void SetVehicleDoorOpen(uintptr_t b, NativeHandle h, int32_t d, bool = false, bool = false) { if (Ent* e = E(b, h)) { e->door[d % 6] = 1; W(b).Note("DoorOpen", h.lo); } }
 inline void SetVehicleIndicatorLights(uintptr_t b, NativeHandle h, bool left, bool on) {
     const uint32_t mark = left ? 0xE91D4563u : 0xF9C8D7FCu;

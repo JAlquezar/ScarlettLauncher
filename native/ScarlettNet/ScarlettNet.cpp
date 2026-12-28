@@ -594,6 +594,13 @@ double PreciseMs() {
     QueryPerformanceCounter(&t);
     return static_cast<double>(t.QuadPart) / perMs;
 }
+/// What a function of the game is called, if it is one of those that the scripts have.
+std::string NameOfCall(uintptr_t rva) {
+    for (const auto& n : scarlett::script::kNatives) if (n.rva == rva) return n.name;
+    char t[24];
+    std::snprintf(t, sizeof(t), "0x%08llX", static_cast<unsigned long long>(rva));
+    return t;
+}
 struct PartOfFrame {
     const char* name;
     double since = PreciseMs();
@@ -1817,7 +1824,8 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
         }
         g_backend.Invoker().DrainTick(base);
         if (g_scriptGame.NewFrame(base, now)) {
-            g_frames.Frame(PreciseMs());
+            const scarlett::calls::SlowCall slow = scarlett::calls::TakeSlowest();
+            g_frames.Frame(PreciseMs(), slow.rva == 0 ? std::string() : NameOfCall(slow.rva), slow.ms);
             { PartOfFrame part("full sync"); StepFullSync(base, now); }
             { PartOfFrame part("scripts"); g_scripts.Step(now); }
             ApplyHudParts();
@@ -1856,8 +1864,8 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
             (g_entitySync.HandlesTraffic() ? g_entitySync.SuppressVehicles() : hostSuppress);
         const bool ambSuppress = studioSuppress ||
             (g_entitySync.HandlesPeds() ? g_entitySync.SuppressPeds() : hostSuppress);
-        const float tDens = vehSuppress ? 0.0f : g_targetTrafficDensity.load();
-        const float pDens = ambSuppress ? 0.0f : g_targetPedDensity.load();
+        const float tDens = vehSuppress ? 0.0f : g_targetTrafficDensity.load() * g_entitySync.ShareOfCars();
+        const float pDens = ambSuppress ? 0.0f : g_targetPedDensity.load() * g_entitySync.ShareOfPeds();
         if (tDens < 0.999f || tDens > 1.001f) {
             scarlett::abi::SetVehicleDensityMultiplierThisFrame(base, tDens);
             scarlett::abi::SetRandomVehicleDensityMultiplierThisFrame(base, tDens);
@@ -4439,12 +4447,14 @@ DWORD WINAPI WorkerThread(LPVOID) {
         {
             DWORD exc = 0;
             uintptr_t excRva = 0;
+            for (const scarlett::calls::Fault& f : scarlett::calls::TakeFaults()) LogLine(modDir, scarlett::calls::Told(f, NameOfCall(f.call.rva)));
             if (g_backend.ConsumeTickException(exc, excRva)) {
                 char excBuf[128];
                 std::snprintf(excBuf, sizeof(excBuf),
                     "TickHook SEH caught exception: 0x%08lX at rva=0x%llX (bridge disarmed)",
                     exc, static_cast<unsigned long long>(excRva));
                 LogLine(modDir, excBuf);
+                if (const uintptr_t call = g_backend.FailedCall()) LogLine(modDir, "[fault] it was inside " + NameOfCall(call));
             }
         }
         if (g_sawFirstTick.load() && !g_loggedFirstTick.exchange(true)) {

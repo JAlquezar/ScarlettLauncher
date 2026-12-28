@@ -6,6 +6,7 @@
 #include "NativeInvoker.h"
 #include "CarHealth.h"
 #include "StoryPurge.h"
+#include "VehicleParts.h"
 
 #include <algorithm>
 #include <cmath>
@@ -73,6 +74,8 @@ public:
         return tickHook_.ConsumeException(outCode, outRva);
     }
 
+    uintptr_t FailedCall() const { return tickHook_.FailedCall(); }
+
     INativeInvoker& Invoker() override { return invoker_; }
 
     bool SampleVehicleVisualDamage(
@@ -93,21 +96,8 @@ public:
         }
         outState.tyreMask = tyres;
 
-        uint8_t doors = 0;
-        for (int32_t d = 0; d < 6; ++d) {
-            if (abi::IsVehicleDoorDamaged(gameBase_, veh, d)) {
-                doors |= static_cast<uint8_t>(1u << d);
-            }
-        }
-        outState.doorMask = doors;
-
-        uint8_t windows = 0;
-        for (int32_t wi = 0; wi < 6; ++wi) {
-            if (!abi::IsVehicleWindowIntact(gameBase_, veh, wi)) {
-                windows |= static_cast<uint8_t>(1u << wi);
-            }
-        }
-        outState.winMask = windows;
+        outState.doorMask = parts::LostDoors(gameBase_, veh);
+        outState.winMask = parts::MissingGlass(gameBase_, veh);
 
         // Quantize Build 1.0.2.1 vehicle deformation & part-group damage into the 8 compact SNET2 zones.
         auto quantize = [](float v, float scale) -> uint8_t {
@@ -164,21 +154,11 @@ public:
             applied.tyreMask = target.tyreMask;
         }
         if (applied.doorMask != target.doorMask) {
-            for (int32_t d = 0; d < 6; ++d) {
-                uint8_t bit = static_cast<uint8_t>(1u << d);
-                if ((target.doorMask & bit) != 0 && (applied.doorMask & bit) == 0) {
-                    abi::SetVehicleDoorBroken(gameBase_, veh, d, false);
-                }
-            }
+            parts::LoseDoors(gameBase_, veh, target.doorMask, applied.doorMask);
             applied.doorMask = target.doorMask;
         }
         if (applied.winMask != target.winMask) {
-            for (int32_t wi = 0; wi < 6; ++wi) {
-                uint8_t bit = static_cast<uint8_t>(1u << wi);
-                if ((target.winMask & bit) != 0 && (applied.winMask & bit) == 0) {
-                    abi::SmashVehicleWindow(gameBase_, veh, wi);
-                }
-            }
+            parts::BreakGlass(gameBase_, veh, target.winMask, applied.winMask);
             applied.winMask = target.winMask;
         }
         for (int i = 0; i < 8; ++i) applied.deformZones[i] = target.deformZones[i];

@@ -1,0 +1,184 @@
+// SPDX-License-Identifier: Apache-2.0
+// Development tool: the real GameAbi.h over an invented executable, with functions that take the lock of the game and fail half way.
+// Build and run: selfcheck.ps1. It never becomes part of the plugin.
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <winsock2.h>
+#include <windows.h>
+
+#include "FrameWatch.h"
+#include "GameAbi.h"
+#include "VehicleParts.h"
+
+#include <cstdio>
+#include <thread>
+
+using namespace scarlett;
+
+static int g_failed = 0;
+static void Check(bool ok, const std::string& what) { std::printf("%s %s\n", ok ? "OK  " : "FAIL", what.c_str()); if (!ok) ++g_failed; }
+
+// ---------------------------------------------------------------- the executable
+
+/// Like the one of the game: whoever has it may take it again, and its count is at +0x10.
+struct Gate { std::atomic<uint32_t> owner{0}; uint32_t pad[3]{}; int32_t count = 0; };
+static_assert(sizeof(std::atomic<uint32_t>) == 4, "the count goes at +0x10");
+
+static uint8_t* g_image = nullptr;
+static uintptr_t Base() { return reinterpret_cast<uintptr_t>(g_image); }
+static Gate& TheGate() { return *reinterpret_cast<Gate*>(Base() + abi::kRvaScriptEntityMutex); }
+static void __fastcall Enter(void* p) {
+    Gate& g = *static_cast<Gate*>(p);
+    const uint32_t me = GetCurrentThreadId();
+    if (g.owner.load() == me) { ++g.count; return; }
+    uint32_t nobody = 0;
+    while (!g.owner.compare_exchange_weak(nobody, me)) { nobody = 0; SwitchToThread(); }
+    g.count = 1;
+}
+static void __fastcall Leave(void* p) { Gate& g = *static_cast<Gate*>(p); if (--g.count == 0) g.owner.store(0); }
+
+static int g_ran = 0;
+static bool g_breaks = false;
+static uint64_t g_lost = 0, g_gone = 0, g_pieces = 0;   // doors of the car, those that went away, and those that left a piece
+
+static void Break() { *reinterpret_cast<volatile int*>(uintptr_t(~0ull)) = 1; }
+static void __fastcall Order(abi::RageNativeCallCtx*) { Enter(&TheGate()); ++g_ran; if (g_breaks) { Enter(&TheGate()); Break(); } Leave(&TheGate()); }
+static void __fastcall Question(abi::RageNativeCallCtx* c) { Enter(&TheGate()); ++g_ran; if (g_breaks) Break(); c->ret[0] = 7; Leave(&TheGate()); }
+static void __fastcall Slow(abi::RageNativeCallCtx*) { Sleep(30); }
+static void __fastcall Yes(abi::RageNativeCallCtx* c) { c->ret[0] = 1; }
+static void __fastcall Broken(abi::RageNativeCallCtx* c) { c->ret[0] = g_lost >> c->args[2] & 1; }
+static void __fastcall Lose(abi::RageNativeCallCtx* c) { const uint64_t bit = 1ull << c->args[2]; g_lost |= bit; (c->args[3] ? g_gone : g_pieces) |= bit; }
+
+static uintptr_t __fastcall Car(const abi::NativeHandle*) { static uint8_t car[0x100]{}; return reinterpret_cast<uintptr_t>(car); }
+static uintptr_t __fastcall Controls(uint32_t) { return 1; }
+
+static uint8_t* Page(uintptr_t rva) {
+    uint8_t* at = g_image + rva;
+    VirtualAlloc(reinterpret_cast<void*>(reinterpret_cast<uintptr_t>(at) & ~uintptr_t(0xFFF)), 0x1000 + (rva & 0xFFF ? 0x1000 : 0), MEM_COMMIT, PAGE_EXECUTE_READWRITE);
+    return at;
+}
+template <class F> static void Put(uintptr_t rva, F* fn) {
+    uint8_t* at = Page(rva);
+    const uint8_t jump[6] = {0xFF, 0x25, 0, 0, 0, 0};
+    std::memcpy(at, jump, sizeof(jump));
+    std::memcpy(at + 6, &fn, 8);
+}
+
+constexpr uintptr_t kOrder = 0x1000100, kQuestion = 0x1000200, kSlow = 0x1000300, kOther = 0x1000400;
+
+static uint64_t Ask(uintptr_t rva) { uint64_t args[2] = {1, 2}, ret[4]{}; abi::InvokeNative(Base(), rva, args, 2, ret); return ret[0]; }
+static void Tell(uintptr_t rva) { uint64_t args[2] = {0x11, 0x22}; abi::InvokeNative(Base(), rva, args, 2, nullptr); }
+/// Whether the next script of the game would go on.
+static bool Free() {
+    std::atomic<bool> in{false};
+    std::thread t([&] { Enter(&TheGate()); in = true; Leave(&TheGate()); });
+    for (int i = 0; i < 100 && !in; ++i) Sleep(5);
+    const bool free = in;
+    while (!in && TheGate().owner.load() == GetCurrentThreadId()) Leave(&TheGate());
+    t.join();
+    return free;
+}
+
+// ---------------------------------------------------------------- the checks
+
+static void Fails() {
+    Check(Ask(kQuestion) == 7 && g_ran == 1 && Free(), "a function that goes well answers");
+    g_breaks = true;
+    Tell(kOrder);
+    Check(!Free(), "without knowing the lock, one that fails leaves the next script waiting: the crash of the sixth game");
+    std::vector<calls::Fault> f = calls::TakeFaults();
+    Check(f.size() == 1 && f[0].given == -1 && f[0].call.rva == kOrder && f[0].call.args[1] == 0x22 && f[0].code == EXCEPTION_ACCESS_VIOLATION, "but it is written down which one, and with what");
+
+    calls::UseLock(Base(), Enter, Leave, &TheGate());
+    calls::Begin();
+    Check(Ask(kQuestion) == 0 && Free(), "one that fails with the lock in hand gives it back, and answers zero");
+    f = calls::TakeFaults();
+    Check(f.size() == 1 && f[0].given == 1 && !f[0].blocked, "once");
+    const std::string line = calls::Told(f[0], "GetSomething");
+    Check(line.find("[fault] GetSomething 0x01000200 failed inside the game: 0xC0000005") == 0 && line.find("the lock of the game was given back") != std::string::npos, "and the log says it");
+
+    const int before = g_ran;
+    Tell(kOrder);
+    f = calls::TakeFaults();
+    Check(Free() && f.size() == 1 && f[0].given == 2 && f[0].blocked, "an order that fails for the second time had it twice, and it is not given again");
+    Tell(kOrder);
+    Check(g_ran == before + 1 && calls::TakeFaults().empty(), "and it is not");
+    Ask(kQuestion); Ask(kQuestion);
+    Check(g_ran == before + 3 && Free(), "a question is still asked");
+    calls::TakeFaults();
+
+    // What the game had before is not ours to give back.
+    Enter(&TheGate());
+    calls::Begin();
+    Ask(kQuestion);
+    Check(TheGate().owner.load() == GetCurrentThreadId() && TheGate().count == 1, "what this thread had before stays");
+    Leave(&TheGate());
+    calls::Begin();
+    g_breaks = false;
+    Check(Ask(kQuestion) == 7 && Free() && calls::Running().rva == 0, "and everything goes on");
+    calls::TakeFaults();
+}
+
+static void Times() {
+    calls::TakeSlowest();
+    Sleep(60);
+    calls::TakeSlowest();
+    Ask(kQuestion);
+    Check(calls::TakeSlowest().rva == 0, "a quick frame has no slow function");
+    Ask(kQuestion); Tell(kSlow); Ask(kQuestion);
+    const calls::SlowCall s = calls::TakeSlowest();
+    Check(s.rva == kSlow && s.ms > 20 && s.ms < 200, "the one that took long is known, and how long");
+    trace::FrameWatch w;
+    w.Frame(1000);
+    w.Spent("copies", 31);
+    w.Frame(1031, "SetSomething", s.ms);
+    const std::vector<std::string> said = w.TakeLines();
+    Check(said.size() == 1 && said[0].find("copies 31.0; slowest call SetSomething ") != std::string::npos, "and the line of the stutter names it");
+
+    LARGE_INTEGER a, b, per;
+    QueryPerformanceFrequency(&per);
+    QueryPerformanceCounter(&a);
+    for (int i = 0; i < 1000000; ++i) Ask(kOther);
+    QueryPerformanceCounter(&b);
+    const double ns = double(b.QuadPart - a.QuadPart) * 1e9 / double(per.QuadPart) / 1e6;
+    std::printf("     each call costs %.0f ns with all this\n", ns);
+    Check(ns < 300, "and it costs next to nothing");
+}
+
+static void Doors() {
+    const abi::NativeHandle car{5, 6};
+    g_lost = 0;
+    Check(parts::LostDoors(Base(), car) == 0, "a car with its doors open has not lost any");
+    parts::LoseDoors(Base(), car, 0x05, 0);
+    Check(g_gone == 5 && g_pieces == 0, "the doors of a copy go away without a piece");
+    g_gone = 0;
+    parts::LoseDoors(Base(), car, 0x07, 0);
+    Check(g_gone == 2, "one that is already off is not taken off again");
+    Check(parts::LostDoors(Base(), car) == 7, "and it is known which ones");
+}
+
+static void TooMany() {
+    g_breaks = true;
+    for (uint32_t i = calls::FaultCount(); i < calls::kMostFaults; ++i) Ask(kQuestion);
+    bool out = false;
+    [&] { __try { Ask(kQuestion); } __except (EXCEPTION_EXECUTE_HANDLER) { out = true; } }();
+    Check(out && calls::Running().rva == kQuestion, "after too many the plugin stops, and it is known where it was");
+    calls::GiveBack();
+    Check(Free(), "without keeping the lock either");
+}
+
+int main() {
+    g_image = static_cast<uint8_t*>(VirtualAlloc(nullptr, 0xB000000, MEM_RESERVE, PAGE_NOACCESS));
+    Page(abi::kRvaScriptEntityMutex);
+    new (&TheGate()) Gate();
+    Put(kOrder, Order); Put(kQuestion, Question); Put(kSlow, Slow); Put(kOther, Yes);
+    Put(abi::kNatIsVehicleDoorBroken, Broken); Put(abi::kNatSetVehicleDoorBroken, Lose);
+    Put(abi::kRvaVehicleResolve, Car); Put(abi::kRvaVehicleControls, Controls);
+    Fails();
+    Times();
+    Doors();
+    TooMany();
+    std::printf(g_failed == 0 ? "ALL OK\n" : "%d FAILED\n", g_failed);
+    return g_failed;
+}

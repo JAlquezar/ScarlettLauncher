@@ -62,18 +62,14 @@ inline bool InvokeNativeAddressPod(
         localArgs[i] = args ? args[i] : 0ULL;
     }
     abi::RageNativeCallCtx ctx{localArgs, localRet, argCount, 0};
-    __try {
-        auto fn = reinterpret_cast<abi::NativeHandlerFn>(fnAddr);
-        fn(&ctx);
-        if (outRet) {
-            outRet[0] = localRet[0];
-            outRet[1] = localRet[1];
-            outRet[2] = localRet[2];
-        }
-        return true;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return false;
+    const uintptr_t base = calls::Base();
+    if (!calls::Run(fnAddr >= base ? fnAddr - base : fnAddr, reinterpret_cast<void(__fastcall*)(void*)>(fnAddr), &ctx, localArgs, argCount, false)) return false;
+    if (outRet) {
+        outRet[0] = localRet[0];
+        outRet[1] = localRet[1];
+        outRet[2] = localRet[2];
     }
+    return true;
 }
 
 }  // namespace detail
@@ -362,6 +358,7 @@ private:
         };
         add(0x4005B1EA01D20001ULL, "PLAYER::PLAYER_PED_ID", abi::kNatPlayerPedId, 0);
         add(0x1CCF9BB8A9653CFAULL, "VEHICLE::IS_VEHICLE_DOOR_DAMAGED", abi::kNatIsVehicleDoorDamaged, 3);
+        add(0xFD52CBFD168644A9ULL, "VEHICLE::IS_VEHICLE_DOOR_BROKEN", abi::kNatIsVehicleDoorBroken, 3);
         add(0xC1FA4ED3F186EF59ULL, "VEHICLE::IS_VEHICLE_WINDOW_INTACT", abi::kNatIsVehicleWindowIntact, 3);
         add(0x74B9AB107423A466ULL, "VEHICLE::SET_VEHICLE_ENGINE_HEALTH", abi::kNatSetVehicleEngineHealth, 3);
         add(0x67DBA2EBEC606795ULL, "VEHICLE::_GET_VEHICLE_PERMANENT_DEFORMATION", abi::kNatGetVehiclePermanentDeform, 2);

@@ -75,6 +75,9 @@ public:
     bool HandlesPeds() const { return CurrentMode() == Mode::All; }
     bool SuppressVehicles() const { return HandlesTraffic() && othersCell_.load(std::memory_order_relaxed); }
     bool SuppressPeds() const { return HandlesPeds() && othersCell_.load(std::memory_order_relaxed); }
+    /// How much of its own traffic, and of its own people, the game should make: from 0 to 1.
+    float ShareOfCars() const { return HandlesTraffic() ? carShare_.load(std::memory_order_relaxed) : 1.0f; }
+    float ShareOfPeds() const { return HandlesPeds() ? pedShare_.load(std::memory_order_relaxed) : 1.0f; }
 
     // ---- Game thread.
 
@@ -365,6 +368,10 @@ public:
         asked_.clear();
         waitUntil_.clear();
         refusals_.clear();
+        carCrowd_.Forget();
+        pedCrowd_.Forget();
+        carShare_.store(1.0f, std::memory_order_relaxed);
+        pedShare_.store(1.0f, std::memory_order_relaxed);
         toClear_.clear();
         lost_.clear();
         journal_.Clear();
@@ -413,7 +420,9 @@ private:
     struct Asked { NativeHandle handle{}; ULONGLONG since = 0; };
 
     // The server says when there is no room, and makes it when the new one is closer. These only keep a client from asking for a city.
-    static constexpr size_t kMaxOwnTraffic = 72, kMaxOwnPeds = 72;
+    // The server decides how many: see /trafficlimit. With 72 here, the 90 that it allows were never reached, and it was never asked
+    // to change one that was far away for one that is near.
+    static constexpr size_t kMaxOwnTraffic = 128, kMaxOwnPeds = 128;
     static constexpr double kRegisterMeters = 180.0, kRegisterPedMeters = 110.0, kRemoveMeters = 180.0;
     static constexpr int kAsksPerScan = 12, kRefusedMost = 3;
     static constexpr double kRefusedMeters = 60.0;
@@ -510,6 +519,7 @@ private:
         journal_.Place(l, f.pos.x, f.pos.y, f.pos.z);
         if (f.vehicle.IsValid()) l.Hex("car", IdOf(f.vehicle)).Int("seat", f.nativeSeat);
         l.Int("fps", frames_).Int("cell", rules_.OwnsCellAt(f.pos.x, f.pos.y) ? 1 : 0).Int("company", rules_.ShareAmbient() ? 1 : 0).Int("waiting", waiting).Int("empty", empty);
+        l.Raw("share", "[" + std::to_string(static_cast<int>(carCrowd_.Share() * 100)) + "," + std::to_string(static_cast<int>(pedCrowd_.Share() * 100)) + "]");
         std::sort(delays.begin(), delays.end());
         l.Raw("hz", "[" + std::to_string(pace_.foot) + "," + std::to_string(pace_.cars) + "," + std::to_string(pace_.traffic) + "]").Int("delay", delays.empty() ? 0 : static_cast<int>(delays[delays.size() / 2]));
         l.Raw("cars", "[" + cars + "]").Raw("npcs", "[" + npcs + "]").Raw("own", "[" + own + "]");
@@ -1609,7 +1619,7 @@ private:
         }
         std::set<Key> stillThere;
         // Those inside have their own: on a highway the cars used up all of it, and most of them went without a driver for the others.
-        int asks = kAsksPerScan, seated = kAsksPerScan;
+        int asks = kAsksPerScan, seated = kAsksPerScan, carsWaiting = 0, pedsWaiting = 0;
         for (const Seen_& s : around) {
             if (s.h == f.vehicle || skip.count(KeyOf(s.h)) != 0) continue;
             const uint32_t id = IdOf(s.h);
@@ -1631,6 +1641,7 @@ private:
             // There was no room for it several times: nobody else sees it, and a street that is not the same for everybody is worse
             // than one car less. Not one that is near or that somebody uses.
             const auto refused = refusals_.find(KeyOf(s.h));
+            if (use == LocalUse::Register && !chase && refused != refusals_.end()) ++carsWaiting;
             if (use == LocalUse::Register && !chase && rules_.ShareAmbient() && refused != refusals_.end() && refused->second.times >= kRefusedMost &&
                 f.now - refused->second.since >= kRefusedMs && s.meters > kRefusedMeters) {
                 stillThere.insert(KeyOf(s.h));
@@ -1656,6 +1667,7 @@ private:
                 seen.meters = s.meters;
                 const bool chase = !seen.busy && rules_.ShareAmbient() && Chases(f, s.h);
                 const LocalUse use = chase ? LocalUse::Register : DecideLocal(rules_.ShareAmbient(), seen, kRegisterPedMeters, kRegisterPedMeters);
+                if (use == LocalUse::Register && !chase && refusals_.count(KeyOf(s.h)) != 0) ++pedsWaiting;
                 if (use == LocalUse::Register && asks > 0 && (chase || peds < kMaxOwnPeds) && !abi::IsPedDeadOrDying(f.base, s.h)) {
                     if (Ask(f, s.h, Kind::Ped, Origin::Ambient, chase ? kSpawnPursuit : static_cast<uint16_t>(0))) { peds += chase ? 0u : 1u; --asks; }
                 } else if (use == LocalUse::Remove) {
@@ -1669,6 +1681,10 @@ private:
             return byHandle_.count(k) == 0 && abi::DoesEntityExist(f.base, h) && abi::GetEntityModel(f.base, h) == l.model;
         });
         for (auto it = toClear_.begin(); it != toClear_.end();) it = stillThere.count(it->first) == 0 ? toClear_.erase(it) : std::next(it);
+        carCrowd_.Step(carsWaiting, f.now);
+        pedCrowd_.Step(pedsWaiting, f.now);
+        carShare_.store(static_cast<float>(carCrowd_.Share()), std::memory_order_relaxed);
+        pedShare_.store(static_cast<float>(pedCrowd_.Share()), std::memory_order_relaxed);
     }
 
     /// Of ours, the fast ones nearest to this player. With ten poses per second a car at 200 km/h goes six meters between two of them.
@@ -1803,6 +1819,8 @@ private:
     static constexpr ULONGLONG kSeatNewsMs = 500;  // what the list of seats may take to arrive
     std::map<Key, Wait> waitUntil_;
     std::map<Key, Refusals> refusals_;
+    Crowd carCrowd_, pedCrowd_;
+    std::atomic<float> carShare_{1.0f}, pedShare_{1.0f};
     std::map<Key, ULONGLONG> toClear_;
     std::vector<Leaving> leaving_;
     std::vector<Sharing> sharing_;

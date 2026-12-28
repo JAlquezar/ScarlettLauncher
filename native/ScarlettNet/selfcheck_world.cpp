@@ -923,6 +923,49 @@ static void TestTrafficAtSpeed() {
     Check(cars == 36 && drivers == 36 && all < 1.7, "a street full of cars: each one with its driver, soon");
 }
 
+/// In the sixth game the plugin stopped at 72 cars by itself: /trafficlimit did nothing, and 35 cars nearby were seen by one player only.
+static void TestTheServerDecidesHowMany() {
+    constexpr int kThere = 100, kRoom = 90;
+    auto g = std::make_unique<Game>();
+    g->Rules(3);
+    detail::Writer rules;
+    const uint8_t cells[] = {3, 1, 0xA0, 0x00, 1, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0xFF, 0xFF};
+    for (const uint8_t b : cells) rules.U8(b);
+    g->Tell(Msg::Rules, rules);
+    std::vector<uint64_t> cars;
+    for (int i = 0; i < kThere; ++i) cars.push_back(g->world.Add(true, kCar, 8.0f + 14.0f * static_cast<float>(i % 10), 70.0f - 14.0f * static_cast<float>(i / 10), 0));
+    int given = 0, refused = 0, room = kRoom;
+    const auto run = [&](double seconds) {
+        for (double t = 0; t < seconds; t += 0.016) {
+            g->Step(0.016);
+            for (const auto& out : g->sync.TakeOutgoing()) {
+                if (out.tag != static_cast<uint8_t>(Msg::SpawnReq) || out.payload.size() < 6) continue;
+                const bool yes = given < room;
+                ++(yes ? given : refused);
+                detail::Writer w;
+                for (int i = 0; i < 4; ++i) w.U8(out.payload[static_cast<size_t>(i)]);
+                w.U32(yes ? kId + 200 + static_cast<uint32_t>(given) : 0u); w.U32(1); w.U8(static_cast<uint8_t>(yes ? Permit::Granted : Permit::Quota)); w.U8(1); w.U8(yes ? 2 : 1); w.U8(0);
+                g->Tell(Msg::SpawnPermit, w);
+            }
+        }
+    };
+    run(5);
+    Check(given == kRoom && refused >= kThere - kRoom, "the server decides how many cars are shared, and is asked for all of them");
+    const float less = g->sync.ShareOfCars();
+    Check(less < 0.95f && less >= 0.35f && g->sync.ShareOfPeds() == 1.0f, "while some have no room, the game is asked for fewer cars, and for as many people as always");
+    room = kThere;
+    run(60);
+    Check(given == kThere - static_cast<int>(std::count_if(cars.begin(), cars.end(), [&](uint64_t c) { return g->world.Get(c) == nullptr; })) && g->sync.ShareOfCars() == 1.0f,
+        "and for all of them again when there is room");
+
+    Crowd c;
+    uint64_t now = 1000;
+    for (int i = 0; i < 100; ++i) c.Step(50, now += 1000);
+    const double least = c.Share();
+    for (int i = 0; i < 10; ++i) c.Step(2, now += 1000);
+    Check(std::fabs(least - Crowd::kLeast) < 1e-9 && c.Share() == least, "never fewer than a third, and one or two without room change nothing");
+}
+
 /// Of the traffic that somebody else sees, what goes fast is told twice as often.
 static void TestPaceOfPoses() {
     const auto poses = [](float speed, bool company) {
@@ -1054,6 +1097,7 @@ int main() {
     TestGlass();
     TestInheritedTrafficGoesOn();
     TestGettingIntoRefusedTraffic();
+    TestTheServerDecidesHowMany();
     TestGettingIntoOneThatLeaves();
     TestInheritedOnFootAfterACar();
     TestDriverWhoseSeatWasLost();

@@ -8,6 +8,7 @@
 #include <cstring>
 #include <vector>
 
+#include "CallGuard.h"
 #include "ModelKey.h"
 #include "TaskSlots.h"
 
@@ -227,7 +228,8 @@ constexpr uintptr_t kNatSetVehicleDoorBroken       = 0x04A92BC0ULL; // h, i32, b
 constexpr uintptr_t kNatSetVehicleDoorOpen         = 0x04A92E20ULL; // h, i32, b, b -> (5 cells)
 constexpr uintptr_t kNatSetVehicleDoorsShut        = 0x04A93040ULL; // h, b -> (3 cells)
 constexpr uintptr_t kNatSmashVehicleWindow         = 0x04A95660ULL; // h, i32 -> (3 cells)
-constexpr uintptr_t kNatIsVehicleDoorDamaged       = 0x04A89F80ULL; // h, i32 -> b (3 cells)
+constexpr uintptr_t kNatIsVehicleDoorDamaged       = 0x04A89F80ULL; // h, i32 -> b (3 cells); also yes for one that is only open
+constexpr uintptr_t kNatIsVehicleDoorBroken        = 0x04A89F20ULL; // h, i32 -> b (3 cells, hash 0xFD52CBFD168644A9); it came off
 constexpr uintptr_t kNatIsVehicleWindowIntact      = 0x04A8ABD0ULL; // h, i32 -> b (3 cells)
 constexpr uintptr_t kNatGetVehiclePermanentDeform  = 0x04A86F50ULL; // h -> f32 (2 cells)
 constexpr uintptr_t kNatGetVehicleBodyDamageLevel  = 0x02B78CE0ULL; // h -> f32 (2 cells)
@@ -353,8 +355,7 @@ inline void InvokeNative(uintptr_t base, uintptr_t rva, uint64_t* args, int32_t 
     ctx.ret = ret ? ret : dummyRet;
     ctx.argCount = argCount;
     ctx.pad = 0;
-    auto fn = reinterpret_cast<NativeHandlerFn>(base + rva);
-    fn(&ctx);
+    calls::Run(rva, reinterpret_cast<void(__fastcall*)(void*)>(base + rva), &ctx, ctx.args, argCount, ret == nullptr);
 }
 
 inline void LockScriptHeap(uintptr_t base) {
@@ -2661,6 +2662,15 @@ inline bool IsVehicleDoorDamaged(uintptr_t base, NativeHandle veh, int32_t doorI
     return (ret[0] & 0xFFFFFFFFULL) != 0;
 }
 
+/// It came off, or there never was one. IsVehicleDoorDamaged also says yes while it is open.
+inline bool IsVehicleDoorBroken(uintptr_t base, NativeHandle veh, int32_t doorIdx) {
+    if (!HasVehicleControls(base, veh)) return false;
+    uint64_t args[3] = {veh.lo, veh.hi, static_cast<uint64_t>(static_cast<uint32_t>(doorIdx))};
+    uint64_t ret[4]{};
+    InvokeNative(base, kNatIsVehicleDoorBroken, args, 3, ret);
+    return (ret[0] & 0xFFFFFFFFULL) != 0;
+}
+
 inline bool IsVehicleWindowIntact(uintptr_t base, NativeHandle veh, int32_t windowIdx) {
     if (!base || !veh.IsValid()) return true;
     uint64_t args[3] = {veh.lo, veh.hi, static_cast<uint64_t>(static_cast<uint32_t>(windowIdx))};
@@ -2923,6 +2933,17 @@ inline bool VerifySpatialEnumPrologues(uintptr_t base) noexcept {
            MatchesPrologue(base, kRvaSpatialFindInSphere, kFindSig, sizeof(kFindSig)) &&
            MatchesPrologue(base, kRvaCreateVehHandle, kVehHandleSig, sizeof(kVehHandleSig)) &&
            MatchesPrologue(base, kRvaCreatePedHandle, kPedHandleSig, sizeof(kPedHandleSig));
+}
+
+/// From now on, a function of the game that fails gives this lock back. See CallGuard.h.
+inline bool UseGameLock(uintptr_t base) noexcept {
+    static constexpr uint8_t kEnter[] = {0x41, 0x57, 0x41, 0x56, 0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xEC, 0x28};
+    static constexpr uint8_t kLeave[] = {0x48, 0x8B, 0x01, 0xFF, 0x49, 0x10, 0x75, 0x2A};
+    const bool known = MatchesPrologue(base, kRvaScriptMutexLock, kEnter, sizeof(kEnter)) && MatchesPrologue(base, kRvaScriptMutexUnlock, kLeave, sizeof(kLeave));
+    using Fn = void(__fastcall*)(void*);
+    calls::UseLock(base, known ? reinterpret_cast<Fn>(base + kRvaScriptMutexLock) : nullptr, known ? reinterpret_cast<Fn>(base + kRvaScriptMutexUnlock) : nullptr,
+        known ? reinterpret_cast<void*>(base + kRvaScriptEntityMutex) : nullptr);
+    return known;
 }
 
 inline std::atomic<int>& SpatialEnumReadyFlag() noexcept {
@@ -3324,10 +3345,7 @@ inline void AttachVehicleToTrailer(uintptr_t base, NativeHandle veh, NativeHandl
         trailer.lo, trailer.hi,
         static_cast<uint64_t>(FloatToU32(offset)),
     };
-    __try {
-        InvokeNative(base, kNatAttachVehToTrailer, args, 5, nullptr);
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-    }
+    InvokeNative(base, kNatAttachVehToTrailer, args, 5, nullptr);
 }
 
 inline bool RemoveVehicleCustomItem(uintptr_t base, NativeHandle veh, uint32_t itemHash) noexcept {

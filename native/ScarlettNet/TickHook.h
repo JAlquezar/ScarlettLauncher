@@ -154,6 +154,7 @@ public:
         }
 
         gameBase_ = gameBase;
+        abi::UseGameLock(gameBase);
         thunkRva_ = thunkRva;
         callback_ = callback;
         target_ = reinterpret_cast<uint8_t*>(gameBase + thunkRva);
@@ -188,6 +189,9 @@ public:
 
     bool IsInstalled() const { return installed_; }
     bool IsRelayWxProtected() const { return relay_.VerifyWxProtection(); }
+
+    /// The function of the game that was running when it failed, or 0.
+    uintptr_t FailedCall() const { return lastCallRva_.load(); }
 
     bool ConsumeException(DWORD& outCode, uintptr_t& outRva) {
         DWORD code = lastException_.exchange(0);
@@ -270,7 +274,11 @@ private:
             inDetour = true;
             DWORD excCode = 0;
             uintptr_t excRva = 0;
+            calls::Begin();
             if (!TryRunGuarded(self->gameBase_, a1, self->callback_, excCode, excRva) && excCode != 0) {
+                // What was held stays held for ever, and the game closes itself after half a minute.
+                calls::GiveBack();
+                self->lastCallRva_.store(calls::Running().rva);
                 self->lastExceptionRva_.store(excRva);
                 self->lastException_.store(excCode);
                 self->faulted_.store(true);
@@ -296,7 +304,7 @@ private:
     bool installed_ = false;
     std::atomic<bool> faulted_{false};
     std::atomic<DWORD> lastException_{0};
-    std::atomic<uintptr_t> lastExceptionRva_{0};
+    std::atomic<uintptr_t> lastExceptionRva_{0}, lastCallRva_{0};
 };
 
 }  // namespace scarlett::hook

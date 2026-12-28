@@ -7,6 +7,7 @@
 #include "GameBackend.h"
 #include "RemotePeerTypes.h"
 #include "SyncTraceLog.h"
+#include "VehicleParts.h"
 
 #include <cmath>
 #include <cstdio>
@@ -103,21 +104,11 @@ inline void ApplyRemoteVehicleDamageUnlocked(
                 applied.tyreMask = target.tyreMask;
             }
             if (applied.doorMask != target.doorMask) {
-                for (int32_t d = 0; d < 6; ++d) {
-                    uint8_t bit = static_cast<uint8_t>(1u << d);
-                    if ((target.doorMask & bit) != 0 && (applied.doorMask & bit) == 0) {
-                        scarlett::abi::SetVehicleDoorBroken(base, peer.vehicle, d, false);
-                    }
-                }
+                scarlett::parts::LoseDoors(base, peer.vehicle, target.doorMask, applied.doorMask);
                 applied.doorMask = target.doorMask;
             }
             if (applied.winMask != target.winMask) {
-                for (int32_t w = 0; w < 6; ++w) {
-                    uint8_t bit = static_cast<uint8_t>(1u << w);
-                    if ((target.winMask & bit) != 0 && (applied.winMask & bit) == 0) {
-                        scarlett::abi::SmashVehicleWindow(base, peer.vehicle, w);
-                    }
-                }
+                scarlett::parts::BreakGlass(base, peer.vehicle, target.winMask, applied.winMask);
                 applied.winMask = target.winMask;
             }
         }
@@ -213,16 +204,8 @@ inline void AuditRemoteVehicleHealthUnlocked(
                 scarlett::abi::SetVehicleTyreBurst(base, peer.vehicle, w, true, 1000.0f);
             }
         }
-        for (int32_t d = 0; d < 6; ++d) {
-            if ((peer.dmgDoorMask & (1u << d)) != 0) {
-                scarlett::abi::SetVehicleDoorBroken(base, peer.vehicle, d, false);
-            }
-        }
-        for (int32_t wi = 0; wi < 6; ++wi) {
-            if ((peer.dmgWinMask & (1u << wi)) != 0) {
-                scarlett::abi::SmashVehicleWindow(base, peer.vehicle, wi);
-            }
-        }
+        scarlett::parts::LoseDoors(base, peer.vehicle, peer.dmgDoorMask, 0);
+        scarlett::parts::BreakGlass(base, peer.vehicle, peer.dmgWinMask, 0);
         if (peer.appliedVehInvincible) {
             scarlett::abi::SetEntityInvincible(base, peer.vehicle, true);
         }
