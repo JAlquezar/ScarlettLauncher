@@ -311,7 +311,7 @@ def players(games):
 def minutes(games, server):
     print("\n== Minuto a minuto")
     for g in games.values():
-        print(f"  {g.who}\n    hora   km/h  FPS  suyos  copias  esperan  sin conductor  registra  rechaza  copia  borra")
+        print(f"  {g.who}\n    hora   km/h  FPS  suyos  copias  esperan  sin conductor  registra  rechaza  copia  borra  se le pide al juego (coches, NPC)")
         per = collections.defaultdict(collections.Counter)
         for r in g.rows:
             if r["tag"] in ("car", "npc"): per[r["t"] // 60000][r["ev"]] += 1
@@ -321,7 +321,7 @@ def minutes(games, server):
             mine = [sum(e[1] == 1 for e in r["cars"]) for r in v]
             copies = [sum(e[1] == 0 for e in r["cars"]) for r in v]
             c = per[m]
-            print(f"    {clock(m * 60000)[:5]} {median([r.get('v', 0) * 3.6 for r in v]):6.0f} {median([r['fps'] for r in v]):4} {median(mine):6} {median(copies):7} {max(r['waiting'] for r in v):8} {max(r.get('empty', 0) for r in v):14} {c['registered']:9} {c['refused']:8} {c['made']:6} {c['deleted']:6}")
+            print(f"    {clock(m * 60000)[:5]} {median([r.get('v', 0) * 3.6 for r in v]):6.0f} {median([r['fps'] for r in v]):4} {median(mine):6} {median(copies):7} {max(r['waiting'] for r in v):8} {max(r.get('empty', 0) for r in v):14} {c['registered']:9} {c['refused']:8} {c['made']:6} {c['deleted']:6}  {', '.join(f"{min(r['share'][i] for r in v if 'share' in r)} %" for i in (0, 1)) if any('share' in r for r in v) else '-'}")
 
 
 def tell(rows):

@@ -902,6 +902,20 @@ static void Bazaar() {
     Check(c.pages.Saw("\"id\":\"x\"") && !c.pages.Saw("\"id\":\"garage\""), "phone: the icon goes with its resource");
     c.Stop("scarlett-phone");
     Check(c.Until([&] { return !c.world.IsRunning("scarlett-phone"); }) && !c.pages.hold.Any(), "phone: stopping it gives the keyboard back");
+
+    // What the guide for those who make resources tells them to write.
+    const std::string guide = FileText((std::wstring(folder) + L"\\..\\docs\\RESOURCES.md").c_str());
+    const size_t from = guide.find("-- my-gift/client.lua"), to = guide.find("```", from);
+    Check(from != std::string::npos && run("my-gift", {guide.substr(from, to - from)}), "guide: its example starts");
+    type("gift");
+    Check(c.pages.hold.resource == "my-gift" && c.pages.hold.keyboard && c.pages.Saw("One gift each day"), "guide: the order opens its page");
+    press("my-gift", "take");
+    Check(c.Sent(MessageKind::ClientEvent, "my-gift:take") != nullptr, "guide: the button asks the server");
+    c.Event("my-gift:say", mp::Writer().Array(1).Text("Here").Take());
+    c.Step(2);
+    Check(c.pages.Saw("Here"), "guide: the answer is in the page");
+    press("my-gift", "close");
+    Check(!c.pages.hold.Any(), "guide: and it closes");
     Check(std::none_of(c.link.log.begin(), c.link.log.end(), [](const std::string& l) { return l[0] == '2'; }), "bazaar: no errors");
 }
 
