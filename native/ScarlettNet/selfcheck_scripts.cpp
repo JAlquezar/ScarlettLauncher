@@ -822,6 +822,89 @@ static void Base() {
     Check(std::none_of(c.link.log.begin(), c.link.log.end(), [](const std::string& l) { return l[0] == '2'; }), "base: no errors");
 }
 
+/// The phone and the garage of the bazaar, together, with everything of the player but the drawing.
+static void Bazaar() {
+    wchar_t folder[MAX_PATH]{};
+    if (!GetEnvironmentVariableW(L"SCARLETT_BAZAAR", folder, MAX_PATH)) { std::printf("--   bazaar: ScarlettServer is not beside this repository, not checked\n"); return; }
+    const auto files = [&](const wchar_t* id, std::initializer_list<const wchar_t*> names) {
+        std::vector<std::string> all;
+        for (const wchar_t* n : names) all.push_back(FileText((std::wstring(folder) + L"\\" + id + L"\\" + n).c_str()));
+        return all;
+    };
+    const std::vector<std::string> phone = files(L"scarlett-phone", {L"config.lua", L"texts.lua", L"client.lua"});
+    const std::vector<std::string> garage = files(L"scarlett-garage", {L"config.lua", L"texts.lua", L"page_texts.lua", L"client.lua", L"page.lua"});
+
+    Client c(L"bazaar");
+    c.Join();
+    const std::string page = "file " + c.offer.Put(B("<p>")) + " 3 html/index.html\nmeta ui_page html/index.html\n";
+    const auto run = [&](const std::string& id, const std::vector<std::string>& code) {
+        const size_t before = c.sent.size();
+        c.Start(id, c.offer.Resource(id, code, page));
+        return c.Until([&] { return c.sent.size() > before && c.Reported(id) >= 0; }) && c.Reported(id) == 0;
+    };
+    const auto type = [&](const std::string& line) { c.link.log.clear(); c.pages.log.clear(); c.world.OfferCommand("/" + line); c.Step(3); };
+    const auto press = [&](const std::string& id, const std::string& name, const std::string& body = "{}") { c.pages.log.clear(); c.sent.clear(); c.pages.Call(id, name, body); c.Step(4); };
+    const auto asked = [&](const std::string& what) { const Message* m = c.Sent(MessageKind::ClientEvent, "scarlett-garage:order"); return m && Hex(m->data).find(Hex(B(what))) != std::string::npos; };
+    const auto state = [&](mp::Writer& w) { w.Map(4).Text("cash").Int(5000).Text("bank").Int(15000).Text("most").Int(10).Text("cars").Array(0); };
+    const auto told = [&](const std::string& key, const std::string& name) { c.link.log.clear(); c.pages.log.clear(); c.Event("scarlett-garage:tell", mp::Writer().Array(3).Text(key).Text(name).Int(1).Take()); c.Step(2); };
+
+    // The garage alone: its page in the middle of the screen, or the chat.
+    Check(run("scarlett-garage", garage), "bazaar: the garage starts without the phone");
+    { mp::Writer w; w.Array(2).Text("shop"); state(w); c.Event("scarlett-garage:open", w.Take()); c.Step(2); }
+    Check(c.pages.hold.keyboard && c.pages.hold.pointer && c.pages.Saw("\"type\":\"open\"") && c.pages.Saw("\"view\":\"shop\"") && c.pages.Saw("\"cash\":5000") && c.pages.Saw("\"model\":\"sultan\"") && !c.pages.Saw("\"place\""), "garage: /garage shop opens the page on the screen, with the keyboard and the mouse");
+    press("scarlett-garage", "opened");
+    press("scarlett-garage", "order", R"({"order":"buy","about":"sultan"})");
+    Check(asked("sultan"), "garage: what the page asks for goes to the server");
+    told("bought", "Emperor Sultan");
+    Check(c.pages.Saw("Emperor Sultan") && c.pages.Saw("\"good\":true") && !c.Said("chat "), "garage: the answer is in the page, and not in the chat too");
+    { mp::Writer w; w.Array(1); state(w); c.Event("scarlett-garage:state", w.Take()); c.Step(2); }
+    Check(c.pages.Saw("\"type\":\"state\""), "garage: how it is now");
+    told("is_out", "Emperor Sultan");
+    Check(!c.pages.hold.Any() && c.pages.Saw("\"type\":\"close\"") && c.Said("chat "), "garage: with the car outside the page goes, and the chat says it");
+    { mp::Writer w; w.Array(2).Text("shop"); state(w); c.Event("scarlett-garage:open", w.Take()); c.Step(2); }
+    c.sent.clear();
+    for (int i = 0; i < 240; ++i) c.Step();
+    Check(!c.pages.hold.Any() && asked("prices"), "garage: a page that nobody sees gives the keyboard back, and the list goes to the chat");
+
+    // The phone comes later, and the icon with it.
+    c.pages.log.clear();
+    Check(run("scarlett-phone", phone) && !c.pages.hold.Any(), "bazaar: the phone starts");
+    type("phone");
+    Check(c.pages.hold.resource == "scarlett-phone" && c.pages.hold.keyboard && c.pages.Saw("\"id\":\"garage\"") && !c.pages.Saw("shortcut-"), "phone: opens with the icon of the garage, and without those of what is not here");
+    press("scarlett-phone", "touch", R"({"id":"nothing"})");
+    Check(c.pages.hold.resource == "scarlett-phone", "phone: an icon that does not exist does nothing");
+    press("scarlett-phone", "touch", R"({"id":"garage"})");
+    Check(c.pages.hold.resource == "scarlett-garage" && c.pages.hold.keyboard && c.pages.Saw("\"inside\":true") && c.pages.Saw("\"place\":{") && c.pages.Saw("layer scarlett-garage 10") && asked("look"), "phone: the icon opens the garage inside of the phone");
+    press("scarlett-garage", "opened");
+    press("scarlett-garage", "close");
+    Check(c.pages.hold.resource == "scarlett-phone" && c.pages.hold.keyboard && c.pages.Saw("\"inside\":false"), "phone: closing the garage brings back the icons");
+    press("scarlett-phone", "touch", R"({"id":"garage"})");
+    press("scarlett-garage", "opened");
+    told("is_out", "Emperor Sultan");
+    Check(!c.pages.hold.Any() && c.pages.Saw("\"shown\":false"), "phone: with the car outside, the phone goes too");
+    type("phone");
+    press("scarlett-phone", "touch", R"({"id":"garage"})");
+    c.pages.released = true;
+    c.Step(3);
+    Check(!c.pages.hold.Any() && c.pages.Saw("\"shown\":false") && c.pages.Saw("\"type\":\"close\""), "phone: with the emergency key both go");
+    for (int i = 0; i < 260; ++i) c.Step();  // after that key nobody takes the control for three seconds
+
+    // The icon of an order that is written in config.lua, and the application of somebody else.
+    Check(c.Run("scarlett-races", "RegisterCommand('race', function() print('to the race') end)"), "bazaar: something for config.lua");
+    type("phone");
+    Check(c.pages.Saw("shortcut-1"), "phone: its icon comes with its resource");
+    press("scarlett-phone", "touch", R"({"id":"shortcut-1"})");
+    Check(!c.pages.hold.Any() && c.Said("to the race"), "phone: it writes the order, and the phone goes");
+    Check(c.Run("other", "local p = exports['scarlett-phone'] print('added', p:AddApp({ id = 'garage', label = 'X', event = 'x' }), p:AddApp({ label = 'X' }), p:AddApp({ id = 'x', label = 'X', event = 'x' }))") && c.Said("added\tfalse\tfalse\ttrue"), "phone: nobody takes the icon of another");
+    c.Stop("scarlett-garage");
+    c.Until([&] { return !c.world.IsRunning("scarlett-garage"); });
+    type("phone");
+    Check(c.pages.Saw("\"id\":\"x\"") && !c.pages.Saw("\"id\":\"garage\""), "phone: the icon goes with its resource");
+    c.Stop("scarlett-phone");
+    Check(c.Until([&] { return !c.world.IsRunning("scarlett-phone"); }) && !c.pages.hold.Any(), "phone: stopping it gives the keyboard back");
+    Check(std::none_of(c.link.log.begin(), c.link.log.end(), [](const std::string& l) { return l[0] == '2'; }), "bazaar: no errors");
+}
+
 /// The client side of scarlett-demo, which lives in ScarlettServer. Without that repository there is nothing to check.
 static void Demo() {
     wchar_t path[MAX_PATH]{};
@@ -1319,7 +1402,7 @@ int main() {
     std::string why;
     Check(g_engine.Load(exe, why), "engine: version 2 " + why);
     Wire();
-    if (g_engine.Ready()) { Packages(); Talk(); Limits(); Natives(); Dialects(); Hud(); Base(); Demo(); Pages(); Keys(); Compat(); Lists(); }
+    if (g_engine.Ready()) { Packages(); Talk(); Limits(); Natives(); Dialects(); Hud(); Base(); Demo(); Bazaar(); Pages(); Keys(); Compat(); Lists(); }
     ModelNames();
     Making();
     Painting();

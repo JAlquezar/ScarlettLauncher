@@ -6,7 +6,9 @@
 #include "NuiLink.h"
 #include "NuiLoading.h"
 
+#include <algorithm>
 #include <cstdio>
+#include <fstream>
 #include <functional>
 
 #pragma comment(lib, "user32.lib")
@@ -433,6 +435,70 @@ fetch(`https://${GetParentResourceName()}/seen`, { method: 'POST', body: s.color
     if (failures != 0) for (const std::string& l : p.logs) std::printf("  log %s\n", l.c_str());
 }
 
+/// The pages of the official resources, as they are in ScarlettServer/bazaar, drawn and touched for real.
+void BazaarPages(const std::wstring& exe) {
+    wchar_t folder[MAX_PATH]{};
+    if (!GetEnvironmentVariableW(L"SCARLETT_BAZAAR", folder, MAX_PATH)) { std::printf("bazaar: ScarlettServer is not beside this repository, not checked\n"); return; }
+    std::printf("the pages of the bazaar\n");
+    const auto package = [&](const std::string& id, std::initializer_list<const char*> names) {
+        auto out = std::make_shared<script::Package>();
+        for (const std::string name : names) {
+            std::ifstream in(std::wstring(folder) + L"\\" + std::wstring(id.begin(), id.end()) + L"\\html\\" + std::wstring(name.begin(), name.end()), std::ios::binary);
+            out->files.push_back(Put("html/" + name, std::string(std::istreambuf_iterator<char>(in), {})));
+        }
+        return out;
+    };
+    Pages pages;
+    pages.Configure(exe, g_dir + L"\\cache", g_dir + L"\\profile");
+    pages.Session("http://server.two");
+    Player p(pages);
+    pages.Resize(1280, 720);
+    pages.Open(PageFiles{"scarlett-phone", "html/index.html", 0, package("scarlett-phone", {"index.html", "style.css", "app.js"})});
+    pages.Open(PageFiles{"scarlett-garage", "html/index.html", 0, package("scarlett-garage", {"index.html", "style.css", "cars.js", "app.js"})});
+    const auto click = [&](int x, int y) {
+        pages.Mouse(WM_MOUSEMOVE, 0, 0, x, y);
+        pages.Mouse(WM_LBUTTONDOWN, MK_LBUTTON, 0, x, y);
+        pages.Mouse(WM_LBUTTONUP, 0, 0, x, y);
+    };
+    const auto body = [&](const char* resource, const char* name) { const PageCall* c = p.Got(resource, name); return c ? c->body : std::string(); };
+    const std::string state = "{\"cash\":5000,\"bank\":15000,\"most\":10,\"cars\":[]}";
+    const std::string open = "{\"type\":\"open\",\"view\":\"shop\",\"language\":\"es\",\"words\":{\"buy\":\"Comprar por {0}\"},\"shop\":[{\"model\":\"sultan\",\"name\":\"Emperor Sultan\",\"price\":12000,\"kind\":\"sedan\"}],\"state\":" + state;
+
+    pages.Say("scarlett-garage", open + "}");
+    pages.SetFocus("scarlett-garage", true, true);
+    Check(p.Wait([&] { return p.Got("scarlett-garage", "opened") != nullptr; }), "garage: the page opens and says so");
+    Check(p.Wait([&] { return PixelAt(pages, 640, 135) == 0xFF123139 && PixelAt(pages, 1050, 180) == 0xFFF0B27A; }, 8000) && PixelAt(pages, 60, 60) == 0, "garage: the panel is seen, and the game around it");
+    click(620, 534);
+    Check(p.Wait([&] { return p.Got("scarlett-garage", "order") != nullptr; }, 5000) && body("scarlett-garage", "order") == "{\"order\":\"buy\",\"about\":\"sultan\"}", "garage: the button buys");
+    click(620, 534);
+    p.Wait([] { return false; }, 300);
+    Check(std::count_if(p.calls.begin(), p.calls.end(), [](const PageCall& c) { return c.name == "order"; }) == 1, "garage: and not twice before the server answers");
+    pages.Key(WM_KEYDOWN, VK_ESCAPE, 0x00010001, 0);
+    pages.Key(WM_KEYUP, VK_ESCAPE, 0xC0010001u, 0);
+    Check(p.Wait([&] { return p.Got("scarlett-garage", "close") != nullptr; }, 5000), "garage: Escape asks to close it");
+    pages.Say("scarlett-garage", "{\"type\":\"close\"}");
+    Check(p.Wait([&] { return PixelAt(pages, 640, 135) == 0; }, 5000), "garage: closed, only the game is seen");
+
+    const std::string phone = "{\"type\":\"phone\",\"shown\":true,\"language\":\"es\",\"words\":{},\"hour\":12,\"minute\":5,\"bar\":\"#123139\",\"frame\":{\"right\":4,\"bottom\":4,\"height\":76,\"width\":36.48,\"edge\":1.1,\"bar\":3.6},\"icons\":[{\"id\":\"garage\",\"label\":\"Garaje\",\"icon\":\"car\",\"color\":\"#C93A4B\"}]";
+    pages.Say("scarlett-phone", phone + ",\"inside\":false}");
+    pages.SetFocus("scarlett-phone", true, true);
+    int row = 0;
+    Check(p.Wait([&] { for (row = 500; row < 690; ++row) if (PixelAt(pages, 1022, row) == 0xFFC93A4B) return true; return false; }, 8000), "phone: its icon is seen");
+    click(1022, row + 6);
+    Check(p.Wait([&] { return p.Got("scarlett-phone", "touch") != nullptr; }, 5000) && body("scarlett-phone", "touch") == "{\"id\":\"garage\"}", "phone: touching it says which one");
+
+    // The garage inside of the phone: the frame of one, and the content of the other over it.
+    pages.Say("scarlett-phone", phone + ",\"inside\":true}");
+    pages.Layer("scarlett-garage", 10);
+    pages.Say("scarlett-garage", open + ",\"place\":{\"right\":5.1,\"bottom\":5.1,\"width\":34.28,\"height\":70.2}}");
+    pages.SetFocus("scarlett-garage", true, true);
+    Check(p.Wait([&] { return PixelAt(pages, 992, 400) == 0xFF20262B && PixelAt(pages, 1160, 165) == 0xFF123139 && PixelAt(pages, 1225, 520) == 0xFFF0B27A; }, 8000), "phone: the garage is inside of its frame");
+    p.calls.clear();
+    click(1120, 670);
+    Check(p.Wait([&] { return p.Got("scarlett-garage", "close") != nullptr; }, 5000), "phone: the bar at the bottom goes back");
+    for (const std::string& l : p.logs) if (l[0] != '0') Check(false, "bazaar: a page complains: " + l);
+}
+
 }  // namespace
 
 int main() {
@@ -447,6 +513,7 @@ int main() {
     Pictures();
     if (GetEnvironmentVariableW(L"SCARLETT_PLUGINS", plugins, MAX_PATH) == 0) wcscpy_s(plugins, L"plugins");
     RealPages(std::wstring(plugins) + L"\\ScarlettNui.exe");
+    BazaarPages(std::wstring(plugins) + L"\\ScarlettNui.exe");
     std::printf("%d checks, %d failures\n", checks, failures);
     return failures == 0 ? 0 : 1;
 }
