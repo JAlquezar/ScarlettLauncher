@@ -1,5 +1,5 @@
-using System.IO.Packaging;
 using System.Threading;
+using System.Windows;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using ScarlettLauncher.Services;
@@ -15,7 +15,7 @@ public sealed class BuiltInArtworkTests
     {
         OnStaThread(() =>
         {
-            _ = PackUriHelper.UriSchemePack; // Registers "pack:" when there is no Application.
+            _ = Application.Current; // Touching the class registers "pack:", even when no window was opened.
             var config = new AppConfig();
 
             AssertSize(ThemeService.LoadBackdropImage(""), 2400, 1350);
