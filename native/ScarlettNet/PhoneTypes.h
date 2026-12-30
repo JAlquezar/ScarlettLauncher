@@ -22,6 +22,7 @@ struct Icon {
 struct Order {
     std::vector<Icon> icons;
     std::set<uint32_t> hidden, locked;  // icons of the game
+    bool inside = true;  // a page may be in its screen
     bool off = false;  // the server wants the phone as the game made it: not even looked at
 };
 

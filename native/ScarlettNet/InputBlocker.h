@@ -92,14 +92,17 @@ struct RealUser32 {
     decltype(&::SetCursorPos) place;
     decltype(&::ShowCursor) show;
     decltype(&::SetCursor) set;
+    decltype(&::GetCursorPos) where;
 };
-inline const RealUser32& Real() {
-    static const RealUser32 real = [] {
+/// Not constant only for the checks, that must not move the mouse of anybody.
+inline RealUser32& Real() {
+    static RealUser32 real = [] {
         const HMODULE u = GetModuleHandleW(L"user32.dll");
         const auto at = [u](const char* name) { return reinterpret_cast<void*>(GetProcAddress(u, name)); };
         return RealUser32{reinterpret_cast<decltype(&::GetRawInputData)>(at("GetRawInputData")), reinterpret_cast<decltype(&::GetRawInputBuffer)>(at("GetRawInputBuffer")),
                           reinterpret_cast<decltype(&::ClipCursor)>(at("ClipCursor")), reinterpret_cast<decltype(&::SetCursorPos)>(at("SetCursorPos")),
-                          reinterpret_cast<decltype(&::ShowCursor)>(at("ShowCursor")), reinterpret_cast<decltype(&::SetCursor)>(at("SetCursor"))};
+                          reinterpret_cast<decltype(&::ShowCursor)>(at("ShowCursor")), reinterpret_cast<decltype(&::SetCursor)>(at("SetCursor")),
+                          reinterpret_cast<decltype(&::GetCursorPos)>(at("GetCursorPos"))};
     }();
     return real;
 }

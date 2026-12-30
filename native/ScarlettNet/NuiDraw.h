@@ -37,7 +37,7 @@ public:
         Turn& t = turns_[next_];
         if (!Done(t, 50)) return false;  // the card is far behind: this frame goes without the pages
         bool ready = false;
-        source.Borrow([&](const PictureReader& p, uint32_t generation) { ready = Measures(p, generation) && Upload(p, t); });
+        source.Borrow([&](const PictureReader& p, uint32_t generation) { ready = Measures(p, generation) && Upload(p, t, source.Hole()); });
         if (!ready) return false;  // there is no picture now: the last one must not stay
         ID3D12Resource* back = nullptr;
         if (FAILED(chain->GetBuffer(chain->GetCurrentBackBufferIndex(), IID_PPV_ARGS(&back)))) return false;
@@ -224,14 +224,17 @@ float4 ps(V v) : SV_TARGET {
         return true;
     }
 
-    /// Only the strips that are new since the last frame that was drawn.
-    bool Upload(const PictureReader& p, Turn& t) {
+    /// Only the strips that are new since the last frame that was drawn. With another hole, all of them.
+    bool Upload(const PictureReader& p, Turn& t, Cut hole) {
+        if (hole.right > int(width_) || hole.bottom > int(height_)) hole = {};  // of another size of the window
         t.count = 0;
         const uint32_t strips = StripsOf(height_), stride = p.Head()->stride;
+        if (hole != hole_) { hole_ = hole; seen_ = 0; }
         for (uint32_t s = 0; s < strips; ++s) {
             if (!p.StripIsNew(s, seen_)) continue;
             const UINT from = s * kStripRows, to = (std::min)(height_, from + kStripRows);
             for (UINT y = from; y < to; ++y) std::memcpy(t.memory + size_t(y) * Pitch(), p.Pixels() + size_t(y) * stride, stride);
+            for (UINT y = (std::max)(from, UINT(hole.top)); hole.Any() && y < (std::min)(to, UINT(hole.bottom)); ++y) std::memset(t.memory + size_t(y) * Pitch() + size_t(hole.left) * 4, 0, size_t(hole.Width()) * 4);
             if (t.count != 0 && t.rows[t.count - 1].to == from) t.rows[t.count - 1].to = to; else t.rows[t.count++] = {from, to};
         }
         seen_ = p.Number();
@@ -257,6 +260,7 @@ float4 ps(V v) : SV_TARGET {
     std::array<Turn, kTurns> turns_{};
     UINT next_ = 0, width_ = 0, height_ = 0;
     uint32_t seen_ = 0, generation_ = 0;
+    Cut hole_;
     uint64_t number_ = 0;
     bool broken_ = false;
 };

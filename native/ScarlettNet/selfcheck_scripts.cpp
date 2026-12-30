@@ -195,6 +195,8 @@ struct FakeLink : GameLink {
     phone::Now Phone() override { return phoneNow; }
     bool PhoneOut() override { return phoneNow.open; }
     std::vector<std::string> PhoneTaps() override { return std::exchange(taps, {}); }
+    std::string glass = "its screen was not found";  // why not, or nothing
+    std::string PhoneGlass() override { return glass; }
     std::string PhoneNames() const { std::string all; for (const phone::Icon& i : inPhone.icons) all += i.name + (i.dot ? "* " : " "); return all; }
     void VoiceTones(const std::map<std::string, VoiceTone>& t) override { tones = t; }
     void VoiceGate(bool open) override { gate = open; }
@@ -240,6 +242,10 @@ struct FakePages : PageLink {
     void ClosePage(const std::string& r) override { log.push_back("close " + r); }
     void SayToPage(const std::string& r, const std::string& json) override { log.push_back("say " + r + " " + json); }
     void AnswerPage(int64_t n, int status, const std::string& headers, const std::string& body) override { log.push_back("answer " + std::to_string(n) + " " + std::to_string(status) + " " + body + " [" + headers.substr(0, headers.find('\r')) + "]"); }
+    std::string inWindow;
+    bool inPhone = false;
+    std::string PutInPhone(const nui::Place& p) override { if (!inWindow.empty()) return inWindow; char t[80]; std::snprintf(t, sizeof(t), "in the phone %.1f %.1f %.1f %.1f", p.right, p.bottom, p.width, p.height); log.push_back(t); inPhone = true; return {}; }
+    void OutOfPhone() override { log.push_back("out of the phone"); inPhone = false; }
     void PageLayer(const std::string& r, int layer) override { log.push_back("layer " + r + " " + std::to_string(layer)); }
     void HoldInput(const nui::Hold& h) override { hold = h; }
     bool TakeReleased() override { if (std::exchange(released, false)) { hold = {}; return true; } return false; }
@@ -914,6 +920,41 @@ static void Bazaar() {
     press("scarlett-garage", "close");
     Check(!c.pages.hold.Any() && c.pages.Saw("\"shown\":false"), "phone: and closing it goes back to the phone of the game");
 
+    // The launcher can put the page in the screen of the phone of the game: it goes there, and not on a corner.
+    Check(!c.pages.inPhone && c.Said("not in the phone of the game: its screen was not found"), "glass: without that screen it was on a corner, and the log says why");
+    c.link.glass.clear();
+    c.link.phoneNow.open = true;
+    c.Step(2);
+    c.pages.log.clear(); c.link.log.clear();
+    c.link.taps = {"scarlett-phone/garage"};
+    c.Step(4);
+    Check(c.pages.inPhone && c.pages.Count("in the phone 4.0 4.0 34.0 60.4") == 1 && c.pages.Saw("\"glass\":true") && c.pages.Saw("\"round\":0") && c.pages.hold.resource == "scarlett-garage" && c.pages.hold.pointer, "glass: touched there, the page is in its screen, with its shape");
+    press("scarlett-garage", "opened");
+    press("scarlett-garage", "close");
+    Check(!c.pages.hold.Any() && !c.pages.inPhone && c.pages.Saw("\"shown\":false"), "glass: closing it leaves the phone of the game as it was, in the hand");
+    c.link.taps = {"scarlett-phone/garage"};
+    c.Step(4);
+    press("scarlett-garage", "opened");
+    const bool in = c.pages.inPhone;
+    c.pages.log.clear();
+    c.link.phoneNow.open = false;
+    c.Step(4);
+    Check(in && !c.pages.inPhone && !c.pages.hold.Any() && c.pages.Saw("\"type\":\"close\"") && c.pages.Saw("\"shown\":false"), "glass: if the game puts its phone away, the page goes with it");
+    c.link.phoneNow.open = true;
+    c.Step(2);
+    c.link.taps = {"scarlett-phone/garage"};
+    c.Step(4);
+    c.pages.released = true;
+    c.Step(3);
+    Check(!c.pages.inPhone && !c.pages.hold.Any(), "glass: and with the emergency key too");
+    for (int i = 0; i < 260; ++i) c.Step();
+    c.link.phoneNow.open = false;
+    c.Step(3);
+    Check(c.link.inPhone.icons[0].picture == 0xDA894B11C537CEA3ull, "glass: the garage has a drawing of its own in the phone of the game");
+    type("phone");
+    Check(!c.pages.inPhone && c.pages.hold.resource == "scarlett-phone", "glass: the key opens the one of the screen, on the screen");
+    press("scarlett-phone", "close");
+
     // When the phone of the game has them, the key does not open another phone: it says where they are, once.
     c.link.phoneNow.ready = true;
     type("phone");
@@ -934,7 +975,12 @@ static void Bazaar() {
     c.pages.log.clear();
     c.link.taps = {"scarlett-phone/scarlett-phone:more"};
     c.Step(4);
-    Check(c.pages.hold.resource == "scarlett-phone" && c.pages.Saw("\"inside\":false") && c.pages.Saw("shortcut-1"), "phone: and there they are");
+    Check(c.pages.hold.resource == "scarlett-phone" && c.pages.Saw("\"inside\":false") && c.pages.Saw("shortcut-1") && c.pages.inPhone, "phone: and there they are, in the same screen");
+    press("scarlett-phone", "touch", R"({"id":"garage"})");
+    press("scarlett-garage", "opened");
+    Check(c.pages.inPhone && c.pages.hold.resource == "scarlett-garage", "phone: one of them opens there too");
+    press("scarlett-garage", "close");
+    Check(c.pages.inPhone && c.pages.hold.resource == "scarlett-phone", "phone: and closing it goes back to all of them");
     press("scarlett-phone", "close");
     c.link.phoneNow.room = 3;
     c.link.phoneNow.open = true;
@@ -1021,6 +1067,50 @@ static void GamePhone() {
     Check(c.Said("gone\ttrue\tfalse") && c.link.PhoneNames() == "Caja Otro " && c.link.inPhone.hidden == std::set<uint32_t>{7}, "game phone: the same id changes it, and one that leaves, leaves");
     go("for i = 1, 40 do ScarlettPhoneAdd('x' .. i, 'X', 'x') end print('full', ScarlettPhoneAdd('y', 'Y', 'y'))");
     Check(c.Said("full\tfalse\tthere are already 32") && c.link.inPhone.icons.size() == phone::kMostApps, "game phone: there is an end");
+
+    // A page in its screen.
+
+    c.link.phoneNow.open = true;
+    c.Step(2);
+    go("print('glass', ScarlettPhoneGlass(4, 4, 34, 60))");
+    Check(c.Said("glass\tfalse\tthe resource has no page") && !c.pages.inPhone, "glass: a resource without a page has nothing to put there");
+    c.Start("paged", c.offer.Resource("paged", {"RegisterNetEvent('do', function(code) load(code)() end)"}, "file " + c.offer.Put(B("<p>")) + " 3 html/index.html\nmeta ui_page html/index.html\n"));
+    c.Until([&] { return c.world.IsRunning("paged"); });
+    const auto page = [&](const std::string& code) { c.link.log.clear(); c.Event("do", mp::Writer().Array(1).Text(code).Take()); c.Step(3); };
+    page("print('glass', ScarlettPhoneGlass(4, 4, 34, 60))");
+    Check(c.Said("glass\tfalse\tits screen was not found") && !c.pages.inPhone, "glass: the game says why not");
+    c.link.glass.clear();
+    c.pages.inWindow = "in a window";
+    page("print('glass', ScarlettPhoneGlass(4, 4, 34, 60))");
+    Check(c.Said("glass\tfalse\tin a window"), "glass: and so do the pages");
+    c.pages.inWindow.clear();
+    page("print('bad', pcall(ScarlettPhoneGlass, 4, 50, 34, 60), pcall(ScarlettPhoneGlass, 4, 4, 0/0, 60)) print('few', (pcall(ScarlettPhoneGlass, 4, 4)))");
+    Check(!c.pages.inPhone && c.Said("bad\tfalse") && c.Said("few\tfalse"), "glass: a place that is not in the window is refused");
+    page("print('glass', ScarlettPhoneGlass(4, 4, 34, 60))");
+    Check(c.Said("glass\ttrue\tnil") && c.pages.inPhone, "glass: and then it is in it");
+    page("print('out', ScarlettPhoneGlass())");
+    Check(c.Said("out\ttrue") && !c.pages.inPhone, "glass: without a place it ends");
+    page("ScarlettPhoneGlass(4, 4, 34, 60)");
+    c.link.phoneNow.open = false;
+    c.Step(2);
+    Check(!c.pages.inPhone, "glass: it ends by itself when the phone goes away");
+    c.link.phoneNow.open = true;
+    c.Step(2);
+    page("ScarlettPhoneGlass(4, 4, 34, 60)");
+    const bool was = c.pages.inPhone;
+    c.Convar("scarlett_phone", "icons");
+    c.Step(2);
+    Check(was && !c.pages.inPhone && !c.link.inPhone.inside && !c.link.inPhone.off && c.link.inPhone.icons.size() == phone::kMostApps, "glass: with scarlett_phone icons there are icons, and no pages in it");
+    page("print('glass', ScarlettPhoneGlass(4, 4, 34, 60))");
+    Check(c.Said("glass\tfalse\tthe server turned it off") && !c.pages.inPhone, "glass: and whoever asks knows it");
+    c.Convar("scarlett_phone", "on");
+    c.Step(2);
+    page("ScarlettPhoneGlass(4, 4, 34, 60)");
+    Check(c.pages.inPhone && c.link.inPhone.inside, "glass: turned on, it can be again");
+    c.Stop("paged");
+    Check(c.Until([&] { return !c.pages.inPhone; }), "glass: a resource that stops leaves it");
+    c.link.phoneNow.open = false;
+    c.Step(2);
 
     c.Convar("scarlett_phone", "off");
     c.Step(2);

@@ -248,6 +248,9 @@ public:
         return true;
     }
 
+    Cut Hole() const override { return Cut::From(hole_.load(std::memory_order_acquire)); }
+    void SetHole(const Cut& c) { hole_.store(c.Packed(), std::memory_order_release); }
+
     // ---- The thread of the pages.
 
     /// The size of the picture of the game, in pixels.
@@ -403,6 +406,7 @@ private:
     bool failed_ = false, shown_ = true, links_ = true, drop_ = false;
     std::atomic<bool> ready_{false}, drawn_{false};
     std::atomic<size_t> count_{0};
+    std::atomic<uint64_t> hole_{0};
     std::atomic<UINT> pointer_{0};
     Wants focus_;
     int width_ = 0, height_ = 0;

@@ -7,6 +7,7 @@
 #include "NametagOverlay.h"
 #include "NativeInvoker.h"
 #include "PhoneApps.h"
+#include "PhoneGlass.h"
 #include "RemotePeers.h"
 #include "ScreenCard.h"
 #include "ScriptSpawner.h"
@@ -164,6 +165,7 @@ public:
     phone::Now Phone() override { return phone::PhoneApps::State(); }
     bool PhoneOut() override { return phone::PhoneApps::Out(); }
     std::vector<std::string> PhoneTaps() override { return phone::PhoneApps::TakeTaps(); }
+    std::string PhoneGlass() override { return !hooks_.framed || !hooks_.framed() ? "the plugin is not inside of the frames of the game" : phone::PhoneGlass::Why(); }
     void ShowPresence(const Presence& p) override { if (hooks_.presence) hooks_.presence(p); }
     void VoiceTones(const std::map<std::string, VoiceTone>& t) override { if (hooks_.tones) hooks_.tones(t); }
     void VoiceGate(bool open) override { if (hooks_.gate) hooks_.gate(open); }

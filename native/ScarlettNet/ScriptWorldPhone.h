@@ -78,12 +78,41 @@ inline void World::DefinePhone() {
         if (now.room < 0) out.Nil(); else out.Int(now.room);
         out.Text(phoneOff_ ? "the server turned it off" : now.text);
     });
+    // (right, bottom, width, height), in hundredths of the height of the window: what the pages draw there is seen in the screen of the phone,
+    // and the mouse stays in it. Without arguments it ends, as it does by itself when the phone goes away. Returns whether it can be, and why not.
+    Define("ScarlettPhoneGlass", [this](Resource& r, mp::Reader& a, mp::Writer& out) {
+        if (Absent(a)) {
+            if (glassOf_ == r.instance) LeavePhone();
+            out.Array(1).Bool(true);
+            return;
+        }
+        nui::Place p;
+        for (double* const v : {&p.right, &p.bottom, &p.width, &p.height}) *v = a.Number();
+        if (!p.Good()) throw mp::Error("the place is right, bottom, width and height, in hundredths of the height of the window, and has to be inside of it");
+        std::string why = !pages_ || !r.page ? "the resource has no page" : phoneOff_ || !phoneInside_ ? "the server turned it off" : glassOf_ != 0 && glassOf_ != r.instance ? "another resource has it" : game_.PhoneGlass();
+        if (why.empty()) why = pages_->PutInPhone(p);
+        if (why.empty()) glassOf_ = r.instance;
+        out.Array(2).Bool(why.empty());
+        if (why.empty()) out.Nil(); else out.Text(why);
+    });
+}
+
+inline void World::LeavePhone() {
+    if (glassOf_ == 0) return;
+    glassOf_ = 0;
+    if (pages_) pages_->OutOfPhone();
 }
 
 /// Once per frame, before the scripts run.
 inline void World::StepPhone() {
     const auto set = convars_.find(kPhoneConvar);
-    const bool off = set != convars_.end() && set->second == "off";
+    const bool off = set != convars_.end() && set->second == "off", inside = !off && (set == convars_.end() || set->second != "icons");
+    if (inside != phoneInside_) {
+        phoneInside_ = inside;
+        phoneChanged_ = true;
+        if (!inside) LeavePhone();
+        if (!off) game_.Log(0, "scripts", inside ? "the pages can be in the phone of the game" : "the phone of the game has only the icons: the pages open on the screen");
+    }
     if (off != phoneOff_) {
         phoneOff_ = off;
         phoneChanged_ = true;
@@ -94,6 +123,7 @@ inline void World::StepPhone() {
         phone::Order order;
         // There is little room: the first icon of each resource goes before the second one of any.
         order.off = off;
+        order.inside = inside;
         bool more = !off;
         for (size_t i = 0; more; ++i) {
             more = false;
@@ -108,6 +138,7 @@ inline void World::StepPhone() {
     const bool open = game_.PhoneOut();
     if (open != phoneOpen_) {
         phoneOpen_ = open;
+        if (!open) LeavePhone();
         mp::Writer w;
         w.Array(1).Bool(open);
         Emit("scarlett:gamePhone", w.Data());
@@ -119,6 +150,9 @@ inline void World::StepPhone() {
     }
 }
 
-inline void World::ForgetPhone(uint32_t instance) { if (phone_.erase(instance) != 0) phoneChanged_ = true; }
+inline void World::ForgetPhone(uint32_t instance) {
+    if (phone_.erase(instance) != 0) phoneChanged_ = true;
+    if (glassOf_ == instance) LeavePhone();
+}
 
 }  // namespace scarlett::script

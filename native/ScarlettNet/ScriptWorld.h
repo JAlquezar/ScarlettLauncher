@@ -83,6 +83,8 @@ struct GameLink {
     virtual bool PhoneOut() { return false; }
     /// The keys of the icons that the player touched.
     virtual std::vector<std::string> PhoneTaps() { return {}; }
+    /// Why a page cannot be in the screen of the phone now, or nothing if it can.
+    virtual std::string PhoneGlass() { return "there is no phone here"; }
     virtual void VoiceTones(const std::map<std::string, VoiceTone>&) {}
     virtual void VoiceGate(bool) {}
     virtual void HoldTalk() {}
@@ -192,6 +194,7 @@ public:
         store_.Cancel();
         waiting_.clear();
         while (!resources_.empty()) Remove(*resources_.back(), "stopped");
+        LeavePhone();
         if (std::exchange(phoneChanged_, false)) game_.PhoneWants({});  // there may not be another step
         kvp_.SaveAll();
         players_.clear();
@@ -917,6 +920,7 @@ private:
     static std::string PhoneIcon(mp::Reader& a);
     void StepPhone();
     void ForgetPhone(uint32_t instance);
+    void LeavePhone();
     void DefineDiscord();
     void DefineVoice();
     void ForgetMade(uint32_t instance);
@@ -958,7 +962,8 @@ private:
     bool drew_ = false;
     uint32_t screenOf_ = 0;  // the resource that has the screen of ScreenCard
     std::map<uint32_t, PhonePart> phone_;  // of each resource
-    bool phoneChanged_ = false, phoneOff_ = false, phoneOpen_ = false;
+    bool phoneChanged_ = false, phoneOff_ = false, phoneOpen_ = false, phoneInside_ = true;
+    uint32_t glassOf_ = 0;  // the resource whose page is in the screen of the phone
     std::map<uint32_t, Presence> presence_;
     uint32_t presenceOf_ = 0;
     VoiceLines lines_;

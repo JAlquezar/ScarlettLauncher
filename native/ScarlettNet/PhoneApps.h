@@ -8,6 +8,7 @@
 #include "InlineHook.h"
 #include "PauseMenu.h"
 #include "PhoneGrid.h"
+#include "PhoneScreen.h"
 #include "PhoneTypes.h"
 
 #include <atomic>
@@ -40,6 +41,13 @@ public:
         for (const Known& k : kAll)
             if (!abi::MatchesPrologue(base, k.rva, reinterpret_cast<const uint8_t*>(k.bytes), k.n)) return "0x" + Hex(k.rva, 8) + " is not what it should be";
         if (!abi::UseGameLock(base)) return "the lock of the game is not known";
+        // Where its screen is. Without this the icons work the same, and the pages open on the screen.
+        static constexpr Known kGlass[] = {
+            {0x6C0E90, "\x84\xD2\x74\x23\x8B\x15\x4A\xFD\xF9\x06\x48\x85\xD2\x74\x3D\x48\x8D\x05\x42\xFD\xF9\x06\x39\x08\x74\x34\x48\x05\x90\x00\x00\x00", 32},
+            {0x2608BD5, "\xB2\x1D\x41\xB8\x00\x02\x00\x00\x41\xB9\x00\x04\x00\x00", 14},
+        };
+        s_screens = true;
+        for (const Known& k : kGlass) if (!abi::MatchesPrologue(base, k.rva, reinterpret_cast<const uint8_t*>(k.bytes), k.n)) s_screens = false;
 
         // In this order, so that an icon that is seen has its name and does what it says.
         static constexpr uint8_t kFind[] = {0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xEC, 0x78};
@@ -76,6 +84,7 @@ public:
         s_wish = std::move(wish);
         s_keys = std::move(keys);
         s_quiet = order.off;
+        s_inside = order.inside;
         s_changed = true;
     }
 
@@ -92,6 +101,7 @@ public:
             Say(open ? "it is out" : "it is away");
         }
         if (!open && s_quiet) s_changed = false;  // the script of the phone writes its icons again each time
+        if (open) LookForScreen(g);
         if (open && !s_off) {
             uint8_t listens = 0;
             s_listens = Get(g, home + kInputs, listens) && listens == 1;
@@ -120,6 +130,16 @@ public:
     }
 
     static bool Out() { return s_open; }
+    /// The server lets a page be in its screen.
+    static bool Inside() { return s_inside && !s_quiet; }
+    /// How many icons of ours are in it.
+    static int Ours() { std::lock_guard<std::mutex> lock(s_gate); return int(s_in.size()); }
+    /// The texture of its screen, as the game has it now.
+    static Glass Screen() { std::lock_guard<std::mutex> lock(s_gate); return s_glass; }
+    static void Say(const std::string& text) {
+        std::lock_guard<std::mutex> lock(s_gate);
+        if (s_said < 400) { ++s_said; s_lines.push_back("[phone] " + text); }
+    }
     static std::vector<std::string> TakeTaps() { std::lock_guard<std::mutex> lock(s_gate); return std::exchange(s_taps, {}); }
     static void TakeLines(std::vector<std::string>& out) {
         std::lock_guard<std::mutex> lock(s_gate);
@@ -270,6 +290,16 @@ private:
         t_in = false;
     }
 
+    static void LookForScreen(Game& g) {
+        if (!s_screens) return;
+        const std::vector<phone::Screen> all = ReadScreens(g, g.base);
+        std::string text = phone::TextOf(all);
+        if (text == s_screensText) return;
+        s_screensText = text;
+        { std::lock_guard<std::mutex> lock(s_gate); s_glass = ChooseGlass(all); }
+        Say("the screens on which the game draws: " + text);
+    }
+
     /// The icons of the game, before any of them is taken away.
     static void Learn(const Game& g, const std::set<uint32_t>& mine) {
         List l;
@@ -394,17 +424,15 @@ private:
     }
 
     static std::string Hex(uint64_t v, int digits) { char t[24]; std::snprintf(t, sizeof(t), "%0*llX", digits, static_cast<unsigned long long>(v)); return t; }
-    static void Say(const std::string& text) {
-        std::lock_guard<std::mutex> lock(s_gate);
-        if (s_said < 400) { ++s_said; s_lines.push_back("[phone] " + text); }
-    }
 
     static inline hook::InlineHook s_findHook, s_registerHook, s_textHook;
     static inline FindFn s_find = nullptr;
     static inline CellsFn s_register = nullptr, s_text = nullptr;
     static inline std::atomic<uintptr_t> s_base{0};
-    static inline std::atomic<bool> s_off{false}, s_missed{false}, s_changed{false}, s_listens{false}, s_open{false}, s_quiet{false};
-    static inline Caption s_caption;  // only for the thread of the scripts
+    static inline std::atomic<bool> s_off{false}, s_missed{false}, s_changed{false}, s_listens{false}, s_open{false}, s_quiet{false}, s_inside{true};
+    static inline Caption s_caption;  // only for the thread of the scripts, and the next two
+    static inline bool s_screens = false;
+    static inline std::string s_screensText;
 
     static inline std::mutex s_gate;  // what follows. No function of the game is called with it
     static inline Wish s_wish;
@@ -412,6 +440,7 @@ private:
     static inline std::map<uint32_t, std::string> s_keys;
     static inline Chooser s_chooser;
     static inline Outcome s_last;
+    static inline Glass s_glass;
     static inline std::vector<Known> s_known;
     static inline std::vector<std::pair<size_t, uint32_t>> s_unnamed;  // a place in the list above, and its text
     static inline std::vector<std::string> s_taps, s_lines;

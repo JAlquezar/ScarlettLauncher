@@ -37,6 +37,19 @@ static bool Until(const std::function<bool()>& done, int ms = 20000) {
     return done();
 }
 
+/// The mouse of nobody: where it is, and where it is kept.
+static std::mutex g_mouseMu;
+static POINT g_mouse{0, 0};
+static RECT g_cage{};
+static bool g_caged = false, g_hidden = false;
+static BOOL WINAPI FakeClip(const RECT* r) { std::lock_guard<std::mutex> l(g_mouseMu); g_caged = r != nullptr; if (r) g_cage = *r; return TRUE; }
+static BOOL WINAPI FakePlace(int x, int y) { std::lock_guard<std::mutex> l(g_mouseMu); g_mouse = {x, y}; return TRUE; }
+static BOOL WINAPI FakeWhere(POINT* p) { std::lock_guard<std::mutex> l(g_mouseMu); *p = g_mouse; return TRUE; }
+static HCURSOR WINAPI FakeSet(HCURSOR c) { std::lock_guard<std::mutex> l(g_mouseMu); g_hidden = c == nullptr; return nullptr; }
+static bool Kept(LONG x, LONG y, LONG right, LONG bottom) { std::lock_guard<std::mutex> l(g_mouseMu); return g_caged && g_hidden && g_cage.left == x && g_cage.top == y && g_cage.right == right && g_cage.bottom == bottom; }
+static bool Out() { std::lock_guard<std::mutex> l(g_mouseMu); return !g_caged; }
+static bool Free() { std::lock_guard<std::mutex> l(g_mouseMu); return !g_caged && !g_hidden; }
+
 static std::atomic<bool> g_keyDown[256];
 static std::atomic<bool> g_front{true};
 static SHORT WINAPI FakeKeys(int vk) { return vk > 0 && vk < 256 && g_keyDown[vk] ? SHORT(-32768) : SHORT(0); }
@@ -223,6 +236,10 @@ int main() {
     package->files.push_back({sha, "index.html", html.size(), false});
 
     input::detail::g_origGetAsyncKeyState = input::detail::g_rawKeys = &FakeKeys;
+    input::detail::Real().clip = &FakeClip;
+    input::detail::Real().place = &FakePlace;
+    input::detail::Real().where = &FakeWhere;
+    input::detail::Real().set = &FakeSet;
     const std::vector<std::string> patched = input::Install();
     Check(patched.size() == 1 && patched[0].find("selfcheck_desk") != std::string::npos, "input: only the program is redirected, not Windows");
     volatile auto readKey = &GetAsyncKeyState;  // as the game does, through its import
@@ -312,8 +329,33 @@ int main() {
         game.Click(130, 110);
         game.Press('J');
         Check(Until([&] { return Said("key j") && Said("click 130 110"); }, 5000), "alt-tab: when the player comes back, it goes on where it was");
+
+        // The page in the screen of the phone of the game: the red box is there and not over the game, and the mouse does not leave it.
+        const nui::Place phone{100, 40, 60, 60};  // of a window of 320 x 200: from 0,0 to 120,120
+        const nui::Place out{0, 0, 60, 120};
+        Check(!out.Good() && phone.Good() && phone.On(320, 200) == nui::Cut{0, 0, 120, 120} && nui::Cut{5, 5, 9, 200}.Wider(320, 200) == nui::Cut{4, 4, 10, 200} && desk.PutInPhone(phone).empty(), "phone: a page can be put in it");
+        Check(Until([&] { return game.pixel == 0x00FF00; }, 2000) && Until([&] { return Kept(40, 40, 160, 160); }, 2000), "phone: it is not over the game any more, and the mouse is kept in it, without an arrow");
+        int x = 0, y = 0;
+        Check(desk.PointerAt(x, y) && x == 60 && y == 60, "phone: the mouse begins in the middle");
+        clear();
+        game.Click(30, 40);
+        Check(Until([&] { return Said("click 30 40"); }, 5000), "phone: a click there is a click in the page");
+        FakePlace(400, 300);
+        FakeClip(nullptr);  // as Windows does when another program comes to the front
+        game.Click(31, 41);
+        Check(Until([&] { return Kept(40, 40, 160, 160); }, 2000), "phone: when the mouse is out of it, it is kept again");
+        desk.OutOfPhone();
+        Check(Until([&] { return Free(); }, 2000) && game.pixel == 0x00FF00, "phone: it ends, the mouse goes everywhere, and the page has time to hide");
+        Check(Until([&] { return game.pixel == 0xFF0000; }, 3000), "phone: if it does not, it is over the game again");
+        desk.PutInPhone(phone);
+        Check(Until([&] { return Kept(40, 40, 160, 160); }, 2000), "phone: once more");
+        game.Press(VK_ESCAPE, true);
+        Check(Until([&] { return Out() && !desk.Any(); }, 2000) && desk.TakeReleased(), "phone: the key of emergency also takes the mouse out of it");
+        desk.OutOfPhone();
+        desk.HoldInput(Hold{"menu", true, true, false});
         desk.PagesInWindow(true);
         Check(Until([&] { const HWND over = FindWindowW(L"ScarlettPages", nullptr); return over && IsWindowVisible(over) && game.pixel == 0x00FF00; }, 5000), "frame: with /nui window they leave the frame while they are open");
+        Check(Until([&] { return !frame.PagesInFrame(); }, 3000) && !desk.PutInPhone(phone).empty(), "phone: and from a window they cannot be in the phone");
         desk.PagesInWindow(false);
         Check(Until([&] { const HWND over = FindWindowW(L"ScarlettPages", nullptr); return over && !IsWindowVisible(over) && game.pixel == 0xFF0000; }, 5000), "frame: and with /nui on they come back");
         desk.ClosePage("menu");

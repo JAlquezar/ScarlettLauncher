@@ -1,36 +1,37 @@
-# Scarlett Launcher v2.7.0
+# Scarlett Launcher v2.8.0
 
-Los recursos del servidor pueden poner sus aplicaciones en el móvil del juego. Incluye ScarlettNet v2.42.0. Úsalo con Scarlett Server v2.11.1.
+Las páginas de los recursos se ven en la pantalla del móvil del juego. Incluye ScarlettNet v2.43.0. Úsalo con Scarlett Server v2.13.0.
 
 ## Nuevo
 
-- **Aplicaciones en el móvil del juego.** Un recurso añade su icono, con nombre y punto de aviso, y recibe un evento cuando lo tocas. También puede quitar o bloquear iconos del juego.
-- **Con Scarlett Phone 1.1.0 no hay que programar nada:** el garaje, las carreras y los grupos aparecen solos. Si no caben, uno de los iconos es "Más" y los abre todos.
-- **El registro del jugador cuenta lo que pasa con el móvil:** cuándo sale, qué iconos tiene, cuáles entraron y qué se contestó en el Laboratorio.
+- **Una página dentro del móvil.** Cuando tocas un icono de un recurso, su página ocupa la pantalla del móvil que lleva el personaje. No se dibuja en ningún otro sitio.
+- **El ratón se queda en esa pantalla**, con un punto como cursor. Al cerrar la página, o con Mayús+Escape, vuelve a ser del juego.
+- **El registro cuenta qué pantalla usa el móvil** y cómo se veía antes de la página, para saber qué pasa si algo sale torcido.
 
-Un icono nuevo aparece la próxima vez que sacas el móvil. Todavía usa dibujos del juego, no propios.
+Si la pantalla del móvil no aparece, la página se abre en la esquina, como en la v2.7.0.
 
 ## Si algo falla
 
 | Para | Haz |
 |---|---|
-| Dejar el móvil del juego como estaba, para todos | `setr scarlett_phone off` en la consola del servidor |
-| Que solo Scarlett Phone deje de poner iconos | `icons = false` en `game`, en su `config.lua` |
+| Que las páginas se abran en la esquina | `setr scarlett_phone icons` en la consola del servidor |
+| Dejar el móvil del juego como el original | `setr scarlett_phone off` en la consola del servidor |
 | Contarnos qué pasó | Exporta el ZIP: las líneas empiezan por `[phone]` |
+
+Si el juego se cierra dos veces seguidas con el móvil en la mano, esta versión deja de poner páginas en él. Los iconos siguen.
 
 ## English
 
-- Resources can put their own apps in the phone of the game: a name, a dot, and an event when you choose them.
-- They can also take away or lock icons of the game.
-- With Scarlett Phone 1.1.0 the garage, the races and the groups are there without writing code.
-- A new icon appears the next time that you take the phone out. It uses drawings of the game for now.
-- `setr scarlett_phone off` in the console of the server leaves the phone as it was.
+- The pages of the resources are seen in the screen of the phone of the game.
+- The mouse stays in that screen, with a dot as its cursor, until the page closes.
+- If the screen of the phone is not found, the page opens on the corner, as before.
+- It has not been checked in a game yet: `setr scarlett_phone icons` in the console of the server brings the corner back.
 
 ## Estado
 
 | Comprobación | Resultado |
 |---|---|
 | Compilado | Sí |
-| Tests automáticos | Sí, 71 de 71, y las 16 comprobaciones nativas |
-| El código del móvil, sobre un ejecutable inventado con las mismas entradas que el real | Sí |
+| Tests automáticos | Sí, 71 de 71, y las comprobaciones nativas |
+| Copiar la página a una textura como la del móvil | Sí, con Direct3D 12 real, fuera del juego |
 | Validado en partida | Pendiente |

@@ -26,6 +26,8 @@ struct Paper final : nui::PictureSource {
     nui::Bytes pixels;
     uint32_t generation = 0;
     bool there = true;
+    nui::Cut hole;
+    nui::Cut Hole() const override { return hole; }
 
     void Make(uint32_t w, uint32_t h) {
         room.assign(nui::PictureBytes(w, h) + 64, 0);
@@ -183,6 +185,15 @@ int main() {
         bool steady = true;
         for (int i = 0; i < 60; ++i) { paper.Box(10, 10, 50, 50, 0xFF000000u | uint32_t(i * 4) << 16); f = game.Frame(); steady = steady && At(f, 320, 20, 20) == std::to_string(i * 4) + ",0,0"; }
         Check(steady, where + "sixty changes, sixty frames");
+        paper.hole = {20, 0, 120, 100};  // that part of the page is in the phone of the game
+        f = game.Frame();
+        Check(At(f, 320, 19, 20) == "236,0,0" && At(f, 320, 20, 20) == "0,255,0" && At(f, 320, 110, 90) == "0,255,0" && At(f, 320, 120, 90) == "0,127,128" && At(f, 320, 110, 100) == "0,127,128", where + "a hole in the page: the game is seen there, and only there");
+        paper.Box(10, 10, 50, 50, 0xFF0A0000);
+        f = game.Frame();
+        Check(At(f, 320, 19, 20) == "10,0,0" && At(f, 320, 20, 20) == "0,255,0", where + "and also after a change");
+        paper.hole = {};
+        f = game.Frame();
+        Check(At(f, 320, 20, 20) == "10,0,0" && At(f, 320, 110, 90) == "0,127,128", where + "without it, the whole page is back, although it did not change");
         const HRESULT resized = game.Resize(400, 300);
         Check(SUCCEEDED(resized), where + "the game can change its size");
         f = game.Frame();

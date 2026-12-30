@@ -6,6 +6,7 @@
 #define WIN32_LEAN_AND_MEAN
 #endif
 #include "D3D12Overlay.h"
+#include "NuiGlass.h"
 #include "ScreenCard.h"
 
 #include <cstdio>
@@ -168,6 +169,52 @@ struct Game {
     }
 };
 
+/// The pages as they come: blue first. Everything red, with a green line at the top.
+struct Paper final : nui::PictureSource {
+    static constexpr uint32_t kW = 300, kH = 400;
+    std::vector<uint8_t> room = std::vector<uint8_t>(nui::PictureBytes(kW, kH) + 64, uint8_t(0));
+    nui::PictureHead* head = reinterpret_cast<nui::PictureHead*>((reinterpret_cast<uintptr_t>(room.data()) + 63) & ~uintptr_t(63));
+    nui::PictureWriter writer;
+    nui::PictureReader reader;
+    Paper() { nui::FormatPicture(head, kW, kH); writer.Attach(head); reader.Attach(head); Fill(0xFFFF8000u); }
+    void Fill(uint32_t c) { const std::vector<uint32_t> all(size_t(kW) * kH, c); writer.Publish(reinterpret_cast<const uint8_t*>(all.data()), size_t(kW) * 4); }
+    bool Borrow(const std::function<void(const nui::PictureReader&, uint32_t)>& use) override { reader.Take(); use(reader, 1); return true; }
+};
+
+/// The screen of the phone of the game: a texture of its own on which it draws in each frame, whose colours go as they are.
+static void Phone(Game& game, const std::string& where) {
+    screen::GameScreen& s = screen::GameScreen::The();
+    ID3D12Resource *glass = game.Texture(512, 1024, DXGI_FORMAT_R8G8B8A8_UNORM_SRGB), *tall = game.Texture(576, 1024), *wide = game.Texture(1024, 512);
+    s.Show(512, 1024, true, true);
+    for (int i = 0; i < 3; ++i) game.Frame(tall, true);
+    game.Frame(wide, true);
+    Check(!s.There() && s.Tall() == std::pair<uint32_t, uint32_t>(576, 1024), where + "phone: another one with its shape is known, and is not touched: " + s.State());
+    for (int i = 0; i < 4; ++i) game.Frame(glass, true);
+    Check(s.There() && !s.Found() && game.At(glass) == kGame && s.TakeLooked().empty(), where + "phone: its screen is found, and without a page nothing changes in it");
+    Paper paper;
+    nui::GlassPainter painter;
+    const nui::Cut cut{100, 40, 280, 360};
+    painter.Step(paper, cut, -1, -1);
+    for (int i = 0; i < 3; ++i) game.Frame(glass, true);
+    Check(game.At(glass) == "255,128,0 255,128,0", where + "phone: the page is in it, with the colours as they are: " + game.At(glass));
+    for (int i = 0; i < 24; ++i) game.Frame(glass, true);
+    const std::string looked = s.TakeLooked();
+    Check(looked.find("from 0,0 to 512,1024 of 512x1024, colour 255,0,255") != std::string::npos && s.TakeLooked().empty() && s.Part() == screen::Box{0, 0, 512, 1024}, where + "phone: what the game had drawn is read once: " + looked);
+    bool steady = true;
+    for (int i = 0; i < 40; ++i) { paper.Fill(i % 2 != 0 ? 0xFF102030u : 0xFFFF8000u); painter.Step(paper, cut, -1, -1); game.Frame(glass, true); steady = steady && (i == 0 || game.At(glass) == (i % 2 == 0 ? "16,32,48 16,32,48" : "255,128,0 255,128,0")); }
+    Check(steady, where + "phone: a new picture in each of forty frames, and each one is seen in the next one");
+    painter.Step(paper, {}, -1, -1);
+    game.Frame(glass, true);
+    Check(game.At(glass) == kGame && s.There(), where + "phone: the page ends, and the game has its screen back in the next frame: " + game.At(glass));
+    painter.Step(paper, cut, -1, -1);
+    for (int i = 0; i < 2; ++i) game.Frame(glass, true);
+    Check(game.At(glass) == "16,32,48 16,32,48", where + "phone: and another one opens");
+    s.Hide();
+    painter.Step(paper, {}, -1, -1);
+    game.Frame(glass, true);
+    Check(game.At(glass) == kGame, where + "phone: it is put away");
+}
+
 int main(int count, char** given) {
     setvbuf(stdout, nullptr, _IONBF, 0);
     const std::string way = count > 1 ? given[1] : "card";
@@ -221,6 +268,7 @@ int main(int count, char** given) {
     for (int i = 0; i < 4; ++i) game.Frame(blue, true);
     Check(game.At(blue) == kCard, where + "one that has blue first: " + game.At(blue));
     s.Hide();
+    Phone(game, where);
     const std::string said = game.Said();
     if (way == "judge") Check(said.empty(), where + "Direct3D has no objection" + said);
     Check(game.device->GetDeviceRemovedReason() == S_OK, where + "the card is still there");

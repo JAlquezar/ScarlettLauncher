@@ -3,6 +3,7 @@
 #pragma once
 
 #include "NuiFocus.h"
+#include "NuiPlace.h"
 #include "ScriptPackage.h"
 
 #include <utility>
@@ -39,6 +40,9 @@ struct PageLink {
     virtual void PageSession(const std::string& server) = 0;
     /// The server asked for the pages in a window, never inside the frame of the game.
     virtual void PagesInWindow(bool) {}
+    /// What the pages draw in that place goes to the screen of the phone of the game, with the mouse. Why not, or nothing if it will.
+    virtual std::string PutInPhone(const nui::Place&) { return "there are no pages"; }
+    virtual void OutOfPhone() {}
 
     /// The loading screen of the server. How many of its resources already run here, in each change.
     virtual void LoadingState(bool, int, int) {}

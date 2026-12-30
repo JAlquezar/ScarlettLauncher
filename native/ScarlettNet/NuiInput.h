@@ -87,6 +87,14 @@ public:
         front_ = inFront;
     }
 
+    /// Any thread. The page is seen in that part of the window and nowhere else: the mouse does not leave it, and its cursor is drawn by
+    /// whoever draws the page. Nothing, and it goes everywhere again.
+    void Cage(const Cut& c) {
+        if (cage_.exchange(c.Packed(), std::memory_order_acq_rel) == c.Packed()) return;
+        if (HWND g = game_.load()) PostMessageW(g, WM_NULL, 0, 0);
+    }
+    bool Caged() const { return caged_.load(std::memory_order_acquire) != 0; }
+
     /// Whether the wheel moved since the last time that somebody asked.
     bool TakeWheel(bool up) { return wheel_[up ? 1 : 0].exchange(false, std::memory_order_relaxed); }
 
@@ -94,7 +102,7 @@ public:
         POINT p{};
         HWND g = game_.load();
         const InUnitsOf units(g);
-        if (!g || !GetCursorPos(&p) || !ScreenToClient(g, &p)) return false;
+        if (!g || !input::detail::Real().where(&p) || !ScreenToClient(g, &p)) return false;
         x = p.x;
         y = p.y;
         return true;
@@ -112,6 +120,7 @@ public:
     void OnMessage(MSG& m) {
         const uint32_t f = flags_.load(std::memory_order_acquire);
         Cursor((f & 2u) != 0);
+        if (pageCursor_) Keep(m.message == WM_MOUSEMOVE);
         if (m.message == WM_MOUSEWHEEL && (f & 2u) == 0) wheel_[GET_WHEEL_DELTA_WPARAM(m.wParam) > 0 ? 1 : 0].store(true, std::memory_order_relaxed);
         if (m.message >= WM_KEYFIRST && m.message <= WM_KEYLAST) OnKey(m, (f & 1u) != 0, (f & 4u) != 0);
         else if (m.message >= WM_MOUSEFIRST && m.message <= WM_MOUSELAST) {
@@ -125,6 +134,7 @@ private:
         if (hook_) UnhookWindowsHookEx(hook_);
         hook_ = nullptr;
         game_ = nullptr;
+        if (caged_.exchange(0) != 0) input::detail::Real().clip(nullptr);
         Apply(Hold{});
     }
     /// Without a way to give it the keys, a page cannot take them from the game.
@@ -170,8 +180,32 @@ private:
         if (wheel) ScreenToClient(game ? game : m.hwnd, &p);
         const uint32_t extra = wheel ? uint32_t(int32_t(GET_WHEEL_DELTA_WPARAM(m.wParam))) : m.message >= WM_XBUTTONDOWN && m.message <= WM_XBUTTONDBLCLK ? uint32_t(HIWORD(m.wParam)) : 0u;
         pages_.Mouse(m.message, uint32_t(LOWORD(m.wParam)), extra, p.x, p.y);
-        if (m.message == WM_MOUSEMOVE) input::detail::Real().set(LoadCursorW(nullptr, MAKEINTRESOURCEW(pages_.Pointer() ? pages_.Pointer() : 32512)));
+        if (m.message == WM_MOUSEMOVE) input::detail::Real().set(Caged() ? nullptr : LoadCursorW(nullptr, MAKEINTRESOURCEW(pages_.Pointer() ? pages_.Pointer() : 32512)));
         if (!keep) m.message = WM_NULL;
+    }
+
+    /// In the thread of the window, while a page has the pointer. Windows lets the mouse out when another program comes to the front.
+    void Keep(bool moved) {
+        const uint64_t want = cage_.load(std::memory_order_acquire), had = caged_.load(std::memory_order_acquire);
+        if (want == had && (want == 0 || !moved)) return;
+        const HWND g = game_.load();
+        const InUnitsOf units(g);
+        auto& real = input::detail::Real();
+        if (want == 0) {
+            caged_.store(0, std::memory_order_release);
+            real.clip(nullptr);
+            real.set(LoadCursorW(nullptr, MAKEINTRESOURCEW(32512)));
+            return;
+        }
+        const Cut c = Cut::From(want);
+        POINT corner{0, 0}, now{};
+        if (!g || !ClientToScreen(g, &corner)) return;
+        const RECT room{corner.x + c.left, corner.y + c.top, corner.x + c.right, corner.y + c.bottom};
+        if (want == had && real.where(&now) && PtInRect(&room, now)) return;
+        caged_.store(want, std::memory_order_release);
+        real.set(nullptr);
+        real.clip(&room);
+        if (want != had) real.place((room.left + room.right) / 2, (room.top + room.bottom) / 2);
     }
 
     /// In the thread of the window: Windows counts there who shows the cursor and who hides it.
@@ -196,7 +230,8 @@ private:
             int now = 0;
             for (; added_ > 0; --added_) now = input::detail::Real().show(FALSE);
             for (int i = 0; i < 64 && now != w.count; ++i) now = input::detail::Real().show(now < w.count);  // what the game asked for meanwhile
-            if (w.clipped) input::detail::Real().clip(&w.clip);
+            const bool caged = caged_.exchange(0) != 0;
+            if (w.clipped) input::detail::Real().clip(&w.clip); else if (caged) input::detail::Real().clip(nullptr);
         }
     }
 
@@ -213,6 +248,7 @@ private:
     DWORD thread_ = 0;
     std::atomic<HWND> game_{nullptr};
     std::atomic<uint32_t> flags_{0};
+    std::atomic<uint64_t> cage_{0}, caged_{0};  // where the mouse should be kept, and where it is
     std::atomic<bool> released_{false};
     std::atomic<bool> sent_[256]{}, wheel_[2]{};
     bool watched_ = false, front_ = false, pageCursor_ = false;

@@ -4,12 +4,12 @@
 #pragma once
 
 #include "D3D12Overlay.h"
+#include "NuiGlass.h"
 #include "NuiInput.h"
 #include "NuiLink.h"
 #include "NuiLoading.h"
 #include "NuiWindow.h"
-
-#include <cstdio>
+#include "Trial.h"
 
 namespace scarlett::nui {
 
@@ -21,6 +21,7 @@ public:
     static constexpr const wchar_t* kTrial = L"scarlett_frame.trial";
     static constexpr int kTrials = 2;             // falls with the frame before staying in the window
     static constexpr uint64_t kBlindMs = 300000;  // without seeing a single frame of the game: there is no way in
+    static constexpr uint64_t kLingerMs = 400;    // a page takes this long, with time to spare, to hide after it was told
     static constexpr uint64_t kProvenMs = 15000;  // drawing for this long without a fall: the way in is good
 
     /// What it needs from the rest of the plugin.
@@ -42,6 +43,7 @@ public:
         if (thread_.joinable()) return;
         directory_ = directory;
         plugin_ = std::move(plugin);
+        trial_.Open(directory + L"\\" + kTrial, plugin_.version);
         pages_.Configure(directory + L"\\" + kProgram, directory + L"\\script_cache", directory + L"\\nui_data");
         loading_.Open(directory + L"\\script_cache", plugin_.fetch);
         wake_ = CreateEventW(nullptr, FALSE, FALSE, nullptr);
@@ -57,7 +59,7 @@ public:
     }
 
     /// The process ends in order, without its threads: that is not a fall. Nothing else may be touched here.
-    void OnExit() { if (way_ == Way::Trying) DeleteFileW(TrialPath().c_str()); }
+    void OnExit() { if (way_ == Way::Trying) trial_.Good(); }
 
     bool Any() const { return input_.Any(); }
     DWORD ProcessId() const { return pages_.Pid(); }
@@ -94,6 +96,25 @@ public:
     bool SayToLoading(const std::string& json) override { return loading_.Say(json); }
     void EndLoading(const std::string& resource, bool unlessManual) override { loading_.End(resource, unlessManual); }
     void PagesInWindow(bool window) override { onlyWindow_ = window; }
+    std::string PutInPhone(const Place& place) override {
+        if (!frame_.PagesInFrame()) return "the pages are not inside of the frames of the game";
+        std::lock_guard<std::mutex> lock(mu_);
+        const auto [w, h] = pages_.Size();
+        const Cut cut = place.On(w, h);
+        if (!cut.Any()) return "that place is outside of the window";
+        place_ = place;
+        inPhone_ = true;
+        pages_.SetHole(cut.Wider(w, h));  // now: the page may be drawn before the next turn of the other thread
+        if (wake_) SetEvent(wake_);
+        return {};
+    }
+    void OutOfPhone() override {
+        std::lock_guard<std::mutex> lock(mu_);
+        if (!inPhone_) return;
+        inPhone_ = false;
+        outAt_ = GetTickCount64();
+        if (wake_) SetEvent(wake_);
+    }
     void HoldInput(const Hold& hold) override {
         std::lock_guard<std::mutex> lock(mu_);
         wanted_ = hold;
@@ -182,6 +203,7 @@ private:
                 Apply();
             }
             input_.Watch(InFront());
+            Phone(now);
             if (const bool out = onlyWindow_; out != out_) { out_ = out; frame_.SetPages(out || way_ == Way::Untried || way_ == Way::Window ? nullptr : &pages_); Log(out ? "the server wants them in a window" : "inside the frame again"); }
             if (any && pages_.Drawn() && !out_) Frame(now);
             if (pages_.Drawn() && seen && !frame_.PagesInFrame()) window.Draw(pages_, game); else window.Hide();
@@ -191,41 +213,46 @@ private:
         { std::lock_guard<std::mutex> lock(mu_); wanted_ = {}; Apply(); }
         input_.Detach();
         pages_.Drop();
-        if (way_ == Way::Trying) DeleteFileW(TrialPath().c_str());  // the game closes: it was not a fall
+        if (way_ == Way::Trying) trial_.Good();  // the game closes: it was not a fall
+    }
+
+    /// The part of the pages that goes to the screen of the phone of the game.
+    void Phone(uint64_t now) {
+        Cut cut;
+        {
+            std::lock_guard<std::mutex> lock(mu_);
+            const auto [w, h] = pages_.Size();
+            const Cut there = place_.On(w, h);
+            const bool in = pages_.Drawn() && frame_.PagesInFrame();
+            if (inPhone_ && in) cut = there;
+            pages_.SetHole(in && (inPhone_ || (outAt_ != 0 && now < outAt_ + kLingerMs)) ? there.Wider(w, h) : Cut{});
+        }
+        input_.Cage(cut);
+        int x = -1, y = -1;
+        if (cut.Any() && (!input_.Caged() || !input_.PointerAt(x, y))) x = y = -1;
+        glass_.Step(pages_, cut, x, y);
     }
 
     // ---- The way into the frame.
 
     enum class Way { Untried, Trying, Good, Window };
-    std::wstring TrialPath() const { return directory_ + L"\\" + kTrial; }
 
     /// If the game fell while the way in was being tried, the next time it knows: after two falls, only the window.
-    int Falls() const {
-        FILE* f = nullptr;
-        if (_wfopen_s(&f, TrialPath().c_str(), L"rb") != 0 || !f) return 0;
-        char line[64]{};
-        const size_t n = std::fread(line, 1, sizeof(line) - 1, f);
-        std::fclose(f);
-        const std::string s(line, n);
-        const size_t space = s.find(' ');
-        return space != std::string::npos && s.substr(0, space) == plugin_.version ? std::atoi(s.c_str() + space + 1) : 0;
-    }
     void Frame(uint64_t now) {
         if (way_ == Way::Untried) {
-            const int falls = Falls();
+            const int falls = trial_.Falls();
             if (plugin_.window || falls >= kTrials) {
                 way_ = Way::Window;
                 Log(falls >= kTrials ? "the game closed twice while they were drawn inside its frame: with this version they go in a window" : "in a window, as asked");
                 return;
             }
-            FILE* f = nullptr;
-            if (_wfopen_s(&f, TrialPath().c_str(), L"wb") == 0 && f) { std::fprintf(f, "%s %d", plugin_.version.c_str(), falls + 1); std::fclose(f); }
+            trial_.Begin();
             frame_.SetPages(&pages_);
             const bool in = frame_.IsInstalled() || frame_.Install();
             Log("into the frame: " + std::string(in ? "ready, " : "no way, so in a window: ") + frame_.LastStatus());
             way_ = in ? Way::Trying : Way::Window;
             since_ = now;
-            if (!in) DeleteFileW(TrialPath().c_str());
+            if (!in) trial_.Good();
             return;
         }
         if (way_ != Way::Trying) return;
@@ -234,7 +261,7 @@ private:
         if (now - provenFrom_ < kProvenMs) return;
         const bool drawn = frame_.FramesWithPages() > 60;
         way_ = drawn ? Way::Good : Way::Window;
-        DeleteFileW(TrialPath().c_str());
+        trial_.Good();
         Log(drawn ? "inside the frame, " + std::to_string(frame_.FramesWithPages()) + " frames so far" : "they did not get into the frame in 15 seconds (" + std::to_string(frame_.FramesSeen()) + " frames seen): they go in a window");
         provenFrom_ = 0;
     }
@@ -259,6 +286,8 @@ private:
     Loading loading_;
     Plugin plugin_;
     std::wstring directory_;
+    Trial trial_;
+    GlassPainter glass_;  // only for the thread of the pages
     std::thread thread_;
     HANDLE wake_ = nullptr;
     std::atomic<bool> stop_{false}, onlyWindow_{false};
@@ -266,7 +295,9 @@ private:
 
     std::mutex mu_, callsMu_;
     Hold wanted_, applied_;
-    bool released_ = false;
+    bool released_ = false, inPhone_ = false;
+    Place place_;
+    uint64_t outAt_ = 0;
     std::vector<PageCall> calls_;
     PadState pad_;
     uint64_t padAt_ = 0, logSecond_ = 0, since_ = 0, provenFrom_ = 0;

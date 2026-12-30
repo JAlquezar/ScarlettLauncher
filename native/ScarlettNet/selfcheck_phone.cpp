@@ -8,6 +8,7 @@
 #include <windows.h>
 
 #include "PhoneApps.h"
+#include "PhoneGlass.h"
 
 #include <cstdio>
 #include <cstring>
@@ -448,6 +449,12 @@ static void Build() {
     Make(0x1B96760, B("\x41\x57\x41\x56\x41\x55\x41\x54\x56\x57\x55\x53\x48\x81\xEC\x78\x01\x00\x00"), &News, B("\x48\x81\xC4\x78\x01\x00\x00\x5B\x5D\x5F\x5E\x41\x5C\x41\x5D\x41\x5E\x41\x5F\xC3"));
     std::memcpy(Page(0x1A1B1D8), "\x8B\x05\x6A\x97\x40\x08\x4C\x8B\x35\x6B\x97\x40\x08", 13);
 
+    // The textures of the scripts: in the first table one of another thing, and in the second one the phone, with a place of its own.
+    std::memcpy(Page(0x6C0E90), "\x84\xD2\x74\x23\x8B\x15\x4A\xFD\xF9\x06\x48\x85\xD2\x74\x3D\x48\x8D\x05\x42\xFD\xF9\x06\x39\x08\x74\x34\x48\x05\x90\x00\x00\x00", 32);
+    std::memcpy(Page(0x2608BD5), "\xB2\x1D\x41\xB8\x00\x02\x00\x00\x41\xB9\x00\x04\x00\x00", 14);
+    Page(kScreenTables[0]);
+    Page(kScreenTables[1]);
+
     // The table of the names, with four groups of sixteen places. All of them are taken, so that it has to look in the next one.
     g_rows.assign(4 * 0x190, 0);
     uint32_t h = kHomeName;
@@ -466,6 +473,22 @@ static void Build() {
     uint8_t* const table = Page(0x9E24948);
     std::memcpy(table, &groups, 4);
     std::memcpy(table + 8, &rows, 8);
+}
+
+struct Row { int32_t number; uint32_t format, width, height; uint8_t place; const uint8_t* texture; };
+static void Rows(size_t table, const std::vector<Row>& rows) {
+    uint8_t* const at = g_image + kScreenTables[table];
+    const uint32_t n = uint32_t(rows.size());
+    std::memcpy(at, &n, 4);
+    for (size_t i = 0; i < rows.size() && i < 32; ++i) {
+        uint8_t* const r = at + 4 + i * kRowBytes;
+        std::memcpy(r + kRowNumber, &rows[i].number, 4);
+        std::memcpy(r + kRowFormat, &rows[i].format, 4);
+        std::memcpy(r + kRowWidth, &rows[i].width, 4);
+        std::memcpy(r + kRowHeight, &rows[i].height, 4);
+        std::memcpy(r + kRowTexture, &rows[i].texture, 8);
+        r[kRowPlace] = rows[i].place;
+    }
 }
 
 /// What a script does when it calls a function of the game.
@@ -585,6 +608,71 @@ static void Run() {
     const auto wrote = [&](const std::string& t) { return std::any_of(lines.begin(), lines.end(), [&](const std::string& l) { return l.find(t) != std::string::npos; }); };
     Check(wrote("[phone] it is out") && wrote("[phone] 16 icons with room for 16: 2 of ours came, 0 left, 0 wait; 0 of the game taken away") && wrote("the game has 0x00000067 'Ajustes', drawing 0x000000000000A003") && !wrote("ERROR"), "game: all of it is written down");
 
+    // Its screen. While it is out and has icons of ours, the texture is watched.
+    auto& screen = scarlett::screen::GameScreen::The();
+    wchar_t folder[MAX_PATH]{};
+    GetTempPathW(MAX_PATH, folder);
+    const std::wstring trial = std::wstring(folder) + PhoneGlass::kFile;
+    const auto there = [&] { return GetFileAttributesW(trial.c_str()) != INVALID_FILE_ATTRIBUTES; };
+    DeleteFileW(trial.c_str());
+    PhoneGlass::Open(folder, "test");
+    uint8_t texture[0x60]{};
+    const uint16_t sides[2] = {512, 1024};
+    std::memcpy(texture + kTextureWidth, sides, 4);
+    texture[kTextureFormat] = 29;
+    Rows(0, {{4, 28, 1024, 256, 2, nullptr}});
+    Rows(1, {{5, 28, 256, 256, 2, nullptr}, {36, 28, 300, 300, 1, nullptr}});
+    PhoneGlass::Step(false);
+    Check(!screen.On() && !there(), "screen: if the server does not want it, nothing is looked at");
+    PhoneApps::Step();
+    PhoneGlass::Step(true);
+    Check(screen.Is(512, 1024) && there() && PhoneGlass::Why().find("was not found") != std::string::npos, "screen: the one of the phone is the one with a place of its own, whatever its script asked for: " + PhoneGlass::Why());
+    lines.clear();
+    PhoneApps::TakeLines(lines);
+    Check(wrote("the screens on which the game draws: 4 1024x256/28, 5 256x256/28, 36 own 512x1024/29"), "screen: all of them are in the log, once");
+    const uint16_t other[2] = {768, 1366};
+    std::memcpy(texture + kTextureWidth, other, 4);
+    Rows(1, {{5, 28, 256, 256, 2, nullptr}, {36, 28, 300, 300, 1, texture}});
+    PhoneApps::Step();
+    PhoneGlass::Step(true);
+    Check(screen.Is(768, 1366), "screen: what its texture says goes before");
+    for (int i = 0; i < 200; ++i) PhoneGlass::Step(true);
+    lines.clear();
+    PhoneApps::TakeLines(lines);
+    Check(std::count_if(lines.begin(), lines.end(), [](const std::string& l) { return l.find("its screen is not there") != std::string::npos; }) == 1, "screen: if it does not appear it is said once, with what there is");
+    g_memory->closed = true;
+    PhoneApps::Step();
+    PhoneGlass::Step(true);
+    Check(!screen.On() && !there() && PhoneGlass::Why() == "the phone is not out", "screen: with the phone away nothing is watched, and the trial went well");
+    g_memory->closed = false;
+    PhoneApps::Step();
+    PhoneGlass::Step(true);
+    screen.Show(300, 200);
+    PhoneGlass::Step(true);
+    PhoneGlass::Step(true);
+    Check(screen.Is(300, 200), "screen: a script that shows something of its own is left alone");
+    screen.Hide();
+    PhoneGlass::Step(true);
+    const bool again = screen.On();
+    PhoneGlass::OnExit();
+    Check(again && !there(), "screen: closing the game with the phone in the hand is not a fall");
+    scarlett::Trial fell;
+    fell.Open(trial, "test");
+    fell.Begin();
+    fell.Begin();
+    PhoneGlass::Open(folder, "another");
+    const bool newer = PhoneGlass::Why().find("closed twice") == std::string::npos;
+    PhoneGlass::Open(folder, "test");
+    PhoneGlass::Step(true);
+    Check(newer && !screen.On() && PhoneGlass::Why() == "the game closed twice with a page in it", "screen: after two falls it is left alone, until another version");
+    Rows(0, std::vector<Row>(33, Row{9, 28, 256, 256, 2, nullptr}));
+    Rows(1, {{6, 28, 700, 1244, 2, nullptr}});
+    struct Plain { bool Read(uint64_t at, void* to, size_t n) const { std::memcpy(to, reinterpret_cast<const void*>(at), n); return true; } } plain;
+    const std::vector<Screen> all = ReadScreens(plain, Base());
+    const Glass only = ChooseGlass(all), none = ChooseGlass({});
+    Check(all.size() == 1 && only.width == 700 && only.height == 1244 && !only.raw && none.width == 512 && none.height == 1024 && none.raw, "screen: a table that cannot be is not read; with only one texture, it is that; with none, the usual one");
+    DeleteFileW(trial.c_str());
+
     // Something goes wrong inside.
     g_memory = std::make_unique<Memory>(14, 16);
     g_memory->cleanEvery = 1;
@@ -609,7 +697,27 @@ static void Run() {
 
 }  // namespace invented
 
+/// What the game had drawn: only its box matters, and a drawing for the log.
+static void Look() {
+    using scarlett::screen::Box;
+    using scarlett::screen::LookAt;
+    const uint32_t w = 512, h = 1024;
+    std::vector<uint32_t> all(size_t(w) * h, 0xFF000000u);
+    const auto fill = [&](Box b, uint32_t c) { for (uint32_t y = b.top; y < b.bottom; ++y) for (uint32_t x = b.left; x < b.right; ++x) all[size_t(y) * w + x] = c; };
+    const auto look = [&] { return LookAt(reinterpret_cast<const uint8_t*>(all.data()), size_t(w) * 4, w, h); };
+    const Box whole{0, 0, w, h};
+    Check(look().box == whole, "look: a black screen is all of it");
+    fill({0, 0, 512, 512}, 0xFFFFFFFFu);
+    Check(look().box == whole && look().text.find("[@@@@@@@@@@@@@@@@|") != std::string::npos && look().text.find("|                ]") != std::string::npos, "look: half of it is not a shape: " + look().text);
+    fill(whole, 0xFF000000u);
+    fill({0, 57, 512, 967}, 0xFF804020u);
+    Check(look().box == Box{0, 57, 512, 967}, "look: with the shape of the phone between two bars, the page goes between them");
+    fill(whole, 0xFF804020u);
+    Check(look().box == whole, "look: drawn to the edges, it is all of it");
+}
+
 int main() {
+    Look();
     Icons();
     Hiding();
     Moving();

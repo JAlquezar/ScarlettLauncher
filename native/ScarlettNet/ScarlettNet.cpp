@@ -1674,6 +1674,12 @@ void AllowDiscord(const std::wstring& modDir, bool on) {
     g_discord.Allow(on);
 }
 
+/// The icons of the resources in the phone of the game, and its screen while a page can be in it.
+void StepGamePhone() {
+    scarlett::phone::PhoneApps::Step();
+    scarlett::phone::PhoneGlass::Step(g_d3d12Overlay.IsInstalled() && scarlett::phone::PhoneApps::Inside());
+}
+
 void OnGameTick(uintptr_t base, void* scrVmContext) {
     static bool s_leftClean = false;
     if (!g_running.load()) return;
@@ -1682,7 +1688,7 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
         if (g_scripts.Active() && g_scriptGame.NewFrame(base, GetTickCount64())) g_scripts.Step(GetTickCount64());
         // Its phone may be out, with icons of a server that is not there any more.
         static ULONGLONG s_phoneMs = 0;
-        if (const ULONGLONG at = GetTickCount64(); at >= s_phoneMs + 50) { s_phoneMs = at; scarlett::phone::PhoneApps::Step(); }
+        if (const ULONGLONG at = GetTickCount64(); at >= s_phoneMs + 50) { s_phoneMs = at; StepGamePhone(); }
         if (g_live.On()) g_live.CleanupAll(base);
         // With the chat or the shop open when the session ended, the player stayed without controls.
         if (g_controlsLocked.exchange(false)) scarlett::abi::SetPlayerControl(base, true, 0);
@@ -1833,7 +1839,7 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
             g_frames.Frame(PreciseMs(), slow.rva == 0 ? std::string() : NameOfCall(slow.rva), slow.ms);
             { PartOfFrame part("full sync"); StepFullSync(base, now); }
             { PartOfFrame part("scripts"); g_scripts.Step(now); }
-            { PartOfFrame part("phone"); scarlett::phone::PhoneApps::Step(); }
+            { PartOfFrame part("phone"); StepGamePhone(); }
             ApplyHudParts();
         }
         const bool liveMenus = LiveMenusOn() && g_worldKeeper.Ready();
@@ -2024,9 +2030,9 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
             std::lock_guard<std::mutex> lock(g_stateMutex);
             srvName = g_cachedServerName;
         }
-        std::string connectedPrefix = scarlett::i18n::Tr("ScarlettNet v2.42.0 connected", "ScarlettNet v2.42.0 conectado");
+        std::string connectedPrefix = scarlett::i18n::Tr("ScarlettNet v2.43.0 connected", "ScarlettNet v2.43.0 conectado");
         g_nametagOverlay.ShowToast(
-            srvName.empty() ? connectedPrefix : ("ScarlettNet v2.42.0 -> " + srvName),
+            srvName.empty() ? connectedPrefix : ("ScarlettNet v2.43.0 -> " + srvName),
             4500);
         g_nametagOverlay.PushEvent(
             scarlett::ui::EventKind::Info,
@@ -4379,7 +4385,7 @@ DWORD WINAPI WorkerThread(LPVOID) {
         g_pages.Start(modDir, std::move(plugin));
     }
     g_voiceEngine.Start();
-    LogLine(modDir, std::string("ScarlettNet.asi v2.42.0 loaded (Layer 1-5 D3D12=") +
+    LogLine(modDir, std::string("ScarlettNet.asi v2.43.0 loaded (Layer 1-5 D3D12=") +
         (enableD3dHook ? "ON" : "OFF") + " + grcViewport + NUI + libopus 48kHz + SNET2 + AmbientFix)");
     {
         std::string why;
@@ -4589,6 +4595,7 @@ DWORD WINAPI WorkerThread(LPVOID) {
             if (!s_phoneTried && g_gameplayReady.load()) {
                 s_phoneTried = true;
                 const std::string why = scarlett::phone::PhoneApps::Install(g_gameBase.load());
+                scarlett::phone::PhoneGlass::Open(modDir, scarlett::net::Snet2ClientSession::kClientTag);
                 LogLine(modDir, why.empty() ? "[phone] ready for the icons of the resources" : "[phone] WARNING the phone of the game stays as it is: " + why);
             }
             if (scarlett::input::ConsumeBlockedPauseNotify()) {
@@ -5008,7 +5015,7 @@ DWORD WINAPI WorkerThread(LPVOID) {
     g_remotePeers.SetAmbientBridge(nullptr, nullptr);
     g_remotePeers.SetGameBackend(nullptr);
     g_backend.Shutdown();
-    LogLine(modDir, "ScarlettNet.asi v2.42.0 unloaded cleanly.");
+    LogLine(modDir, "ScarlettNet.asi v2.43.0 unloaded cleanly.");
     return 0;
 }
 
@@ -5033,6 +5040,7 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD reason, LPVOID) {
     } else if (reason == DLL_PROCESS_DETACH) {
         g_running.store(false);
         g_pages.OnExit();
+        scarlett::phone::PhoneGlass::OnExit();
         if (g_worker != nullptr) {
             WaitForSingleObject(g_worker, 1500);
             CloseHandle(g_worker);
