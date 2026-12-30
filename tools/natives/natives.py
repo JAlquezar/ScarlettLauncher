@@ -147,6 +147,8 @@ class Game:
                     kind = "zero" if src.type == x.X86_OP_IMM and src.imm == 0 else "float" if i.mnemonic == "vmovss" else "pair" if o.size == 16 else "int"
                     if kind == "int" and o.size == 8 and src.type == x.X86_OP_REG:
                         kind = self.width(code[:k], self.reg(src.reg))
+                    if kind == "int" and (src.type == x.X86_OP_IMM or o.size == 4 and writes[-1:] == ["zero"]):
+                        kind = "int32"  # always the same number; or the eight bytes to zero, and then the four of the number
                     writes.append(kind)
             if i.mnemonic == "call":
                 for r in ("rax", "rcx", "rdx", "r8", "r9", "r10", "r11"):

@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 // Written by tools/natives/natives.py. Do not edit: change natives.txt and run it again.
-// Table b2cbffff0bfcd5af54b6a877aa49e61de3ff21c03af11f9dc456cf1e6d81ab3d
+// Table 57cc6dc589780a2e76166bac4fb593bf028db7282048f3d23d01c9863adac091
 #pragma once
 
 namespace scarlett::script {
 
-/// 2088 functions, 2075 different in the game. Build 1.0.2.1. From row 361 on nobody has gone over them one by one.
-inline constexpr size_t kFirstOfBulk = 361;
+/// 2097 functions, 2084 different in the game. Build 1.0.2.1. From row 370 on nobody has gone over them one by one.
+inline constexpr size_t kFirstOfBulk = 370;
 inline constexpr Native kNatives[] = {
     {"DoesEntityExist", 0xD1F0E9882BD42914ull, 0x03C07510u, 80, "e", 'b'},
     {"GetEntityCoords", 0x6C660BB25792A0F9ull, 0x03C09D00u, 100, "e b=1", 'v'},
@@ -369,6 +369,15 @@ inline constexpr Native kNatives[] = {
     {"GetFrameTime", 0xEB31C3C7A18DFDD6ull, 0x03E85740u, 49, "", 'f'},
     {"GetFrameCount", 0x030EFF3E882056A7ull, 0x03E85700u, 39, "", 'i'},
     {"GetAspectRatio", 0xF9F0FE6C20641BA6ull, 0x03C0C510u, 73, "", 'f'},
+    {"CreateMobilePhoneForPed", 0x2EFDEBB5CEDC5AA1ull, 0x04C12940u, 107, "e x i f=0 b=0 m b=0", '0'},
+    {"SetMobilePhoneStateForPed", 0xC0E4642E65478112ull, 0x04C16E80u, 100, "e i", '0'},
+    {"GetMobilePhoneStateForPed", 0xA0567FFC02A30D36ull, 0x04C135F0u, 104, "e", 'i'},
+    {"GetMobilePhoneModelForPed", 0xC9C4698B309482AEull, 0x04C18300u, 102, "e", 'm'},
+    {"DestroyMobilePhoneForPed", 0x90BBF18029130F9Dull, 0x04C12E30u, 114, "e b=0 b=0", '0'},
+    {"CreateScriptRenderTarget", 0x1C97BB4B57671734ull, 0x03C052D0u, 83, "i i i=28 b=0", 'i'},
+    {"SetScriptRenderTargetOnEntity", 0x8322B5196D98C143ull, 0x03C17F90u, 121, "e i i", 'i'},
+    {"DeleteScriptRenderTarget", 0xB349B42239365CDFull, 0x03C06EF0u, 59, "i", '0'},
+    {"GetRenderTargetHashOfEntity", 0x0966BC4A9F574FC6ull, 0x03C0C270u, 132, "e i=0", 'h'},
     {"ClearAllSeatPreferenceSlots", 0x6DD87725A9C60415ull, 0x04BF2890u, 95, "e", '0', false},
     {"GetPedInTransportSeat", 0xE5C12AEA0013B4F5ull, 0x04BF46E0u, 96, "e w=0", 'e', false},
     {"GetTransportConfigFlag", 0x33E332430C7D36D3ull, 0x04BF4F60u, 83, "e w=0", 'b'},

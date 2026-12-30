@@ -205,6 +205,31 @@ inline void World::DefineDrawing() {
         });
 }
 
+/// A picture of ours in the screen of an object of the game. For now, only a card to test it: one screen, for one resource.
+inline void World::DefineScreen() {
+    Define("ScarlettScreenCard", [this](Resource& r, mp::Reader& a, mp::Writer& out) {
+        const int64_t width = a.Int(), height = a.Int();
+        const std::string line = Absent(a) ? std::string() : a.Text();
+        if (width < 0 || width > 65535 || height < 0 || height > 65535 || line.size() > 64) throw mp::Error("the measures go in pixels, and the line has up to 64 bytes");
+        const std::string why = screenOf_ != 0 && screenOf_ != r.instance ? "another resource has the screen" : game_.ScreenCard(uint32_t(width), uint32_t(height), line);
+        if (why.empty()) screenOf_ = r.instance;
+        out.Array(why.empty() ? 1 : 2).Bool(why.empty());
+        if (!why.empty()) out.Text(why);
+    });
+    // Before the texture is given back to the game.
+    Define("ScarlettScreenOff", [this](Resource& r, mp::Reader&, mp::Writer& out) { if (screenOf_ == r.instance) { screenOf_ = 0; game_.ScreenOff(); } out.Array(0); });
+    Define("ScarlettScreenState", [this](Resource&, mp::Reader&, mp::Writer& out) {
+        std::string text;
+        const bool there = game_.ScreenState(text);
+        out.Array(2).Bool(there).Text(text);
+    });
+    Define("ScarlettCarried", [this](Resource&, mp::Reader& a, mp::Writer& out) {
+        std::string how;
+        const abi::NativeHandle h = game_.Carried(ModelAt(a), how);
+        out.Array(2).Int(h.IsValid() ? HandleOf(h) : 0).Text(how);
+    });
+}
+
 /// At the end of a frame. An empty list is said once.
 inline void World::ShowDrawing() {
     if (drawing_.empty() && !drew_) return;
@@ -268,6 +293,7 @@ inline void World::ShowPresence() {
 inline void World::ForgetCompat(uint32_t instance) {
     convarWatchers_.erase(instance);
     ForgetMade(instance);
+    if (screenOf_ == instance) { screenOf_ = 0; game_.ScreenOff(); }
     if (presence_.erase(instance) != 0) ShowPresence();
     if (lines_.owner == instance) { lines_ = {}; linesChanged_ = true; game_.VoiceGate(true); }
 }
@@ -277,6 +303,7 @@ inline void World::DefineCompat() {
     DefineMade();
     DefineLooks();
     DefineDrawing();
+    DefineScreen();
     DefineDiscord();
     DefineVoice();
 }

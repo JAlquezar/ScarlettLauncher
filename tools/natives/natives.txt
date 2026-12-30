@@ -398,3 +398,17 @@ GetWindSpeed                         | 0xFBEEAF5B004818B1 |                     
 GetFrameTime                         | 0xEB31C3C7A18DFDD6 |                                 | f
 GetFrameCount                        | 0x030EFF3E882056A7 |                                 | i
 GetAspectRatio                       | 0xF9F0FE6C20641BA6 |                                 | f
+
+# The phone that a character holds, and the textures that a script makes to put on the screen of an object. Their names are ours: the
+# game does not give them one. States of the phone: 0 takes it out, 9 holds it up in front of the camera, -1 put away. The model has to be
+# loaded before. The size goes width first, and the format is one of DXGI: 28 is four bytes, red first.
+[screen]
+CreateMobilePhoneForPed              | 0x2EFDEBB5CEDC5AA1 | e x i f=0 b=0 m b=0             | 0
+SetMobilePhoneStateForPed            | 0xC0E4642E65478112 | e i                             | 0
+GetMobilePhoneStateForPed            | 0xA0567FFC02A30D36 | e                               | i
+GetMobilePhoneModelForPed            | 0xC9C4698B309482AE | e                               | m
+DestroyMobilePhoneForPed             | 0x90BBF18029130F9D | e b=0 b=0                       | 0
+CreateScriptRenderTarget             | 0x1C97BB4B57671734 | i i i=28 b=0                    | i
+SetScriptRenderTargetOnEntity        | 0x8322B5196D98C143 | e i i                           | i
+DeleteScriptRenderTarget             | 0xB349B42239365CDF | i                               | 0
+GetRenderTargetHashOfEntity          | 0x0966BC4A9F574FC6 | e i=0                           | h

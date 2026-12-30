@@ -12,6 +12,7 @@
 #include <dxgi1_4.h>
 #include <d3dcompiler.h>
 
+#include "GameScreen.h"
 #include "NuiDraw.h"
 #include "ViewportProjection.h"
 
@@ -485,6 +486,7 @@ private:
             LastQueueHere() = q;
             if (!s_instance_->queue_) s_instance_->TryCaptureQueue(q);
         }
+        screen::GameScreen::The().Learn(num, lists);
         if (s_instance_ && s_instance_->origExecCmdLists_) {
             s_instance_->origExecCmdLists_(q, num, lists);
         }
@@ -587,6 +589,17 @@ private:
         if (!IsQueueOf(p, patchedCqVtbl_, device)) return nullptr;
         static_cast<ID3D12CommandQueue*>(p)->AddRef();
         return static_cast<ID3D12CommandQueue*>(p);
+    }
+
+    /// The picture that goes in a texture of the game, not over the frame.
+    void PaintScreen(IDXGISwapChain3* sc) {
+        ID3D12Device* device = nullptr;
+        if (FAILED(sc->GetDevice(IID_PPV_ARGS(&device))) || !device) return;
+        if (ID3D12CommandQueue* queue = QueueOf(sc, device)) {
+            screen::GameScreen::The().Frame(device, queue, origExecCmdLists_);
+            queue->Release();
+        }
+        device->Release();
     }
 
     void DrawPages(IDXGISwapChain3* sc) {
@@ -919,6 +932,7 @@ private:
             return;
         ComPtrGuard<IDXGISwapChain3> sc3Guard(rawSc3);
         framesSeen_.fetch_add(1);
+        if (screen::GameScreen::The().On()) PaintScreen(rawSc3);
         if (pages_) DrawPages(rawSc3);
         if (!canvasOn_.load()) return;
 

@@ -1,0 +1,422 @@
+// SPDX-License-Identifier: Apache-2.0
+// A picture of ours inside of a texture of the game: the screen of a phone that a character holds.
+//
+// A script asks the game for a texture with a size that nothing else has and puts it on an object. From there on it belongs to the
+// game. This looks at what the game tells the graphics card about its textures, knows that one by its size, and copies the picture
+// into it at two moments:
+//   - when the game has just finished drawing on it, inside of the same list of orders, so the game never sees it without the picture;
+//   - when the game has left it alone for some frames and there is a new picture, just before a frame is shown.
+// A copy needs to know in which layout the game left the texture, and only the barriers say it. That is why they are watched.
+//
+// Direct3D 12 gives a list of orders a table of methods of its own while it is open, so changing the common one is not enough: Reset
+// is changed in the common table, and there the barriers of each list that opens. Nothing is changed until somebody asks for a screen.
+//
+// Threads: Show, Paint and Hide, that of the scripts. Frame, the one that shows the frames. The barriers, any. No method of the game's
+// lists is called with the lock taken.
+#pragma once
+
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#include <d3d12.h>
+
+#include <algorithm>
+#include <array>
+#include <atomic>
+#include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
+#include <memory>
+#include <mutex>
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace scarlett::screen {
+
+inline constexpr uint32_t kLeastSide = 64, kMostSide = 2048;
+
+/// The game keeps these textures in linear light and their format does not say so: with the colours of a page as they are, the screen
+/// comes out washed out.
+inline uint8_t Linear(uint8_t c) {
+    static const std::array<uint8_t, 256> table = [] {
+        std::array<uint8_t, 256> t{};
+        for (int i = 0; i < 256; ++i) {
+            const double v = i / 255.0;
+            t[size_t(i)] = uint8_t(std::lround((v <= 0.04045 ? v / 12.92 : std::pow((v + 0.055) / 1.055, 2.4)) * 255.0));
+        }
+        return t;
+    }();
+    return table[c];
+}
+
+class GameScreen {
+public:
+    using Execute = void(STDMETHODCALLTYPE*)(ID3D12CommandQueue*, UINT, ID3D12CommandList* const*);
+    using Pixels = std::vector<uint32_t>;  // one row after another, 0xAABBGGRR
+
+    /// One for the process and for ever: the tables of Direct3D point here.
+    static GameScreen& The() { static GameScreen& one = *new GameScreen(); return one; }
+
+    // ---- the thread of the scripts
+
+    /// From now on, the texture of the game with these measures is ours to paint. False if they cannot be.
+    bool Show(uint32_t width, uint32_t height) {
+        if (width < kLeastSide || width > kMostSide || height < kLeastSide || height > kMostSide) return false;
+        Hide();
+        {
+            std::lock_guard<std::mutex> lock(mu_);
+            width_ = width;
+            height_ = height;
+            picture_.reset();
+            number_ = 0;
+            count_ = Count{};
+            others_ = {};
+        }
+        on_.store(true, std::memory_order_release);
+        return true;
+    }
+    void Paint(Pixels&& pixels) {
+        for (uint32_t& p : pixels) p = 0xFF000000u | uint32_t(Linear(uint8_t(p))) | uint32_t(Linear(uint8_t(p >> 8))) << 8 | uint32_t(Linear(uint8_t(p >> 16))) << 16;
+        auto made = std::make_shared<const Pixels>(std::move(pixels));
+        std::lock_guard<std::mutex> lock(mu_);
+        if (!on_.load(std::memory_order_relaxed) || made->size() != size_t(width_) * height_) return;
+        picture_ = std::move(made);
+        ++number_;
+    }
+    /// Before the script gives the texture back to the game.
+    void Hide() {
+        on_.store(false, std::memory_order_release);
+        ID3D12Resource* gone = nullptr;
+        {
+            std::lock_guard<std::mutex> lock(mu_);
+            gone = std::exchange(texture_, nullptr);
+            known_.store(nullptr, std::memory_order_release);
+            ready_ = -1;
+            for (Room& r : rooms_) r.number = 0;
+        }
+        if (gone) gone->Release();
+    }
+    bool On() const { return on_.load(std::memory_order_acquire); }
+    bool Is(uint32_t width, uint32_t height) { std::lock_guard<std::mutex> lock(mu_); return on_.load() && width_ == width && height_ == height; }
+
+    /// What is known, in one line for the log and for the report of the laboratory.
+    std::string State() {
+        std::lock_guard<std::mutex> lock(mu_);
+        char t[320];
+        std::snprintf(t, sizeof(t), "%s %ux%u, texture %s, layout %d, copies %u in its list + %u at the frame, pictures %u, lists %u, barriers %u%s%s",
+            on_.load() ? "on" : "off", width_, height_, texture_ ? "found" : "not found", int(layout_), count_.inList, count_.atFrame, number_, count_.lists.load(),
+            count_.barriers.load(), count_.why ? ", " : "", count_.why ? count_.why : "");
+        std::string out = t;
+        if (!texture_ && others_[0].width != 0) {
+            out += ", others:";
+            for (const Other& o : others_) if (o.width != 0) out += " " + std::to_string(o.width) + "x" + std::to_string(o.height) + "/" + std::to_string(int(o.format));
+        }
+        return out;
+    }
+    bool Found() { std::lock_guard<std::mutex> lock(mu_); return texture_ != nullptr && count_.inList + count_.atFrame != 0; }
+
+    // ---- who has the queue of the game in its hands
+
+    /// The lists that the game gives to its queue are closed, and those have the common table.
+    void Learn(UINT count, ID3D12CommandList* const* lists) {
+        if (!on_.load(std::memory_order_relaxed) || learned_.load(std::memory_order_relaxed) || lists == nullptr) return;
+        for (UINT i = 0; i < count; ++i) {
+            if (lists[i] == nullptr || lists[i]->GetType() != D3D12_COMMAND_LIST_TYPE_DIRECT) continue;
+            ID3D12GraphicsCommandList7* modern = nullptr;
+            if (FAILED(lists[i]->QueryInterface(IID_PPV_ARGS(&modern))) || modern == nullptr) { Why("the lists of the game have no modern barriers"); return; }
+            std::lock_guard<std::mutex> lock(tables_);
+            if (!learned_.load(std::memory_order_relaxed)) {
+                // Whoever calls this plugin from those tables must find it there for ever.
+                HMODULE me = nullptr;
+                GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_PIN | GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, reinterpret_cast<LPCWSTR>(&GameScreen::OnReset), &me);
+                void** table = *reinterpret_cast<void***>(modern);
+                reset_ = reinterpret_cast<ResetFn>(table[kReset]);
+                barrier_ = reinterpret_cast<BarrierFn>(table[kBarrier]);
+                learned_.store(me != nullptr && Write(&table[kReset], reinterpret_cast<void*>(&GameScreen::OnReset)), std::memory_order_release);
+                if (!learned_.load()) Why("the table of the lists cannot be changed");
+            }
+            modern->Release();
+            return;
+        }
+    }
+
+    /// Just before the game shows a frame, with its queue.
+    void Frame(ID3D12Device* device, ID3D12CommandQueue* queue, Execute execute) {
+        const uint64_t now = frame_.fetch_add(1, std::memory_order_acq_rel) + 1;
+        DropOld(now);
+        if (!on_.load(std::memory_order_acquire) || !device || !queue || !execute) return;
+        if (device_ && device != device_) { Why("the game draws with another card now"); return; }
+        device_ = device;
+        std::shared_ptr<const Pixels> picture;
+        uint32_t number = 0, width = 0, height = 0;
+        DXGI_FORMAT format = DXGI_FORMAT_UNKNOWN;
+        int room = -1;
+        {
+            std::lock_guard<std::mutex> lock(mu_);
+            width = width_; height = height_; format = format_; number = number_;
+            const bool newer = picture_ && (ready_ < 0 || rooms_[size_t(ready_)].number != number_ || rooms_[size_t(ready_)].format != format_);
+            for (int i = 0; newer && i < int(rooms_.size()); ++i)
+                if (i != ready_ && (rooms_[size_t(i)].used == 0 || now > rooms_[size_t(i)].used + kLate)) { room = i; picture = picture_; break; }
+        }
+        if (room >= 0 && Fill(size_t(room), device, *picture, width, height, format, now)) {
+            std::lock_guard<std::mutex> lock(mu_);
+            if (on_.load() && width == width_ && height == height_) { rooms_[size_t(room)].number = number; rooms_[size_t(room)].format = format; ready_ = room; }
+        }
+        // A texture that the game only reads.
+        ID3D12Resource *texture = nullptr, *from = nullptr;
+        D3D12_BARRIER_LAYOUT layout{};
+        Turn& t = turns_[turn_];
+        {
+            std::lock_guard<std::mutex> lock(mu_);
+            if (!on_.load() || !texture_ || ready_ < 0 || now < seen_ + kQuiet || rooms_[size_t(ready_)].number == copied_ || rooms_[size_t(ready_)].format != format_) return;
+            if (t.fence != 0 && fence_->GetCompletedValue() < t.fence) return;
+            texture = texture_;
+            layout = layout_;
+            from = rooms_[size_t(ready_)].buffer;
+            rooms_[size_t(ready_)].used = now;
+            copied_ = rooms_[size_t(ready_)].number;
+            texture->AddRef();
+            from->AddRef();
+        }
+        ID3D12GraphicsCommandList7* list = Open(t, device);
+        if (list) {
+            const D3D12_TEXTURE_BARRIER left{D3D12_BARRIER_SYNC_ALL, D3D12_BARRIER_SYNC_ALL, D3D12_BARRIER_ACCESS_COMMON, D3D12_BARRIER_ACCESS_COMMON, layout, layout, texture, {0xFFFFFFFFu, 0, 0, 0, 0, 0}, D3D12_TEXTURE_BARRIER_FLAG_NONE};
+            Record(list, left, from, width, height, format);
+            if (SUCCEEDED(list->Close())) {
+                ID3D12CommandList* one[] = {list};
+                execute(queue, 1, one);
+                t.fence = ++fenceNumber_;
+                queue->Signal(fence_, t.fence);
+                turn_ = (turn_ + 1) % turns_.size();
+                std::lock_guard<std::mutex> lock(mu_);
+                ++count_.atFrame;
+            }
+        }
+        from->Release();
+        texture->Release();
+    }
+
+private:
+    using ResetFn = HRESULT(STDMETHODCALLTYPE*)(ID3D12GraphicsCommandList7*, ID3D12CommandAllocator*, ID3D12PipelineState*);
+    using BarrierFn = void(STDMETHODCALLTYPE*)(ID3D12GraphicsCommandList7*, UINT32, const D3D12_BARRIER_GROUP*);
+    static constexpr size_t kReset = 10, kBarrier = 80;  // places in the table of ID3D12GraphicsCommandList7
+    static constexpr uint64_t kLate = 16;                // frames after which the card has surely finished with a picture
+    static constexpr uint64_t kQuiet = 8;                // frames without a barrier: the game only reads the texture
+
+    struct Room { ID3D12Resource* buffer = nullptr; uint8_t* memory = nullptr; uint64_t used = 0; uint32_t number = 0, width = 0, height = 0; DXGI_FORMAT format = DXGI_FORMAT_UNKNOWN; };
+    struct Turn { ID3D12CommandAllocator* allocator = nullptr; ID3D12GraphicsCommandList7* list = nullptr; uint64_t fence = 0; };
+    struct Other { uint32_t width = 0, height = 0; DXGI_FORMAT format = DXGI_FORMAT_UNKNOWN; };
+    struct Count {
+        Count() = default;
+        Count& operator=(const Count& o) { inList = o.inList; atFrame = o.atFrame; why = o.why; lists.store(0); barriers.store(0); return *this; }
+        uint32_t inList = 0, atFrame = 0;
+        std::atomic<uint32_t> lists{0}, barriers{0};
+        const char* why = nullptr;
+    };
+
+    GameScreen() = default;
+
+    static bool Write(void** place, void* value) noexcept {
+        MEMORY_BASIC_INFORMATION m{};
+        if (!VirtualQuery(place, &m, sizeof(m)) || m.State != MEM_COMMIT) return false;
+        if ((m.Protect & (PAGE_READWRITE | PAGE_WRITECOPY)) != 0) { InterlockedExchangePointer(place, value); return true; }
+        DWORD before = 0, ignored = 0;
+        if (!VirtualProtect(place, sizeof(void*), PAGE_READWRITE, &before)) return false;
+        InterlockedExchangePointer(place, value);
+        VirtualProtect(place, sizeof(void*), before, &ignored);
+        return true;
+    }
+    void Why(const char* text) { std::lock_guard<std::mutex> lock(mu_); count_.why = text; }
+    static UINT Pitch(uint32_t width) { return (width * 4 + D3D12_TEXTURE_DATA_PITCH_ALIGNMENT - 1) & ~UINT(D3D12_TEXTURE_DATA_PITCH_ALIGNMENT - 1); }
+    /// The two families of four bytes, or unknown.
+    static DXGI_FORMAT Family(DXGI_FORMAT f) {
+        switch (f) {
+            case DXGI_FORMAT_R8G8B8A8_TYPELESS: case DXGI_FORMAT_R8G8B8A8_UNORM: case DXGI_FORMAT_R8G8B8A8_UNORM_SRGB: return DXGI_FORMAT_R8G8B8A8_UNORM;
+            case DXGI_FORMAT_B8G8R8A8_TYPELESS: case DXGI_FORMAT_B8G8R8A8_UNORM: case DXGI_FORMAT_B8G8R8A8_UNORM_SRGB: return DXGI_FORMAT_B8G8R8A8_UNORM;
+            default: return DXGI_FORMAT_UNKNOWN;
+        }
+    }
+
+    // ---- what is in the tables of Direct3D
+
+    static HRESULT STDMETHODCALLTYPE OnReset(ID3D12GraphicsCommandList7* list, ID3D12CommandAllocator* allocator, ID3D12PipelineState* state) {
+        GameScreen& me = The();
+        const HRESULT hr = me.reset_(list, allocator, state);
+        if (SUCCEEDED(hr) && me.on_.load(std::memory_order_relaxed)) {
+            void** table = *reinterpret_cast<void***>(list);
+            if (table[kBarrier] == reinterpret_cast<void*>(me.barrier_)) {
+                if (Write(&table[kBarrier], reinterpret_cast<void*>(&GameScreen::OnBarrier))) me.count_.lists.fetch_add(1, std::memory_order_relaxed);
+            } else if (table[kBarrier] != reinterpret_cast<void*>(&GameScreen::OnBarrier)) me.Why("another list has other barriers");
+        }
+        return hr;
+    }
+    static void STDMETHODCALLTYPE OnBarrier(ID3D12GraphicsCommandList7* list, UINT32 count, const D3D12_BARRIER_GROUP* groups) {
+        GameScreen& me = The();
+        me.barrier_(list, count, groups);
+        if (!me.on_.load(std::memory_order_acquire) || Copying()) return;
+        me.count_.barriers.fetch_add(1, std::memory_order_relaxed);
+        for (UINT32 g = 0; g < count; ++g) {
+            if (groups[g].Type != D3D12_BARRIER_TYPE_TEXTURE) continue;
+            for (UINT32 i = 0; i < groups[g].NumBarriers; ++i) me.Seen(list, groups[g].pTextureBarriers[i]);
+        }
+    }
+    static bool& Copying() { thread_local bool now = false; return now; }
+
+    void Seen(ID3D12GraphicsCommandList7* list, const D3D12_TEXTURE_BARRIER& b) {
+        ID3D12Resource* const it = b.pResource;
+        if (!it || b.LayoutAfter == D3D12_BARRIER_LAYOUT_UNDEFINED) return;
+        const bool drawn = b.LayoutBefore == D3D12_BARRIER_LAYOUT_RENDER_TARGET && b.LayoutAfter != D3D12_BARRIER_LAYOUT_RENDER_TARGET;
+        ID3D12Resource* const known = known_.load(std::memory_order_acquire);
+        if (it != known) {
+            // While there is none, any barrier will do. Afterwards, only another one on which the game draws: it made it again.
+            if ((known && !drawn) || !Take(it, drawn)) return;
+        }
+        ID3D12Resource* from = nullptr;
+        uint32_t width = 0, height = 0;
+        DXGI_FORMAT format = DXGI_FORMAT_UNKNOWN;
+        {
+            std::lock_guard<std::mutex> lock(mu_);
+            if (!on_.load() || texture_ != it) return;
+            const uint64_t now = frame_.load(std::memory_order_acquire);
+            layout_ = b.LayoutAfter;
+            seen_ = now;
+            if (!drawn || ready_ < 0 || rooms_[size_t(ready_)].format != format_ || list->GetType() != D3D12_COMMAND_LIST_TYPE_DIRECT) return;
+            Room& r = rooms_[size_t(ready_)];
+            from = r.buffer;
+            from->AddRef();
+            r.used = now;
+            copied_ = r.number;
+            width = width_; height = height_; format = format_;
+            ++count_.inList;
+        }
+        Record(list, b, from, width, height, format);
+        from->Release();
+    }
+
+    /// Whether it is the texture that is looked for. If it is, it is kept.
+    bool Take(ID3D12Resource* it, bool drawn) {
+        const D3D12_RESOURCE_DESC d = it->GetDesc();
+        if (d.Dimension != D3D12_RESOURCE_DIMENSION_TEXTURE2D) return false;
+        ID3D12Resource* before = nullptr;
+        {
+            std::lock_guard<std::mutex> lock(mu_);
+            if (!on_.load()) return false;
+            if (d.Width != width_ || d.Height != height_) {
+                if (d.Width == height_ && d.Height == width_) count_.why = "there is one with the sides the other way round";
+                if (drawn && !texture_) {
+                    const Other o{uint32_t(d.Width), d.Height, d.Format};
+                    if (std::none_of(others_.begin(), others_.end(), [&](const Other& x) { return x.width == o.width && x.height == o.height && x.format == o.format; })) others_[otherAt_++ % others_.size()] = o;
+                }
+                return false;
+            }
+            if (Family(d.Format) == DXGI_FORMAT_UNKNOWN || d.MipLevels != 1 || d.DepthOrArraySize != 1 || d.SampleDesc.Count != 1) { count_.why = "there is one of that size, but of another kind"; return false; }
+            before = texture_;
+            it->AddRef();
+            texture_ = it;
+            format_ = Family(d.Format);
+            copied_ = 0;
+            known_.store(it, std::memory_order_release);
+        }
+        if (before) before->Release();
+        return true;
+    }
+
+    /// The copy, between two barriers that leave the texture as whoever made `left` wanted it.
+    static void Record(ID3D12GraphicsCommandList7* list, const D3D12_TEXTURE_BARRIER& left, ID3D12Resource* from, uint32_t width, uint32_t height, DXGI_FORMAT format) {
+        Copying() = true;
+        // If the game does not use it any more in these orders it says that nobody has to wait. The copy does.
+        const D3D12_BARRIER_SYNC after = left.SyncAfter == D3D12_BARRIER_SYNC_NONE ? D3D12_BARRIER_SYNC_ALL : left.SyncAfter;
+        const D3D12_BARRIER_ACCESS access = left.AccessAfter == D3D12_BARRIER_ACCESS_NO_ACCESS ? D3D12_BARRIER_ACCESS_COMMON : left.AccessAfter;
+        D3D12_TEXTURE_BARRIER b{after, D3D12_BARRIER_SYNC_COPY, access, D3D12_BARRIER_ACCESS_COPY_DEST, left.LayoutAfter, D3D12_BARRIER_LAYOUT_COPY_DEST, left.pResource, left.Subresources, D3D12_TEXTURE_BARRIER_FLAG_NONE};
+        D3D12_BARRIER_GROUP g{D3D12_BARRIER_TYPE_TEXTURE, 1, {}};
+        g.pTextureBarriers = &b;
+        list->Barrier(1, &g);
+        D3D12_TEXTURE_COPY_LOCATION to{left.pResource, D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX, {}}, source{};
+        source.pResource = from;
+        source.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+        source.PlacedFootprint.Footprint = {format, width, height, 1, Pitch(width)};
+        list->CopyTextureRegion(&to, 0, 0, 0, &source, nullptr);
+        b = {D3D12_BARRIER_SYNC_COPY, left.SyncAfter, D3D12_BARRIER_ACCESS_COPY_DEST, left.AccessAfter, D3D12_BARRIER_LAYOUT_COPY_DEST, left.LayoutAfter, left.pResource, left.Subresources, D3D12_TEXTURE_BARRIER_FLAG_NONE};
+        list->Barrier(1, &g);
+        Copying() = false;
+    }
+
+    // ---- only the thread that shows the frames
+
+    bool Fill(size_t at, ID3D12Device* device, const Pixels& picture, uint32_t width, uint32_t height, DXGI_FORMAT format, uint64_t now) {
+        Room r;
+        { std::lock_guard<std::mutex> lock(mu_); r = rooms_[at]; }
+        if (r.width != width || r.height != height) {
+            if (r.buffer) old_.push_back({r.buffer, now});
+            r = Room{};
+            const D3D12_HEAP_PROPERTIES heap{D3D12_HEAP_TYPE_UPLOAD};
+            const D3D12_RESOURCE_DESC d{D3D12_RESOURCE_DIMENSION_BUFFER, 0, UINT64(Pitch(width)) * height, 1, 1, 1, DXGI_FORMAT_UNKNOWN, {1, 0}, D3D12_TEXTURE_LAYOUT_ROW_MAJOR, D3D12_RESOURCE_FLAG_NONE};
+            const D3D12_RANGE none{0, 0};
+            if (FAILED(device->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &d, D3D12_RESOURCE_STATE_GENERIC_READ, nullptr, IID_PPV_ARGS(&r.buffer))) ||
+                FAILED(r.buffer->Map(0, &none, reinterpret_cast<void**>(&r.memory)))) {
+                if (r.buffer) r.buffer->Release();
+                r = Room{};
+                Why("there is no memory for the picture");
+            } else { r.width = width; r.height = height; }
+            std::lock_guard<std::mutex> lock(mu_);
+            rooms_[at] = r;
+        }
+        if (!r.memory) return false;
+        // This memory is slow to read: each row is made in the common one, and only written there.
+        row_.resize(width);
+        for (uint32_t y = 0; y < height; ++y) {
+            const uint32_t* line = picture.data() + size_t(y) * width;
+            if (format == DXGI_FORMAT_B8G8R8A8_UNORM) {
+                for (uint32_t x = 0; x < width; ++x) row_[x] = (line[x] & 0xFF00FF00u) | (line[x] & 0xFFu) << 16 | (line[x] >> 16 & 0xFFu);
+                line = row_.data();
+            }
+            std::memcpy(r.memory + size_t(y) * Pitch(width), line, size_t(width) * 4);
+        }
+        return true;
+    }
+    ID3D12GraphicsCommandList7* Open(Turn& t, ID3D12Device* device) {
+        if (!fence_ && FAILED(device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&fence_)))) return nullptr;
+        if (!t.allocator && FAILED(device->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&t.allocator)))) return nullptr;
+        t.allocator->Reset();
+        if (t.list) return SUCCEEDED(t.list->Reset(t.allocator, nullptr)) ? t.list : nullptr;
+        return SUCCEEDED(device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, t.allocator, nullptr, IID_PPV_ARGS(&t.list))) ? t.list : nullptr;
+    }
+    void DropOld(uint64_t now) {
+        for (size_t i = old_.size(); i-- > 0;)
+            if (now > old_[i].second + kLate * 4) { old_[i].first->Release(); old_.erase(old_.begin() + ptrdiff_t(i)); }
+    }
+
+    std::atomic<bool> on_{false}, learned_{false};
+    std::atomic<uint64_t> frame_{0};
+    std::atomic<ID3D12Resource*> known_{nullptr};  // the same as texture_, to compare without the lock
+    std::mutex tables_;
+    ResetFn reset_ = nullptr;
+    BarrierFn barrier_ = nullptr;
+
+    std::mutex mu_;  // all of this
+    uint32_t width_ = 0, height_ = 0, number_ = 0, copied_ = 0;
+    std::shared_ptr<const Pixels> picture_;
+    ID3D12Resource* texture_ = nullptr;  // with a reference of ours
+    DXGI_FORMAT format_ = DXGI_FORMAT_R8G8B8A8_UNORM;
+    D3D12_BARRIER_LAYOUT layout_ = D3D12_BARRIER_LAYOUT_COMMON;
+    uint64_t seen_ = 0;
+    std::array<Room, 4> rooms_{};
+    int ready_ = -1;
+    Count count_;
+    std::array<Other, 6> others_{};
+    size_t otherAt_ = 0;
+
+    // Only the thread that shows the frames.
+    std::vector<std::pair<ID3D12Resource*, uint64_t>> old_;
+    std::vector<uint32_t> row_;
+    std::array<Turn, 3> turns_{};
+    size_t turn_ = 0;
+    ID3D12Device* device_ = nullptr;  // to compare
+    ID3D12Fence* fence_ = nullptr;
+    uint64_t fenceNumber_ = 0;
+};
+
+}  // namespace scarlett::screen

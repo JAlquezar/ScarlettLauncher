@@ -3,9 +3,11 @@
 #pragma once
 
 #include "EntitySync.h"
+#include "GameScreen.h"
 #include "NametagOverlay.h"
 #include "NativeInvoker.h"
 #include "RemotePeers.h"
+#include "ScreenCard.h"
 #include "ScriptSpawner.h"
 #include "ScriptWorld.h"
 
@@ -41,7 +43,7 @@ public:
     /// What is in other parts of the plugin, for the functions of ScriptWorldCompat.h. Whatever is missing answers nothing.
     struct Hooks {
         std::function<bool(uint64_t)> changeModel;
-        std::function<bool()> changing, menu;
+        std::function<bool()> changing, menu, framed;  // framed: the plugin sees the frames of the game
         std::function<bool(double*)> sticks;
         std::function<bool(abi::NativeHandle)> taken;
         std::function<void(abi::NativeHandle, SpawnKind)> made;
@@ -124,6 +126,35 @@ public:
         return whole ? abi::ApplyPedOutfitItems(base_, ped_, keys) : abi::DressPedLiveKeys(base_, ped_, keys, step, filled);
     }
     void Draw(std::vector<Shape>&& shapes) override { screen_.SetShapes(std::move(shapes)); }
+    std::string ScreenCard(uint32_t width, uint32_t height, const std::string& line) override {
+        if (!hooks_.framed || !hooks_.framed()) return "the plugin is not inside of the frames of the game";
+        screen::GameScreen& s = screen::GameScreen::The();
+        if (!s.Is(width, height) && !s.Show(width, height)) return "a side goes from " + std::to_string(screen::kLeastSide) + " to " + std::to_string(screen::kMostSide);
+        s.Paint(screen::TestCard(width, height, std::wstring(line.begin(), line.end())));
+        return {};
+    }
+    void ScreenOff() override { screen::GameScreen::The().Hide(); }
+    bool ScreenState(std::string& text) override { text = screen::GameScreen::The().State(); return screen::GameScreen::The().Found(); }
+    abi::NativeHandle Carried(uint64_t model, std::string& how) override {
+        if (base_ == 0 || !ped_.IsValid()) return {};
+        static game::ObjectSeen seen[64];
+        const int n = game::ObjectsNear(base_, abi::GetEntityCoords(base_, ped_), 4.0f, false, seen, int(std::size(seen)));
+        std::string others;
+        int held = 0;
+        for (int i = 0; i < n; ++i) {
+            if (!game::IsAttachedToEntity(base_, seen[i].handle, ped_)) continue;
+            const uint64_t its = abi::GetEntityModel(base_, seen[i].handle);
+            if (its == model) { how = "among the things that are near"; return seen[i].handle; }
+            if (++held <= 4) { char t[24]; std::snprintf(t, sizeof(t), " %016llX", static_cast<unsigned long long>(its)); others += t; }
+        }
+        const abi::NativeHandle there = game::GetEntityCarriedIn(base_, ped_, 0x851847C4u);
+        const uint64_t its = there.IsValid() ? abi::GetEntityModel(base_, there) : 0;
+        if (its == model) { how = "in its place of the body"; return there; }
+        char t[96];
+        std::snprintf(t, sizeof(t), "%d things near, %d of them on the player, in its place %016llX", n, held, static_cast<unsigned long long>(its));
+        how = t + (others.empty() ? others : ", on the player" + others);
+        return {};
+    }
     void ShowPresence(const Presence& p) override { if (hooks_.presence) hooks_.presence(p); }
     void VoiceTones(const std::map<std::string, VoiceTone>& t) override { if (hooks_.tones) hooks_.tones(t); }
     void VoiceGate(bool open) override { if (hooks_.gate) hooks_.gate(open); }

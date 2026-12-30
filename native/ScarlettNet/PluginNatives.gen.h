@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Written by tools/natives/natives.py. Do not edit: change plugin.txt and run it again.
-// Table 60e22f67ac5f6a5478878d80de9cad509fd18f78d26977b7f2dd6acaeb65cf1c
+// Table 57da957f00392f2985c63fd1d5a8e6fca5045dd43ef8a280510ef2eafb1a998d
 #pragma once
 
 namespace scarlett::game {
@@ -37,6 +37,7 @@ enum class Fn : uint16_t {
     IsWeaponFlashlightOn,
     IsEntityAttached,
     IsAttachedToEntity,
+    GetEntityCarriedIn,
     GetOffsetFromEntity,
     GetInteriorFromEntity,
     TaskJump,
@@ -125,7 +126,7 @@ enum class Fn : uint16_t {
     TaskGoWhileAimingAt,
 };
 
-/// 117 functions. Build 1.0.2.1.
+/// 118 functions. Build 1.0.2.1.
 inline constexpr Row kRows[] = {
     {"IsPedJumping", 0xFF5F4068312543A6ull, 0x04BD0EA0u, 105},  // e -> b
     {"IsPedBeingJacked", 0x20E676EC65B6801Dull, 0x04BCFCC0u, 105},  // e -> b
@@ -158,6 +159,7 @@ inline constexpr Row kRows[] = {
     {"IsWeaponFlashlightOn", 0x0EDAF24C4F42011Dull, 0x04A88E90u, 80},  // e -> b
     {"IsEntityAttached", 0x40A63F48119529C5ull, 0x03C0DC90u, 80},  // e -> b
     {"IsAttachedToEntity", 0x6B68FAC1EAB5C3ADull, 0x03C0DC20u, 94},  // e e -> b
+    {"GetEntityCarriedIn", 0x198C46E39DEC3567ull, 0x03C098B0u, 96},  // e h -> e
     {"GetOffsetFromEntity", 0xD3651963B68394E5ull, 0x03C0BC90u, 107},  // e v -> v
     {"GetInteriorFromEntity", 0xA89B909E4BE89767ull, 0x03E85E00u, 79},  // e -> i
     {"TaskJump", 0xFB1F984EF51BF79Eull, 0x044C6EF0u, 70},  // e -> 0
@@ -277,6 +279,7 @@ inline abi::NativeHandle GetCurrentPedWeaponEntity(uintptr_t base, abi::NativeHa
 inline bool IsWeaponFlashlightOn(uintptr_t base, abi::NativeHandle p1) { Args a; a.E(p1); return Ask(base, Fn::IsWeaponFlashlightOn, a).B(); }
 inline bool IsEntityAttached(uintptr_t base, abi::NativeHandle p1) { Args a; a.E(p1); return Ask(base, Fn::IsEntityAttached, a).B(); }
 inline bool IsAttachedToEntity(uintptr_t base, abi::NativeHandle p1, abi::NativeHandle p2) { Args a; a.E(p1); a.E(p2); return Ask(base, Fn::IsAttachedToEntity, a).B(); }
+inline abi::NativeHandle GetEntityCarriedIn(uintptr_t base, abi::NativeHandle p1, uint32_t p2) { Args a; a.E(p1); a.H(p2); return Ask(base, Fn::GetEntityCarriedIn, a).E(); }
 inline abi::Vec3 GetOffsetFromEntity(uintptr_t base, abi::NativeHandle p1, const abi::Vec3& p2) { Args a; a.E(p1); a.V(p2); return Ask(base, Fn::GetOffsetFromEntity, a).V(); }
 inline int32_t GetInteriorFromEntity(uintptr_t base, abi::NativeHandle p1) { Args a; a.E(p1); return Ask(base, Fn::GetInteriorFromEntity, a).I(); }
 inline void TaskJump(uintptr_t base, abi::NativeHandle p1) { Args a; a.E(p1); Ask(base, Fn::TaskJump, a); }

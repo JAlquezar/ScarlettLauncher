@@ -1,37 +1,32 @@
-# Scarlett Launcher v2.6.5
+# Scarlett Launcher v2.6.6
 
-Arregla el cierre del juego que terminó la última partida, y la causa de que cada jugador viera coches distintos. Incluye ScarlettNet v2.40.0. Úsalo con Scarlett Server v2.11.0.
+Lleva una prueba: dibujar en la pantalla del móvil que el personaje tiene en la mano. Incluye ScarlettNet v2.41.0. Úsalo con Scarlett Server v2.11.1.
 
-## Arreglos
+## Nuevo
 
-- **El juego ya no se cierra porque falle una de sus funciones.** Antes, un fallo así lo dejaba esperando y a los 30 segundos se cerraba. Ahora se anota, se devuelve el control y la partida sigue. Si la misma función falla dos veces, no se vuelve a usar en esa sesión.
-- **Subir o bajar de un coche ya no le arranca la puerta en la pantalla del otro.** Era lo que provocaba el cierre.
-- **El tráfico tiene que coincidir más entre pantallas.** El plugin se paraba en 72 aunque el servidor permitiera más. Ahora decide el servidor, y `/trafficlimit` funciona hasta 110. Si tu juego crea más de los que caben, se le piden menos.
+- **El plugin puede poner una imagen en una textura del juego.** De momento solo lo usa el Laboratorio, con `/lab start phone`. Si no lo pides, no se toca nada de los gráficos.
+- **Nueve funciones más del juego para los recursos:** sacar, mover y guardar su móvil, y crear pantallas en objetos. Comprobadas contra el ejecutable de la build 1.0.2.1.
 
-## Mejoras
-
-- El registro dice qué función del juego falló (`[fault]`) y cuál tardó más en cada tirón.
-
-Las peleas y el salto no cambian.
+El resto no cambia respecto a la v2.6.5.
 
 ## Si algo falla
 
-| Para | Consola del servidor |
+| Para | Haz |
 |---|---|
-| Menos tráfico, más fotogramas | `/trafficlimit 64` |
-| Menos datos por segundo | `/synchz low` |
+| Quitar el móvil y su imagen | `/lab stop` en el chat |
+| El juego se cierra al probarlo | No repitas esa prueba y exporta el ZIP: dirá en cuál de los tres pasos fue |
 
 ## English
 
-- Fixed: the game could close about 30 seconds after one of its own functions failed. Now the session goes on.
-- Fixed: getting in or out of a car no longer tears its door off on the screen of the others.
-- Traffic should match better between players: the limit of the server is the one that counts, up to 110 cars.
-- The log now says which function of the game failed or took too long.
+- Experiment: the plugin can put a picture on the screen of the phone that your character holds. Only the Lab uses it: `/lab start phone`.
+- Nine more functions of the game for resources: its phone, and screens on objects.
+- If nobody asks for a screen, nothing changes in how the game draws.
 
 ## Estado
 
 | Comprobación | Resultado |
 |---|---|
 | Compilado | Sí |
-| Tests automáticos | Sí, 71 de 71, y las 13 comprobaciones nativas |
+| Tests automáticos | Sí, 71 de 71, y las 14 comprobaciones nativas |
+| Imagen copiada en una textura de prueba, con Direct3D 12 real | Sí |
 | Validado en partida | Pendiente |

@@ -180,6 +180,12 @@ struct FakeLink : GameLink {
     std::vector<uint64_t> Worn() override { return worn; }
     bool Wear(const std::vector<uint64_t>& k, bool w) override { wearing = k; whole = w; return true; }
     void Draw(std::vector<Shape>&& s) override { shapes = std::move(s); ++draws; }
+    std::string screen;            // the measures and the line of the card, or nothing if there is none
+    NativeHandle carried{};
+    std::string ScreenCard(uint32_t w, uint32_t h, const std::string& line) override { if (w < 64) return "too small"; screen = std::to_string(w) + "x" + std::to_string(h) + " " + line; return {}; }
+    void ScreenOff() override { screen.clear(); log.push_back("screen off"); }
+    bool ScreenState(std::string& text) override { text = "the state of " + screen; return !screen.empty(); }
+    NativeHandle Carried(uint64_t which, std::string& how) override { how = carried.IsValid() ? "in the hand" : "nothing with " + std::to_string(which); return carried; }
     void ShowPresence(const Presence& p) override { presence = p; }
     void VoiceTones(const std::map<std::string, VoiceTone>& t) override { tones = t; }
     void VoiceGate(bool open) override { gate = open; }
@@ -919,6 +925,92 @@ static void Bazaar() {
     Check(std::none_of(c.link.log.begin(), c.link.log.end(), [](const std::string& l) { return l[0] == '2'; }), "bazaar: no errors");
 }
 
+/// The phone of the game with a picture of ours: the three tests of scarlett-lab against a game that keeps count of what it has.
+static void Lab() {
+    wchar_t folder[MAX_PATH]{};
+    if (!GetEnvironmentVariableW(L"SCARLETT_BAZAAR", folder, MAX_PATH)) { std::printf("--   lab: ScarlettServer is not beside this repository, not checked\n"); return; }
+    std::vector<std::string> code;
+    for (const wchar_t* n : {L"config.lua", L"tests.lua", L"texts.lua", L"phone.lua", L"client.lua"}) code.push_back(FileText(std::wstring(folder) + L"\\scarlett-lab\\" + n));
+
+    constexpr uint64_t kPhone = 0x27FF07A669B198F4ull;
+    Client c(L"lab");
+    std::vector<std::string> did;  // what the game was asked for, in order
+    int32_t state = -1, worn = -1;
+    uint64_t model = 0;
+    int target = -1, blocked = 0, chosen = 0, screens = 0, loads = 3;
+    bool shared = true, open = true;
+    c.link.play = [&](const std::string& n, const Cells& in, uint64_t* ret) {
+        ret[0] = 0;
+        const auto number = [&](int i) { return int32_t(uint32_t(in.at[i])); };
+        if (n == "DoesEntityExist") ret[0] = 1;
+        else if (n == "RequestModel") { model = in.at[0]; did.push_back("model"); }
+        else if (n == "HasModelLoaded") ret[0] = --loads < 0;
+        else if (n == "SetModelAsNoLongerNeeded") did.push_back("forget");
+        else if (n == "CreateMobilePhoneForPed") { if (in.at[5] == kPhone || in.at[6] == kPhone) did.push_back("create"); if (open) state = 0; }
+        else if (n == "GetMobilePhoneStateForPed") ret[0] = uint64_t(int64_t(state));
+        else if (n == "GetMobilePhoneModelForPed") ret[0] = kPhone;
+        else if (n == "SetMobilePhoneStateForPed") did.push_back("state");
+        else if (n == "DestroyMobilePhoneForPed") { did.push_back("destroy"); state = -1; }
+        else if (n == "DisableControlAction") blocked += uint32_t(in.at[1]) == 0x4CF871D0u;
+        else if (n == "GetRenderTargetHashOfEntity") ret[0] = 0x1234;
+        else if (n == "CreateScriptRenderTarget") { ++screens; target = shared || in.at[3] ? 7 : -1; ret[0] = uint64_t(int64_t(target)); did.push_back("target " + std::to_string(number(0)) + "x" + std::to_string(number(1))); }
+        else if (n == "SetScriptRenderTargetOnEntity") { worn = number(3); if (worn != 7) worn = number(2) == 7 ? 7 : worn; did.push_back("wear"); ret[0] = 1; }
+        else if (n == "DeleteScriptRenderTarget") did.push_back("delete");
+        else if (n == "SetTextRenderId") chosen += in.at[0] == 7;
+        return true;
+    };
+    const auto joined = [&] { std::string all; for (const std::string& d : did) all += d + " "; return all; };
+    const auto show = [&](const char* id) { did.clear(); c.link.log.clear(); c.sent.clear(); mp::Writer w; w.Array(3).Int(1).Int(1).Text(id); c.Event("scarlett-lab:show", w.Take()); };
+    const auto close = [&] { c.Event("scarlett-lab:show", mp::Writer().Array(0).Take()); c.Step(3); };
+    c.Join();
+    c.link.language = "en";
+    const size_t before = c.sent.size();
+    c.Start("scarlett-lab", c.offer.Resource("scarlett-lab", code));
+    Check(c.Until([&] { return c.sent.size() > before && c.Reported("scarlett-lab") >= 0; }) && c.Reported("scarlett-lab") == 0, "lab: it starts " + c.Why("scarlett-lab"));
+
+    show("phone");
+    Check(c.Until([&] { return c.Said("phone: state"); }, 12000) && model == kPhone && joined() == "model create state ", "lab: the phone comes out with its whole model, and goes up: " + joined());
+    const int seen = blocked;
+    c.Step(5);
+    Check(blocked - seen == 15 && screens == 0, "lab: its button is off in each frame, for the three kinds of pad");
+    close();
+    const int quiet = blocked;
+    c.Step(5);
+    Check(joined() == "model create state destroy forget " && blocked == quiet, "lab: it is put away, and the button is back: " + joined());
+
+    show("picture");
+    Check(c.Until([&] { return c.Said("the phone failed: the phone is not found: nothing with"); }, 20000) && c.link.screen == "542x1174 0", "lab: a phone that is not found is told");
+    close();
+    Check(c.link.screen.empty(), "lab: and the picture goes");
+    c.link.carried = NativeHandle{900, 1};
+    show("picture");
+    Check(c.Until([&] { return c.link.screen == "542x1174 2"; }, 20000) && worn == 7 && chosen > 0 && c.Said("in the hand, screen 00001234, texture 7") && !c.Said("of its own"), "lab: the texture is on the phone, it is chosen in each frame, and the number goes up: " + c.link.screen);
+    Check(c.Until([&] { return c.Said("the state of 542x1174 10"); }, 20000), "lab: after ten seconds it tells how it goes");
+    did.clear();
+    c.link.log.clear();
+    c.Stop("scarlett-lab");
+    Check(c.Until([&] { return !c.world.IsRunning("scarlett-lab"); }) && c.link.screen.empty() && joined() == "wear delete destroy forget " && c.Said("screen off"), "lab: stopping the resource gives all back, in order: " + joined());
+
+    // The other way of asking for a texture, and a game that does not take the phone out.
+    c.Start("scarlett-lab", c.offer.Resource("scarlett-lab", code));
+    c.Until([&] { return c.world.IsRunning("scarlett-lab"); });
+    shared = false;
+    show("screen");
+    Check(c.Until([&] { return c.Said("texture 7 of its own"); }, 20000) && c.link.screen.empty(), "lab: without a shared texture it asks for one of its own, and the second test paints nothing");
+    close();
+    open = false;
+    show("phone");
+    Check(c.Until([&] { return c.Said("the game did not take it out"); }, 20000), "lab: a phone that does not come out is told");
+    close();
+
+    // The screen belongs to one resource, and goes with it.
+    Check(c.Run("one", "print('one', ScarlettScreenCard(100, 200, 'x'), ScarlettScreenCard(1, 1, 'x'))") && c.Said("one\ttrue") && c.link.screen == "100x200 x", "screen: for the first one that asks");
+    Check(c.Run("two", "print('two', ScarlettScreenCard(100, 200, 'y')) ScarlettScreenOff()") && c.Said("two\tfalse\tanother resource has the screen") && c.link.screen == "100x200 x", "screen: not for a second one, that cannot turn it off either");
+    c.Stop("one");
+    Check(c.Until([&] { return !c.world.IsRunning("one"); }) && c.link.screen.empty(), "screen: it goes with its resource");
+    Check(std::none_of(c.link.log.begin(), c.link.log.end(), [](const std::string& l) { return l[0] == '2'; }), "lab: no errors");
+}
+
 /// The client side of scarlett-demo, which lives in ScarlettServer. Without that repository there is nothing to check.
 static void Demo() {
     wchar_t path[MAX_PATH]{};
@@ -1407,7 +1499,14 @@ static void DiscordCheck() {
     CloseHandle(pipe);
 }
 
-int main() {
+/// Without words, all. With them, only those: several of these can go at the same time.
+int main(int count, char** given) {
+    const std::set<std::string> only(given + (count > 0 ? 1 : 0), given + count);
+    struct Part { const char* name; void (*check)(); bool engine; };
+    const Part parts[] = {{"packages", Packages, true}, {"talk", Talk, true}, {"limits", Limits, true}, {"natives", Natives, true}, {"dialects", Dialects, true}, {"hud", Hud, true}, {"base", Base, true}, {"demo", Demo, true},
+        {"bazaar", Bazaar, true}, {"lab", Lab, true}, {"pages", Pages, true}, {"keys", Keys, true}, {"compat", Compat, true}, {"lists", Lists, true},
+        {"models", ModelNames, false}, {"making", Making, false}, {"painting", Painting, false}, {"discord", DiscordCheck, false}};
+    for (const std::string& name : only) Check(std::any_of(std::begin(parts), std::end(parts), [&](const Part& p) { return name == p.name; }), "there is a part called " + name);
     wchar_t exe[MAX_PATH]{}, temp[MAX_PATH]{};
     GetTempPathW(MAX_PATH, temp);
     g_folder = std::wstring(temp) + L"scarlett_scripts_" + std::to_wstring(GetCurrentProcessId());
@@ -1416,11 +1515,8 @@ int main() {
     std::string why;
     Check(g_engine.Load(exe, why), "engine: version 2 " + why);
     Wire();
-    if (g_engine.Ready()) { Packages(); Talk(); Limits(); Natives(); Dialects(); Hud(); Base(); Demo(); Bazaar(); Pages(); Keys(); Compat(); Lists(); }
-    ModelNames();
-    Making();
-    Painting();
-    DiscordCheck();
+    for (const Part& p : parts)
+        if ((only.empty() || only.count(p.name) != 0) && (g_engine.Ready() || !p.engine)) p.check();
     std::printf("%s (%d failed)\n", g_failed ? "FAILED" : "ALL OK", g_failed);
     return g_failed ? 1 : 0;
 }

@@ -17,3 +17,4 @@ CHECKPOINTS.md
 *.obj
 plugins/*.exe
 native/ScarlettNui/third_party/
+__pycache__/

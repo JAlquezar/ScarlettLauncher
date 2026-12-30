@@ -23,5 +23,17 @@ try {
         & "$out\$name.exe"
         if ($LASTEXITCODE -ne 0) { throw "Native self-check failed: $name" }
     }
+    # La pantalla necesita el Direct3D 12 que lleva el runner: el de Windows 10 no tiene las barreras que usa el juego.
+    $core = Join-Path $root '..\..\..\ScarlettPorts\Vodka\D3D12\D3D12Core.dll'
+    $sdk = ''
+    if (Test-Path $core) {
+        New-Item -ItemType Directory -Path "$out\D3D12" -Force | Out-Null
+        Copy-Item $core "$out\D3D12\"
+        $sdk = '/DSCARLETT_SDK=' + (Get-Item $core).VersionInfo.FileMinorPart
+    }
+    & cmd.exe /c "`"$vcvars`" >nul && cl.exe /nologo /O2 /EHsc /MT /W4 /WX /std:c++17 $sdk /Fo`"$out\\`" /Fe`"$out\selfcheck_screen.exe`" `"$root\selfcheck_screen.cpp`""
+    if ($LASTEXITCODE -ne 0) { throw "cl.exe exited with code $LASTEXITCODE" }
+    & "$out\selfcheck_screen.exe"
+    if ($LASTEXITCODE -ne 0) { throw 'Native self-check failed: selfcheck_screen' }
 }
 finally { Remove-Item $out -Recurse -Force -ErrorAction SilentlyContinue }

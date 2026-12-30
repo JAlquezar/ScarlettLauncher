@@ -68,6 +68,13 @@ struct GameLink {
     virtual std::vector<uint64_t> Worn() { return {}; }
     virtual bool Wear(const std::vector<uint64_t>&, bool /*whole*/) { return false; }
     virtual void Draw(std::vector<Shape>&&) {}
+    /// The texture of the game with those measures shows a card of test with that line. Why not, or nothing if it will.
+    virtual std::string ScreenCard(uint32_t /*width*/, uint32_t /*height*/, const std::string& /*line*/) { return "there is no screen here"; }
+    virtual void ScreenOff() {}
+    /// Whether the picture is already in the game, and all that is known.
+    virtual bool ScreenState(std::string& /*text*/) { return false; }
+    /// The thing with that model that the player has in the hand, and how it was found or why not.
+    virtual abi::NativeHandle Carried(uint64_t /*model*/, std::string& /*how*/) { return {}; }
     virtual void ShowPresence(const Presence&) {}
     virtual void VoiceTones(const std::map<std::string, VoiceTone>&) {}
     virtual void VoiceGate(bool) {}
@@ -889,6 +896,7 @@ private:
     void DefineMade();
     void DefineLooks();
     void DefineDrawing();
+    void DefineScreen();
     void DefineDiscord();
     void DefineVoice();
     void ForgetMade(uint32_t instance);
@@ -928,6 +936,7 @@ private:
     uint64_t dressAt_ = 0;
     std::vector<Shape> drawing_;
     bool drew_ = false;
+    uint32_t screenOf_ = 0;  // the resource that has the screen of ScreenCard
     std::map<uint32_t, Presence> presence_;
     uint32_t presenceOf_ = 0;
     VoiceLines lines_;

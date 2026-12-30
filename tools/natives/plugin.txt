@@ -40,6 +40,8 @@ GetCurrentPedWeaponEntity | 0x650F4A03C4C6F56C | e i                   | e
 IsWeaponFlashlightOn      | 0x0EDAF24C4F42011D | e                     | b
 IsEntityAttached          | 0x40A63F48119529C5 | e                     | b
 IsAttachedToEntity        | 0x6B68FAC1EAB5C3AD | e e                   | b
+# What the entity carries in the place with that name. The phone of a character goes in 0x851847C4.
+GetEntityCarriedIn        | 0x198C46E39DEC3567 | e h                   | e
 GetOffsetFromEntity       | 0xD3651963B68394E5 | e v                   | v
 GetInteriorFromEntity     | 0xA89B909E4BE89767 | e                     | i
 
