@@ -28,6 +28,7 @@
 #include "NuiDesk.h"
 #include "PadPoll.h"
 #include "PauseMenu.h"
+#include "PhoneApps.h"
 #include "PedCatalog.h"
 #include "RemotePeers.h"
 #include "HttpDownload.h"
@@ -1679,6 +1680,9 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
     if (!g_sessionActive.load()) {
         // The player left: the scripts stop now, and undo what they did, not when the next session begins.
         if (g_scripts.Active() && g_scriptGame.NewFrame(base, GetTickCount64())) g_scripts.Step(GetTickCount64());
+        // Its phone may be out, with icons of a server that is not there any more.
+        static ULONGLONG s_phoneMs = 0;
+        if (const ULONGLONG at = GetTickCount64(); at >= s_phoneMs + 50) { s_phoneMs = at; scarlett::phone::PhoneApps::Step(); }
         if (g_live.On()) g_live.CleanupAll(base);
         // With the chat or the shop open when the session ended, the player stayed without controls.
         if (g_controlsLocked.exchange(false)) scarlett::abi::SetPlayerControl(base, true, 0);
@@ -1829,6 +1833,7 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
             g_frames.Frame(PreciseMs(), slow.rva == 0 ? std::string() : NameOfCall(slow.rva), slow.ms);
             { PartOfFrame part("full sync"); StepFullSync(base, now); }
             { PartOfFrame part("scripts"); g_scripts.Step(now); }
+            { PartOfFrame part("phone"); scarlett::phone::PhoneApps::Step(); }
             ApplyHudParts();
         }
         const bool liveMenus = LiveMenusOn() && g_worldKeeper.Ready();
@@ -2019,9 +2024,9 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
             std::lock_guard<std::mutex> lock(g_stateMutex);
             srvName = g_cachedServerName;
         }
-        std::string connectedPrefix = scarlett::i18n::Tr("ScarlettNet v2.41.0 connected", "ScarlettNet v2.41.0 conectado");
+        std::string connectedPrefix = scarlett::i18n::Tr("ScarlettNet v2.42.0 connected", "ScarlettNet v2.42.0 conectado");
         g_nametagOverlay.ShowToast(
-            srvName.empty() ? connectedPrefix : ("ScarlettNet v2.41.0 -> " + srvName),
+            srvName.empty() ? connectedPrefix : ("ScarlettNet v2.42.0 -> " + srvName),
             4500);
         g_nametagOverlay.PushEvent(
             scarlett::ui::EventKind::Info,
@@ -4374,7 +4379,7 @@ DWORD WINAPI WorkerThread(LPVOID) {
         g_pages.Start(modDir, std::move(plugin));
     }
     g_voiceEngine.Start();
-    LogLine(modDir, std::string("ScarlettNet.asi v2.41.0 loaded (Layer 1-5 D3D12=") +
+    LogLine(modDir, std::string("ScarlettNet.asi v2.42.0 loaded (Layer 1-5 D3D12=") +
         (enableD3dHook ? "ON" : "OFF") + " + grcViewport + NUI + libopus 48kHz + SNET2 + AmbientFix)");
     {
         std::string why;
@@ -4528,6 +4533,7 @@ DWORD WINAPI WorkerThread(LPVOID) {
             }
             g_worldKeeper.TakeLines(drained);
             scarlett::menu::PauseMenu::TakeLines(drained);
+            scarlett::phone::PhoneApps::TakeLines(drained);
             for (std::string& line : g_scriptGame.TakeLines()) drained.push_back(std::move(line));
             if (std::string line = g_scriptGame.Stuck(GetTickCount64()); !line.empty()) drained.push_back(std::move(line));
             for (const std::string& line : drained) {
@@ -4577,6 +4583,13 @@ DWORD WINAPI WorkerThread(LPVOID) {
                     LogLine(modDir, scarlett::menu::PauseMenu::Install(g_gameBase.load()) ? "pause menu: ready to add our rows"
                                                                                         : "pause menu: not in this build, it stays as the game has it");
                 }
+            }
+            // The icons of the resources in the phone of the game. Once: if this is another build, its phone stays as it is.
+            static bool s_phoneTried = false;
+            if (!s_phoneTried && g_gameplayReady.load()) {
+                s_phoneTried = true;
+                const std::string why = scarlett::phone::PhoneApps::Install(g_gameBase.load());
+                LogLine(modDir, why.empty() ? "[phone] ready for the icons of the resources" : "[phone] WARNING the phone of the game stays as it is: " + why);
             }
             if (scarlett::input::ConsumeBlockedPauseNotify()) {
                 g_nametagOverlay.ShowToast(
@@ -4995,7 +5008,7 @@ DWORD WINAPI WorkerThread(LPVOID) {
     g_remotePeers.SetAmbientBridge(nullptr, nullptr);
     g_remotePeers.SetGameBackend(nullptr);
     g_backend.Shutdown();
-    LogLine(modDir, "ScarlettNet.asi v2.41.0 unloaded cleanly.");
+    LogLine(modDir, "ScarlettNet.asi v2.42.0 unloaded cleanly.");
     return 0;
 }
 

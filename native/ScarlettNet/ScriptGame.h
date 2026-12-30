@@ -6,6 +6,7 @@
 #include "GameScreen.h"
 #include "NametagOverlay.h"
 #include "NativeInvoker.h"
+#include "PhoneApps.h"
 #include "RemotePeers.h"
 #include "ScreenCard.h"
 #include "ScriptSpawner.h"
@@ -131,9 +132,13 @@ public:
         screen::GameScreen& s = screen::GameScreen::The();
         if (!s.Is(width, height) && !s.Show(width, height)) return "a side goes from " + std::to_string(screen::kLeastSide) + " to " + std::to_string(screen::kMostSide);
         s.Paint(screen::TestCard(width, height, std::wstring(line.begin(), line.end())));
+        Log(0, "screen", "a card of " + std::to_string(width) + "x" + std::to_string(height) + " with '" + line + "': " + s.State());
         return {};
     }
-    void ScreenOff() override { screen::GameScreen::The().Hide(); }
+    void ScreenOff() override {
+        Log(0, "screen", "off: " + screen::GameScreen::The().State());
+        screen::GameScreen::The().Hide();
+    }
     bool ScreenState(std::string& text) override { text = screen::GameScreen::The().State(); return screen::GameScreen::The().Found(); }
     abi::NativeHandle Carried(uint64_t model, std::string& how) override {
         if (base_ == 0 || !ped_.IsValid()) return {};
@@ -155,6 +160,10 @@ public:
         how = t + (others.empty() ? others : ", on the player" + others);
         return {};
     }
+    void PhoneWants(const phone::Order& order) override { phone::PhoneApps::Want(order); }
+    phone::Now Phone() override { return phone::PhoneApps::State(); }
+    bool PhoneOut() override { return phone::PhoneApps::Out(); }
+    std::vector<std::string> PhoneTaps() override { return phone::PhoneApps::TakeTaps(); }
     void ShowPresence(const Presence& p) override { if (hooks_.presence) hooks_.presence(p); }
     void VoiceTones(const std::map<std::string, VoiceTone>& t) override { if (hooks_.tones) hooks_.tones(t); }
     void VoiceGate(bool open) override { if (hooks_.gate) hooks_.gate(open); }

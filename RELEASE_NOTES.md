@@ -1,32 +1,36 @@
-# Scarlett Launcher v2.6.6
+# Scarlett Launcher v2.7.0
 
-Lleva una prueba: dibujar en la pantalla del móvil que el personaje tiene en la mano. Incluye ScarlettNet v2.41.0. Úsalo con Scarlett Server v2.11.1.
+Los recursos del servidor pueden poner sus aplicaciones en el móvil del juego. Incluye ScarlettNet v2.42.0. Úsalo con Scarlett Server v2.11.1.
 
 ## Nuevo
 
-- **El plugin puede poner una imagen en una textura del juego.** De momento solo lo usa el Laboratorio, con `/lab start phone`. Si no lo pides, no se toca nada de los gráficos.
-- **Nueve funciones más del juego para los recursos:** sacar, mover y guardar su móvil, y crear pantallas en objetos. Comprobadas contra el ejecutable de la build 1.0.2.1.
+- **Aplicaciones en el móvil del juego.** Un recurso añade su icono, con nombre y punto de aviso, y recibe un evento cuando lo tocas. También puede quitar o bloquear iconos del juego.
+- **Con Scarlett Phone 1.1.0 no hay que programar nada:** el garaje, las carreras y los grupos aparecen solos. Si no caben, uno de los iconos es "Más" y los abre todos.
+- **El registro del jugador cuenta lo que pasa con el móvil:** cuándo sale, qué iconos tiene, cuáles entraron y qué se contestó en el Laboratorio.
 
-El resto no cambia respecto a la v2.6.5.
+Un icono nuevo aparece la próxima vez que sacas el móvil. Todavía usa dibujos del juego, no propios.
 
 ## Si algo falla
 
 | Para | Haz |
 |---|---|
-| Quitar el móvil y su imagen | `/lab stop` en el chat |
-| El juego se cierra al probarlo | No repitas esa prueba y exporta el ZIP: dirá en cuál de los tres pasos fue |
+| Dejar el móvil del juego como estaba, para todos | `setr scarlett_phone off` en la consola del servidor |
+| Que solo Scarlett Phone deje de poner iconos | `icons = false` en `game`, en su `config.lua` |
+| Contarnos qué pasó | Exporta el ZIP: las líneas empiezan por `[phone]` |
 
 ## English
 
-- Experiment: the plugin can put a picture on the screen of the phone that your character holds. Only the Lab uses it: `/lab start phone`.
-- Nine more functions of the game for resources: its phone, and screens on objects.
-- If nobody asks for a screen, nothing changes in how the game draws.
+- Resources can put their own apps in the phone of the game: a name, a dot, and an event when you choose them.
+- They can also take away or lock icons of the game.
+- With Scarlett Phone 1.1.0 the garage, the races and the groups are there without writing code.
+- A new icon appears the next time that you take the phone out. It uses drawings of the game for now.
+- `setr scarlett_phone off` in the console of the server leaves the phone as it was.
 
 ## Estado
 
 | Comprobación | Resultado |
 |---|---|
 | Compilado | Sí |
-| Tests automáticos | Sí, 71 de 71, y las 14 comprobaciones nativas |
-| Imagen copiada en una textura de prueba, con Direct3D 12 real | Sí |
+| Tests automáticos | Sí, 71 de 71, y las 16 comprobaciones nativas |
+| El código del móvil, sobre un ejecutable inventado con las mismas entradas que el real | Sí |
 | Validado en partida | Pendiente |

@@ -22,12 +22,18 @@ public:
     static bool Install(uintptr_t base) {
         // push r14; push rsi; push rdi; push rbx; sub rsp, 0x138; cmp dword ptr [r8], "PSIN"
         static constexpr uint8_t kRead[] = {0x41, 0x56, 0x56, 0x57, 0x53, 0x48, 0x81, 0xEC, 0x38, 0x01, 0x00, 0x00, 0x41, 0x81, 0x38, 0x50, 0x53, 0x49, 0x4E};
+        // The news first: a row that is seen has to work.
+        return InstallNews(base) && s_readHook.Install(reinterpret_cast<uint8_t*>(base + kReadRva), kRead, sizeof(kRead), reinterpret_cast<void*>(&OnRead), reinterpret_cast<void**>(&s_read));
+    }
+    /// Only the news, once. The phone of the game sends its own through the same function.
+    static bool InstallNews(uintptr_t base) {
         // push r15, r14, r13, r12, rsi, rdi, rbp, rbx; sub rsp, 0x178
         static constexpr uint8_t kNews[] = {0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53, 0x48, 0x81, 0xEC, 0x78, 0x01, 0x00, 0x00};
-        // The news first: a row that is seen has to work.
-        if (!s_newsHook.Install(reinterpret_cast<uint8_t*>(base + kNewsRva), kNews, sizeof(kNews), reinterpret_cast<void*>(&OnNews), reinterpret_cast<void**>(&s_news))) return false;
-        return s_readHook.Install(reinterpret_cast<uint8_t*>(base + kReadRva), kRead, sizeof(kRead), reinterpret_cast<void*>(&OnRead), reinterpret_cast<void**>(&s_read));
+        return s_news != nullptr || s_newsHook.Install(reinterpret_cast<uint8_t*>(base + kNewsRva), kNews, sizeof(kNews), reinterpret_cast<void*>(&OnNews), reinterpret_cast<void**>(&s_news));
     }
+    /// Somebody else that hears the news, with their channel and their three first words. It answers whether they stay with it.
+    using Listener = bool (*)(uint32_t, const uint32_t*);
+    static void Listen(Listener l) { s_listener = l; }
 
     static void Say(bool online, bool spanish) { s_online = online; s_spanish = spanish; }
     static Pick TakePick() { return static_cast<Pick>(s_pick.exchange(0)); }
@@ -79,7 +85,10 @@ private:
 
     static uint8_t __fastcall OnNews(void* menus, uint32_t channel, const uint32_t* words) {
         const Pick p = words != nullptr ? PickOf(channel, words) : Pick::None;
-        if (p == Pick::None) return s_news(menus, channel, words);
+        if (p == Pick::None) {
+            const Listener l = words != nullptr ? s_listener.load(std::memory_order_acquire) : nullptr;
+            return l != nullptr && l(channel, words) ? uint8_t(1) : s_news(menus, channel, words);
+        }
         s_pick = static_cast<int>(p);
         return 1;
     }
@@ -87,6 +96,7 @@ private:
     static inline hook::InlineHook s_readHook, s_newsHook;
     static inline ReadFn s_read = nullptr;
     static inline NewsFn s_news = nullptr;
+    static inline std::atomic<Listener> s_listener{nullptr};
     static inline std::atomic<bool> s_online{false}, s_spanish{false};
     static inline std::atomic<int> s_pick{0};
     static inline std::mutex s_gate;

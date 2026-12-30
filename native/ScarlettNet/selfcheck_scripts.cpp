@@ -187,6 +187,15 @@ struct FakeLink : GameLink {
     bool ScreenState(std::string& text) override { text = "the state of " + screen; return !screen.empty(); }
     NativeHandle Carried(uint64_t which, std::string& how) override { how = carried.IsValid() ? "in the hand" : "nothing with " + std::to_string(which); return carried; }
     void ShowPresence(const Presence& p) override { presence = p; }
+    phone::Order inPhone;          // what the resources want in the phone of the game
+    phone::Now phoneNow;
+    std::vector<std::string> taps;
+    int phoneTold = 0;
+    void PhoneWants(const phone::Order& o) override { inPhone = o; ++phoneTold; }
+    phone::Now Phone() override { return phoneNow; }
+    bool PhoneOut() override { return phoneNow.open; }
+    std::vector<std::string> PhoneTaps() override { return std::exchange(taps, {}); }
+    std::string PhoneNames() const { std::string all; for (const phone::Icon& i : inPhone.icons) all += i.name + (i.dot ? "* " : " "); return all; }
     void VoiceTones(const std::map<std::string, VoiceTone>& t) override { tones = t; }
     void VoiceGate(bool open) override { gate = open; }
     void HoldTalk() override { ++holds; }
@@ -895,6 +904,16 @@ static void Bazaar() {
     Check(!c.pages.hold.Any() && c.pages.Saw("\"shown\":false") && c.pages.Saw("\"type\":\"close\""), "phone: with the emergency key both go");
     for (int i = 0; i < 260; ++i) c.Step();  // after that key nobody takes the control for three seconds
 
+    // The same icon in the phone of the game: it opens the page directly, and when it closes there is nothing left.
+    Check(c.link.PhoneNames() == "Garage " && c.link.inPhone.icons[0].key == "scarlett-phone/garage", "phone: the garage is in the phone of the game too, without knowing it: " + c.link.PhoneNames());
+    c.pages.log.clear(); c.sent.clear();
+    c.link.taps = {"scarlett-phone/garage"};
+    c.Step(4);
+    Check(c.pages.hold.resource == "scarlett-garage" && c.pages.hold.keyboard && c.pages.Saw("\"inside\":true") && c.pages.Saw("\"place\":{") && asked("look"), "phone: touched there, the garage opens in its place");
+    press("scarlett-garage", "opened");
+    press("scarlett-garage", "close");
+    Check(!c.pages.hold.Any() && c.pages.Saw("\"shown\":false"), "phone: and closing it goes back to the phone of the game");
+
     // The icon of an order that is written in config.lua, and the application of somebody else.
     Check(c.Run("scarlett-races", "RegisterCommand('race', function() print('to the race') end)"), "bazaar: something for config.lua");
     type("phone");
@@ -902,12 +921,32 @@ static void Bazaar() {
     press("scarlett-phone", "touch", R"({"id":"shortcut-1"})");
     Check(!c.pages.hold.Any() && c.Said("to the race"), "phone: it writes the order, and the phone goes");
     Check(c.Run("other", "local p = exports['scarlett-phone'] print('added', p:AddApp({ id = 'garage', label = 'X', event = 'x' }), p:AddApp({ label = 'X' }), p:AddApp({ id = 'x', label = 'X', event = 'x' }))") && c.Said("added\tfalse\tfalse\ttrue"), "phone: nobody takes the icon of another");
+    c.Step(2);
+    Check(c.link.PhoneNames() == "More Garage ", "phone: with three icons and room for two, one opens the rest: " + c.link.PhoneNames());
+    c.pages.log.clear();
+    c.link.taps = {"scarlett-phone/scarlett-phone:more"};
+    c.Step(4);
+    Check(c.pages.hold.resource == "scarlett-phone" && c.pages.Saw("\"inside\":false") && c.pages.Saw("shortcut-1"), "phone: and there they are");
+    press("scarlett-phone", "close");
+    c.link.phoneNow.room = 3;
+    c.link.phoneNow.open = true;
+    c.Step(3);
+    Check(c.link.PhoneNames() == "More Garage ", "phone: nothing changes while it is in the hand");
+    c.link.phoneNow.open = false;
+    c.Step(3);
+    Check(c.link.PhoneNames() == "Garage Races X ", "phone: once it is away, all that fits is there: " + c.link.PhoneNames());
+    c.link.log.clear();
+    c.link.taps = {"scarlett-phone/shortcut-1"};
+    c.Step(4);
+    Check(!c.pages.hold.Any() && c.Said("to the race"), "phone: the order of config.lua works from there");
     c.Stop("scarlett-garage");
     c.Until([&] { return !c.world.IsRunning("scarlett-garage"); });
     type("phone");
     Check(c.pages.Saw("\"id\":\"x\"") && !c.pages.Saw("\"id\":\"garage\""), "phone: the icon goes with its resource");
     c.Stop("scarlett-phone");
     Check(c.Until([&] { return !c.world.IsRunning("scarlett-phone"); }) && !c.pages.hold.Any(), "phone: stopping it gives the keyboard back");
+    c.Step(2);
+    Check(c.link.inPhone.icons.empty(), "phone: and the phone of the game is as it was");
 
     // What the guide for those who make resources tells them to write.
     const std::string guide = FileText((std::wstring(folder) + L"\\..\\docs\\RESOURCES.md").c_str());
@@ -923,6 +962,65 @@ static void Bazaar() {
     press("my-gift", "close");
     Check(!c.pages.hold.Any(), "guide: and it closes");
     Check(std::none_of(c.link.log.begin(), c.link.log.end(), [](const std::string& l) { return l[0] == '2'; }), "bazaar: no errors");
+}
+
+/// The icons of the resources in the phone of the game.
+static void GamePhone() {
+    Client c(L"gamephone");
+    c.Join();
+    c.link.phoneNow.ready = true;
+    c.link.phoneNow.text = "away";
+    c.link.phoneNow.game = {{0xAABBCCDDu, "Contactos", 0x8877665544332211ull}, {7, "Mapa", 9}};
+    Check(c.Run("one", R"(
+        AddEventHandler('one:touched', function(id) print('touched', id) end)
+        AddEventHandler('scarlett:gamePhone', function(out) print('phone', out) end)
+        print('add', ScarlettPhoneAdd('bank', 'Banco', 'one:touched'), ScarlettPhoneAdd('shop', 'Tienda', 'one:touched', 0xABCDEF0123456789, true))
+        print('state', ScarlettPhoneState())
+        for _, i in ipairs(ScarlettPhoneIcons()) do print('icon', i.id == 0xAABBCCDD, i.name, i.picture == 0x8877665544332211) end
+        for _, bad in ipairs({ { '', 'x', 'e' }, { 'x', '', 'e' }, { 'x', 'a~b', 'e' }, { 'x', ('n'):rep(41), 'e' }, { 'x', 'x', '' }, { 'x', 'x\ny', 'e' } }) do print('bad', (pcall(ScarlettPhoneAdd, table.unpack(bad)))) end
+        RegisterNetEvent('go', function(code) load(code)() end)
+    )"), "game phone: a resource begins " + c.Why("one"));
+    const auto go = [&](const std::string& code) { c.link.log.clear(); c.Event("go", mp::Writer().Array(1).Text(code).Take()); c.Step(3); };
+    c.Step(2);
+    Check(c.Said("add\ttrue\ttrue") && c.link.PhoneNames() == "Banco Tienda* " && c.link.inPhone.icons[0].key == "one/bank" && c.link.inPhone.icons[0].picture == 0 && c.link.inPhone.icons[1].picture == 0xABCDEF0123456789ull, "game phone: its icons get to the game: " + c.link.PhoneNames());
+    Check(c.Said("state\ttrue\tfalse\tnil\taway") && c.Said("icon\ttrue\tContactos\ttrue") && c.Said("icon\tfalse\tMapa\tfalse"), "game phone: how it is, and the icons that it has");
+    Check(std::count_if(c.link.log.begin(), c.link.log.end(), [](const std::string& l) { return l.find("bad\tfalse") != std::string::npos; }) == 6, "game phone: a name that the game would read as an order is refused, and so is an empty one");
+
+    const int told = c.link.phoneTold;
+    c.Step(20);
+    Check(c.link.phoneTold == told, "game phone: it is only told when something changes");
+    c.link.log.clear();
+    c.link.taps = {"one/shop", "one/nothing", "other/shop"};
+    c.link.phoneNow.open = true;
+    c.link.phoneNow.room = 2;
+    c.Step(3);
+    Check(c.Said("touched\tshop") && !c.Said("touched\tnothing") && c.Said("phone\ttrue"), "game phone: the touch gets to its resource, and that it is out");
+    c.link.phoneNow.open = false;
+    c.Step(2);
+    Check(c.Said("phone\tfalse"), "game phone: and that it is away");
+
+    go("print('dot', ScarlettPhoneDot('bank', true), ScarlettPhoneDot('none', true)) ScarlettPhoneHide(0xAABBCCDD, true) ScarlettPhoneLock(7, true)");
+    Check(c.Said("dot\ttrue\tfalse") && c.link.PhoneNames() == "Banco* Tienda* " && c.link.inPhone.hidden == std::set<uint32_t>{0xAABBCCDDu} && c.link.inPhone.locked == std::set<uint32_t>{7}, "game phone: a dot, one of the game that goes away and one that is locked");
+    Check(c.Run("two", "print('two', ScarlettPhoneAdd('bank', 'Otro', 'two:touched')) ScarlettPhoneHide(7, true)") && c.Until([&] { return c.link.PhoneNames() == "Banco* Otro Tienda* "; }) && c.link.inPhone.hidden.size() == 2, "game phone: the first icon of each resource goes before the second of any: " + c.link.PhoneNames());
+    go("ScarlettPhoneAdd('bank', 'Caja', 'one:touched') print('gone', ScarlettPhoneRemove('shop'), ScarlettPhoneRemove('shop')) ScarlettPhoneHide(0xAABBCCDD, false)");
+    Check(c.Said("gone\ttrue\tfalse") && c.link.PhoneNames() == "Caja Otro " && c.link.inPhone.hidden == std::set<uint32_t>{7}, "game phone: the same id changes it, and one that leaves, leaves");
+    go("for i = 1, 40 do ScarlettPhoneAdd('x' .. i, 'X', 'x') end print('full', ScarlettPhoneAdd('y', 'Y', 'y'))");
+    Check(c.Said("full\tfalse\tthere are already 32") && c.link.inPhone.icons.size() == phone::kMostApps, "game phone: there is an end");
+
+    c.Convar("scarlett_phone", "off");
+    c.Step(2);
+    Check(c.link.inPhone.off && c.link.inPhone.icons.empty() && c.link.inPhone.hidden.empty() && c.link.inPhone.locked.empty() && c.Said("the server left the phone of the game as it is"), "game phone: the server turns it off, and it is as it was");
+    c.link.taps = {"one/bank"};
+    go("print('off', ScarlettPhoneState())");
+    Check(c.Said("off\tfalse\tfalse\t2\tthe server turned it off") && !c.Said("touched"), "game phone: and the resources know it");
+    c.Convar("scarlett_phone", "on");
+    c.Step(2);
+    Check(!c.link.inPhone.off && c.link.inPhone.icons.size() == phone::kMostApps, "game phone: turned on again, all of it is back");
+    c.Stop("one");
+    Check(c.Until([&] { return c.link.PhoneNames() == "Otro "; }) && c.link.inPhone.locked.empty() && c.link.inPhone.hidden == std::set<uint32_t>{7}, "game phone: what a resource has goes with it");
+    c.world.OnNewSession("server-2");
+    c.Step(3);
+    Check(c.link.inPhone.icons.empty() && c.link.inPhone.hidden.empty(), "game phone: and nothing stays in another server");
 }
 
 /// The phone of the game with a picture of ours: the three tests of scarlett-lab against a game that keeps count of what it has.
@@ -994,6 +1092,26 @@ static void Lab() {
     // The other way of asking for a texture, and a game that does not take the phone out.
     c.Start("scarlett-lab", c.offer.Resource("scarlett-lab", code));
     c.Until([&] { return c.world.IsRunning("scarlett-lab"); });
+
+    // The icons of the phone of the game.
+    c.link.phoneNow.text = "the phone is off";
+    show("apps");
+    Check(c.Until([&] { return c.Said("the phone of the game cannot be changed: the phone is off"); }) && c.link.PhoneNames().empty(), "lab: a phone that cannot be changed is told");
+    c.link.phoneNow.ready = true;
+    show("apps");
+    Check(c.Until([&] { return c.link.PhoneNames() == "SCARLETT* "; }), "lab: an icon of ours, with a dot: " + c.link.PhoneNames());
+    c.link.phoneNow.open = true;
+    c.link.phoneNow.text = "15 icons";
+    c.link.taps = {"scarlett-lab/lab"};
+    Check(c.Until([&] { return c.Said("scarlett-lab apps: icons: 15 icons") && c.Said("apps: the icon was touched"); }), "lab: what is known and the touch, also in the log of the player");
+    c.link.phoneNow.game = {{11, "Phone", 1}, {12, "Map", 2}, {13, "Music", 3}};
+    show("icons");
+    Check(c.Until([&] { return c.link.inPhone.hidden == std::set<uint32_t>{11} && c.link.inPhone.locked == std::set<uint32_t>{12}; }) && c.Said("this icon goes away: Phone (0x0000000B)") && c.Said("this icon is locked: Map (0x0000000C)"), "lab: one of the game goes away and another is locked, and it says which ones");
+    close();
+    Check(c.link.PhoneNames().empty() && c.link.inPhone.hidden.empty() && c.link.inPhone.locked.empty(), "lab: and all of it is given back");
+    c.Event("scarlett-lab:answered", mp::Writer().Array(3).Text("apps").Text("no").Text("two icons").Take());
+    c.Step(2);
+    Check(c.Said("scarlett-lab apps: no two icons"), "lab: the answers are in the log of the player too");
     shared = false;
     show("screen");
     Check(c.Until([&] { return c.Said("texture 7 of its own"); }, 20000) && c.link.screen.empty(), "lab: without a shared texture it asks for one of its own, and the second test paints nothing");
@@ -1504,7 +1622,7 @@ int main(int count, char** given) {
     const std::set<std::string> only(given + (count > 0 ? 1 : 0), given + count);
     struct Part { const char* name; void (*check)(); bool engine; };
     const Part parts[] = {{"packages", Packages, true}, {"talk", Talk, true}, {"limits", Limits, true}, {"natives", Natives, true}, {"dialects", Dialects, true}, {"hud", Hud, true}, {"base", Base, true}, {"demo", Demo, true},
-        {"bazaar", Bazaar, true}, {"lab", Lab, true}, {"pages", Pages, true}, {"keys", Keys, true}, {"compat", Compat, true}, {"lists", Lists, true},
+        {"bazaar", Bazaar, true}, {"lab", Lab, true}, {"gamephone", GamePhone, true}, {"pages", Pages, true}, {"keys", Keys, true}, {"compat", Compat, true}, {"lists", Lists, true},
         {"models", ModelNames, false}, {"making", Making, false}, {"painting", Painting, false}, {"discord", DiscordCheck, false}};
     for (const std::string& name : only) Check(std::any_of(std::begin(parts), std::end(parts), [&](const Part& p) { return name == p.name; }), "there is a part called " + name);
     wchar_t exe[MAX_PATH]{}, temp[MAX_PATH]{};

@@ -4,6 +4,7 @@
 #pragma once
 
 #include "DiscordLink.h"
+#include "PhoneTypes.h"
 #include "ScriptDraw.h"
 #include "ScriptEngine.h"
 #include "ScriptKeys.h"
@@ -76,6 +77,12 @@ struct GameLink {
     /// The thing with that model that the player has in the hand, and how it was found or why not.
     virtual abi::NativeHandle Carried(uint64_t /*model*/, std::string& /*how*/) { return {}; }
     virtual void ShowPresence(const Presence&) {}
+    /// The icons that the resources want in the phone of the game, all of them each time that something changes.
+    virtual void PhoneWants(const phone::Order&) {}
+    virtual phone::Now Phone() { return {}; }
+    virtual bool PhoneOut() { return false; }
+    /// The keys of the icons that the player touched.
+    virtual std::vector<std::string> PhoneTaps() { return {}; }
     virtual void VoiceTones(const std::map<std::string, VoiceTone>&) {}
     virtual void VoiceGate(bool) {}
     virtual void HoldTalk() {}
@@ -106,6 +113,7 @@ public:
     static constexpr const char* kHudConvar = "scarlett_hud";
     static constexpr const char* kNativesConvar = "scarlett_natives";
     static constexpr const char* kNativesOffConvar = "scarlett_natives_off";
+    static constexpr const char* kPhoneConvar = "scarlett_phone";
     static constexpr const char* kChatEvent = "scarlett:chat";
     static constexpr const char* kVoiceEvent = "scarlett:voice";
     static constexpr size_t kMadeVehicles = 32, kMadePeds = 32, kMadeObjects = 256;
@@ -170,6 +178,7 @@ public:
         Receive();
         StartReady();
         StepPages();
+        StepPhone();
         Frame();
         ApplyFocus();
         CheckCuts();
@@ -183,6 +192,7 @@ public:
         store_.Cancel();
         waiting_.clear();
         while (!resources_.empty()) Remove(*resources_.back(), "stopped");
+        if (std::exchange(phoneChanged_, false)) game_.PhoneWants({});  // there may not be another step
         kvp_.SaveAll();
         players_.clear();
         bags_.clear();
@@ -238,6 +248,12 @@ private:
         bool page = false, warnedFocus = false, warnedDui = false;
     };
     struct KeyState { bool down = false, before = false, ours = true; };
+    /// What a resource has in the phone of the game.
+    struct PhonePart {
+        struct Mine { std::string id, event; phone::Icon icon; };
+        std::vector<Mine> mine;
+        std::set<uint32_t> hidden, locked;
+    };
     struct Mapping { std::string command, description; uint32_t instance = 0; int fallback = 0, code = 0; bool down = false; };
     struct RawKey { int code = 0; bool down = false; };
     struct Waiting { uint32_t ticket; std::string id; bool ready = false; PackageStore::Ready result; };
@@ -897,6 +913,10 @@ private:
     void DefineLooks();
     void DefineDrawing();
     void DefineScreen();
+    void DefinePhone();
+    static std::string PhoneIcon(mp::Reader& a);
+    void StepPhone();
+    void ForgetPhone(uint32_t instance);
     void DefineDiscord();
     void DefineVoice();
     void ForgetMade(uint32_t instance);
@@ -937,6 +957,8 @@ private:
     std::vector<Shape> drawing_;
     bool drew_ = false;
     uint32_t screenOf_ = 0;  // the resource that has the screen of ScreenCard
+    std::map<uint32_t, PhonePart> phone_;  // of each resource
+    bool phoneChanged_ = false, phoneOff_ = false, phoneOpen_ = false;
     std::map<uint32_t, Presence> presence_;
     uint32_t presenceOf_ = 0;
     VoiceLines lines_;
@@ -991,3 +1013,4 @@ private:
 #include "ScriptWorldHud.h"
 #include "ScriptWorldCompat.h"
 #include "ScriptWorldVoice.h"
+#include "ScriptWorldPhone.h"

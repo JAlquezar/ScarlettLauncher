@@ -294,6 +294,7 @@ inline void World::ForgetCompat(uint32_t instance) {
     convarWatchers_.erase(instance);
     ForgetMade(instance);
     if (screenOf_ == instance) { screenOf_ = 0; game_.ScreenOff(); }
+    ForgetPhone(instance);
     if (presence_.erase(instance) != 0) ShowPresence();
     if (lines_.owner == instance) { lines_ = {}; linesChanged_ = true; game_.VoiceGate(true); }
 }
@@ -304,6 +305,7 @@ inline void World::DefineCompat() {
     DefineLooks();
     DefineDrawing();
     DefineScreen();
+    DefinePhone();
     DefineDiscord();
     DefineVoice();
 }
