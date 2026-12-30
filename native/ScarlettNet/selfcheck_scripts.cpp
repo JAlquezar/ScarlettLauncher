@@ -914,6 +914,14 @@ static void Bazaar() {
     press("scarlett-garage", "close");
     Check(!c.pages.hold.Any() && c.pages.Saw("\"shown\":false"), "phone: and closing it goes back to the phone of the game");
 
+    // When the phone of the game has them, the key does not open another phone: it says where they are, once.
+    c.link.phoneNow.ready = true;
+    type("phone");
+    Check(!c.pages.hold.Any() && c.Said("the phone of the game"), "phone: with the one of the game ready, the key opens no other");
+    type("phone");
+    Check(!c.pages.hold.Any() && !c.Said("the phone of the game"), "phone: and it is not said again");
+    c.link.phoneNow.ready = false;
+
     // The icon of an order that is written in config.lua, and the application of somebody else.
     Check(c.Run("scarlett-races", "RegisterCommand('race', function() print('to the race') end)"), "bazaar: something for config.lua");
     type("phone");
@@ -943,6 +951,13 @@ static void Bazaar() {
     c.Until([&] { return !c.world.IsRunning("scarlett-garage"); });
     type("phone");
     Check(c.pages.Saw("\"id\":\"x\"") && !c.pages.Saw("\"id\":\"garage\""), "phone: the icon goes with its resource");
+    press("scarlett-phone", "close");
+    c.Stop("other");
+    c.Stop("scarlett-races");
+    c.Until([&] { return !c.world.IsRunning("other") && !c.world.IsRunning("scarlett-races"); });
+    c.Step(3);
+    Check(c.link.PhoneNames() == "Apps ", "phone: with nobody to put one, there is an icon that says it: " + c.link.PhoneNames());
+    type("phone");
     c.Stop("scarlett-phone");
     Check(c.Until([&] { return !c.world.IsRunning("scarlett-phone"); }) && !c.pages.hold.Any(), "phone: stopping it gives the keyboard back");
     c.Step(2);
