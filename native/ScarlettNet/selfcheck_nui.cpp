@@ -435,6 +435,87 @@ fetch(`https://${GetParentResourceName()}/seen`, { method: 'POST', body: s.color
     if (failures != 0) for (const std::string& l : p.logs) std::printf("  log %s\n", l.c_str());
 }
 
+/// The chat that comes with the server, written with the keyboard.
+void ChatPage(const std::wstring& exe) {
+    wchar_t folder[MAX_PATH]{};
+    if (!GetEnvironmentVariableW(L"SCARLETT_BASE", folder, MAX_PATH)) { std::printf("chat: ScarlettServer is not beside this repository, not checked\n"); return; }
+    std::printf("the chat\n");
+    auto files = std::make_shared<script::Package>();
+    for (const std::string name : {"index.html", "style.css", "complete.js", "app.js", "kit.woff2"}) {
+        std::ifstream in(std::wstring(folder) + L"\\chat\\html\\" + std::wstring(name.begin(), name.end()), std::ios::binary);
+        files->files.push_back(Put("html/" + name, std::string(std::istreambuf_iterator<char>(in), {})));
+    }
+    Pages pages;
+    pages.Configure(exe, g_dir + L"\\cache", g_dir + L"\\profile");
+    pages.Session("http://server.chat");
+    Player p(pages);
+    bool there = false;
+    p.answer = [&](PageCall& c) {
+        if (c.name != "ready") return false;
+        pages.Answer(c.number, 200, "Content-Type: application/json", there ? R"({"on":true,"now":5000,"lines":[{"at":4000,"author":"Ana","text":"<img src=x>"}],"words":{},"settings":{"style":"window","time":15,"size":"normal","show":"auto"},
+            "hints":[{"name":"/bring","help":"Here","params":[{"name":"player","type":"player"}]},{"name":"/brake","help":""}]})" : R"({"on":false})");
+        return true;
+    };
+    pages.Resize(1280, 720);
+    pages.Open(PageFiles{"chat", "html/index.html", 0, files});
+    Check(p.Wait([&] { return std::count_if(p.calls.begin(), p.calls.end(), [](const PageCall& c) { return c.name == "ready"; }) >= 2; }, 15000) && PixelAt(pages, 100, 300) == 0, "chat: while it does not have it, it asks each second and nothing is seen");
+    there = true;
+    const uint32_t panel = 0xED1F1629;
+    const auto close = [](uint32_t a, uint32_t b) { for (int s = 0; s < 32; s += 8) if (std::abs(int(a >> s & 255) - int(b >> s & 255)) > 3) return false; return true; };
+    const auto seen = [&] { for (int y = 440; y < 497; ++y) if (PixelAt(pages, 60, y) != 0) return true; return false; };
+    Check(p.Wait(seen, 8000) && PixelAt(pages, 300, 340) == 0, "chat: the line of before is seen, and nothing else");
+    pages.SetFocus("chat", true, true);
+    pages.Say("chat", R"({"type":"open","players":[{"id":3,"name":"Marta"},{"id":4,"name":"\u00cd\u00f1igo"}]})");
+    Check(p.Wait([&] { return close(PixelAt(pages, 400, 300), panel); }, 5000), "chat: open, it has its window");
+    const auto key = [&](uint32_t vk, wchar_t c = 0, uint32_t mods = 0) {
+        const uint64_t scan = uint64_t(MapVirtualKeyW(vk, MAPVK_VK_TO_VSC)) << 16;
+        pages.Key(WM_KEYDOWN, vk, scan | 1, mods);
+        if (c) pages.Key(WM_CHAR, uint64_t(c), scan | 1, mods);
+        pages.Key(WM_KEYUP, vk, scan | 0xC0000001u, mods);
+        p.Wait([] { return false; }, 25);
+    };
+    const auto write = [&](const wchar_t* text) { for (; *text; ++text) key(UINT(VkKeyScanW(*text)) & 255, *text); };
+    const auto sent = [&](const char* line) { const bool yes = p.Wait([&] { return p.Got("chat", "send") != nullptr; }, 5000) && p.Got("chat", "send")->body == std::string("{\"line\":\"") + line + "\"}"; if (!yes && p.Got("chat", "send")) std::printf("  %s\n", p.Got("chat", "send")->body.c_str()); p.calls.clear(); return yes; };
+    const auto open = [&] { pages.Say("chat", R"({"type":"open","players":[{"id":3,"name":"Marta"},{"id":4,"name":"\u00cd\u00f1igo"}]})"); p.Wait([] { return false; }, 80); };
+    write(L"\u00F1and\u00FA y pi\u00F1a");
+    key(VK_RETURN, L'\r');
+    Check(sent("\xC3\xB1" "and\xC3\xBA y pi\xC3\xB1" "a"), "chat: what is written goes, with its accents");
+    open();
+    write(L"/bri");
+    key(VK_TAB, L'\t');
+    write(L"\u00ED");
+    key(VK_TAB, L'\t');
+    key(VK_RETURN, L'\r');
+    Check(sent("/bring \xC3\x8D\xC3\xB1igo"), "chat: Tab completes the order, and then the player");
+    open();
+    write(L"/br");
+    key(VK_DOWN);
+    key(VK_DOWN);
+    key(VK_RETURN, L'\r');
+    const bool waits = p.Got("chat", "send") == nullptr;
+    write(L" 3");
+    key(VK_RETURN, L'\r');
+    Check(waits && sent("/bring 3"), "chat: the arrows choose, Enter writes it and does not send it yet");
+    open();
+    key(VK_UP);
+    key(VK_UP);
+    key(VK_RETURN, L'\r');
+    Check(sent("/bring \xC3\x8D\xC3\xB1igo"), "chat: without a list, the arrows bring what was sent before");
+    open();
+    write(L"half");
+    key(VK_ESCAPE);
+    Check(p.Wait([&] { return p.Got("chat", "close") != nullptr; }, 5000), "chat: Escape closes it");
+    open();
+    write(L" way");
+    key(VK_RETURN, L'\r');
+    Check(sent("half way"), "chat: and what was not sent is still there");
+    pages.Say("chat", R"({"type":"off"})");
+    there = false;
+    Check(p.Wait([&] { return !seen(); }, 5000), "chat: without it, nothing is seen");
+    pages.CloseAll();
+    if (failures != 0) for (const std::string& l : p.logs) std::printf("  log %s\n", l.c_str());
+}
+
 /// The pages of the official resources, as they are in ScarlettServer/bazaar, drawn and touched for real.
 void BazaarPages(const std::wstring& exe) {
     wchar_t folder[MAX_PATH]{};
@@ -562,6 +643,7 @@ int main() {
     Pictures();
     if (GetEnvironmentVariableW(L"SCARLETT_PLUGINS", plugins, MAX_PATH) == 0) wcscpy_s(plugins, L"plugins");
     RealPages(std::wstring(plugins) + L"\\ScarlettNui.exe");
+    ChatPage(std::wstring(plugins) + L"\\ScarlettNui.exe");
     BazaarPages(std::wstring(plugins) + L"\\ScarlettNui.exe");
     std::printf("%d checks, %d failures\n", checks, failures);
     return failures == 0 ? 0 : 1;

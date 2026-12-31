@@ -213,6 +213,11 @@ struct FakeLink : GameLink {
     VoiceNow Voice() override { VoiceNow v; v.on = true; v.key = "V"; v.level = 0.25; return v; }
 
     void ClearChat() override { ++cleared; }
+    bool byPage = false, asked = false;
+    std::vector<std::string> wrote;
+    void ChatByPage(bool on) override { byPage = on; }
+    bool ChatAsked() override { return std::exchange(asked, false); }
+    void ChatWrite(const std::string& line) override { wrote.push_back(line); }
     bool Talking(const std::string& id) override { return talking.count(id) != 0; }
     void VoiceRange(double metres) override { voice = metres; }
     void Leave() override { ++left; }
@@ -246,8 +251,9 @@ struct FakePages : PageLink {
     std::vector<nui::PageCall> calls;
     nui::Hold hold;
     std::set<int> down;
-    bool released = false, forGame = true;
+    bool released = false, forGame = true, drawn = true;
     int64_t lastCall = 0;
+    bool PagesDrawn() override { return drawn; }
 
     void OpenPage(const std::string& r, const std::string& page, std::shared_ptr<const Package>) override { log.push_back("open " + r + " " + page); }
     void ClosePage(const std::string& r) override { log.push_back("close " + r); }
@@ -1475,6 +1481,195 @@ static void Demo() {
     Check(c.Until([&] { return !c.world.IsRunning("scarlett-demo"); }, 60000) && c.Said("stopped: it blocked the game"), "demo: a loop without end only stops the resource");
 }
 
+// ---------------------------------------------------------------- the chat of a page
+
+static void ChatPage() {
+    Client c(L"chatpage");
+    c.Join();
+    const std::string html = "file " + c.offer.Put(B("<p>hi</p>")) + " 9 html/index.html\n";
+    const char* code = R"(
+        RegisterNetEvent('chat:addMessage', function(m) print('heard', type(m) == 'table' and m.args[1] or m) end)
+        AddEventHandler('scarlett:chatLine', function(author, text) print('line', author, text) end)
+        AddEventHandler('scarlett:chatOpen', function() print('opens') end)
+        AddEventHandler('scarlett:chatLost', function() print('lost') end)
+        RegisterCommand('take', function() print('take', ScarlettChatTake(true)) end)
+        RegisterCommand('leave', function() print('leave', ScarlettChatTake(false)) end)
+        RegisterCommand('send', function(_, args) print('send', ScarlettChatSend(table.concat(args, ' '))) end)
+        RegisterCommand('focus', function() SetNuiFocus(true, true) end)
+        RegisterCommand('who', function() for _, p in ipairs(ScarlettPlayers()) do print('player', p.id, p.name) end end)
+        RegisterCommand('hints', function() for _, h in ipairs(ScarlettChatHints()) do print('hint', h.name, type(h.help) == 'table' and h.help.es or h.help, h.params and h.params[1].type, h.params and h.params[1].min) end end)
+        RegisterCommand('orders', function() for _, o in ipairs(GetRegisteredCommands()) do print('order', o.name, o.resource) end end)
+    )";
+    const auto type = [&](const std::string& line) { c.link.log.clear(); c.world.OfferCommand("/" + line); c.Step(2); };
+    const auto message = [&](const char* text) { c.Event("chat:addMessage", mp::Writer().Array(1).Map(1).Text("args").Array(1).Text(text).Take()); c.Step(2); };
+
+    Check(c.Run("plain", "RegisterCommand('bare', function() print('bare', ScarlettChatTake(true)) end)") && (type("bare"), c.Said("bare\tfalse\tthe resource has no page")) && !c.link.byPage,
+          "chat page: a resource without a page does not take the chat");
+    Check(c.Run("chat", code, html + "meta ui_page html/index.html\n") && !c.world.OfferLine("Ana", "hi"), "chat page: until somebody takes it, the plugin draws it");
+    message("one");
+    c.link.asked = true;
+    c.Step(2);
+    Check(c.Said("chat one") && c.Said("heard\tone") && !c.Said("opens"), "chat page: and the resource hears it all the same");
+    type("take");
+    Check(c.Said("take\ttrue") && c.link.byPage && !c.Said("opens"), "chat page: it takes it, and a key of before does not count");
+    message("two");
+    Check(!c.Said("chat two") && c.Said("heard\ttwo"), "chat page: the plugin does not draw it any more");
+    Check(c.world.OfferLine("Ana", "from the server") && (c.Step(2), c.Said("line\tAna\tfrom the server")) && !c.Said("chat Ana"), "chat page: what comes from the server is for it");
+    type("keys");
+    Check(c.Said("line\t\t") && std::none_of(c.link.log.begin(), c.link.log.end(), [](const std::string& l) { return l.rfind("chat ", 0) == 0; }), "chat page: and what the plugin itself says");
+    c.link.log.clear();
+    c.link.asked = true;
+    c.Step(3);
+    Check(std::count_if(c.link.log.begin(), c.link.log.end(), [](const std::string& l) { return l.find("opens") != std::string::npos; }) == 1, "chat page: the key opens it, once");
+    type("send  hello\tthere ");
+    Check(c.Said("send\ttrue") && c.link.wrote == std::vector<std::string>{"hello there"}, "chat page: what is written goes where it always went");
+    Check(c.Run("thief", "RegisterCommand('steal', function() print('steal', ScarlettChatTake(true)) print('speak', ScarlettChatSend('/disconnect')) end)", html + "meta ui_page html/index.html\n") && (type("steal"), c.Said("steal\tfalse\tanother resource has it")) &&
+          c.Said("speak\tfalse") && c.link.wrote.size() == 1, "chat page: another resource neither takes it nor speaks for the player");
+    c.Player(9, "far", "Far Away");
+    type("who");
+    Check(c.Said("player\t3\tMe") && c.Said("player\t9\tFar Away"), "chat page: all the players, also the ones that are far away");
+    c.Event("chat:addSuggestion", mp::Writer().Array(3).Text("/pay cash").Map(2).Text("en").Text("Pays").Text("es").Text("Paga").Array(1).Map(3).Text("name").Text("amount").Text("type").Text("number").Text("min").Int(1).Take());
+    c.Event("chat:addSuggestions", mp::Writer().Array(1).Array(2).Map(2).Text("name").Text("/pay cash").Text("help").Text("").Map(1).Text("name").Text("/kick").Take());
+    c.Step(2);
+    type("hints");
+    Check(c.Said("hint\t/pay cash\tPaga\tnumber\t1") && c.Said("hint\t/kick\tnil") && c.Said("hint\t/take\tnil"), "chat page: the orders, whole, as each resource explained them");
+    Check(c.world.Suggest("/pay", 6).size() == 1 && c.world.Suggest("/pay c", 6).size() == 1 && c.world.Suggest("/pay cash 5", 6).size() == 1 && c.world.Suggest("/pay x", 6).empty() && c.world.Suggest("/pay", 6)[0].help == (c.link.Language() == "es" ? "Paga" : "Pays"),
+          "chat page: and the plugin understands them too, in the language of the player");
+    type("orders");
+    Check(c.Said("order\ttake\tchat") && c.Said("order\tbare\tplain"), "chat page: the orders of this game, and whose they are");
+
+    c.Run("menu", "RegisterCommand('menu', function() SetNuiFocus(true, true) end)", html + "meta ui_page html/index.html\n");
+    type("menu");
+    c.link.asked = true;
+    c.Step(3);
+    Check(!c.Said("opens"), "chat page: while another page has the keyboard it does not open");
+    c.pages.released = true;
+    c.Step(2);
+
+    c.Convar("scarlett_chat", "native");
+    Check(!c.link.byPage && c.Said("lost"), "chat page: the server gives it back to the plugin without starting again");
+    message("three");
+    type("take");
+    Check(c.Said("take\tfalse\tthe server wants the one of the plugin"), "chat page: and nobody takes it meanwhile");
+    c.Convar("scarlett_chat", "page");
+    type("take");
+    c.pages.drawn = false;
+    c.Step(2);
+    Check(!c.link.byPage && c.Said("lost") && !c.world.OfferLine("Ana", "hi"), "chat page: if the pages fall, the plugin draws it");
+    c.pages.drawn = true;
+    type("take");
+    const bool again = c.link.byPage;
+    c.Convar("scarlett_pages", "off");
+    Check(again && !c.link.byPage, "chat page: with /nui off too");
+    c.Convar("scarlett_pages", "on");
+    type("take");
+    c.Convar("scarlett_hud", "none");
+    const bool off = !c.link.byPage;
+    c.Convar("scarlett_hud", "chat");
+    type("take");
+    type("leave");
+    Check(off && c.Said("leave\ttrue") && !c.link.byPage, "chat page: without chat in the server nobody has it, and it can be let go");
+    type("take");
+    const bool had = c.link.byPage;
+    c.Stop("chat");
+    Check(had && c.Until([&] { return !c.world.IsRunning("chat"); }) && (c.Step(2), !c.link.byPage), "chat page: when its resource stops, the plugin draws it");
+}
+
+/// The chat that comes with the server, with everything but its picture.
+static void ChatOfTheServer() {
+    wchar_t folder[MAX_PATH]{};
+    if (!GetEnvironmentVariableW(L"SCARLETT_BASE", folder, MAX_PATH)) { std::printf("--   chat: ScarlettServer is not beside this repository, not checked\n"); return; }
+    const auto file = [&](const wchar_t* name) { return FileText((std::wstring(folder) + L"\\chat\\" + name).c_str()); };
+    Client c(L"chat");
+    c.link.language = "es";
+    c.Join();
+    const auto run = [&](const std::string& code) {
+        const size_t before = c.sent.size();
+        c.Start("chat", c.offer.Resource("chat", {file(L"texts.lua"), code}, "file " + c.offer.Put(B("<p>")) + " 3 html/index.html\nmeta ui_page html/index.html\n"));
+        return c.Until([&] { return c.sent.size() > before && c.Reported("chat") >= 0; }) && c.Reported("chat") == 0;
+    };
+    const auto call = [&](const char* name, const char* body = "{}") { c.pages.log.clear(); c.pages.Call("chat", name, body); c.Step(4); };
+    const auto type = [&](const std::string& line) { c.pages.log.clear(); c.link.log.clear(); c.world.OfferCommand("/" + line); c.Step(3); };
+    const auto line = [&](const char* author, const char* text) { c.pages.log.clear(); c.Event("chat:addMessage", mp::Writer().Array(1).Map(1).Text("args").Array(2).Text(author).Text(text).Take()); c.Step(2); };
+
+    // A launcher of before has none of these functions.
+    Check(run("ScarlettChatTake = nil\n" + file(L"client.lua")) && c.Sent(MessageKind::ClientEvent, "chat:init"), "chat: a launcher of before starts it too");
+    line("Ana", "as always");
+    Check(c.Said("chat Ana: as always") && std::none_of(c.link.log.begin(), c.link.log.end(), [](const std::string& l) { return l[0] == '2'; }), "chat: and draws it by itself, without errors");
+    c.Stop("chat");
+    c.Until([&] { return !c.world.IsRunning("chat"); });
+
+    c.Event("chat:addSuggestions", mp::Writer().Array(1).Array(1).Map(3).Text("name").Text("/kick").Text("help").Map(2).Text("en").Text("Out").Text("es").Text("Fuera").Text("params").Array(1).Map(2).Text("name").Map(2).Text("en").Text("player").Text("es").Text("jugador").Text("type").Text("player").Take());
+    Check(run(file(L"client.lua")) && !c.link.byPage, "chat: until its page says that it is there, the plugin draws it");
+    line("Ana", "before the page");
+    call("ready");
+    Check(c.link.byPage && c.pages.Saw("before the page") && c.pages.Saw("\"style\":\"transparent\"") && c.pages.Saw("\"time\":15") && c.pages.Saw("Escribe un mensaje"), "chat: the page arrives, and has what was said before it");
+    Check(c.pages.Saw("\"help\":\"Fuera\"") && c.pages.Saw("\"name\":\"jugador\"") && c.pages.Saw("/chat style") && c.pages.Saw("/disconnect"), "chat: and the orders, in the language of the player, also the ones that came before it");
+    line("<b>Bea</b>", "^1red & more");
+    Check(c.pages.Saw("\"type\":\"line\"") && c.pages.Saw("<b>Bea</b>") && c.pages.Saw("^1red & more"), "chat: a line goes to the page as it was written");
+    c.Event("chat:addMessage", mp::Writer().Array(1).Map(2).Text("color").Array(3).Int(255).Int(0).Int(9).Text("args").Array(1).Text("only a text").Take());
+    c.Event("chat:addMessage", mp::Writer().Array(1).Text("not even a table").Take());
+    c.Event("chat:addMessage", mp::Writer().Array(1).Map(2).Text("color").Text("red").Text("args").Int(7).Take());
+    c.Step(2);
+    Check(c.pages.Saw("\"colour\":[255,0,9]") && c.pages.Saw("not even a table") && std::none_of(c.link.log.begin(), c.link.log.end(), [](const std::string& l) { return l[0] == '2'; }), "chat: with colour, without author, or with anything else");
+
+    c.Player(9, "far", "Far Away");
+    c.pages.log.clear();
+    c.link.asked = true;
+    c.Step(3);
+    Check(c.pages.hold.keyboard && c.pages.hold.pointer && c.pages.Saw("\"type\":\"open\"") && c.pages.Saw("Far Away"), "chat: the key opens it, with the keyboard and who is there");
+    call("send", R"({"line":"  hola a todos "})");
+    Check(!c.pages.hold.Any() && c.link.wrote == std::vector<std::string>{"hola a todos"}, "chat: what is sent goes, and the game has the keyboard again");
+    c.pages.log.clear();
+    for (int i = 0; i < 300; ++i) c.Step();
+    Check(!c.pages.Saw("\"type\":\"players\""), "chat: closed, it does not say who is there");
+    c.link.asked = true;
+    c.Step(3);
+    call("close");
+    const bool closed = !c.pages.hold.Any();
+    c.link.asked = true;
+    c.Step(3);
+    c.pages.log.clear();
+    c.pages.released = true;
+    c.Step(3);
+    Check(closed && !c.pages.hold.Any() && c.pages.Saw("\"type\":\"close\""), "chat: Escape closes it, and the key of emergency too");
+
+    type("chat style window");
+    Check(c.pages.Saw("\"style\":\"window\"") && c.pages.Saw("\"type\":\"settings\""), "chat: /chat style window");
+    type("chat settings transparent");
+    const bool back = c.pages.Saw("\"style\":\"transparent\"");
+    type("chat LARGE");
+    Check(back && c.pages.Saw("\"size\":\"large\""), "chat: only the word is enough");
+    type("chat time 4");
+    Check(!c.pages.Saw("\"type\":\"settings\"") && c.pages.Saw("De 5 a 60"), "chat: a time that cannot be");
+    type("chat time 30");
+    type("chat shape round");
+    Check(!c.pages.Saw("\"type\":\"settings\"") && c.pages.Saw("style, time, size, show, reset"), "chat: something that does not exist");
+    type("chat");
+    Check(c.pages.Saw("style transparent, time 30, size large, show auto"), "chat: how it is now");
+    for (int i = 0; i < 260; ++i) { c.Event("chat:addMessage", mp::Writer().Array(1).Text("number " + std::to_string(i) + ".").Take()); c.Step(3); }
+    c.Stop("chat");
+    c.Until([&] { return !c.world.IsRunning("chat"); });
+    Check(!c.link.byPage && run(file(L"client.lua")), "chat: it starts again");
+    call("ready");
+    Check(c.pages.Saw("\"time\":30") && c.pages.Saw("\"size\":\"large\""), "chat: and remembers how the player wants it");
+    for (int i = 0; i < 260; ++i) { c.Event("chat:addMessage", mp::Writer().Array(1).Text("number " + std::to_string(i) + ".").Take()); c.Step(3); }
+    call("ready");
+    Check(c.pages.Saw("number 259.") && c.pages.Saw("number 60.") && !c.pages.Saw("number 59."), "chat: a page that starts again has the last two hundred");
+    c.pages.log.clear();
+    c.Convar("scarlett_chat", "native");
+    c.Step(2);
+    Check(c.pages.Saw("\"type\":\"off\"") && !c.link.byPage, "chat: when the owner wants the one of the plugin, the page goes away");
+    call("ready");
+    const bool no = c.pages.Saw("\"on\":false");
+    c.Convar("scarlett_chat", "page");
+    call("ready");
+    Check(no && c.link.byPage, "chat: and comes back when it asks again");
+    c.Event("chat:clear", mp::Writer().Array(0).Take());
+    c.Step(2);
+    Check(c.pages.Saw("\"type\":\"clear\""), "chat: chat:clear");
+}
+
 // ---------------------------------------------------------------- pages
 
 static void Pages() {
@@ -2434,7 +2629,7 @@ int main(int count, char** given) {
     const std::set<std::string> only(given + (count > 0 ? 1 : 0), given + count);
     struct Part { const char* name; void (*check)(); bool engine; };
     const Part parts[] = {{"packages", Packages, true}, {"talk", Talk, true}, {"limits", Limits, true}, {"natives", Natives, true}, {"dialects", Dialects, true}, {"hud", Hud, true}, {"base", Base, true}, {"demo", Demo, true},
-        {"bazaar", Bazaar, true}, {"applications", Applications, true}, {"lab", Lab, true}, {"gamephone", GamePhone, true}, {"pages", Pages, true}, {"keys", Keys, true}, {"javascript", JavaScript, true}, {"templates", Templates, true}, {"compat", Compat, true}, {"fivem", FiveM, true}, {"lists", Lists, true},
+        {"bazaar", Bazaar, true}, {"applications", Applications, true}, {"lab", Lab, true}, {"gamephone", GamePhone, true}, {"chatpage", ChatPage, true}, {"chat", ChatOfTheServer, true}, {"pages", Pages, true}, {"keys", Keys, true}, {"javascript", JavaScript, true}, {"templates", Templates, true}, {"compat", Compat, true}, {"fivem", FiveM, true}, {"lists", Lists, true},
         {"models", ModelNames, false}, {"making", Making, false}, {"painting", Painting, false}, {"discord", DiscordCheck, false}};
     for (const std::string& name : only) Check(std::any_of(std::begin(parts), std::end(parts), [&](const Part& p) { return name == p.name; }), "there is a part called " + name);
     wchar_t exe[MAX_PATH]{}, temp[MAX_PATH]{};

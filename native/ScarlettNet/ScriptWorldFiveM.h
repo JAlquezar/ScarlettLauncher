@@ -391,6 +391,7 @@ inline void World::ShowNotices() {
     while (!feed_.empty() && feed_.front().until <= now_) feed_.pop_front();
     float y = 0.16f;
     for (const Notice& n : feed_) y = card(n, 0.9844f, y, 0.22f, 20, true) + 0.008f;
+    game_.NoticesTo(feed_.empty() ? 0.0f : y);
 }
 
 // ---------------------------------------------------------------- the screen goes dark

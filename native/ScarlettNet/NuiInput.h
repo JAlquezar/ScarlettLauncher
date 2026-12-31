@@ -259,6 +259,8 @@ private:
         if (up && sent_[vk].exchange(false)) { pages_.Key(m.message, m.wParam, uint64_t(m.lParam), Modifiers()); if (!held || !keep) { m.message = WM_NULL; return; } }
         if (!held) { if (down && input::detail::g_stale[vk].load()) m.message = WM_NULL; return; }
         if (down && vk == VK_F4 && GetKeyState(VK_MENU) < 0) return;  // closing the game is always possible
+        // It was down before the page had the keyboard, as the key that opened it: what Windows repeats is not something that they write.
+        if (down && (m.lParam >> 30 & 1) != 0 && !sent_[vk]) { if (!keep) m.message = WM_NULL; return; }
         if (down) sent_[vk] = true;
         if (!up) pages_.Key(m.message, m.wParam, uint64_t(m.lParam), Modifiers());
         if (keep) return;

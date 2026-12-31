@@ -3548,7 +3548,9 @@ void ProcessTextDatagram(
                 ? (body.substr(0, sep) + ": " + body.substr(sep + 1))
                 : body;
             if (!formatted.empty()) {
-                g_nametagOverlay.PushEvent(scarlett::ui::EventKind::Chat, formatted, 9000);
+                const bool named = sep != std::string::npos;
+                if (!g_scripts.OfferLine(named ? body.substr(0, sep) : std::string(), named ? body.substr(sep + 1) : body))
+                    g_nametagOverlay.PushEvent(scarlett::ui::EventKind::Chat, formatted, 9000);
                 LogLine(modDir, "[chat] " + formatted);
             }
         } else if (pkt.rfind("AREAHOST:", 0) == 0) {
@@ -4140,7 +4142,7 @@ DWORD WINAPI UdpSyncThread(LPVOID) {
                 for (char& ch : msg) {
                     if (ch == '|' || ch == '\r' || ch == '\n') ch = ' ';
                 }
-                g_nametagOverlay.PushEvent(scarlett::ui::EventKind::Chat, sender + ": " + msg, 9000);
+                if (!g_scripts.OfferLine(sender, msg)) g_nametagOverlay.PushEvent(scarlett::ui::EventKind::Chat, sender + ": " + msg, 9000);
                 LogLine(modDir, "[chat] " + sender + ": " + msg);
                 SendUdpPacket(udpSock, cfg.relayAddress, g_snet2, "CHAT:" + sender + "|" + msg);
             }

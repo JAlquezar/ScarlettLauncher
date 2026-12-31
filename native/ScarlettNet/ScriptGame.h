@@ -219,6 +219,10 @@ public:
 
     void Chat(const std::string& text) override { screen_.PushEvent(ui::EventKind::Chat, text); }
     void ClearChat() override { screen_.ClearChat(); }
+    void ChatByPage(bool on) override { screen_.ChatByPage(on); }
+    bool ChatAsked() override { return screen_.TakeChatAsk(); }
+    void ChatWrite(const std::string& line) override { screen_.WriteChat(line); }
+    void NoticesTo(float y) override { screen_.NoticesTo(y); }
     bool Talking(const std::string& playerId) override { return talking_ && talking_(playerId); }
     void VoiceRange(double metres) override { if (range_) range_(metres); }
     void Leave() override { leave_.store(true, std::memory_order_release); }

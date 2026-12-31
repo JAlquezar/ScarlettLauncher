@@ -88,6 +88,12 @@ struct GameLink {
     virtual std::vector<std::string> PhoneTaps() { return {}; }
     /// Why a page cannot be in the screen of the phone now, or nothing if it can.
     virtual std::string PhoneGlass() { return "there is no phone here"; }
+    /// Whether a page draws the chat. Then the key of the chat only says that it was used, and what is written comes from the page.
+    virtual void ChatByPage(bool) {}
+    virtual bool ChatAsked() { return false; }
+    virtual void ChatWrite(const std::string&) {}
+    /// Down to where the notices of the resources come on the right side, in parts of the height.
+    virtual void NoticesTo(float) {}
     virtual void VoiceTones(const std::map<std::string, VoiceTone>&) {}
     virtual void VoiceGate(bool) {}
     virtual void HoldTalk() {}
@@ -98,7 +104,7 @@ struct GameLink {
 enum HudPart : uint32_t { kHudChat = 1, kHudList = 2, kHudNames = 4, kHudBlips = 8, kHudVoice = 16, kHudAll = 31 };
 
 /// An order that the chat shows while it is written.
-struct ChatHint { std::string name, help; std::vector<std::string> words; };
+struct ChatHint { std::string name, help; std::vector<std::string> words; Bytes whole; };  // whole: as its resource told it, for a page
 
 class World {
 public:
@@ -123,11 +129,13 @@ public:
     static constexpr double kLandingJump = 30, kLandingGap = 1.5, kFeet = 1.05;  // metres
     static constexpr const char* kPhoneConvar = "scarlett_phone";
     static constexpr const char* kChatEvent = "scarlett:chat";
+    static constexpr const char* kChatConvar = "scarlett_chat";
+    static constexpr size_t kChatSent = 1024;  // the server has its own limit, in letters
     static constexpr const char* kVoiceEvent = "scarlett:voice";
     static constexpr const char* kOrderEvent = "scarlett:order";  // ScriptWorld.FiveM.cs of the server
     static constexpr uint64_t kHoldMs = 15000;  // without anything new, nobody waits longer
     static constexpr size_t kMadeVehicles = 32, kMadePeds = 64, kMadeObjects = 256;
-    static constexpr size_t kMaxHints = 1024;
+    static constexpr size_t kMaxHints = 1024, kMaxHintBytes = 8u << 10;
     static constexpr size_t kMaxPageCalls = 256, kMaxPageMessage = 8u << 20;
 
     /// Without pages everything else works the same, and the functions of the pages say that there are none.
@@ -182,6 +190,7 @@ public:
     }
 
     bool OfferChat(const std::string& line);
+    bool OfferLine(const std::string& author, const std::string& text);
     uint32_t Hud() const { return hud_.load(std::memory_order_acquire); }
     std::vector<ChatHint> Suggest(const std::string& line, size_t most) const;
 
@@ -193,6 +202,7 @@ public:
         StartReady();
         StepPages();
         StepPhone();
+        StepChat();
         Frame();
         StepLanding();
         ApplyFocus();
@@ -209,6 +219,7 @@ public:
         begun_.clear();
         while (!resources_.empty()) Remove(*resources_.back(), "stopped");
         LeavePhone();
+        HandChat(0);
         if (std::exchange(phoneChanged_, false)) game_.PhoneWants({});  // there may not be another step
         kvp_.SaveAll();
         players_.clear();
@@ -262,7 +273,7 @@ public:
     bool IsRunning(const std::string& id) { return Named(id) != nullptr; }
 
 private:
-    static constexpr uint8_t kTagCommand = 0xFF, kTagChat = 0xFE;  // never on the network
+    static constexpr uint8_t kTagCommand = 0xFF, kTagChat = 0xFE, kTagLine = 0xFD;  // never on the network
     using Key = std::pair<uint64_t, uint64_t>;
 
     struct Resource {
@@ -348,6 +359,7 @@ private:
             else if (i.tag == kTagHello) OnHello(i.payload);
             else if (i.tag == kTagCommand) Typed(std::string(i.payload.begin(), i.payload.end()));
             else if (i.tag == kTagChat) Said(std::string(i.payload.begin(), i.payload.end()));
+            else if (i.tag == kTagLine) OnLine(std::string(i.payload.begin(), i.payload.end()));
             else if (const auto whole = parts_.Add(i.payload)) {
                 Message m;
                 if (generation_ != 0 && Decode(*whole, m)) Handle(m);
@@ -758,6 +770,7 @@ private:
 
     /// In FiveM a resource called chat does this. Here the plugin has its own chat: { args = { author, text } }, or a text.
     void ShowChat(const Bytes& args) {
+        if (chatOf_ != 0) return;  // its resource hears the same event
         if (now_ / 1000 != chatSecond_) { chatSecond_ = now_ / 1000; chatLines_ = 0; }
         if (++chatLines_ > kChatPerSecond) return;
         std::string line;
@@ -976,11 +989,18 @@ private:
     void CallNative(size_t i, Resource& r, mp::Reader& a, mp::Writer& out);
     void DefinePages();
     void DefineHud();
+    void DefineChat();
+    void OnLine(const std::string& both);
+    void SayInChat(const std::string& author, const std::string& text);
+    std::string NoChatFor(const Resource& r) const;
+    void HandChat(uint32_t instance);
+    void StepChat();
     void ChooseHud();
     void ClearHud();
     void Said(const std::string& line);
     void ChatOrder(const std::string& name, const Bytes& args);
-    void AddHint(const std::string& name, const std::string& help, std::vector<std::string> words);
+    void AddHint(const std::string& name, const std::string& help, std::vector<std::string> words, Bytes whole = {});
+    std::string HintText(mp::Reader& a);
     void ReadHint(mp::Reader& a);
     std::vector<std::string> ReadHintWords(mp::Reader& a);
     bool PlayerAt(mp::Reader& a, uint32_t& number);
@@ -1070,7 +1090,7 @@ private:
     std::vector<In> inbox_;
     std::vector<Out> outbox_;
     size_t inboxBytes_ = 0;
-    std::atomic<bool> active_{false}, serverChat_{false};
+    std::atomic<bool> active_{false}, serverChat_{false}, chatByPage_{false};
     std::atomic<uint32_t> hud_{kHudAll};
     mutable std::mutex hintMu_;
     std::map<std::string, ChatHint> hints_;
@@ -1100,6 +1120,7 @@ private:
     std::map<uint32_t, PhonePart> phone_;  // of each resource
     bool phoneChanged_ = false, phoneOff_ = false, phoneOpen_ = false, phoneInside_ = true;
     uint32_t glassOf_ = 0;  // the resource whose page is in the screen of the phone
+    uint32_t chatOf_ = 0;   // the one whose page draws the chat
     std::map<uint32_t, Presence> presence_;
     uint32_t presenceOf_ = 0;
     VoiceLines lines_;
@@ -1161,6 +1182,7 @@ private:
 #include "ScriptWorldNui.h"
 #include "ScriptWorldHud.h"
 #include "ScriptWorldCompat.h"
+#include "ScriptWorldChat.h"
 #include "ScriptWorldVoice.h"
 #include "ScriptWorldPhone.h"
 #include "ScriptWorldFiveM.h"

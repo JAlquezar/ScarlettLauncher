@@ -40,6 +40,8 @@ struct PageLink {
     virtual void PageSession(const std::string& server) = 0;
     /// The server asked for the pages in a window, never inside the frame of the game.
     virtual void PagesInWindow(bool) {}
+    /// Whether there is a picture of the pages to be seen. Not while their process starts, nor when it ended.
+    virtual bool PagesDrawn() { return true; }
     /// What the pages draw in that place goes to the screen of the phone of the game, with the mouse. Why not, or nothing if it will.
     virtual std::string PutInPhone(const nui::Place&) { return "there are no pages"; }
     virtual void OutOfPhone() {}

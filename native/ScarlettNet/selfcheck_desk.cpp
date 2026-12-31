@@ -299,6 +299,10 @@ int main() {
         game.Press('I');
         Check(Until([&] { return Said("typed hi"); }) && Said("click 130 110"), "desk: what is typed and clicked goes to the page");
         Check(game.keys == keys && game.letters == letters && game.clicks == clicks, "desk: and nothing of it to the game");
+        // The key that opened the page is still down: Windows goes on repeating it, and it is not something that they write.
+        PostMessageW(game.window, WM_KEYDOWN, 'Y', 1 | LPARAM(MapVirtualKeyW('Y', MAPVK_VK_TO_VSC)) << 16 | 1 << 30);
+        game.Press('Z');
+        Check(Until([&] { return Said("key z"); }) && !Said("key y") && !Said("typed hiy") && game.letters == letters, "desk: a key that was down before the page had the keyboard is not for it, nor for the game");
         g_keyDown['W'] = g_keyDown[VK_LBUTTON] = true;
         Check(readKey('W') == 0 && readKey(VK_LBUTTON) == 0 && desk.KeyDown('W'), "desk: nor when the game asks Windows about the keys by itself");
         g_keyDown[VK_LBUTTON] = false;

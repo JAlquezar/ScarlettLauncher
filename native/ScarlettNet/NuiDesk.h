@@ -97,6 +97,7 @@ public:
     bool SayToLoading(const std::string& json) override { return loading_.Say(json); }
     void EndLoading(const std::string& resource, bool unlessManual) override { loading_.End(resource, unlessManual); }
     void PagesInWindow(bool window) override { onlyWindow_ = window; }
+    bool PagesDrawn() override { return pages_.Drawn(); }
     std::string PutInPhone(const Place& place) override {
         if (!frame_.PagesInFrame()) return "the pages are not inside of the frames of the game";
         std::lock_guard<std::mutex> lock(mu_);
