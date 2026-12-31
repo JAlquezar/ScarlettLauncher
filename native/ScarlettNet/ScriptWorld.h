@@ -455,7 +455,11 @@ private:
         r->package = w.result.package;
         if (const std::string* const d = r->package->Meta("scarlett_dialect")) r->dialect = *d == "gta6" ? Dialect::Gta6 : Dialect::FiveM;
         std::string why;
-        r->vm = std::make_unique<Machine>(engine_, w.id, r->instance, limits, &World::OnHost, r.get(), why);
+        // FiveM never cuts a script: it freezes the picture for a moment. The wardrobe of QBCore works for more than 100 ms at a time, and cut in the
+        // middle it leaves somebody half dressed. A loop without an end is still cut.
+        MachineLimits own = limits;
+        if (r->dialect == Dialect::FiveM && own.sliceMs == 0) own.sliceMs = 500;
+        r->vm = std::make_unique<Machine>(engine_, w.id, r->instance, own, &World::OnHost, r.get(), why);
         if (!r->vm->Alive()) { game_.Log(2, "script:" + w.id, why); Report(w.id, 1, why); return; }
         Resource& mine = *r;
         resources_.push_back(std::move(r));

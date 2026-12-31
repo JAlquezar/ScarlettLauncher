@@ -51,7 +51,8 @@ private:
     HMODULE dll_ = nullptr;
 };
 
-struct MachineLimits { uint64_t memory = 24ull << 20; uint32_t sliceMs = 100, loadMs = 1000, threads = 256; };
+/// sliceMs is what a script may work without a pause. 0 is the usual: 100, or 500 for a resource of FiveM.
+struct MachineLimits { uint64_t memory = 24ull << 20; uint32_t sliceMs = 0, loadMs = 1000, threads = 256; };
 
 class Machine {
 public:
@@ -60,7 +61,7 @@ public:
         s.struct_size = sizeof(s);
         s.is_server = 0;
         s.max_memory_bytes = limits.memory;
-        s.slice_ms = limits.sliceMs;
+        s.slice_ms = limits.sliceMs ? limits.sliceMs : 100;
         s.load_ms = limits.loadMs;
         s.max_threads = limits.threads;
         s.instance = instance;

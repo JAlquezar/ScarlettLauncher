@@ -556,6 +556,15 @@ static void Limits() {
     c.world.limits.memory = 4 << 20;
     Check(!c.Run("fat", "local t = {} for i = 1, 1e8 do t[i] = 'x' .. i end") && c.Said("not enough memory"), "quota: memory");
     c.world.limits = MachineLimits{};
+    const char* const busy = "CreateThread(function() local e = os.clock() + 0.25 while os.clock() < e do end print('it finished') while true do end end)";
+    c.link.log.clear();
+    c.Run("wardrobe", busy);
+    c.Step(3);
+    Check(c.Said("it finished") && c.Said("cut"), "quota: a resource of FiveM may work for a quarter of a second, and one that never ends is cut");
+    c.link.log.clear();
+    c.Run("ours", busy, "meta scarlett_dialect gta6\n");
+    c.Step(3);
+    Check(!c.Said("it finished") && c.Said("cut"), "quota: the ones of this game keep the short time");
     Check(c.Run("loud", "for i = 1, 500 do print('line', i) end") && c.Said("too many lines in one second"), "quota: lines of the log");
     const size_t lines = c.link.log.size();
     Check(c.Run("loop", "AddEventHandler('again', function() TriggerEvent('again') end) TriggerEvent('again') print('alive')") && c.Said("alive"), "quota: an event that calls itself forever is an error, not a crash");
