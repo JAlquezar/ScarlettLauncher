@@ -5,6 +5,7 @@
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
+#include <filesystem>
 #include <windows.h>
 
 #include "fake_game.h"
@@ -1856,7 +1857,7 @@ int main(int count, char** given) {
     for (const std::string& name : only) Check(std::any_of(std::begin(parts), std::end(parts), [&](const Part& p) { return name == p.name; }), "there is a part called " + name);
     wchar_t exe[MAX_PATH]{}, temp[MAX_PATH]{};
     GetTempPathW(MAX_PATH, temp);
-    g_folder = std::wstring(temp) + L"scarlett_scripts_" + std::to_wstring(GetCurrentProcessId());
+    g_folder = std::wstring(temp) + L"scarlett_scripts_" + std::to_wstring(GetCurrentProcessId()) + L"_" + std::to_wstring(GetTickCount64());  // Windows gives the same process number again
     CreateDirectoryW(g_folder.c_str(), nullptr);
     GetEnvironmentVariableW(L"SCARLETT_PLUGINS", exe, MAX_PATH);
     std::string why;
@@ -1864,6 +1865,8 @@ int main(int count, char** given) {
     Wire();
     for (const Part& p : parts)
         if ((only.empty() || only.count(p.name) != 0) && (g_engine.Ready() || !p.engine)) p.check();
+    std::error_code left;
+    if (!g_failed) std::filesystem::remove_all(g_folder, left);  // what a player would keep. If something failed, it is there to be looked at
     std::printf("%s (%d failed)\n", g_failed ? "FAILED" : "ALL OK", g_failed);
     return g_failed ? 1 : 0;
 }
