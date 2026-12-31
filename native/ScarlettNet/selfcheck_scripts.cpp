@@ -206,8 +206,14 @@ struct FakeLink : GameLink {
     bool wallet = false;           // the money of the game
     int64_t inHand = 0, saved = 0;
     int moneySet = 0;
+    bool slowWallet = false;       // an empty wallet stays so for a moment, as the one of the game
     bool Money(int64_t& c, int64_t& b) override { c = inHand; b = saved; return wallet; }
-    bool SetMoney(int64_t& c, int64_t& b) override { if (!wallet) return false; inHand = c; saved = b; ++moneySet; return true; }
+    bool SetMoney(int64_t& c, int64_t& b) override {
+        if (!wallet) return false;
+        if (slowWallet && inHand == 0) c = 0;
+        inHand = c; saved = b; ++moneySet;
+        return true;
+    }
     std::vector<std::string> PhoneTaps() override { return std::exchange(taps, {}); }
     std::string glass = "its screen was not found";  // why not, or nothing
     std::string PhoneGlass() override { return glass; }
@@ -1283,6 +1289,24 @@ static void MoneyAndList() {
     c.sent.clear();
     c.Step(40);
     Check(has(4300, 14900) && quiet(), "money: another world of the game begins with what there is, and it is not a purchase");
+
+    server(0, 14900);
+    c.link.slowWallet = true;
+    server(500, 14400);
+    const bool empty = has(0, 14400);
+    game(500, 14400);
+    Check(empty && quiet() && has(500, 14400), "money: the wallet that the game takes a moment to make is not money that it gives: " + told("scarlett:game:earned"));
+    server(0, 14900);
+    c.link.moneySet = 0;
+    server(600, 14300);
+    c.Step(1800);
+    Check(has(0, 14300) && quiet() && c.link.moneySet <= 8, "money: a game that does not take it is not asked for ever: " + std::to_string(c.link.moneySet));
+    c.link.moneySet = 0;
+    c.Step(3000);
+    Check(c.link.moneySet > 0, "money: only from time to time");
+    c.link.slowWallet = false;
+    server(4300, 14900);
+    Check(has(4300, 14900) && quiet(), "money: and something new is put at once");
 
     c.pages.log.clear();
     c.link.menu = true;
