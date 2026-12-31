@@ -888,6 +888,251 @@ static void Base() {
     Check(std::none_of(c.link.log.begin(), c.link.log.end(), [](const std::string& l) { return l[0] == '2'; }), "base: no errors");
 }
 
+/// The core of Scarlett (menus, notices, bars, places), flying, and what the city and roleplay do in the game of the player.
+static void Core() {
+    wchar_t base[MAX_PATH]{}, bazaar[MAX_PATH]{};
+    if (!GetEnvironmentVariableW(L"SCARLETT_BASE", base, MAX_PATH) || !GetEnvironmentVariableW(L"SCARLETT_BAZAAR", bazaar, MAX_PATH)) { std::printf("--   core: ScarlettServer is not beside this repository, not checked\n"); return; }
+    const auto read = [](const std::wstring& folder, std::initializer_list<const wchar_t*> names) {
+        std::vector<std::string> all;
+        for (const wchar_t* n : names) all.push_back(FileText(folder + L"\\" + n));
+        return all;
+    };
+    const std::wstring at = base, shop = bazaar;
+    Client c(L"core");
+    c.link.language = "en";
+    int health = 200, blips = 0;
+    float where[3] = {100, 50, 30}, ground = 20, heading = -1;
+    bool frozen = false, solid = true, safe = false, driving = false;
+    std::set<uint32_t> marks;
+    c.link.play = [&](const std::string& name, const Cells& in, uint64_t* ret) {
+        ret[0] = 0;
+        if (name == "GetEntityHealth") ret[0] = uint64_t(health);
+        else if (name == "GetEntityMaxHealth") ret[0] = 200;
+        else if (name == "SetEntityHealth") health = int(in.at[2]);
+        else if (name == "IsEntityDead") ret[0] = health <= 0;
+        else if (name == "DoesEntityExist") ret[0] = 1;
+        else if (name == "GetFrameTime") ret[0] = detail::FloatCell(0.02f);
+        else if (name == "GetEntityCoords") { ret[0] = Two(where[0], where[1]); ret[1] = detail::FloatCell(where[2]); }
+        else if (name == "SetEntityCoordsNoOffset") { where[0] = F(in.at[2]); where[1] = F(in.at[2] >> 32); where[2] = F(in.at[3]); }
+        else if (name == "SetEntityHeading") heading = F(in.at[2]);
+        else if (name == "FreezeEntityPosition") frozen = in.at[2] != 0;
+        else if (name == "SetEntityCollision") solid = in.at[2] != 0;
+        else if (name == "SetEntityInvincible") safe = in.at[2] != 0;
+        else if (name == "GetGroundZFor_3dCoord") { const float z = ground; std::memcpy(reinterpret_cast<void*>(in.at[2]), &z, 4); ret[0] = 1; }
+        else if (name == "GetVehiclePedIsIn" && driving) { ret[0] = c.link.car.lo; ret[1] = c.link.car.hi; }
+        else if (name == "GetPedInVehicleSeat" && driving) { ret[0] = c.link.me.lo; ret[1] = c.link.me.hi; }
+        else if (name == "AddBlipForCoord") { ret[0] = uint64_t(++blips); marks.insert(uint32_t(blips)); }
+        else if (name == "RemoveBlip") marks.erase(uint32_t(in.memory[0][0]));
+        else if (name == "IsModelInCdimage") ret[0] = 1;
+        return true;
+    };
+    c.Join();
+    const auto run = [&](const std::string& id, const std::vector<std::string>& code, const std::string& more = "") {
+        const size_t before = c.sent.size();
+        c.Start(id, c.offer.Resource(id, code, more));
+        return c.Until([&] { return c.sent.size() > before && c.Reported(id) >= 0; }) && c.Reported(id) == 0;
+    };
+    const auto call = [&](const std::string& name, const std::string& body = "{}") { c.pages.log.clear(); c.sent.clear(); c.pages.Call("scarlett", name, body); c.Step(4); };
+    const auto told = [&](const std::string& name) { const Message* m = c.Sent(MessageKind::ClientEvent, name); return m ? Hex(m->data) : std::string(); };
+    const auto seconds = [&](int n) { c.Step(n * 63); };
+
+    // Until the page answers, what it would say goes to the chat, and no menu keeps the keyboard.
+    Check(run("scarlett", read(at + L"\\scarlett", {L"lib.lua", L"client.lua", L"places_client.lua"}), "file " + c.offer.Put(B("<p>")) + " 3 html/index.html\nmeta ui_page html/index.html\n") && !told("scarlett:here").empty(), "core: it starts, and tells the server");
+    c.Event("scarlett:notify", mp::Writer().Array(1).Map(2).Text("en").Text("Without a page").Text("es").Text("Sin pagina").Take());
+    c.Step(3);
+    Check(c.Said("chat Scarlett: Without a page"), "core: without its page, the notices go to the chat");
+    const auto menu = [&](int token) {
+        c.pages.log.clear();
+        c.Event("scarlett:menu", mp::Writer().Array(2).Int(token).Map(2).Text("title").Map(2).Text("en").Text("Shop").Text("es").Text("Tienda").Text("options").Array(1).Map(2).Text("label").Text("Burger").Text("ask").Map(2).Text("type").Text("number").Text("max").Int(9).Take());
+        c.Step(3);
+    };
+    c.sent.clear();
+    menu(1);
+    Check(!c.pages.hold.Any() && told("scarlett:menu:pick") == "9301ffc0" && c.Said("chat Scarlett: The menus need the pages"), "core: and a menu is closed, instead of leaving the player without keys: " + told("scarlett:menu:pick"));
+
+    call("ready");
+    Check(c.pages.Saw("In your pocket"), "core: the page gets its words in the language of the player");
+    menu(7);
+    Check(c.pages.hold.keyboard && c.pages.hold.pointer && c.pages.Saw("\"title\":\"Shop\"") && c.pages.Saw("\"label\":\"Burger\"") && c.pages.Saw("\"max\":9") && c.pages.Saw("\"min\":1"), "core: a menu of the server");
+    call("seen", R"({"token":7})");
+    call("pick", R"({"token":6,"index":1,"value":3})");
+    Check(told("scarlett:menu:pick").empty(), "core: what is picked in one that is gone is not sent");
+    call("pick", R"({"token":7,"index":1,"value":3})");
+    Check(told("scarlett:menu:pick") == "93070103", "core: what is picked goes to the server: " + told("scarlett:menu:pick"));
+    call("close");
+    Check(!c.pages.hold.Any() && told("scarlett:menu:pick") == "9307ffc0" && c.pages.Saw("\"type\":\"close\""), "core: and closing it");
+    menu(8);
+    c.Event("scarlett:menu", mp::Writer().Array(0).Take());
+    c.Step(3);
+    Check(!c.pages.hold.Any(), "core: the server closes it too");
+    menu(9);
+    call("seen", R"({"token":9})");
+    c.sent.clear();
+    c.pages.released = true;
+    c.Step(3);
+    Check(!c.pages.hold.Any() && told("scarlett:menu:pick") == "9309ffc0", "core: with the emergency key it goes, and the server knows");
+    c.Step(260);
+    menu(10);
+    const bool held = c.pages.hold.keyboard;
+    seconds(3);
+    Check(held && !c.pages.hold.Any(), "core: a menu that nobody sees gives the keyboard back");
+    call("ready");
+
+    // One of another resource, in the same game.
+    Check(run("mine", {read(at + L"\\scarlett", {L"lib.lua"})[0], R"(
+        RegisterCommand('open', function() Scarlett.menu({ title = 'Mine', options = {
+            { label = 'More', action = function() return { title = 'Inside', options = { { label = 'Out', action = function() print('out') return false end } } } end },
+            { label = 'Say', ask = { type = 'number' }, action = function(value) print('value', value) end } } }) end)
+        RegisterCommand('fill', function() Scarlett.bar('fuel', { label = 'Fuel', full = 3 }) end)
+    )"}), "core: a resource with the library");
+    const auto type = [&](const std::string& line) { c.link.log.clear(); c.pages.log.clear(); c.world.OfferCommand("/" + line); c.Step(4); };
+    const auto token = [&] {
+        for (auto l = c.pages.log.rbegin(); l != c.pages.log.rend(); ++l) if (const size_t i = l->find("\"token\":"); i != std::string::npos) return std::to_string(std::atoi(l->c_str() + i + 8));
+        return std::string("0");
+    };
+    type("open");
+    Check(c.pages.hold.keyboard && c.pages.Saw("\"title\":\"Mine\""), "library: opens a menu of its own");
+    std::string number = token();
+    call("seen", "{\"token\":" + number + "}");
+    call("pick", "{\"token\":" + number + ",\"index\":2,\"value\":12}");
+    Check(c.Said("value\t12") && c.pages.hold.keyboard && told("scarlett:menu:pick").empty(), "library: the answer stays in this game");
+    number = token();
+    call("pick", "{\"token\":" + number + ",\"index\":1}");
+    Check(c.pages.Saw("\"title\":\"Inside\""), "library: a menu inside of another");
+    number = token();
+    call("pick", "{\"token\":" + number + ",\"index\":1}");
+    Check(c.Said("out") && !c.pages.hold.Any(), "library: and an action that closes it");
+    type("fill");
+    Check(c.pages.Saw("\"id\":\"mine/fuel\"") && c.pages.Saw("\"full\":1"), "library: a bar, never over the whole");
+    type("open");
+    c.pages.log.clear();
+    c.Stop("mine");
+    Check(c.Until([&] { return !c.world.IsRunning("mine"); }) && !c.pages.hold.Any() && c.pages.Saw("\"bars\":["), "library: what it had goes with it");
+
+    // The places.
+    const auto places = [&](double x) { c.Event("scarlett:places", mp::Writer().Array(1).Array(1).Map(6).Text("id").Int(4).Text("x").Number(x).Text("y").Number(50).Text("z").Number(30).Text("reach").Number(2).Text("label").Text("Food").Take()); seconds(1); };
+    places(101);
+    Check(marks.size() == 1 && c.pages.Saw("\"label\":\"Food\""), "places: a point on the map, and what there is here");
+    c.sent.clear();
+    c.pages.down.insert('E'); c.Step(3); c.pages.down.erase('E'); c.Step(2);
+    Check(told("scarlett:place:use") == "9104", "places: E uses it: " + told("scarlett:place:use"));
+    places(300);
+    c.sent.clear();
+    type("use");
+    Check(marks.size() == 1 && told("scarlett:place:use").empty(), "places: from far away there is nothing to use");
+    c.Convar("scarlett_places", "off");
+    places(300);
+    Check(marks.empty(), "places: the server takes the points away");
+
+    // Flying. It looks north and level: W goes to where y grows.
+    Check(run("admin", read(at + L"\\admin", {L"lib.lua", L"config.lua", L"client.lua"})), "admin: starts");
+    const auto order = [&](const char* name, bool on) { c.Event(name, mp::Writer().Array(1).Bool(on).Take()); c.Step(3); };
+    order("admin:fly", true);
+    Check(frozen && !solid, "fly: the player is held, and goes through things");
+    c.pages.down = {'W'};
+    c.Step(50);
+    const float one = where[1] - 50;
+    Check(one > 5 && Near(where[0], 100) && Near(where[2], 30) && Near(heading, 0), "fly: forward is where the camera looks: " + std::to_string(one));
+    c.pages.down = {'W', VK_SHIFT};
+    const float from = where[1];
+    c.Step(50);
+    Check(where[1] - from > one * 2, "fly: faster with Shift");
+    c.pages.down = {VK_SPACE};
+    c.Step(20);
+    const float high = where[2];
+    c.pages.down = {};
+    c.Step(20);
+    Check(high > 32 && Near(where[2], high), "fly: up, and still when nothing is pressed");
+    menu(11);
+    c.pages.down = {'W'};
+    const float stay = where[1];
+    c.Step(20);
+    c.pages.down = {};
+    Check(Near(where[1], stay), "fly: not while there is a menu");
+    call("close");
+    order("admin:fly", false);
+    Check(!frozen && solid && Near(where[2], ground + 1) && safe, "fly: it leaves them on the ground, and the fall does not count");
+    seconds(6);
+    Check(!safe, "fly: afterwards they can be hurt again");
+    order("admin:god", true);
+    order("admin:fly", true);
+    order("admin:fly", false);
+    seconds(6);
+    Check(safe, "fly: unless they have /god");
+    order("admin:god", false);
+    driving = true;
+    order("admin:fly", true);
+    c.Stop("admin");
+    Check(c.Until([&] { return !c.world.IsRunning("admin"); }) && !frozen && solid, "fly: if the resource stops in the air, nobody stays held");
+    driving = false;
+
+    // The city: health and clothes.
+    Check(run("scarlett-city", read(shop + L"\\scarlett-city", {L"client.lua"})), "city: starts");
+    const auto heal = [&](double part) { c.Event("scarlett-city:health", mp::Writer().Array(1).Number(part).Take()); c.Step(3); };
+    health = 50; heal(0.25);
+    Check(health == 100, "city: a part of the health: " + std::to_string(health));
+    heal(1);
+    Check(health == 200, "city: never over the whole");
+    health = 0; heal(0.5);
+    Check(health == 0, "city: and it does not bring back the dead");
+    health = 200;
+    c.link.worn = {0x200000001ull};
+    c.sent.clear();
+    c.Event("scarlett-city:wear", mp::Writer().Array(1).Int(9).Take());
+    Check(c.Until([&] { return !told("scarlett-city:worn").empty(); }) && told("scarlett-city:worn") == "9209c3" && c.link.wearing.size() == 1, "city: a piece of clothing is put on, and the server hears it: " + told("scarlett-city:worn"));
+
+    // Roleplay: wounds, hunger, and none of them kills.
+    Check(run("scarlett-roleplay", [&] { std::vector<std::string> all = read(at + L"\\scarlett", {L"lib.lua"}); for (std::string& s : read(shop + L"\\scarlett-roleplay", {L"config.lua", L"client.lua"})) all.push_back(s); return all; }()) && !told("scarlett-roleplay:here").empty(), "roleplay: starts");
+    seconds(3);
+    Check(health == 200, "roleplay: who is well stays well");
+    c.pages.log.clear();
+    health = 70;
+    seconds(2);
+    Check(c.pages.Saw("You are bleeding"), "roleplay: a bad wound bleeds");
+    seconds(12);
+    Check(health < 70 && health > 50, "roleplay: little by little: " + std::to_string(health));
+    c.Event("scarlett-roleplay:closed", mp::Writer().Array(0).Take());
+    c.Step(3);
+    int left = health;
+    seconds(9);
+    Check(health == left && c.pages.Saw("You no longer bleed"), "roleplay: a bandage stops it");
+    health = 200; seconds(2); health = 24; seconds(30);
+    left = health;
+    seconds(20);
+    Check(left == 20 && health == 20, "roleplay: it stops before it kills: " + std::to_string(health));
+    health = 200; seconds(2);
+    c.Convar("scarlett_injuries", "off");
+    health = 60; seconds(10);
+    Check(health == 60, "roleplay: the server turns the wounds off");
+    c.Convar("scarlett_injuries", "on");
+    health = 200; seconds(2);
+    c.pages.log.clear();
+    const auto needs = [&](int food, int drink) { c.Event("scarlett-roleplay:needs", mp::Writer().Array(2).Int(food).Int(drink).Take()); c.Step(3); };
+    needs(50, 30);
+    Check(c.pages.Saw("\"id\":\"scarlett-roleplay/food\"") && c.pages.Saw("\"full\":0.5"), "roleplay: the bars of food and water");
+    seconds(11);
+    const bool well = health == 200;
+    needs(0, 30);
+    seconds(21);
+    Check(well && health < 200 && health >= 190 && c.pages.Saw("You are losing health"), "roleplay: only who is starving loses health: " + std::to_string(health));
+    c.Convar("scarlett_injuries", "off");  // hunger alone
+    health = 51; seconds(31);
+    Check(health == 50, "roleplay: and hunger stops too: " + std::to_string(health));
+    c.Convar("scarlett_injuries", "on");
+    order("admin:god", true);
+    health = 200; seconds(2); health = 40; seconds(12);
+    Check(health == 40, "roleplay: with /god there is none of it");
+    order("admin:god", false);
+    health = 200;
+    marks.clear();
+    for (int i = 0; i < 2; ++i) { c.Event("scarlett-roleplay:mark", mp::Writer().Array(3).Number(1).Number(2).Number(3).Take()); c.Step(3); }
+    Check(marks.size() == 1, "roleplay: one call on the map at a time");
+    c.pages.log.clear();
+    c.Stop("scarlett-roleplay");
+    Check(c.Until([&] { return !c.world.IsRunning("scarlett-roleplay"); }) && marks.empty() && c.pages.Saw("\"bars\":[]"), "roleplay: it takes its bars and its mark with it");
+    Check(std::none_of(c.link.log.begin(), c.link.log.end(), [](const std::string& l) { return l[0] == '2'; }), "core: no errors");
+}
+
 /// The phone and the garage of the bazaar, together, with everything of the player but the drawing.
 static void Bazaar() {
     wchar_t folder[MAX_PATH]{};
@@ -2709,7 +2954,7 @@ static void DiscordCheck() {
 int main(int count, char** given) {
     const std::set<std::string> only(given + (count > 0 ? 1 : 0), given + count);
     struct Part { const char* name; void (*check)(); bool engine; };
-    const Part parts[] = {{"packages", Packages, true}, {"talk", Talk, true}, {"limits", Limits, true}, {"natives", Natives, true}, {"dialects", Dialects, true}, {"hud", Hud, true}, {"base", Base, true}, {"demo", Demo, true},
+    const Part parts[] = {{"packages", Packages, true}, {"talk", Talk, true}, {"limits", Limits, true}, {"natives", Natives, true}, {"dialects", Dialects, true}, {"hud", Hud, true}, {"base", Base, true}, {"core", Core, true}, {"demo", Demo, true},
         {"bazaar", Bazaar, true}, {"applications", Applications, true}, {"lab", Lab, true}, {"gamephone", GamePhone, true}, {"chatpage", ChatPage, true}, {"chat", ChatOfTheServer, true}, {"pages", Pages, true}, {"keys", Keys, true}, {"javascript", JavaScript, true}, {"templates", Templates, true}, {"compat", Compat, true}, {"fivem", FiveM, true}, {"lists", Lists, true},
         {"models", ModelNames, false}, {"making", Making, false}, {"painting", Painting, false}, {"discord", DiscordCheck, false}};
     for (const std::string& name : only) Check(std::any_of(std::begin(parts), std::end(parts), [&](const Part& p) { return name == p.name; }), "there is a part called " + name);
