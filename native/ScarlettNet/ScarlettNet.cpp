@@ -4930,6 +4930,7 @@ DWORD WINAPI WorkerThread(LPVOID) {
         } else {
             g_hasUdpCfg.store(false);
             g_godMode.store(false);
+            g_neverWanted.store(false);  // what one server gave does not go to the next one
             g_studioActiveAtomic.store(false);
             g_nametagOverlay.CloseCharacterStudioOverlay();
             g_voiceEngine.Configure(false, true, "V", "B", 100, 35.0, "");

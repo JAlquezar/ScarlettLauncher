@@ -949,6 +949,15 @@ static void Core() {
         return true;
     };
     c.Join();
+    bool mark = false, there = true;
+    const auto play = c.link.play;
+    c.link.play = [&, play](const std::string& name, const Cells& in, uint64_t* ret) {
+        if (name == "IsWaypointActive") { ret[0] = mark; return true; }
+        if (name == "GetWaypointCoords") { ret[0] = Two(700, -300); ret[1] = 0; return true; }
+        if (name == "HasCollisionLoadedAroundEntity") { ret[0] = there || where[0] < 500; return true; }
+        if (name == "GetGroundZFor_3dCoord" && !there && where[0] > 500) { ret[0] = 0; return true; }
+        return play(name, in, ret);
+    };
     const auto run = [&](const std::string& id, const std::vector<std::string>& code, const std::string& more = "") {
         const size_t before = c.sent.size();
         c.Start(id, c.offer.Resource(id, code, more));
@@ -1046,9 +1055,39 @@ static void Core() {
     places(300);
     Check(marks.empty(), "places: the server takes the points away");
 
-    // Flying. It looks north and level: W goes to where y grows.
     Check(run("admin", read(at + L"\\admin", {L"lib.lua", L"config.lua", L"client.lua"})), "admin: starts");
     const auto order = [&](const char* name, bool on) { c.Event(name, mp::Writer().Array(1).Bool(on).Take()); c.Step(3); };
+    c.Step(3);
+    c.sent.clear();
+    c.pages.down.insert(VK_F4); c.Step(3); c.pages.down.erase(VK_F4); c.Step(2);
+    Check(!told("admin:open").empty(), "admin: F4 asks the server for the menu");
+
+    // The mark of the map: up there first, until that part of the city is there and says where its ground is.
+    order("admin:mark", true);
+    Check(Near(where[0], 100) && !frozen, "mark: without one nobody moves");
+    mark = true;
+    ground = 41;
+    order("admin:mark", true);
+    Check(c.Until([&] { return !frozen; }) && Near(where[0], 700) && Near(where[1], -300) && Near(where[2], 42) && solid, "mark: to its ground");
+    seconds(3);
+    where[0] = 100; where[1] = 50; where[2] = 30;
+    ground = 29;
+    there = false;
+    order("admin:mark", true);
+    Check(frozen && where[2] > 500, "mark: held up there while it comes");
+    seconds(9);
+    Check(!frozen && solid && Near(where[0], 100) && Near(where[1], 50) && Near(where[2], 30), "mark: if it does not come, back to where they were");
+    order("admin:mark", true);
+    const bool high1 = frozen && where[2] > 500;
+    c.Stop("admin");
+    const bool gone = c.Until([&] { return !c.world.IsRunning("admin"); });
+    seconds(3);
+    Check(gone && high1 && !frozen && Near(where[0], 100) && where[2] < 31, "mark: if the resource stops on the way, nobody stays up there");
+    there = true; mark = false; ground = 20;
+    where[0] = 100; where[1] = 50; where[2] = 30;
+    Check(run("admin", read(at + L"\\admin", {L"lib.lua", L"config.lua", L"client.lua"})), "admin: starts after that");
+
+    // Flying. It looks north and level: W goes to where y grows.
     order("admin:fly", true);
     Check(frozen && !solid, "fly: the player is held, and goes through things");
     c.pages.down = {'W'};
@@ -1178,6 +1217,129 @@ static void Core() {
 }
 
 /// The phone and the garage of the bazaar, together, with everything of the player but the drawing.
+/// The money of the server and the one of the game are the same one, and the list of players.
+static void MoneyAndList() {
+    wchar_t base[MAX_PATH]{};
+    if (!GetEnvironmentVariableW(L"SCARLETT_BASE", base, MAX_PATH)) { std::printf("--   money: ScarlettServer is not beside this repository, not checked\n"); return; }
+    const std::wstring at = base;
+    const auto file = [&](const wchar_t* name) { return FileText(at + L"\\" + name); };
+    Client c(L"money");
+    c.link.language = "es";
+    c.link.wallet = true; c.link.inHand = 777; c.link.saved = 88;
+    bool dead = false;
+    c.link.play = [&](const std::string& name, const Cells&, uint64_t* ret) { ret[0] = name == "IsEntityDead" ? dead : name == "GetEntityHealth" ? 200 : 0; return true; };
+    c.Join();
+    const auto run = [&](const std::string& id, const std::vector<std::string>& code) {
+        c.Start(id, c.offer.Resource(id, code, "file " + c.offer.Put(B("<p>")) + " 3 html/index.html\nmeta ui_page html/index.html\n"));
+        return c.Until([&] { return c.Reported(id) == 0; });
+    };
+    const auto told = [&](const char* name) { const Message* m = c.Sent(MessageKind::ClientEvent, name); return m ? Hex(m->data) : std::string(); };
+    const auto server = [&](int cash, int bank, int inHand = 0) { c.pages.log.clear(); c.Event("scarlett:money", mp::Writer().Array(4).Int(cash).Int(bank).Int(inHand).Int(0).Take()); c.Step(40); };
+    const auto game = [&](int cash, int bank) { c.sent.clear(); c.link.inHand = cash; c.link.saved = bank; c.Step(50); };
+    const auto has = [&](int cash, int bank) { return c.link.inHand == cash && c.link.saved == bank; };
+    const auto quiet = [&] { return told("scarlett:game:spent").empty() && told("scarlett:game:moved").empty() && told("scarlett:game:earned").empty(); };
+    Check(run("scarlett", {file(L"scarlett\\lib.lua"), file(L"scarlett\\client.lua"), file(L"scarlett\\money_client.lua"), file(L"scarlett\\places_client.lua")}), "money: starts");
+    c.Step(60);
+    Check(has(777, 88) && c.link.moneySet == 0, "money: until the server says how much there is, nothing is touched");
+    c.pages.Call("scarlett", "ready");
+    c.Step(4);
+    server(5000, 15000);
+    Check(has(5000, 15000) && c.pages.Saw("\"look\":\"on\"") && c.pages.Saw("\"cash\":5000") && quiet(), "money: the game has the one of the server, and it is on the screen");
+
+    game(4200, 15000);
+    Check(told("scarlett:game:spent") == "92d10320c2" && c.link.inHand == 4200, "money: a shop of the game charges, and the server is told: " + told("scarlett:game:spent"));
+    server(4200, 15000, -800);
+    Check(has(4200, 15000) && c.pages.Saw("\"inHand\":-800"), "money: and it says so on the screen");
+    game(4300, 14900);
+    Check(told("scarlett:game:moved") == "91d09c", "money: a cash machine takes out: " + told("scarlett:game:moved"));
+    server(4300, 14900, 100);
+    game(4400, 14900);
+    Check(told("scarlett:game:earned") == "9164", "money: what the game gives is only told: " + told("scarlett:game:earned"));
+    server(4300, 14900);
+    Check(has(4300, 14900), "money: and it goes away if the server says that it does not count");
+
+    game(4000, 14900);
+    c.sent.clear();
+    c.Step(300);
+    Check(has(4300, 14900) && quiet(), "money: without an answer of the server, what it had said before is what there is");
+    c.sent.clear();
+    c.link.inHand = 4000; c.Step(16); c.link.saved = 15200;  // one after the other, as a cash machine does
+    c.Step(50);
+    Check(told("scarlett:game:spent").empty() || !told("scarlett:game:moved").empty(), "money: cash and bank are looked at together");
+    server(4300, 14900);
+
+    dead = true;
+    c.Step(20);
+    game(2300, 14900);
+    Check(has(4300, 14900) && quiet(), "money: what the game takes from who dies is given back");
+    dead = false;
+    game(2300, 14900);
+    Check(has(4300, 14900) && quiet(), "money: also a moment after");
+    c.Step(1000);
+
+    c.link.wallet = false;
+    c.Step(40);
+    c.link.wallet = true; c.link.inHand = 1; c.link.saved = 2;
+    c.sent.clear();
+    c.Step(40);
+    Check(has(4300, 14900) && quiet(), "money: another world of the game begins with what there is, and it is not a purchase");
+
+    c.pages.log.clear();
+    c.link.menu = true;
+    c.Step(40);
+    const bool covered = c.pages.Saw("\"hidden\":true");
+    c.link.menu = false;
+    c.Step(40);
+    Check(covered && c.pages.Saw("\"hidden\":false"), "money: it is not over the menu of the game");
+    c.pages.log.clear();
+    c.Convar("scarlett_money_hud", "moves");
+    c.Step(40);
+    Check(c.pages.Saw("\"look\":\"moves\""), "money: the server chooses how it is seen");
+    c.Convar("scarlett_game_money", "off");
+    c.Step(40);
+    Check(has(777, 88), "money: turned off, the game has what it had");
+    game(700, 88);
+    Check(quiet() && has(700, 88), "money: and goes on with its own");
+    c.Convar("scarlett_game_money", "on");
+    c.Step(40);
+    const bool again = has(4300, 14900);
+    c.Stop("scarlett");
+    Check(c.Until([&] { return !c.world.IsRunning("scarlett"); }) && again && has(700, 88), "money: on again, and when the resource stops the game gets its own back");
+
+    // The list of players.
+    Check(run("playerlist", {file(L"playerlist\\client.lua")}), "list: starts");
+    c.Step(3);
+    const auto here = [&] {
+        c.pages.log.clear();
+        c.Event("playerlist:here", mp::Writer().Array(3).Array(1).Map(3).Text("id").Int(3).Text("name").Text("Ana").Text("ping").Int(38).Int(32).Text("Vice").Take());
+        c.Step(3);
+    };
+    const auto press = [&](int frames) { c.sent.clear(); c.pages.log.clear(); c.pages.down.insert(VK_F2); c.Step(frames); c.pages.down.erase(VK_F2); c.Step(3); };
+    c.link.log.clear();
+    press(3);
+    const bool asked = !told("playerlist:ask").empty();
+    here();
+    Check(asked && c.Said("Ana  38 ms"), "list: without its page, to the chat");
+    c.pages.Call("playerlist", "ready");
+    c.Step(3);
+    Check(c.pages.Saw("Lista de jugadores"), "list: its words, in the language of the player");
+    press(3);
+    here();
+    Check(!told("playerlist:ask").empty() && c.pages.Saw("\"name\":\"Ana\"") && c.pages.Saw("\"me\":3") && c.pages.Saw("\"most\":32"), "list: F2 shows it");
+    c.sent.clear();
+    c.Step(260);
+    Check(!told("playerlist:ask").empty() && !c.pages.hold.Any(), "list: it is kept up to date, and does not take the control");
+    press(3);
+    Check(c.pages.Saw("\"type\":\"close\""), "list: again, and it goes");
+    c.sent.clear();
+    here();
+    c.Step(260);
+    Check(told("playerlist:ask").empty() && !c.pages.Saw("\"type\":\"list\""), "list: closed, it does not ask for more, nor comes back with a late answer");
+    press(60);
+    Check(!told("playerlist:ask").empty() && c.pages.Saw("\"type\":\"close\""), "list: held, it goes when the key is let go");
+    Check(std::none_of(c.link.log.begin(), c.link.log.end(), [](const std::string& l) { return l[0] == '2'; }), "money and list: no errors");
+}
+
 static void Bazaar() {
     wchar_t folder[MAX_PATH]{};
     if (!GetEnvironmentVariableW(L"SCARLETT_BAZAAR", folder, MAX_PATH)) { std::printf("--   bazaar: ScarlettServer is not beside this repository, not checked\n"); return; }
@@ -2998,7 +3160,7 @@ static void DiscordCheck() {
 int main(int count, char** given) {
     const std::set<std::string> only(given + (count > 0 ? 1 : 0), given + count);
     struct Part { const char* name; void (*check)(); bool engine; };
-    const Part parts[] = {{"packages", Packages, true}, {"talk", Talk, true}, {"limits", Limits, true}, {"natives", Natives, true}, {"dialects", Dialects, true}, {"hud", Hud, true}, {"base", Base, true}, {"core", Core, true}, {"demo", Demo, true},
+    const Part parts[] = {{"packages", Packages, true}, {"talk", Talk, true}, {"limits", Limits, true}, {"natives", Natives, true}, {"dialects", Dialects, true}, {"hud", Hud, true}, {"base", Base, true}, {"core", Core, true}, {"money", MoneyAndList, true}, {"demo", Demo, true},
         {"bazaar", Bazaar, true}, {"applications", Applications, true}, {"lab", Lab, true}, {"gamephone", GamePhone, true}, {"chatpage", ChatPage, true}, {"chat", ChatOfTheServer, true}, {"pages", Pages, true}, {"keys", Keys, true}, {"javascript", JavaScript, true}, {"templates", Templates, true}, {"compat", Compat, true}, {"fivem", FiveM, true}, {"lists", Lists, true},
         {"models", ModelNames, false}, {"making", Making, false}, {"painting", Painting, false}, {"discord", DiscordCheck, false}};
     for (const std::string& name : only) Check(std::any_of(std::begin(parts), std::end(parts), [&](const Part& p) { return name == p.name; }), "there is a part called " + name);
