@@ -17,6 +17,7 @@
 
 #include <atomic>
 #include <set>
+#include <sstream>
 #include <unordered_map>
 #include <tuple>
 
@@ -242,6 +243,8 @@ public:
     std::vector<std::string> FunctionNames() const { std::vector<std::string> out; for (const auto* m : {&functionIds_, &fivemIds_}) for (const auto& f : *m) out.push_back(f.first); return out; }
     std::vector<std::string> FiveMNames() const { std::vector<std::string> out; for (const auto& f : fivemIds_) out.push_back(f.first); return out; }
     std::vector<std::string> IdleNames() const { std::vector<std::string> out; for (const auto& f : idleIds_) out.push_back(f.first); return out; }
+    /// For docs/compat/functions-idle-client.txt: each name and why it does nothing, in the order of the names.
+    static std::string IdleList();
     std::vector<std::string> RunningNames() const { std::vector<std::string> out; for (const auto& r : resources_) out.push_back(r->id); return out; }
     size_t RunningCount() const { return resources_.size(); }
     bool IsRunning(const std::string& id) { return Named(id) != nullptr; }

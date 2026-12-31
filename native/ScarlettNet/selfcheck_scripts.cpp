@@ -2003,8 +2003,7 @@ static void Lists() {
         CloseHandle(f);
     }
     had.erase(std::remove(had.begin(), had.end(), '\r'), had.end());
-    std::string idle;
-    for (const std::string& n : c.world.IdleNames()) idle += n + "\n";
+    const std::string idle = World::IdleList();
     const std::wstring second = std::wstring(folder) + L"\\functions-idle-client.txt";
     if (GetEnvironmentVariableW(L"SCARLETT_WRITE_LISTS", write, 4) != 0)
         if (HANDLE f = CreateFileW(second.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, 0, nullptr); f != INVALID_HANDLE_VALUE) { DWORD n = 0; WriteFile(f, idle.data(), DWORD(idle.size()), &n, nullptr); CloseHandle(f); }

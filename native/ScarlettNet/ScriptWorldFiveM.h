@@ -613,6 +613,17 @@ inline void World::DefineIdle() {
     }
 }
 
+inline std::string World::IdleList() {
+    std::map<std::string, std::string> why;
+    for (const Idle& idle : kIdle) {
+        std::istringstream names(idle.names);
+        for (std::string name; names >> name;) why[name] = idle.why;
+    }
+    std::string text;
+    for (const auto& w : why) text += w.first + ": " + w.second + "\n";
+    return text;
+}
+
 /// A script of the server moves somebody of this computer, or what this computer moves for the rest: a name of this list and its arguments,
 /// where a pair is an entity (zero and a player, or one and its number of the network). One that is not here is nobody's fault.
 inline void World::Obey(const Bytes& order) {

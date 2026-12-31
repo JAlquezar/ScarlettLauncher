@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Functions of FiveM that the resources call all the time and that do nothing here, with the answer that lets their script go on.
-// They are not offered: docs/compat/functions-idle-client.txt lists them apart and tools/compat of ScarlettServer says why, one by one.
+// They are not offered: docs/compat/functions-idle-client.txt lists them apart, each with its reason, and tools/compat of ScarlettServer puts the reasons in Spanish.
 // Only for the resources of FiveM. The first time that a resource calls one, its log says it.
 #pragma once
 
