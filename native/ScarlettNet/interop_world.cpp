@@ -3,7 +3,7 @@
 // running ScarlettServer. It drives, swaps cars, fights for a wheel, breaks things, travels and loses the network, and checks
 // that all the worlds agree.
 // Usage: interop_world <dir with one folder per player> <host:port> <loss %> <delay ms> <cars> <peds> <id:token>...
-// Build: cl /nologo /O2 /EHsc /MT /std:c++17 interop_world.cpp ws2_32.lib bcrypt.lib winmm.lib winhttp.lib
+// Build: cl /nologo /O2 /EHsc /MT /std:c++17 interop_world.cpp ws2_32.lib bcrypt.lib winmm.lib winhttp.lib user32.lib
 #include "interop_player.h"
 
 namespace {

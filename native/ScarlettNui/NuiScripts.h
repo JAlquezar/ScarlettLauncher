@@ -54,6 +54,11 @@ const orders = {
   },
 };
 chrome.webview.addEventListener('message', e => { const f = orders[e.data.t]; if (f) f(e.data); });
+// Whether the player writes in a page: in the phone of the game, only then has it every key.
+addEventListener('message', e => {
+  if (!e.data || typeof e.data.scarlettWriting !== 'boolean') return;
+  for (const [id, p] of pages) if (p.frame.contentWindow === e.source) tell('writing', id, e.data.scarlettWriting);
+});
 // A key that comes here is one that a resource should have: the next ones go to it again.
 addEventListener('keydown', () => { const p = pages.get(typing); if (p) again(p.frame); });
 tell('root', '', true);
@@ -90,6 +95,19 @@ inline constexpr const char* kPageScript = R"js((() => {
       wanted.replaceSync(`:where(:root){color:${colour}}:where(body){color-scheme:${CSS.supports('color-scheme', scheme) ? scheme : 'normal'}}`);
       document.adoptedStyleSheets = [wanted, ...document.adoptedStyleSheets, clear];
     };
+    // Where text goes, letters are letters. An element that goes away with the cursor in it does not say anything, so it is looked at.
+    let writing = false, look = 0;
+    const takes = e => Boolean(e && e.getClientRects && e.getClientRects().length) && (e.isContentEditable || (!e.readOnly && !e.disabled
+      && (e.tagName === 'TEXTAREA' || (e.tagName === 'INPUT' && !/^(button|checkbox|color|file|hidden|image|radio|range|reset|submit)$/.test(e.type)))));
+    const say = now => {
+      if (now === writing) return;
+      writing = now;
+      window.parent.postMessage({ scarlettWriting: now }, '*');
+      clearInterval(look);
+      if (now) look = setInterval(() => { if (!takes(document.activeElement)) say(false); }, 200);
+    };
+    document.addEventListener('focusin', e => say(takes(e.target)), true);
+    document.addEventListener('focusout', e => say(takes(e.relatedTarget)), true);
     document.adoptedStyleSheets = [clear];
     document.addEventListener('DOMContentLoaded', see);
     window.addEventListener('load', see);

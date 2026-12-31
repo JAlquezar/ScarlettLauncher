@@ -74,12 +74,19 @@ inline std::atomic<uint32_t> g_mouseHeld{0}, g_keysHeld{0};
 inline std::atomic<bool> g_stale[256];
 /// The same for the buttons of each gamepad: closing a page with B is not an order for the game.
 inline std::atomic<uint32_t> g_stalePad[4];
+/// A page in the phone of the game only takes the keys of the phone, so that the player can walk meanwhile. Which ones they are: see NuiPhoneKeys.h.
+inline std::atomic<bool> g_phoneHeld{false};
+inline std::atomic<uint8_t> g_phoneKeys[256];
+/// The buttons of the phone: the cross, A and B.
+inline constexpr uint32_t kPhoneButtons = 0x300FU;
+
+inline bool HeldByPhone(int vKey) { return vKey > 0 && vKey < 256 && g_phoneHeld.load(std::memory_order_acquire) && g_phoneKeys[vKey].load(std::memory_order_relaxed) != 0; }
 
 inline bool IsMouseKey(int vKey) { return vKey == VK_LBUTTON || vKey == VK_RBUTTON || vKey == VK_MBUTTON || vKey == VK_XBUTTON1 || vKey == VK_XBUTTON2; }
 /// Whether the page keeps this key from the game.
 inline bool HeldByPage(int vKey, SHORT raw) {
     if (vKey <= 0 || vKey > 255) return false;
-    if (IsMouseKey(vKey) ? g_pageMouse.load(std::memory_order_acquire) : g_pageKeys.load(std::memory_order_acquire)) return true;
+    if (IsMouseKey(vKey) ? g_pageMouse.load(std::memory_order_acquire) : g_pageKeys.load(std::memory_order_acquire) || HeldByPhone(vKey)) return true;
     if (!g_stale[vKey].load(std::memory_order_relaxed)) return false;
     if ((raw & 0x8000) != 0) return true;
     g_stale[vKey].store(false, std::memory_order_relaxed);
@@ -127,7 +134,11 @@ inline void CleanRaw(RAWINPUT& r) {
         r.data.mouse.usButtonFlags = up;  // a button that was down before the page may still be let go
         r.data.mouse.usButtonData = 0;
         if (moved) g_mouseHeld.fetch_add(1, std::memory_order_relaxed);
-    } else if (r.header.dwType == RIM_TYPEKEYBOARD && g_pageKeys.load(std::memory_order_acquire) && (r.data.keyboard.Flags & RI_KEY_BREAK) == 0) {
+    } else if (r.header.dwType == RIM_TYPEKEYBOARD) {
+        const int vKey = r.data.keyboard.VKey & 0xFF;
+        const bool stale = g_stale[vKey].load(std::memory_order_relaxed);
+        if ((r.data.keyboard.Flags & RI_KEY_BREAK) != 0) { if (stale) g_stale[vKey].store(false, std::memory_order_relaxed); return; }
+        if (!stale && !g_pageKeys.load(std::memory_order_acquire) && !HeldByPhone(vKey)) return;
         r.data.keyboard.VKey = 0xFF;  // the number with which Windows marks a key that is none
         r.data.keyboard.MakeCode = 0;
         r.data.keyboard.Message = WM_NULL;
@@ -222,6 +233,7 @@ inline DWORD WINAPI HookedXInputGetState(DWORD dwUserIndex, void* pState) {
         g_stalePad[dwUserIndex].store(stale & st->wButtons, std::memory_order_relaxed);
         st->wButtons = static_cast<WORD>(st->wButtons & ~stale);
     }
+    if (g_phoneHeld.load(std::memory_order_acquire)) st->wButtons = static_cast<WORD>(st->wButtons & ~kPhoneButtons);
 
     if (g_antiPauseActive.load(std::memory_order_acquire) && (st->wButtons & 0x0010U) != 0) {
         st->wButtons = static_cast<WORD>(st->wButtons & ~0x0010U);
@@ -383,13 +395,18 @@ inline std::vector<std::string> Install() {
 }
 
 /// What the page holds. When it lets go, the keys that are still down do not reach the game: closing with Escape does not open its menu.
-inline void SetPageHold(bool keys, bool mouse, bool pointer) {
-    const bool hadKeys = detail::g_pageKeys.load(), hadMouse = detail::g_pageMouse.load();
+/// @param phone  of the keyboard and the gamepad, only what the phone uses
+inline void SetPageHold(bool keys, bool mouse, bool pointer, bool phone = false) {
+    const bool hadKeys = detail::g_pageKeys.load(), hadMouse = detail::g_pageMouse.load(), hadPhone = detail::g_phoneHeld.load();
     for (int vk = 1; vk < 256; ++vk) {
-        const bool lets = detail::IsMouseKey(vk) ? hadMouse && !mouse : hadKeys && !keys;
+        const bool ofPhone = detail::g_phoneKeys[vk].load() != 0;
+        const bool lets = detail::IsMouseKey(vk) ? hadMouse && !mouse : (hadKeys || (hadPhone && ofPhone)) && !keys && !(phone && ofPhone);
         if (lets && (RawGetAsyncKeyState(vk) & 0x8000) != 0) detail::g_stale[vk].store(true);
     }
-    if (hadKeys && !keys) for (auto& pad : detail::g_stalePad) pad.store(0xFFFF);  // the next time that the game asks, only those that are down
+    // The next time that the game asks, only those that are down.
+    if (hadKeys && !keys) for (auto& pad : detail::g_stalePad) pad.store(0xFFFF);
+    else if (hadPhone && !phone && !keys) for (auto& pad : detail::g_stalePad) pad.fetch_or(detail::kPhoneButtons);
+    detail::g_phoneHeld.store(phone, std::memory_order_release);
     detail::g_pageKeys.store(keys, std::memory_order_release);
     detail::g_pageMouse.store(mouse, std::memory_order_release);
     detail::g_pagePointer.store(pointer, std::memory_order_release);
@@ -399,7 +416,7 @@ inline void Uninstall() {
     detail::g_captureActive.store(false, std::memory_order_release);
     detail::g_captureGraceUntilMs.store(0, std::memory_order_release);
     detail::g_antiPauseActive.store(false, std::memory_order_release);
-    detail::g_pageKeys = detail::g_pageMouse = detail::g_pagePointer = false;
+    detail::g_pageKeys = detail::g_pageMouse = detail::g_pagePointer = detail::g_phoneHeld = false;
     UpdateLarpTrainerHold(false);
 
     std::lock_guard<std::mutex> lock(detail::PatchMutex());

@@ -51,13 +51,16 @@ enum class ToPages : uint8_t {
 };
 
 enum class ToGame : uint8_t {
-    Ready = 1,  // protocol, version of WebView2
+    Ready = 1,  // protocol, version of WebView2, what else this program can say (since Launcher v2.12.0)
     Call,       // number, resource, name, method, headers, body
     Log,        // level, resource or "", text
     Pointer,    // the cursor of Windows that the page wants, 0 for none
     Loaded,     // resource, whether it loaded
     Failed,     // text: this process cannot draw pages and is about to end
+    Writing,    // page, whether the player has the cursor of a text in it
 };
+/// The third part of Ready. The plugin and this program may be of different days: what one does not know, it does not use.
+constexpr int64_t kTellsWriting = 1;
 
 /// Modifiers of a key.
 enum : uint32_t { kShift = 1, kCtrl = 2, kAlt = 4, kCaps = 8 };

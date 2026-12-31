@@ -2031,9 +2031,9 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
             std::lock_guard<std::mutex> lock(g_stateMutex);
             srvName = g_cachedServerName;
         }
-        std::string connectedPrefix = scarlett::i18n::Tr("ScarlettNet v2.46.0 connected", "ScarlettNet v2.46.0 conectado");
+        std::string connectedPrefix = scarlett::i18n::Tr("ScarlettNet v2.47.0 connected", "ScarlettNet v2.47.0 conectado");
         g_nametagOverlay.ShowToast(
-            srvName.empty() ? connectedPrefix : ("ScarlettNet v2.46.0 -> " + srvName),
+            srvName.empty() ? connectedPrefix : ("ScarlettNet v2.47.0 -> " + srvName),
             4500);
         g_nametagOverlay.PushEvent(
             scarlett::ui::EventKind::Info,
@@ -4383,11 +4383,14 @@ DWORD WINAPI WorkerThread(LPVOID) {
         };
         plugin.world = [] { return g_gameplayReady.load(); };
         plugin.fetch = FetchBlob;
+        wchar_t runner[MAX_PATH]{};
+        GetModuleFileNameW(nullptr, runner, MAX_PATH - 1);
+        plugin.keys = std::wstring(runner).substr(0, std::wstring(runner).rfind(L'\\') + 1) + L"bindings.ini";
         plugin.window = GetEnvironmentVariableW(L"SCARLETT_PAGES_WINDOW", windowEnv, 8) > 0 && windowEnv[0] == L'1';
         g_pages.Start(modDir, std::move(plugin));
     }
     g_voiceEngine.Start();
-    LogLine(modDir, std::string("ScarlettNet.asi v2.46.0 loaded (Layer 1-5 D3D12=") +
+    LogLine(modDir, std::string("ScarlettNet.asi v2.47.0 loaded (Layer 1-5 D3D12=") +
         (enableD3dHook ? "ON" : "OFF") + " + grcViewport + NUI + libopus 48kHz + SNET2 + AmbientFix)");
     {
         std::string why;
@@ -5017,7 +5020,7 @@ DWORD WINAPI WorkerThread(LPVOID) {
     g_remotePeers.SetAmbientBridge(nullptr, nullptr);
     g_remotePeers.SetGameBackend(nullptr);
     g_backend.Shutdown();
-    LogLine(modDir, "ScarlettNet.asi v2.46.0 unloaded cleanly.");
+    LogLine(modDir, "ScarlettNet.asi v2.47.0 unloaded cleanly.");
     return 0;
 }
 

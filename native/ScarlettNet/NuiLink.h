@@ -157,6 +157,7 @@ public:
         virtual void OnPageCall(PageCall& call) = 0;
         virtual void OnPageLog(int level, const std::string& resource, const std::string& text) = 0;
         virtual void OnPageLoaded(const std::string&) {}
+        virtual void OnPageWriting(const std::string&, bool) {}
     };
 
     ~Pages() override { Drop(); if (fresh_) CloseHandle(fresh_); }
@@ -232,6 +233,8 @@ public:
     DWORD Pid() const { std::lock_guard<std::mutex> lock(mu_); return process_ ? process_->Pid() : 0; }
     /// The cursor of Windows that the page wants now. 0: none.
     UINT Pointer() const { return pointer_.load(); }
+    /// Whether its program says when the player writes: an older one does not.
+    bool TellsWriting() const { return tellsWriting_.load(); }
     /// There is something to draw.
     bool Drawn() const { return drawn_.load(std::memory_order_acquire); }
     HANDLE Fresh() const { return fresh_; }
@@ -342,6 +345,7 @@ private:
                 if (r.Int() != kProtocol) { { std::lock_guard<std::mutex> lock(mu_); failed_ = drop_ = true; } to.OnPageLog(2, "", "ScarlettNui.exe is from another version: update the launcher"); break; }
                 ready_ = true;
                 to.OnPageLog(0, "", "pages ready, with WebView2 " + r.Text());
+                tellsWriting_ = !r.End() && (r.Int() & kTellsWriting) != 0;
                 break;
             case ToGame::Call: {
                 PageCall c;
@@ -357,6 +361,7 @@ private:
             case ToGame::Log: { const int level = int(r.Int()); const std::string who = r.Text(); to.OnPageLog(level, who, r.Text()); break; }
             case ToGame::Pointer: pointer_ = UINT(r.Int()); break;
             case ToGame::Loaded: drawn_.store(true, std::memory_order_release); to.OnPageLoaded(r.Text()); break;
+            case ToGame::Writing: { const std::string page = r.Text(); to.OnPageWriting(page, r.Truth()); break; }
             case ToGame::Failed: to.OnPageLog(2, "", "no pages: " + r.Text()); break;
             default: break;
         }
@@ -404,7 +409,7 @@ private:
     std::deque<uint64_t> starts_;
     uint64_t now_ = 0, nextStart_ = 0, startedAt_ = 0, idleSince_ = 0;
     bool failed_ = false, shown_ = true, links_ = true, drop_ = false;
-    std::atomic<bool> ready_{false}, drawn_{false};
+    std::atomic<bool> ready_{false}, drawn_{false}, tellsWriting_{false};
     std::atomic<size_t> count_{0};
     std::atomic<uint64_t> hole_{0};
     std::atomic<UINT> pointer_{0};

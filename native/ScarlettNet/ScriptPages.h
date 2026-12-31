@@ -43,6 +43,8 @@ struct PageLink {
     /// What the pages draw in that place goes to the screen of the phone of the game, with the mouse. Why not, or nothing if it will.
     virtual std::string PutInPhone(const nui::Place&) { return "there are no pages"; }
     virtual void OutOfPhone() {}
+    /// The keys that the player has for going back and for choosing in the phone, as they are written.
+    virtual std::pair<std::string, std::string> PhoneKeyNames() { return {"R", "ENTER"}; }
 
     /// The loading screen of the server. How many of its resources already run here, in each change.
     virtual void LoadingState(bool, int, int) {}

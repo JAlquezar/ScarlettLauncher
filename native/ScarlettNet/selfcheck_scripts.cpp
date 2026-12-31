@@ -255,7 +255,7 @@ struct FakePages : PageLink {
     void AnswerPage(int64_t n, int status, const std::string& headers, const std::string& body) override { log.push_back("answer " + std::to_string(n) + " " + std::to_string(status) + " " + body + " [" + headers.substr(0, headers.find('\r')) + "]"); }
     std::string inWindow;
     bool inPhone = false;
-    std::string PutInPhone(const nui::Place& p) override { if (!inWindow.empty()) return inWindow; char t[80]; std::snprintf(t, sizeof(t), "in the phone %.1f %.1f %.1f %.1f", p.right, p.bottom, p.width, p.height); log.push_back(t); inPhone = true; return {}; }
+    std::string PutInPhone(const nui::Place& p) override { if (!inWindow.empty()) return inWindow; char t[80]; std::snprintf(t, sizeof(t), "in the phone %.1f %.1f %.1f %.1f%s", p.right, p.bottom, p.width, p.height, p.walk ? " walking" : ""); log.push_back(t); inPhone = true; return {}; }
     void OutOfPhone() override { log.push_back("out of the phone"); inPhone = false; }
     void PageLayer(const std::string& r, int layer) override { log.push_back("layer " + r + " " + std::to_string(layer)); }
     void HoldInput(const nui::Hold& h) override { hold = h; }
@@ -970,6 +970,7 @@ static void Bazaar() {
     c.link.taps = {"scarlett-phone/garage"};
     c.Step(4);
     Check(c.pages.inPhone && c.pages.Count("in the phone 4.0 4.0 34.0 60.4") == 1 && c.pages.Saw("\"glass\":true") && c.pages.Saw("\"round\":0") && c.pages.hold.resource == "scarlett-garage" && c.pages.hold.pointer, "glass: touched there, the page is in its screen, with its shape");
+    Check(c.pages.Count("in the phone 4.0 4.0 34.0 60.4 walking") == 1 && c.pages.Saw("\"back\":\"R\"") && c.pages.Saw("\"pick\":\"ENTER\""), "walk: it is used while the player walks, and the page knows with which keys");
     press("scarlett-garage", "opened");
     press("scarlett-garage", "close");
     Check(!c.pages.hold.Any() && !c.pages.inPhone && c.pages.Saw("\"shown\":false"), "glass: closing it leaves the phone of the game as it was, in the hand");
@@ -1022,6 +1023,23 @@ static void Bazaar() {
     Check(c.pages.inPhone && c.pages.hold.resource == "scarlett-garage", "phone: one of them opens there too");
     press("scarlett-garage", "close");
     Check(c.pages.inPhone && c.pages.hold.resource == "scarlett-phone", "phone: and closing it goes back to all of them");
+    // An application that does not say that it knows the arrows has the cursor, and the one of all the icons goes on without it.
+    Check(c.Run("draws", "exports['scarlett-phone']:AddApp({ id = 'draw', label = 'Draw', event = 'draws:open' }) AddEventHandler('draws:open', function(place) print('drawn', place.keys) end) RegisterCommand('drawn', function() exports['scarlett-phone']:Back() end)"), "walk: an application that does not know the arrows");
+    c.pages.log.clear();
+    press("scarlett-phone", "touch", R"({"id":"draw"})");
+    Check(c.Said("drawn\tnil") && c.pages.inPhone && c.pages.Count("in the phone 4.0 4.0 34.0 60.4") == 1 && c.pages.Count("walking") == 0, "walk: it has the cursor");
+    type("drawn");
+    c.Step(2);
+    Check(c.pages.Count("in the phone 4.0 4.0 34.0 60.4 walking") == 1, "walk: and when it ends the player walks again");
+    c.Stop("draws");
+    c.Until([&] { return !c.world.IsRunning("draws"); });
+    press("scarlett-phone", "close");
+    c.pages.log.clear();
+    c.Convar("scarlett_phone_walk", "off");
+    c.link.taps = {"scarlett-phone/scarlett-phone:more"};
+    c.Step(4);
+    Check(c.pages.inPhone && c.pages.Count("walking") == 0 && !c.pages.Saw("\"keys\""), "walk: 'setr scarlett_phone_walk off' goes back to the cursor");
+    c.Convar("scarlett_phone_walk", "on");
     press("scarlett-phone", "close");
     c.link.phoneNow.room = 3;
     c.link.phoneNow.open = true;
@@ -1250,7 +1268,9 @@ static void GamePhone() {
     page("print('bad', pcall(ScarlettPhoneGlass, 4, 50, 34, 60), pcall(ScarlettPhoneGlass, 4, 4, 0/0, 60)) print('few', (pcall(ScarlettPhoneGlass, 4, 4)))");
     Check(!c.pages.inPhone && c.Said("bad\tfalse") && c.Said("few\tfalse"), "glass: a place that is not in the window is refused");
     page("print('glass', ScarlettPhoneGlass(4, 4, 34, 60))");
-    Check(c.Said("glass\ttrue\tnil") && c.pages.inPhone, "glass: and then it is in it");
+    Check(c.Said("glass\ttrue\tnil") && c.pages.inPhone && c.pages.Saw("in the phone 4.0 4.0 34.0 60.0") && !c.pages.Saw("walking"), "glass: and then it is in it");
+    page("ScarlettPhoneGlass(4, 4, 34, 60, true) print('keys', ScarlettPhoneKeys())");
+    Check(c.pages.Saw("34.0 60.0 walking") && c.Said("keys\tR\tENTER"), "glass: with the keys of the phone, so that the player can walk, and it is known which ones they are");
     page("print('out', ScarlettPhoneGlass())");
     Check(c.Said("out\ttrue") && !c.pages.inPhone, "glass: without a place it ends");
     page("ScarlettPhoneGlass(4, 4, 34, 60)");

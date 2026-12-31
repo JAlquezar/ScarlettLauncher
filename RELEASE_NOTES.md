@@ -1,26 +1,23 @@
-# Scarlett Launcher v2.11.1
+# Scarlett Launcher v2.12.0
 
-Los recursos escritos en JavaScript se ejecutan en tu juego. Incluye ScarlettNet v2.46.0. Úsalo con Scarlett Server v2.16.1.
+Puedes andar con las aplicaciones de Scarlett abiertas en el móvil del juego. Incluye ScarlettNet v2.47.0. Úsalo con Scarlett Server v2.17.0.
 
 ## Nuevo
 
-- **JavaScript en los recursos del servidor.** Puede ir en el mismo recurso que Lua, y usa las mismas funciones, páginas y teclas. Tiene los mismos límites de memoria y de tiempo, y no puede tocar tus archivos ni abrir conexiones.
-
-## Arreglado
-
-- Si el servidor tardaba más de 4 segundos en contestar una vez, el launcher dejaba de vigilar la sesión: ya no veía avisos, expulsiones ni que habías salido desde el juego.
-- Al salir desde el menú del juego, el launcher lo nota enseguida aunque el servidor no conteste.
+- **El móvil no te para.** Con una aplicación nuestra abierta puedes andar, saltar y mover la cámara, igual que con las del juego.
+- **Las mismas teclas que el móvil original:** flechas o cruceta para moverte, Intro o A para elegir, R o B para volver. Si las has cambiado en el `bindings.ini` del runner, se usan las tuyas.
+- **Al escribir en un campo**, el personaje se para y todo el teclado es de la página. Con Intro o Escape vuelve a andar.
 
 ## Si algo falla
 
-El dueño del servidor lo apaga desde su consola con `/js off`, sin reiniciar.
+El dueño del servidor vuelve al ratón desde su consola con `setr scarlett_phone_walk off`, sin reiniciar. Mayús+Escape cierra cualquier página.
 
 ## English
 
-- Resources written in JavaScript run in your game, next to the ones in Lua.
-- They have the same limits of memory and time, and cannot touch your files or open connections.
-- The owner of the server can turn it off with `/js off`.
-- Fixed: one slow answer of the server made the launcher stop watching the session.
+- You can walk, jump and look around with a Scarlett application open in the phone of the game.
+- They use the keys of the phone: arrows or the cross to move, Enter or A to choose, R or B to go back. If you changed them in the runner, yours are used.
+- While you write in a field, the whole keyboard is for the page.
+- The owner of the server can go back to the mouse with `setr scarlett_phone_walk off`.
 - It has not been checked in a game yet.
 
 ## Estado

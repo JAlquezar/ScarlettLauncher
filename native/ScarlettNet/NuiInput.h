@@ -6,6 +6,7 @@
 #include "InputBlocker.h"
 #include "NuiFocus.h"
 #include "NuiLink.h"
+#include "NuiPhoneKeys.h"
 
 #include <atomic>
 #include <functional>
@@ -70,7 +71,15 @@ public:
     /// Any thread. What the pages hold from now on.
     void Set(const Hold& h) { std::lock_guard<std::mutex> lock(mu_); asked_ = h; Apply(h); }
     bool Any() const { return (flags_.load(std::memory_order_acquire) & 3u) != 0; }
-    bool KeysReachGame() const { const uint32_t f = flags_.load(std::memory_order_acquire); return (f & 1u) == 0 || (f & 4u) != 0; }
+    bool KeysReachGame() const { const uint32_t f = flags_.load(std::memory_order_acquire); return (f & 1u) == 0 || (f & 20u) != 0; }
+
+    /// The keys of the phone. Which ones they are only changes while no page uses them, so that none stays down.
+    void Use(const PhoneKeys& keys) {
+        std::lock_guard<std::mutex> lock(mu_);
+        if ((flags_.load() & 16u) != 0) Apply(Hold{});
+        for (size_t vk = 0; vk < keys.to.size(); ++vk) input::detail::g_phoneKeys[vk].store(keys.to[vk], std::memory_order_relaxed);
+        Apply(asked_);
+    }
 
     /// Any thread, and it needs nobody else: neither the scripts nor the process of the pages.
     void TakeBack() {
@@ -118,7 +127,7 @@ public:
 
     // ---- The gamepad, in the thread of the pages: it does what the mouse and the keyboard would.
 
-    /// What of the page is for the gamepad. Nothing while the game hears it too.
+    /// What of the page is for the gamepad. Nothing while the game hears it too, except in the phone, where each one hears a part.
     void ForPad(bool& keys, bool& pointer) const {
         const uint32_t f = flags_.load(std::memory_order_acquire);
         keys = (f & 5u) == 1u;
@@ -170,7 +179,7 @@ public:
         Cursor((f & 2u) != 0);
         if (pageCursor_) Keep(m.message == WM_MOUSEMOVE);
         if (m.message == WM_MOUSEWHEEL && (f & 2u) == 0) wheel_[GET_WHEEL_DELTA_WPARAM(m.wParam) > 0 ? 1 : 0].store(true, std::memory_order_relaxed);
-        if (m.message >= WM_KEYFIRST && m.message <= WM_KEYLAST) OnKey(m, (f & 1u) != 0, (f & 4u) != 0);
+        if (m.message >= WM_KEYFIRST && m.message <= WM_KEYLAST) { if (!OnPhoneKey(m, f)) OnKey(m, (f & 1u) != 0, (f & 4u) != 0); }
         else if (m.message >= WM_MOUSEFIRST && m.message <= WM_MOUSELAST) {
             if ((f & 2u) != 0) OnMouse(m, (f & 4u) != 0);
             else if ((f & 12u) == 8u) m.message = WM_NULL;
@@ -194,8 +203,8 @@ private:
     /// Without a way to give it the keys, a page cannot take them from the game.
     void Apply(const Hold& h) {
         const Hold use = hook_ ? h : Hold{};
-        flags_.store((use.keyboard ? 1u : 0u) | (use.pointer ? 2u : 0u) | (use.keep ? 4u : 0u) | (use.quiet ? 8u : 0u), std::memory_order_release);
-        input::SetPageHold(!use.GameKeys(), !use.GamePointer(), use.pointer);
+        flags_.store((use.keyboard ? 1u : 0u) | (use.pointer ? 2u : 0u) | (use.keep ? 4u : 0u) | (use.quiet ? 8u : 0u) | (use.phone ? 16u : 0u) | (use.writing ? 32u : 0u), std::memory_order_release);
+        input::SetPageHold(!use.GameKeys(), !use.GamePointer(), use.pointer, use.phone);
         if (HWND g = game_.load()) PostMessageW(g, WM_NULL, 0, 0);  // the cursor changes in the thread of the window
     }
 
@@ -206,6 +215,36 @@ private:
 
     static uint32_t Modifiers() {
         return (GetKeyState(VK_SHIFT) < 0 ? uint32_t(kShift) : 0u) | (GetKeyState(VK_CONTROL) < 0 ? uint32_t(kCtrl) : 0u) | (GetKeyState(VK_MENU) < 0 ? uint32_t(kAlt) : 0u) | ((GetKeyState(VK_CAPITAL) & 1) != 0 ? uint32_t(kCaps) : 0u);
+    }
+
+    /// While the page is in the phone of the game. Returns whether there is nothing more to do with the message.
+    bool OnPhoneKey(MSG& m, uint32_t flags) {
+        const bool down = m.message == WM_KEYDOWN || m.message == WM_SYSKEYDOWN, up = m.message == WM_KEYUP || m.message == WM_SYSKEYUP;
+        if (!down && !up) return (flags & 16u) != 0;  // a letter: its key was already for one or for the other
+        const uint32_t vk = uint32_t(m.wParam) & 0xFF;
+        const bool again = (m.lParam >> 30 & 1) != 0;
+        if (up && as_[vk] != 0) {  // it was another one for the page, that may already be somewhere else
+            PadKey(as_[vk].exchange(0), false, false);
+            m.message = WM_NULL;
+            return true;
+        }
+        if ((flags & 32u) != 0) {
+            // Who begins to write while they walk still has W down: neither is it a letter, nor does it stay down for the game.
+            if (down && again && !sent_[vk] && as_[vk] == 0) { m.message = WM_NULL; return true; }
+            return up && !sent_[vk];
+        }
+        if ((flags & 16u) == 0) return false;
+        if (down && vk == uint32_t(kEmergencyKey) && GetKeyState(kEmergencyWith) < 0) return false;
+        if (sent_[vk]) { if (down) m.message = WM_NULL; return down; }  // it began as a letter, and it ends as one
+        const uint8_t as = input::detail::g_phoneKeys[vk].load(std::memory_order_relaxed);
+        if (as == 0 || up) return true;
+        if (as != PhoneKeys::kNobody) {
+            const bool arrow = as >= VK_LEFT && as <= VK_DOWN;
+            // Enter and Escape, once: with Enter down nothing is paid twice. What was down before is not for the page either.
+            if (!again) { as_[vk] = as; PadKey(as, true, false); } else if (arrow && as_[vk] != 0) PadKey(as, true, true);
+        }
+        m.message = WM_NULL;
+        return true;
     }
 
     void OnKey(MSG& m, bool held, bool keep) {
@@ -291,6 +330,7 @@ private:
 
     /// The game went to the back: a page must not think that Alt is still down.
     void LetGo() {
+        for (uint32_t vk = 1; vk < 256; ++vk) if (const uint8_t as = as_[vk].exchange(0); as != 0) PadKey(as, false, false);
         for (uint32_t vk = 1; vk < 256; ++vk) if (sent_[vk].exchange(false)) pages_.Key(WM_KEYUP, vk, 0xC0000001u | uint64_t(MapVirtualKeyW(vk, MAPVK_VK_TO_VSC)) << 16, 0);
     }
 
@@ -305,6 +345,7 @@ private:
     std::atomic<uint64_t> cage_{0}, caged_{0};  // where the mouse should be kept, and where it is
     std::atomic<bool> released_{false};
     std::atomic<bool> sent_[256]{}, wheel_[2]{};
+    std::atomic<uint8_t> as_[256]{};  // the keys that are down for the page as another one, in the phone
     float restX_ = 0, restY_ = 0, restWheel_ = 0;
     bool padDown_ = false;
     bool watched_ = false, front_ = false, pageCursor_ = false;

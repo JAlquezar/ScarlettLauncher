@@ -27,6 +27,7 @@ struct Cut {
 /// In hundredths of the height of the window (vh), from its lower right corner: as the page of a phone is placed.
 struct Place {
     double right = 0, bottom = 0, width = 0, height = 0;
+    bool walk = false;  // who is there uses the keys of the phone, without the mouse, and the rest is of the game
     bool Good() const {
         for (const double v : {right, bottom, width, height}) if (!std::isfinite(v) || v < 0 || v > 400) return false;
         return width >= 5 && height >= 5 && bottom + height <= 100.001;

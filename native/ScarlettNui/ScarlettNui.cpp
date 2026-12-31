@@ -357,7 +357,7 @@ private:
             LPWSTR version = nullptr;
             env_->get_BrowserVersionString(&version);
             const Text16 hold(version);
-            w.Array(2).Int(kProtocol).Text(version ? Utf8(version, int(wcslen(version))) : "");
+            w.Array(3).Int(kProtocol).Text(version ? Utf8(version, int(wcslen(version))) : "").Int(kTellsWriting);
             Send(ToGame::Ready, w);
             Receive();
         } else {
@@ -366,6 +366,12 @@ private:
             const std::string id = json.substr(at + 6, json.find('"', at + 6) - at - 6);
             if (json.find("\"t\":\"bad\"") != std::string::npos) { LogOf(ResourceOf(id), 2, "a message for its page is not valid JSON"); return; }
             if (json.find("\"t\":\"focus\"") != std::string::npos) { if (id == focus_) PlayKeys(); return; }
+            if (json.find("\"t\":\"writing\"") != std::string::npos) {
+                mp::Writer w;
+                w.Array(2).Text(id).Bool(json.find("\"ok\":true") != std::string::npos);
+                Send(ToGame::Writing, w);
+                return;
+            }
             if (json.find("\"t\":\"loaded\"") == std::string::npos) return;
             mp::Writer w;
             w.Array(2).Text(id).Bool(true);

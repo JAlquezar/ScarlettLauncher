@@ -33,6 +33,7 @@ public:
         std::function<bool()> world;      // whether the player can already see the world
         script::PackageStore::Fetch fetch;
         bool window = false;              // never inside the frame
+        std::wstring keys;                // where the runner says what each key is for its gamepad
     };
 
     explicit Desk(d3d12::D3D12OverlayHost& frame) : frame_(frame), input_(pages_), loading_(pages_) {}
@@ -45,6 +46,7 @@ public:
         trial_.Open(directory + L"\\" + kTrial, plugin_.version);
         pages_.Configure(directory + L"\\" + kProgram, directory + L"\\script_cache", directory + L"\\nui_data");
         loading_.Open(directory + L"\\script_cache", plugin_.fetch);
+        keysFile_.Open(plugin_.keys);
         wake_ = CreateEventW(nullptr, FALSE, FALSE, nullptr);
         thread_ = std::thread([this] { Work(); });
     }
@@ -103,6 +105,7 @@ public:
         if (!cut.Any()) return "that place is outside of the window";
         place_ = place;
         inPhone_ = true;
+        Apply();
         pages_.SetHole(cut.Wider(w, h));  // now: the page may be drawn before the next turn of the other thread
         if (wake_) SetEvent(wake_);
         return {};
@@ -114,6 +117,7 @@ public:
         outAt_ = GetTickCount64();
         if (wake_) SetEvent(wake_);
     }
+    std::pair<std::string, std::string> PhoneKeyNames() override { std::lock_guard<std::mutex> lock(mu_); return {script::NameOfKey(keys_.back), script::NameOfKey(keys_.pick)}; }
     void HoldInput(const Hold& hold) override {
         std::lock_guard<std::mutex> lock(mu_);
         wanted_ = hold;
@@ -128,10 +132,13 @@ public:
 
     bool KeyDown(int code) override {
         if (code == script::kWheelUp || code == script::kWheelDown) return input_.TakeWheel(code == script::kWheelUp);
-        if (code < 256) return code > 0 && (input::RawGetAsyncKeyState(code) & 0x8000) != 0;
+        // In the phone, the keys of the phone are of the page: a resource that uses one of them does not hear it.
+        const bool phone = input::detail::g_phoneHeld.load(std::memory_order_acquire);
+        if (code < 256) return code > 0 && (phone || input::detail::g_stale[code].load() ? input::PlayerKeyDown(code) : (input::RawGetAsyncKeyState(code) & 0x8000) != 0);
         const uint64_t now = GetTickCount64();
         if (now != padAt_ && plugin_.pad) { padAt_ = now; pad_ = plugin_.pad(); }
-        return code == script::kPadLeftTrigger ? pad_.left : code == script::kPadRightTrigger ? pad_.right : code < script::kPadLeftTrigger && (pad_.buttons >> (code - script::kPadCode) & 1u) != 0;
+        const uint32_t buttons = pad_.buttons & ~(phone ? input::detail::kPhoneButtons : 0u);
+        return code == script::kPadLeftTrigger ? pad_.left : code == script::kPadRightTrigger ? pad_.right : code < script::kPadLeftTrigger && (buttons >> (code - script::kPadCode) & 1u) != 0;
     }
     bool KeysForGame() override { return InFront() && input_.KeysReachGame() && !(plugin_.busy && plugin_.busy()); }
     bool PointerAt(int& x, int& y) override { return input_.PointerAt(x, y); }
@@ -160,11 +167,23 @@ private:
     /// A page that cannot be seen does not hold anything: neither while it starts, nor if its process ends.
     void Apply() {
         Collect();
-        const Hold now = !pages_.Drawn() ? Hold{} : loading_.Covers() ? loading_.Holds() : wanted_;
+        const Hold now = !pages_.Drawn() ? Hold{} : loading_.Covers() ? loading_.Holds() : InHand(wanted_);
         if (now == applied_) return;
+        const bool other = now.resource != applied_.resource || now.keyboard != applied_.keyboard || now.pointer != applied_.pointer;
         applied_ = now;
         input_.Set(now);
-        pages_.SetFocus(now.resource, now.keyboard, now.pointer);
+        if (other) pages_.SetFocus(now.resource, now.keyboard, now.pointer);
+    }
+    /// The phone of the game does not stop the player, so a page that is in it does not either: it only has the keys of the phone, until they
+    /// write in it. The mouse goes on moving the camera. While the chat or a menu of ours is open, it has nothing.
+    Hold InHand(Hold h) const {
+        const bool there = inPhone_ || (outAt_ != 0 && GetTickCount64() < outAt_ + kLingerMs);
+        if (!there || !place_.walk || !h.keyboard || h.keep || !pages_.TellsWriting()) return h;
+        if (busy_) return Hold{};
+        h.pointer = false;
+        h.writing = writing_ == h.resource;
+        h.phone = !h.writing;
+        return h;
     }
 
     // ---- The thread of the pages.
@@ -191,10 +210,13 @@ private:
             if (seen) pages_.Resize(r.right, r.bottom);
             pages_.Show(seen);
             loading_.Step(now, plugin_.world && plugin_.world(), [this](int level, const std::string& r, const std::string& text) { OnPageLog(level, r, text); });
-            const bool was = pages_.Drawn();
+            const bool was = pages_.Drawn(), busy = plugin_.busy && plugin_.busy();
             if (!warned) pages_.Step(now, *this);
             {
                 std::lock_guard<std::mutex> lock(mu_);
+                busy_ = busy;
+                if (keysFile_.Look(now, keys_)) input_.Use(keys_);
+                if (!pages_.Drawn()) writing_.clear();
                 if (was && !pages_.Drawn() && wanted_.Any()) {  // it ended with the control in its hands
                     wanted_ = {};
                     released_ = true;
@@ -295,6 +317,11 @@ private:
         if (calls_.size() < 1024) calls_.push_back(std::move(call)); else pages_.Answer(call.number, 503, "", "");
     }
     void OnPageLoaded(const std::string& page) override { loading_.Loaded(page); }
+    void OnPageWriting(const std::string& page, bool on) override {
+        std::lock_guard<std::mutex> lock(mu_);
+        if (on) writing_ = page; else if (writing_ == page) writing_.clear();
+        Apply();
+    }
     void OnPageLog(int level, const std::string& resource, const std::string& text) override {
         const uint64_t second = GetTickCount64() / 1000;
         if (second != logSecond_) { logSecond_ = second; logLines_ = 0; }
@@ -319,7 +346,10 @@ private:
 
     std::mutex mu_, callsMu_;
     Hold wanted_, applied_;
-    bool released_ = false, inPhone_ = false;
+    bool released_ = false, inPhone_ = false, busy_ = false;
+    std::string writing_;  // the page where the player is writing
+    PhoneKeys keys_;
+    PhoneKeysFile keysFile_;
     Place place_;
     uint64_t outAt_ = 0;
     std::vector<PageCall> calls_;

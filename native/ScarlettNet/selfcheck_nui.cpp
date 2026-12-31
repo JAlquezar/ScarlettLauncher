@@ -453,8 +453,8 @@ void BazaarPages(const std::wstring& exe) {
     pages.Session("http://server.two");
     Player p(pages);
     pages.Resize(1280, 720);
-    pages.Open(PageFiles{"scarlett-phone", "html/index.html", 0, package("scarlett-phone", {"index.html", "style.css", "app.js"})});
-    pages.Open(PageFiles{"scarlett-garage", "html/index.html", 0, package("scarlett-garage", {"index.html", "style.css", "cars.js", "app.js"})});
+    pages.Open(PageFiles{"scarlett-phone", "html/index.html", 0, package("scarlett-phone", {"index.html", "style.css", "app.js", "kit.woff2", "dusk.webp", "night.webp"})});
+    pages.Open(PageFiles{"scarlett-garage", "html/index.html", 0, package("scarlett-garage", {"index.html", "style.css", "cars.js", "app.js", "kit.woff2"})});
     const auto click = [&](int x, int y) {
         pages.Mouse(WM_MOUSEMOVE, 0, 0, x, y);
         pages.Mouse(WM_LBUTTONDOWN, MK_LBUTTON, 0, x, y);
@@ -467,7 +467,7 @@ void BazaarPages(const std::wstring& exe) {
     pages.Say("scarlett-garage", open + "}");
     pages.SetFocus("scarlett-garage", true, true);
     Check(p.Wait([&] { return p.Got("scarlett-garage", "opened") != nullptr; }), "garage: the page opens and says so");
-    Check(p.Wait([&] { return PixelAt(pages, 640, 135) == 0xFF123139 && PixelAt(pages, 1050, 180) == 0xFFF0B27A; }, 8000) && PixelAt(pages, 60, 60) == 0, "garage: the panel is seen, and the game around it");
+    Check(p.Wait([&] { return PixelAt(pages, 900, 560) == 0xFF1B1226 && PixelAt(pages, 260, 185) == 0xFFFFFFFF && PixelAt(pages, 580, 522) == 0xFFD93A4C; }, 8000) && PixelAt(pages, 60, 60) == 0, "garage: the panel is seen, and the game around it");
     click(620, 534);
     Check(p.Wait([&] { return p.Got("scarlett-garage", "order") != nullptr; }, 5000) && body("scarlett-garage", "order") == "{\"order\":\"buy\",\"about\":\"sultan\"}", "garage: the button buys");
     click(620, 534);
@@ -482,9 +482,14 @@ void BazaarPages(const std::wstring& exe) {
     const std::string phone = "{\"type\":\"phone\",\"shown\":true,\"language\":\"es\",\"words\":{},\"hour\":12,\"minute\":5,\"bar\":\"#123139\",\"frame\":{\"right\":4,\"bottom\":4,\"height\":76,\"width\":36.48,\"edge\":1.1,\"bar\":3.6},\"icons\":[{\"id\":\"garage\",\"label\":\"Garaje\",\"icon\":\"car\",\"color\":\"#C93A4B\"}]";
     pages.Say("scarlett-phone", phone + ",\"inside\":false}");
     pages.SetFocus("scarlett-phone", true, true);
+    // The light on an icon changes its color a little, so it is looked for by how close it is.
+    const auto red = [&](int y) {
+        const uint32_t c = PixelAt(pages, 1022, y);
+        return c >> 24 == 0xFF && std::abs(int(c >> 16 & 255) - 0xC9) < 12 && std::abs(int(c >> 8 & 255) - 0x3A) < 24 && std::abs(int(c & 255) - 0x4B) < 24;
+    };
     int row = 0;
-    Check(p.Wait([&] { for (row = 500; row < 690; ++row) if (PixelAt(pages, 1022, row) == 0xFFC93A4B) return true; return false; }, 8000), "phone: its icon is seen");
-    click(1022, row + 6);
+    Check(p.Wait([&] { for (row = 560; row < 640; ++row) if (red(row) && red(row + 8)) return true; return false; }, 8000), "phone: its icon is seen");
+    click(1022, row);
     Check(p.Wait([&] { return p.Got("scarlett-phone", "touch") != nullptr; }, 5000) && body("scarlett-phone", "touch") == "{\"id\":\"garage\"}", "phone: touching it says which one");
 
     // The garage inside of the phone: the frame of one, and the content of the other over it.
@@ -492,7 +497,7 @@ void BazaarPages(const std::wstring& exe) {
     pages.Layer("scarlett-garage", 10);
     pages.Say("scarlett-garage", open + ",\"place\":{\"right\":5.1,\"bottom\":5.1,\"width\":34.28,\"height\":70.2}}");
     pages.SetFocus("scarlett-garage", true, true);
-    Check(p.Wait([&] { return PixelAt(pages, 992, 400) == 0xFF20262B && PixelAt(pages, 1160, 165) == 0xFF123139 && PixelAt(pages, 1225, 520) == 0xFFF0B27A; }, 8000), "phone: the garage is inside of its frame");
+    Check(p.Wait([&] { return PixelAt(pages, 992, 400) == 0xFF17121D && PixelAt(pages, 1120, 655) == 0xFF1B1226 && PixelAt(pages, 1010, 634) == 0xFFD93A4C; }, 8000), "phone: the garage is inside of its frame");
     p.calls.clear();
     click(1120, 670);
     Check(p.Wait([&] { return p.Got("scarlett-garage", "close") != nullptr; }, 5000), "phone: the bar at the bottom goes back");
@@ -508,10 +513,9 @@ void BazaarPages(const std::wstring& exe) {
     pages.Say("scarlett-phone", phone.substr(0, phone.size() - 1) + ",{\"id\":\"bank\",\"label\":\"Banco\",\"icon\":\"money\",\"color\":\"#3E7D5A\"}],\"inside\":false}");
     pages.SetFocus("scarlett-phone", true, true);
     p.calls.clear();
-    Check(p.Wait([&] { return PixelAt(pages, 1022, row) == 0xFFC93A4B; }, 8000), "phone: it is seen again");
+    Check(p.Wait([&] { return red(row); }, 8000), "phone: it is seen again");
     p.Wait([] { return false; }, 150);  // Windows passes the keyboard from one page to another in its own time
-    key(VK_RIGHT);  // it shows where it is
-    key(VK_RIGHT);
+    key(VK_RIGHT);  // the first one is already chosen
     key(VK_RETURN);
     p.Wait([&] { return p.Got("scarlett-phone", "touch") != nullptr; }, 5000);
     Check(body("scarlett-phone", "touch") == "{\"id\":\"bank\"}", "phone: the arrows and Enter open an icon: " + body("scarlett-phone", "touch"));
@@ -520,13 +524,13 @@ void BazaarPages(const std::wstring& exe) {
     // The applications that share the kit, with the arrows and Enter only, up to an order for the server.
     struct App { const char *resource, *app, *state; std::vector<int> keys; std::string order; };
     const std::vector<App> apps = {
-        {"scarlett-bank", "bank", R"({"cash":5000,"bank":15000,"number":"5550142","least":1,"most":100000,"deposit":true,"moves":[],"people":[]})", {VK_DOWN, VK_RIGHT, VK_RETURN, VK_DOWN, VK_RETURN, VK_DOWN, VK_RETURN}, R"({"order":"deposit","about":{"amount":5000})"},
-        {"scarlett-contacts", "contacts", R"({"number":"5550142","longest":240,"messages":true,"places":true,"bank":true,"blocked":[],"contacts":[],"chats":[],"people":[{"number":"5550177","name":"Ana","near":true}]})", {VK_DOWN, VK_RETURN}, R"({"order":"share")"},
+        {"scarlett-bank", "bank", R"({"cash":5000,"bank":15000,"number":"5550142","least":1,"most":100000,"deposit":true,"moves":[],"people":[]})", {VK_RIGHT, VK_RETURN, VK_DOWN, VK_DOWN, VK_RETURN, VK_DOWN, VK_RETURN}, R"({"order":"deposit","about":{"amount":5000})"},
+        {"scarlett-contacts", "contacts", R"({"number":"5550142","longest":240,"messages":true,"places":true,"bank":true,"blocked":[],"contacts":[],"chats":[],"people":[{"number":"5550177","name":"Ana","near":true}]})", {VK_RETURN}, R"({"order":"share")"},
         {"scarlett-groups", "group", R"({"me":1,"most":6,"safe":true,"invitation":"Ana","members":[],"people":[],"talk":[]})", {VK_DOWN, VK_RETURN}, R"({"order":"accept")"},
-        {"scarlett-races", "races", R"({"me":1,"may":true,"laps":10,"wait":30,"fewest":4,"tracks":[{"name":"port","points":4,"km":1.5,"loop":true,"shape":[[0,0],[9,0],[9,9],[0,9]]}],"race":{"track":"port","laps":1,"by":"Ana","open":true,"starts":20,"total":4,"racers":[]}})", {VK_DOWN, VK_RETURN, VK_RETURN}, R"({"order":"join")"},
+        {"scarlett-races", "races", R"({"me":1,"may":true,"laps":10,"wait":30,"fewest":4,"tracks":[{"name":"port","points":4,"km":1.5,"loop":true,"shape":[[0,0],[9,0],[9,9],[0,9]]}],"race":{"track":"port","laps":1,"by":"Ana","open":true,"starts":20,"total":4,"racers":[]}})", {VK_RETURN}, R"({"order":"join")"},
     };
     for (const App& a : apps) {
-        pages.Open(PageFiles{a.resource, "html/index.html", 0, package(a.resource, {"index.html", "style.css", "kit.css", "kit.js", "app.js"})});
+        pages.Open(PageFiles{a.resource, "html/index.html", 0, package(a.resource, {"index.html", "style.css", "kit.css", "kit.js", "app.js", "kit.woff2"})});
         p.calls.clear();
         pages.Say(a.resource, std::string("{\"type\":\"open\",\"app\":\"") + a.app + "\",\"language\":\"es\",\"words\":{},\"place\":{\"right\":4,\"bottom\":4,\"width\":34,\"height\":57.24,\"round\":0}}");
         pages.SetFocus(a.resource, true, true);

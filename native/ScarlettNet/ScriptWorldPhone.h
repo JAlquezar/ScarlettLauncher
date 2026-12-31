@@ -78,8 +78,10 @@ inline void World::DefinePhone() {
         if (now.room < 0) out.Nil(); else out.Int(now.room);
         out.Text(phoneOff_ ? "the server turned it off" : now.text);
     });
-    // (right, bottom, width, height), in hundredths of the height of the window: what the pages draw there is seen in the screen of the phone,
-    // and the mouse stays in it. Without arguments it ends, as it does by itself when the phone goes away. Returns whether it can be, and why not.
+    // (right, bottom, width, height, walk), in hundredths of the height of the window: what the pages draw there is seen in the screen of the
+    // phone. With walk, the page that has the keyboard only hears the keys of the phone, as the ones of the game, and the player goes on walking;
+    // if not, it has everything and the mouse stays in it. Without arguments it ends, as it does by itself when the phone goes away. Returns
+    // whether it can be, and why not.
     Define("ScarlettPhoneGlass", [this](Resource& r, mp::Reader& a, mp::Writer& out) {
         if (Absent(a)) {
             if (glassOf_ == r.instance) LeavePhone();
@@ -88,12 +90,18 @@ inline void World::DefinePhone() {
         }
         nui::Place p;
         for (double* const v : {&p.right, &p.bottom, &p.width, &p.height}) *v = a.Number();
+        p.walk = !Absent(a) && a.Truth();
         if (!p.Good()) throw mp::Error("the place is right, bottom, width and height, in hundredths of the height of the window, and has to be inside of it");
         std::string why = !pages_ || !r.page ? "the resource has no page" : phoneOff_ || !phoneInside_ ? "the server turned it off" : glassOf_ != 0 && glassOf_ != r.instance ? "another resource has it" : game_.PhoneGlass();
         if (why.empty()) why = pages_->PutInPhone(p);
         if (why.empty()) glassOf_ = r.instance;
         out.Array(2).Bool(why.empty());
         if (why.empty()) out.Nil(); else out.Text(why);
+    });
+    // The names of the keys to go back and to choose, that the player may have changed in the runner.
+    Define("ScarlettPhoneKeys", [this](Resource&, mp::Reader&, mp::Writer& out) {
+        const auto names = pages_ ? pages_->PhoneKeyNames() : std::pair<std::string, std::string>{"R", "ENTER"};
+        out.Array(2).Text(names.first).Text(names.second);
     });
 }
 

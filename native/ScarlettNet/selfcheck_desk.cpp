@@ -200,7 +200,8 @@ static const char kPage[] = R"(<!doctype html><html><body style="margin:0;backgr
 <button id=go style="position:absolute;left:200px;top:10px;width:60px">go</button>
 <script>
 document.getElementById('in').focus();
-addEventListener('message', e => { document.getElementById('box').style.background = e.data.colour; console.log('message ' + e.data.colour); });
+addEventListener('message', e => { const i = document.getElementById('in'); if (e.data.write === true) i.focus(); else if (e.data.write === false) i.blur(); if (e.data.hide) i.style.display = 'none'; });
+addEventListener('message', e => { if (e.data.colour) document.getElementById('box').style.background = e.data.colour; if (e.data.colour) console.log('message ' + e.data.colour); });
 addEventListener('keydown', e => { console.log((e.repeat ? 'again ' : 'key ') + e.key + ' ' + e.code); if (e.key === 'ArrowDown') document.getElementById('go').focus(); });
 document.getElementById('go').addEventListener('click', () => console.log('touched'));
 addEventListener('wheel', e => console.log('wheel ' + Math.sign(e.deltaY)));
@@ -429,6 +430,98 @@ int main() {
         game.Press(VK_ESCAPE, true);
         Check(Until([&] { return Out() && !desk.Any(); }, 2000) && desk.TakeReleased(), "phone: the key of emergency also takes the mouse out of it");
         desk.OutOfPhone();
+
+        // As the phone of the game: the page has its keys, and with the others the player goes on walking.
+        nui::Place walking = phone;
+        walking.walk = true;
+        const auto reads = [&](int vk) { const bool was = g_keyDown[vk].exchange(true); const bool yes = readKey(vk) != 0; g_keyDown[vk] = was; readKey(vk); return yes; };
+        const auto noCursor = [] { return Out() && !input::detail::g_pagePointer.load(); };
+        const auto now = [&](const char* what) { desk.SayToPage("menu", what); };
+        now(R"({"write":false})");
+        desk.PutInPhone(walking);
+        desk.HoldInput(Hold{"menu", true, true, false});
+        Sleep(300);
+        clear();
+        int heard = game.keys, clicked = game.clicks;
+        game.Press('W');
+        game.Press(VK_SPACE);
+        game.Click(30, 40);
+        Check(Until([&] { return game.keys == heard + 2 && game.clicks == clicked + 1; }, 3000) && reads('W') && reads('D') && reads(VK_LBUTTON) && desk.KeysForGame(), "walk: the player walks, jumps and looks around with a page in the phone");
+        Check(noCursor() && desk.Any() && !Said("key ") && !Said("click"), "walk: the page does not hear it, and there is no cursor");
+        game.Press(VK_DOWN);
+        game.Press('E');
+        game.Press('R');
+        game.Press(VK_BACK);
+        game.Press(VK_RETURN);
+        Check(Until([&] { return Said("key ArrowDown ArrowDown") && Said("key ArrowRight ArrowRight") && Said("key Escape Escape") && Said("up Escape") && Said("key Enter Enter"); }, 5000), "walk: the arrows, R and Enter do in the page what they do in the phone");
+        game.Press(VK_SHIFT);
+        Sleep(100);
+        Check(game.keys == heard + 2 && !Said("Shift") && !reads(VK_DOWN) && !reads('R') && !reads(VK_RETURN) && !reads(VK_ESCAPE) && !reads(VK_SHIFT) && !reads(VK_LSHIFT), "walk: the game does not hear those, nor Shift, that is A in its phone");
+        g_keyDown['R'] = true;
+        const bool deaf = !desk.KeyDown('R');
+        g_keyDown['R'] = false;
+        Check(deaf, "walk: nor do the resources that have something in them");
+        clear();
+        PostMessageW(game.window, WM_KEYDOWN, VK_RETURN, 1);
+        for (int i = 0; i < 5; ++i) PostMessageW(game.window, WM_KEYDOWN, VK_RETURN, 0x40000001);
+        PostMessageW(game.window, WM_KEYDOWN, VK_UP, 1);
+        for (int i = 0; i < 2; ++i) PostMessageW(game.window, WM_KEYDOWN, VK_UP, 0x40000001);
+        PostMessageW(game.window, WM_KEYDOWN, VK_LEFT, 0x40000001);  // it was down before the page was there
+        PostMessageW(game.window, WM_KEYUP, VK_RETURN, LPARAM(0xC0000001u));
+        PostMessageW(game.window, WM_KEYUP, VK_UP, LPARAM(0xC0000001u));
+        Check(Until([&] { return Said("up ArrowUp"); }, 5000) && Said("again ArrowUp") && !Said("again Enter") && !Said("ArrowLeft"), "walk: an arrow that stays down goes on, and Enter chooses once");
+        Sleep(1100);  // a page may only write so many lines in a second
+        clear();
+        Hand(PadHand::kDown, 1);
+        Check(Until([&] { return Said("key ArrowDown"); }, 5000) && GameHears() == 0x10000u, "walk: with the gamepad, the cross is of the page and the stick of the game");
+        Sleep(1100);
+        Hand(PadHand::kB | 0x0100u);
+        Check(Until([&] { return Said("key Escape"); }, 5000) && GameHears() == 0x0100u, "walk: and so are B and the rest of the buttons");
+        Hand(0);
+        clear();
+        heard = game.keys;
+        chat = true;
+        Sleep(100);
+        game.Press(VK_UP);
+        Check(Until([&] { return game.keys == heard + 1; }, 3000) && !Said("ArrowUp") && reads(VK_UP), "walk: with the chat or a menu open, the page has nothing");
+        chat = false;
+        Sleep(100);
+
+        // Until the player writes in the page: then every letter is for it.
+        g_keyDown['W'] = true;
+        clear();
+        now(R"({"write":true})");
+        Check(Until([&] { return readKey('W') == 0; }, 5000) && !desk.KeysForGame(), "write: with the cursor in a text, the player stops");
+        heard = game.keys;
+        PostMessageW(game.window, WM_KEYDOWN, 'W', 0x40000001 | 0x11 << 16);
+        PostMessageW(game.window, WM_KEYUP, 'W', LPARAM(0xC0000001u | 0x11 << 16));
+        game.Press('R');
+        game.Press('E');
+        Check(Until([&] { return Said("typed ") && Said("up e"); }, 5000) && Said("key r KeyR") && Said("re") && !Said("key w") && !Said("again w") && !Said("Escape") && game.keys == heard, "write: R is a letter, and the W with which they walked is not");
+        now(R"({"write":false})");
+        Check(Until([&] { return desk.KeysForGame(); }, 5000) && readKey('W') == 0, "write: when they end, what was down does not move the player by itself");
+        g_keyDown['W'] = false;
+        readKey('W');
+        Check(reads('W') && !reads('R'), "write: and they walk again");
+        now(R"({"write":true})");
+        const bool wrote = Until([&] { return !desk.KeysForGame(); }, 5000);
+        now(R"({"hide":true})");
+        Check(wrote && Until([&] { return desk.KeysForGame(); }, 5000), "write: a text that goes away with the cursor in it does not keep the player still");
+
+        heard = game.clicks;
+        desk.OutOfPhone();
+        Sleep(150);
+        game.Click(30, 40);
+        Check(Until([&] { return game.clicks == heard + 1; }, 2000) && noCursor() && reads('W'), "walk: the phone goes away, and while the page hides nobody sees a cursor");
+        Check(Until([&] { return !desk.KeysForGame(); }, 2000), "walk: a page that stays without the phone has everything, as any other");
+        desk.HoldInput({});
+        desk.PutInPhone(walking);
+        desk.HoldInput(Hold{"menu", true, true, false});
+        Sleep(100);
+        game.Press(VK_ESCAPE, true);
+        Check(Until([&] { return !desk.Any(); }, 2000) && desk.TakeReleased(), "walk: Shift+Escape takes the control back also here");
+        desk.OutOfPhone();
+        Sleep(500);
         desk.HoldInput(Hold{"menu", true, true, false});
         desk.PagesInWindow(true);
         Check(Until([&] { const HWND over = FindWindowW(L"ScarlettPages", nullptr); return over && IsWindowVisible(over) && game.pixel == 0x00FF00; }, 5000), "frame: with /nui window they leave the frame while they are open");
@@ -618,6 +711,26 @@ int main() {
         const auto only = hand.Step(3160, pad(PadHand::kA | PadHand::kUp | PadHand::kB), false, true);
         Check(count(only, Do::Press) == 1 && count(only, Do::Key) == 0, "pad: and one without the keyboard, only the click");
         Check(count(hand.Step(90000, pad(0, 1, 0), false, true), Do::Move) == 1 && hand.Step(200000, pad(0, 1, 0), false, true)[0].x < 0.12f, "pad: after a stop of the game the cursor does not jump");
+    }
+
+    // The keys of the phone, as the runner has them.
+    {
+        using nui::PhoneKeys;
+        const auto of = [](const PhoneKeys& k, int vk) { return int(k.to[size_t(vk)]); };
+        const PhoneKeys usual = PhoneKeys::Read("");
+        Check(of(usual, VK_UP) == VK_UP && of(usual, VK_LEFT) == VK_LEFT && of(usual, 'E') == VK_RIGHT && of(usual, VK_RETURN) == VK_RETURN && of(usual, 'R') == VK_ESCAPE && of(usual, VK_BACK) == VK_ESCAPE
+              && of(usual, VK_ESCAPE) == VK_ESCAPE && of(usual, VK_RSHIFT) == PhoneKeys::kNobody && of(usual, 'W') == 0 && of(usual, 'A') == 0 && usual.back == 'R' && usual.pick == VK_RETURN, "keys: without a file, the ones with which the runner comes");
+        const PhoneKeys mine = PhoneKeys::Read("# A = Q\r\n; B = Q\r\nMoveUp = Up\r\nDpadUp = I\r\ndpaddown=K , Mouse4\r\nA = Space\r\nB = Ctrl, Tab, Nothing\r\nRB = Q\r\nDpadLeft = none\r\n= 3\r\nDpadRight");
+        Check(of(mine, 'I') == VK_UP && of(mine, 'K') == VK_DOWN && of(mine, VK_UP) == 0 && of(mine, VK_LEFT) == VK_LEFT && of(mine, VK_SPACE) == VK_RETURN && of(mine, VK_RETURN) == 0 && of(mine, VK_TAB) == VK_ESCAPE
+              && of(mine, VK_LCONTROL) == PhoneKeys::kNobody && of(mine, 'Q') == 0 && of(mine, 'R') == 0 && mine.back == VK_TAB && mine.pick == VK_SPACE, "keys: the ones that the player changed, and what is not understood is left");
+        const PhoneKeys odd = PhoneKeys::Read("A = Shift\nB = Alt");
+        Check(of(odd, VK_RETURN) == VK_RETURN && of(odd, VK_SHIFT) == PhoneKeys::kNobody && odd.pick == VK_RETURN && odd.back == VK_ESCAPE, "keys: there is always one to choose and one to go back");
+        nui::PhoneKeysFile file;
+        PhoneKeys k;
+        file.Open(g_folder + L"\\bindings.ini");
+        const bool first = file.Look(1000, k) && k == usual && !file.Look(9000, k);
+        Put(g_folder + L"\\bindings.ini", "B = Backspace\n");
+        Check(first && !file.Look(9100, k) && file.Look(12000, k) && k.back == VK_BACK && of(k, 'R') == 0 && !file.Look(20000, k), "keys: the file is read again when it changes");
     }
 
     // What the game reads from Windows about the mouse and the keyboard, report by report.
