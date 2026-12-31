@@ -12,6 +12,7 @@ inline void World::DefineAll() {
     DefineStorage();
     DefinePages();
     DefineHud();
+    DefineChat();
     DefineCompat();
 }
 

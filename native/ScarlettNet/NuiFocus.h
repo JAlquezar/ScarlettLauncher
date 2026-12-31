@@ -16,10 +16,11 @@ struct Hold {
     bool quiet = false;    // the game does not hear the mouse, although no page asked for the pointer
     bool phone = false;    // of the keyboard and the pad, only what the phone of the game uses: the player goes on walking
     bool writing = false;  // the player writes in a page that is in that phone: until they end, every key is for it
+    bool over = false;     // it is not in that phone, although another page is: the chat, opened while they use it
     bool GameKeys() const { return !keyboard || keep || phone; }       // the game hears the keyboard and the pad
     bool GamePointer() const { return keep || (!pointer && !quiet); }            // the game hears the mouse
     bool Any() const { return keyboard || pointer; }
-    bool operator==(const Hold& o) const { return resource == o.resource && keyboard == o.keyboard && pointer == o.pointer && keep == o.keep && quiet == o.quiet && phone == o.phone && writing == o.writing; }
+    bool operator==(const Hold& o) const { return resource == o.resource && keyboard == o.keyboard && pointer == o.pointer && keep == o.keep && quiet == o.quiet && phone == o.phone && writing == o.writing && over == o.over; }
 };
 
 /// Each resource asks for itself. With several at once, the last one that asked is the one that hears the player.
@@ -32,12 +33,14 @@ public:
     bool Ask(const std::string& resource, bool keyboard, bool pointer, uint64_t now) {
         const auto it = Find(resource);
         if (!keyboard && !pointer) { if (it != asks_.end()) asks_.erase(it); return true; }
-        if (now < restUntil_) { restUntil_ = now + kRestMs; return false; }
+        if (now < restUntil_ && !(resource == invited_ && now < invitedUntil_)) { restUntil_ = now + kRestMs; return false; }
         const bool keep = it != asks_.end() && it->keep;
         if (it != asks_.end()) asks_.erase(it);
         asks_.push_back(One{resource, keyboard, pointer, keep || std::find(keeps_.begin(), keeps_.end(), resource) != keeps_.end()});
         return true;
     }
+    /// The player asked for that page with a key of their own: it does not have to wait.
+    void Invite(const std::string& resource, uint64_t now) { invited_ = resource; invitedUntil_ = now + 500; }
     void Keep(const std::string& resource, bool keep) {
         keeps_.erase(std::remove(keeps_.begin(), keeps_.end(), resource), keeps_.end());
         if (keep) keeps_.push_back(resource);
@@ -50,7 +53,7 @@ public:
         const auto it = Find(resource);
         if (it != asks_.end()) asks_.erase(it);
     }
-    void Clear() { asks_.clear(); keeps_.clear(); restUntil_ = 0; }
+    void Clear() { asks_.clear(); keeps_.clear(); restUntil_ = invitedUntil_ = 0; }
 
     /// The emergency key. It says who had the control, to tell them that they do not have it any more.
     std::vector<std::string> TakeBack(uint64_t now) {
@@ -77,7 +80,8 @@ private:
     std::vector<One>::iterator Find(const std::string& r) { return std::find_if(asks_.begin(), asks_.end(), [&](const One& o) { return o.resource == r; }); }
     std::vector<One> asks_;
     std::vector<std::string> keeps_;
-    uint64_t restUntil_ = 0;
+    std::string invited_;
+    uint64_t restUntil_ = 0, invitedUntil_ = 0;
 };
 
 }  // namespace scarlett::nui

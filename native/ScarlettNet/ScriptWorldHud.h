@@ -42,38 +42,66 @@ inline void World::ChooseHud() {
 inline std::vector<ChatHint> World::Suggest(const std::string& line, size_t most) const {
     std::vector<ChatHint> out;
     if (line.empty() || line[0] != '/') return out;
-    const std::string word = Lower(line.substr(0, line.find(' ')));
+    const std::string word = Lower(line.substr(0, line.find(' '))), typed = Lower(line);
     const bool whole = line.find(' ') != std::string::npos;
+    const auto fits = [&](const std::string& name) {  // also the ones of several words, as "/group invite"
+        if (!whole || name == word) return true;
+        if (name.compare(0, word.size(), word) != 0 || name[word.size()] != ' ') return false;
+        return typed.compare(0, name.size(), name) == 0 || name.compare(0, typed.size(), typed) == 0;
+    };
     std::lock_guard<std::mutex> lock(hintMu_);
     for (auto it = hints_.lower_bound(word); it != hints_.end() && out.size() < most; ++it) {
         if (it->first.compare(0, word.size(), word) != 0) break;
-        if (!whole || it->first == word) out.push_back(it->second);
+        if (fits(it->first)) out.push_back(it->second);
     }
     return out;
 }
 
-inline void World::AddHint(const std::string& name, const std::string& help, std::vector<std::string> words) {
+inline void World::AddHint(const std::string& name, const std::string& help, std::vector<std::string> words, Bytes whole) {
     if (name.size() < 2 || name[0] != '/' || name.size() > 64) return;
     std::lock_guard<std::mutex> lock(hintMu_);
     ChatHint& h = hints_[Lower(name)];
     // The server only knows the name: it does not erase what a resource explains.
     if (help.empty() && words.empty() && !h.name.empty()) return;
     if (hints_.size() > kMaxHints) { hints_.erase(Lower(name)); return; }
-    h = ChatHint{name, help.substr(0, 200), std::move(words)};
+    if (whole.size() > kMaxHintBytes) {
+        whole.clear();
+        game_.Log(1, "scripts", name + ": its explanation takes more than 32 KB, so the chat only shows its name");
+    }
+    h = ChatHint{name, help.substr(0, 200), std::move(words), std::move(whole)};
+}
+
+/// A text, or one for each language: { en = '...', es = '...' }.
+inline std::string World::HintText(mp::Reader& a) {
+    if (a.NextIsText()) return a.Text();
+    if (!a.NextIsMap()) { a.Skip(); return {}; }
+    const std::string mine = game_.Language();
+    std::string english, other;
+    bool found = false;
+    for (size_t n = a.Map(); n > 0; --n) {
+        const std::string language = a.NextIsText() ? a.Text() : (a.Skip(), std::string());
+        if (!a.NextIsText()) { a.Skip(); continue; }
+        const std::string text = a.Text();
+        if (language == mine) { other = text; found = true; }
+        else if (language == "en") english = text;
+    }
+    return found ? other : english;
 }
 
 /// One command: { name = '/x', help = '...', params = { { name = 'player', help = '...' } } }
-inline void World::ReadHint(mp::Reader& a) {
+inline void World::ReadHint(mp::Reader& from) {
+    Bytes whole = from.Raw();
+    mp::Reader a(whole);
     std::string name, help;
     std::vector<std::string> words;
     for (size_t n = a.Map(); n > 0; --n) {
         const std::string key = a.Text();
         if (key == "name" && a.NextIsText()) name = a.Text();
-        else if (key == "help" && a.NextIsText()) help = a.Text();
+        else if (key == "help") help = HintText(a);
         else if (key == "params") words = ReadHintWords(a);
         else a.Skip();
     }
-    AddHint(name, help, std::move(words));
+    AddHint(name, help, std::move(words), std::move(whole));
 }
 
 inline std::vector<std::string> World::ReadHintWords(mp::Reader& a) {
@@ -83,7 +111,7 @@ inline std::vector<std::string> World::ReadHintWords(mp::Reader& a) {
         if (!a.NextIsMap()) { a.Skip(); continue; }
         std::string word;
         for (size_t n = a.Map(); n > 0; --n) {
-            if (a.Text() == "name" && a.NextIsText()) word = a.Text();
+            if (a.Text() == "name") word = HintText(a);
             else a.Skip();
         }
         if (!word.empty() && words.size() < 12) words.push_back(word.substr(0, 40));
@@ -105,10 +133,13 @@ inline void World::ChatOrder(const std::string& name, const Bytes& args) {
         } else if (name == "chat:addSuggestion") {
             if (a.NextIsMap()) { ReadHint(a); return; }
             if (!a.NextIsText()) return;
-            const std::string command = a.Text();
-            std::string help;
-            if (--n > 0) { if (a.NextIsText()) help = a.Text(); else a.Skip(); }
-            AddHint(command, help, n > 1 ? ReadHintWords(a) : std::vector<std::string>{});
+            mp::Writer w;
+            w.Map((std::min)(n, size_t(3))).Text("name").Text(a.Text());
+            if (n > 1) w.Text("help").Raw(a.Raw());
+            if (n > 2) w.Text("params").Raw(a.Raw());
+            const Bytes one = w.Data();
+            mp::Reader again(one);
+            ReadHint(again);
         } else if (name == "chat:removeSuggestion" && a.NextIsText()) {
             std::lock_guard<std::mutex> lock(hintMu_);
             hints_.erase(Lower(a.Text()));

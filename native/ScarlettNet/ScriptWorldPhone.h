@@ -94,7 +94,7 @@ inline void World::DefinePhone() {
         if (!p.Good()) throw mp::Error("the place is right, bottom, width and height, in hundredths of the height of the window, and has to be inside of it");
         std::string why = !pages_ || !r.page ? "the resource has no page" : phoneOff_ || !phoneInside_ ? "the server turned it off" : glassOf_ != 0 && glassOf_ != r.instance ? "another resource has it" : game_.PhoneGlass();
         if (why.empty()) why = pages_->PutInPhone(p);
-        if (why.empty()) glassOf_ = r.instance;
+        if (why.empty()) { glassOf_ = r.instance; glassWalks_ = p.walk; }
         out.Array(2).Bool(why.empty());
         if (why.empty()) out.Nil(); else out.Text(why);
     });

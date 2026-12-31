@@ -255,15 +255,24 @@ public:
         std::lock_guard<std::mutex> lock(mu_);
         FeedEntry entry{kind, text, GetTickCount64() + durationMs};
         feed_.push_back(std::move(entry));
-        if (feed_.size() > 6) {
-            feed_.erase(feed_.begin(), feed_.begin() + (feed_.size() - 6));
-        }
+        // Six of the chat and six of the rest, that are in another place.
+        const auto same = [kind](const FeedEntry& e) { return (e.kind == EventKind::Chat) == (kind == EventKind::Chat); };
+        if (std::count_if(feed_.begin(), feed_.end(), same) > 6) feed_.erase(std::find_if(feed_.begin(), feed_.end(), same));
     }
 
     void ClearChat() {
         std::lock_guard<std::mutex> lock(mu_);
         feed_.erase(std::remove_if(feed_.begin(), feed_.end(), [](const FeedEntry& e) { return e.kind == EventKind::Chat; }), feed_.end());
     }
+
+    /// A page draws the chat: here the key only says that it was used.
+    void ChatByPage(bool on) { chatByPage_.store(on); chatAsked_.store(false); if (on) ClearChat(); }
+    bool TakeChatAsk() { return chatAsked_.exchange(false); }
+    void WriteChat(const std::string& line) {
+        std::lock_guard<std::mutex> lock(mu_);
+        if (outgoingChats_.size() < 32) outgoingChats_.push_back(line);
+    }
+    void NoticesTo(float y) { noticesTo_.store(y); }
 
     /// Which of these are drawn here. The others are off, or a resource draws its own.
     void SetParts(bool chat, bool list) { chatWanted_.store(chat); listWanted_.store(list); }
@@ -760,17 +769,21 @@ private:
         const int gap = 5;
         const int maxCardW = (std::min)(430, dibW_ - 48);
         int baseBottom = static_cast<int>(static_cast<float>(dibH_) * 0.68f) - (chatOpen_ ? 24 : 0);
+        // What happens in the server is on the right side, under the notices of the resources, and does not take the place of who speaks.
+        const int newsTop = static_cast<int>(static_cast<float>(dibH_) * (std::max)(0.16f, noticesTo_.load()));
 
-        int idx = 0;
-        for (auto it = feed.rbegin(); it != feed.rend() && idx < 6; ++it, ++idx) {
+        int spoken = 0, news = 0;
+        for (auto it = feed.rbegin(); it != feed.rend(); ++it) {
+            const bool chat = it->kind == EventKind::Chat;
+            if (chat && chatByPage_.load()) continue;  // the page took it while this one was on its way
             std::wstring wText = Utf8ToWide(it->text.c_str());
             int textW = 0, textH = 0;
             if (!RasterizeToScratch(wText, maxCardW - 22, textW, textH)) continue;
 
             int cardW = (std::min)(maxCardW, (std::max)(130, textW + 22));
-            int x0 = 24;
-            int y0 = baseBottom - (idx + 1) * (cardH + gap);
-            if (y0 < 16) break;
+            int x0 = chat ? 24 : dibW_ - 24 - cardW;
+            int y0 = chat ? baseBottom - ++spoken * (cardH + gap) : newsTop + news++ * (cardH + gap);
+            if (y0 < 16 || y0 + cardH > dibH_) continue;
 
             uint8_t sr = 226, sg = 59, sb = 78;
             EventStripeColor(it->kind, sr, sg, sb);
@@ -1647,7 +1660,7 @@ private:
         bool gameActive = gameVisible && inOurProc;
         bool gameFocused = gameActive && (fg == search.best || (fgPid == GetCurrentProcessId() && fg != chatHwnd_ && fg != chatEdit_));
 
-        if (chatOpen_ && (!chatWanted_.load() || !gameActive || (fg != chatHwnd_ && fg != chatEdit_))) {
+        if (chatOpen_ && (!chatWanted_.load() || chatByPage_.load() || !gameActive || (fg != chatHwnd_ && fg != chatEdit_))) {
             CloseChatInput();
         }
 
@@ -1751,7 +1764,7 @@ private:
             bool padChatDown = bindsSnap.padChat != 0 && ((padMask & bindsSnap.padChat) == bindsSnap.padChat);
             bool chatTrig = (keyChatDown || padChatDown);
             if (ready && chatWanted_.load() && !studioReqSnap && !chatOpen_ && !charMenuOpen_ && !shopMenuOpen_ && chatTrig && !prevChatTrig_ && gameFocused) {
-                OpenChatInput(search.best, origin, winW, winH);
+                if (chatByPage_.load()) chatAsked_.store(true); else OpenChatInput(search.best, origin, winW, winH);
             }
             prevChatTrig_ = chatTrig;
 
@@ -2284,7 +2297,8 @@ private:
     std::atomic<bool> charMenuOpenAtomic_{false};
     std::atomic<bool> shopMenuOpenAtomic_{false};
     std::atomic<bool> scoreboardOpenAtomic_{false};
-    std::atomic<bool> chatWanted_{true}, listWanted_{true};
+    std::atomic<bool> chatWanted_{true}, listWanted_{true}, chatByPage_{false}, chatAsked_{false};
+    std::atomic<float> noticesTo_{0.0f};
     std::function<std::vector<ChatSuggestion>(const std::string&)> suggester_;
     scarlett::input::GamepadReader padReader_;
     ULONGLONG startMs_ = 0;

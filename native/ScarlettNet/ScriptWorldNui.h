@@ -72,7 +72,8 @@ inline void World::TellLoading() {
 /// After them: what they asked for is applied once.
 inline void World::ApplyFocus() {
     if (!pages_) return;
-    const nui::Hold now = focus_.Now();
+    nui::Hold now = focus_.Now();
+    if (const Resource* const chat = chatOf_ == 0 ? nullptr : Find(chatOf_)) now.over = now.resource == chat->id;
     if (now == held_) return;
     held_ = now;
     pages_->HoldInput(now);
@@ -156,21 +157,21 @@ inline bool World::KeyOrders(const std::string& line) {
     const std::vector<std::string> words = Words(line);
     const std::string order = words.empty() ? "" : Lower(words[0]);
     if (order != "keys" && order != "bind") return false;
-    const auto show = [this](const Mapping& m) { game_.Chat(NameOfKey(m.code) + ": " + (m.description.empty() ? m.command : m.description) + " (" + m.command + ")"); };
+    const auto show = [this](const Mapping& m) { SayInChat("", NameOfKey(m.code) + ": " + (m.description.empty() ? m.command : m.description) + " (" + m.command + ")"); };
     if (order == "keys" || words.size() < 2) {
-        if (mappings_.empty()) { game_.Chat(i18n::Tr("No resource of this server uses keys of its own.", "Ningun recurso de este servidor usa teclas propias.")); return true; }
+        if (mappings_.empty()) { SayInChat("", i18n::Tr("No resource of this server uses keys of its own.", "Ningun recurso de este servidor usa teclas propias.")); return true; }
         size_t shown = 0;
         for (const auto& kv : mappings_) if (++shown <= 12) show(kv.second);
-        game_.Chat(i18n::Tr("To change one: /bind command KEY. To remove it: /bind command none", "Para cambiar una: /bind orden TECLA. Para quitarla: /bind orden none"));
+        SayInChat("", i18n::Tr("To change one: /bind command KEY. To remove it: /bind command none", "Para cambiar una: /bind orden TECLA. Para quitarla: /bind orden none"));
         return true;
     }
     const std::string wanted = Lower(words[1]);
     const auto it = std::find_if(mappings_.begin(), mappings_.end(), [&](const auto& kv) { return Lower(kv.second.command) == wanted || Lower(kv.second.command) == "+" + wanted; });
-    if (it == mappings_.end()) { game_.Chat(i18n::Tr("There is no key for that command: /keys shows them all.", "Esa orden no tiene tecla: /keys las muestra todas.")); return true; }
+    if (it == mappings_.end()) { SayInChat("", i18n::Tr("There is no key for that command: /keys shows them all.", "Esa orden no tiene tecla: /keys las muestra todas.")); return true; }
     if (words.size() > 2) {
         const std::string name = Lower(words[2]);
         const int code = name == "none" || name == "-" ? -1 : name == "default" ? 0 : KeyCode(words[2]);
-        if (code == 0 && name != "default") { game_.Chat(i18n::Tr("That key is not known. Examples: F6, K, NUMPAD1, LSHIFT, MOUSE_MIDDLE", "Esa tecla no se conoce. Ejemplos: F6, K, NUMPAD1, LSHIFT, MOUSE_MIDDLE")); return true; }
+        if (code == 0 && name != "default") { SayInChat("", i18n::Tr("That key is not known. Examples: F6, K, NUMPAD1, LSHIFT, MOUSE_MIDDLE", "Esa tecla no se conoce. Ejemplos: F6, K, NUMPAD1, LSHIFT, MOUSE_MIDDLE")); return true; }
         choices_.Set(it->first, code);
         it->second.code = code == 0 ? it->second.fallback : code;
         it->second.down = false;
