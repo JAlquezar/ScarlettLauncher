@@ -1135,7 +1135,8 @@ static void Applications() {
     Check(stop("scarlett-bank") && (c.Step(3), c.link.inPhone.hidden == Ids{kHouses, kTaxi, kScooter, kContacts, kWhatUp}), "applications: without our bank, the one of the game is there again");
     Check(c.Run("another", "local p = exports['scarlett-phone'] print('added', p:AddApp({ id = 'cash', label = 'Cash', event = 'x', replaces = { 'bank', 7, 'nothing' } }))") && run("scarlett-bank", kit(L"scarlett-bank")) && (c.Step(3), c.link.inPhone.hidden.count(7) == 1) &&
           c.Said("added\ttrue") && c.Said("another: 'nothing' is not an icon of the phone of the game"), "applications: any resource can take the place of one, by its name or its number");
-    Check(stop("another") && (c.Step(3), c.link.inPhone.hidden == all), "applications: with two for the same one, it comes back when both are gone");
+    const bool one = stop("another") && (c.Step(3), c.link.inPhone.hidden == all);
+    Check(one && stop("scarlett-bank") && (c.Step(3), c.link.inPhone.hidden.count(kBuckMe) == 0) && run("scarlett-bank", kit(L"scarlett-bank")) && (c.Step(3), c.link.inPhone.hidden == all), "applications: with two for the same one, it comes back when both are gone");
     c.Convar("scarlett_phone_game", "all");
     c.Step(3);
     const bool back = c.link.inPhone.hidden.empty() && c.link.PhoneNames().rfind("Messages Contacts ", 0) == 0;
@@ -1155,7 +1156,20 @@ static void Applications() {
     c.Convar("scarlett_phone_game", "");
     c.Step(3);
     Check(few == "Apps Messages " && c.link.PhoneNames().rfind("Apps", 0) != 0 && c.link.inPhone.icons.size() == 6, "applications: the room that they leave is for ours: " + few + "/ " + c.link.PhoneNames());
+    // One of the game that comes back with the phone in the hand takes its place the next time, and the room was counted without it.
+    c.link.phoneNow.room = 8;
+    c.link.phoneNow.open = true;
+    c.Step(3);
+    const bool left = stop("scarlett-bank") && c.Run("more", "for i = 1, 3 do exports['scarlett-phone']:AddApp({ id = 'more' .. i, label = 'More' .. i, event = 'x' }) end");
+    c.link.phoneNow.open = false;
+    c.Step(3);
+    Check(left && c.link.inPhone.icons.size() == 7 && c.link.PhoneNames().rfind("Apps ", 0) == 0, "applications: and what comes back has its place too: " + c.link.PhoneNames());
+    Check(stop("more") && run("scarlett-bank", kit(L"scarlett-bank")), "applications: as before");
     c.link.phoneNow.room = 14;
+    c.link.phoneNow.open = true;
+    c.Step(3);
+    c.link.phoneNow.open = false;
+    c.Step(3);
 
     struct App { const char *resource, *id, *name; };
     for (const App& a : {App{"scarlett-bank", "bank", "Bank"}, {"scarlett-contacts", "messages", "Messages"}, {"scarlett-contacts", "contacts", "Contacts"}, {"scarlett-groups", "group", "Group"}, {"scarlett-races", "races", "Races"}}) {
@@ -1522,7 +1536,11 @@ static void ChatPage() {
         AddEventHandler('scarlett:chatLine', function(author, text) print('line', author, text) end)
         AddEventHandler('scarlett:chatOpen', function() print('opens') end)
         AddEventHandler('scarlett:chatLost', function() print('lost') end)
-        RegisterCommand('take', function() print('take', ScarlettChatTake(true)) end)
+        RegisterCommand('take', function()
+            local ok, why, missed = ScarlettChatTake(true)
+            print('take', ok, why)
+            for _, m in ipairs(missed or {}) do print('missed', m.author, m.text, m.ago >= 0) end
+        end)
         RegisterCommand('leave', function() print('leave', ScarlettChatTake(false)) end)
         RegisterCommand('send', function(_, args) print('send', ScarlettChatSend(table.concat(args, ' '))) end)
         RegisterCommand('focus', function() SetNuiFocus(true, true) end)
@@ -1542,6 +1560,7 @@ static void ChatPage() {
     Check(c.Said("chat one") && c.Said("heard\tone") && !c.Said("opens"), "chat page: and the resource hears it all the same");
     type("take");
     Check(c.Said("take\ttrue") && c.link.byPage && !c.Said("opens"), "chat page: it takes it, and a key of before does not count");
+    Check(c.Said("missed\tAna\thi\ttrue") && !c.Said("missed\tone") && (type("take"), !c.Said("missed")), "chat page: with what the players said until then, once. The lines of the resources it heard itself");
     message("two");
     Check(!c.Said("chat two") && c.Said("heard\ttwo"), "chat page: the plugin does not draw it any more");
     Check(c.world.OfferLine("Ana", "from the server") && (c.Step(2), c.Said("line\tAna\tfrom the server")) && !c.Said("chat Ana"), "chat page: what comes from the server is for it");
@@ -1568,7 +1587,18 @@ static void ChatPage() {
     type("orders");
     Check(c.Said("order\ttake\tchat") && c.Said("order\tbare\tplain"), "chat page: the orders of this game, and whose they are");
 
-    c.Run("menu", "RegisterCommand('menu', function() SetNuiFocus(true, true) end)", html + "meta ui_page html/index.html\n");
+    // Who goes first when another page has something.
+    c.Run("menu", "RegisterCommand('menu', function() SetNuiFocus(true, true) end) RegisterCommand('point', function() SetNuiFocus(false, true) end) RegisterCommand('rest', function() SetNuiFocus(false, false) ScarlettPhoneGlass() end) RegisterCommand('bank', function(_, a) print('glass', ScarlettPhoneGlass(4, 4, 34, 60, a[1] == 'walk')) SetNuiFocus(true, true) end)", html + "meta ui_page html/index.html\n");
+    c.link.glass.clear();
+    c.link.phoneNow.ready = c.link.phoneNow.open = true;
+    c.Step(2);
+    const auto opens = [&](const char* first) { type(first); c.link.log.clear(); c.link.asked = true; c.Step(3); return c.Said("opens"); };
+    Check(opens("bank walk"), "chat page: it opens over an application of the phone that lets the player walk");
+    Check(!opens("bank"), "chat page: and not over one that has the whole keyboard");
+    type("rest");
+    Check(opens("point"), "chat page: it opens over a page that only has the mouse");
+    type("rest");
+    c.link.phoneNow.open = false;
     type("menu");
     c.link.asked = true;
     c.Step(3);
@@ -1632,8 +1662,11 @@ static void ChatOfTheServer() {
     c.Event("chat:addSuggestions", mp::Writer().Array(1).Array(1).Map(3).Text("name").Text("/kick").Text("help").Map(2).Text("en").Text("Out").Text("es").Text("Fuera").Text("params").Array(1).Map(2).Text("name").Map(2).Text("en").Text("player").Text("es").Text("jugador").Text("type").Text("player").Take());
     Check(run(file(L"client.lua")) && !c.link.byPage, "chat: until its page says that it is there, the plugin draws it");
     line("Ana", "before the page");
+    Check(!c.world.OfferLine("Bea", "said by a player"), "chat: and what the players say");
+    type("chat");
+    Check(c.Said("chat chat: ") && c.Said("transparent"), "chat: /chat answers also without the page");
     call("ready");
-    Check(c.link.byPage && c.pages.Saw("before the page") && c.pages.Saw("\"style\":\"transparent\"") && c.pages.Saw("\"time\":15") && c.pages.Saw("Escribe un mensaje"), "chat: the page arrives, and has what was said before it");
+    Check(c.link.byPage && c.pages.Saw("before the page") && c.pages.Saw("said by a player") && c.pages.Saw("\"style\":\"transparent\"") && c.pages.Saw("\"time\":15") && c.pages.Saw("Escribe un mensaje"), "chat: the page arrives, and has what was said before it");
     Check(c.pages.Saw("\"help\":\"Fuera\"") && c.pages.Saw("\"name\":\"jugador\"") && c.pages.Saw("/chat style") && c.pages.Saw("/disconnect"), "chat: and the orders, in the language of the player, also the ones that came before it");
     line("<b>Bea</b>", "^1red & more");
     Check(c.pages.Saw("\"type\":\"line\"") && c.pages.Saw("<b>Bea</b>") && c.pages.Saw("^1red & more"), "chat: a line goes to the page as it was written");
@@ -1663,6 +1696,24 @@ static void ChatOfTheServer() {
     c.pages.released = true;
     c.Step(3);
     Check(closed && !c.pages.hold.Any() && c.pages.Saw("\"type\":\"close\""), "chat: Escape closes it, and the key of emergency too");
+    c.pages.log.clear();
+    c.link.asked = true;
+    c.Step(3);
+    Check(c.pages.hold.keyboard && c.pages.Saw("\"type\":\"open\""), "chat: right after that key, the one of the chat opens it again");
+    call("close");
+    c.Convar("scarlett_natives_off", "GetEntityCoords");
+    c.pages.log.clear();
+    c.link.asked = true;
+    c.Step(3);
+    Check(c.pages.hold.keyboard && c.pages.Saw("\"type\":\"open\"") && c.pages.Saw("Far Away"), "chat: it also opens when the server turned a function off");
+    call("close");
+    c.Convar("scarlett_natives_off", "");
+    c.pages.log.clear();
+    for (int i = 0; i < 100; ++i) c.Event("chat:addMessage", mp::Writer().Array(1).Text("noise " + std::to_string(i) + ".").Take());
+    c.world.OfferLine("Ana", "can you hear me");
+    c.Step(2);
+    Check(c.pages.Saw("noise 5.") && !c.pages.Saw("noise 99.") && c.pages.Saw("can you hear me"), "chat: a resource that does not stop writing does not hide the players");
+    for (int i = 0; i < 70; ++i) c.Step();
 
     type("chat style window");
     Check(c.pages.Saw("\"style\":\"window\"") && c.pages.Saw("\"type\":\"settings\""), "chat: /chat style window");

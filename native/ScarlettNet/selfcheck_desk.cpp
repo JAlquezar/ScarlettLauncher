@@ -70,7 +70,7 @@ static SHORT WINAPI FakeKeys(int vk) { return vk > 0 && vk < 256 && g_keyDown[vk
 
 /// The game: it counts what reaches it, and shows green frames.
 struct Game {
-    static constexpr UINT kSetKeys = WM_APP + 1, kCursor = WM_APP + 2;
+    static constexpr UINT kSetKeys = WM_APP + 1, kCursor = WM_APP + 2, kLate = WM_APP + 3;
     std::thread thread;
     std::atomic<HWND> window{nullptr};
     std::atomic<bool> stop{false}, green{false};
@@ -86,6 +86,7 @@ struct Game {
             case WM_LBUTTONDOWN: ++g->clicks; return 0;
             case WM_MOUSEMOVE: ++g->moves; return 0;
             case kCursor: ShowCursor(TRUE); g->count = ShowCursor(FALSE); return 0;
+            case kLate: Sleep(DWORD(w)); return 0;
             case kSetKeys: { BYTE k[256]{}; if (w) k[w] = 0x80; SetKeyboardState(k); return 0; }
         }
         return DefWindowProcW(h, m, w, l);
@@ -303,6 +304,16 @@ int main() {
         PostMessageW(game.window, WM_KEYDOWN, 'Y', 1 | LPARAM(MapVirtualKeyW('Y', MAPVK_VK_TO_VSC)) << 16 | 1 << 30);
         game.Press('Z');
         Check(Until([&] { return Said("key z"); }) && !Said("key y") && !Said("typed hiy") && game.letters == letters, "desk: a key that was down before the page had the keyboard is not for it, nor for the game");
+        // The same with its first message, when the window is late to read it.
+        desk.HoldInput(Hold{});
+        clear();
+        PostMessageW(game.window, Game::kLate, 200, 0);
+        game.Press('Q');
+        Sleep(60);
+        desk.HoldInput(Hold{"menu", true, true, false});
+        Sleep(60);
+        game.Press('X');
+        Check(Until([&] { return Said("key x"); }) && !Said("key q") && !Said("typed q") && game.letters == letters, "desk: nor is the first message of that key, if it is read late");
         g_keyDown['W'] = g_keyDown[VK_LBUTTON] = true;
         Check(readKey('W') == 0 && readKey(VK_LBUTTON) == 0 && desk.KeyDown('W'), "desk: nor when the game asks Windows about the keys by itself");
         g_keyDown[VK_LBUTTON] = false;
@@ -490,6 +501,18 @@ int main() {
         Check(Until([&] { return game.keys == heard + 1; }, 3000) && !Said("ArrowUp") && reads(VK_UP), "walk: with the chat or a menu open, the page has nothing");
         chat = false;
         Sleep(100);
+        // The chat of a page, opened while they use the phone: it has every key, and the mouse is not kept in the phone.
+        clear();
+        heard = game.keys;
+        Hold over{"menu", true, true, false};
+        over.over = true;
+        desk.HoldInput(over);
+        Check(Until([&] { return !desk.KeysForGame(); }, 2000) && Until([&] { return Out() && input::detail::g_pagePointer.load(); }, 2000), "walk: the chat of a page has the whole keyboard, and the mouse goes everywhere");
+        Sleep(40);
+        game.Press('G');
+        Check(Until([&] { return Said("key g"); }, 5000) && game.keys == heard, "walk: and what they write is for it");
+        desk.HoldInput(Hold{"menu", true, true, false});
+        Check(Until([&] { return desk.KeysForGame() && noCursor(); }, 2000), "walk: when it closes, they walk again with the page in the phone");
 
         // Until the player writes in the page: then every letter is for it.
         g_keyDown['W'] = true;

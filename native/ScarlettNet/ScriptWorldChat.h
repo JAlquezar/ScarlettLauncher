@@ -5,14 +5,25 @@
 
 namespace scarlett::script {
 
+/// What the plugin draws meanwhile: the page that comes later has it too. With netMu_ held.
+inline void World::Missed(const std::string& author, const std::string& text) {
+    if (text.empty()) return;
+    missed_.push_back(MissedLine{author, text, std::chrono::steady_clock::now()});
+    if (missed_.size() > kMaxMissed) missed_.pop_front();
+}
+
 /// From the thread of the network: a line that came for the chat. True when a page has it: then it is for that page.
 inline bool World::OfferLine(const std::string& author, const std::string& text) {
-    if (!chatByPage_.load(std::memory_order_acquire)) return false;
+    if (!chatByPage_.load(std::memory_order_acquire)) {
+        std::lock_guard<std::mutex> lock(netMu_);
+        Missed(author, text);
+        return false;
+    }
     Bytes both(author.begin(), author.end());
     both.push_back(0);
     both.insert(both.end(), text.begin(), text.end());
     std::lock_guard<std::mutex> lock(netMu_);
-    inbox_.push_back(In{kTagLine, std::move(both)});
+    if (++linesComing_ <= kMaxLinesComing) inbox_.push_back(In{kTagLine, std::move(both)});  // the game may not run for a long time
     return true;
 }
 
@@ -23,7 +34,11 @@ inline void World::OnLine(const std::string& both) {
 
 inline void World::SayInChat(const std::string& author, const std::string& text) {
     Resource* const r = chatOf_ == 0 ? nullptr : Find(chatOf_);
-    if (!r) { game_.Chat(author.empty() ? text : author + ": " + text); return; }
+    if (!r) {
+        { std::lock_guard<std::mutex> lock(netMu_); Missed(author, text); }
+        game_.Chat(author.empty() ? text : author + ": " + text);
+        return;
+    }
     mp::Writer w;
     w.Array(2).Text(author).Text(text);
     Whisper(*r, "scarlett:chatLine", w.Data());
@@ -57,13 +72,18 @@ inline void World::StepChat() {
         HandChat(0);
         game_.Log(0, "scripts", "the plugin draws the chat: " + why);
         if (r) Whisper(*r, "scarlett:chatLost", none);
-    } else if (asked && !focus_.Now().Any()) {
+    } else if (asked) {
+        // A page that has all the keys goes first. One that is in the phone of the game, or that leaves the keys to the game, does not.
+        const nui::Hold now = focus_.Now();
+        if (now.resource == r->id || (now.keyboard && !now.keep && !(glassOf_ != 0 && glassWalks_))) return;
+        focus_.Invite(r->id, now_);
         Whisper(*r, "scarlett:chatOpen", none);
     }
 }
 
 inline void World::DefineChat() {
-    // (yes or no). With yes, the page of the resource draws the chat and the plugin does not. Returns whether it has it, and why not. Then it hears
+    // (yes or no). With yes, the page of the resource draws the chat and the plugin does not. Returns whether it has it, why not, and what the plugin
+    // drew of the players and of itself until now: { author, text, ago }, in milliseconds. Then it hears
     // scarlett:chatOpen when the player uses the key, scarlett:chatLine (author, text) and scarlett:chatLost.
     Define("ScarlettChatTake", [this](Resource& r, mp::Reader& a, mp::Writer& out) {
         if (!Absent(a) && !a.Truth()) {
@@ -73,9 +93,13 @@ inline void World::DefineChat() {
         }
         std::string why = NoChatFor(r);
         if (why.empty() && chatOf_ != 0 && chatOf_ != r.instance && Find(chatOf_)) why = "another resource has it";
-        if (why.empty()) HandChat(r.instance);
-        out.Array(2).Bool(why.empty());
-        if (why.empty()) out.Nil(); else out.Text(why);
+        if (!why.empty()) { out.Array(2).Bool(false).Text(why); return; }
+        HandChat(r.instance);
+        std::deque<MissedLine> missed;
+        { std::lock_guard<std::mutex> lock(netMu_); missed.swap(missed_); }
+        out.Array(3).Bool(true).Nil().Array(missed.size());
+        const auto now = std::chrono::steady_clock::now();
+        for (const MissedLine& m : missed) out.Map(3).Text("author").Text(m.author).Text("text").Text(m.text).Text("ago").Int(std::chrono::duration_cast<std::chrono::milliseconds>(now - m.at).count());
     });
     // What the player wrote: an order or something to say. Only from the one that draws the chat.
     Define("ScarlettChatSend", [this](Resource& r, mp::Reader& a, mp::Writer& out) {

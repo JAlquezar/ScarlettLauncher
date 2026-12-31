@@ -203,6 +203,11 @@ private:
     /// Without a way to give it the keys, a page cannot take them from the game.
     void Apply(const Hold& h) {
         const Hold use = hook_ ? h : Hold{};
+        const uint32_t was = flags_.load();
+        if (use.keyboard && !use.phone && !use.writing && ((was & 1u) == 0 || (was & 48u) != 0)) {
+            for (int vk = 8; vk < 256; ++vk) early_[vk].store((input::RawGetAsyncKeyState(vk) & 0x8000) != 0);
+            since_.store(GetTickCount());
+        }
         flags_.store((use.keyboard ? 1u : 0u) | (use.pointer ? 2u : 0u) | (use.keep ? 4u : 0u) | (use.quiet ? 8u : 0u) | (use.phone ? 16u : 0u) | (use.writing ? 32u : 0u), std::memory_order_release);
         input::SetPageHold(!use.GameKeys(), !use.GamePointer(), use.pointer, use.phone);
         if (HWND g = game_.load()) PostMessageW(g, WM_NULL, 0, 0);  // the cursor changes in the thread of the window
@@ -259,8 +264,10 @@ private:
         if (up && sent_[vk].exchange(false)) { pages_.Key(m.message, m.wParam, uint64_t(m.lParam), Modifiers()); if (!held || !keep) { m.message = WM_NULL; return; } }
         if (!held) { if (down && input::detail::g_stale[vk].load()) m.message = WM_NULL; return; }
         if (down && vk == VK_F4 && GetKeyState(VK_MENU) < 0) return;  // closing the game is always possible
-        // It was down before the page had the keyboard, as the key that opened it: what Windows repeats is not something that they write.
-        if (down && (m.lParam >> 30 & 1) != 0 && !sent_[vk]) { if (!keep) m.message = WM_NULL; return; }
+        // It was down before the page had the keyboard, as the key that opened it: what Windows repeats is not something that they write. Nor is
+        // the first message of that key, if the window was late to read it.
+        const int32_t after = int32_t(m.time - since_.load());  // the clock of the messages goes in steps of some milliseconds
+        if (down && !sent_[vk] && ((m.lParam >> 30 & 1) != 0 || after < 0 || (after == 0 && early_[vk]))) { if (!keep) m.message = WM_NULL; return; }
         if (down) sent_[vk] = true;
         if (!up) pages_.Key(m.message, m.wParam, uint64_t(m.lParam), Modifiers());
         if (keep) return;
@@ -343,10 +350,10 @@ private:
     HHOOK hook_ = nullptr;
     DWORD thread_ = 0;
     std::atomic<HWND> game_{nullptr};
-    std::atomic<uint32_t> flags_{0};
+    std::atomic<uint32_t> flags_{0}, since_{0};  // since when a page has all the keys, in the time of the messages
     std::atomic<uint64_t> cage_{0}, caged_{0};  // where the mouse should be kept, and where it is
     std::atomic<bool> released_{false};
-    std::atomic<bool> sent_[256]{}, wheel_[2]{};
+    std::atomic<bool> sent_[256]{}, early_[256]{}, wheel_[2]{};  // early_: the ones that were down at that moment
     std::atomic<uint8_t> as_[256]{};  // the keys that are down for the page as another one, in the phone
     float restX_ = 0, restY_ = 0, restWheel_ = 0;
     bool padDown_ = false;

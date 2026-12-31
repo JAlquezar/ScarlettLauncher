@@ -179,7 +179,7 @@ private:
     /// write in it. The mouse goes on moving the camera. While the chat or a menu of ours is open, it has nothing.
     Hold InHand(Hold h) const {
         const bool there = inPhone_ || (outAt_ != 0 && GetTickCount64() < outAt_ + kLingerMs);
-        if (!there || !place_.walk || !h.keyboard || h.keep || !pages_.TellsWriting()) return h;
+        if (!there || !place_.walk || !h.keyboard || h.keep || h.over || !pages_.TellsWriting()) return h;
         if (busy_) return Hold{};
         h.pointer = false;
         h.writing = writing_ == h.resource;
@@ -242,15 +242,17 @@ private:
     /// The part of the pages that goes to the screen of the phone of the game.
     void Phone(uint64_t now) {
         Cut cut;
+        bool over = false;
         {
             std::lock_guard<std::mutex> lock(mu_);
+            over = applied_.over;
             const auto [w, h] = pages_.Size();
             const Cut there = place_.On(w, h);
             const bool in = pages_.Drawn() && frame_.PagesInFrame();
             if (inPhone_ && in) cut = there;
             pages_.SetHole(in && (inPhone_ || (outAt_ != 0 && now < outAt_ + kLingerMs)) ? there.Wider(w, h) : Cut{});
         }
-        input_.Cage(cut);
+        input_.Cage(over ? Cut{} : cut);
         int x = -1, y = -1;
         if (cut.Any() && (!input_.Caged() || !input_.PointerAt(x, y))) x = y = -1;
         glass_.Step(pages_, cut, x, y);

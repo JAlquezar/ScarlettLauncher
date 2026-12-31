@@ -266,7 +266,7 @@ public:
     }
 
     /// A page draws the chat: here the key only says that it was used.
-    void ChatByPage(bool on) { chatByPage_.store(on); chatAsked_.store(false); }
+    void ChatByPage(bool on) { chatByPage_.store(on); chatAsked_.store(false); if (on) ClearChat(); }
     bool TakeChatAsk() { return chatAsked_.exchange(false); }
     void WriteChat(const std::string& line) {
         std::lock_guard<std::mutex> lock(mu_);
@@ -775,6 +775,7 @@ private:
         int spoken = 0, news = 0;
         for (auto it = feed.rbegin(); it != feed.rend(); ++it) {
             const bool chat = it->kind == EventKind::Chat;
+            if (chat && chatByPage_.load()) continue;  // the page took it while this one was on its way
             std::wstring wText = Utf8ToWide(it->text.c_str());
             int textW = 0, textH = 0;
             if (!RasterizeToScratch(wText, maxCardW - 22, textW, textH)) continue;

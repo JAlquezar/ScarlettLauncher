@@ -64,7 +64,10 @@ inline void World::AddHint(const std::string& name, const std::string& help, std
     // The server only knows the name: it does not erase what a resource explains.
     if (help.empty() && words.empty() && !h.name.empty()) return;
     if (hints_.size() > kMaxHints) { hints_.erase(Lower(name)); return; }
-    if (whole.size() > kMaxHintBytes) whole.clear();
+    if (whole.size() > kMaxHintBytes) {
+        whole.clear();
+        game_.Log(1, "scripts", name + ": its explanation takes more than 32 KB, so the chat only shows its name");
+    }
     h = ChatHint{name, help.substr(0, 200), std::move(words), std::move(whole)};
 }
 

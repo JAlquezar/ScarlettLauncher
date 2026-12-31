@@ -130,12 +130,13 @@ public:
     static constexpr const char* kPhoneConvar = "scarlett_phone";
     static constexpr const char* kChatEvent = "scarlett:chat";
     static constexpr const char* kChatConvar = "scarlett_chat";
+    static constexpr size_t kMaxMissed = 50, kMaxLinesComing = 200;  // lines of the chat
     static constexpr size_t kChatSent = 1024;  // the server has its own limit, in letters
     static constexpr const char* kVoiceEvent = "scarlett:voice";
     static constexpr const char* kOrderEvent = "scarlett:order";  // ScriptWorld.FiveM.cs of the server
     static constexpr uint64_t kHoldMs = 15000;  // without anything new, nobody waits longer
     static constexpr size_t kMadeVehicles = 32, kMadePeds = 64, kMadeObjects = 256;
-    static constexpr size_t kMaxHints = 1024, kMaxHintBytes = 8u << 10;
+    static constexpr size_t kMaxHints = 1024, kMaxHintBytes = 32u << 10;
     static constexpr size_t kMaxPageCalls = 256, kMaxPageMessage = 8u << 20;
 
     /// Without pages everything else works the same, and the functions of the pages say that there are none.
@@ -159,7 +160,8 @@ public:
     void OnNewSession(const std::string& server) {
         std::lock_guard<std::mutex> lock(netMu_);
         inbox_.clear();
-        inboxBytes_ = 0;
+        inboxBytes_ = linesComing_ = 0;
+        missed_.clear();
         outbox_.clear();
         inbox_.push_back(In{0, Bytes(server.begin(), server.end())});
     }
@@ -346,6 +348,7 @@ private:
             std::lock_guard<std::mutex> lock(netMu_);
             in.swap(inbox_);
             flooded = std::exchange(inboxBytes_, 0) > kMaxInboxBytes;
+            linesComing_ = 0;
         }
         for (In& i : in) {
             if (i.tag == 0) {
@@ -992,6 +995,7 @@ private:
     void DefineChat();
     void OnLine(const std::string& both);
     void SayInChat(const std::string& author, const std::string& text);
+    void Missed(const std::string& author, const std::string& text);
     std::string NoChatFor(const Resource& r) const;
     void HandChat(uint32_t instance);
     void StepChat();
@@ -1089,7 +1093,9 @@ private:
     std::mutex netMu_;
     std::vector<In> inbox_;
     std::vector<Out> outbox_;
-    size_t inboxBytes_ = 0;
+    size_t inboxBytes_ = 0, linesComing_ = 0;
+    struct MissedLine { std::string author, text; std::chrono::steady_clock::time_point at; };
+    std::deque<MissedLine> missed_;  // of the chat, with netMu_
     std::atomic<bool> active_{false}, serverChat_{false}, chatByPage_{false};
     std::atomic<uint32_t> hud_{kHudAll};
     mutable std::mutex hintMu_;
@@ -1120,6 +1126,7 @@ private:
     std::map<uint32_t, PhonePart> phone_;  // of each resource
     bool phoneChanged_ = false, phoneOff_ = false, phoneOpen_ = false, phoneInside_ = true;
     uint32_t glassOf_ = 0;  // the resource whose page is in the screen of the phone
+    bool glassWalks_ = false;  // and it only has the keys of the phone
     uint32_t chatOf_ = 0;   // the one whose page draws the chat
     std::map<uint32_t, Presence> presence_;
     uint32_t presenceOf_ = 0;

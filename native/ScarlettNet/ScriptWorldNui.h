@@ -72,7 +72,8 @@ inline void World::TellLoading() {
 /// After them: what they asked for is applied once.
 inline void World::ApplyFocus() {
     if (!pages_) return;
-    const nui::Hold now = focus_.Now();
+    nui::Hold now = focus_.Now();
+    if (const Resource* const chat = chatOf_ == 0 ? nullptr : Find(chatOf_)) now.over = now.resource == chat->id;
     if (now == held_) return;
     held_ = now;
     pages_->HoldInput(now);
