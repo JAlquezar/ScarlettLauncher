@@ -524,7 +524,8 @@ int main() {
         PostMessageW(game.window, WM_KEYUP, 'W', LPARAM(0xC0000001u | 0x11 << 16));
         game.Press('R');
         game.Press('E');
-        Check(Until([&] { return Said("typed ") && Said("up e"); }, 5000) && Said("key r KeyR") && Said("re") && !Said("key w") && !Said("again w") && !Said("Escape") && game.keys == heard, "write: R is a letter, and the W with which they walked is not");
+        // Windows gives the letters after the keys went up: the last one is what has to be waited for.
+        Check(Until([&] { return Said("re") && Said("up e"); }, 5000) && Said("key r KeyR") && !Said("key w") && !Said("again w") && !Said("Escape") && game.keys == heard, "write: R is a letter, and the W with which they walked is not");
         now(R"({"write":false})");
         Check(Until([&] { return desk.KeysForGame(); }, 5000) && readKey('W') == 0, "write: when they end, what was down does not move the player by itself");
         g_keyDown['W'] = false;
