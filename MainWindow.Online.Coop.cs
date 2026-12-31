@@ -94,17 +94,21 @@ public partial class MainWindow
         BtnStartRelay.IsEnabled = !running && relayExe is not null;
         BtnStopRelay.IsEnabled = running;
         RenderServerCards();
+        _ = ShowAmericasMAsync();
     }
 
     private void OnOnlineSubTab(object sender, RoutedEventArgs e)
     {
-        if (PanelOnlineCoop is null || PanelOnlineServers is null)
+        if (PanelOnlineCoop is null || PanelOnlineServers is null || PanelOnlineAmericasM is null)
             return;
 
         bool coop = TabOnlineCoop.IsChecked == true;
+        bool americasM = TabOnlineAmericasM.IsChecked == true;
         PanelOnlineCoop.Visibility = coop ? Visibility.Visible : Visibility.Collapsed;
-        PanelOnlineServers.Visibility = coop ? Visibility.Collapsed : Visibility.Visible;
-        if (!coop) RenderServerCards();
+        PanelOnlineAmericasM.Visibility = americasM ? Visibility.Visible : Visibility.Collapsed;
+        PanelOnlineServers.Visibility = coop || americasM ? Visibility.Collapsed : Visibility.Visible;
+        if (americasM) _ = ShowAmericasMAsync();
+        else if (!coop) RenderServerCards();
     }
 
     private void OnAvatarColorChanged(object sender, SelectionChangedEventArgs e) => UpdateAvatarPreview();

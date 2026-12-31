@@ -175,6 +175,7 @@ public static class OnlineDirectory
         new ScarlettServerProvider(),
         new MenyooRelayProvider(),
         new FutureDedicatedServerProvider(),
+        new AmericasMProvider(),
     ];
 
     public static IServerProvider GetProvider(string kind) =>
