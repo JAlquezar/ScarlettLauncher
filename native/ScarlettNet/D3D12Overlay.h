@@ -230,6 +230,7 @@ public:
     }
 
     /// The pages of the resources go into the frame through here. Without them, the hooks do nothing else than let pass.
+    void SetPagesLast(bool last) { pagesLast_.store(last); }
     void SetPages(nui::PictureSource* pages) { std::lock_guard<std::mutex> lock(gpuMu_); pages_ = pages; }
     /// The names and the signs drawn inside the frame too, instead of in their window. Only for tests until it is seen in a game.
     void SetCanvas(bool on) { canvasOn_.store(on); }
@@ -418,6 +419,7 @@ private:
     std::atomic<bool> activelyCompositing_{false};
     std::atomic<ULONGLONG> lastCompositeMs_{0};
     nui::PictureSource* pages_ = nullptr;
+    std::atomic<bool> pagesLast_{false};
     nui::FrameDraw draw_;
     std::atomic<bool> canvasOn_{false};
     std::atomic<ULONGLONG> lastPagesMs_{0};
@@ -933,7 +935,14 @@ private:
         ComPtrGuard<IDXGISwapChain3> sc3Guard(rawSc3);
         framesSeen_.fetch_add(1);
         if (screen::GameScreen::The().On()) PaintScreen(rawSc3);
-        if (pages_) DrawPages(rawSc3);
+        // The pages go under what the plugin writes, except while a script has the screen dark: they stay over that, as in FiveM.
+        const bool last = pagesLast_.load();
+        if (pages_ && !last) DrawPages(rawSc3);
+        DrawCanvas(rawSc3);
+        if (pages_ && last) DrawPages(rawSc3);
+    }
+
+    void DrawCanvas(IDXGISwapChain3* rawSc3) {
         if (!canvasOn_.load()) return;
 
         if (!EnsureGpuInitialized(rawSc3)) return;

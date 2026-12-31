@@ -14,7 +14,7 @@ using mp::Bytes;
 constexpr uint8_t kTagHello = 0x21, kTagPart = 0x22, kTagLoadScreen = 0x2B;
 constexpr uint8_t kWireVersion = 1;
 constexpr size_t kPartBytes = 1000, kDigestBytes = 32;
-constexpr size_t kMaxMessageBytes = 512 << 10;
+constexpr size_t kMaxMessageBytes = (1 << 20) + (4 << 10);  // the 1 MB of an event of the server and what goes around it
 
 inline bool IsScriptTag(uint8_t tag) { return tag == kTagHello || tag == kTagPart || tag == kTagLoadScreen; }
 

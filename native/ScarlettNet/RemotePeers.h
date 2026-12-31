@@ -2,6 +2,7 @@
 // Clean-room 3D remote peer ped lifecycle manager for ScarlettNet.asi v2.25.0.
 #pragma once
 
+#include "ModelKey.h"
 #include "GameAbi.h"
 #include "GameBackend.h"
 #include "NametagOverlay.h"
@@ -3084,11 +3085,6 @@ private:
 
     static constexpr uint64_t kProtagonistJasonModel = 0xFBF1DAE41545B75DULL;
     static constexpr uint64_t kProtagonistLuciaModel = 0xCBBE9E407F67D2CCULL;
-    static constexpr uint64_t kVerifiedHumanModels[3] = {
-        0x3D4B2FC9141785F8ULL,
-        0xAC9A0A25B567AAB7ULL,
-        0x3B629271B16A085EULL,
-    };
 
     static bool IsProtagonistOrLocal(uint64_t m, uint64_t localModel64) {
         return m == 0 || m == localModel64 || m == kProtagonistJasonModel || m == kProtagonistLuciaModel;
@@ -3106,13 +3102,13 @@ private:
         }
         size_t startIdx = static_cast<size_t>(h % 3ULL);
         for (size_t i = 0; i < 3; ++i) {
-            uint64_t m = kVerifiedHumanModels[(startIdx + i) % 3];
+            uint64_t m = scarlett::abi::kPeopleOfTheStreet[(startIdx + i) % 3];
             if ((!avoidProtagonist || !IsProtagonistOrLocal(m, localModel64)) &&
                 scarlett::abi::IsModelInCdImage64(base, m)) {
                 return m;
             }
         }
-        for (uint64_t m : kVerifiedHumanModels) {
+        for (uint64_t m : scarlett::abi::kPeopleOfTheStreet) {
             if (scarlett::abi::IsModelInCdImage64(base, m)) {
                 return m;
             }

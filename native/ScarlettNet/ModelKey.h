@@ -9,6 +9,9 @@
 
 namespace scarlett::abi {
 
+/// People of the street that are in every copy of the game, for who has no body of their own.
+constexpr uint64_t kPeopleOfTheStreet[3] = {0x3D4B2FC9141785F8ULL, 0xAC9A0A25B567AAB7ULL, 0x3B629271B16A085EULL};
+
 inline uint64_t Rotl64(uint64_t x, int r) {
     return (x << r) | (x >> (64 - r));
 }

@@ -46,6 +46,7 @@ public:
     struct Hooks {
         std::function<bool(uint64_t)> changeModel;
         std::function<bool()> changing, menu, framed;  // framed: the plugin sees the frames of the game
+        std::function<void(bool)> dark;                // a script has the screen dark: the pages go over that
         std::function<bool(double*)> sticks;
         std::function<bool(abi::NativeHandle)> taken;
         std::function<void(abi::NativeHandle, SpawnKind)> made;
@@ -127,7 +128,10 @@ public:
         uint32_t filled = 0;
         return whole ? abi::ApplyPedOutfitItems(base_, ped_, keys) : abi::DressPedLiveKeys(base_, ped_, keys, step, filled);
     }
-    void Draw(std::vector<Shape>&& shapes) override { screen_.SetShapes(std::move(shapes)); }
+    void Draw(std::vector<Shape>&& shapes) override {
+        if (hooks_.dark) hooks_.dark(!shapes.empty() && shapes.back().fade);
+        screen_.SetShapes(std::move(shapes));
+    }
     std::string ScreenCard(uint32_t width, uint32_t height, const std::string& line) override {
         if (!hooks_.framed || !hooks_.framed()) return "the plugin is not inside of the frames of the game";
         screen::GameScreen& s = screen::GameScreen::The();

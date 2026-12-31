@@ -132,6 +132,7 @@ inline void World::DefineResources() {
         Resource* r = Find(a.Text());
         std::string path = a.Text();
         std::replace(path.begin(), path.end(), '\\', '/');
+        while (path.compare(0, 2, "./") == 0 || (!path.empty() && path[0] == '/')) path.erase(0, path[0] == '/' ? 1 : 2);
         const PackageFile* f = r ? r->package->Find(path) : nullptr;
         Bytes data;
         out.Array(1);

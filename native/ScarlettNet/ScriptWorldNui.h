@@ -116,6 +116,7 @@ inline World::KeyState& World::Watched(int code) {
 inline void World::StepKeys() {
     const bool ours = pages_->KeysForGame();
     disabledKeys_.clear();
+    disabledControls_.clear();
     for (auto& kv : keys_) {
         kv.second.before = kv.second.down;
         kv.second.down = pages_->KeyDown(kv.first);

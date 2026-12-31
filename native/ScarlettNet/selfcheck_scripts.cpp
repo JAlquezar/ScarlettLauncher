@@ -214,6 +214,8 @@ struct FakeLink : GameLink {
     NativeHandle EntityOf(uint32_t id) override { return id == 77 ? car : NativeHandle{}; }
     bool Simulates(uint32_t) override { return simulates; }
     bool Call(const Native& n, const Cells& cells, uint64_t ret[4]) override {
+        // Every model is in this game, unless a test says something else. The plugin asks it before each thing that it does with one.
+        if (!play && std::strcmp(n.name, "IsModelInCdimage") == 0) { ret[0] = 1; return true; }
         called = n.name;
         last = cells;
         std::memcpy(ret, answer, sizeof(answer));
@@ -521,9 +523,12 @@ static void Limits() {
     c.Join();
     Check(c.Run("jail", R"(
         local found = {}
-        for _, n in ipairs({'io', 'package', 'require', 'dofile', 'loadfile', 'ffi'}) do if _G[n] ~= nil then found[#found + 1] = n end end
+        for _, n in ipairs({'io', 'package', 'dofile', 'loadfile', 'ffi'}) do if _G[n] ~= nil then found[#found + 1] = n end end
         for _, n in ipairs({'execute', 'remove', 'rename', 'exit', 'getenv', 'tmpname', 'setlocale'}) do if os and os[n] ~= nil then found[#found + 1] = 'os.' .. n end end
-        for k in pairs(debug) do if k ~= 'traceback' then found[#found + 1] = 'debug.' .. k end end
+        for _, n in ipairs({'io', 'os', 'package', 'ffi', 'debug', '../x', 'C:/Windows/win.ini', '@other/x', '@/x'}) do if pcall(require, n) then found[#found + 1] = 'require ' .. n end end
+        for k in pairs(debug) do if k ~= 'traceback' and k ~= 'getinfo' then found[#found + 1] = 'debug.' .. k end end
+        for level = 0, 4 do for k, v in pairs(debug.getinfo(level, 'Slnutf') or {}) do if type(v) == 'function' or type(v) == 'table' then found[#found + 1] = 'getinfo.' .. k end end end
+        for k, v in pairs(debug.getinfo(print, 'Sutf')) do if type(v) == 'function' or type(v) == 'table' then found[#found + 1] = 'getinfo.' .. k end end
         print('found', #found, table.concat(found, ','))
         print('bytecode', load(string.dump and string.dump(function() end) or '\27Lua', 'x', 'b'))
         print('http', PerformHttpRequest, SaveResourceFile)
@@ -615,7 +620,8 @@ static void Natives() {
     Check(run("SetPedArmour(ped, 50) print('armour', GetPedArmour(ped))") && c.Said("armour\t50"), "natives: a number that FiveM gives without decimals");
     c.link.answer[0] = 0xE35F4C932B2E9C3Full;
     Check(run("local m = GetEntityModel(ped) RequestModel(m) print('model', m == 0xE35F4C932B2E9C3F)") && in.at[0] == 0xE35F4C932B2E9C3Full && c.Said("model\ttrue"), "natives: a model of 64 bits goes and comes back whole");
-    Check(run("print('small', pcall(RequestModel, GetHashKey('adder')))") && c.Said("small\tfalse") && c.Said("GetHashKey does not work here"), "natives: a hash of 32 bits is not a model of this game, and it says so");
+    Check(run("print('small', pcall(RequestModel, GetHashKey('adder')))") && c.Said("small\ttrue") && in.at[0] == abi::ModelFromText("adder"), "natives: the short number of a name is the model with that name");
+    Check(run("print('smaller', pcall(RequestModel, 12345), HasModelLoaded(12345), IsModelInCdimage(12345))") && c.Said("smaller\ttrue\ttrue\tfalse") && c.Said("the model '12345' is not in this game"), "natives: a number that nobody can know is not a model, and it says so");
     Check(run("RequestAnimDict('Some@Dict')") && in.at[0] == script::detail::Joaat("some@dict") && run("RequestAnimDict(GetHashKey('some@dict'))") && in.at[0] == script::detail::Joaat("some@dict"), "natives: a name and its hash are the same");
     c.link.answer[0] = script::detail::Joaat("adder");  // its highest bit is set
     Check(run("print('same', GetSelectedPedWeapon(ped) == GetHashKey('adder'), IsWeaponValid(GetHashKey('adder')))") && in.at[0] == script::detail::Joaat("adder") && c.Said("same\ttrue\ttrue"), "natives: a hash comes back as GetHashKey gives it");
@@ -1270,7 +1276,7 @@ static void Lab() {
     c.link.play = [&](const std::string& n, const Cells& in, uint64_t* ret) {
         ret[0] = 0;
         const auto number = [&](int i) { return int32_t(uint32_t(in.at[i])); };
-        if (n == "DoesEntityExist") ret[0] = 1;
+        if (n == "DoesEntityExist" || n == "IsModelInCdimage") ret[0] = 1;
         else if (n == "RequestModel") { model = in.at[0]; did.push_back("model"); }
         else if (n == "HasModelLoaded") ret[0] = --loads < 0;
         else if (n == "SetModelAsNoLongerNeeded") did.push_back("forget");
@@ -1637,7 +1643,7 @@ static void Compat() {
             print('car', car ~= 0, GiveWeaponToPed(car, 'WEAPON_X', 5))
             print('plate', GetVehicleNumberPlateText(car), SetVehicleNumberPlateText(car, 'abc 1234567'), GetVehicleNumberPlateText(car), SetVehicleNumberPlateText(car, 'a-b'))
             print('refused', CreateObject(0xBAD000000000, 1, 2, 3))
-            print('name', GetModelKey('prop_am_rub_litter_33a') == 0xB9523A38520D, not pcall(CreateObject, GetHashKey('prop'), 1, 2, 3))
+            print('name', GetModelKey('prop_am_rub_litter_33a') == 0xB9523A38520D, CreateObject(12345, 1, 2, 3) == 0)
             local who = CreatePed(4, '0x1111000011110000', 1.0, 2.0, 3.0, 180.0)
             print('armed', GiveWeaponToPed(who, 77, nil, false, true), GiveWeaponToPed(PlayerPedId(), 78, 30))
             CreateVehicle(0xE35F4C932B2E9C3F, 0, 0, 0)
@@ -1723,6 +1729,242 @@ static void Compat() {
     Check(ok && !c.link.presence.Shown(), "compat: the last one that speaks is seen, and nothing stays when they stop");
 }
 
+// ---------------------------------------------------------------- what the resources of FiveM ask of GTA V
+
+static const Shape* TextNamed(const std::vector<Shape>& all, const std::string& text) {
+    for (const Shape& s : all) if (s.kind == Shape::Text && s.text == text) return &s;
+    return nullptr;
+}
+
+static void FiveM() {
+    // Controls by their number: keyboard and pad, with the chat open, and turned off by another resource.
+    {
+        Client c(L"controls");
+        c.Join();
+        Check(c.Run("controls", R"LUA(
+            RegisterCommand('off', function() off = not off end)
+            CreateThread(function() while true do
+                if off then DisableControlAction(0, 38, true) end
+                if IsControlJustPressed(0, 38) then print('E pressed') end
+                if IsControlJustReleased(0, 38) then print('E released') end
+                if IsDisabledControlJustPressed(0, 38) then print('E anyway') end
+                if IsControlPressed(0, 24) then print('attack', GetControlNormal(0, 24), GetControlValue(0, 24)) end
+                Wait(0)
+            end end)
+            print('button', GetControlInstructionalButton(0, 38, true), IsControlEnabled(0, 38), IsControlReleased(0, 38), GetControlNormal(0, 200))
+            print('bad', pcall(IsControlPressed, 0))
+        )LUA") && c.Said("button\tt_E\ttrue\ttrue\t0.0") && c.Said("bad\tfalse"), "fivem: controls by their number");
+        c.Step(3);
+        const auto count = [&](const std::string& what) { return std::count_if(c.link.log.begin(), c.link.log.end(), [&](const std::string& l) { return l.size() >= what.size() && l.compare(l.size() - what.size(), what.size(), what) == 0; }); };
+        const auto press = [&](int key) { c.pages.down.insert(key); c.Step(4); c.pages.down.erase(key); c.Step(3); };
+        press('E');
+        Check(count("E pressed") == 1 && count("E released") == 1 && count("E anyway") == 1, "fivem: one press, one time");
+        press(kPadCode + 8);
+        Check(count("E pressed") == 2, "fivem: and with the button of the pad");
+        press(VK_LBUTTON);
+        Check(c.Said("attack\t1.0\t254"), "fivem: how much, of a button");
+        c.world.OfferCommand("/off");
+        c.Step(2);
+        press('E');
+        Check(count("E pressed") == 2 && count("E anyway") == 3 && c.link.called == "DisableControlAction" && c.link.last.at[1] == 0xE6360A8Eu, "fivem: turned off, also in the game, and still heard by who asks for it");
+        c.world.OfferCommand("/off");
+        c.Step(2);
+        c.pages.forGame = false;
+        press('E');
+        Check(count("E pressed") == 2, "fivem: what is written in the chat is not a control");
+        c.pages.forGame = true;
+        c.link.answer[0] = 0x3F000000;
+        Check(c.Run("look", "print('look', GetControlNormal(0, 1), IsControlPressed(0, 'INPUT_X'))") && c.Said("look\t0.5\ttrue"), "fivem: a stick and a name are the ones of the game");
+        c.link.answer[0] = 0;
+        // Nothing of this is there for the resources of VI-MP.
+        Check(c.Run("vimp", "print('vimp', DrawRect, DoScreenFadeOut, SetBlipColour, Sin, pcall(IsControlPressed, 0, 38))", "meta scarlett_dialect gta6\n") && c.Said("vimp\tnil\tnil\tnil\tnil\ttrue"), "fivem: not for the resources of VI-MP");
+    }
+    // The screen goes dark and comes back.
+    {
+        Client c(L"fades");
+        c.Join();
+        Check(c.Run("fades", R"LUA(
+            RegisterCommand('dark', function() DoScreenFadeOut(100) end)
+            RegisterCommand('light', function() DoScreenFadeIn(100) end)
+            RegisterCommand('how', function() print('how', IsScreenFadedOut(), IsScreenFadedIn(), IsScreenFadingOut(), IsScreenFadingIn()) end)
+        )LUA"), "fivem: a resource with the screen");
+        const auto how = [&] { c.link.log.clear(); c.world.OfferCommand("/how"); c.Step(1); for (const std::string& l : c.link.log) if (l.find("how\t") != std::string::npos) return l.substr(l.find("how\t") + 4); return std::string(); };
+        Check(how() == "false\ttrue\tfalse\tfalse", "fivem: it begins with its light");
+        c.world.OfferCommand("/dark");
+        c.Step(4);
+        const float half = c.link.shapes.empty() ? 0 : c.link.shapes.back().alpha;
+        Check(half > 0.2f && half < 0.8f && c.link.shapes.back().fade && how() == "false\tfalse\ttrue\tfalse", "fivem: it goes dark little by little");
+        c.Step(8);
+        Check(!c.link.shapes.empty() && c.link.shapes.back().alpha == 1 && c.link.shapes.back().w == 1 && how() == "true\tfalse\tfalse\tfalse", "fivem: dark");
+        c.world.OfferCommand("/light");
+        c.Step(12);
+        Check(c.link.shapes.empty() && how() == "false\ttrue\tfalse\tfalse", "fivem: and light again");
+        c.world.OfferCommand("/dark");
+        c.Step(12);
+        c.now += 61000;
+        c.Step(2);
+        Check(c.Said("the screen was dark for 60 seconds"), "fivem: nobody stays blind");
+        c.Step(40);
+        Check(c.link.shapes.empty(), "fivem: the picture came back by itself");
+        c.world.OfferCommand("/dark");
+        c.Step(12);
+        c.Stop("fades");
+        c.Step(40);
+        Check(c.link.shapes.empty(), "fivem: and when the resource that did it stops");
+    }
+    // Texts, help, notices and marks.
+    {
+        Client c(L"texts");
+        c.Join();
+        c.link.play = [](const std::string& n, const Cells& cells, uint64_t* ret) {
+            if (n != "GetScreenCoordFromWorldCoord") return false;
+            float x = 0, y = 0;
+            const uint32_t lo = uint32_t(cells.at[0]), hi = uint32_t(cells.at[0] >> 32);
+            std::memcpy(&x, &lo, 4); std::memcpy(&y, &hi, 4);
+            const float sx = 0.5f + x / 100, sy = 0.5f + y / 100;
+            std::memcpy(reinterpret_cast<void*>(cells.at[2]), &sx, 4);
+            std::memcpy(reinterpret_cast<void*>(cells.at[3]), &sy, 4);
+            ret[0] = x < 50;
+            return true;
+        };
+        Check(c.Run("texts", R"LUA(
+            AddTextEntry('HOLA', 'Hola ~g~~a~~s~, tienes ~1~')
+            RegisterKeyMapping('garage', 'x', 'keyboard', 'F6')
+            CreateThread(function() while true do
+                SetTextFont(4) SetTextScale(0.0, 0.5) SetTextColour(255, 0, 0, 128) SetTextCentre(true) SetTextOutline()
+                BeginTextCommandDisplayText('HOLA') AddTextComponentSubstringPlayerName('Ana') AddTextComponentInteger(5) EndTextCommandDisplayText(0.5, 0.25)
+                SetTextEntry('STRING') AddTextComponentString('Una~n~Dos') DrawText(0.1, 0.1)
+                SetDrawOrigin(10.0, 0.0, 0.0, 0) SetTextEntry('STRING') AddTextComponentString('Lejos') DrawText(0.0, 0.0) DrawRect(0.0, 0.0, 0.1, 0.05, 1, 2, 3, 255) ClearDrawOrigin()
+                SetDrawOrigin(60.0, 0.0, 0.0, 0) SetTextEntry('STRING') AddTextComponentString('Detras') DrawText(0.0, 0.0) ClearDrawOrigin()
+                DrawMarker(1, 5.0, 5.0, 0.0, 0, 0, 0, 0, 0, 0, 2.0, 2.0, 1.0, 0, 255, 0, 200, false, true, 2, false, nil, nil, false)
+                DrawMarker(1, 500.0, 5.0, 0.0, 0, 0, 0, 0, 0, 0, 2.0, 2.0, 1.0, 0, 255, 0, 200)
+                DrawLine(vector3(0, 0, 0), vector3(10, 0, 0), 255, 255, 255, 255)
+                Wait(0)
+            end end)
+            RegisterCommand('help', function() BeginTextCommandDisplayHelp('STRING') AddTextComponentSubstringPlayerName('Pulsa ~INPUT_CONTEXT~ o ~INPUT_' .. ('%08X'):format((GetHashKey('garage') & 0xFFFFFFFF) | 0x80000000) .. '~') EndTextCommandDisplayHelp(0, false, true, 1000) end)
+            RegisterCommand('note', function() BeginTextCommandThefeedPost('STRING') AddTextComponentSubstringPlayerName('Has cobrado') print('note', EndTextCommandThefeedPostMessagetext('CHAR', 'CHAR', false, 1, 'Banco', 'Nomina')) end)
+            RegisterCommand('sub', function() BeginTextCommandPrint('STRING') AddTextComponentSubstringPlayerName('Ve al garaje') EndTextCommandPrint(1000, true) end)
+            BeginTextCommandGetWidth('STRING') AddTextComponentString('iiii') local little = EndTextCommandGetWidth(true)
+            BeginTextCommandGetWidth('STRING') AddTextComponentString('MMMM') print('wide', little < EndTextCommandGetWidth(true), GetLabelText('HOLA'), GetLabelText('NADA'))
+        )LUA") && c.Said("wide\ttrue\tHola ~g~~a~~s~, tienes ~1~\tNULL"), "fivem: texts of the screen");
+        c.Step(2);
+        const Shape* t = TextNamed(c.link.shapes, "Hola Ana, tienes 5");
+        Check(t && t->part && t->x == 0.5f && t->y == 0.25f && t->align == 1 && t->edge == 2 && t->colour == 0xFF0000 && std::fabs(t->alpha - 0.5f) < 0.01f && t->inks.size() == 2 && t->inks[0].first == 5 && t->inks[1].first == 8 && t->inks[1].second == 0xFF0000,
+              "fivem: with its style, its parts and its colours");
+        const Shape *one = TextNamed(c.link.shapes, "Una"), *two = TextNamed(c.link.shapes, "Dos"), *there = TextNamed(c.link.shapes, "Lejos");
+        Check(one && two && one->align == 0 && one->colour == 0xFFFFFF && two->y > one->y, "fivem: the next text begins without a style, and in two lines");
+        Check(there && std::fabs(there->x - 0.6f) < 0.001f && !TextNamed(c.link.shapes, "Detras") && std::count_if(c.link.shapes.begin(), c.link.shapes.end(), [](const Shape& s) { return s.kind == Shape::Box && s.colour == 0x010203; }) == 1, "fivem: over a place of the world, and nothing when it is behind");
+        Check(std::count_if(c.link.shapes.begin(), c.link.shapes.end(), [](const Shape& s) { return s.kind == Shape::Area; }) == 3, "fivem: a mark on the ground, a line, and not the mark that is far");
+        for (const char* order : {"/help", "/note", "/sub"}) c.world.OfferCommand(order);
+        c.Step(2);
+        Check(TextNamed(c.link.shapes, "Pulsa [E] o [F6]") && TextNamed(c.link.shapes, "Banco: Nomina") && TextNamed(c.link.shapes, "Has cobrado") && TextNamed(c.link.shapes, "Ve al garaje") && c.Said("note\t1"), "fivem: help with its keys, a notice and a line below");
+        c.now += 1100;
+        c.Step(2);
+        Check(!TextNamed(c.link.shapes, "Pulsa [E] o [F6]") && !TextNamed(c.link.shapes, "Ve al garaje") && TextNamed(c.link.shapes, "Has cobrado"), "fivem: each one stays its time");
+        c.Stop("texts");
+        c.now += 6000;
+        c.Step(2);
+        Check(c.link.shapes.empty(), "fivem: nothing stays");
+    }
+    // The two of GTA Online, what does nothing, and what goes with another name.
+    {
+        Client c(L"names");
+        c.Join();
+        c.link.objects = {Seen{NativeHandle{9, 1}, 3, 0, 0, 0}};
+        c.link.play = [](const std::string& n, const Cells& cells, uint64_t* ret) {
+            if (n == "GetEntityModel") { ret[0] = cells.at[0] == 9 ? 0xE35F4C932B2E9C3Full : 0xFBF1DAE41545B75Dull; return true; }
+            if (n == "DoesAnimDictExist" || n == "HasAnimDictLoaded") return true;
+            if (n == "IsValidInterior") { ret[0] = cells.at[0] == 9; return true; }
+            if (n == "IsInteriorReady") { ret[0] = 0; return true; }
+            if (n == "IsModelInCdimage") { ret[0] = cells.at[0] != abi::ModelFromText("a_m_m_gta5") && cells.at[0] != abi::ModelFromText("car5"); return true; }
+            return false;
+        };
+        c.link.log.clear();
+        Check(c.Run("models", R"LUA(
+            local name = 'sul' .. 'tan'
+            print('known', joaat('sultan') == joaat(name), IsModelInCdimage(joaat(name)), IsModelInCdimage(`car5`), IsModelValid(joaat('a_m_m_gta5')))
+            RequestModel(`a_m_m_gta5`) RequestModel(`a_m_m_gta5`)
+            print('goes on', HasModelLoaded(`a_m_m_gta5`), GetVehicleModelNumberOfSeats(`car5`))
+            print('mine', GetEntityModel(PlayerPedId()) == `mp_m_freemode_01`, SetPlayerModel(PlayerId(), `a_m_m_gta5`))
+            CreateThread(function() print('car', CreateVehicle(`car5`, 1.0, 2.0, 3.0, 0.0, true, false)) end)
+            CreateThread(function() CreatePed(4, `a_m_m_gta5`, 1.0, 2.0, 3.0, 0.0, true, false) end)
+            print('vector', vector3(1.0, 2.0, 3.0).w, #vector3(3.0, 4.0, 0.0))
+            local glm = require 'glm'
+            local turn = glm.rad(vector3(0.0, 0.0, 90.0))
+            local q = glm.quatEulerAngleZYX(turn.z, turn.y, turn.x)
+            local ahead = glm.rayPicking(q * glm.forward(), q * glm.up(), glm.rad(50.0), 1.78, 0.1, 100.0, 0, 0)
+            print('west', math.floor(ahead.x + 0.5), math.floor(ahead.y + 0.5), math.floor(ahead.z + 0.5), pcall(require, 'client.nothing'))
+            RegisterKeyMapping('slot_1', 'Slot 1', 'keyboard', 1)
+            print('room', IsInteriorReady(0), IsInteriorReady(9))
+            SetEntityHeading(PlayerPedId(), nil)
+            print('nil', json.decode(nil), pcall(SetEntityCoords, PlayerPedId(), nil, nil, nil), pcall(SetEntityHeading, PlayerPedId()))
+            print('nobody', DoesEntityExist(nil), DoesEntityExist())
+        )LUA"), "fivem: the models of GTA V");
+        c.Step(3);
+        Check(c.Said("known\ttrue\ttrue\tfalse\tfalse") && c.Said("goes on\ttrue\t0") && std::count_if(c.link.log.begin(), c.link.log.end(), [](const std::string& l) { return l.find("the model 'a_m_m_gta5' is not in this game: a person of the street takes the place") != std::string::npos; }) == 1, "fivem: the short number of a name is the model of this game with that name, and one that is not here does not stop anybody");
+        Check(c.Said("mine\ttrue\tfalse") && c.Said("the player keeps the body") && c.Said("car\t0") && c.Said("'car5' is not in this game: it is not made"), "fivem: the player keeps the body, and a car that does not exist is not made");
+        Check(!c.link.orders.empty() && c.link.orders.back().kind == script::SpawnKind::Ped && std::count(std::begin(abi::kPeopleOfTheStreet), std::end(abi::kPeopleOfTheStreet), c.link.orders.back().model) == 1, "fivem: a person of the street stands where one of GTA V should be");
+        Check(c.Said("nil\tnil\tfalse\t"), "fivem: a nil is a zero, but not in a place, and what is not written is still told");
+        Check(c.Said("room\ttrue\tfalse"), "fivem: nobody waits for a room that is not in this game");
+        // Two that come at once: the first one calls the second as soon as its threads run. And a crowd that does not fit.
+        c.Start("aa", c.offer.Resource("aa", {"CreateThread(function() print('aa hears', exports.bb:say()) end)"}));
+        c.Start("bb", c.offer.Resource("bb", {"exports('say', function() return 'bb' end) CreateThread(function() local n = 0 for i = 1, 70 do if CreatePed(4, 0x3D4B2FC9141785F8, 1.0, 2.0, 3.0) ~= 0 then n = n + 1 end end print('made', n) end)"}));
+        Check(c.Until([&] { return c.Said("aa hears\tbb") && c.Said("made\t"); }), "fivem: what comes together starts together");
+        Check(c.Said("made\t64") && c.Said("the rest are not made"), "fivem: a crowd that does not fit leaves the script going on");
+        c.Stop("aa");
+        c.Stop("bb");
+        Check(c.Said("vector\tnil\t5.0") && c.Said("west\t-1\t0\t0\tfalse\t") && c.Said("module 'client.nothing' was not found") && c.Said("nobody\tfalse\tfalse"), "fivem: vectors, the sums of glm, require, and nobody");
+        Check(c.Run("names", R"LUA(
+            print('him', SetPlayerModel(PlayerId(), GetHashKey('mp_m_freemode_01')), GetPlayerModelChangeState())
+            print('her', SetPlayerModel(PlayerId(), `mp_f_freemode_01`), GetPlayerModelChangeState())
+            print('idle', TaskPlayAnim(PlayerPedId(), 'a', 'b'), GetVehicleFuelLevel(1), GetPedPropIndex(1, 0), HasScaleformMovieLoaded(RequestScaleformMovie('x')), GetDisplayNameFromVehicleModel(1), #GetAllVehicleModels(), DoorSystemFindExistingDoor(1, 2, 3, 4))
+            TaskPlayAnim(1) TaskPlayAnim(2)
+            print('none', NobodyHasThis, rawget(_G, 'NobodyHasThis'))
+            print('anim', HasAnimDictLoaded('amb@x'), HasAnimSetLoaded('move'))
+            print('sums', math.floor(Sin(90) + 0.5), math.floor(Cos(0) + 0.5), GetClosestObjectOfType(0.0, 0.0, 0.0, 5.0, 0xE35F4C932B2E9C3F, false) ~= 0, GetClosestObjectOfType(0.0, 0.0, 0.0, 5.0, GetHashKey('x'), false), IsNetworkLoadingScene(), UpdateOnscreenKeyboard())
+        )LUA"), "fivem: a resource with the names of GTA V");
+        Check(c.Said("him\ttrue\t0") && c.Said("her\ttrue\t1") && c.link.wantModel == 0xCBBE9E407F67D2CCull, "fivem: the two people of GTA Online are the two of this game, and nobody changes into who they are");
+        Check(c.Said("idle\tnil\t100.0\t-1\ttrue\tCARNOTFOUND\t0\tfalse\t0") && std::count_if(c.link.log.begin(), c.link.log.end(), [](const std::string& l) { return l.find("TaskPlayAnim does nothing here") != std::string::npos; }) == 1, "fivem: what does nothing answers something, and says so once");
+        Check(c.Said("none\tnil\tnil") && c.Said("anim\ttrue\ttrue") && c.Said("sums\t1\t1\ttrue\t0\tfalse\t2"), "fivem: the rest");
+    }
+    // The same bytes are in CompatFunctionsTests.cs of the server.
+    {
+        Client c(L"orders");
+        c.Join();
+        c.Player(4, "ana", "Ana");
+        std::vector<std::string> did;
+        c.link.play = [&](const std::string& n, const Cells& cells, uint64_t* ret) { did.push_back(n + " " + std::to_string(cells.at[0])); if (n == "GetPedAmmoTypeFromWeapon") ret[0] = 9; return true; };
+        c.Run("listens", "RegisterNetEvent('scarlett:order', function() print('leaked') end)");
+        did.clear();
+        c.Event("scarlett:order", Raw("99af536574456e74697479436f6f726473920003cb3ff8000000000000cb4000000000000000cb4008000000000000c2c2c2c3"));
+        c.Event("scarlett:order", Raw("94b65461736b57617270506564496e746f56656869636c6592000392014dff"));
+        c.Step(2);
+        Check(did == std::vector<std::string>({"SetEntityCoords 1", "TaskWarpPedIntoVehicle 1"}) && c.link.last.at[2] == 3 && !c.Said("leaked"), "fivem: an order of the server on this player");
+        did.clear();
+        c.Event("scarlett:order", mp::Writer().Array(4).Text("SetPedAmmo").Array(2).Int(0).Int(4).Text("WEAPON_X").Int(30).Take());
+        c.Event("scarlett:order", mp::Writer().Array(3).Text("SetEntityHeading").Array(2).Int(1).Int(99).Int(3).Take());
+        c.Event("scarlett:order", mp::Writer().Array(2).Text("DeleteEntity").Array(2).Int(0).Int(3).Take());
+        c.Event("scarlett:order", mp::Writer().Array(2).Text("SetEntityCoords").Array(2).Int(0).Int(3).Take());
+        c.Step(2);
+        Check(did == std::vector<std::string>({"GetPedAmmoTypeFromWeapon 2", "SetPedAmmoByType 2"}) && c.Said("the server asked for SetEntityCoords: argument"), "fivem: on another, on nobody, one that is not in the list, and one that is wrong");
+    }
+    // The table of what does nothing: every name once, and none of what is offered.
+    {
+        FakeLink link;
+        World world(link, g_engine);
+        std::set<std::string> offered, idle;
+        for (const std::string& n : world.FunctionNames()) offered.insert(n);
+        size_t words = 0;
+        for (const Idle& i : kIdle) { const std::string names = i.names; words += size_t(std::count(names.begin(), names.end(), ' ')) + 1; }
+        std::string both;
+        for (const std::string& n : world.IdleNames()) { idle.insert(n); if (offered.count(n) != 0) both += n + " "; }
+        std::string over;
+        for (const std::string& n : world.FiveMNames()) for (const Native& x : kNatives) if (n == x.name) over += n + " ";
+        std::printf("     instead of the ones of the game, for FiveM: %s\n", over.c_str());
+        Check(both.empty() && idle.size() == words, "fivem: the table of what does nothing has " + std::to_string(words) + " names, each one once. Also offered: " + both);
+    }
+}
+
 /// tools/compat of ScarlettServer crosses this list with what the resources of others call. After adding a function run selfcheck.ps1
 /// with SCARLETT_WRITE_LISTS=1.
 static void Lists() {
@@ -1752,6 +1994,19 @@ static void Lists() {
         CloseHandle(f);
     }
     had.erase(std::remove(had.begin(), had.end(), '\r'), had.end());
+    std::string idle;
+    for (const std::string& n : c.world.IdleNames()) idle += n + "\n";
+    const std::wstring second = std::wstring(folder) + L"\\functions-idle-client.txt";
+    if (GetEnvironmentVariableW(L"SCARLETT_WRITE_LISTS", write, 4) != 0)
+        if (HANDLE f = CreateFileW(second.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, 0, nullptr); f != INVALID_HANDLE_VALUE) { DWORD n = 0; WriteFile(f, idle.data(), DWORD(idle.size()), &n, nullptr); CloseHandle(f); }
+    std::string idleHad;
+    if (HANDLE f = CreateFileW(second.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr); f != INVALID_HANDLE_VALUE) {
+        char part[8192];
+        for (DWORD n = 0; ReadFile(f, part, sizeof(part), &n, nullptr) && n > 0;) idleHad.append(part, n);
+        CloseHandle(f);
+    }
+    idleHad.erase(std::remove(idleHad.begin(), idleHad.end(), '\r'), idleHad.end());
+    Check(!idle.empty() && idleHad == idle, "lists: docs/compat/functions-idle-client.txt is what answers and does nothing");
     Check(names.size() > 2200 && had == text, "lists: docs/compat/functions-client.txt is what this client offers (" + std::to_string(names.size()) + ")");
 }
 
@@ -1810,6 +2065,17 @@ static void Painting() {
     for (int y = 48; y < 80; ++y) for (int x = 0; x < 320; ++x) if ((at(x, y) >> 16 & 0xFF) > 100) { ++red; left = (std::min)(left, x); right = (std::max)(right, x); }
     Check(at(15, 15) == 0xFF102030 && at(5, 15) == 0 && at(111, 15) == 0 && (at(15, 105) >> 24) == 128 && at(108, 118) == 0 && at(108, 101) != 0, "painting: a box, and one with its end cut");
     Check(red > 60 && std::abs((left + right) / 2 - 160) <= 3, "painting: a text in the middle of where it says");
+    Shape area;
+    area.kind = Shape::Area; area.part = true; area.colour = 0x00FF00;
+    area.points = Around({{0.5f, 0.5f}, {1.0f, 0.5f}, {0.75f, 0.6f}, {0.5f, 1.0f}, {1.0f, 1.0f}, {0.75f, 0.75f}});
+    text.part = true; text.x = 0.5f; text.y = 0; text.h = 0.2f; text.align = 0; text.edge = 2; text.text = "MMMM"; text.colour = 0xFFFFFF; text.inks = {{2, 0x0000FF}};
+    std::fill(px.begin(), px.end(), 0u);
+    p.Paint(px.data(), 320, 180, {area, text});
+    int white = 0, blue = 0, black = 0;
+    for (int y = 0; y < 60; ++y) for (int x = 0; x < 320; ++x) { const uint32_t v = at(x, y); if (v == 0xFFFFFFFF) white = (std::max)(white, x); if (v == 0xFF0000FF) blue = blue == 0 ? x : (std::min)(blue, x); black += v == 0xFF000000; }
+    Check(area.points.size() == 8 && at(240, 135) == 0xFF00FF00 && at(150, 135) == 0 && at(240, 80) == 0, "painting: an area, by its corners");
+    Check(white > 160 && blue > white - 4 && black > 20, "painting: a text with two colours and a line around it");
+    text.part = false; text.y = 300; text.x = 960; text.inks.clear(); text.edge = 0;
     Shape out = text; out.x = -5000; out.y = -40;
     p.Paint(px.data(), 320, 180, {out, box});
     for (int i = 1; i < 60; ++i) { text.h = float(6 + i * 3); p.Paint(px.data(), 320, 180, {text}); }
@@ -1852,7 +2118,7 @@ int main(int count, char** given) {
     const std::set<std::string> only(given + (count > 0 ? 1 : 0), given + count);
     struct Part { const char* name; void (*check)(); bool engine; };
     const Part parts[] = {{"packages", Packages, true}, {"talk", Talk, true}, {"limits", Limits, true}, {"natives", Natives, true}, {"dialects", Dialects, true}, {"hud", Hud, true}, {"base", Base, true}, {"demo", Demo, true},
-        {"bazaar", Bazaar, true}, {"applications", Applications, true}, {"lab", Lab, true}, {"gamephone", GamePhone, true}, {"pages", Pages, true}, {"keys", Keys, true}, {"compat", Compat, true}, {"lists", Lists, true},
+        {"bazaar", Bazaar, true}, {"applications", Applications, true}, {"lab", Lab, true}, {"gamephone", GamePhone, true}, {"pages", Pages, true}, {"keys", Keys, true}, {"compat", Compat, true}, {"fivem", FiveM, true}, {"lists", Lists, true},
         {"models", ModelNames, false}, {"making", Making, false}, {"painting", Painting, false}, {"discord", DiscordCheck, false}};
     for (const std::string& name : only) Check(std::any_of(std::begin(parts), std::end(parts), [&](const Part& p) { return name == p.name; }), "there is a part called " + name);
     wchar_t exe[MAX_PATH]{}, temp[MAX_PATH]{};

@@ -5,8 +5,10 @@
 
 #include "DiscordLink.h"
 #include "PhoneTypes.h"
+#include "ScriptControls.gen.h"
 #include "ScriptDraw.h"
 #include "ScriptEngine.h"
+#include "ScriptIdle.h"
 #include "ScriptKeys.h"
 #include "ScriptNatives.h"
 #include "ScriptPackage.h"
@@ -118,7 +120,9 @@ public:
     static constexpr const char* kPhoneConvar = "scarlett_phone";
     static constexpr const char* kChatEvent = "scarlett:chat";
     static constexpr const char* kVoiceEvent = "scarlett:voice";
-    static constexpr size_t kMadeVehicles = 32, kMadePeds = 32, kMadeObjects = 256;
+    static constexpr const char* kOrderEvent = "scarlett:order";  // ScriptWorld.FiveM.cs of the server
+    static constexpr uint64_t kHoldMs = 15000;  // without anything new, nobody waits longer
+    static constexpr size_t kMadeVehicles = 32, kMadePeds = 64, kMadeObjects = 256;
     static constexpr size_t kMaxHints = 1024;
     static constexpr size_t kMaxPageCalls = 256, kMaxPageMessage = 8u << 20;
 
@@ -193,6 +197,7 @@ public:
     void StopAll() {
         store_.Cancel();
         waiting_.clear();
+        begun_.clear();
         while (!resources_.empty()) Remove(*resources_.back(), "stopped");
         LeavePhone();
         if (std::exchange(phoneChanged_, false)) game_.PhoneWants({});  // there may not be another step
@@ -211,6 +216,13 @@ public:
         linesTold_.clear();
         linesChanged_ = false;
         submixes_.clear();
+        fivem_.clear();
+        labels_.clear();
+        feed_.clear();
+        help_ = print_ = {};
+        fade_ = {};
+        modelNames_.clear();
+        modelShorts_.clear();
         game_.VoiceTones({});
         game_.VoiceGate(true);
         ShowDrawing();
@@ -227,7 +239,9 @@ public:
     }
 
     /// Every name that the scripts may call, besides what the engine itself has.
-    std::vector<std::string> FunctionNames() const { std::vector<std::string> out; for (const auto& f : functionIds_) out.push_back(f.first); return out; }
+    std::vector<std::string> FunctionNames() const { std::vector<std::string> out; for (const auto* m : {&functionIds_, &fivemIds_}) for (const auto& f : *m) out.push_back(f.first); return out; }
+    std::vector<std::string> FiveMNames() const { std::vector<std::string> out; for (const auto& f : fivemIds_) out.push_back(f.first); return out; }
+    std::vector<std::string> IdleNames() const { std::vector<std::string> out; for (const auto& f : idleIds_) out.push_back(f.first); return out; }
     std::vector<std::string> RunningNames() const { std::vector<std::string> out; for (const auto& r : resources_) out.push_back(r->id); return out; }
     size_t RunningCount() const { return resources_.size(); }
     bool IsRunning(const std::string& id) { return Named(id) != nullptr; }
@@ -249,6 +263,8 @@ private:
         uint64_t logSecond = 0;
         int logLines = 0;
         bool page = false, warnedFocus = false, warnedDui = false;
+        std::set<std::string> idle;  // of the functions that do nothing here, the ones that its log already has
+        bool longModels = false;     // its scripts know the models of this game, of 64 bits
     };
     struct KeyState { bool down = false, before = false, ours = true; };
     /// What a resource has in the phone of the game.
@@ -259,6 +275,7 @@ private:
     };
     struct Mapping { std::string command, description; uint32_t instance = 0; int fallback = 0, code = 0; bool down = false; };
     struct RawKey { int code = 0; bool down = false; };
+    struct Model { uint64_t key = 0; bool here = false; };
     struct Waiting { uint32_t ticket; std::string id; bool ready = false; PackageStore::Ready result; };
     struct Player { std::string id, name; };
     struct Made { uint64_t ticket = 0; uint32_t instance = 0; SpawnKind kind = SpawnKind::Vehicle; enum State : uint8_t { Asked, There } state = Asked; abi::NativeHandle entity{}; };
@@ -273,6 +290,15 @@ private:
         std::map<int64_t, VoiceTone> tones;
     };
     struct Call { uint32_t caller, target; };
+
+    // ScriptWorldFiveM.h: what a resource is writing, and what all of them have on the screen.
+    struct Pressed { bool now = false, before = false; };
+    struct Pen { float size = 1, left = 0, right = 1, alpha = 1; uint32_t colour = 0xFFFFFF; int align = 0; uint8_t edge = 0; };
+    struct Writing { std::string entry; std::vector<std::string> parts; };
+    struct FiveMPart { Pen pen; Writing writing; bool origin = false; mp::Vec at; };
+    struct Line { std::string text; std::vector<std::pair<uint32_t, uint32_t>> inks; };
+    struct Notice { uint32_t owner = 0; std::string title, text; uint64_t until = 0; int64_t number = 0; };
+    struct Fade { double from = 0, to = 0; uint64_t at = 0; uint32_t ms = 0, owner = 0; };
     struct In { uint8_t tag = 0; Bytes payload; };
     struct Command { std::string name; uint32_t instance; };
     using Function = std::function<void(Resource&, mp::Reader&, mp::Writer&)>;
@@ -353,7 +379,9 @@ private:
                 if (Resource* r = Named(m.name)) Remove(*r, "stopped");
                 if (pages_) pages_->EndLoading(m.name, false);
                 break;
-            case MessageKind::Event: if (mp::IsList(m.data)) Deliver(m.name, m.data, kNetSource, true); break;
+            case MessageKind::Event:
+                if (m.name == kOrderEvent) { if (mp::IsList(m.data)) Obey(m.data); break; }
+                if (mp::IsList(m.data)) Deliver(m.name, m.data, kNetSource, true); break;
             case MessageKind::BagSet: if (mp::IsOneValue(m.data)) BagStore(m.name, m.key, m.data, true); break;
             case MessageKind::BagDrop: bags_.erase(m.name); break;
             case MessageKind::Convar:
@@ -388,7 +416,11 @@ private:
 
     // ---------------------------------------------------------------- resources
 
+    /// The ones that come together start together: their threads wait until the last one is there, since each one may call the others.
+    bool Held(const Resource& r) const { return !waiting_.empty() && r.instance > heldFrom_ && now_ - heldSince_ < kHoldMs; }
+
     void Want(const std::string& id, const Bytes& digest) {
+        if (waiting_.empty()) { heldFrom_ = lastInstance_; heldSince_ = now_; }
         waiting_.erase(std::remove_if(waiting_.begin(), waiting_.end(), [&](const Waiting& w) { return w.id == id; }), waiting_.end());
         if (Resource* r = Named(id)) Remove(*r, "stopped");
         if (resources_.size() + waiting_.size() >= kMaxResources) { Report(id, 1, "this client runs up to " + std::to_string(kMaxResources) + " resources"); return; }
@@ -404,10 +436,14 @@ private:
         while (!waiting_.empty() && waiting_.front().ready) {
             const Waiting w = std::move(waiting_.front());
             waiting_.pop_front();
+            heldSince_ = now_;
             if (w.result.error.empty()) { Start(w); return; }
             game_.Log(2, "script:" + w.id, "not started: " + w.result.error);
             Report(w.id, 1, w.result.error);
         }
+        if (!waiting_.empty() && now_ - heldSince_ < kHoldMs) return;
+        // This one goes with the first turn of the threads, when all of them are there. As in FiveM, onResourceStart does not wait.
+        for (const std::string& id : std::exchange(begun_, {})) if (Named(id) != nullptr) Emit("onClientResourceStart", OneText(id));
     }
 
     void Start(const Waiting& w) {
@@ -433,12 +469,13 @@ private:
                 LoadInto(mine, "@exports", Bytes(code.begin(), code.end()), problem);
             }
         Emit("onResourceStart", OneText(w.id));
-        Emit("onClientResourceStart", OneText(w.id));
+        begun_.push_back(w.id);
         Say(mine, problem.empty() ? 0 : 1, problem.empty() ? "started" : "started with errors");
         Report(w.id, problem.empty() ? 0 : 2, problem);
     }
 
     void LoadInto(Resource& r, const std::string& name, const Bytes& code, std::string& problem) {
+        if (r.dialect == Dialect::FiveM) LearnModels(r, std::string(code.begin(), code.end()));
         // Editors on Windows add a mark that Lua does not know.
         const bool mark = code.size() >= 3 && code[0] == 0xEF && code[1] == 0xBB && code[2] == 0xBF;
         std::string why;
@@ -515,7 +552,7 @@ private:
             for (size_t k = 0; k < count; ++k) {
                 const size_t i = (first_ + k) % count;
                 Resource& r = *resources_[i];
-                if (r.next > now_ || used[i] >= kResourceUs) continue;
+                if (r.next > now_ || used[i] >= kResourceUs || Held(r)) continue;
                 const uint64_t from = Micros();
                 if (from - start >= kFrameUs) return;
                 r.next = r.vm->Tick(now_, uint32_t((std::min)(kResourceUs - used[i], kFrameUs - (from - start))));
@@ -612,12 +649,16 @@ private:
             }
             case SCARLETT_HOST_FIND: {
                 const std::string name = a.Text();
-                auto it = functionIds_.find(name);
+                int64_t id = -1;
+                const auto look = [&](const std::map<std::string, int64_t>& in, const std::string& what) { if (id < 0) if (const auto it = in.find(what); it != in.end()) id = it->second; };
+                if (r.dialect == Dialect::FiveM) look(fivemIds_, name);
+                look(functionIds_, name);
                 // FiveM calls N_0x... to one that nobody has given a name yet.
-                if (it == functionIds_.end() && name.compare(0, 4, "N_0x") == 0)
-                    if (const auto native = nativeByHash_.find(std::strtoull(name.c_str() + 4, nullptr, 16)); native != nativeByHash_.end()) it = functionIds_.find(kNatives[native->second].name);
+                if (id < 0 && name.compare(0, 4, "N_0x") == 0)
+                    if (const auto native = nativeByHash_.find(std::strtoull(name.c_str() + 4, nullptr, 16)); native != nativeByHash_.end()) look(functionIds_, kNatives[native->second].name);
+                if (r.dialect == Dialect::FiveM) look(idleIds_, name);
                 out.Array(1);
-                if (it == functionIds_.end()) out.Nil(); else out.Int(it->second);
+                if (id < 0) out.Nil(); else out.Int(id);
                 break;
             }
             case SCARLETT_HOST_INVOKE: {
@@ -888,6 +929,7 @@ private:
     }
 
     void Define(const std::string& name, Function f) { functionIds_[name] = int64_t(functions_.size()); functions_.push_back(std::move(f)); }
+    void DefineFiveM(const std::string& name, Function f) { fivemIds_[name] = int64_t(functions_.size()); functions_.push_back(std::move(f)); }
     void DefineAll();
     void DefinePlayers();
     void DefineResources();
@@ -910,7 +952,37 @@ private:
     // ---------------------------------------------------------------- the rest of FiveM and VI-MP: ScriptWorldCompat.h, ScriptWorldVoice.h
 
     static uint64_t ModelAt(mp::Reader& a);
+    // ScriptWorldModels.h
+    void LearnModels(Resource& r, const std::string& code);
+    void LearnModel(const std::string& name);
+    bool ModelIsHere(uint64_t key);
+    Model ModelMeant(const detail::Given& g);
+    void TellModel(Resource& r, const detail::Given& g, const char* what);
+    int64_t ModelFor(const Resource& r, uint64_t key) const;
     void DefineCompat();
+    void DefineFiveMGame();
+    void DefineControls();
+    void DefineTexts();
+    void DefineFades();
+    void DefineShapes();
+    Pressed ControlNow(const Control& c);
+    std::string KeyOfControl(uint32_t hash) const;
+    const std::string* LabelOf(const std::string& name) const;
+    std::string Compose(const Writing& w) const;
+    std::vector<Line> LinesOf(const std::string& text, uint32_t colour, float size, float most) const;
+    float WriteLines(const std::vector<Line>& lines, float x, float down, const Pen& pen, float px);
+    void ShowNotices();
+    double FadeNow() const;
+    void FadeTo(double to, int64_t ms, uint32_t owner);
+    void ShowFade();
+    Bytes Ask(Resource& r, const char* name, const Bytes& args);
+    bool OnView(Resource& r, const mp::Vec& at, float& x, float& y);
+    bool IsNear(Resource& r, const mp::Vec& at, double metres);
+    void FillAround(Resource& r, const std::vector<mp::Vec>& points, uint32_t colour, float alpha);
+    void AddShape(Shape&& s);
+    void DefineIdle();
+    void Obey(const Bytes& order);
+    void ForgetFiveM(uint32_t instance);
     void DefineAround();
     void DefineMade();
     void DefineLooks();
@@ -932,6 +1004,9 @@ private:
     static constexpr size_t kMaxHandles = 16384;
     static constexpr uint64_t kMaxReadBytes = 2u << 20;  // LoadResourceFile runs in the thread of the game
     static constexpr int kLogLines = 40;
+    static constexpr float kDesignWidth = 1920.0f, kLetter = 55.0f, kLineGap = 1.3f;  // of FiveM: how big the letters of "1.0" are
+    static constexpr double kMarkMetres = 60.0;
+    static constexpr uint64_t kDarkestMs = 60000;
 
 public:
     MachineLimits limits;
@@ -959,6 +1034,17 @@ private:
     std::vector<Made> made_;
     uint64_t dressAt_ = 0;
     std::vector<Shape> drawing_;
+    std::map<uint32_t, FiveMPart> fivem_;
+    std::map<uint32_t, std::pair<uint32_t, std::string>> labels_;  // by the hash of the name: of whom, and the text
+    std::set<int> disabledControls_;
+    Notice help_, print_;
+    std::deque<Notice> feed_;
+    int64_t lastNotice_ = 0;
+    bool helpHidden_ = false;
+    Fade fade_;
+    Resource server_side_;  // who gives the orders of the server: it has no machine
+    mp::Vec eye_;
+    uint64_t eyeAt_ = 0;
     bool drew_ = false;
     uint32_t screenOf_ = 0;  // the resource that has the screen of ScreenCard
     std::map<uint32_t, PhonePart> phone_;  // of each resource
@@ -980,6 +1066,9 @@ private:
     int chatLines_ = 0;
     size_t first_ = 0;
     std::deque<Waiting> waiting_;
+    std::vector<std::string> begun_;
+    uint32_t heldFrom_ = 0;
+    uint64_t heldSince_ = 0;
     std::vector<std::unique_ptr<Resource>> resources_;
     std::map<uint32_t, Player> players_;
     std::map<std::string, std::map<std::string, Bytes>> bags_;
@@ -1006,12 +1095,16 @@ private:
     std::set<int> disabledKeys_;
     std::array<bool, std::size(kNatives)> nativeOff_{}, nativeTold_{};
     std::unordered_map<uint64_t, size_t> nativeByHash_;
-    std::map<std::string, int64_t> functionIds_;
+    std::map<std::string, int64_t> functionIds_, fivemIds_, idleIds_;
+    std::unordered_map<uint32_t, std::string> modelNames_;  // by the short number of FiveM, and the other way round
+    std::unordered_map<uint64_t, uint32_t> modelShorts_;
+    std::set<uint64_t> modelsHere_;
     std::vector<Function> functions_;
 };
 
 }  // namespace scarlett::script
 
+#include "ScriptWorldModels.h"
 #include "ScriptWorldNatives.h"
 #include "ScriptWorldApi.h"
 #include "ScriptWorldNui.h"
@@ -1019,3 +1112,4 @@ private:
 #include "ScriptWorldCompat.h"
 #include "ScriptWorldVoice.h"
 #include "ScriptWorldPhone.h"
+#include "ScriptWorldFiveM.h"

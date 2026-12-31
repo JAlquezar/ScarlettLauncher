@@ -5,6 +5,7 @@
 
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
 #include <cstring>
 #include <stdexcept>
 #include <string>
@@ -111,7 +112,15 @@ public:
             case 0xD9: case 0xC4: n = Big(1); break;
             case 0xDA: case 0xC5: n = Big(2); break;
             case 0xDB: case 0xC6: n = Big(4); break;
-            default: throw Error("expected a text");
+            default: {
+                // A number is good as a text, as in FiveM: a key is '1' or 1.
+                if (b != 0xCA && b != 0xCB && !(b <= 0x7F || b >= 0xE0 || (b >= 0xCC && b <= 0xD3))) throw Error("expected a text");
+                --at_;
+                if (b != 0xCA && b != 0xCB) return std::to_string(Int());
+                char text[40];
+                std::snprintf(text, sizeof(text), "%.14g", Number());
+                return std::strpbrk(text, ".einf") != nullptr ? text : std::string(text) + ".0";
+            }
         }
         const uint8_t* p = Take(n);
         return std::string(reinterpret_cast<const char*>(p), size_t(n));

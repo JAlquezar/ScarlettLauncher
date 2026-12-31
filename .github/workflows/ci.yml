@@ -21,6 +21,9 @@ jobs:
       - name: Table of game functions (the header matches natives.txt)
         run: python tools/natives/natives.py --check
 
+      - name: Table of controls (the header matches controls.txt)
+        run: python tools/natives/controls.py --check
+
       - name: Setup .NET 8
         uses: actions/setup-dotnet@v4
         with:

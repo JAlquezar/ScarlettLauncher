@@ -29,14 +29,29 @@ inline void World::CallNative(size_t i, Resource& r, mp::Reader& a, mp::Writer& 
     }
     Cells cells;
     uint64_t ret[4]{};
-    const bool there = PackCells(n, a, [this](int64_t number, uint64_t half[2]) {
+    bool elsewhere = false;
+    const bool there = PackCellsWith(n, a, [this](int64_t number, uint64_t half[2]) {
         const abi::NativeHandle h = number == kOwnPed ? game_.LocalPed() : EntityAt(number);
         half[0] = h.lo;
         half[1] = h.hi;
         return h.IsValid();
+    }, [&](const detail::Given& g, bool none) {
+        if (r.dialect != Dialect::FiveM) return ModelNumber(g, none);
+        const Model m = ModelMeant(g);
+        if (m.here || (none && g.type != detail::Given::Text && g.AsInt() == 0)) return m.key;
+        elsewhere = true;
+        if (std::strcmp(n.name, "RequestModel") == 0) TellModel(r, g, "a person of the street takes the place of a person, and anything else is not made");
+        return m.key;
     }, cells, r.dialect);
+    if (elsewhere) {
+        // The scripts wait in a loop until it has loaded: they go on, and whoever makes something with it finds out.
+        if (std::strcmp(n.name, "HasModelLoaded") == 0) { out.Array(1).Bool(true); return; }
+        UnpackResult(n, ret, cells, [this](uint64_t lo, uint64_t hi) { return HandleOf(abi::NativeHandle{lo, hi}); }, out, r.dialect);
+        return;
+    }
     // An entity that is gone gives zero, false or nothing, as in FiveM. The game never sees it.
     if (there && !game_.Call(n, cells, ret)) throw mp::Error(std::string(n.name) + " is not available in this game");
+    if (n.result == 'm' && there) { out.Array(1).Int(ModelFor(r, ret[0])); return; }
     UnpackResult(n, ret, cells, [this](uint64_t lo, uint64_t hi) { return HandleOf(abi::NativeHandle{lo, hi}); }, out, r.dialect);
 }
 

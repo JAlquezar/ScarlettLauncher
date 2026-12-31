@@ -1632,6 +1632,7 @@ scarlett::script::ScriptGame::Hooks ScriptHooks() {
     h.changing = [] { return g_pendingMorph.phase != PlayerMorphPhase::None; };
     h.menu = [] { return g_scriptMenuOpen; };
     h.framed = [] { return g_d3d12Overlay.IsInstalled(); };
+    h.dark = [](bool on) { g_d3d12Overlay.SetPagesLast(on); };
     h.sticks = [](double* axes) {
         ScarlettXInputState st{};
         if (!PollFirstXInput(st)) return false;

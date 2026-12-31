@@ -41,6 +41,16 @@ struct Native {
 /// The server decides it for each resource and writes it in its package.
 enum class Dialect : uint8_t { FiveM, Gta6 };
 
+/// The two people of GTA Online, with whom every resource of FiveM begins, are the two of this game: by the hash of 32 bits, with sign or
+/// without it, and by the name. Any other number stays as it is.
+inline uint64_t PlayerModelOf(uint64_t m) {
+    constexpr uint64_t kJason = 0xFBF1DAE41545B75Dull, kLucia = 0xCBBE9E407F67D2CCull;  // the ones of AmbientSync.h
+    static const uint64_t him = abi::ModelFromText("mp_m_freemode_01"), her = abi::ModelFromText("mp_f_freemode_01");
+    if (m == him || m == 0x705E61F2ull || m == 0xFFFFFFFF705E61F2ull) return kJason;
+    if (m == her || m == 0x9C9EFFD8ull || m == 0xFFFFFFFF9C9EFFD8ull) return kLucia;
+    return m;
+}
+
 namespace detail {
 
 inline uint32_t Joaat(const std::string& s) {
@@ -124,17 +134,30 @@ struct Cells {
     }
 };
 
+/// A hash of 32 bits, with sign or without it: it says nothing to this game.
+inline bool IsShort(uint64_t m) { return m <= UINT32_MAX || m >= UINT64_MAX - UINT32_MAX; }
+
+inline uint64_t ModelNumber(const detail::Given& g, bool none) {
+    const uint64_t m = PlayerModelOf(g.type == detail::Given::Text ? abi::ModelFromText(g.s) : uint64_t(g.AsInt()));
+    if (IsShort(m) && !(m == 0 && none)) throw mp::Error(kNotAModel);
+    return m;
+}
+
 /// Puts the arguments in their cells. False when one of the entities does not exist: the game is not called.
-/// `entity` turns the number that the script has into the two halves of the handle. `out` cannot be moved afterwards.
-template <class EntityOf>
-bool PackCells(const Native& n, mp::Reader& a, EntityOf&& entity, Cells& out, Dialect dialect = Dialect::FiveM) {
+/// `entity` turns the number that the script has into the two halves of the handle, and `model` what it says of a model into its number
+/// (the second thing is whether it may say none). `out` cannot be moved afterwards.
+template <class EntityOf, class ModelOf>
+bool PackCellsWith(const Native& n, mp::Reader& a, EntityOf&& entity, ModelOf&& model, Cells& out, Dialect dialect) {
     const bool raw = dialect == Dialect::Gta6;
     const std::vector<detail::Given> given = detail::Flatten(a);
     size_t at = 0;
-    bool there = true;
+    bool there = true, place = false;
     const auto take = [&](const std::string& fallback, bool number) -> detail::Given {
         if (at < given.size() && given[at].type != detail::Given::Nil) return given[at++];
+        const bool nil = at < given.size();
         ++at;
+        // A nil that somebody gives is a zero in FiveM. In a place it would send things to the middle of the map, so there it is an error.
+        if (fallback.empty() && nil && !raw && !place) { detail::Given zero; zero.type = number ? detail::Given::Num : detail::Given::Int; return zero; }
         if (fallback.empty()) throw mp::Error("argument " + std::to_string(at) + " is missing");
         detail::Given g;
         g.type = number ? detail::Given::Num : detail::Given::Int;
@@ -153,6 +176,7 @@ bool PackCells(const Native& n, mp::Reader& a, EntityOf&& entity, Cells& out, Di
         if (raw && letter == '_') continue;
         const char kind = !raw ? letter : letter == 'r' ? 'v' : letter == 'd' || letter == 's' ? 'f' : letter;
         const std::string value = rest.empty() ? "" : rest.substr(1);
+        place = kind == 'v' || kind == 'r';
         const bool number = kind == 'f' || kind == 'd' || kind == 'v' || kind == 'r';
         const auto next = [&] {
             if (!fixed) return take(value, number);
@@ -166,6 +190,8 @@ bool PackCells(const Native& n, mp::Reader& a, EntityOf&& entity, Cells& out, Di
             case 'e':
             case 'E': {
                 uint64_t half[2]{};
+                // Scripts ask about what they do not have yet: nil is nobody, as in FiveM.
+                if (!raw && !fixed && value.empty() && (at >= given.size() || given[at].type == detail::Given::Nil)) { ++at; there = false; if (kind == 'E') out.Point(0); else { out.Add(0); out.Add(0); } break; }
                 const detail::Given g = next();
                 if (g.AsInt() != 0 && !entity(g.AsInt(), half)) there = false;
                 if (g.AsInt() == 0 && value.empty()) there = false;  // "e=0" accepts nobody
@@ -198,11 +224,7 @@ bool PackCells(const Native& n, mp::Reader& a, EntityOf&& entity, Cells& out, Di
             case 'w':
             case 'h': { const detail::Given g = next(); out.Add(g.type == detail::Given::Text ? detail::Joaat(g.s) : uint32_t(g.AsInt())); break; }
             case 'm': {
-                const detail::Given g = next();
-                const uint64_t m = g.type == detail::Given::Text ? abi::ModelFromText(g.s) : uint64_t(g.AsInt());
-                // A hash of 32 bits, with sign or without it.
-                if ((m <= UINT32_MAX || m >= UINT64_MAX - UINT32_MAX) && !(m == 0 && !value.empty())) throw mp::Error(kNotAModel);
-                out.Add(m);
+                out.Add(model(next(), !value.empty()));
                 break;
             }
             case 'p': take("0", false); out.Add(0); break;
@@ -215,6 +237,11 @@ bool PackCells(const Native& n, mp::Reader& a, EntityOf&& entity, Cells& out, Di
         }
     }
     return there;
+}
+
+template <class EntityOf>
+bool PackCells(const Native& n, mp::Reader& a, EntityOf&& entity, Cells& out, Dialect dialect = Dialect::FiveM) {
+    return PackCellsWith(n, a, entity, [](const detail::Given& g, bool none) { return ModelNumber(g, none); }, out, dialect);
 }
 
 /// `handle` turns the two halves of an entity into the number that the scripts use.

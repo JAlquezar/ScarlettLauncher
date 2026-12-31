@@ -2,11 +2,18 @@
 // Development tool: runs the client side of the resources of a real server, with the engine and the network of the plugin and an
 // invented game that answers something sensible to every function. It walks, drives, dies, presses every key and calls every
 // command, and prints what went wrong. ResourceBench.cs of ScarlettServer starts it: see interop_resources.ps1.
-// Usage: interop_resources <folder> <host:port> <id> <token> <seconds>
+// Usage: interop_resources <folder> <host:port> <id> <token> <seconds> [guided]
+// Guided, it presses nothing by itself. Each line of its input is an order, and it prints all that the pages get:
+//   CALL <resource> <name> <json>   what the page of that resource posts. The answer comes as ANSWER <number> <status> <body>
+//   COMMAND <text>   KEY <code>   PLACE <x> <y> <z>   DEAD <0|1>   END
 #include "interop_player.h"
 #include "ScriptSpawner.h"
 
+#include <iostream>
+#include <mutex>
 #include <set>
+#include <sstream>
+#include <thread>
 
 namespace {
 
@@ -14,7 +21,9 @@ struct BenchPages final : script::PageLink {
     std::set<int> down;
     std::set<std::string> opened;
     nui::Hold hold;
-    bool loading = true;
+    bool loading = true, tells = false;
+    std::vector<nui::PageCall> calls;
+    int64_t lastCall = 0;
 
     void OpenPage(const std::string& r, const std::string& page, std::shared_ptr<const script::Package> package) override {
         opened.insert(r);
@@ -23,12 +32,17 @@ struct BenchPages final : script::PageLink {
         if (!web && (!package || !package->Find(page.substr(0, page.find_first_of("?#"))))) std::printf("PROBLEM %s its page '%s' is not among its files\n", r.c_str(), page.c_str());
     }
     void ClosePage(const std::string& r) override { opened.erase(r); }
-    void SayToPage(const std::string&, const std::string&) override {}
-    void AnswerPage(int64_t, int, const std::string&, const std::string&) override {}
+    void SayToPage(const std::string& r, const std::string& json) override { if (tells) std::printf("SAY %s %s\n", r.c_str(), json.c_str()); }
+    void AnswerPage(int64_t number, int status, const std::string&, const std::string& body) override {
+        if (tells) std::printf("ANSWER %lld %d %s\n", static_cast<long long>(number), status, body.c_str());
+    }
     void PageLayer(const std::string&, int) override {}
-    void HoldInput(const nui::Hold& h) override { hold = h; }
+    void HoldInput(const nui::Hold& h) override {
+        if (tells && !(h == hold)) std::printf("HOLD %d %d %s\n", h.keyboard, h.pointer, h.resource.c_str());
+        hold = h;
+    }
     bool TakeReleased() override { return false; }
-    std::vector<nui::PageCall> TakeCalls() override { return {}; }
+    std::vector<nui::PageCall> TakeCalls() override { return std::exchange(calls, {}); }
     void PageSession(const std::string&) override {}
     bool LoadingShown() override { return loading; }
     void EndLoading(const std::string&, bool) override { loading = false; }
@@ -47,6 +61,17 @@ struct BenchLink final : ScriptLink {
     uint64_t model = 0;
     std::map<std::string, int> used;
 
+    /// Some models that are in this game. Whatever a resource of GTA V asks for besides them is not there, as when somebody plays.
+    static bool Known(uint64_t model) {
+        static const std::set<uint64_t> all = [] {
+            std::set<uint64_t> s(std::begin(abi::kPeopleOfTheStreet), std::end(abi::kPeopleOfTheStreet));
+            for (const char* n : {"mp_m_freemode_01", "mp_f_freemode_01"}) s.insert(script::PlayerModelOf(abi::ModelFromText(n)));
+            for (const char* n : {"banshee", "cheetah2", "infernus2", "coquette4", "coquette", "dominator9", "gauntlet4", "buffalo6", "elegy", "sultan", "comet", "sanchez", "bmx", "buzzard", "polmav", "fbi", "riot", "ambulance", "insurgent"}) s.insert(abi::ModelFromText(n));
+            for (const uint64_t m : abi::kFakeCars) s.insert(m);
+            return s;
+        }();
+        return all.count(model) != 0;
+    }
     static bool Starts(const std::string& s, const char* with) { return s.compare(0, std::strlen(with), with) == 0; }
     static void Number(uint64_t* ret, float v) { ret[0] = 0; std::memcpy(ret, &v, sizeof(v)); }
     static void Handle(uint64_t* ret, abi::NativeHandle h) { ret[0] = h.lo; ret[1] = h.hi; }
@@ -72,7 +97,8 @@ struct BenchLink final : ScriptLink {
         else if (name == "GetEntitySpeed") Number(ret, e == nullptr ? 0.0f : std::hypot(e->vx, e->vy));
         else if (name == "GetEntityHealth") ret[0] = dead ? 0u : 200u;
         else if (name == "GetEntityMaxHealth" || name == "GetPedMaxHealth") ret[0] = 200;
-        else if (n.result == 'b') ret[0] = Starts(name, "Has") || Starts(name, "Does") || name == "IsScreenFadedIn" || name == "IsModelInCdimage" || name == "IsModelValid" || name == "IsModelAVehicle" || name == "IsPlayerPlaying" || name == "IsVehicleDriveable" || name == "NetworkIsSessionStarted" || name == "NetworkIsPlayerActive";
+        else if (name == "IsModelInCdimage" || name == "IsModelValid") ret[0] = Known(cells.at[0]);
+        else if (n.result == 'b') ret[0] = Starts(name, "Has") || Starts(name, "Does") || name == "IsScreenFadedIn"  || name == "IsModelAVehicle" || name == "IsPlayerPlaying" || name == "IsVehicleDriveable" || name == "NetworkIsSessionStarted" || name == "NetworkIsPlayerActive";
         else if (n.result == 'e' && Starts(name, "Create")) Handle(ret, H(world.player));
         else if (n.result == 'f' || n.result == 'n') Number(ret, Starts(name, "GetGroundZ") ? 0.0f : 1.0f);
         else if (n.result == 'i' || n.result == 'h' || n.result == 'm') ret[0] = Starts(name, "Create") || Starts(name, "Start") || Starts(name, "Add") ? 1u : 0u;
@@ -104,11 +130,70 @@ struct BenchLink final : ScriptLink {
     void Chat(const std::string& text) override { Log(0, "chat", text); }
 };
 
+/// The orders of a guided run. They arrive in a thread of their own, because the input of Windows cannot be asked without waiting.
+struct Orders {
+    std::mutex gate;
+    std::deque<std::string> lines;
+    std::thread reader;
+
+    void Start() {
+        reader = std::thread([this] {
+            std::string line;
+            while (std::getline(std::cin, line)) {
+                if (!line.empty() && line.back() == '\r') line.pop_back();
+                const std::lock_guard<std::mutex> one(gate);
+                lines.push_back(line);
+            }
+        });
+        reader.detach();
+    }
+    bool Next(std::string& line) {
+        const std::lock_guard<std::mutex> one(gate);
+        if (lines.empty()) return false;
+        line = std::move(lines.front());
+        lines.pop_front();
+        return true;
+    }
+};
+Orders g_orders;
+
+/// False when it is time to go.
+bool Obey(const std::string& line, Player& p, BenchLink& link, BenchPages& pages, double& keyUntil) {
+    std::istringstream in(line);
+    std::string what, rest;
+    in >> what >> std::ws;
+    if (what == "END") return false;
+    if (what == "CALL") {
+        nui::PageCall c;
+        in >> c.resource >> c.name >> std::ws;
+        std::getline(in, c.body);
+        c.method = "POST";
+        c.number = ++pages.lastCall;
+        std::printf("CALLED %lld\n", static_cast<long long>(c.number));
+        pages.calls.push_back(std::move(c));
+    } else if (what == "COMMAND") {
+        std::getline(in, rest);
+        if (!p.scripts.OfferCommand(rest)) std::printf("PROBLEM bench nobody took %s\n", rest.c_str());
+    } else if (what == "KEY") {
+        int code = 0;
+        in >> code;
+        pages.down = {code};
+        keyUntil = g_now + 0.15;
+    } else if (what == "PLACE") {
+        abi::Ent& me = *p.world.Get(p.world.player);
+        in >> me.x >> me.y >> me.z;
+    } else if (what == "DEAD") {
+        in >> link.dead;
+    } else std::printf("PROBLEM bench it does not know the order %s\n", what.c_str());
+    return true;
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     if (argc < 6) return 2;
+    const bool guided = argc > 6 && std::strcmp(argv[6], "guided") == 0;
     const std::string dir = argv[1], endpoint = argv[2], api = std::getenv("SCARLETT_API"), plugins = std::getenv("SCARLETT_PLUGINS");
     const double seconds = std::atof(argv[5]);
     WSADATA wsa{};
@@ -121,6 +206,8 @@ int main(int argc, char** argv) {
     inet_pton(AF_INET, endpoint.substr(0, endpoint.rfind(':')).c_str(), &to.sin_addr);
 
     BenchPages pages;
+    pages.tells = guided;
+    if (guided) g_orders.Start();
     Player p(977, [](abi::World& w, ent::EntitySync& s) { return std::make_unique<BenchLink>(w, s); }, &pages);
     BenchLink& link = static_cast<BenchLink&>(p.link);
     p.id = argv[3];
@@ -143,6 +230,7 @@ int main(int argc, char** argv) {
     std::vector<std::string> commands;
     bool entered = false;
     int stage = 0;
+    double keyUntil = 0.0;
     timeBeginPeriod(1);
     while (g_now < seconds) {
         g_now = static_cast<double>(ent::EntitySync::Clock() - start) / 1000.0;
@@ -153,6 +241,14 @@ int main(int argc, char** argv) {
         // Everything has arrived when nothing new did for a second.
         const double t = ready < 0 ? -1.0 : g_now - ready;
         if (stage == 0 && t > 1.0) { stage = 1; for (const std::string& id : p.scripts.RunningNames()) std::printf("RUNS %s\n", id.c_str()); }
+        if (guided && stage > 0) {
+            stage = 6;
+            if (g_now > keyUntil) pages.down.clear();
+            std::string line;
+            bool stay = true;
+            while (stay && pages.down.empty() && g_orders.Next(line)) stay = Obey(line, p, link, pages, keyUntil);
+            if (!stay) break;
+        }
         if (stage == 1) {  // every key, one after another
             pages.down.clear();
             if (key < 2 * 0xF0) pages.down.insert(static_cast<int>(8 + key++ / 2));
@@ -190,6 +286,8 @@ int main(int argc, char** argv) {
         if (g_now >= p.nextSlow) { p.nextSlow = g_now + 0.033; p.sync.Slow(p.Frame(), false, {}, p.logs); }
         Sleep(12);
     }
+    // As the plugin does when the player goes.
+    for (auto& d : p.session.SealMessages({net::Tlv{uint8_t(net::Tag::Goodbye), {}}})) sendto(p.sock, reinterpret_cast<const char*>(d.data()), int(d.size()), 0, reinterpret_cast<const sockaddr*>(&to), sizeof(to));
     std::printf("STAGE %d of 6, %zu resources, %zu commands\n", stage, running, commands.size());
     if (stage < 6) std::printf("PROBLEM bench it did not have time to finish: stage %d\n", stage);
     for (const auto& u : link.used) std::printf("USED %s %d\n", u.first.c_str(), u.second);

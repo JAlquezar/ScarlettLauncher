@@ -59,17 +59,28 @@ inline void World::DefineAround() {
 
 /// A model of this game: its number of 64 bits, that number written, or its name.
 inline uint64_t World::ModelAt(mp::Reader& a) {
-    const uint64_t m = a.NextIsText() ? abi::ModelFromText(a.Text()) : uint64_t(a.Int());
+    const uint64_t m = PlayerModelOf(a.NextIsText() ? abi::ModelFromText(a.Text()) : uint64_t(a.Int()));
     if (m <= UINT32_MAX || m >= UINT64_MAX - UINT32_MAX) throw mp::Error(kNotAModel);
     return m;
 }
 
 inline void World::DefineMade() {
+    Define("ScarlettModelName", [this](Resource&, mp::Reader& a, mp::Writer& out) { LearnModel(a.Text()); out.Array(0); });
     // (kind, model, x, y, z, heading, shared). The heading comes in the units of the resource, but the one of a vehicle is always in degrees.
     Define("ScarlettMake", [this](Resource& r, mp::Reader& a, mp::Writer& out) {
         SpawnOrder o;
         o.kind = SpawnKind(a.Int());
-        o.model = ModelAt(a);
+        const Bytes said = a.Raw();
+        mp::Reader model(said);
+        if (r.dialect == Dialect::FiveM) {
+            const detail::Given g = detail::Flatten(model).at(0);
+            const Model m = ModelMeant(g);
+            o.model = m.key;
+            if (!m.here && o.kind == SpawnKind::Ped) {
+                o.model = abi::kPeopleOfTheStreet[(g.type == detail::Given::Text ? detail::Joaat(g.s) : uint32_t(g.AsInt())) % std::size(abi::kPeopleOfTheStreet)];
+                TellModel(r, g, "a person of the street takes its place");
+            } else if (!m.here) { TellModel(r, g, "it is not made"); out.Array(1).Int(0); return; }
+        } else o.model = ModelAt(model);
         o.x = float(a.Number()); o.y = float(a.Number()); o.z = float(a.Number());
         const double heading = a.Number();
         o.heading = float(r.dialect == Dialect::Gta6 && o.kind != SpawnKind::Vehicle ? heading : heading * 3.14159265358979323846 / 180.0);
@@ -82,7 +93,14 @@ inline void World::DefineMade() {
             mine += it->instance == r.instance && it->kind == o.kind;
             ++it;
         }
-        if (mine >= most) throw mp::Error("a resource has up to " + std::to_string(most) + " of these at once");
+        if (mine >= most) {
+            const std::string why = "a resource has up to " + std::to_string(most) + " of these at once";
+            if (r.dialect != Dialect::FiveM) throw mp::Error(why);
+            // As in FiveM when there is no room: the script goes on without it.
+            if (r.idle.insert("made " + std::to_string(int(o.kind))).second) Say(r, 1, why + ": the rest are not made");
+            out.Array(1).Int(0);
+            return;
+        }
         const uint64_t ticket = game_.Make(o);
         if (ticket != 0) made_.push_back(Made{ticket, r.instance, o.kind, Made::Asked, {}});
         out.Array(1).Int(int64_t(ticket));
@@ -125,11 +143,23 @@ inline void World::ForgetMade(uint32_t instance) {
 // ---------------------------------------------------------------- the body and the clothes of the player
 
 inline void World::DefineLooks() {
-    Define("SetPlayerModel", [this](Resource&, mp::Reader& a, mp::Writer& out) {
+    Define("SetPlayerModel", [this](Resource& r, mp::Reader& a, mp::Writer& out) {
         uint32_t n = 0;
         const bool me = PlayerAt(a, n) && n == self_;
-        const uint64_t model = ModelAt(a);
-        out.Array(1).Bool(me && game_.ChangeModel(model));
+        const Bytes said = a.Raw();
+        mp::Reader text(said);
+        uint64_t model = 0;
+        if (r.dialect == Dialect::FiveM) {
+            const detail::Given g = detail::Flatten(text).at(0);
+            const Model m = ModelMeant(g);
+            if (!m.here) { TellModel(r, g, "the player keeps the body that they have"); out.Array(1).Bool(false); return; }
+            model = m.key;
+        } else model = ModelAt(text);
+        // The one that they already have is not made again: that would take the player out of their body for nothing.
+        const Bytes got = Ask(r, "GetEntityModel", mp::Writer().Array(1).Int(HandleOf(game_.LocalPed())).Take());
+        mp::Reader now(got);
+        const bool same = me && now.Array() != 0 && ModelMeant(detail::Flatten(now).at(0)).key == model;
+        out.Array(1).Bool(same || (me && game_.ChangeModel(model)));
     });
     Define("GetPlayerModelChangeState", [this](Resource&, mp::Reader&, mp::Writer& out) { out.Array(1).Int(game_.ModelState()); });
     // Piece and style. The place of the body where each one goes is not something that this client can read.
@@ -232,6 +262,8 @@ inline void World::DefineScreen() {
 
 /// At the end of a frame. An empty list is said once.
 inline void World::ShowDrawing() {
+    ShowNotices();
+    ShowFade();
     if (drawing_.empty() && !drew_) return;
     drew_ = !drawing_.empty();
     game_.Draw(std::exchange(drawing_, {}));
@@ -293,6 +325,7 @@ inline void World::ShowPresence() {
 inline void World::ForgetCompat(uint32_t instance) {
     convarWatchers_.erase(instance);
     ForgetMade(instance);
+    ForgetFiveM(instance);
     if (screenOf_ == instance) { screenOf_ = 0; game_.ScreenOff(); }
     ForgetPhone(instance);
     if (presence_.erase(instance) != 0) ShowPresence();
@@ -308,6 +341,7 @@ inline void World::DefineCompat() {
     DefinePhone();
     DefineDiscord();
     DefineVoice();
+    DefineFiveMGame();
 }
 
 }  // namespace scarlett::script
