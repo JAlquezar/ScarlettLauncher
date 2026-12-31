@@ -273,7 +273,11 @@ int main() {
     std::atomic<bool> chat{false};
     plugin.busy = [&] { return chat.load(); };
     plugin.pad = [] { std::lock_guard<std::mutex> l(g_padMu); return g_pad; };
-    plugin.log = [](const std::string& s) { std::lock_guard<std::mutex> l(g_logMu); g_log.push_back(s); };
+    plugin.log = [](const std::string& s) {
+        std::lock_guard<std::mutex> l(g_logMu);
+        g_log.push_back(s);
+        if (s.find("with WebView2") != std::string::npos) std::printf("     | %s\n", s.c_str());  // the version, that Windows changes by itself
+    };
     const auto clear = [] { std::lock_guard<std::mutex> l(g_logMu); g_log.clear(); };
     const std::wstring trial = g_folder + L"\\" + nui::Desk::kTrial;
     const auto there = [](const std::wstring& p) { return GetFileAttributesW(p.c_str()) != INVALID_FILE_ATTRIBUTES; };

@@ -21,7 +21,8 @@ function Invoke-Check([string]$name) {
     & "$out\$name.exe" | Tee-Object -Variable said | Out-Host
     $code = $LASTEXITCODE
     if ($code -eq 0) { return }
-    $failed = @($said | Where-Object { $_ -match '^\s*FAIL' } | Select-Object -First 5 | ForEach-Object { $_.Trim() })
+    # Tras un fallo va lo que habia dicho la pagina o el script, con una barra delante.
+    $failed = @($said | Where-Object { $_ -match '^\s*(FAIL|\|)' } | Select-Object -First 40 | ForEach-Object { $_.Trim() })
     if ($failed.Count -eq 0) { $failed = @("last line: $(@($said)[-1])") }
     if ($env:GITHUB_ACTIONS) { Write-Host "::error title=$name (exit $code)::$($failed -join ' / ')" }
     throw "Native self-check failed: $name (exit $code)"
