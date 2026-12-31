@@ -135,7 +135,7 @@ struct Offer {
     Bytes Resource(const std::string& id, const std::vector<std::string>& scripts, const std::string& more = "") {
         std::string text = "scarlett-package 1\nid " + id + "\nversion 1.0\n";
         int n = 0;
-        for (const std::string& s : scripts) text += "script " + Put(B(s)) + " " + std::to_string(s.size()) + " client" + (n++ ? std::to_string(n) : "") + ".lua\n";
+        for (const std::string& s : scripts) text += "script " + Put(B(s)) + " " + std::to_string(s.size()) + " client" + (n++ ? std::to_string(n) : "") + (s.compare(0, 4, "//js") == 0 ? ".js" : ".lua") + "\n";
         const Bytes list = B(text + more);
         Put(list);
         return DigestOf(list);
@@ -1623,6 +1623,140 @@ static void Keys() {
     Check(KeyCode("f5") == VK_F5 && KeyCode("NUMPAD7") == VK_NUMPAD7 && KeyCode("F25") == 0 && KeyCode("") == 0 && KeyCode("ESCAPE") == VK_ESCAPE && NameOfKey(VK_F24) == "F24", "keys: names");
 }
 
+// ---------------------------------------------------------------- scripts in JavaScript
+
+static void JavaScript() {
+    Client c(L"javascript");
+    c.Join();
+    c.Run("bank", R"(
+        exports('add', function(a, b) return a + b end)
+        exports('slow', function(n) Wait(40) return n * 2 end)
+        AddEventHandler('js:said', function(what, back) print('lua heard', what, back(5)) end)
+        CreateThread(function() Wait(100) print('js gives', exports.menu:sum(1, 2), exports.menu:Declared('x')) end)
+    )");
+    const std::string html = "file " + c.offer.Put(B("<p>hi</p>")) + " 9 html/index.html\nmeta ui_page html/index.html\nexport Declared\n";
+    Check(c.Run("menu", R"(//js
+        const me = PlayerPedId(), at = GetEntityCoords(me);
+        console.log('here', typeof me, at.length, typeof at.x, at[0] === at.x, GetCurrentResourceName(), IsDuplicityVersion());
+        const [w, h] = GetActiveScreenResolution(); console.log('screen', w > 0, h > 0);
+        console.log('library', GetGamePool('CPed').length, GetHashKey('adder') === joaat('ADDER'), typeof RegisterKeyMapping, typeof NotAFunctionOfTheGame);
+        function Declared(a) { return a + '!'; }
+        exports('sum', (a, b) => a + b);
+        console.log('lua gives', exports.bank.add(20, 22));
+        (async () => console.log('and later', await exports.bank.slow(21)))();
+        emit('js:said', 'hi', (n) => n * 3);
+        onNet('paid', (money, who) => { console.log('paid', money, who.name, JSON.stringify(source)); emitNet('thanks', { money, list: [1, 2.5] }); });
+        on('notOpen', () => console.log('BAD'));
+        RegisterCommand('open', (from, args, raw) => { SetNuiFocus(true, true); SendNUIMessage({ type: 'open', args }); console.log('typed', raw); }, false);
+        RegisterNuiCallback('close', (data, cb) => { SetNuiFocus(false, false); cb({ was: data.why }); });
+        RegisterNuiCallback('price', async (data, cb) => cb(await exports.bank.slow(data.n)));
+        RegisterNuiCallbackType('old'); on('__cfx_nui:old', (data, cb) => cb([data.n]));
+        LocalPlayer.state.hungry = true; console.log('state', LocalPlayer.state.hungry, Entity(me).state.nothing);
+        let frames = 0; const tick = setTick(() => { DrawRect(0.5, 0.5, 0.1, 0.1, 255, 255, 255, 255); if (++frames === 5) { clearTick(tick); console.log('five frames'); } });
+        on('onResourceStop', (name) => { if (name === GetCurrentResourceName()) console.log('good bye'); });
+    )", html), "javascript: a resource with nothing else starts");
+    Check(c.Said("here number 3 number true menu false") && c.Said("screen true true") && c.Said("function undefined") && c.Said("lua gives 42") && c.Said("lua heard\thi\t15"), "javascript: the functions of the game and of the library, and what Lua offers");
+    Check(c.Said("state true null") || c.Said("state true undefined"), "javascript: state bags");
+    Check(c.Until([&] { return c.Said("and later 42") && c.Said("js gives\t3\tx!") && c.Said("five frames"); }) && c.link.draws >= 5, "javascript: promises, every frame, and what it offers to Lua, also from the manifest");
+
+    c.Event("paid", mp::Writer().Array(2).Int(50).Map(1).Text("name").Text("Ana").Take());
+    c.Event("notOpen", mp::Writer().Array(0).Take());
+    c.Step(2);
+    const Message* thanks = c.Sent(MessageKind::ClientEvent, "thanks");
+    Check(c.Said("paid 50 Ana") && !c.Said("BAD") && thanks && thanks->data == mp::Writer().Array(1).Map(2).Text("money").Int(50).Text("list").Array(2).Int(1).Number(2.5).Take(), "javascript: events of the server, both ways");
+
+    c.world.OfferCommand("/open sesame 7");
+    c.Step(2);
+    Check(c.Said("typed open sesame 7") && c.pages.hold.keyboard && c.pages.Saw("say menu {\"type\":\"open\",\"args\":[\"sesame\",\"7\"]}"), "javascript: a command opens the page");
+    const auto answer = [&](int64_t n) { const std::string head = "answer " + std::to_string(n) + " "; for (const std::string& l : c.pages.log) if (l.compare(0, head.size(), head) == 0) return l.substr(head.size()); return std::string(); };
+    const int64_t close = c.pages.Call("menu", "close", R"({"why":"button"})"), price = c.pages.Call("menu", "price", R"({"n":4})"), old = c.pages.Call("menu", "old", R"({"n":4})"), nobody = c.pages.Call("menu", "typo");
+    c.Step(2);
+    Check(answer(close).find("200 {\"was\":\"button\"}") == 0 && !c.pages.hold.Any() && answer(old).find("200 [4]") == 0 && answer(price).empty() && answer(nobody).find("200") != 0, "javascript: the page calls");
+    Check(c.Until([&] { return !answer(price).empty(); }) && answer(price).find("200 8") == 0, "javascript: and an answer that comes from a promise");
+
+    // One that never ends, one that fails and one that says a name that nobody has: the game goes on, and it is said which.
+    Check(!c.Run("bad", "//js\nconsole.log('begins'); while (true) {}") && c.Said("begins"), "javascript: one that never ends is cut");
+    c.Run("typo", "//js\nRegisterCommand('oops', () => { SetEntityCoordz(1); });\nsetInterval(() => { Array.prototype.indexOf.call({ length: 2 ** 53 - 1 }, 1); }, 10);");
+    c.world.OfferCommand("/oops");
+    const auto start = std::chrono::steady_clock::now();
+    c.Step(20);
+    const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count();
+    Check(c.Said("SetEntityCoordz"), "javascript: a wrong name is told");
+    Check(ms < 9000, "javascript: a loop inside the engine is cut too (" + std::to_string(ms) + " ms)");
+    c.Stop("menu");
+    c.Step(3);
+    Check(c.Said("good bye") && c.Said("script:menu stopped"), "javascript: it stops");
+    Check(c.Run("after", "//js\nconsole.log('still ' + exports.bank.add(1, 1));") && c.Said("still 2"), "javascript: and the others go on");
+}
+
+/// The ones that /resource new of the server makes, as they come.
+static void Templates() {
+    wchar_t folder[MAX_PATH]{};
+    if (!GetEnvironmentVariableW(L"SCARLETT_BAZAAR", folder, MAX_PATH)) { std::printf("--   templates: ScarlettServer is not beside this repository, not checked\n"); return; }
+    const std::wstring bazaar = folder, templates = bazaar + L"\\..\\templates\\";
+    const auto read = [](const std::wstring& path) {
+        std::string s = FileText(path.c_str());
+        for (size_t at = 0; (at = s.find("my-resource", at)) != std::string::npos; at += 5) s.replace(at, 11, "mine2");
+        return s;
+    };
+    for (const bool js : {false, true}) {
+        const std::string end = js ? " (JavaScript)" : " (Lua)";
+        const auto file = [&](const wchar_t* kind, const wchar_t* name) { return (js ? "//js\n" : "") + read(templates + kind + (js ? L"\\js\\" : L"\\lua\\") + name + (js ? L".js" : L".lua")); };
+        Client c(js ? L"templates_js" : L"templates_lua");
+        c.Join();
+        c.link.language = "es";
+        const std::string page = "file " + c.offer.Put(B("<p>")) + " 3 html/index.html\nmeta ui_page html/index.html\n";
+        const auto run = [&](const std::string& id, const std::vector<std::string>& code, const std::string& more) {
+            const size_t before = c.sent.size();
+            c.Start(id, c.offer.Resource(id, code, more));
+            return c.Until([&] { return c.sent.size() > before && c.Reported(id) >= 0; }) && c.Reported(id) == 0;
+        };
+        Check(run("mine2", {file(L"empty", L"config"), file(L"empty", L"client")}, ""), "templates: the empty one starts" + end);
+        c.world.OfferCommand("/mine2");
+        c.Step(2);
+        c.Event("mine2:hello", mp::Writer().Array(2).Text("Ana").Int(3).Take());
+        Check(c.Sent(MessageKind::ClientEvent, "mine2:hello") && c.Until([&] { return c.Said("Hello Ana. There are 3 playing"); }), "templates: it asks, and the answer goes to the chat" + end);
+        c.Stop("mine2");
+        c.Until([&] { return !c.world.IsRunning("mine2"); });
+
+        c.sent.clear();
+        Check(run("mine2", {file(L"page", L"config"), file(L"page", L"client")}, page), "templates: the one with a page starts" + end);
+        c.world.OfferCommand("/mine2");
+        c.Step(2);
+        Check(c.pages.hold.keyboard && c.pages.hold.pointer && c.pages.Saw("\"title\":\"Contador\"") && c.pages.Saw("\"language\":\"es\"") && c.Sent(MessageKind::ClientEvent, "mine2:look"), "templates: it opens, in the language of the player" + end);
+        c.Event("mine2:total", mp::Writer().Array(2).Int(12).Text("Leo").Take());
+        c.pages.Call("mine2", "add");
+        c.Step(2);
+        Check(c.pages.Saw("\"total\":12") && c.pages.Saw("\"last\":\"Leo\"") && c.Sent(MessageKind::ClientEvent, "mine2:add"), "templates: what the server says is drawn, and the button asks" + end);
+        c.pages.Call("mine2", "close");
+        c.Step(2);
+        Check(!c.pages.hold.Any() && c.pages.Saw("\"open\":false"), "templates: and it closes" + end);
+    }
+
+    Client c(L"templates_phone");
+    c.Join();
+    c.link.phoneNow.ready = true;
+    c.link.phoneNow.room = 14;
+    c.link.glass.clear();
+    const std::string page = "file " + c.offer.Put(B("<p>")) + " 3 html/index.html\nmeta ui_page html/index.html\n";
+    const auto run = [&](const std::string& id, const std::vector<std::string>& code) {
+        const size_t before = c.sent.size();
+        c.Start(id, c.offer.Resource(id, code, page));
+        return c.Until([&] { return c.sent.size() > before && c.Reported(id) >= 0; }) && c.Reported(id) == 0;
+    };
+    std::vector<std::string> phone, notes;
+    for (const wchar_t* n : {L"config.lua", L"texts.lua", L"client.lua"}) phone.push_back(FileText((bazaar + L"\\scarlett-phone\\" + n).c_str()));
+    notes = {read(templates + L"phone\\config.lua"), read(templates + L"phone\\texts.lua"), FileText((bazaar + L"\\scarlett-bank\\kit.lua").c_str()), read(templates + L"phone\\client.lua")};
+    Check(run("scarlett-phone", phone) && run("mine2", notes), "templates: the application of the phone starts");
+    c.Step(3);
+    Check(c.link.PhoneNames() == "Notes ", "templates: its icon is in the phone of the game: " + c.link.PhoneNames());
+    c.link.phoneNow.open = true;
+    c.Step(2);
+    c.link.taps = {"scarlett-phone/mine2"};
+    c.Step(4);
+    Check(c.pages.inPhone && c.pages.hold.resource == "mine2" && c.pages.Saw("\"type\":\"open\"") && c.Sent(MessageKind::ClientEvent, "mine2:page:order"), "templates: touched, its page is in the screen of the phone and asks the server");
+}
+
 // ---------------------------------------------------------------- what the resources of FiveM and VI-MP ask for besides the game
 
 static void Compat() {
@@ -2280,7 +2414,7 @@ int main(int count, char** given) {
     const std::set<std::string> only(given + (count > 0 ? 1 : 0), given + count);
     struct Part { const char* name; void (*check)(); bool engine; };
     const Part parts[] = {{"packages", Packages, true}, {"talk", Talk, true}, {"limits", Limits, true}, {"natives", Natives, true}, {"dialects", Dialects, true}, {"hud", Hud, true}, {"base", Base, true}, {"demo", Demo, true},
-        {"bazaar", Bazaar, true}, {"applications", Applications, true}, {"lab", Lab, true}, {"gamephone", GamePhone, true}, {"pages", Pages, true}, {"keys", Keys, true}, {"compat", Compat, true}, {"fivem", FiveM, true}, {"lists", Lists, true},
+        {"bazaar", Bazaar, true}, {"applications", Applications, true}, {"lab", Lab, true}, {"gamephone", GamePhone, true}, {"pages", Pages, true}, {"keys", Keys, true}, {"javascript", JavaScript, true}, {"templates", Templates, true}, {"compat", Compat, true}, {"fivem", FiveM, true}, {"lists", Lists, true},
         {"models", ModelNames, false}, {"making", Making, false}, {"painting", Painting, false}, {"discord", DiscordCheck, false}};
     for (const std::string& name : only) Check(std::any_of(std::begin(parts), std::end(parts), [&](const Part& p) { return name == p.name; }), "there is a part called " + name);
     wchar_t exe[MAX_PATH]{}, temp[MAX_PATH]{};

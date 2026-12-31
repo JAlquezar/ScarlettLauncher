@@ -486,10 +486,16 @@ private:
         std::string problem;
         size_t script = 0;
         for (const PackageFile& f : mine.package->files) if (f.script) LoadInto(mine, f.path[0] == '@' ? f.path : "@" + w.id + "/" + f.path, w.result.scripts[script++], problem);
+        bool js = false;
+        for (const PackageFile& f : mine.package->files) js = js || (f.script && IsJs(f.path));
         for (const std::string& name : mine.package->exports)
             if (IsIdentifier(name)) {
-                const std::string code = "exports('" + name + "', function(...) return " + name + "(...) end)";
+                std::string code = "exports('" + name + "', function(...) return " + name + "(...) end)";
+                if (js) code = "if rawget(_G, '" + name + "') then " + code + " end";
                 LoadInto(mine, "@exports", Bytes(code.begin(), code.end()), problem);
+                if (!js) continue;
+                code = "if (typeof " + name + " === 'function') exports('" + name + "', (...a) => " + name + "(...a))";
+                LoadInto(mine, "@exports.js", Bytes(code.begin(), code.end()), problem);
             }
         Emit("onResourceStart", OneText(w.id));
         begun_.push_back(w.id);
@@ -939,6 +945,12 @@ private:
 
     static Bytes OneText(const std::string& s) { mp::Writer w; w.Array(1).Text(s); return w.Take(); }
     static std::string Lower(std::string s) { for (char& c : s) if (c >= 'A' && c <= 'Z') c = char(c + 32); return s; }
+    /// The same endings as in resource_vm.cpp.
+    static bool IsJs(const std::string& path) {
+        const size_t dot = path.rfind('.');
+        const std::string end = Lower(dot == std::string::npos ? "" : path.substr(dot));
+        return end == ".js" || end == ".mjs" || end == ".cjs";
+    }
     static bool IsIdentifier(const std::string& s) {
         return !s.empty() && !(s[0] >= '0' && s[0] <= '9')
             && std::all_of(s.begin(), s.end(), [](char c) { return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_'; });
