@@ -46,14 +46,14 @@ public sealed class LiveSessionMonitor : IDisposable
         IsActive = true;
 
         _cts = new CancellationTokenSource();
-        _ = PollLoopAsync(sessionFile, _cts.Token);
+        _ = PollLoopAsync(_cts.Token);
+        if (sessionFile is not null) _ = WatchFileAsync(sessionFile, _cts.Token);
     }
 
     public void Stop()
     {
         IsActive = false;
-        CancellationTokenSource? cts = _cts;
-        _cts = null;
+        CancellationTokenSource? cts = Interlocked.Exchange(ref _cts, null);
         if (cts is not null)
         {
             cts.Cancel();
@@ -61,21 +61,30 @@ public sealed class LiveSessionMonitor : IDisposable
         }
     }
 
-    private async Task PollLoopAsync(string? sessionFile, CancellationToken ct)
+    /// <summary>Apart from the questions to the server: when it does not answer, each of them takes seconds.</summary>
+    private async Task WatchFileAsync(string sessionFile, CancellationToken ct)
     {
-        int missing = 0;
+        try
+        {
+            for (int missing = 0; missing < 2;)
+            {
+                await Task.Delay(PollInterval, ct);
+                missing = File.Exists(sessionFile) ? 0 : missing + 1;
+            }
+        }
+        catch (OperationCanceledException) { return; }
+        if (ct.IsCancellationRequested) return;
+        Stop();
+        LeftFromGame?.Invoke();
+    }
+
+    private async Task PollLoopAsync(CancellationToken ct)
+    {
         while (!ct.IsCancellationRequested)
         {
             try
             {
                 await Task.Delay(PollInterval, ct);
-                missing = sessionFile is null || File.Exists(sessionFile) ? 0 : missing + 1;
-                if (missing >= 2)
-                {
-                    Stop();
-                    LeftFromGame?.Invoke();
-                    return;
-                }
                 string url = $"{ServerUrl}/api/commands/poll?token={Uri.EscapeDataString(SessionToken)}&consumer=launcher";
                 using HttpResponseMessage res = await Http.GetAsync(url, ct);
                 string body = await res.Content.ReadAsStringAsync(ct);
@@ -97,11 +106,11 @@ public sealed class LiveSessionMonitor : IDisposable
                     DispatchCommands(body);
                 }
             }
-            catch (OperationCanceledException)
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {
                 break;
             }
-            catch
+            catch  // also a server that takes too long to answer, which HttpClient calls a cancellation
             {
                 _failureStreak++;
                 if (_failureStreak >= 2 && !_offlineNoticeRaised)

@@ -1,4 +1,6 @@
 using System.IO;
+using System.Net;
+using System.Net.Sockets;
 using ScarlettLauncher;
 using ScarlettLauncher.Services;
 using Xunit;
@@ -45,6 +47,39 @@ public sealed class ReviewBeforeSessionTests : IDisposable
         for (int i = 0; i < 250 && Volatile.Read(ref left) == 0; i++) await Task.Delay(20);
         Assert.Equal(1, left);
         Assert.False(monitor.IsActive);
+    }
+
+    /// <summary>A server that is stuck accepts the connection and says nothing. HttpClient gives up with the same exception as a cancellation.</summary>
+    [Fact]
+    public async Task SessionMonitor_KeepsWatching_WhenTheServerDoesNotAnswer()
+    {
+        string file = Path.Combine(_dir, "scarlett_session.json");
+        File.WriteAllText(file, "{}");
+        var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var asked = new List<TcpClient>();
+        int left = 0;
+        try
+        {
+            using var monitor = new LiveSessionMonitor { PollInterval = TimeSpan.FromMilliseconds(20) };
+            monitor.LeftFromGame += () => Interlocked.Increment(ref left);
+            monitor.Start($"http://127.0.0.1:{((IPEndPoint)listener.LocalEndpoint).Port}", "token", "Test", file);
+            asked.Add(await listener.AcceptTcpClientAsync().WaitAsync(TimeSpan.FromSeconds(10)));
+            asked.Add(await listener.AcceptTcpClientAsync().WaitAsync(TimeSpan.FromSeconds(15)));  // it asks again after it gave up
+            Assert.True(monitor.IsActive);
+
+            // And while it waits for an answer, it sees that the player left. It takes less than what a question may take.
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            File.Delete(file);
+            while (Volatile.Read(ref left) == 0 && clock.Elapsed < TimeSpan.FromSeconds(3)) await Task.Delay(20);
+            Assert.Equal(1, left);
+            Assert.False(monitor.IsActive);
+        }
+        finally
+        {
+            foreach (TcpClient c in asked) c.Dispose();
+            listener.Stop();
+        }
     }
 
     [Fact]
