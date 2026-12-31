@@ -1,0 +1,423 @@
+{
+  "schemaVersion": 2,
+  "runners": [
+    {
+      "Id": "vodka-continued",
+      "Name": "VODKA Continued",
+      "Description": "Continuación de VODKA por la comunidad. Carpetas y órdenes iguales a las de VODKA.",
+      "Source": "git.gtahub.st/ClemEsBot1/vodka-continued",
+      "PortWatchId": "vodka-continued",
+      "AssetRegex": "^vodka-continued-win64\\.zip$",
+      "Subfolder": "VodkaContinued",
+      "ExeRelativePath": "vodka-continued.exe",
+      "LauncherRelativePath": "vodka-continued-launcher.exe",
+      "LaunchKind": "larp",
+      "EnvPrefix": "LARP",
+      "PrepareCommand": "prepare-shaders",
+      "NvProfileCommand": "nvprofile",
+      "PreserveDirs": [
+        "data",
+        "data-online",
+        "mods",
+        "cache",
+        "logs",
+        "D3D12",
+        "dlss",
+        "fsr",
+        "streamline",
+        "mfg",
+        "xess",
+        "dlss-int8",
+        "ultrawide"
+      ],
+      "SupportsHeadlessPrecompile": true,
+      "NeedsShaderReplace": true
+    },
+    {
+      "Id": "suspect",
+      "Name": "Suspect",
+      "Description": "Motor Classic de Suspect, con todas las librerías incluidas.",
+      "GpuTag": "NVIDIA / AMD / Intel",
+      "Source": "DKSus17/Suspect",
+      "PortWatchId": "suspect",
+      "AssetRegex": "^Suspect-Classic-[\\d.]+\\.zip$",
+      "Subfolder": "Suspect",
+      "ExeRelativePath": "suspect-classic.exe",
+      "LaunchKind": "larp",
+      "EnvPrefix": "SUSPECT",
+      "NvProfileCommand": "nv-profile",
+      "PreserveDirs": [
+        "data",
+        "data-online",
+        "mods",
+        "cache",
+        "logs"
+      ]
+    },
+    {
+      "Id": "darner",
+      "Name": "Darner",
+      "Description": "Motor nativo en un solo ejecutable. Casi todo se ajusta con F1 dentro del juego.",
+      "GpuTag": "NVIDIA / AMD / Intel",
+      "Source": "git.gtahub.st/TrustNo1/Darner",
+      "Mirrors": [
+        "rad:z3ULDktgDAGeQZNxJa1e6gfoNzFzt@oak.radicle.garden"
+      ],
+      "PortWatchId": "darner",
+      "AssetRegex": "^darner\\.exe$",
+      "Subfolder": "Darner",
+      "ExeRelativePath": "darner.exe",
+      "LaunchKind": "larp",
+      "EnvPrefix": "DARNER",
+      "PrepareCommand": "none",
+      "NvProfileCommand": "nv-profile",
+      "PreserveDirs": [
+        "data",
+        "data-online",
+        "mods",
+        "cache",
+        "logs",
+        "D3D12",
+        "dlss",
+        "fsr",
+        "streamline",
+        "mfg",
+        "xess",
+        "dlss-int8",
+        "ultrawide",
+        "native"
+      ],
+      "Runtimes": [
+        "dlss",
+        "dlss-rr",
+        "fsr"
+      ]
+    },
+    {
+      "Id": "mandy",
+      "Name": "Mandy",
+      "Description": "Motor Leonida. La primera vez prepara los shaders antes de abrir el juego.",
+      "GpuTag": "NVIDIA / AMD / Intel",
+      "Source": "MandyFR/mandy",
+      "Mirrors": [
+        "git.getmandy.ch/Mandy/Mandy"
+      ],
+      "PortWatchId": "mandy",
+      "AssetRegex": "^mandy-win64\\.zip$",
+      "Subfolder": "Mandy",
+      "ExeRelativePath": "leonida.exe",
+      "LauncherRelativePath": "mandy-launcher.exe",
+      "LaunchKind": "larp",
+      "EnvPrefix": "LEONIDA",
+      "PrepareCommand": "first-start",
+      "NvProfileCommand": "nv-profile",
+      "PreserveDirs": [
+        "data",
+        "data-online",
+        "mods",
+        "cache",
+        "logs",
+        "D3D12",
+        "dlss",
+        "fsr",
+        "streamline",
+        "mfg",
+        "xess",
+        "dlss-int8",
+        "ultrawide"
+      ],
+      "Runtimes": [
+        "agility",
+        "sdl3",
+        "dlss",
+        "dlss-rr",
+        "streamline",
+        "fsr",
+        "xess"
+      ]
+    },
+    {
+      "Id": "clancy",
+      "Name": "Clancy",
+      "Description": "Derivado de larp muy documentado, con copia de partidas y tienda sin conexión.",
+      "GpuTag": "NVIDIA / AMD / Intel",
+      "Source": "ka1qux/clancy-larp",
+      "PortWatchId": "clancy-larp",
+      "AssetRegex": "^Clancy-[\\d.]+\\.zip$",
+      "Subfolder": "Clancy",
+      "ExeRelativePath": "bin\\clancy.exe",
+      "LauncherRelativePath": "Clancy Launcher.exe",
+      "LaunchKind": "larp",
+      "EnvPrefix": "CLANCY",
+      "NvProfileCommand": "nv-profile",
+      "PreserveDirs": [
+        "data",
+        "data-online",
+        "mods",
+        "cache",
+        "logs",
+        "bin\\D3D12",
+        "bin\\dlss",
+        "bin\\fsr"
+      ],
+      "Runtimes": [
+        "agility",
+        "dlss",
+        "dlss-rr",
+        "fsr"
+      ]
+    },
+    {
+      "Id": "larp-more-better",
+      "Name": "Larp More Better",
+      "Description": "Prepara los archivos del juego una vez y se maneja desde su propio launcher.",
+      "Source": "larp-more-better/larp-more-better",
+      "Mirrors": [
+        "git.gtahub.st/larp-more-better/larp-more-better"
+      ],
+      "PortWatchId": "larp-more-better",
+      "AssetRegex": "^LarpMoreBetter-[\\d.]+\\.zip$",
+      "Subfolder": "LarpMoreBetter",
+      "LauncherRelativePath": "larp-launcher.exe",
+      "LaunchKind": "launcher",
+      "PreserveDirs": [
+        "data",
+        "data-online",
+        "mods",
+        "cache",
+        "logs"
+      ]
+    },
+    {
+      "Id": "victory-bogdy",
+      "Name": "VIctory Bogdy",
+      "Description": "Su launcher descarga el motor que toca a tu tarjeta y lo mantiene al día.",
+      "Source": "https://victorybogdy.xyz/git/victory-bogdy/victory-bogdy",
+      "Mirrors": [
+        "rad:zAcnoYcDAjaT2pVwiEwrtdHZ2DRk@iris.radicle.network"
+      ],
+      "PortWatchId": "victory-bogdy",
+      "TagFilter": "launcher-",
+      "AssetRegex": "^VIctory-Bogdy-Launcher\\.exe$",
+      "Subfolder": "VictoryBogdy",
+      "LauncherRelativePath": "VIctory-Bogdy-Launcher.exe",
+      "LaunchKind": "launcher",
+      "PreserveDirs": [
+        "data",
+        "data-online",
+        "mods",
+        "cache",
+        "logs"
+      ]
+    },
+    {
+      "Id": "coroq",
+      "Name": "Coroq",
+      "Description": "Biblioteca, ajustes, partidas y mods en su propio launcher. Emula mesh shaders en tarjetas antiguas.",
+      "GpuTag": "NVIDIA / AMD / Intel",
+      "Source": "git.gtahub.st/InternalEXE/coroq",
+      "Mirrors": [
+        "rad:z4UZCHMaBaq3yLXwHoG1q5DXVQL5U@seed.radicle.garden"
+      ],
+      "PortWatchId": "coroq",
+      "AssetRegex": "^Coroq-windows-x64\\.zip$",
+      "Subfolder": "Coroq",
+      "LauncherRelativePath": "Coroq.exe",
+      "LaunchKind": "launcher",
+      "PreserveDirs": [
+        "data",
+        "data-online",
+        "mods",
+        "cache",
+        "logs"
+      ]
+    },
+    {
+      "Id": "tequila",
+      "Name": "Tequila",
+      "Description": "Pensado para RTX. Instala sus librerías y se ajusta desde su propio launcher.",
+      "GpuTag": "NVIDIA",
+      "Source": "recompdev/tequila",
+      "PortWatchId": "recompdev-tequila",
+      "AssetRegex": "^tequila-win64\\.zip$",
+      "Subfolder": "Tequila",
+      "LauncherRelativePath": "tequila-launcher.exe",
+      "LaunchKind": "launcher",
+      "PreserveDirs": [
+        "data",
+        "data-online",
+        "mods",
+        "cache",
+        "logs"
+      ]
+    },
+    {
+      "Id": "yotikz",
+      "Name": "Yotikz",
+      "Description": "Paquete muy pequeño con launcher propio y mods de arrastrar y soltar.",
+      "Source": "Kosko4578/yotikz",
+      "PortWatchId": "yotikz",
+      "AssetRegex": "windows-x64\\.zip$",
+      "Subfolder": "Yotikz",
+      "LauncherRelativePath": "Yotikz.exe",
+      "LaunchKind": "launcher",
+      "PreserveDirs": [
+        "data",
+        "data-online",
+        "mods",
+        "cache",
+        "logs"
+      ]
+    },
+    {
+      "Id": "palmline",
+      "Name": "Palmline",
+      "Description": "Trae mods propios: salpicadero al conducir, luces y coches voladores.",
+      "Source": "DismalWraps/Palmline",
+      "PortWatchId": "palmline",
+      "AssetRegex": "^Palmline-[\\d.]+\\.zip$",
+      "Subfolder": "Palmline",
+      "ExeRelativePath": "palmline.exe",
+      "LauncherRelativePath": "Palmline-Launcher\\Palmline-Launcher.exe",
+      "LaunchKind": "larp",
+      "EnvPrefix": "PALMLINE",
+      "NvProfileCommand": "nv-profile",
+      "PreserveDirs": [
+        "data",
+        "data-online",
+        "mods",
+        "cache",
+        "logs"
+      ]
+    },
+    {
+      "Id": "vcrr",
+      "Name": "VCRR",
+      "Description": "Para NVIDIA, con XeSS y generación de frames incluidos.",
+      "GpuTag": "NVIDIA",
+      "Source": "sh4rron/vcrr",
+      "PortWatchId": "vcrr",
+      "AssetRegex": "windows-nvidia-FULL\\.zip$",
+      "Subfolder": "Vcrr",
+      "ExeRelativePath": "bin\\vcrr.exe",
+      "LauncherRelativePath": "vcrr-launcher.exe",
+      "LaunchKind": "larp",
+      "EnvPrefix": "VCRR",
+      "NvProfileCommand": "nv-profile",
+      "PreserveDirs": [
+        "data",
+        "data-online",
+        "mods",
+        "cache",
+        "logs"
+      ]
+    },
+    {
+      "Id": "darlinglucia",
+      "Name": "DarlingLucia",
+      "Description": "Derivado de larp en paquete portable.",
+      "Source": "Praisser/DarlingLucia",
+      "PortWatchId": "darlinglucia",
+      "AssetRegex": "Portable\\.zip$",
+      "Subfolder": "DarlingLucia",
+      "ExeRelativePath": "bin\\DarlingLucia.exe",
+      "LauncherRelativePath": "DarlingLucia Launcher.exe",
+      "LaunchKind": "larp",
+      "EnvPrefix": "LARP",
+      "NvProfileCommand": "nv-profile",
+      "PreserveDirs": [
+        "data",
+        "data-online",
+        "mods",
+        "cache",
+        "logs",
+        "bin\\D3D12",
+        "bin\\dlss",
+        "bin\\fsr"
+      ],
+      "Runtimes": [
+        "agility",
+        "dlss",
+        "dlss-rr",
+        "fsr"
+      ]
+    },
+    {
+      "Id": "revive",
+      "Name": "ReVIve",
+      "Description": "Para Radeon. Solo publica versiones de desarrollo.",
+      "GpuTag": "AMD",
+      "Source": "VictoryX-dev/Revive",
+      "PortWatchId": "victoryx",
+      "IncludePrereleases": true,
+      "AssetRegex": "^ReVIve-AMD-.*\\.zip$",
+      "Subfolder": "ReVIve",
+      "ExeRelativePath": "revive-runtime.exe",
+      "LauncherRelativePath": "revive.exe",
+      "LaunchKind": "larp",
+      "EnvPrefix": "REVIVE",
+      "PrepareCommand": "prepare-pipelines",
+      "NvProfileCommand": "nv-profile",
+      "PreserveDirs": [
+        "data",
+        "data-online",
+        "mods",
+        "cache",
+        "logs"
+      ]
+    },
+    {
+      "Id": "merlin",
+      "Name": "Merlin",
+      "Description": "Para tarjetas dedicadas y portátiles, incluidas las integradas de AMD.",
+      "GpuTag": "NVIDIA / AMD / Intel",
+      "Source": "neon-agi/merlin",
+      "PortWatchId": "tequila",
+      "IncludePrereleases": true,
+      "AssetRegex": "portable-windows-x64\\.zip$",
+      "Subfolder": "Merlin",
+      "ExeRelativePath": "runner\\bin\\merlin.exe",
+      "LauncherRelativePath": "launch.exe",
+      "LaunchKind": "larp",
+      "EnvPrefix": "MERLIN",
+      "PrepareCommand": "none",
+      "NvProfileCommand": "nv-profile",
+      "PreserveDirs": [
+        "data",
+        "data-online",
+        "mods",
+        "cache",
+        "logs"
+      ]
+    },
+    {
+      "Id": "wingvin",
+      "Name": "WingVIn",
+      "Description": "PengVIn para Windows. Solo tarjetas AMD.",
+      "GpuTag": "AMD",
+      "Source": "rad:z3LpR11DDTA6XyYrPfBAXGt4DGCho@oak.radicle.garden",
+      "PortWatchId": "wingvin",
+      "Subfolder": "WingVIn",
+      "LauncherRelativePath": "WingVIn.exe",
+      "LaunchKind": "launcher",
+      "PreserveDirs": [
+        "data",
+        "data-online",
+        "mods",
+        "cache",
+        "logs"
+      ],
+      "ManualReason": "str.ports.manual_wingvin"
+    },
+    {
+      "Id": "pengvin",
+      "Name": "PengVIn",
+      "Description": "El mejor valorado en PortWatch, pero solo existe para Linux.",
+      "Source": "rad:z2K8fticzSEZb5PF9YDFk2GHY3V3b@iris.radicle.network",
+      "PortWatchId": "pengvin",
+      "Subfolder": "PengVIn",
+      "LaunchKind": "launcher",
+      "ManualReason": "str.ports.manual_linux"
+    }
+  ]
+}

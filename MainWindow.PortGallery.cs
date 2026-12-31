@@ -10,18 +10,11 @@ namespace ScarlettLauncher;
 public partial class MainWindow
 {
     private string _homePortFilter = "all";
-    private string _catalogPortFilter = "all";
 
     private void OnHomePortFilterChanged(object sender, RoutedEventArgs e)
     {
         _homePortFilter = ResolveFilterKey(FilterHomeNvidia, FilterHomeAmd, FilterHomeInstalled);
         RenderHomePortCards();
-    }
-
-    private void OnCatalogPortFilterChanged(object sender, RoutedEventArgs e)
-    {
-        _catalogPortFilter = ResolveFilterKey(FilterPortsNvidia, FilterPortsAmd, FilterPortsInstalled);
-        RenderPortsTabCards();
     }
 
     private static string ResolveFilterKey(RadioButton? nvidia, RadioButton? amd, RadioButton? installed)
@@ -37,14 +30,8 @@ public partial class MainWindow
     private void RenderAllPortViews()
     {
         RenderHomePortCards();
-        RenderPortsTabCards();
+        RenderPortBoard();
         RenderSidebarPorts();
-        if (BtnResetDefaultCover is not null)
-        {
-            BtnResetDefaultCover.Visibility = PortCoverService.HasCustomDefaultCover(_config)
-                ? Visibility.Visible
-                : Visibility.Collapsed;
-        }
     }
 
     private void RenderHomePortCards()
@@ -58,38 +45,29 @@ public partial class MainWindow
             WrapHomePortCards.Children.Add(BuildPortPosterCard(runner, active));
     }
 
-    private void RenderPortsTabCards()
-    {
-        if (WrapCatalogPortCards is null)
-            return;
-
-        WrapCatalogPortCards.Children.Clear();
-        RunnerProfile active = ActiveRunner;
-        foreach (RunnerProfile runner in FilterRunners(_catalogPortFilter))
-            WrapCatalogPortCards.Children.Add(BuildPortPosterCard(runner, active));
-    }
-
     private IEnumerable<RunnerProfile> FilterRunners(string filter)
     {
         IEnumerable<RunnerProfile> baseList = filter switch
         {
-            "nvidia" => AllRunners.Where(r => r.GpuTag.Contains("NVIDIA", StringComparison.OrdinalIgnoreCase)),
-            "amd" => AllRunners.Where(r => r.GpuTag.Contains("AMD", StringComparison.OrdinalIgnoreCase)),
-            "installed" => AllRunners.Where(r => LarpInstaller.IsInstalled(r, _config)),
-            _ => AllRunners,
+            "nvidia" => VisibleRunners.Where(r => r.GpuTag.Contains("NVIDIA", StringComparison.OrdinalIgnoreCase)),
+            "amd" => VisibleRunners.Where(r => r.GpuTag.Contains("AMD", StringComparison.OrdinalIgnoreCase)),
+            "installed" => VisibleRunners.Where(r => LarpInstaller.IsInstalled(r, _config)),
+            _ => VisibleRunners,
         };
 
-        string? preferredVendor = DetectPreferredGpuVendor();
-        if (string.IsNullOrEmpty(preferredVendor))
-            return baseList;
-
+        // First what is on this PC, then what suits its card, best rated first. The whole list is in its own page.
+        string vendor = DetectPreferredGpuVendor() ?? "";
+        LabSnapshot? lab = PortWatchLab.Shared.Last;
         return baseList
-            .OrderByDescending(r => r.GpuTag.Contains(preferredVendor, StringComparison.OrdinalIgnoreCase))
-            .ThenByDescending(r => LarpInstaller.IsInstalled(r, _config));
+            .OrderByDescending(r => LarpInstaller.IsInstalled(r, _config))
+            .ThenByDescending(r => r.GpuTag.Contains(vendor, StringComparison.OrdinalIgnoreCase) && r.ManualReason.Length == 0)
+            .ThenByDescending(r => lab?.Find(r.PortWatchId)?.Everyone.Score ?? 0)
+            .Take(filter == "all" ? 10 : 30);
     }
 
     private string? DetectPreferredGpuVendor()
     {
+        _detectedGpu ??= HardwareAdvisor.DetectHardware().PrimaryGpu;
         string gpuName = _detectedGpu?.Name ?? "";
         if (gpuName.Contains("NVIDIA", StringComparison.OrdinalIgnoreCase)
             || gpuName.Contains("RTX", StringComparison.OrdinalIgnoreCase)
@@ -98,6 +76,8 @@ public partial class MainWindow
         if (gpuName.Contains("AMD", StringComparison.OrdinalIgnoreCase)
             || gpuName.Contains("Radeon", StringComparison.OrdinalIgnoreCase))
             return "AMD";
+        if (gpuName.Contains("Intel", StringComparison.OrdinalIgnoreCase))
+            return "Intel";
         return null;
     }
 
@@ -187,6 +167,15 @@ public partial class MainWindow
                 },
             });
         }
+        // Without a cover of its own every card has the same picture: the icon tells them apart.
+        if (!PortCoverService.HasCustomPortCover(_config, runner.Id))
+        {
+            titleOverlay.Children.Add(new Border
+            {
+                Width = 44, Height = 44, CornerRadius = new CornerRadius(10), Margin = new Thickness(0, 0, 0, 8), HorizontalAlignment = HorizontalAlignment.Left,
+                Background = new ImageBrush(PortThumb(runner.Id)) { Stretch = Stretch.UniformToFill },
+            });
+        }
         titleOverlay.Children.Add(new TextBlock
         {
             Text = runner.Name,
@@ -195,7 +184,7 @@ public partial class MainWindow
             Foreground = Brushes.White,
             TextTrimming = TextTrimming.CharacterEllipsis,
         });
-        if (runner.HasGitHubRepo)
+        if (runner.HasReleases)
         {
             titleOverlay.Children.Add(new TextBlock
             {
@@ -266,8 +255,9 @@ public partial class MainWindow
         footer.Children.Add(menuBtn);
 
         string statusLabel = installed
-            ? (hasUpdate ? I18n.F("str.ports.update_btn_fmt", latest!.Tag) : $"{I18n.T("str.home.runner_installed")} · {installedTag ?? "local"}")
-            : (latest is not null ? $"{I18n.T("str.ports.install")} · {latest.Tag}" : I18n.T("str.ports.install"));
+            ? (hasUpdate ? I18n.F("str.ports.update_btn_fmt", LarpInstaller.ShortTag(runner, latest!.Tag))
+                : I18n.F("str.ports.state_installed_fmt", LarpInstaller.ShortTag(runner, installedTag ?? "local")))
+            : (latest is not null ? $"{I18n.T("str.ports.install")} {LarpInstaller.ShortTag(runner, latest.Tag)}" : I18n.T("str.ports.install"));
         Brush statusColor = hasUpdate ? FindBrush("Warn") : installed ? FindBrush("Ok") : FindBrush("Muted");
 
         var statusBtn = new TextBlock
@@ -278,9 +268,9 @@ public partial class MainWindow
             Foreground = statusColor,
             VerticalAlignment = VerticalAlignment.Center,
             TextTrimming = TextTrimming.CharacterEllipsis,
-            Cursor = runner.HasGitHubRepo && !installed ? Cursors.Hand : Cursors.Arrow,
+            Cursor = runner.HasReleases && !installed ? Cursors.Hand : Cursors.Arrow,
         };
-        if (runner.HasGitHubRepo && (!installed || hasUpdate))
+        if (runner.HasReleases && (!installed || hasUpdate))
         {
             statusBtn.MouseLeftButtonUp += async (_, _) =>
             {
@@ -311,7 +301,7 @@ public partial class MainWindow
         useItem.Click += (_, _) => SelectRunner(runner.Id);
         menu.Items.Add(useItem);
 
-        if (runner.HasGitHubRepo)
+        if (runner.HasReleases)
         {
             string installText = installed
                 ? (hasUpdate ? I18n.F("str.ports.update_btn_fmt", latest!.Tag) : I18n.T("str.ports.reinstall"))
@@ -356,9 +346,16 @@ public partial class MainWindow
             menu.Items.Add(resetCoverItem);
         }
 
-        if (runner.HasGitHubRepo)
+        var everyItem = new MenuItem
         {
-            var ghItem = new MenuItem { Header = I18n.T("str.ports.open_github") };
+            Header = I18n.T(PortCoverService.HasCustomDefaultCover(_config) ? "str.ports.reset_default_cover" : "str.ports.default_cover"),
+        };
+        everyItem.Click += (_, _) => ToggleDefaultPortCover();
+        menu.Items.Add(everyItem);
+
+        if (runner.HasReleases)
+        {
+            var ghItem = new MenuItem { Header = I18n.T("str.ports.open_web") };
             ghItem.Click += (_, _) => OpenExternalUrl(runner.RepoUrl);
             menu.Items.Add(ghItem);
         }
@@ -377,23 +374,13 @@ public partial class MainWindow
         return menu;
     }
 
-    private void OnChangeDefaultPortCover(object sender, RoutedEventArgs e)
+    /// <summary>The image of every port without its own: chosen if there is none, and taken away if there is.</summary>
+    private void ToggleDefaultPortCover()
     {
-        string? file = PortCoverService.PickImageFile(this, I18n.T("str.ports.pick_default_cover_title"));
-        if (file is null)
-            return;
-
-        PortCoverService.SaveDefaultCover(_config, file);
+        if (PortCoverService.HasCustomDefaultCover(_config)) PortCoverService.ResetDefaultCover(_config);
+        else if (PortCoverService.PickImageFile(this, I18n.T("str.ports.pick_default_cover_title")) is { } file) PortCoverService.SaveDefaultCover(_config, file);
+        else return;
         RenderAllPortViews();
         RefreshHeroBanner();
-        AppendLog("[scarlett] updated global default port cover");
-    }
-
-    private void OnResetDefaultPortCover(object sender, RoutedEventArgs e)
-    {
-        PortCoverService.ResetDefaultCover(_config);
-        RenderAllPortViews();
-        RefreshHeroBanner();
-        AppendLog("[scarlett] reset global default port cover");
     }
 }

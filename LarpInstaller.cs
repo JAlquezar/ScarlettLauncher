@@ -9,18 +9,11 @@ namespace ScarlettLauncher;
 internal sealed record InstalledRunnerMetadata(string Id, string Tag, string AssetName, DateTimeOffset InstalledAtUtc);
 
 /// <summary>
-/// Downloads, verifies, and lays out runner packages for any <see cref="RunnerProfile"/> while
-/// keeping full backwards compatibility with LarpCity's <c>Larp\</c> layout.
+/// Finds, downloads, verifies and lays out the package of any <see cref="RunnerProfile"/>.
 /// </summary>
 public static class LarpInstaller
 {
     private const string MetadataFileName = "installed-runner.json";
-
-    public static string LarpDir(AppConfig config) => Path.Combine(config.RunnerDir, "Larp");
-
-    public static string ExePath(AppConfig config) => Path.Combine(LarpDir(config), "bin", "larp.exe");
-
-    public static bool IsInstalled(AppConfig config) => File.Exists(ExePath(config));
 
     public static string RunnerRootDir(RunnerProfile profile, AppConfig config)
     {
@@ -33,6 +26,8 @@ public static class LarpInstaller
         string root = RunnerRootDir(profile, config);
         if (!string.IsNullOrWhiteSpace(profile.ExeRelativePath))
             return Path.Combine(root, profile.ExeRelativePath);
+        if (!string.IsNullOrWhiteSpace(profile.LauncherRelativePath))
+            return Path.Combine(root, profile.LauncherRelativePath);
 
         if (!Directory.Exists(root))
             return string.Empty;
@@ -64,9 +59,6 @@ public static class LarpInstaller
         return !string.IsNullOrEmpty(exe) && File.Exists(exe);
     }
 
-    public static string InstalledVersion(AppConfig config) =>
-        InstalledVersion(RunnerCatalog.BuiltInRunners()[0], config);
-
     public static string InstalledVersion(RunnerProfile profile, AppConfig config)
     {
         string root = RunnerRootDir(profile, config);
@@ -86,7 +78,7 @@ public static class LarpInstaller
 
         InstalledRunnerMetadata? meta = ReadMetadata(root);
         if (meta is not null && !string.IsNullOrWhiteSpace(meta.Tag))
-            return $"{profile.Name} {meta.Tag}";
+            return $"{profile.Name} {ShortTag(profile, meta.Tag)}";
 
         string fallbackBuild = Path.Combine(root, "BUILD.txt");
         try
@@ -102,8 +94,14 @@ public static class LarpInstaller
         return IsInstalled(profile, config) ? "instalado" : "";
     }
 
-    public static string? InstalledTag(AppConfig config) =>
-        InstalledTag(RunnerCatalog.BuiltInRunners()[0], config);
+    /// <summary>Some repositories repeat the name of the port in each version.</summary>
+    public static string ShortTag(RunnerProfile port, string tag)
+    {
+        foreach (string name in new[] { port.Repo?.Name ?? "", port.Id, port.Name, "launcher" })
+            if (name.Length > 0 && tag.Length > name.Length + 1 && tag.StartsWith(name, StringComparison.OrdinalIgnoreCase) && tag[name.Length] is '-' or '_' or ' ')
+                return tag[(name.Length + 1)..];
+        return tag;
+    }
 
     public static string? InstalledTag(RunnerProfile profile, AppConfig config)
     {
@@ -145,58 +143,45 @@ public static class LarpInstaller
         return true;
     }
 
-    public static Task<ReleaseInfo?> CheckLatestReleaseAsync(RunnerProfile profile, CancellationToken ct)
-    {
-        if (!profile.HasGitHubRepo)
-            return Task.FromResult<ReleaseInfo?>(null);
+    public static async Task<ReleaseInfo?> CheckLatestReleaseAsync(RunnerProfile profile, CancellationToken ct, bool force = false) =>
+        (await ListRecentReleasesAsync(profile, 1, ct, force)).FirstOrDefault();
 
-        return GitHubReleases.GetLatestReleaseAsync(
-            profile.RepoOwner,
-            profile.RepoName,
-            string.IsNullOrWhiteSpace(profile.TagFilter) ? null : profile.TagFilter,
-            profile.IncludePrereleases,
-            ct);
-    }
-
+    /// <summary>The versions this PC can install, newest first, from the first of its places that answers.</summary>
     public static async Task<IReadOnlyList<ReleaseInfo>> ListRecentReleasesAsync(
-        RunnerProfile profile,
-        int maxCount,
-        CancellationToken ct)
+        RunnerProfile profile, int maxCount, CancellationToken ct, bool force = false, RepoReleases? releases = null)
     {
-        if (!profile.HasGitHubRepo)
-            return Array.Empty<ReleaseInfo>();
-
-        bool isLarpNvidia = string.Equals(profile.Id, "larpcity-nvidia", StringComparison.OrdinalIgnoreCase);
-        IReadOnlyList<ReleaseInfo> raw = await GitHubReleases.GetRecentReleasesAsync(
-            profile.RepoOwner,
-            profile.RepoName,
-            string.IsNullOrWhiteSpace(profile.TagFilter) ? null : profile.TagFilter,
-            profile.IncludePrereleases || isLarpNvidia,
-            isLarpNvidia ? 30 : maxCount,
-            ct);
-
-        if (!isLarpNvidia)
-            return raw;
-
-        return raw.Where(r =>
-                !r.Tag.Contains("-amd", StringComparison.OrdinalIgnoreCase)
-                && !r.Tag.Contains("-linux", StringComparison.OrdinalIgnoreCase)
-                && !r.Tag.Contains("-arc", StringComparison.OrdinalIgnoreCase)
-                && SelectAsset(profile, r, isUpdate: false) is not null)
-            .Take(maxCount)
-            .ToList();
+        if (!profile.HasReleases) return [];
+        RepoUnavailableException? last = null;
+        foreach (RepoSource source in profile.Mirrors.Select(RepoSource.Parse).Prepend(profile.Repo).OfType<RepoSource>())
+        {
+            try
+            {
+                IReadOnlyList<ReleaseInfo> usable = Usable(profile, await (releases ?? RepoReleases.Shared).GetAsync(source, force, ct));
+                if (usable.Count > 0) return [.. usable.Take(maxCount)];
+            }
+            catch (RepoUnavailableException ex)
+            {
+                last = ex;
+            }
+        }
+        return last is null ? [] : throw last;
     }
 
-    public static Task<ReleaseInfo> InstallAsync(AppConfig config, IProgress<string> log,
-        IProgress<double> progress, CancellationToken ct, bool forceFull = false) =>
-        InstallAsync(RunnerCatalog.BuiltInRunners()[0], config, log, progress, ct, forceFull);
+    private static IReadOnlyList<ReleaseInfo> Usable(RunnerProfile profile, IReadOnlyList<ReleaseInfo> all)
+    {
+        var fitting = all
+            .Where(r => profile.TagFilter.Length == 0 || r.Tag.Contains(profile.TagFilter, StringComparison.OrdinalIgnoreCase))
+            .Where(r => SelectAsset(profile, r, isUpdate: false) is not null)
+            .ToList();
+        return profile.IncludePrereleases ? fitting : [.. fitting.Where(r => !r.Prerelease)];
+    }
 
     public static async Task<ReleaseInfo> InstallAsync(RunnerProfile profile, AppConfig config, IProgress<string> log,
         IProgress<double> progress, CancellationToken ct, bool forceFull = false)
     {
-        log.Report($"[scarlett] consultando releases de {profile.Name} ({profile.RepoSlug})");
-        ReleaseInfo release = await CheckLatestReleaseAsync(profile, ct)
-            ?? throw new InvalidOperationException($"No se encontraron releases en {profile.RepoSlug}.");
+        log.Report("[scarlett] " + I18n.F("str.ports.install_asking_fmt", profile.Name));
+        ReleaseInfo release = await CheckLatestReleaseAsync(profile, ct, force: true)
+            ?? throw new InvalidOperationException(I18n.F("str.ports.err_no_package_fmt", profile.Name, profile.RepoSlug));
 
         return await InstallReleaseAsync(profile, release, config, log, progress, ct, forceFull, createBackup: true);
     }
@@ -211,11 +196,12 @@ public static class LarpInstaller
         bool forceFull = false,
         bool createBackup = true)
     {
-        log.Report($"[scarlett] preparando release: {release.Tag} ({release.Published:yyyy-MM-dd})");
+        log.Report("[scarlett] " + I18n.F("str.ports.install_preparing_fmt", profile.Name, ShortTag(profile, release.Tag)));
 
         bool update = !forceFull && IsInstalled(profile, config);
         ReleaseAsset asset = SelectAsset(profile, release, update)
-            ?? throw new InvalidOperationException($"La release {release.Tag} no contiene un archivo .zip compatible.");
+            ?? throw new InvalidOperationException(I18n.F("str.ports.err_no_package_fmt", profile.Name, release.Tag));
+        PortPackage.EnsureRoom(config.RunnerDir, asset);
 
         if (createBackup && IsInstalled(profile, config))
         {
@@ -224,11 +210,11 @@ public static class LarpInstaller
                 PortVersionSnapshot? snap = RunnerVersionService.CreateSnapshotBackup(
                     profile, config, $"Auto-backup pre-{release.Tag}");
                 if (snap is not null)
-                    log.Report($"[scarlett] snapshot de rollback guardado: {snap.FileName} ({snap.SizeBytes / 1048576.0:F1} MB)");
+                    log.Report("[scarlett] " + I18n.F("str.ports.install_copy_fmt", snap.FileName, $"{snap.SizeBytes / 1048576.0:F1}"));
             }
             catch (Exception ex)
             {
-                log.Report($"[scarlett] aviso snapshot previo: {ex.Message}");
+                log.Report("[scarlett] " + I18n.F("str.ports.install_copy_failed_fmt", ex.Message));
             }
         }
 
@@ -238,22 +224,21 @@ public static class LarpInstaller
 
         try
         {
-            log.Report($"[scarlett] descargando {asset.Name} ({asset.Size / 1048576.0:F1} MB)");
-            await GitHubReleases.DownloadAsync(asset, temp, progress, ct);
-
-            await RunnerArchive.VerifyIntegrityAsync(asset, release.Assets, temp, log, ct);
-
-            log.Report("[scarlett] extrayendo archivos");
-            RunnerArchive.ExtractForProfile(profile, config.RunnerDir, rootDir, temp, log);
+            await PortPackage.DownloadAsync(asset, release.Assets, temp, log, progress, ct);
+            log.Report("[scarlett] " + I18n.T("str.ports.install_extracting"));
+            if (PortPackage.IsProgram(asset.Name)) PortPackage.PlaceProgram(profile, rootDir, temp, asset.Name, log);
+            else await Task.Run(() => RunnerArchive.ExtractForProfile(profile, config.RunnerDir, rootDir, temp, log), ct);
+            if (profile.IsCustom) await PortPackage.DescribeAsync(profile, rootDir, log, ct);
 
             WriteInstalledMetadata(rootDir, profile.Id, release.Tag, asset.Name);
 
             await RunnerArchive.EnsureBundledRuntimesAsync(rootDir, log, ct);
+            await PortPackage.AddMissingRuntimesAsync(profile, config, log, progress, ct);
 
             if (profile.IsLarpCompatible && Directory.Exists(config.GameDir))
                 File.WriteAllText(Path.Combine(rootDir, "game-dir.txt"), config.GameDir);
 
-            log.Report($"[scarlett] {profile.Name} {release.Tag} listo en {rootDir}");
+            log.Report("[scarlett] " + I18n.F("str.ports.install_ready_fmt", profile.Name, ShortTag(profile, release.Tag), rootDir));
             return release;
         }
         finally
@@ -272,6 +257,9 @@ public static class LarpInstaller
 
     public static ReleaseAsset? SelectAsset(RunnerProfile profile, ReleaseInfo release, bool isUpdate)
     {
+        if (profile.AssetRegex.Length > 0)
+            return release.Assets.FirstOrDefault(a => Regex.IsMatch(a.Name, profile.AssetRegex, RegexOptions.IgnoreCase, TimeSpan.FromSeconds(1)));
+
         var zips = release.Assets.Where(a => a.Name.EndsWith(".zip", StringComparison.OrdinalIgnoreCase)).ToList();
         if (zips.Count == 0)
             return null;

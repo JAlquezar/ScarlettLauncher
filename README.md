@@ -16,7 +16,7 @@ Desktop launcher for Windows that installs, updates, and launches open-source co
 | Area | Capabilities |
 |---|---|
 | **Home** | Auto-detects the game folder (`game_scarlett_master.exe`), validates critical files before launch, checks runner updates, offers guided pipeline precompilation (`LARP_PRELOAD=1`), and launches Series X / Series S or stops sessions cleanly. |
-| **Ports & Radar** | Curated multi-port catalog (`catalog/runners.json`, synced from GitHub with offline fallback), custom GitHub port support, and a live read-only **PortWatch VI** radar to inspect community projects and add active repositories in one click. |
+| **Ports** | Live ranking from the **PortWatch VI** Lab (score, FPS on your card, VRAM), refreshed every minute while the page is open. Reviewed catalog (`catalog/ports.json`, read from this repository with a built-in copy) with downloads from GitHub, Forgejo, GitLab and Radicle, SHA-256 checks and resumed downloads. Settings per port, limited to what the installed program really takes, with a preview of the exact command. |
 | **Mods & Modpacks** | Curated 1-click mod catalog (`VISE` & `Menyoo DX12`) with SHA-256 verification, release update checks, local `.zip`/`.dll`/`.asi`/`.luau` import, manifest-backed enable/disable stashing, named **Modpacks**, and Safe Mode (`LARP_NO_MODS=1`). |
 | **Servers & Online** | Priority FiveM-style Server Browser with concurrent probing (`SemaphoreSlim`), Ping/Players/Favorites/Recent sorting, region/tag filtering, recent history & Home **Reconnect** card, banners/rules/Discord/Web links, user profiles (`PlayerId`, avatar color, bio), favorites with Windows DPAPI encrypted passwords (`CredentialVault`), 1-click SHA-256 verified server mod updates, and native Discord Rich Presence IPC. |
 | **Native Plugin (`ScarlettNet.asi`) & Session Bridge** | Original clean-room C++17 runtime plugin (`native/ScarlettNet/`, zero third-party SDK dependencies) paired with `ScarlettNetBridge` (`mods/scarlett_session.json`), `LiveSessionMonitor`, and unified **"Connect & Play"** (modpack switch + SHA-256 mod check + auth + runner launch). |
@@ -72,7 +72,7 @@ Larp\bin\larp.exe run "<game_dir>\game_scarlett_master.exe" --execute
 | `native/ScarlettNet/` | 100% original clean-room C++17 source (`ScarlettNet.cpp`) + MSVC build script (`build.ps1`). |
 | `MainWindow.Settings.cs` | `settings.ini` / `controls.ini` editors, monitor info, and log diagnostics. |
 | `MainWindow.Update.cs` | Self-update UI and restart orchestration. |
-| `Services/RunnerCatalog.cs` & `catalog/runners.json` | Curated port profiles and custom GitHub port builder. |
+| `Services/Ports/` & `catalog/ports.json` | The ports: where each one is published, how it is installed and started, its settings, and the PortWatch ranking. `catalog/runners.json` stays for versions before v2.15.0. |
 | `Services/ModCatalog.cs` & `catalog/mods.json` | Curated mod profiles (`VISE`, `Menyoo DX12`) with rename/preserve rules. |
 | `Services/ScarlettServerClient.cs` & `Services/OnlineService.cs` | FiveM-style HTTP client (`/api/info`, `/api/join`, `/api/directory`), `ScarlettServerProvider`, Menyoo relay helper, and `LocalRelayHost`. |
 | `Services/SectionedIni.cs`, `DisplayDetector.cs`, `DiagnosticsTools.cs` | Section-aware INI editor, Win32 monitor enumeration, and `zip-logs` helper. |

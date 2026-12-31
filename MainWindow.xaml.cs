@@ -62,6 +62,7 @@ public partial class MainWindow : Window
         RefreshStatus();
         InitializeThemeControls();
         InitializeProFeatures();
+        InitializePortBoard();
         InitializeSessionMonitor();
         AppendLog("[scarlett] ready");
         SetStatus(I18n.T("str.status.ready"));
@@ -91,7 +92,9 @@ public partial class MainWindow : Window
         }
 
         RefreshStatus();
+        FillPortOrder();
         RenderAllPortViews();
+        if (TabPortsOptions.IsChecked == true) _ = ShowPortOptionsAsync(_optionsPortId ?? ActiveRunner.Id);
         RenderModsViews();
         RefreshOnlineView();
         PopulateDisplayInfo();
@@ -224,6 +227,9 @@ public partial class MainWindow : Window
         _updateCheckCts?.Cancel();
         _launcherUpdateCts?.Cancel();
         _portsCts?.Cancel();
+        _labCts?.Cancel();
+        _boardClock.Stop();
+        SavePortOptionsNow();
         _modsCts?.Cancel();
         _onlineCts?.Cancel();
         _pcSetupCts?.Cancel();

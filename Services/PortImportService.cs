@@ -67,6 +67,10 @@ public static partial class PortImportService
     private static readonly string[] IgnoredRootFiles =
         ["Uninstall.exe", "launcher-config.json", "vodka-launcher.exe", "installed-runner.json"];
 
+    /// <summary>What the player chooses to bring or not on its own.</summary>
+    private static readonly string[] PlayerFolders =
+        ["cache", "data", "data-online", "mods", "saves"];
+
     private static readonly string[] IgnoredSubdirs =
         ["webview", "EBWebView", "logs"];
 
@@ -159,7 +163,8 @@ public static partial class PortImportService
 
         bool hasRuntimes = RuntimeFolders.Any(f =>
             Directory.Exists(Path.Combine(binProbeRoot, f))
-            || Directory.Exists(Path.Combine(binProbeRoot, "bin", f)))
+            || Directory.Exists(Path.Combine(binProbeRoot, "bin", f))
+            || Directory.Exists(Path.Combine(binProbeRoot, "runner", "bin", f)))
             || File.Exists(Path.Combine(binProbeRoot, "SDL3.dll"));
 
         (int cacheFiles, long cacheBytes, int shaderCount, int pipelineCount) = CountCacheMetrics(cacheDir, ct);
@@ -232,6 +237,9 @@ public static partial class PortImportService
         bool isSplitVodka,
         IReadOnlyList<RunnerProfile> catalog)
     {
+        if (KnownPort(binRoot, catalog) is { } known)
+            return (known.Id, known.Name);
+
         bool looksAmd = sourceFolder.Contains("amd", StringComparison.OrdinalIgnoreCase)
             || binRoot.Contains("amd", StringComparison.OrdinalIgnoreCase);
 
@@ -255,6 +263,14 @@ public static partial class PortImportService
             return ("larpcity-nvidia", "LarpCity (estructura bin\\larp.exe)");
 
         return ("larpcity-nvidia", "Carpeta de port personalizada / caché externa");
+    }
+
+    /// <summary>The port of the list whose program is in the folder. The names that several ports share say nothing.</summary>
+    private static RunnerProfile? KnownPort(string folder, IReadOnlyList<RunnerProfile> catalog)
+    {
+        var listed = catalog.Where(p => !p.IsCustom && !p.Retired).ToList();
+        return listed.FirstOrDefault(p => p.ExeRelativePath.Length > 0 && File.Exists(Path.Combine(folder, p.ExeRelativePath)))
+            ?? listed.FirstOrDefault(p => p.LauncherRelativePath is { Length: > 0 } and not "launch.exe" && File.Exists(Path.Combine(folder, p.LauncherRelativePath)));
     }
 
     private static string? DetectVersionTag(string primary, string secondary)

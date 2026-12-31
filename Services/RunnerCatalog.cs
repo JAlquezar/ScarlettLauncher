@@ -1,43 +1,10 @@
 using System.Diagnostics;
 using System.IO;
 using System.Text.Json;
-using System.Text.Json.Serialization;
+using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 
 namespace ScarlettLauncher.Services;
-
-public sealed class RunnerProfile
-{
-    public string Id { get; set; } = "";
-    public string Name { get; set; } = "";
-    public string Description { get; set; } = "";
-    public string GpuTag { get; set; } = "NVIDIA / AMD";
-    public string RepoOwner { get; set; } = "";
-    public string RepoName { get; set; } = "";
-    public string TagFilter { get; set; } = "";
-    public bool IncludePrereleases { get; set; }
-    public string FullAssetPattern { get; set; } = "";
-    public string UpdateAssetPattern { get; set; } = "";
-    public string Subfolder { get; set; } = "";
-    public string ExeRelativePath { get; set; } = "";
-    public string LaunchKind { get; set; } = "generic";
-    public string ExtraArgsTemplate { get; set; } = "";
-    public List<string> PreserveDirs { get; set; } = new() { "data", "mods", "cache" };
-    public bool SupportsHeadlessPrecompile { get; set; }
-    public bool IsCustom { get; set; }
-
-    [JsonIgnore]
-    public bool IsLarpCompatible => string.Equals(LaunchKind, "larp", StringComparison.OrdinalIgnoreCase);
-
-    [JsonIgnore]
-    public bool HasGitHubRepo => !string.IsNullOrWhiteSpace(RepoOwner) && !string.IsNullOrWhiteSpace(RepoName);
-
-    [JsonIgnore]
-    public string RepoSlug => HasGitHubRepo ? $"{RepoOwner}/{RepoName}" : "";
-
-    [JsonIgnore]
-    public string RepoUrl => HasGitHubRepo ? $"https://github.com/{RepoOwner}/{RepoName}" : "";
-}
 
 internal sealed class RunnerCatalogDocument
 {
@@ -46,13 +13,13 @@ internal sealed class RunnerCatalogDocument
 }
 
 /// <summary>
-/// Loads the curated multi-port catalog (<c>catalog/runners.json</c>, remote or local fallback)
+/// Loads the curated multi-port catalog (<c>catalog/ports.json</c>, remote or local fallback)
 /// and merges user-added custom runners.
 /// </summary>
 public static class RunnerCatalog
 {
     public const string CatalogUrl =
-        "https://raw.githubusercontent.com/JAlquezar/ScarlettLauncher/main/catalog/runners.json";
+        "https://raw.githubusercontent.com/JAlquezar/ScarlettLauncher/main/catalog/ports.json";
 
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
@@ -61,118 +28,18 @@ public static class RunnerCatalog
         AllowTrailingCommas = true,
     };
 
-    public static IReadOnlyList<RunnerProfile> BuiltInRunners() =>
-    [
-        new RunnerProfile
-        {
-            Id = "larpcity-nvidia",
-            Name = "LarpCity (NVIDIA)",
-            Description = "Capa de compatibilidad oficial LarpCity optimizada para GPUs NVIDIA RTX (DXR + DLSS).",
-            GpuTag = "NVIDIA",
-            RepoOwner = "larpcity",
-            RepoName = "larp",
-            FullAssetPattern = "FULL",
-            UpdateAssetPattern = "UPDATE",
-            Subfolder = "Larp",
-            ExeRelativePath = @"bin\larp.exe",
-            LaunchKind = "larp",
-        },
-        new RunnerProfile
-        {
-            Id = "larpcity-amd",
-            Name = "LarpCity (AMD Radeon)",
-            Description = "Builds oficiales [Test] de LarpCity con mitigaciones para compilador amdxc64 y RDNA.",
-            GpuTag = "AMD",
-            RepoOwner = "larpcity",
-            RepoName = "larp",
-            TagFilter = "-amd",
-            IncludePrereleases = true,
-            FullAssetPattern = "FULL",
-            UpdateAssetPattern = "UPDATE",
-            Subfolder = "Larp-AMD",
-            ExeRelativePath = @"bin\larp.exe",
-            LaunchKind = "larp",
-        },
-        new RunnerProfile
-        {
-            Id = "vodka-nvidia",
-            Name = "VODKA (NVIDIA RTX)",
-            Description = "Fork standalone Windows x64 de larp (por skuza) optimizado para NVIDIA RTX, DLSS FG/Streamline y estabilidad VRAM. Instalación 100% aislada.",
-            GpuTag = "NVIDIA",
-            RepoOwner = "skuza-oss",
-            RepoName = "vodka",
-            FullAssetPattern = "win64",
-            Subfolder = "Vodka",
-            ExeRelativePath = "vodka.exe",
-            LaunchKind = "larp",
-            SupportsHeadlessPrecompile = true,
-            PreserveDirs = new()
-            {
-                "data", "data-online", "mods", "cache",
-                "D3D12", "dlss", "fsr", "streamline", "mfg", "xess", "dlss-int8", "ultrawide",
-            },
-        },
-        new RunnerProfile
-        {
-            Id = "sixmoon-nvidia",
-            Name = "SixMoon (NVIDIA)",
-            Description = "Port comunitario para NVIDIA con descarga de D3D12/DLSS y soporte rápido de parches.",
-            GpuTag = "NVIDIA",
-            RepoOwner = "srmooon",
-            RepoName = "sixmoon",
-            FullAssetPattern = "windows",
-            Subfolder = "SixMoon",
-            LaunchKind = "larp",
-            PreserveDirs = new() { "data", "data-online", "mods", "cache", "D3D12", "dlss", "fsr" },
-        },
-        new RunnerProfile
-        {
-            Id = "larp-iceboerg",
-            Name = "Larp-AMD (iceboerg)",
-            Description = "Fork optimizado de larp para GPUs AMD Radeon RX 6000 / 7000 / 9000 (iceboerg00/larp-amd).",
-            GpuTag = "AMD",
-            RepoOwner = "iceboerg00",
-            RepoName = "larp-amd",
-            FullAssetPattern = "larp-amd",
-            Subfolder = "Larp-Iceboerg",
-            LaunchKind = "larp",
-            PreserveDirs = new() { "data", "data-online", "mods", "cache" },
-        },
-        new RunnerProfile
-        {
-            Id = "scarlett-layer",
-            Name = "Scarlett Layer",
-            Description = "Capa de compatibilidad comunitaria en desarrollo activo (seguimiento en PortWatch VI).",
-            GpuTag = "NVIDIA / AMD",
-            RepoOwner = "jadeowaowa",
-            RepoName = "scarlett-layer",
-            IncludePrereleases = true,
-            FullAssetPattern = "win64",
-            Subfolder = "ScarlettLayer",
-            LaunchKind = "generic",
-            ExtraArgsTemplate = "\"{game_exe}\"",
-        },
-        new RunnerProfile
-        {
-            Id = "xvalkyrie",
-            Name = "XValkyrie",
-            Description = "Runtime experimental portable para Windows x64 (seguimiento en PortWatch VI).",
-            GpuTag = "NVIDIA / AMD",
-            RepoOwner = "sammwyy",
-            RepoName = "xvalkyrie",
-            IncludePrereleases = true,
-            FullAssetPattern = "Win-x86_64",
-            Subfolder = "XValkyrie",
-            LaunchKind = "generic",
-            ExtraArgsTemplate = "\"{game_exe}\"",
-        },
-    ];
+    /// <summary>Everything this version knows: what is offered first, and then what only stays for who has it.</summary>
+    public static IReadOnlyList<RunnerProfile> BuiltInRunners() => [.. PortDefinitions.Current(), .. PortDefinitions.Retired()];
+
+    /// <summary>What to show: a retired port only appears while it is installed.</summary>
+    public static IReadOnlyList<RunnerProfile> Visible(IEnumerable<RunnerProfile> all, AppConfig config) =>
+        [.. all.Where(r => !r.Retired || LarpInstaller.IsInstalled(r, config))];
 
     public static IReadOnlyList<RunnerProfile> LoadLocalOrBuiltIn()
     {
         try
         {
-            string localPath = Path.Combine(AppContext.BaseDirectory, "catalog", "runners.json");
+            string localPath = Path.Combine(AppContext.BaseDirectory, "catalog", "ports.json");
             if (File.Exists(localPath))
             {
                 var parsed = ParseCatalogJson(File.ReadAllText(localPath));
@@ -192,39 +59,35 @@ public static class RunnerCatalog
         CancellationToken ct,
         string? backendUrl = null)
     {
-        if (!string.IsNullOrWhiteSpace(backendUrl))
-        {
-            try
-            {
-                string apiUrl = backendUrl.Trim().TrimEnd('/') + "/api/catalog/runners";
-                string json = await GitHubReleases.DownloadTextAsync(apiUrl, ct);
-                var parsed = ParseCatalogJson(json);
-                if (parsed.Count > 0)
-                    return MergeWithBuiltIn(parsed);
-            }
-            catch (OperationCanceledException) { throw; }
-            catch (Exception ex)
-            {
-                Debug.WriteLine($"[scarlett] backend runner catalog fallback: {ex.Message}");
-            }
-        }
-
+        IReadOnlyList<RunnerProfile> list = await FetchPublishedAsync(ct);
+        if (string.IsNullOrWhiteSpace(backendUrl)) return list;
         try
         {
-            string json = await GitHubReleases.DownloadTextAsync(CatalogUrl, ct);
-            var parsed = ParseCatalogJson(json);
-            if (parsed.Count > 0)
-                return MergeWithBuiltIn(parsed);
+            // The hub adds ports. It does not change the ones known here: its copy can be older than this launcher.
+            string json = await GitHubReleases.DownloadTextAsync(backendUrl.Trim().TrimEnd('/') + "/api/catalog/runners", ct);
+            var known = list.Select(r => r.Id).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            return [.. list, .. ParseCatalogJson(json).Where(r => known.Add(r.Id))];
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) { throw; }
+        catch (Exception ex)
         {
-            throw;
+            Debug.WriteLine($"[scarlett] backend runner catalog skipped: {ex.Message}");
+            return list;
         }
+    }
+
+    private static async Task<IReadOnlyList<RunnerProfile>> FetchPublishedAsync(CancellationToken ct)
+    {
+        try
+        {
+            var parsed = ParseCatalogJson(await GitHubReleases.DownloadTextAsync(CatalogUrl, ct));
+            if (parsed.Count > 0) return MergeWithBuiltIn(parsed);
+        }
+        catch (OperationCanceledException) { throw; }
         catch (Exception ex)
         {
             Debug.WriteLine($"[scarlett] remote catalog fetch fallback: {ex.Message}");
         }
-
         return LoadLocalOrBuiltIn();
     }
 
@@ -238,14 +101,10 @@ public static class RunnerCatalog
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
         var builtIns = BuiltInRunners();
-        var builtInById = builtIns.ToDictionary(b => b.Id, StringComparer.OrdinalIgnoreCase);
-
         foreach (RunnerProfile item in primary)
         {
             if (!string.IsNullOrWhiteSpace(item.Id) && seen.Add(item.Id))
             {
-                if (builtInById.TryGetValue(item.Id, out RunnerProfile? builtIn) && builtIn.SupportsHeadlessPrecompile)
-                    item.SupportsHeadlessPrecompile = true;
                 list.Add(item);
             }
         }
@@ -259,14 +118,36 @@ public static class RunnerCatalog
         return list;
     }
 
+    /// <summary>The text of <c>catalog/ports.json</c>: only what a port has different from an empty one.</summary>
+    public static string ToJson(IReadOnlyList<RunnerProfile> ports)
+    {
+        JsonObject empty = JsonSerializer.SerializeToNode(new RunnerProfile(), JsonOptions)!.AsObject();
+        var list = new JsonArray();
+        foreach (RunnerProfile port in ports)
+        {
+            JsonObject full = JsonSerializer.SerializeToNode(port, JsonOptions)!.AsObject();
+            foreach (string name in full.Where(p => JsonNode.DeepEquals(p.Value, empty[p.Key])).Select(p => p.Key).ToList()) full.Remove(name);
+            list.Add(full);
+        }
+        return new JsonObject { ["schemaVersion"] = 2, ["runners"] = list }.ToJsonString(new JsonSerializerOptions
+        {
+            WriteIndented = true, Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
+        }).Replace("\r\n", "\n") + "\n";
+    }
+
     public static IReadOnlyList<RunnerProfile> ParseCatalogJson(string json)
     {
         var doc = JsonSerializer.Deserialize<RunnerCatalogDocument>(json, JsonOptions);
         if (doc?.Runners is { Count: > 0 })
-            return doc.Runners.Where(r => !string.IsNullOrWhiteSpace(r.Id)).ToList();
+            return doc.Runners.Where(r => r is not null && !string.IsNullOrWhiteSpace(r.Id)
+                && StaysInside(r.Subfolder) && StaysInside(r.ExeRelativePath) && StaysInside(r.LauncherRelativePath)).ToList();
 
         return Array.Empty<RunnerProfile>();
     }
+
+    /// <summary>A catalog comes from outside: none of its paths may lead out of the folder of the ports.</summary>
+    private static bool StaysInside(string? relative) =>
+        relative is not null && !Path.IsPathRooted(relative) && !relative.Split('/', '\\').Contains("..") && !relative.Contains(':');
 
     public static IReadOnlyList<RunnerProfile> MergeWithCustom(
         IReadOnlyList<RunnerProfile> catalog,
@@ -295,37 +176,37 @@ public static class RunnerCatalog
     {
         RunnerProfile? match = all.FirstOrDefault(r =>
             string.Equals(r.Id, config.ActiveRunnerId, StringComparison.OrdinalIgnoreCase));
-
-        if (match is not null)
+        if (match is not null && (!match.Retired || LarpInstaller.IsInstalled(match, config)))
             return match;
 
-        string fallbackId = string.Equals(config.Channel, "amd", StringComparison.OrdinalIgnoreCase)
-            ? "larpcity-amd"
-            : "larpcity-nvidia";
-
-        return all.FirstOrDefault(r => r.Id == fallbackId) ?? all.FirstOrDefault() ?? BuiltInRunners()[0];
+        return all.FirstOrDefault(r => !r.Retired && LarpInstaller.IsInstalled(r, config))
+            ?? all.FirstOrDefault(r => r.Id == DefaultRunnerId)
+            ?? all.FirstOrDefault()
+            ?? BuiltInRunners()[0];
     }
 
-    public static RunnerProfile CreateCustomFromGitHub(string name, string owner, string repo)
-    {
-        string cleanName = string.IsNullOrWhiteSpace(name) ? repo : name.Trim();
-        string slug = Regex.Replace($"{owner}-{repo}".ToLowerInvariant(), @"[^a-z0-9\-]+", "-").Trim('-');
-        string folder = Regex.Replace(cleanName, @"[^a-zA-Z0-9_\-]+", "");
-        if (string.IsNullOrWhiteSpace(folder))
-            folder = "CustomRunner";
+    /// <summary>The first port of a new PC: it runs on both makers and has the folders ScarlettNet was made with.</summary>
+    public const string DefaultRunnerId = "vodka-continued";
 
+    /// <summary>A port the player adds by its repository. How to start it is found out once it is installed.</summary>
+    public static RunnerProfile CreateCustom(string name, RepoSource source, string portWatchId = "", string gpuTag = "")
+    {
+        string cleanName = string.IsNullOrWhiteSpace(name) ? source.Name : name.Trim();
+        string slug = Regex.Replace(source.Kind == RepoHostKind.GitHub ? $"{source.Owner}-{source.Name}" : source.Key,
+            @"[^a-zA-Z0-9\-]+", "-").Trim('-').ToLowerInvariant();
+        string folder = Regex.Replace(cleanName, @"[^a-zA-Z0-9_\-]+", "");
         return new RunnerProfile
         {
-            Id = $"custom-{slug}",
+            Id = $"custom-{(slug.Length > 60 ? slug[..60] : slug)}",
+            PortWatchId = portWatchId,
             Name = cleanName,
-            Description = $"Port personalizado añadido desde GitHub ({owner}/{repo}).",
-            GpuTag = "Personalizado",
-            RepoOwner = owner.Trim(),
-            RepoName = repo.Trim(),
+            Description = source.ToString(),
+            GpuTag = string.IsNullOrWhiteSpace(gpuTag) ? "NVIDIA / AMD" : gpuTag,
+            Source = source.ToString(),
             IncludePrereleases = true,
-            Subfolder = folder,
-            LaunchKind = "generic",
-            ExtraArgsTemplate = "\"{game_exe}\"",
+            Subfolder = folder.Length == 0 ? "CustomRunner"
+                : BuiltInRunners().Any(r => r.Subfolder.Equals(folder, StringComparison.OrdinalIgnoreCase)) ? $"{folder}-custom" : folder,
+            LaunchKind = "launcher",
             IsCustom = true,
         };
     }

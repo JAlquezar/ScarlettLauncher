@@ -29,6 +29,7 @@ internal sealed record PortVersionManifest(
 public static class RunnerVersionService
 {
     private const int MaxSnapshotsPerRunner = 8;
+    private const long MaxSnapshotBytes = 2L * 1024 * 1024 * 1024;
     private const string ManifestEntryName = "_scarlett_version.json";
 
     private static readonly JsonSerializerOptions JsonOptions = new()
@@ -240,14 +241,16 @@ public static class RunnerVersionService
 
     private static void PruneOldSnapshots(string dir)
     {
-        var all = Directory.EnumerateFiles(dir, "*.zip", SearchOption.TopDirectoryOnly)
+        long kept = 0;
+        int count = 0;
+        foreach (FileInfo old in Directory.EnumerateFiles(dir, "*.zip", SearchOption.TopDirectoryOnly)
             .Select(p => new FileInfo(p))
             .OrderByDescending(fi => fi.LastWriteTimeUtc)
-            .Skip(MaxSnapshotsPerRunner)
-            .ToList();
-
-        foreach (FileInfo old in all)
+            .ToList())
         {
+            // Some ports weigh half a gigabyte: the two newest copies always stay, the rest while they fit.
+            kept += old.Length;
+            if (++count <= 2 || (count <= MaxSnapshotsPerRunner && kept <= MaxSnapshotBytes)) continue;
             try { old.Delete(); } catch { /* best-effort cleanup */ }
         }
     }

@@ -420,108 +420,167 @@
                         <RowDefinition Height="*" />
                     </Grid.RowDefinitions>
 
-                    <StackPanel Grid.Row="0">
-                        <TextBlock Text="{DynamicResource str.ports.title}" Style="{StaticResource H1}" />
-                        <TextBlock Style="{StaticResource Small}" Margin="0,6,0,0"
-                                   Text="{DynamicResource str.ports.subtitle}" />
-                    </StackPanel>
+                    <DockPanel Grid.Row="0">
+                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                            <Ellipse x:Name="DotPortsLive" Width="8" Height="8" Fill="{StaticResource Muted}" VerticalAlignment="Center" />
+                            <TextBlock x:Name="TxtPortsLive" Style="{StaticResource Small}" Margin="8,0,14,0" VerticalAlignment="Center"
+                                       AutomationProperties.LiveSetting="Polite" />
+                            <Button x:Name="BtnToggleAddCustom" Content="{DynamicResource str.ports.add_custom}" Style="{StaticResource Btn}"
+                                    Margin="0,0,8,0" Click="OnToggleAddCustom" />
+                            <Button x:Name="BtnRefreshCatalog" Content="{DynamicResource str.ports.refresh_now}" Style="{StaticResource Btn}"
+                                    Click="OnRefreshCatalog" />
+                        </StackPanel>
+                        <StackPanel Margin="0,0,16,0">
+                            <TextBlock Text="{DynamicResource str.ports.title}" Style="{StaticResource H1}" />
+                            <TextBlock Style="{StaticResource Small}" Margin="0,4,0,0" Text="{DynamicResource str.ports.subtitle}" />
+                        </StackPanel>
+                    </DockPanel>
 
-                    <StackPanel Grid.Row="1" Orientation="Horizontal" Margin="0,16,0,12">
+                    <StackPanel Grid.Row="1" Orientation="Horizontal" Margin="0,16,0,14">
                         <RadioButton x:Name="TabPortsCatalog" Style="{StaticResource SubNav}" GroupName="portsSub"
                                      IsChecked="True" Content="{DynamicResource str.ports.tab_catalog}" Checked="OnPortsSubTab" />
+                        <RadioButton x:Name="TabPortsOptions" Style="{StaticResource SubNav}" GroupName="portsSub"
+                                     Margin="8,0,0,0" Content="{DynamicResource str.ports.tab_options}" Checked="OnPortsSubTab" />
                         <RadioButton x:Name="TabPortsVersions" Style="{StaticResource SubNav}" GroupName="portsSub"
                                      Margin="8,0,0,0" Content="{DynamicResource str.ports.tab_versions}" Checked="OnPortsSubTab" />
                         <RadioButton x:Name="TabPortsImport" Style="{StaticResource SubNav}" GroupName="portsSub"
                                      Margin="8,0,0,0" Content="{DynamicResource str.ports.tab_import}" Checked="OnPortsSubTab" />
-                        <RadioButton x:Name="TabPortsRadar" Style="{StaticResource SubNav}" GroupName="portsSub"
-                                     Margin="8,0,0,0" Content="{DynamicResource str.ports.tab_radar}" Checked="OnPortsSubTab" />
                     </StackPanel>
 
-                    <!-- Catalog Sub-view -->
+                    <!-- Ranking -->
                     <Grid x:Name="PanelPortsCatalog" Grid.Row="2">
-                        <Grid.RowDefinitions>
-                            <RowDefinition Height="Auto" />
-                            <RowDefinition Height="Auto" />
-                            <RowDefinition Height="*" />
-                        </Grid.RowDefinitions>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="348" />
+                        </Grid.ColumnDefinitions>
 
-                        <DockPanel Grid.Row="0" Margin="0,0,0,14">
-                            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
-                                <RadioButton x:Name="FilterPortsAll" Style="{StaticResource FilterPill}" GroupName="catalogPortFilter"
-                                             IsChecked="True" Content="{DynamicResource str.ports.filter_all}" Checked="OnCatalogPortFilterChanged" />
-                                <RadioButton x:Name="FilterPortsNvidia" Style="{StaticResource FilterPill}" GroupName="catalogPortFilter"
-                                             Margin="6,0,0,0" Content="NVIDIA" Checked="OnCatalogPortFilterChanged" />
-                                <RadioButton x:Name="FilterPortsAmd" Style="{StaticResource FilterPill}" GroupName="catalogPortFilter"
-                                             Margin="6,0,0,0" Content="AMD" Checked="OnCatalogPortFilterChanged" />
+                        <Grid Margin="0,0,16,0">
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="*" />
+                            </Grid.RowDefinitions>
+
+                            <WrapPanel>
+                                <TextBox x:Name="TxtPortSearch" Style="{StaticResource FieldHint}" Width="168" Margin="0,0,10,8"
+                                         Tag="{DynamicResource str.ports.search_hint}" TextChanged="OnPortBoardFilter"
+                                         AutomationProperties.Name="{DynamicResource str.ports.search_hint}" />
+                                <RadioButton x:Name="FilterPortsMine" Style="{StaticResource FilterPill}" GroupName="catalogPortFilter"
+                                             IsChecked="True" Margin="0,0,6,8" Content="{DynamicResource str.ports.filter_mine}" Checked="OnPortBoardFilter" />
                                 <RadioButton x:Name="FilterPortsInstalled" Style="{StaticResource FilterPill}" GroupName="catalogPortFilter"
-                                             Margin="6,0,0,0" Content="{DynamicResource str.ports.filter_installed}" Checked="OnCatalogPortFilterChanged" />
-                            </StackPanel>
-                            <WrapPanel Orientation="Horizontal">
-                                <Button x:Name="BtnRefreshCatalog" Content="{DynamicResource str.ports.refresh_catalog}" Style="{StaticResource Btn}"
-                                        Margin="0,0,8,4" Click="OnRefreshCatalog" />
-                                <Button x:Name="BtnToggleAddCustom" Content="{DynamicResource str.ports.add_custom}" Style="{StaticResource Btn}"
-                                        Margin="0,0,8,4" Click="OnToggleAddCustom" />
-                                <Button x:Name="BtnChangeDefaultCover" Content="{DynamicResource str.ports.default_cover}" Style="{StaticResource Btn}"
-                                        Margin="0,0,8,4" Click="OnChangeDefaultPortCover" />
-                                <Button x:Name="BtnResetDefaultCover" Content="{DynamicResource str.ports.reset_default_cover}" Style="{StaticResource Btn}"
-                                        Margin="0,0,8,4" Visibility="Collapsed" Click="OnResetDefaultPortCover" />
+                                             Margin="0,0,6,8" Content="{DynamicResource str.ports.filter_installed}" Checked="OnPortBoardFilter" />
+                                <RadioButton x:Name="FilterPortsAll" Style="{StaticResource FilterPill}" GroupName="catalogPortFilter"
+                                             Margin="0,0,10,8" Content="{DynamicResource str.ports.filter_all}" Checked="OnPortBoardFilter" />
+                                <ComboBox x:Name="CmbPortOrder" Width="150" Margin="0,0,10,8" SelectionChanged="OnPortBoardFilter"
+                                          AutomationProperties.Name="{DynamicResource str.ports.order_label}" />
                             </WrapPanel>
-                        </DockPanel>
 
-                        <Border x:Name="BorderAddCustomPort" Grid.Row="1" Style="{StaticResource Card}" Margin="0,0,0,12" Visibility="Collapsed">
-                            <StackPanel>
-                                <TextBlock Text="{DynamicResource str.ports.add_custom_header}" Style="{StaticResource Small}" Foreground="#5C6675" />
-                                <Grid Margin="0,10,0,0">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="1*" />
-                                        <ColumnDefinition Width="1.2*" />
-                                        <ColumnDefinition Width="Auto" />
-                                    </Grid.ColumnDefinitions>
-                                    <StackPanel Grid.Column="0" Margin="0,0,10,0">
-                                        <TextBlock Text="{DynamicResource str.ports.name}" Style="{StaticResource Small}" Margin="0,0,0,4" />
-                                        <TextBox x:Name="TxtCustomPortName" Style="{StaticResource Field}" />
+                            <Border x:Name="BorderAddCustomPort" Grid.Row="1" Style="{StaticResource Card}" Margin="0,2,0,10" Visibility="Collapsed">
+                                <StackPanel>
+                                    <TextBlock Text="{DynamicResource str.ports.add_custom_header}" Style="{StaticResource H2}" />
+                                    <TextBlock Text="{DynamicResource str.ports.add_custom_help}" Style="{StaticResource Small}" Margin="0,3,0,10" />
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="2*" />
+                                            <ColumnDefinition Width="1.2*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <TextBox x:Name="TxtCustomPortRepo" Style="{StaticResource FieldHint}" Tag="{DynamicResource str.ports.repo}"
+                                                 AutomationProperties.Name="{DynamicResource str.ports.repo}" />
+                                        <TextBox x:Name="TxtCustomPortName" Grid.Column="1" Style="{StaticResource FieldHint}" Margin="8,0" Tag="{DynamicResource str.ports.name}"
+                                                 AutomationProperties.Name="{DynamicResource str.ports.name}" />
+                                        <Button Grid.Column="2" Content="{DynamicResource str.ports.save_port}" Style="{StaticResource BtnAccent}" Click="OnSaveCustomPort" />
+                                    </Grid>
+                                    <TextBlock x:Name="TxtCustomPortError" Foreground="{StaticResource Warn}" TextWrapping="Wrap" Margin="0,8,0,0" Visibility="Collapsed" />
+                                </StackPanel>
+                            </Border>
+
+                            <Grid Grid.Row="2" Margin="0,4,14,6">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="42" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="78" />
+                                    <ColumnDefinition Width="46" />
+                                    <ColumnDefinition Width="70" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock x:Name="TxtPortCount" Grid.Column="1" Style="{StaticResource PortColumn}" TextAlignment="Left" />
+                                <TextBlock Grid.Column="2" Style="{StaticResource PortColumn}" Text="{DynamicResource str.ports.col_score}"
+                                           ToolTip="{DynamicResource str.ports.col_score_tip}" />
+                                <TextBlock x:Name="TxtPortFpsColumn" Grid.Column="3" Style="{StaticResource PortColumn}" Text="{DynamicResource str.ports.col_fps}"
+                                           ToolTip="{DynamicResource str.ports.col_fps_tip}" />
+                                <TextBlock Grid.Column="4" Style="{StaticResource PortColumn}" Text="{DynamicResource str.ports.col_vram}"
+                                           ToolTip="{DynamicResource str.ports.col_vram_tip}" />
+                            </Grid>
+
+                            <ListBox x:Name="ListPortBoard" Grid.Row="3" Style="{StaticResource PortList}" SelectionChanged="OnPortBoardSelected"
+                                     MouseDoubleClick="OnPortBoardDoubleClick" />
+                            <TextBlock x:Name="TxtPortBoardEmpty" Grid.Row="3" Style="{StaticResource Small}" Margin="42,18,0,0" Visibility="Collapsed" />
+                        </Grid>
+
+                        <Border Grid.Column="1" Style="{StaticResource Card}" Padding="0" Margin="0,0,0,8">
+                            <Grid>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="*" />
+                                    <RowDefinition Height="Auto" />
+                                </Grid.RowDefinitions>
+                                <ScrollViewer VerticalScrollBarVisibility="Auto">
+                                    <StackPanel x:Name="PanelPortDetail" Margin="18,18,18,12" />
+                                </ScrollViewer>
+                                <Border Grid.Row="1" BorderBrush="{StaticResource Stroke}" BorderThickness="0,1,0,0" Padding="18,14">
+                                    <StackPanel>
+                                        <ProgressBar x:Name="BarPortInstall" Height="6" Minimum="0" Maximum="1" Margin="0,0,0,10"
+                                                     Background="#0B0D11" Foreground="{StaticResource Scarlet}" Visibility="Collapsed" />
+                                        <TextBlock x:Name="TxtPortInstall" Style="{StaticResource Small}" Margin="0,0,0,10" Visibility="Collapsed"
+                                                   TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" />
+                                        <StackPanel x:Name="PanelPortActions" />
                                     </StackPanel>
-                                    <StackPanel Grid.Column="1" Margin="0,0,10,0">
-                                        <TextBlock Text="{DynamicResource str.ports.repo}" Style="{StaticResource Small}" Margin="0,0,0,4" />
-                                        <TextBox x:Name="TxtCustomPortRepo" Style="{StaticResource Field}" />
-                                    </StackPanel>
-                                    <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Bottom">
-                                        <Button Content="{DynamicResource str.ports.save_port}" Style="{StaticResource BtnAccent}" Click="OnSaveCustomPort" />
-                                        <Button Content="{DynamicResource str.common.cancel}" Style="{StaticResource Btn}" Margin="8,0,0,0" Click="OnToggleAddCustom" />
-                                    </StackPanel>
-                                </Grid>
-                            </StackPanel>
+                                </Border>
+                            </Grid>
                         </Border>
-
-                        <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto">
-                            <WrapPanel x:Name="WrapCatalogPortCards" Margin="0,0,4,8" />
-                        </ScrollViewer>
                     </Grid>
 
-                    <!-- PortWatch Radar Sub-view -->
-                    <Grid x:Name="PanelPortsRadar" Grid.Row="2" Visibility="Collapsed">
-                        <Grid.RowDefinitions>
-                            <RowDefinition Height="Auto" />
-                            <RowDefinition Height="*" />
-                        </Grid.RowDefinitions>
-
-                        <DockPanel Grid.Row="0" Margin="0,0,0,12">
-                            <StackPanel Orientation="Horizontal" DockPanel.Dock="Left">
-                                <Button x:Name="BtnRefreshPortWatch" Content="{DynamicResource str.ports.reload_pw}" Style="{StaticResource Btn}"
-                                        Click="OnRefreshPortWatch" />
-                                <TextBox x:Name="TxtPortWatchSearch" Style="{StaticResource Field}" Width="220" Margin="8,0,0,0"
-                                         ToolTip="{DynamicResource str.ports.search_pw_tip}" TextChanged="OnPortWatchFilterChanged" />
-                                <CheckBox x:Name="ChkHideDmca" Content="{DynamicResource str.ports.hide_dmca}" IsChecked="True"
-                                          VerticalAlignment="Center" Margin="12,0,0,0"
-                                          Checked="OnPortWatchFilterChanged" Unchecked="OnPortWatchFilterChanged" />
-                            </StackPanel>
-                            <TextBlock x:Name="TxtPortWatchMeta" Style="{StaticResource Small}" HorizontalAlignment="Right"
-                                       VerticalAlignment="Center" Text="{DynamicResource str.ports.pw_unloaded}" />
-                        </DockPanel>
-
-                        <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
-                            <StackPanel x:Name="ListPortWatchCards" Margin="0,0,4,0" />
-                        </ScrollViewer>
+                    <!-- Settings of one port -->
+                    <Grid x:Name="PanelPortsOptions" Grid.Row="2" Visibility="Collapsed">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="348" />
+                        </Grid.ColumnDefinitions>
+                        <Grid Margin="0,0,16,0">
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="*" />
+                            </Grid.RowDefinitions>
+                            <DockPanel Margin="0,0,0,12">
+                                <ComboBox x:Name="CmbOptionsPort" Width="250" SelectionChanged="OnOptionsPortChanged"
+                                          AutomationProperties.Name="{DynamicResource str.ports.options_which}" />
+                                <TextBlock x:Name="TxtOptionsSource" Style="{StaticResource Small}" Margin="14,0,0,0" VerticalAlignment="Center" />
+                            </DockPanel>
+                            <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
+                                <StackPanel x:Name="ListPortOptions" Margin="0,0,10,12" />
+                            </ScrollViewer>
+                        </Grid>
+                        <Border Grid.Column="1" Style="{StaticResource Card}" Margin="0,0,0,8">
+                            <Grid>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="*" />
+                                    <RowDefinition Height="Auto" />
+                                </Grid.RowDefinitions>
+                                <StackPanel>
+                                    <TextBlock Text="{DynamicResource str.ports.preview_title}" Style="{StaticResource H2}" />
+                                    <TextBlock Text="{DynamicResource str.ports.preview_help}" Style="{StaticResource Small}" Margin="0,3,0,10" />
+                                </StackPanel>
+                                <TextBox x:Name="TxtPortPreview" Grid.Row="1" IsReadOnly="True" TextWrapping="Wrap" BorderThickness="0"
+                                         Background="#0B0D11" Foreground="#C6CEDD" FontFamily="Cascadia Mono, Consolas" FontSize="11.5" Padding="10"
+                                         VerticalScrollBarVisibility="Auto" AutomationProperties.Name="{DynamicResource str.ports.preview_title}" />
+                                <WrapPanel Grid.Row="2" Margin="0,12,0,0">
+                                    <Button Content="{DynamicResource str.ports.preview_copy}" Style="{StaticResource Btn}" Margin="0,0,8,6" Click="OnCopyPortPreview" />
+                                    <Button x:Name="BtnResetPortOptions" Content="{DynamicResource str.ports.options_reset}" Style="{StaticResource Btn}"
+                                            Margin="0,0,0,6" Click="OnResetPortOptions" />
+                                </WrapPanel>
+                            </Grid>
+                        </Border>
                     </Grid>
 
                     <!-- Versions & Rollback Sub-view -->
@@ -552,14 +611,14 @@
                             <StackPanel Margin="0,0,4,8">
                                 <Border Style="{StaticResource Card}" Margin="0,0,0,12">
                                     <StackPanel>
-                                        <TextBlock Text="{DynamicResource str.ports.snapshots_hdr}" Style="{StaticResource Small}" Foreground="#5C6675" />
+                                        <TextBlock Text="{DynamicResource str.ports.snapshots_hdr}" Style="{StaticResource H2}" />
                                         <TextBlock Text="{DynamicResource str.ports.snapshots_sub}" Style="{StaticResource Small}" Margin="0,2,0,10" />
                                         <StackPanel x:Name="ListPortSnapshots" />
                                     </StackPanel>
                                 </Border>
                                 <Border Style="{StaticResource Card}">
                                     <StackPanel>
-                                        <TextBlock Text="{DynamicResource str.ports.releases_hdr}" Style="{StaticResource Small}" Foreground="#5C6675" />
+                                        <TextBlock Text="{DynamicResource str.ports.releases_hdr}" Style="{StaticResource H2}" />
                                         <TextBlock Text="{DynamicResource str.ports.releases_sub}" Style="{StaticResource Small}" Margin="0,2,0,10" />
                                         <StackPanel x:Name="ListPortReleases" />
                                     </StackPanel>
@@ -577,7 +636,7 @@
                                         <Button Content="{DynamicResource str.ports.import_rescan}" Style="{StaticResource Btn}"
                                                 DockPanel.Dock="Right" Click="OnRefreshImportDiscovery" />
                                         <StackPanel>
-                                            <TextBlock Text="{DynamicResource str.ports.import_detected_hdr}" Style="{StaticResource Small}" Foreground="#5C6675" />
+                                            <TextBlock Text="{DynamicResource str.ports.import_detected_hdr}" Style="{StaticResource H2}" />
                                             <TextBlock Text="{DynamicResource str.ports.import_detected_sub}" Style="{StaticResource Small}" Margin="0,2,0,0" />
                                         </StackPanel>
                                     </DockPanel>
@@ -587,7 +646,7 @@
 
                             <Border Style="{StaticResource Card}" Margin="0,0,0,12">
                                 <StackPanel>
-                                    <TextBlock Text="{DynamicResource str.ports.import_source_hdr}" Style="{StaticResource Small}" Foreground="#5C6675" />
+                                    <TextBlock Text="{DynamicResource str.ports.import_source_hdr}" Style="{StaticResource H2}" />
                                     <Grid Margin="0,10,0,0">
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="*" />
@@ -609,7 +668,7 @@
                                     <TextBlock Text="{DynamicResource str.ports.import_target_label}" Style="{StaticResource Small}" Margin="0,0,0,4" />
                                     <ComboBox x:Name="CmbImportTargetPort" Margin="0,0,0,12" />
 
-                                    <TextBlock Text="{DynamicResource str.ports.import_include_hdr}" Style="{StaticResource Small}" Foreground="#5C6675" Margin="0,0,0,6" />
+                                    <TextBlock Text="{DynamicResource str.ports.import_include_hdr}" Style="{StaticResource Small}" Margin="0,0,0,6" />
                                     <WrapPanel Margin="0,0,0,10">
                                         <CheckBox x:Name="ChkImportBinaries" Content="{DynamicResource str.ports.import_binaries}" Margin="0,4,18,4" />
                                         <CheckBox x:Name="ChkImportRuntimes" Content="{DynamicResource str.ports.import_runtimes}" Margin="0,4,18,4" />

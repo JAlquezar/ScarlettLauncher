@@ -40,17 +40,16 @@ public static partial class PortImportService
         }
 
         Directory.CreateDirectory(targetRoot);
-        string targetRuntimeDir = options.TargetProfile.ExeRelativePath.StartsWith("bin", StringComparison.OrdinalIgnoreCase)
-            ? Path.Combine(targetRoot, "bin")
-            : targetRoot;
+        string programDir = Path.GetDirectoryName(options.TargetProfile.ExeRelativePath) ?? "";
+        string targetRuntimeDir = Path.Combine(targetRoot, programDir);
 
         var ops = new List<(string Src, string Dst, bool MoveFile)>();
         var createdDirs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
         if (options.IncludeBinaries)
-            QueueBinaries(src.CompanionBinDir ?? src.SourceFolder, targetRoot, targetRuntimeDir, options.MoveInsteadOfCopy, ops);
+            QueueBinaries(options.TargetProfile, src.CompanionBinDir ?? src.SourceFolder, targetRoot, targetRuntimeDir, options.MoveInsteadOfCopy, ops);
         if (options.IncludeRuntimes)
-            QueueRuntimes(src.CompanionBinDir ?? src.SourceFolder, targetRuntimeDir, options.MoveInsteadOfCopy, ops);
+            QueueRuntimes(src.CompanionBinDir ?? src.SourceFolder, targetRoot, targetRuntimeDir, options.MoveInsteadOfCopy, ops);
         if (options.IncludeCache && !string.IsNullOrEmpty(src.CacheDir))
             QueueTree(src.CacheDir, Path.Combine(targetRoot, "cache"), options.MoveInsteadOfCopy, ops);
         if (options.IncludeSaves && !string.IsNullOrEmpty(src.DataDir))
@@ -107,7 +106,7 @@ public static partial class PortImportService
         return new PortImportResult(done, bytes, targetRoot, safetyBackupZip);
     }
 
-    private static void QueueBinaries(string binRoot, string targetRoot, string targetRuntimeDir, bool move, List<(string, string, bool)> ops)
+    private static void QueueBinaries(RunnerProfile port, string binRoot, string targetRoot, string targetRuntimeDir, bool move, List<(string, string, bool)> ops)
     {
         if (!Directory.Exists(binRoot)) return;
         foreach (string file in Directory.EnumerateFiles(binRoot, "*", SearchOption.TopDirectoryOnly))
@@ -117,7 +116,13 @@ public static partial class PortImportService
             string destBase = name.Equals("SDL3.dll", StringComparison.OrdinalIgnoreCase) ? targetRuntimeDir : targetRoot;
             ops.Add((file, Path.Combine(destBase, name), move));
         }
-        foreach (string sub in TopBinaryExtras)
+        // A folder that holds the program of this port is the port: all of it is needed, not only the usual folders.
+        bool whole = new[] { port.ExeRelativePath, port.LauncherRelativePath }.Any(p => p.Length > 0 && File.Exists(Path.Combine(binRoot, p)));
+        IEnumerable<string> folders = whole
+            ? Directory.EnumerateDirectories(binRoot).Select(d => Path.GetFileName(d))
+                .Where(d => !RuntimeFolders.Concat(IgnoredSubdirs).Concat(PlayerFolders).Contains(d, StringComparer.OrdinalIgnoreCase))
+            : TopBinaryExtras;
+        foreach (string sub in folders)
         {
             string subPath = Path.Combine(binRoot, sub);
             if (Directory.Exists(subPath))
@@ -125,14 +130,16 @@ public static partial class PortImportService
         }
     }
 
-    private static void QueueRuntimes(string binRoot, string targetRuntimeDir, bool move, List<(string, string, bool)> ops)
+    private static void QueueRuntimes(string binRoot, string targetRoot, string targetRuntimeDir, bool move, List<(string, string, bool)> ops)
     {
         if (!Directory.Exists(binRoot)) return;
         string sdl = Path.Combine(binRoot, "SDL3.dll");
         if (File.Exists(sdl))
             ops.Add((sdl, Path.Combine(targetRuntimeDir, "SDL3.dll"), move));
 
-        string searchBase = Directory.Exists(Path.Combine(binRoot, "bin")) ? Path.Combine(binRoot, "bin") : binRoot;
+        string programDir = Path.GetRelativePath(targetRoot, targetRuntimeDir);
+        string searchBase = programDir != "." && Directory.Exists(Path.Combine(binRoot, programDir)) ? Path.Combine(binRoot, programDir)
+            : Directory.Exists(Path.Combine(binRoot, "bin")) ? Path.Combine(binRoot, "bin") : binRoot;
         foreach (string folder in RuntimeFolders)
         {
             string dir = Path.Combine(searchBase, folder);

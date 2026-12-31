@@ -16,7 +16,7 @@ public partial class MainWindow
         PopulateVersionsPortSelector();
 
         var targets = AllRunners
-            .Where(r => r.HasGitHubRepo && (LarpInstaller.IsInstalled(r, _config)
+            .Where(r => r.HasReleases && (LarpInstaller.IsInstalled(r, _config)
                 || r.Id.Equals(ActiveRunner.Id, StringComparison.OrdinalIgnoreCase)))
             .ToList();
 
@@ -98,9 +98,9 @@ public partial class MainWindow
 
         _suppressVersionsEvents = true;
         CmbVersionsPort.Items.Clear();
-        foreach (RunnerProfile r in AllRunners)
+        foreach (RunnerProfile r in VisibleRunners.Where(r => r.HasReleases || LarpInstaller.IsInstalled(r, _config)))
         {
-            string installedTag = LarpInstaller.IsInstalled(r, _config) ? $" [{LarpInstaller.InstalledTag(r, _config) ?? "local"}]" : "";
+            string installedTag = LarpInstaller.IsInstalled(r, _config) ? $" ({LarpInstaller.ShortTag(r, LarpInstaller.InstalledTag(r, _config) ?? "local")})" : "";
             CmbVersionsPort.Items.Add(new ComboBoxItem { Content = $"{r.Name}{installedTag}", Tag = r.Id });
         }
 
@@ -163,10 +163,10 @@ public partial class MainWindow
         CancellationToken ct = _versionsCts.Token;
 
         RenderPortSnapshots(runner);
-        string installedTag = LarpInstaller.IsInstalled(runner, _config) ? (LarpInstaller.InstalledTag(runner, _config) ?? "local") : "—";
+        string installedTag = LarpInstaller.IsInstalled(runner, _config) ? LarpInstaller.ShortTag(runner, LarpInstaller.InstalledTag(runner, _config) ?? "local") : "—";
         TxtVersionsMeta.Text = I18n.F("str.ports.versions_loading_fmt", runner.Name, installedTag);
 
-        if (!runner.HasGitHubRepo)
+        if (!runner.HasReleases)
         {
             ListPortReleases.Children.Clear();
             ListPortReleases.Children.Add(new TextBlock { Text = I18n.T("str.ports.releases_none"), Style = (Style)FindResource("Small") });
@@ -263,7 +263,7 @@ public partial class MainWindow
             bool isInstalled = !string.IsNullOrWhiteSpace(installedTag) && installedTag.Equals(rel.Tag, StringComparison.OrdinalIgnoreCase);
             var left = new StackPanel { Margin = new Thickness(0, 0, 12, 0) };
             var head = new WrapPanel();
-            head.Children.Add(new TextBlock { Text = rel.Tag, Style = (Style)FindResource("H2") });
+            head.Children.Add(new TextBlock { Text = LarpInstaller.ShortTag(runner, rel.Tag), Style = (Style)FindResource("H2") });
             if (isInstalled)
                 head.Children.Add(MakePill(I18n.T("str.ports.current_badge"), FindBrush("Panel2"), FindBrush("Ok")));
             if (rel.Prerelease)
@@ -280,7 +280,7 @@ public partial class MainWindow
             var actions = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
             actions.Children.Add(MakeButton(
                 isInstalled ? I18n.T("str.ports.reinstall") : I18n.T("str.ports.install_version_btn"),
-                isInstalled ? "Btn" : "BtnAccent",
+                "Btn",
                 !_busy && !_runner.IsRunning,
                 async (_, _) => await InstallSpecificReleaseAsync(runner, rel, forceFull: !LarpInstaller.IsInstalled(runner, _config), switchToPlay: true)));
 
@@ -304,12 +304,12 @@ public partial class MainWindow
         BarInstall.Visibility = Visibility.Visible;
         BarInstall.Value = 0;
         _installCts = new CancellationTokenSource();
-        SetStatus($"{profile.Name} -> {release.Tag}…");
+        SetStatus(I18n.F("str.ports.status_installing_fmt", $"{profile.Name} {LarpInstaller.ShortTag(profile, release.Tag)}"));
         if (switchToPlay && NavPlay is not null)
             NavPlay.IsChecked = true;
 
-        var logProgress = new Progress<string>(AppendLog);
-        var barProgress = new Progress<double>(value => BarInstall.Value = Math.Clamp(value, 0, 1));
+        var logProgress = new Progress<string>(OnInstallLine);
+        var barProgress = new Progress<double>(OnInstallProgress);
 
         try
         {
@@ -322,8 +322,9 @@ public partial class MainWindow
                 WriteOptionsIni();
             }
 
+            if (profile.IsCustom) ConfigStore.Save(_config);
             AppendLog($"[scarlett] installed {profile.Name} {installed.Tag}");
-            SetStatus($"{profile.Name} {installed.Tag} instalado");
+            SetStatus(I18n.F("str.ports.status_installed_fmt", profile.Name, LarpInstaller.ShortTag(profile, installed.Tag)));
             PopulateVersionsPortSelector();
             RenderPortSnapshots(profile);
             if (_recentReleasesByRunnerId.TryGetValue(profile.Id, out IReadOnlyList<ReleaseInfo>? cached))
@@ -332,12 +333,12 @@ public partial class MainWindow
         catch (OperationCanceledException)
         {
             AppendLog("[scarlett] install cancelled");
-            SetStatus("Instalación cancelada");
+            SetStatus(I18n.T("str.ports.status_cancelled"));
         }
         catch (Exception ex)
         {
             AppendLog($"[scarlett] install failed ({profile.Name}): {ex.Message}");
-            SetStatus("Error instalando");
+            SetStatus(I18n.F("str.ports.status_failed_fmt", profile.Name));
             if (switchToPlay)
                 MessageBox.Show(this, ex.Message, "Scarlett Launcher", MessageBoxButton.OK, MessageBoxImage.Error);
         }

@@ -1,0 +1,152 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+
+    <!-- Numbers of the ranking: the road-sign face of Windows, narrow and with every digit the same width. -->
+    <Style x:Key="PortNumber" TargetType="TextBlock">
+        <Setter Property="FontFamily" Value="Bahnschrift, Segoe UI" />
+        <Setter Property="FontStretch" Value="SemiCondensed" />
+        <Setter Property="FontSize" Value="17" />
+        <Setter Property="Foreground" Value="#EDF0F5" />
+        <Setter Property="Typography.NumeralAlignment" Value="Tabular" />
+        <Setter Property="TextAlignment" Value="Right" />
+        <Setter Property="VerticalAlignment" Value="Center" />
+    </Style>
+
+    <Style x:Key="PortColumn" TargetType="TextBlock">
+        <Setter Property="FontFamily" Value="Segoe UI" />
+        <Setter Property="FontSize" Value="11.5" />
+        <Setter Property="Foreground" Value="#8F99AB" />
+        <Setter Property="TextAlignment" Value="Right" />
+        <Setter Property="VerticalAlignment" Value="Bottom" />
+        <Setter Property="TextTrimming" Value="CharacterEllipsis" />
+    </Style>
+
+    <DataTemplate x:Key="PortRowTemplate">
+        <Grid Height="54" Margin="0,0,14,0">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="42" />
+                <ColumnDefinition Width="48" />
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="78" />
+                <ColumnDefinition Width="46" />
+                <ColumnDefinition Width="70" />
+            </Grid.ColumnDefinitions>
+            <TextBlock Text="{Binding PlaceText}" Style="{StaticResource PortNumber}" FontSize="20" Margin="0,0,12,0"
+                       Foreground="{Binding PlaceBrush}" />
+            <Border Grid.Column="1" Width="36" Height="36" CornerRadius="8" HorizontalAlignment="Left">
+                <Border.Background>
+                    <ImageBrush ImageSource="{Binding Icon}" Stretch="UniformToFill" />
+                </Border.Background>
+            </Border>
+            <StackPanel Grid.Column="2" VerticalAlignment="Center" Margin="0,0,8,0">
+                <TextBlock Text="{Binding Name}" FontSize="14" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                <TextBlock Text="{Binding StateText}" FontSize="12" Foreground="{Binding StateBrush}"
+                           Margin="0,1,0,0" TextTrimming="CharacterEllipsis" />
+            </StackPanel>
+            <StackPanel Grid.Column="3" VerticalAlignment="Center">
+                <TextBlock Text="{Binding ScoreText}" Style="{StaticResource PortNumber}" />
+                <Grid Height="3" Margin="16,4,0,0">
+                    <Border Background="#2A313C" CornerRadius="1.5" />
+                    <Border Background="{Binding ScoreBrush}" CornerRadius="1.5" HorizontalAlignment="Left"
+                            Width="{Binding ScoreWidth}" />
+                </Grid>
+            </StackPanel>
+            <TextBlock Grid.Column="4" Text="{Binding FpsText}" Style="{StaticResource PortNumber}" />
+            <TextBlock Grid.Column="5" Text="{Binding VramText}" Style="{StaticResource PortNumber}" />
+        </Grid>
+    </DataTemplate>
+
+    <Style x:Key="PortRowContainer" TargetType="ListBoxItem">
+        <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+        <Setter Property="Cursor" Value="Hand" />
+        <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+        <Setter Property="AutomationProperties.Name" Value="{Binding Spoken}" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="ListBoxItem">
+                    <Grid>
+                        <Border x:Name="Back" CornerRadius="9" Background="Transparent" BorderThickness="1" BorderBrush="Transparent" />
+                        <Border x:Name="News" CornerRadius="9" Background="#3FBF7F" Opacity="0" IsHitTestVisible="False" />
+                        <Border x:Name="Line" Height="1" Background="#1E242D" VerticalAlignment="Bottom" Margin="42,0,14,0" />
+                        <Border x:Name="InUse" Width="3" CornerRadius="1.5" HorizontalAlignment="Left" Margin="1,14" Visibility="Collapsed"
+                                Background="{DynamicResource Scarlet}" />
+                        <ContentPresenter />
+                    </Grid>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="Back" Property="Background" Value="#171C25" />
+                        </Trigger>
+                        <Trigger Property="IsSelected" Value="True">
+                            <Setter TargetName="Back" Property="Background" Value="#1F2631" />
+                            <Setter TargetName="Line" Property="Visibility" Value="Hidden" />
+                        </Trigger>
+                        <Trigger Property="IsKeyboardFocused" Value="True">
+                            <Setter TargetName="Back" Property="BorderBrush" Value="#8F99AB" />
+                        </Trigger>
+                        <DataTrigger Binding="{Binding IsActive}" Value="True">
+                            <Setter TargetName="InUse" Property="Visibility" Value="Visible" />
+                        </DataTrigger>
+                        <DataTrigger Binding="{Binding JustChanged}" Value="True">
+                            <DataTrigger.EnterActions>
+                                <BeginStoryboard>
+                                    <Storyboard>
+                                        <DoubleAnimation Storyboard.TargetName="News" Storyboard.TargetProperty="Opacity"
+                                                         From="0.22" To="0" Duration="0:0:1.6" />
+                                    </Storyboard>
+                                </BeginStoryboard>
+                            </DataTrigger.EnterActions>
+                        </DataTrigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <Style x:Key="PortList" TargetType="ListBox">
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="BorderThickness" Value="0" />
+        <Setter Property="ItemTemplate" Value="{StaticResource PortRowTemplate}" />
+        <Setter Property="ItemContainerStyle" Value="{StaticResource PortRowContainer}" />
+        <Setter Property="ScrollViewer.HorizontalScrollBarVisibility" Value="Disabled" />
+        <Setter Property="VirtualizingPanel.ScrollUnit" Value="Pixel" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="ListBox">
+                    <ScrollViewer Focusable="False" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" CanContentScroll="True">
+                        <ItemsPresenter />
+                    </ScrollViewer>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <!-- A text box that says what goes in it while it is empty (its Tag). -->
+    <Style x:Key="FieldHint" TargetType="TextBox">
+        <Setter Property="Foreground" Value="#EDF0F5" />
+        <Setter Property="CaretBrush" Value="#EDF0F5" />
+        <Setter Property="FontSize" Value="13" />
+        <Setter Property="Height" Value="32" />
+        <Setter Property="VerticalContentAlignment" Value="Center" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="TextBox">
+                    <Border x:Name="Frame" Background="#CC0B0D11" BorderBrush="#2A313C" BorderThickness="1" CornerRadius="7">
+                        <Grid Margin="9,0">
+                            <TextBlock x:Name="Hint" Text="{TemplateBinding Tag}" Foreground="#6F798B" VerticalAlignment="{TemplateBinding VerticalContentAlignment}"
+                                       IsHitTestVisible="False" Visibility="Collapsed" TextTrimming="CharacterEllipsis" Margin="2,0,0,0" />
+                            <ScrollViewer x:Name="PART_ContentHost" VerticalAlignment="{TemplateBinding VerticalContentAlignment}" />
+                        </Grid>
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="Text" Value="">
+                            <Setter TargetName="Hint" Property="Visibility" Value="Visible" />
+                        </Trigger>
+                        <Trigger Property="IsKeyboardFocused" Value="True">
+                            <Setter TargetName="Frame" Property="BorderBrush" Value="{DynamicResource Scarlet}" />
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+</ResourceDictionary>

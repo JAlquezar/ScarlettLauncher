@@ -61,7 +61,7 @@ public partial class MainWindow
         bool hasUpdate = installed && latest is not null && LarpInstaller.IsUpdateAvailable(installedTag, latest.Tag);
 
         string versionLabel = installed
-            ? (installedTag ?? LarpInstaller.InstalledVersion(active, _config))
+            ? (installedTag is null ? LarpInstaller.InstalledVersion(active, _config) : LarpInstaller.ShortTag(active, installedTag))
             : I18n.T("str.home.runner_not_installed");
 
         TxtHeaderPort.Text = $"{active.Name} · {versionLabel}";
@@ -95,7 +95,7 @@ public partial class MainWindow
             : "str.home.hero_eyebrow_setup").ToUpperInvariant();
         TxtHeroPortTitle.Text = active.Name;
 
-        string repoPart = active.HasGitHubRepo ? active.RepoSlug : I18n.T("str.common.custom");
+        string repoPart = active.HasReleases ? active.RepoSlug : I18n.T("str.common.custom");
         string consoleLabel = string.Equals(_config.ConsoleMode, "series-s", StringComparison.OrdinalIgnoreCase)
             ? "Xbox Series S"
             : "Xbox Series X";
@@ -113,7 +113,8 @@ public partial class MainWindow
         ListSidebarPorts.Children.Clear();
         RunnerProfile active = ActiveRunner;
 
-        foreach (RunnerProfile runner in AllRunners)
+        // Only the ones on this PC and the one in use: the whole list has its own page.
+        foreach (RunnerProfile runner in VisibleRunners.Where(r => r.Id == active.Id || LarpInstaller.IsInstalled(r, _config)))
         {
             bool isActive = string.Equals(runner.Id, active.Id, StringComparison.OrdinalIgnoreCase);
             bool installed = LarpInstaller.IsInstalled(runner, _config);
@@ -133,7 +134,7 @@ public partial class MainWindow
                 CornerRadius = new CornerRadius(6),
                 BorderBrush = isActive ? (Brush)FindResource("Scarlet") : FindBrush("Stroke"),
                 BorderThickness = new Thickness(1),
-                Background = new ImageBrush(PortCoverService.LoadPortThumb(_config, runner.Id))
+                Background = new ImageBrush(PortThumb(runner.Id))
                 {
                     Stretch = Stretch.UniformToFill
                 },

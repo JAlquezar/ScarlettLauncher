@@ -105,8 +105,8 @@ public static partial class SystemReadinessService
             case "nv_profile":
             {
                 if (!File.Exists(exePath)) throw new FileNotFoundException("Ejecutable del port no instalado.", exePath);
-                bool isVodka = Path.GetFileName(exePath).Equals("vodka.exe", StringComparison.OrdinalIgnoreCase);
-                string args = isVodka ? "nvprofile" : "nv-profile --mb 2048";
+                string args = active.NvProfileCommand == "nv-profile" ? "nv-profile --mb 2048" : active.NvProfileCommand;
+                if (args.Length == 0) throw new InvalidOperationException(I18n.F("str.ports.err_no_nvprofile_fmt", active.Name));
                 await RunElevatedCommandAsync(exePath, args, runnerRoot, ct);
                 return "Perfil NVIDIA Shader Heap aplicado.";
             }

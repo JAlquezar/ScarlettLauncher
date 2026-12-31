@@ -31,7 +31,7 @@ public partial class MainWindow
         PillHomeGame.Text = gameOk
             ? $"{I18n.T("str.home.game_section")}: {I18n.T("str.home.game_detected")}"
             : $"{I18n.T("str.home.game_section")}: {I18n.T("str.home.game_missing")}";
-        PillHomeRunner.Text = $"{active.Name}: {(runnerOk ? installedVer : I18n.T("str.home.runner_not_installed"))}";
+        PillHomeRunner.Text = runnerOk ? installedVer : $"{active.Name}: {I18n.T("str.home.runner_not_installed")}";
         PillHomeMods.Text = $"Mods: {activeMods}";
         DotRunnerState.Fill = FindBrush(_runner.IsRunning ? "Warn" : (runnerOk ? "Ok" : "Muted"));
 
@@ -39,8 +39,8 @@ public partial class MainWindow
         PipelineCacheInfo cacheInfo = PipelinePreloader.InspectCache(_config, active);
         TxtCacheStatus.Text = cacheInfo.Summary;
 
-        BtnPreload.Visibility = active.IsLarpCompatible ? Visibility.Visible : Visibility.Collapsed;
-        BtnPreload2.Visibility = active.IsLarpCompatible ? Visibility.Visible : Visibility.Collapsed;
+        BtnPreload.Visibility = active.CanPrepare ? Visibility.Visible : Visibility.Collapsed;
+        BtnPreload2.Visibility = active.CanPrepare ? Visibility.Visible : Visibility.Collapsed;
         BtnRepair.Visibility = runnerOk && active.IsLarpCompatible && preflight.HasRunnerErrors
             ? Visibility.Visible
             : Visibility.Collapsed;
@@ -61,13 +61,18 @@ public partial class MainWindow
         BtnPlayS.IsEnabled = canPlay;
         BtnPlayX2.IsEnabled = canPlay;
         BtnPlayS2.IsEnabled = canPlay;
-        BtnPreload.IsEnabled = canPlay && active.IsLarpCompatible;
-        BtnPreload2.IsEnabled = canPlay && active.IsLarpCompatible;
+        BtnPreload.IsEnabled = canPlay && active.CanPrepare;
+        BtnPreload2.IsEnabled = canPlay && active.CanPrepare;
+        // The program of the port asks for the console by itself: one button is enough.
+        bool ownLauncher = PortLaunch.OpensOwnLauncher(active, _config);
+        BtnPlayS.Visibility = BtnPlayS2.Visibility = ownLauncher ? Visibility.Collapsed : Visibility.Visible;
+        BtnPlayX.Content = I18n.T(ownLauncher ? "str.ports.open_own" : "str.home.play_x");
+        BtnPlayX2.Content = ownLauncher ? I18n.T("str.ports.open_own") : "\u25B6  Series X";
         BtnStop.IsEnabled = running;
         BtnStop2.IsEnabled = running;
-        BtnInstall.IsEnabled = !_busy && !running && active.HasGitHubRepo;
-        BtnCheckUpdate.IsEnabled = !_busy && !running && active.HasGitHubRepo;
-        BtnRepair.IsEnabled = !_busy && !running && active.HasGitHubRepo;
+        BtnInstall.IsEnabled = !_busy && !running && active.HasReleases;
+        BtnCheckUpdate.IsEnabled = !_busy && !running && active.HasReleases;
+        BtnRepair.IsEnabled = !_busy && !running && active.HasReleases;
 
         if (!gameOk && !runnerOk)
             TxtPlayStatus.Text = I18n.T("str.home.play_missing_both");
@@ -110,7 +115,7 @@ public partial class MainWindow
 
         if (!LarpInstaller.IsInstalled(active, _config))
         {
-            TxtRunnerUpdate.Text = I18n.F("str.home.latest_avail_fmt", _latestRelease.Tag);
+            TxtRunnerUpdate.Text = I18n.F("str.home.latest_avail_fmt", LarpInstaller.ShortTag(active, _latestRelease.Tag));
             TxtRunnerUpdate.Foreground = FindBrush("Muted");
             TxtRunnerUpdate.Visibility = Visibility.Visible;
             return;
@@ -119,7 +124,7 @@ public partial class MainWindow
         string? installedTag = LarpInstaller.InstalledTag(active, _config);
         if (LarpInstaller.IsUpdateAvailable(installedTag, _latestRelease.Tag))
         {
-            TxtRunnerUpdate.Text = I18n.F("str.home.update_avail_fmt", _latestRelease.Tag, installedTag ?? "?");
+            TxtRunnerUpdate.Text = I18n.F("str.home.update_avail_fmt", LarpInstaller.ShortTag(active, _latestRelease.Tag), installedTag is null ? "?" : LarpInstaller.ShortTag(active, installedTag));
             TxtRunnerUpdate.Foreground = FindBrush("Warn");
             TxtRunnerUpdate.Visibility = Visibility.Visible;
         }
@@ -148,7 +153,7 @@ public partial class MainWindow
         CancellationToken ct = _updateCheckCts.Token;
 
         RunnerProfile active = ActiveRunner;
-        if (!active.HasGitHubRepo)
+        if (!active.HasReleases)
             return;
 
         if (!silent)
@@ -196,79 +201,8 @@ public partial class MainWindow
         finally
         {
             if (!silent)
-                BtnCheckUpdate.IsEnabled = !_busy && !_runner.IsRunning && active.HasGitHubRepo;
+                BtnCheckUpdate.IsEnabled = !_busy && !_runner.IsRunning && active.HasReleases;
         }
-    }
-
-    // ---------------------------------------------------------------- install / repair
-
-    private async void OnInstall(object sender, RoutedEventArgs e) => await InstallSpecificRunnerAsync(ActiveRunner, forceFull: false);
-
-    private async void OnRepair(object sender, RoutedEventArgs e) => await InstallSpecificRunnerAsync(ActiveRunner, forceFull: true);
-
-    private async Task InstallSpecificRunnerAsync(RunnerProfile profile, bool forceFull)
-    {
-        if (_busy || _runner.IsRunning)
-            return;
-
-        _config.GameDir = TxtGameDir.Text.Trim().Trim('"');
-        _config.RunnerDir = TxtRunnerDir.Text.Trim().Trim('"');
-        ConfigStore.Save(_config);
-
-        _busy = true;
-        RefreshStatus();
-        RenderCatalogCards();
-        BtnCancel.Visibility = Visibility.Visible;
-        BarInstall.Visibility = Visibility.Visible;
-        BarInstall.Value = 0;
-        _installCts = new CancellationTokenSource();
-        SetStatus(forceFull ? $"Reparando {profile.Name} (FULL)…" : $"Instalando {profile.Name}…");
-        NavPlay.IsChecked = true;
-
-        var logProgress = new Progress<string>(AppendLog);
-        var barProgress = new Progress<double>(value => BarInstall.Value = Math.Clamp(value, 0, 1));
-
-        try
-        {
-            ReleaseInfo release = await LarpInstaller.InstallAsync(
-                profile, _config, logProgress, barProgress, _installCts.Token, forceFull);
-            _latestByRunnerId[profile.Id] = release;
-            if (string.Equals(profile.Id, ActiveRunner.Id, StringComparison.OrdinalIgnoreCase))
-            {
-                _latestRelease = release;
-                WriteOptionsIni();
-            }
-
-            AppendLog($"[scarlett] installed {profile.Name} {release.Tag}");
-            SetStatus($"{profile.Name} {release.Tag} instalado");
-        }
-        catch (OperationCanceledException)
-        {
-            AppendLog("[scarlett] install cancelled");
-            SetStatus("Instalación cancelada");
-        }
-        catch (Exception ex)
-        {
-            AppendLog($"[scarlett] install failed: {ex.Message}");
-            SetStatus("Error instalando");
-            MessageBox.Show(this, ex.Message, "Scarlett Launcher", MessageBoxButton.OK, MessageBoxImage.Error);
-        }
-        finally
-        {
-            _busy = false;
-            _installCts?.Dispose();
-            _installCts = null;
-            BtnCancel.Visibility = Visibility.Collapsed;
-            BarInstall.Visibility = Visibility.Collapsed;
-            RefreshStatus();
-            RenderCatalogCards();
-        }
-    }
-
-    private void OnCancel(object sender, RoutedEventArgs e)
-    {
-        _installCts?.Cancel();
-        SetStatus("Cancelando…");
     }
 
     // ---------------------------------------------------------------- play & preload
@@ -283,7 +217,7 @@ public partial class MainWindow
     {
         if (_runner.IsRunning || _busy) return;
         RunnerProfile active = ActiveRunner;
-        if (!active.IsLarpCompatible) preload = false;
+        if (!active.CanPrepare) preload = false;
         if (!preload && dataDirOverride is null) dataDirOverride = PrepareActiveSessionDataDirOverride();
         PreflightReport preflight = PreflightValidator.Validate(_config, active);
         if (!preflight.IsReadyToLaunch)

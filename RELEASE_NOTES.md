@@ -1,41 +1,41 @@
-# Scarlett Launcher v2.14.0
+# Scarlett Launcher v2.15.0
 
-Entras al servidor sin tener que hacer clic, y ves de verdad cuánto falta. Incluye ScarlettNet v2.49.0. Úsalo con Scarlett Server v2.20.0.
+La sección de ports es nueva: clasificación en vivo de PortWatch, los ports que hoy se usan y ajustes para cada uno. No cambia ScarlettNet (sigue en v2.49.0). Úsalo con Scarlett Server v2.20.0.
 
 ## Nuevo
 
-- **El juego pasa solo de su pantalla de título** cuando entras a un servidor. Antes esperaba un clic que la pantalla de carga tapaba.
-- **La carga avanza poco a poco.** Aprende lo que tarda tu PC: la segunda vez que entras acierta más que la primera.
-- **El dinero del juego puede ser el del servidor.** Lo que cobra una tienda, un taller o un cajero sale de ahí. Al salir del servidor, el juego recupera el suyo.
+- **Clasificación en vivo.** Los ports salen ordenados por la nota de PortWatch, con los FPS y la VRAM que miden otros jugadores con tu marca de tarjeta. Se actualiza cada minuto mientras miras la página.
+- **17 ports revisados:** VODKA Continued, Suspect, Tequila, VIctory Bogdy, Darner, Larp More Better, Mandy, Coroq, Clancy, Yotikz, Palmline, Merlin, VCRR, DarlingLucia, ReVIve, WingVIn y PengVIn. Los demás que aparezcan en PortWatch también se pueden instalar, con un aviso de que nadie de Scarlett los ha mirado.
+- **Ya no dependen de GitHub.** Se descargan de donde publica cada autor: GitHub, Forgejo, GitLab o Radicle. Si un sitio falla se usa su copia, y una descarga cortada sigue por donde iba.
+- **Ajustes para cada port:** reescalado, generación de frames, Reflex, resolución, HDR, controles, límites de memoria, argumentos y variables. Solo salen los que admite la versión que tienes instalada, y se ve la orden exacta que se va a ejecutar.
+- **Cada port arranca a su manera.** Los que traen su propio launcher se abren con él.
 
-## Arreglado
+## Cambia
 
-- **F2 no se veía:** la lista de jugadores, y todo lo que dibujaba el launcher, quedaba debajo del juego.
-- **Las armas no se daban:** GTA VI las llama de otra forma. Ahora valen los nombres de siempre y los de FiveM.
-- La tienda antigua de F11 ya no sale en los servidores que tienen su propio dinero.
+- Los ports que ya no existen (LarpCity, VODKA original, SixMoon, Larp Iceboerg y otros) desaparecen de la lista. **Si tienes uno instalado, sigue ahí y funciona igual.**
+- Quien no tenga ninguno empieza con VODKA Continued.
+- Las copias de versiones anteriores ocupan 2 GB como mucho por port. Las dos últimas se guardan siempre.
 
-## Si algo falla
+## A tener en cuenta
 
-El dueño del servidor lo apaga desde su consola:
-
-| Para | Haz |
-|---|---|
-| Que el juego espere en su título | `set scarlett_autostart off` |
-| Que el juego use su propio dinero | `setr scarlett_game_money off` |
+- **WingVIn** hay que descargarlo de su web y traerlo con Importar. **PengVIn** es solo para Linux.
+- El online está probado en partida solo con el VODKA original. En los demás está preparado, y en los que abren su propio launcher puede no cargar. La ficha de cada port lo dice.
+- Si un port nuevo te da problemas, vuelve al anterior con "Usar este port", o a una versión previa en Versiones.
 
 ## English
 
-- You no longer have to click to get into a server: the game passes its title screen by itself.
-- The loading screen now moves little by little, and learns how long your PC takes.
-- What the shops, the workshops and the cash machines of the game charge can come out of the money of the server.
-- F2 and everything else that the launcher draws is seen over the game again.
-- Weapons are given again: the names of always, and the ones of FiveM.
-- None of this has been checked in a game yet.
+- The Ports page is new: a live PortWatch ranking, with the score, the FPS and the VRAM that players measure on your brand of card.
+- 17 reviewed ports, among them VODKA Continued, Suspect, Darner, Mandy, Clancy and Coroq. They are downloaded from wherever each author publishes: GitHub, Forgejo, GitLab or Radicle.
+- Settings for each port: upscaling, frame generation, Reflex, HDR, controls, memory limits, arguments and variables. You only see the ones your installed version takes.
+- Ports that no longer exist left the list. If you have one installed, it keeps working.
+- Downloads that are cut go on from where they were.
+- Installing has been checked for 15 ports. Playing with the new ones, alone or online, has not been checked yet.
 
 ## Estado
 
 | Comprobación | Resultado |
 |---|---|
 | Compilado | Sí |
-| Tests automáticos | Sí, 72 de 72, y las comprobaciones nativas |
+| Tests automáticos | Sí, 144 de 144 |
+| Instalación real, desde el sitio de cada autor | Sí, 15 de 15, en Windows 10 con RTX 4070 Ti. Sin ejecutarlos |
 | Validado en partida | Pendiente |

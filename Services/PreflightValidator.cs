@@ -28,7 +28,7 @@ public sealed record PreflightReport(
 }
 
 /// <summary>
-/// Validates critical game and runner files before starting <c>larp.exe</c> so missing assets are surfaced
+/// Validates critical game and runner files before starting a port so missing assets are surfaced
 /// immediately instead of failing obscurely inside the runner.
 /// </summary>
 public static class PreflightValidator
@@ -109,9 +109,9 @@ public static class PreflightValidator
             return items;
         }
 
-        if (!profile.IsLarpCompatible)
+        if (!profile.IsLarpCompatible || PortLaunch.OpensOwnLauncher(profile, config))
         {
-            string genericExe = LarpInstaller.ExePath(profile, config);
+            string genericExe = profile.IsLarpCompatible ? PortLaunch.OwnLauncherPath(profile, config) : LarpInstaller.ExePath(profile, config);
             items.Add(!string.IsNullOrEmpty(genericExe) && File.Exists(genericExe)
                 ? new PreflightCheckItem(Path.GetFileName(genericExe), true, false, "Ejecutable presente.")
                 : new PreflightCheckItem(profile.Name, false, false, "No se encontró el ejecutable .exe del runner."));
@@ -131,6 +131,13 @@ public static class PreflightValidator
             ? new PreflightCheckItem(exeLabel, true, false, "Presente.")
             : new PreflightCheckItem(exeLabel, false, false, "Falta el ejecutable del runner."));
 
+        if (!profile.NeedsShaderReplace)
+        {
+            // These carry the shaders in the program, and do without the libraries of each card maker.
+            if (profile.Runtimes.Contains("agility")) items.Add(CheckAgility(runnerRoot, exeDir, hasRuntimeScript));
+            return items;
+        }
+
         string shaderReplaceDir = usesBinLayout
             ? Path.Combine(runnerRoot, "bin", "shader-replace")
             : Path.Combine(runnerRoot, "shader-replace");
@@ -149,14 +156,7 @@ public static class PreflightValidator
                 "Se detectaron shaders externos mezclados (.shader-pack-version). Usa Ajustes -> PC y Componentes para revisar o reinstala el port."));
         }
 
-        string d3d12Core = Path.Combine(exeDir, "D3D12", "D3D12Core.dll");
-        string d3d12Label = Path.GetRelativePath(runnerRoot, d3d12Core);
-        string missingD3dMsg = hasRuntimeScript
-            ? "Falta D3D12Core.dll. Pulsa Instalar / Reparar para descargar runtimes verificados."
-            : "Falta D3D12Core.dll. Reinstala el paquete FULL.";
-        items.Add(File.Exists(d3d12Core)
-            ? new PreflightCheckItem(d3d12Label, true, false, "Agility SDK presente.")
-            : new PreflightCheckItem(d3d12Label, false, false, missingD3dMsg));
+        items.Add(CheckAgility(runnerRoot, exeDir, hasRuntimeScript));
 
         if (!usesBinLayout && hasRuntimeScript)
         {
@@ -180,6 +180,18 @@ public static class PreflightValidator
             : new PreflightCheckItem(fsrLabel, false, !usesBinLayout, $"Falta carpeta {fsrLabel}."));
 
         return items;
+    }
+
+    private static PreflightCheckItem CheckAgility(string runnerRoot, string exeDir, bool hasRuntimeScript)
+    {
+        string d3d12Core = Path.Combine(exeDir, "D3D12", "D3D12Core.dll");
+        string d3d12Label = Path.GetRelativePath(runnerRoot, d3d12Core);
+        string missing = hasRuntimeScript
+            ? "Falta D3D12Core.dll. Pulsa Instalar / Reparar para descargar runtimes verificados."
+            : "Falta D3D12Core.dll. Pulsa Instalar / Reparar.";
+        return File.Exists(d3d12Core)
+            ? new PreflightCheckItem(d3d12Label, true, false, "Agility SDK presente.")
+            : new PreflightCheckItem(d3d12Label, false, false, missing);
     }
 
     private static bool HasAtLeastOneEntry(string dir)

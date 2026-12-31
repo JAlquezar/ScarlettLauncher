@@ -76,6 +76,8 @@ public sealed class AppConfig
     public string Channel { get; set; } = "nvidia";
     public string ActiveRunnerId { get; set; } = "";
     public List<RunnerProfile> CustomRunners { get; set; } = new();
+    /// <summary>What the player chose for each port, by its id.</summary>
+    public Dictionary<string, PortSettings> PortSettings { get; set; } = new(StringComparer.OrdinalIgnoreCase);
     public bool AutoCheckLauncherUpdates { get; set; } = true;
     public bool AutoUpdateInstalledPorts { get; set; }
     public bool AutoBackupSavesOnLaunch { get; set; } = true;
@@ -134,11 +136,12 @@ public static class ConfigStore
         AppConfig config = Read(FilePath) ?? Read(FilePath + BackupSuffix) ?? new AppConfig();
 
         if (string.IsNullOrWhiteSpace(config.ActiveRunnerId))
-            config.ActiveRunnerId = string.Equals(config.Channel, "amd", StringComparison.OrdinalIgnoreCase)
-                ? "larpcity-amd"
-                : "larpcity-nvidia";
+            config.ActiveRunnerId = RunnerCatalog.DefaultRunnerId;
 
         config.CustomRunners ??= new List<RunnerProfile>();
+        // What JSON brings back is case sensitive, and an entry written by hand can be null.
+        config.PortSettings = new Dictionary<string, PortSettings>(
+            (config.PortSettings ?? []).Where(p => p.Value is not null), StringComparer.OrdinalIgnoreCase);
         config.SavedServers ??= new List<ServerEndpoint>();
         config.FavoriteServers ??= new List<FavoriteServerEntry>();
         config.Modpacks ??= new List<ModpackProfile>();

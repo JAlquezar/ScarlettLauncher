@@ -57,8 +57,8 @@ public static partial class SystemReadinessService
         if (isNvidia)
             checks.Add(CheckNvidiaDriver());
 
-        if (isNvidia && active.IsLarpCompatible && File.Exists(exePath))
-            checks.Add(CheckNvProfile(exePath, runnerRoot));
+        if (isNvidia && active.NvProfileCommand.Length > 0 && File.Exists(exePath))
+            checks.Add(CheckNvProfile(exePath, runnerRoot, active.NvProfileCommand));
 
         long ramBytes = ReadTotalPhysicalMemoryBytes();
         checks.Add(CheckPagefile(ramBytes));
@@ -200,12 +200,12 @@ public static partial class SystemReadinessService
         return new ReadinessCheck("nvidia_driver", "Driver NVIDIA", ReadinessStatus.Info, "No se pudo leer la versión del controlador NVIDIA.");
     }
 
-    private static ReadinessCheck CheckNvProfile(string exePath, string runnerRoot)
+    private static ReadinessCheck CheckNvProfile(string exePath, string runnerRoot, string command)
     {
-        bool isVodka = Path.GetFileName(exePath).Equals("vodka.exe", StringComparison.OrdinalIgnoreCase);
+        bool isVodka = command == "nvprofile";
         try
         {
-            var psi = new ProcessStartInfo(exePath, isVodka ? "nvprofile" : "nv-profile")
+            var psi = new ProcessStartInfo(exePath, command)
             {
                 WorkingDirectory = runnerRoot,
                 UseShellExecute = false,
@@ -237,7 +237,7 @@ public static partial class SystemReadinessService
 
             bool configured = output.Contains("2048", StringComparison.Ordinal) || output.Contains("1024", StringComparison.Ordinal);
             return configured
-                ? new ReadinessCheck("nv_profile", "Perfil NVIDIA Shader Heap", ReadinessStatus.Ok, "Perfil de shader heap elevado detectado en larp.exe.")
+                ? new ReadinessCheck("nv_profile", "Perfil NVIDIA Shader Heap", ReadinessStatus.Ok, $"Perfil de shader heap elevado detectado en {Path.GetFileName(exePath)}.")
                 : new ReadinessCheck("nv_profile", "Perfil NVIDIA Shader Heap", ReadinessStatus.Warn,
                     "Shader heap sin elevar para larp.exe (riesgo de 0x887A0005 en sesiones largas).", "Aplicar perfil NVIDIA (2048 MB)", RequiresAdmin: true);
         }

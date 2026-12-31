@@ -177,7 +177,7 @@ public static class RuntimeComponentsService
         Directory.CreateDirectory(baseDir);
         string baseFull = Path.GetFullPath(baseDir);
 
-        log.Report($"[components] instalando {spec.Title} en {baseFull}…");
+        log.Report("[components] " + I18n.F("str.ports.install_library_fmt", spec.Title));
 
         if (spec.ZipMappings.Length > 0)
         {
@@ -189,7 +189,7 @@ public static class RuntimeComponentsService
                 int written = ExtractMappedEntries(tempZip, baseFull, spec.ZipMappings, spec.VerifyPeHeader);
                 if (written == 0)
                     throw new InvalidDataException($"No se encontraron los ficheros esperados dentro de {Path.GetFileName(url)}.");
-                log.Report($"[components] {spec.Title} listo ({written} archivos).");
+                log.Report("[components] " + I18n.F("str.ports.install_library_ready_fmt", spec.Title));
             }
             finally
             {
@@ -225,7 +225,7 @@ public static class RuntimeComponentsService
                 }
             }
             progress.Report(1.0);
-            log.Report($"[components] {spec.Title} listo.");
+            log.Report("[components] " + I18n.F("str.ports.install_library_ready_fmt", spec.Title));
         }
     }
 
@@ -239,7 +239,7 @@ public static class RuntimeComponentsService
         var missing = InspectComponents(profile, config).Where(c => !c.IsInstalled).ToList();
         if (missing.Count == 0)
         {
-            log.Report("[components] todos los componentes ya están instalados.");
+            log.Report("[components] " + I18n.T("str.ports.install_libraries_present"));
             return 0;
         }
 

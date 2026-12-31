@@ -123,7 +123,7 @@ public partial class MainWindow
             $"Versión: {insp.DetectedVersionTag ?? "—"}  ·  Partidas: {(insp.HasSaves ? "Sí" : "No")}  ·  Mods: {insp.ModCount}";
 
         CmbImportTargetPort.Items.Clear();
-        foreach (RunnerProfile r in AllRunners)
+        foreach (RunnerProfile r in VisibleRunners.Union(AllRunners.Where(r => r.Id == insp.SuggestedTargetPortId)))
             CmbImportTargetPort.Items.Add(new ComboBoxItem { Content = $"{r.Name} ({LarpInstaller.RunnerRootDir(r, _config)})", Tag = r.Id });
         SelectCombo(CmbImportTargetPort, insp.SuggestedTargetPortId);
         if (CmbImportTargetPort.SelectedIndex < 0 && CmbImportTargetPort.Items.Count > 0)

@@ -1,6 +1,5 @@
 using System.Windows;
 using System.Windows.Controls;
-using System.Windows.Media;
 using ScarlettLauncher.Services;
 
 namespace ScarlettLauncher;
@@ -9,11 +8,13 @@ public partial class MainWindow
 {
     private IReadOnlyList<RunnerProfile> _catalogRunners = RunnerCatalog.LoadLocalOrBuiltIn();
     private readonly Dictionary<string, ReleaseInfo> _latestByRunnerId = new(StringComparer.OrdinalIgnoreCase);
-    private PortWatchSnapshot? _portWatchSnapshot;
     private CancellationTokenSource? _portsCts;
 
     private IReadOnlyList<RunnerProfile> AllRunners =>
         RunnerCatalog.MergeWithCustom(_catalogRunners, _config.CustomRunners);
+
+    /// <summary>The ones to choose from: a port no longer offered is only here while it is installed.</summary>
+    private IReadOnlyList<RunnerProfile> VisibleRunners => RunnerCatalog.Visible(AllRunners, _config);
 
     private RunnerProfile ActiveRunner =>
         RunnerCatalog.ResolveActive(_config, AllRunners);
@@ -49,26 +50,23 @@ public partial class MainWindow
 
     private void OnPortsSubTab(object sender, RoutedEventArgs e)
     {
-        if (PanelPortsCatalog is null || PanelPortsRadar is null || PanelPortsVersions is null || PanelPortsImport is null)
+        if (PanelPortsCatalog is null || PanelPortsOptions is null || PanelPortsVersions is null || PanelPortsImport is null)
             return;
 
-        bool isCatalog = TabPortsCatalog.IsChecked == true;
-        bool isVersions = TabPortsVersions?.IsChecked == true;
-        bool isImport = TabPortsImport?.IsChecked == true;
-        bool isRadar = TabPortsRadar.IsChecked == true;
-        PanelPortsCatalog.Visibility = isCatalog ? Visibility.Visible : Visibility.Collapsed;
-        PanelPortsVersions.Visibility = isVersions ? Visibility.Visible : Visibility.Collapsed;
-        PanelPortsImport.Visibility = isImport ? Visibility.Visible : Visibility.Collapsed;
-        PanelPortsRadar.Visibility = isRadar ? Visibility.Visible : Visibility.Collapsed;
+        static Visibility Shown(RadioButton? tab) => tab?.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+        PanelPortsCatalog.Visibility = Shown(TabPortsCatalog);
+        PanelPortsOptions.Visibility = Shown(TabPortsOptions);
+        PanelPortsVersions.Visibility = Shown(TabPortsVersions);
+        PanelPortsImport.Visibility = Shown(TabPortsImport);
 
-        if (isRadar && _portWatchSnapshot is null)
-            _ = RefreshPortWatchAsync();
-        if (isVersions)
+        if (TabPortsOptions.IsChecked == true)
+            _ = ShowPortOptionsAsync(_optionsPortId ?? _selectedPortId ?? ActiveRunner.Id);
+        if (TabPortsVersions.IsChecked == true)
         {
             PopulateVersionsPortSelector();
             _ = RefreshPortVersionsAsync();
         }
-        if (isImport)
+        if (TabPortsImport.IsChecked == true)
             RefreshExternalImportView();
     }
 
@@ -80,36 +78,24 @@ public partial class MainWindow
         CancellationToken ct = _portsCts.Token;
 
         BtnRefreshCatalog.IsEnabled = false;
-        SetStatus("Actualizando catálogo de ports y versiones…");
+        SetStatus(I18n.T("str.ports.status_refreshing"));
 
         try
         {
+            Task live = RefreshLabAsync();
             string backend = await BackendDiscoveryService.ResolveEffectiveBackendUrlAsync(_config.MasterServerUrl, ct);
             _catalogRunners = await RunnerCatalog.FetchRemoteCatalogAsync(ct, backend);
-            foreach (RunnerProfile runner in AllRunners)
-            {
-                if (!runner.HasGitHubRepo)
-                    continue;
+            await live;
 
-                try
-                {
-                    ReleaseInfo? rel = await LarpInstaller.CheckLatestReleaseAsync(runner, ct);
-                    if (rel is not null)
-                        _latestByRunnerId[runner.Id] = rel;
-                }
-                catch (OperationCanceledException)
-                {
-                    throw;
-                }
-                catch (Exception ex)
-                {
-                    AppendLog($"[scarlett] check {runner.RepoSlug} failed: {ex.Message}");
-                }
-            }
+            // Only the ones on this PC and the one being looked at: GitHub answers 60 questions an hour.
+            string? looked = _selectedPortId;
+            await Task.WhenAll(VisibleRunners
+                .Where(r => r.HasReleases && (r.Id == looked || r.Id == ActiveRunner.Id || LarpInstaller.IsInstalled(r, _config)))
+                .Select(r => CheckLatestAsync(r, force: true, ct)));
 
             RenderCatalogCards();
             RefreshStatus();
-            SetStatus("Catálogo de ports actualizado");
+            SetStatus(I18n.T("str.ports.status_refreshed"));
         }
         catch (OperationCanceledException)
         {
@@ -118,7 +104,7 @@ public partial class MainWindow
         catch (Exception ex)
         {
             AppendLog($"[scarlett] catalog refresh failed: {ex.Message}");
-            SetStatus("Error actualizando catálogo");
+            SetStatus(I18n.T("str.ports.status_refresh_failed"));
         }
         finally
         {
@@ -126,50 +112,60 @@ public partial class MainWindow
         }
     }
 
+    /// <summary>Asks for the last version of a port and keeps it. What went wrong is kept too, to tell it in its card.</summary>
+    private async Task CheckLatestAsync(RunnerProfile runner, bool force, CancellationToken ct)
+    {
+        try
+        {
+            ReleaseInfo? release = await LarpInstaller.CheckLatestReleaseAsync(runner, ct, force);
+            _releaseProblems.Remove(runner.Id);
+            if (release is not null) _latestByRunnerId[runner.Id] = release;
+            else _releaseProblems[runner.Id] = I18n.T("str.ports.problem_empty");
+        }
+        catch (RepoUnavailableException ex)
+        {
+            _releaseProblems[runner.Id] = I18n.F($"str.ports.problem_{ex.Problem.ToString().ToLowerInvariant()}", ex.Repo.SiteLabel);
+            AppendLog($"[scarlett] check {runner.Name} failed: {ex.Message}");
+        }
+    }
+
     private void OnToggleAddCustom(object sender, RoutedEventArgs e)
     {
-        bool show = BorderAddCustomPort.Visibility != Visibility.Visible;
+        bool show = BorderAddCustomPort.Visibility != Visibility.Visible || TabPortsCatalog.IsChecked != true;
+        if (show) TabPortsCatalog.IsChecked = true;
         BorderAddCustomPort.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
-        if (!show)
-        {
-            TxtCustomPortName.Clear();
-            TxtCustomPortRepo.Clear();
-        }
+        TxtCustomPortError.Visibility = Visibility.Collapsed;
+        TxtCustomPortName.Clear();
+        TxtCustomPortRepo.Clear();
+        if (show) TxtCustomPortRepo.Focus();
     }
 
     private void OnSaveCustomPort(object sender, RoutedEventArgs e)
     {
-        string rawRepo = TxtCustomPortRepo.Text.Trim();
-        if (rawRepo.StartsWith("https://github.com/", StringComparison.OrdinalIgnoreCase))
-            rawRepo = rawRepo["https://github.com/".Length..].Trim('/');
-
-        string[] parts = rawRepo.Split('/', StringSplitOptions.RemoveEmptyEntries);
-        if (parts.Length != 2)
+        string? error = RepoSource.Parse(TxtCustomPortRepo.Text) is not { } source ? I18n.T("str.ports.repo_invalid")
+            : AllRunners.FirstOrDefault(r => !r.Retired && r.Repo?.Key == source.Key) is { } known ? I18n.F("str.ports.repo_known_fmt", known.Name)
+            : null;
+        if (error is not null)
         {
-            MessageBox.Show(this, "Indica el repositorio en formato owner/repo (por ejemplo jadeowaowa/scarlett-layer).",
-                "Scarlett Launcher", MessageBoxButton.OK, MessageBoxImage.Warning);
+            TxtCustomPortError.Text = error;
+            TxtCustomPortError.Visibility = Visibility.Visible;
             return;
         }
 
-        AddOrActivateCustomPort(RunnerCatalog.CreateCustomFromGitHub(TxtCustomPortName.Text, parts[0], parts[1]), activate: false);
-        BorderAddCustomPort.Visibility = Visibility.Collapsed;
-        TxtCustomPortName.Clear();
-        TxtCustomPortRepo.Clear();
+        RunnerProfile custom = RunnerCatalog.CreateCustom(TxtCustomPortName.Text, RepoSource.Parse(TxtCustomPortRepo.Text)!);
+        AddCustomPort(custom);
+        OnToggleAddCustom(sender, e);
+        FilterPortsAll.IsChecked = true;
+        SelectBoardPort(custom.Id);
     }
 
-    private void AddOrActivateCustomPort(RunnerProfile custom, bool activate)
+    private void AddCustomPort(RunnerProfile custom)
     {
-        if (!AllRunners.Any(r => r.Id.Equals(custom.Id, StringComparison.OrdinalIgnoreCase)))
-        {
-            _config.CustomRunners.Add(custom);
-            ConfigStore.Save(_config);
-            AppendLog($"[scarlett] added custom port: {custom.Name} ({custom.RepoSlug})");
-        }
-
-        if (activate)
-            SelectRunner(custom.Id);
-        else
-            RenderCatalogCards();
+        if (AllRunners.Any(r => r.Id.Equals(custom.Id, StringComparison.OrdinalIgnoreCase))) return;
+        _config.CustomRunners.Add(custom);
+        ConfigStore.Save(_config);
+        AppendLog($"[scarlett] added custom port: {custom.Name} ({custom.Repo})");
+        RenderCatalogCards();
     }
 
     private void SelectRunner(string runnerId)
@@ -183,7 +179,7 @@ public partial class MainWindow
         RefreshStatus();
         RenderAllPortViews();
         RenderModsViews();
-        SetStatus($"Port activo: {ActiveRunner.Name}");
+        SetStatus(I18n.F("str.ports.status_active_fmt", ActiveRunner.Name));
         _ = CheckRunnerUpdateAsync(silent: true);
     }
 
@@ -191,153 +187,10 @@ public partial class MainWindow
     {
         _config.CustomRunners.RemoveAll(r => r.Id.Equals(id, StringComparison.OrdinalIgnoreCase));
         if (_config.ActiveRunnerId.Equals(id, StringComparison.OrdinalIgnoreCase))
-            _config.ActiveRunnerId = "larpcity-nvidia";
+            _config.ActiveRunnerId = RunnerCatalog.DefaultRunnerId;
 
         ConfigStore.Save(_config);
         RefreshStatus();
         RenderCatalogCards();
     }
-
-    // ---------------------------------------------------------------- PortWatch VI Radar
-
-    private async void OnRefreshPortWatch(object sender, RoutedEventArgs e) => await RefreshPortWatchAsync();
-
-    private void OnPortWatchFilterChanged(object sender, EventArgs e) => RenderPortWatchCards();
-
-    private async Task RefreshPortWatchAsync()
-    {
-        _portsCts?.Cancel();
-        _portsCts?.Dispose();
-        _portsCts = new CancellationTokenSource();
-
-        BtnRefreshPortWatch.IsEnabled = false;
-        TxtPortWatchMeta.Text = "Cargando PortWatch VI…";
-        SetStatus("Consultando PortWatch VI…");
-
-        try
-        {
-            _portWatchSnapshot = await PortWatchClient.FetchAsync(_portsCts.Token);
-            RenderPortWatchCards();
-            SetStatus("PortWatch VI actualizado");
-        }
-        catch (OperationCanceledException)
-        {
-            // Cancelled.
-        }
-        catch (Exception ex)
-        {
-            TxtPortWatchMeta.Text = $"Error al cargar: {ex.Message}";
-            AppendLog($"[scarlett] PortWatch fetch failed: {ex.Message}");
-            SetStatus("No se pudo conectar con PortWatch VI");
-        }
-        finally
-        {
-            BtnRefreshPortWatch.IsEnabled = true;
-        }
-    }
-
-    private void RenderPortWatchCards()
-    {
-        if (ListPortWatchCards is null || _portWatchSnapshot is null)
-            return;
-
-        ListPortWatchCards.Children.Clear();
-        bool hideDmca = ChkHideDmca.IsChecked == true;
-        string query = TxtPortWatchSearch.Text.Trim();
-
-        var filtered = _portWatchSnapshot.Efforts
-            .Where(e => !hideDmca || (!e.IsMissing && string.IsNullOrWhiteSpace(e.DmcaDate)))
-            .Where(e => string.IsNullOrEmpty(query)
-                || e.Name.Contains(query, StringComparison.OrdinalIgnoreCase)
-                || e.Repo.Contains(query, StringComparison.OrdinalIgnoreCase)
-                || e.Approach.Contains(query, StringComparison.OrdinalIgnoreCase))
-            .ToList();
-
-        string updatedText = _portWatchSnapshot.UpdatedAt is { } dt ? dt.ToLocalTime().ToString("yyyy-MM-dd HH:mm") : "—";
-        TxtPortWatchMeta.Text = $"{filtered.Count} / {_portWatchSnapshot.Efforts.Count} proyectos · act. {updatedText}";
-
-        foreach (PortWatchEffort effort in filtered)
-            ListPortWatchCards.Children.Add(BuildPortWatchCard(effort));
-    }
-
-    private Border BuildPortWatchCard(PortWatchEffort effort)
-    {
-        var left = new StackPanel { Margin = new Thickness(0, 0, 14, 0) };
-        var top = new WrapPanel();
-        top.Children.Add(new TextBlock { Text = effort.Name, Style = (Style)FindResource("H2") });
-
-        Brush badgeFg = !string.IsNullOrWhiteSpace(effort.DmcaDate) || effort.IsMissing
-            ? FindBrush("Err")
-            : effort.PlayableScore >= 0.5 ? FindBrush("Ok") : FindBrush("Warn");
-        top.Children.Add(MakePill(effort.StatusLabel, FindBrush("Panel2"), badgeFg));
-        top.Children.Add(MakePill(effort.Approach, FindBrush("Panel2"), FindBrush("Muted")));
-        if (effort.Stars > 0) top.Children.Add(MakePill($"★ {effort.Stars}", FindBrush("Panel2"), FindBrush("Muted")));
-        left.Children.Add(top);
-
-        if (!string.IsNullOrWhiteSpace(effort.Summary))
-            left.Children.Add(new TextBlock { Text = effort.Summary, Style = (Style)FindResource("Small"), Margin = new Thickness(0, 5, 0, 4) });
-
-        left.Children.Add(new TextBlock
-        {
-            Text = $"GPU: {effort.GpuSummary}" + (string.IsNullOrWhiteSpace(effort.Repo) ? "" : $"  ·  {effort.Repo}"),
-            FontSize = 11,
-            Foreground = FindBrush("Muted"),
-        });
-
-        var actions = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-        if (!string.IsNullOrEmpty(effort.RepoUrl))
-            actions.Children.Add(MakeButton("Repo", "Btn", true, (_, _) => OpenExternalUrl(effort.RepoUrl)));
-
-        if (effort.HasActiveGitHubRepo)
-        {
-            actions.Children.Add(MakeButton(I18n.T("str.ports.add_to_catalog"), "BtnAccent", true, (_, _) =>
-            {
-                AddOrActivateCustomPort(RunnerCatalog.CreateCustomFromGitHub(effort.Name, effort.RepoOwner, effort.RepoName), activate: false);
-                TabPortsCatalog.IsChecked = true;
-            }, 8));
-        }
-
-        return BuildCardFrame(left, actions, FindBrush("Stroke"));
-    }
-
-    private Border BuildCardFrame(UIElement left, UIElement actions, Brush borderBrush)
-    {
-        var row = new Grid();
-        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        Grid.SetColumn(left, 0);
-        Grid.SetColumn(actions, 1);
-        row.Children.Add(left);
-        row.Children.Add(actions);
-        return new Border
-        {
-            Style = (Style)FindResource("Card"),
-            Margin = new Thickness(0, 0, 0, 10),
-            BorderBrush = borderBrush,
-            Child = row,
-        };
-    }
-
-    private Button MakeButton(string text, string styleKey, bool enabled, RoutedEventHandler onClick, double leftMargin = 0)
-    {
-        var btn = new Button
-        {
-            Content = text,
-            Style = (Style)FindResource(styleKey),
-            IsEnabled = enabled,
-            Margin = new Thickness(leftMargin, 0, 0, 0),
-        };
-        btn.Click += onClick;
-        return btn;
-    }
-
-    private static Border MakePill(string text, Brush bg, Brush fg) => new()
-    {
-        Background = bg,
-        CornerRadius = new CornerRadius(4),
-        Padding = new Thickness(7, 2, 7, 2),
-        Margin = new Thickness(8, 0, 0, 0),
-        VerticalAlignment = VerticalAlignment.Center,
-        Child = new TextBlock { Text = text, FontSize = 11, Foreground = fg, FontWeight = FontWeights.SemiBold },
-    };
 }

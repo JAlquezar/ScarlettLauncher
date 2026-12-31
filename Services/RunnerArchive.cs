@@ -23,7 +23,7 @@ public static class RunnerArchive
         {
             long downloaded = new FileInfo(tempZip).Length;
             if (downloaded != asset.Size)
-                throw new InvalidDataException($"Tamaño de descarga inesperado ({downloaded} frente a {asset.Size} bytes).");
+                throw new InvalidDataException(I18n.F("str.ports.err_size_fmt", downloaded, asset.Size));
         }
 
         string? expectedSha = await ResolveSha256Async(asset, allAssets, ct);
@@ -31,13 +31,13 @@ public static class RunnerArchive
         {
             string actual = await Sha256Async(tempZip, ct);
             if (!actual.Equals(expectedSha, StringComparison.OrdinalIgnoreCase))
-                throw new InvalidDataException("El archivo zip descargado no coincide con el SHA-256 oficial.");
+                throw new InvalidDataException(I18n.T("str.ports.err_sha"));
 
-            log.Report("[scarlett] SHA-256 verificado");
+            log.Report("[scarlett] " + I18n.T("str.ports.install_checked"));
         }
         else
         {
-            log.Report("[scarlett] sin digest publicado; tamaño verificado");
+            log.Report("[scarlett] " + I18n.T("str.ports.install_checked_size"));
         }
     }
 
@@ -64,7 +64,8 @@ public static class RunnerArchive
 
         foreach (var entry in archive.Entries)
         {
-            string relName = entry.FullName;
+            // Some packages are made with "\\" between folders, which .NET takes as part of the name.
+            string relName = entry.FullName.Replace('\\', '/');
             if (!string.IsNullOrEmpty(stripPrefix) && relName.StartsWith(stripPrefix, StringComparison.Ordinal))
                 relName = relName[stripPrefix.Length..];
 
@@ -72,10 +73,10 @@ public static class RunnerArchive
                 continue;
 
             string target = Path.GetFullPath(Path.Combine(destFull, relName));
-            if (!target.StartsWith(destFull, StringComparison.OrdinalIgnoreCase))
+            if (!target.StartsWith(destFull.TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
                 throw new InvalidDataException($"Zip entry escapes the runner folder: {entry.FullName}");
 
-            if (string.IsNullOrEmpty(entry.Name))
+            if (relName.EndsWith('/'))
             {
                 Directory.CreateDirectory(target);
                 continue;
@@ -93,7 +94,7 @@ public static class RunnerArchive
             files++;
         }
 
-        log.Report($"[scarlett] {files} archivos escritos, {kept} conservados");
+        log.Report("[scarlett] " + I18n.F("str.ports.install_files_fmt", files, kept));
     }
 
     private static async Task<string?> ResolveSha256Async(
@@ -115,7 +116,8 @@ public static class RunnerArchive
         }
 
         ReleaseAsset? sums = allAssets.FirstOrDefault(a =>
-            a.Name.Equals("SHA256SUMS.txt", StringComparison.OrdinalIgnoreCase));
+            a.Name.Equals("SHA256SUMS.txt", StringComparison.OrdinalIgnoreCase)
+            || a.Name.Equals("SHA256SUMS", StringComparison.OrdinalIgnoreCase));
         if (sums is not null)
         {
             string text = await GitHubReleases.DownloadTextAsync(sums.Url, ct);
@@ -186,11 +188,11 @@ public static class RunnerArchive
 
         if (coreFiles.All(File.Exists))
         {
-            log.Report("[scarlett] runtimes verificados ya presentes");
+            log.Report("[scarlett] " + I18n.T("str.ports.install_libraries_present"));
             return;
         }
 
-        log.Report("[scarlett] descargando runtimes oficiales verificados (D3D12, DLSS, Streamline, MFG, FSR, SDL3)...");
+        log.Report("[scarlett] " + I18n.T("str.ports.install_libraries"));
 
         string psExe = Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.System),
@@ -221,7 +223,7 @@ public static class RunnerArchive
         proc.ErrorDataReceived += (_, e) => { if (!string.IsNullOrWhiteSpace(e.Data)) log.Report($"[runtimes!] {e.Data}"); };
 
         if (!proc.Start())
-            throw new InvalidOperationException("No se pudo iniciar PowerShell para descargar los runtimes del port.");
+            throw new InvalidOperationException(I18n.T("str.ports.err_powershell"));
 
         proc.BeginOutputReadLine();
         proc.BeginErrorReadLine();
@@ -247,7 +249,7 @@ public static class RunnerArchive
                 $"La descarga verificada de runtimes falló (código {proc.ExitCode}). Puedes reintentar pulsando Instalar / Reparar.");
         }
 
-        log.Report("[scarlett] runtimes verificados instalados correctamente");
+        log.Report("[scarlett] " + I18n.T("str.ports.install_libraries_ready"));
     }
 
     private static async Task<string> Sha256Async(string path, CancellationToken ct)
