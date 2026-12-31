@@ -82,6 +82,9 @@ inline constexpr uint32_t kPhoneButtons = 0x300FU;
 
 inline bool HeldByPhone(int vKey) { return vKey > 0 && vKey < 256 && g_phoneHeld.load(std::memory_order_acquire) && g_phoneKeys[vKey].load(std::memory_order_relaxed) != 0; }
 
+/// The key that is being pressed for the player in the title of the game, that waits for one behind the loading screen. 0: none. See NuiArrival.h.
+inline std::atomic<int> g_knock{0};
+
 inline bool IsMouseKey(int vKey) { return vKey == VK_LBUTTON || vKey == VK_RBUTTON || vKey == VK_MBUTTON || vKey == VK_XBUTTON1 || vKey == VK_XBUTTON2; }
 /// Whether the page keeps this key from the game.
 inline bool HeldByPage(int vKey, SHORT raw) {
@@ -198,6 +201,7 @@ inline SHORT WINAPI HookedGetAsyncKeyState(int vKey) {
     GetAsyncKeyStateFn orig = g_origGetAsyncKeyState.load(std::memory_order_acquire);
     SHORT raw = orig ? orig(vKey) : ::GetAsyncKeyState(vKey);
 
+    if (vKey > 0 && vKey == g_knock.load(std::memory_order_acquire)) return static_cast<SHORT>(0x8001);
     if (HeldByPage(vKey, raw)) return 0;
     if (IsCaptureOrGrace()) {
         if (vKey == VK_F10) return raw;

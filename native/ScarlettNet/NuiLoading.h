@@ -3,6 +3,7 @@
 // run and the world can be seen. The game takes long until it runs scripts, so nothing here waits for it.
 #pragma once
 
+#include "NuiArrival.h"
 #include "NuiLink.h"
 #include "ScriptWire.h"
 
@@ -10,18 +11,10 @@
 
 namespace scarlett::nui {
 
-/// How far the join is, told by the game and by the scripts.
-struct LoadState {
-    bool world = false;    // the player can see the world
-    bool scripts = false;  // the resources of this server are being started
-    int started = 0, total = 0;
-    bool Same(const LoadState& o) const { return world == o.world && scripts == o.scripts && started == o.started && total == o.total; }
-};
-
 /// When it ends. Whatever happens, there is an end: a page that nobody closes must not leave the player without the game.
 class LoadRules {
 public:
-    static constexpr uint64_t kSettleMs = 1000;    // everything is ready for this long: the list of resources arrives in pieces
+    static constexpr uint64_t kSettleMs = 1400;    // everything is ready for this long: the list of resources arrives in pieces, and the bar gets to its end
     static constexpr uint64_t kStuckMs = 20000;    // the world is there, and nothing advances
     static constexpr uint64_t kManualMs = 180000;  // its resource said that it closes it, and does not
 
@@ -33,13 +26,9 @@ public:
         if (!s.world) { done_ = 0; return End::No; }
         if (world_ == 0) world_ = moved_ = now;
         if (manual_) return now - world_ >= kManualMs ? End::Stuck : End::No;
-        if (!s.scripts || s.started < s.total) { done_ = 0; return now - moved_ >= kStuckMs ? End::Stuck : End::No; }
+        if (!s.AllStarted()) { done_ = 0; return now - moved_ >= kStuckMs ? End::Stuck : End::No; }
         if (done_ == 0) done_ = now;
         return now - done_ >= kSettleMs ? End::Ready : End::No;
-    }
-    /// From 0 to 1, and only what is known: connected, the game runs, the resources, the world.
-    static double Fraction(const LoadState& s) {
-        return 0.1 + (s.scripts || s.world ? 0.2 : 0) + (s.scripts && s.total > 0 ? 0.5 * s.started / s.total : 0) + (s.world ? 0.2 : 0);
     }
 
 private:
@@ -55,7 +44,17 @@ public:
 
     explicit Loading(Pages& pages) : pages_(pages) {}
 
-    void Open(const std::wstring& cache, script::PackageStore::Fetch fetch) { store_.Open(cache, std::move(fetch)); }
+    /// @param times  the file where what each part takes in this PC is kept
+    void Open(const std::wstring& cache, script::PackageStore::Fetch fetch, std::wstring times = {}) {
+        store_.Open(cache, std::move(fetch));
+        file_ = std::move(times);
+        FILE* f = nullptr;
+        if (file_.empty() || _wfopen_s(&f, file_.c_str(), L"rb") != 0 || !f) return;
+        char text[128]{};
+        std::fread(text, 1, sizeof(text) - 1, f);
+        std::fclose(f);
+        times_ = LoadTimes::Read(text);
+    }
     void Stop() { store_.Stop(); }
 
     // ---- Any thread.
@@ -78,6 +77,7 @@ public:
         parts_ = script::Assembler(64 << 10);
         address_ = address;
         known_ = false;
+        screen_.facts.clear();
         state_.scripts = false;
         state_.started = state_.total = 0;
     }
@@ -106,6 +106,8 @@ public:
     bool Shown() const { std::lock_guard<std::mutex> lock(mu_); return wanted_ || ticket_ != 0 || !name_.empty(); }
     /// It can be seen.
     bool Covers() const { return covers_.load(std::memory_order_acquire); }
+    /// The server wants the player to pass the title of the game by themselves.
+    bool KeepsTitle() const { std::lock_guard<std::mutex> lock(mu_); return screen_.facts.find("\"start\":false") != std::string::npos; }
 
     /// Until the world is there the game also hears the keyboard: it could be asking for a key behind the page.
     Hold Holds() const {
@@ -121,14 +123,18 @@ public:
 
     // ---- The thread of the pages.
 
-    void Step(uint64_t now, bool world, const Log& log) {
+    void Step(uint64_t now, bool runs, bool world, const Log& log) {
         std::lock_guard<std::mutex> lock(mu_);
+        state_.runs = runs;
         state_.world = world;
         if (wanted_) {
             wanted_ = false;
             ticket_ = ++last_;
             rules_.Begin(screen_.manual);
+            pace_.Begin(now, state_, times_);
             fraction_ = -1;
+            saidAt_ = 0;
+            stage_.clear();
             told_ = -1;
             store_.Want(ticket_, screen_.resource, screen_.digest);
         }
@@ -149,6 +155,8 @@ public:
             log(0, screen_.resource, "loading screen");
         }
         if (ticket_ == 0 && name_.empty()) return;
+        const double along = pace_.Step(now, state_);
+        if (pace_.Learn(now, times_)) Remember();
         const LoadRules::End end = rules_.Step(now, state_);
         if (end != LoadRules::End::No) {
             log(end == LoadRules::End::Ready ? 0 : 1, screen_.resource, end == LoadRules::End::Ready ? "the loading screen closes: the player is in" : screen_.manual ? "the loading screen closes: its resource did not call ShutdownLoadingScreenNui" : "the loading screen closes: the resources do not advance");
@@ -156,11 +164,15 @@ public:
             return;
         }
         if (name_.empty()) return;
-        const double f = LoadRules::Fraction(state_);
-        if (f != fraction_) {
-            fraction_ = f;
+        if (const std::string stage = LoadPace::Stage(state_, pace_.Ready(now)); stage != stage_) {
+            stage_ = stage;
+            pages_.Say(name_, "{\"eventName\":\"scarlettStage\",\"type\":\"scarlettStage\",\"stage\":\"" + stage + "\"}");
+        }
+        if (along - fraction_ >= (along >= 1 ? 1e-9 : 0.001) && now - saidAt_ >= LoadPace::kTellMs) {
+            fraction_ = along;
+            saidAt_ = now;
             char text[96];
-            std::snprintf(text, sizeof(text), "{\"eventName\":\"loadProgress\",\"type\":\"loadProgress\",\"loadFraction\":%.3f}", f);
+            std::snprintf(text, sizeof(text), "{\"eventName\":\"loadProgress\",\"type\":\"loadProgress\",\"loadFraction\":%.3f}", along);
             pages_.Say(name_, text);
         }
         if (state_.scripts && state_.started != told_) {
@@ -170,6 +182,13 @@ public:
     }
 
 private:
+    void Remember() const {
+        FILE* f = nullptr;
+        if (file_.empty() || _wfopen_s(&f, file_.c_str(), L"wb") != 0 || !f) return;
+        const std::string text = times_.Text();
+        std::fwrite(text.data(), 1, text.size(), f);
+        std::fclose(f);
+    }
     void Close() {
         if (!name_.empty()) { pages_.Close(name_); if (state_.world) been_ = address_; }
         name_.clear();
@@ -185,7 +204,12 @@ private:
     script::Assembler parts_{64 << 10};
     script::LoadScreen screen_;
     LoadRules rules_;
+    LoadPace pace_;
+    LoadTimes times_;
     LoadState state_;
+    std::wstring file_;
+    std::string stage_;
+    uint64_t saidAt_ = 0;
     std::string address_, been_, name_;
     uint32_t ticket_ = 0, last_ = 0;
     int told_ = -1;

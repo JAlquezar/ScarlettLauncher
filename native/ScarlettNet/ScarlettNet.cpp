@@ -23,6 +23,7 @@
 #include "NativeI18n.h"
 #include "NetTransport.h"
 #include "FrameWatch.h"
+#include "GameWeapons.h"
 #include "LineFile.h"
 #include "NetWatch.h"
 #include "NuiDesk.h"
@@ -676,45 +677,6 @@ bool LoadSessionConfig(const std::wstring& dir, SessionConfig& outCfg) {
         outCfg.keyChat, outCfg.keyScoreboard, outCfg.keyCharacter, outCfg.keyShop,
         outCfg.padChat, outCfg.padScoreboard, outCfg.padCharacter, outCfg.padShop);
     return !outCfg.serverUrl.empty() && !outCfg.sessionToken.empty();
-}
-
-std::vector<std::string> ResolveWeaponCandidates(const std::string& raw) {
-    std::string norm = ToLowerCopy(TrimCopy(raw));
-    for (char& c : norm) {
-        if (c == ' ' || c == '-') c = '_';
-    }
-    if (norm == "pistol" || norm == "pistola") {
-        return {"WEAPON_PISTOL_M1899", "WEAPON_PISTOL_SEMIAUTO", "WEAPON_PISTOL_VOLCANIC", "WEAPON_PISTOL", "WEAPON_COMBATPISTOL", "WEAPON_APPISTOL"};
-    }
-    if (norm == "combatpistol" || norm == "combat_pistol") {
-        return {"WEAPON_COMBATPISTOL", "WEAPON_PISTOL_SEMIAUTO", "WEAPON_PISTOL_M1899", "WEAPON_PISTOL"};
-    }
-    if (norm == "appistol" || norm == "ap_pistol") {
-        return {"WEAPON_APPISTOL", "WEAPON_PISTOL_SEMIAUTO", "WEAPON_PISTOL"};
-    }
-    if (norm == "carbine" || norm == "carabina" || norm == "m4" || norm == "rifle" || norm == "ak" || norm == "ak47" || norm == "assault_rifle") {
-        return {"WEAPON_RIFLE_CARBINE", "WEAPON_CARBINERIFLE", "WEAPON_ASSAULTRIFLE", "WEAPON_REPEATER_CARBINE", "WEAPON_REPEATER_WINCHESTER"};
-    }
-    if (norm == "shotgun" || norm == "escopeta" || norm == "pump") {
-        return {"WEAPON_SHOTGUN_PUMP", "WEAPON_SHOTGUN_SEMIAUTO", "WEAPON_SHOTGUN_REPEATING", "WEAPON_SHOTGUN_DOUBLEBARREL", "WEAPON_PUMPSHOTGUN"};
-    }
-    if (norm == "smg" || norm == "mp5" || norm == "microsmg" || norm == "uzi") {
-        return {"WEAPON_SMG", "WEAPON_MICROSMG", "WEAPON_REPEATER_EVANS", "WEAPON_PISTOL_SEMIAUTO"};
-    }
-    if (norm == "sniper" || norm == "francotirador") {
-        return {"WEAPON_SNIPERRIFLE", "WEAPON_SNIPERRIFLE_CARCANO", "WEAPON_SNIPERRIFLE_ROLLINGBLOCK", "WEAPON_RIFLE_BOLTACTION", "WEAPON_RIFLE_SPRINGFIELD"};
-    }
-    if (norm == "rpg" || norm == "bazooka") {
-        return {"WEAPON_RPG", "WEAPON_THROWN_DYNAMITE", "WEAPON_MINIGUN"};
-    }
-    if (norm == "minigun") return {"WEAPON_MINIGUN"};
-    if (norm == "knife" || norm == "cuchillo" || norm == "melee_knife") return {"WEAPON_MELEE_KNIFE"};
-    if (norm == "extinguisher" || norm == "fireextinguisher" || norm == "fire_extinguisher") return {"WEAPON_FIREEXTINGUISHER"};
-    if (norm == "petrolcan" || norm == "jerrycan" || norm == "gascan") return {"WEAPON_PETROLCAN"};
-    if (norm == "snowball") return {"WEAPON_SNOWBALL"};
-    if (norm == "bat" || norm == "bate") return {"WEAPON_BAT", "WEAPON_MELEE_CLEAVER"};
-    if (norm.rfind("weapon_", 0) == 0) return {ToUpperCopy(norm)};
-    return {"WEAPON_" + ToUpperCopy(norm), ToUpperCopy(norm)};
 }
 
 uint64_t ResolveModelHash64(const std::string& rawName) {
@@ -1480,29 +1442,14 @@ void ExecuteAdminCommandsOnTick(
                     break;
                 }
 
-                std::vector<std::string> candidates = ResolveWeaponCandidates(rawName);
-                std::string matchedWeapon;
-                uint32_t wHash = 0;
-                for (const std::string& cand : candidates) {
-                    uint32_t h = scarlett::abi::JoaatLower(cand.c_str());
-                    if (scarlett::abi::IsWeaponValid(base, h)) {
-                        wHash = h;
-                        matchedWeapon = cand;
-                        break;
-                    }
-                }
-                if (wHash == 0) {
-                    std::string trimmed = TrimCopy(rawName);
-                    uint32_t directHash = scarlett::abi::JoaatLower(trimmed.c_str());
-                    if (scarlett::abi::IsWeaponValid(base, directHash)) {
-                        wHash = directHash;
-                        matchedWeapon = trimmed;
-                    }
-                }
+                const std::string matchedWeapon = TrimCopy(rawName);
+                uint32_t wHash = scarlett::weapons::Named(rawName);
+                if (wHash != 0 && !scarlett::abi::IsWeaponValid(base, wHash)) wHash = 0;
 
                 if (wHash != 0) {
                     if (activePedTaskTypeId < 0) {
                         tickLogs.push_back("Give weapon skipped: waiting for Task<Ped> scrProgram (" + matchedWeapon + ")");
+                        g_nametagOverlay.ShowToast(scarlett::i18n::Tr("The game is not ready to give weapons yet: ask for it again", "El juego a\xC3\xBAn no est\xC3\xA1 listo para dar armas: p\xC3\xAD" "delo otra vez"), 5000);
                         break;
                     }
                     int32_t ammo = (qty > 1) ? qty : 120;
@@ -1548,7 +1495,7 @@ bool DrawsPart(uint32_t part) { return (g_scripts.Hud() & part) != 0; }
 
 void ApplyHudParts() {
     using namespace scarlett::script;
-    g_nametagOverlay.SetParts(DrawsPart(kHudChat), DrawsPart(kHudList));
+    g_nametagOverlay.SetParts(DrawsPart(kHudChat), DrawsPart(kHudList), DrawsPart(kHudShop));
     g_remotePeers.SetBlipsWanted(DrawsPart(kHudBlips));
     g_voiceEngine.SetWanted(DrawsPart(kHudVoice));
 }
@@ -4359,6 +4306,8 @@ DWORD WINAPI WorkerThread(LPVOID) {
     });
     g_voiceEngine.SetModDir(modDir);
     g_inGameBrowser.SetModDir(modDir);
+    g_nametagOverlay.SetInFrame([] { return g_d3d12Overlay.PagesInFrame(); });
+    g_d3d12Overlay.SetOwn(&g_nametagOverlay.Picture());
     g_d3d12Overlay.SetCustomRenderer([](void*, scarlett::d3d12::OverlayCanvas& c, int, int) {
         const bool hud = g_nametagOverlay.CompositeOntoRgba(c.MutableData(), c.Width(), c.Height());
         g_inGameBrowser.RenderToCanvas(c);
@@ -4384,6 +4333,7 @@ DWORD WINAPI WorkerThread(LPVOID) {
             return out;
         };
         plugin.world = [] { return g_gameplayReady.load(); };
+        plugin.runs = [] { return g_sawFirstTick.load(); };
         plugin.fetch = FetchBlob;
         wchar_t runner[MAX_PATH]{};
         GetModuleFileNameW(nullptr, runner, MAX_PATH - 1);

@@ -18,7 +18,8 @@ struct PhoneKeys {
     static constexpr uint8_t kNobody = 0xFF;
     std::array<uint8_t, 256> to{};
     int back = 'R', pick = VK_RETURN;  // the ones that are written on the screen
-    bool operator==(const PhoneKeys& o) const { return to == o.to && back == o.back && pick == o.pick; }
+    int button = VK_RETURN;            // one that is the button A for the game, whichever
+    bool operator==(const PhoneKeys& o) const { return to == o.to && back == o.back && pick == o.pick && button == o.button; }
 
     /// The runner has names of its own for some keys. 0: it is not a key of the keyboard.
     static int Code(std::string name) {
@@ -37,7 +38,7 @@ struct PhoneKeys {
             {"dpadup", VK_UP, "Up", false}, {"dpaddown", VK_DOWN, "Down", false}, {"dpadleft", VK_LEFT, "Left", false}, {"dpadright", VK_RIGHT, "E, Right", false},
             {"a", VK_RETURN, "Shift, Enter", false}, {"b", VK_ESCAPE, "R, Backspace", false}};
         PhoneKeys k;
-        k.back = k.pick = 0;
+        k.back = k.pick = k.button = 0;
         const auto trim = [](std::string_view s) { while (!s.empty() && uint8_t(s.front()) <= 32) s.remove_prefix(1); while (!s.empty() && uint8_t(s.back()) <= 32) s.remove_suffix(1); return s; };
         const auto bind = [&](const Button& b, std::string_view keys) {
             bool any = false;
@@ -47,6 +48,7 @@ struct PhoneKeys {
                 keys = comma == std::string_view::npos ? std::string_view() : keys.substr(comma + 1);
                 if (code == 0) continue;
                 any = true;
+                if (b.key == VK_RETURN && (k.button == 0 || code == VK_RETURN)) k.button = code;
                 // Shift is in the hand of who runs: it does not choose anything in a page. Yet it is the A button of the game, that has the phone behind.
                 if (Both(code, [&](int one) { k.to[size_t(one)] = kNobody; })) continue;
                 k.to[size_t(code)] = b.key;
@@ -67,6 +69,7 @@ struct PhoneKeys {
         }
         for (const Button& b : buttons) if (!b.seen) bind(b, b.usual);
         if (k.pick == 0) { k.pick = VK_RETURN; k.to[VK_RETURN] = VK_RETURN; }
+        if (k.button == 0) k.button = VK_RETURN;
         if (k.back == 0) k.back = VK_ESCAPE;
         k.to[VK_ESCAPE] = VK_ESCAPE;  // the menu of the game does not open over a page
         return k;

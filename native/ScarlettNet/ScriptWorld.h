@@ -80,6 +80,10 @@ struct GameLink {
     /// The thing with that model that the player has in the hand, and how it was found or why not.
     virtual abi::NativeHandle Carried(uint64_t /*model*/, std::string& /*how*/) { return {}; }
     virtual void ShowPresence(const Presence&) {}
+    /// The money of the game: what its shops charge. False when it cannot be known.
+    virtual bool Money(int64_t& /*cash*/, int64_t& /*bank*/) { return false; }
+    /// Leaves in them what there is afterwards.
+    virtual bool SetMoney(int64_t& /*cash*/, int64_t& /*bank*/) { return false; }
     /// The icons that the resources want in the phone of the game, all of them each time that something changes.
     virtual void PhoneWants(const phone::Order&) {}
     virtual phone::Now Phone() { return {}; }
@@ -101,7 +105,7 @@ struct GameLink {
 };
 
 /// The parts of the screen that the plugin draws and a resource can take over.
-enum HudPart : uint32_t { kHudChat = 1, kHudList = 2, kHudNames = 4, kHudBlips = 8, kHudVoice = 16, kHudAll = 31 };
+enum HudPart : uint32_t { kHudChat = 1, kHudList = 2, kHudNames = 4, kHudBlips = 8, kHudVoice = 16, kHudShop = 32, kHudAll = 63 };
 
 /// An order that the chat shows while it is written.
 struct ChatHint { std::string name, help; std::vector<std::string> words; Bytes whole; };  // whole: as its resource told it, for a page
@@ -1059,6 +1063,7 @@ private:
     void DefineDrawing();
     void DefineScreen();
     void DefinePhone();
+    void DefineMoney();
     static std::string PhoneIcon(mp::Reader& a);
     void StepPhone();
     void ForgetPhone(uint32_t instance);
@@ -1191,6 +1196,7 @@ private:
 #include "ScriptWorldCompat.h"
 #include "ScriptWorldChat.h"
 #include "ScriptWorldVoice.h"
+#include "ScriptWorldMoney.h"
 #include "ScriptWorldPhone.h"
 #include "ScriptWorldFiveM.h"
 #include "ScriptWorldLanding.h"

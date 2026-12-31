@@ -3,6 +3,7 @@
 // The table is generated: tools/natives checks every row against the executable of build 1.0.2.1 before writing it.
 #pragma once
 
+#include "GameWeapons.h"
 #include "ModelKey.h"
 #include "MsgPack.h"
 
@@ -222,7 +223,12 @@ bool PackCellsWith(const Native& n, mp::Reader& a, EntityOf&& entity, ModelOf&& 
             case 'i': out.Add(uint64_t(uint32_t(int32_t(next().AsInt())))); break;
             case 'b': { const detail::Given g = next(); out.Add(g.type == detail::Given::Text ? !g.s.empty() : g.AsNumber() != 0); break; }
             case 'w':
-            case 'h': { const detail::Given g = next(); out.Add(g.type == detail::Given::Text ? detail::Joaat(g.s) : uint32_t(g.AsInt())); break; }
+            case 'h': {
+                const detail::Given g = next();
+                const uint32_t hash = g.type == detail::Given::Text ? detail::Joaat(g.s) : uint32_t(g.AsInt());
+                out.Add(kind == 'h' && weapons::IsAbout(n.name) ? weapons::Real(hash) : hash);
+                break;
+            }
             case 'm': {
                 out.Add(model(next(), !value.empty()));
                 break;
@@ -259,7 +265,10 @@ void UnpackResult(const Native& n, const uint64_t ret[4], const Cells& cells, Ha
             case 's': out.Number(std::round(number(at[0]) * 10000.0) / 10.0); break;
             case 'g': out.Number(number(at[0]) * kDegrees); break;
             case 'n': out.Int(std::llround(std::clamp(number(at[0]), -2147483648.0, 2147483647.0))); break;
-            case 'i': case 'I': case 'h': case 'H': out.Int(int32_t(uint32_t(at[0]))); break;  // a hash with sign, as GetHashKey gives it
+            case 'h': case 'H':
+                if (dialect == Dialect::FiveM && weapons::Answers(n.name)) { out.Int(int32_t(weapons::Said(uint32_t(at[0])))); break; }
+                [[fallthrough]];
+            case 'i': case 'I': out.Int(int32_t(uint32_t(at[0]))); break;  // a hash with sign, as GetHashKey gives it
             case 'b': out.Bool(uint32_t(at[0]) != 0); break;
             case 'm': out.Int(int64_t(at[0])); break;
             default: out.Nil(); break;

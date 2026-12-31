@@ -7,6 +7,7 @@
 #include "NativeI18n.h"
 #include "GamepadInput.h"
 #include "InputBlocker.h"
+#include "OwnPicture.h"
 #include "PedCatalog.h"
 #include "ScriptPainter.h"
 #include "WardrobeCatalog.h"
@@ -175,6 +176,10 @@ public:
         }
     }
 
+    /// Its picture for the frame of the game, and who says whether that frame takes it. Before Start.
+    OwnPicture& Picture() { return own_; }
+    void SetInFrame(std::function<bool()> inFrame) { inFrame_ = std::move(inFrame); }
+
     bool CompositeOntoRgba(uint8_t* dstRgba, int dstW, int dstH) {
         if (!dstRgba || dstW <= 0 || dstH <= 0) return false;
         std::lock_guard<std::mutex> lock(d3dSnapMu_);
@@ -275,7 +280,7 @@ public:
     void NoticesTo(float y) { noticesTo_.store(y); }
 
     /// Which of these are drawn here. The others are off, or a resource draws its own.
-    void SetParts(bool chat, bool list) { chatWanted_.store(chat); listWanted_.store(list); }
+    void SetParts(bool chat, bool list, bool shop) { chatWanted_.store(chat); listWanted_.store(list); shopWanted_.store(shop); }
 
     struct ChatSuggestion { std::string name, rest; };
     /// What to show under the chat while an order is written. Once, before anything else.
@@ -550,6 +555,32 @@ private:
         return s;
     }
 
+    /// Measured on a screen of 1080 rows. The menus have rows and columns of their own, and stay as they were.
+    int S(int n) const { return static_cast<int>(static_cast<float>(n) * scale_ + 0.5f); }
+    /// While it lives, what is written has the size of the window.
+    struct Large {
+        explicit Large(NametagOverlay& o) : o_(o) {
+            const float want = (std::max)(1.0f, (std::min)(2.0f, static_cast<float>(o.dibH_) / 1080.0f));
+            if (want < 1.01f || !o.scratchDc_) return;
+            if (!o.fontLarge_ || want != o.largeScale_) {
+                if (o.fontLarge_) DeleteObject(o.fontLarge_);
+                o.fontLarge_ = Font(static_cast<int>(15.0f * want + 0.5f));
+                o.largeScale_ = want;
+            }
+            if (!o.fontLarge_) return;
+            before_ = SelectObject(o.scratchDc_, o.fontLarge_);
+            o.scale_ = want;
+        }
+        ~Large() { if (before_) { SelectObject(o_.scratchDc_, before_); o_.scale_ = 1.0f; } }
+        Large(const Large&) = delete;
+        Large& operator=(const Large&) = delete;
+        NametagOverlay& o_;
+        HGDIOBJ before_ = nullptr;
+    };
+    static HFONT Font(int pixels) {
+        return CreateFontW(-pixels, 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY, DEFAULT_PITCH | FF_SWISS, L"Segoe UI");
+    }
+
     bool RasterizeToScratch(const std::wstring& wText, int maxW, int& outW, int& outH) {
         if (!scratchBits_ || wText.empty()) return false;
         int capW = (std::min)(maxW, kScratchW - 4);
@@ -632,26 +663,26 @@ private:
         RECT drawRc{0, 0, textW + 2, textH + 2};
         DrawTextW(scratchDc_, wText.c_str(), static_cast<int>(wText.size()), &drawRc, DT_SINGLELINE | DT_NOPREFIX);
 
-        int pillW = (std::max)(74, textW + 22);
+        int pillW = (std::max)(S(74), textW + S(22));
         bool hasArmourBar = (!item.dead && item.armour > 0);
-        int pillH = hasArmourBar ? 35 : 30;
+        int pillH = S(hasArmourBar ? 35 : 30);
         int centerX = static_cast<int>(item.normX * static_cast<float>(dibW_));
         int anchorY = static_cast<int>(item.normY * static_cast<float>(dibH_));
         int x0 = (std::max)(4, (std::min)(dibW_ - pillW - 4, centerX - pillW / 2));
-        int y0 = (std::max)(4, (std::min)(dibH_ - pillH - 4, anchorY - pillH - 8));
+        int y0 = (std::max)(4, (std::min)(dibH_ - pillH - 4, anchorY - pillH - S(8)));
 
         uint8_t brR = item.dead ? 120 : (item.speaking ? 63 : (item.shooting ? 255 : 226));
         uint8_t brG = item.dead ? 124 : (item.speaking ? 191 : (item.shooting ? 176 : 59));
         uint8_t brB = item.dead ? 136 : (item.speaking ? 127 : (item.shooting ? 48 : 78));
         FillRoundedPill(
             dibBits_, dibW_, dibW_, dibH_,
-            x0, y0, pillW, pillH, 6,
+            x0, y0, pillW, pillH, S(6),
             15, 17, 23, item.dead ? 175 : 210,
             brR, brG, brB, item.dead ? 150 : 185,
             !item.dead);
 
         int txStart = x0 + (pillW - textW) / 2 + 2;
-        int tyStart = y0 + 3;
+        int tyStart = y0 + S(3);
         uint8_t tr = item.dead ? 185 : 248;
         uint8_t tg = item.dead ? 190 : 250;
         uint8_t tb = item.dead ? 200 : 252;
@@ -669,25 +700,25 @@ private:
             }
         }
 
-        int barW = pillW - 18;
-        int barX = x0 + 10;
-        int barY = y0 + (hasArmourBar ? (pillH - 13) : (pillH - 8));
-        FillRect(dibBits_, dibW_, dibW_, dibH_, barX, barY, barW, 4, PremulBgra(40, 44, 54, 225));
+        int barW = pillW - S(18);
+        int barX = x0 + S(10);
+        int barY = y0 + pillH - S(hasArmourBar ? 13 : 8);
+        FillRect(dibBits_, dibW_, dibW_, dibH_, barX, barY, barW, S(4), PremulBgra(40, 44, 54, 225));
         float pct = (std::max)(0.0f, (std::min)(1.0f, item.healthPct));
         int fillW = static_cast<int>(pct * static_cast<float>(barW));
         if (!item.dead && fillW > 0) {
             uint8_t hr = (pct > 0.5f) ? 52 : ((pct > 0.25f) ? 251 : 226);
             uint8_t hg = (pct > 0.5f) ? 211 : ((pct > 0.25f) ? 191 : 59);
             uint8_t hb = (pct > 0.5f) ? 153 : ((pct > 0.25f) ? 36 : 78);
-            FillRect(dibBits_, dibW_, dibW_, dibH_, barX, barY, fillW, 4, PremulBgra(hr, hg, hb, 245));
+            FillRect(dibBits_, dibW_, dibW_, dibH_, barX, barY, fillW, S(4), PremulBgra(hr, hg, hb, 245));
         }
         if (hasArmourBar) {
-            int aBarY = barY + 5;
-            FillRect(dibBits_, dibW_, dibW_, dibH_, barX, aBarY, barW, 3, PremulBgra(35, 42, 56, 220));
+            int aBarY = barY + S(5);
+            FillRect(dibBits_, dibW_, dibW_, dibH_, barX, aBarY, barW, S(3), PremulBgra(35, 42, 56, 220));
             float aPct = (std::max)(0.0f, (std::min)(1.0f, static_cast<float>(item.armour) / 100.0f));
             int aW = static_cast<int>(aPct * static_cast<float>(barW));
             if (aW > 0) {
-                FillRect(dibBits_, dibW_, dibW_, dibH_, barX, aBarY, aW, 3, PremulBgra(56, 189, 248, 245));
+                FillRect(dibBits_, dibW_, dibW_, dibH_, barX, aBarY, aW, S(3), PremulBgra(56, 189, 248, 245));
             }
         }
 
@@ -695,10 +726,10 @@ private:
         int triCx = x0 + pillW / 2;
         int triY0 = y0 + pillH;
         uint32_t triColor = PremulBgra(brR, brG, brB, item.dead ? 150 : 210);
-        for (int row = 0; row < 5; ++row) {
+        for (int row = 0; row < S(5); ++row) {
             int py = triY0 + row;
             if (py < 0 || py >= dibH_) break;
-            int halfW = 4 - row;
+            int halfW = S(5) - 1 - row;
             for (int dx = -halfW; dx <= halfW; ++dx) {
                 int px = triCx + dx;
                 if (px >= 0 && px < dibW_) {
@@ -723,13 +754,13 @@ private:
         RECT drawRc{0, 0, textW + 2, textH + 2};
         DrawTextW(scratchDc_, wText.c_str(), static_cast<int>(wText.size()), &drawRc, DT_SINGLELINE | DT_NOPREFIX);
 
-        int pillW = (std::min)(dibW_ - 32, (std::max)(160, textW + 28));
-        int pillH = 28;
+        int pillW = (std::min)(dibW_ - 32, (std::max)(S(160), textW + S(28)));
+        int pillH = S(28);
         int x0 = (dibW_ - pillW) / 2;
-        int y0 = 26;
+        int y0 = S(26);
         FillRoundedPill(
             dibBits_, dibW_, dibW_, dibH_,
-            x0, y0, pillW, pillH, 7,
+            x0, y0, pillW, pillH, S(7),
             20, 14, 20, 225,
             226, 59, 78, 225,
             true);
@@ -765,10 +796,10 @@ private:
 
     void DrawEventFeed(const std::vector<FeedEntry>& feed) {
         if (!dibBits_ || !scratchBits_ || feed.empty() || dibH_ < 200) return;
-        const int cardH = 26;
-        const int gap = 5;
-        const int maxCardW = (std::min)(430, dibW_ - 48);
-        int baseBottom = static_cast<int>(static_cast<float>(dibH_) * 0.68f) - (chatOpen_ ? 24 : 0);
+        const int cardH = S(26);
+        const int gap = S(5);
+        const int maxCardW = (std::min)(S(430), dibW_ - S(48));
+        int baseBottom = static_cast<int>(static_cast<float>(dibH_) * 0.68f) - (chatOpen_ ? S(24) : 0);
         // What happens in the server is on the right side, under the notices of the resources, and does not take the place of who speaks.
         const int newsTop = static_cast<int>(static_cast<float>(dibH_) * (std::max)(0.16f, noticesTo_.load()));
 
@@ -778,10 +809,10 @@ private:
             if (chat && chatByPage_.load()) continue;  // the page took it while this one was on its way
             std::wstring wText = Utf8ToWide(it->text.c_str());
             int textW = 0, textH = 0;
-            if (!RasterizeToScratch(wText, maxCardW - 22, textW, textH)) continue;
+            if (!RasterizeToScratch(wText, maxCardW - S(22), textW, textH)) continue;
 
-            int cardW = (std::min)(maxCardW, (std::max)(130, textW + 22));
-            int x0 = chat ? 24 : dibW_ - 24 - cardW;
+            int cardW = (std::min)(maxCardW, (std::max)(S(130), textW + S(22)));
+            int x0 = chat ? S(24) : dibW_ - S(24) - cardW;
             int y0 = chat ? baseBottom - ++spoken * (cardH + gap) : newsTop + news++ * (cardH + gap);
             if (y0 < 16 || y0 + cardH > dibH_) continue;
 
@@ -789,12 +820,12 @@ private:
             EventStripeColor(it->kind, sr, sg, sb);
             FillRoundedPill(
                 dibBits_, dibW_, dibW_, dibH_,
-                x0, y0, cardW, cardH, 6,
+                x0, y0, cardW, cardH, S(6),
                 14, 17, 24, 212,
                 sr, sg, sb, 145,
                 true, sr, sg, sb);
 
-            BlitScratchText(x0 + 12, y0 + (cardH - textH) / 2, textW, textH, 244, 246, 250);
+            BlitScratchText(x0 + S(12), y0 + (cardH - textH) / 2, textW, textH, 244, 246, 250);
         }
     }
 
@@ -802,14 +833,14 @@ private:
         if (!dibBits_ || !scratchBits_ || prompt.empty()) return;
         int tw = 0, th = 0;
         if (!RasterizeToScratch(Utf8ToWide(prompt.c_str()), dibW_ - 64, tw, th)) return;
-        int pillW = (std::min)(dibW_ - 32, (std::max)(180, tw + 28));
-        int pillH = 30;
+        int pillW = (std::min)(dibW_ - 32, (std::max)(S(180), tw + S(28)));
+        int pillH = S(30);
         int x0 = (dibW_ - pillW) / 2;
-        int y0 = dibH_ - pillH - 42;
+        int y0 = dibH_ - pillH - S(42);
         if (y0 < 16) return;
         FillRoundedPill(
             dibBits_, dibW_, dibW_, dibH_,
-            x0, y0, pillW, pillH, 7,
+            x0, y0, pillW, pillH, S(7),
             12, 24, 20, 232,
             63, 191, 127, 220,
             true, 63, 191, 127);
@@ -1527,7 +1558,7 @@ private:
             int cx = dibW_ / 2;
             int cy = dibH_ / 2;
             uint32_t col = hitKill ? PremulBgra(255, 68, 88, 245) : PremulBgra(255, 255, 255, 240);
-            for (int d = 4; d <= 10; ++d) {
+            for (int d = S(4); d <= S(10); ++d) {
                 int pts[4][2] = {{cx - d, cy - d}, {cx + d, cy - d}, {cx - d, cy + d}, {cx + d, cy + d}};
                 for (const auto& pt : pts) {
                     if (pt[0] >= 1 && pt[0] < dibW_ - 1 && pt[1] >= 1 && pt[1] < dibH_ - 1) {
@@ -1540,8 +1571,8 @@ private:
                 char hBuf[48];
                 std::snprintf(hBuf, sizeof(hBuf), hitKill ? "-%d KO" : "-%d", hitDmg);
                 int tw = 0, th = 0;
-                if (RasterizeToScratch(Utf8ToWide(hBuf), 120, tw, th)) {
-                    BlitScratchText(cx + 14, cy - 18, tw, th, hitKill ? 255 : 255, hitKill ? 95 : 220, hitKill ? 110 : 120);
+                if (RasterizeToScratch(Utf8ToWide(hBuf), S(120), tw, th)) {
+                    BlitScratchText(cx + S(14), cy - S(18), tw, th, hitKill ? 255 : 255, hitKill ? 95 : 220, hitKill ? 110 : 120);
                 }
             }
         }
@@ -1549,13 +1580,13 @@ private:
             char dBuf[96];
             std::snprintf(dBuf, sizeof(dBuf), "-%d HP (%s)", dmgFlash, attacker.empty() ? "PvP" : attacker.c_str());
             int tw = 0, th = 0;
-            if (RasterizeToScratch(Utf8ToWide(dBuf), 240, tw, th)) {
-                int pw = (std::max)(110, tw + 22);
+            if (RasterizeToScratch(Utf8ToWide(dBuf), S(240), tw, th)) {
+                int pw = (std::max)(S(110), tw + S(22));
                 int px = (dibW_ - pw) / 2;
-                int py = dibH_ / 2 + 34;
-                if (py + 24 < dibH_) {
-                    FillRoundedPill(dibBits_, dibW_, dibW_, dibH_, px, py, pw, 22, 6, 48, 12, 18, 220, 226, 59, 78, 235, false);
-                    BlitScratchText(px + (pw - tw) / 2, py + (22 - th) / 2, tw, th, 255, 190, 195);
+                int py = dibH_ / 2 + S(34);
+                if (py + S(24) < dibH_) {
+                    FillRoundedPill(dibBits_, dibW_, dibW_, dibH_, px, py, pw, S(22), S(6), 48, 12, 18, 220, 226, 59, 78, 235, false);
+                    BlitScratchText(px + (pw - tw) / 2, py + (S(22) - th) / 2, tw, th, 255, 190, 195);
                 }
             }
         }
@@ -1707,7 +1738,8 @@ private:
         }
         int winW = (std::min)(kMaxW, static_cast<int>(rc.right - rc.left));
         int winH = (std::min)(kMaxH, static_cast<int>(rc.bottom - rc.top));
-        const bool d3dActive = externalD3dActive_.load(std::memory_order_acquire);
+        const bool inFrame = inFrame_ && inFrame_();
+        const bool d3dActive = !inFrame && externalD3dActive_.load(std::memory_order_acquire);
         const int extW = externalD3dW_.load(std::memory_order_acquire);
         const int extH = externalD3dH_.load(std::memory_order_acquire);
         int w = (d3dActive && extW > 64 && extH > 64) ? (std::min)(kMaxW, extW) : winW;
@@ -1721,8 +1753,8 @@ private:
             std::snprintf(
                 uiBuf,
                 sizeof(uiBuf),
-                "NametagOverlay ready: d3d12=%d gameHwnd=0x%p fg=0x%p samePid=%d binds=(chat=%s/0x%X sb=%s/0x%X char=%s/0x%X shop=%s/0x%X)",
-                d3dActive ? 1 : 0,
+                "NametagOverlay ready: frame=%d gameHwnd=0x%p fg=0x%p samePid=%d binds=(chat=%s/0x%X sb=%s/0x%X char=%s/0x%X shop=%s/0x%X)",
+                inFrame ? 1 : 0,
                 search.best,
                 fg,
                 (fgPid == GetCurrentProcessId()) ? 1 : 0,
@@ -1781,7 +1813,8 @@ private:
             bool keyShopDown = !ctrlAltDown && bindsSnap.vkShop > 0 && scarlett::input::PlayerKeyDown(bindsSnap.vkShop);
             bool padShopDown = bindsSnap.padShop != 0 && ((padMask & bindsSnap.padShop) == bindsSnap.padShop);
             bool shopTrig = (keyShopDown || padShopDown);
-            if (ready && !studioReqSnap && !chatOpen_ && shopTrig && !prevShopTrig_ && gameFocused) {
+            if (!shopWanted_.load()) { shopMenuOpen_ = false; shopMenuOpenAtomic_.store(false); }
+            else if (ready && !studioReqSnap && !chatOpen_ && shopTrig && !prevShopTrig_ && gameFocused) {
                 if (charMenuOpen_) { charMenuOpen_ = false; charMenuOpenAtomic_.store(false); }
                 shopMenuOpen_ = !shopMenuOpen_;
                 shopMenuOpenAtomic_.store(shopMenuOpen_);
@@ -1920,8 +1953,8 @@ private:
                 bool topNow = hwnd_ && ((GetWindowLongPtrW(hwnd_, GWL_EXSTYLE) & WS_EX_TOPMOST) != 0);
                 char tgBuf[160];
                 std::snprintf(tgBuf, sizeof(tgBuf),
-                    "[ui] %s -> %s (d3d12=%d, rect=%dx%d@(%d,%d), vis=%d, top=%d)",
-                    name, nowState ? "OPEN" : "CLOSED", d3dActive ? 1 : 0, w, h,
+                    "[ui] %s -> %s (frame=%d, rect=%dx%d@(%d,%d), vis=%d, top=%d)",
+                    name, nowState ? "OPEN" : "CLOSED", inFrame ? 1 : 0, w, h,
                     origin.x, origin.y, visNow ? 1 : 0, topNow ? 1 : 0);
                 std::lock_guard<std::mutex> lock(mu_);
                 pendingLogs_.push_back(tgBuf);
@@ -1938,62 +1971,44 @@ private:
 
         const bool showVoicePill = ready && voiceEnSnap && (voiceMutSnap || voiceChSnap >= 0);
         const bool nothingToShow = shapesSnap.empty() && snapshot.empty() && activeToast.empty() && activeFeed.empty() && reviveSnap.empty() && !showScoreboard && !chatOpen_ && !charMenuOpen_ && !shopMenuOpen_ && !showHitSnap && !showDmgSnap && !showVoicePill;
-        if (d3dActive) {
-            if (nothingToShow) {
-                {
-                    std::lock_guard<std::mutex> lock(d3dSnapMu_);
-                    d3dSnapHasContent_ = false;
-                }
-                if (IsWindowVisible(hwnd_)) ShowWindow(hwnd_, SW_HIDE);
-                if (!wasBlank_) {
-                    std::memset(dibBits_, 0, static_cast<size_t>(w) * h * sizeof(uint32_t));
-                    wasBlank_ = true;
-                }
-                return;
-            }
+        const auto paint = [&] {
             wasBlank_ = false;
             std::memset(dibBits_, 0, static_cast<size_t>(w) * h * sizeof(uint32_t));
-            for (const auto& item : snapshot) {
-                DrawSingleTag(item);
+            {
+                const Large large(*this);
+                for (const auto& item : snapshot) DrawSingleTag(item);
             }
             if (!studioReqSnap) painter_.Paint(dibBits_, dibW_, dibH_, shapesSnap);
-            if (showHitSnap || showDmgSnap) {
-                DrawCombatFeedback(showHitSnap, hitDmgSnap, hitKillSnap, showDmgSnap, dmgFlashSnap, dmgAttackerSnap);
-            }
-            if (!activeFeed.empty() && !charMenuOpen_ && !shopMenuOpen_) {
-                DrawEventFeed(activeFeed);
-            }
-            if (chatOpen_) {
-                DrawChatPromptHeader();
-            }
-            if (charMenuOpen_) {
-                DrawCharacterMenu(bindsSnap);
-            }
-            if (shopMenuOpen_) {
-                DrawShopMenu(econCashSnap, econBankSnap, ownedVehSnap, hasSavedPosSnap);
-            }
-            if (showScoreboard) {
-                DrawScoreboard(scoreboardSnap, scoreboardTitle, modeSnap, ffSnap, bindsSnap);
-            }
-            if (!reviveSnap.empty() && !chatOpen_ && !charMenuOpen_ && !shopMenuOpen_) {
-                DrawRevivePrompt(reviveSnap);
-            }
-            if (!activeToast.empty()) {
-                DrawToastBanner(activeToast);
-            }
-            if (showVoicePill) {
-                DrawVoicePill(voiceMutSnap, voiceChSnap, voiceKeySnap);
-            }
             {
+                const Large large(*this);
+                if (showHitSnap || showDmgSnap) DrawCombatFeedback(showHitSnap, hitDmgSnap, hitKillSnap, showDmgSnap, dmgFlashSnap, dmgAttackerSnap);
+                if (!activeFeed.empty() && !charMenuOpen_ && !shopMenuOpen_) DrawEventFeed(activeFeed);
+            }
+            if (chatOpen_) DrawChatPromptHeader();
+            if (charMenuOpen_) DrawCharacterMenu(bindsSnap);
+            if (shopMenuOpen_) DrawShopMenu(econCashSnap, econBankSnap, ownedVehSnap, hasSavedPosSnap);
+            if (showScoreboard) DrawScoreboard(scoreboardSnap, scoreboardTitle, modeSnap, ffSnap, bindsSnap);
+            const Large large(*this);
+            if (!reviveSnap.empty() && !chatOpen_ && !charMenuOpen_ && !shopMenuOpen_) DrawRevivePrompt(reviveSnap);
+            if (!activeToast.empty()) DrawToastBanner(activeToast);
+            if (showVoicePill) DrawVoicePill(voiceMutSnap, voiceChSnap, voiceKeySnap);
+        };
+        if (!inFrame) own_.Clear();
+        if (d3dActive || inFrame) {
+            if (IsWindowVisible(hwnd_)) ShowWindow(hwnd_, SW_HIDE);
+            if (nothingToShow) {
+                own_.Clear();
                 std::lock_guard<std::mutex> lock(d3dSnapMu_);
-                d3dSnapBgra_.assign(dibBits_, dibBits_ + static_cast<size_t>(w) * static_cast<size_t>(h));
-                d3dSnapW_ = w;
-                d3dSnapH_ = h;
-                d3dSnapHasContent_ = true;
+                d3dSnapHasContent_ = false;
+                return;
             }
-            if (IsWindowVisible(hwnd_)) {
-                ShowWindow(hwnd_, SW_HIDE);
-            }
+            paint();
+            if (inFrame) { own_.Show(dibBits_, w, h); return; }
+            std::lock_guard<std::mutex> lock(d3dSnapMu_);
+            d3dSnapBgra_.assign(dibBits_, dibBits_ + static_cast<size_t>(w) * static_cast<size_t>(h));
+            d3dSnapW_ = w;
+            d3dSnapH_ = h;
+            d3dSnapHasContent_ = true;
             return;
         }
         if (nothingToShow) {
@@ -2001,39 +2016,7 @@ private:
             std::memset(dibBits_, 0, static_cast<size_t>(w) * h * sizeof(uint32_t));
             wasBlank_ = true;
         } else {
-            wasBlank_ = false;
-            std::memset(dibBits_, 0, static_cast<size_t>(w) * h * sizeof(uint32_t));
-            for (const auto& item : snapshot) {
-                DrawSingleTag(item);
-            }
-            if (!studioReqSnap) painter_.Paint(dibBits_, dibW_, dibH_, shapesSnap);
-            if (showHitSnap || showDmgSnap) {
-                DrawCombatFeedback(showHitSnap, hitDmgSnap, hitKillSnap, showDmgSnap, dmgFlashSnap, dmgAttackerSnap);
-            }
-            if (!activeFeed.empty() && !charMenuOpen_ && !shopMenuOpen_) {
-                DrawEventFeed(activeFeed);
-            }
-            if (chatOpen_) {
-                DrawChatPromptHeader();
-            }
-            if (charMenuOpen_) {
-                DrawCharacterMenu(bindsSnap);
-            }
-            if (shopMenuOpen_) {
-                DrawShopMenu(econCashSnap, econBankSnap, ownedVehSnap, hasSavedPosSnap);
-            }
-            if (showScoreboard) {
-                DrawScoreboard(scoreboardSnap, scoreboardTitle, modeSnap, ffSnap, bindsSnap);
-            }
-            if (!reviveSnap.empty() && !chatOpen_ && !charMenuOpen_ && !shopMenuOpen_) {
-                DrawRevivePrompt(reviveSnap);
-            }
-            if (!activeToast.empty()) {
-                DrawToastBanner(activeToast);
-            }
-            if (showVoicePill) {
-                DrawVoicePill(voiceMutSnap, voiceChSnap, voiceKeySnap);
-            }
+            paint();
         }
 
         bool rectChanged = (origin.x != lastOriginX_ || origin.y != lastOriginY_ || w != lastW_ || h != lastH_);
@@ -2173,10 +2156,7 @@ private:
         scratchBits_ = static_cast<uint32_t*>(sBits);
         if (scratchDib_) oldScratchDib_ = SelectObject(scratchDc_, scratchDib_);
 
-        font_ = CreateFontW(
-            -15, 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE,
-            DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
-            ANTIALIASED_QUALITY, DEFAULT_PITCH | FF_SWISS, L"Segoe UI");
+        font_ = Font(15);
         if (font_) {
             oldFont_ = SelectObject(scratchDc_, font_);
             if (chatEdit_) SendMessageW(chatEdit_, WM_SETFONT, reinterpret_cast<WPARAM>(font_), FALSE);
@@ -2217,6 +2197,7 @@ private:
             hwnd_ = nullptr;
         }
         if (font_) { SelectObject(scratchDc_, oldFont_); DeleteObject(font_); font_ = nullptr; }
+        if (fontLarge_) { DeleteObject(fontLarge_); fontLarge_ = nullptr; }
         if (scratchDib_) { SelectObject(scratchDc_, oldScratchDib_); DeleteObject(scratchDib_); scratchDib_ = nullptr; }
         if (dib_) { SelectObject(memDc_, oldDib_); DeleteObject(dib_); dib_ = nullptr; }
         if (scratchDc_) { DeleteDC(scratchDc_); scratchDc_ = nullptr; }
@@ -2248,18 +2229,18 @@ private:
             std::snprintf(buf, sizeof(buf), "%s [%s]", scarlett::i18n::Tr("MIC \xC2\xB7 PROXIMITY", "MIC \xC2\xB7 PROXIMIDAD"), pttKey.c_str());
         }
         int tw = 0, th = 0;
-        if (!RasterizeToScratch(Utf8ToWide(buf), 260, tw, th)) return;
-        int pillW = tw + 24;
-        int pillH = 26;
-        int x0 = 22;
-        int y0 = dibH_ - 46;
+        if (!RasterizeToScratch(Utf8ToWide(buf), S(260), tw, th)) return;
+        int pillW = tw + S(24);
+        int pillH = S(26);
+        int x0 = S(22);
+        int y0 = dibH_ - S(46);
         if (y0 < 10) return;
-        FillRoundedPill(dibBits_, dibW_, dibW_, dibH_, x0, y0, pillW, pillH, 7, 13, 18, 24, 215, br, bg, bb, 225, false);
-        BlitScratchText(x0 + 12, y0 + (pillH - th) / 2, tw, th, tr, tg, tb);
+        FillRoundedPill(dibBits_, dibW_, dibW_, dibH_, x0, y0, pillW, pillH, S(7), 13, 18, 24, 215, br, bg, bb, 225, false);
+        BlitScratchText(x0 + S(12), y0 + (pillH - th) / 2, tw, th, tr, tg, tb);
     }
 
-    static constexpr int kScratchW = 540;
-    static constexpr int kScratchH = 32;
+    static constexpr int kScratchW = 1200;
+    static constexpr int kScratchH = 72;
 
     std::mutex mu_;
     std::vector<NametagItem> items_;
@@ -2297,7 +2278,7 @@ private:
     std::atomic<bool> charMenuOpenAtomic_{false};
     std::atomic<bool> shopMenuOpenAtomic_{false};
     std::atomic<bool> scoreboardOpenAtomic_{false};
-    std::atomic<bool> chatWanted_{true}, listWanted_{true}, chatByPage_{false}, chatAsked_{false};
+    std::atomic<bool> chatWanted_{true}, listWanted_{true}, shopWanted_{true}, chatByPage_{false}, chatAsked_{false};
     std::atomic<float> noticesTo_{0.0f};
     std::function<std::vector<ChatSuggestion>(const std::string&)> suggester_;
     scarlett::input::GamepadReader padReader_;
@@ -2309,6 +2290,8 @@ private:
     bool prevLogShopOpen_ = false;
     bool prevLogChatOpen_ = false;
     bool prevLogSbOpen_ = false;
+    OwnPicture own_;
+    std::function<bool()> inFrame_;
     std::atomic<bool> externalD3dActive_{false};
     std::atomic<int> externalD3dW_{0};
     std::atomic<int> externalD3dH_{0};
@@ -2378,7 +2361,8 @@ private:
     HBITMAP scratchDib_ = nullptr;
     HGDIOBJ oldScratchDib_ = nullptr;
     uint32_t* scratchBits_ = nullptr;
-    HFONT font_ = nullptr;
+    HFONT font_ = nullptr, fontLarge_ = nullptr;
+    float scale_ = 1.0f, largeScale_ = 1.0f;
     HGDIOBJ oldFont_ = nullptr;
 };
 

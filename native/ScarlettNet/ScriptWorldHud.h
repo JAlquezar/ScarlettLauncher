@@ -32,6 +32,8 @@ inline void World::ChooseHud() {
         static constexpr const char* kParts[] = {"chat", "playerlist", "playernames", "playerblips", "voice"};
         const std::string all = "," + it->second + ",";
         for (uint32_t i = 0; i < std::size(kParts); ++i) if (all.find("," + std::string(kParts[i]) + ",") != std::string::npos) hud |= 1u << i;
+        // The old shop has money of its own. Who has an economy says that it goes; a server of before says nothing, and it stays.
+        if (all.find(",-shop,") == std::string::npos) hud |= kHudShop;
     }
     hud_.store(hud, std::memory_order_release);
     serverChat_.store(it != convars_.end(), std::memory_order_release);

@@ -582,6 +582,8 @@ int main() {
         std::atomic<bool> world{false};
         nui::Desk::Plugin loads = plugin;
         loads.world = [&] { return world.load(); };
+        std::atomic<bool> runs{false};
+        loads.runs = [&] { return runs.load(); };
         loads.fetch = [&](const std::string& s, uint64_t max, script::Bytes& out) { const auto it = blobs.find(s); if (it == blobs.end() || it->second.size() > max) return false; out = it->second; return true; };
         const auto announce = [&](nui::Desk& d) { for (const script::Bytes& part : script::Split(script::EncodeLoadScreen(screen))) d.OnLoadScreen(part); };
         std::vector<std::string> told;
@@ -591,11 +593,28 @@ int main() {
         desk.NewSession("server-1");
         announce(desk);
         Check(desk.LoadingShown() && Until([&] { return game.pixel == 0x00FFFF && desk.Covers(); }, 40000), "loading: it is seen without the scripts of the game");
-        Check(Until([&] { return Told("vimpServer Casa"); }) && Until([&] { return Told("loadProgress 0.1"); }), "loading: its page knows the server and how far it is");
+        Check(Until([&] { return Told("vimpServer Casa"); }) && Until([&] { return Told("scarlettStage undefined"); }), "loading: its page knows the server and what is happening");
+        const auto Far = [&] { double most = 0; for (auto& c : desk.TakeCalls()) told.push_back(c.name); for (const std::string& s : told) if (s.rfind("loadProgress ", 0) == 0) most = (std::max)(most, std::atof(s.c_str() + 13)); return most; };
+        const double soon = Far();
+        Check(Until([&] { return Far() > soon + 0.01; }) && Far() < 0.5, "loading: the bar advances by itself while the game opens");
+        const auto Pressed = [&](int code) { return Until([&] { return (readKey(code) & 0x8000) != 0; }, 4000); };
+        g_front = true;
+        Check(Pressed(VK_RETURN) && Until([&] { return (readKey(VK_RETURN) & 0x8000) == 0; }, 1000), "loading: the title of the game is passed for the player, with a short press");
+        g_front = false;
+        Sleep(400);
+        bool alone = true;
+        for (int i = 0; i < 180; ++i) { alone = alone && (readKey(VK_RETURN) & 0x8000) == 0; Sleep(10); }
+        Check(alone, "loading: and not while they are in another window");
+        g_front = true;
         const int keys = game.keys;
         game.Press('Q');
         Check(Until([&] { return Told("key q"); }) && Until([&] { return game.keys == keys + 1; }), "loading: until the world is there, the game also hears the keyboard");
         desk.PageSession("server-1");  // the scripts say later which server they are of
+        runs = true;
+        Sleep(300);
+        bool quiet = true;
+        for (int i = 0; i < 180; ++i) { quiet = quiet && (readKey(VK_RETURN) & 0x8000) == 0; Sleep(10); }
+        Check(quiet && Said("the game runs its scripts"), "loading: the game runs its scripts, and nothing else is pressed");
         desk.LoadingState(true, 0, 2);
         Check(desk.Covers() && Until([&] { return Told("onLogLine 0 / 2"); }), "loading: the resources that run are told");
         world = true;

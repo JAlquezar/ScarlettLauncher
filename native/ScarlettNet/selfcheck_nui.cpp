@@ -137,7 +137,7 @@ void WhenTheLoadingEnds() {
     LoadRules r;
     r.Begin(false);
     Check(r.Step(1000, at(false, true, 3, 3)) == E::No && r.Step(900000, at(false, true, 3, 3)) == E::No, "without a world there is nothing to show yet");
-    Check(r.Step(900100, at(true, true, 3, 3)) == E::No && r.Step(901200, at(true, true, 3, 3)) == E::Ready, "the world is there and the resources run");
+    Check(r.Step(900100, at(true, true, 3, 3)) == E::No && r.Step(901600, at(true, true, 3, 3)) == E::Ready, "the world is there and the resources run");
     r.Begin(false);
     Check(r.Step(1000, at(true, true, 0, 0)) == E::No && r.Step(1500, at(true, true, 0, 9)) == E::No && r.Step(2600, at(true, true, 1, 9)) == E::No, "a list that was still arriving");
     Check(r.Step(21000, at(true, true, 2, 9)) == E::No && r.Step(40000, at(true, true, 2, 9)) == E::No && r.Step(41000, at(true, true, 2, 9)) == E::Stuck, "a resource that does not advance leaves the player out for twenty seconds at most");
@@ -145,10 +145,78 @@ void WhenTheLoadingEnds() {
     Check(r.Step(1000, at(true, false, 0, 0)) == E::No && r.Step(21000, at(true, false, 0, 0)) == E::Stuck, "a server that turned the scripts off");
     r.Begin(true);
     Check(r.Step(1000, at(true, true, 3, 3)) == E::No && r.Step(180000, at(true, true, 3, 3)) == E::No && r.Step(181000, at(true, true, 3, 3)) == E::Stuck, "one that its resource closes, and never does");
+}
+
+/// A whole join, as the game does it: each part at its time. What the bar said each tenth of a second.
+std::vector<double> Join(LoadPace& pace, LoadTimes& times, uint64_t runs, uint64_t world, uint64_t scripts, uint64_t done) {
+    std::vector<double> said;
+    LoadState s;
+    pace.Begin(1000, s, times);
+    for (uint64_t t = 0; t <= done + 1000; t += 100) {
+        s.runs = t >= runs;
+        s.world = t >= world;
+        s.scripts = t >= scripts;
+        s.total = s.scripts ? 10 : 0;
+        s.started = !s.scripts ? 0 : t >= done ? 10 : int((t - scripts) * 10 / (done - scripts));
+        said.push_back(pace.Step(1000 + t, s));
+        pace.Learn(1000 + t, times);
+    }
+    return said;
+}
+
+void HowFarTheBarIs() {
+    std::printf("how far the bar is\n");
+    LoadTimes times;
+    LoadPace pace;
+    const auto worst = [](const std::vector<double>& v) { double most = 0; for (size_t i = 1; i < v.size(); ++i) most = (std::max)(most, v[i] - v[i - 1]); return most; };
+    const auto back = [](const std::vector<double>& v) { for (size_t i = 1; i < v.size(); ++i) if (v[i] < v[i - 1]) return true; return false; };
+    // The times of the game of 31 December: 44 seconds to its first script, 8 more to the world and 2 with the resources.
+    std::vector<double> v = Join(pace, times, 44000, 52000, 52000, 54000);
+    Check(v[0] < 0.01 && v[100] > 0.1 && v[200] > 0.3 && v[400] > 0.55 && v[400] < 0.85, "it advances while the game opens, that is what takes long");
+    Check(!back(v) && worst(v) <= 0.21 && v[539] < 1 && v.back() == 1, "it does not go back nor jump, and it says the end only at the end");
+    Check(times.open > 44000 && times.open < 45000 && times.city > 8000 && times.city < 9000, "what it took is learned, little by little");
+    // Four times slower than what it knew: it slows down, and does not get to the end of the part.
+    v = Join(pace, times, 180000, 200000, 200000, 203000);
+    Check(!back(v) && v[1799] < 0.80 && v[1799] > v[900] && v.back() == 1, "a slower PC: it goes on advancing, and does not say what has not happened");
+    Check(times.open > 100000 && times.open < 120000, "and the next time it knows better");
+    // The game was already open: another server, or the page came late.
+    LoadState in;
+    in.runs = in.world = true;
+    const double known = times.open;
+    pace.Begin(5000, in, times);
+    Check(pace.Step(5000, in) == 0 && pace.Step(5100, in) == 0, "with the game open there is nothing to wait for but the resources");
+    in.scripts = true;
+    in.total = in.started = 4;
     double last = 0;
-    bool grows = true;
-    for (const LoadState& s : {at(false, false, 0, 0), at(false, true, 0, 4), at(false, true, 2, 4), at(false, true, 4, 4), at(true, true, 4, 4)}) { grows = grows && LoadRules::Fraction(s) > last; last = LoadRules::Fraction(s); }
-    Check(grows && last > 0.999 && last < 1.001, "the bar only advances, up to the end");
+    for (uint64_t t = 5200; t < 6400; t += 100) { last = pace.Step(t, in); pace.Learn(t, times); }
+    Check(last == 1 && times.open == known, "and that time teaches nothing");
+    const LoadTimes same = LoadTimes::Read(times.Text());
+    Check(std::fabs(same.open - times.open) < 1 && LoadTimes::Read("").open == LoadTimes().open && LoadTimes::Read("1 -5 0 nan").open == LoadTimes().open && LoadTimes::Read("1 1 1 999999999").resources == LoadTimes::kMost, "the file, and one that is not right");
+    const auto stage = [](bool runs, bool scripts, int started, int total, bool ready) { LoadState s; s.runs = runs; s.scripts = scripts; s.started = started; s.total = total; return std::string(LoadPace::Stage(s, ready)); };
+    Check(stage(false, false, 0, 0, false) == "open" && stage(true, false, 0, 0, false) == "city" && stage(true, true, 1, 3, false) == "resources" && stage(true, true, 3, 3, false) == "city" && stage(true, true, 3, 3, true) == "in", "what it says that is happening");
+}
+
+void TheTitleIsPassed() {
+    std::printf("the title of the game\n");
+    using P = Knock::Press;
+    Knock k;
+    k.Begin();
+    Check(k.Step(0, false, true) == P::None && k.Step(100, true, false) == P::None && k.Step(5000, true, false) == P::None && k.Pressed() == 0, "without a session, or with another window in front, nothing is pressed");
+    int buttons = 0, mouse = 0, held = 0;
+    P before = P::None;
+    for (uint64_t t = 6000; t < 26000; t += 10) {
+        const P p = k.Step(t, true, true);
+        if (p != P::None) ++held;
+        if (p != before && p == P::Button) ++buttons;
+        if (p != before && p == P::Mouse) ++mouse;
+        before = p;
+    }
+    Check(buttons > 8 && mouse >= 2 && k.Pressed() == buttons + mouse && held * 10 / k.Pressed() >= 140 && held * 10 / k.Pressed() <= 160, "a short press now and then, first the button and later also the mouse");
+    const int until = k.Pressed();
+    Check(k.Step(26000, false, true) == P::None && k.Step(30000, true, true) == P::None && k.Step(60000, true, true) == P::None && k.Pressed() == until, "the game runs its scripts: it is not pressed again, whatever happens");
+    k.Begin();
+    for (uint64_t t = 1; t < 900000; t += 10) k.Step(t, true, true);
+    Check(k.Pressed() == Knock::kMost, "a game that does not open: it gives up");
 }
 
 void WhoHasTheControl() {
@@ -640,6 +708,8 @@ int main() {
     Rules();
     WhoHasTheControl();
     WhenTheLoadingEnds();
+    HowFarTheBarIs();
+    TheTitleIsPassed();
     Pictures();
     if (GetEnvironmentVariableW(L"SCARLETT_PLUGINS", plugins, MAX_PATH) == 0) wcscpy_s(plugins, L"plugins");
     RealPages(std::wstring(plugins) + L"\\ScarlettNui.exe");

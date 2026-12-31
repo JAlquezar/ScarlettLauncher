@@ -5,6 +5,7 @@
 #define WIN32_LEAN_AND_MEAN
 #endif
 #include "D3D12Overlay.h"
+#include "OwnPicture.h"
 
 #include <cstdio>
 
@@ -194,6 +195,38 @@ int main() {
         paper.hole = {};
         f = game.Frame();
         Check(At(f, 320, 20, 20) == "10,0,0" && At(f, 320, 110, 90) == "0,127,128", where + "without it, the whole page is back, although it did not change");
+        {   // what the plugin draws by itself: under the page, and only while it is said again
+            ui::OwnPicture own;
+            std::vector<uint32_t> mine(320 * 200, 0);
+            for (int y = 0; y < 60; ++y) for (int x = 0; x < 320; ++x) mine[size_t(y) * 320 + size_t(x)] = 0xFF0000FF;
+            host.SetOwn(&own);
+            own.Show(mine.data(), 320, 200);
+            f = game.Frame();
+            Check(At(f, 320, 20, 20) == "10,0,0" && At(f, 320, 200, 30) == "0,0,255" && At(f, 320, 200, 150) == "0,255,0", where + "what the plugin draws is in the frame, under the page: " + At(f, 320, 20, 20) + " and " + At(f, 320, 200, 30));
+            mine.assign(160 * 100, 0x80008000);
+            own.Show(mine.data(), 160, 100);
+            f = game.Frame();
+            Check(At(f, 320, 200, 150) == "0,255,0" || At(f, 320, 200, 150) == "0,254,0", where + "another size, that fills it all: " + At(f, 320, 200, 150));
+            mine.assign(160 * 100, 0xFFFF00FF);
+            own.Show(mine.data(), 160, 100);
+            Sleep(DWORD(ui::OwnPicture::kLastsMs) + 100);
+            f = game.Frame();
+            Check(At(f, 320, 200, 150) == "0,255,0", where + "and if it is not said again, it does not stay");
+            own.Show(mine.data(), 160, 100);
+            f = game.Frame();
+            const bool back = At(f, 320, 200, 150) == "255,0,255";
+            own.Clear();
+            f = game.Frame();
+            Check(back && At(f, 320, 200, 150) == "0,255,0", where + "it is cleared in the same frame");
+            own.Show(mine.data(), 160, 100);
+            host.SetPages(nullptr);
+            Sleep(450);
+            f = game.Frame();
+            Check(At(f, 320, 200, 150) == "0,255,0", where + "a frame that does not take the pages does not take it either: it goes in its window");
+            host.SetPages(&paper);
+            host.SetOwn(nullptr);
+            f = game.Frame();
+        }
         const HRESULT resized = game.Resize(400, 300);
         Check(SUCCEEDED(resized), where + "the game can change its size");
         f = game.Frame();

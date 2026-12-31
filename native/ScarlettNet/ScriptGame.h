@@ -4,6 +4,7 @@
 
 #include "EntitySync.h"
 #include "GameScreen.h"
+#include "GameWallet.h"
 #include "NametagOverlay.h"
 #include "NativeInvoker.h"
 #include "PhoneApps.h"
@@ -167,6 +168,8 @@ public:
     }
     void PhoneWants(const phone::Order& order) override { phone::PhoneApps::Want(order); }
     phone::Now Phone() override { return phone::PhoneApps::State(); }
+    bool Money(int64_t& cash, int64_t& bank) override { return wallet_.Resolve(base_) && wallet_.Read(cash, bank); }
+    bool SetMoney(int64_t& cash, int64_t& bank) override { return wallet_.Resolve(base_) && wallet_.Set(cash, bank, GetTickCount64()); }
     bool PhoneOut() override { return phone::PhoneApps::Out(); }
     std::vector<std::string> PhoneTaps() override { return phone::PhoneApps::TakeTaps(); }
     std::string PhoneGlass() override { return !hooks_.framed || !hooks_.framed() ? "the plugin is not inside of the frames of the game" : phone::PhoneGlass::Why(); }
@@ -248,6 +251,7 @@ private:
     Hooks hooks_;
     Spawner spawner_;
     int32_t taskType_ = -1;
+    game::Wallet wallet_;
     uint64_t wantedModel_ = 0;
     uint64_t frame_ = ~0ull;
     abi::NativeHandle ped_{};

@@ -18,6 +18,7 @@ class Desk final : public script::PageLink, private Pages::Listener {
 public:
     static constexpr const wchar_t* kProgram = L"ScarlettNui.exe";
     static constexpr const wchar_t* kTrial = L"scarlett_frame.trial";
+    static constexpr const wchar_t* kTimes = L"scarlett_loading.txt";
     static constexpr int kTrials = 2;             // falls with the frame before staying in the window
     static constexpr uint64_t kBlindMs = 300000;  // without seeing a single frame of the game: there is no way in
     static constexpr uint64_t kLingerMs = 400;    // a page takes this long, with time to spare, to hide after it was told
@@ -31,6 +32,7 @@ public:
         std::function<PadState()> pad;
         std::function<bool()> front;      // whether the game is in front of the other programs; without it, Windows says it
         std::function<bool()> world;      // whether the player can already see the world
+        std::function<bool()> runs;       // whether the game already runs its scripts
         script::PackageStore::Fetch fetch;
         bool window = false;              // never inside the frame
         std::wstring keys;                // where the runner says what each key is for its gamepad
@@ -45,7 +47,7 @@ public:
         plugin_ = std::move(plugin);
         trial_.Open(directory + L"\\" + kTrial, plugin_.version);
         pages_.Configure(directory + L"\\" + kProgram, directory + L"\\script_cache", directory + L"\\nui_data");
-        loading_.Open(directory + L"\\script_cache", plugin_.fetch);
+        loading_.Open(directory + L"\\script_cache", plugin_.fetch, directory + L"\\" + kTimes);
         keysFile_.Open(plugin_.keys);
         wake_ = CreateEventW(nullptr, FALSE, FALSE, nullptr);
         thread_ = std::thread([this] { Work(); });
@@ -69,6 +71,7 @@ public:
 
     /// Another session, or none with "": nothing of the previous one is seen any more, although the game runs no scripts yet.
     void NewSession(const std::string& server) {
+        session_ = !server.empty();
         loading_.Session(server);
         pages_.Session(server);
     }
@@ -210,7 +213,9 @@ private:
             const bool seen = game && IsWindowVisible(game) && !IsIconic(game) && GetClientRect(game, &r) && r.right > 0 && r.bottom > 0;
             if (seen) pages_.Resize(r.right, r.bottom);
             pages_.Show(seen);
-            loading_.Step(now, plugin_.world && plugin_.world(), [this](int level, const std::string& r, const std::string& text) { OnPageLog(level, r, text); });
+            const bool world = plugin_.world && plugin_.world(), runs = world || (plugin_.runs && plugin_.runs());
+            Pass(now, runs, seen && InFront());
+            loading_.Step(now, runs, world, [this](int level, const std::string& r, const std::string& text) { OnPageLog(level, r, text); });
             const bool was = pages_.Drawn(), busy = plugin_.busy && plugin_.busy();
             if (!warned) pages_.Step(now, *this);
             {
@@ -232,11 +237,25 @@ private:
             if (pages_.Drawn() && seen && !frame_.PagesInFrame()) window.Draw(pages_, game); else window.Hide();
             PageWindow::Pump();
         }
+        input::detail::g_knock = 0;
         window.Destroy();
         { std::lock_guard<std::mutex> lock(mu_); wanted_ = {}; Apply(); }
         input_.Detach();
         pages_.Drop();
         if (way_ == Way::Trying) trial_.Good();  // the game closes: it was not a fall
+    }
+
+    /// The title of the game waits for a button that nobody knows that has to be pressed.
+    void Pass(uint64_t now, bool runs, bool front) {
+        const bool waiting = session_ && plugin_.runs && !runs && !loading_.KeepsTitle();
+        const int before = knock_.Pressed();
+        const Knock::Press press = knock_.Step(now, waiting, front);
+        int key = 0;
+        if (press == Knock::Press::Mouse) key = VK_LBUTTON;
+        else if (press == Knock::Press::Button) { std::lock_guard<std::mutex> lock(mu_); key = keys_.button; }
+        input::detail::g_knock.store(key, std::memory_order_release);
+        if (before == 0 && knock_.Pressed() != 0) { knockAt_ = now; Log("the game is in front and runs no scripts yet: its title is passed for the player"); }
+        if (runs && knockAt_ != 0) { Log("the game runs its scripts " + std::to_string((now - knockAt_) / 1000) + " seconds later, with " + std::to_string(knock_.Pressed()) + " presses"); knockAt_ = 0; }
     }
 
     /// The part of the pages that goes to the screen of the phone of the game.
@@ -341,10 +360,12 @@ private:
     Trial trial_;
     GlassPainter glass_;  // these, only for the thread of the pages
     PadHand hand_;
+    Knock knock_;
+    uint64_t knockAt_ = 0;
     bool padOn_ = false;
     std::thread thread_;
     HANDLE wake_ = nullptr;
-    std::atomic<bool> stop_{false}, onlyWindow_{false};
+    std::atomic<bool> stop_{false}, onlyWindow_{false}, session_{false};
     bool out_ = false;
 
     std::mutex mu_, callsMu_;

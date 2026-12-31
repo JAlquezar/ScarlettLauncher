@@ -232,6 +232,8 @@ public:
     /// The pages of the resources go into the frame through here. Without them, the hooks do nothing else than let pass.
     void SetPagesLast(bool last) { pagesLast_.store(last); }
     void SetPages(nui::PictureSource* pages) { std::lock_guard<std::mutex> lock(gpuMu_); pages_ = pages; }
+    /// What the plugin draws by itself. It goes in once the frame has proved to be able to take the pages, and under them.
+    void SetOwn(nui::PictureSource* own) { std::lock_guard<std::mutex> lock(gpuMu_); own_ = own; }
     /// The names and the signs drawn inside the frame too, instead of in their window. Only for tests until it is seen in a game.
     void SetCanvas(bool on) { canvasOn_.store(on); }
     /// Whether the pages were in one of the last frames.
@@ -418,9 +420,9 @@ private:
     bool installed_ = false;
     std::atomic<bool> activelyCompositing_{false};
     std::atomic<ULONGLONG> lastCompositeMs_{0};
-    nui::PictureSource* pages_ = nullptr;
+    nui::PictureSource *pages_ = nullptr, *own_ = nullptr;
     std::atomic<bool> pagesLast_{false};
-    nui::FrameDraw draw_;
+    nui::FrameDraw draw_, drawOwn_;
     std::atomic<bool> canvasOn_{false};
     std::atomic<ULONGLONG> lastPagesMs_{0};
     std::atomic<uint64_t> framesWithPages_{0}, framesSeen_{0};
@@ -605,17 +607,21 @@ private:
     }
 
     void DrawPages(IDXGISwapChain3* sc) {
+        if (!Paint(sc, draw_, *pages_)) return;
+        lastPagesMs_.store(GetTickCount64());
+        framesWithPages_.fetch_add(1);
+    }
+
+    bool Paint(IDXGISwapChain3* sc, nui::FrameDraw& draw, nui::PictureSource& picture) {
         ID3D12Device* device = nullptr;
-        if (FAILED(sc->GetDevice(IID_PPV_ARGS(&device))) || !device) return;
+        if (FAILED(sc->GetDevice(IID_PPV_ARGS(&device))) || !device) return false;
         ID3D12CommandQueue* queue = QueueOf(sc, device);
         const auto serialize = reinterpret_cast<nui::FrameDraw::Serialize>(GetProcAddress(modD3d12_, "D3D12SerializeRootSignature"));
         const nui::FrameSpace space = color_.load() == DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020 ? nui::FrameSpace::Pq : nui::FrameSpace::Sdr;
-        if (queue && serialize && draw_.Draw(device, queue, sc, origExecCmdLists_, fnD3DCompile_, serialize, space, *pages_)) {
-            lastPagesMs_.store(GetTickCount64());
-            framesWithPages_.fetch_add(1);
-        }
+        const bool drawn = queue && serialize && draw.Draw(device, queue, sc, origExecCmdLists_, fnD3DCompile_, serialize, space, picture);
         if (queue) queue->Release();
         device->Release();
+        return drawn;
     }
 
     void TryCaptureQueue(ID3D12CommandQueue* q) {
@@ -641,6 +647,7 @@ private:
     void OnResizeBuffers() {
         std::lock_guard<std::mutex> lock(gpuMu_);
         draw_.Settle();
+        drawOwn_.Settle();
         WaitForGpu();
         ReleaseSwapchainOnly();
     }
@@ -671,6 +678,7 @@ private:
     void ReleaseGpuResources() {
         std::lock_guard<std::mutex> lock(gpuMu_);
         draw_.Release();
+        drawOwn_.Release();
         ReleaseGpuResourcesUnlocked();
     }
 
@@ -937,6 +945,7 @@ private:
         if (screen::GameScreen::The().On()) PaintScreen(rawSc3);
         // The pages go under what the plugin writes, except while a script has the screen dark: they stay over that, as in FiveM.
         const bool last = pagesLast_.load();
+        if (own_ && pages_ && PagesInFrame()) Paint(rawSc3, drawOwn_, *own_);
         if (pages_ && !last) DrawPages(rawSc3);
         DrawCanvas(rawSc3);
         if (pages_ && last) DrawPages(rawSc3);

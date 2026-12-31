@@ -120,7 +120,7 @@ inline void World::DefineMade() {
     // A weapon for the player of this computer, or for somebody that a script made.
     Define("GiveWeaponToPed", [this](Resource&, mp::Reader& a, mp::Writer& out) {
         const abi::NativeHandle h = EntityAt(a.Int());
-        const uint32_t weapon = a.NextIsText() ? detail::Joaat(a.Text()) : uint32_t(a.Int());
+        const uint32_t weapon = a.NextIsText() ? weapons::Named(a.Text()) : weapons::Real(uint32_t(a.Int()));
         const int64_t rounds = Absent(a) ? 120 : a.Int();
         Absent(a) || (a.Skip(), true);  // whether it is hidden: here it is not
         const bool inHand = !Absent(a) && a.Truth();
@@ -339,6 +339,7 @@ inline void World::DefineCompat() {
     DefineDrawing();
     DefineScreen();
     DefinePhone();
+    DefineMoney();
     DefineDiscord();
     DefineVoice();
     DefineFiveMGame();

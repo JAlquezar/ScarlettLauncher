@@ -203,6 +203,11 @@ struct FakeLink : GameLink {
     void PhoneWants(const phone::Order& o) override { inPhone = o; ++phoneTold; }
     phone::Now Phone() override { return phoneNow; }
     bool PhoneOut() override { return phoneNow.open; }
+    bool wallet = false;           // the money of the game
+    int64_t inHand = 0, saved = 0;
+    int moneySet = 0;
+    bool Money(int64_t& c, int64_t& b) override { c = inHand; b = saved; return wallet; }
+    bool SetMoney(int64_t& c, int64_t& b) override { if (!wallet) return false; inHand = c; saved = b; ++moneySet; return true; }
     std::vector<std::string> PhoneTaps() override { return std::exchange(taps, {}); }
     std::string glass = "its screen was not found";  // why not, or nothing
     std::string PhoneGlass() override { return glass; }
@@ -663,6 +668,16 @@ static void Natives() {
     Check(run("RequestAnimDict('Some@Dict')") && in.at[0] == script::detail::Joaat("some@dict") && run("RequestAnimDict(GetHashKey('some@dict'))") && in.at[0] == script::detail::Joaat("some@dict"), "natives: a name and its hash are the same");
     c.link.answer[0] = script::detail::Joaat("adder");  // its highest bit is set
     Check(run("print('same', GetSelectedPedWeapon(ped) == GetHashKey('adder'), IsWeaponValid(GetHashKey('adder')))") && in.at[0] == script::detail::Joaat("adder") && c.Said("same\ttrue\ttrue"), "natives: a hash comes back as GetHashKey gives it");
+    // The weapons have other names in this game: what is written for FiveM finds its own.
+    const uint32_t glock = script::detail::Joaat("weaponspec_pistol_polymer_default");
+    c.link.answer[0] = glock;
+    Check(run("SetCurrentPedWeapon(ped, 'WEAPON_PISTOL', true) print('gun', GetSelectedPedWeapon(ped) == GetHashKey('WEAPON_PISTOL'))") && c.Said("gun\ttrue"), "natives: the weapon in the hand is the one that the resource gave");
+    Check(run("HasPedGotWeapon(ped, GetHashKey('weapon_pistol'))") && in.at[2] == glock && run("IsWeaponValid('weaponspec_pistol_polymer_default')") && in.at[0] == glock, "natives: the pistol of FiveM is one of this game, and the name of this game is itself");
+    c.link.answer[0] = weapons::kEmptyHand;
+    Check(run("print('empty', GetSelectedPedWeapon(ped) == GetHashKey('WEAPON_UNARMED'))") && c.Said("empty\ttrue"), "natives: and an empty hand is WEAPON_UNARMED");
+    Check(weapons::Named(" Combat pistol ") == script::detail::Joaat("weaponspec_pistol_military_default") && weapons::Named("0x5875B5DC") == glock && weapons::Named("carbine") == script::detail::Joaat("weaponspec_autorifle_carbine_default")
+          && weapons::Named("weapon_pistol_polymer") == glock && weapons::Named("WEAPON_MELEE_KNIFE") == script::detail::Joaat("weaponspec_melee_knife_survival") && weapons::Named("sultan") == script::detail::Joaat("sultan"),
+          "natives: weapons by the names that people write");
     c.link.answer[0] = 2; c.link.answer[1] = 1;
     c.link.written[0][0] = 1;
     c.link.written[1][0] = Two(1, 2); c.link.written[1][1] = Two(3, 0);
@@ -784,7 +799,7 @@ static void Hud() {
     const auto setting = [&](const char* name, const char* value) { Message m; m.kind = MessageKind::Convar; m.name = name; m.text = value; c.Send(m); c.Step(2); };
     Check(c.world.Hud() == kHudAll && !c.world.OfferChat("hi"), "hud: with a server of before everything is drawn, and the chat goes as always");
     setting("scarlett_hud", "chat,playernames,voice");
-    Check(c.world.Hud() == (kHudChat | kHudNames | kHudVoice), "hud: only what the server says");
+    Check(c.world.Hud() == (kHudChat | kHudNames | kHudVoice | kHudShop), "hud: only what the server says");
     Check(c.world.OfferChat("hola") && (c.Step(2), true) && c.Sent(MessageKind::ClientEvent, "scarlett:chat") && Hex(c.Sent(MessageKind::ClientEvent, "scarlett:chat")->data) == "91a4686f6c61", "hud: the line goes to the server, that gives it back to everybody");
 
     c.Event("chat:addSuggestion", mp::Writer().Array(3).Text("/car").Text("A car").Array(1).Map(2).Text("name").Text("model").Text("help").Text("which").Take());
@@ -800,7 +815,14 @@ static void Hud() {
     setting("scarlett_hud", "none");
     c.Event("chat:addMessage", mp::Writer().Array(1).Map(1).Text("args").Array(1).Text("not drawn").Take());
     c.Step(2);
-    Check(c.world.Hud() == 0 && c.Said("chat drawn") && !c.Said("chat not drawn"), "hud: when a resource has its own chat, the messages are for it");
+    Check(c.world.Hud() == kHudShop && c.Said("chat drawn") && !c.Said("chat not drawn"), "hud: when a resource has its own chat, the messages are for it");
+
+    // Who keeps the money of the game takes its old shop away, that has another money of its own.
+    setting("scarlett_hud", "chat,-shop");
+    Check(c.world.Hud() == kHudChat, "hud: without the old shop when the server has its own money");
+    Check(c.Run("poor", "print('nothing', select('#', ScarlettGameMoney()), select('#', ScarlettSetGameMoney(5, 6)))") && c.Said("nothing\t0\t0") && c.link.moneySet == 0, "hud: without the wallet of the game there is no answer");
+    c.link.wallet = true; c.link.inHand = 120; c.link.saved = 9000;
+    Check(c.Run("rich", "print('has', ScarlettGameMoney()) print('now', ScarlettSetGameMoney(50, 700))") && c.Said("has\t120\t9000") && c.Said("now\t50\t700") && c.link.inHand == 50 && c.link.saved == 700, "hud: the money of the game is read and written");
 
     c.link.talking = {"", "you"};
     c.Player(4, "you", "You");
