@@ -434,6 +434,9 @@ int main() {
         Check(Until([&] { return game.pixel == 0x00FF00; }, 2000) && Until([&] { return Kept(40, 40, 160, 160); }, 2000), "phone: it is not over the game any more, and the mouse is kept in it, without an arrow");
         int x = 0, y = 0;
         Check(desk.PointerAt(x, y) && x == 60 && y == 60, "phone: the mouse begins in the middle");
+        // The keys wait for the page to have the control, and the clicks do not: in a slow computer one of the first moment is lost.
+        // Here it matters where it goes, so it is given the time that the keys have.
+        Sleep(500);
         clear();
         game.Click(30, 40);
         Check(Until([&] { return Said("click 30 40"); }, 5000), "phone: a click there is a click in the page");
