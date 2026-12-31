@@ -112,9 +112,17 @@ struct Offer {
     std::map<std::string, Bytes> blobs;
     std::mutex mu;
     int asked = 0, failures = 0;
+    int msAway = 0;  // a server that is far
+    std::atomic<int> onTheWay{0}, most{0};
 
     std::string Put(const Bytes& b) { std::lock_guard<std::mutex> lock(mu); const std::string sha = HexOf(b); blobs[sha] = b; return sha; }
     bool Fetch(const std::string& sha, uint64_t max, Bytes& out) {
+        if (msAway > 0) {
+            const int now = ++onTheWay;
+            for (int was = most; now > was && !most.compare_exchange_weak(was, now);) {}
+            Sleep(DWORD(msAway));
+            --onTheWay;
+        }
         std::lock_guard<std::mutex> lock(mu);
         ++asked;
         if (failures > 0) { --failures; return false; }
@@ -405,6 +413,21 @@ static void Packages() {
     Check(c.Run("again", "print('at last')") && c.Said("at last"), "package: a download that fails is tried again");
     Check(c.Run("files", "print('read', LoadResourceFile('files', 'data/a.txt'), LoadResourceFile('files', 'client.lua') ~= nil, LoadResourceFile('files', '../files/data/a.txt'))",
                 "file " + c.offer.Put(B("content")) + " 7 data/a.txt\n") && c.Said("read\tcontent\ttrue\tnil"), "package: LoadResourceFile reads only what the server declared");
+
+    // A server that is far: several files at once, and the scripts run in their order all the same.
+    std::vector<std::string> many;
+    for (int i = 0; i < 30; ++i) many.push_back("order = (order or '') .. '" + std::string(1, char('a' + i % 26)) + "'" + (i == 29 ? " print('order', order)" : "") + " -- " + std::to_string(i));
+    c.offer.msAway = 15;
+    c.Start("far", c.offer.Resource("far", many));
+    Check(c.Until([&] { return c.world.IsRunning("far"); }) && c.Said("order\tabcdefghijklmnopqrstuvwxyzabcd") && c.offer.most >= 2 && c.offer.most <= int(PackageStore::kLanes),
+          "package: the files of a server that is far come several at once, and run in their order");
+    many[17] += " and it is not there";
+    const Bytes hole = c.offer.Resource("hole", many);
+    c.offer.blobs.erase(HexOf(B(many[17])));
+    c.offer.msAway = 1;
+    c.Start("hole", hole);
+    Check(c.Until([&] { return c.Reported("hole") == 1; }) && c.Why("hole").find("client18.lua: it could not be downloaded") != std::string::npos, "package: when one of them is missing, it says which");
+    c.offer.msAway = 0;
 }
 
 // ---------------------------------------------------------------- events, exports, state
@@ -1820,6 +1843,136 @@ static void FiveM() {
         c.Stop("fades");
         c.Step(40);
         Check(c.link.shapes.empty(), "fivem: and when the resource that did it stops");
+
+        // The server turns off one of the functions that are made here, or all of them, with /natives. A resource that has it already too.
+        Check(c.Run("closed", "RegisterCommand('fade', function() print('fade', pcall(IsScreenFadedOut)) print('control', pcall(IsControlPressed, 0, 38)) print('idle', pcall(SetPedComponentVariation, 1, 1, 1, 1, 1)) end, false)"), "off: a resource with them");
+        const auto ask = [&](const char* off) { c.link.log.clear(); c.link.called.clear(); c.Convar("scarlett_natives_off", off); c.world.OfferCommand("/fade"); c.Step(2); };
+        ask("isscreenfadedout");
+        Check(c.Said("fade\tfalse") && c.Said("IsScreenFadedOut is turned off in this server") && c.Said("control\ttrue") && c.Said("idle\ttrue") && c.link.called.empty(), "off: one of FiveM, by its name");
+        ask("fivem");
+        Check(c.Said("fade\ttrue") && c.Said("control\ttrue") && c.link.called == "IsControlPressed" && c.Said("SetPedComponentVariation is turned off in this server"), "off: all of FiveM, and the one of the game takes its place when there is one");
+        ask("");
+        Check(c.Said("fade\ttrue\tfalse") && c.Said("idle\ttrue"), "off: and back again");
+    }
+    // The places of GTA V: nobody falls because of them.
+    {
+        Client c(L"landing");
+        float at[3] = {10, 20, 5}, ground = 3;
+        bool frozen = false, loaded = true, under = true, car = false, posing = false;
+        std::function<bool()> wet = [] { return false; };
+        const auto number = [](uint64_t v) { return detail::CellFloat(v); };
+        c.link.play = [&](const std::string& n, const Cells& in, uint64_t* ret) {
+            if (in.at[0] == c.link.other.lo && n == "GetEntityCoords") { ret[0] = 0; ret[1] = detail::FloatCell(190); }
+            else if (in.at[0] == c.link.other.lo && n == "FreezeEntityPosition") posing = in.at[2] != 0;
+            else if (n == "GetEntityCoords") { ret[0] = detail::FloatCell(at[0]) | detail::FloatCell(at[1]) << 32; ret[1] = detail::FloatCell(at[2]); }
+            else if (n == "SetEntityCoords" || n == "SetEntityCoordsNoOffset") { at[0] = number(in.at[2]); at[1] = number(in.at[2] >> 32); at[2] = number(in.at[3]); }
+            else if (n == "FreezeEntityPosition") frozen = in.at[2] != 0;
+            else if (n == "HasCollisionLoadedAroundEntity") ret[0] = loaded;
+            else if (n == "IsEntityInWater") ret[0] = wet();
+            else if (n == "IsPedInAnyVehicle") ret[0] = car;
+            else if (n == "GetGroundZFor_3dCoord") {
+                const uint64_t found[2] = {detail::FloatCell(ground), 0};
+                ret[0] = under && loaded && number(in.at[1]) >= ground;
+                std::memcpy(reinterpret_cast<void*>(in.at[2]), found, sizeof(found));
+            }
+            return true;
+        };
+        const auto stands = [&](float x, float y, float z) { return std::fabs(at[0] - x) < 0.01f && std::fabs(at[1] - y) < 0.01f && std::fabs(at[2] - z) < 0.01f; };
+        const auto go = [&](const char* order, int frames) { c.link.log.clear(); c.world.OfferCommand(order); c.Step(frames); };
+        c.Join();
+        Check(c.Run("spawn", R"(
+            RegisterCommand('go', function(_, a) SetEntityCoords(PlayerPedId(), tonumber(a[1]) + 0.0, tonumber(a[2]) + 0.0, tonumber(a[3]) + 0.0, false, false, false, false) end, false)
+            RegisterCommand('scene', function()
+                FreezeEntityPosition(PlayerPedId(), true)
+                SetEntityCoordsNoOffset(PlayerPedId(), 500.0, 500.0, 90.0, false, false, false)
+                Wait(8000)
+                FreezeEntityPosition(PlayerPedId(), false)
+            end, false)
+        )"), "landing: a resource that moves the player");
+        go("/go 12 22 5", 60);
+        Check(stands(12, 22, 5) && !frozen && c.link.log.empty(), "landing: a short step is left as it is");
+        go("/go 222 -864 30", 3);
+        Check(stands(222, -864, 30) && frozen, "landing: after a jump the player waits for the ground");
+        c.Step(120);
+        Check(stands(222, -864, 4.05f) && !frozen && c.Said("26 metres over the ground") && !c.Said("chat"), "landing: and is put on it");
+        ground = 40;
+        go("/go -500 0 10", 120);
+        Check(stands(-500, 0, 41.05f) && !frozen && c.Said("31 metres under the ground"), "landing: also when the place is under it");
+        ground = 9.2f;
+        go("/go 300 300 10", 120);
+        Check(stands(300, 300, 10) && !frozen && c.link.log.empty(), "landing: a place that is right is not touched");
+        // The streets take their time.
+        loaded = false;
+        go("/go 900 900 30", 180);
+        Check(stands(900, 900, 30) && frozen, "landing: it waits for the streets");
+        loaded = true;
+        c.Step(120);
+        Check(stands(900, 900, 10.25f) && !frozen, "landing: until they are there");
+        // Where there is nothing, or water: back.
+        under = false;
+        go("/go 5000 5000 30", 300);
+        Check(at[0] == 900 && c.Said("there is no ground") && c.Said("chat spawn put you at a place of the map of GTA V"), "landing: no ground, so the player goes back and is told");
+        under = true;
+        c.Step(120);
+        Check(stands(900, 900, 10.25f) && !frozen, "landing: and stands where it was");
+        wet = [&] { return at[0] > 4000; };
+        go("/go 6000 0 30", 30);
+        Check(at[0] == 6000, "landing: the bottom of the sea looks like ground");
+        c.Step(300);
+        Check(stands(900, 900, 10.25f) && !frozen && c.Said("there is water") && !c.Said("chat"), "landing: but nobody is left there. It is told only once");
+        wet = [] { return false; };
+        // A scene that keeps the character still is not touched until it ends.
+        ground = 70;
+        go("/scene", 200);
+        Check(stands(500, 500, 90) && frozen, "landing: a scene keeps its height");
+        c.Step(500);
+        Check(stands(500, 500, 71.05f) && !frozen, "landing: and when it ends the player is put on the ground");
+        // The one of ESX: it does not keep the character still, but its camera is already there.
+        Check(c.Run("film", R"(
+            RegisterCommand('film', function()
+                SetEntityCoords(PlayerPedId(), -200.0, 500.0, 170.0, false, false, false, false)
+                RenderScriptCams(true, false, 1, true, true)
+                Wait(3000)
+                RenderScriptCams(false, false, 1, true, true)
+            end, false)
+            RegisterCommand('pose', function(_, a) RenderScriptCams(a[1] == 'on', false, 1, true, true) FreezeEntityPosition(GetPlayerPed(GetPlayerFromServerId(4)), false) end, false)
+        )"), "landing: a resource with its own camera");
+        go("/film", 100);
+        Check(stands(-200, 500, 170) && frozen, "landing: the character stays where the camera looks");
+        c.Step(250);
+        Check(stands(-200, 500, 71.05f) && !frozen, "landing: and goes to the ground after it");
+        c.Player(4, "ana", "Ana");
+        go("/pose on", 2);
+        Check(posing && !frozen, "landing: who poses for that camera does not fall out of the picture");
+        go("/pose off", 2);
+        Check(!posing, "landing: without a camera it is as the resource says");
+        car = true;
+        go("/go 0 0 200", 120);
+        Check(stands(0, 0, 200) && !frozen, "landing: not in a car");
+        car = false;
+        c.Convar("scarlett_landing", "off");
+        go("/go 800 0 200", 120);
+        Check(stands(800, 0, 200) && !frozen && c.link.log.empty(), "landing: the server turns it off");
+        c.Convar("scarlett_landing", "");
+        loaded = false;
+        go("/go -800 0 200", 20);
+        Check(frozen, "landing: and on");
+        c.Stop("spawn");
+        loaded = true;
+        c.Step(120);
+        Check(stands(-800, 0, 71.05f) && !frozen, "landing: the resource stops, but the player is not left in the air");
+        // Who kept the character still is no longer here.
+        Check(c.Run("hold", "RegisterCommand('hold', function() FreezeEntityPosition(PlayerPedId(), true) SetEntityCoords(PlayerPedId(), 1500.0, 0.0, 95.0, false, false, false, false) end, false)"), "landing: one that never lets go");
+        go("/hold", 200);
+        Check(stands(1500, 0, 95) && frozen, "landing: it keeps the player");
+        c.Stop("hold");
+        c.Step(120);
+        Check(stands(1500, 0, 71.05f) && !frozen, "landing: until it stops");
+        c.Run("last", "SetEntityCoords(PlayerPedId(), -1500.0, 0.0, 95.0, false, false, false, false)");
+        c.Step(2);
+        Check(frozen, "landing: one more");
+        c.world.StopAll();
+        Check(!frozen, "landing: nobody stays still when the session ends");
     }
     // Texts, help, notices and marks.
     {
@@ -1942,7 +2095,8 @@ static void FiveM() {
         c.Join();
         c.Player(4, "ana", "Ana");
         std::vector<std::string> did;
-        c.link.play = [&](const std::string& n, const Cells& cells, uint64_t* ret) { did.push_back(n + " " + std::to_string(cells.at[0])); if (n == "GetPedAmmoTypeFromWeapon") ret[0] = 9; return true; };
+        const auto asks = [](const std::string& n) { return n.compare(0, 2, "Is") == 0 || n == "GetEntityCoords"; };  // where it was, before it is moved
+        c.link.play = [&](const std::string& n, const Cells& cells, uint64_t* ret) { if (!asks(n)) did.push_back(n + " " + std::to_string(cells.at[0])); if (n == "GetPedAmmoTypeFromWeapon") ret[0] = 9; return true; };
         c.Run("listens", "RegisterNetEvent('scarlett:order', function() print('leaked') end)");
         did.clear();
         c.Event("scarlett:order", Raw("99af536574456e74697479436f6f726473920003cb3ff8000000000000cb4000000000000000cb4008000000000000c2c2c2c3"));

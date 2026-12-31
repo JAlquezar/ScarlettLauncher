@@ -648,17 +648,17 @@ inline void World::Obey(const Bytes& order) {
             if (!h.IsValid()) return;
             args.Int(HandleOf(h));
         }
-        server_side_.world = this;
-        server_side_.id = "server";
         const auto own = fivemIds_.find(name);
         mp::Writer out;
         mp::Reader again(args.Data());
         again.Array();
-        functions_[size_t(own != fivemIds_.end() ? own->second : functionIds_.at(name))](server_side_, again, out);
+        functions_[Allowed(size_t(own != fivemIds_.end() ? own->second : functionIds_.at(name)))](server_side_, again, out);
     } catch (const std::exception& e) { game_.Log(1, "scripts", "the server asked for " + name + ": " + e.what()); }
 }
 
 inline void World::ForgetFiveM(uint32_t instance) {
+    if (holder_ == int64_t(instance)) holder_ = -1;
+    if (filming_ == int64_t(instance)) filming_ = -1;
     fivem_.erase(instance);
     for (auto it = labels_.begin(); it != labels_.end();) it = it->second.first == instance ? labels_.erase(it) : std::next(it);
     if (help_.owner == instance) help_ = {};
@@ -671,6 +671,7 @@ inline void World::DefineFiveMGame() {
     DefineTexts();
     DefineFades();
     DefineShapes();
+    DefineLanding();
     DefineIdle();
     // The rounds of a weapon are kept by their kind.
     DefineFiveM("SetPedAmmo", [this](Resource& r, mp::Reader& a, mp::Writer& out) {

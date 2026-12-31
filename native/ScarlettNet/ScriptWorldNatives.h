@@ -18,6 +18,25 @@ inline void World::ChooseNatives() {
     }
     for (size_t i = 0; i < std::size(kNatives); ++i)
         nativeOff_[i] = (checked && i >= kFirstOfBulk) || (!off.empty() && off.count(Lower(kNatives[i].name)) != 0);
+    // The ones of FiveM that are made here, too: one by its name, or all of them with "fivem". Then a resource gets what it got before
+    // they were made, that is the one of the game with the same name when there is one.
+    closed_.clear();
+    const bool all = off.count("fivem") != 0;
+    if (off.empty()) return;
+    for (const auto* names : {&fivemIds_, &idleIds_})
+        for (const auto& f : *names) {
+            const auto before = all ? functionIds_.find(f.first) : functionIds_.end();
+            if (all || off.count(Lower(f.first)) != 0) closed_[f.second] = {f.first, before == functionIds_.end() ? -1 : before->second};
+        }
+}
+
+/// The function that has to be called for that number: the same one, unless the server turned it off.
+inline size_t World::Allowed(size_t number) const {
+    if (closed_.empty()) return number;
+    const auto it = closed_.find(int64_t(number));
+    if (it == closed_.end()) return number;
+    if (it->second.second < 0) throw mp::Error(it->second.first + " is turned off in this server");
+    return size_t(it->second.second);
 }
 
 inline void World::CallNative(size_t i, Resource& r, mp::Reader& a, mp::Writer& out) {

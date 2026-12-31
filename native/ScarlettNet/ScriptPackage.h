@@ -6,12 +6,14 @@
 #include "Snet2Crypto.h"
 #include "ScriptWire.h"
 
+#include <atomic>
 #include <condition_variable>
 #include <deque>
 #include <functional>
 #include <map>
 #include <memory>
 #include <mutex>
+#include <system_error>
 #include <thread>
 
 namespace scarlett::script {
@@ -103,10 +105,11 @@ inline bool ParsePackage(const Bytes& text, const std::string& id, Package& out,
 /// Downloads and keeps the files by their digest. Its thread does the slow work; the game only takes what is ready.
 class PackageStore {
 public:
-    /// Content with that digest, up to that size. It runs in the thread of the store.
+    /// Content with that digest, up to that size. It runs in the threads of the store, several at once.
     using Fetch = std::function<bool(const std::string& sha, uint64_t maxBytes, Bytes& out)>;
     static constexpr uint64_t kCacheBytes = 2ull << 30;
     static constexpr int kTries = 4;
+    static constexpr size_t kLanes = 6;  // files on their way at once: with a server far away, what takes long is waiting for each one
 
     struct Ready {
         uint32_t ticket = 0;
@@ -187,11 +190,27 @@ private:
         Bytes text;
         auto package = std::make_shared<Package>();
         if (!Obtain(job, job.sha, kMaxListBytes, UINT64_MAX, text, r.error) || !ParsePackage(text, job.id, *package, r.error)) return r;
-        for (const PackageFile& f : package->files) {
-            Bytes data;
-            if (!Obtain(job, f.sha, f.bytes, f.bytes, data, r.error)) { r.error = f.path + ": " + r.error; return r; }
-            if (f.script) r.scripts.push_back(std::move(data));
-        }
+        const std::vector<PackageFile>& files = package->files;
+        std::vector<Bytes> got(files.size());
+        std::vector<std::string> why(files.size());
+        std::atomic<size_t> next{0};
+        std::atomic<bool> bad{false};
+        const auto lane = [&] {
+            for (size_t i = next++; i < files.size() && !bad; i = next++) {
+                if (!Obtain(job, files[i].sha, files[i].bytes, files[i].bytes, got[i], why[i])) bad = true;
+                else if (!files[i].script) Bytes().swap(got[i]);  // it is on the disk, for whoever asks
+            }
+        };
+        std::vector<std::thread> others;
+        try {
+            while (others.size() + 1 < (std::min)(kLanes, files.size())) others.emplace_back(lane);
+        } catch (const std::system_error&) { /* no more threads: the ones that there are do it */ }
+        lane();
+        for (std::thread& t : others) t.join();
+        for (size_t i = 0; i < files.size(); ++i)
+            if (!why[i].empty()) { r.error = files[i].path + ": " + why[i]; return r; }
+        for (size_t i = 0; i < files.size(); ++i)
+            if (files[i].script) r.scripts.push_back(std::move(got[i]));
         r.package = std::move(package);
         return r;
     }

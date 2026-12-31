@@ -118,6 +118,9 @@ public:
     static constexpr const char* kHudConvar = "scarlett_hud";
     static constexpr const char* kNativesConvar = "scarlett_natives";
     static constexpr const char* kNativesOffConvar = "scarlett_natives_off";
+    static constexpr const char* kLandingConvar = "scarlett_landing";
+    static constexpr uint64_t kLandingAskMs = 200, kLandingMs = 4000, kLandingWetMs = 1200;
+    static constexpr double kLandingJump = 30, kLandingGap = 1.5, kFeet = 1.05;  // metres
     static constexpr const char* kPhoneConvar = "scarlett_phone";
     static constexpr const char* kChatEvent = "scarlett:chat";
     static constexpr const char* kVoiceEvent = "scarlett:voice";
@@ -128,7 +131,11 @@ public:
     static constexpr size_t kMaxPageCalls = 256, kMaxPageMessage = 8u << 20;
 
     /// Without pages everything else works the same, and the functions of the pages say that there are none.
-    World(GameLink& game, Engine& engine, PageLink* pages = nullptr) : game_(game), engine_(engine), pages_(pages) { DefineAll(); }
+    World(GameLink& game, Engine& engine, PageLink* pages = nullptr) : game_(game), engine_(engine), pages_(pages) {
+        server_side_.world = this;
+        server_side_.id = "server";
+        DefineAll();
+    }
     World(const World&) = delete;
     World& operator=(const World&) = delete;
 
@@ -187,6 +194,7 @@ public:
         StepPages();
         StepPhone();
         Frame();
+        StepLanding();
         ApplyFocus();
         CheckCuts();
         ApplyVoice();
@@ -217,6 +225,10 @@ public:
         linesTold_.clear();
         linesChanged_ = false;
         submixes_.clear();
+        EndLanding();
+        stood_ = {};
+        holder_ = filming_ = -1;
+        toldBack_.clear();
         fivem_.clear();
         labels_.clear();
         feed_.clear();
@@ -302,6 +314,10 @@ private:
     struct Line { std::string text; std::vector<std::pair<uint32_t, uint32_t>> inks; };
     struct Notice { uint32_t owner = 0; std::string title, text; uint64_t until = 0; int64_t number = 0; };
     struct Fade { double from = 0, to = 0; uint64_t at = 0; uint32_t ms = 0, owner = 0; };
+
+    // ScriptWorldLanding.h: the player after a resource of FiveM has put it somewhere.
+    struct Landing { bool on = false, held = false, moved = false, back = false; int step = 0; mp::Vec to; uint64_t at = 0, asked = 0; uint32_t owner = 0; abi::NativeHandle ped{}; };
+    struct Stood { mp::Vec at; bool known = false; };
     struct In { uint8_t tag = 0; Bytes payload; };
     struct Command { std::string name; uint32_t instance; };
     using Function = std::function<void(Resource&, mp::Reader&, mp::Writer&)>;
@@ -671,7 +687,7 @@ private:
             case SCARLETT_HOST_INVOKE: {
                 const uint64_t number = uint64_t(a.Int());
                 if (number >= functions_.size()) throw mp::Error("unknown function");
-                functions_[size_t(number)](r, a, out);
+                functions_[Allowed(size_t(number))](r, a, out);
                 break;
             }
             case SCARLETT_HOST_BAG_GET: { const std::string bag = a.Text(), key = a.Text(); out.Array(1).Raw(BagGet(bag, key)); break; }
@@ -944,6 +960,7 @@ private:
     void DefineEntities();
     void DefineNatives();
     void ChooseNatives();
+    size_t Allowed(size_t number) const;
     void CallNative(size_t i, Resource& r, mp::Reader& a, mp::Writer& out);
     void DefinePages();
     void DefineHud();
@@ -988,6 +1005,16 @@ private:
     void FillAround(Resource& r, const std::vector<mp::Vec>& points, uint32_t colour, float alpha);
     void AddShape(Shape&& s);
     void DefineIdle();
+    void DefineLanding();
+    void StepLanding();
+    void EndLanding();
+    void GoBack(const char* why);
+    bool OwnIs(const char* question);
+    bool OwnAt(mp::Vec& at);
+    void HoldOwn(bool still);
+    void PutOwn(const mp::Vec& at);
+    bool GroundAt(const mp::Vec& at, double& ground);
+    bool OverNothing(int64_t thing);
     void Obey(const Bytes& order);
     void ForgetFiveM(uint32_t instance);
     void DefineAround();
@@ -1049,6 +1076,10 @@ private:
     int64_t lastNotice_ = 0;
     bool helpHidden_ = false;
     Fade fade_;
+    Landing landing_;
+    Stood stood_;                 // where it was before the resources moved it
+    int64_t holder_ = -1, filming_ = -1;  // the resource that keeps the character still, and the one that shows its own camera
+    std::set<uint32_t> toldBack_;
     Resource server_side_;  // who gives the orders of the server: it has no machine
     mp::Vec eye_;
     uint64_t eyeAt_ = 0;
@@ -1103,6 +1134,7 @@ private:
     std::array<bool, std::size(kNatives)> nativeOff_{}, nativeTold_{};
     std::unordered_map<uint64_t, size_t> nativeByHash_;
     std::map<std::string, int64_t> functionIds_, fivemIds_, idleIds_;
+    std::map<int64_t, std::pair<std::string, int64_t>> closed_;  // the ones of FiveM that the server turned off, and the one to call instead
     std::unordered_map<uint32_t, std::string> modelNames_;  // by the short number of FiveM, and the other way round
     std::unordered_map<uint64_t, uint32_t> modelShorts_;
     std::set<uint64_t> modelsHere_;
@@ -1120,3 +1152,4 @@ private:
 #include "ScriptWorldVoice.h"
 #include "ScriptWorldPhone.h"
 #include "ScriptWorldFiveM.h"
+#include "ScriptWorldLanding.h"

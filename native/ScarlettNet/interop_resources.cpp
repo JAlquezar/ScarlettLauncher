@@ -57,8 +57,9 @@ struct BenchLink final : ScriptLink {
     using ScriptLink::ScriptLink;
     script::Spawner spawner;
     script::Spawner::Made made;
-    bool dead = false;
+    bool dead = false, still = false;  // still: it was frozen
     uint64_t model = 0;
+    static constexpr float kGround = 4;  // everywhere: nothing of Los Santos is at its height
     std::map<std::string, int> used;
 
     /// Some models that are in this game. Whatever a resource of GTA V asks for besides them is not there, as when somebody plays.
@@ -84,7 +85,18 @@ struct BenchLink final : ScriptLink {
         const abi::Ent* me = world.Get(world.player);
         std::memset(ret, 0, 4 * sizeof(uint64_t));
         if (ScriptLink::Call(n, cells, ret)) return true;
-        if (name == "PlayerPedId" || name == "GetPlayerPed") Handle(ret, H(world.player));
+        if ((name == "SetEntityCoords" || name == "SetEntityCoordsNoOffset") && h == H(world.player) && me->in == 0) {
+            abi::Ent* own = world.Get(world.player);
+            const uint32_t high = uint32_t(cells.at[2] >> 32), low = uint32_t(cells.at[2]), z = uint32_t(cells.at[3]);
+            std::memcpy(&own->x, &low, 4); std::memcpy(&own->y, &high, 4); std::memcpy(&own->z, &z, 4);
+        } else if (name == "FreezeEntityPosition") { if (h == H(world.player)) still = cells.at[2] != 0; }
+        else if (name == "GetGroundZFor_3dCoord") {
+            float from = 0;
+            const uint32_t z = uint32_t(cells.at[1]);
+            std::memcpy(&from, &z, 4);
+            ret[0] = from >= kGround;
+            Number(reinterpret_cast<uint64_t*>(cells.at[2]), kGround);
+        } else if (name == "PlayerPedId" || name == "GetPlayerPed") Handle(ret, H(world.player));
         else if (name == "GetVehiclePedIsIn" || name == "GetVehiclePedIsUsing") Handle(ret, H(me->in));
         else if (name == "GetPedInVehicleSeat") Handle(ret, H(world.player));
         else if (name == "IsPedInAnyVehicle" || name == "IsPedInVehicle" || name == "IsPedSittingInAnyVehicle") ret[0] = me->in != 0;
@@ -182,6 +194,10 @@ bool Obey(const std::string& line, Player& p, BenchLink& link, BenchPages& pages
     } else if (what == "PLACE") {
         abi::Ent& me = *p.world.Get(p.world.player);
         in >> me.x >> me.y >> me.z;
+        link.still = false;
+    } else if (what == "WHERE") {
+        const abi::Ent& me = *p.world.Get(p.world.player);
+        std::printf("STANDS %.1f %.1f %.1f %s\n", me.x, me.y, me.z, link.still ? "still" : "free");
     } else if (what == "DEAD") {
         in >> link.dead;
     } else std::printf("PROBLEM bench it does not know the order %s\n", what.c_str());

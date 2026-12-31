@@ -9,17 +9,47 @@
 #include <winhttp.h>
 
 #include <cstdint>
+#include <memory>
+#include <mutex>
 #include <string>
 #include <vector>
 
 namespace scarlett::transport {
 
+struct HttpHandle {
+    HINTERNET h = nullptr;
+    HttpHandle() = default;
+    HttpHandle(const HttpHandle&) = delete;
+    HttpHandle& operator=(const HttpHandle&) = delete;
+    ~HttpHandle() { if (h) WinHttpCloseHandle(h); }
+};
+
+/// The way to one server. Its connections stay open: a roleplay server gives a thousand files, and greeting for each one took longer than the files.
+struct HttpLine {
+    std::wstring host;
+    INTERNET_PORT port = 0;
+    HttpHandle session, connection;  // the connection closes first
+};
+
+/// The one of that server, from any thread. Only the last server is kept, and never closed at the end: that is not allowed while a DLL goes.
+inline std::shared_ptr<HttpLine> LineTo(const wchar_t* host, INTERNET_PORT port) {
+    static std::mutex& mu = *new std::mutex;
+    static std::shared_ptr<HttpLine>& last = *new std::shared_ptr<HttpLine>;
+    std::lock_guard<std::mutex> lock(mu);
+    if (last && last->host == host && last->port == port) return last;
+    auto line = std::make_shared<HttpLine>();
+    line->host = host;
+    line->port = port;
+    line->session.h = WinHttpOpen(L"ScarlettNet/2.45", WINHTTP_ACCESS_TYPE_NO_PROXY, nullptr, nullptr, 0);
+    if (!line->session.h) return nullptr;
+    WinHttpSetTimeouts(line->session.h, 5000, 5000, 10000, 10000);
+    line->connection.h = WinHttpConnect(line->session.h, host, port, 0);
+    if (!line->connection.h) return nullptr;
+    return last = std::move(line);
+}
+
 /// A file of up to that size. Whoever calls checks its digest, so it goes nowhere else: no redirections.
 inline bool HttpDownload(const std::string& fullUrl, uint64_t maxBytes, std::vector<uint8_t>& out) {
-    struct Handle {
-        HINTERNET h = nullptr;
-        ~Handle() { if (h) WinHttpCloseHandle(h); }
-    };
     out.clear();
     const std::wstring url(fullUrl.begin(), fullUrl.end());  // an address has no other letters
     URL_COMPONENTS uc{};
@@ -30,13 +60,10 @@ inline bool HttpDownload(const std::string& fullUrl, uint64_t maxBytes, std::vec
     uc.lpszUrlPath = path;
     uc.dwUrlPathLength = 1024;
     if (!WinHttpCrackUrl(url.c_str(), 0, 0, &uc)) return false;
-    Handle session, connection, request;
-    session.h = WinHttpOpen(L"ScarlettNet/2.31", WINHTTP_ACCESS_TYPE_NO_PROXY, nullptr, nullptr, 0);
-    if (!session.h) return false;
-    WinHttpSetTimeouts(session.h, 5000, 5000, 10000, 10000);
-    connection.h = WinHttpConnect(session.h, host, uc.nPort, 0);
-    if (!connection.h) return false;
-    request.h = WinHttpOpenRequest(connection.h, L"GET", path, nullptr, nullptr, nullptr, uc.nScheme == INTERNET_SCHEME_HTTPS ? WINHTTP_FLAG_SECURE : 0);
+    const std::shared_ptr<HttpLine> line = LineTo(host, uc.nPort);
+    if (!line) return false;
+    HttpHandle request;
+    request.h = WinHttpOpenRequest(line->connection.h, L"GET", path, nullptr, nullptr, nullptr, uc.nScheme == INTERNET_SCHEME_HTTPS ? WINHTTP_FLAG_SECURE : 0);
     if (!request.h) return false;
     DWORD never = WINHTTP_OPTION_REDIRECT_POLICY_NEVER;
     WinHttpSetOption(request.h, WINHTTP_OPTION_REDIRECT_POLICY, &never, sizeof(never));
