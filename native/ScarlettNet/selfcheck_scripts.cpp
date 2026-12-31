@@ -882,7 +882,7 @@ static void Base() {
     { Message m; m.kind = MessageKind::Convar; m.name = "voice_range"; m.text = "18"; c.Send(m); }
     Check(c.Run("voice", code(L"voice")) && c.Until([&] { return c.link.voice == 18; }), "base: the range of server.cfg");
     c.link.log.clear();
-    Check(c.Run("chat", code(L"chat")) && c.Sent(MessageKind::ClientEvent, "chat:init"), "base: chat asks for the orders");
+    Check(c.Run("chat", FileText((std::wstring(folder) + L"\\chat\\texts.lua").c_str()) + "\n" + code(L"chat")) && c.Sent(MessageKind::ClientEvent, "chat:init"), "base: chat asks for the orders");
     c.Event("chatMessage", mp::Writer().Array(3).Text("Ana").Array(3).Int(255).Int(0).Int(0).Text("old way").Take());
     Check(c.Until([&] { return c.Said("chat Ana: old way"); }) && c.Run("ex", "exports.chat:addMessage({ args = { 'Bea', 'by export' } })") && c.Until([&] { return c.Said("chat Bea: by export"); }), "base: the message of the old resources, and the export");
     Check(std::none_of(c.link.log.begin(), c.link.log.end(), [](const std::string& l) { return l[0] == '2'; }), "base: no errors");
@@ -899,7 +899,7 @@ static void Bazaar() {
     };
     std::vector<std::string> phone = files(L"scarlett-phone", {L"config.lua", L"texts.lua", L"client.lua"});
     // The icon of an order, as an owner may have it in their config.lua.
-    phone.insert(phone.begin() + 1, "Config.shortcuts = { { needs = 'scarlett-races', label = 'Races', icon = 'flag', color = '#2C7A4B', command = 'race' } }");
+    phone.insert(phone.begin() + 1, "Config.game.hide = {} Config.shortcuts = { { needs = 'scarlett-races', label = 'Races', icon = 'flag', color = '#2C7A4B', command = 'race' } }");
     const std::vector<std::string> garage = files(L"scarlett-garage", {L"config.lua", L"texts.lua", L"page_texts.lua", L"client.lua", L"page.lua"});
 
     Client c(L"bazaar");
@@ -1126,6 +1126,36 @@ static void Applications() {
     c.Step(3);
     Check(c.link.PhoneNames() == "Messages Contacts Bank Group Rules ", "applications: each one has its icon in the phone of the game, in their order: " + c.link.PhoneNames());
     Check(run("scarlett-races", kit(L"scarlett-races")) && (c.Step(3), c.link.PhoneNames() == "Messages Contacts Bank Group Races Rules "), "applications: the races bring theirs, and the one of config.lua goes: " + c.link.PhoneNames());
+
+    // The ones of the game that do the same as ours, and the ones that spend the money of the story.
+    using Ids = std::set<uint32_t>;
+    const uint32_t kHouses = 0x67158214, kTaxi = 0xC703DB5F, kScooter = 0xBB08193C, kBuckMe = 0x0C727881, kContacts = 0xDAAF4950, kWhatUp = 0xDE4C1007;
+    const Ids all{kHouses, kTaxi, kScooter, kBuckMe, kContacts, kWhatUp};
+    Check(c.link.inPhone.hidden == all, "applications: six of the game are not there");
+    Check(stop("scarlett-bank") && (c.Step(3), c.link.inPhone.hidden == Ids{kHouses, kTaxi, kScooter, kContacts, kWhatUp}), "applications: without our bank, the one of the game is there again");
+    Check(c.Run("another", "local p = exports['scarlett-phone'] print('added', p:AddApp({ id = 'cash', label = 'Cash', event = 'x', replaces = { 'bank', 7, 'nothing' } }))") && run("scarlett-bank", kit(L"scarlett-bank")) && (c.Step(3), c.link.inPhone.hidden.count(7) == 1) &&
+          c.Said("added\ttrue") && c.Said("another: 'nothing' is not an icon of the phone of the game"), "applications: any resource can take the place of one, by its name or its number");
+    Check(stop("another") && (c.Step(3), c.link.inPhone.hidden == all), "applications: with two for the same one, it comes back when both are gone");
+    c.Convar("scarlett_phone_game", "all");
+    c.Step(3);
+    const bool back = c.link.inPhone.hidden.empty() && c.link.PhoneNames().rfind("Messages Contacts ", 0) == 0;
+    c.Convar("scarlett_phone_game", "");
+    c.Step(3);
+    Check(back && c.link.inPhone.hidden == all, "applications: the server brings them all back, and ours stay");
+    // Sixteen fit. With its fourteen, two of ours. When six leave, eight, also before the game counts again.
+    c.link.phoneNow.room = -1;
+    c.Convar("scarlett_phone_game", "all");
+    c.Step(3);
+    const std::string few = c.link.PhoneNames();
+    c.link.phoneNow.room = 2;
+    c.link.phoneNow.open = true;
+    c.Step(3);
+    c.link.phoneNow.open = false;
+    c.Step(3);
+    c.Convar("scarlett_phone_game", "");
+    c.Step(3);
+    Check(few == "Apps Messages " && c.link.PhoneNames().rfind("Apps", 0) != 0 && c.link.inPhone.icons.size() == 6, "applications: the room that they leave is for ours: " + few + "/ " + c.link.PhoneNames());
+    c.link.phoneNow.room = 14;
 
     struct App { const char *resource, *id, *name; };
     for (const App& a : {App{"scarlett-bank", "bank", "Bank"}, {"scarlett-contacts", "messages", "Messages"}, {"scarlett-contacts", "contacts", "Contacts"}, {"scarlett-groups", "group", "Group"}, {"scarlett-races", "races", "Races"}}) {
