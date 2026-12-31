@@ -737,7 +737,36 @@
                                      IsChecked="True" Content="{DynamicResource str.online.tab_servers}" Checked="OnOnlineSubTab" />
                         <RadioButton x:Name="TabOnlineCoop" Style="{StaticResource SubNav}" GroupName="onlineSub"
                                      Margin="8,0,0,0" Content="{DynamicResource str.online.tab_coop}" Checked="OnOnlineSubTab" />
+                        <RadioButton x:Name="TabOnlineAmericasM" Style="{StaticResource SubNav}" GroupName="onlineSub"
+                                     Margin="8,0,0,0" Content="{DynamicResource str.americasm.tab}" Checked="OnOnlineSubTab" />
                     </StackPanel>
+
+                    <ScrollViewer x:Name="PanelOnlineAmericasM" Grid.Row="2" Visibility="Collapsed" VerticalScrollBarVisibility="Auto">
+                        <StackPanel>
+                            <Border Style="{StaticResource Card}" Margin="0,0,0,12">
+                                <DockPanel>
+                                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                                        <Button x:Name="BtnAmericasMSite" Content="{DynamicResource str.americasm.site}" Style="{StaticResource BtnAccent}"
+                                                Margin="0,0,8,0" Visibility="Collapsed" Click="OnOpenAmericasMSite" />
+                                        <Button x:Name="BtnAmericasMRefresh" Content="{DynamicResource str.americasm.refresh}" Style="{StaticResource Btn}"
+                                                Click="OnRefreshAmericasM" />
+                                    </StackPanel>
+                                    <StackPanel Margin="0,0,14,0">
+                                        <TextBlock Text="{DynamicResource str.americasm.header}" Style="{StaticResource Small}" Foreground="#5C6675" />
+                                        <TextBlock x:Name="TxtAmericasMStatus" Style="{StaticResource H2}" Margin="0,6,0,2" />
+                                        <TextBlock Text="{DynamicResource str.americasm.about}" Style="{StaticResource Small}" TextWrapping="Wrap" />
+                                    </StackPanel>
+                                </DockPanel>
+                            </Border>
+
+                            <DockPanel Margin="0,4,0,14">
+                                <TextBox x:Name="TxtAmericasMSearch" DockPanel.Dock="Left" Style="{StaticResource Field}" Width="260"
+                                         ToolTip="{DynamicResource str.americasm.search_tip}" TextChanged="OnAmericasMSearchChanged" />
+                                <TextBlock x:Name="TxtAmericasMMeta" Style="{StaticResource Small}" HorizontalAlignment="Right" VerticalAlignment="Center" />
+                            </DockPanel>
+                            <WrapPanel x:Name="ListAmericasM" Margin="0,0,0,8" />
+                        </StackPanel>
+                    </ScrollViewer>
 
                     <ScrollViewer x:Name="PanelOnlineCoop" Grid.Row="2" Visibility="Collapsed" VerticalScrollBarVisibility="Auto">
                         <StackPanel MaxWidth="820" HorizontalAlignment="Left">

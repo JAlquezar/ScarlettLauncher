@@ -29,6 +29,7 @@ Welcome to **Scarlett Launcher**, an open-source (`Apache-2.0`) Windows launcher
 - Browse public directories or connect directly via `IP:Port` (with optional DPAPI encrypted password storage).
 - Inspect server rules, banner, social links, synced stats, and required mods.
 - Click **Connect & Play** to automatically switch to any linked Modpack, verify/download mandatory mods (SHA-256), write `mods/scarlett_session.json`, deploy the native clean-room **`ScarlettNet.asi`** bridge, and launch the game with live announcement & reconnect monitoring.
+- The **AmericasM servers** tab lists the public servers of [AmericasM](https://americasm.tech), a separate multiplayer program. **Join in AmericasM** opens the AmericasM installed on your PC, which uses its own runner and settings. Scarlett Launcher does not include or download it.
 
 ## 6. Hosting Your Own 2nd-PC Server
 Use **Scarlett Server Host** (`ScarlettServer v0.5.0+`) — it requires **no GTA 6 installation or heavy GPU**, supports `--headless --profile <name>`, native UDP real-time world sync, modular resources, roles/whitelist/backups, and Discord Webhooks.

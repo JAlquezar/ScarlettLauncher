@@ -74,6 +74,7 @@ Larp\bin\larp.exe run "<game_dir>\game_scarlett_master.exe" --execute
 | `MainWindow.Update.cs` | Self-update UI and restart orchestration. |
 | `Services/RunnerCatalog.cs` & `catalog/runners.json` | Curated port profiles and custom GitHub port builder. |
 | `Services/ModCatalog.cs` & `catalog/mods.json` | Curated mod profiles (`VISE`, `Menyoo DX12`) with rename/preserve rules. |
+| `MainWindow.Online.AmericasM.cs` & `Services/AmericasMDirectory.cs` | Tab with the public servers of [AmericasM](https://americasm.tech), a separate multiplayer program: reads its public list while the tab is open and opens `americasm://connect/<id>` in the installed AmericasM. Nothing is bundled, downloaded or probed. |
 | `Services/ScarlettServerClient.cs` & `Services/OnlineService.cs` | FiveM-style HTTP client (`/api/info`, `/api/join`, `/api/directory`), `ScarlettServerProvider`, Menyoo relay helper, and `LocalRelayHost`. |
 | `Services/SectionedIni.cs`, `DisplayDetector.cs`, `DiagnosticsTools.cs` | Section-aware INI editor, Win32 monitor enumeration, and `zip-logs` helper. |
 | `Services/LocalizationService.cs` & `locales/*.json` | Embedded EN/ES packs, community drop-in discovery, and live WPF resource switching. |
