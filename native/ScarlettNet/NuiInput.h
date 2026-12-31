@@ -116,6 +116,54 @@ public:
         if (ClientToScreen(g, &p)) input::detail::Real().place(p.x, p.y);
     }
 
+    // ---- The gamepad, in the thread of the pages: it does what the mouse and the keyboard would.
+
+    /// What of the page is for the gamepad. Nothing while the game hears it too.
+    void ForPad(bool& keys, bool& pointer) const {
+        const uint32_t f = flags_.load(std::memory_order_acquire);
+        keys = (f & 5u) == 1u;
+        pointer = (f & 6u) == 2u;
+    }
+    /// In heights of what is seen of the page.
+    void PadMove(float x, float y) {
+        int atX = 0, atY = 0;
+        const Cut room = Room();
+        if (!room.Any() || !PointerAt(atX, atY)) return;
+        const float high = float(room.bottom - room.top);
+        restX_ += x * high;
+        restY_ += y * high;
+        const int stepX = int(restX_), stepY = int(restY_);  // the part of a pixel is for the next time
+        restX_ -= float(stepX);
+        restY_ -= float(stepY);
+        if (stepX == 0 && stepY == 0) return;
+        const int toX = std::clamp(atX + stepX, room.left, room.right - 1), toY = std::clamp(atY + stepY, room.top, room.bottom - 1);
+        const HWND g = game_.load();
+        const InUnitsOf units(g);
+        POINT p{toX, toY};
+        if (g && ClientToScreen(g, &p)) input::detail::Real().place(p.x, p.y);
+        pages_.Mouse(WM_MOUSEMOVE, padDown_ ? MK_LBUTTON : 0, 0, toX, toY);
+    }
+    void PadClick(bool down) {
+        int x = 0, y = 0;
+        if (!PointerAt(x, y)) return;
+        if (down) pages_.Mouse(WM_MOUSEMOVE, 0, 0, x, y);  // the page may not know yet where it is
+        padDown_ = down;
+        pages_.Mouse(down ? WM_LBUTTONDOWN : WM_LBUTTONUP, down ? MK_LBUTTON : 0, 0, x, y);
+    }
+    void PadWheel(float turn) {
+        int x = 0, y = 0;
+        restWheel_ += turn;
+        const int whole = int(restWheel_);
+        if (whole == 0 || !PointerAt(x, y)) return;
+        restWheel_ -= float(whole);
+        pages_.Mouse(WM_MOUSEWHEEL, 0, uint32_t(whole), x, y);
+    }
+    void PadKey(uint32_t vk, bool down, bool again) {
+        const uint64_t place = uint64_t(MapVirtualKeyW(vk, MAPVK_VK_TO_VSC) & 0xFFu) << 16 | (vk >= VK_LEFT && vk <= VK_DOWN ? 1ull << 24 : 0ull) | 1ull;
+        pages_.Key(down ? WM_KEYDOWN : WM_KEYUP, vk, down ? place | (again ? 1ull << 30 : 0ull) : place | 3ull << 30, 0);
+        if (down && vk == VK_RETURN) pages_.Key(WM_CHAR, L'\r', place, 0);  // this is what touches a button
+    }
+
     /// One message of the window of the game, on its way. Public for the checks, that have a window of their own.
     void OnMessage(MSG& m) {
         const uint32_t f = flags_.load(std::memory_order_acquire);
@@ -130,6 +178,12 @@ public:
     }
 
 private:
+    /// The part of the window where the pointer can be.
+    Cut Room() const {
+        if (const Cut c = Cut::From(caged_.load(std::memory_order_acquire)); c.Any()) return c;
+        const auto [w, h] = pages_.Size();
+        return Cut{0, 0, w, h};
+    }
     void Unhook() {
         if (hook_) UnhookWindowsHookEx(hook_);
         hook_ = nullptr;
@@ -251,6 +305,8 @@ private:
     std::atomic<uint64_t> cage_{0}, caged_{0};  // where the mouse should be kept, and where it is
     std::atomic<bool> released_{false};
     std::atomic<bool> sent_[256]{}, wheel_[2]{};
+    float restX_ = 0, restY_ = 0, restWheel_ = 0;
+    bool padDown_ = false;
     bool watched_ = false, front_ = false, pageCursor_ = false;
     int added_ = 0;
 };

@@ -8,12 +8,11 @@
 #include "NuiInput.h"
 #include "NuiLink.h"
 #include "NuiLoading.h"
+#include "NuiPad.h"
 #include "NuiWindow.h"
 #include "Trial.h"
 
 namespace scarlett::nui {
-
-struct PadState { uint32_t buttons = 0; bool left = false, right = false; };
 
 class Desk final : public script::PageLink, private Pages::Listener {
 public:
@@ -204,6 +203,7 @@ private:
             }
             input_.Watch(InFront());
             Phone(now);
+            Pad(now);
             if (const bool out = onlyWindow_; out != out_) { out_ = out; frame_.SetPages(out || way_ == Way::Untried || way_ == Way::Window ? nullptr : &pages_); Log(out ? "the server wants them in a window" : "inside the frame again"); }
             if (any && pages_.Drawn() && !out_) Frame(now);
             if (pages_.Drawn() && seen && !frame_.PagesInFrame()) window.Draw(pages_, game); else window.Hide();
@@ -231,6 +231,28 @@ private:
         int x = -1, y = -1;
         if (cut.Any() && (!input_.Caged() || !input_.PointerAt(x, y))) x = y = -1;
         glass_.Step(pages_, cut, x, y);
+    }
+
+    /// The gamepad in the page that has the control. If the game hears it too, it is of the game.
+    void Pad(uint64_t now) {
+        if (!plugin_.pad) return;
+        bool keys = false, pointer = false;
+        if (pages_.Drawn() && InFront() && !(plugin_.busy && plugin_.busy())) input_.ForPad(keys, pointer);
+        const bool on = keys || pointer;
+        if (!on && !padOn_) return;
+        padOn_ = on;
+        for (const PadHand::Act& a : hand_.Step(now, on ? plugin_.pad() : PadState{}, keys, pointer)) {
+            switch (a.what) {
+                case PadHand::Do::Move: input_.PadMove(a.x, a.y); break;
+                case PadHand::Do::Press: input_.PadClick(true); break;
+                case PadHand::Do::LetGo: input_.PadClick(false); break;
+                case PadHand::Do::Wheel: input_.PadWheel(a.y); break;
+                case PadHand::Do::Key: input_.PadKey(uint32_t(a.x), true, false); break;
+                case PadHand::Do::KeyAgain: input_.PadKey(uint32_t(a.x), true, true); break;
+                case PadHand::Do::KeyUp: input_.PadKey(uint32_t(a.x), false, false); break;
+                case PadHand::Do::TakeBack: input_.TakeBack(); break;
+            }
+        }
     }
 
     // ---- The way into the frame.
@@ -287,7 +309,9 @@ private:
     Plugin plugin_;
     std::wstring directory_;
     Trial trial_;
-    GlassPainter glass_;  // only for the thread of the pages
+    GlassPainter glass_;  // these, only for the thread of the pages
+    PadHand hand_;
+    bool padOn_ = false;
     std::thread thread_;
     HANDLE wake_ = nullptr;
     std::atomic<bool> stop_{false}, onlyWindow_{false};

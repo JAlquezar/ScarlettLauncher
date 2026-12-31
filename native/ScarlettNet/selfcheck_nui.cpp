@@ -496,6 +496,51 @@ void BazaarPages(const std::wstring& exe) {
     p.calls.clear();
     click(1120, 670);
     Check(p.Wait([&] { return p.Got("scarlett-garage", "close") != nullptr; }, 5000), "phone: the bar at the bottom goes back");
+    // The icons with the arrows, as the gamepad does.
+    const auto key = [&](int vk) {
+        const uint64_t at = uint64_t(MapVirtualKeyW(UINT(vk), MAPVK_VK_TO_VSC)) << 16 | (vk >= VK_LEFT && vk <= VK_DOWN ? 1ull << 24 : 0ull) | 1ull;
+        pages.Key(WM_KEYDOWN, WPARAM(vk), at, 0);
+        if (vk == VK_RETURN) pages.Key(WM_CHAR, L'\r', at, 0);
+        pages.Key(WM_KEYUP, WPARAM(vk), at | 3ull << 30, 0);
+    };
+    pages.Say("scarlett-garage", "{\"type\":\"close\"}");
+    pages.Say("scarlett-phone", "{\"type\":\"phone\",\"shown\":false,\"icons\":[]}");
+    pages.Say("scarlett-phone", phone.substr(0, phone.size() - 1) + ",{\"id\":\"bank\",\"label\":\"Banco\",\"icon\":\"money\",\"color\":\"#3E7D5A\"}],\"inside\":false}");
+    pages.SetFocus("scarlett-phone", true, true);
+    p.calls.clear();
+    Check(p.Wait([&] { return PixelAt(pages, 1022, row) == 0xFFC93A4B; }, 8000), "phone: it is seen again");
+    p.Wait([] { return false; }, 150);  // Windows passes the keyboard from one page to another in its own time
+    key(VK_RIGHT);  // it shows where it is
+    key(VK_RIGHT);
+    key(VK_RETURN);
+    p.Wait([&] { return p.Got("scarlett-phone", "touch") != nullptr; }, 5000);
+    Check(body("scarlett-phone", "touch") == "{\"id\":\"bank\"}", "phone: the arrows and Enter open an icon: " + body("scarlett-phone", "touch"));
+    pages.Say("scarlett-phone", "{\"type\":\"phone\",\"shown\":false,\"icons\":[]}");
+
+    // The applications that share the kit, with the arrows and Enter only, up to an order for the server.
+    struct App { const char *resource, *app, *state; std::vector<int> keys; std::string order; };
+    const std::vector<App> apps = {
+        {"scarlett-bank", "bank", R"({"cash":5000,"bank":15000,"number":"5550142","least":1,"most":100000,"deposit":true,"moves":[],"people":[]})", {VK_DOWN, VK_RIGHT, VK_RETURN, VK_DOWN, VK_RETURN, VK_DOWN, VK_RETURN}, R"({"order":"deposit","about":{"amount":5000})"},
+        {"scarlett-contacts", "contacts", R"({"number":"5550142","longest":240,"messages":true,"places":true,"bank":true,"blocked":[],"contacts":[],"chats":[],"people":[{"number":"5550177","name":"Ana","near":true}]})", {VK_DOWN, VK_RETURN}, R"({"order":"share")"},
+        {"scarlett-groups", "group", R"({"me":1,"most":6,"safe":true,"invitation":"Ana","members":[],"people":[],"talk":[]})", {VK_DOWN, VK_RETURN}, R"({"order":"accept")"},
+        {"scarlett-races", "races", R"({"me":1,"may":true,"laps":10,"wait":30,"fewest":4,"tracks":[{"name":"port","points":4,"km":1.5,"loop":true,"shape":[[0,0],[9,0],[9,9],[0,9]]}],"race":{"track":"port","laps":1,"by":"Ana","open":true,"starts":20,"total":4,"racers":[]}})", {VK_DOWN, VK_RETURN, VK_RETURN}, R"({"order":"join")"},
+    };
+    for (const App& a : apps) {
+        pages.Open(PageFiles{a.resource, "html/index.html", 0, package(a.resource, {"index.html", "style.css", "kit.css", "kit.js", "app.js"})});
+        p.calls.clear();
+        pages.Say(a.resource, std::string("{\"type\":\"open\",\"app\":\"") + a.app + "\",\"language\":\"es\",\"words\":{},\"place\":{\"right\":4,\"bottom\":4,\"width\":34,\"height\":57.24,\"round\":0}}");
+        pages.SetFocus(a.resource, true, true);
+        const bool opened = p.Wait([&] { return p.Got(a.resource, "opened") != nullptr; });
+        pages.Say(a.resource, std::string("{\"type\":\"state\",\"state\":") + a.state + "}");
+        p.Wait([] { return false; }, 250);
+        p.calls.clear();
+        for (const int k : a.keys) { key(k); p.Wait([] { return false; }, 60); }
+        const bool asked = p.Wait([&] { return std::any_of(p.calls.begin(), p.calls.end(), [&](const PageCall& c) { return c.resource == a.resource && c.name == "order" && c.body.rfind(a.order, 0) == 0; }); }, 5000);
+        Check(opened && asked, std::string(a.app) + ": its page opens, and with the arrows and Enter it asks the server: " + body(a.resource, "order"));
+        for (int i = 0; i < 4 && !p.Got(a.resource, "close"); ++i) { key(VK_ESCAPE); p.Wait([] { return false; }, 80); }
+        Check(p.Got(a.resource, "close") != nullptr, std::string(a.app) + ": and Escape goes back until it closes");
+        pages.Close(a.resource);
+    }
     for (const std::string& l : p.logs) if (l[0] != '0') Check(false, "bazaar: a page complains: " + l);
 }
 

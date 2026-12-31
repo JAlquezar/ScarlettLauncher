@@ -72,6 +72,8 @@ inline std::atomic<bool> g_pagePointer{false};  // the cursor of Windows belongs
 inline std::atomic<uint32_t> g_mouseHeld{0}, g_keysHeld{0};
 /// Keys that were down when the page let go: the game does not hear them until they are pressed again.
 inline std::atomic<bool> g_stale[256];
+/// The same for the buttons of each gamepad: closing a page with B is not an order for the game.
+inline std::atomic<uint32_t> g_stalePad[4];
 
 inline bool IsMouseKey(int vKey) { return vKey == VK_LBUTTON || vKey == VK_RBUTTON || vKey == VK_MBUTTON || vKey == VK_XBUTTON1 || vKey == VK_XBUTTON2; }
 /// Whether the page keeps this key from the game.
@@ -215,6 +217,10 @@ inline DWORD WINAPI HookedXInputGetState(DWORD dwUserIndex, void* pState) {
         st->sThumbRX = 0;
         st->sThumbRY = 0;
         return rc;
+    }
+    if (dwUserIndex < 4) if (const uint32_t stale = g_stalePad[dwUserIndex].load(std::memory_order_relaxed); stale != 0) {
+        g_stalePad[dwUserIndex].store(stale & st->wButtons, std::memory_order_relaxed);
+        st->wButtons = static_cast<WORD>(st->wButtons & ~stale);
     }
 
     if (g_antiPauseActive.load(std::memory_order_acquire) && (st->wButtons & 0x0010U) != 0) {
@@ -383,6 +389,7 @@ inline void SetPageHold(bool keys, bool mouse, bool pointer) {
         const bool lets = detail::IsMouseKey(vk) ? hadMouse && !mouse : hadKeys && !keys;
         if (lets && (RawGetAsyncKeyState(vk) & 0x8000) != 0) detail::g_stale[vk].store(true);
     }
+    if (hadKeys && !keys) for (auto& pad : detail::g_stalePad) pad.store(0xFFFF);  // the next time that the game asks, only those that are down
     detail::g_pageKeys.store(keys, std::memory_order_release);
     detail::g_pageMouse.store(mouse, std::memory_order_release);
     detail::g_pagePointer.store(pointer, std::memory_order_release);

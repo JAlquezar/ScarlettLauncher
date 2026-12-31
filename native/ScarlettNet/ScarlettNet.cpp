@@ -375,7 +375,7 @@ static bool PollFirstXInput(ScarlettXInputState& outSt) {
         }
     }
     if (!s_xiGetState) return false;
-    static scarlett::input::PadPoll s_pads;
+    static scarlett::input::PadPoll s_pads;  // the thread of the pages asks too
     return s_pads.First(GetTickCount64(), [&](int slot) {
         ScarlettXInputState st{};
         if (s_xiGetState(static_cast<DWORD>(slot), &st) != 0) return false;
@@ -4376,7 +4376,8 @@ DWORD WINAPI WorkerThread(LPVOID) {
         plugin.pad = [] {
             ScarlettXInputState st{};
             scarlett::nui::PadState out;
-            if (PollFirstXInput(st)) out = {st.Gamepad.wButtons, st.Gamepad.bLeftTrigger > 60, st.Gamepad.bRightTrigger > 60};
+            const auto way = [](SHORT v) { return float(v) / 32768.0f; };
+            if (PollFirstXInput(st)) out = {st.Gamepad.wButtons, st.Gamepad.bLeftTrigger > 60, st.Gamepad.bRightTrigger > 60, way(st.Gamepad.sThumbLX), way(st.Gamepad.sThumbLY), way(st.Gamepad.sThumbRX), way(st.Gamepad.sThumbRY)};
             return out;
         };
         plugin.world = [] { return g_gameplayReady.load(); };

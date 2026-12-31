@@ -15,6 +15,7 @@ iframe{position:absolute;left:0;top:0;width:100%;height:100%;border:0;background
 const pages = new Map();
 let typing = '';
 const tell = (t, id, ok) => chrome.webview.postMessage({ t, id, ok });
+const again = frame => { if (document.activeElement) document.activeElement.blur(); frame.focus(); };
 const drop = id => { const p = pages.get(id); if (p) { pages.delete(id); p.frame.remove(); } };
 const orders = {
   open(m) {
@@ -29,6 +30,7 @@ const orders = {
       page.ready = true;
       for (const d of page.waiting.splice(0)) frame.contentWindow.postMessage(d, page.origin);
       tell('loaded', m.id, true);
+      if (typing === m.id) again(frame);  // it had the keyboard before it was here, and the new document does not
     });
     pages.set(m.id, page);
     frame.src = m.url;
@@ -53,7 +55,7 @@ const orders = {
 };
 chrome.webview.addEventListener('message', e => { const f = orders[e.data.t]; if (f) f(e.data); });
 // A key that comes here is one that a resource should have: the next ones go to it again.
-addEventListener('keydown', () => { const p = pages.get(typing); if (p) { if (document.activeElement) document.activeElement.blur(); p.frame.focus(); } });
+addEventListener('keydown', () => { const p = pages.get(typing); if (p) again(p.frame); });
 tell('root', '', true);
 </script></body></html>)html";
 

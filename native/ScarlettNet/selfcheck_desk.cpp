@@ -52,6 +52,20 @@ static bool Free() { std::lock_guard<std::mutex> l(g_mouseMu); return !g_caged &
 
 static std::atomic<bool> g_keyDown[256];
 static std::atomic<bool> g_front{true};
+/// The gamepad of nobody.
+static std::mutex g_padMu;
+static nui::PadState g_pad;
+static void Hand(uint32_t buttons, float x = 0, float y = 0, float turn = 0) { std::lock_guard<std::mutex> l(g_padMu); g_pad = {buttons, false, false, x, y, 0, turn}; }
+static DWORD WINAPI FakePad(DWORD slot, void* to) {
+    if (slot != 0) return ERROR_DEVICE_NOT_CONNECTED;
+    std::lock_guard<std::mutex> l(g_padMu);
+    auto* s = static_cast<input::detail::XInputStateLayout*>(to);
+    *s = {};
+    s->wButtons = WORD(g_pad.buttons);
+    s->sThumbLX = SHORT(g_pad.leftX * 32767);
+    return ERROR_SUCCESS;
+}
+static uint32_t GameHears() { input::detail::XInputStateLayout s{}; input::detail::HookedXInputGetState(0, &s); return s.wButtons | (s.sThumbLX != 0 ? 0x10000u : 0u); }
 static SHORT WINAPI FakeKeys(int vk) { return vk > 0 && vk < 256 && g_keyDown[vk] ? SHORT(-32768) : SHORT(0); }
 
 /// The game: it counts what reaches it, and shows green frames.
@@ -183,10 +197,13 @@ struct Game {
 static const char kPage[] = R"(<!doctype html><html><body style="margin:0;background:transparent;overflow:hidden">
 <div id=box style="position:absolute;left:0;top:0;width:100px;height:60px;background:#ff0000"></div>
 <input id=in style="position:absolute;left:120px;top:100px;width:150px">
+<button id=go style="position:absolute;left:200px;top:10px;width:60px">go</button>
 <script>
 document.getElementById('in').focus();
 addEventListener('message', e => { document.getElementById('box').style.background = e.data.colour; console.log('message ' + e.data.colour); });
-addEventListener('keydown', e => console.log('key ' + e.key));
+addEventListener('keydown', e => { console.log((e.repeat ? 'again ' : 'key ') + e.key + ' ' + e.code); if (e.key === 'ArrowDown') document.getElementById('go').focus(); });
+document.getElementById('go').addEventListener('click', () => console.log('touched'));
+addEventListener('wheel', e => console.log('wheel ' + Math.sign(e.deltaY)));
 addEventListener('keyup', e => console.log('up ' + e.key));
 addEventListener('mousedown', e => console.log('click ' + e.clientX + ' ' + e.clientY));
 document.getElementById('in').addEventListener('input', e => console.log('typed ' + e.target.value));
@@ -242,6 +259,7 @@ int main() {
     input::detail::Real().set = &FakeSet;
     const std::vector<std::string> patched = input::Install();
     Check(patched.size() == 1 && patched[0].find("selfcheck_desk") != std::string::npos, "input: only the program is redirected, not Windows");
+    input::detail::g_origXInputGetState = &FakePad;
     volatile auto readKey = &GetAsyncKeyState;  // as the game does, through its import
 
     Game game;
@@ -250,6 +268,9 @@ int main() {
     nui::Desk::Plugin plugin;
     plugin.version = "test";
     plugin.front = [] { return g_front.load(); };
+    std::atomic<bool> chat{false};
+    plugin.busy = [&] { return chat.load(); };
+    plugin.pad = [] { std::lock_guard<std::mutex> l(g_padMu); return g_pad; };
     plugin.log = [](const std::string& s) { std::lock_guard<std::mutex> l(g_logMu); g_log.push_back(s); };
     const auto clear = [] { std::lock_guard<std::mutex> l(g_logMu); g_log.clear(); };
     const std::wstring trial = g_folder + L"\\" + nui::Desk::kTrial;
@@ -329,6 +350,62 @@ int main() {
         game.Click(130, 110);
         game.Press('J');
         Check(Until([&] { return Said("key j") && Said("click 130 110"); }, 5000), "alt-tab: when the player comes back, it goes on where it was");
+
+        // The gamepad does in a page what the mouse and the keyboard do.
+        const auto Where = [] { POINT p; FakeWhere(&p); return p; };
+        using nui::PadHand;
+        clear();
+        FakePlace(200, 150);  // in the page, 160 110
+        Hand(PadHand::kA, 1);
+        const int clicksBefore = game.clicks;
+        Check(Until([&] { return Where().x > 260 && Where().y == 150; }, 5000) && Until([&] { return Said("click "); }, 3000), "pad: the left stick moves the cursor, and A touches what is there");
+        Check(Until([&] { return Where().x == 40 + 319; }, 5000) && GameHears() == 0 && game.clicks == clicksBefore, "pad: it does not leave the window, and the game hears nothing of it");
+        clear();
+        Hand(PadHand::kDown);
+        Check(Until([&] { return Said("again ArrowDown ArrowDown"); }, 5000) && Said("key ArrowDown ArrowDown"), "pad: the cross is the arrow keys, that repeat while they are down");
+        Hand(0);
+        Check(Until([&] { return Said("up ArrowDown"); }, 5000), "pad: and it lets go of them");
+        Hand(PadHand::kA);
+        Check(Until([&] { return Said("touched") && Said("key Enter Enter"); }, 5000) && !Said("click"), "pad: after the cross, A touches the button that it chose, and not what is below the cursor");
+        Hand(0, 0, 0, -1);
+        Check(Until([&] { return Said("wheel 1"); }, 5000), "pad: the right stick is the wheel, down when it goes down");
+        Hand(PadHand::kB);
+        Check(Until([&] { return Said("key Escape Escape"); }, 5000), "pad: B is Escape");
+        desk.HoldInput({});
+        const bool quiet = GameHears() == 0;
+        Hand(PadHand::kB | PadHand::kA);
+        const bool other = GameHears() == PadHand::kA;
+        Hand(0);
+        GameHears();
+        Hand(PadHand::kB);
+        Check(quiet && other && GameHears() == PadHand::kB, "pad: when the page goes, the game does not hear the button that closed it until it is pressed again");
+        clear();
+        desk.HoldInput(Hold{"menu", true, true, false});
+        Sleep(200);
+        Check(!Said("key Escape"), "pad: nor does a page hear the button that opened it");
+        Hand(0);
+        chat = true;
+        Sleep(100);
+        Hand(PadHand::kUp);
+        Sleep(200);
+        Check(!Said("ArrowUp"), "pad: with the chat open it does nothing");
+        chat = false;
+        Hand(0);
+        desk.HoldInput(Hold{"menu", true, true, true});
+        GameHears();  // as in every frame
+        Hand(PadHand::kUp, 1);
+        Sleep(200);
+        Check(!Said("ArrowUp") && GameHears() == (PadHand::kUp | 0x10000u), "pad: with SetNuiFocusKeepInput it is of the game");
+        Hand(0);
+        desk.HoldInput(Hold{"menu", true, true, false});
+        Sleep(60);
+        Hand(PadHand::kMenu | PadHand::kView);
+        Sleep(500);
+        const bool still = desk.Any();
+        Check(still && Until([&] { return !desk.Any(); }, 2000) && desk.TakeReleased(), "pad: View and Menu together for a second take the control back");
+        Hand(0);
+        desk.HoldInput(Hold{"menu", true, true, false});
+        clear();
 
         // The page in the screen of the phone of the game: the red box is there and not over the game, and the mouse does not leave it.
         const nui::Place phone{100, 40, 60, 60};  // of a window of 320 x 200: from 0,0 to 120,120
@@ -517,6 +594,30 @@ int main() {
         alone.Watch(true);
         Check(had && notInFront && !alone.Any() && alone.TakeReleased(), "emergency: also from another thread, and only with the game in front");
         g_keyDown[VK_ESCAPE] = g_keyDown[VK_SHIFT] = false;
+    }
+
+    // The rules of the gamepad, by themselves.
+    {
+        using nui::PadHand;
+        using Do = PadHand::Do;
+        const auto count = [](const std::vector<PadHand::Act>& acts, Do what) { int n = 0; for (const auto& a : acts) n += a.what == what; return n; };
+        const auto pad = [](uint32_t b, float x = 0, float y = 0) { nui::PadState p; p.buttons = b; p.leftX = x; p.leftY = y; return p; };
+        PadHand hand;
+        hand.Step(1000, pad(0), true, true);
+        Check(hand.Step(1016, pad(0, 0.2f, 0.1f), true, true).empty(), "pad: a stick at rest does not move anything");
+        float down = 0, across = 0;
+        for (uint64_t t = 1032; t <= 2032; t += 16) for (const auto& a : hand.Step(t, pad(0, 0, -1), true, true)) down += a.y;
+        for (uint64_t t = 2048; t <= 3048; t += 16) for (const auto& a : hand.Step(t, pad(0, 0.5f, 0), true, true)) across += a.x;
+        Check(down > 1.1f && down < 1.25f && across > 0.05f && across < 0.2f, "pad: all the way in a second, and slow when it is hardly pushed");
+        const auto press = hand.Step(3064, pad(PadHand::kA), true, true);
+        const auto gone = hand.Step(3080, pad(PadHand::kA), false, false);
+        Check(count(press, Do::Press) == 1 && count(gone, Do::LetGo) == 1 && hand.Step(3096, pad(PadHand::kA), true, true).empty(), "pad: if the page goes with something down, it is let go, and it does not begin again by itself");
+        hand.Step(3112, pad(0), true, false);
+        Check(count(hand.Step(3128, pad(PadHand::kA, 1), true, false), Do::Key) == 1, "pad: a page without the pointer hears Enter");
+        hand.Step(3144, pad(0), false, true);
+        const auto only = hand.Step(3160, pad(PadHand::kA | PadHand::kUp | PadHand::kB), false, true);
+        Check(count(only, Do::Press) == 1 && count(only, Do::Key) == 0, "pad: and one without the keyboard, only the click");
+        Check(count(hand.Step(90000, pad(0, 1, 0), false, true), Do::Move) == 1 && hand.Step(200000, pad(0, 1, 0), false, true)[0].x < 0.12f, "pad: after a stop of the game the cursor does not jump");
     }
 
     // What the game reads from Windows about the mouse and the keyboard, report by report.

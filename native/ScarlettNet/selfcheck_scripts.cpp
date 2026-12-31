@@ -852,7 +852,9 @@ static void Bazaar() {
         for (const wchar_t* n : names) all.push_back(FileText((std::wstring(folder) + L"\\" + id + L"\\" + n).c_str()));
         return all;
     };
-    const std::vector<std::string> phone = files(L"scarlett-phone", {L"config.lua", L"texts.lua", L"client.lua"});
+    std::vector<std::string> phone = files(L"scarlett-phone", {L"config.lua", L"texts.lua", L"client.lua"});
+    // The icon of an order, as an owner may have it in their config.lua.
+    phone.insert(phone.begin() + 1, "Config.shortcuts = { { needs = 'scarlett-races', label = 'Races', icon = 'flag', color = '#2C7A4B', command = 'race' } }");
     const std::vector<std::string> garage = files(L"scarlett-garage", {L"config.lua", L"texts.lua", L"page_texts.lua", L"client.lua", L"page.lua"});
 
     Client c(L"bazaar");
@@ -971,7 +973,7 @@ static void Bazaar() {
     Check(!c.pages.hold.Any() && c.Said("to the race"), "phone: it writes the order, and the phone goes");
     Check(c.Run("other", "local p = exports['scarlett-phone'] print('added', p:AddApp({ id = 'garage', label = 'X', event = 'x' }), p:AddApp({ label = 'X' }), p:AddApp({ id = 'x', label = 'X', event = 'x' }))") && c.Said("added\tfalse\tfalse\ttrue"), "phone: nobody takes the icon of another");
     c.Step(2);
-    Check(c.link.PhoneNames() == "More Garage ", "phone: with three icons and room for two, one opens the rest: " + c.link.PhoneNames());
+    Check(c.link.PhoneNames() == "Apps Garage ", "phone: with three icons and room for two, one opens the rest: " + c.link.PhoneNames());
     c.pages.log.clear();
     c.link.taps = {"scarlett-phone/scarlett-phone:more"};
     c.Step(4);
@@ -985,7 +987,7 @@ static void Bazaar() {
     c.link.phoneNow.room = 3;
     c.link.phoneNow.open = true;
     c.Step(3);
-    Check(c.link.PhoneNames() == "More Garage ", "phone: nothing changes while it is in the hand");
+    Check(c.link.PhoneNames() == "Apps Garage ", "phone: nothing changes while it is in the hand");
     c.link.phoneNow.open = false;
     c.Step(3);
     Check(c.link.PhoneNames() == "Garage Races X ", "phone: once it is away, all that fits is there: " + c.link.PhoneNames());
@@ -1023,6 +1025,128 @@ static void Bazaar() {
     press("my-gift", "close");
     Check(!c.pages.hold.Any(), "guide: and it closes");
     Check(std::none_of(c.link.log.begin(), c.link.log.end(), [](const std::string& l) { return l[0] == '2'; }), "bazaar: no errors");
+}
+
+/// The applications of the bazaar that share a kit: the bank, the contacts and the messages, the group and the races. All of the
+/// player but the drawing, with a server that is played here.
+static void Applications() {
+    wchar_t folder[MAX_PATH]{};
+    if (!GetEnvironmentVariableW(L"SCARLETT_BAZAAR", folder, MAX_PATH)) { std::printf("--   applications: ScarlettServer is not beside this repository, not checked\n"); return; }
+    const auto files = [&](const wchar_t* id, std::initializer_list<const wchar_t*> names, const char* settings = "") {
+        std::vector<std::string> all;
+        for (const wchar_t* n : names) all.push_back(FileText((std::wstring(folder) + L"\\" + id + L"\\" + n).c_str()));
+        all.insert(all.begin() + 1, settings);  // after config.lua, that is the first one
+        return all;
+    };
+    const auto phone = files(L"scarlett-phone", {L"config.lua", L"texts.lua", L"client.lua"}, "Config.shortcuts = { { needs = 'scarlett-races', label = 'Races', icon = 'flag', command = 'race' }, { label = 'Rules', command = 'rules' } }");
+    const auto kit = [&](const wchar_t* id, const char* settings = "") { return files(id, {L"config.lua", L"texts.lua", L"kit.lua", L"client.lua"}, settings); };
+
+    Client c(L"applications");
+    c.Join();
+    c.link.phoneNow.ready = true;
+    c.link.phoneNow.room = 14;
+    c.link.glass.clear();
+    const std::string page = "file " + c.offer.Put(B("<p>")) + " 3 html/index.html\nmeta ui_page html/index.html\n";
+    const auto run = [&](const std::string& id, const std::vector<std::string>& code) {
+        const size_t before = c.sent.size();
+        c.Start(id, c.offer.Resource(id, code, page));
+        return c.Until([&] { return c.sent.size() > before && c.Reported(id) >= 0; }) && c.Reported(id) == 0;
+    };
+    const auto stop = [&](const std::string& id) { c.Stop(id); return c.Until([&] { return !c.world.IsRunning(id); }); };
+    const auto clear = [&] { c.link.log.clear(); c.pages.log.clear(); c.sent.clear(); };
+    const auto press = [&](const std::string& id, const std::string& name, const std::string& body = "{}") { clear(); c.pages.Call(id, name, body); c.Step(4); };
+    const auto asked = [&](const std::string& id, const std::string& what) { const Message* m = c.Sent(MessageKind::ClientEvent, id + ":page:order"); return m && Hex(m->data).find(Hex(B(what))) != std::string::npos; };
+    const auto tap = [&](const std::string& icon) { c.link.phoneNow.open = true; c.Step(2); clear(); c.link.taps = {"scarlett-phone/" + icon}; c.Step(4); };
+    const auto away = [&] { c.link.phoneNow.open = false; c.Step(4); };
+
+    Check(run("scarlett-phone", phone) && run("scarlett-bank", kit(L"scarlett-bank")) && run("scarlett-contacts", kit(L"scarlett-contacts")) && run("scarlett-groups", kit(L"scarlett-groups")), "applications: the phone and three of them start");
+    c.Step(3);
+    Check(c.link.PhoneNames() == "Messages Contacts Bank Group Rules ", "applications: each one has its icon in the phone of the game, in their order: " + c.link.PhoneNames());
+    Check(run("scarlett-races", kit(L"scarlett-races")) && (c.Step(3), c.link.PhoneNames() == "Messages Contacts Bank Group Races Rules "), "applications: the races bring theirs, and the one of config.lua goes: " + c.link.PhoneNames());
+
+    struct App { const char *resource, *id, *name; };
+    for (const App& a : {App{"scarlett-bank", "bank", "Bank"}, {"scarlett-contacts", "messages", "Messages"}, {"scarlett-contacts", "contacts", "Contacts"}, {"scarlett-groups", "group", "Group"}, {"scarlett-races", "races", "Races"}}) {
+        const std::string r = a.resource, n = a.name;
+        tap(a.id);
+        Check(c.pages.inPhone && c.pages.hold.resource == r && c.pages.hold.keyboard && c.pages.hold.pointer && c.pages.Saw("\"type\":\"open\"") && c.pages.Saw("\"app\":\"" + std::string(a.id) + "\"") && c.pages.Saw("\"place\":{") && asked(r, "look"), n + ": touched, its page is in the screen of the phone and asks the server how everything is");
+        press(r, "opened");
+        c.pages.log.clear();
+        c.Event(r + ":page:state", mp::Writer().Array(1).Map(1).Text("one").Int(1).Take());
+        c.Step(2);
+        Check(c.pages.Saw("\"type\":\"state\"") && c.pages.Saw("\"state\":{\"one\":1}"), n + ": what the server says is drawn");
+        press(r, "order", R"({"order":"try","about":{"to":"5550177","amount":250},"mark":"mark-1"})");
+        Check(asked(r, "try") && asked(r, "5550177") && asked(r, "mark-1"), n + ": what is touched goes to the server, with its mark");
+        for (int i = 0; i < 260; ++i) c.Step();
+        Check(c.pages.hold.resource == r, n + ": a page that came stays");
+        press(r, "close");
+        Check(!c.pages.hold.Any() && !c.pages.inPhone && c.pages.Saw("\"type\":\"close\""), n + ": closing it leaves the phone of the game in the hand");
+        tap(a.id);
+        press(r, "opened");
+        clear();
+        away();
+        Check(!c.pages.hold.Any() && !c.pages.inPhone && c.pages.Saw("\"type\":\"close\""), n + ": and if the game puts it away, the page goes too");
+    }
+
+    // What happened: in the page if it is there, in the chat if not. The money, as each language writes it.
+    const auto tell = [&](const std::string& r, const char* key, bool good, int64_t money, const char* who) { clear(); c.Event(r + ":page:tell", mp::Writer().Array(4).Text(key).Bool(good).Map(1).Text("money").Int(money).Text(who).Take()); c.Step(2); };
+    tap("bank");
+    press("scarlett-bank", "opened");
+    tell("scarlett-bank", "sent", true, 1234567, "Ana %1 <b>");
+    Check(c.pages.Saw("You sent $1,234,567 to Ana %1 <b>") && c.pages.Saw("\"good\":true") && !c.Said("chat "), "bank: the answer is in the page: " + (c.pages.log.empty() ? std::string() : c.pages.log.back()));
+    press("scarlett-bank", "close");
+    away();
+    tell("scarlett-bank", "got", true, 250, "Bea");
+    Check(c.Said("chat Bank: Bea sent you $250") && !c.pages.Saw("notice"), "bank: without the page, in the chat");
+    Check(stop("scarlett-bank") && run("scarlett-bank", kit(L"scarlett-bank", "Config.language = 'es'")), "bank: in Spanish");
+    tell("scarlett-bank", "got", true, 1250, "Bea");
+    Check(c.Said("chat Banco: Bea te ha enviado 1.250 $"), "bank: the money is written as in Spanish");
+
+    // From one to another, with whom it is about.
+    tap("contacts");
+    press("scarlett-contacts", "opened");
+    press("scarlett-contacts", "go", R"({"app":"bank","about":{"to":"5550177","name":"Ana"}})");
+    c.Step(2);
+    Check(c.pages.hold.resource == "scarlett-bank" && c.pages.inPhone && c.pages.Saw("\"to\":\"5550177\"") && asked("scarlett-bank", "look"), "contacts: paying somebody opens the bank with them");
+    Check(asked("scarlett-contacts", "closed"), "contacts: and the server knows that nobody looks at the messages");
+    press("scarlett-bank", "opened");
+    press("scarlett-bank", "go", R"({"app":"nothing"})");
+    Check(c.pages.hold.resource == "scarlett-bank" && c.pages.Saw("false"), "bank: an application that is not there changes nothing");
+    c.pages.released = true;
+    c.Step(3);
+    Check(!c.pages.hold.Any() && !c.pages.inPhone && c.pages.Saw("\"type\":\"close\""), "bank: the key of emergency closes it");
+    for (int i = 0; i < 260; ++i) c.Step();
+    away();
+
+    // The messages that nobody read, in the icon.
+    c.Event("scarlett-contacts:count", mp::Writer().Array(1).Int(3).Take());
+    c.Step(2);
+    Check(c.link.PhoneNames().find("Messages* ") != std::string::npos, "messages: their icon has a mark: " + c.link.PhoneNames());
+    clear();
+    c.Event("scarlett-contacts:arrived", mp::Writer().Array(4).Nil().Text("5550177").Nil().Text("Are you there?").Take());
+    c.Step(2);
+    Check(c.Said("chat Messages: 555-0177: Are you there?"), "messages: and the chat says it, with the number of who is not a contact");
+    Check(stop("scarlett-phone") && run("scarlett-phone", phone) && (c.Step(3), c.link.PhoneNames().find("Messages* ") != std::string::npos), "messages: the phone that starts again gets its icons and their marks back: " + c.link.PhoneNames());
+    c.Event("scarlett-contacts:count", mp::Writer().Array(1).Int(0).Take());
+    c.Step(2);
+    Check(c.link.PhoneNames().find('*') == std::string::npos, "messages: read, the mark goes");
+
+    // A page that nobody can draw gives the keyboard back.
+    tap("bank");
+    for (int i = 0; i < 240; ++i) c.Step();
+    Check(!c.pages.hold.Any() && !c.pages.inPhone, "bank: a page that does not come lets go of everything");
+    away();
+
+    // The group and the races without a page, as the owner may want them.
+    Check(stop("scarlett-groups") && stop("scarlett-races") && run("scarlett-groups", kit(L"scarlett-groups", "Config.phone = false")) && run("scarlett-races", kit(L"scarlett-races", "Config.phone = false"))
+          && (c.Step(3), c.link.PhoneNames().find("Group") == std::string::npos), "group: with Config.phone = false there is no icon: " + c.link.PhoneNames());
+    clear();
+    c.Event("scarlett-groups:tell", mp::Writer().Array(2).Text("invitation").Text("Ana").Take());
+    c.Step(2);
+    Check(c.Said("chat "), "group: and everything is said in the chat, as before");
+    for (const char* r : {"scarlett-bank", "scarlett-contacts", "scarlett-groups", "scarlett-races", "scarlett-phone"}) stop(r);
+    c.Step(3);
+    Check(c.link.inPhone.icons.empty(), "applications: when they stop, the phone of the game is as it was");
+    Check(std::none_of(c.link.log.begin(), c.link.log.end(), [](const std::string& l) { return l[0] == '2'; }), "applications: no errors");
 }
 
 /// The icons of the resources in the phone of the game.
@@ -1727,7 +1851,7 @@ int main(int count, char** given) {
     const std::set<std::string> only(given + (count > 0 ? 1 : 0), given + count);
     struct Part { const char* name; void (*check)(); bool engine; };
     const Part parts[] = {{"packages", Packages, true}, {"talk", Talk, true}, {"limits", Limits, true}, {"natives", Natives, true}, {"dialects", Dialects, true}, {"hud", Hud, true}, {"base", Base, true}, {"demo", Demo, true},
-        {"bazaar", Bazaar, true}, {"lab", Lab, true}, {"gamephone", GamePhone, true}, {"pages", Pages, true}, {"keys", Keys, true}, {"compat", Compat, true}, {"lists", Lists, true},
+        {"bazaar", Bazaar, true}, {"applications", Applications, true}, {"lab", Lab, true}, {"gamephone", GamePhone, true}, {"pages", Pages, true}, {"keys", Keys, true}, {"compat", Compat, true}, {"lists", Lists, true},
         {"models", ModelNames, false}, {"making", Making, false}, {"painting", Painting, false}, {"discord", DiscordCheck, false}};
     for (const std::string& name : only) Check(std::any_of(std::begin(parts), std::end(parts), [&](const Part& p) { return name == p.name; }), "there is a part called " + name);
     wchar_t exe[MAX_PATH]{}, temp[MAX_PATH]{};
