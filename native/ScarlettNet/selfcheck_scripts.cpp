@@ -1060,11 +1060,26 @@ static void Core() {
     seconds(6);
     Check(safe, "fly: unless they have /god");
     order("admin:god", false);
+    order("admin:freeze", true);
+    frozen = false;  // another body, after dying
+    seconds(2);
+    Check(frozen, "freeze: it holds them, also after dying");
+    order("admin:freeze", false);
+    seconds(2);
+    Check(!frozen, "freeze: and lets them go");
     driving = true;
+    safe = false;
     order("admin:fly", true);
     c.Stop("admin");
-    Check(c.Until([&] { return !c.world.IsRunning("admin"); }) && !frozen && solid, "fly: if the resource stops in the air, nobody stays held");
+    Check(c.Until([&] { return !c.world.IsRunning("admin"); }) && !frozen && solid && !safe, "fly: if the resource stops in the air, nobody stays held, nor without being hurt");
     driving = false;
+    Check(run("admin", read(at + L"\\admin", {L"lib.lua", L"config.lua", L"client.lua"})), "admin: starts again");
+    order("admin:fly", true);
+    order("admin:fly", false);
+    order("admin:freeze", true);
+    const bool both = safe && frozen;
+    c.Stop("admin");
+    Check(c.Until([&] { return !c.world.IsRunning("admin"); }) && both && !frozen && !safe, "admin: what it does to a player ends with it, also if they leave the server");
 
     // The city: health and clothes.
     Check(run("scarlett-city", read(shop + L"\\scarlett-city", {L"client.lua"})), "city: starts");
@@ -1130,6 +1145,13 @@ static void Core() {
     c.pages.log.clear();
     c.Stop("scarlett-roleplay");
     Check(c.Until([&] { return !c.world.IsRunning("scarlett-roleplay"); }) && marks.empty() && c.pages.Saw("\"bars\":[]"), "roleplay: it takes its bars and its mark with it");
+    order("scarlett:hold", true);
+    const bool tied = frozen;
+    order("scarlett:hold", false);
+    const bool loose = !frozen;
+    order("scarlett:hold", true);
+    c.Stop("scarlett");
+    Check(c.Until([&] { return !c.world.IsRunning("scarlett"); }) && tied && loose && !frozen, "core: whoever is in handcuffs is held, and nobody stays so without it");
     Check(std::none_of(c.link.log.begin(), c.link.log.end(), [](const std::string& l) { return l[0] == '2'; }), "core: no errors");
 }
 
