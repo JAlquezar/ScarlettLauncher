@@ -11,6 +11,8 @@ constexpr uint64_t kTasksMs = 250, kTaskAgainMs = 1500, kTaskHoldsMs = 4000, kTa
 /// Without moving for so long it does not know how to go on. In a vehicle there are traffic lights and queues.
 constexpr uint64_t kFootStillMs = 12000, kWheelsStillMs = 30000;
 constexpr size_t kTaskSteps = 32;
+/// In the marks of a list: it is somebody of the street (TaskStreet in ScriptWorld.StreetPeople.cs of ScarlettServer).
+constexpr int64_t kOfTheStreet = 4;
 constexpr int kTaskTries = 3, kGunTries = 3, kNoTask = 7;
 constexpr double kFoeReach = 40, kFoeLost = 60, kDoorNear = 8, kSlowCar = 2, kFarRun = 10, kFarWalk = 5;
 /// How the game itself drives its traffic.
@@ -268,9 +270,17 @@ inline void World::DoTask(uint32_t id, Tasking& t) {
             return;
         }
         case PedDoes::Leave: if (StepOut(t, ride)) well(); return;
+        case PedDoes::Pull: {
+            const abi::NativeHandle car = game_.EntityOf(s.car);
+            if (!game_.Exists(car)) return;
+            if (!(ride == car)) { FailTask(t, "out"); return; }
+            if (game_.Simulates(s.car)) PullOver(t, car);
+            return;
+        }
         case PedDoes::Stay:
-            // At the wheel it only stops driving.
+            // At the wheel it only stops driving. The traffic goes on by itself if nobody holds it.
             if (!ride.IsValid()) last("stay", detail::kIsStand, "TaskStandStill");
+            else if ((t.marks & detail::kOfTheStreet) != 0) { if (Which("GetPedInVehicleSeat", mp::Writer().Array(2).Int(HandleOf(ride)).Int(-1).Take()) == self) HoldCar(t, ride); }
             else if (t.order != "stay") { t.order = "stay"; Ask(server_side_, "ClearPedTasks", with(self)); }
             return;
         case PedDoes::Look: {
@@ -342,13 +352,14 @@ inline void World::KeepArmed(uint32_t id, const Bytes& said) {
 
 /// It is somebody else's, or it has nothing to do any more.
 inline void World::DropTask(uint32_t id, Tasking& t) {
-    if (!game_.Exists(t.body)) return;
+    if (!game_.Exists(t.body)) { street_.erase(id); return; }
     const int64_t h = HandleOf(t.body);
     // The one that has just sat down, or got out, is still closing the door.
     const PedDoes last = t.steps.empty() ? PedDoes::None : t.steps[size_t(t.done) % t.steps.size()].does;
     if (t.ended != Tasking::Well || (last != PedDoes::Enter && last != PedDoes::Leave)) Ask(server_side_, "ClearPedTasks", mp::Writer().Array(1).Int(h).Take());
     Ask(server_side_, "SetPedKeepTask", mp::Writer().Array(2).Int(h).Bool(false).Take());
     if (game_.Simulates(id)) Ask(server_side_, "SetBlockingOfNonTemporaryEvents", mp::Writer().Array(2).Int(h).Bool(false).Take());
+    DropStreet(id, t);
 }
 
 inline void World::StepTasks() {
@@ -386,7 +397,14 @@ inline void World::StepTasks() {
         }
         if (t.steps.empty()) continue;
         if (series != t.series || done < 0) done = 0;
-        if (fresh || other || t.done != done) t.Begin(done, now_);
+        if ((t.marks & detail::kOfTheStreet) != 0) KeepStreet(id, t);
+        if (fresh || other || t.done != done) {
+            // What it has to do now may need the car that was being held.
+            const PedDoes next = t.steps[size_t(done) % t.steps.size()].does;
+            if (const auto held = street_.find(id); held != street_.end() && next != PedDoes::Pull && next != PedDoes::Stay && game_.Exists(held->second.ride))
+                Ask(server_side_, "StopBringingVehicleToHalt", mp::Writer().Array(1).Int(HandleOf(held->second.ride)).Take());
+            t.Begin(done, now_);
+        }
         if (t.ended == Tasking::Not) DoTask(id, t);
         TellTask(id, t);
     }
@@ -400,6 +418,7 @@ inline void World::StepTasks() {
 inline void World::ClearTasks() {
     for (auto& [id, t] : tasking_) DropTask(id, t);
     tasking_.clear();
+    street_.clear();
     guns_.clear();
     if (!taskedIds_.empty()) { taskedIds_.clear(); game_.Tasked({}); }
     tasksAt_ = 0;

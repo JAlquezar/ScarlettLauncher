@@ -192,6 +192,7 @@ bool PackCellsWith(const Native& n, mp::Reader& a, EntityOf&& entity, ModelOf&& 
         };
         switch (kind) {
             case 'e':
+            case 't':
             case 'E': {
                 uint64_t half[2]{};
                 // Scripts ask about what they do not have yet: nil is nobody, as in FiveM.

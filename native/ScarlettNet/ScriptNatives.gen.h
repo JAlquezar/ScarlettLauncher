@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 // Written by tools/natives/natives.py. Do not edit: change natives.txt and run it again.
-// Table 59bba0f8fd12730f222c5902fd1e44a1e8d2b6d3d39b0edc47fb563b7a490785
+// Table cabb4cfb18dd6781fb480ca31a6bb9f80b4764248408c4f8d196c4daa45d0947
 #pragma once
 
 namespace scarlett::script {
 
-/// 2120 functions, 2106 different in the game. Build 1.0.2.1. From row 398 on nobody has gone over them one by one.
-inline constexpr size_t kFirstOfBulk = 398;
+/// 2127 functions, 2113 different in the game. Build 1.0.2.1. From row 405 on nobody has gone over them one by one.
+inline constexpr size_t kFirstOfBulk = 405;
 inline constexpr Native kNatives[] = {
     {"DoesEntityExist", 0xD1F0E9882BD42914ull, 0x03C07510u, 80, "e", 'b'},
     {"GetEntityCoords", 0x6C660BB25792A0F9ull, 0x03C09D00u, 100, "e b=1", 'v'},
@@ -406,6 +406,13 @@ inline constexpr Native kNatives[] = {
     {"SetScriptRenderTargetOnEntity", 0x8322B5196D98C143ull, 0x03C17F90u, 121, "e i i", 'i'},
     {"DeleteScriptRenderTarget", 0xB349B42239365CDFull, 0x03C06EF0u, 59, "i", '0'},
     {"GetRenderTargetHashOfEntity", 0x0966BC4A9F574FC6ull, 0x03C0C270u, 132, "e i=0", 'h'},
+    {"DoesScenarioPointExist", 0x69186B2E7BEB8A53ull, 0x04461EF0u, 70, "t", 'b'},
+    {"GetScenarioPointCoords", 0xDE9F8FD657BAD22Cull, 0x04461E80u, 90, "t b=1", 'v'},
+    {"GetScenarioPointHeading", 0xB4557A3C46C158E7ull, 0x0445EFB0u, 86, "t b=1", 'd'},
+    {"GetScenarioPointType", 0x5197855056DBAF4Aull, 0x0445F260u, 69, "t", 'h'},
+    {"GetPedUsingScenarioPoint", 0xAC964F1DA459A66Aull, 0x0445E6D0u, 82, "t", 'e'},
+    {"IsPedUsingThisScenario", 0x4994306163ABFBE4ull, 0x0445FD30u, 114, "e t", 'b'},
+    {"TaskUseScenarioPoint", 0xB4957DE3332519CDull, 0x044C8B70u, 168, "e t h=0 i=-1 b=1 b=0 h=0 b=0 f=-1 b=0 b=0", '0'},
     {"ClearAllSeatPreferenceSlots", 0x6DD87725A9C60415ull, 0x04BF2890u, 95, "e", '0', false},
     {"GetPedInTransportSeat", 0xE5C12AEA0013B4F5ull, 0x04BF46E0u, 96, "e w=0", 'e', false},
     {"GetTransportConfigFlag", 0x33E332430C7D36D3ull, 0x04BF4F60u, 83, "e w=0", 'b'},
