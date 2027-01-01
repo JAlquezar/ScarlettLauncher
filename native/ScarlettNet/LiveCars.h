@@ -9,6 +9,7 @@
 #include "LiveBody.h"
 #include "LiveRadio.h"
 
+#include <cstdio>
 #include <map>
 
 namespace scarlett::live {
@@ -90,7 +91,7 @@ public:
             if (!craft_) c.act.flags &= ~kCarGearUp;
             const bool first = c.vehicle != v.vehicle || !c.applied;
             if (first) { c.vehicle = v.vehicle; c.shown = VehicleAct{}; c.shown.flags = 0; c.held = false; c.sinceMs = now; c.wreckMs = 0; c.wrecks = 0; }
-            if (first && v.given && papers_) c.given.Look(base, now, v.vehicle);
+            if (v.given && papers_) KeepPapers(base, now, v, c);
             Apply(base, now, v.vehicle, c, first, std::find(handsOff.begin(), handsOff.end(), v.vehicle) != handsOff.end(), blownNear);
             c.applied = true;
             c.owed = v.mine && papers_ && now - c.sinceMs < kOwedMs && !HasPlate(base, v.vehicle, c.act);
@@ -113,6 +114,8 @@ public:
     /// It has just been made whole: everything has to be given to it again.
     void Again(uint32_t netId) { const auto it = cars_.find(netId); if (it != cars_.end()) it->second.applied = false; }
     size_t Known() const { return cars_.size(); }
+    /// Something worth writing in the log, once. Empty when there is nothing.
+    std::string TakeNote() { return std::exchange(note_, {}); }
     bool WreckForOwner(uint32_t netId) const { const auto it = cars_.find(netId); return it != cars_.end() && it->second.known && (it->second.act.flags & kCarWreck) != 0; }
 
 private:
@@ -128,6 +131,7 @@ private:
         uint64_t gearMs = 0;
         game::Plate plate{};
         game::GivenCar given;
+        int forgotten = 0;
     };
 
     static void Release(uintptr_t base, Car& c) {
@@ -253,7 +257,14 @@ private:
             c.plate = game::ReadPlate(base, v.vehicle);
         }
         std::memcpy(a.plate, c.plate.data(), sizeof(a.plate));
-        if (v.given && (v.driven || first)) c.given.Look(base, now, v.vehicle);
+        if (v.given) KeepPapers(base, now, v, c);
+    }
+
+    void KeepPapers(uintptr_t base, uint64_t now, const CarView& v, Car& c) {
+        if (!c.given.Look(base, now, v.vehicle, v.driven) || ++c.forgotten > 1 || !note_.empty()) return;
+        char text[128];
+        std::snprintf(text, sizeof(text), "vehicle 0x%08X: the game forgot whose it is, %llu ms after it was there. It is kept", v.netId, static_cast<unsigned long long>(c.given.AgeMs(now)));
+        note_ = text;
     }
 
     static bool HasPlate(uintptr_t base, NativeHandle h, const VehicleAct& want) {
@@ -310,6 +321,7 @@ private:
     }
 
     std::map<uint32_t, Car> cars_;
+    std::string note_;
     bool extras_ = true, fuel_ = true, papers_ = true, craft_ = true, radio_ = true;
     int64_t clock_ = 0;
 };

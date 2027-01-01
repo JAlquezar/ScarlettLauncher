@@ -677,6 +677,7 @@ private:
             blasts_.Expect(f.base, f.now, at, what);
             return shown;
         }, lit);
+        if (const std::string note = cars_.TakeNote(); !note.empty()) Log(note);
         entities_.KeepLights(lit, 600);
         if (!Has(kPartRadio)) return;
         std::vector<Radios::One> heard;

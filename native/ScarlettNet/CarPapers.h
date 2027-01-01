@@ -47,6 +47,8 @@ inline std::string TextOf(const Plate& p) {
 
 #ifdef SCARLETT_FAKE_GAME
 
+/// 1 when the game knows that it is of the player, 0 when it does not, and -1 when there is no way to tell.
+inline int IsOfPlayer(uintptr_t base, abi::NativeHandle veh) { const abi::Ent* e = abi::E(base, veh); return e != nullptr && e->vehicle ? (e->owned ? 1 : 0) : -1; }
 inline Plate ReadPlate(uintptr_t base, abi::NativeHandle veh) { const abi::Ent* e = abi::E(base, veh); return e != nullptr && e->vehicle ? e->plate : Plate{}; }
 inline bool WritePlate(uintptr_t base, abi::NativeHandle veh, const Plate& p) {
     abi::Ent* e = abi::E(base, veh);
@@ -81,6 +83,30 @@ struct PlateAsk {
     char text[kPlate + 1]{};
 };
 
+inline Part& Owners() { static Part p; return p; }
+constexpr uintptr_t kVehiclePapers = 0x04FC0920;
+constexpr uint32_t kOfPlayer = 2;  // what SetVehicleHasBeenOwnedByPlayer writes, and what the game looks at before it calls somebody a thief
+inline bool CheckOwners(uintptr_t base) {
+    static constexpr uint8_t papers[] = {0xB8, 0x11, 0x05, 0x00, 0x00, 0x48, 0x8D, 0x15, 0x84, 0xEA, 0xBF, 0x05, 0xC4, 0xE2, 0x78, 0xF7};
+    return CheckMarks(base) && abi::MatchesPrologue(base, kVehiclePapers, papers, sizeof(papers));
+}
+inline int ReadOwner(uintptr_t base, abi::NativeHandle veh) noexcept {
+    void* const gate = reinterpret_cast<void*>(base + abi::kRvaScriptEntityMutex);
+    alignas(16) abi::NativeHandle h = veh;
+    int of = -1;
+    __try {
+        reinterpret_cast<void(__fastcall*)(void*)>(base + abi::kRvaScriptMutexLock)(gate);
+        __try {
+            const uintptr_t v = reinterpret_cast<uintptr_t(__fastcall*)(const abi::NativeHandle*)>(base + kVehicleObject)(&h);
+            if (v != 0) {
+                const uintptr_t papers = reinterpret_cast<uintptr_t(__fastcall*)(uint32_t)>(base + kVehiclePapers)(*reinterpret_cast<const uint32_t*>(v + 0x9C));
+                of = papers != 0 && (*reinterpret_cast<const uint32_t*>(papers + 0xE0) & kOfPlayer) != 0 ? 1 : 0;
+            }
+        } __finally { reinterpret_cast<void(__fastcall*)(void*)>(base + abi::kRvaScriptMutexUnlock)(gate); }
+    } __except (EXCEPTION_EXECUTE_HANDLER) { return -2; }
+    return of;
+}
+
 /// The same steps that the game takes when it gives a vehicle a new plate.
 inline void AnswerPlate(void* at) {
     PlateAsk& q = *static_cast<PlateAsk*>(at);
@@ -110,6 +136,14 @@ inline void AnswerPlate(void* at) {
     reinterpret_cast<void(__fastcall*)(void*)>(q.base + abi::kRvaScriptMutexUnlock)(gate);
 }
 }  // namespace detail
+
+/// 1 when the game knows that it is of the player, 0 when it does not, and -1 when there is no way to tell.
+inline int IsOfPlayer(uintptr_t base, abi::NativeHandle veh) {
+    if (!veh.IsValid() || !detail::Good(detail::Owners(), &detail::CheckOwners, base)) return -1;
+    const int of = detail::ReadOwner(base, veh);
+    if (of < -1) detail::Owners().state.store(-1);
+    return (std::max)(of, -1);
+}
 
 /// What the game shows now. All zeros when it has no plate.
 inline Plate ReadPlate(uintptr_t base, abi::NativeHandle veh) {
@@ -162,24 +196,30 @@ inline void AskForKey(uintptr_t base, abi::NativeHandle veh, bool on) {
     if (!on) SetVehicleNeverUnlocks(base, veh, false);
 }
 
-/// A vehicle that the server gave is of whoever drives it. The game takes it for a stolen one, or asks for its key, when it sees somebody get in.
+/// A vehicle that the server gave is of whoever drives it. The game takes whoever gets into another one for a thief: it calls the police, and its
+/// workshops ask for the papers. It also writes its marks again when it is done making a vehicle, so this one is not given once: it is kept.
 class GivenCar {
 public:
-    static constexpr uint64_t kNewMs = 5000;
+    static constexpr uint64_t kNewMs = 5000, kSettlesMs = 15000, kOftenMs = 250, kSeldomMs = 3000;
 
-    void Look(uintptr_t base, uint64_t now, abi::NativeHandle veh) {
-        if (veh_ != veh) {
-            veh_ = veh;
-            sinceMs_ = now;
-            SetVehicleHasBeenOwnedByPlayer(base, veh, true);
-        }
-        if (IsVehicleStolen(base, veh)) SetVehicleIsStolen(base, veh, false);
+    /// @returns whether the game had forgotten whose it is, or took it for a stolen one
+    bool Look(uintptr_t base, uint64_t now, abi::NativeHandle veh, bool driven) {
+        const bool first = veh_ != veh;
+        if (first) { veh_ = veh; sinceMs_ = now; }
+        else if (!driven && now < nextMs_) return false;
+        nextMs_ = now + (now - sinceMs_ < kSettlesMs ? kOftenMs : kSeldomMs);
+        const int of = IsOfPlayer(base, veh);
+        if (of != 1) SetVehicleHasBeenOwnedByPlayer(base, veh, true);
+        const bool stolen = IsVehicleStolen(base, veh);
+        if (stolen) SetVehicleIsStolen(base, veh, false);
         if (now - sinceMs_ < kNewMs) AskForKey(base, veh, false);
+        return !first && (of == 0 || stolen);
     }
+    uint64_t AgeMs(uint64_t now) const { return now - sinceMs_; }
 
 private:
     abi::NativeHandle veh_{};
-    uint64_t sinceMs_ = 0;
+    uint64_t sinceMs_ = 0, nextMs_ = 0;
 };
 
 }  // namespace scarlett::game

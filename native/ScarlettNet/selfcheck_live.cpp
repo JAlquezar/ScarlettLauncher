@@ -888,6 +888,33 @@ static void VehicleState() {
         o.stolen = true;
         mine_.Sample(ob, now + 1000, {given}, false, none);
         Check(!o.stolen, "papers: also when the game thinks it again later");
+        {
+            // When the game is done making a vehicle it writes all of these marks at once, and with that it forgets whose it is. Nobody is inside yet,
+            // and whoever gets in is then a thief for it: the police comes, and the workshops ask for its papers.
+            CarView waiting{0xE000000Au, H(car), true, false, false, true};
+            CarStates made;
+            const auto pass = [&](CarStates& who, uint64_t from, uint64_t ms) { std::vector<uint32_t> lit_; for (uint64_t t = from; t < from + ms; t += 50) { who.Sample(ob, now + t, {waiting}, false, none); who.Play(ob, now + t, {waiting}, {}, [](const abi::Vec3&, NativeHandle) { return false; }, lit_); } };
+            pass(made, 0, 100);
+            o.owned = false;
+            pass(made, 100, 1500);
+            Check(o.owned, "papers: whose it is lasts when the game finishes making it, before anybody gets in");
+            pass(made, 1600, 15000);
+            o.owned = false; o.stolen = true;
+            pass(made, 16600, 4000);
+            Check(o.owned && !o.stolen, "papers: and if it is forgotten later");
+            const std::string said = made.TakeNote();
+            Check(said.find("E000000A") != std::string::npos && made.TakeNote().empty(), "papers: and the log says it once");
+            // The same in a copy of the car of another, and while it is given what the server knows of it.
+            waiting.mine = false;
+            CarStates copy_;
+            VehicleAct known;
+            known.netId = waiting.netId; known.seq = 1;
+            copy_.Tell(known, now);
+            pass(copy_, 0, 100);
+            o.owned = false;
+            pass(copy_, 100, 1500);
+            Check(o.owned, "papers: also the car of another, that this player may get into");
+        }
         o.stolen = true; o.owned = false;
         given.given = false;
         CarStates street;
