@@ -69,6 +69,8 @@
     "str.home.update_why_timeout": "GitHub takes too long to answer",
     "str.home.update_why_empty": "GitHub did not say which version there is",
     "str.home.update_why_incomplete_fmt": "version {0} has files missing",
+    "str.home.update_unsigned_fmt": "Version {0} does not carry the signature of Scarlett and was not installed.",
+    "str.home.update_bad_signature_fmt": "The signature of version {0} is not from Scarlett or is not for that version, and it was not installed.",
     "str.home.no_releases_yet": "No releases published yet",
     "str.home.offline_check": "Offline while checking updates",
     "str.home.explore_servers": "Browse Servers",

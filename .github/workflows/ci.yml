@@ -61,6 +61,9 @@ jobs:
           powershell -ExecutionPolicy Bypass -File native/ScarlettNet/selfcheck.ps1
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+      - name: Build the tool that signs the releases
+        run: dotnet build tools/signing/signing.csproj -c Release --nologo
+
       - name: Build Release
         run: dotnet build ScarlettLauncher.csproj -c Release --nologo
 
