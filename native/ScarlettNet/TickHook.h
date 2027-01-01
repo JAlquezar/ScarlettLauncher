@@ -3,6 +3,7 @@
 #pragma once
 
 #include "GameAbi.h"
+#include "ScriptTurn.h"
 #include <atomic>
 #include <cstring>
 #include <psapi.h>
@@ -275,8 +276,10 @@ private:
             DWORD excCode = 0;
             uintptr_t excRva = 0;
             calls::Begin();
+            turn::Begin(a1);
             if (!TryRunGuarded(self->gameBase_, a1, self->callback_, excCode, excRva) && excCode != 0) {
                 // What was held stays held for ever, and the game closes itself after half a minute.
+                turn::Restore();
                 calls::GiveBack();
                 self->lastCallRva_.store(calls::Running().rva);
                 self->lastExceptionRva_.store(excRva);

@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 // Written by tools/natives/natives.py. Do not edit: change natives.txt and run it again.
-// Table 958574ba46ee78154b2ec969ccc28a22a67af9501c8f4a584128370a2b99d742
+// Table 66d6659b595703969d89ca9299f6785996e67d46f592bde762db7285d9ef8375
 #pragma once
 
 namespace scarlett::script {
 
-/// 2097 functions, 2084 different in the game. Build 1.0.2.1. From row 372 on nobody has gone over them one by one.
-inline constexpr size_t kFirstOfBulk = 372;
+/// 2099 functions, 2086 different in the game. Build 1.0.2.1. From row 374 on nobody has gone over them one by one.
+inline constexpr size_t kFirstOfBulk = 374;
 inline constexpr Native kNatives[] = {
     {"DoesEntityExist", 0xD1F0E9882BD42914ull, 0x03C07510u, 80, "e", 'b'},
     {"GetEntityCoords", 0x6C660BB25792A0F9ull, 0x03C09D00u, 100, "e b=1", 'v'},
@@ -273,6 +273,8 @@ inline constexpr Native kNatives[] = {
     {"SetBlipCoords", 0x1DC2B631B0098B0Aull, 0x044C28C0u, 83, "i v", 'b'},
     {"SetBlipSprite", 0xF812ADA38B08B2CDull, 0x044C29C0u, 70, "i h b=0", '0'},
     {"SetBlipScale", 0x84D05DA82C78BBE9ull, 0x044BCE30u, 74, "i f", 'b'},
+    {"BlipOverrideColour", 0xB8122E322D15FD34ull, 0x044BC410u, 80, "i b h=0", 'b'},
+    {"SetNewWaypointAtCoord", 0x43D5F41AED047FF0ull, 0x044C3730u, 75, "f f f i=0", '0'},
     {"IsWaypointActive", 0x3954A11BDFD4E440ull, 0x044C0DE0u, 64, "", 'b'},
     {"SetWaypointOff", 0xFDF2CBC60573BE17ull, 0x044C4050u, 49, "", '0'},
     {"CreateCam", 0x15B993B9A8320786ull, 0x03CCFE80u, 75, "h b=0", 'i'},

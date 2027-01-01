@@ -7,6 +7,7 @@
 #include "GameScreen.h"
 #include "GameWallet.h"
 #include "LiveWire.h"
+#include "MapCalls.h"
 #include "NametagOverlay.h"
 #include "NativeInvoker.h"
 #include "PhoneApps.h"
@@ -19,6 +20,7 @@
 #include <atomic>
 #include <functional>
 #include <map>
+#include <optional>
 #include <string_view>
 
 namespace scarlett::script {
@@ -206,6 +208,14 @@ public:
         }
         if (state_[i] == State::Bad) return false;
         if (!Mends(n, cells)) return true;
+        // These two tell every script of the game in the act (ScriptTurn.h).
+        const bool tells = n.hash == 0x43D5F41AED047FF0ull || n.hash == 0xFDF2CBC60573BE17ull;
+        std::optional<turn::Nobody> alone;
+        if (tells && !alone.emplace(turn::Slot(base_))) {
+            if (!toldTurn_) Log(1, "scripts", std::string(n.name) + " is not asked: it is not known how to do it without stopping the game");
+            toldTurn_ = true;
+            return true;
+        }
         since_.store(GetTickCount64(), std::memory_order_relaxed);
         inside_.store(n.name, std::memory_order_release);
         const bool done = backend::detail::InvokeNativeAddressPod(base_ + n.rva, cells.at, cells.count, ret);
@@ -265,6 +275,7 @@ public:
         // Whoever broke in does not have the key either.
         game::AskForKey(base_, h, shut && abi::GetPedInVehicleSeat(base_, h, -1) == ped_);
     }
+    void NameMark(int64_t mark, const std::string& text) override { game::NameMark(base_, static_cast<int32_t>(mark), text); }
     double FuelOf(abi::NativeHandle h) override { return Exists(h) ? game::Fuel(base_, h) : -1.0; }
     void GiveFuel(abi::NativeHandle h, double share) override { if (Exists(h)) game::SetFuel(base_, h, static_cast<float>(share)); }
     void Leave() override { leave_.store(true, std::memory_order_release); }
@@ -309,6 +320,7 @@ private:
     std::atomic<uint64_t> since_{0};
     const char* stuck_ = nullptr;
     std::array<State, std::size(kNatives)> state_{};
+    bool toldTurn_ = false;
     std::mutex mu_;
     std::vector<std::string> lines_;
 };
