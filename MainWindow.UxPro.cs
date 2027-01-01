@@ -16,6 +16,10 @@ public partial class MainWindow
         {
             if (ChkStreamerPrivacyMode is not null)
                 ChkStreamerPrivacyMode.IsChecked = _config.StreamerPrivacyMode;
+            if (ChkProtectHomeNetwork is not null)
+                ChkProtectHomeNetwork.IsChecked = _config.ProtectHomeNetwork;
+            if (ChkChecksBeforePlaying is not null)
+                ChkChecksBeforePlaying.IsChecked = _config.ChecksBeforePlaying;
 
             if (TxtDirectIp is not null && !string.IsNullOrWhiteSpace(_config.CoopRelayAddress) && _config.StreamerPrivacyMode)
                 TxtDirectIp.Text = StreamerPrivacyService.MaskServerAddress(_config.CoopRelayAddress, true);
@@ -44,6 +48,24 @@ public partial class MainWindow
                 ? I18n.T("str.settings.display_borderless")
                 : I18n.T("str.settings.display_windowed"));
         }
+    }
+
+    private void OnChecksBeforePlayingChanged(object sender, RoutedEventArgs e)
+    {
+        if (_suppressUxProEvents) return;
+        _config.ChecksBeforePlaying = ChkChecksBeforePlaying?.IsChecked == true;
+        ConfigStore.Save(_config);
+    }
+
+    private void OnProtectHomeNetworkChanged(object sender, RoutedEventArgs e)
+    {
+        if (_suppressUxProEvents) return;
+        bool next = ChkProtectHomeNetwork?.IsChecked == true;
+        if (_config.ProtectHomeNetwork == next) return;
+        _config.ProtectHomeNetwork = next;
+        ConfigStore.Save(_config);
+        RefreshActiveSessionConfig();
+        SetStatus(I18n.T(next ? "str.ux.home_network_on" : "str.ux.home_network_off"));
     }
 
     private void OnStreamerPrivacyChanged(object sender, RoutedEventArgs e)

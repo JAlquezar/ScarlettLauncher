@@ -87,6 +87,7 @@ struct SessionConfig {
     std::string padCharacter;
     std::string padShop;
     bool allowPause = false;
+    bool homeGuard = true;  // the pages of the server do not see the network of the player
     bool voiceEnabled = true;
     bool voicePushToTalk = true;
     std::string keyVoicePtt = "V";
@@ -663,6 +664,7 @@ bool LoadSessionConfig(const std::wstring& dir, SessionConfig& outCfg) {
     outCfg.padCharacter = ExtractJsonString(raw, "padCharacter");
     outCfg.padShop = ExtractJsonString(raw, "padShop");
     outCfg.allowPause = ExtractJsonBool(raw, "allowPause", false);
+    outCfg.homeGuard = ExtractJsonBool(raw, "homeGuard", true);
     outCfg.voiceEnabled = ExtractJsonBool(raw, "voiceEnabled", true);
     outCfg.voicePushToTalk = ExtractJsonBool(raw, "voicePushToTalk", true);
     outCfg.keyVoicePtt = ExtractJsonString(raw, "keyVoicePtt");
@@ -3603,7 +3605,14 @@ void DrainUdpInbox(SOCKET sock, const std::wstring& modDir, const std::string& r
                 LogLine(modDir, "SNET2 encrypted AEAD session established (Ed25519+X25519+ChaCha20-Poly1305)");
                 g_entitySync.OnNewSession();
                 g_live.OnNewSession();
-                g_pages.NewSession(relayAddress);
+                char address[INET_ADDRSTRLEN]{};
+                inet_ntop(AF_INET, &from.sin_addr, address, sizeof(address));
+                std::string web;
+                {
+                    std::lock_guard<std::mutex> lk(g_udpCfgMutex);
+                    web = g_udpCfg.serverUrl;
+                }
+                g_pages.NewSession(relayAddress, address, PortOfUrl(web));
                 g_scripts.OnNewSession(relayAddress);
             }
             for (auto& em : res.entityMessages) {
@@ -4534,6 +4543,7 @@ DWORD WINAPI WorkerThread(LPVOID) {
                 cfg.voiceRangeMeters,
                 cfg.playerId);
             g_allowPause.store(cfg.allowPause);
+            g_pages.Guard(cfg.homeGuard);
             const bool liveMenus = g_liveMenus.load() && g_worldKeeper.Ready();
             scarlett::input::SetAntiPauseActive(g_gameplayReady.load() && !cfg.allowPause && !liveMenus);
             if (liveMenus != liveMenusLogged) {

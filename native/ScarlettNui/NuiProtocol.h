@@ -38,7 +38,7 @@ inline std::string ResourceOf(const std::string& page) { return page.substr(0, p
 /// Each one is a MessagePack list, in the order that its line says.
 enum class ToPages : uint8_t {
     Size = 1,  // width, height, handle of the shared memory, handle of the event that says "new picture"
-    Open,      // page name, page, layer, [[path, sha, bytes, script]...], JSON that the page finds at its beginning or ""
+    Open,      // page name, page, layer, [[path, sha, bytes, script]...], JSON that the page finds at its beginning or "", [hosts that it declares]
     Close,     // page name
     Say,       // page name, JSON
     Focus,     // resource or "", keyboard, pointer
@@ -48,6 +48,7 @@ enum class ToPages : uint8_t {
     Layer,     // resource, layer
     Shown,     // whether the pages are drawn at all
     Links,     // whether a page may open the browser
+    Network,   // whether the home of the player is closed to the pages, address of the server in numbers or "", port where it answers the web
 };
 
 enum class ToGame : uint8_t {

@@ -116,6 +116,11 @@ public sealed class AppConfig
     public int VoiceVolume { get; set; } = 100;
     public int VoiceRangeMeters { get; set; } = 35;
     public bool StreamerPrivacyMode { get; set; }
+    /// <summary>The pages of a server do not see the network of the player.</summary>
+    public bool ProtectHomeNetwork { get; set; } = true;
+    /// <summary>The launcher asks before it starts the game when something is not as it should be.</summary>
+    public bool ChecksBeforePlaying { get; set; } = true;
+    public bool WebView2OfferRefused { get; set; }
     public bool OnboardingTourCompleted { get; set; }
     public int OnboardingTourVersion { get; set; }
 }

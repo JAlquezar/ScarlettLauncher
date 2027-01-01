@@ -222,6 +222,13 @@ inline std::string ExtractJsonObjectBlock(const std::string& json, const char* k
     return "";
 }
 
+/// The port of an address of the web, also when it is not written. 0 when it is not one.
+inline int PortOfUrl(const std::string& url) {
+    URL_COMPONENTS uc{};
+    uc.dwStructSize = sizeof(uc);
+    return WinHttpCrackUrl(Utf8ToWide(url).c_str(), 0, 0, &uc) ? int(uc.nPort) : 0;
+}
+
 inline bool HttpRequestUrl(
     const wchar_t* method,
     const std::string& fullUrl,
