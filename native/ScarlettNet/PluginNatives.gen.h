@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Written by tools/natives/natives.py. Do not edit: change plugin.txt and run it again.
-// Table 97926171000440743d51c4481341e0af3a7ed073c699dec64a732dafbc2a972a
+// Table 65c97aea2f384a6d2ec9a994dafe3e139f938c487eb1426d93661a1c3b55c2f1
 #pragma once
 
 namespace scarlett::game {
@@ -110,6 +110,16 @@ enum class Fn : uint16_t {
     IsVehicleSearchlightOn,
     SetVehicleSearchlight,
     SetVehicleSirenPattern,
+    GetVehicleTank,
+    SetVehicleTank,
+    GetVehicleDoorLockStatus,
+    SetVehicleDoorsLocked,
+    IsVehicleKeyLocked,
+    SetVehicleNeedsKeys,
+    SetVehicleNeverUnlocks,
+    SetVehicleHasBeenOwnedByPlayer,
+    IsVehicleStolen,
+    SetVehicleIsStolen,
     IsVehicleAlarmActivated,
     SetVehicleAlarm,
     StartVehicleAlarm,
@@ -142,7 +152,7 @@ enum class Fn : uint16_t {
     TaskGoWhileAimingAt,
 };
 
-/// 134 functions. Build 1.0.2.1.
+/// 144 functions. Build 1.0.2.1.
 inline constexpr Row kRows[] = {
     {"IsPedHuman", 0x566D8862467FF9E2ull, 0x04BD0A10u, 80},  // e -> b
     {"IsPedJumping", 0xFF5F4068312543A6ull, 0x04BD0EA0u, 105},  // e -> b
@@ -248,6 +258,16 @@ inline constexpr Row kRows[] = {
     {"IsVehicleSearchlightOn", 0x75184D8663916D1Full, 0x04A8A6C0u, 80},  // e -> b
     {"SetVehicleSearchlight", 0x656F4E4D7BF52DB0ull, 0x04A944E0u, 93},  // e b b b#0 -> 0
     {"SetVehicleSirenPattern", 0x23E82748BCEE97B8ull, 0x04A8F360u, 81},  // e i i#0 i#0 -> 0
+    {"GetVehicleTank", 0x9D3825FF88C2ACF0ull, 0x04A86FC0u, 78},  // e P P -> 0
+    {"SetVehicleTank", 0x27AF2B2CB362AC7Bull, 0x04A90D90u, 75},  // e f -> 0
+    {"GetVehicleDoorLockStatus", 0xB0DB962C379802EBull, 0x04A86480u, 79},  // e -> i
+    {"SetVehicleDoorsLocked", 0xF8A2AA2669087595ull, 0x04A92FE0u, 73},  // e i -> 0
+    {"IsVehicleKeyLocked", 0x4ED3FB8C7EAA94AFull, 0x04A96D60u, 80},  // e -> b
+    {"SetVehicleNeedsKeys", 0xE0EF4FFB6A7C23C7ull, 0x04A93EA0u, 77},  // e b -> 0
+    {"SetVehicleNeverUnlocks", 0xEF7185CF3B34C7C6ull, 0x04A93F00u, 77},  // e b -> 0
+    {"SetVehicleHasBeenOwnedByPlayer", 0x12C6863A44A5C057ull, 0x04A935A0u, 77},  // e b -> 0
+    {"IsVehicleStolen", 0x14E9193CDDCCA2CFull, 0x04A8A8A0u, 80},  // e -> b
+    {"SetVehicleIsStolen", 0x200DA36593CD037Eull, 0x04A93AF0u, 77},  // e b -> 0
     {"IsVehicleAlarmActivated", 0xBADBA0A62170658Bull, 0x04A89C70u, 80},  // e -> b
     {"SetVehicleAlarm", 0xAF1B44ADE11A2AB3ull, 0x04A91BA0u, 77},  // e b -> 0
     {"StartVehicleAlarm", 0x8CE5AE8F25EDCFF7ull, 0x04A95860u, 70},  // e -> 0
@@ -384,6 +404,16 @@ inline void SetVehicleInteriorlight(uintptr_t base, abi::NativeHandle p1, bool p
 inline bool IsVehicleSearchlightOn(uintptr_t base, abi::NativeHandle p1) { Args a; a.E(p1); return Ask(base, Fn::IsVehicleSearchlightOn, a).B(); }
 inline void SetVehicleSearchlight(uintptr_t base, abi::NativeHandle p1, bool p2, bool p3) { Args a; a.E(p1); a.B(p2); a.B(p3); a.B(0); Ask(base, Fn::SetVehicleSearchlight, a); }
 inline void SetVehicleSirenPattern(uintptr_t base, abi::NativeHandle p1, int32_t p2) { Args a; a.E(p1); a.I(p2); a.I(0); a.I(0); Ask(base, Fn::SetVehicleSirenPattern, a); }
+inline void GetVehicleTank(uintptr_t base, abi::NativeHandle p1, const void* p2, const void* p3) { Args a; a.E(p1); a.P(p2); a.P(p3); Ask(base, Fn::GetVehicleTank, a); }
+inline void SetVehicleTank(uintptr_t base, abi::NativeHandle p1, float p2) { Args a; a.E(p1); a.F(p2); Ask(base, Fn::SetVehicleTank, a); }
+inline int32_t GetVehicleDoorLockStatus(uintptr_t base, abi::NativeHandle p1) { Args a; a.E(p1); return Ask(base, Fn::GetVehicleDoorLockStatus, a).I(); }
+inline void SetVehicleDoorsLocked(uintptr_t base, abi::NativeHandle p1, int32_t p2) { Args a; a.E(p1); a.I(p2); Ask(base, Fn::SetVehicleDoorsLocked, a); }
+inline bool IsVehicleKeyLocked(uintptr_t base, abi::NativeHandle p1) { Args a; a.E(p1); return Ask(base, Fn::IsVehicleKeyLocked, a).B(); }
+inline void SetVehicleNeedsKeys(uintptr_t base, abi::NativeHandle p1, bool p2) { Args a; a.E(p1); a.B(p2); Ask(base, Fn::SetVehicleNeedsKeys, a); }
+inline void SetVehicleNeverUnlocks(uintptr_t base, abi::NativeHandle p1, bool p2) { Args a; a.E(p1); a.B(p2); Ask(base, Fn::SetVehicleNeverUnlocks, a); }
+inline void SetVehicleHasBeenOwnedByPlayer(uintptr_t base, abi::NativeHandle p1, bool p2) { Args a; a.E(p1); a.B(p2); Ask(base, Fn::SetVehicleHasBeenOwnedByPlayer, a); }
+inline bool IsVehicleStolen(uintptr_t base, abi::NativeHandle p1) { Args a; a.E(p1); return Ask(base, Fn::IsVehicleStolen, a).B(); }
+inline void SetVehicleIsStolen(uintptr_t base, abi::NativeHandle p1, bool p2) { Args a; a.E(p1); a.B(p2); Ask(base, Fn::SetVehicleIsStolen, a); }
 inline bool IsVehicleAlarmActivated(uintptr_t base, abi::NativeHandle p1) { Args a; a.E(p1); return Ask(base, Fn::IsVehicleAlarmActivated, a).B(); }
 inline void SetVehicleAlarm(uintptr_t base, abi::NativeHandle p1, bool p2) { Args a; a.E(p1); a.B(p2); Ask(base, Fn::SetVehicleAlarm, a); }
 inline void StartVehicleAlarm(uintptr_t base, abi::NativeHandle p1) { Args a; a.E(p1); Ask(base, Fn::StartVehicleAlarm, a); }

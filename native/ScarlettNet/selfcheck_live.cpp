@@ -58,7 +58,9 @@ static void Wire() {
     v.netId = 0xE0000003u; v.seq = 8; v.flags = kCarLeft | kCarWreck; v.doors[0] = 255; v.doors[5] = 128; v.windows = 0x0801; v.dirt = 12; v.tank = 200;
     VehicleAct x;
     x.netId = 0xE0000003u; x.seq = 9; x.flags = kCarCabin | kCarSearchlight | 3u << 12 | 5u << 16;
-    const std::pair<const char*, std::string> made[] = {{"hello", Hex(Encode(h))}, {"player", Hex(Encode(a))}, {"event", Hex(Encode(e))}, {"npc", Hex(Encode(n))}, {"hit", Hex(Encode(k))}, {"car", Hex(Encode(v))}, {"shape", Hex(Encode(Split(0xE0000003u, 9, bent).at(0)))}, {"object", Hex(Encode(o))}, {"door", Hex(Encode(d))}, {"extras", Hex(Encode(x))}};
+    VehicleAct w;
+    w.netId = 0xE0000003u; w.seq = 10; w.flags = 2u << 20; w.fuel = 127; std::memcpy(w.plate, "EN4  76T", 8);
+    const std::pair<const char*, std::string> made[] = {{"hello", Hex(Encode(h))}, {"player", Hex(Encode(a))}, {"event", Hex(Encode(e))}, {"npc", Hex(Encode(n))}, {"hit", Hex(Encode(k))}, {"car", Hex(Encode(v))}, {"shape", Hex(Encode(Split(0xE0000003u, 9, bent).at(0)))}, {"object", Hex(Encode(o))}, {"door", Hex(Encode(d))}, {"extras", Hex(Encode(x))}, {"papers", Hex(Encode(w))}};
     static const char* const kShared[] = {
 #include "live_vectors.inc"
     };
@@ -70,6 +72,12 @@ static void Wire() {
     PlayerAct back;
     WorldEvent eb;
     VehicleAct vb;
+    Bytes papers = Encode(w);
+    bool told = Decode(papers, vb) && vb.fuel == 127 && std::memcmp(vb.plate, "EN4  76T", 8) == 0;
+    papers.back() = '<';
+    told = told && Decode(papers, vb) && vb.fuel == 127 && vb.plate[0] == 0;
+    papers.resize(papers.size() - 9);
+    Check(told && Decode(papers, vb) && vb.fuel == 255 && vb.plate[0] == 0 && vb.tank == 255, "wire: the papers of a vehicle, also of a game that does not know them");
     Check(Decode(Encode(a), back) && back.targetPlayer == "p2" && back.strikes == 255 && back.move == Move::Climb && std::fabs(back.y + 2.25) < 0.001 && back.scenario == 5, "wire: a player comes back equal");
     Check(Decode(Encode(e), eb) && eb.model == e.model && std::fabs(eb.vy + 1.5) < 0.01, "wire: an event comes back equal");
     Check(Decode(Encode(v), vb) && vb.doors[5] == 128 && vb.windows == 0x0801 && vb.tank == 200, "wire: a vehicle comes back equal");
@@ -822,6 +830,46 @@ static void VehicleState() {
     Check(c.rolled == 0 && c.marks.count(game::kMarkCabin) == 0, "not with that part switched off");
     a.Extras(true); b.Extras(true);
     o.rolled = 0; o.marks.erase(game::kMarkCabin); o.siren = c.siren = false;
+    // Its papers.
+    o.plate = {'E', 'N', '4', ' ', ' ', '7', '6', 'T'}; o.fuel = 0.5f; o.lock = 2;
+    c.seats[-1] = other.player;
+    run(3);
+    Check(std::fabs(c.fuel - 0.5f) < 0.01f && c.plate == o.plate && c.plates == 1, "fuel and plate, that is written once");
+    Check(c.lock == 0, "its doors are not shut under somebody");
+    c.seats.clear();
+    run(1);
+    Check(c.lock == 2, "and they are when nobody is inside");
+    c.fuel = 0.3f;
+    o.lock = 1;
+    run(6);
+    Check(std::fabs(c.fuel - 0.5f) < 0.01f && c.lock == 1 && c.plates == 1, "the engine of the copy burns nothing, and the doors open again");
+    a.Fuel(false); b.Fuel(false); a.Papers(false); b.Papers(false);
+    o.fuel = 0.1f; o.plate[0] = 'X'; o.lock = 2;
+    run(3);
+    Check(std::fabs(c.fuel - 0.5f) < 0.01f && c.plate[0] == 'E' && c.lock == 1, "papers: not with those parts switched off");
+    a.Fuel(true); b.Fuel(true); a.Papers(true); b.Papers(true);
+    o.lock = 1;
+    {
+        // The police of the game looks for whoever gets into a car that is not theirs.
+        CarStates mine_;
+        std::vector<VehicleAct> none;
+        CarView given{0xE0000009u, H(car), true, true, false, true};
+        o.stolen = o.keys = true;
+        mine_.Sample(ob, now, {given}, false, none);
+        Check(!o.stolen && o.owned && !o.keys, "papers: one that the server gave is of whoever drives it, and starts");
+        o.stolen = true;
+        mine_.Sample(ob, now + 1000, {given}, false, none);
+        Check(!o.stolen, "papers: also when the game thinks it again later");
+        o.stolen = true; o.owned = false;
+        given.given = false;
+        CarStates street;
+        street.Sample(ob, now, {given}, false, none);
+        Check(o.stolen && !o.owned, "papers: one of the street is still stolen");
+        o.stolen = false;
+    }
+    const auto plate = [](const char* text) { const game::Plate p = game::PlateFrom(text); return game::Written(p) ? std::string(p.data(), 8) : std::string(); };
+    Check(plate("en4 76t") == "EN4  76T" && plate("LS 42") == "LS    42" && plate("A") == "       A" && plate("ABCD1234") == "ABCD1234" && plate(" X9 ") == "      X9" && plate("AB CD EF") == "AB CD EF" &&
+          plate("") == "" && plate("   ") == "" && plate("ABC-123") == "" && plate("ABCDEFGHI") == "", "papers: where the letters of a plate go");
     o.says["IsEntityOnFire"] = 1;
     run(1);
     Check(c.says["IsEntityOnFire"] == 1, "fire");

@@ -119,6 +119,17 @@ SetVehicleInteriorlight   | 0x0A0EB658A09199B2 | e b                   | 0
 IsVehicleSearchlightOn    | 0x75184D8663916D1F | e                     | b
 SetVehicleSearchlight     | 0x656F4E4D7BF52DB0 | e b b b#0             | 0
 SetVehicleSirenPattern    | 0x23E82748BCEE97B8 | e i i#0 i#0           | 0
+# How much its tanks hold and how much there is; and a share of it, from 0 to 1.
+GetVehicleTank            | 0x9D3825FF88C2ACF0 | e P P                 | 0
+SetVehicleTank            | 0x27AF2B2CB362AC7B | e f                   | 0
+GetVehicleDoorLockStatus  | 0xB0DB962C379802EB | e                     | i
+SetVehicleDoorsLocked     | 0xF8A2AA2669087595 | e i                   | 0
+IsVehicleKeyLocked        | 0x4ED3FB8C7EAA94AF | e                     | b
+SetVehicleNeedsKeys       | 0xE0EF4FFB6A7C23C7 | e b                   | 0
+SetVehicleNeverUnlocks    | 0xEF7185CF3B34C7C6 | e b                   | 0
+SetVehicleHasBeenOwnedByPlayer | 0x12C6863A44A5C057 | e b              | 0
+IsVehicleStolen           | 0x14E9193CDDCCA2CF | e                     | b
+SetVehicleIsStolen        | 0x200DA36593CD037E | e b                   | 0
 IsVehicleAlarmActivated   | 0xBADBA0A62170658B | e                     | b
 SetVehicleAlarm           | 0xAF1B44ADE11A2AB3 | e b                   | 0
 StartVehicleAlarm         | 0x8CE5AE8F25EDCFF7 | e                     | 0

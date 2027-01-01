@@ -4,6 +4,7 @@
 
 #include "CarControls.h"
 #include "CarLights.h"
+#include "CarPapers.h"
 #include "LiveBody.h"
 
 #include <map>
@@ -12,14 +13,19 @@ namespace scarlett::live {
 
 /// @param driven by this player: the pose of the vehicle already says how its lights are.
 /// @param tough what its owner says broke it here and not there, so it only gets what cannot break it.
-struct CarView { uint32_t netId = 0; NativeHandle vehicle{}; bool mine = false, driven = false, tough = false; };
+/// @param given the server or a script made it: it is nobody's that was robbed.
+struct CarView { uint32_t netId = 0; NativeHandle vehicle{}; bool mine = false, driven = false, tough = false, given = false; };
 
 class CarStates {
 public:
-    static constexpr uint64_t kLookMs = 300, kDoorsMs = 700;
+    static constexpr uint64_t kLookMs = 300, kDoorsMs = 700, kSlowMs = 5000;
+    static constexpr int kPlateTries = 4;
 
     /// Its windows, the light inside, the searchlight and how the siren turns. Without it they are neither told nor shown.
     void Extras(bool on) { extras_ = on; }
+    void Fuel(bool on) { fuel_ = on; }
+    /// What its plate says, how its doors are locked, and that the ones of the server are nobody's.
+    void Papers(bool on) { papers_ = on; }
 
     void Sample(uintptr_t base, uint64_t now, const std::vector<CarView>& cars, bool night, std::vector<VehicleAct>& out) {
         for (const CarView& v : cars) {
@@ -31,6 +37,7 @@ public:
             c.lookMs = now + kLookMs + v.netId % 50;
             VehicleAct a = Read(base, v.vehicle, night, v.driven, extras_);
             a.netId = v.netId;
+            ReadPapers(base, now, v, c, a);
             // A new owner tells everything: the server only keeps what the current one says.
             const bool first = !c.told || !c.mine || c.vehicle != v.vehicle;
             c.mine = true;
@@ -66,8 +73,11 @@ public:
             c.mine = false;
             if (v.tough) { c.act.flags &= ~kCarFire; c.act.tank = 255; }
             if (!extras_) c.act.flags &= ~kCarExtras;
+            if (!fuel_) c.act.fuel = game::kNoFuel;
+            if (!papers_) { c.act.flags &= ~kCarLock; std::memset(c.act.plate, 0, sizeof(c.act.plate)); }
             const bool first = c.vehicle != v.vehicle || !c.applied;
             if (first) { c.vehicle = v.vehicle; c.shown = VehicleAct{}; c.shown.flags = 0; c.held = false; c.sinceMs = now; c.wreckMs = 0; c.wrecks = 0; }
+            if (first && v.given && papers_) c.given.Look(base, now, v.vehicle);
             Apply(base, now, v.vehicle, c, first, std::find(handsOff.begin(), handsOff.end(), v.vehicle) != handsOff.end(), blownNear);
             c.applied = true;
             if ((c.act.flags & (kCarLights | kCarHighBeam)) != 0) lit.push_back(v.netId);
@@ -89,6 +99,10 @@ private:
         NativeHandle vehicle{};
         uint64_t seenMs = 0, lookMs = 0, doorsMs = 0, sinceMs = 0, lightsMs = 0, wreckMs = 0;
         int wrecks = 0;
+        uint64_t plateMs = 0, slowMs = 0, lockMs = 0;
+        int plates = 0;
+        game::Plate plate{};
+        game::GivenCar given;
     };
 
     static void Release(uintptr_t base, Car& c) {
@@ -159,6 +173,7 @@ private:
             abi::SetVehicleFullbeam(base, h, true);  // the game chooses again about once a second
         }
         ApplyExtras(base, h, want.flags, changed, first);
+        ApplyPapers(base, now, h, c, first);
         if ((changed & kCarSirenAudio) != 0) game::SetSirenMuted(base, h, !on(kCarSirenAudio));
         if ((changed & kCarAlarm) != 0 && !(first && !on(kCarAlarm))) {
             game::SetVehicleAlarm(base, h, on(kCarAlarm));
@@ -182,7 +197,9 @@ private:
             else abi::SmashVehicleWindow(base, h, i);
         }
         const uint8_t doors[kDoors] = {shown.doors[0], shown.doors[1], shown.doors[2], shown.doors[3], shown.doors[4], shown.doors[5]};
+        const uint32_t lock = shown.flags & kCarLock;  // ApplyPapers says when it is done
         shown = want;
+        shown.flags = (want.flags & ~kCarLock) | lock;
         if (handsOff || (!first && now - c.doorsMs < kDoorsMs && std::memcmp(doors, want.doors, sizeof(doors)) == 0)) {
             std::memcpy(shown.doors, doors, sizeof(doors));
             return;
@@ -193,6 +210,45 @@ private:
             if (open && !isOpen) abi::SetVehicleDoorOpen(base, h, i, false, first);
             else if (!open && isOpen) game::SetVehicleDoorShut(base, h, i, first);
         }
+    }
+
+    /// Of the vehicle that is moved here. Its plate hardly ever changes, so it is not read every time.
+    void ReadPapers(uintptr_t base, uint64_t now, const CarView& v, Car& c, VehicleAct& a) {
+        if (fuel_) {
+            const float share = game::Fuel(base, v.vehicle);
+            a.fuel = share < 0 ? game::kNoFuel : static_cast<uint8_t>(share * 254.0f + 0.5f);
+        }
+        if (!papers_) return;
+        const int32_t lock = game::GetVehicleDoorLockStatus(base, v.vehicle);
+        if (lock > game::kDoorsOpen && lock <= 15) a.flags |= static_cast<uint32_t>(lock) << 20;
+        const bool first = !c.mine || c.vehicle != v.vehicle;
+        if (first || now >= c.plateMs) {
+            c.plateMs = now + (first ? 1000 : 2000) + v.netId % 300;
+            c.plate = game::ReadPlate(base, v.vehicle);
+        }
+        std::memcpy(a.plate, c.plate.data(), sizeof(a.plate));
+        if (v.given && (v.driven || first)) c.given.Look(base, now, v.vehicle);
+    }
+
+    static void ApplyPapers(uintptr_t base, uint64_t now, NativeHandle h, Car& c, bool first) {
+        const VehicleAct& want = c.act;
+        VehicleAct& shown = c.shown;
+        if (first) { c.plates = 0; c.slowMs = now + kSlowMs; c.lockMs = 0; }
+        // The engine of a copy burns too, and the game may give it another plate when it paints it again.
+        const bool again = now >= c.slowMs;
+        if (again) c.slowMs = now + kSlowMs;
+        if (want.fuel != game::kNoFuel && (first || want.fuel != shown.fuel || (again && std::fabs(game::Fuel(base, h) * 254.0f - want.fuel) > 5.0f))) game::SetFuel(base, h, want.fuel / 254.0f);
+        game::Plate plate{};
+        std::memcpy(plate.data(), want.plate, sizeof(want.plate));
+        if (game::Written(plate)) {
+            if (std::memcmp(want.plate, shown.plate, sizeof(want.plate)) != 0) c.plates = 0;
+            if ((first || again || c.plates == 0) && c.plates < kPlateTries && game::ReadPlate(base, h) != plate) { ++c.plates; game::WritePlate(base, h, plate); }
+            else if (c.plates == 0) c.plates = 1;
+        }
+        if (((want.flags ^ shown.flags) & kCarLock) == 0 || now < c.lockMs) return;
+        c.lockMs = now + 500;
+        const int32_t lock = static_cast<int32_t>((want.flags & kCarLock) >> 20);
+        if (game::LockDoors(base, h, (std::max)(lock, game::kDoorsOpen))) shown.flags = (shown.flags & ~kCarLock) | (want.flags & kCarLock);
     }
 
     static void ApplyExtras(uintptr_t base, NativeHandle h, uint32_t want, uint32_t changed, bool first) {
@@ -212,7 +268,7 @@ private:
     }
 
     std::map<uint32_t, Car> cars_;
-    bool extras_ = true;
+    bool extras_ = true, fuel_ = true, papers_ = true;
 };
 
 /// Vehicles that have just been destroyed. The explosion of a copy that its owner still has in one piece is not told to anybody.

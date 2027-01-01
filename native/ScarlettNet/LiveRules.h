@@ -252,9 +252,10 @@ private:
 };
 
 
-/// What is worth telling of a vehicle. The dirt and the doors move all the time, so small changes wait.
+/// What is worth telling of a vehicle. The dirt, the doors and the fuel move all the time, so small changes wait.
 inline bool Differs(const VehicleAct& a, const VehicleAct& b) {
     if (a.flags != b.flags || a.windows != b.windows || std::abs(a.dirt - b.dirt) > 25 || std::abs(a.tank - b.tank) > 25) return true;
+    if (std::abs(a.fuel - b.fuel) > 3 || std::memcmp(a.plate, b.plate, sizeof(a.plate)) != 0) return true;
     for (int i = 0; i < kDoors; ++i) if (std::abs(a.doors[i] - b.doors[i]) > 25) return true;
     return false;
 }

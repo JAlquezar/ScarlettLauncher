@@ -193,6 +193,7 @@ public:
     }
 
     /// Parts of the full synchronization that change how vehicles are treated. Zero while it is off.
+    bool HasPart(uint32_t part) const { return Has(part); }
     void SetLiveParts(uint32_t parts) { liveParts_.store(parts, std::memory_order_relaxed); }
 
     /// These copies have just been repaired: all their damage is given to them again.

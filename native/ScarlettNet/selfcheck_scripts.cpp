@@ -235,6 +235,14 @@ struct FakeLink : GameLink {
     void Leave() override { ++left; }
     int heldWeather = -1;
     void HoldWeather(bool held) override { heldWeather = held ? 1 : 0; }
+    std::string plate = "EN4  76T";
+    int lock = -1;                 // the last thing that was asked of the doors
+    double fuel = 0.25;
+    std::string PlateOf(NativeHandle h) override { return h == car ? plate : std::string(); }
+    void GivePlate(NativeHandle h, const std::string& text) override { if (h == car) plate = text; }
+    void LockCar(NativeHandle h, bool shut) override { if (h == car) lock = shut ? 1 : 0; }
+    double FuelOf(NativeHandle h) override { return h == car ? fuel : -1.0; }
+    void GiveFuel(NativeHandle h, double share) override { if (h == car) fuel = share; }
     NativeHandle LocalPed() override { return me; }
     NativeHandle PedOf(const std::string& id) override { return id == "far" ? NativeHandle{} : other; }
     uint32_t NetIdOf(NativeHandle h) override { return h == car ? 77u : 0u; }
@@ -2615,7 +2623,7 @@ static void Compat() {
     Check(c.Said("car\ttrue\tfalse\tnot allowed") && c.Said("refused\t0") && c.Said("the game refused it") && c.Said("name\ttrue\ttrue") && o[1].model == 0xBAD000000000ull && c.Said("armed\ttrue\ttrue"), "compat: what is refused says why");
     c.link.play = [](const std::string& n, const Cells&, uint64_t* ret) { if (n != "DoesEntityExist") return false; ret[0] = 1; return true; };
     Check(c.Run("plates", "CreateThread(function() local car = GetGamePool('CVehicle')[1] print('plate', GetVehicleNumberPlateText(car), SetVehicleNumberPlateText(car, 'abc 1234567'), GetVehicleNumberPlateText(car), SetVehicleNumberPlateText(car, 'a-b')) end)") &&
-          c.Until([&] { return c.Said("plate\tnil\ttrue\tABC 1234\tfalse"); }) && c.Sent(MessageKind::ClientBagSet, "entity:77"), "compat: the plate is a state that everybody knows");
+          c.Until([&] { return c.Said("plate\tEN4  76T\ttrue\tABC 1234\tfalse"); }) && c.Sent(MessageKind::ClientBagSet, "entity:77"), "compat: the plate is a state that everybody knows");
     c.link.play = nullptr;
     c.Stop("maker");
     c.Step(2);
@@ -2696,6 +2704,38 @@ static const Shape* TextNamed(const std::vector<Shape>& all, const std::string& 
 }
 
 /// The names of the weather, and what the resources of FiveM do with them.
+/// The plate, the lock with keys and the fuel of a vehicle, whoever it is that moves it.
+static void Cars() {
+    Client c(L"cars");
+    c.Join();
+    c.link.play = [](const std::string& n, const Cells&, uint64_t* ret) { if (n != "DoesEntityExist") return false; ret[0] = 1; return true; };
+    const auto lock = [&](bool closed, std::vector<int64_t> keys) {
+        mp::Writer w;
+        w.Map(2).Text("closed").Bool(closed).Text("keys").Array(keys.size());
+        for (const int64_t k : keys) w.Int(k);
+        c.Bag("entity:77", "scarlett:lock", w.Take());
+        for (int i = 0; i < 40; ++i) c.Step();
+    };
+    c.Bag("entity:77", "scarlett:plate", mp::Writer().Text("LS 42").Take());
+    for (int i = 0; i < 40; ++i) c.Step();
+    Check(c.link.plate == "LS 42" && c.link.lock == -1, "cars: the plate that the server gave is written on the vehicle");
+    lock(true, {900, 901});
+    Check(c.link.lock == 1, "cars: shut for whoever does not have its key");
+    lock(true, {900, 3});
+    Check(c.link.lock == 0, "cars: and open for who has it");
+    lock(true, {});
+    Check(c.link.lock == 1, "cars: shut for everybody");
+    c.Bag("entity:77", "scarlett:lock", mp::Writer().Nil().Take());
+    for (int i = 0; i < 40; ++i) c.Step();
+    Check(c.link.lock == 0, "cars: open again when the lock goes away");
+    c.link.lock = -1;
+    c.Bag("entity:77", "scarlett:lock", mp::Writer().Text("closed").Take());
+    for (int i = 0; i < 40; ++i) c.Step();
+    Check(c.link.lock != 1, "cars: a lock that makes no sense shuts nothing");
+    Check(c.Run("fuel", "CreateThread(function() local car = NetworkGetEntityFromNetworkId(77) print('fuel', GetVehicleFuelLevel(car), SetVehicleFuelLevel(car, 80.0), GetVehicleFuelLevel(car), GetVehicleFuelLevel(0)) end)") &&
+          c.Until([&] { return c.Said("fuel\t25.0\tnil\t80.0\t0.0"); }), "cars: its fuel is read and given, from 0 to 100");
+}
+
 static void Weather() {
     // As the game keeps them: "rain" stands for "am_rain", and the one of GTA V is nowhere. What it reads back after rain was seen in the game.
     const weather::Short shorts[] = {{weather::HashOf("sunny"), weather::HashOf("am_sunny")}, {weather::HashOf("rain"), weather::HashOf("am_rain")}};
@@ -3084,7 +3124,7 @@ static void FiveM() {
         Check(c.Run("names", R"LUA(
             print('him', SetPlayerModel(PlayerId(), GetHashKey('mp_m_freemode_01')), GetPlayerModelChangeState())
             print('her', SetPlayerModel(PlayerId(), `mp_f_freemode_01`), GetPlayerModelChangeState())
-            print('idle', TaskPlayAnim(PlayerPedId(), 'a', 'b'), GetVehicleFuelLevel(1), GetPedPropIndex(1, 0), HasScaleformMovieLoaded(RequestScaleformMovie('x')), GetDisplayNameFromVehicleModel(1), #GetAllVehicleModels(), DoorSystemFindExistingDoor(1, 2, 3, 4))
+            print('idle', TaskPlayAnim(PlayerPedId(), 'a', 'b'), GetVehicleOilLevel(1), GetPedPropIndex(1, 0), HasScaleformMovieLoaded(RequestScaleformMovie('x')), GetDisplayNameFromVehicleModel(1), #GetAllVehicleModels(), DoorSystemFindExistingDoor(1, 2, 3, 4))
             TaskPlayAnim(1) TaskPlayAnim(2)
             print('none', NobodyHasThis, rawget(_G, 'NobodyHasThis'))
             print('anim', HasAnimDictLoaded('amb@x'), HasAnimSetLoaded('move'))
@@ -3289,7 +3329,7 @@ int main(int count, char** given) {
     const std::set<std::string> only(given + (count > 0 ? 1 : 0), given + count);
     struct Part { const char* name; void (*check)(); bool engine; };
     const Part parts[] = {{"packages", Packages, true}, {"talk", Talk, true}, {"limits", Limits, true}, {"natives", Natives, true}, {"dialects", Dialects, true}, {"hud", Hud, true}, {"base", Base, true}, {"core", Core, true}, {"money", MoneyAndList, true}, {"demo", Demo, true},
-        {"bazaar", Bazaar, true}, {"applications", Applications, true}, {"lab", Lab, true}, {"gamephone", GamePhone, true}, {"chatpage", ChatPage, true}, {"chat", ChatOfTheServer, true}, {"pages", Pages, true}, {"keys", Keys, true}, {"javascript", JavaScript, true}, {"templates", Templates, true}, {"compat", Compat, true}, {"fivem", FiveM, true}, {"weather", Weather, true}, {"lists", Lists, true},
+        {"bazaar", Bazaar, true}, {"applications", Applications, true}, {"lab", Lab, true}, {"gamephone", GamePhone, true}, {"chatpage", ChatPage, true}, {"chat", ChatOfTheServer, true}, {"pages", Pages, true}, {"keys", Keys, true}, {"javascript", JavaScript, true}, {"templates", Templates, true}, {"compat", Compat, true}, {"fivem", FiveM, true}, {"weather", Weather, true}, {"cars", Cars, true}, {"lists", Lists, true},
         {"models", ModelNames, false}, {"making", Making, false}, {"painting", Painting, false}, {"discord", DiscordCheck, false}};
     for (const std::string& name : only) Check(std::any_of(std::begin(parts), std::end(parts), [&](const Part& p) { return name == p.name; }), "there is a part called " + name);
     wchar_t exe[MAX_PATH]{}, temp[MAX_PATH]{};

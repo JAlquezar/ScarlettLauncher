@@ -31,14 +31,14 @@ inline constexpr Idle kIdle[] = {
     {"", "the colours and the parts of the vehicles have no function that is verified", "SetVehicleMod ToggleVehicleMod SetVehicleColours SetVehicleExtraColours SetVehicleCustomPrimaryColour SetVehicleCustomSecondaryColour "
         "ClearVehicleCustomPrimaryColour ClearVehicleCustomSecondaryColour SetVehicleDashboardColour SetVehicleInteriorColour SetVehicleInteriorColor SetVehicleNeonLightEnabled SetVehicleNeonLightsColour "
         "SetVehicleNumberPlateTextIndex SetVehicleRoofLivery SetVehicleTyreSmokeColor SetVehicleWheelHealth SetVehicleWheelSize SetVehicleWheelWidth SetVehicleWheelType SetVehicleWindowTint SetVehicleXenonLightsColor "
-        "SetVehicleXenonLightsCustomColor SetVehicleFuelLevel SetVehicleOilLevel SetVehicleAutoRepairDisabled SetDefaultVehicleNumberPlateTextPattern"},
+        "SetVehicleXenonLightsCustomColor SetVehicleOilLevel SetVehicleAutoRepairDisabled SetDefaultVehicleNumberPlateTextPattern"},
     {"0", "the colours and the parts of the vehicles have no function that is verified", "GetNumVehicleMods GetVehicleModKit GetVehicleDashboardColour GetVehicleInteriorColour GetVehicleWheelType GetVehicleNumberPlateTextIndex GetVehicleXenonLightsColor"},
     {"m", "the colours and the parts of the vehicles have no function that is verified", "GetVehicleMod GetVehicleLivery GetVehicleRoofLivery GetVehicleWindowTint"},
     {"00", "the colours and the parts of the vehicles have no function that is verified", "GetVehicleColours GetVehicleExtraColours"},
     {"000", "the colours and the parts of the vehicles have no function that is verified", "GetVehicleCustomPrimaryColour GetVehicleCustomSecondaryColour GetVehicleNeonLightsColour GetVehicleTyreSmokeColor"},
     {"f000", "the colours and the parts of the vehicles have no function that is verified", "GetVehicleXenonLightsCustomColor"},
     {"f", "the colours and the parts of the vehicles have no function that is verified", "GetIsVehiclePrimaryColourCustom GetIsVehicleSecondaryColourCustom GetVehicleModVariation IsToggleModOn IsVehicleNeonLightEnabled DoesExtraExist"},
-    {"h", "how much fuel or oil a vehicle has is not known: it always says that it is full", "GetVehicleFuelLevel GetVehicleOilLevel"},
+    {"h", "how much oil a vehicle has is not known: it always says that it is full", "GetVehicleOilLevel"},
     {"k", "the colours and the parts of the vehicles have no function that is verified", "GetVehicleWheelHealth"},
     {"z", "that measure of a vehicle has no function that is verified", "GetVehicleWheelSize GetVehicleWheelWidth GetVehicleSteeringAngle GetVehicleCurrentRpm"},
     {"0", "that measure of a vehicle has no function that is verified", "GetVehicleCurrentGear GetVehicleClassFromName"},

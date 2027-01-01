@@ -373,7 +373,7 @@ private:
     std::vector<CarView> Vehicles(const Frame& f) const {
         std::vector<CarView> out;
         for (const auto& k : known_)
-            if (k.kind == ent::Kind::Vehicle && k.handle.IsValid() && abi::DoesEntityExist(f.base, k.handle)) out.push_back(CarView{k.netId, k.handle, k.mine, k.mine && k.handle == f.vehicle, k.tough});
+            if (k.kind == ent::Kind::Vehicle && k.handle.IsValid() && abi::DoesEntityExist(f.base, k.handle)) out.push_back(CarView{k.netId, k.handle, k.mine, k.mine && k.handle == f.vehicle, k.tough, k.origin == ent::Origin::Script});
         return out;
     }
 
@@ -597,7 +597,9 @@ private:
 
     void Cars(const Frame& f, const std::vector<CarView>& cars) {
         std::vector<VehicleAct> acts;
-        cars_.Extras((off_ & kPartCabin) == 0);
+        cars_.Extras(Has(kPartCabin));
+        cars_.Fuel(Has(kPartFuel));
+        cars_.Papers(Has(kPartPapers));
         cars_.Sample(f.base, f.now, cars, f.night, acts);
         for (const VehicleAct& a : acts) { Send(Tag::VehicleAct, a, true); ++stats_.cars; }
         // While this player gets in or out, the doors belong to this game.

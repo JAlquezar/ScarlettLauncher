@@ -80,6 +80,10 @@ struct Ent {
     bool hand = false, noPedals = false;          // the second one: it does not listen to them
     uint8_t ride = 0;                             // which kind of vehicle
     int rolled = 0, pattern = 0;                  // windows that are down, and how its siren turns
+    float fuel = 1;                               // of 50 litres. Below zero it has no tank
+    std::array<char, 8> plate{};
+    int plates = 0, lock = 0;                     // times that somebody gave it another plate, and how its doors are shut
+    bool keys = false, owned = false, stolen = false;
     float deck = -1;                              // a floor over the ground: it holds whoever is above it
     uintptr_t skeleton = 0;                       // only the ones of selfcheck_body.cpp
 };
@@ -226,6 +230,14 @@ public:
         if (n == "IsEntityTouchingEntity") { const Ent* o = Get(c[2]); ret[0] = o != nullptr && std::hypot(std::hypot(o->x - e->x, o->y - e->y), o->z - e->z) < 4.3f ? 1 : 0; return; }
         if (n == "GetVehicleDoorAngle") { ret[0] = Bits(e->door[c[2] % 6]); return; }
         if (n == "GetPetrolTankHealth") { ret[0] = Bits(e->tank); return; }
+        if (n == "GetVehicleTank") {
+            const float most = e->fuel < 0 ? 0.0f : 50.0f, now_ = (std::max)(0.0f, e->fuel) * 50.0f;
+            std::memcpy(reinterpret_cast<void*>(c[2]), &most, 4); std::memcpy(reinterpret_cast<void*>(c[3]), &now_, 4);
+            return;
+        }
+        if (n == "GetVehicleDoorLockStatus") { ret[0] = static_cast<uint64_t>(e->lock); return; }
+        if (n == "IsVehicleKeyLocked") { ret[0] = e->keys ? 1 : 0; return; }
+        if (n == "IsVehicleStolen") { ret[0] = e->stolen ? 1 : 0; return; }
         if (n == "IsPedPerformingMelee") { ret[0] = !outOfReach && e->nextBlow != 0 && static_cast<uint32_t>(c[3]) == e->nextBlow && now >= e->blowFrom && now < e->blowFrom + 0.5 ? 1 : 0; return; }
         if (n.compare(0, 2, "Is") == 0 || n.compare(0, 3, "Get") == 0) return;
 
@@ -257,6 +269,11 @@ public:
         else if (n == "StartVehicleAlarm") e->says["IsVehicleAlarmActivated"] = 1;
         else if (n == "SetVehicleDirt") e->says["GetVehicleDirt"] = c[2];
         else if (n == "SetPetrolTankHealth") e->tank = (std::min)(1.0f, Num(c[2]));
+        else if (n == "SetVehicleTank") e->fuel = e->fuel < 0 ? e->fuel : Num(c[2]);
+        else if (n == "SetVehicleDoorsLocked") e->lock = static_cast<int>(c[2]);
+        else if (n == "SetVehicleNeedsKeys") e->keys = c[2] != 0;
+        else if (n == "SetVehicleHasBeenOwnedByPlayer") e->owned = c[2] != 0;
+        else if (n == "SetVehicleIsStolen") e->stolen = c[2] != 0;
         else if (n == "LowerRoof") e->says["GetRoofState"] = 2;
         else if (n == "RaiseRoof") e->says["GetRoofState"] = 0;
         else if (n == "StartEntityFire") e->says["IsEntityOnFire"] = 1;

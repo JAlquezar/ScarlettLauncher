@@ -5,6 +5,8 @@
 
 #include "EntityWire.h"
 
+#include <cstring>
+
 namespace scarlett::live {
 
 using ent::Bytes;
@@ -16,7 +18,7 @@ constexpr uint8_t kVersion = 3;
 
 /// Parts that the server can switch off one by one.
 constexpr uint32_t kPartDents = 1, kPartBlows = 2, kPartObjects = 4, kPartRiding = 8, kPartMarks = 16, kPartRooms = 32, kPartCrashes = 64, kPartGlass = 128, kPartRunning = 256, kPartPosture = 512, kPartFaces = 1024, kPartBoarding = 2048,
-                   kPartContact = 4096, kPartCabin = 8192;
+                   kPartContact = 4096, kPartCabin = 8192, kPartFuel = 16384, kPartPapers = 32768;
 
 /// Offer of the server, and the answer of the client. Without the answer nothing else is sent.
 struct Hello { uint8_t version = kVersion; bool on = false; uint32_t generation = 0, off = 0; };
@@ -88,6 +90,7 @@ constexpr uint32_t kCarLeft = 1, kCarRight = 2, kCarLights = 4, kCarHighBeam = 8
                    kCarCabin = 1024, kCarSearchlight = 2048,
                    kCarPattern = 7u << 12,    // how the lights of its siren turn, 0 to 5
                    kCarRolled = 15u << 16,    // one bit for each window that is down
+                   kCarLock = 15u << 20,      // the number that the game has for how its doors are shut
                    kCarExtras = kCarCabin | kCarSearchlight | kCarPattern | kCarRolled;
 constexpr int kDoors = 6, kWindows = 12;
 
@@ -96,6 +99,8 @@ struct VehicleAct {
     uint8_t doors[kDoors]{};           // how open, 0 to 255
     uint16_t windows = 0;              // one bit for each one that is gone
     uint8_t dirt = 0, tank = 255;
+    uint8_t fuel = 255;                // from 0 to 254, and 255 when it has none. Behind the rest, as what follows: who does not know it does not read it
+    char plate[8]{};                   // as the game shows it, or all zeros
 };
 
 /// An object of the map that somebody pushed. Its model and its first place say which one it is.
@@ -156,6 +161,8 @@ inline Bytes Encode(const VehicleAct& m) {
     w.U32(m.netId); w.U32(m.seq); w.U32(m.flags);
     for (uint8_t d : m.doors) w.U8(d);
     w.U16(m.windows); w.U8(m.dirt); w.U8(m.tank);
+    w.U8(m.fuel);
+    for (const char c : m.plate) w.U8(static_cast<uint8_t>(c));
     return std::move(w.b);
 }
 inline Bytes Encode(const ObjectMove& m) {
@@ -229,7 +236,18 @@ inline bool Decode(const Bytes& b, VehicleAct& m) {
     m.netId = r.U32(); m.seq = r.U32(); m.flags = r.U32();
     for (uint8_t& d : m.doors) d = r.U8();
     m.windows = r.U16(); m.dirt = r.U8(); m.tank = r.U8();
-    return r.Ok();
+    m.fuel = 255;
+    std::memset(m.plate, 0, sizeof(m.plate));
+    if (!r.Ok()) return false;
+    if (r.Left() < 1 + sizeof(m.plate)) return true;
+    m.fuel = r.U8();
+    bool good = true;
+    for (char& c : m.plate) {
+        c = static_cast<char>(r.U8());
+        good = good && (c == ' ' || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9'));
+    }
+    if (!good) std::memset(m.plate, 0, sizeof(m.plate));
+    return true;
 }
 inline bool Decode(const Bytes& b, ObjectMove& m) {
     detail::Reader r(b.data(), b.size());
