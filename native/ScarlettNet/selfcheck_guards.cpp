@@ -14,7 +14,9 @@
 #include "StoryScripts.h"
 #include "StreetLights.h"
 
+#include <algorithm>
 #include <cstdio>
+#include <deque>
 #include <set>
 #include <string>
 #include <thread>
@@ -45,6 +47,21 @@ struct Image {
     }
 };
 
+/// How to walk back through a piece of code, as every function of the game says it. Without this, what fails inside is caught or not according
+/// to what was left in the stack.
+static void Framed(const uint8_t* begin, const uint8_t* end, const uint8_t* info) {
+    static std::deque<RUNTIME_FUNCTION> all;  // Windows goes on reading them
+    const uint8_t* base = (std::min)(begin, info);
+    RUNTIME_FUNCTION f{};
+    f.BeginAddress = static_cast<DWORD>(begin - base);
+    f.EndAddress = static_cast<DWORD>(end - base);
+    f.UnwindData = static_cast<DWORD>(info - base);
+    all.push_back(f);
+    RtlAddFunctionTable(&all.back(), 1, reinterpret_cast<DWORD64>(base));
+}
+constexpr uint32_t kFrames = 0x1000;  // where the image keeps them, 16 bytes for each
+enum Frame : uint32_t { kPushesR14, kPushesRbx, kRecordFrame, kTouchesFrame, kTouchesNoMoreFrame };
+
 struct Part { uint8_t bytes[0x1200]{}; };
 using PartFn = uint64_t(__fastcall*)(const void*, void*, void*, void*, void*, void*, const void*);
 
@@ -61,6 +78,8 @@ static bool g_breaks = false;
 static void Job(void*) {
     if (g_breaks) RaiseException(0xE0000001, 0, 0, nullptr);
     if (g_inside.fetch_add(1) != 0) ++g_met;
+    static thread_local unsigned calls = 0;
+    if (++calls % 512 == 0) SwitchToThread();  // they also meet in a computer with one core
     for (int i = 0; i < 50; ++i) g_sum = g_sum + 1;
     g_inside.fetch_sub(1);
 }
@@ -78,6 +97,20 @@ static void Fill(Image& m) {
     m.Address(guards::kTouches + 13, reinterpret_cast<const void*>(&Job));
     m.Write(guards::kTouchesNoMore, {0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x20, 0x48, 0xB8, 0, 0, 0, 0, 0, 0, 0, 0, 0xFF, 0xD0, 0x48, 0x83, 0xC4, 0x20, 0x5B, 0x5F, 0x5E, 0xC3});
     m.Address(guards::kTouchesNoMore + 9, reinterpret_cast<const void*>(&Job));
+    // Version, bytes of the beginning, how many codes, no frame register. Then, from the last one to the first: where it ends, and what it does.
+    m.Write(kFrames, {1, 2, 1, 0, 2, 0xE0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 0, 1, 0x30, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+                      1, 6, 3, 0, 6, 0x42, 2, 0x70, 1, 0x60, 0, 0, 0, 0, 0, 0, 1, 11, 5, 0, 11, 0x42, 7, 0x60, 6, 0xC0, 4, 0xE0, 2, 0xF0, 0, 0,
+                      1, 7, 4, 0, 7, 0x32, 3, 0x30, 2, 0x70, 1, 0x60, 0, 0, 0, 0});
+    const auto framed = [&](uint32_t begin, uint32_t bytes, Frame f) { Framed(m.base + begin, m.base + begin + bytes, m.base + kFrames + f * 16); };
+    framed(0x024F4FD5 - 4, 14, kPushesRbx);
+    framed(0x024F5431 - 5, 19, kPushesR14);
+    framed(0x024F552F, 16, kPushesR14);
+    framed(0x024F5752 - 5, 22, kPushesR14);
+    framed(0x024F57A7, 15, kPushesR14);
+    framed(0x024F58EE, 16, kPushesRbx);
+    framed(guards::kRecord_, 23, kRecordFrame);
+    framed(guards::kTouches, 35, kTouchesFrame);
+    framed(guards::kTouchesNoMore, 27, kTouchesNoMoreFrame);
 }
 
 static std::wstring Folder() {
@@ -530,6 +563,8 @@ static void EatenThings() {
 }
 
 int main() {
+    std::setvbuf(stdout, nullptr, _IONBF, 0);  // what was said stays said if it closes
+    SetPriorityClass(GetCurrentProcess(), ABOVE_NORMAL_PRIORITY_CLASS);  // a turn is waited for 100 ms: other programs do not take them away
     Lights();
     Stars();
     Starts();
@@ -580,6 +615,11 @@ int main() {
     while (asked < then + 100000) Sleep(1);
     stop = true;
     for (auto& t : busy) t.join();
+    // Switched off, the third one does in its own page what the game did, so what fails there is caught too.
+    int32_t away = 0;
+    std::memcpy(&away, m.base + 0x024F4FD5 + 1, 4);
+    const uint8_t* page = m.base + 0x024F4FD5 + 5 + away;
+    Framed(page, page + 128, m.base + kFrames + kPushesRbx * 16);
     guards::State& s = guards::Now();
     Check(s.there[guards::kPart] && s.there[guards::kRecord] && s.there[guards::kTurns], "all of them are put");
     Trial file;
