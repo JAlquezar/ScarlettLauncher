@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Written by tools/natives/natives.py. Do not edit: change plugin.txt and run it again.
-// Table dbedba7a9c58d51db529377ab7d7d627eedf773d389ea43d057ca984372f5509
+// Table 94c8826c63a5b4eb57a4949e063b39e032b8fd13ad8d15a2342d06603949267d
 #pragma once
 
 namespace scarlett::game {
@@ -148,6 +148,17 @@ enum class Fn : uint16_t {
     GetInteriorAtCoords,
     IsValidInterior,
     IsInteriorReady,
+    IsPlayerBeingArrested,
+    ResetPlayerArrestState,
+    ScriptThreadIteratorReset,
+    ScriptThreadIteratorGetNextThreadId,
+    GetHashOfThread,
+    RequestThreadExit,
+    SetWorldSystemEnabled,
+    IsWorldSystemEnabled,
+    RequestDoorFlags,
+    SetCurrWeatherState,
+    SetDoorOpenRatio,
     SetBlipLabel,
     AddBlipModifier,
     SetBlipColour,
@@ -164,7 +175,7 @@ enum class Fn : uint16_t {
     TaskGoWhileAimingAt,
 };
 
-/// 156 functions. Build 1.0.2.1.
+/// 167 functions. Build 1.0.2.1.
 inline constexpr Row kRows[] = {
     {"IsPedHuman", 0x566D8862467FF9E2ull, 0x04BD0A10u, 80},  // e -> b
     {"IsPedJumping", 0xFF5F4068312543A6ull, 0x04BD0EA0u, 105},  // e -> b
@@ -308,6 +319,17 @@ inline constexpr Row kRows[] = {
     {"GetInteriorAtCoords", 0xA3B96F8F322C9361ull, 0x03E85D40u, 79},  // v -> i
     {"IsValidInterior", 0xA6086093FE83E4CEull, 0x03E8C660u, 69},  // i -> b
     {"IsInteriorReady", 0x2BA240376BEA9F2Dull, 0x03E8BDF0u, 69},  // i -> b
+    {"IsPlayerBeingArrested", 0x9C3A7C8B37E7C516ull, 0x03E8BB00u, 115},  // e b#0 -> b
+    {"ResetPlayerArrestState", 0x3CE0E8AFED6E86CEull, 0x03E8F900u, 95},  // e -> 0
+    {"ScriptThreadIteratorReset", 0x232797B2C6C7D147ull, 0x04461FA0u, 49},  //  -> 0
+    {"ScriptThreadIteratorGetNextThreadId", 0x817C8283C31C04E9ull, 0x04461F50u, 63},  //  -> i
+    {"GetHashOfThread", 0xCA4D7C2F8DB34762ull, 0x0445E410u, 68},  // i -> h
+    {"RequestThreadExit", 0xA8529B93821B9BCEull, 0x04461290u, 59},  // i -> 0
+    {"SetWorldSystemEnabled", 0x6DA2FD9E44C7B556ull, 0x03CD75A0u, 66},  // h b -> 0
+    {"IsWorldSystemEnabled", 0x47B44F3D493AC37Eull, 0x03CD20F0u, 69},  // h -> b
+    {"RequestDoorFlags", 0x395269F19E3F424Eull, 0x03CD5FF0u, 84},  // m b h h h -> 0
+    {"SetCurrWeatherState", 0x5E2192A205C1C357ull, 0x03E92010u, 75},  // h h f b -> 0
+    {"SetDoorOpenRatio", 0x63A4C87D28A78ABDull, 0x03CD6F80u, 77},  // m f b b -> 0
     {"SetBlipLabel", 0x6D506409F43F5177ull, 0x044BC6E0u, 164},  // i P -> 0
     {"AddBlipModifier", 0x40E921D099D2C9B5ull, 0x044BC2F0u, 72},  // i h -> b
     {"SetBlipColour", 0xB8122E322D15FD34ull, 0x044BC410u, 80},  // i b h -> b
@@ -466,6 +488,17 @@ inline void DeleteObject(uintptr_t base, const void* p1) { Args a; a.P(p1); Ask(
 inline int32_t GetInteriorAtCoords(uintptr_t base, const abi::Vec3& p1) { Args a; a.V(p1); return Ask(base, Fn::GetInteriorAtCoords, a).I(); }
 inline bool IsValidInterior(uintptr_t base, int32_t p1) { Args a; a.I(p1); return Ask(base, Fn::IsValidInterior, a).B(); }
 inline bool IsInteriorReady(uintptr_t base, int32_t p1) { Args a; a.I(p1); return Ask(base, Fn::IsInteriorReady, a).B(); }
+inline bool IsPlayerBeingArrested(uintptr_t base, abi::NativeHandle p1) { Args a; a.E(p1); a.B(0); return Ask(base, Fn::IsPlayerBeingArrested, a).B(); }
+inline void ResetPlayerArrestState(uintptr_t base, abi::NativeHandle p1) { Args a; a.E(p1); Ask(base, Fn::ResetPlayerArrestState, a); }
+inline void ScriptThreadIteratorReset(uintptr_t base) { Args a;  Ask(base, Fn::ScriptThreadIteratorReset, a); }
+inline int32_t ScriptThreadIteratorGetNextThreadId(uintptr_t base) { Args a;  return Ask(base, Fn::ScriptThreadIteratorGetNextThreadId, a).I(); }
+inline uint32_t GetHashOfThread(uintptr_t base, int32_t p1) { Args a; a.I(p1); return Ask(base, Fn::GetHashOfThread, a).H(); }
+inline void RequestThreadExit(uintptr_t base, int32_t p1) { Args a; a.I(p1); Ask(base, Fn::RequestThreadExit, a); }
+inline void SetWorldSystemEnabled(uintptr_t base, uint32_t p1, bool p2) { Args a; a.H(p1); a.B(p2); Ask(base, Fn::SetWorldSystemEnabled, a); }
+inline bool IsWorldSystemEnabled(uintptr_t base, uint32_t p1) { Args a; a.H(p1); return Ask(base, Fn::IsWorldSystemEnabled, a).B(); }
+inline void RequestDoorFlags(uintptr_t base, uint64_t p1, bool p2, uint32_t p3, uint32_t p4, uint32_t p5) { Args a; a.M(p1); a.B(p2); a.H(p3); a.H(p4); a.H(p5); Ask(base, Fn::RequestDoorFlags, a); }
+inline void SetCurrWeatherState(uintptr_t base, uint32_t p1, uint32_t p2, float p3, bool p4) { Args a; a.H(p1); a.H(p2); a.F(p3); a.B(p4); Ask(base, Fn::SetCurrWeatherState, a); }
+inline void SetDoorOpenRatio(uintptr_t base, uint64_t p1, float p2, bool p3, bool p4) { Args a; a.M(p1); a.F(p2); a.B(p3); a.B(p4); Ask(base, Fn::SetDoorOpenRatio, a); }
 inline void SetBlipLabel(uintptr_t base, int32_t p1, const void* p2) { Args a; a.I(p1); a.P(p2); Ask(base, Fn::SetBlipLabel, a); }
 inline bool AddBlipModifier(uintptr_t base, int32_t p1, uint32_t p2) { Args a; a.I(p1); a.H(p2); return Ask(base, Fn::AddBlipModifier, a).B(); }
 inline bool SetBlipColour(uintptr_t base, int32_t p1, bool p2, uint32_t p3) { Args a; a.I(p1); a.B(p2); a.H(p3); return Ask(base, Fn::SetBlipColour, a).B(); }

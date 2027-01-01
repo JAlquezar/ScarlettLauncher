@@ -423,6 +423,11 @@ static void TestLocalUse() {
     s.meters = 10;
     s.busy = true;
     Check(DecideLocal(true, s, 150, 120) == LocalUse::Leave, "traffic: a car with a player is never touched");
+    s.empty = true;
+    Check(DecideLocal(true, s, 150, 120) == LocalUse::Leave, "traffic: not even where there has to be none");
+    s.busy = false;
+    s.ownCell = true;
+    Check(DecideLocal(true, s, 150, 120) == LocalUse::Remove && DecideLocal(false, s, 150, 120) == LocalUse::Remove, "traffic: what there was in an empty dimension goes away, also alone");
 
     Registry r;
     Give(r, Msg::Rules, Hexed("0201a0000403020102f9fff2ff03002c01"), 1);

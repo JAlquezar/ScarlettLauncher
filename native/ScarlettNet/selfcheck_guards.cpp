@@ -6,9 +6,18 @@
 #endif
 #include <windows.h>
 
+#include "BuildingDoors.h"
+#include "WeatherBlend.h"
 #include "GameGuards.h"
+#include "GameShops.h"
+#include "Police.h"
+#include "StoryScripts.h"
+#include "StreetLights.h"
 
+#include <algorithm>
 #include <cstdio>
+#include <deque>
+#include <set>
 #include <string>
 #include <thread>
 #include <vector>
@@ -23,20 +32,35 @@ static void Check(bool ok, const char* what) {
 
 /// As long as the image of the game up to the last place, with memory only where it is needed.
 struct Image {
-    uint8_t* base = static_cast<uint8_t*>(VirtualAlloc(nullptr, 0x5000000, MEM_RESERVE, PAGE_READWRITE));
+    uint8_t* base = static_cast<uint8_t*>(VirtualAlloc(nullptr, 0xB000000, MEM_RESERVE, PAGE_READWRITE));
     void Write(uint32_t at, std::initializer_list<uint8_t> code) {
         VirtualAlloc(base + (at & ~0xFFFu), 0x2000, MEM_COMMIT, PAGE_READWRITE);
         std::memcpy(base + at, code.begin(), code.size());
     }
     void Address(uint32_t at, const void* to) { std::memcpy(base + at, &to, 8); }
     void Seal() {
-        for (uint32_t at = 0; at < 0x5000000; at += 0x1000) {
+        for (uint32_t at = 0; at < 0x6000000; at += 0x1000) {
             MEMORY_BASIC_INFORMATION m{};
             DWORD old = 0;
             if (VirtualQuery(base + at, &m, sizeof(m)) != 0 && m.State == MEM_COMMIT) VirtualProtect(base + at, 0x1000, PAGE_EXECUTE_READ, &old);
         }
     }
 };
+
+/// How to walk back through a piece of code, as every function of the game says it. Without this, what fails inside is caught or not according
+/// to what was left in the stack.
+static void Framed(const uint8_t* begin, const uint8_t* end, const uint8_t* info) {
+    static std::deque<RUNTIME_FUNCTION> all;  // Windows goes on reading them
+    const uint8_t* base = (std::min)(begin, info);
+    RUNTIME_FUNCTION f{};
+    f.BeginAddress = static_cast<DWORD>(begin - base);
+    f.EndAddress = static_cast<DWORD>(end - base);
+    f.UnwindData = static_cast<DWORD>(info - base);
+    all.push_back(f);
+    RtlAddFunctionTable(&all.back(), 1, reinterpret_cast<DWORD64>(base));
+}
+constexpr uint32_t kFrames = 0x1000;  // where the image keeps them, 16 bytes for each
+enum Frame : uint32_t { kPushesR14, kPushesRbx, kRecordFrame, kTouchesFrame, kTouchesNoMoreFrame };
 
 struct Part { uint8_t bytes[0x1200]{}; };
 using PartFn = uint64_t(__fastcall*)(const void*, void*, void*, void*, void*, void*, const void*);
@@ -54,6 +78,8 @@ static bool g_breaks = false;
 static void Job(void*) {
     if (g_breaks) RaiseException(0xE0000001, 0, 0, nullptr);
     if (g_inside.fetch_add(1) != 0) ++g_met;
+    static thread_local unsigned calls = 0;
+    if (++calls % 512 == 0) SwitchToThread();  // they also meet in a computer with one core
     for (int i = 0; i < 50; ++i) g_sum = g_sum + 1;
     g_inside.fetch_sub(1);
 }
@@ -71,6 +97,20 @@ static void Fill(Image& m) {
     m.Address(guards::kTouches + 13, reinterpret_cast<const void*>(&Job));
     m.Write(guards::kTouchesNoMore, {0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x20, 0x48, 0xB8, 0, 0, 0, 0, 0, 0, 0, 0, 0xFF, 0xD0, 0x48, 0x83, 0xC4, 0x20, 0x5B, 0x5F, 0x5E, 0xC3});
     m.Address(guards::kTouchesNoMore + 9, reinterpret_cast<const void*>(&Job));
+    // Version, bytes of the beginning, how many codes, no frame register. Then, from the last one to the first: where it ends, and what it does.
+    m.Write(kFrames, {1, 2, 1, 0, 2, 0xE0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 0, 1, 0x30, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+                      1, 6, 3, 0, 6, 0x42, 2, 0x70, 1, 0x60, 0, 0, 0, 0, 0, 0, 1, 11, 5, 0, 11, 0x42, 7, 0x60, 6, 0xC0, 4, 0xE0, 2, 0xF0, 0, 0,
+                      1, 7, 4, 0, 7, 0x32, 3, 0x30, 2, 0x70, 1, 0x60, 0, 0, 0, 0});
+    const auto framed = [&](uint32_t begin, uint32_t bytes, Frame f) { Framed(m.base + begin, m.base + begin + bytes, m.base + kFrames + f * 16); };
+    framed(0x024F4FD5 - 4, 14, kPushesRbx);
+    framed(0x024F5431 - 5, 19, kPushesR14);
+    framed(0x024F552F, 16, kPushesR14);
+    framed(0x024F5752 - 5, 22, kPushesR14);
+    framed(0x024F57A7, 15, kPushesR14);
+    framed(0x024F58EE, 16, kPushesRbx);
+    framed(guards::kRecord_, 23, kRecordFrame);
+    framed(guards::kTouches, 35, kTouchesFrame);
+    framed(guards::kTouchesNoMore, 27, kTouchesNoMoreFrame);
 }
 
 static std::wstring Folder() {
@@ -91,7 +131,451 @@ static int Together(const Image& m) {
 }
 static bool Falls(uint8_t* at) { __try { reinterpret_cast<void(__fastcall*)(void*)>(at)(nullptr); return false; } __except (EXCEPTION_EXECUTE_HANDLER) { return true; } }
 
+/// Where a junction is in its cycle, in a game whose own clock says this.
+static Image Junction(uint32_t ownMs) {
+    Image m;
+    const auto b = [&](int i) { return static_cast<uint8_t>(ownMs >> i * 8); };
+    m.Write(lights::kPhase, {0x56, 0x57, 0x48, 0x83, 0xEC, 0x28, 0x89, 0xD6, 0x89, 0xCF, 0xB8, b(0), b(1), b(2), b(3), 0x01, 0xF0, 0x31, 0xD2, 0xF7, 0xF7, 0x89, 0xD0, 0x48, 0x83, 0xC4, 0x28, 0x5F, 0x5E, 0xC3});
+    m.Seal();
+    return m;
+}
+static void Lights() {
+    using Fn = uint32_t(__fastcall*)(uint32_t, uint32_t);
+    constexpr uint32_t kCycle = 46500;
+    const Image one = Junction(1000), two = Junction(912345);
+    const auto at = [](const Image& m) { return reinterpret_cast<Fn>(m.base + lights::kPhase); };
+    Check(at(one)(kCycle, 500) == 1500 && at(two)(kCycle, 0) == 912345 % kCycle, "lights: two games that began at another time are at another point");
+    Check(lights::StreetLights::Open(Folder(), "9.9.9", reinterpret_cast<uintptr_t>(one.base), 1000).find("clock of the server") != std::string::npos, "lights: it is put");
+    Check(at(one)(kCycle, 500) == 1500, "lights: without a server it goes by its own clock");
+    constexpr int64_t kServer = 1800000012345;
+    lights::Shared() = kServer;
+    Check(at(one)(kCycle, 500) == kServer % kCycle && at(one)(30500, 0) == kServer % 30500, "lights: with one, every junction is where the clock of the server says, whatever its game moved it");
+    lights::Shared() = kServer + 3500;
+    Check(at(one)(kCycle, 0) == (kServer + 3500) % kCycle, "lights: and it goes on");
+    lights::Shared() = 0;
+    Check(at(one)(kCycle, 500) == 1500, "lights: switched off, its own again");
+    Tried::OnExit();
+}
+
+/// The stars that the game gives, the ones that the resources leave, and the arrest.
+static void Stars() {
+    police::Police p;
+    police::Police::Do d = p.Step(0, false, 6, 1000);
+    Check(d.most == 6 && !d.clear && !d.release && d.raise == 0, "police: it begins with what the game has");
+    Check(p.Step(0, false, 6, 1016).most == -1 && p.Step(0, false, 6, 3100).most == 6, "police: and it is said again now and then, because the game also changes it");
+    d = p.Step(4, false, 2, 4000);
+    Check(d.most == 2 && d.clear && d.raise == 0, "police: with more than there may be, first they go");
+    Check(p.Step(0, false, 2, 4016).raise == 0 && p.Step(0, false, 2, 4300).raise == 2 && p.Step(2, false, 2, 4316).raise == 0, "police: and a moment later, once, the ones that stay");
+    d = p.Step(3, false, 0, 5000);
+    Check(d.clear && p.Step(0, false, 0, 5400).raise == 0, "police: where there is none nothing comes back");
+
+    p.Ask(5);
+    Check(p.Step(0, false, 6, 6000).raise == 5, "police: stars that are asked for are given");
+    p.Ask(1);
+    d = p.Step(5, false, 6, 7000);
+    Check(d.clear && d.raise == 0 && p.Step(0, false, 6, 7300).raise == 1, "police: and also fewer, that the game does not know how to do");
+    p.Ask(6);
+    Check(p.Step(1, false, 3, 7400).raise == 3, "police: never more than there may be");
+
+    Check(p.TakeArrest() == 0, "police: nobody was arrested yet");
+    p.Step(3, false, 6, 8000);
+    d = p.Step(0, true, 6, 8016);  // the game takes the stars away in the same frame
+    Check(d.release && d.clear && p.TakeArrest() == 3 && p.TakeArrest() == 0, "police: an arrest is undone and told once, with the stars that there were");
+    Check(!p.Step(0, true, 6, 8032).release && p.Step(0, true, 6, 10100).release && p.TakeArrest() == 0, "police: if the game insists it is undone again, and it is not another one");
+    p.Step(0, false, 6, 10200);
+    Check(p.Step(0, true, 6, 60000).release && p.TakeArrest() == 0, "police: without stars there is no arrest to tell");
+}
+
+/// The game begins a script: as its function does, with the name in the first value and the number of the script in the answer.
+static void Starts() {
+    Image m;
+    m.Write(story::kStart, {0x56, 0x48, 0x83, 0xEC, 0x30, 0x83, 0x79, 0x10, 0x00, 0x48, 0x8B, 0x41, 0x08, 0x48, 0xC7, 0x00, 41, 0, 0, 0, 0x48, 0x83, 0xC4, 0x30, 0x5E, 0xC3});
+    m.Seal();
+    const auto begin = [&](uint32_t script, int32_t count = 3) {
+        uint64_t values[3]{script, 0, 0}, answer = 7;
+        uintptr_t call[3]{reinterpret_cast<uintptr_t>(values), reinterpret_cast<uintptr_t>(&answer), static_cast<uint32_t>(count)};
+        reinterpret_cast<void(__fastcall*)(uintptr_t*)>(m.base + story::kStart)(call);
+        return answer;
+    };
+    Check(story::StoryScripts::Open(Folder(), "9.9.9", reinterpret_cast<uintptr_t>(m.base), 1000).find("ask before") != std::string::npos, "story: it is put");
+    Check(begin(story::kShopScript) == 41 && begin(0x1234) == 41, "story: with nothing said every script begins");
+    story::TheGate().CloseShops(true);
+    Check(begin(story::kShopScript) == 0 && begin(story::kCounters[2]) == 0 && begin(0x1234) == 41, "story: with the shops closed they do not begin, and the rest do");
+    Check(story::TheGate().Refused() == 2 && story::TheGate().LastRefused() == story::kCounters[2] && story::TheGate().Goes(story::kShopScript) && !story::TheGate().Goes(0x1234), "story: it is known which one was refused, and the one that runs goes");
+    Check(begin(story::kShopScript, -1) == 41, "story: when the game only asks which function it is, it is not touched");
+    story::TheGate().CloseShops(false);
+    Check(begin(story::kShopScript) == 41 && !story::TheGate().Goes(story::kShopScript), "story: open again");
+    Tried::OnExit();
+}
+
+/// Two doors and a lamp post in the memory of the game, in the square of 32 m that is -46, -20.
+static void DoorsInMemory() {
+    using namespace doors;
+    Image m;
+    const auto put = [&](uintptr_t at, auto value) { VirtualAlloc(m.base + (at & ~uintptr_t(0xFFF)), 0x2000, MEM_COMMIT, PAGE_READWRITE); std::memcpy(m.base + at, &value, sizeof(value)); };
+    m.Write(abi::kRvaScriptMutexLock, {0xC3});
+    m.Write(abi::kRvaScriptMutexUnlock, {0xC3});
+    m.Seal();
+    const auto base = reinterpret_cast<uintptr_t>(m.base);
+    static uint8_t things[4][0x110], groups[2][0x110], records[2][0x110], posts[1][0x110];
+    static uint32_t used[4], postUsed[1];
+    static uint8_t parts[0x38], objects[0x38];
+    const auto set = [](uint8_t* at, auto value) { std::memcpy(at, &value, sizeof(value)); };
+    const auto place = [&](uint8_t* thing, float x, float y, float z) { set(thing + 0x70, x); set(thing + 0x74, y); set(thing + 0x78, z); set(thing + 0x7C, int16_t(-46)); set(thing + 0x7E, int16_t(-20)); };
+    const auto pool = [&](uint8_t* p, void* items, uint32_t slots, uint32_t* marks) { set(p, items); set(p + 8, 0x110u); set(p + 0x0C, slots); set(p + 0x28, marks); set(p + 0x30, kNone); };
+    std::memset(groups, 0x80, sizeof(groups));
+    const auto door = [&](int n, int group, int slot, uint64_t id, uint32_t part, uint32_t flags, uint16_t ratio) {
+        uint8_t* r = records[n];
+        set(r, base + kKind); set(r + 0x10, id); set(r + 0x2C, part); set(r + 0x34, flags); set(r + 0xEA, ratio);
+        groups[group][slot] = uint8_t(id & 0x7F);
+        set(groups[group] + 16 + slot * 16, id);
+        set(groups[group] + 24 + slot * 16, r);
+    };
+    pool(parts, things, 4, used);
+    door(0, 0, 3, 0xC1D696D9C00AFCACull, 0x40000u | 1, 0x01000001, 0);
+    door(1, 1, 15, 0x2E8CBCD62682752Bull, 0x20000u | 2, 0, 0xB800);
+    used[1] = 0x40000u | kNone;
+    used[2] = 0x20000u | kNone;
+    place(things[1], -15, 1, 4);
+    place(things[2], -11, 1, 4);
+    put(kList, 2u); put(kList + 8, &groups[0][0]); put(kParts, &parts[0]);
+    Door found[8];
+    uint32_t all = 0;
+    Check(ReadDoors(base, 0, 512, -1480, -639, 4, 30, found, 8, &all) == 2 && all == 2 && found[0].id == 0xC1D696D9C00AFCACull && found[0].x == -1487 && found[0].y == -639 && found[0].Locked() && !found[0].Open() &&
+          found[1].ratio == -0.5f && found[1].x == -1483 && !found[1].Locked() && found[1].Open(), "doors: two of them, with where they are, the lock and how open");
+    Check(ReadDoors(base, 0, 512, -1490, -639, 4, 5, found, 8, &all) == 1 && ReadDoors(base, 1, 512, -1480, -639, 4, 30, found, 8, &all) == 1, "doors: only the near ones, and the list by parts");
+    used[1] = 0x60000u | kNone;
+    used[2] = 0x20000u;
+    Check(ReadDoors(base, 0, 512, -1480, -639, 4, 30, found, 8, &all) == 0, "doors: one whose place was given to another, or that is not loaded, is none");
+    put(kList + 8, uintptr_t(0x10001));
+    Check(ReadDoors(base, 0, 512, -1480, -639, 4, 30, found, 8, &all) == -1, "doors: a list that cannot be read does not stop the game");
+
+    pool(objects, posts, 1, postUsed);
+    postUsed[0] = kNone;
+    posts[0][0x30] = 4;
+    set(posts[0] + 0xB0, 2u);
+    place(posts[0], 3, 5, 7);
+    put(game::detail::kObjectPool, &objects[0]);
+    game::ObjectSeen seen[4];
+    Check(game::detail::ReadObjects(base, -1470, -636, 7, 5, true, seen, 4, false) == 1 && seen[0].x == -1469 && seen[0].y == -635 && seen[0].z == 7 && seen[0].broken, "objects: a broken one is found where it is, and not inside its square");
+    Check(FromHalf(0) == 0 && FromHalf(0x3C00) == 1 && FromHalf(0xBC00) == -1 && FromHalf(0x3800) == 0.5f && std::fabs(FromHalf(0x2E66) - 0.1f) < 1e-3f && FromHalf(0x7E00) == 0, "doors: how open, as the game keeps it");
+}
+
+/// What the resources and the other players want of the doors. The invented game does what it is asked at once.
+/// The sky goes from one weather to the next at the pace of the server.
+static void Weathers() {
+    using weather::Blend;
+    Blend b;
+    uint64_t now = 100000;
+    std::optional<Blend::Put> last;
+    int puts = 0;
+    float most = 0;  // the biggest step
+    const auto run = [&](int ms) {
+        for (int i = 0; i < ms; i += 20, now += 20)
+            if (const auto p = b.Step(now)) {
+                if (last && !std::strcmp(last->to, p->to) && !std::strcmp(last->from, p->from)) most = (std::max)(most, std::fabs(p->at - last->at));
+                last = p;
+                ++puts;
+            }
+    };
+    const auto is = [&](const char* from, const char* to, float at) { return last && !std::strcmp(last->from, from) && !std::strcmp(last->to, to) && std::fabs(last->at - at) < 0.03f; };
+    run(1000);
+    Check(puts == 0, "weather: without a server there is nothing to put");
+    b.Take("clear", "rain", now - 20000, 40000);
+    run(20);
+    Check(is("clear", "rain", 0.5f), "weather: whoever comes in halfway begins halfway");
+    run(10000);
+    Check(is("clear", "rain", 0.75f) && most < 0.02f, "weather: and goes on at the pace of the server");
+    run(11000);
+    const int whole = puts;
+    run(5000);
+    Check(last->at == 1.0f && puts == whole && !b.Changing(), "weather: at the end it is the whole of it, and it is put once");
+    b.Take(nullptr, "rain", 0, 0);
+    run(1000);
+    Check(puts == whole + 1 && last->at == 1.0f, "weather: each time that the server says it, it is put again, in case somebody changed it");
+    b.Take("rain", "clouds", now, 10000);
+    run(3000);
+    most = 0;
+    b.Take("clouds", "fog", now, 10000);
+    run(400);
+    Check(is("rain", "clouds", 0.4f), "weather: another one is asked for before the end: first this one ends");
+    run(3000);
+    Check(last && !std::strcmp(last->from, "clouds") && !std::strcmp(last->to, "fog") && last->at < 0.3f, "weather: and then the new one begins");
+    run(4000);
+    Check(is("clouds", "fog", 0.74f) && most < 0.06f, "weather: which catches up without a jump");
+    b.Take("fog", "clouds", now, 10000);
+    run(200);
+    Check(is("fog", "clouds", 0.26f), "weather: back to the one of before, from where it was");
+    b.Take(nullptr, "sunny", 0, 0);
+    run(20);
+    Check(last && !std::strcmp(last->to, "sunny") && last->at == 1.0f, "weather: one that takes no time is there at once");
+}
+
+static void DoorsWanted() {
+    using namespace doors;
+    struct Play final : Game {
+        std::vector<Door> all;
+        std::map<uint64_t, uint32_t> own;
+        int flags = 0, turns = 0;
+        bool stuck = false;  // somebody stands in the way
+        Door& Of(uint64_t id) { return *std::find_if(all.begin(), all.end(), [&](const Door& d) { return d.id == id; }); }
+        void Flags(uint64_t id, uint32_t select, uint32_t value, uint32_t release) override {
+            ++flags;
+            Door& d = Of(id);
+            d.flags = (d.flags & ~(select | release)) | (value & select) | (own[id] & release);
+        }
+        void Turn(uint64_t id, float ratio) override { ++turns; if (Door& d = Of(id); !stuck && (d.flags & kStuck) == 0) d.ratio = ratio; }
+    } g;
+    const auto door = [&](uint64_t id, float x, uint32_t flags, float ratio) { Door d; d.id = id; d.x = x; d.flags = g.own[id] = flags; d.ratio = ratio; g.all.push_back(d); };
+    door(1, 1, 0x01000000, 0.8f);
+    door(2, 2, 0x01001FC3, 0);
+    door(3, 40, 0x01000000, 0);
+    Keeper k;
+    uint64_t now = 1000;
+    std::vector<Move> news;
+    const auto run = [&](int steps) { for (int i = 0; i < steps; ++i, now += 250) k.Step(g, g.all, 0, 0, 0, now, news); };
+    run(4);
+    Check(g.flags == 0 && g.turns == 0 && news.empty() && k.Idle(), "doors: with nothing said they are as the game has them");
+
+    k.Want({{0, 0, 0, 10, true}});
+    run(12);
+    const int asked = g.flags + g.turns;
+    Check(g.Of(1).Locked() && g.Of(1).ratio == 0 && (g.Of(1).flags & kStuck) != 0 && (g.Of(2).flags & kBreaks) == 0 && !g.Of(3).Locked() && k.Held() == 2, "doors: the ones of a building are shut first and then locked, without a way to break in");
+    run(20);
+    Check(g.flags + g.turns == asked && news.empty(), "doors: once it is so nothing more is asked, and it is nobody's doing");
+    g.Of(1).flags = g.own[1];
+    run(5);
+    Check(g.Of(1).Locked(), "doors: if the game takes the lock off it is put again");
+    k.Want({{0, 0, 0, 10, true}, {1, 0, 0, 0.5f, false}});
+    run(5);
+    Check(!g.Of(1).Locked() && (g.Of(1).flags & kStuck) == 0 && g.Of(2).Locked() && news.empty(), "doors: the last one that speaks of a door is the one that counts");
+    k.Want({});
+    run(1);
+    Check(g.Of(1).flags == g.own[1] && g.Of(2).flags == g.own[2] && k.Idle(), "doors: with nothing said they go back to what they were");
+
+    // Somebody else opens the third one, which is locked in this game.
+    g.Of(3).flags = g.own[3] = 0x01000001;
+    k.Share({{3, 7, 0.9f, true}}, 5);
+    run(10);
+    Check(g.Of(3).ratio == 0.9f && !g.Of(3).Locked() && g.turns > 0 && news.empty(), "doors: one that somebody else forced is open here");
+    k.Share({}, 5);
+    run(12);
+    Check(g.Of(3).ratio == 0 && g.Of(3).flags == g.own[3] && k.Idle(), "doors: and when nobody has it open it is shut and locked as it was");
+
+    // And this player the first one.
+    news.clear();
+    g.Of(1).ratio = 0.7f;
+    run(1);
+    Check(news.size() == 1 && news[0].door.id == 1 && news[0].door.ratio == 0.7f && !news[0].forced, "doors: one that this player opens is told");
+    k.Share({{1, 5, 0.7f, false}}, 5);
+    run(13);
+    Check(news.size() == 2 && g.Of(1).ratio == 0.7f, "doors: again every three seconds, and its own one is not moved");
+    g.Of(1).ratio = 0;
+    run(2);
+    Check(news.size() == 3 && !news[2].door.Open(), "doors: and when it shuts");
+    news.clear();
+    k.Share({{1, 7, 0.7f, false}}, 5);
+    run(3);
+    g.Of(1).ratio = 0;
+    run(30);
+    Check(news.empty() && g.turns < 40, "doors: one that another has open is not shut by this player, and it is not asked for for ever");
+    k.Share({}, 5);
+    run(12);
+    news.clear();
+    g.Of(2).flags = g.own[2] & ~kLock;
+    g.Of(2).ratio = -0.6f;
+    run(1);
+    Check(news.size() == 1 && news[0].forced && news[0].door.id == 2, "doors: one that was locked and is not was forced");
+    k.Want({{0, 0, 0, 10, true}, {2, 0, 0, 0.5f, false}});
+    g.Of(2).ratio = 0;
+    run(12);
+    news.clear();
+    g.Of(2).ratio = 0.5f;
+    run(1);
+    Check(news.size() == 1 && !news[0].forced && g.Of(1).Locked(), "doors: the one that this player has the key of is told when it opens");
+    k.Share({{1, 7, 1.0f, false}}, 5);
+    run(12);
+    Check(g.Of(1).ratio == 1 && !g.Of(1).Locked(), "doors: a locked one that somebody with the key has open is open here");
+    k.Share({}, 5);
+    run(16);
+    Check(g.Of(1).ratio == 0 && g.Of(1).Locked() && (g.Of(1).flags & kStuck) != 0, "doors: and then it is shut and locked again");
+    g.Of(2).ratio = -0.6f;
+    k.Want({{0, 0, 0, 10, true}});
+    g.stuck = true;
+    run(40);
+    Check(g.Of(2).ratio == -0.6f && !g.Of(2).Locked(), "doors: with somebody in the way it waits");
+    k.Forget();
+    run(1);
+    Check(k.Held() == 0, "doors: what was said in a server does not go to the next one");
+}
+
+/// A server without missions: when they stop beginning, and what has to go on.
+static void Missions() {
+    using namespace story;
+    constexpr uint32_t kMission = 0x777;
+    Gate g;
+    g.Look(true, true, 1000);
+    Check(g.May(kOpening) && g.May(kMission) && !g.Goes(kOpening), "missions: what the story begins when the player comes in is let");
+    g.Look(true, true, 1000 + Gate::kOpeningMs);
+    Check(!g.May(kOpening) && g.Goes(kOpening) && g.May(kMission), "missions: the first one of a new game ends as soon as the world is up");
+    g.Look(true, true, 1000 + Gate::kSettleMs);
+    Check(!g.May(kMission) && !g.Goes(kMission) && g.May(kStory) && g.May(kShopScript) && g.May(kCounters[0]) && g.May(kPhotoMode) && g.Refused() == 2, "missions: then no other begins, and the shops and the photos do");
+    g.CloseShops(true);
+    Check(!g.May(kShopScript) && g.Goes(kShopScript), "missions: the shops have their own rule");
+    g.CloseShops(false);
+    g.Look(true, false, 7000);
+    Check(g.May(kMission) && g.May(kOpening) && !g.Goes(kOpening), "missions: without another script to work in, they are let again");
+    g.Look(true, true, 7100);
+    Check(!g.May(kMission), "missions: and not when there is one");
+    g.Look(false, true, 7200);
+    Check(g.May(kMission) && g.May(kOpening) && !g.Busy(), "missions: outside of a server the story is as always");
+    g.Look(true, true, 9000);
+    Check(g.May(kMission), "missions: and the next world begins from zero");
+}
+
+/// Which scripts have a turn. Each step is a frame of 20 ms.
+static void ScriptTurns() {
+    using namespace story;
+    Turns t;
+    uint64_t now = 1000;
+    const auto run = [&](int frames, std::initializer_list<std::pair<uint32_t, int>> scripts) {  // number of the script, and every how many frames it has a turn
+        for (int f = 0; f < frames; ++f, now += 20) for (const auto& [id, every] : scripts) if (f % every == 0) t.Seen(id, now);
+    };
+    Check(!t.Steady(now) && !t.Knows(1, 5), "turns: nothing is known yet");
+    t.Meet(1, kStory, 5, true);
+    t.Meet(2, kOpening, 9, true);
+    Check(t.Knows(1, 5) && t.Knows(1, 6), "turns: one that can create people is not looked at again");
+    run(120, {{2, 1}, {1, 25}});
+    Check(!t.Steady(now), "turns: with the story now and then, the first mission is the one that lends them");
+    Check(t.Told() == "5B5EEFFE now and then with tasks, 72E73A29 with tasks" && t.Told().empty(), "turns: and it is told once");
+    t.Meet(3, 0x10, 2, false);
+    Check(t.Knows(3, 2) && !t.Knows(3, 3), "turns: one that cannot is looked at again when it has more");
+    run(120, {{2, 1}, {1, 25}, {3, 1}});
+    Check(t.Steady(now), "turns: another one lends the turns and the story what it can create with");
+    run(200, {{1, 25}});
+    Check(!t.Steady(now), "turns: alone, the story has too few");
+    run(120, {{1, 1}});
+    Check(t.Steady(now), "turns: and with one in each frame it is enough");
+    t.Meet(4, kShopScript, 1, true);
+    run(60, {{4, 1}});
+    now += Turns::kTasksMs;
+    run(120, {{4, 1}});
+    Check(!t.Steady(now), "turns: a shop does not count, because it ends when the player goes");
+}
+
+/// Which script asked for which system. A system is on while somebody asks for it.
+struct FakeSystems final : story::Systems::Game {
+    std::set<std::pair<uint32_t, uint32_t>> asked;
+    uint32_t turn = 0;
+    int switched = 0;
+    bool Asked(uint32_t script, uint32_t system) override { return asked.count({script, system}) != 0; }
+    bool On(uint32_t system) override { for (const auto& a : asked) if (a.second == system) return true; return false; }
+    void Switch(uint32_t system, bool on) override { ++switched; if (on) asked.insert({turn, system}); else asked.erase({turn, system}); }
+};
+static void WorldSystems() {
+    FakeSystems g;
+    g.asked = {{1, 50}, {2, 50}, {1, 60}};
+    story::Systems s;
+    const auto turns = [&](uint64_t now, std::initializer_list<uint32_t> scripts) { for (const uint32_t t : scripts) { g.turn = t; s.Turn(g, t, now); } };
+    turns(1000, {1, 2, 3});
+    Check(s.Idle() && g.switched == 0, "systems: with no rule nothing is touched");
+    s.Want({{50, false}});
+    turns(1000, {1});
+    Check(g.On(50), "systems: another script still asks for it");
+    turns(1016, {1, 2, 3});
+    Check(!g.On(50) && g.On(60) && g.switched == 2, "systems: taken from each one in its turn, and the others stay");
+    g.asked.insert({2, 50});  // the story turns it on again
+    turns(1100, {1, 2, 3});
+    Check(g.On(50), "systems: it is not looked at in every frame");
+    turns(1600, {1, 2, 3});
+    Check(!g.On(50), "systems: but it goes off again");
+    s.Want({{50, false}, {70, true}});
+    turns(1700, {3, 1, 2});
+    Check(g.On(70) && g.asked.count({3, 70}) == 1 && g.asked.count({1, 70}) == 0, "systems: one that nobody asked for is turned on, once");
+    s.Want({});
+    turns(1800, {1, 2});
+    Check(g.asked.count({1, 50}) == 1 && g.asked.count({2, 50}) == 1 && g.On(70) && !s.Idle(), "systems: without the rule each script has what it had");
+    turns(1800, {3});
+    Check(!g.On(70) && s.Idle(), "systems: and what was turned on goes off");
+    s.Want({{60, false}});
+    turns(3000, {1});
+    s.Want({});
+    turns(4000, {2});
+    turns(4000 + story::Systems::kGiveBackMs, {2});
+    Check(s.Idle(), "systems: a script that ended is not waited for for ever");
+}
+
+/// Two things in the first list and one in the second, as the game lays them out.
+static void ShopPrices() {
+    using namespace shops;
+    Coin hat[2]{{kDollars, 45}, {0x99, 3}}, hatMember[1]{{kDollars, 30}}, gun[1]{{kDollars, 900}}, medal[1]{{0x99, 5}};
+    Way hatWays[2]{}, gunWays[1]{}, medalWays[1]{};
+    hatWays[0].coins = hat; hatWays[0].count = 2;
+    hatWays[1].coins = hatMember; hatWays[1].count = 1;
+    gunWays[0].coins = gun; gunWays[0].count = 1;
+    medalWays[0].coins = medal; medalWays[0].count = 1;
+    Thing first[2]{}, second[1]{};
+    first[0].item = 10; first[0].ways = hatWays; first[0].count = 2;
+    first[1].item = 20; first[1].ways = medalWays; first[1].count = 1;
+    second[0].item = 15; second[0].ways = gunWays; second[0].count = 1;
+    alignas(8) uint8_t table[0x60]{};
+    const auto list = [&](size_t at, Thing* t, uint16_t n) { std::memcpy(table + at, &t, 8); std::memcpy(table + at + 8, &n, 2); };
+    list(0x30, first, 2);
+    list(0x48, second, 1);
+    Check(Prices::Of(table, 10) == 30 && Prices::Of(table, 15) == 900 && Prices::Of(table, 20) == -1 && Prices::Of(table, 99) == -1 && Prices::Of(nullptr, 10) == -1, "prices: the lowest one in money of each thing");
+    Check(Prices::Costing(table, 30, 10) == std::vector<uint32_t>{10} && Prices::Costing(table, 31, 10).empty(), "prices: what costs that");
+    Prices p;
+    p.Step(table, 1000);
+    p.Want({{10, 5}, {15, 0}, {20, 7}, {99, 1}});
+    p.Step(table, 1000);
+    Check(hat[0].much == 5 && hatMember[0].much == 5 && gun[0].much == 0 && hat[1].much == 3 && medal[0].much == 5 && p.Changed() == 3, "prices: every way of paying it with money, and no other coin");
+    hat[0].much = 45;  // the game made its table again
+    p.Step(table, 1500);
+    Check(hat[0].much == 45, "prices: looked at once in a while");
+    p.Step(table, 2000);
+    Check(hat[0].much == 5, "prices: and written again");
+    p.Want({{10, 8}});
+    p.Step(table, 2100);
+    Check(hat[0].much == 8 && hatMember[0].much == 8 && gun[0].much == 900, "prices: another one, and the one that nobody wants any more as it was");
+    hatMember[0].much = 77;  // somebody else
+    p.Want({});
+    p.Step(table, 2200);
+    Check(hat[0].much == 45 && hatMember[0].much == 77 && p.Idle(), "prices: at the end the ones of the game, and what another wrote is left alone");
+}
+
+static int g_counted = 0;
+static void Count(void*) { ++g_counted; }
+static void EatenThings() {
+    Image m;
+    m.Write(shops::kEaten, {0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x20, 0x48, 0x89, 0xCB, 0x48, 0xB8, 0, 0, 0, 0, 0, 0, 0, 0, 0xFF, 0xD0, 0x48, 0x83, 0xC4, 0x20, 0x5B, 0x5F, 0x5E, 0xC3});
+    m.Address(shops::kEaten + 12, reinterpret_cast<const void*>(&Count));
+    m.Seal();
+    const auto eat = [&](uint32_t item, uint32_t kind) { reinterpret_cast<void(__fastcall*)(void*, uint32_t, uint32_t)>(m.base + shops::kEaten)(nullptr, item, kind); };
+    Check(shops::Meals::Open(Folder(), "9.9.9", reinterpret_cast<uintptr_t>(m.base), 1000).find("know what the player eats") != std::string::npos, "meals: it is put");
+    shops::Eaten e;
+    Check(!shops::TheTable().Take(e), "meals: nothing yet");
+    eat(77, shops::kFood);
+    eat(78, shops::kDrink);
+    eat(79, 0);
+    Check(g_counted == 3, "meals: the game goes on counting them");
+    Check(shops::TheTable().Take(e) && e.item == 77 && std::string(shops::KindName(e.kind)) == "food" && shops::TheTable().Take(e) && e.item == 78 && e.kind == shops::kDrink && !shops::TheTable().Take(e), "meals: each one once, and what is not food or drink, never");
+    Tried::OnExit();
+}
+
 int main() {
+    std::setvbuf(stdout, nullptr, _IONBF, 0);  // what was said stays said if it closes
+    SetPriorityClass(GetCurrentProcess(), ABOVE_NORMAL_PRIORITY_CLASS);  // a turn is waited for 100 ms: other programs do not take them away
+    Lights();
+    Stars();
+    Starts();
+    Missions();
+    ScriptTurns();
+    DoorsInMemory();
+    DoorsWanted();
+    Weathers();
+    WorldSystems();
+    ShopPrices();
+    EatenThings();
     Image other;
     Fill(other);
     other.base[0x024F57A7 + 4] = 0x48;  // another build: its way out is not that one
@@ -114,7 +598,8 @@ int main() {
     const PartFn link = fn(0x024F5752 - 5), kind = fn(0x024F5431 - 5), near_ = fn(0x024F4FD5 - 4);
     Check(Ask(link, &linked) == 7 && Ask(kind, &linked) == 3 && Ask(near_, &linked) == 7, "before, with everything there");
     Check(Ask(link, &alone) == 1000 && Ask(kind, &alone) == 1000 && Ask(near_, nullptr) == 1000, "before, without what it was joined to, the game falls");
-    const int met = Together(m);
+    int met = 0;
+    for (int i = 0; i < 100 && met == 0; ++i) met = Together(m);  // with the computer busy they may run one after another
     Check(met > 0, "before, two threads are in the list at once");
 
     // It is put while others are running it.
@@ -130,13 +615,18 @@ int main() {
     while (asked < then + 100000) Sleep(1);
     stop = true;
     for (auto& t : busy) t.join();
+    // Switched off, the third one does in its own page what the game did, so what fails there is caught too.
+    int32_t away = 0;
+    std::memcpy(&away, m.base + 0x024F4FD5 + 1, 4);
+    const uint8_t* page = m.base + 0x024F4FD5 + 5 + away;
+    Framed(page, page + 128, m.base + kFrames + kPushesRbx * 16);
     guards::State& s = guards::Now();
     Check(s.there[guards::kPart] && s.there[guards::kRecord] && s.there[guards::kTurns], "all of them are put");
     Trial file;
     file.Open(here + guards::Guards::kFile, "9.9.9");
-    guards::Guards::Step(1000 + guards::Guards::kProvedMs);
+    Tried::Step(1000 + Tried::kProvedMs);
     const int early = file.Falls();
-    guards::Guards::Step(1001 + guards::Guards::kProvedMs);
+    Tried::Step(1001 + Tried::kProvedMs);
     Check(said.find("no,") == std::string::npos && early == 1 && file.Falls() == 0, "a minute without falling, and it counts as good");
     Check(wrong == 0 && s.times[guards::kPart] == 0, "whoever was inside meanwhile notices nothing, and nothing is counted");
 

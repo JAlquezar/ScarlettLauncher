@@ -77,6 +77,8 @@ public:
     bool HandlesPeds() const { return CurrentMode() == Mode::All; }
     bool SuppressVehicles() const { return HandlesTraffic() && othersCell_.load(std::memory_order_relaxed); }
     bool SuppressPeds() const { return HandlesPeds() && othersCell_.load(std::memory_order_relaxed); }
+    /// In this dimension there is no traffic, or there are no people.
+    void SetEmpty(bool traffic, bool people) { noTraffic_.store(traffic, std::memory_order_relaxed); noPeople_.store(people, std::memory_order_relaxed); }
     /// How much of its own traffic, and of its own people, the game should make: from 0 to 1.
     float ShareOfCars() const { return HandlesTraffic() ? carShare_.load(std::memory_order_relaxed) : 1.0f; }
     float ShareOfPeds() const { return HandlesPeds() ? pedShare_.load(std::memory_order_relaxed) : 1.0f; }
@@ -1784,6 +1786,7 @@ private:
             // What is being left behind would arrive at the others when nobody is there any more.
             seen.meters = seen.ownCell ? (std::max)(s.meters, s.soon) : s.meters;
             seen.apart = game::IsTrain(f.base, abi::GetEntityModel(f.base, s.h));
+            seen.empty = !seen.apart && noTraffic_.load(std::memory_order_relaxed);
             trains_ += seen.apart ? 1 : 0;
             const bool chase = !seen.busy && !seen.apart && !trailer && rules_.ShareAmbient() && ChasesIn(f, s.h);
             const LocalUse use = chase ? LocalUse::Register : DecideLocal(rules_.ShareAmbient(), seen, reach, (std::max)(kRemoveMeters, reach));
@@ -1801,7 +1804,7 @@ private:
                 if (Ask(f, s.h, Kind::Vehicle, Origin::Ambient, chase ? kSpawnPursuit : trailer ? kSpawnTrailer : static_cast<uint16_t>(0))) { vehicles += chase ? 0u : 1u; --asks; }
             } else if (use == LocalUse::Remove) {
                 stillThere.insert(KeyOf(s.h));
-                MakeRoom(f, s, Kind::Vehicle, at, "cell of another");
+                MakeRoom(f, s, Kind::Vehicle, at, seen.empty ? "none in this dimension" : "cell of another");
             }
         }
         if (HandlesPeds()) {
@@ -1813,6 +1816,7 @@ private:
                 journal_.Seen(KeyOf(s.h), Kind::Ped, abi::GetEntityModel(f.base, s.h), at, rules_.OwnsCellAt(at.x, at.y), f.now);
                 seen.busy = abi::IsEntityAMissionEntity(f.base, s.h) || !SharedPedModel(f, s.h);
                 seen.ownCell = rules_.OwnsCellAt(at.x, at.y);
+                seen.empty = noPeople_.load(std::memory_order_relaxed);
                 seen.meters = s.meters;
                 seen.apart = game::IsAnimal(f.base, s.h);
                 animals_ += seen.apart ? 1 : 0;
@@ -1823,7 +1827,7 @@ private:
                     if (Ask(f, s.h, Kind::Ped, Origin::Ambient, chase ? kSpawnPursuit : static_cast<uint16_t>(0))) { peds += chase ? 0u : 1u; --asks; }
                 } else if (use == LocalUse::Remove) {
                     stillThere.insert(KeyOf(s.h));
-                    MakeRoom(f, s, Kind::Ped, at, "cell of another");
+                    MakeRoom(f, s, Kind::Ped, at, seen.empty ? "none in this dimension" : "cell of another");
                 }
             }
         }
@@ -1961,6 +1965,7 @@ private:
     std::atomic<int> footMs_{1000 / Registry::kUsualRates.foot};
     Rates pace_ = Registry::kUsualRates;
     uint32_t poses_ = 0;  // sent since the last summary
+    std::atomic<bool> noTraffic_{false}, noPeople_{false};
     std::atomic<bool> othersCell_{false}, busy_{false}, wants_{false}, pursuit_{false};
     std::function<NativeHandle(const std::string&)> attackers_;
     std::set<uint32_t> hurt_;

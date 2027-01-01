@@ -55,6 +55,18 @@ inline void WalkAndAim(uintptr_t base, abi::NativeHandle ped, const abi::Vec3& t
 inline bool IsTrain(uintptr_t base, uint64_t model) { return model != 0 && IsThisModelATrain(base, model); }
 inline bool IsAnimal(uintptr_t base, abi::NativeHandle ped) { return ped.IsValid() && !game::IsPedHuman(base, ped) && StateOf(Fn::IsPedHuman).load(std::memory_order_relaxed) < 2; }
 
+/// Where an entity is, as the game keeps it in +0x70: inside a square of 32 m, and in +0x7C the number of that square.
+inline abi::Vec3 PlaceOf(const void* entity) {
+    const auto* at = static_cast<const uint8_t*>(entity) + 0x70;
+    float in[3];
+    int16_t square[2];
+    std::memcpy(in, at, sizeof(in));
+    std::memcpy(square, at + 0x0C, sizeof(square));
+    abi::Vec3 v{};
+    v.x = in[0] + 32.0f * square[0]; v.y = in[1] + 32.0f * square[1]; v.z = in[2];
+    return v;
+}
+
 struct ObjectSeen { abi::NativeHandle handle{}; uint64_t key = 0; float x = 0, y = 0, z = 0; bool broken = false; };
 
 /// The blow that a body is giving, or taking.
@@ -96,7 +108,7 @@ inline Melee LendMelee(uintptr_t base, abi::NativeHandle ped, uint32_t action, u
 
 namespace detail {
 constexpr uintptr_t kObjectPool = 0x0ABBE7E0, kVehicleObject = 0x00D35050, kVehicleStore = 0x04E9DBE0, kStoreMark = 0x0006BD00,
-                    kPedTasks = 0x04DA10F0, kMeleeTask = 0x052F0240, kMeleeClass = 0x066605F0;
+                    kReferences = 0x098F84A0, kPedTasks = 0x04DA10F0, kMeleeTask = 0x052F0240, kMeleeClass = 0x066605F0;
 
 /// 0 not looked at yet, 1 good, -1 another build or it failed once.
 struct Part { std::atomic<int> state{0}; };
@@ -108,6 +120,20 @@ inline bool Good(Part& p, bool (*check)(uintptr_t), uintptr_t base) {
     int s = p.state.load(std::memory_order_relaxed);
     if (s == 0) p.state.store(s = check(base) ? 1 : -1, std::memory_order_relaxed);
     return s > 0;
+}
+
+inline bool CheckObjects(uintptr_t base) {
+    static constexpr uint8_t place[] = {0xC5, 0xF8, 0x28, 0x40, 0x70}, square[] = {0xC5, 0xF9, 0x6F, 0x01, 0xC5, 0xF9, 0x69, 0xC8, 0xC5, 0xF1, 0x72, 0xE1, 0x10},
+                             list[] = {0x48, 0x8B, 0x0D, 0x67, 0xC9, 0xBB, 0x08}, free[] = {0x48, 0x8B, 0x41, 0x20, 0x3D, 0xFE, 0xFF, 0xFF, 0x00}, used[] = {0xF0, 0xFF, 0x41, 0x10};
+    return abi::VerifySpatialEnumPrologues(base) && abi::MatchesPrologue(base, 0x003501D6, place, sizeof(place)) && abi::MatchesPrologue(base, 0x04DC3790, square, sizeof(square)) &&
+           abi::MatchesPrologue(base, 0x00D3BB32, list, sizeof(list)) && abi::MatchesPrologue(base, 0x00D3BB43, free, sizeof(free)) && abi::MatchesPrologue(base, 0x00D3BB77, used, sizeof(used));
+}
+/// The references to things without one come from a list that does not grow, and the game stops when it is full. A quarter of it is left alone.
+inline bool RoomForReferences(uintptr_t base) {
+    const uintptr_t list = *reinterpret_cast<const uintptr_t*>(base + kReferences);
+    if (list < 0x10000) return false;
+    const uint32_t most = *reinterpret_cast<const uint32_t*>(list + 0x0C), used = *reinterpret_cast<const uint32_t*>(list + 0x10);
+    return most > 0 && most < 0x00FFFFFE && used < most - most / 4;
 }
 
 inline bool CheckMarks(uintptr_t base) {
@@ -134,6 +160,7 @@ inline int ReadObjects(uintptr_t base, float cx, float cy, float cz, float radiu
         const uint32_t* used = *reinterpret_cast<const uint32_t* const*>(pool + 0x28);
         const uint32_t mask = *reinterpret_cast<const uint32_t*>(pool + 0x30);
         if (items < 0x10000 || reinterpret_cast<uintptr_t>(used) < 0x10000 || mask == 0 || size < 0x100 || size > 0x4000 || slots == 0 || slots > 32768) return -1;
+        if (refers && !RoomForReferences(base)) return 0;
         auto lock = reinterpret_cast<void(__fastcall*)(void*)>(base + abi::kRvaScriptMutexLock);
         auto unlock = reinterpret_cast<void(__fastcall*)(void*)>(base + abi::kRvaScriptMutexUnlock);
         auto refer = reinterpret_cast<void(__fastcall*)(uintptr_t, abi::NativeHandle*, int32_t)>(base + abi::kRvaCreatePedHandle);
@@ -147,8 +174,8 @@ inline int ReadObjects(uintptr_t base, float cx, float cy, float cz, float radiu
                 if (*reinterpret_cast<const uint8_t*>(e + 0x30) != 4) continue;
                 const bool broken = (*reinterpret_cast<const uint32_t*>(e + 0xB0) & 2u) != 0;
                 if (onlyBroken && !broken) continue;
-                const float* at = reinterpret_cast<const float*>(e + 0x70);
-                const float dx = at[0] - cx, dy = at[1] - cy, dz = at[2] - cz;
+                const abi::Vec3 at = PlaceOf(reinterpret_cast<const void*>(e));
+                const float dx = at.x - cx, dy = at.y - cy, dz = at.z - cz;
                 if (!(dx * dx + dy * dy + dz * dz <= radius * radius)) continue;
                 // A reference only for the few that are going to be used.
                 alignas(16) abi::NativeHandle h{};
@@ -156,7 +183,7 @@ inline int ReadObjects(uintptr_t base, float cx, float cy, float cz, float radiu
                 if (refers && !h.IsValid()) continue;
                 out[n].handle = h;
                 out[n].key = static_cast<uint64_t>(e) ^ (static_cast<uint64_t>(used[i]) << 48);
-                out[n].x = at[0]; out[n].y = at[1]; out[n].z = at[2];
+                out[n].x = at.x; out[n].y = at.y; out[n].z = at.z;
                 out[n].broken = broken;
                 ++n;
             }
@@ -202,7 +229,7 @@ inline int ReadMelee(uintptr_t base, abi::NativeHandle ped, Melee* out, uint32_t
 }  // namespace detail
 
 inline int ObjectsNear(uintptr_t base, const abi::Vec3& c, float radius, bool onlyBroken, ObjectSeen* out, int max) {
-    if (!detail::Good(detail::Objects(), &abi::VerifySpatialEnumPrologues, base)) return 0;
+    if (!detail::Good(detail::Objects(), &detail::CheckObjects, base)) return 0;
     const int n = detail::ReadObjects(base, c.x, c.y, c.z, radius, onlyBroken, out, max);
     if (n < 0) detail::Objects().state.store(-1);
     return n < 0 ? 0 : n;
@@ -224,7 +251,7 @@ inline Melee LendMelee(uintptr_t base, abi::NativeHandle ped, uint32_t action, u
 inline Melee MeleeNow(uintptr_t base, abi::NativeHandle ped) { return LendMelee(base, ped, 0, 0, 0); }
 /// Only where they are, without a reference to each one: this may be asked many times each second.
 inline int ObjectsAround(uintptr_t base, const abi::Vec3& c, float radius, ObjectSeen* out, int max) {
-    if (!detail::Good(detail::Objects(), &abi::VerifySpatialEnumPrologues, base)) return 0;
+    if (!detail::Good(detail::Objects(), &detail::CheckObjects, base)) return 0;
     const int n = detail::ReadObjects(base, c.x, c.y, c.z, radius, false, out, max, false);
     if (n < 0) detail::Objects().state.store(-1);
     return n < 0 ? 0 : n;

@@ -17,6 +17,7 @@
 #include "EntitySync.h"
 #include "LiveSync.h"
 #include "GameAbi.h"
+#include "WeatherBlend.h"
 #include "InputBlocker.h"
 #include "LauncherLink.h"
 #include "LiveMenus.h"
@@ -26,6 +27,7 @@
 #include "NetTransport.h"
 #include "FrameShare.h"
 #include "GameGuards.h"
+#include "StreetLights.h"
 #include "FrameWatch.h"
 #include "GamePanel.h"
 #include "GameRoom.h"
@@ -37,6 +39,7 @@
 #include "PauseMenu.h"
 #include "PhoneApps.h"
 #include "PedCatalog.h"
+#include "Police.h"
 #include "RemotePeers.h"
 #include "HttpDownload.h"
 #include "ScriptGame.h"
@@ -108,6 +111,9 @@ struct SessionConfig {
 struct PendingWorldEnv {
     bool dirty = false;
     std::string weather = "clear";
+    std::string weatherFrom;       // only while it changes
+    uint64_t weatherSince = 0;     // GetTickCount64
+    uint64_t weatherOver = 0;
     int hour = 12;
     int minute = 0;
     int timeScale = 1;
@@ -1337,9 +1343,8 @@ void ExecuteAdminCommandsOnTick(
                     g_neverWanted.store(false);
                     g_clearWantedGraceUntilMs.store(0);
                     g_wasWantedSuppressed.store(false);
-                    scarlett::abi::SetMaxWantedLevel(base, 5);
                     scarlett::abi::SetPoliceIgnorePlayer(base, ped, false);
-                    scarlett::abi::SetPlayerWantedLevel(base, ped, cmd.intVal);
+                    scarlett::police::ThePolice().Ask(cmd.intVal);
                     tickLogs.push_back("Set player wanted level -> " + std::to_string(cmd.intVal));
                     g_nametagOverlay.ShowToast(
                         std::string(scarlett::i18n::Tr("Wanted level: ", "Nivel de b\xC3\xBAsqueda: ")) + std::to_string(cmd.intVal) + "\xE2\x98\x85", 3500);
@@ -1364,7 +1369,6 @@ void ExecuteAdminCommandsOnTick(
                     g_neverWanted.store(false);
                     g_clearWantedGraceUntilMs.store(0);
                     g_wasWantedSuppressed.store(false);
-                    scarlett::abi::SetMaxWantedLevel(base, 5);
                     scarlett::abi::SetPoliceIgnorePlayer(base, ped, false);
                     tickLogs.push_back("Never Wanted mode -> OFF");
                     g_nametagOverlay.ShowToast(scarlett::i18n::Tr("Never Wanted: OFF", "Sin Polic\xC3\xAD" "a: OFF"), 3500);
@@ -1735,7 +1739,7 @@ void CountForFalls(uintptr_t base, ULONGLONG now) {
     static ULONGLONG s_atMs = 0;
     if (now < s_atMs + 2000) return;
     s_atMs = now;
-    scarlett::guards::Guards::Step(now);
+    scarlett::Tried::Step(now);
     const scarlett::abi::NativeHandle ped = scarlett::abi::GetLocalPlayerPed(base);
     if (!ped.IsValid()) return;
     const auto c = g_entitySync.CrowdAround(base, scarlett::abi::GetEntityCoords(base, ped, true));
@@ -1782,10 +1786,69 @@ void StepGamePhone() {
     scarlett::phone::PhoneGlass::Step(g_d3d12Overlay.IsInstalled() && scarlett::phone::PhoneApps::Inside());
 }
 
+/// The weather of the server, and the way from one to the next. In the thread of the game.
+class SkyOfServer {
+public:
+    void Take(const PendingWorldEnv& env) {
+        const char* to = scarlett::weather::Of(env.weather);
+        const char* from = env.weatherOver != 0 && !deaf_ && g_entitySync.HasPart(scarlett::live::kPartSky) ? scarlett::weather::Of(env.weatherFrom) : nullptr;
+        blend_.Take(from, to ? to : "clear", env.weatherSince, env.weatherOver);
+        if (said_ == env.weather) return;
+        said_ = env.weather;
+        checks_ = 0;
+        const int place = PlaceOf(to ? to : "clear");
+        LogFromGame("[weather] the server says " + env.weather + (from ? ", " + std::to_string(env.weatherOver / 1000) + " s from " + env.weatherFrom : "") + ": the game gets " + (to ? to : "clear") +
+                    (place >= 0 ? ", number " + std::to_string(place) + " of its list" : place == -1 ? ", which it does not know" : ", and its list cannot be read"));
+    }
+
+    void Step(uintptr_t base, uint64_t now) {
+        base_ = base;
+        const auto put = blend_.Step(now);
+        if (!put) return;
+        const int from = PlaceOf(put->from), to = PlaceOf(put->to);
+        if (put->at >= 1.0f || from < 0 || to < 0) {
+            scarlett::abi::SetWeatherType(base, put->to);
+            last_ = {-1, -1};
+            return;
+        }
+        // What was put the last time has to be still there.
+        if (last_.first == from && last_.second == to && checks_ < kChecks && ++checks_ == kChecks) {
+            deaf_ = !scarlett::abi::WeatherIs(base, from, to);
+            LogFromGame(deaf_ ? "[weather] the game does not keep a mix of two: from here on it changes at once" : "[weather] the game goes little by little from one to the next");
+            if (deaf_) { blend_.Take(nullptr, put->to, 0, 0); return; }
+        }
+        scarlett::game::SetCurrWeatherState(base, scarlett::weather::HashOf(put->from), scarlett::weather::HashOf(put->to), put->at, false);
+        last_ = {from, to};
+    }
+
+    void Forget() { blend_.Forget(); last_ = {-1, -1}; }
+
+private:
+    static constexpr int kChecks = 5;
+    int PlaceOf(const char* name) const { return scarlett::abi::WeatherPlace(base_, scarlett::weather::HashOf(name)); }
+    scarlett::weather::Blend blend_;
+    std::string said_;
+    std::pair<int, int> last_{-1, -1};
+    int checks_ = 0;
+    bool deaf_ = false;
+    uintptr_t base_ = 0;
+} g_sky;
+
+/// In the turn of each script, also without a session: what the resources changed in the scripts and in the shops of the game is given back then.
+void StepStory(uintptr_t base, void* scrVmContext) {
+    const ULONGLONG now = GetTickCount64();
+    const bool up = g_sessionActive.load() && g_gameplayReady.load() && !scarlett::abi::IsLoadingScreenActive(base);
+    scarlett::story::StoryScripts::Turn(base, scrVmContext, up && g_entitySync.HasPart(scarlett::live::kPartStory), now);
+    scarlett::doors::TheDesk().Step(base, up && g_entitySync.HasPart(scarlett::live::kPartDoors), now);
+    scarlett::story::StoryScripts::Frame(base, now);
+    if (!scarlett::shops::ThePrices().Idle()) scarlett::shops::ThePrices().Step(scarlett::shops::Prices::Table(base), now);
+}
+
 void OnGameTick(uintptr_t base, void* scrVmContext) {
     static bool s_leftClean = false;
     if (!g_running.load()) return;
     scarlett::crash::Now().gameThread.store(GetCurrentThreadId(), std::memory_order_relaxed);
+    StepStory(base, scrVmContext);
     if (!g_sessionActive.load()) {
         // The player left: the scripts stop now, and undo what they did, not when the next session begins.
         if (g_scripts.Active() && g_scriptGame.NewFrame(base, GetTickCount64())) g_scripts.Step(GetTickCount64());
@@ -1988,8 +2051,8 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
             (g_entitySync.HandlesTraffic() ? g_entitySync.SuppressVehicles() : hostSuppress);
         const bool ambSuppress = studioSuppress ||
             (g_entitySync.HandlesPeds() ? g_entitySync.SuppressPeds() : hostSuppress);
-        const float tDens = vehSuppress ? 0.0f : g_targetTrafficDensity.load() * g_entitySync.ShareOfCars() * scarlett::room::TheRoom().ShareOfCars();
-        const float pDens = ambSuppress ? 0.0f : g_targetPedDensity.load() * g_entitySync.ShareOfPeds() * scarlett::room::TheRoom().ShareOfPeople();
+        const float tDens = vehSuppress ? 0.0f : g_scriptGame.TrafficHere(g_targetTrafficDensity.load()) * g_entitySync.ShareOfCars() * scarlett::room::TheRoom().ShareOfCars();
+        const float pDens = ambSuppress ? 0.0f : g_scriptGame.PeopleHere(g_targetPedDensity.load()) * g_entitySync.ShareOfPeds() * scarlett::room::TheRoom().ShareOfPeople();
         if (tDens < 0.999f || tDens > 1.001f) {
             scarlett::abi::SetVehicleDensityMultiplierThisFrame(base, tDens);
             scarlett::abi::SetRandomVehicleDensityMultiplierThisFrame(base, tDens);
@@ -1999,7 +2062,7 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
             scarlett::abi::SetPedDensityMultiplierThisFrame(base, pDens);
             scarlett::abi::SetScenarioPedDensityMultiplierThisFrame(base, pDens);
         }
-        const bool wantCops = g_randomCopsEnabled.load() && !g_neverWanted.load() && !ambSuppress;
+        const bool wantCops = g_scriptGame.PoliceHere(g_randomCopsEnabled.load()) && !g_neverWanted.load() && !ambSuppress;
         if (wantCops != g_lastRandomCopsApplied.load() ||
             scarlett::abi::ElapsedMs(now, g_lastCopsApplyMs.load()) >= 2000ULL) {
             g_lastRandomCopsApplied.store(wantCops);
@@ -2187,7 +2250,7 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
     }
 
     if (env.dirty) {
-        scarlett::abi::SetClockTime(base, env.hour, env.minute, 0);
+        if (!g_scriptGame.ClockHeld()) scarlett::abi::SetClockTime(base, env.hour, env.minute, 0);
         g_currentWorldHour.store(env.hour);
         static bool s_clockStopped = false;
         if (env.timeScale == 0) {
@@ -2197,17 +2260,11 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
             scarlett::abi::PauseClock(base, false);
             s_clockStopped = false;
         }
-        if (!g_scriptGame.WeatherHeld()) {
-            const char* weather = scarlett::abi::SetWeatherType(base, env.weather.c_str());
-            static std::string s_weather;
-            if (s_weather != env.weather) {
-                s_weather = env.weather;
-                const int place = scarlett::abi::WeatherPlace(base, scarlett::abi::JoaatLower(weather));
-                LogFromGame("[weather] the server says " + env.weather + ": the game gets " + weather + (place >= 0 ? ", number " + std::to_string(place) + " of its list" : place == -1 ? ", which it does not know" : ", and its list cannot be read"));
-            }
-        }
+        g_sky.Take(env);
         g_nametagOverlay.SetModeStatus(env.gameMode, env.friendlyFire);
     }
+    if (g_scriptGame.WeatherHeld() || g_studioActiveAtomic.load()) g_sky.Forget();
+    else g_sky.Step(base, GetTickCount64());
 
     std::vector<PendingCombatAction> combatActions;
     {
@@ -2982,22 +3039,31 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
     const bool suppressedWanted = g_neverWanted.load() || (now < g_clearWantedGraceUntilMs.load());
     if (suppressedWanted) {
         scarlett::abi::SetPoliceIgnorePlayer(base, ped, true);
-        if (g_neverWanted.load()) {
-            scarlett::abi::SetMaxWantedLevel(base, 0);
-        }
         if (localWanted > 0) {
             scarlett::abi::ClearPlayerWantedLevel(base, ped);
             scarlett::abi::SetPlayerWantedLevel(base, ped, 0);
             localWanted = 0;
         }
     } else if (g_wasWantedSuppressed.exchange(false)) {
-        scarlett::abi::SetMaxWantedLevel(base, 5);
         scarlett::abi::SetPoliceIgnorePlayer(base, ped, false);
+    }
+    const bool policeForResources = g_entitySync.HasPart(scarlett::live::kPartPolice);
+    const int32_t mostStars = g_neverWanted.load() ? 0 : policeForResources ? scarlett::police::ThePolice().Most() : scarlett::police::kMostStars;
+    {
+        const bool arrested = policeForResources && scarlett::game::IsPlayerBeingArrested(base, ped);
+        const scarlett::police::Police::Do act = scarlett::police::ThePolice().Step(localWanted, arrested, mostStars, now);
+        if (act.release) {
+            scarlett::game::ResetPlayerArrestState(base, ped);
+            tickLogs.push_back("[police] the game was arresting this player, with " + std::to_string(localWanted) + " stars: set free, and the server is told");
+        }
+        if (act.most >= 0) scarlett::abi::SetMaxWantedLevel(base, act.most);
+        if (act.clear) { scarlett::abi::ClearPlayerWantedLevel(base, ped); localWanted = 0; }
+        if (act.raise > 0) { scarlett::abi::SetPlayerWantedLevel(base, ped, act.raise); localWanted = (std::max)(localWanted, act.raise); }
     }
 
     std::string wantedSource;
     bool viaSharedVeh = false;
-    int32_t remoteWanted = g_remotePeers.GetAccompliceWantedLevel(pos, localVehNetId, localWanted, wantedSource, viaSharedVeh);
+    const int32_t remoteWanted = (std::min)(mostStars, g_remotePeers.GetAccompliceWantedLevel(pos, localVehNetId, localWanted, wantedSource, viaSharedVeh));
     if (suppressedWanted) g_remotePeers.SettleSharedWanted(remoteWanted);
     static int32_t s_lastNotifiedWanted = 0;
     static ULONGLONG s_lastNotifiedWantedMs = 0;
@@ -3007,7 +3073,6 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
     if (!suppressedWanted && remoteWanted > localWanted &&
         scarlett::abi::ElapsedMs(now, g_lastWantedSyncMs.load()) >= 2000ULL) {
         g_lastWantedSyncMs.store(now);
-        scarlett::abi::SetMaxWantedLevel(base, (std::max)(5, remoteWanted));
         scarlett::abi::SetPlayerWantedLevel(base, ped, remoteWanted);
         g_remotePeers.SettleSharedWanted(remoteWanted);
         localWanted = remoteWanted;
@@ -3480,6 +3545,8 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
 
 void ApplyWorldJson(const std::string& json) {
     std::string weather = ExtractJsonString(json, "weather");
+    const std::string weatherFrom = ExtractJsonString(json, "weatherFrom");
+    const int weatherMs = ExtractJsonInt(json, "weatherMs", 0), weatherOver = weatherFrom.empty() ? 0 : (std::max)(0, ExtractJsonInt(json, "weatherOver", 0));
     int hour = ExtractJsonInt(json, "gameHour", ExtractJsonInt(json, "hour", -1));
     int minute = ExtractJsonInt(json, "gameMinute", ExtractJsonInt(json, "minute", 0));
     int scale = ExtractJsonInt(json, "timeScale", 1);
@@ -3508,7 +3575,7 @@ void ApplyWorldJson(const std::string& json) {
     g_liveMenus.store(liveMenus);
     std::lock_guard<std::mutex> lock(g_stateMutex);
     g_gameMode = mode;
-    g_lastServerEnv = PendingWorldEnv{true, weather, hour, minute, scale, mode, ff};
+    g_lastServerEnv = PendingWorldEnv{true, weather, weatherFrom, GetTickCount64() - static_cast<uint64_t>((std::max)(0, weatherMs)), static_cast<uint64_t>(weatherOver), hour, minute, scale, mode, ff};
     if (!g_studioActiveAtomic.load()) {
         g_pendingEnv = g_lastServerEnv;
     }
@@ -3855,7 +3922,7 @@ void DrainUdpInbox(SOCKET sock, const std::wstring& modDir, const std::string& r
                 LogLine(modDir, "SNET2 assigned routing bucket " + std::to_string(ba.bucketId));
                 if (!ba.weather.empty() || ba.hour >= 0) {
                     std::lock_guard<std::mutex> lock(g_stateMutex);
-                    if (!ba.weather.empty()) g_lastServerEnv.weather = ba.weather;
+                    if (!ba.weather.empty()) { g_lastServerEnv.weather = ba.weather; g_lastServerEnv.weatherFrom.clear(); g_lastServerEnv.weatherOver = 0; }
                     if (ba.hour >= 0) g_lastServerEnv.hour = ba.hour;
                     if (ba.minute >= 0) g_lastServerEnv.minute = ba.minute;
                     g_lastServerEnv.dirty = true;
@@ -3965,7 +4032,7 @@ void DispatchPolledCommands(const std::string& body, const std::wstring& modDir)
                         ? static_cast<int32_t>(std::strtol(lvlStr.c_str(), nullptr, 10))
                         : ExtractJsonInt(cmdJson, "level", 0);
                     if (lvl < 0) lvl = 0;
-                    if (lvl > 5) lvl = 5;
+                    if (lvl > scarlett::police::kMostStars) lvl = scarlett::police::kMostStars;
                     PendingAdminCmd cmd{};
                     cmd.kind = CmdKind::Wanted;
                     cmd.intVal = lvl;
@@ -4440,7 +4507,7 @@ DWORD WINAPI UdpSyncThread(LPVOID) {
                     mv.vehFwdSpeed = snap.vehFwdSpeed;
                     mv.vehFlags = snap.vehFlags;
                     mv.bucketId = 0;
-                    mv.wantedLevel = static_cast<uint8_t>((std::max)(0, (std::min)(5, snap.wantedLevel)));
+                    mv.wantedLevel = static_cast<uint8_t>(std::clamp(snap.wantedLevel, 0, scarlett::police::kMostStars));
                     mv.hasRot3 = true;
                     mv.rotPitch = snap.rotPitch;
                     mv.rotRoll = snap.rotRoll;
@@ -4903,7 +4970,26 @@ DWORD WINAPI WorkerThread(LPVOID) {
                 scarlett::phone::PhoneGlass::Open(modDir, scarlett::net::Snet2ClientSession::kClientTag);
                 g_live.OpenBodies(modDir, scarlett::net::Snet2ClientSession::kClientTag);
                 LogLine(modDir, "[guards] " + scarlett::guards::Guards::Open(modDir, scarlett::net::Snet2ClientSession::kClientTag, g_gameBase.load(), GetTickCount64()));
+                LogLine(modDir, "[lights] " + scarlett::lights::StreetLights::Open(modDir, scarlett::net::Snet2ClientSession::kClientTag, g_gameBase.load(), GetTickCount64()));
+                LogLine(modDir, "[story] " + scarlett::story::StoryScripts::Open(modDir, scarlett::net::Snet2ClientSession::kClientTag, g_gameBase.load(), GetTickCount64()));
+                LogLine(modDir, "[shops] " + scarlett::shops::Meals::Open(modDir, scarlett::net::Snet2ClientSession::kClientTag, g_gameBase.load(), GetTickCount64()));
                 LogLine(modDir, why.empty() ? "[phone] ready for the icons of the resources" : "[phone] WARNING the phone of the game stays as it is: " + why);
+            }
+            if (const std::string scripts = scarlett::story::TheTurns().Told(); !scripts.empty())
+                LogLine(modDir, "[story] scripts with a turn: " + scripts + (scarlett::story::TheGate().MissionsClosed() ? ". No mission begins" : ". Missions may begin"));
+            static const char* s_doors = nullptr;
+            if (const char* doors = scarlett::doors::TheDesk().State(); doors != nullptr && doors != s_doors) LogLine(modDir, std::string("[doors] ") + (s_doors = doors));
+            // The story asks again and again for the same one.
+            static uint32_t s_refused = 0, s_lastRefused = 0;
+            static ULONGLONG s_refusedMs = 0;
+            if (const uint32_t refused = scarlett::story::TheGate().Refused(), last = scarlett::story::TheGate().LastRefused();
+                refused != s_refused && (last != s_lastRefused || GetTickCount64() >= s_refusedMs)) {
+                s_refused = refused;
+                s_lastRefused = last;
+                s_refusedMs = GetTickCount64() + 60000;
+                char line[120];
+                std::snprintf(line, sizeof(line), "[story] the game wanted to begin the script %08X and it was not let (%u so far, %u asked to end)", last, refused, scarlett::story::StoryScripts::Ended());
+                LogLine(modDir, line);
             }
             if (scarlett::input::ConsumeBlockedPauseNotify()) {
                 g_nametagOverlay.ShowToast(
@@ -5357,7 +5443,7 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD reason, LPVOID) {
         g_pages.OnExit();
         scarlett::phone::PhoneGlass::OnExit();
         g_live.OnExit();
-        scarlett::guards::Guards::OnExit();
+        scarlett::Tried::OnExit();
         if (g_worker != nullptr) {
             WaitForSingleObject(g_worker, 1500);
             CloseHandle(g_worker);

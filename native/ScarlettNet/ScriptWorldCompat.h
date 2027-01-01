@@ -268,6 +268,10 @@ inline void World::ShowDrawing() {
     StepMap();
     game_.EndGround(now_);
     StepCars();
+    StepPopulation();
+    StepPolice();
+    StepShops();
+    StepDoors();
     if (drawing_.empty() && !drew_) return;
     drew_ = !drawing_.empty();
     game_.Draw(std::exchange(drawing_, {}));

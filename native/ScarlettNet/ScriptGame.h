@@ -6,6 +6,8 @@
 #include "EntitySync.h"
 #include "GameNotice.h"
 #include "GameScreen.h"
+#include "BuildingDoors.h"
+#include "GameShops.h"
 #include "GameWallet.h"
 #include "LiveWire.h"
 #include "MapCalls.h"
@@ -13,10 +15,12 @@
 #include "NativeInvoker.h"
 #include "PhoneApps.h"
 #include "PhoneGlass.h"
+#include "Police.h"
 #include "RemotePeers.h"
 #include "ScreenCard.h"
 #include "ScriptSpawner.h"
 #include "ScriptWorld.h"
+#include "StoryScripts.h"
 
 #include <atomic>
 #include <functional>
@@ -273,6 +277,8 @@ public:
     void NoticesTo(float y) override { screen_.NoticesTo(y); }
     void HoldWeather(bool held) override { weatherHeld_ = held; }
     bool WeatherHeld() const { return weatherHeld_; }
+    void HoldClock(bool held) override { clockHeld_ = held; }
+    bool ClockHeld() const { return clockHeld_; }
     bool Talking(const std::string& playerId) override { return sound_.talking && sound_.talking(playerId); }
     void VoiceRange(double metres) override { if (sound_.hears) sound_.hears(metres); }
     void TalkRange(double metres) override { if (sound_.speaks) sound_.speaks(metres); }
@@ -296,6 +302,48 @@ public:
     void NameMark(int64_t mark, const std::string& text) override { game::NameMark(base_, static_cast<int32_t>(mark), text); }
     double FuelOf(abi::NativeHandle h) override { return Exists(h) ? game::Fuel(base_, h) : -1.0; }
     void GiveFuel(abi::NativeHandle h, double share) override { if (Exists(h)) game::SetFuel(base_, h, static_cast<float>(share)); }
+    void MostStars(int most) override { police::ThePolice().SetMost(most); }
+    void WantStars(int stars) override { police::ThePolice().Ask(stars); }
+    int TakeArrest() override { return police::ThePolice().TakeArrest(); }
+    void Shops(bool closed, const std::map<uint32_t, uint32_t>& dollars) override {
+        const bool mine = entities_.HasPart(live::kPartShops);
+        shopsClosed_ = mine && closed;
+        story::TheGate().CloseShops(shopsClosed_);
+        shops::ThePrices().Want(mine ? dollars : std::map<uint32_t, uint32_t>{});
+    }
+    void WorldSystems(const std::map<uint32_t, bool>& systems) override {
+        std::map<uint32_t, bool> all = entities_.HasPart(live::kPartStory) ? systems : std::map<uint32_t, bool>{};
+        if (shopsClosed_) all.emplace(story::kShopSystem, false);
+        story::TheSystems().Want(std::move(all));
+    }
+    bool TakeEaten(script::ShopEaten& out) override {
+        shops::Eaten e;
+        if (!shops::TheTable().Take(e) || !entities_.HasPart(live::kPartShops)) return false;
+        out = {shops::KindName(e.kind), e.item};
+        return true;
+    }
+    int64_t ShopPrice(uint32_t item) override { return shops::Prices::Of(shops::Prices::Table(base_), item); }
+    std::vector<uint32_t> ShopItems(uint32_t dollars) override { return shops::Prices::Costing(shops::Prices::Table(base_), dollars, 100); }
+    bool Population(float traffic, float people, int police) override {
+        const bool on = entities_.HasPart(live::kPartPopulation);
+        if (!on) { traffic = people = -1.0f; police = -1; }
+        traffic_ = traffic;
+        people_ = people;
+        policeHere_ = police;
+        entities_.SetEmpty(traffic == 0.0f, people == 0.0f);
+        return on;
+    }
+    /// What there has to be where this player is, when everywhere else it is that much.
+    float TrafficHere(float usual) const { return traffic_ < 0 ? usual : traffic_; }
+    float PeopleHere(float usual) const { return people_ < 0 ? usual : people_; }
+    bool PoliceHere(bool usual) const { return policeHere_ < 0 ? usual : policeHere_ != 0; }
+    void Doors(std::vector<doors::Rule> rules, std::vector<doors::Shared> open, uint32_t self) override {
+        const bool mine = entities_.HasPart(live::kPartDoors);
+        doors::TheDesk().Say(mine ? std::move(rules) : std::vector<doors::Rule>{}, mine ? std::move(open) : std::vector<doors::Shared>{}, self);
+    }
+    bool TakeDoor(doors::Move& out) override { return doors::TheDesk().Take(out) && entities_.HasPart(live::kPartDoors); }
+    std::vector<doors::Door> DoorsNear() override { return doors::TheBook().Near(); }
+    void TurnDoor(uint64_t id, float ratio) override { if (entities_.HasPart(live::kPartDoors)) doors::TheDesk().Turn(id, ratio); }
     void Leave() override { leave_.store(true, std::memory_order_release); }
 
     /// What the scripts ask the voice for.
@@ -326,7 +374,9 @@ private:
     Hooks hooks_;
     Spawner spawner_;
     int32_t taskType_ = -1;
-    bool weatherHeld_ = false;
+    bool weatherHeld_ = false, clockHeld_ = false;
+    float traffic_ = -1.0f, people_ = -1.0f;
+    int policeHere_ = -1;
     std::map<std::pair<uint64_t, uint64_t>, int> plates_;  // times that the game did not take one
     game::Wallet wallet_;
     uint64_t wantedModel_ = 0;
@@ -334,6 +384,7 @@ private:
     abi::NativeHandle ped_{};
     Sound sound_;
     std::atomic<bool> leave_{false};
+    bool shopsClosed_ = false;
     std::atomic<const char*> inside_{nullptr};
     std::atomic<uint64_t> since_{0};
     const char* stuck_ = nullptr;

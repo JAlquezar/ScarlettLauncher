@@ -895,7 +895,7 @@ private:
                 FillRect(dibBits_, dibW_, dibW_, dibH_, x0 + 10, ry + 1, panelW - 20, rowH - 3, PremulBgra(226, 59, 78, 42));
             }
             std::string stars;
-            for (int s = 0; s < r.wantedLevel && s < 5; ++s) stars += "\xE2\x98\x85";
+            for (int s = 0; s < r.wantedLevel && s < 6; ++s) stars += "\xE2\x98\x85";
 
             char lineBuf[224];
             const char* micTag = r.speaking ? " [MIC]" : "";

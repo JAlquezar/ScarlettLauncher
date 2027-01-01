@@ -5,6 +5,7 @@
 
 #include "DiscordLink.h"
 #include "ClipBlock.h"
+#include "Doors.h"
 #include "GroundMarks.h"
 #include "MapMarks.h"
 #include "PhoneTypes.h"
@@ -30,6 +31,8 @@ namespace scarlett::script {
 struct Seen { abi::NativeHandle entity{}; int type = 0; float x = 0, y = 0, z = 0; };
 /// How a player sounds here. A volume below zero is the one of the distance.
 struct VoiceTone { float volume = -1; bool radio = false; bool operator==(const VoiceTone& o) const { return volume == o.volume && radio == o.radio; } };
+/// What the player ate or drank: "food", "drink" or "alcohol", and its number.
+struct ShopEaten { std::string kind; uint32_t item = 0; };
 /// The microphone of this player.
 struct VoiceNow { bool on = false, open = false, talking = false, muted = false; double level = 0; std::string key; };
 
@@ -108,6 +111,8 @@ struct GameLink {
     virtual void ChatWrite(const std::string&) {}
     /// A resource says what weather there is: the one of the server is not put on until it stops.
     virtual void HoldWeather(bool) {}
+    /// The same, with the time.
+    virtual void HoldClock(bool) {}
     /// A mark on the ground as an object of the game. False: the plugin has to draw it, now at least.
     virtual bool GroundMark(const ground::Spec&, uint64_t) { return false; }
     virtual void EndGround(uint64_t) {}
@@ -126,6 +131,27 @@ struct GameLink {
     virtual void LockCar(abi::NativeHandle, bool /*shut*/) {}
     virtual double FuelOf(abi::NativeHandle) { return -1; }
     virtual void GiveFuel(abi::NativeHandle, double) {}
+    /// ScriptWorldPolice.h. The most stars that the police may give this player, and the ones that they have to have.
+    virtual void MostStars(int) {}
+    virtual void WantStars(int) {}
+    /// The stars that they had when the police arrested them, once. Zero if it did not.
+    virtual int TakeArrest() { return 0; }
+    /// ScriptWorldShops.h. Whether the shops of the game are closed, and what things cost in them if it is not what the game says.
+    virtual void Shops(bool /*closed*/, const std::map<uint32_t, uint32_t>& /*dollars*/) {}
+    /// The systems of the game that have to be on or off. The rest, as the game wants.
+    virtual void WorldSystems(const std::map<uint32_t, bool>&) {}
+    /// One thing each time.
+    virtual bool TakeEaten(ShopEaten&) { return false; }
+    /// In dollars. Below zero, it is not sold for money.
+    virtual int64_t ShopPrice(uint32_t /*item*/) { return -1; }
+    virtual std::vector<uint32_t> ShopItems(uint32_t /*dollars*/) { return {}; }
+    /// ScriptWorldPopulation.h. From 0 to 1.5, and the police 0 or 1; below zero, what the server says for everybody. False when that part is off.
+    virtual bool Population(float /*traffic*/, float /*people*/, int /*police*/) { return false; }
+    /// ScriptWorldDoors.h. Which doors of the buildings have to be shut or open, and which ones the players have open.
+    virtual void Doors(std::vector<doors::Rule>, std::vector<doors::Shared>, uint32_t /*self*/) {}
+    virtual bool TakeDoor(doors::Move&) { return false; }
+    virtual std::vector<doors::Door> DoorsNear() { return {}; }
+    virtual void TurnDoor(uint64_t /*id*/, float /*ratio*/) {}
     /// Down to where the notices of the resources come on the right side, in parts of the height.
     virtual void NoticesTo(float) {}
     virtual void VoiceTones(const std::map<std::string, VoiceTone>&) {}
@@ -303,6 +329,14 @@ public:
         game_.VoiceTones({});
         game_.VoiceGate(true);
         ShowDrawing();
+        game_.MostStars(6);
+        policeAt_ = shopsAt_ = doorsAt_ = populationAt_ = 0;
+        quiet_ = false;
+        game_.Population(-1, -1, -1);
+        doors_.clear();
+        game_.Doors({}, {}, 0);
+        game_.Shops(false, {});
+        game_.WorldSystems({});
         focus_.Clear();
         ApplyFocus();
         generation_ = 0;
@@ -1098,6 +1132,7 @@ private:
     void PutWeather(Resource& r, const char* name, double seconds);
     void StepWeather();
     void ForgetWeather(uint32_t instance);
+    void LeaveClock(uint32_t instance);
     void DefineMap();
     Mark* MarkOf(int64_t id);
     void DressMark(Resource& r, int64_t id, Mark& m);
@@ -1112,6 +1147,17 @@ private:
     void DefineCars();
     void DefineClips();
     void StepCars();
+    void DefinePolice();
+    void StepPolice();
+    void DefineShops();
+    void StepShops();
+    /// A door of a resource of FiveM. A state below zero is none yet.
+    struct FoundDoor { uint32_t owner = 0; mp::Vec at{}; int state = -1; bool Locked() const { return state == 1 || state == 2 || state == 4 || state == 6; } };
+    void DefineDoors();
+    void StepDoors();
+    int64_t Dimension();
+    void StepPopulation();
+    void ForgetDoors(uint32_t instance);
     bool ShutForMe(const Bytes& state) const;
     Bytes Ask(Resource& r, const char* name, const Bytes& args);
     bool OnView(Resource& r, const mp::Vec& at, float& x, float& y);
@@ -1194,12 +1240,18 @@ private:
     bool helpHidden_ = false;
     Fade fade_;
     uint32_t weatherOf_ = 0;             // ScriptWorldWeather.h: the resource that says what weather there is
+    uint32_t clockOf_ = 0;               // and the one that says what time it is
     const char* weatherNext_ = nullptr;  // the one that is coming, and when it has to be there
     uint64_t weatherAt_ = 0;
     int64_t route_ = 0;                  // ScriptWorldMap.h: the mark that the player is being taken to
     mp::Vec routeAt_;
     uint64_t routeNext_ = 0;
     uint64_t carsAt_ = 0;                // ScriptWorldCars.h
+    uint64_t policeAt_ = 0;              // ScriptWorldPolice.h
+    uint64_t shopsAt_ = 0;               // ScriptWorldShops.h
+    std::map<uint32_t, FoundDoor> doors_;  // ScriptWorldDoors.h
+    uint64_t doorsAt_ = 0, populationAt_ = 0;
+    bool quiet_ = false;  // there is no police in this dimension
     std::set<uint32_t> shut_;            // the vehicles that do not open for this player
     Landing landing_;
     Stood stood_;                 // where it was before the resources moved it
@@ -1286,5 +1338,9 @@ private:
 #include "ScriptWorldMap.h"
 #include "ScriptWorldCars.h"
 #include "ScriptWorldClips.h"
+#include "ScriptWorldPolice.h"
+#include "ScriptWorldShops.h"
+#include "ScriptWorldPopulation.h"
+#include "ScriptWorldDoors.h"
 #include "ScriptWorldBones.h"
 #include "ScriptWorldLanding.h"

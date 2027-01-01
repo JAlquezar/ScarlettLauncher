@@ -11,6 +11,7 @@
 #include "NameSight.h"
 #include "NametagOverlay.h"
 #include "NativeI18n.h"
+#include "Police.h"
 #include "RemotePeerDamage.h"
 #include "RemotePeerTypes.h"
 #include "SyncTraceLog.h"
@@ -201,7 +202,7 @@ public:
             peer.targetHeadingRad = std::isfinite(s.headingRad) ? s.headingRad : 0.0f;
             peer.vehModel = s.vehModel;
             peer.requestedModel64 = s.pedModel;
-            peer.wantedLevel = (std::max)(0, (std::min)(5, s.wantedLevel));
+            peer.wantedLevel = std::clamp(s.wantedLevel, 0, scarlett::police::kMostStars);
             peer.lastPacketMs = s.nowMs;
             if (s.hasWireVelocity) {
                 peer.packetVelX = s.velX;
@@ -301,7 +302,7 @@ public:
                 existing.packetVelZ = 0.0f;
             }
         }
-        existing.wantedLevel = (std::max)(0, (std::min)(5, s.wantedLevel));
+        existing.wantedLevel = std::clamp(s.wantedLevel, 0, scarlett::police::kMostStars);
         existing.targetX = s.x;
         existing.targetY = s.y;
         existing.targetZ = s.z;

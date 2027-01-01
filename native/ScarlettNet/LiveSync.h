@@ -11,6 +11,8 @@
 #include "LiveGuard.h"
 #include "LiveMarks.h"
 #include "LivePushed.h"
+#include "ServerClock.h"
+#include "StreetLights.h"
 #include "TalkFace.h"
 #include "LiveWorld.h"
 #include "WorldLog.h"
@@ -249,6 +251,7 @@ private:
         entities_.SetLiveParts(0);
         share::TheShare().On(true);
         guards::Now().on.store(1);
+        lights::Shared().store(0);
         entities_.SetAttackers({});
         entities_.TakeHurt();
         if (base != 0) {
@@ -606,6 +609,8 @@ private:
         cars_.Craft(Has(kPartCraft));
         share::TheShare().On(Has(kPartShare));
         guards::Now().on.store(Has(kPartGuards) ? 1 : 0);
+        const auto& clock = trace::ServerClock::Global();
+        lights::Shared().store(Has(kPartLights) && clock.Known() ? clock.NowMs() : 0);
         cars_.Sample(f.base, f.now, cars, f.night, acts);
         for (const VehicleAct& a : acts) { Send(Tag::VehicleAct, a, true); ++stats_.cars; }
         // While this player gets in or out, the doors belong to this game.
