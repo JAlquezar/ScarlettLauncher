@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Written by tools/natives/natives.py. Do not edit: change plugin.txt and run it again.
-// Table 56075416fcc2738b04dd4ab75a23c079b108ae804ce6f72662cc08a168b2935c
+// Table 97926171000440743d51c4481341e0af3a7ed073c699dec64a732dafbc2a972a
 #pragma once
 
 namespace scarlett::game {
@@ -104,6 +104,12 @@ enum class Fn : uint16_t {
     StopEntityFire,
     GetPetrolTankHealth,
     SetPetrolTankHealth,
+    RollDownWindow,
+    RollUpWindow,
+    SetVehicleInteriorlight,
+    IsVehicleSearchlightOn,
+    SetVehicleSearchlight,
+    SetVehicleSirenPattern,
     IsVehicleAlarmActivated,
     SetVehicleAlarm,
     StartVehicleAlarm,
@@ -136,7 +142,7 @@ enum class Fn : uint16_t {
     TaskGoWhileAimingAt,
 };
 
-/// 128 functions. Build 1.0.2.1.
+/// 134 functions. Build 1.0.2.1.
 inline constexpr Row kRows[] = {
     {"IsPedHuman", 0x566D8862467FF9E2ull, 0x04BD0A10u, 80},  // e -> b
     {"IsPedJumping", 0xFF5F4068312543A6ull, 0x04BD0EA0u, 105},  // e -> b
@@ -236,6 +242,12 @@ inline constexpr Row kRows[] = {
     {"StopEntityFire", 0x3BF3E1677C6F8AE2ull, 0x03C17470u, 85},  // e b b -> 0
     {"GetPetrolTankHealth", 0x92AF6741E1A564CAull, 0x04A87020u, 89},  // e -> f
     {"SetPetrolTankHealth", 0x1C4136B3954D6E71ull, 0x04A94170u, 75},  // e f -> 0
+    {"RollDownWindow", 0x295C2A6C00FD3840ull, 0x04A8DA70u, 73},  // e i -> 0
+    {"RollUpWindow", 0xDA11EA31D6B94BA3ull, 0x04A8DB30u, 73},  // e i -> 0
+    {"SetVehicleInteriorlight", 0x0A0EB658A09199B2ull, 0x04A939D0u, 77},  // e b -> 0
+    {"IsVehicleSearchlightOn", 0x75184D8663916D1Full, 0x04A8A6C0u, 80},  // e -> b
+    {"SetVehicleSearchlight", 0x656F4E4D7BF52DB0ull, 0x04A944E0u, 93},  // e b b b#0 -> 0
+    {"SetVehicleSirenPattern", 0x23E82748BCEE97B8ull, 0x04A8F360u, 81},  // e i i#0 i#0 -> 0
     {"IsVehicleAlarmActivated", 0xBADBA0A62170658Bull, 0x04A89C70u, 80},  // e -> b
     {"SetVehicleAlarm", 0xAF1B44ADE11A2AB3ull, 0x04A91BA0u, 77},  // e b -> 0
     {"StartVehicleAlarm", 0x8CE5AE8F25EDCFF7ull, 0x04A95860u, 70},  // e -> 0
@@ -366,6 +378,12 @@ inline void StartEntityFire(uintptr_t base, abi::NativeHandle p1, float p2, int3
 inline void StopEntityFire(uintptr_t base, abi::NativeHandle p1, bool p2, bool p3) { Args a; a.E(p1); a.B(p2); a.B(p3); Ask(base, Fn::StopEntityFire, a); }
 inline float GetPetrolTankHealth(uintptr_t base, abi::NativeHandle p1) { Args a; a.E(p1); return Ask(base, Fn::GetPetrolTankHealth, a).F(); }
 inline void SetPetrolTankHealth(uintptr_t base, abi::NativeHandle p1, float p2) { Args a; a.E(p1); a.F(p2); Ask(base, Fn::SetPetrolTankHealth, a); }
+inline void RollDownWindow(uintptr_t base, abi::NativeHandle p1, int32_t p2) { Args a; a.E(p1); a.I(p2); Ask(base, Fn::RollDownWindow, a); }
+inline void RollUpWindow(uintptr_t base, abi::NativeHandle p1, int32_t p2) { Args a; a.E(p1); a.I(p2); Ask(base, Fn::RollUpWindow, a); }
+inline void SetVehicleInteriorlight(uintptr_t base, abi::NativeHandle p1, bool p2) { Args a; a.E(p1); a.B(p2); Ask(base, Fn::SetVehicleInteriorlight, a); }
+inline bool IsVehicleSearchlightOn(uintptr_t base, abi::NativeHandle p1) { Args a; a.E(p1); return Ask(base, Fn::IsVehicleSearchlightOn, a).B(); }
+inline void SetVehicleSearchlight(uintptr_t base, abi::NativeHandle p1, bool p2, bool p3) { Args a; a.E(p1); a.B(p2); a.B(p3); a.B(0); Ask(base, Fn::SetVehicleSearchlight, a); }
+inline void SetVehicleSirenPattern(uintptr_t base, abi::NativeHandle p1, int32_t p2) { Args a; a.E(p1); a.I(p2); a.I(0); a.I(0); Ask(base, Fn::SetVehicleSirenPattern, a); }
 inline bool IsVehicleAlarmActivated(uintptr_t base, abi::NativeHandle p1) { Args a; a.E(p1); return Ask(base, Fn::IsVehicleAlarmActivated, a).B(); }
 inline void SetVehicleAlarm(uintptr_t base, abi::NativeHandle p1, bool p2) { Args a; a.E(p1); a.B(p2); Ask(base, Fn::SetVehicleAlarm, a); }
 inline void StartVehicleAlarm(uintptr_t base, abi::NativeHandle p1) { Args a; a.E(p1); Ask(base, Fn::StartVehicleAlarm, a); }

@@ -4,6 +4,7 @@
 
 #include "EntityRules.h"
 #include "EntityTouch.h"
+#include "CarControls.h"
 #ifdef SCARLETT_FAKE_GAME
 #include "fake_game.h"  // the same natives over a small invented world: interop_world.cpp
 #else
@@ -65,6 +66,9 @@ struct Body {
     uint32_t appliedFlags = 0;
     ULONGLONG stateMs = 0;
     float steer = 0.0f;
+    game::CopyPedals pedals;
+    game::Ride ride = game::Ride::Unknown;
+    bool rideKnown = false;
     scarlett::backend::VehicleVisualDamageState damage{};
     ULONGLONG holdDamageUntilMs = 0;
     float probeEngine = 1000.0f, probeBody = 1000.0f;
@@ -140,7 +144,8 @@ inline uint8_t ReadBurstTyres(uintptr_t base, NativeHandle veh) {
     return mask;
 }
 
-inline void ApplyVehicleState(uintptr_t base, Body& b, uint32_t flags, float steer, bool ambient, ULONGLONG now) {
+/// @param real gives it the pedals of its driver, and not only the steering
+inline void ApplyVehicleState(uintptr_t base, Body& b, uint32_t flags, float steer, bool ambient, ULONGLONG now, bool real) {
     using namespace scarlett::peers;
     // With the engine on, the physics of a car with an NPC at the wheel fights the speed that arrives.
     // But without it the car has no lights, so in the dark it is on, unless this copy does not follow with it.
@@ -175,6 +180,17 @@ inline void ApplyVehicleState(uintptr_t base, Body& b, uint32_t flags, float ste
         abi::SetVehicleFullbeam(base, b.handle, true);
     if ((flags & kVehFlagBrake) != 0 || (changed & kVehFlagBrake) != 0)
         abi::SetVehicleBrakeLights(base, b.handle, (flags & kVehFlagBrake) != 0);
+    if (!b.rideKnown) { b.ride = game::RideOf(base, b.handle); b.rideKnown = true; }
+    if (real && !ambient && game::HasPedals(b.ride) && !b.pedals.Deaf()) {
+        game::Pedals p = game::UnpackPedals(flags, steer, (flags & kVehFlagHandbrake) != 0, (flags & kVehFlagThrottle) != 0, (flags & kVehFlagBrake) != 0);
+        if ((flags & kVehFlagEngineOn) == 0) p.throttle = 0.0f;
+        if (b.yields) { p.throttle = 0.0f; p.brake = 1.0f; }
+        b.steer = p.steer;
+        // A parked one is left alone, and its wheels as they were.
+        const bool driven = (flags & kVehFlagEngineOn) != 0 || p.handbrake || p.brake > 0.0f;
+        if (driven && b.pedals.Press(base, b.handle, p)) return;
+    }
+    b.pedals.Release(base, b.handle);
     b.steer += (steer - b.steer) * 0.25f;
     abi::SetVehicleSteerBias(base, b.handle, b.steer);
 }

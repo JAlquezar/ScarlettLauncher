@@ -597,6 +597,7 @@ private:
 
     void Cars(const Frame& f, const std::vector<CarView>& cars) {
         std::vector<VehicleAct> acts;
+        cars_.Extras((off_ & kPartCabin) == 0);
         cars_.Sample(f.base, f.now, cars, f.night, acts);
         for (const VehicleAct& a : acts) { Send(Tag::VehicleAct, a, true); ++stats_.cars; }
         // While this player gets in or out, the doors belong to this game.

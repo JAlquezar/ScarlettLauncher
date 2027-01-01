@@ -56,7 +56,9 @@ static void Wire() {
     k.netId = 0xE0000002u; k.victim = "p2"; k.weapon = 50; k.amount = 25;
     VehicleAct v;
     v.netId = 0xE0000003u; v.seq = 8; v.flags = kCarLeft | kCarWreck; v.doors[0] = 255; v.doors[5] = 128; v.windows = 0x0801; v.dirt = 12; v.tank = 200;
-    const std::pair<const char*, std::string> made[] = {{"hello", Hex(Encode(h))}, {"player", Hex(Encode(a))}, {"event", Hex(Encode(e))}, {"npc", Hex(Encode(n))}, {"hit", Hex(Encode(k))}, {"car", Hex(Encode(v))}, {"shape", Hex(Encode(Split(0xE0000003u, 9, bent).at(0)))}, {"object", Hex(Encode(o))}, {"door", Hex(Encode(d))}};
+    VehicleAct x;
+    x.netId = 0xE0000003u; x.seq = 9; x.flags = kCarCabin | kCarSearchlight | 3u << 12 | 5u << 16;
+    const std::pair<const char*, std::string> made[] = {{"hello", Hex(Encode(h))}, {"player", Hex(Encode(a))}, {"event", Hex(Encode(e))}, {"npc", Hex(Encode(n))}, {"hit", Hex(Encode(k))}, {"car", Hex(Encode(v))}, {"shape", Hex(Encode(Split(0xE0000003u, 9, bent).at(0)))}, {"object", Hex(Encode(o))}, {"door", Hex(Encode(d))}, {"extras", Hex(Encode(x))}};
     static const char* const kShared[] = {
 #include "live_vectors.inc"
     };
@@ -805,6 +807,21 @@ static void VehicleState() {
     handsOff = {};
     run(1);
     Check(c.door[1] == 0, "and then it closes");
+    o.rolled = 5; o.marks.insert(game::kMarkCabin); o.says["IsVehicleSearchlightOn"] = 1;
+    o.siren = c.siren = true;  // the one of the copy comes with its pose
+    o.pattern = 3; c.pattern = 1;
+    run(1);
+    Check(c.rolled == 1, "windows that go down, except the one that is broken");  // the third one
+    Check(c.marks.count(game::kMarkCabin) == 1 && c.says["IsVehicleSearchlightOn"] == 1 && c.pattern == 3, "the light inside, the searchlight and the way that the siren turns");
+    o.rolled = 0; o.marks.erase(game::kMarkCabin); o.says["IsVehicleSearchlightOn"] = 0; o.pattern = 2;
+    run(1);
+    Check(c.rolled == 0 && c.marks.count(game::kMarkCabin) == 0 && c.says["IsVehicleSearchlightOn"] == 0 && c.pattern == 2, "and all of them back");
+    a.Extras(false); b.Extras(false);
+    o.rolled = 15; o.marks.insert(game::kMarkCabin);
+    run(1);
+    Check(c.rolled == 0 && c.marks.count(game::kMarkCabin) == 0, "not with that part switched off");
+    a.Extras(true); b.Extras(true);
+    o.rolled = 0; o.marks.erase(game::kMarkCabin); o.siren = c.siren = false;
     o.says["IsEntityOnFire"] = 1;
     run(1);
     Check(c.says["IsEntityOnFire"] == 1, "fire");

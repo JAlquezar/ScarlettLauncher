@@ -16,7 +16,7 @@ constexpr uint8_t kVersion = 3;
 
 /// Parts that the server can switch off one by one.
 constexpr uint32_t kPartDents = 1, kPartBlows = 2, kPartObjects = 4, kPartRiding = 8, kPartMarks = 16, kPartRooms = 32, kPartCrashes = 64, kPartGlass = 128, kPartRunning = 256, kPartPosture = 512, kPartFaces = 1024, kPartBoarding = 2048,
-                   kPartContact = 4096;
+                   kPartContact = 4096, kPartCabin = 8192;
 
 /// Offer of the server, and the answer of the client. Without the answer nothing else is sent.
 struct Hello { uint8_t version = kVersion; bool on = false; uint32_t generation = 0, off = 0; };
@@ -84,7 +84,11 @@ struct NpcAct {
 struct NpcHit { uint32_t netId = 0; std::string victim; uint32_t weapon = 0; uint16_t amount = 0; };
 
 constexpr uint32_t kCarLeft = 1, kCarRight = 2, kCarLights = 4, kCarHighBeam = 8, kCarSirenAudio = 32, kCarRoofDown = 64,
-                   kCarFire = 128, kCarWreck = 256, kCarAlarm = 512;
+                   kCarFire = 128, kCarWreck = 256, kCarAlarm = 512,
+                   kCarCabin = 1024, kCarSearchlight = 2048,
+                   kCarPattern = 7u << 12,    // how the lights of its siren turn, 0 to 5
+                   kCarRolled = 15u << 16,    // one bit for each window that is down
+                   kCarExtras = kCarCabin | kCarSearchlight | kCarPattern | kCarRolled;
 constexpr int kDoors = 6, kWindows = 12;
 
 struct VehicleAct {

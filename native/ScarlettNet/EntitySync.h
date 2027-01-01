@@ -424,7 +424,7 @@ public:
 
 private:
     /// The same bits as kPart... in LiveWire.h.
-    static constexpr uint32_t kDents = 1, kCrashes = 64, kGlass = 128, kContact = 4096;
+    static constexpr uint32_t kDents = 1, kCrashes = 64, kGlass = 128, kContact = 4096, kCabin = 8192;
     bool Has(uint32_t part) const { return (liveParts_.load(std::memory_order_relaxed) & part) != 0; }
 
     using Key = std::pair<uint64_t, uint64_t>;
@@ -566,6 +566,8 @@ private:
 
     void Bind(uint32_t netId, Body& b, NativeHandle h) {
         b.handle = h;
+        b.rideKnown = false;
+        b.pedals = game::CopyPedals{};
         byHandle_[KeyOf(h)] = netId;
     }
 
@@ -1036,6 +1038,7 @@ private:
     void SampleOwned(const Frame& f, Registry::Copy& c, Body& b) {
         const bool atWheel = b.handle == f.vehicle && f.nativeSeat == -1;
         if (b.lightsHeld) { b.lightsHeld = false; live::FreeLights(f.base, b.handle); }
+        b.pedals.Release(f.base, b.handle);
         // In between it is enough to notice that something parked starts to move.
         if (!rules_.PoseDue(c, f.now) && abi::ElapsedMs(f.now, b.sampledMs) < 90ULL) return;
         b.sampledMs = f.now;
@@ -1251,10 +1254,10 @@ private:
     void MoveVehicle(const Frame& f, Registry::Copy& c, Body& b) {
         b.inheritedMs = 0;
         const bool inside = b.handle == f.vehicle;
-        if (inside && f.nativeSeat == -1) { b.watch.Reset(); return; }  // the server is about to hand it over, or to say no
+        if (inside && f.nativeSeat == -1) { b.watch.Reset(); b.pedals.Release(f.base, b.handle); return; }  // the server is about to hand it over, or to say no
         Pose p;
         if (!c.playback.At(f.now, p)) p = Still(c.pose);
-        ApplyVehicleState(f.base, b, c.stateFlags, p.steer, c.origin == Origin::Ambient, f.now);
+        ApplyVehicleState(f.base, b, c.stateFlags, p.steer, c.origin == Origin::Ambient, f.now, Has(kCabin));
         if (b.lightsAskedMs != 0 && f.now - b.lightsAskedMs >= 400ULL) {
             b.lightsAskedMs = 0;
             using namespace scarlett::peers;

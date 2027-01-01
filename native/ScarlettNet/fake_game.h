@@ -76,6 +76,10 @@ struct Ent {
     std::vector<uint32_t> loose;                  // parts that came off
     uint64_t on = 0;                              // what it is attached to, or stands on
     float onX = 0, onY = 0, onZ = 0;
+    float wheel = 0, gas = 0, stop = 0;           // of the one that drives it
+    bool hand = false, noPedals = false;          // the second one: it does not listen to them
+    uint8_t ride = 0;                             // which kind of vehicle
+    int rolled = 0, pattern = 0;                  // windows that are down, and how its siren turns
     float deck = -1;                              // a floor over the ground: it holds whoever is above it
     uintptr_t skeleton = 0;                       // only the ones of selfcheck_body.cpp
 };
@@ -258,6 +262,11 @@ public:
         else if (n == "StartEntityFire") e->says["IsEntityOnFire"] = 1;
         else if (n == "StopEntityFire") e->says["IsEntityOnFire"] = 0;
         else if (n == "SetVehicleLightSwitch") e->lights = e->lightSwitch = static_cast<int>(c[2]);
+        else if (n == "RollDownWindow") e->rolled |= 1 << c[2];
+        else if (n == "RollUpWindow") e->rolled &= ~(1 << c[2]);
+        else if (n == "SetVehicleInteriorlight") { if (c[2] != 0) e->marks.insert(0xBD3F844Bu); else e->marks.erase(0xBD3F844Bu); }
+        else if (n == "SetVehicleSearchlight") e->says["IsVehicleSearchlightOn"] = c[2];
+        else if (n == "SetVehicleSirenPattern") { e->pattern = static_cast<int>(c[2]); e->siren = c[2] != 0; }
         else if (n == "SetSirenMuted") e->says["IsSirenAudioOn"] = c[2] != 0 ? 0 : 1;
         else if (n == "SetVehicleDoorShut") e->door[c[2] % 6] = 0;
         else if (n == "RemoveVehicleWindow") e->windows = static_cast<uint16_t>(e->windows | 1u << c[2]);
@@ -568,7 +577,7 @@ inline void TaskGoStraightToCoord(uintptr_t b, NativeHandle p, float x, float y,
 inline void TaskFleePed(uintptr_t, NativeHandle, NativeHandle, int32_t = 0, uint64_t = 0) {}
 inline void TaskStartScenarioInPlace(uintptr_t, NativeHandle, uint32_t) {}
 inline void SetVehicleEngineOn(uintptr_t b, NativeHandle h, bool v, bool = true, bool = false) { if (Ent* e = E(b, h)) e->engineOn = v; }
-inline void SetVehicleSiren(uintptr_t b, NativeHandle h, bool v) { if (Ent* e = E(b, h)) e->siren = v; }
+inline void SetVehicleSiren(uintptr_t b, NativeHandle h, bool v) { if (Ent* e = E(b, h)) { e->siren = v; e->pattern = v ? 1 : 0; } }
 inline void SetVehicleForwardSpeed(uintptr_t, NativeHandle, float, bool = false) {}
 inline void SetVehicleBrakeLights(uintptr_t, NativeHandle, bool) {}
 inline void SetVehicleFullbeam(uintptr_t b, NativeHandle h, bool v) { if (Ent* e = E(b, h)) { if (v) e->marks.insert(0xE3A0BAC9u); else e->marks.erase(0xE3A0BAC9u); } }

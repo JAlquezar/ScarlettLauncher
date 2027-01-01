@@ -2,6 +2,7 @@
 // The state of a vehicle that the poses and the damage do not carry: doors, indicators, dirt, roof, siren sound, fire, wreck.
 #pragma once
 
+#include "CarControls.h"
 #include "CarLights.h"
 #include "LiveBody.h"
 
@@ -17,6 +18,9 @@ class CarStates {
 public:
     static constexpr uint64_t kLookMs = 300, kDoorsMs = 700;
 
+    /// Its windows, the light inside, the searchlight and how the siren turns. Without it they are neither told nor shown.
+    void Extras(bool on) { extras_ = on; }
+
     void Sample(uintptr_t base, uint64_t now, const std::vector<CarView>& cars, bool night, std::vector<VehicleAct>& out) {
         for (const CarView& v : cars) {
             if (!v.mine || !v.vehicle.IsValid()) continue;
@@ -25,7 +29,7 @@ public:
             if (!c.mine && c.vehicle == v.vehicle) Release(base, c);
             if (now < c.lookMs) continue;
             c.lookMs = now + kLookMs + v.netId % 50;
-            VehicleAct a = Read(base, v.vehicle, night, v.driven);
+            VehicleAct a = Read(base, v.vehicle, night, v.driven, extras_);
             a.netId = v.netId;
             // A new owner tells everything: the server only keeps what the current one says.
             const bool first = !c.told || !c.mine || c.vehicle != v.vehicle;
@@ -61,6 +65,7 @@ public:
             c.seenMs = now;
             c.mine = false;
             if (v.tough) { c.act.flags &= ~kCarFire; c.act.tank = 255; }
+            if (!extras_) c.act.flags &= ~kCarExtras;
             const bool first = c.vehicle != v.vehicle || !c.applied;
             if (first) { c.vehicle = v.vehicle; c.shown = VehicleAct{}; c.shown.flags = 0; c.held = false; c.sinceMs = now; c.wreckMs = 0; c.wrecks = 0; }
             Apply(base, now, v.vehicle, c, first, std::find(handsOff.begin(), handsOff.end(), v.vehicle) != handsOff.end(), blownNear);
@@ -96,7 +101,7 @@ private:
 
     static uint8_t Share(float v, float whole) { return static_cast<uint8_t>((std::max)(0.0f, (std::min)(255.0f, v / whole * 255.0f + 0.5f))); }
 
-    static VehicleAct Read(uintptr_t base, NativeHandle h, bool night, bool driven) {
+    static VehicleAct Read(uintptr_t base, NativeHandle h, bool night, bool driven, bool extras) {
         VehicleAct a;
         if (abi::IsEntityDead(base, h)) a.flags |= kCarWreck;
         if (game::IsEntityOnFire(base, h)) a.flags |= kCarFire;
@@ -107,6 +112,12 @@ private:
         if (!driven && (game::VehicleMark(base, h, game::kMarkLow) || (night && abi::GetIsVehicleEngineRunning(base, h)))) a.flags |= kCarLights;
         if (abi::IsVehicleSirenOn(base, h) && game::IsSirenAudioOn(base, h)) a.flags |= kCarSirenAudio;
         if (game::IsVehicleAlarmActivated(base, h)) a.flags |= kCarAlarm;
+        if (extras) {
+            if (game::VehicleMark(base, h, game::kMarkCabin)) a.flags |= kCarCabin;
+            if (game::IsVehicleSearchlightOn(base, h)) a.flags |= kCarSearchlight;
+            a.flags |= static_cast<uint32_t>(game::SirenPattern(base, h)) << 12 & kCarPattern;
+            a.flags |= static_cast<uint32_t>((std::max)(0, game::WindowsDown(base, h))) << 16 & kCarRolled;
+        }
         const int32_t roof = game::GetRoofState(base, h);
         if (roof == 1 || roof == 2) a.flags |= kCarRoofDown;
         for (int i = 0; i < kDoors; ++i) a.doors[i] = Share(game::GetVehicleDoorAngle(base, h, i), 1.0f);
@@ -147,6 +158,7 @@ private:
         } else if (on(kCarHighBeam) && !game::VehicleMark(base, h, game::kMarkHighBeam)) {
             abi::SetVehicleFullbeam(base, h, true);  // the game chooses again about once a second
         }
+        ApplyExtras(base, h, want.flags, changed, first);
         if ((changed & kCarSirenAudio) != 0) game::SetSirenMuted(base, h, !on(kCarSirenAudio));
         if ((changed & kCarAlarm) != 0 && !(first && !on(kCarAlarm))) {
             game::SetVehicleAlarm(base, h, on(kCarAlarm));
@@ -183,7 +195,24 @@ private:
         }
     }
 
+    static void ApplyExtras(uintptr_t base, NativeHandle h, uint32_t want, uint32_t changed, bool first) {
+        // What was just made has them all off and shut.
+        const auto turn = [&](uint32_t f) { return (changed & f) != 0 && !(first && (want & f) == 0); };
+        if (turn(kCarCabin)) game::SetVehicleInteriorlight(base, h, (want & kCarCabin) != 0);
+        if (turn(kCarSearchlight)) game::SetVehicleSearchlight(base, h, (want & kCarSearchlight) != 0, (want & kCarSearchlight) != 0);
+        // The siren itself goes with the pose: this is only which of its ways, once it is on.
+        const int pattern = static_cast<int>((want & kCarPattern) >> 12);
+        if (pattern >= 1 && pattern <= game::kPatterns && abi::IsVehicleSirenOn(base, h) && game::SirenPattern(base, h) != pattern) game::SetVehicleSirenPattern(base, h, pattern);
+        for (int i = 0; i < game::kRolling; ++i) {
+            const uint32_t f = 1u << (16 + i);
+            if (!turn(f) || !abi::IsVehicleWindowIntact(base, h, i)) continue;
+            if ((want & f) != 0) game::RollDownWindow(base, h, i);
+            else game::RollUpWindow(base, h, i);
+        }
+    }
+
     std::map<uint32_t, Car> cars_;
+    bool extras_ = true;
 };
 
 /// Vehicles that have just been destroyed. The explosion of a copy that its owner still has in one piece is not told to anybody.

@@ -113,6 +113,12 @@ StartEntityFire           | 0x5BB297DD3B238BE7 | e f i i               | 0
 StopEntityFire            | 0x3BF3E1677C6F8AE2 | e b b                 | 0
 GetPetrolTankHealth       | 0x92AF6741E1A564CA | e                     | f
 SetPetrolTankHealth       | 0x1C4136B3954D6E71 | e f                   | 0
+RollDownWindow            | 0x295C2A6C00FD3840 | e i                   | 0
+RollUpWindow              | 0xDA11EA31D6B94BA3 | e i                   | 0
+SetVehicleInteriorlight   | 0x0A0EB658A09199B2 | e b                   | 0
+IsVehicleSearchlightOn    | 0x75184D8663916D1F | e                     | b
+SetVehicleSearchlight     | 0x656F4E4D7BF52DB0 | e b b b#0             | 0
+SetVehicleSirenPattern    | 0x23E82748BCEE97B8 | e i i#0 i#0           | 0
 IsVehicleAlarmActivated   | 0xBADBA0A62170658B | e                     | b
 SetVehicleAlarm           | 0xAF1B44ADE11A2AB3 | e b                   | 0
 StartVehicleAlarm         | 0x8CE5AE8F25EDCFF7 | e                     | 0

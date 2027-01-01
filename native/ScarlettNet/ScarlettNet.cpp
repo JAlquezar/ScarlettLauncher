@@ -2221,6 +2221,8 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
     scarlett::abi::Vec3 telemetryPos = pos;
     float telemetryHeading = heading;
     float localVehSteer = 0.0f;
+    scarlett::game::Pedals localPedals;
+    bool pedalsRead = false;
     float localVehFwdSpeed = 0.0f;
     uint32_t localVehFlags = 0;
     bool resetVehTracking = true;
@@ -2349,6 +2351,8 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
                 g_smoothLocalSteer += (rawSteer - g_smoothLocalSteer) * alpha;
                 localVehSteer = g_smoothLocalSteer;
 
+                // What is above only knows the keys of this keyboard. This is what reached the wheels, whatever it was asked with.
+                pedalsRead = scarlett::game::ReadPedals(base, veh, localPedals);
                 if (engineOn) {
                     localVehFlags |= scarlett::peers::kVehFlagEngineOn;
                 }
@@ -2378,6 +2382,10 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
         driving.flags = localVehFlags;
         driving.steer = localVehSteer;
         driving.forward = localVehFwdSpeed;
+        if (pedalsRead) {
+            driving.steer = localPedals.steer;
+            driving.flags |= scarlett::game::PackPedals(localPedals);
+        }
         g_entitySync.SetDriving(driving);
     }
     if (resetVehTracking) {

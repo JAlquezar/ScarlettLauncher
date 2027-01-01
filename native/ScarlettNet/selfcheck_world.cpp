@@ -539,6 +539,54 @@ static void TestBumpWithAPlayer() {
     Check(std::get<0>(on) == 0 && std::get<0>(off) > 0, "crash with a player: nobody pulls the other car while the game works it out");
 }
 
+/// The wheel and the pedals of its driver reach the copy, and it is left alone when nobody drives it here.
+static void TestPedals() {
+    using game::Pedals;
+    for (const float v : {-1.0f, -0.4f, 0.0f, 0.6f, 1.0f}) {
+        const uint32_t bits = game::PackPedals(Pedals{0, v, std::fabs(v), false});
+        const Pedals p = game::UnpackPedals(bits | 127u | kFlagDead, 0.25f, true, false, false);
+        Check(std::fabs(p.throttle - v) < 0.04f && std::fabs(p.brake - std::fabs(v)) < 0.04f && p.steer == 0.25f && p.handbrake && (bits & (127u | kFlagDead | kFlagCop | kFlagFleeing)) == 0,
+            "pedals: they come back almost equal and use bits of nobody");
+    }
+    const Pedals before = game::UnpackPedals(scarlett::peers::kVehFlagThrottle, 0, false, true, false);
+    Check(before.throttle == 1 && before.brake == 0, "pedals: of a game that only says yes or no");
+
+    const auto drive = [](uint32_t parts, Origin origin, bool deaf, uint8_t ride) {
+        auto g = std::make_unique<Game>();
+        g->Rules(2);
+        g->sync.SetLiveParts(parts);
+        g->Car(kId, 20, 0, Kind::Vehicle, 0, origin);
+        g->Step(1);
+        abi::Ent* c = g->world.Get(g->Copy(kId).lo);
+        if (c == nullptr) return g;
+        c->noPedals = deaf;
+        c->ride = ride;
+        for (auto& kv : g->world.ents) kv.second.ride = ride;
+        g->flags = scarlett::peers::kVehFlagEngineOn | game::PackPedals(Pedals{0, 0.8f, 0, false});
+        double x = 20;
+        g->Drive(kId, x, 2);
+        return g;
+    };
+    const auto gas = [](Game& g) { const abi::Ent* c = g.world.Get(g.Copy(kId).lo); return c != nullptr ? c->gas : -9.0f; };
+    auto on = drive(~0u, Origin::Player, false, 0);
+    Check(std::fabs(gas(*on) - 0.8f) < 0.04f, "pedals: a copy has the ones of its driver");
+    double x = 40;
+    on->flags = 0;
+    on->Drive(kId, x, 0.5, 0);
+    Check(gas(*on) == 0, "pedals: and none when the engine stops");
+    on->flags = scarlett::peers::kVehFlagEngineOn | game::PackPedals(Pedals{0, 1, 0, false});
+    on->Drive(kId, x, 0.5);
+    on->Give(kId, 2, "me");
+    on->Step(0.5);
+    Check(gas(*on) == 0, "pedals: whoever receives the car receives it without anybody pressing them");
+    auto off = drive(~0u & ~8192u, Origin::Player, false, 0);
+    auto traffic = drive(~0u, Origin::Ambient, false, 0);
+    auto boat = drive(~0u, Origin::Player, false, 9);
+    Check(gas(*off) == 0 && gas(*traffic) == 0 && gas(*boat) == 0, "pedals: not in the traffic, nor in a boat, nor with that part off");
+    auto deaf = drive(~0u, Origin::Player, true, 0);
+    Check(gas(*deaf) == 0 && deaf->Copy(kId).IsValid(), "pedals: a car that does not listen goes the older way");
+}
+
 /// The traffic of others stops for whoever is in front of it, a copy does not appear on top of anybody, and it comes down from another floor.
 static void TestCopyMindsWhatIsThere() {
     const auto run = [](uint32_t parts) {
@@ -1274,6 +1322,7 @@ int main() {
     TestTakenByForce();
     TestCrash();
     TestBumpWithAPlayer();
+    TestPedals();
     TestCopyMindsWhatIsThere();
     TestTrafficIsNotTakenForNothing();
     TestOldDamageIsNotAHit();
