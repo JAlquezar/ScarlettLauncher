@@ -713,6 +713,7 @@ inline void World::DefineFiveMGame() {
     DefinePlaces();
     DefineCity();
     DefineStreets();
+    DefinePlates();
     DefineSounds();
     DefineMotions();
     DefinePhotos();

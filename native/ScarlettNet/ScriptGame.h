@@ -26,6 +26,7 @@
 #include "Police.h"
 #include "ObjectScreen.h"
 #include "PictureStore.h"
+#include "PlateIcons.h"
 #include "RemotePeers.h"
 #include "ScreenCard.h"
 #include "ScriptSpawner.h"
@@ -182,6 +183,13 @@ public:
         for (const auto& line : drawings_.TakeLines()) Log(line.first ? 1 : 0, "pictures", line.second);
         if (!drawnSaid_ && picture::PictureStore::Drawn() > 0) { drawnSaid_ = true; Log(0, "pictures", "the phone of the game asked for the drawing of a resource, and it has it"); }
     }
+    std::string BigMap(plates::View& v, uint64_t now) override {
+        v = plates::PlateIcons::The().Last(now);
+        return plates::PlateIcons::The().Ready(base_);
+    }
+    std::string PlateIcon(const std::string& text, uint32_t& name) override { return plates::PlateIcons::The().Icon(text, name); }
+    size_t PlatesMade() override { return plates::PlateIcons::The().Made(); }
+    size_t MarksLeft() override { return plates::PlateIcons::MarksLeft(base_); }
     ownmodel::Shelf* Models() override { ownmodel::Gate::Use(&models_.TheGate()); return &models_; }
     void PutModels(uint64_t now, bool off) override {
         ownmodel::ModelStore::The().Step(base_, now);
@@ -456,6 +464,7 @@ public:
     }
     void Areas(const std::vector<streets::Area>& all) override { entities_.SetAreas(entities_.HasPart(live::kPartPopulation) ? all : std::vector<streets::Area>{}); }
     std::vector<streets::Point> StreetsNear(const mp::Vec& at, double metres, size_t most) override { return streets::TheBook(base_).Near(float(at.x), float(at.y), float(at.z), float(metres), most); }
+    std::string StreetGrid(double x, double y, double cell, uint32_t across, uint32_t down) override { return streets::TheBook(base_).Grid(x, y, cell, across, down); }
     bool StreetPoint(uint32_t id, streets::Point& out) override { return streets::TheBook(base_).Find(id, out); }
     streets::Way StreetWay(uint32_t id, float dx, float dy) override { return streets::TheBook(base_).From(id, dx, dy); }
     std::string GameWords(uint32_t label) override { return streets::Words(base_, label); }

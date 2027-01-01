@@ -11,6 +11,7 @@
 #include "GroundMarks.h"
 #include "LiveWire.h"
 #include "MapMarks.h"
+#include "MapPlates.h"
 #include "ModelShelf.h"
 #include "MotionShelf.h"
 #include "MotionFit.h"
@@ -163,6 +164,11 @@ struct GameLink {
     /// ScriptWorldPictures.h: the drawings of the resources that the game has. Nothing when it cannot have them.
     virtual picture::Shelf* Pictures() { return nullptr; }
     virtual void PutPictures(uint64_t, bool) {}
+    /// ScriptWorldPlates.h: what is known of the big map, and why it cannot have plates, "wait", or nothing. And a plate as an icon of the map.
+    virtual std::string BigMap(plates::View&, uint64_t /*now*/) { return "this game cannot do it"; }
+    virtual std::string PlateIcon(const std::string& /*text*/, uint32_t& /*icon*/) { return "this game cannot do it"; }
+    virtual size_t PlatesMade() { return 0; }
+    virtual size_t MarksLeft() { return 0; }
     /// ScriptWorldOwnModels.h: the models of the resources that the game has. Nothing when it cannot have them.
     virtual ownmodel::Shelf* Models() { return nullptr; }
     virtual void PutModels(uint64_t, bool) {}
@@ -210,6 +216,7 @@ struct GameLink {
     virtual std::vector<streets::Point> StreetsNear(const mp::Vec&, double /*metres*/, size_t /*most*/) { return {}; }
     virtual bool StreetPoint(uint32_t /*id*/, streets::Point&) { return false; }
     virtual streets::Way StreetWay(uint32_t /*id*/, float /*dx*/, float /*dy*/) { return {}; }
+    virtual std::string StreetGrid(double /*x*/, double /*y*/, double /*cell*/, uint32_t /*across*/, uint32_t /*down*/) { return {}; }
     virtual std::string GameWords(uint32_t /*label*/) { return {}; }
     /// ScriptWorldBodies.h. The players whose copies hang from something: nobody else moves them.
     virtual void Tied(const std::set<std::string>&) {}
@@ -384,6 +391,7 @@ public:
         StartReady();
         StepPages();
         StepPictures();
+        StepPlates();
         StepModels();
         StepPhone();
         StepChat();
@@ -766,6 +774,7 @@ private:
         ForgetSounds(instance);
         ForgetMotions(instance);
         ForgetPictures(instance);
+        ForgetPlates(instance);
         ForgetModels(instance);
         photos_.Forget(instance);
         ForgetBoards(instance);
@@ -1541,6 +1550,13 @@ private:
     void DrawMark(Mark& m);
     void StepPictures();
     void ForgetPictures(uint32_t instance);
+    // ScriptWorldPlates.h: the ones that a resource wants, and the marks of the ones that are on the map.
+    struct PlateSet { std::string label; plates::Board board; std::map<uint32_t, int64_t> on; };
+    void DefinePlates();
+    bool PlatesFail(const std::string& why);
+    void TakePlate(int64_t mark);
+    void StepPlates();
+    void ForgetPlates(uint32_t instance);
     // ScriptWorldOwnModels.h: one whose file was not read yet.
     struct ModelComing { uint32_t instance = 0; std::string path, name; uint64_t key = 0; };
     void OpenModels(Resource& r);
@@ -1728,6 +1744,11 @@ private:
     std::map<std::tuple<uint32_t, std::string, picture::Use>, uint64_t> drawings_;  // ScriptWorldPictures.h: of which resource, which file and where
     uint32_t picturesSeen_ = 0;
     bool picturesOff_ = false;
+    std::map<uint32_t, PlateSet> plateSets_;  // ScriptWorldPlates.h
+    std::string platesSaid_;
+    bool platesShown_ = false, platesBlind_ = false;
+    size_t platesRoom_ = 0;
+    uint64_t platesNext_ = 0;
     std::deque<ModelComing> modelsComing_;  // ScriptWorldOwnModels.h
     bool modelsOff_ = false, modelsWereOff_ = false;
     photo::Desk photos_;                 // ScriptWorldPhoto.h
@@ -1858,6 +1879,7 @@ private:
 #include "ScriptWorldSound.h"
 #include "ScriptWorldMotions.h"
 #include "ScriptWorldPictures.h"
+#include "ScriptWorldPlates.h"
 #include "ScriptWorldOwnModels.h"
 #include "ScriptWorldPhoto.h"
 #include "ScriptWorldBoards.h"

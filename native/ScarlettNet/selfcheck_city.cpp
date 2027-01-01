@@ -6,6 +6,7 @@
 #include <windows.h>
 
 #include "CityParts.h"
+#include "PlateIcons.h"
 #include "StreetMap.h"
 
 #include <cstdio>
@@ -44,7 +45,7 @@ struct Table {
 /// Streets in memory, as the game has them: squares with their points and their lanes.
 struct Streets {
     struct Square { std::vector<uint8_t> points, lanes; uint8_t head[0x50]{}; };
-    std::vector<uint8_t> store = std::vector<uint8_t>(0xC30 + 4800 * 8);
+    std::vector<uint8_t> store = std::vector<uint8_t>(0x131F19);
     std::map<uint32_t, Square> squares;
     template <class T> static void Put(uint8_t* at, T v) { std::memcpy(at, &v, sizeof(v)); }
     uint32_t Point(uint32_t square, float x, float y, float z, uint32_t marks = 0) {
@@ -100,6 +101,15 @@ static void TheStreets() {
     Check(w.known && std::fabs(w.heading - 90) < 0.01f && w.lanes == 1, "streets: where nobody can leave, the way of the ones who arrive");
     Check(!book.From(far_, 0, 1).known && !book.From(dead | 0x00FF0000, 0, 1).known, "streets: a point without lanes has no way");
     Check(streets::Book(0).Near(0, 0, 0, 100, 5).empty() && streets::Book(0x20000).Near(0, 0, 0, 100, 5).empty() && book.Near(NAN, 0, 0, 100, 5).empty() && book.Near(1e9f, 1e9f, 0, 100, 5).empty(), "streets: nothing outside of the map, nor in another build");
+    // Which squares of the whole map have streets: the file of each one. The one of (1024, 0) has, and it is not loaded.
+    Check(book.Grid(0, 0, 256, 4, 2).empty(), "streets: no grid while the game has not said which squares have streets");
+    for (uint32_t i = 0; i < 4800; ++i) Streets::Put(s.store.data() + 0x12B548 + i * 4, i == here || i == west || i == here + 2 ? 0x14000000u + i : 0x3FFFFFu);
+    Streets::Put(s.store.data() + 0x13004C, uint32_t(3));
+    Check(book.Grid(-512, 0, 256, 8, 2) == "011000??" "000100??", "streets: the cells of a grid with a street, without any, and the ones that nobody knows yet");
+    Check(book.Grid(-512, 0, 1024, 3, 1) == "1?0" && book.Grid(-9000, 0, 256, 4, 1) == "0000" && book.Grid(NAN, 0, 256, 4, 1).empty() && book.Grid(0, 0, 0, 4, 1).empty(), "streets: with other cells, and where there is no map");
+    s.store[0x131F18] = 1;
+    Check(book.Grid(-512, 0, 256, 8, 2).empty() && streets::Book(0).Grid(0, 0, 256, 4, 2).empty(), "streets: no grid if the game keeps them in groups, nor in another build");
+    s.store[0x131F18] = 0;
     Check(std::fabs(streets::Degrees(1, 0) - 270) < 0.01f && std::fabs(streets::Degrees(-1, 0) - 90) < 0.01f, "streets: the degrees of the game: zero is the north and ninety the west");
 
     Check(streets::Clean("~h~Ocean Drive~s~ ") == "Ocean Drive" && streets::Clean("").empty() && streets::Clean("  \x01 ").empty() && streets::Clean("Calle Ocho\xC3") == "Calle Ocho" && streets::Clean("Ca\xC3\xB1" "a") == "Ca\xC3\xB1" "a" &&
@@ -115,6 +125,66 @@ static void TheStreets() {
     Check(n.cars == -1 && n.people == 1, "areas: and a small place does not empty the streets around it");
     Check(streets::Bare(areas, 1010, 0, 0, true) && streets::Bare(areas, 1010, 0, 0, false) && !streets::Bare(areas, 1031, 0, 0, true) && streets::Bare(areas, 199, 0, 0, true) && !streets::Bare(areas, 199, 0, 0, false) && !streets::Bare({}, 0, 0, 0, true),
           "areas: what comes into one without traffic is not wanted there");
+}
+
+/// The list of icons of the game with one of ours more, in a game that only has that list.
+static void PlatesAsIcons() {
+    namespace g = plates::game;
+    struct Game {
+        uint8_t* base = static_cast<uint8_t*>(VirtualAlloc(nullptr, 0x0A000000, MEM_RESERVE, PAGE_NOACCESS));
+        uint8_t* At(uintptr_t rva, DWORD how = PAGE_READWRITE) { VirtualAlloc(base + (rva & ~uintptr_t(0xFFF)), 0x2000, MEM_COMMIT, how); return base + rva; }
+        ~Game() { VirtualFree(base, 0, MEM_RELEASE); }
+    } game;
+    const auto memory = +[](uint64_t size) -> void* { return std::calloc(1, size_t(size)); };
+    uint8_t* const allocate = game.At(picture::game::kAllocate, PAGE_EXECUTE_READWRITE);
+    hook::InlineHook::Jump(allocate, reinterpret_cast<const void*>(memory));
+
+    std::vector<std::vector<uint8_t>> cards(3, std::vector<uint8_t>(g::kCard, 0x11));
+    const uint32_t beyond = 0x700, back = 9, none = 0;
+    std::memcpy(cards[1].data() + g::kItsFar, &beyond, 4);
+    std::memcpy(cards[1].data() + g::kItsBack, &back, 4);
+    std::memcpy(cards[0].data() + g::kItsFar, &none, 4);
+    std::vector<g::Icon> list = {{beyond, 0, cards[0].data()}, {g::kLike, 0, cards[1].data()}, {0xA0000000u, 0, cards[2].data()}};
+    auto** const where = reinterpret_cast<g::Icon**>(game.At(g::kIcons));
+    auto* const many = reinterpret_cast<uint32_t*>(game.At(g::kIconCount));
+    const uintptr_t base = reinterpret_cast<uintptr_t>(game.base);
+    g::Add q{base, 0x1122334455667788ull, 0xABCD, 8, nullptr, 0, 0};
+    g::PutIcon(&q);
+    Check(q.is == 1 && q.mine == nullptr, "plates: it waits for the icons of the game");
+    *where = list.data();
+    *many = 3;
+    g::PutIcon(&q);
+    const g::Icon* const now = *where;
+    const auto word = [](const uint8_t* card, size_t at) { uint32_t v = 0; std::memcpy(&v, card + at, 4); return v; };
+    Check(q.is == 0 && q.name == 0xA0000001u && now != list.data() && q.mine == now && *many == 5 && std::memcmp(now, list.data(), 3 * sizeof(g::Icon)) == 0 && list.size() == 3, "plates: the game has a copy of its list, with ours behind and the rest where it was");
+    const g::Icon* const ours = g::FindIcon(now, 5, q.name);
+    const g::Icon* const far_ = ours ? g::FindIcon(now, 5, word(ours->card, g::kItsFar)) : nullptr;
+    Check(ours && far_ && far_ != ours && word(ours->card, g::kItsTexture) == 0xABCD && word(far_->card, g::kItsTexture) == 0xABCD && word(ours->card, g::kItsPicture) == 0x55667788 && word(ours->card, g::kItsBack) == 0 && ours->card[0] == 0x11 && word(far_->card, g::kItsFar) == 0,
+        "plates: its card says our picture, from near and from far, and nothing behind it");
+    Check(g::FindIcon(now, 5, g::kLike)->card == cards[1].data() && word(cards[1].data(), g::kItsBack) == 9 && g::FindIcon(now, 5, 5) == nullptr, "plates: the cards of the game are as they were");
+    g::PutIcon(&q);
+    Check(q.is == 0 && q.name == 0xA0000003u && *where == now && *many == 7, "plates: the next one goes in the same list");
+    *where = list.data();
+    g::PutIcon(&q);
+    Check(q.is == 3, "plates: if somebody gives the game another list, ours are over");
+    std::swap(list[0], list[1]);
+    *many = 3;
+    q.mine = nullptr;
+    g::PutIcon(&q);
+    Check(q.is == 2 && *where == list.data(), "plates: a list that is not in order is not touched");
+
+    Check(plates::PlateIcons::MarksLeft(0) == 0 && plates::PlateIcons::MarksLeft(base) == 0, "plates: no marks are left in a game without them");
+    std::vector<uint32_t> states = {0x81000000u, 0x01000000u, 0x80000000u, 0x00000000u};
+    std::vector<uint8_t> pool(0x40);
+    const uint32_t room = 4, full = 0x80000000u;
+    const uintptr_t itsStates = reinterpret_cast<uintptr_t>(states.data()), itself = reinterpret_cast<uintptr_t>(pool.data());
+    std::memcpy(pool.data() + 0x0C, &room, 4);
+    std::memcpy(pool.data() + 0x28, &itsStates, 8);
+    std::memcpy(pool.data() + 0x30, &full, 4);
+    std::memcpy(game.At(g::kMarks), &itself, 8);
+    Check(plates::PlateIcons::MarksLeft(base) == 2, "plates: how many marks the game can still have");
+    uint32_t name = 0;
+    Check(plates::PlateIcons::The().Ready(0) == "wait" && plates::PlateIcons::The().Icon("1", name) == "wait" && name == 0 && !plates::PlateIcons::The().Last(5).zoom, "plates: and before there is a game, it waits");
 }
 
 int main() {
@@ -146,6 +216,7 @@ int main() {
     static city::Piece out[city::kMostPieces];
     Check(city::Find(0, 0, 0, 0, 1, out) == -1 && city::Find(0x10000, NAN, 0, 0, 1, out) == -1 && city::Find(0x10000, 0, 0, 0, 1000, out) == -1, "pieces: nothing is asked of a game that is not this one, nor for a place that cannot be");
     TheStreets();
+    PlatesAsIcons();
     std::printf("%s\n", g_failed == 0 ? "ALL OK" : "FAILED");
     return g_failed == 0 ? 0 : 1;
 }

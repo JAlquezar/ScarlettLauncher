@@ -22,6 +22,9 @@ namespace detail {
 
 inline constexpr uint32_t kAcross = 60, kDown = 80, kNobody = 0xFFFF;
 inline constexpr float kSquare = 512.0f, kWest = -15360.0f, kSouth = -20480.0f;
+/// Also of the store: the file of each square of the whole map, and how many there are. Those squares go in groups if the third one is not zero.
+inline constexpr size_t kFiles = 0x12B548, kFilesCount = 0x13004C, kFilesInGroups = 0x131F18;
+inline constexpr uint32_t kNoFile = 0x3FFFFF;
 /// Of the store: a pointer for each square. Of a square: its points, how many, and its lanes. Of a point: 52 bytes. Of a lane: 32.
 inline constexpr size_t kSquares = 0xC30, kPointBytes = 0x34, kLaneBytes = 0x20;
 inline constexpr uint32_t kNotForCars = 0x48;  // the marks of a point that the search of the game leaves out
@@ -68,6 +71,43 @@ public:
         const auto nearer = [](const Point& a, const Point& b) { return a.metres != b.metres ? a.metres < b.metres : a.id < b.id; };
         if (out.size() > most) { std::nth_element(out.begin(), out.begin() + std::ptrdiff_t(most), out.end(), nearer); out.resize(most); }
         std::sort(out.begin(), out.end(), nearer);
+        return out;
+    }
+
+    /// Cells from the south west, by rows: '1' a street goes through that one, '0' none does, '?' there are streets in its square, that is not
+    /// loaded now. Which squares have any is known of the whole map. Nothing in another build, or if the game keeps them in another way.
+    std::string Grid(double x, double y, double cell, uint32_t across, uint32_t down) const {
+        constexpr size_t kAll = size_t(detail::kAcross) * detail::kDown;
+        std::vector<uint32_t> files(kAll);
+        uint32_t count = 0;
+        uint8_t groups = 1;
+        if (store_ == 0 || !(cell > 0) || across == 0 || down == 0 || !std::isfinite(x + y + cell) || !detail::Peek(store_ + detail::kFilesInGroups, &groups, 1) || groups != 0 ||
+            !detail::Peek(store_ + detail::kFilesCount, &count, sizeof(count)) || count == 0 || count > kAll || !detail::Peek(store_ + detail::kFiles, files.data(), kAll * sizeof(uint32_t))) return {};
+        std::string out(size_t(across) * down, '0');
+        const auto cells = [&](double from, double origin, uint32_t most, int64_t& first, int64_t& last) {
+            first = (std::max)(int64_t(std::floor((from - origin) / cell)), int64_t(0));
+            last = (std::min)(int64_t(std::ceil((from + detail::kSquare - origin) / cell)), int64_t(most));
+        };
+        std::vector<uint8_t> raw;
+        for (uint32_t number = 0; number < kAll; ++number) {
+            if ((files[number] & detail::kNoFile) == detail::kNoFile) continue;
+            int64_t left = 0, right = 0, low = 0, high = 0;
+            cells(detail::kWest + double(number % detail::kAcross) * detail::kSquare, x, across, left, right);
+            cells(detail::kSouth + double(number / detail::kAcross) * detail::kSquare, y, down, low, high);
+            if (left >= right || low >= high) continue;
+            detail::Square s;
+            const bool open = Open(number, s);
+            if (open) raw.resize(s.count * detail::kPointBytes);
+            if (!open || !detail::Peek(s.points, raw.data(), raw.size())) {
+                for (int64_t r = low; r < high; ++r) for (int64_t c = left; c < right; ++c) if (char& it = out[size_t(r * across + c)]; it == '0') it = '?';
+                continue;
+            }
+            for (uint32_t i = 0; i < s.count; ++i) {
+                const uint8_t* const at = raw.data() + i * detail::kPointBytes;
+                const double c = std::floor((detail::Field<float>(at) - x) / cell), r = std::floor((detail::Field<float>(at + 4) - y) / cell);
+                if ((detail::Field<uint32_t>(at + 0x0C) & detail::kNotForCars) == 0 && c >= 0 && r >= 0 && c < across && r < down) out[size_t(r) * across + size_t(c)] = '1';
+            }
+        }
         return out;
     }
 
@@ -129,6 +169,7 @@ private:
 
 namespace detail {
 
+constexpr uintptr_t kWritesFile = 0x0165D13A;  // where the game says that a square has no file
 constexpr uintptr_t kStore = 0x0A9E88C0, kTakesStore = 0x018102AC, kTakesSquare = 0x01810448, kTakesPoint = 0x01810482;
 constexpr uintptr_t kHasWords = 0x01CD5270, kWords = 0x0375D280, kWordsLock = 0x0AB444B8;
 constexpr size_t kMostWords = 128;
@@ -137,7 +178,8 @@ constexpr size_t kMostWords = 128;
 inline bool StreetsAreThere(uintptr_t base) {
     static const bool there = [base] {
         static constexpr uint8_t store[] = {0x4C, 0x8B, 0x35, 0x0D, 0x86, 0x1D, 0x09}, square[] = {0x48, 0x8B, 0x84, 0xC1, 0x30, 0x0C, 0x00, 0x00}, point[] = {0x48, 0x6B, 0xC9, 0x34};
-        return base != 0 && abi::MatchesPrologue(base, kTakesStore, store, sizeof(store)) && abi::MatchesPrologue(base, kTakesSquare, square, sizeof(square)) &&
+        static constexpr uint8_t file[] = {0x89, 0x84, 0xBE, 0x48, 0xB5, 0x12, 0x00, 0xF7, 0xD0, 0x25, 0xFF, 0xFF, 0x3F, 0x00};
+        return base != 0 && abi::MatchesPrologue(base, kWritesFile, file, sizeof(file)) && abi::MatchesPrologue(base, kTakesStore, store, sizeof(store)) && abi::MatchesPrologue(base, kTakesSquare, square, sizeof(square)) &&
                abi::MatchesPrologue(base, kTakesPoint, point, sizeof(point));
     }();
     return there;

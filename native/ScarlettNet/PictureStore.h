@@ -221,6 +221,18 @@ public:
         if (q.ours != 0) calls::Run(game::kSlot, &game::BackForMap, &q, args, 1, false);
         on_[place] = {};
     }
+    /// One that is of no resource, for whoever draws it by its name. It stays. It is not of the trial of the others. @return why not, or nothing
+    std::string Keep(const std::string& called, const Image& p, uint64_t& key, uint32_t& texture) {
+        if (std::string why = Known(); !why.empty()) return why;
+        game::ForPhone q{base_, abi::ModelFromText(called.c_str()), 0, &p, 1};
+        q.name = uint32_t(q.key ^ q.key >> 32) | 1;
+        const uint64_t args[3]{q.key};
+        if (!calls::Run(game::kMakeTexture, &game::PutForPhone, &q, args, 1, false)) return "the game failed while it took a picture";
+        if (q.is != 0) return q.is == 1 ? "the game made no texture" : q.is == 2 ? "the game has no memory for a picture" : "the game has no place for a picture";
+        key = q.key;
+        texture = q.name;
+        return {};
+    }
     /// For the log: how many times the phone asked for one of ours.
     static uint32_t Drawn() { return s_drawn.load(std::memory_order_relaxed); }
 
@@ -233,13 +245,18 @@ private:
     using SizeFn = float*(__fastcall*)(float*, uint64_t);
 
     std::string Broken(const std::string& why) { broken_ = why; return why; }
-    /// Whether the game is the one that is known, and its store is made.
     std::string Ready() {
         if (!broken_.empty()) return broken_;
+        if (const std::string why = Known(); !why.empty()) return why == Shelf::kWait ? why : Broken(why);
+        if (!tried_) { tried_ = true; trying_ = now_ + 1; trial_.Begin(); }
+        return {};
+    }
+    /// Whether the game is the one that is known, and its store is made.
+    std::string Known() const {
         if (base_ == 0) return Shelf::kWait;
         if (!known_) {
-            struct Known { uintptr_t rva; const char* bytes; size_t n; };
-            static constexpr Known all[] = {
+            struct Code { uintptr_t rva; const char* bytes; size_t n; };
+            static constexpr Code all[] = {
                 {game::kMakeTexture, "\x41\x57\x41\x56\x41\x55\x41\x54\x56\x57\x55\x53\x48\x83\xEC\x68\x49\x89\xCC\x48\x89\xD1", 22},
                 {game::kAllocate, "\xBA\x10\x00\x00\x00\xE9", 6},
                 {game::kMakeBook, "\x56\x48\x83\xEC\x20\x48\x89\xCE\xE8", 9},
@@ -250,13 +267,11 @@ private:
                 {game::kFromStore, "\x41\x56\x56\x57\x55\x53\x48\x83\xEC\x60", 10},
                 {game::kWrap, "\xE8\x23\x6F\x60\x02", 5},
             };
-            for (const Known& k : all) if (!abi::MatchesPrologue(base_, k.rva, reinterpret_cast<const uint8_t*>(k.bytes), k.n)) return Broken("this is another build of the game");
-            if (!abi::UseGameLock(base_)) return Broken("the lock of the game is not known");
+            for (const Code& k : all) if (!abi::MatchesPrologue(base_, k.rva, reinterpret_cast<const uint8_t*>(k.bytes), k.n)) return "this is another build of the game";
+            if (!abi::UseGameLock(base_)) return "the lock of the game is not known";
             known_ = true;
         }
-        if (!Made()) return Shelf::kWait;
-        if (!tried_) { tried_ = true; trying_ = now_ + 1; trial_.Begin(); }
-        return {};
+        return Made() ? std::string() : Shelf::kWait;
     }
     bool Made() const noexcept {
         __try { return *reinterpret_cast<const uintptr_t*>(base_ + game::kStore) == base_ + game::kStoreTable; } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
@@ -315,7 +330,8 @@ private:
 
     uintptr_t base_ = 0;
     uint64_t now_ = 0, trying_ = 0;
-    bool known_ = false, tried_ = false, hooked_ = false;
+    mutable bool known_ = false;
+    bool tried_ = false, hooked_ = false;
     std::string broken_;
     std::map<uint64_t, uintptr_t> textures_;  // of the map, by drawing
     On on_[kMostOnMap]{};
