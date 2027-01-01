@@ -31,6 +31,9 @@ struct RawAct {
     uint8_t wet = 0;
     uint32_t ride = 0;
     double rideX = 0, rideY = 0, rideZ = 0, rideTurn = 0;
+    Board board = Board::None;
+    uint32_t boardCar = 0;
+    uint8_t boardSeat = 0;
 };
 
 /// What the body is doing. The other flags say how it is, and may last for minutes.
@@ -105,6 +108,8 @@ public:
         const uint32_t net = r.strike != 0 ? r.targetNet : 0u;
         const uint32_t scenario = r.seated || r.dead ? 0u : r.scenario;
         if (flags != act_.flags || target != act_.targetPlayer || net != act_.targetNet || scenario != act_.scenario || r.ride != act_.ride) changed_ = true;
+        if (r.board != act_.board || r.boardCar != act_.boardCar || r.boardSeat != act_.boardSeat) changed_ = true;
+        act_.board = r.board; act_.boardCar = r.boardCar; act_.boardSeat = r.boardSeat;
         act_.flags = flags;
         act_.targetPlayer = target;
         act_.targetNet = net;
@@ -124,7 +129,7 @@ public:
     bool Due(uint64_t now) {
         if (changed_) { changed_ = false; repeats_ = 0; sentMs_ = 0; }
         static constexpr uint64_t kGaps[] = {0, 50, 100};
-        const bool busy = act_.move != Move::Normal || (act_.flags & kActDoing) != 0 || act_.ride != 0;
+        const bool busy = act_.move != Move::Normal || (act_.flags & kActDoing) != 0 || act_.ride != 0 || act_.board != Board::None;
         const uint64_t gap = repeats_ < 3 ? kGaps[repeats_] : busy ? 300 : 1000;
         const uint64_t since = now - sentMs_;
         const bool look = turned_ && since >= ((act_.flags & kActDriveBy) != 0 ? 100u : 250u);

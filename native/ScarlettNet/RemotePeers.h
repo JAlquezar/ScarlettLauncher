@@ -108,6 +108,12 @@ public:
         blastMs_ = nowMs;
     }
 
+    /// Who is getting into a vehicle or out of it here, door and all. Only they may say where they are.
+    void SetBoards(const std::vector<std::string>& ids) {
+        std::lock_guard<std::mutex> lock(mu_);
+        for (auto& kv : peers_) kv.second.boards = std::find(ids.begin(), ids.end(), kv.first) != ids.end();
+    }
+
     /// Those copies are taken away and made again in the same place.
     void MakeAgain(const std::vector<std::string>& ids) {
         std::lock_guard<std::mutex> lock(mu_);
@@ -886,7 +892,7 @@ public:
                 continue;
             }
 
-            if (PulledOutUnlocked(base, nowMs, peer)) continue;
+            if (PulledOutUnlocked(base, nowMs, peer) || peer.boards) continue;
             if (peer.seat < 0 && scarlett::abi::IsPedInAnyVehicle(base, peer.ped)) {
                 scarlett::abi::ClearPedTasksImmediately(base, peer.ped);
                 scarlett::abi::SetEntityCoordsNoOffset(
@@ -2931,7 +2937,7 @@ private:
                 "peer_veh", "bind_registry", peer.id, peer.vehModel, peer.vehNetId,
                 peer.targetX, peer.targetY, peer.targetZ, "seat=" + std::to_string(peer.seat));
         }
-        if (!peer.ped.IsValid()) return;
+        if (!peer.ped.IsValid() || peer.boards) return;
         const int32_t nativeSeat = peer.seat - 1;
         // Two people want the same seat: the server decides, and whoever loses moves on its own.
         const bool localHasIt = peer.vehicle == localVehicle && localNativeSeat == nativeSeat;
@@ -3760,6 +3766,7 @@ private:
             }
         }
 
+        if (peer.boards) return;
         if (peer.vehicle.IsValid() || peer.vehSpawnTask != 0 || scarlett::abi::IsPedInAnyVehicle(base, peer.ped)) {
             DetachPedAndReleaseVehicleUnlocked(base, peer, localVehicle, nowMs, true);
         }

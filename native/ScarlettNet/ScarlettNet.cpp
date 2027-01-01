@@ -1546,6 +1546,7 @@ void StepFullSync(uintptr_t base, ULONGLONG now) {
     g_remotePeers.SetCatchUp(g_live.CatchesUp());
     g_remotePeers.SetHolds(r.holds);
     g_remotePeers.SetPosed(r.posed);
+    g_remotePeers.SetBoards(r.boards);
     if (!r.again.empty()) g_remotePeers.MakeAgain(r.again);
     for (const scarlett::abi::Vec3& at : r.blasts) g_remotePeers.SetBlast(at, now);
     for (const LiveSync::Wound& w : r.wounds) g_nametagOverlay.ShowDamageFlash(w.amount, "NPC");

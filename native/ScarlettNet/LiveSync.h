@@ -5,6 +5,7 @@
 
 #include "BodySync.h"
 #include "EntitySync.h"
+#include "LiveBoard.h"
 #include "LiveDents.h"
 #include "LiveGuard.h"
 #include "LiveMarks.h"
@@ -38,6 +39,7 @@ public:
         std::vector<Wound> wounds;                        // what characters of others did to this player
         std::vector<abi::Vec3> blasts;                    // explosions of this game
         std::vector<std::string> again;                   // copies that have to be made again
+        std::vector<std::string> boards;                  // copies that get into a vehicle or out of it by themselves
     };
 
     explicit LiveSync(ent::EntitySync& entities) : entities_(entities) {}
@@ -90,6 +92,7 @@ public:
         for (const Heard& h : postures_) bodies_.Hear(h.payload, h.at);
         postures_.clear();
         Local(f, peers, fine);
+        usedDoors_.clear();
         for (const PeerView& p : peers) {
             BodyActor& a = actors_[p.id];
             a.Learn(&jumpWays_);
@@ -101,9 +104,11 @@ public:
             if (!heard) { look.rider.LetGo(f.base); look.marks.LetGo(f.base); }
             PeerView still = p;
             if (rides) still.vx = still.vy = still.vz = 0;  // it does not walk: the vehicle goes
-            const bool walks = heard && p.alive && p.seat < 0 && !abi::IsPedInAnyVehicle(f.base, p.ped);
+            const bool boards = heard && Has(kPartBoarding) && look.board.Step(f.base, f.now, p, a.Act(), a.Act().board != Board::None ? Here(a.Act().boardCar) : NativeHandle{});
+            if (boards) { out.boards.push_back(p.id); usedDoors_.push_back(look.board.Car()); }
+            const bool walks = heard && p.alive && p.seat < 0 && !boards && !abi::IsPedInAnyVehicle(f.base, p.ped);
             const scarlett::body::Shown* body = walks ? bodies_.Show(f.base, fine, p.id, p.ped) : nullptr;
-            Hold hold = body != nullptr ? a.StepPosed(f.base, f.now, still, (body->flags & (scarlett::body::kPoseAir | scarlett::body::kPoseLimp | scarlett::body::kPoseClimbs | scarlett::body::kPoseWater)) != 0)
+            Hold hold = boards ? Hold::Body : body != nullptr ? a.StepPosed(f.base, f.now, still, (body->flags & (scarlett::body::kPoseAir | scarlett::body::kPoseLimp | scarlett::body::kPoseClimbs | scarlett::body::kPoseWater)) != 0)
                                         : a.Step(f.base, f.now, still, target, f.pos, Has(kPartBlows));
             if (rides && (hold == Hold::None || hold == Hold::Posed)) hold = Hold::Place;
             if (body != nullptr && hold != Hold::Body && hold != Hold::Place) Lead(f, p, *body, fine, look, out);
@@ -187,7 +192,7 @@ private:
     struct Stats { uint32_t acts = 0, actsIn = 0, npcs = 0, npcsIn = 0, hits = 0, hitsIn = 0, cars = 0, carsIn = 0, blasts = 0, blastsIn = 0, thrown = 0, thrownIn = 0, broken = 0, brokenIn = 0, removed = 0, pushed = 0, pushedIn = 0; };
 
     /// What is seen on a copy besides its movements.
-    struct Look { Marks marks; Rider rider; scarlett::body::Guide guide; double guidedMs = 0; FallenWatch fallen; };
+    struct Look { Marks marks; Rider rider; Boarder board; scarlett::body::Guide guide; double guidedMs = 0; FallenWatch fallen; };
 
     bool Has(uint32_t part) const { return (off_ & part) == 0; }
 
@@ -476,6 +481,7 @@ private:
             for (const auto& k : known_) if (k.kind == ent::Kind::Vehicle && k.handle.IsValid()) cars.emplace_back(k.netId, k.handle);
             standing_.Read(b, f.now, me, cars, r);
         }
+        if (Has(kPartBoarding)) door_.Read(b, me, f.vehicle, [this](NativeHandle car) { return car.IsValid() ? entities_.NetIdOf(car, 0) : 0u; }, r);
         const bool company = std::any_of(peers.begin(), peers.end(), [&](const PeerView& p) { return std::hypot(p.x - r.x, p.y - r.y) < 60.0; });
         abi::Vec3 at{};
         r.looks = (r.driveBy || company) && Direction(b, at);
@@ -597,9 +603,9 @@ private:
         const NativeHandle entering = abi::GetVehiclePedIsEntering(f.base, f.ped);
         if (entering.IsValid()) { doors_ = entering; doorsMs_ = f.now; }
         if (f.vehicle != seatedIn_) { doors_ = f.vehicle.IsValid() ? f.vehicle : seatedIn_; doorsMs_ = f.now; seatedIn_ = f.vehicle; }
-        const NativeHandle using_ = f.now - doorsMs_ < 2500 ? doors_ : NativeHandle{};
+        if (f.now - doorsMs_ < 2500) usedDoors_.push_back(doors_);
         std::vector<uint32_t> lit;
-        cars_.Play(f.base, f.now, cars, using_, [&](const abi::Vec3& at, NativeHandle what) {
+        cars_.Play(f.base, f.now, cars, usedDoors_, [&](const abi::Vec3& at, NativeHandle what) {
             const bool shown = blasts_.Near(at, f.now, 8.0, 3000);
             blasts_.Expect(f.base, f.now, at, what);
             return shown;
@@ -699,6 +705,8 @@ private:
     std::map<std::string, Look> looks_;
     scarlett::body::BodySync bodies_;
     TalkFace faces_;
+    DoorWatch door_;
+    std::vector<NativeHandle> usedDoors_;  // vehicles whose doors are being used here, by this player or by a copy
     std::vector<Heard> postures_;          // those that arrived since the last frame
     Rider standing_;                       // this player
     Dents dents_;

@@ -219,6 +219,7 @@ public:
     Reader(const uint8_t* data, size_t size) : p_(data), left_(size) {}
     bool Ok() const { return ok_; }
     void Fail() { ok_ = false; }
+    size_t Left() const { return left_; }
     uint8_t U8() {
         if (left_ == 0) { ok_ = false; return 0; }
         --left_;

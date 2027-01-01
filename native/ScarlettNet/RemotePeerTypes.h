@@ -182,6 +182,7 @@ struct RemotePeer {
     float lastGaitDirY = 0.0f;
     FootTaskMode footTaskMode = FootTaskMode::Idle;
     bool again = false;  // it has to be made once more
+    bool boards = false; // it gets into a vehicle or out of it with the task of the game: nobody seats it nor takes it out
     foot::Follower foot;  // with the full synchronization, who says how it walks
     foot::Patience aimBack;
     foot::Placer place;

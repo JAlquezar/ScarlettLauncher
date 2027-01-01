@@ -11,6 +11,9 @@
 IsPedJumping              | 0xFF5F4068312543A6 | e                     | b
 IsPedBeingJacked          | 0x20E676EC65B6801D | e                     | b
 IsPedClimbing             | 0xB74019DCAC1734B0 | e                     | b
+IsPedGettingIntoAVehicle  | 0xA8DDB87144F9D4D4 | e                     | b
+IsPedSittingInAnyVehicle  | 0x124601077D955A79 | e                     | b
+TaskLeaveVehicle          | 0x5B6F41FD2C24319E | e e i e#0 m#0 i#0     | 0
 PlayFacialAnim            | 0x5363FF121E19A357 | e h h                 | 0
 RequestAnimDict           | 0xCDE06B4B579D5D52 | h                     | 0
 HasAnimDictLoaded         | 0xFF64BF35D8009017 | h                     | b
