@@ -1039,6 +1039,24 @@ static void TestACharacterOfAResourceStays() {
     Check(walks(Origin::Script, ~0u, false) == 0, "the character of a resource stays where it was put");
     Check(walks(Origin::Script, ~1073741824u, false) == 1, "and with that part off it goes for a walk, as before");
     Check(walks(Origin::Ambient, ~0u, false) == 1 && walks(Origin::Ambient, ~0u, true) == 0, "somebody of the street goes on, unless the server told them something");
+
+    const auto stays = [](bool tasked) {
+        auto g = std::make_unique<Game>();
+        g->Rules(3);
+        g->sync.SetLiveParts(~0u);
+        g->sync.SetAttackers([](const std::string&) { return NativeHandle{}; });
+        g->Car(kId, 90, 10, Kind::Ped);
+        g->Step(1.0);
+        if (tasked) g->sync.Tasked({kId});
+        g->Give(kId, 2, "me");
+        const uint64_t ped = g->Copy(kId).lo;
+        for (int i = 0; i < 200; ++i) {
+            if (auto* body = g->world.Get(ped)) body->walkSpeed = 0;  // it does not find the way
+            g->Step(0.1);
+        }
+        return g->States(kId, StateKind::Gone) == 0;
+    };
+    Check(!stays(false) && stays(true), "somebody of the street who stands still far away is taken away, unless they were told to wait");
 }
 
 /// The message that says who sits where was lost. The poses still say in which vehicle it goes.

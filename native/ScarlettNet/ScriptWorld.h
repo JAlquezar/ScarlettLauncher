@@ -42,7 +42,7 @@ namespace scarlett::script {
 /// Something that is near. 11 is a player, 6 somebody else, 0 a vehicle and 3 an object, as in FiveM's callbacks of entities.
 struct Seen { abi::NativeHandle entity{}; int type = 0; float x = 0, y = 0, z = 0; };
 /// What a character of the server can be told to do. The numbers are the ones of PedTask.cs of ScarlettServer.
-enum class PedDoes : int { None, Go, Drive, Cruise, Follow, Protect, Enter, Leave, Stay, Look, Attack, Flee, Scenario, Clip, Hands, Cower, Wander };
+enum class PedDoes : int { None, Go, Drive, Cruise, Follow, Protect, Enter, Leave, Stay, Look, Attack, Flee, Scenario, Clip, Hands, Cower, Wander, Pull };
 /// How a player sounds here. A volume below zero is the one of the distance.
 struct VoiceTone { float volume = -1; bool radio = false; bool operator==(const VoiceTone& o) const { return volume == o.volume && radio == o.radio; } };
 /// What the player ate or drank: "food", "drink" or "alcohol", and its number.
@@ -1333,12 +1333,15 @@ private:
         abi::NativeHandle body{}, foe{};
         std::string order, why;  // the last one that it was given, and why it cannot
         mp::Vec to, was;
-        uint64_t givenAt = 0, movedAt = 0, toldAt = 0, foeAt = 0;
+        uint64_t givenAt = 0, movedAt = 0, toldAt = 0, foeAt = 0, startAt = 0, haltAt = 0, heldAt = 0;
+        bool aside = false;  // it is on its way to the edge of the street
         int tries = 0;
         int64_t seat = -2;
         End ended = Not;
-        void Begin(int64_t finished, uint64_t now) { done = finished; order.clear(); why.clear(); givenAt = toldAt = foeAt = 0; movedAt = now; tries = 0; seat = -2; foe = {}; ended = Not; }
+        void Begin(int64_t finished, uint64_t now) { done = finished; order.clear(); why.clear(); givenAt = toldAt = foeAt = startAt = haltAt = heldAt = 0; aside = false; movedAt = now; tries = 0; seat = -2; foe = {}; ended = Not; }
     };
+    /// Somebody of the street that a resource has: what was kept for them, and the car where they were last.
+    struct Street { abi::NativeHandle body{}, car{}, ride{}; };
     struct Gun { abi::NativeHandle body{}; Bytes said; uint64_t again = 0; int tries = 0; };
     int64_t Which(const char* name, const Bytes& args);
     double Much(const char* name, const Bytes& args);
@@ -1352,6 +1355,11 @@ private:
     abi::NativeHandle FoeOf(uint32_t id, Tasking& t, abi::NativeHandle guarded, const mp::Vec& me);
     void GoBehind(Tasking& t, const TaskStep& s, abi::NativeHandle who, abi::NativeHandle ride, const mp::Vec& me, const mp::Vec& at);
     void DoTask(uint32_t id, Tasking& t);
+    bool EdgeAhead(abi::NativeHandle car, const mp::Vec& at, double speed, mp::Vec& out);  // ScriptWorldTraffic.h
+    void HoldCar(Tasking& t, abi::NativeHandle car);
+    void PullOver(Tasking& t, abi::NativeHandle car);
+    void KeepStreet(uint32_t id, const Tasking& t);
+    void DropStreet(uint32_t id, const Tasking& t);
     void KeepArmed(uint32_t id, const Bytes& said);
     void DropTask(uint32_t id, Tasking& t);
     void StepTasks();
@@ -1602,6 +1610,7 @@ private:
     std::map<uint32_t, Arms> arms_;
     std::map<uint32_t, Tasking> tasking_;  // ScriptWorldTasks.h: by the number of the character
     std::map<uint32_t, Gun> guns_;
+    std::map<uint32_t, Street> street_;
     std::vector<uint32_t> taskedIds_;
     uint64_t tasksAt_ = 0;
     uint64_t tiesAt_ = 0, armsAt_ = 0;
@@ -1732,6 +1741,7 @@ private:
 #include "ScriptWorldPlaced.h"
 #include "ScriptWorldBodies.h"
 #include "ScriptWorldTasks.h"
+#include "ScriptWorldTraffic.h"
 #include "ScriptWorldBones.h"
 #include "ScriptWorldLanding.h"
 #include "ScriptWorldWorkshop.h"

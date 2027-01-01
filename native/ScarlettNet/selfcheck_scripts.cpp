@@ -4023,6 +4023,109 @@ static void CharacterTasks() {
           last("GetScriptTaskStatus")[2] == 0x51 && times("TaskFleePed") == 1, "tasks: a script of GTA V asks by the name, and this game by its number");
 }
 
+/// A car of the traffic that a resource stops: to the side, waiting there, and on its way again. Its driver is the 500, and the car the 77.
+static void StoppedCars() {
+    Client c(L"traffic");
+    constexpr uint64_t kDriver = 50;
+    const uint64_t car = c.link.car.lo;
+    std::vector<std::pair<std::string, std::vector<uint64_t>>> asked;
+    std::pair<float, float> at{0.0f, 0.0f};
+    std::set<uint64_t> wanted;  // the ones that the scripts keep
+    bool inside = true, street = true;
+    float speed = 12, side = 5;
+    c.link.bodies = {{500, NativeHandle{kDriver, 1}}};
+    c.link.play = [&](const std::string& n, const Cells& in, uint64_t* ret) {
+        asked.emplace_back(n, std::vector<uint64_t>(in.at, in.at + in.count));
+        ret[0] = ret[1] = 0;
+        if (n == "GetEntityCoords") ret[0] = Two(at.first, at.second);
+        else if (n == "GetEntityForwardVector") ret[0] = Two(0, 1);
+        else if (n == "GetEntitySpeed") ret[0] = script::detail::FloatCell(speed);
+        else if (n == "GetVehiclePedIsIn" && inside) { ret[0] = car; ret[1] = 1; }
+        else if (n == "GetPedInVehicleSeat" && inside) { ret[0] = kDriver; ret[1] = 1; }
+        else if (n == "GetScriptTaskStatus" || n == "DoesEntityExist") ret[0] = 1;
+        else if (n == "IsEntityAMissionEntity") ret[0] = wanted.count(in.at[0]);
+        else if (n == "SetEntityAsMissionEntity") wanted.insert(in.at[0]);
+        else if (n == "GetPointOnRoadSide") {
+            // The edge of the nearest point of the street, that are 20 metres from each other.
+            const float y = float(std::round(reinterpret_cast<const float*>(&in.at[0])[1] / 20.0f) * 20.0f);
+            ret[0] = street;
+            c.link.written[0][0] = Two(side, y);
+            c.link.written[0][1] = 0;
+            return false;  // and it goes on to write it
+        }
+        return true;
+    };
+    const auto times = [&](const char* name) { return std::count_if(asked.begin(), asked.end(), [&](const auto& a) { return a.first == name; }); };
+    const auto last = [&](const char* name) { for (auto a = asked.rbegin(); a != asked.rend(); ++a) if (a->first == name) return a->second; return std::vector<uint64_t>(16); };
+    const auto step = [](int does, int vehicle, int number = 0, double y = 0) { return mp::Writer().Array(12).Int(does).Int(0).Int(vehicle).Number(0).Number(y).Number(0).Number(10).Number(8).Int(number).Int(0).Text("").Text("").Take(); };
+    const auto tell = [&](int series, const std::vector<Bytes>& steps) { mp::Writer w; w.Array(3).Int(series).Int(4).Array(steps.size()); for (const Bytes& s : steps) w.Raw(s); c.Bag("entity:500", "scarlett:tasks", w.Take()); };
+    const auto said = [&](int series, int done, bool well) {
+        const Bytes want = mp::Writer().Array(5).Int(500).Int(series).Int(done).Bool(well).Text("").Take();
+        return std::count_if(c.sent.begin(), c.sent.end(), [&](const Message& m) { return m.name == "scarlett:taskSaid" && m.data == want; });
+    };
+    const auto seconds = [&](double s) { c.Step(int(s * 1000 / 16) + 1); };
+    const auto reached = [&](int series, int done) { c.Bag("entity:500", "scarlett:step", mp::Writer().Array(2).Int(series).Int(done).Take()); };
+    c.Join();
+    seconds(0.3);
+
+    asked.clear();
+    tell(1, {step(17, 77), step(8, 0)});
+    seconds(0.6);
+    Check(times("TaskVehicleDriveToCoord") == 1 && last("TaskVehicleDriveToCoord")[2] == car && last("TaskVehicleDriveToCoord")[4] == Two(3.7f, 40.0f) && times("BringVehicleToHalt") == 0, "traffic: it goes to the edge of the street that it can still reach, and not over it");
+    Check(wanted == std::set<uint64_t>{kDriver, car} && times("SetBlockingOfNonTemporaryEvents") >= 1, "traffic: the game does not take it away meanwhile, and it does not run away");
+    at = {3.0f, 36.0f};
+    speed = 4;
+    seconds(0.6);
+    Check(times("BringVehicleToHalt") == 1 && int32_t(last("BringVehicleToHalt")[3]) == 4 && said(1, 0, true) == 0, "traffic: and there it stops");
+    speed = 0;
+    seconds(0.6);
+    Check(said(1, 0, true) >= 1, "traffic: the server is told when it has stopped");
+    reached(1, 1);
+    asked.clear();
+    seconds(6);
+    Check(times("BringVehicleToHalt") >= 3 && times("BringVehicleToHalt") <= 5 && times("TaskVehicleDriveToCoord") == 0, "traffic: it waits for as long as they want");
+    asked.clear();
+    speed = 8;
+    tell(2, {step(2, 77, 0, 300)});
+    seconds(0.6);
+    Check(times("StopBringingVehicleToHalt") == 1 && times("TaskVehicleDriveToCoord") == 1 && times("SetEntityAsNoLongerNeeded") == 0, "traffic: sent to another place, it goes");
+    asked.clear();
+    c.Bag("entity:500", "scarlett:tasks", mp::Writer().Nil().Take());
+    seconds(0.6);
+    Check(times("SetEntityAsNoLongerNeeded") == 2 && times("TaskVehicleDriveWander") == 1 && last("TaskVehicleDriveWander")[2] == car, "traffic: let go, it is traffic again");
+
+    // A street without an edge that it can reach, and another game.
+    wanted.clear();
+    street = false;
+    asked.clear();
+    tell(3, {step(17, 77), step(8, 0)});
+    seconds(0.6);
+    Check(times("TaskVehicleDriveToCoord") == 0 && times("BringVehicleToHalt") == 1, "traffic: without an edge, it stops where it is");
+    c.link.others = {500, 77};
+    asked.clear();
+    seconds(0.6);
+    Check(times("SetEntityAsNoLongerNeeded") == 2 && times("TaskVehicleDriveWander") == 0, "traffic: what another game moves is not sent anywhere");
+    c.link.others.clear();
+    street = true;
+    side = -6;  // the one of those that come from the front
+    wanted.clear();
+    speed = 8;
+    asked.clear();
+    seconds(0.6);
+    Check(times("TaskVehicleDriveToCoord") == 0 && times("BringVehicleToHalt") == 1 && wanted.size() == 2, "traffic: whoever takes it over goes on stopping it, and never across the street");
+    speed = 0;
+    reached(3, 1);
+    tell(4, {step(7, 0), step(13, 0)});
+    asked.clear();
+    seconds(0.6);
+    Check(times("TaskLeaveAnyVehicle") == 1, "traffic: the driver gets out");
+    inside = false;
+    asked.clear();
+    c.Bag("entity:500", "scarlett:tasks", mp::Writer().Nil().Take());
+    seconds(0.6);
+    Check(times("TaskWanderStandard") == 1 && times("SetEntityAsNoLongerNeeded") == 2, "traffic: and if nobody wants anything else, goes away walking");
+}
+
 static void CarriedBodies() {
     Client c(L"carried");
     std::vector<std::pair<std::string, std::vector<uint64_t>>> asked;
@@ -6246,7 +6349,7 @@ int main(int count, char** given) {
     const std::set<std::string> only(given + (count > 0 ? 1 : 0), given + count);
     struct Part { const char* name; void (*check)(); bool engine; };
     const Part parts[] = {{"packages", Packages, true}, {"talk", Talk, true}, {"limits", Limits, true}, {"natives", Natives, true}, {"dialects", Dialects, true}, {"hud", Hud, true}, {"base", Base, true}, {"core", Core, true}, {"money", MoneyAndList, true}, {"target", Targets, true}, {"workshop", Workshop, true}, {"places", Places, true}, {"demo", Demo, true},
-        {"bones", Bones, true}, {"tasks", CharacterTasks, true}, {"bazaar", Bazaar, true}, {"applications", Applications, true}, {"races", Races, true}, {"zones", Zones, true}, {"lab", Lab, true}, {"labfunctions", LabFunctions, true}, {"gamephone", GamePhone, true}, {"chatpage", ChatPage, true}, {"chat", ChatOfTheServer, true}, {"pages", Pages, true}, {"keys", Keys, true}, {"javascript", JavaScript, true}, {"templates", Templates, true}, {"compat", Compat, true}, {"fivem", FiveM, true}, {"weather", Weather, true}, {"cars", Cars, true}, {"police", Police, true}, {"shops", Shops, true}, {"doors", Doors, true}, {"population", Populations, true}, {"streets", StreetsForScripts, true}, {"placed", PlacedThings, true}, {"sight", Sight, true}, {"sky", Sky, true}, {"carried", CarriedBodies, true}, {"map", Map, true}, {"ground", Ground, true}, {"gestures", Gestures, true}, {"lists", Lists, true}, {"city", City, true}, {"sounds", Sounds, true}, {"drawings", Drawings, true}, {"ownmodels", OwnModels, true}, {"photos", Photos, true}, {"inhand", PhonesInHand, true}, {"boards", Boards, true}, {"builder", Builder, true}, {"things", Things, true},
+        {"bones", Bones, true}, {"tasks", CharacterTasks, true}, {"traffic", StoppedCars, true}, {"bazaar", Bazaar, true}, {"applications", Applications, true}, {"races", Races, true}, {"zones", Zones, true}, {"lab", Lab, true}, {"labfunctions", LabFunctions, true}, {"gamephone", GamePhone, true}, {"chatpage", ChatPage, true}, {"chat", ChatOfTheServer, true}, {"pages", Pages, true}, {"keys", Keys, true}, {"javascript", JavaScript, true}, {"templates", Templates, true}, {"compat", Compat, true}, {"fivem", FiveM, true}, {"weather", Weather, true}, {"cars", Cars, true}, {"police", Police, true}, {"shops", Shops, true}, {"doors", Doors, true}, {"population", Populations, true}, {"streets", StreetsForScripts, true}, {"placed", PlacedThings, true}, {"sight", Sight, true}, {"sky", Sky, true}, {"carried", CarriedBodies, true}, {"map", Map, true}, {"ground", Ground, true}, {"gestures", Gestures, true}, {"lists", Lists, true}, {"city", City, true}, {"sounds", Sounds, true}, {"drawings", Drawings, true}, {"ownmodels", OwnModels, true}, {"photos", Photos, true}, {"inhand", PhonesInHand, true}, {"boards", Boards, true}, {"builder", Builder, true}, {"things", Things, true},
         {"models", ModelNames, false}, {"making", Making, false}, {"painting", Painting, false}, {"discord", DiscordCheck, false}};
     for (const std::string& name : only) Check(std::any_of(std::begin(parts), std::end(parts), [&](const Part& p) { return name == p.name; }), "there is a part called " + name);
     wchar_t exe[MAX_PATH]{}, temp[MAX_PATH]{};

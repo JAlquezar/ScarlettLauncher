@@ -1243,7 +1243,7 @@ private:
             Body& b = it->second;
             const bool idle = c.kind == Kind::Vehicle && c.seats.empty();
             if (!b.created || idle || b.inheritedMs == 0 || f.now - b.inheritedMs < kIdleMs || b.handle == f.vehicle) continue;
-            if (Goes(f, c, b)) continue;
+            if (Goes(f, c, b) || Waits(c)) continue;
             const bool seated = c.kind == Kind::Ped && abi::IsPedInAnyVehicle(f.base, b.handle);
             if (seated || Seen(f, c.pose, 60.0f)) continue;
             const uint32_t id = kv.first;
@@ -1260,6 +1260,11 @@ private:
             }
             return;  // the list changed
         }
+    }
+
+    /// A resource stopped it, or whoever drives it: it stands still because it was told to.
+    bool Waits(const Registry::Copy& c) const {
+        return taskedIds_.count(c.netId) != 0 || std::any_of(c.seats.begin(), c.seats.end(), [&](const Seat& s) { return taskedIds_.count(s.netId) != 0; });
     }
 
     /// It does what it was told, or it is only waiting for a moment, as at a traffic light.
