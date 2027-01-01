@@ -20,7 +20,7 @@ The native files are not in git, and a few tests fail until you build them. `sca
 ## Rules
 
 - No NuGet packages in the launcher, and no C# file over 400 lines, tests aside.
-- Text that people see goes in `locales/en.json` and `locales/es.json`, with the same keys.
+- Text that people see goes in `locales/en.json`, `locales/es.json` and `locales/pt.json`, with the same keys.
 - Never guess an address or the arguments of a function of the game. Check them in version 1.0.2.1 and say how.
 - A change in the network messages also changes [ScarlettServer](https://github.com/JAlquezar/ScarlettServer), with the same test vectors in both.
 - Add a test for what you change. Say what you tried in the game, and what you could not try.
