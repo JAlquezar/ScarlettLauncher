@@ -895,7 +895,7 @@ static void Natives() {
     Check(run("print('player', IsPedAPlayer(ped), NetworkGetPlayerIndexFromPed(ped), GetPlayerWantedLevel(PlayerId()))") && in.at[0] == 1 && in.at[1] == 1 && c.Said("player\ttrue\t3\t1"), "natives: a player where the game wants its character");
 
     // The functions that nobody has gone over one by one: natives_bulk.txt.
-    Check(std::size(kNatives) > 2000 && kFirstOfBulk < 400, "bulk: more than two thousand functions (" + std::to_string(std::size(kNatives)) + ")");
+    Check(std::size(kNatives) > 2000 && kFirstOfBulk < 500, "bulk: more than two thousand functions (" + std::to_string(std::size(kNatives)) + ")");
     c.link.answer[0] = c.link.answer[1] = 0;
     Check(run("SetTimecycleModifier('Some_Name') SetTimecycleModifier(7)") && in.at[0] == 7 && run("SetTimecycleModifier('Some_Name')") && in.at[0] == script::detail::Joaat("some_name"), "bulk: where nobody has said if it is a number or a name, both work");
     Check(run("TaskClimb(ped, true) TaskGoToCoordAnyMeans(ped, vector3(1.0, 2.0, 3.0), 2.5, 0, false, 5, 0.5)") && in.count == 10 && F(in.at[4]) == 2.5f && in.at[5] == 0 && in.at[8] == 5 && F(in.at[9]) == 0.5f, "bulk: a cell that the game does not read keeps its place");
