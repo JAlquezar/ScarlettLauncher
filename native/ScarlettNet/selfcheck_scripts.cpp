@@ -4138,6 +4138,7 @@ static void Map() {
         RegisterCommand('pulse', function() PulseBlip(dot) end)
         RegisterCommand('chase', function() prey = AddBlipForEntity(PlayerPedId()) SetBlipRoute(prey, true) end)
         RegisterCommand('drop', function() RemoveBlip(shop) print('left', GetBlipSprite(shop)) end)
+        RegisterCommand('none', function() RemoveBlip(nil) SetBlipColour(nil, 1) SetBlipRoute(nil, true) print('went on', DoesBlipExist(nil)) end)
     )LUA");
     Check(ran && took({"BlipAddForCoords 19365607", "+41 FAAB68A9", "colour 41 1 41DD2EAF", "-41 FAAB68A9", "+41 B10E6543", "sprite 41 " + [] { char t[16]; std::snprintf(t, sizeof(t), "%08X", mk::HashOf("blip_store_convenience")); return std::string(t); }() + " 1",
         "colour 41 0 00000000", "+41 7CB769AB"}) && c.link.markNames[41] == "Tienda" && c.Said("sprite\t52\t2\t41"), "map: a shop of FiveM is the one of this game, green and with its name");
@@ -4171,6 +4172,8 @@ static void Map() {
     Check(did.empty(), "map: when the player arrives, it ends");
     order("/drop");
     Check(took({"gone"}) && c.Said("left\t0"), "map: one that goes away");
+    order("/none");
+    Check(did.empty() && c.Said("went on\tfalse"), "map: a mark that was never made is none, and the script goes on");
     c.Stop("atlas");
     c.Step(3);
     Check(took({"gone", "gone", "gone"}), "map: the marks of a resource go away with it");

@@ -99,7 +99,7 @@ inline constexpr Idle kIdle[] = {
     {"0", "nobody has verified this function in this game", "NetworkGetEntityKillerOfPlayer GetFollowPedCamViewMode GetCamViewModeForContext GetCamActiveViewModeContext"},
     {"f", "nobody has verified this function in this game", "GetPlayerInvincible IsScreenblurFadeRunning"},
     {"f0", "nobody has verified this function in this game", "GetClosestPed"},
-    {"", "the colour, the name and the group of a mark of the map have no function that is verified", "SetBlipAsFriendly SetBlipAsMissionCreatorBlip SetBlipShrink"},
+    {"", "that detail of a mark of the map has no function that is verified", "SetBlipAsFriendly SetBlipAsMissionCreatorBlip SetBlipShrink"},
     {"", "the panels of the screen of this game have no function that is verified", "SetScriptGfxAlign SetScriptGfxAlignParams ResetScriptGfxAlign SetRadarBigmapEnabled"},
     {"0", "the panels of the screen of this game have no function that is verified", "RegisterPedheadshot RegisterPedheadshotTransparent RegisterPedheadshot_3"},
     {"t", "the panels of the screen of this game have no function that is verified", "IsPedheadshotReady IsPedheadshotValid"},

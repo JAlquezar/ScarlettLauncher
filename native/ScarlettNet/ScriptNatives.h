@@ -71,9 +71,12 @@ struct Given {
     double d = 0;
     std::string s;
 
-    double AsNumber() const { return type == Int ? double(i) : type == Num ? d : type == Bool ? double(i) : throw mp::Error("a number was expected"); }
+    /// In FiveM a nil is a zero, which is nothing: a resource takes away a mark that it has not made yet, and goes on.
+    static inline thread_local bool nilIsZero = false;
+
+    double AsNumber() const { return type == Int ? double(i) : type == Num ? d : type == Bool || (type == Nil && nilIsZero) ? double(i) : throw mp::Error("a number was expected"); }
     int64_t AsInt() const {
-        if (type == Int || type == Bool) return i;
+        if (type == Int || type == Bool || (type == Nil && nilIsZero)) return i;
         if (type == Num && std::fabs(d) < 9.0e18) return int64_t(d);
         throw mp::Error("a number was expected");
     }

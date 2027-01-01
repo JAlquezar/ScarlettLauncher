@@ -1158,7 +1158,13 @@ private:
     }
 
     void Define(const std::string& name, Function f) { functionIds_[name] = int64_t(functions_.size()); functions_.push_back(std::move(f)); }
-    void DefineFiveM(const std::string& name, Function f) { fivemIds_[name] = int64_t(functions_.size()); functions_.push_back(std::move(f)); }
+    void DefineFiveM(const std::string& name, Function f) {
+        fivemIds_[name] = int64_t(functions_.size());
+        functions_.push_back([f = std::move(f)](Resource& r, mp::Reader& a, mp::Writer& out) {
+            struct Zero { const bool before = std::exchange(detail::Given::nilIsZero, true); ~Zero() { detail::Given::nilIsZero = before; } } zero;
+            f(r, a, out);
+        });
+    }
     void DefineAll();
     void DefinePlayers();
     void DefineResources();
