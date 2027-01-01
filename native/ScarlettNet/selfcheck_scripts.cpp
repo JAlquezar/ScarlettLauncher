@@ -371,8 +371,12 @@ struct FakeLink : GameLink {
     NativeHandle LocalPed() override { return me; }
     NativeHandle PedOf(const std::string& id) override { return id == "far" ? NativeHandle{} : other; }
     uint32_t NetIdOf(NativeHandle h) override { return h == car ? 77u : 0u; }
-    NativeHandle EntityOf(uint32_t id) override { return id == 77 ? car : NativeHandle{}; }
-    bool Simulates(uint32_t) override { return simulates; }
+    std::map<uint32_t, NativeHandle> bodies;  // the characters of the server, by their number
+    std::set<uint32_t> others;                // what another game moves
+    std::vector<uint32_t> tasked;
+    void Tasked(const std::vector<uint32_t>& ids) override { tasked = ids; }
+    NativeHandle EntityOf(uint32_t id) override { const auto p = bodies.find(id); return id == 77 ? car : p != bodies.end() ? p->second : NativeHandle{}; }
+    bool Simulates(uint32_t id) override { return simulates && others.count(id) == 0; }
     bool Call(const Native& n, const Cells& cells, uint64_t ret[4]) override {
         // Every model is in this game, unless a test says something else. The plugin asks it before each thing that it does with one.
         if (!play && std::strcmp(n.name, "IsModelInCdimage") == 0) { ret[0] = 1; return true; }
@@ -3719,6 +3723,187 @@ static void PlacedThings() {
     Check(c.link.orders.size() == made + 1, "placed: what is not understood makes nothing");
 }
 
+/// What the server tells a character to do, done by the game that moves it.
+static void CharacterTasks() {
+    Client c(L"tasks");
+    constexpr uint64_t kGuard = 50, kThug = 60;
+    std::vector<std::pair<std::string, std::vector<uint64_t>>> asked;
+    std::map<uint64_t, std::pair<float, float>> at{{kGuard, {10.0f, 0.0f}}, {c.link.other.lo, {30.0f, 0.0f}}, {c.link.car.lo, {60.0f, 0.0f}}, {c.link.me.lo, {0.0f, 0.0f}}, {kThug, {35.0f, 5.0f}}};
+    std::map<uint64_t, std::pair<uint64_t, int>> inside;  // who sits where
+    std::set<uint64_t> dead, hunts;
+    uint64_t status = 1;
+    float speed = 0;
+    c.link.bodies = {{500, NativeHandle{kGuard, 1}}, {600, NativeHandle{kThug, 1}}};
+    c.link.play = [&](const std::string& n, const Cells& in, uint64_t* ret) {
+        asked.emplace_back(n, std::vector<uint64_t>(in.at, in.at + in.count));
+        ret[0] = ret[1] = 0;
+        const int seat = in.count > 2 ? int(int32_t(in.at[2])) : 0;
+        const auto sits = [&] { for (const auto& [who, where] : inside) if (where.first == in.at[0] && where.second == seat) return who; return uint64_t(0); };
+        if (n == "GetEntityCoords") ret[0] = Two(at[in.at[0]].first, at[in.at[0]].second);
+        else if (n == "GetScriptTaskStatus") ret[0] = status;
+        else if (n == "GetVehiclePedIsIn") { if (const auto i = inside.find(in.at[0]); i != inside.end()) { ret[0] = i->second.first; ret[1] = 1; } }
+        else if (n == "GetPedInVehicleSeat") { if (const uint64_t who = sits()) { ret[0] = who; ret[1] = 1; } }
+        else if (n == "IsVehicleSeatFree") ret[0] = sits() == 0;
+        else if (n == "GetVehicleMaxNumberOfPassengers") ret[0] = 3;
+        else if (n == "GetEntitySpeed") ret[0] = script::detail::FloatCell(speed);
+        else if (n == "IsEntityDead") ret[0] = dead.count(in.at[0]);
+        else if (n == "IsPedInCombat") ret[0] = hunts.count(in.at[0]) != 0 && in.at[2] == c.link.other.lo;
+        else if (n == "DoesEntityExist" || n == "IsModelInCdimage") ret[0] = 1;
+        return true;
+    };
+    const auto times = [&](const char* name) { return std::count_if(asked.begin(), asked.end(), [&](const auto& a) { return a.first == name; }); };
+    const auto last = [&](const char* name) { for (auto a = asked.rbegin(); a != asked.rend(); ++a) if (a->first == name) return a->second; return std::vector<uint64_t>(16); };
+    const auto orders = [&] { return std::count_if(asked.begin(), asked.end(), [](const auto& a) { return a.first.rfind("Task", 0) == 0; }); };
+    const auto step = [](int does, int64_t who, int car, double x, double y, double z, double pace, double reach, int number, int ms, const char* name = "", const char* clip = "") {
+        return mp::Writer().Array(12).Int(does).Int(who).Int(car).Number(x).Number(y).Number(z).Number(pace).Number(reach).Int(number).Int(ms).Text(name).Text(clip).Take();
+    };
+    const auto tell = [&](int series, const std::vector<Bytes>& steps, int marks = 0) { mp::Writer w; w.Array(3).Int(series).Int(marks).Array(steps.size()); for (const Bytes& s : steps) w.Raw(s); c.Bag("entity:500", "scarlett:tasks", w.Take()); };
+    const auto said = [&](int series, int done, bool well, const char* why = "") {
+        const Bytes want = mp::Writer().Array(5).Int(500).Int(series).Int(done).Bool(well).Text(why).Take();
+        return std::count_if(c.sent.begin(), c.sent.end(), [&](const Message& m) { return m.kind == MessageKind::ClientEvent && m.name == "scarlett:taskSaid" && m.data == want; });
+    };
+    const auto reached = [&](int series, int done) { c.Bag("entity:500", "scarlett:step", mp::Writer().Array(2).Int(series).Int(done).Take()); };
+    const auto seconds = [&](double s) { c.Step(int(s * 1000 / 16) + 1); };
+    c.Join();
+    c.Player(4, "her", "Her");
+    seconds(0.3);
+
+    // The same bytes are in PedTasksTests.cs of ScarlettServer.
+    const std::string hex = "930701939c01fc00cb0000000000000000cb0000000000000000cb0000000000000000cb4000000000000000cb3ff80000000000000000a0a09c02004dcb3ff8000000000000cbc000000000000000cb4008000000000000cb402e000000000000"
+        "cb40200000000000000000a0a09c0d0000cb0000000000000000cb0000000000000000cb0000000000000000cb0000000000000000cb000000000000000001d101f4a161a162";
+    Bytes list;
+    for (size_t i = 0; i < hex.size(); i += 2) list.push_back(uint8_t(std::stoul(hex.substr(i, 2), nullptr, 16)));
+    asked.clear();
+    c.Bag("entity:500", "scarlett:tasks", list);
+    seconds(0.6);
+    Check(times("TaskGoToCoordAnyMeans") == 1 && orders() == 1 && last("TaskGoToCoordAnyMeans")[0] == kGuard && F(last("TaskGoToCoordAnyMeans")[2]) == 30 && F(last("TaskGoToCoordAnyMeans")[4]) == 2 &&
+          c.link.tasked == std::vector<uint32_t>{500} && times("SetPedKeepTask") == 1, "tasks: the list of the server: it runs to a player, and nobody else sends it anywhere");
+    at[c.link.other.lo] = {45.0f, 0.0f};
+    seconds(2);
+    Check(times("TaskGoToCoordAnyMeans") == 2 && F(last("TaskGoToCoordAnyMeans")[2]) == 45, "tasks: after them, when they move");
+    seconds(3);
+    Check(times("TaskGoToCoordAnyMeans") == 2 && said(7, 0, true) == 0, "tasks: and the order is not given again and again");
+    at[kGuard] = {44.0f, 0.0f};
+    seconds(0.6);
+    Check(said(7, 0, true) == 1, "tasks: it is there, and the server is told");
+    seconds(1.2);
+    Check(said(7, 0, true) == 2 && orders() == 2, "tasks: again, until the server changes the step");
+
+    // To drive, first it has to get in.
+    reached(7, 1);
+    seconds(0.6);
+    Check(times("TaskEnterVehicle") == 1 && last("TaskEnterVehicle")[2] == c.link.car.lo && int32_t(last("TaskEnterVehicle")[5]) == -1 && times("TaskVehicleDriveToCoord") == 0, "tasks: it goes to the wheel of the car");
+    inside[kGuard] = {c.link.car.lo, -1};
+    at[kGuard] = at[c.link.car.lo];
+    seconds(0.6);
+    Check(times("TaskVehicleDriveToCoord") == 1 && last("TaskVehicleDriveToCoord")[4] == Two(1.5f, -2) && F(last("TaskVehicleDriveToCoord")[5]) == 3 && F(last("TaskVehicleDriveToCoord")[6]) == 15 && times("SetVehicleEngineOn") == 1, "tasks: and drives");
+
+    // Another game takes it over, and then it comes back to this one.
+    c.link.others = {500};
+    asked.clear();
+    seconds(0.6);
+    Check(times("ClearPedTasks") == 1 && orders() == 0 && c.link.tasked.empty(), "tasks: what another game moves is let go");
+    c.link.others.clear();
+    seconds(0.6);
+    Check(orders() == 1 && times("TaskVehicleDriveToCoord") == 1 && c.link.tasked.size() == 1, "tasks: and whoever takes it over goes on in the same step");
+    c.link.others = {77};
+    c.Bag("entity:500", "scarlett:tasks", mp::Writer().Nil().Take());
+    seconds(0.3);
+    asked.clear();
+    c.Bag("entity:500", "scarlett:tasks", list);
+    seconds(0.6);
+    Check(orders() == 0, "tasks: nobody drives a car that another game moves");
+    c.link.others.clear();
+    at[kGuard] = at[c.link.car.lo] = {5.0f, 0.0f};
+    c.sent.clear();
+    seconds(0.6);
+    Check(said(7, 1, true) == 1, "tasks: it has driven there");
+    reached(7, 2);
+    seconds(0.6);
+    Check(times("TaskLeaveAnyVehicle") == 1 && c.link.clips.empty(), "tasks: what is done on foot begins out of the car");
+    inside.clear();
+    seconds(0.6);
+    Check(c.link.clips.size() == 1 && c.link.clips[0].second.again && c.link.clips[0].second.set == detail::Joaat("a") && times("RequestAnimDict") == 1, "tasks: a clip, that repeats");
+
+    // What cannot be done.
+    c.Bag("entity:500", "scarlett:step", mp::Writer().Nil().Take());
+    status = 7;
+    asked.clear();
+    c.sent.clear();
+    tell(8, {step(1, 0, 0, 200, 0, 0, 1, 1.5, 0, 0)});
+    seconds(5);
+    Check(times("TaskGoToCoordAnyMeans") == 4 && said(8, 0, false, "blocked") == 0, "tasks: the game lets it go, and it is asked again");
+    seconds(3);
+    Check(times("TaskGoToCoordAnyMeans") == 4 && said(8, 0, false, "blocked") >= 1, "tasks: until it is clear that it cannot");
+    status = 1;
+    inside[c.link.other.lo] = {c.link.car.lo, -1};
+    tell(9, {step(6, 0, 77, 0, 0, 0, 1, 0, -1, 0)});
+    seconds(0.6);
+    Check(said(9, 0, false, "seat") == 1, "tasks: nobody is pulled out of their seat");
+    tell(10, {step(13, 0, 0, 0, 0, 0, 0, 0, 0, 0, "not@loaded", "b")});
+    seconds(6);
+    Check(said(10, 0, false, "clip") >= 1, "tasks: a clip that this game does not have");
+    tell(11, {step(99, 0, 0, 0, 0, 0, 0, 0, 0, 0)});
+    seconds(0.6);
+    Check(said(11, 0, false, "unknown") == 1, "tasks: one of a server that is newer");
+
+    // Somebody who protects her: in her car, out of it, and in a fight.
+    asked.clear();
+    at[c.link.other.lo] = at[c.link.car.lo] = {20.0f, 0.0f};
+    at[kGuard] = {10.0f, 0.0f};
+    tell(12, {step(5, -4, 0, 0, 0, 0, 0, 2.5, 1, 0)});
+    seconds(0.6);
+    Check(times("TaskEnterVehicle") == 1 && int32_t(last("TaskEnterVehicle")[5]) == 0 && orders() == 1, "tasks: who protects her gets in her car, beside her");
+    inside[kGuard] = {c.link.car.lo, 0};
+    hunts = {kThug};
+    c.link.around = {Seen{NativeHandle{kThug, 1}, 6, 25.0f, 5.0f, 0}};
+    at[kThug] = {25.0f, 5.0f};
+    at[kGuard] = at[c.link.car.lo];
+    speed = 20;
+    seconds(2.5);
+    Check(orders() == 1, "tasks: and nobody jumps out of it to fight while it moves");
+    speed = 0;
+    seconds(0.6);
+    Check(times("TaskLeaveAnyVehicle") == 1 && times("TaskCombatPed") == 0, "tasks: when it stops, yes");
+    inside.erase(kGuard);
+    seconds(0.6);
+    Check(times("TaskCombatPed") == 1 && last("TaskCombatPed")[2] == kThug, "tasks: and fights whoever attacks her");
+    dead = {kThug};
+    inside.clear();
+    at[c.link.other.lo] = {32.0f, 0.0f};
+    asked.clear();
+    seconds(0.6);
+    Check(times("ClearPedTasks") == 1 && times("TaskFollowToOffsetOfEntity") == 1 && last("TaskFollowToOffsetOfEntity")[2] == c.link.other.lo && F(last("TaskFollowToOffsetOfEntity")[6]) == 2, "tasks: then it goes behind her again, faster when she is far");
+    dead.clear();
+    hunts.clear();
+    c.Bag("entity:500", "scarlett:foe", mp::Writer().Int(600).Take());
+    seconds(0.6);
+    Check(times("TaskCombatPed") == 1, "tasks: also whoever the server says");
+
+    // Off, and its weapon.
+    c.link.parts = false;
+    asked.clear();
+    seconds(0.6);
+    Check(times("ClearPedTasks") == 1 && orders() == 0 && c.link.tasked.empty(), "tasks: with that part off it does nothing");
+    c.Bag("entity:500", "scarlett:armed", mp::Writer().Array(2).Text("WEAPON_PISTOL").Int(90).Take());
+    c.link.armed.clear();
+    seconds(1.2);
+    Check(c.link.armed.empty(), "tasks: and it gets no weapon");
+    c.link.parts = true;
+    seconds(0.6);
+    const uint32_t pistol = scarlett::weapons::Named("WEAPON_PISTOL");
+    Check(c.link.armed == "50 " + std::to_string(pistol) + " 90 hand", "tasks: whoever moves it gives it the weapon that the server gave it");
+    c.link.armed.clear();
+    c.link.weapons[kGuard] = {pistol};
+    seconds(3);
+    Check(c.link.armed.empty(), "tasks: once");
+
+    // How a script of FiveM asks for it.
+    asked.clear();
+    Check(c.Run("ask", "print('goes', GetScriptTaskStatus(PlayerPedId(), GetHashKey('SCRIPT_TASK_GO_TO_COORD_ANY_MEANS'))) TaskSmartFleePed(PlayerPedId(), GetPlayerPed(GetPlayerFromServerId(4)), 80.0, -1, false, false)") && c.Said("goes\t1") &&
+          last("GetScriptTaskStatus")[2] == 0x51 && times("TaskFleePed") == 1, "tasks: a script of GTA V asks by the name, and this game by its number");
+}
+
 static void CarriedBodies() {
     Client c(L"carried");
     std::vector<std::pair<std::string, std::vector<uint64_t>>> asked;
@@ -5847,7 +6032,7 @@ int main(int count, char** given) {
     const std::set<std::string> only(given + (count > 0 ? 1 : 0), given + count);
     struct Part { const char* name; void (*check)(); bool engine; };
     const Part parts[] = {{"packages", Packages, true}, {"talk", Talk, true}, {"limits", Limits, true}, {"natives", Natives, true}, {"dialects", Dialects, true}, {"hud", Hud, true}, {"base", Base, true}, {"core", Core, true}, {"money", MoneyAndList, true}, {"target", Targets, true}, {"workshop", Workshop, true}, {"places", Places, true}, {"demo", Demo, true},
-        {"bones", Bones, true}, {"bazaar", Bazaar, true}, {"applications", Applications, true}, {"races", Races, true}, {"zones", Zones, true}, {"lab", Lab, true}, {"labfunctions", LabFunctions, true}, {"gamephone", GamePhone, true}, {"chatpage", ChatPage, true}, {"chat", ChatOfTheServer, true}, {"pages", Pages, true}, {"keys", Keys, true}, {"javascript", JavaScript, true}, {"templates", Templates, true}, {"compat", Compat, true}, {"fivem", FiveM, true}, {"weather", Weather, true}, {"cars", Cars, true}, {"police", Police, true}, {"shops", Shops, true}, {"doors", Doors, true}, {"population", Populations, true}, {"placed", PlacedThings, true}, {"sight", Sight, true}, {"sky", Sky, true}, {"carried", CarriedBodies, true}, {"map", Map, true}, {"ground", Ground, true}, {"gestures", Gestures, true}, {"lists", Lists, true}, {"city", City, true}, {"sounds", Sounds, true}, {"drawings", Drawings, true}, {"photos", Photos, true}, {"inhand", PhonesInHand, true}, {"boards", Boards, true}, {"builder", Builder, true}, {"things", Things, true},
+        {"bones", Bones, true}, {"tasks", CharacterTasks, true}, {"bazaar", Bazaar, true}, {"applications", Applications, true}, {"races", Races, true}, {"zones", Zones, true}, {"lab", Lab, true}, {"labfunctions", LabFunctions, true}, {"gamephone", GamePhone, true}, {"chatpage", ChatPage, true}, {"chat", ChatOfTheServer, true}, {"pages", Pages, true}, {"keys", Keys, true}, {"javascript", JavaScript, true}, {"templates", Templates, true}, {"compat", Compat, true}, {"fivem", FiveM, true}, {"weather", Weather, true}, {"cars", Cars, true}, {"police", Police, true}, {"shops", Shops, true}, {"doors", Doors, true}, {"population", Populations, true}, {"placed", PlacedThings, true}, {"sight", Sight, true}, {"sky", Sky, true}, {"carried", CarriedBodies, true}, {"map", Map, true}, {"ground", Ground, true}, {"gestures", Gestures, true}, {"lists", Lists, true}, {"city", City, true}, {"sounds", Sounds, true}, {"drawings", Drawings, true}, {"photos", Photos, true}, {"inhand", PhonesInHand, true}, {"boards", Boards, true}, {"builder", Builder, true}, {"things", Things, true},
         {"models", ModelNames, false}, {"making", Making, false}, {"painting", Painting, false}, {"discord", DiscordCheck, false}};
     for (const std::string& name : only) Check(std::any_of(std::begin(parts), std::end(parts), [&](const Part& p) { return name == p.name; }), "there is a part called " + name);
     wchar_t exe[MAX_PATH]{}, temp[MAX_PATH]{};

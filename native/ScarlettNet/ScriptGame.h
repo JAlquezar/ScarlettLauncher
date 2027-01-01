@@ -387,6 +387,7 @@ public:
     int64_t ShopPrice(uint32_t item) override { return shops::Prices::Of(shops::Prices::Table(base_), item); }
     std::vector<uint32_t> ShopItems(uint32_t dollars) override { return shops::Prices::Costing(shops::Prices::Table(base_), dollars, 100); }
     void Tied(const std::set<std::string>& ids) override { if (hooks_.tied) hooks_.tied(ids); }
+    void Tasked(const std::vector<uint32_t>& ids) override { entities_.Tasked(ids); }
     bool Fall(abi::NativeHandle h, int32_t least, int32_t most) override {
         if (base_ == 0) return false;
         // Which fall, and how long in milliseconds: what the game reads of it is in 0x04BE4600. That number is a body that goes limp.

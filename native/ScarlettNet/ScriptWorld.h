@@ -37,6 +37,8 @@ namespace scarlett::script {
 
 /// Something that is near. 11 is a player, 6 somebody else, 0 a vehicle and 3 an object, as in FiveM's callbacks of entities.
 struct Seen { abi::NativeHandle entity{}; int type = 0; float x = 0, y = 0, z = 0; };
+/// What a character of the server can be told to do. The numbers are the ones of PedTask.cs of ScarlettServer.
+enum class PedDoes : int { None, Go, Drive, Cruise, Follow, Protect, Enter, Leave, Stay, Look, Attack, Flee, Scenario, Clip, Hands, Cower, Wander };
 /// How a player sounds here. A volume below zero is the one of the distance.
 struct VoiceTone { float volume = -1; bool radio = false; bool operator==(const VoiceTone& o) const { return volume == o.volume && radio == o.radio; } };
 /// What the player ate or drank: "food", "drink" or "alcohol", and its number.
@@ -178,6 +180,8 @@ struct GameLink {
     /// ScriptWorldBodies.h. The players whose copies hang from something: nobody else moves them.
     virtual void Tied(const std::set<std::string>&) {}
     virtual bool Fall(abi::NativeHandle, int32_t /*least*/, int32_t /*most*/) { return false; }
+    /// ScriptWorldTasks.h. The characters that do what the server says: nobody else sends them walking.
+    virtual void Tasked(const std::vector<uint32_t>&) {}
     /// Everything that a body carries, in the hand or put away.
     virtual std::vector<uint32_t> WeaponsOf(abi::NativeHandle) { return {}; }
     virtual uint32_t WeaponInHand(abi::NativeHandle) { return 0; }
@@ -402,6 +406,7 @@ public:
         game_.EndGround(0);
         ClearPlaced();
         ClearBodies();
+        ClearTasks();
         modelNames_.clear();
         modelShorts_.clear();
         tuned_.clear();
@@ -1296,6 +1301,42 @@ private:
     void StepArms();
     void ClearBodies();
     void DefineBodies();
+
+    // ---------------------------------------------------------------- what the characters of the server do: ScriptWorldTasks.h
+
+    struct TaskStep { PedDoes does = PedDoes::None; int64_t who = 0; uint32_t car = 0; mp::Vec at; double speed = 0, reach = 0; int64_t number = 0, ms = 0; std::string name, clip; };
+    struct Tasking {
+        enum End { Not, Well, Badly };
+        Bytes said;
+        int64_t series = 0, marks = 0, done = 0;  // how many steps it has finished
+        std::vector<TaskStep> steps;
+        abi::NativeHandle body{}, foe{};
+        std::string order, why;  // the last one that it was given, and why it cannot
+        mp::Vec to, was;
+        uint64_t givenAt = 0, movedAt = 0, toldAt = 0, foeAt = 0;
+        int tries = 0;
+        int64_t seat = -2;
+        End ended = Not;
+        void Begin(int64_t finished, uint64_t now) { done = finished; order.clear(); why.clear(); givenAt = toldAt = foeAt = 0; movedAt = now; tries = 0; seat = -2; foe = {}; ended = Not; }
+    };
+    struct Gun { abi::NativeHandle body{}; Bytes said; uint64_t again = 0; int tries = 0; };
+    int64_t Which(const char* name, const Bytes& args);
+    double Much(const char* name, const Bytes& args);
+    abi::NativeHandle BodyOf(int64_t who);
+    static bool ReadTasks(const Bytes& said, Tasking& t);
+    bool Keep(Tasking& t, const std::string& order, int64_t is, const mp::Vec& to, double drift, uint64_t stillMs, const std::function<void(int64_t)>& give);
+    void TellTask(uint32_t id, Tasking& t);
+    static void FailTask(Tasking& t, const char* why);
+    bool StepOut(Tasking& t, abi::NativeHandle ride);
+    bool GetIn(Tasking& t, abi::NativeHandle ride, abi::NativeHandle car, int64_t seat, double pace, bool mine);
+    abi::NativeHandle FoeOf(uint32_t id, Tasking& t, abi::NativeHandle guarded, const mp::Vec& me);
+    void GoBehind(Tasking& t, const TaskStep& s, abi::NativeHandle who, abi::NativeHandle ride, const mp::Vec& me, const mp::Vec& at);
+    void DoTask(uint32_t id, Tasking& t);
+    void KeepArmed(uint32_t id, const Bytes& said);
+    void DropTask(uint32_t id, Tasking& t);
+    void StepTasks();
+    void ClearTasks();
+    void DefineTasks();
     void ForgetDoors(uint32_t instance);
     bool ShutForMe(const Bytes& state) const;
     Bytes Ask(Resource& r, const char* name, const Bytes& args);
@@ -1523,6 +1564,10 @@ private:
     std::map<int64_t, uint64_t> fell_;
     std::set<int64_t> limp_;
     std::map<uint32_t, Arms> arms_;
+    std::map<uint32_t, Tasking> tasking_;  // ScriptWorldTasks.h: by the number of the character
+    std::map<uint32_t, Gun> guns_;
+    std::vector<uint32_t> taskedIds_;
+    uint64_t tasksAt_ = 0;
     uint64_t tiesAt_ = 0, armsAt_ = 0;
     uint64_t placedAt_ = 0, placedReadAt_ = 0;
     std::set<uint32_t> shut_;            // the vehicles that do not open for this player
@@ -1648,6 +1693,7 @@ private:
 #include "ScriptWorldDoors.h"
 #include "ScriptWorldPlaced.h"
 #include "ScriptWorldBodies.h"
+#include "ScriptWorldTasks.h"
 #include "ScriptWorldBones.h"
 #include "ScriptWorldLanding.h"
 #include "ScriptWorldWorkshop.h"

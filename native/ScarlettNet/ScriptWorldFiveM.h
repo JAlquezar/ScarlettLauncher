@@ -631,7 +631,9 @@ inline std::string World::IdleList() {
 inline void World::Obey(const Bytes& order) {
     static const std::set<std::string> kKnown = {"SetEntityCoords", "SetEntityHeading", "FreezeEntityPosition", "SetPedArmour", "GiveWeaponToPed", "RemoveWeaponFromPed", "RemoveAllPedWeapons", "SetPedAmmo", "ClearPedTasks", "ClearPedTasksImmediately",
         "TaskWarpPedIntoVehicle", "SetPedIntoVehicle", "SetVehicleDoorsLocked", "SetVehicleColours", "SetVehicleCustomPrimaryColour", "SetVehicleCustomSecondaryColour",
-        "SetVehicleFuelLevel", "SetPlayerWantedLevel", "ClearPlayerWantedLevel"};
+        "SetVehicleFuelLevel", "SetPlayerWantedLevel", "ClearPlayerWantedLevel",
+        "TaskGoToCoordAnyMeans", "TaskGoToEntity", "TaskEnterVehicle", "TaskLeaveAnyVehicle", "TaskCombatPed", "TaskStandStill", "TaskHandsUp", "TaskTurnPedToFaceEntity", "TaskTurnPedToFaceCoord",
+        "TaskVehicleDriveToCoord", "TaskVehicleDriveWander"};
     std::string name;
     try {
         mp::Reader a(order);
@@ -687,6 +689,7 @@ inline void World::DefineFiveMGame() {
     DefineDoors();
     DefinePlaced();
     DefineBodies();
+    DefineTasks();
     DefineSight();
     DefineShapes();
     DefineLanding();
