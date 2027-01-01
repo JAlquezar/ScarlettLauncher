@@ -57,6 +57,9 @@ public:
         return true;
     }
     /// What is in other parts of the plugin, for the functions of ScriptWorldCompat.h. Whatever is missing answers nothing.
+    /// Where a body has its weapons, in the hand or put away.
+    static constexpr int32_t kWeaponPlaces[] = {0, 1, 2, 3, 9, 10};
+
     struct Hooks {
         std::function<bool(uint64_t)> changeModel;
         std::function<bool()> changing, menu, framed;  // framed: the plugin sees the frames of the game
@@ -71,6 +74,7 @@ public:
         std::function<void()> talk;
         std::function<void(const Presence&)> presence;
         std::function<void(const std::string&)> told;
+        std::function<void(const std::set<std::string>&)> tied;
     };
     void SetHooks(Hooks hooks) { hooks_ = std::move(hooks); }
 
@@ -215,7 +219,7 @@ public:
     int Disarm(abi::NativeHandle h, uint32_t weapon) override {
         if (!Exists(h)) return 0;
         int taken = 0;
-        for (const int32_t place : {0, 1, 2, 3, 9, 10}) {
+        for (const int32_t place : kWeaponPlaces) {
             uint32_t held = 0;
             alignas(16) uint64_t which[2]{};
             if (!game::GetPedWeaponAt(base_, h, &held, place, false) || held == 0 || held == weapons::kEmptyHand || (weapon != 0 && held != weapon)) continue;
@@ -366,6 +370,24 @@ public:
     }
     int64_t ShopPrice(uint32_t item) override { return shops::Prices::Of(shops::Prices::Table(base_), item); }
     std::vector<uint32_t> ShopItems(uint32_t dollars) override { return shops::Prices::Costing(shops::Prices::Table(base_), dollars, 100); }
+    void Tied(const std::set<std::string>& ids) override { if (hooks_.tied) hooks_.tied(ids); }
+    bool Fall(abi::NativeHandle h, int32_t least, int32_t most) override {
+        if (base_ == 0) return false;
+        // Which fall, and how long in milliseconds: what the game reads of it is in 0x04BE4600. That number is a body that goes limp.
+        alignas(16) uint32_t how[0x90 / 4]{0x1D381118u, uint32_t(least), uint32_t(most)};
+        abi::SetPedCanRagdoll(base_, h, true);
+        return game::PedFalls(base_, h, how);
+    }
+    std::vector<uint32_t> WeaponsOf(abi::NativeHandle h) override {
+        std::vector<uint32_t> all;
+        if (!Exists(h)) return all;
+        for (const int32_t place : kWeaponPlaces) {
+            uint32_t held = 0;
+            if (game::GetPedWeaponAt(base_, h, &held, place, false) && held != 0 && held != weapons::kEmptyHand) all.push_back(held);
+        }
+        return all;
+    }
+    uint32_t WeaponInHand(abi::NativeHandle h) override { return Exists(h) ? abi::GetCurrentPedWeapon(base_, h) : 0; }
     bool Part(uint32_t part) override { return entities_.HasPart(part); }
     bool Population(float traffic, float people, int police) override {
         const bool on = entities_.HasPart(live::kPartPopulation);

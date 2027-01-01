@@ -89,7 +89,7 @@ inline constexpr Idle kIdle[] = {
     {"", "the doors of this game shut by themselves as the game wants", "DoorSystemSetAutomaticDistance DoorSystemSetAutomaticRate DoorSystemSetHoldOpen"},
     {"", "the phone and the photos of GTA V are not in this game", "CreateMobilePhone DestroyMobilePhone CellCamActivate FreeMemoryForHighQualityPhoto"},
     {"f", "the phone and the photos of GTA V are not in this game", "BeginTakeHighQualityPhoto SaveHighQualityPhoto"},
-    {"", "nobody has verified this function in this game", "SetPedToRagdoll SetPedToRagdollWithFall SetPedMinGroundTimeForStungun SetPlayerSprint SetRunSprintMultiplierForPlayer SetSwimMultiplierForPlayer SetPlayerHealthRechargeLimit "
+    {"", "nobody has verified this function in this game", "SetPedMinGroundTimeForStungun SetPlayerSprint SetRunSprintMultiplierForPlayer SetSwimMultiplierForPlayer SetPlayerHealthRechargeLimit "
         "SetGameplayCamRelativeHeading SetGameplayCamRelativePitch TaskGoStraightToCoord SetNetworkIdExistsOnAllMachines SetNetworkIdCanMigrate NetworkRegisterEntityAsNetworked NetworkSetEntityInvisibleToNetwork "
         "NetworkSetLocalPlayerSyncLookAt NetworkSessionLeaveSinglePlayer NetworkSetInSpectatorMode SetLocalPlayerVisibleLocally TriggerScreenblurFadeIn TriggerScreenblurFadeOut DisableScreenblurFade NetworkUseHighPrecisionBlending "
         "SetPlayerMaxArmour SetCinematicModeActive SetPauseMenuActive"},

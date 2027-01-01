@@ -11,7 +11,7 @@ constexpr int kPlacedSquare = 128;  // metres, as in the server
 constexpr double kPlacedFar = 250, kPlacedStays = 1.2, kWornNear = 80, kWornAbove = 12, kFireNear = 120, kFireStays = 150, kFireAround = 3;
 constexpr size_t kPlacedMost = 160, kPlacedPeople = 24, kWornMost = 48, kPlacedAtOnce = 4;
 constexpr size_t kHeldMost = 6;
-constexpr double kHeldReach = 5;
+constexpr double kHeldReach = 5, kTieApart = 25;
 constexpr uint64_t kPlacedMs = 100, kPlacedReadMs = 500, kPlacedAgainMs = 15000, kPlacedLostMs = 3000, kFireCheckMs = 8000, kActMs = 10000;
 }  // namespace detail
 
@@ -29,6 +29,12 @@ inline bool World::WhereIs(abi::NativeHandle h, mp::Vec& at) {
     if (a.Array() == 0 || !a.NextIsVector()) return false;
     at = a.Vector();
     return std::isfinite(at.x + at.y + at.z);
+}
+
+/// Too far from each other for one to hang from the other.
+inline bool World::Apart(abi::NativeHandle a, abi::NativeHandle b) {
+    mp::Vec one, other;
+    return WhereIs(a, one) && WhereIs(b, other) && std::hypot(std::hypot(one.x - other.x, one.y - other.y), one.z - other.z) > detail::kTieApart;
 }
 
 /// What there has to be around this player now, by its number.
@@ -119,12 +125,9 @@ inline void World::TakeThing(const Shown& s) {
     else if (s.entity.IsValid()) game_.Unmake(s.is.person ? SpawnKind::Ped : SpawnKind::Object, s.entity);
 }
 
-/// On the body or the vehicle that carries it. Again if the game let go of it, or if that body was made again.
-inline void World::HangThing(Shown& s) {
-    const int64_t thing = HandleOf(s.entity), by = HandleOf(s.is.by);
-    if (s.on == s.is.by && Yes("IsEntityAttachedToEntity", mp::Writer().Array(2).Int(thing).Int(by).Take())) return;
+inline void World::Hang(abi::NativeHandle body, abi::NativeHandle from, const std::string& said, const mp::Vec& at, const mp::Vec& turn) {
+    const int64_t by = HandleOf(from);
     // The number of a bone, here or in GTA V; its name; or, after #, its place in the body.
-    const std::string& said = s.is.bone;
     const bool place = !said.empty() && said[0] == '#';
     const bool tag = said.size() - place < 9 && said.size() > size_t(place) && said.find_first_not_of("0123456789", place) == std::string::npos;
     int64_t bone = tag && place ? std::stoll(said.substr(1)) : 0;
@@ -139,9 +142,15 @@ inline void World::HangThing(Shown& s) {
         const bones::Meant meant = bones::FromGtaV(std::stoi(said));
         for (const int32_t t : {meant.first, meant.then}) if (t != 0 && look("GetPedBoneIndex", mp::Writer().Array(2).Int(by).Int(t).Take())) break;
     } else if (!tag && !place && !said.empty()) look("GetEntityBoneIndexByName", mp::Writer().Array(2).Int(by).Text(said).Take());
+    Ask(server_side_, "AttachEntityToEntity", mp::Writer().Array(10).Int(HandleOf(body)).Int(by).Int(bone).Vector(at).Vector(turn).Bool(false).Bool(false).Bool(false).Bool(true).Int(2).Take());
+}
+
+/// On the body or the vehicle that carries it. Again if the game let go of it, or if that body was made again.
+inline void World::HangThing(Shown& s) {
+    if (s.on == s.is.by && Yes("IsEntityAttachedToEntity", mp::Writer().Array(2).Int(HandleOf(s.entity)).Int(HandleOf(s.is.by)).Take())) return;
     s.on = s.is.by;
-    Ask(server_side_, "SetEntityCollision", mp::Writer().Array(3).Int(thing).Bool(false).Bool(false).Take());
-    Ask(server_side_, "AttachEntityToEntity", mp::Writer().Array(10).Int(thing).Int(by).Int(bone).Vector(s.is.at).Vector(s.is.turn).Bool(false).Bool(false).Bool(false).Bool(true).Int(2).Take());
+    Ask(server_side_, "SetEntityCollision", mp::Writer().Array(3).Int(HandleOf(s.entity)).Bool(false).Bool(false).Take());
+    Hang(s.entity, s.is.by, s.is.bone, s.is.at, s.is.turn);
 }
 
 inline void World::SettleThing(Shown& s) {
@@ -177,13 +186,24 @@ inline void World::ActThing(Shown& s) {
     if (game_.PlayClip(s.entity, c) || now_ > s.actUntil) s.actUntil = 0;
 }
 
+/// Most servers have nothing of this, and then the game is not asked where anybody is.
+inline bool World::AnyPlaced() const {
+    for (const auto& [bag, values] : bags_) {
+        if (values.count("scarlett:worn") != 0 || values.count("scarlett:held") != 0) return true;
+        if (bag != kGlobalBag) continue;
+        for (const char* key : {"scarlett:placed:", "scarlett:fires"}) if (const auto v = values.lower_bound(key); v != values.end() && v->first.rfind(key, 0) == 0) return true;
+    }
+    return false;
+}
+
 inline void World::StepPlaced() {
     if (now_ < placedAt_) return;
     placedAt_ = now_ + detail::kPlacedMs;
+    const bool due = now_ >= placedReadAt_, had = !shown_.empty() || !lit_.empty();
+    if (due) placedReadAt_ = now_ + detail::kPlacedReadMs;
     mp::Vec me;
-    const bool here = game_.Part(live::kPartPlaced) && OwnAt(me);
-    if (!here || now_ >= placedReadAt_) {
-        placedReadAt_ = now_ + detail::kPlacedReadMs;
+    const bool here = (had || (due && AnyPlaced())) && game_.Part(live::kPartPlaced) && OwnAt(me);
+    if (due || (had && !here)) {
         StepFires(here, me);
         TellHeld();
         std::map<int64_t, Thing> around;
@@ -272,22 +292,47 @@ inline void World::NoteHeld(const Native& n, Resource& r, mp::Reader args, const
         if (first == me && g.size() > 1 && int32_t(uint32_t(ret[0])) > 0 && boneTags_.size() < 512) boneTags_[int32_t(uint32_t(ret[0]))] = int32_t(g[1].AsInt());
         return;
     }
+    if (&r == &server_side_) return;
+    const abi::NativeHandle by{cells.at[2], cells.at[3]};
+    const int64_t place = int32_t(uint32_t(cells.at[4]));
+    const auto tag = boneTags_.find(place);
+    const double unit = r.dialect == Dialect::Gta6 ? 180.0 / 3.14159265358979323846 : 1.0;
+    const auto where = [&](mp::Writer& w, const std::string& bone) { w.Text(bone); for (size_t i = 3; i < 9; ++i) w.Number(detail::NumberAt(g, i) * (i < 6 ? 1.0 : unit)); };
+    if (first == me) {
+        // The body of this player goes with another one, or with a vehicle that everybody has.
+        tiedOwn_.clear();
+        tiedBy_ = by;
+        mp::Writer w;
+        w.Array(9);
+        const auto other = std::find_if(players_.begin(), players_.end(), [&](const auto& p) { return p.first != self_ && game_.PedOf(p.second.id) == by; });
+        const uint32_t net = other == players_.end() ? game_.NetIdOf(by) : 0;
+        if (other != players_.end()) w.Int(0).Int(other->first); else if (net != 0) w.Int(1).Int(net); else return;
+        where(w, "#" + std::to_string((std::max)(place, int64_t(0))));
+        tiedOwn_ = w.Take();
+        placedReadAt_ = 0;
+        return;
+    }
     const auto m = std::find_if(made_.begin(), made_.end(), [&](const Made& o) { return o.state == Made::There && o.entity == first; });
     if (m == made_.end() || m->kind != SpawnKind::Object || !m->shared) return;
     m->held.clear();
-    if (!(abi::NativeHandle{cells.at[2], cells.at[3]} == me)) return;
-    const int64_t place = int32_t(uint32_t(cells.at[4]));
-    const auto tag = boneTags_.find(place);
+    if (!(by == me)) return;
     mp::Writer w;
-    w.Array(8).Int(int64_t(m->model)).Text(place <= 0 ? "0" : tag != boneTags_.end() ? std::to_string(tag->second) : "#" + std::to_string(place));
-    const double unit = r.dialect == Dialect::Gta6 ? 180.0 / 3.14159265358979323846 : 1.0;
-    for (size_t i = 3; i < 9; ++i) w.Number(detail::NumberAt(g, i) * (i < 6 ? 1.0 : unit));
+    w.Array(8).Int(int64_t(m->model));
+    where(w, place <= 0 ? "0" : tag != boneTags_.end() ? std::to_string(tag->second) : "#" + std::to_string(place));
     m->held = w.Take();
     placedReadAt_ = 0;
 }
 
 inline void World::TellHeld() {
     if (!open_) return;
+    const Bytes nothing{mp::kNil};
+    const auto tell = [&](Bytes& told, const char* key, const Bytes& now) {
+        if (now == (told.empty() ? nothing : told)) return;
+        told = now;
+        BagWrite(server_side_, kPlayerBag + std::to_string(self_), key, now, true);
+    };
+    if (!tiedOwn_.empty() && !(game_.Exists(tiedBy_) && Yes("IsEntityAttachedToEntity", mp::Writer().Array(2).Int(HandleOf(game_.LocalPed())).Int(HandleOf(tiedBy_)).Take()))) tiedOwn_.clear();
+    tell(tiedOwnTold_, "scarlett:tiedOwn", tiedOwn_.empty() ? nothing : tiedOwn_);
     std::vector<const Made*> held;
     for (Made& m : made_) {
         if (m.held.empty() || held.size() == detail::kHeldMost) continue;
@@ -297,10 +342,7 @@ inline void World::TellHeld() {
     mp::Writer w;
     w.Array(held.size());
     for (const Made* m : held) w.Raw(m->held);
-    const Bytes now = held.empty() ? Bytes{mp::kNil} : w.Take();
-    if (now == (heldTold_.empty() ? Bytes{mp::kNil} : heldTold_)) return;
-    heldTold_ = now;
-    BagWrite(server_side_, kPlayerBag + std::to_string(self_), "scarlett:held", now, true);
+    tell(heldTold_, "scarlett:held", held.empty() ? nothing : w.Take());
 }
 
 inline void World::ClearPlaced() {

@@ -102,9 +102,11 @@ public:
             const NativeHandle target = a.Act().strike != 0 ? Whom(f, a.Act()) : NativeHandle{};
             const bool heard = p.ped.IsValid() && a.Heard(f.now);
             Look& look = looks_[p.id];
-            const bool rides = heard && look.rider.Carry(f.base, f.now, p, a.Act(), a.Act().ride != 0 ? Here(a.Act().ride) : NativeHandle{});
+            const bool tied = tied_.count(p.id) != 0;
+            const bool rides = tied || (heard && look.rider.Carry(f.base, f.now, p, a.Act(), a.Act().ride != 0 ? Here(a.Act().ride) : NativeHandle{}));
             // Nothing is known of it: it is not left tied to a vehicle, nor burning.
-            if (!heard) { look.rider.LetGo(f.base); look.marks.LetGo(f.base); }
+            if (!heard || tied) look.rider.LetGo(f.base);
+            if (!heard) look.marks.LetGo(f.base);
             PeerView still = p;
             if (rides) still.vx = still.vy = still.vz = 0;  // it does not walk: the vehicle goes
             const bool boards = heard && Has(kPartBoarding) && look.board.Step(f.base, f.now, p, a.Act(), a.Act().board != Board::None ? Here(a.Act().boardCar) : NativeHandle{});
@@ -164,6 +166,9 @@ public:
         }
         flights_.Create(base, now, taskType);
     }
+
+    /// The copies that hang from somebody or from a vehicle, as a resource says: nobody moves them here.
+    void SetTied(std::set<std::string> ids) { tied_ = std::move(ids); }
 
     /// This player was hurt for a good reason: that health is the right one from now on.
     void Settled(uintptr_t base, NativeHandle ped) { if (On()) guard_.Settle(base, ped, true); }
@@ -497,6 +502,7 @@ private:
 
     scarlett::trace::WorldLog* log_ = &scarlett::trace::WorldLog::Global();
     std::map<std::string, Tracked> tracked_;
+    std::set<std::string> tied_;
 
     static bool Differs(const PlayerAct& a, const PlayerAct& b) {
         return a.move != b.move || a.jumps != b.jumps || a.climbs != b.climbs || a.strikes != b.strikes || a.reloads != b.reloads;

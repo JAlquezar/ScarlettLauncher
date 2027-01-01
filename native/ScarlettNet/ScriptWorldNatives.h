@@ -5,7 +5,7 @@
 
 namespace scarlett::script {
 
-namespace detail { constexpr uint64_t kAttachHash = 0x54F86920946442C7ull, kBoneHash = 0x41A551CEC0BD72F7ull; }  // AttachEntityToEntity and GetPedBoneIndex
+namespace detail { constexpr uint64_t kAttachHash = 0x54F86920946442C7ull, kBoneHash = 0x41A551CEC0BD72F7ull, kLimpHash = 0xA95AB1D54ED7C88Full; }  // AttachEntityToEntity, GetPedBoneIndex and SetPedCanRagdoll
 
 /// The server can close all that nobody has gone over ("checked"), or some by their name, while people play.
 inline void World::ChooseNatives() {
@@ -73,6 +73,7 @@ inline void World::CallNative(size_t i, Resource& r, mp::Reader& a, mp::Writer& 
         UnpackResult(n, ret, cells, [this](uint64_t lo, uint64_t hi) { return HandleOf(abi::NativeHandle{lo, hi}); }, out, r.dialect);
         return;
     }
+    if (n.hash == detail::kLimpHash && there && WaitsLimp(cells)) { out.Array(0); return; }
     // An entity that is gone gives zero, false or nothing, as in FiveM. The game never sees it.
     if (there && !game_.Call(n, cells, ret)) throw mp::Error(std::string(n.name) + " is not available in this game");
     if (hangs && there) NoteHeld(n, r, args, cells, ret);

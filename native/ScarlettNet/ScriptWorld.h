@@ -148,6 +148,12 @@ struct GameLink {
     virtual std::vector<uint32_t> ShopItems(uint32_t /*dollars*/) { return {}; }
     /// ScriptWorldPopulation.h. From 0 to 1.5, and the police 0 or 1; below zero, what the server says for everybody. False when that part is off.
     virtual bool Population(float /*traffic*/, float /*people*/, int /*police*/) { return false; }
+    /// ScriptWorldBodies.h. The players whose copies hang from something: nobody else moves them.
+    virtual void Tied(const std::set<std::string>&) {}
+    virtual bool Fall(abi::NativeHandle, int32_t /*least*/, int32_t /*most*/) { return false; }
+    /// Everything that a body carries, in the hand or put away.
+    virtual std::vector<uint32_t> WeaponsOf(abi::NativeHandle) { return {}; }
+    virtual uint32_t WeaponInHand(abi::NativeHandle) { return 0; }
     /// Whether the server has that part of /fullsync on: LiveWire.h.
     virtual bool Part(uint32_t) { return true; }
     /// ScriptWorldDoors.h. Which doors of the buildings have to be shut or open, and which ones the players have open.
@@ -353,6 +359,7 @@ public:
         fade_ = {};
         game_.EndGround(0);
         ClearPlaced();
+        ClearBodies();
         modelNames_.clear();
         modelShorts_.clear();
         tuned_.clear();
@@ -1204,6 +1211,8 @@ private:
     struct Lit { mp::Vec at; int reach = 0; bool gas = false; uint64_t check = 0; };
     bool Yes(const char* name, const Bytes& args);
     bool WhereIs(abi::NativeHandle h, mp::Vec& at);
+    bool Apart(abi::NativeHandle a, abi::NativeHandle b);
+    bool AnyPlaced() const;
     std::map<int64_t, Thing> ThingsNear(const mp::Vec& me);
     void TakeThing(const Shown& s);
     void HangThing(Shown& s);
@@ -1215,6 +1224,21 @@ private:
     void DefinePlaced();
     void NoteHeld(const Native& n, Resource& r, mp::Reader args, const Cells& cells, const uint64_t ret[4]);
     void TellHeld();
+    void Hang(abi::NativeHandle body, abi::NativeHandle by, const std::string& bone, const mp::Vec& at, const mp::Vec& turn);
+
+    // ---------------------------------------------------------------- what is done to the bodies: ScriptWorldBodies.h
+
+    struct Tie { abi::NativeHandle body{}, by{}; Bytes said; uint64_t check = 0; };
+    struct Arms { abi::NativeHandle body{}; std::map<uint32_t, int> tries, extra; };
+    bool ReadTie(const Bytes& said, abi::NativeHandle& by, std::string& bone, mp::Vec& at, mp::Vec& turn);
+    void Untie(Tie& t);
+    void StepTies();
+    bool MakeFall(int64_t who, int64_t least, int64_t most);
+    bool WaitsLimp(const Cells& cells);
+    void StepLimp();
+    void StepArms();
+    void ClearBodies();
+    void DefineBodies();
     void ForgetDoors(uint32_t instance);
     bool ShutForMe(const Bytes& state) const;
     Bytes Ask(Resource& r, const char* name, const Bytes& args);
@@ -1373,6 +1397,14 @@ private:
     std::set<uint64_t> placedRefused_;
     std::map<int64_t, int32_t> boneTags_;  // by the place of a bone in the body of this player: its number
     Bytes heldTold_;
+    std::map<uint32_t, Tie> ties_;
+    std::set<std::string> tiedIds_;
+    abi::NativeHandle tiedBy_{};
+    Bytes tiedOwn_, tiedOwnTold_, armsTold_;
+    std::map<int64_t, uint64_t> fell_;
+    std::set<int64_t> limp_;
+    std::map<uint32_t, Arms> arms_;
+    uint64_t tiesAt_ = 0, armsAt_ = 0;
     uint64_t placedAt_ = 0, placedReadAt_ = 0;
     std::set<uint32_t> shut_;            // the vehicles that do not open for this player
     Landing landing_;
@@ -1477,6 +1509,7 @@ private:
 #include "ScriptWorldPopulation.h"
 #include "ScriptWorldDoors.h"
 #include "ScriptWorldPlaced.h"
+#include "ScriptWorldBodies.h"
 #include "ScriptWorldBones.h"
 #include "ScriptWorldLanding.h"
 #include "ScriptWorldWorkshop.h"

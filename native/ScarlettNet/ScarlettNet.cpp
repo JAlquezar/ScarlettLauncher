@@ -1673,6 +1673,7 @@ scarlett::script::ScriptGame::Hooks ScriptHooks() {
     h.gate = [](bool open) { g_voiceEngine.SetGate(open); };
     h.talk = [] { g_voiceEngine.HoldTalk(GetTickCount64()); };
     h.presence = [](const scarlett::script::Presence& p) { g_discord.Show(p); };
+    h.tied = [](const std::set<std::string>& ids) { g_live.SetTied(ids); };
     h.told = [](const std::string& line) { g_panel.Lines().Push(line, "told"); };
     return h;
 }

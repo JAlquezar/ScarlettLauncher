@@ -1080,6 +1080,16 @@ static void Riding() {
     me.on = 0;
     run(0.2, H(copy));
     Check(!carried && b.on == 0, "when its player gets off, so does it");
+
+    Pair p2;
+    p2.Offer();
+    p2.Run(0.5);
+    p2.b.live.SetTied({"A"});
+    p2.Run(0.1);
+    Check(p2.b.last.holds.size() == 1 && p2.b.last.holds[0].second == Hold::Place, "a copy that a resource hangs from somebody is not moved by anybody else");
+    p2.b.live.SetTied({});
+    p2.Run(0.1);
+    Check(p2.b.last.holds.empty(), "until the resource lets it go");
 }
 
 /// Getting in and out, seen at the same time.

@@ -273,6 +273,8 @@ inline void World::ShowDrawing() {
     StepShops();
     StepDoors();
     StepPlaced();
+    StepTies();
+    StepArms();
     if (drawing_.empty() && !drew_) return;
     drew_ = !drawing_.empty();
     game_.Draw(std::exchange(drawing_, {}));
