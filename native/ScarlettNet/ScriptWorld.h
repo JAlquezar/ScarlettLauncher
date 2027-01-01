@@ -7,6 +7,8 @@
 #include "GroundMarks.h"
 #include "MapMarks.h"
 #include "CityKeeper.h"
+#include "SoundMix.h"
+#include "SoundShelf.h"
 #include "MapPlacer.h"
 #include "PhoneTypes.h"
 #include "ScriptControls.gen.h"
@@ -122,6 +124,9 @@ struct GameLink {
     virtual bool HidePiece(const places::Hide&, bool /*hide*/) { return false; }
     virtual places::PartIs CityPart(uint64_t) { return places::PartIs::Unknown; }
     virtual void ShowCityPart(uint64_t, bool) {}
+    /// ScriptWorldSound.h: the sounds of the resources. Nothing when this computer does not play them.
+    virtual sound::Mix* Sounds() { return nullptr; }
+    virtual void KeepSounds(int /*percent*/) {}
     /// The name of a mark of the map, already as the game takes it.
     virtual void NameMark(int64_t, const std::string&) {}
     /// ScriptWorldCars.h. The plate is as the resource wrote it, and the fuel goes from 0 to 1: below zero there is no tank.
@@ -189,6 +194,7 @@ public:
     void Open(const std::wstring& directory, PackageStore::Fetch fetch) {
         directory_ = directory;
         store_.Open(directory + L"\\script_cache", std::move(fetch));
+        shelf_.Use([this](const std::string& sha, uint64_t bytes, Bytes& out) { return store_.ReadCached(sha, bytes, out); });
         choices_.Open(directory + L"\\script_keys.txt");
     }
 
@@ -262,6 +268,7 @@ public:
         Frame();
         StepPlaces();
         StepLanding();
+        StepSounds();
         ApplyFocus();
         CheckCuts();
         ApplyVoice();
@@ -296,6 +303,7 @@ public:
         EndLanding();
         ClearPlaces();
         stood_ = {};
+        ClearSounds();
         holder_ = filming_ = -1;
         toldBack_.clear();
         fivem_.clear();
@@ -602,6 +610,7 @@ private:
         ForgetKeys(instance);
         ForgetCompat(instance);
         ForgetPlaces(instance);
+        ForgetSounds(instance);
         const auto it = std::find_if(resources_.begin(), resources_.end(), [&](const auto& x) { return x.get() == &r; });
         const std::unique_ptr<Resource> gone = std::move(*it);
         resources_.erase(it);
@@ -980,7 +989,7 @@ private:
     }
     /// From the chat, or from ExecuteCommand: what is not from here is from the server.
     void Typed(const std::string& line) {
-        if (!open_ || RunCommand(line) || KeyOrders(line) || PlaceOrders(line)) return;
+        if (!open_ || RunCommand(line) || KeyOrders(line) || PlaceOrders(line) || SoundOrders(line)) return;
         if (Lower(line) == "disconnect") { game_.Leave(); return; }
         Message m;
         m.kind = MessageKind::ClientCommand;
@@ -1137,6 +1146,17 @@ private:
     bool PlaceOrders(const std::string& line);
     void DefineCity();                   // ScriptWorldCity.h
     bool PieceOrders(const std::string& line);
+    // ScriptWorldSound.h: one that a script asked for, until it is over.
+    struct Noise { uint32_t instance = 0; std::string name; sound::How how; double from = 0; int64_t entity = 0; uint64_t askedAt = 0; bool loading = true; };
+    void DefineSounds();
+    void ReadHow(mp::Reader& a, Noise& n, double& from, int& fadeMs);
+    const PackageFile* SoundNamed(Resource& r, std::string name);
+    bool SoundsOn() const;
+    void StepSounds();
+    bool PlaceNoise(Noise& n);
+    void ForgetSounds(uint32_t instance);
+    void ClearSounds();
+    bool SoundOrders(const std::string& line);
     void DefineLanding();
     void StepLanding();
     void EndLanding();
@@ -1221,6 +1241,10 @@ private:
     std::set<uint32_t> shut_;            // the vehicles that do not open for this player
     places::Placer placer_;              // ScriptWorldPlaces.h
     places::CityKeeper city_;            // ScriptWorldCity.h
+    sound::Shelf shelf_;                 // ScriptWorldSound.h
+    std::map<int64_t, Noise> noises_;
+    std::set<std::string> noiseTold_;
+    int64_t lastNoise_ = 0;
     places::Spot placesEye_;
     uint64_t placesAt_ = 0;
     bool placesSeen_ = false, placesOff_ = false;
@@ -1312,3 +1336,4 @@ private:
 #include "ScriptWorldLanding.h"
 #include "ScriptWorldPlaces.h"
 #include "ScriptWorldCity.h"
+#include "ScriptWorldSound.h"

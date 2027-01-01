@@ -141,6 +141,8 @@ public:
         const notice::Kind* k = notice::KindOf(kind);
         return k && notice::Show(base_, *k, title, line, seconds);
     }
+    sound::Mix* Sounds() override { return sound_.mix; }
+    void KeepSounds(int percent) override { if (sound_.keep) sound_.keep(percent); }
     bool PieceInFront(double metres, places::Ahead& out) override { return base_ != 0 && city::InFront(base_, ped_, float(metres), out); }
     bool HidePiece(const places::Hide& h, bool hide) override { return base_ != 0 && city::HidePiece(base_, h, hide); }
     places::PartIs CityPart(uint64_t key) override { return city::StateOf(base_, key); }
@@ -304,6 +306,8 @@ public:
         std::function<void(double)> hears, speaks;
         std::function<double()> usual;
         std::function<double(const std::string&, double)> volume;
+        sound::Mix* mix = nullptr;               // the sounds of the resources
+        std::function<void(int)> keep;           // how loud the player wants them, for the next day
     };
     void SetVoice(Sound sound) { sound_ = std::move(sound); }
     /// From the network thread, which is the one that leaves.

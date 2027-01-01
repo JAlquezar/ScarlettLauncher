@@ -255,6 +255,12 @@ struct FakeLink : GameLink {
     std::vector<std::string> cityDid;
     scarlett::places::Ahead ahead;
     bool PieceInFront(double metres, scarlett::places::Ahead& out) override { out = ahead; return ahead.model != 0 && metres >= ahead.metres; }
+    scarlett::sound::Mix mix;
+    int kept = -1;
+    std::set<uint64_t> gone;
+    bool Exists(NativeHandle h) override { return h.IsValid() && gone.count(h.lo) == 0; }
+    scarlett::sound::Mix* Sounds() override { return &mix; }
+    void KeepSounds(int percent) override { kept = percent; }
     bool HidePiece(const scarlett::places::Hide& h, bool hide) override { char s[80]; std::snprintf(s, sizeof(s), "%s %.1f %.1f %.1f %.1f", hide ? "hide" : "give", h.at.x, h.at.y, h.at.z, h.radius); cityDid.push_back(s); return true; }
     scarlett::places::PartIs CityPart(uint64_t key) override { const auto it = cityParts.find(key); return it == cityParts.end() ? scarlett::places::PartIs::Unknown : it->second ? scarlett::places::PartIs::Shown : scarlett::places::PartIs::Hidden; }
     void ShowCityPart(uint64_t key, bool show) override { cityParts[key] = show; }
@@ -1950,7 +1956,9 @@ static void Lab() {
     c.Join();
     c.link.language = "en";
     const size_t before = c.sent.size();
-    c.Start("scarlett-lab", c.offer.Resource("scarlett-lab", code));
+    const std::string bell = FileText(std::wstring(folder) + L"\\scarlett-lab\\sounds\\bell.wav");
+    const std::string bellFile = "file " + c.offer.Put(B(bell)) + " " + std::to_string(bell.size()) + " sounds/bell.wav\n";
+    c.Start("scarlett-lab", c.offer.Resource("scarlett-lab", code, bellFile));
     Check(c.Until([&] { return c.sent.size() > before && c.Reported("scarlett-lab") >= 0; }) && c.Reported("scarlett-lab") == 0, "lab: it starts " + c.Why("scarlett-lab"));
 
     show("phone");
@@ -1977,7 +1985,7 @@ static void Lab() {
     Check(c.Until([&] { return !c.world.IsRunning("scarlett-lab"); }) && c.link.screen.empty() && joined() == "wear delete destroy forget " && c.Said("screen off"), "lab: stopping the resource gives all back, in order: " + joined());
 
     // The other way of asking for a texture, and a game that does not take the phone out.
-    c.Start("scarlett-lab", c.offer.Resource("scarlett-lab", code));
+    c.Start("scarlett-lab", c.offer.Resource("scarlett-lab", code, bellFile));
     c.Until([&] { return c.world.IsRunning("scarlett-lab"); });
 
     // The icons of the phone of the game.
@@ -2012,6 +2020,16 @@ static void Lab() {
     Check(c.Until([&] { return c.Said("objects and lights that are there: 5 of 6, 2 of 2"); }, 8000) && c.link.orders.size() >= 5, "lab: a map of objects, and a name that is wrong on purpose does not stop the others");
     close();
     Check(c.Until([&] { return c.link.unmade.size() >= 5; }), "lab: and it goes when the test ends");
+    c.link.ahead = {0x3505FBFE0F42198Full, 12, {3, 4, 1}, {0.5f, 0.5f, 4}, 3.2f};
+    show("piece");
+    Check(c.Until([&] { return c.Said("it was hidden: 0x3505FBFE0F42198F, 0.5 x 0.5 x 4.0"); }, 12000) && c.Until([&] { return !c.link.cityDid.empty(); }) && c.link.cityDid.back() == "hide 3.0 4.0 1.0 0.5", "lab: the piece that the player looks at goes");
+    close();
+    Check(c.Until([&] { return c.link.cityDid.back() == "give 3.0 4.0 1.0 0.5"; }), "lab: and comes back");
+    show("sound");
+    const auto hear = [&] { int32_t l[480]{}, r[480]{}; c.link.mix.Pull(l, r, 480); return c.Said("the sound: playing, 1.2 s, heard"); };
+    Check(c.Until(hear, 4000), "lab: the bell sounds");
+    close();
+    Check(c.Until([&] { hear(); return c.link.mix.Count().sounds == 0; }), "lab: and ends with its test");
     // The screen belongs to one resource, and goes with it.
     Check(c.Run("one", "print('one', ScarlettScreenCard(100, 200, 'x'), ScarlettScreenCard(1, 1, 'x'))") && c.Said("one\ttrue") && c.link.screen == "100x200 x", "screen: for the first one that asks");
     Check(c.Run("two", "print('two', ScarlettScreenCard(100, 200, 'y')) ScarlettScreenOff()") && c.Said("two\tfalse\tanother resource has the screen") && c.link.screen == "100x200 x", "screen: not for a second one, that cannot turn it off either");
@@ -3669,6 +3687,80 @@ static void City() {
     Check(!c.link.cityParts[ufo] && c.link.cityParts[street] && !c.link.cityDid.empty() && c.link.cityDid.back() == "give 101.0 201.0 30.0 0.5", "city: out of the server nothing of it stays");
 }
 
+/// Sounds of a resource, with the real scripts and an invented pair of ears.
+static std::string WaveText(double seconds, int16_t v) {
+    std::string b = "RIFF....WAVEfmt ";
+    const auto put = [&](uint32_t n, int size) { for (int i = 0; i < size; ++i) b += char(n >> (8 * i)); };
+    const uint32_t frames = uint32_t(seconds * 48000);
+    put(16, 4); put(1, 2); put(1, 2); put(48000, 4); put(96000, 4); put(2, 2); put(16, 2);
+    b += "data"; put(frames * 2, 4);
+    for (uint32_t i = 0; i < frames; ++i) put(uint16_t(v), 2);
+    return b;
+}
+static void Sounds() {
+    Client c(L"sounds");
+    float carX = 100;
+    c.link.play = [&](const std::string& name, const Cells& in, uint64_t* ret) { ret[0] = ret[1] = 0; if (name == "GetEntityCoords") { ret[0] = Two(in.at[0] == c.link.car.lo ? carX : 100, 200); ret[1] = detail::FloatCell(30); } return true; };
+    c.Join();
+    const auto hear = [&](int pieces = 12) { double loud = 0; for (int k = 0; k < pieces; ++k) { int32_t l[480]{}, r[480]{}; c.link.mix.Pull(l, r, 480); loud = (std::max)(std::fabs(double(l[479])), std::fabs(double(r[479]))); } return loud; };
+    const std::string wave = WaveText(2, 9000), mp3 = "ID3 this is not for here";
+    const auto file = [&](const std::string& data, const std::string& path) { return "file " + c.offer.Put(B(data)) + " " + std::to_string(data.size()) + " " + path + "\n"; };
+    c.Start("bar", c.offer.Resource("bar", {"print('bar is here')"}, file(wave, "sounds/Bell.wav") + file(mp3, "sounds/song.mp3") + file(mp3, "sounds/bad.ogg")));
+    c.Until([&] { return c.Said("bar is here"); });
+    c.link.mix.Listen({100, 200, 30}, 0);
+    Check(c.Run("club", "bell = ScarlettPlaySound('@bar/sounds/Bell.wav', { at = vector3(103.0, 200.0, 30.0), range = 20.0, volume = 0.5 }) print('number', bell, ScarlettSoundState(bell).state, ScarlettPlaySound('sounds/none.ogg'), ScarlettFindSound('bell'), ScarlettFindSound('song'))")
+        && c.Said("number\t1\tloading\tnil\t@bar/sounds/Bell.wav\tnil") && c.Said("sounds/none.ogg: it is not in the files of its fxmanifest.lua"), "sounds: a script asks for one, also by its name");
+    Check(c.Until([&] { return c.link.mix.Count().sounds == 1; }) && hear() > 3000 && hear() < 4501, "sounds: it is heard in its place");
+    Check(c.Run("more", "print('mine', ScarlettStopSound(1), ScarlettChangeSound(1, { volume = 1.0 })) print('wrong', pcall(ScarlettPlaySound, '@bar/sounds/Bell.wav', { at = vector3(1e9, 0.0, 0.0) }))") && c.Said("mine\tfalse\tfalse") && c.Said("wrong\tfalse"), "sounds: each one with its own");
+    c.Run("bad", "ScarlettPlaySound('@bar/sounds/bad.ogg')");
+    Check(c.Until([&] { return c.Said("@bar/sounds/bad.ogg: it is neither a WAV nor an Opus. Make it again with ffmpeg"); }), "sounds: what is not one is told");
+    c.world.OfferCommand("/sounds 50%");
+    c.Step(2);
+    Check(c.Said("The sounds of the resources are at 50%. Now: club (1). /sounds 0-100") && c.link.kept == 50 && hear() < 2251, "sounds: the player lowers them");
+    c.world.OfferCommand("/sounds on");
+    // With the names of FiveM, from BaseResources/sounds.
+    wchar_t folder[MAX_PATH]{};
+    if (GetEnvironmentVariableW(L"SCARLETT_BASE", folder, MAX_PATH)) {
+        c.Stop("club");
+        c.Until([&] { hear(1); return c.link.mix.Count().sounds == 0; });
+        Check(c.Run("sounds", FileText(std::wstring(folder) + L"\\sounds\\client.lua"), "meta provide xsound\nmeta provide interact-sound\n"), "sounds: the resource of the server starts");
+        Check(c.Run("shop", "exports.xsound:PlayUrlPos('till', './sounds/bell.ogg', 0.5, vector3(100.0, 203.0, 30.0), true, { onPlayStart = function(s) print('begins', s.id, s.loop) end }) exports['xsound']:Distance('till', 15) exports.xsound:PlayUrl('web', 'https://example.org/song.mp3', 1.0)"
+            " CreateThread(function() Wait(300) local i = exports.xsound:getInfo('till') print('till', i.playing, i.distance, i.maxDuration, exports.xsound:soundExists('web'), exports.xsound:isPlayerCloseToAnySound()) exports.xsound:Pause('till') Wait(200) print('then', exports.xsound:isPaused('till'), exports.xsound:isPlaying('till')) exports.xsound:Destroy('till') end)"), "sounds: a script that asks xsound");
+        Check(c.Until([&] { hear(1); return c.Said("till\ttrue\t15.0\t2.0\tfalse\ttrue"); }) && c.Said("begins\ttill\ttrue") && c.Said("the sounds of the internet are not heard"), "sounds: it is heard with its names, and not the internet");
+        Check(c.Until([&] { hear(1); return c.Said("then\ttrue\tfalse") && c.link.mix.Count().sounds == 0; }), "sounds: it waits and ends");
+        c.Event("InteractSound_CL:PlayWithinDistance", mp::Writer().Array(4).Vector(mp::Vec{101, 200, 30}).Number(8).Text("bell").Number(1).Take());
+        c.Event("InteractSound_CL:PlayOnOne", mp::Writer().Array(2).Text("nothing").Number(1).Take());
+        c.Event("sounds:do", mp::Writer().Array(5).Text("PlayUrl").Text("all").Text("nui://bar/sounds/Bell.wav").Number(1).Bool(false).Take());
+        Check(c.Until([&] { hear(1); return c.link.mix.Count().sounds == 2; }) && c.Said("'nothing': no resource has a sound with that name"), "sounds: the events of interact-sound, and the server");
+        c.Stop("sounds");
+        c.Until([&] { hear(1); return c.link.mix.Count().sounds == 0; });
+    }
+    c.link.around = {Seen{c.link.car, 0, 100, 200, 30}};
+    c.Run("radio", "radio = ScarlettPlaySound('@bar/sounds/Bell.wav', { entity = GetGamePool('CVehicle')[1], range = 20.0, loop = true, fade = 0 }) CreateThread(function() while true do Wait(50) local s = ScarlettSoundState(radio) print('radio', s and s.state, s and s.length) end end)");
+    Check(c.Until([&] { return c.Said("radio\tplaying\t2.0"); }) && hear(260) > 7000, "sounds: a radio in a car, when the bell is over");
+    Check(c.Until([&] { c.Step(1); return c.link.mix.Count().sounds == 1; }), "sounds: what is over leaves");
+    carX = 130;
+    c.Step(3);
+    Check(hear() == 0, "sounds: the car goes away with it");
+    carX = 100;
+    c.Step(3);
+    c.link.gone = {c.link.car.lo};
+    Check(c.Until([&] { hear(1); return c.link.mix.Count().sounds == 0 && c.Said("radio\tnil"); }), "sounds: and without the car there is none");
+    c.Run("last", "for i = 1, 40 do ScarlettPlaySound('@bar/sounds/Bell.wav', { loop = true }) end");
+    Check(c.Until([&] { return c.link.mix.Count().sounds == 32; }) && c.Said("there are already 32 sounds of this resource"), "sounds: no resource fills it");
+    c.Stop("last");
+    Check(c.Until([&] { hear(1); return c.link.mix.Count().sounds == 0; }), "sounds: with the resource they end");
+    c.Run("again", "ScarlettPlaySound('@bar/sounds/Bell.wav', { loop = true })");
+    c.Until([&] { return c.link.mix.Count().sounds == 1; });
+    c.Convar("scarlett_sounds", "off");
+    Check(c.Until([&] { return c.link.mix.Count().sounds == 0; }), "sounds: the server turns them off");
+    c.Convar("scarlett_sounds", "on");
+    c.Run("once", "ScarlettPlaySound('@bar/sounds/Bell.wav', { loop = true })");
+    c.Until([&] { return c.link.mix.Count().sounds == 1; });
+    c.world.StopAll();
+    Check(c.link.mix.Count().sounds == 0, "sounds: out of the server there is silence");
+}
+
 /// bazaar/scarlett-builder in the game of an admin.
 static void Builder() {
     wchar_t folder[MAX_PATH]{};
@@ -3735,7 +3827,7 @@ int main(int count, char** given) {
     const std::set<std::string> only(given + (count > 0 ? 1 : 0), given + count);
     struct Part { const char* name; void (*check)(); bool engine; };
     const Part parts[] = {{"packages", Packages, true}, {"talk", Talk, true}, {"limits", Limits, true}, {"natives", Natives, true}, {"dialects", Dialects, true}, {"hud", Hud, true}, {"base", Base, true}, {"core", Core, true}, {"money", MoneyAndList, true}, {"demo", Demo, true},
-        {"bones", Bones, true}, {"bazaar", Bazaar, true}, {"applications", Applications, true}, {"lab", Lab, true}, {"gamephone", GamePhone, true}, {"chatpage", ChatPage, true}, {"chat", ChatOfTheServer, true}, {"pages", Pages, true}, {"keys", Keys, true}, {"javascript", JavaScript, true}, {"templates", Templates, true}, {"compat", Compat, true}, {"fivem", FiveM, true}, {"weather", Weather, true}, {"map", Map, true}, {"ground", Ground, true}, {"cars", Cars, true}, {"places", Places, true}, {"city", City, true}, {"builder", Builder, true}, {"lists", Lists, true},
+        {"bones", Bones, true}, {"bazaar", Bazaar, true}, {"applications", Applications, true}, {"lab", Lab, true}, {"gamephone", GamePhone, true}, {"chatpage", ChatPage, true}, {"chat", ChatOfTheServer, true}, {"pages", Pages, true}, {"keys", Keys, true}, {"javascript", JavaScript, true}, {"templates", Templates, true}, {"compat", Compat, true}, {"fivem", FiveM, true}, {"weather", Weather, true}, {"map", Map, true}, {"ground", Ground, true}, {"cars", Cars, true}, {"places", Places, true}, {"city", City, true}, {"sounds", Sounds, true}, {"builder", Builder, true}, {"lists", Lists, true},
         {"models", ModelNames, false}, {"making", Making, false}, {"painting", Painting, false}, {"discord", DiscordCheck, false}};
     for (const std::string& name : only) Check(std::any_of(std::begin(parts), std::end(parts), [&](const Part& p) { return name == p.name; }), "there is a part called " + name);
     wchar_t exe[MAX_PATH]{}, temp[MAX_PATH]{};
