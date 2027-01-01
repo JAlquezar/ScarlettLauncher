@@ -3384,9 +3384,9 @@ inline void SyncVehicleCustomItems(
     if (!base || !veh.IsValid() || (!desiredItems && desiredCount > 0)) return;
     if (!VerifyVehCustomPrologues(base) || !DoesEntityExist(base, veh)) return;
 
-    uint32_t curItems[64]{};
+    uint32_t curItems[200]{};  // as many as are read and told: with fewer, the last ones were never taken off
     size_t curCount = 0;
-    ReadVehicleCustomItemsPodSeh(base, veh, curItems, 64, curCount);
+    ReadVehicleCustomItemsPodSeh(base, veh, curItems, 200, curCount);
 
     for (size_t i = 0; i < curCount; ++i) {
         uint32_t cur = curItems[i];

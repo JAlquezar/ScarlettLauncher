@@ -191,6 +191,15 @@ public:
         }
     }
 
+    /// The paint and the parts that this vehicle has now. Its owner tells them when they change, and the server every now and then.
+    void LookOf(uint32_t netId, const std::vector<uint32_t>& items, uint32_t preset) {
+        detail::Writer w;
+        w.U32(preset);
+        for (const uint32_t v : items) w.U32(v);
+        std::lock_guard<std::mutex> lock(netMu_);
+        looks_[netId] = Look{std::move(w.b), Clock()};
+    }
+
     /// Somebody is after this player: whoever chases is registered here, also in the cells of others.
     void SetPursuit(bool on) { pursuit_.store(on, std::memory_order_relaxed); }
 
@@ -319,6 +328,7 @@ public:
                 lastSeatsMs_ = f.now;
                 SeatPeds(f);
                 AttachTrailers(f);
+                Paint(f);
                 SendHits(f);  // before the news of its owner, which would wipe a hit of this same moment
                 ApplyDamage(f);
                 if (Has(kCrashes)) TakeBeforeCrash(f);
@@ -385,6 +395,7 @@ public:
         wants_.store(false, std::memory_order_relaxed);
         std::lock_guard<std::mutex> net(netMu_);
         outbox_.clear();
+        looks_.clear();
         // What came after the last connection already belongs to the next server.
         size_t from = inbox_.size();
         while (from > 0 && inbox_[from - 1].tag != 0) --from;
@@ -398,6 +409,7 @@ private:
 
     using Key = std::pair<uint64_t, uint64_t>;
     struct In { uint8_t tag = 0; std::vector<uint8_t> payload; ULONGLONG at = 0; };
+    struct Look { Bytes bytes; ULONGLONG at = 0; };
     struct Task {
         uint32_t netId = 0;
         Kind kind = Kind::Vehicle;
@@ -856,7 +868,12 @@ private:
                 if (who.IsValid() && who != f.ped && IdOf(who) == 0 && !abi::IsPedAPlayer(f.base, who) && !abi::IsEntityAMissionEntity(f.base, who))
                     abi::SafeDeletePed(f.base, who);
             }
-            WearVehicleLook(f.base, h, c.metadata);
+            {
+                std::lock_guard<std::mutex> net(netMu_);
+                const auto now = looks_.find(c.netId);
+                b.look = now != looks_.end() ? now->second.bytes : c.metadata;
+            }
+            WearVehicleLook(f.base, h, b.look);
             RemoveTwin(f, c, h);
         } else {
             abi::SetBlockingOfNonTemporaryEvents(f.base, h, true);
@@ -1359,6 +1376,28 @@ private:
         }
     }
 
+    /// A copy that was painted after it was made. What it came with is not enough: the server tells it again as it was at first.
+    void Paint(const Frame& f) {
+        std::vector<std::pair<uint32_t, Bytes>> news;
+        {
+            std::lock_guard<std::mutex> lock(netMu_);
+            for (auto it = looks_.begin(); it != looks_.end();) {
+                const Registry::Copy* c = rules_.Find(it->first);
+                if (c == nullptr && abi::ElapsedMs(f.now, it->second.at) > 30000ULL) { it = looks_.erase(it); continue; }
+                const auto body = bodies_.find(it->first);
+                if (c != nullptr && c->kind == Kind::Vehicle && !rules_.Mine(*c) && body != bodies_.end() && body->second.handle.IsValid() && body->second.look != it->second.bytes)
+                    news.emplace_back(it->first, it->second.bytes);
+                ++it;
+            }
+        }
+        for (auto& n : news) {
+            Body& b = bodies_[n.first];
+            WearVehicleLook(f.base, b.handle, n.second);
+            b.look = std::move(n.second);
+            Log("vehicle 0x" + Hex(n.first) + " has new paint or parts: " + std::to_string(b.look.size() / 4 - 1));
+        }
+    }
+
     void AttachTrailers(const Frame& f) {
         for (const auto& kv : rules_.Copies()) {
             const Registry::Copy& c = kv.second;
@@ -1793,12 +1832,13 @@ private:
             if (it == bodies_.end() || !it->second.handle.IsValid()) ++waiting;
             else if (!mine && it->second.carry.On()) ++carried;
         }
-        char t[420];
+        const auto mended = scarlett::carhealth::TheWrites().Count();  // written, and left alone for having been written too often
+        char t[460];
         std::snprintf(t, sizeof(t),
-            "mode=%d gen=%u mine=%dv/%dp copies=%dv/%dp waiting=%d created=%u failed=%u replaced=%u snaps=%u refused=%u hits=%u/%u cleared=%u late=%u carried=%d/%u cells=%zu company=%d alike=%u/%u hz=%d/%d/%d poses=%.0f/s apart=%d/%d",
+            "mode=%d gen=%u mine=%dv/%dp copies=%dv/%dp waiting=%d created=%u failed=%u replaced=%u snaps=%u refused=%u hits=%u/%u cleared=%u late=%u carried=%d/%u cells=%zu company=%d alike=%u/%u hz=%d/%d/%d poses=%.0f/s apart=%d/%d mended=%u/%u",
             static_cast<int>(rules_.CurrentMode()), rules_.Generation(), mineV, mineP, copyV, copyP, waiting, created_, failed_, replaced_, snaps_,
             refused_, hitsSent_, hitsTaken_, cleared_, late_, carried, carried_, rules_.OwnCells().size(), rules_.ShareAmbient() ? 1 : 0, alike_, alike_ + unlike_,
-            pace_.foot, pace_.cars, pace_.traffic, poses_ / seconds, trains_, animals_);
+            pace_.foot, pace_.cars, pace_.traffic, poses_ / seconds, trains_, animals_, mended.first, mended.second);
         poses_ = 0;
         Log(t);
     }
@@ -1806,6 +1846,7 @@ private:
     mutable std::mutex mu_;
     std::mutex netMu_;
     std::vector<In> inbox_;
+    std::map<uint32_t, Look> looks_;
     std::vector<Registry::Out> outbox_;
     std::atomic<Mode> mode_{Mode::Off};
     std::atomic<uint32_t> liveParts_{0};

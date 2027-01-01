@@ -3038,6 +3038,7 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
                     g_lastSentLookNetId = localVehNetId;
                     g_lastSentLookSig = lookSig;
                     g_lastVehLookSentMs = now;
+                    g_entitySync.LookOf(localVehNetId, std::vector<uint32_t>(lookItems, lookItems + lookCount), lookPreset);
                     std::string itemsPlus;
                     if (lookCount == 0) {
                         itemsPlus = "none";
@@ -3472,6 +3473,7 @@ void ProcessTextDatagram(
                         }
                     }
                     g_remotePeers.OnVehicleLookPacket(netId, items, preset);
+                    g_entitySync.LookOf(netId, items, preset);
                     char lookTrace[224];
                     std::snprintf(
                         lookTrace,

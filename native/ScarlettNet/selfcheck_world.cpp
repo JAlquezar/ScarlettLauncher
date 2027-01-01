@@ -854,6 +854,58 @@ static void TestTrainsAndAnimals() {
     }
 }
 
+/// A car that is painted once it is already there, also when nobody drives it and when it has to be made again.
+static void TestPaintedLater() {
+    using Items = std::vector<uint32_t>;
+    const Items red{1, 2, 3}, blue{1, 2, 4, 5};
+    detail::Writer w;
+    w.U32(0);
+    for (const uint32_t v : red) w.U32(v);
+    auto g = std::make_unique<Game>();
+    g->Rules();
+    g->Car(kId, 20, 0, Kind::Vehicle, 0, Origin::Player, w.b);
+    g->Step(1);
+    const auto car = [&] { return g->world.Get(g->Copy(kId).lo); };
+    Check(car() != nullptr && car()->look == red && car()->painted == 1, "paint: the one it came with, once");
+    g->sync.LookOf(kId, blue, 0);
+    g->Step(0.5);
+    Check(car()->look == blue && car()->painted == 2, "paint: the new one, with the car already there");
+    for (int i = 0; i < 20; ++i) { g->sync.LookOf(kId, blue, 0); g->Step(0.2); }
+    Check(car()->painted == 2, "paint: told again and again, it is given once");
+    g->world.Delete(g->Copy(kId).lo);
+    g->Step(3);
+    Check(car() != nullptr && car()->look == blue, "paint: and the one that is made again has the last one");
+    g->sync.LookOf(kId + 1, blue, 0);
+    g->Step(0.5);
+    g->Car(kId + 1, 40, 0, Kind::Vehicle, 0, Origin::Player, w.b);
+    g->Step(1);
+    Check(g->world.Get(g->Copy(kId + 1).lo)->look == blue, "paint: what was told before the car appeared is not lost");
+}
+
+/// What is written as the body of a vehicle is read back as 0.2 and 0.8 of it, and every write costs memory.
+static void TestHealthOfCars() {
+    abi::World world{9};
+    const uintptr_t base = reinterpret_cast<uintptr_t>(&world);
+    const uint64_t id = world.Add(true, kCar, 0, 0, 0);
+    abi::Ent& car = *world.Get(id);
+    bool same = true;
+    for (const float v : {900.0f, 500.0f, 310.0f, 1000.0f}) { carhealth::SetBody(base, H(id), v); same = same && std::fabs(carhealth::Body(base, H(id)) - v) < 1; }
+    Check(same && car.records == 4, "health: the body reads what was asked for");
+    carhealth::SetBody(base, H(id), 1000);
+    carhealth::SetEngine(base, H(id), 1000);
+    Check(car.records == 4, "health: what is already there is not written");
+    carhealth::SetBody(base, H(id), 0);
+    const int before = car.records;
+    for (int i = 0; i < 10; ++i) { abi::ClockAhead() += 3000; carhealth::SetBody(base, H(id), 0); }
+    Check(std::fabs(carhealth::Body(base, H(id)) - 200) < 1 && car.records == before, "health: a body with nothing left reads 200, and is left alone");
+    car.deaf = true;
+    for (int i = 0; i < 60 * 60 * 30; ++i) { abi::ClockAhead() += 33; carhealth::SetBody(base, H(id), i % 2 ? 1000.0f : 700.0f); }
+    Check(car.records > before && car.records <= carhealth::Writes::kMost, "health: a vehicle that does not mend, asked for an hour, stops being written");
+    const uint64_t other = world.Add(true, kCar, 9, 0, 0);
+    carhealth::SetEngine(base, H(other), 400);
+    Check(std::fabs(carhealth::Engine(base, H(other)) - 400) < 1, "health: and the others go on");
+}
+
 static void TestTrafficAtSpeed() {
     constexpr float kFast = 55;  // 200 km/h
     // This player at the wheel, going along the x axis. Straight on: the game of the test has no road.
@@ -1128,6 +1180,8 @@ int main() {
     TestLongLoad();
     TestTrafficAtSpeed();
     TestTrainsAndAnimals();
+    TestPaintedLater();
+    TestHealthOfCars();
     TestPaceOfPoses();
     TestSameClothes();
     TestLogOfTheWorld();

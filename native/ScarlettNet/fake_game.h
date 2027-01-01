@@ -39,12 +39,15 @@ struct Ent {
     float x = 0, y = 0, z = 0, yaw = 0, pitch = 0, roll = 0, vx = 0, vy = 0, vz = 0, wz = 0;
     int health = 200;
     float engine = 1, body = 1, tank = 1;  // like in the game: 1 is whole and 0 is ruined
+    int records = 0;                       // times that its health was written: each one costs memory
+    bool deaf = false;                     // nothing mends its body
     uint8_t tyres = 0, doors = 0;
     uint16_t windows = 0;
     std::map<int, uint64_t> seats;
     uint64_t in = 0, trailer = 0, hurtBy = 0;
     float walkX = 0, walkY = 0, walkSpeed = 0;
     std::vector<uint32_t> look;
+    int painted = 0;                              // times that a vehicle was given its paint and parts
     uint32_t outfit = 0, pieces = 0;              // the one of the game that it wears, and the one that somebody tried to copy piece by piece
     bool object = false, broken = false, shooting = false, ragdoll = false;
     int armour = 0, proofs = 0, lights = 0;
@@ -462,8 +465,9 @@ inline bool HasEntityBeenDamagedByEntity(uintptr_t b, NativeHandle h, NativeHand
 inline void ClearEntityLastDamageEntity(uintptr_t b, NativeHandle h) { if (Ent* e = E(b, h)) e->hurtBy = 0; }
 inline float GetVehicleEngineHealth(uintptr_t b, NativeHandle h) { const Ent* e = E(b, h); return e ? e->engine : 1; }
 inline float GetVehicleBodyHealth(uintptr_t b, NativeHandle h) { const Ent* e = E(b, h); return e ? e->body : 1; }
-inline void SetVehicleEngineHealth(uintptr_t b, NativeHandle h, float v) { if (Ent* e = E(b, h)) e->engine = (std::max)(0.0f, (std::min)(1.0f, v)); }
-inline void SetVehicleBodyHealth(uintptr_t b, NativeHandle h, float v) { if (Ent* e = E(b, h)) e->body = (std::max)(0.0f, (std::min)(1.0f, v)); }
+inline void SetVehicleEngineHealth(uintptr_t b, NativeHandle h, float v) { if (Ent* e = E(b, h)) { ++e->records; e->engine = (std::max)(0.0f, (std::min)(1.0f, v)); } }
+// The real one is read back like this (0x01A9C9C0).
+inline void SetVehicleBodyHealth(uintptr_t b, NativeHandle h, float v) { if (Ent* e = E(b, h)) { ++e->records; if (!e->deaf) e->body = 0.2f + 0.8f * (std::max)(0.0f, (std::min)(1.0f, v)); } }
 inline bool IsVehicleTyreBurst(uintptr_t b, NativeHandle h, int32_t w, bool = false) { const Ent* e = E(b, h); return e && (e->tyres >> w & 1) != 0; }
 inline void SetVehicleTyreBurst(uintptr_t b, NativeHandle h, int32_t w, bool = true, float = 1000.0f) { if (Ent* e = E(b, h)) e->tyres = static_cast<uint8_t>(e->tyres | 1u << w); }
 inline void SmashVehicleWindow(uintptr_t b, NativeHandle h, int32_t w) { if (Ent* e = E(b, h)) e->windows = static_cast<uint16_t>(e->windows | 1u << w); }
@@ -604,7 +608,7 @@ inline bool ReadVehicleCustomItemsSeh(uintptr_t b, NativeHandle h, uint32_t* out
 }
 inline bool ReadVehiclePresetSeh(uintptr_t, NativeHandle, uint32_t& p) { p = 0; return true; }
 inline bool ApplyVehiclePreset(uintptr_t, NativeHandle, uint32_t) { return true; }
-inline void SyncVehicleCustomItems(uintptr_t b, NativeHandle h, const uint32_t* v, size_t n) { if (Ent* e = E(b, h)) e->look.assign(v, v + n); }
+inline void SyncVehicleCustomItems(uintptr_t b, NativeHandle h, const uint32_t* v, size_t n) { if (Ent* e = E(b, h)) { ++e->painted; e->look.assign(v, v + n); } }
 struct OutfitAsset {
     uint32_t w[3]{};
     bool Plausible() const { return w[0] != 0 && (w[2] >> 24) == 0xFFu && (w[2] & 0xFu) == 4u; }

@@ -146,6 +146,7 @@ struct FakeLink : GameLink {
     NativeHandle me{1, 1}, other{2, 1}, car{3, 1};
     std::vector<std::string> log;
     std::string called;
+    uint64_t calledHash = 0;
     Cells last;
     uint64_t answer[4]{};
     uint64_t written[kMaxPointers][2]{};
@@ -243,6 +244,7 @@ struct FakeLink : GameLink {
         // Every model is in this game, unless a test says something else. The plugin asks it before each thing that it does with one.
         if (!play && std::strcmp(n.name, "IsModelInCdimage") == 0) { ret[0] = 1; return true; }
         called = n.name;
+        calledHash = n.hash;
         last = cells;
         std::memcpy(ret, answer, sizeof(answer));
         if (play && play(n.name, cells, ret)) return true;
@@ -662,6 +664,10 @@ static void Natives() {
     c.link.answer[0] = Two(0.9f, 0);
     Check(run("print('health', GetVehicleEngineHealth(ped), GetVehiclePetrolTankHealth(ped))") && c.Said("health\t900.0\t900.0"), "natives: the health of a vehicle goes up to 1000 for the script");
     Check(run("SetVehiclePetrolTankHealth(ped, 650.0)") && Near(F(in.at[2]), 0.65) && run("SetVehicleBodyHealth(ped, 5000)") && F(in.at[2]) == 1.0f && run("SetVehicleEngineHealth(ped, -4000.0)") && F(in.at[2]) == 0.0f, "natives: and up to 1 for the game");
+    Check(run("SetVehicleBodyHealth(ped, 600.0)") && Near(F(in.at[2]), 0.5) && run("SetVehicleBodyHealth(ped, 200.0)") && F(in.at[2]) == 0.0f, "natives: the body, so that it is read back as it was written");
+    c.link.answer[0] = Two(0.4f, 0);
+    Check(run("SetVehicleDirtLevel(ped, 7.5)") && Near(F(in.at[2]), 0.5) && run("SetVehicleDirtLevel(ped, 15.0)") && F(in.at[2]) == 1.0f && run("print('dirt', GetVehicleDirtLevel(ped))") && c.Said("dirt\t6.0"), "natives: the dirt goes up to 15 for the script and to 1 for the game");
+    Check(run("SetVehicleSiren(ped, true)") && in.at[2] == 1 && c.link.calledHash == 0x1B9107B9A2DDFF65ull, "natives: the siren is the one that sounds");
     c.link.answer[0] = Two(0.5f, -0.25f);
     c.link.answer[1] = Two(3.1415927f, 0);
     Check(run("local r = GetEntityRotation(ped) print('r', math.floor(r.x * 100), math.floor(r.y * 100), math.floor(r.z + 0.5))") && in.at[2] == 2 && c.Said("r\t2864\t-1433\t180"), "natives: a turn in degrees");
