@@ -897,6 +897,7 @@ private:
                 b.look = now != looks_.end() ? now->second.bytes : c.metadata;
             }
             WearVehicleLook(f.base, h, b.look);
+            Hurt(f, c, b);  // in a moment it may be ours, and then nobody tells it any more
             RemoveTwin(f, c, h);
         } else {
             abi::SetBlockingOfNonTemporaryEvents(f.base, h, true);
@@ -1506,17 +1507,20 @@ private:
         for (const auto& kv : rules_.Copies()) {
             const Registry::Copy& c = kv.second;
             const auto it = bodies_.find(kv.first);
-            if (c.kind != Kind::Vehicle || !c.hasDamage || rules_.Mine(c) || backend_ == nullptr || it == bodies_.end()) continue;
-            Body& b = it->second;
-            if (!b.handle.IsValid() || b.tough || f.now < b.holdDamageUntilMs) continue;
-            const auto target = ToGame(c.damage);
-            if (std::abs(target.engHp - b.damage.engHp) <= 25 && std::abs(target.bodyHp - b.damage.bodyHp) <= 25 &&
-                target.tyreMask == b.damage.tyreMask && target.doorMask == b.damage.doorMask && target.winMask == b.damage.winMask) continue;
-            backend_->ApplyVehicleVisualDamageIncremental(b.handle, target, b.damage);
-            b.probeEngine = scarlett::carhealth::Engine(f.base, b.handle);
-            b.probeBody = scarlett::carhealth::Body(f.base, b.handle);
-            b.probeTyres = ReadBurstTyres(f.base, b.handle);
+            if (c.kind != Kind::Vehicle || rules_.Mine(c) || it == bodies_.end()) continue;
+            Hurt(f, c, it->second);
         }
+    }
+
+    void Hurt(const Frame& f, const Registry::Copy& c, Body& b) {
+        if (!c.hasDamage || backend_ == nullptr || !b.handle.IsValid() || b.tough || f.now < b.holdDamageUntilMs) return;
+        const auto target = ToGame(c.damage);
+        if (std::abs(target.engHp - b.damage.engHp) <= 25 && std::abs(target.bodyHp - b.damage.bodyHp) <= 25 &&
+            target.tyreMask == b.damage.tyreMask && target.doorMask == b.damage.doorMask && target.winMask == b.damage.winMask) return;
+        backend_->ApplyVehicleVisualDamageIncremental(b.handle, target, b.damage);
+        b.probeEngine = scarlett::carhealth::Engine(f.base, b.handle);
+        b.probeBody = scarlett::carhealth::Body(f.base, b.handle);
+        b.probeTyres = ReadBurstTyres(f.base, b.handle);
     }
 
     /// What we do to a copy is a request. Its owner applies it and the result comes back in the next poses.

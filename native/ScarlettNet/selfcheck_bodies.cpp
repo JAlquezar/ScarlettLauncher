@@ -156,6 +156,39 @@ static void Bent() {
     Check(!Car2::Same(c.Real(), c.Copy()), "a wreck is left alone");
 }
 
+/// A bent car that waited alone: whoever makes it again in its game takes care of it at once.
+static void LeftAlone() {
+    abi::World w(3);
+    const uint64_t id = w.Add(true, abi::kFakeCars[0], 0, 0, 0);
+    Dents d;
+    CarView v{7, H(id), true};
+    uint64_t now = 5000;
+    std::vector<ShapePart> out;
+    std::vector<uint32_t> repaired;
+    const auto run = [&](double seconds) {
+        for (double t = 0; t < seconds; t += 0.016) { now += 16; d.Sample(Base(w), now, {}, {v}, out); d.Play(Base(w), now, {}, {v}, repaired); }
+    };
+    Shape was;
+    was.points.assign(156, Shape::Point{100, 200, 300});
+    was.groups = {3};  // the only one that the game of the test has
+    was.loose = {5};
+    const auto tell = [&](uint32_t version) { for (const ShapePart& p : Split(7, version, was)) d.Tell(p, now); };
+    run(0.1);
+    tell(3);
+    run(3);
+    Check(w.Get(id)->bent.size() == 156 && w.Get(id)->loose.size() == 1 && repaired.empty(), "left alone: it is bent as it was");
+    Check(out.empty(), "left alone: and nobody is told that it is like new");
+    w.Get(id)->bent[3][0] += 0.05f;
+    w.Get(id)->loose.push_back(9);
+    run(3);
+    Check(!out.empty(), "left alone: what happens to it later is told");
+    was.points.assign(156, Shape::Point{0, 0, 0});
+    was.loose.clear();
+    tell(4);
+    run(3);
+    Check(w.Get(id)->loose.size() == 2 && repaired.empty(), "left alone: news from before do not repair it");
+}
+
 /// Many cars: one look each time, and all of them get their turn.
 static void Many() {
     abi::World w(3);
@@ -373,6 +406,7 @@ int main() {
     Frames();
     Shapes();
     Bent();
+    LeftAlone();
     Many();
     Pushed();
     std::printf(g_failed == 0 ? "selfcheck_bodies: OK\n" : "selfcheck_bodies: %d FAILED\n", g_failed);

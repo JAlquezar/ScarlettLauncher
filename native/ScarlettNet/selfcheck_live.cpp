@@ -915,6 +915,44 @@ static void VehicleState() {
     Check(other.Get(late)->dead && other.blasts.size() == blasts, "whoever arrives later finds the wreck, without an explosion");
 }
 
+/// A car that waited alone in the street: whoever makes it again in its game also takes care of it.
+static void LeftAlone() {
+    abi::World w(5);
+    const uintptr_t base = reinterpret_cast<uintptr_t>(&w);
+    const uint64_t id = w.Add(true, abi::kFakeCars[0], 0, 0, 0);
+    abi::Ent& c = *w.Get(id);
+    c.fuel = 1;
+    CarStates s;
+    CarView v{0xE0000001u, H(id), true};
+    std::vector<uint32_t> lit;
+    uint64_t now = 100000;
+    std::vector<VehicleAct> told;
+    const auto run = [&](double seconds) {
+        for (double t = 0; t < seconds; t += 0.016) {
+            now += 16;
+            s.Sample(base, now, {v}, false, told);
+            s.Play(base, now, {v}, {}, [](const abi::Vec3&, NativeHandle) { return false; }, lit);
+        }
+    };
+    run(1);
+    Check(told.size() == 1 && told[0].fuel == 254, "left alone: a new one is as the game makes it");
+    VehicleAct was;
+    was.netId = v.netId; was.seq = 0; was.flags = kCarRoofDown; was.windows = 2; was.dirt = 128; was.fuel = 127; was.doors[1] = 255;
+    std::memcpy(was.plate, "EN4  76T", 8);
+    told.clear();
+    s.Tell(was, now);
+    run(1);
+    Check(c.windows == 2 && std::fabs(c.fuel - 0.5f) < 0.01f && c.door[1] == 1 && std::string(c.plate.data(), 8) == "EN4  76T" && c.says["GetRoofState"] == 2, "left alone: and then it is as the server says that it was");
+    Check(told.size() == 1 && told[0].fuel == 127 && told[0].windows == 2 && std::memcmp(told[0].plate, was.plate, 8) == 0, "left alone: what it says of it from then on is the same");
+    c.fuel = 0.4f; c.door[1] = 0;
+    run(7);
+    Check(std::fabs(c.fuel - 0.4f) < 0.01f && c.door[1] == 0, "left alone: it is not given again");
+    v.driven = true;
+    s.Tell(was, now);
+    run(2);
+    Check(std::fabs(c.fuel - 0.4f) < 0.01f, "left alone: who is at the wheel knows better");
+}
+
 /// Water, blood, fire, torch, a building and the back of a truck.
 static void Marked() {
     Pair p;
@@ -1225,6 +1263,7 @@ int main() {
     Objects();
     Characters();
     VehicleState();
+    LeftAlone();
     Marked();
     Switches();
     Riding();

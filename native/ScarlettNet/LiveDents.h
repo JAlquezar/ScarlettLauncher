@@ -26,7 +26,8 @@ public:
         for (const CarView& v : cars) {
             if (!v.mine || !v.vehicle.IsValid()) continue;
             Car& c = Of(v, now, true);
-            if (now < c.nextMs || (due != nullptr && c.nextMs >= due->nextMs)) continue;
+            if (v.driven) c.news = false;
+            if (c.news || now < c.nextMs || (due != nullptr && c.nextMs >= due->nextMs)) continue;
             due = &c;
             which = &v;
         }
@@ -51,7 +52,7 @@ public:
         // It has something again that it had lost, or it is like new: somebody repaired the real one.
         c.mended = c.heard && ((s.Whole() && !c.known.Whole()) || Shape::MoreLost(c.known, s));
         c.known = std::move(s);
-        c.heard = true;
+        c.heard = c.news = true;
         c.done = c.repaired = false;
         c.tries = c.fixes = 0;
         c.nextMs = now;
@@ -61,8 +62,10 @@ public:
     /// @param repaired copies that have just been made whole: doors, windows and the rest have to be given again
     void Play(uintptr_t base, uint64_t now, const abi::Vec3& me, const std::vector<CarView>& cars, std::vector<uint32_t>& repaired) {
         for (const CarView& v : cars) {
-            if (v.mine || !v.vehicle.IsValid()) continue;
+            if (!v.vehicle.IsValid()) continue;
+            if (v.mine) { Inherit(base, now, v, repaired); continue; }
             Car& c = Of(v, now, false);
+            c.news = false;
             if (now < c.nextMs || now < writeMs_ || abi::IsEntityDead(base, v.vehicle)) continue;
             if (!c.done) { writeMs_ = now + kBetweenWritesMs; Bend(base, now, v, c, repaired); }
             else if (now >= readMs_) { readMs_ = now + kBetweenReadsMs; Watch(base, now, me, v, c, repaired); }
@@ -82,6 +85,7 @@ private:
         ShapeJoin join;
         // Copies
         bool done = false, repaired = false, based = false, mended = false;
+        bool news = false;                 // of one that waited alone and that is moved from here now
         bool owed = false;                 // it lacks something that its original has, and it was not a good moment to repair it
         Shape base;                        // how it stayed after bending it: the game moves the points a little by itself
         uint64_t seenMs = 0, nextMs = 0, strangeMs = 0, fixedMs = 0;
@@ -166,6 +170,21 @@ private:
         ++stats_.failed;
         if (++c.tries >= kTries) finish();
         else c.nextMs = now + 1000ull * c.tries;
+    }
+
+    /// One that waited alone is like new in the game of whoever makes it again. What has happened to it here since then counts more.
+    void Inherit(uintptr_t base, uint64_t now, const CarView& v, std::vector<uint32_t>& repaired) {
+        const auto it = cars_.find(v.netId);
+        if (it == cars_.end() || !it->second.news || v.driven) return;
+        Car& c = Of(v, now, true);
+        if (now < c.nextMs || now < writeMs_) return;
+        writeMs_ = now + kBetweenWritesMs;
+        Shape is;
+        if (abi::IsEntityDead(base, v.vehicle) || (Read(base, v.vehicle, is) && Shape::MoreLost(is, c.known))) { c.news = false; return; }
+        c.done = false;
+        c.repaired = true;  // it is only bent
+        Bend(base, now, v, c, repaired);
+        c.news = !c.done;
     }
 
     /// A bump that only this game saw. If its original has it too, the news arrives before the time is over.

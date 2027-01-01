@@ -19,7 +19,7 @@ struct CarView { uint32_t netId = 0; NativeHandle vehicle{}; bool mine = false, 
 
 class CarStates {
 public:
-    static constexpr uint64_t kLookMs = 300, kDoorsMs = 700, kSlowMs = 5000;
+    static constexpr uint64_t kLookMs = 300, kDoorsMs = 700, kSlowMs = 5000, kOwedMs = 3000;
     static constexpr int kPlateTries = 4, kGearTries = 3;
 
     /// Its windows, the light inside, the searchlight and how the siren turns. Without it they are neither told nor shown.
@@ -35,6 +35,8 @@ public:
             if (!v.mine || !v.vehicle.IsValid()) continue;
             Car& c = cars_[v.netId];
             c.seenMs = now;
+            if (v.driven) c.owed = false;  // whoever is at the wheel knows better
+            if (c.owed) continue;
             if (!c.mine && c.vehicle == v.vehicle) Release(base, c);
             if (now < c.lookMs) continue;
             c.lookMs = now + kLookMs + v.netId % 50;
@@ -60,7 +62,7 @@ public:
         Car& c = cars_[a.netId];
         c.seenMs = now;
         c.act = a;
-        c.known = true;
+        c.known = c.owed = true;
         c.told = false;
     }
 
@@ -72,7 +74,8 @@ public:
             const auto it = cars_.find(v.netId);
             if (it == cars_.end()) continue;
             Car& c = it->second;
-            if (v.mine || !v.vehicle.IsValid() || !c.known) continue;
+            // One that waited alone is of whoever makes it again, who is told how it was: it is given to it once, as to any copy.
+            if ((v.mine && !c.owed) || !v.vehicle.IsValid() || !c.known) continue;
             c.seenMs = now;
             c.mine = false;
             if (v.tough) { c.act.flags &= ~kCarFire; c.act.tank = 255; }
@@ -85,6 +88,8 @@ public:
             if (first && v.given && papers_) c.given.Look(base, now, v.vehicle);
             Apply(base, now, v.vehicle, c, first, std::find(handsOff.begin(), handsOff.end(), v.vehicle) != handsOff.end(), blownNear);
             c.applied = true;
+            c.owed = v.mine && papers_ && now - c.sinceMs < kOwedMs && !HasPlate(base, v.vehicle, c.act);
+            if (c.owed) c.slowMs = (std::min)(c.slowMs, now + 500);
             if ((c.act.flags & (kCarLights | kCarHighBeam)) != 0) lit.push_back(v.netId);
         }
     }
@@ -101,6 +106,7 @@ private:
     struct Car {
         VehicleAct act, shown;
         bool told = false, mine = false, known = false, applied = false, held = false;
+        bool owed = false;  // the last news of it has not been given to it yet
         NativeHandle vehicle{};
         uint64_t seenMs = 0, lookMs = 0, doorsMs = 0, sinceMs = 0, lightsMs = 0, wreckMs = 0;
         int wrecks = 0;
@@ -235,6 +241,12 @@ private:
         }
         std::memcpy(a.plate, c.plate.data(), sizeof(a.plate));
         if (v.given && (v.driven || first)) c.given.Look(base, now, v.vehicle);
+    }
+
+    static bool HasPlate(uintptr_t base, NativeHandle h, const VehicleAct& want) {
+        game::Plate plate{};
+        std::memcpy(plate.data(), want.plate, sizeof(want.plate));
+        return !game::Written(plate) || game::ReadPlate(base, h) == plate;
     }
 
     static void ApplyPapers(uintptr_t base, uint64_t now, NativeHandle h, Car& c, bool first) {

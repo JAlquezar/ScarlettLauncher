@@ -128,9 +128,9 @@ struct Game {
         w.U32(id); w.U8(1); w.U8(0); w.U8(0); w.U8(0);
         Tell(Msg::Despawn, w);
     }
-    void Car(uint32_t id, double x, double y, Kind kind = Kind::Vehicle, uint32_t driver = 0, Origin origin = Origin::Player, const Bytes& look = {}) {
+    void Car(uint32_t id, double x, double y, Kind kind = Kind::Vehicle, uint32_t driver = 0, Origin origin = Origin::Player, const Bytes& look = {}, const VehicleDamage* damage = nullptr) {
         detail::Writer w;
-        w.U32(id); w.I32(0); w.U8(1); w.U8(static_cast<uint8_t>(kind)); w.U8(static_cast<uint8_t>(origin)); w.U8(0);
+        w.U32(id); w.I32(0); w.U8(1); w.U8(static_cast<uint8_t>(kind)); w.U8(static_cast<uint8_t>(origin)); w.U8(damage != nullptr ? 1 : 0);
         w.U64(kind == Kind::Vehicle ? kCar : abi::kFakePeds[0]);
         w.Peer("other");
         w.U32(1);
@@ -142,6 +142,7 @@ struct Game {
         w.U8(driver != 0 ? 1 : 0);
         if (driver != 0) { w.U8(0); w.U8(1); w.U32(driver); }
         w.Meta(look);
+        if (damage != nullptr) w.DamageBlock(*damage);
         Tell(Msg::Create, w);
     }
     int Cars() {
@@ -1133,6 +1134,21 @@ static void TestRoom() {
 }
 
 /// A car that is painted once it is already there, also when nobody drives it and when it has to be made again.
+/// A damaged car that nobody moves is of whoever makes it first, before there is time to look at it again.
+static void TestTakesItDamaged() {
+    auto g = std::make_unique<Game>();
+    g->Rules();
+    g->Step(0.1);
+    VehicleDamage d;
+    d.engine = 400; d.body = 600; d.tyres = 2;
+    g->Car(kId, 20, 0, Kind::Vehicle, 0, Origin::Player, {}, &d);
+    for (int i = 0; i < 300 && !g->Copy(kId).IsValid(); ++i) g->Step(0.016);
+    g->Give(kId, 2, "me");
+    g->Step(1);
+    const abi::Ent* car = g->world.Get(g->Copy(kId).lo);
+    Check(car != nullptr && std::fabs(car->engine - 0.4f) < 0.03f && std::fabs(car->body - 0.6f) < 0.03f && car->tyres == 2, "a damaged car that waited alone is damaged for whoever takes it");
+}
+
 static void TestPaintedLater() {
     using Items = std::vector<uint32_t>;
     const Items red{1, 2, 3}, blue{1, 2, 4, 5};
@@ -1463,6 +1479,7 @@ int main() {
     TestHitWhileTheOwnerTellsDamage();
     TestOneHitOneClaim();
     TestGlass();
+    TestTakesItDamaged();
     TestInheritedTrafficGoesOn();
     TestGettingIntoRefusedTraffic();
     TestTheServerDecidesHowMany();
