@@ -14,6 +14,7 @@ Welcome to **Scarlett Launcher**, an open-source (`Apache-2.0`) Windows launcher
 ## 2. First-Time Setup
 1. Open **ScarlettLauncher.exe** and check **Home** — the launcher auto-detects `game_scarlett_master.exe` or lets you browse for the folder manually.
 2. Go to **Ports**. The list is the live **PortWatch VI** ranking, with the ones that suit your card first. Choose one to see how it runs for other players and what it needs.
+   - A port that is already on your PC is used where it is, without installing anything: see [INSTALLED_PORTS.md](INSTALLED_PORTS.md).
 3. Click **Install**. Downloads are verified via SHA-256 when the author publishes it and extracted safely while preserving `data/`, `mods/`, and `cache/`.
 4. On your first launch, run **Prepare game (precompile pipelines)** on **Home** if the shader/pipeline cache is empty.
 

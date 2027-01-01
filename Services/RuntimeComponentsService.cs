@@ -173,6 +173,7 @@ public static class RuntimeComponentsService
         RuntimeComponentSpec spec = Specs.FirstOrDefault(s => s.Id.Equals(componentId, StringComparison.OrdinalIgnoreCase))
             ?? throw new ArgumentException($"Componente desconocido: {componentId}", nameof(componentId));
 
+        PortFolders.EnsureOurs(profile, config);
         string baseDir = ResolveRuntimeBaseDir(profile, config);
         Directory.CreateDirectory(baseDir);
         string baseFull = Path.GetFullPath(baseDir);

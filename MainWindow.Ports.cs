@@ -29,6 +29,7 @@ public partial class MainWindow
         _portsCts = new CancellationTokenSource();
         CancellationToken ct = _portsCts.Token;
 
+        await FindInstalledPortsAsync(ct);
         try
         {
             string backend = await BackendDiscoveryService.ResolveEffectiveBackendUrlAsync(_config.MasterServerUrl, ct);
@@ -67,7 +68,10 @@ public partial class MainWindow
             _ = RefreshPortVersionsAsync();
         }
         if (TabPortsImport.IsChecked == true)
+        {
             RefreshExternalImportView();
+            _ = ShowFoundPortsAsync();
+        }
     }
 
     private async void OnRefreshCatalog(object sender, RoutedEventArgs e)
@@ -185,6 +189,7 @@ public partial class MainWindow
 
     private void RemoveCustomPort(string id)
     {
+        if (AllRunners.FirstOrDefault(r => r.Id == id) is { } port) PortFinder.Leave(_config, port);
         _config.CustomRunners.RemoveAll(r => r.Id.Equals(id, StringComparison.OrdinalIgnoreCase));
         if (_config.ActiveRunnerId.Equals(id, StringComparison.OrdinalIgnoreCase))
             _config.ActiveRunnerId = RunnerCatalog.DefaultRunnerId;

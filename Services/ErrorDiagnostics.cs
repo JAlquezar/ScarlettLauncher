@@ -23,7 +23,7 @@ public sealed record DiagnosticResult(
 /// </summary>
 public static class ErrorDiagnostics
 {
-    public static DiagnosticResult Diagnose(RunnerExitInfo exit, IReadOnlyList<string> recentLogLines, string larpDir)
+    public static DiagnosticResult Diagnose(RunnerExitInfo exit, IReadOnlyList<string> recentLogLines, string larpDir, string? dataDir = null)
     {
         if (exit.StoppedByUser)
         {
@@ -114,7 +114,7 @@ public static class ErrorDiagnostics
         }
 
         if (code == -2147483645)
-            return DiagnoseBreakpoint(larpDir);
+            return DiagnoseBreakpoint(dataDir ?? Path.Combine(larpDir, "data"));
 
         if (joinedLogs.Contains("no replacement shaders", StringComparison.OrdinalIgnoreCase))
         {
@@ -136,9 +136,9 @@ public static class ErrorDiagnostics
             "Revisa la pestaña Jugar o abre Larp\\logs\\play.log para ver las últimas líneas del error.");
     }
 
-    private static DiagnosticResult DiagnoseBreakpoint(string larpDir)
+    private static DiagnosticResult DiagnoseBreakpoint(string dataDir)
     {
-        string tail = ReadCrashLogTail(Path.Combine(larpDir, "data", "7952987A", "crashes.log"));
+        string tail = ReadCrashLogTail(Path.Combine(dataDir, "7952987A", "crashes.log"));
 
         if (tail.Contains("+0x3e42541", StringComparison.OrdinalIgnoreCase))
         {

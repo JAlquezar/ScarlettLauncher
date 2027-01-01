@@ -49,7 +49,7 @@ public static class ScarlettNetBridge
     };
 
     public static string ModsDirectory(RunnerProfile runner, AppConfig config) =>
-        Path.Combine(LarpInstaller.RunnerRootDir(runner, config), "mods");
+        PortFolders.Mods(runner, config);
 
     public static string SessionFilePath(RunnerProfile runner, AppConfig config) =>
         Path.Combine(ModsDirectory(runner, config), "scarlett_session.json");

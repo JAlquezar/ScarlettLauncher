@@ -200,4 +200,34 @@ public static class PortDefinitions
             ExtraArgsTemplate = "\"{game_exe}\"", Retired = true,
         },
     ];
+
+    /// <summary>
+    /// Families that Scarlett does not install, and uses when it finds them (see <see cref="PortFinder"/>). Which one loads mods from where
+    /// was read from the table of runners of FasterMP (NOTICE.md); none of them has been played with Scarlett.
+    /// </summary>
+    public static IReadOnlyList<RunnerProfile> FoundOnly() =>
+    [
+        new()
+        {
+            Id = "minixs", Name = "MiniXS", Description = "Derivado de larp.", Subfolder = "MiniXS", ExeRelativePath = "MiniXS.exe",
+            LaunchKind = "larp", EnvPrefix = "LARP", RunCommand = "play", PrepareCommand = "none", PreserveDirs = [.. Everyone], Retired = true, FoundOnly = true,
+        },
+        new()
+        {
+            Id = "jaxe", Name = "Jaxe", Description = "Se abre con su propio programa.", Subfolder = "Jaxe", LauncherRelativePath = "jaxe.exe",
+            LaunchKind = "launcher", EnvPrefix = "JAXE", LocalFolder = "jaxe", PreserveDirs = [.. Everyone], Retired = true, FoundOnly = true,
+        },
+        new()
+        {
+            Id = "revictory", Name = "ReVIctory", Description = "Solo carga mods si se le pide al abrirlo, y Scarlett se lo pide.", Subfolder = "ReVIctory",
+            ExeRelativePath = "victory.exe", LaunchKind = "larp", EnvPrefix = "VICTORY", ModsVariables = "VICTORY_MODS=1", LocalFolder = "revictory", ModsOnlyInLocal = true,
+            PrepareCommand = "none", PreserveDirs = [.. Everyone], Retired = true, FoundOnly = true,
+        },
+        new()
+        {
+            Id = "victory", Name = "Victory (OceanDrive, FoxHound, kilo-nvidia)", Description = "Carga los mods de su carpeta en AppData, no de la del programa.", Subfolder = "Victory",
+            ExeRelativePath = "victory.exe", LaunchKind = "larp", EnvPrefix = "VICTORY", LocalFolder = "victory", ModsOnlyInLocal = true,
+            PrepareCommand = "none", PreserveDirs = [.. Everyone], Retired = true, FoundOnly = true,
+        },
+    ];
 }

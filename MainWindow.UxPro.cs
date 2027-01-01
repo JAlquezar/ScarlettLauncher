@@ -18,6 +18,8 @@ public partial class MainWindow
                 ChkStreamerPrivacyMode.IsChecked = _config.StreamerPrivacyMode;
             if (ChkProtectHomeNetwork is not null)
                 ChkProtectHomeNetwork.IsChecked = _config.ProtectHomeNetwork;
+            if (ChkFindInstalledPorts is not null)
+                ChkFindInstalledPorts.IsChecked = _config.FindInstalledPorts;
             if (ChkChecksBeforePlaying is not null)
                 ChkChecksBeforePlaying.IsChecked = _config.ChecksBeforePlaying;
 

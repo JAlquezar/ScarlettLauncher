@@ -47,7 +47,7 @@ public sealed class LarpRunner : IDisposable
                 throw new InvalidOperationException("El runner ya está en ejecución.");
 
             ProcessStartInfo info = BuildStartInfo(config, profile, gameExe, preload, dataDirOverride);
-            if (profile.IsLarpCompatible) PortLaunch.PrepareFolders(LarpInstaller.RunnerRootDir(profile, config), dataDirOverride);
+            if (profile.IsLarpCompatible) PortLaunch.PrepareFolders(profile, config, dataDirOverride);
 
             _stoppedByUser = false;
             IsPreloadRun = profile.IsLarpCompatible && preload;

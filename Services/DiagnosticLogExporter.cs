@@ -54,7 +54,8 @@ public static class DiagnosticLogExporter
                 : (runner is not null && LarpInstaller.IsInstalled(runner, config)
                     ? LarpInstaller.RunnerRootDir(runner, config)
                     : null);
-            string? modsDir = string.IsNullOrWhiteSpace(runnerRoot) ? null : Path.Combine(runnerRoot, "mods");
+            string? modsDir = string.IsNullOrWhiteSpace(runnerRoot) ? null
+                : string.IsNullOrWhiteSpace(runnerRootOverride) ? PortFolders.Mods(runner!, config) : Path.Combine(runnerRoot, "mods");
 
             string bundledPath = string.IsNullOrWhiteSpace(bundledPluginOverride)
                 ? Path.Combine(AppContext.BaseDirectory, "plugins", "ScarlettNet.asi")

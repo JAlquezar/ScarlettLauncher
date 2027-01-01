@@ -78,6 +78,11 @@ public sealed class AppConfig
     public List<RunnerProfile> CustomRunners { get; set; } = new();
     /// <summary>What the player chose for each port, by its id.</summary>
     public Dictionary<string, PortSettings> PortSettings { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+    /// <summary>The ports that are used where somebody else installed them, by their id. See <see cref="PortFinder"/>.</summary>
+    public Dictionary<string, PortPlace> PortPlaces { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+    /// <summary>The programs of those that the player stopped using: they are not taken again by themselves.</summary>
+    public List<string> RefusedPortPlaces { get; set; } = new();
+    public bool FindInstalledPorts { get; set; } = true;
     public bool AutoCheckLauncherUpdates { get; set; } = true;
     public bool AutoUpdateInstalledPorts { get; set; }
     public bool AutoBackupSavesOnLaunch { get; set; } = true;

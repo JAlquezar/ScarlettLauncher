@@ -15,7 +15,7 @@ public static class ModManager
 
     public static IReadOnlyList<InstalledModRecord> LoadAllMods(RunnerProfile runner, AppConfig config)
     {
-        string runnerRoot = LarpInstaller.RunnerRootDir(runner, config);
+        string runnerRoot = PortFolders.ModsRoot(runner, config);
         if (!Directory.Exists(runnerRoot))
             return Array.Empty<InstalledModRecord>();
 
@@ -86,7 +86,7 @@ public static class ModManager
         AppConfig config,
         IProgress<string> log)
     {
-        string runnerRoot = LarpInstaller.RunnerRootDir(runner, config);
+        string runnerRoot = PortFolders.ModsRoot(runner, config);
         string targetBase = ResolveTargetDir(entry.InstallTarget, runner, config, runnerRoot);
         Directory.CreateDirectory(targetBase);
 
@@ -161,7 +161,7 @@ public static class ModManager
         if (!File.Exists(sourcePath))
             throw new FileNotFoundException("No se encontró el archivo seleccionado.", sourcePath);
 
-        string runnerRoot = LarpInstaller.RunnerRootDir(runner, config);
+        string runnerRoot = PortFolders.ModsRoot(runner, config);
         string ext = Path.GetExtension(sourcePath).ToLowerInvariant();
         string baseName = Path.GetFileNameWithoutExtension(sourcePath);
         string modId = "local-" + Regex.Replace(baseName.ToLowerInvariant(), @"[^a-z0-9\-]+", "-").Trim('-');
@@ -216,7 +216,7 @@ public static class ModManager
 
     public static void SetModEnabled(string modId, bool enable, RunnerProfile runner, AppConfig config)
     {
-        string runnerRoot = LarpInstaller.RunnerRootDir(runner, config);
+        string runnerRoot = PortFolders.ModsRoot(runner, config);
         ModManifestDocument doc = ModManifestStore.Load(runnerRoot);
         InstalledModRecord? record = doc.Mods.FirstOrDefault(m => m.Id.Equals(modId, StringComparison.OrdinalIgnoreCase));
 
@@ -246,7 +246,7 @@ public static class ModManager
 
     public static void UninstallMod(string modId, RunnerProfile runner, AppConfig config)
     {
-        string runnerRoot = LarpInstaller.RunnerRootDir(runner, config);
+        string runnerRoot = PortFolders.ModsRoot(runner, config);
         ModManifestDocument doc = ModManifestStore.Load(runnerRoot);
         InstalledModRecord? record = doc.Mods.FirstOrDefault(m => m.Id.Equals(modId, StringComparison.OrdinalIgnoreCase))
             ?? LoadAllMods(runner, config).FirstOrDefault(m => m.Id.Equals(modId, StringComparison.OrdinalIgnoreCase));
@@ -310,14 +310,19 @@ public static class ModManager
         return string.IsNullOrEmpty(dir) ? Path.Combine(runnerRoot, "bin") : dir;
     }
 
-    private static string ResolveTargetDir(string installTarget, RunnerProfile runner, AppConfig config, string runnerRoot) =>
-        installTarget.ToLowerInvariant() switch
+    private static string ResolveTargetDir(string installTarget, RunnerProfile runner, AppConfig config, string runnerRoot)
+    {
+        string dir = installTarget.ToLowerInvariant() switch
         {
             "runner-bin" => ResolveBinDir(runner, config, runnerRoot),
             "vise-plugins" => Path.Combine(ResolveBinDir(runner, config, runnerRoot), "plugins"),
             "vise-scripts" => Path.Combine(ResolveBinDir(runner, config, runnerRoot), "scripts"),
             _ => ModsFolder(runnerRoot),
         };
+        // The list of what was installed is kept by its path from that folder: what goes elsewhere could not be taken away later.
+        string path = Path.GetRelativePath(runnerRoot, dir);
+        return Path.IsPathRooted(path) || path.StartsWith("..", StringComparison.Ordinal) ? throw new NotSupportedException(I18n.F("str.ports.err_mod_elsewhere_fmt", runner.Name)) : dir;
+    }
 
     private static bool MatchesAnyPattern(string fileName, List<string> patterns) =>
         patterns.Any(p => !string.IsNullOrWhiteSpace(p) && fileName.Equals(p.Trim(), StringComparison.OrdinalIgnoreCase));

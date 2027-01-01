@@ -273,7 +273,7 @@ public static class MenyooCoopHelper
 {
     public static string? FindRelayExe(RunnerProfile runner, AppConfig config)
     {
-        string modsDir = ModManager.ModsFolder(LarpInstaller.RunnerRootDir(runner, config));
+        string modsDir = PortFolders.Mods(runner, config);
         string p1 = Path.Combine(modsDir, "relay", "menyoo-relay.exe");
         if (File.Exists(p1)) return p1;
 
@@ -283,12 +283,12 @@ public static class MenyooCoopHelper
 
     public static bool IsMenyooInstalled(RunnerProfile runner, AppConfig config)
     {
-        string modsDir = ModManager.ModsFolder(LarpInstaller.RunnerRootDir(runner, config));
+        string modsDir = PortFolders.Mods(runner, config);
         return File.Exists(Path.Combine(modsDir, "MenyooDX12.dll")) || File.Exists(Path.Combine(modsDir, "dxgi.dll"));
     }
 
     public static string MenyooConfigPath(RunnerProfile runner, AppConfig config) =>
-        Path.Combine(ModManager.ModsFolder(LarpInstaller.RunnerRootDir(runner, config)), "menyooStuff", "menyooConfig.ini");
+        Path.Combine(PortFolders.Mods(runner, config), "menyooStuff", "menyooConfig.ini");
 
     public static void SaveRelaySettings(string configPath, string nickname, string relayAddress)
     {

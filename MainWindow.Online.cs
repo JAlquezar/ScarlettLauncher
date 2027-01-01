@@ -168,6 +168,7 @@ public partial class MainWindow
         bool rememberPassOverride = false,
         bool launchGameAfter = false)
     {
+        if (!MayJoinWith(ActiveRunner)) return;
         if (!_joinGate.TryEnter(address, launchGameAfter)) { SetStatus(I18n.T("str.online.already_connecting")); return; }
         bool left = false;
         BtnDirectConnect.IsEnabled = false;
