@@ -280,7 +280,7 @@ public:
         shops::ThePrices().Want(mine ? dollars : std::map<uint32_t, uint32_t>{});
     }
     void WorldSystems(const std::map<uint32_t, bool>& systems) override {
-        std::map<uint32_t, bool> all = entities_.HasPart(live::kPartShops) ? systems : std::map<uint32_t, bool>{};
+        std::map<uint32_t, bool> all = entities_.HasPart(live::kPartStory) ? systems : std::map<uint32_t, bool>{};
         if (shopsClosed_) all.emplace(story::kShopSystem, false);
         story::TheSystems().Want(std::move(all));
     }

@@ -173,6 +173,60 @@ static void Starts() {
     Tried::OnExit();
 }
 
+/// A server without missions: when they stop beginning, and what has to go on.
+static void Missions() {
+    using namespace story;
+    constexpr uint32_t kMission = 0x777;
+    Gate g;
+    g.Look(true, true, 1000);
+    Check(g.May(kOpening) && g.May(kMission) && !g.Goes(kOpening), "missions: what the story begins when the player comes in is let");
+    g.Look(true, true, 1000 + Gate::kOpeningMs);
+    Check(!g.May(kOpening) && g.Goes(kOpening) && g.May(kMission), "missions: the first one of a new game ends as soon as the world is up");
+    g.Look(true, true, 1000 + Gate::kSettleMs);
+    Check(!g.May(kMission) && !g.Goes(kMission) && g.May(kStory) && g.May(kShopScript) && g.May(kCounters[0]) && g.May(kPhotoMode) && g.Refused() == 2, "missions: then no other begins, and the shops and the photos do");
+    g.CloseShops(true);
+    Check(!g.May(kShopScript) && g.Goes(kShopScript), "missions: the shops have their own rule");
+    g.CloseShops(false);
+    g.Look(true, false, 7000);
+    Check(g.May(kMission) && g.May(kOpening) && !g.Goes(kOpening), "missions: without another script to work in, they are let again");
+    g.Look(true, true, 7100);
+    Check(!g.May(kMission), "missions: and not when there is one");
+    g.Look(false, true, 7200);
+    Check(g.May(kMission) && g.May(kOpening) && !g.Busy(), "missions: outside of a server the story is as always");
+    g.Look(true, true, 9000);
+    Check(g.May(kMission), "missions: and the next world begins from zero");
+}
+
+/// Which scripts have a turn. Each step is a frame of 20 ms.
+static void ScriptTurns() {
+    using namespace story;
+    Turns t;
+    uint64_t now = 1000;
+    const auto run = [&](int frames, std::initializer_list<std::pair<uint32_t, int>> scripts) {  // number of the script, and every how many frames it has a turn
+        for (int f = 0; f < frames; ++f, now += 20) for (const auto& [id, every] : scripts) if (f % every == 0) t.Seen(id, now);
+    };
+    Check(!t.Steady(now) && !t.Knows(1, 5), "turns: nothing is known yet");
+    t.Meet(1, kStory, 5, true);
+    t.Meet(2, kOpening, 9, true);
+    Check(t.Knows(1, 5) && t.Knows(1, 6), "turns: one that can create people is not looked at again");
+    run(120, {{2, 1}, {1, 25}});
+    Check(!t.Steady(now), "turns: with the story now and then, the first mission is the one that lends them");
+    Check(t.Told() == "5B5EEFFE now and then with tasks, 72E73A29 with tasks" && t.Told().empty(), "turns: and it is told once");
+    t.Meet(3, 0x10, 2, false);
+    Check(t.Knows(3, 2) && !t.Knows(3, 3), "turns: one that cannot is looked at again when it has more");
+    run(120, {{2, 1}, {1, 25}, {3, 1}});
+    Check(t.Steady(now), "turns: another one lends the turns and the story what it can create with");
+    run(200, {{1, 25}});
+    Check(!t.Steady(now), "turns: alone, the story has too few");
+    run(120, {{1, 1}});
+    Check(t.Steady(now), "turns: and with one in each frame it is enough");
+    t.Meet(4, kShopScript, 1, true);
+    run(60, {{4, 1}});
+    now += Turns::kTasksMs;
+    run(120, {{4, 1}});
+    Check(!t.Steady(now), "turns: a shop does not count, because it ends when the player goes");
+}
+
 /// Which script asked for which system. A system is on while somebody asks for it.
 struct FakeSystems final : story::Systems::Game {
     std::set<std::pair<uint32_t, uint32_t>> asked;
@@ -276,6 +330,8 @@ int main() {
     Lights();
     Stars();
     Starts();
+    Missions();
+    ScriptTurns();
     WorldSystems();
     ShopPrices();
     EatenThings();

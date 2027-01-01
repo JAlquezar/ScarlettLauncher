@@ -1774,7 +1774,8 @@ void StepGamePhone() {
 /// In the turn of each script, also without a session: what the resources changed in the scripts and in the shops of the game is given back then.
 void StepStory(uintptr_t base, void* scrVmContext) {
     const ULONGLONG now = GetTickCount64();
-    scarlett::story::StoryScripts::Turn(base, scrVmContext, now);
+    const bool up = g_sessionActive.load() && g_gameplayReady.load() && g_entitySync.HasPart(scarlett::live::kPartStory) && !scarlett::abi::IsLoadingScreenActive(base);
+    scarlett::story::StoryScripts::Turn(base, scrVmContext, up, now);
     scarlett::story::StoryScripts::Frame(base, now);
     if (!scarlett::shops::ThePrices().Idle()) scarlett::shops::ThePrices().Step(scarlett::shops::Prices::Table(base), now);
 }
@@ -4840,11 +4841,18 @@ DWORD WINAPI WorkerThread(LPVOID) {
                 LogLine(modDir, "[shops] " + scarlett::shops::Meals::Open(modDir, scarlett::net::Snet2ClientSession::kClientTag, g_gameBase.load(), GetTickCount64()));
                 LogLine(modDir, why.empty() ? "[phone] ready for the icons of the resources" : "[phone] WARNING the phone of the game stays as it is: " + why);
             }
-            static uint32_t s_refused = 0;
-            if (const uint32_t refused = scarlett::story::TheGate().Refused(); refused != s_refused) {
+            if (const std::string scripts = scarlett::story::TheTurns().Told(); !scripts.empty())
+                LogLine(modDir, "[story] scripts with a turn: " + scripts + (scarlett::story::TheGate().MissionsClosed() ? ". No mission begins" : ". Missions may begin"));
+            // The story asks again and again for the same one.
+            static uint32_t s_refused = 0, s_lastRefused = 0;
+            static ULONGLONG s_refusedMs = 0;
+            if (const uint32_t refused = scarlett::story::TheGate().Refused(), last = scarlett::story::TheGate().LastRefused();
+                refused != s_refused && (last != s_lastRefused || GetTickCount64() >= s_refusedMs)) {
                 s_refused = refused;
+                s_lastRefused = last;
+                s_refusedMs = GetTickCount64() + 60000;
                 char line[120];
-                std::snprintf(line, sizeof(line), "[story] the game wanted to begin the script %08X and it was not let (%u so far, %u asked to end)", scarlett::story::TheGate().LastRefused(), refused, scarlett::story::StoryScripts::Ended());
+                std::snprintf(line, sizeof(line), "[story] the game wanted to begin the script %08X and it was not let (%u so far, %u asked to end)", last, refused, scarlett::story::StoryScripts::Ended());
                 LogLine(modDir, line);
             }
             if (scarlett::input::ConsumeBlockedPauseNotify()) {

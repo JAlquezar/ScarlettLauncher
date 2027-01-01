@@ -13,7 +13,9 @@
 #include <array>
 #include <atomic>
 #include <cstdint>
+#include <cstdio>
 #include <map>
+#include <mutex>
 #include <string>
 #include <utility>
 #include <vector>
@@ -25,31 +27,95 @@ inline constexpr uint32_t kShopScript = 0x9866AF61;  // "worldshops": every shop
 /// What serves at each kind of counter. Their names are not known.
 inline constexpr std::array<uint32_t, 6> kCounters{0x2163727E, 0xE236ABC5, 0x3E6DA6FD, 0x2F44071A, 0x0C5EAB74, 0xF7CAB3C1};
 inline constexpr uint32_t kShopSystem = 0x3BCF3E4C;  // "Shops"
+inline constexpr uint32_t kStory = 0x5B5EEFFE;       // "story000": it begins the rest, and if it ends the game loads the story again
+inline constexpr uint32_t kOpening = 0x72E73A29;     // the first mission of a new game, that also puts the player in the world
+inline constexpr uint32_t kPhotoMode = 0xE1B6886F;   // "photomode", from the menu of pause
 
 inline bool IsShop(uint32_t script) { return script == kShopScript || std::find(kCounters.begin(), kCounters.end(), script) != kCounters.end(); }
+
+/// Which scripts have their turn, and how often. This plugin works in those turns and creates people with what some of them have, so the
+/// story is only stopped while there is another script that gives both things.
+class Turns {
+public:
+    static constexpr uint64_t kWindowMs = 1000, kKeepMs = 3000, kTasksMs = 10000;
+
+    /// @param groups of types that it has loaded: with others it is worth looking at again
+    bool Knows(uint32_t id, uint32_t groups) const { const auto it = all_.find(id); return it != all_.end() && (it->second.tasks || it->second.groups == groups); }
+    void Meet(uint32_t id, uint32_t script, uint32_t groups, bool tasks) { Script& s = all_[id]; s.script = script; s.groups = groups; s.tasks = tasks; }
+    void Seen(uint32_t id, uint64_t now) {
+        if (const auto it = all_.find(id); it != all_.end()) { ++it->second.turns; it->second.lastMs = now; }
+        if (sinceMs_ == 0) sinceMs_ = now;
+        if (now < sinceMs_ + kWindowMs) return;
+        int most = 0;
+        for (const auto& [n, s] : all_) most = (std::max)(most, s.turns);
+        std::string said;
+        for (auto i = all_.begin(); i != all_.end();) {
+            Script& s = i->second;
+            const bool stays = s.script != kOpening && !IsShop(s.script);
+            if (stays && s.turns >= 5 && s.turns * 2 >= most) framesMs_ = now;
+            if (stays && s.tasks && s.turns > 0) tasksMs_ = now;
+            char one[48];
+            std::snprintf(one, sizeof(one), "%s%08X%s%s", said.empty() ? "" : ", ", s.script, s.turns * 2 >= most ? "" : " now and then", s.tasks ? " with tasks" : "");
+            said += one;
+            s.turns = 0;
+            if (now > s.lastMs + kTasksMs) i = all_.erase(i); else ++i;
+        }
+        sinceMs_ = now;
+        // One that is at the limit would fill the log.
+        if (said != said_ && now >= toldMs_) { said_ = said; toldMs_ = now + 30000; const std::lock_guard<std::mutex> lock(mu_); told_ = said; }
+    }
+    bool Steady(uint64_t now) const { return framesMs_ != 0 && tasksMs_ != 0 && now < framesMs_ + kKeepMs && now < tasksMs_ + kTasksMs; }
+    /// From any thread: the scripts that are running, when they are others.
+    std::string Told() { const std::lock_guard<std::mutex> lock(mu_); return std::exchange(told_, {}); }
+
+private:
+    struct Script { uint32_t script = 0, groups = 0; bool tasks = false; int turns = 0; uint64_t lastMs = 0; };
+    std::map<uint32_t, Script> all_;
+    uint64_t sinceMs_ = 0, framesMs_ = 0, tasksMs_ = 0, toldMs_ = 0;
+    std::string said_, told_;
+    std::mutex mu_;
+};
+
+inline Turns& TheTurns() { static Turns t; return t; }
 
 /// Which scripts may begin.
 class Gate {
 public:
+    /// What the story begins when the player comes in stays. The first mission of a new game does not need so long.
+    static constexpr uint64_t kSettleMs = 5000, kOpeningMs = 1000;
+
     void CloseShops(bool closed) { shops_.store(closed, std::memory_order_release); }
     bool ShopsClosed() const { return shops_.load(std::memory_order_acquire); }
 
+    /// In the turn of any script. @param up the player is in the world of a server, and the story has to leave them alone
+    /// @param steady without the missions there would still be turns for this plugin
+    void Look(bool up, bool steady, uint64_t now) {
+        if (!up) upMs_ = 0;
+        else if (upMs_ == 0) upMs_ = now;
+        missions_.store(up && steady && now >= upMs_ + kSettleMs, std::memory_order_release);
+        opening_.store(up && steady && now >= upMs_ + kOpeningMs, std::memory_order_release);
+    }
+    bool MissionsClosed() const { return missions_.load(std::memory_order_acquire); }
+
     /// From the game, before it begins one.
     bool May(uint32_t script) {
-        const bool may = !(ShopsClosed() && IsShop(script));
+        const bool may = IsShop(script) ? !ShopsClosed()
+            : script == kOpening ? !opening_.load(std::memory_order_acquire)
+            : script == kStory || script == kPhotoMode || !MissionsClosed();
         if (!may) { last_.store(script, std::memory_order_relaxed); refused_.fetch_add(1, std::memory_order_release); }
         return may;
     }
     /// Whether one that is already running has to end.
-    bool Goes(uint32_t script) const { return ShopsClosed() && IsShop(script); }
-    bool Busy() const { return ShopsClosed(); }
+    bool Goes(uint32_t script) const { return IsShop(script) ? ShopsClosed() : script == kOpening && opening_.load(std::memory_order_acquire); }
+    bool Busy() const { return ShopsClosed() || opening_.load(std::memory_order_acquire); }
 
     uint32_t Refused() const { return refused_.load(std::memory_order_acquire); }
     uint32_t LastRefused() const { return last_.load(std::memory_order_relaxed); }
 
 private:
-    std::atomic<bool> shops_{false};
+    std::atomic<bool> shops_{false}, missions_{false}, opening_{false};
     std::atomic<uint32_t> refused_{0}, last_{0};
+    uint64_t upMs_ = 0;
 };
 
 inline Gate& TheGate() { static Gate g; return g; }
@@ -127,11 +193,24 @@ public:
             ? "the scripts of the game ask before they begin" : "this build is another one: its scripts begin as always";
     }
 
-    /// In the turn of each script.
-    static void Turn(uintptr_t base, void* context, uint64_t now) {
+    /// In the turn of each script. @param up the player is in the world of a server that wants no missions
+    static void Turn(uintptr_t base, void* context, bool up, uint64_t now) {
+        const uint32_t script = ScriptOf(context);
+        if (script == 0) return;
+        if (up) {
+            Turns& turns = TheTurns();
+            void* program = abi::GetScriptProgram(context);
+            const uint32_t groups = program != nullptr ? abi::TypeGroupsOf(program) : 0;
+            if (!turns.Knows(script, groups)) {
+                abi::PedTaskTypeInfo info{};
+                turns.Meet(script, game::GetHashOfThread(base, int32_t(script)), groups, program != nullptr && abi::FindPedTaskTypeId(base, program, info) >= 0);
+            }
+            turns.Seen(script, now);
+        }
+        TheGate().Look(up && start_ != nullptr, TheTurns().Steady(now), now);
         if (TheSystems().Idle()) return;
         Live live(base);
-        if (const uint32_t script = ScriptOf(context); script != 0) TheSystems().Turn(live, script, now);
+        TheSystems().Turn(live, script, now);
     }
 
     /// Once in a frame: the ones that were running when they were closed are asked to end, and they do it by themselves.
