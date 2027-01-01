@@ -5,7 +5,7 @@
 # natives.py checks every line against the executable of build 1.0.2.1, with the same rules as natives.txt, and writes
 # PluginNatives.gen.h with one typed C++ function for each. Angles are radians here, as the game uses them.
 #
-# Letters: those of natives.txt, and  P address of memory of the plugin.  "#n" always n: the C++ function does not have it.
+# Letters: those of natives.txt, and  P address of memory of the plugin, c place of the screen (two numbers in one cell).  "#n" always n: the C++ function does not have it.
 
 [character]
 IsPedHuman                | 0x566D8862467FF9E2 | e                     | b
@@ -236,3 +236,8 @@ GrantInteraction          | 0x1E2183CFA8476A5B | i                     | 0
 InteractionIsDone         | 0xBBCAC00C33D6CC3C | i                     | b
 InteractionIsThere        | 0xBF3072E0CFFAE89E | i                     | b
 RemoveInteraction         | 0x00F6E2618E1D85F7 | i                     | 0
+ListClear                 | 0x868B9264EC2C9BAA |                       | 0
+ListAdd                   | 0x3D12B03B73A11760 | P b b b i             | 0
+ListMove                  | 0x2C6E0E183E98C78F | i                     | 0
+ListOpen                  | 0x99E3B31A96BBCDB7 | v c i                 | 0
+ListClose                 | 0x147BAA06E0592E15 |                       | 0

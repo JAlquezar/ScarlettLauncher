@@ -373,6 +373,12 @@ struct FakeLink : GameLink {
         return desk.Want(Buttons(), text, control, at ? &there : nullptr, now);
     }
     bool PromptPressed(int64_t id) override { return desk.Pressed(id); }
+    std::string listing;           // the list of the game: its rows, and * before the one that is chosen
+    std::vector<std::string> listed;
+    void ShowList(size_t at) { listing.clear(); for (size_t i = 0; i < listed.size(); ++i) listing += (i ? "|" : "") + std::string(i == at ? "*" : "") + listed[i]; }
+    bool OpenList(const std::vector<std::string>& rows, size_t at, const mp::Vec* place) override { if (noButtons) return false; listed = rows; ShowList(at); if (place) listing += "@" + std::to_string(int(place->x)); return true; }
+    void MoveList(size_t at) override { ShowList(at); }
+    void CloseList() override { listed.clear(); listing.clear(); }
     void TakePrompt(int64_t id) override { desk.Drop(Buttons(), id); }
     std::string plate = "EN4  76T";
     int lock = -1;                 // the last thing that was asked of the doors
@@ -4671,6 +4677,53 @@ static void Ground() {
     c.world.OfferCommand("/unask");
     c.Step(2);
     Check(shown.size() == 2 && shown.count(1) == 0, "buttons: one goes when it is told");
+    // The list of the game.
+    uint32_t pressing = 0;
+    const auto usual = c.link.play;
+    c.link.play = [&, usual](const std::string& name, const Cells& cells, uint64_t* ret) {
+        if (name == "IsControlJustPressed") { ret[0] = cells.at[1] == pressing && pressing != 0; return true; }
+        return usual(name, cells, ret);
+    };
+    const auto press = [&](int button) { pressing = scarlett::lists::kButtons[button]; c.Step(1); pressing = 0; c.Step(2); };
+    c.Run("shelf", R"LUA(
+        RegisterCommand('shelf', function(_, a)
+            print('open', ScarlettGameList({ 'Water', '~r~Bread~s~', 'Gum' }, tonumber(a[1]), a[2] and vector3(40.0, 5.0, 6.0) or nil), (pcall(ScarlettGameList, { '' })), (pcall(ScarlettGameList, { 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13 })))
+        end)
+        RegisterCommand('shut', function() print('shut', ScarlettGameList()) end)
+        CreateThread(function() while true do local got = ScarlettGameListAnswer() if got ~= nil then print('took', got) end Wait(0) end end)
+    )LUA");
+    c.world.OfferCommand("/shelf 2");
+    c.Step(3);
+    Check(c.link.listing == "Water|*Bread|Gum" && c.Said("open\ttrue\tfalse\tfalse"), "list: with its rows, and the one that is chosen");
+    press(1);
+    Check(c.link.listing == "Water|Bread|*Gum", "list: down");
+    press(1);
+    press(2);
+    Check(c.link.listing == "*Water|Bread|Gum" && c.Said("took\t1"), "list: after the last comes the first, and the one that is taken is told");
+    press(0);
+    press(2);
+    Check(c.link.listing == "Water|Bread|*Gum" && c.Said("took\t3"), "list: up, and the list stays open until its resource closes it");
+    c.pages.forGame = false;
+    press(2);
+    c.pages.forGame = true;
+    Check(c.Times("took\t") == 2, "list: not while somebody writes");
+    press(3);
+    Check(c.link.listing.empty() && c.Said("took\tfalse"), "list: back closes it");
+    c.world.OfferCommand("/shelf 9 there");
+    c.Step(3);
+    Check(c.link.listing == "Water|Bread|*Gum@40", "list: standing at a place");
+    c.Run("other", "RegisterCommand('other', function() ScarlettGameList({ 'One' }) end) RegisterCommand('othershut', function() ScarlettGameList() end)");
+    c.world.OfferCommand("/other");
+    c.Step(4);
+    Check(c.link.listing == "*One" && c.Times("took\tfalse") == 2, "list: another resource opens its own, and the first hears it");
+    c.world.OfferCommand("/shut");
+    c.Step(3);
+    Check(c.link.listing == "*One", "list: nobody closes the one of another");
+    c.Stop("other");
+    c.Step(3);
+    Check(c.link.listing.empty(), "list: it goes with its resource");
+    c.link.play = usual;
+
     c.world.OfferCommand("/tell");
     c.Step(3);
     Check(c.Said("told\ttrue\tfalse\tfalse") && c.link.gameNotices == std::vector<std::string>{"big|You won|1:23|4"}, "ground: a notice of the game, and not two at once");

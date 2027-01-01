@@ -673,6 +673,8 @@ inline void World::ForgetFiveM(uint32_t instance) {
     if (holder_ == int64_t(instance)) holder_ = -1;
     if (filming_ == int64_t(instance)) filming_ = -1;
     ForgetMarks(instance);
+    if (list_.owner == instance) EndList(false);
+    list_.answers.erase(instance);
     fivem_.erase(instance);
     for (auto it = labels_.begin(); it != labels_.end();) it = it->second.first == instance ? labels_.erase(it) : std::next(it);
     if (help_.owner == instance) help_ = {};
@@ -690,6 +692,7 @@ inline void World::DefineFiveMGame() {
     DefineWeather();
     DefineMap();
     DefinePoints();
+    DefineList();
     DefineCars();
     DefineClips();
     DefinePolice();

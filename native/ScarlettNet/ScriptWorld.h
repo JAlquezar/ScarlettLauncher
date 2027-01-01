@@ -7,6 +7,7 @@
 #include "ClipBlock.h"
 #include "Doors.h"
 #include "GameHud.h"
+#include "GameList.h"
 #include "GroundMarks.h"
 #include "LiveWire.h"
 #include "MapMarks.h"
@@ -137,6 +138,10 @@ struct GameLink {
     virtual int64_t MakePrompt(const std::string& /*words*/, uint32_t /*control*/, const mp::Vec* /*at*/, uint64_t /*now*/) { return 0; }
     virtual bool PromptPressed(int64_t) { return false; }
     virtual void TakePrompt(int64_t) {}
+    /// The list of the game itself. False if it cannot be.
+    virtual bool OpenList(const std::vector<std::string>& /*rows*/, size_t /*at*/, const mp::Vec* /*place*/) { return false; }
+    virtual void MoveList(size_t) {}
+    virtual void CloseList() {}
     /// A notice with the look of the game: band, big, tip, line or card. False if it does not take it.
     virtual bool GameNotice(const std::string&, const std::string&, const std::string&, double) { return false; }
     /// A clip of the game on a body: ScriptWorldClips.h. False if its dictionary is not loaded.
@@ -421,6 +426,8 @@ public:
         labels_.clear();
         feed_.clear();
         help_ = print_ = {};
+        if (list_.owner != 0) game_.CloseList();
+        list_ = {};
         fade_ = {};
         game_.EndGround(0);
         ClearPlaced();
@@ -518,6 +525,8 @@ private:
     static constexpr size_t kMostMarks = 512;  // of each resource
     struct FiveMPart { Pen pen; Writing writing; bool origin = false; mp::Vec at; std::map<int64_t, Mark> marks; std::set<int64_t> points, prompts; uint64_t noticeAt = 0; };
     struct Line { std::string text; std::vector<std::pair<uint32_t, uint32_t>> inks; };
+    /// The game has only one. What it answers: a row, from 1, or a false when there is none any more.
+    struct List { uint32_t owner = 0; size_t rows = 0, at = 0; std::map<uint32_t, std::vector<int64_t>> answers; };
     struct Notice { uint32_t owner = 0; std::string title, text; uint64_t until = 0; int64_t number = 0; };
     struct Fade { double from = 0, to = 0; uint64_t at = 0; uint32_t ms = 0, owner = 0; };
 
@@ -1264,6 +1273,9 @@ private:
     void DefinePoints();
     bool AsObject(Resource& r, int64_t kind, const mp::Vec& at, const mp::Vec& size, uint32_t colour, float alpha);
     void ForgetMarks(uint32_t instance);
+    void DefineList();
+    void StepList();
+    void EndList(bool tell);
     void DefineCars();
     void DefineClips();
     void StepCars();
@@ -1571,6 +1583,7 @@ private:
     std::map<uint32_t, FiveMPart> fivem_;
     std::map<uint32_t, std::pair<uint32_t, std::string>> labels_;  // by the hash of the name: of whom, and the text
     std::set<int> disabledControls_;
+    List list_;
     Notice help_, print_;
     std::deque<Notice> feed_;
     int64_t lastNotice_ = 0;

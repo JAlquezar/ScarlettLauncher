@@ -315,6 +315,64 @@ inline void World::DefinePoints() {
     });
 }
 
+/// @param tell whoever had it hears that it has it no more
+inline void World::EndList(bool tell) {
+    if (list_.owner == 0) return;
+    if (tell) list_.answers[list_.owner].push_back(0);
+    list_.owner = 0;
+    game_.CloseList();
+}
+
+inline void World::DefineList() {
+    // ScarlettGameList({'Water', 'Bread'}, 1, vector3(x, y, z)): without rows it is closed. False if it cannot be, and then the resource shows its own.
+    Define("ScarlettGameList", [this](Resource& r, mp::Reader& a, mp::Writer& out) {
+        std::vector<std::string> asked;
+        if (!Absent(a)) for (size_t left = a.Array(); left-- > 0;) { std::string row = a.Text(); if (asked.size() <= lists::kMostRows) asked.push_back(std::move(row)); }
+        const auto g = detail::Flatten(a);
+        out.Array(1);
+        if (asked.empty()) {
+            if (list_.owner == r.instance) EndList(false);
+            out.Bool(true);
+            return;
+        }
+        const std::vector<std::string> rows = lists::Rows(asked);
+        if (rows.empty()) throw mp::Error("ScarlettGameList: from 1 to 12 rows, each one with its words");
+        const size_t at = size_t((std::min)((std::max)(detail::NumberAt(g, 0, 1), 1.0), double(rows.size()))) - 1;
+        mp::Vec place;
+        const bool stands = detail::PlaceAt(g, 1, place) != 0;
+        if (list_.owner != r.instance) EndList(true);
+        list_.answers.erase(r.instance);
+        const bool open = game_.OpenList(rows, at, stands ? &place : nullptr);
+        list_.owner = open ? r.instance : 0;
+        list_.rows = rows.size();
+        list_.at = at;
+        out.Bool(open);
+    });
+    // The row that the player took, from 1. False when the list is gone: the player went back, or another resource opened its own. Nil if nothing happened.
+    Define("ScarlettGameListAnswer", [this](Resource& r, mp::Reader&, mp::Writer& out) {
+        const auto it = list_.answers.find(r.instance);
+        out.Array(1);
+        if (it == list_.answers.end() || it->second.empty()) { out.Nil(); return; }
+        const int64_t what = it->second.front();
+        it->second.erase(it->second.begin());
+        if (what == 0) out.Bool(false); else out.Int(what);
+    });
+}
+
+/// The game draws the list and says its buttons, and whoever opened it moves it.
+inline void World::StepList() {
+    if (list_.owner == 0 || (pages_ && !pages_->KeysForGame())) return;
+    const auto down = [this](uint32_t button) {
+        const Bytes got = Ask(server_side_, "IsControlJustPressed", mp::Writer().Array(2).Int(0).Int(int32_t(button)).Take());
+        mp::Reader is(got);
+        return is.Array() != 0 && is.Truth();
+    };
+    if (down(lists::kButtons[0])) game_.MoveList(list_.at = (list_.at + list_.rows - 1) % list_.rows);
+    else if (down(lists::kButtons[1])) game_.MoveList(list_.at = (list_.at + 1) % list_.rows);
+    else if (down(lists::kButtons[2])) { auto& mine = list_.answers[list_.owner]; if (mine.size() < 16) mine.push_back(int64_t(list_.at) + 1); }
+    else if (down(lists::kButtons[3])) EndList(true);
+}
+
 /// The ones that stop pulsing by themselves, and the way to somebody that moves. When the player arrives, the game takes the way away.
 inline void World::StepMap() {
     for (auto& r : fivem_) for (auto& m : r.second.marks)

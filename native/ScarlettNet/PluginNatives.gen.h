@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Written by tools/natives/natives.py. Do not edit: change plugin.txt and run it again.
-// Table 7a716123558c63ea6f6963e064e93579cc21795aa5c9b06b01139725ec776924
+// Table 8950667fd1bebca4fef408130509d2893fc701066b8b1c131a919525e60959a0
 #pragma once
 
 namespace scarlett::game {
@@ -203,9 +203,14 @@ enum class Fn : uint16_t {
     InteractionIsDone,
     InteractionIsThere,
     RemoveInteraction,
+    ListClear,
+    ListAdd,
+    ListMove,
+    ListOpen,
+    ListClose,
 };
 
-/// 197 functions. Build 1.0.2.1.
+/// 202 functions. Build 1.0.2.1.
 inline constexpr Row kRows[] = {
     {"IsPedHuman", 0x566D8862467FF9E2ull, 0x04BD0A10u, 80},  // e -> b
     {"IsPedJumping", 0xFF5F4068312543A6ull, 0x04BD0EA0u, 105},  // e -> b
@@ -404,6 +409,11 @@ inline constexpr Row kRows[] = {
     {"InteractionIsDone", 0xBBCAC00C33D6CC3Cull, 0x044FF740u, 69},  // i -> b
     {"InteractionIsThere", 0xBF3072E0CFFAE89Eull, 0x04503000u, 69},  // i -> b
     {"RemoveInteraction", 0x00F6E2618E1D85F7ull, 0x0450A950u, 59},  // i -> 0
+    {"ListClear", 0x868B9264EC2C9BAAull, 0x044BD260u, 49},  //  -> 0
+    {"ListAdd", 0x3D12B03B73A11760ull, 0x044BFD00u, 198},  // P b b b i -> 0
+    {"ListMove", 0x2C6E0E183E98C78Full, 0x044C2FB0u, 59},  // i -> 0
+    {"ListOpen", 0x99E3B31A96BBCDB7ull, 0x044C1310u, 93},  // v c i -> 0
+    {"ListClose", 0x147BAA06E0592E15ull, 0x044BD8F0u, 49},  //  -> 0
 };
 
 inline bool IsPedHuman(uintptr_t base, abi::NativeHandle p1) { Args a; a.E(p1); return Ask(base, Fn::IsPedHuman, a).B(); }
@@ -603,5 +613,10 @@ inline void GrantInteraction(uintptr_t base, int32_t p1) { Args a; a.I(p1); Ask(
 inline bool InteractionIsDone(uintptr_t base, int32_t p1) { Args a; a.I(p1); return Ask(base, Fn::InteractionIsDone, a).B(); }
 inline bool InteractionIsThere(uintptr_t base, int32_t p1) { Args a; a.I(p1); return Ask(base, Fn::InteractionIsThere, a).B(); }
 inline void RemoveInteraction(uintptr_t base, int32_t p1) { Args a; a.I(p1); Ask(base, Fn::RemoveInteraction, a); }
+inline void ListClear(uintptr_t base) { Args a;  Ask(base, Fn::ListClear, a); }
+inline void ListAdd(uintptr_t base, const void* p1, bool p2, bool p3, bool p4, int32_t p5) { Args a; a.P(p1); a.B(p2); a.B(p3); a.B(p4); a.I(p5); Ask(base, Fn::ListAdd, a); }
+inline void ListMove(uintptr_t base, int32_t p1) { Args a; a.I(p1); Ask(base, Fn::ListMove, a); }
+inline void ListOpen(uintptr_t base, const abi::Vec3& p1, uint64_t p2, int32_t p3) { Args a; a.V(p1); a.M(p2); a.I(p3); Ask(base, Fn::ListOpen, a); }
+inline void ListClose(uintptr_t base) { Args a;  Ask(base, Fn::ListClose, a); }
 
 }  // namespace scarlett::game

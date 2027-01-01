@@ -24,7 +24,7 @@ PLUGIN_HEADER = os.path.join(NATIVE, "PluginNatives.gen.h")
 BUILD = "1.0.2.1"
 STAMP = 1794606036  # PE timestamp of that build
 
-KINDS = "evrdskufibhwmpqEJFVOHIP_xz"
+KINDS = "evrdskufibhwmpqcEJFVOHIP_xz"
 RESULTS = "0evrdgsufibhmn"
 Row = collections.namedtuple("Row", "group name hash args result line sure", defaults=(True,))
 
@@ -201,7 +201,7 @@ class Game:
 
 
 INT = {("int", 1), ("int", 4), ("cmp", 4), ("cmp", 1)}
-FITS = {"f": {("float", 4)}, "d": {("float", 4)}, "s": {("float", 4)}, "k": {("float", 4)}, "u": {("float", 4)}, "i": INT, "b": INT, "w": INT, "h": {("int", 4)}, "m": {("int", 8)}, "p": INT}
+FITS = {"f": {("float", 4)}, "d": {("float", 4)}, "s": {("float", 4)}, "k": {("float", 4)}, "u": {("float", 4)}, "i": INT, "b": INT, "w": INT, "h": {("int", 4)}, "m": {("int", 8)}, "p": INT, "c": {("vmovsd", 8)}}
 FITS.update({k: {("int", 8)} for k in "EJFVOHIP"})
 GIVES = {"e": {"pair"}, "v": {"pair"}, "r": {"pair"}, "f": {"float"}, "d": {"float"}, "s": {"float"}, "u": {"float"}, "g": {"float"}, "n": {"float"},
          "i": {"int32"}, "b": {"int32"}, "h": {"int32"}, "m": {"int64"}, "0": set()}
@@ -266,7 +266,8 @@ def write_header(rows, places, first):
 
 
 CPP = {"e": ("abi::NativeHandle", "E"), "v": ("const abi::Vec3&", "V"), "r": ("const abi::Vec3&", "V"), "f": ("float", "F"), "d": ("float", "F"), "i": ("int32_t", "I"),
-       "b": ("bool", "B"), "h": ("uint32_t", "H"), "m": ("uint64_t", "M"), "P": ("const void*", "P")}
+       "b": ("bool", "B"), "h": ("uint32_t", "H"), "m": ("uint64_t", "M"), "P": ("const void*", "P"),
+       "c": ("uint64_t", "M")}
 CPP_RESULT = {"0": ("void", ""), "e": ("abi::NativeHandle", ".E()"), "v": ("abi::Vec3", ".V()"), "f": ("float", ".F()"), "d": ("float", ".F()"),
               "i": ("int32_t", ".I()"), "b": ("bool", ".B()"), "h": ("uint32_t", ".H()"), "m": ("uint64_t", ".M()")}
 

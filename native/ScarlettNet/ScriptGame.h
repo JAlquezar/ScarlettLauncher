@@ -8,6 +8,7 @@
 #include "CityParts.h"
 #include "EntitySync.h"
 #include "GameNotice.h"
+#include "GameList.h"
 #include "GamePrompt.h"
 #include "GameScreen.h"
 #include "BuildingDoors.h"
@@ -206,6 +207,11 @@ public:
         const abi::Vec3 there = at ? abi::Vec3{float(at->x), float(at->y), float(at->z)} : abi::Vec3{};
         return base_ == 0 ? 0 : prompts_.Want(hands_, words, control, at ? &there : nullptr, now);
     }
+    bool OpenList(const std::vector<std::string>& rows, size_t at, const mp::Vec* place) override {
+        return base_ != 0 && lists::Open(base_, rows, at, place ? abi::Vec3{float(place->x), float(place->y), float(place->z)} : abi::Vec3{});
+    }
+    void MoveList(size_t at) override { if (base_ != 0) game::ListMove(base_, int32_t(at)); }
+    void CloseList() override { if (base_ != 0) lists::Close(base_); }
     bool PromptPressed(int64_t id) override { return prompts_.Pressed(id); }
     void TakePrompt(int64_t id) override { prompts_.Drop(hands_, id); }
     int64_t MakePoint(const mp::Vec& at, bool last) override { return game::MakeMarker(base_, ground::Object::Point(float(at.x), float(at.y), float(at.z), last)); }
