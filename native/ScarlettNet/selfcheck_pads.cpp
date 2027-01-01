@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Development tool: the gamepads of PlayStation and Switch, with reports written here from the public description of each format,
-// and what the game stops hearing of them while something of ours is open. Build and run: selfcheck.ps1
+// and what the game stops hearing of them while something of ours is open. It opens no real gamepad. Build and run: selfcheck.ps1
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
@@ -82,8 +82,8 @@ static void Nintendo() {
     Check(Near(one.s.leftX, 1) && Near(one.s.leftY, 0) && Near(one.s.rightX, 0) && Near(one.s.rightY, -1), "its sticks, of twelve bits");
     Reach reach;
     State s;
-    const auto far = sticks(Report(64, {{0, 0x30}}), 2048 + 1600, 2048, 2048, 2048), less = sticks(Report(64, {{0, 0x30}}), 2048 + 800, 2048, 2048, 2048);
-    Check(ReadReport(Kind::SwitchPro, true, far.data(), far.size(), reach, s) && Near(s.leftX, 1) && ReadReport(Kind::SwitchPro, true, less.data(), less.size(), reach, s) && Near(s.leftX, 0.5f), "one that goes further teaches how far it goes");
+    const auto whole = sticks(Report(64, {{0, 0x30}}), 2048 + 1600, 2048, 2048, 2048), half = sticks(Report(64, {{0, 0x30}}), 2048 + 800, 2048, 2048, 2048);
+    Check(ReadReport(Kind::SwitchPro, true, whole.data(), whole.size(), reach, s) && Near(s.leftX, 1) && ReadReport(Kind::SwitchPro, true, half.data(), half.size(), reach, s) && Near(s.leftX, 0.5f), "one that goes further teaches how far it goes");
     Read simple(Kind::SwitchPro, false, Report(12, {{0, 0x3F}, {1, 0x42}, {2, 0x01}, {3, 0x04}, {4, 0xFF}, {5, 0xFF}, {7, 0x80}, {9, 0x80}, {11, 0x80}}));
     Check(simple.ok && simple.s.buttons == (kB | kView | kDown) && Near(simple.s.leftTrigger, 1) && Near(simple.s.leftX, 1) && Near(simple.s.leftY, 0) && Near(simple.s.rightX, 0), "and the simple report, by Bluetooth");
 }
@@ -231,8 +231,10 @@ static void Order() {
     Check(!PadOrder("/padlock", on, changed, said) && !PadOrder("hello /pad", on, changed, said), "another line is not for it");
 }
 
-/// With what there is in this computer: it has to begin and end in order, with a gamepad or without one.
+/// With what there is in this computer: it has to begin and end in order, with a gamepad or without one. Only when it is asked for
+/// with SCARLETT_REAL_PADS=1, because somebody may be playing with them.
 static void Alive() {
+    if (GetEnvironmentVariableW(L"SCARLETT_REAL_PADS", nullptr, 0) == 0) { std::printf("     the gamepads of this computer were not opened: SCARLETT_REAL_PADS=1 does it\n"); return; }
     PadHid& hid = PadHid::The();
     Check(!hid.On(), "nobody is reading until it is asked for");
     hid.Start();
