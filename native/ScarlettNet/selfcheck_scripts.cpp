@@ -2043,7 +2043,7 @@ static void Applications() {
     Check(run("scarlett-phone", phone) && run("scarlett-bank", kit(L"scarlett-bank")) && run("scarlett-contacts", kit(L"scarlett-contacts")) && run("scarlett-groups", kit(L"scarlett-groups")), "applications: the phone and three of them start");
     c.Step(3);
     Check(c.link.PhoneNames() == "Messages Contacts Bank Group Rules ", "applications: each one has its icon in the phone of the game, in their order: " + c.link.PhoneNames());
-    Check(run("scarlett-races", kit(L"scarlett-races")) && (c.Step(3), c.link.PhoneNames() == "Messages Contacts Bank Group Races Rules "), "applications: the races bring theirs, and the one of config.lua goes: " + c.link.PhoneNames());
+    Check(run("scarlett-races", files(L"scarlett-races", {L"config.lua", L"texts.lua", L"ways.lua", L"kit.lua", L"client.lua", L"hosts_client.lua"})) && (c.Step(3), c.link.PhoneNames() == "Messages Contacts Bank Group Races Rules "), "applications: the races bring theirs, and the one of config.lua goes: " + c.link.PhoneNames());
 
     // The ones of the game that do the same as ours, and the ones that spend the money of the story.
     using Ids = std::set<uint32_t>;
@@ -2207,13 +2207,13 @@ static void Applications() {
     Check(std::none_of(c.link.log.begin(), c.link.log.end(), [](const std::string& l) { return l[0] == '2'; }), "applications: no errors");
 }
 
-/// A race in the game of one of the racers: the place of the start, the ghosts, and back to the last point.
+/// A race in the game of one of the racers: the place of the start, the ghosts, and back to the last point. By road, in the air and to the mark of the map.
 static void Races() {
     wchar_t folder[MAX_PATH]{};
     if (!GetEnvironmentVariableW(L"SCARLETT_BAZAAR", folder, MAX_PATH)) { std::printf("--   races: ScarlettServer is not beside this repository, not checked\n"); return; }
     const auto code = [&](const char* settings) {
         std::vector<std::string> all;
-        for (const wchar_t* n : {L"config.lua", L"texts.lua", L"kit.lua", L"client.lua"}) all.push_back(FileText((std::wstring(folder) + L"\\scarlett-races\\" + n).c_str()));
+        for (const wchar_t* n : {L"config.lua", L"texts.lua", L"ways.lua", L"kit.lua", L"client.lua", L"hosts_client.lua"}) all.push_back(FileText((std::wstring(folder) + L"\\scarlett-races\\" + n).c_str()));
         all.insert(all.begin() + 1, settings);
         return all;
     };
@@ -2222,6 +2222,8 @@ static void Races() {
     c.Player(4, "rival", "Ana");
     const NativeHandle theirs{9, 1};
     float mine[3]{}, other[3]{2, 0, 0};
+    std::string kind = "Car";
+    bool way = false;
     std::vector<std::string> did;
     c.link.play = [&](const std::string& n, const Cells& in, uint64_t* ret) {
         const auto f = [&](int i) { float v; const uint32_t bits = uint32_t(in.at[i]); std::memcpy(&v, &bits, 4); return std::to_string(int(std::lround(v * 100))); };
@@ -2233,6 +2235,13 @@ static void Races() {
         else if (n == "FreezeEntityPosition") did.push_back(std::string(in.at[in.count - 1] & 1 ? "held " : "free ") + std::to_string(in.at[0]));
         else if (n == "SetEntityHeading") did.push_back("looks " + f(in.count - 1));
         else if (n == "SetVehicleFixed") did.push_back("fixed");
+        else if (n == "SetVehicleOnGroundProperly") did.push_back("on the ground");
+        else if (n == "SetVehicleForwardSpeed") did.push_back("flies");
+        else if (n == "IsEntityAVehicle" || n == "IsEntityInAir" || n == "IsModelInCdimage" || n == "GetScreenCoordFromWorldCoord") ret[0] = 1;
+        else if (n == "GetEntityModel") ret[0] = 0x1234567890ull;
+        else if (n.rfind("IsThisModelA", 0) == 0) ret[0] = n == "IsThisModelA" + kind;
+        else if (n == "IsWaypointActive") ret[0] = way;
+        else if (n == "GetWaypointCoords") { const float to[3]{700, -300, 0}; std::memcpy(ret, to, 12); }
         else return n.rfind("Set", 0) == 0 || n.rfind("Get", 0) == 0;
         return true;
     };
@@ -2271,7 +2280,7 @@ static void Races() {
     c.Event("scarlett-races:back", mp::Writer().Array(2).Array(4).Int(100).Int(0).Int(0).Int(90).Int(77).Take());
     c.Step(3);
     said = joined();
-    Check(said.find("fixed") != std::string::npos && said.find("looks 157") != std::string::npos, "races: back to the last point, with the car as new: " + said);
+    Check(said.find("fixed") != std::string::npos && said.find("looks 157") != std::string::npos && said.find("on the ground") != std::string::npos && said.find("flies") == std::string::npos, "races: back to the last point, with the car as new: " + said);
     c.Event("scarlett-races:back", mp::Writer().Array(2).Array(4).Int(100).Int(0).Int(0).Int(90).Int(5).Take());
     c.Step(3);
     Check(joined().find("fixed") == std::string::npos && c.Said("Your vehicle is gone"), "races: and if the car is not there any more, it says it");
@@ -2307,6 +2316,74 @@ static void Races() {
     grid(true);
     tell("go");
     Check(!passes(), "races: nobody is one");
+    stop();
+    const auto event = [&](const char* name) { return c.Sent(MessageKind::ClientEvent, name); };
+    Check(event("scarlett-races:riding") == nullptr, "races: by road nothing has to be said");
+
+    // In the air nobody is stopped, the start is passed flying, and a point has its height.
+    kind = "Plane";
+    Check(start("Config.phone = false") && c.Until([&] { return event("scarlett-races:riding") != nullptr; }), "races: the server is told that it is a plane");
+    mp::Writer sky;
+    sky.Array(4).Array(2).Array(3).Int(0).Int(0).Int(300).Array(3).Int(300).Int(0).Int(300).Int(1).Int(2).Map(2).Text("kind").Text("air").Text("gate").Bool(true);
+    c.Event("scarlett-races:track", sky.Take());
+    c.Step(20);
+    const auto dots = [&] { return std::count_if(c.link.shapes.begin(), c.link.shapes.end(), [](const Shape& s) { return s.kind == Shape::Box && s.part; }); };
+    Check(c.link.points.size() == 1 && c.link.points[0].first.z == 300 && dots() == 28, "races: the start is in the air, with a ring around it: " + std::to_string(dots()));
+    joined();
+    grid(false);
+    Check(joined().find("held") == std::string::npos, "races: nobody is stopped in the air");
+    c.sent.clear();
+    mine[2] = 240;
+    tell("go");
+    c.Step(4);
+    const bool under = event("scarlett-races:passed") == nullptr;
+    mine[2] = 340;
+    c.Step(4);
+    Check(under && event("scarlett-races:passed") != nullptr, "races: under it is not through it");
+    c.Event("scarlett-races:state", mp::Writer().Array(3).Int(1).Int(1).Int(2).Take());
+    c.Step(3);
+    Check(c.link.points.size() == 1 && c.link.points[0].first.x == 300 && c.link.points[0].second, "races: after the start comes the next point, that here is the end");
+    joined();
+    c.Event("scarlett-races:back", mp::Writer().Array(2).Array(4).Int(0).Int(0).Int(300).Int(270).Int(77).Take());
+    c.Step(3);
+    said = joined();
+    Check(said.find("flies") != std::string::npos && said.find("on the ground") == std::string::npos, "races: back in the air it is already flying: " + said);
+    c.Event("scarlett-races:end", mp::Writer().Array(0).Take());
+    c.Step(2);
+    Check(c.link.points.empty(), "races: and at the end nothing is left in the sky");
+
+    // To the mark of the map.
+    c.Event("scarlett-races:where", mp::Writer().Array(0).Take());
+    c.Step(2);
+    const Message* there = event("scarlett-races:there");
+    const bool none = there != nullptr && there->data == mp::Writer().Array(0).Take();
+    way = true;
+    c.Event("scarlett-races:where", mp::Writer().Array(0).Take());
+    c.Step(2);
+    there = event("scarlett-races:there");
+    Check(none && there != nullptr && there->data.size() > 10, "races: the server is told where my mark is, or that there is none");
+    kind = "Car";
+    mine[2] = 0;
+    mp::Writer dash;
+    dash.Array(4).Array(1).Array(3).Int(40).Int(0).Int(0).Int(1).Int(1).Map(2).Text("kind").Text("road").Text("sprint").Bool(true);
+    c.Event("scarlett-races:track", dash.Take());
+    grid(false);
+    Check(joined().find("held 3") != std::string::npos, "races: in a sprint they wait where they are");
+    c.sent.clear();
+    tell("go");
+    c.Step(60);
+    Check(event("scarlett-races:passed") == nullptr && !c.Said("without the picture"), "races: who arrives is only for the server to say");
+    c.Event("scarlett-races:end", mp::Writer().Array(0).Take());
+
+    // Who stands at the start of a track.
+    c.sent.clear();
+    c.Event("scarlett-races:hosts", mp::Writer().Array(1).Array(1).Map(4).Text("name").Text("port").Text("x").Int(50).Text("y").Int(0).Text("z").Int(0).Take());
+    const auto key = [&] { c.Step(70); c.pages.down.insert('E'); c.Step(4); c.pages.down.erase('E'); c.Step(4); };
+    key();
+    const bool quiet = event("scarlett-races:talk") == nullptr;
+    mine[0] = 46;
+    key();
+    Check(quiet && event("scarlett-races:talk") != nullptr, "races: near who stands there, the key speaks to them");
     stop();
     Check(std::none_of(c.link.log.begin(), c.link.log.end(), [](const std::string& l) { return l[0] == '2'; }), "races: no errors");
 }
