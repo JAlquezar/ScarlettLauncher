@@ -115,6 +115,7 @@ struct PendingCombatAction {
     uint32_t weaponHash = 0;
     std::string attackerId;
     std::string peerName;
+    int32_t bone = -1;
 };
 
 enum class CmdKind {
@@ -1557,10 +1558,16 @@ void StepFullSync(uintptr_t base, ULONGLONG now) {
     f.immortal = g_godMode.load();
     const int32_t hour = g_currentWorldHour.load();
     f.night = hour >= 20 || hour < 6;
+    f.postures = g_snet2.Agreed(scarlett::net::kCapPosture);
+    f.talking = g_remotePeers.Speaking();
+    f.talks = g_voiceEngine.TalkingNow(now);
     const LiveSync::Result r = g_live.Step(f, g_live.On() ? g_remotePeers.LivePeers(base, now) : std::vector<scarlett::live::PeerView>{});
     g_remotePeers.SetFullSync(g_live.On());
     g_remotePeers.SetCatchUp(g_live.CatchesUp());
     g_remotePeers.SetHolds(r.holds);
+    g_remotePeers.SetPosed(r.posed);
+    g_remotePeers.SetBoards(r.boards);
+    if (!r.again.empty()) g_remotePeers.MakeAgain(r.again);
     for (const scarlett::abi::Vec3& at : r.blasts) g_remotePeers.SetBlast(at, now);
     for (const LiveSync::Wound& w : r.wounds) g_nametagOverlay.ShowDamageFlash(w.amount, "NPC");
     std::vector<std::string> logs = g_live.TakeLogs();
@@ -2188,7 +2195,7 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
             int32_t prevHp = scarlett::abi::GetEntityHealth(base, ped);
             int32_t prevArm = scarlett::abi::GetPedArmour(base, ped);
             scarlett::abi::NativeHandle attPed = g_remotePeers.FindPeerPedById(ca.attackerId);
-            scarlett::abi::ApplyDamageToPed(base, ped, safeDmg, attPed, ca.weaponHash);
+            scarlett::abi::ApplyDamageToPed(base, ped, safeDmg, attPed, ca.weaponHash, ca.bone);
             int32_t afterHp = scarlett::abi::GetEntityHealth(base, ped);
             int32_t afterArm = scarlett::abi::GetPedArmour(base, ped);
             if (!g_godMode.load() && prevHp > 0 && afterHp == prevHp && afterArm == prevArm) {
@@ -3191,8 +3198,8 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
             for (const auto& h : outgoingHits) {
                 char hitPkt[192];
                 std::snprintf(
-                    hitPkt, sizeof(hitPkt), "HIT:%s|%s|0x%08x|%d",
-                    selfIdCopy.c_str(), h.victimId.c_str(), h.weaponHash, h.damage);
+                    hitPkt, sizeof(hitPkt), "HIT:%s|%s|0x%08x|%d|%d",
+                    selfIdCopy.c_str(), h.victimId.c_str(), h.weaponHash, h.damage, h.bone);
                 g_outgoingRawUdp.push_back(hitPkt);
                 totalHitDmg += h.damage;
             }
@@ -3410,7 +3417,8 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
         localAimY,
         localAimZ,
         localHasAimTarget,
-        now};
+        now,
+        static_cast<uint32_t>(static_cast<uint64_t>(scarlett::body::FineMs())) | 1u};  // zero means that it is not said
 }
 
 void ApplyWorldJson(const std::string& json) {
@@ -3498,11 +3506,13 @@ void ProcessTextDatagram(
                 std::string victim = body.substr(p1 + 1, p2 - p1 - 1);
                 uint32_t wpnHash = static_cast<uint32_t>(std::strtoul(body.substr(p2 + 1, p3 - p2 - 1).c_str(), nullptr, 0));
                 int32_t dmg = static_cast<int32_t>(std::strtol(body.substr(p3 + 1).c_str(), nullptr, 10));
+                const size_t p4 = body.find('|', p3 + 1);  // an older server does not say where
+                const long where = p4 == std::string::npos ? -1 : std::strtol(body.c_str() + p4 + 1, nullptr, 10);
                 if (victim == selfId && dmg > 0 && dmg <= 200) {
                     std::string attackerDisplay = g_remotePeers.GetPeerDisplayName(attacker);
                     if (attackerDisplay.empty()) attackerDisplay = attacker;
                     std::lock_guard<std::mutex> lock(g_stateMutex);
-                    g_pendingCombatActions.push_back(PendingCombatAction{false, dmg, wpnHash, attacker, attackerDisplay});
+                    g_pendingCombatActions.push_back(PendingCombatAction{false, dmg, wpnHash, attacker, attackerDisplay, where > 0 && where <= 0xFFFF ? static_cast<int32_t>(where) : -1});
                 }
             }
         } else if (pkt.rfind("SHOT:", 0) == 0) {
@@ -3704,6 +3714,7 @@ void DrainUdpInbox(SOCKET sock, const std::wstring& modDir, const std::string& r
     }
 
     static std::map<std::string, uint32_t> s_lastMvSeq;
+    static std::map<std::string, scarlett::net::SenderClock> s_senderClocks;
     static std::map<std::string, ULONGLONG> s_lastMvRecvMs;
     char buf[2048];
     for (int i = 0; i < 128; ++i) {
@@ -3724,6 +3735,7 @@ void DrainUdpInbox(SOCKET sock, const std::wstring& modDir, const std::string& r
             }
             if (res.handshakeCompletedNow) {
                 s_lastMvSeq.clear();
+                s_senderClocks.clear();
                 s_lastMvRecvMs.clear();
                 g_pendingSendAppearance.store(true);
                 g_prevStudioBucketActive = false;  // a new session starts in the server's bucket
@@ -3751,7 +3763,11 @@ void DrainUdpInbox(SOCKET sock, const std::wstring& modDir, const std::string& r
                 }
                 prevSeq = mv.sequence;
                 s_lastMvRecvMs[mv.playerId] = nowMv;
-                g_remotePeers.OnSyncPacket(MovementNodeToPeerSample(mv));
+                // One that waited on the way is as old as it really is.
+                auto sample = MovementNodeToPeerSample(mv);
+                const double late = s_senderClocks[mv.playerId].Late(mv.stampMs, scarlett::body::FineMs());
+                sample.nowMs -= (std::min)(static_cast<ULONGLONG>(late), static_cast<ULONGLONG>(200));
+                g_remotePeers.OnSyncPacket(sample);
             }
             for (const auto& vd : res.vehDamages) {
                 g_remotePeers.OnVehicleDamagePacket("snet2", vd.vehNetId, vd.engHp, vd.bodyHp, vd.tyreMask, vd.doorMask, vd.winMask, vd.deformZones, "snet2");
@@ -4323,6 +4339,7 @@ DWORD WINAPI UdpSyncThread(LPVOID) {
                     mv.aimX = snap.aimX;
                     mv.aimY = snap.aimY;
                     mv.aimZ = snap.aimZ;
+                    mv.stampMs = snap.stampMs;
                     auto encMv = g_snet2.SealMovementPacket(mv);
                     SendRawUdpBytes(udpSock, cfg.relayAddress, encMv.data(), encMv.size());
                 }
@@ -4720,6 +4737,7 @@ DWORD WINAPI WorkerThread(LPVOID) {
                 s_phoneTried = true;
                 const std::string why = scarlett::phone::PhoneApps::Install(g_gameBase.load());
                 scarlett::phone::PhoneGlass::Open(modDir, scarlett::net::Snet2ClientSession::kClientTag);
+                g_live.OpenBodies(modDir, scarlett::net::Snet2ClientSession::kClientTag);
                 LogLine(modDir, why.empty() ? "[phone] ready for the icons of the resources" : "[phone] WARNING the phone of the game stays as it is: " + why);
             }
             if (scarlett::input::ConsumeBlockedPauseNotify()) {
@@ -5172,6 +5190,7 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD reason, LPVOID) {
         scarlett::crash::Close();
         g_pages.OnExit();
         scarlett::phone::PhoneGlass::OnExit();
+        g_live.OnExit();
         if (g_worker != nullptr) {
             WaitForSingleObject(g_worker, 1500);
             CloseHandle(g_worker);

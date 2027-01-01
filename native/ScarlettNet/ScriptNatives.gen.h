@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Written by tools/natives/natives.py. Do not edit: change natives.txt and run it again.
-// Table ae620cbcec8158507394ff4ae2e9b76d8a073f6d11b246366ab441b07bdf0768
+// Table 958574ba46ee78154b2ec969ccc28a22a67af9501c8f4a584128370a2b99d742
 #pragma once
 
 namespace scarlett::script {
@@ -138,7 +138,7 @@ inline constexpr Native kNatives[] = {
     {"GetPedSourceOfDeath", 0x147B8D736C3749B2ull, 0x04BCD860u, 92, "e", 'e'},
     {"GetPedTimeOfDeath", 0xCEE51675E1677E84ull, 0x04BCD9C0u, 79, "e", 'i'},
     {"GetPedLastDamageBone", 0x42615B6328A69F09ull, 0x04BDCFE0u, 84, "e I", 'b'},
-    {"ApplyDamageToPed", 0x29C0E72B968EA831ull, 0x04BD88B0u, 160, "e i i#1 e#0 b#0 h#0", '0'},
+    {"ApplyDamageToPed", 0x29C0E72B968EA831ull, 0x04BD88B0u, 160, "e i i#-1 e#0 b#0 h#0", '0'},
     {"ResurrectPed", 0x74639FCA8E43717Cull, 0x04BD5550u, 70, "e", '0'},
     {"GetPedMaxHealth", 0x17CDB10CB8FF5BE9ull, 0x04BCD2C0u, 104, "e", 'i'},
     {"SetPedMaxHealth", 0xB0CBE62C0A09C873ull, 0x04BD9830u, 100, "e i", '0'},

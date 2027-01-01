@@ -89,6 +89,78 @@ static bool Goodbye() {
     return uint8_t(Tag::Goodbye) == 5 && read.size() == 1 && read[0].tag == 5 && read[0].payload.empty();
 }
 
+/// The same players as in NetSavingTests.cs of the server.
+static MovementNode Walker() {
+    MovementNode n;
+    n.playerId = "0123456789abcdef0123456789abcdef"; n.sequence = 70000; n.x = -1234.566; n.y = 4321.1; n.z = 33.25; n.headingRad = 3.0;
+    n.velX = 1.5; n.velY = -2.25; n.velZ = 0.5; n.pedModel = 0x1122334455667788ull; n.weaponHash = 50; n.health = 150; n.armour = 25; n.combatFlags = 6;
+    n.displayName = "Someone"; n.wantedLevel = 2; n.hasRot3 = true; n.rotYaw = 170; n.hasAimTarget = true; n.aimX = -1200; n.aimY = 4300.5f; n.aimZ = 34; n.stampMs = 123456;
+    return n;
+}
+static MovementNode Driver() {
+    MovementNode n = Walker();
+    n.sequence = 70001; n.seat = 0; n.vehNetId = 0xE0000003u; n.vehModel = 0x8877665544332211ull; n.vehSteer = -0.5f; n.vehFwdSpeed = 31.25f; n.vehFlags = 9;
+    n.rotPitch = 1.5f; n.rotRoll = -2.25f; n.hasAimTarget = false; n.health = 200; n.armour = 0; n.combatFlags = 0; n.weaponHash = 0; n.wantedLevel = 0;
+    return n;
+}
+
+static bool ShortMovements() {
+    bool ok = true;
+    const auto check = [&](bool good, const char* what) {
+        if (!good) std::printf("FAIL short movement: %s\n", what);
+        ok = ok && good;
+    };
+    static const char* const kShared[] = {
+#include "motion_vectors.inc"
+    };
+    const auto hex = [](const std::vector<uint8_t>& b) { return scarlett::net::crypto::ToHex(b.data(), b.size()); };
+    const auto walk = motion::Encode(Walker(), 513, 7), drive = motion::Encode(Driver(), 513, 7);
+    if (hex(walk) != kShared[0] || hex(drive) != kShared[1]) std::printf("  %s\n  %s\n", hex(walk).c_str(), hex(drive).c_str());
+    check(hex(walk) == kShared[0], "the bytes of somebody on foot");
+    check(hex(drive) == kShared[1], "the bytes of somebody that drives");
+    std::vector<uint8_t> card;
+    for (const char* p = kShared[2]; *p; p += 2) card.push_back(static_cast<uint8_t>(std::stoul(std::string(p, 2), nullptr, 16)));
+
+    CardBook book;
+    MovementNode n;
+    check(!book.Read(walk.data(), walk.size(), n), "without its card it waits");
+    book.Saw(Walker());
+    book.Learn(card.data(), card.size());
+    check(book.Read(walk.data(), walk.size(), n) && n.sequence == 70000 && n.playerId == Walker().playerId && n.displayName == "Someone" && n.pedModel == Walker().pedModel && n.vehModel == 0, "whose it is");
+    check(n.health == 150 && n.armour == 25 && n.weaponHash == 50 && n.combatFlags == 6 && n.wantedLevel == 2 && n.seat == -1, "how it is");
+    check(std::fabs(n.x + 1234.566) < 0.0011 && std::fabs(n.aimX + 1200) < 0.02 && std::fabs(n.velY + 2.25) < 0.006 && std::fabs(n.headingRad - 3) < 0.0002, "where it is");
+    check(book.Read(drive.data(), drive.size(), n) && n.sequence == 70001 && n.seat == 0 && n.vehNetId == 0xE0000003u && n.vehModel == Driver().vehModel && std::fabs(n.vehSteer + 0.5f) < 0.001f &&
+          std::fabs(n.rotYaw - 170) < 0.01f && n.hasRot3 && !n.hasAimTarget, "what it drives");
+    for (size_t k = 0; k < walk.size(); ++k) check(!book.Read(walk.data(), k, n), "a piece of it");
+    std::mt19937 rng(4);
+    for (int i = 0; i < 100000; ++i) {
+        auto b = i % 2 ? walk : drive;
+        for (int k = 0; k < 4; ++k) b[2 + rng() % (b.size() - 2)] = static_cast<uint8_t>(rng());
+        if (book.Read(b.data(), b.size(), n)) ok = ok && std::isfinite(n.x) && n.health >= 0;
+    }
+    MovementNode whole;
+    const auto wire = wire::EncodeMovement(Walker());
+    check(wire::TryDecodeMovement(wire.data(), wire.size(), whole) && whole.stampMs == 123456 && whole.hasAimTarget, "the whole one also says when");
+    return ok;
+}
+
+/// Somebody that walks at 5 m/s, and whose movements arrive with up to 60 ms of difference.
+static bool LateOnesAreAsOldAsTheyAre() {
+    SenderClock clock;
+    std::mt19937 rng(8);
+    double worst = 0, before = 0;
+    for (int i = 0; i < 2000; ++i) {
+        const double said = 4294900000.0 + i * 33, waited = i % 7 == 0 ? rng() % 60 : rng() % 6;
+        const double arrived = 1000 + i * 33 * 1.0001 + 25 + waited;
+        const double late = clock.Late((static_cast<uint32_t>(static_cast<uint64_t>(said)) & 0xFFFF) | 1u, arrived);
+        if (i < 50) continue;
+        worst = (std::max)(worst, std::fabs(late - waited) * 5 / 1000);
+        before = (std::max)(before, waited * 5 / 1000);
+    }
+    std::printf("  the place of a late movement: %.0f mm of error, and %.0f without the clock of its player\n", worst * 1000, before * 1000);
+    return worst < 0.05 && clock.Late(0, 99) == 0;
+}
+
 int main() {
     std::string detail;
     const bool wire = SelfCheckSnet2Wire(detail);
@@ -101,7 +173,11 @@ int main() {
     std::printf("%s appearance: with and without what the character wears\n", look ? "OK  " : "FAIL");
     const bool bye = Goodbye();
     std::printf("%s goodbye: the same message as the server waits for\n", bye ? "OK  " : "FAIL");
-    const bool all = wire && crypto && lane && look && bye;
+    const bool brief = ShortMovements();
+    std::printf("%s short movements: the same bytes as the server, and whole again\n", brief ? "OK  " : "FAIL");
+    const bool clock = LateOnesAreAsOldAsTheyAre();
+    std::printf("%s clock of the others: a late movement does not pull the copy back\n", clock ? "OK  " : "FAIL");
+    const bool all = wire && crypto && lane && look && bye && brief && clock;
     std::printf(all ? "selfcheck_wire: OK\n" : "selfcheck_wire: FAILED\n");
     return all ? 0 : 1;
 }

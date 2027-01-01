@@ -42,6 +42,8 @@ static void Wire() {
     a.x = 1.5; a.y = -2.25; a.z = 30; a.heading = 3.14159265358979323846; a.strike = 0xAABBCCDDu; a.strikeSet = 0x01020304u; a.targetPlayer = "p2"; a.targetNet = 0xE0000001u; a.scenario = 5;
     a.aimX = 10; a.aimY = 20; a.aimZ = -1;
     a.wet = 200; a.ride = 0xE0000003u; a.rideX = 0.5; a.rideY = -1.25; a.rideZ = 1; a.rideTurn = 3.14159265358979323846 / 2;
+    PlayerAct d;
+    d.player = "p1"; d.seq = 10; d.x = 1; d.y = 2; d.z = 3; d.board = Board::In; d.boardCar = 0xE0000003u; d.boardSeat = 2;
     Shape bent;
     bent.points = {{10, -10, 300}}; bent.groups = {1}; bent.loose = {0x11223344u};
     ObjectMove o;
@@ -54,7 +56,7 @@ static void Wire() {
     k.netId = 0xE0000002u; k.victim = "p2"; k.weapon = 50; k.amount = 25;
     VehicleAct v;
     v.netId = 0xE0000003u; v.seq = 8; v.flags = kCarLeft | kCarWreck; v.doors[0] = 255; v.doors[5] = 128; v.windows = 0x0801; v.dirt = 12; v.tank = 200;
-    const std::pair<const char*, std::string> made[] = {{"hello", Hex(Encode(h))}, {"player", Hex(Encode(a))}, {"event", Hex(Encode(e))}, {"npc", Hex(Encode(n))}, {"hit", Hex(Encode(k))}, {"car", Hex(Encode(v))}, {"shape", Hex(Encode(Split(0xE0000003u, 9, bent).at(0)))}, {"object", Hex(Encode(o))}};
+    const std::pair<const char*, std::string> made[] = {{"hello", Hex(Encode(h))}, {"player", Hex(Encode(a))}, {"event", Hex(Encode(e))}, {"npc", Hex(Encode(n))}, {"hit", Hex(Encode(k))}, {"car", Hex(Encode(v))}, {"shape", Hex(Encode(Split(0xE0000003u, 9, bent).at(0)))}, {"object", Hex(Encode(o))}, {"door", Hex(Encode(d))}};
     static const char* const kShared[] = {
 #include "live_vectors.inc"
     };
@@ -74,6 +76,8 @@ static void Wire() {
     Check(Decode(Encode(o), ob) && ob.rest && ob.model == o.model && std::fabs(ob.roll + 20) < 0.01 && std::fabs(ob.z - 3.5) < 0.001, "wire: an object comes back equal");
     Check(back.wet == 200 && back.ride == a.ride && std::fabs(back.rideY + 1.25) < 0.01 && std::fabs(back.rideTurn - a.rideTurn) < 0.001, "wire: and where it stands");
     Check(Decode(Encode(bent), sb) && Shape::Apart(bent, sb) == 0 && sb.Lost(0x11223344u), "wire: a shape comes back equal");
+    Bytes door = Encode(d);
+    Check(Decode(door, back) && back.board == Board::In && back.boardCar == d.boardCar && back.boardSeat == 2 && Decode(Encode(a), back) && back.board == Board::None, "wire: the door of a vehicle, and a game that does not say it");
     Bytes shorter = Encode(a);
     shorter.pop_back();
     Bytes strange = Encode(e);
@@ -771,7 +775,7 @@ static void VehicleState() {
     const CarView mine{0xE0000001u, H(car), true}, theirs{0xE0000001u, H(copy), false}, taken{0xE0000001u, H(copy), true};
     uint64_t now = 100000;
     int told = 0;
-    abi::NativeHandle handsOff{};
+    std::vector<abi::NativeHandle> handsOff;
     std::vector<uint32_t> lit;
     const auto run = [&](double seconds) {
         for (double t = 0; t < seconds; t += 0.016) {
@@ -794,7 +798,7 @@ static void VehicleState() {
     Check(c.windows == 0x0804, "broken windows");
     Check(c.marks == o.marks, "indicators and high beam");
     Check(std::fabs(abi::World::Num(c.says["GetVehicleDirt"]) - 0.5f) < 0.01f && c.says["GetRoofState"] == 2 && std::fabs(c.tank - 0.4f) < 0.01f, "dirt, roof and tank");
-    handsOff = H(copy);
+    handsOff = {H(copy)};
     o.door[1] = 0;
     run(1);
     Check(c.door[1] == 1, "while this player gets in, its door is left alone");
@@ -953,6 +957,91 @@ static void Riding() {
     Check(!carried && b.on == 0, "when its player gets off, so does it");
 }
 
+/// Getting in and out, seen at the same time.
+static void Doors() {
+    abi::World mine(1), other(2);
+    const uintptr_t ma = reinterpret_cast<uintptr_t>(&mine), ot = reinterpret_cast<uintptr_t>(&other);
+    const uint64_t car = mine.Add(true, abi::kFakeCars[0], 5, 0, 0), copy = other.Add(true, abi::kFakeCars[0], 5, 0, 0), body = other.Add(false, abi::kFakePeds[0], 0, 0, 0);
+    other.Get(body)->mission = other.Get(copy)->mission = true;
+    abi::Ent& me = *mine.Get(mine.player);
+    DoorWatch door;
+    Boarder in;
+    ActTracker tracker;
+    PeerView p;
+    p.id = "A"; p.ped = H(body); p.alive = true;
+    uint64_t now = 1000;
+    bool boards = false;
+    const auto run = [&](double seconds, bool here = true) {
+        for (double t = 0; t < seconds; t += 0.016) {
+            now += 16;
+            mine.Step(0.016);
+            other.Step(0.016);
+            RawAct r;
+            r.x = me.x; r.y = me.y; r.z = me.z;
+            r.seated = me.in != 0;
+            door.Read(ma, H(mine.player), H(me.in), [&](NativeHandle h) { return h.lo == car ? 0xE0000001u : 0u; }, r);
+            tracker.Update(r, now);
+            p.seat = me.in == 0 ? -1 : abi::GetSeatPedIsUsing(ma, H(mine.player)) + 1;
+            boards = in.Step(ot, now, p, tracker.Now(), here ? H(copy) : NativeHandle{});
+        }
+    };
+    const auto told = [&](const char* name) { return other.Count(name, body); };
+    me.x = 0;
+    run(0.5);
+    Check(!boards && told("TaskEnterVehicle") == 0, "door: who only walks gets in nowhere");
+    abi::TaskEnterVehicle(ma, H(mine.player), H(car), -1, 0, 1, 1);
+    run(0.5);
+    Check(boards && told("TaskEnterVehicle") == 1 && other.Get(body)->doorSeat == 0 && tracker.Now().boardSeat == 1, "door: the copy goes to the same seat as its player, at once");
+    run(1.45);
+    const bool late = boards;  // the player is seated, and its copy is about to be
+    run(0.5);
+    Check(late && !boards && other.Get(body)->in == copy && told("TaskEnterVehicle") == 1, "door: and both are seated at the same time, without putting anybody there");
+    game::TaskLeaveVehicle(ma, H(mine.player), H(car), 0);
+    run(0.5);
+    Check(boards && told("TaskLeaveVehicle") == 1 && other.Get(body)->in == copy, "door: the way out too");
+    run(1.3);
+    Check(!boards && other.Get(body)->in == 0 && me.in == 0, "door: and it is out with its player");
+    // Its player thinks better of it.
+    other.Get(body)->x = 0;
+    abi::TaskEnterVehicle(ma, H(mine.player), H(car), -1, -1, 1, 1);
+    run(0.5);
+    abi::ClearPedTasks(ma, H(mine.player));
+    run(0.2);
+    Check(!boards && other.Get(body)->doorTo == 0 && other.Get(body)->in == 0, "door: a copy does not get in if its player does not");
+    // Taken by somebody, too far, moving or not here: as before.
+    const int before = told("TaskEnterVehicle");
+    const auto tries = [&](bool here) {
+        abi::TaskEnterVehicle(ma, H(mine.player), H(car), -1, -1, 1, 1);
+        run(0.5, here);
+        const bool did = boards || told("TaskEnterVehicle") != before;
+        abi::ClearPedTasks(ma, H(mine.player));
+        run(0.2, here);
+        return did;
+    };
+    const uint64_t somebody = other.Add(false, abi::kFakePeds[1], 5, 0, 0);
+    other.Sit(somebody, copy, -1);
+    const bool taken = tries(true);
+    other.Leave(somebody);
+    other.Get(body)->x = -20;
+    const bool distant = tries(true);
+    other.Get(body)->x = 0;
+    const bool missing = tries(false);
+    other.Get(copy)->vx = 3;
+    const bool moving = tries(true);
+    other.Get(copy)->vx = 0;
+    other.Get(copy)->x = 5;
+    Check(!taken && !distant && !missing && !moving, "door: a seat with somebody, a vehicle far away, one that moves or one that is not here are left as before");
+    // The vehicle goes before the copy is in.
+    abi::TaskEnterVehicle(ma, H(mine.player), H(car), -1, -1, 1, 1);
+    run(0.3);
+    other.Get(body)->doorAt += 20;
+    run(2.2);
+    const bool waits = boards && me.in == car;
+    other.Get(copy)->vx = 3;
+    run(0.1);
+    Check(waits && !boards, "door: when the vehicle goes, the copy is put in the seat as before");
+}
+
 /// What a copy has in its hand.
 static void Hands() {
     struct Try {
@@ -1057,6 +1146,7 @@ int main() {
     Marked();
     Switches();
     Riding();
+    Doors();
     std::printf(g_failed == 0 ? "selfcheck_live: OK\n" : "selfcheck_live: %d FAILED\n", g_failed);
     return g_failed == 0 ? 0 : 1;
 }

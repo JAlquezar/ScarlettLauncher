@@ -14,6 +14,7 @@
 #include <string>
 #include <vector>
 
+#include "BoneTags.h"
 #include "TaskSlots.h"
 
 namespace scarlett::abi {
@@ -45,11 +46,15 @@ struct Ent {
     uint16_t windows = 0;
     std::map<int, uint64_t> seats;
     uint64_t in = 0, trailer = 0, hurtBy = 0;
+    uint64_t doorTo = 0;        // the vehicle that it is getting into, two seconds from the order to the seat
+    int doorSeat = 0;
+    double doorAt = 0, outAt = 0;
     float walkX = 0, walkY = 0, walkSpeed = 0;
     std::vector<uint32_t> look;
     int painted = 0;                              // times that a vehicle was given its paint and parts
     uint32_t outfit = 0, pieces = 0;              // the one of the game that it wears, and the one that somebody tried to copy piece by piece
     bool object = false, broken = false, shooting = false, ragdoll = false;
+    int hitBone = -1;
     int armour = 0, proofs = 0, lights = 0;
     int lightSwitch = 0;                          // 0: the game decides by itself all the time, and undoes what anybody else lit
     uint32_t weapon = 0, blow = 0, nextBlow = 0;  // the one it gives, and the one it was told to give
@@ -71,6 +76,7 @@ struct Ent {
     std::vector<uint32_t> loose;                  // parts that came off
     uint64_t on = 0;                              // what it is attached to, or stands on
     float onX = 0, onY = 0, onZ = 0;
+    uintptr_t skeleton = 0;                       // only the ones of selfcheck_body.cpp
 };
 
 class World {
@@ -124,6 +130,7 @@ public:
         for (const Order& o : orders) n += o.name == name && o.ent == ent ? 1 : 0;
         return n;
     }
+    std::set<uint64_t> clips;  // sets of animations in memory
     void Note(const char* name, uint64_t ent, std::vector<uint64_t> cells = {}) { orders.push_back(Order{name, ent, now, std::move(cells)}); if (orders.size() > 20000) orders.erase(orders.begin(), orders.begin() + 10000); }
 
     static float Num(uint64_t cell) { const uint32_t b = static_cast<uint32_t>(cell); float v = 0; std::memcpy(&v, &b, 4); return v; }
@@ -166,6 +173,8 @@ public:
         if (n == "DeleteObject") { uint64_t h[2]; std::memcpy(h, reinterpret_cast<const void*>(c[0]), 16); Note(name, h[0]); Delete(h[0]); return; }
 
         if (n == "GetInteriorAtCoords") { ret[0] = Num(c[0]) > roomFrom ? 9 : 0; return; }
+        if (n == "RequestAnimDict") { Note(name, 0, {c[0]}); clips.insert(c[0]); return; }
+        if (n == "HasAnimDictLoaded") { ret[0] = clips.count(c[0]); return; }
         if (n == "IsValidInterior" || n == "IsInteriorReady") { ret[0] = c[0] == 9 ? 1 : 0; return; }
         if (n == "TaskPutPedIntoMelee") {
             uint64_t who[4];
@@ -195,6 +204,9 @@ public:
             ret[1] = Bits(Num(c[3]) - e->z);
             return;
         }
+        if (n == "IsPedGettingIntoAVehicle") { ret[0] = e->doorTo != 0 ? 1 : 0; return; }
+        if (n == "IsPedSittingInAnyVehicle") { ret[0] = e->in != 0 && e->outAt == 0 ? 1 : 0; return; }
+        if (n == "TaskLeaveVehicle") { Note(name, id, {c[2]}); if (e->in == c[2]) e->outAt = now + 1.5; return; }
         if (n == "IsPedJumping") { ret[0] = e->leapAt != 0 || (e->on == 0 && e->z > 0.05f) ? 1 : 0; return; }
         if (n == "IsEntityInAir") { ret[0] = e->on == 0 && e->z > 0.05f && !e->leaping ? 1 : 0; return; }
         if (n == "GetEntityProofs") { ret[0] = static_cast<uint64_t>(e->proofs); return; }
@@ -314,6 +326,8 @@ public:
         int cars = 0, peds = 0;
         for (auto& kv : ents) {
             Ent& e = kv.second;
+            if (e.doorTo != 0 && now >= e.doorAt) { const uint64_t car = e.doorTo; e.doorTo = 0; Sit(kv.first, car, e.doorSeat); }
+            if (e.outAt != 0 && now >= e.outAt) { e.outAt = 0; Leave(kv.first); }
             if (const Ent* under = e.on != 0 && kv.first != player ? Get(e.on) : nullptr) {
                 const float s = std::sin(under->yaw), q = std::cos(under->yaw);
                 e.x = under->x + e.onX * q - e.onY * s; e.y = under->y + e.onX * s + e.onY * q; e.z = under->z + e.onZ;
@@ -445,7 +459,10 @@ inline bool IsEntityAMissionEntity(uintptr_t b, NativeHandle h) { const Ent* e =
 inline bool IsPedAPlayer(uintptr_t b, NativeHandle h) { const Ent* e = E(b, h); return e && e->player; }
 inline bool IsPedInAnyVehicle(uintptr_t b, NativeHandle h) { const Ent* e = E(b, h); return e && e->in != 0; }
 inline NativeHandle GetVehiclePedIsIn(uintptr_t b, NativeHandle h) { const Ent* e = E(b, h); return e ? H(e->in) : NativeHandle{}; }
-inline NativeHandle GetVehiclePedIsEntering(uintptr_t b, NativeHandle h) { return h.lo == W(b).player ? H(W(b).entering) : NativeHandle{}; }
+inline NativeHandle GetVehiclePedIsEntering(uintptr_t b, NativeHandle h) { const Ent* e = E(b, h); return e && e->doorTo != 0 ? H(e->doorTo) : h.lo == W(b).player ? H(W(b).entering) : NativeHandle{}; }
+inline int32_t GetSeatPedIsTryingToEnter(uintptr_t b, NativeHandle h) { const Ent* e = E(b, h); return e && e->doorTo != 0 ? e->doorSeat : -3; }
+inline int32_t GetSeatPedIsUsing(uintptr_t b, NativeHandle h) { const Ent* e = E(b, h); if (e) if (const Ent* v = W(b).Get(e->in)) for (const auto& s : v->seats) if (s.second == h.lo) return s.first; return -3; }
+inline void TaskEnterVehicle(uintptr_t b, NativeHandle h, NativeHandle v, int32_t, int32_t seat, float, int32_t) { if (Ent* e = E(b, h)) { e->doorTo = v.lo; e->doorSeat = seat; e->doorAt = W(b).now + 2.0; W(b).Note("TaskEnterVehicle", h.lo, {v.lo, static_cast<uint64_t>(seat)}); } }
 inline NativeHandle GetLocalPlayerPed(uintptr_t b) { return H(W(b).player); }
 inline NativeHandle GetPedInVehicleSeat(uintptr_t b, NativeHandle v, int32_t seat) {
     const Ent* e = E(b, v);
@@ -471,7 +488,7 @@ inline void SetVehicleBodyHealth(uintptr_t b, NativeHandle h, float v) { if (Ent
 inline bool IsVehicleTyreBurst(uintptr_t b, NativeHandle h, int32_t w, bool = false) { const Ent* e = E(b, h); return e && (e->tyres >> w & 1) != 0; }
 inline void SetVehicleTyreBurst(uintptr_t b, NativeHandle h, int32_t w, bool = true, float = 1000.0f) { if (Ent* e = E(b, h)) e->tyres = static_cast<uint8_t>(e->tyres | 1u << w); }
 inline void SmashVehicleWindow(uintptr_t b, NativeHandle h, int32_t w) { if (Ent* e = E(b, h)) e->windows = static_cast<uint16_t>(e->windows | 1u << w); }
-inline void ApplyDamageToPed(uintptr_t b, NativeHandle h, int32_t d, NativeHandle by, uint32_t) { if (Ent* e = E(b, h)) { e->health = (std::max)(0, e->health - d); if (by.IsValid()) e->hurtBy = by.lo; } }
+inline void ApplyDamageToPed(uintptr_t b, NativeHandle h, int32_t d, NativeHandle by, uint32_t, int32_t bone = -1) { if (Ent* e = E(b, h)) { e->health = (std::max)(0, e->health - d); e->hitBone = bone; if (by.IsValid()) e->hurtBy = by.lo; } }
 inline void SetEntityHealth(uintptr_t b, NativeHandle h, int32_t v) { if (Ent* e = E(b, h)) { e->health = v; e->dead = v <= 0; } }
 inline bool GetIsVehicleEngineRunning(uintptr_t b, NativeHandle h) { const Ent* e = E(b, h); return e && e->engineOn; }
 inline bool IsVehicleSirenOn(uintptr_t b, NativeHandle h) { const Ent* e = E(b, h); return e && e->siren; }
@@ -552,7 +569,8 @@ inline void SetVehicleSteerBias(uintptr_t, NativeHandle, float) {}
 inline void SetBlockingOfNonTemporaryEvents(uintptr_t, NativeHandle, bool) {}
 inline void SetPedFleeAttributes(uintptr_t, NativeHandle, int32_t, bool) {}
 inline void SetPedCanRagdoll(uintptr_t, NativeHandle, bool) {}
-constexpr int32_t kBoneHead = 0x796E;
+constexpr int32_t kBoneHead = bones::kHead, kNoBone = -1;
+inline int32_t GetPedLastDamageBone(uintptr_t b, NativeHandle h) { const Ent* e = E(b, h); return e ? e->hitBone : kNoBone; }
 inline Vec3 GetPedBoneCoords(uintptr_t b, NativeHandle h, int32_t, float, float, float) {
     const Ent* e = E(b, h);
     if (!e) return {};
@@ -579,7 +597,7 @@ inline void SetCurrentPedWeapon(uintptr_t b, NativeHandle h, uint32_t w, bool no
     else if (W(b).drawTakes >= 0) { e->drawing = w; e->drawnAt = W(b).now + W(b).drawTakes; }
 }
 inline uint64_t GiveWeaponToPedAsync(uintptr_t b, NativeHandle h, uint32_t w, int32_t, int32_t, bool toHand = true) { if (Ent* e = E(b, h)) { e->weapons.insert(w); if (toHand) e->weapon = w; W(b).Note("GiveWeapon", h.lo, {w}); } return 1; }
-inline void ClearPedTasks(uintptr_t b, NativeHandle h, bool = false) { if (Ent* e = E(b, h)) { e->gunUntil = 0; e->walkSpeed = 0; e->leapAt = 0; if (Ent* v = W(b).Get(e->in)) v->cruise = 0; W(b).Note("ClearPedTasks", h.lo); } }
+inline void ClearPedTasks(uintptr_t b, NativeHandle h, bool = false) { if (Ent* e = E(b, h)) { e->gunUntil = 0; e->walkSpeed = 0; e->leapAt = 0; e->doorTo = 0; if (Ent* v = W(b).Get(e->in)) v->cruise = 0; W(b).Note("ClearPedTasks", h.lo); } }
 /// Like in the game: it changes the task of whoever is already aiming, and nobody else hears it.
 inline void TaskForceShootAtCoord(uintptr_t b, NativeHandle h, const Vec3& at, int32_t ms = 350, uint32_t = 0, bool = true) {
     Ent* e = E(b, h);

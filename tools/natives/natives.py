@@ -292,7 +292,7 @@ def write_plugin_header(rows, places):
                 sys.exit(f"plugin.txt:{r.line}: argument {a} has no C++ type")
             kind, put = CPP[a[0]]
             if "#" in a:
-                body.append(f"a.{put}({a[2:]});")
+                body.append("a.E(abi::NativeHandle{});" if a == "e#0" else f"a.{put}({a[2:]});")
                 continue
             n += 1
             params.append(f"{kind} p{n}")

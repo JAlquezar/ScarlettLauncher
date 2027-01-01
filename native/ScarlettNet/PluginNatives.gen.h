@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Written by tools/natives/natives.py. Do not edit: change plugin.txt and run it again.
-// Table b603085da1cb74eed100efb5dfdc341225578edab6e4052956e99614b2ec332b
+// Table 1b31a437971d564ca36b2a19b9b13604613f0c8cefc01e0877a2379bc0f82614
 #pragma once
 
 namespace scarlett::game {
@@ -10,6 +10,12 @@ enum class Fn : uint16_t {
     IsPedJumping,
     IsPedBeingJacked,
     IsPedClimbing,
+    IsPedGettingIntoAVehicle,
+    IsPedSittingInAnyVehicle,
+    TaskLeaveVehicle,
+    PlayFacialAnim,
+    RequestAnimDict,
+    HasAnimDictLoaded,
     IsPedVaulting,
     IsPedClimbingLadder,
     IsPedFalling,
@@ -128,12 +134,18 @@ enum class Fn : uint16_t {
     TaskGoWhileAimingAt,
 };
 
-/// 120 functions. Build 1.0.2.1.
+/// 126 functions. Build 1.0.2.1.
 inline constexpr Row kRows[] = {
     {"IsPedHuman", 0x566D8862467FF9E2ull, 0x04BD0A10u, 80},  // e -> b
     {"IsPedJumping", 0xFF5F4068312543A6ull, 0x04BD0EA0u, 105},  // e -> b
     {"IsPedBeingJacked", 0x20E676EC65B6801Dull, 0x04BCFCC0u, 105},  // e -> b
     {"IsPedClimbing", 0xB74019DCAC1734B0ull, 0x04BCFF40u, 105},  // e -> b
+    {"IsPedGettingIntoAVehicle", 0xA8DDB87144F9D4D4ull, 0x04BF5B70u, 105},  // e -> b
+    {"IsPedSittingInAnyVehicle", 0x124601077D955A79ull, 0x04BF6260u, 80},  // e -> b
+    {"TaskLeaveVehicle", 0x5B6F41FD2C24319Eull, 0x044C74A0u, 121},  // e e i e#0 m#0 i#0 -> 0
+    {"PlayFacialAnim", 0x5363FF121E19A357ull, 0x04BD34E0u, 108},  // e h h -> 0
+    {"RequestAnimDict", 0xCDE06B4B579D5D52ull, 0x04469DE0u, 59},  // h -> 0
+    {"HasAnimDictLoaded", 0xFF64BF35D8009017ull, 0x04469400u, 69},  // h -> b
     {"IsPedVaulting", 0x0A8CF4A1EE838F2Eull, 0x04BD1CD0u, 105},  // e -> b
     {"IsPedClimbingLadder", 0x4972AD4AA69BCBDBull, 0x04BCFEC0u, 105},  // e -> b
     {"IsPedFalling", 0x0E3B205C046D5EFDull, 0x04BD0500u, 105},  // e -> b
@@ -256,6 +268,12 @@ inline bool IsPedHuman(uintptr_t base, abi::NativeHandle p1) { Args a; a.E(p1); 
 inline bool IsPedJumping(uintptr_t base, abi::NativeHandle p1) { Args a; a.E(p1); return Ask(base, Fn::IsPedJumping, a).B(); }
 inline bool IsPedBeingJacked(uintptr_t base, abi::NativeHandle p1) { Args a; a.E(p1); return Ask(base, Fn::IsPedBeingJacked, a).B(); }
 inline bool IsPedClimbing(uintptr_t base, abi::NativeHandle p1) { Args a; a.E(p1); return Ask(base, Fn::IsPedClimbing, a).B(); }
+inline bool IsPedGettingIntoAVehicle(uintptr_t base, abi::NativeHandle p1) { Args a; a.E(p1); return Ask(base, Fn::IsPedGettingIntoAVehicle, a).B(); }
+inline bool IsPedSittingInAnyVehicle(uintptr_t base, abi::NativeHandle p1) { Args a; a.E(p1); return Ask(base, Fn::IsPedSittingInAnyVehicle, a).B(); }
+inline void TaskLeaveVehicle(uintptr_t base, abi::NativeHandle p1, abi::NativeHandle p2, int32_t p3) { Args a; a.E(p1); a.E(p2); a.I(p3); a.E(abi::NativeHandle{}); a.M(0); a.I(0); Ask(base, Fn::TaskLeaveVehicle, a); }
+inline void PlayFacialAnim(uintptr_t base, abi::NativeHandle p1, uint32_t p2, uint32_t p3) { Args a; a.E(p1); a.H(p2); a.H(p3); Ask(base, Fn::PlayFacialAnim, a); }
+inline void RequestAnimDict(uintptr_t base, uint32_t p1) { Args a; a.H(p1); Ask(base, Fn::RequestAnimDict, a); }
+inline bool HasAnimDictLoaded(uintptr_t base, uint32_t p1) { Args a; a.H(p1); return Ask(base, Fn::HasAnimDictLoaded, a).B(); }
 inline bool IsPedVaulting(uintptr_t base, abi::NativeHandle p1) { Args a; a.E(p1); return Ask(base, Fn::IsPedVaulting, a).B(); }
 inline bool IsPedClimbingLadder(uintptr_t base, abi::NativeHandle p1) { Args a; a.E(p1); return Ask(base, Fn::IsPedClimbingLadder, a).B(); }
 inline bool IsPedFalling(uintptr_t base, abi::NativeHandle p1) { Args a; a.E(p1); return Ask(base, Fn::IsPedFalling, a).B(); }

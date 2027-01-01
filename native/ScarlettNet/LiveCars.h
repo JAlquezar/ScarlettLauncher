@@ -52,7 +52,7 @@ public:
     /// @param handsOff vehicle whose doors this player is using
     /// @param blownNear whether an explosion was already shown there
     /// @param lit vehicles whose lights are given here, and nowhere else
-    template <class Blown> void Play(uintptr_t base, uint64_t now, const std::vector<CarView>& cars, NativeHandle handsOff, Blown blownNear, std::vector<uint32_t>& lit) {
+    template <class Blown> void Play(uintptr_t base, uint64_t now, const std::vector<CarView>& cars, const std::vector<NativeHandle>& handsOff, Blown blownNear, std::vector<uint32_t>& lit) {
         for (const CarView& v : cars) {
             const auto it = cars_.find(v.netId);
             if (it == cars_.end()) continue;
@@ -63,7 +63,7 @@ public:
             if (v.tough) { c.act.flags &= ~kCarFire; c.act.tank = 255; }
             const bool first = c.vehicle != v.vehicle || !c.applied;
             if (first) { c.vehicle = v.vehicle; c.shown = VehicleAct{}; c.shown.flags = 0; c.held = false; c.sinceMs = now; c.wreckMs = 0; c.wrecks = 0; }
-            Apply(base, now, v.vehicle, c, first, v.vehicle == handsOff, blownNear);
+            Apply(base, now, v.vehicle, c, first, std::find(handsOff.begin(), handsOff.end(), v.vehicle) != handsOff.end(), blownNear);
             c.applied = true;
             if ((c.act.flags & (kCarLights | kCarHighBeam)) != 0) lit.push_back(v.netId);
         }

@@ -31,6 +31,9 @@ struct RawAct {
     uint8_t wet = 0;
     uint32_t ride = 0;
     double rideX = 0, rideY = 0, rideZ = 0, rideTurn = 0;
+    Board board = Board::None;
+    uint32_t boardCar = 0;
+    uint8_t boardSeat = 0;
 };
 
 /// What the body is doing. The other flags say how it is, and may last for minutes.
@@ -105,6 +108,8 @@ public:
         const uint32_t net = r.strike != 0 ? r.targetNet : 0u;
         const uint32_t scenario = r.seated || r.dead ? 0u : r.scenario;
         if (flags != act_.flags || target != act_.targetPlayer || net != act_.targetNet || scenario != act_.scenario || r.ride != act_.ride) changed_ = true;
+        if (r.board != act_.board || r.boardCar != act_.boardCar || r.boardSeat != act_.boardSeat) changed_ = true;
+        act_.board = r.board; act_.boardCar = r.boardCar; act_.boardSeat = r.boardSeat;
         act_.flags = flags;
         act_.targetPlayer = target;
         act_.targetNet = net;
@@ -124,7 +129,7 @@ public:
     bool Due(uint64_t now) {
         if (changed_) { changed_ = false; repeats_ = 0; sentMs_ = 0; }
         static constexpr uint64_t kGaps[] = {0, 50, 100};
-        const bool busy = act_.move != Move::Normal || (act_.flags & kActDoing) != 0 || act_.ride != 0;
+        const bool busy = act_.move != Move::Normal || (act_.flags & kActDoing) != 0 || act_.ride != 0 || act_.board != Board::None;
         const uint64_t gap = repeats_ < 3 ? kGaps[repeats_] : busy ? 300 : 1000;
         const uint64_t since = now - sentMs_;
         const bool look = turned_ && since >= ((act_.flags & kActDriveBy) != 0 ? 100u : 250u);
@@ -187,6 +192,28 @@ private:
     double standing_ = 0;
     bool down_ = false;
     uint64_t since_ = 0;
+};
+
+/// A copy that stays on the ground while its player has been standing for a while. First its orders are taken away, and if that is not
+/// enough it is made again.
+class FallenWatch {
+public:
+    enum class Do : uint8_t { Nothing, Free, Again };
+    static constexpr uint64_t kFreeMs = 2000, kAgainMs = 3500, kRestMs = 10000;
+    Do Step(bool copyDown, bool playerUp, uint64_t now) {
+        if (!copyDown || !playerUp) { since_ = 0; freed_ = false; return Do::Nothing; }
+        if (since_ == 0) since_ = now;
+        if (!freed_ && now - since_ >= kFreeMs) { freed_ = true; return Do::Free; }
+        if (now - since_ < kAgainMs || now < restMs_) return Do::Nothing;
+        since_ = 0;
+        freed_ = false;
+        restMs_ = now + kRestMs;
+        return Do::Again;
+    }
+
+private:
+    uint64_t since_ = 0, restMs_ = 0;
+    bool freed_ = false;
 };
 
 /// How many times something happened since the last look. The counters have 8 bits and wrap around.

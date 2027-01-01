@@ -52,6 +52,8 @@ struct PendingRemoteShot {
 
 struct RemotePeer {
     live::Hold hold = live::Hold::None;  // the full synchronization is moving this copy
+    bool posed = false;                  // it has the posture of its player, who was going like this at the instant that is shown
+    double posedX = 0, posedY = 0, posedVx = 0, posedVy = 0;
     std::string id;
     std::string displayName;
     float targetX = 0.0f;
@@ -179,6 +181,8 @@ struct RemotePeer {
     float lastGaitDirX = 0.0f;
     float lastGaitDirY = 0.0f;
     FootTaskMode footTaskMode = FootTaskMode::Idle;
+    bool again = false;  // it has to be made once more
+    bool boards = false; // it gets into a vehicle or out of it with the task of the game: nobody seats it nor takes it out
     foot::Follower foot;  // with the full synchronization, who says how it walks
     foot::Patience aimBack;
     foot::Placer place;
@@ -299,6 +303,7 @@ struct PeerHitOut {
     std::string victimId;
     uint32_t weaponHash = 0;
     int32_t damage = 0;
+    int32_t bone = -1;  // where it went in
 };
 
 struct PeerEvent {

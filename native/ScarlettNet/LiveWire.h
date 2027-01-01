@@ -9,21 +9,30 @@ namespace scarlett::live {
 
 using ent::Bytes;
 
-enum class Tag : uint8_t { Hello = 0x23, PlayerAct = 0x24, WorldEvent = 0x25, NpcAct = 0x26, NpcHit = 0x27, VehicleAct = 0x28, VehicleShape = 0x29, ObjectMove = 0x2A };
-inline bool IsLiveTag(uint8_t tag) { return tag >= 0x23 && tag <= 0x2A; }
+enum class Tag : uint8_t { Hello = 0x23, PlayerAct = 0x24, WorldEvent = 0x25, NpcAct = 0x26, NpcHit = 0x27, VehicleAct = 0x28, VehicleShape = 0x29, ObjectMove = 0x2A,
+                          Posture = 0x2C, PlayerCard = 0x2E };
+inline bool IsLiveTag(uint8_t tag) { return (tag >= 0x23 && tag <= 0x2A) || tag == 0x2C || tag == 0x2E; }
 constexpr uint8_t kVersion = 3;
 
 /// Parts that the server can switch off one by one.
-constexpr uint32_t kPartDents = 1, kPartBlows = 2, kPartObjects = 4, kPartRiding = 8, kPartMarks = 16, kPartRooms = 32, kPartCrashes = 64, kPartGlass = 128, kPartRunning = 256;
+constexpr uint32_t kPartDents = 1, kPartBlows = 2, kPartObjects = 4, kPartRiding = 8, kPartMarks = 16, kPartRooms = 32, kPartCrashes = 64, kPartGlass = 128, kPartRunning = 256, kPartPosture = 512, kPartFaces = 1024, kPartBoarding = 2048;
 
 /// Offer of the server, and the answer of the client. Without the answer nothing else is sent.
 struct Hello { uint8_t version = kVersion; bool on = false; uint32_t generation = 0, off = 0; };
+
+/// The short number with which the server names a player in what it says many times each second. What comes after it in the
+/// message is for later versions, and it is not looked at.
+struct PlayerCard { uint16_t slot = 0; std::string player; };
 
 /// What the body does. Only one at a time, and it decides who moves the copy.
 enum class Move : uint8_t { Normal = 0, Jump = 1, Climb = 2, Ladder = 3, Fall = 4, Ragdoll = 5, Swim = 6, Dive = 7, FreeFall = 8, Parachute = 9, Cover = 10, Last = 10 };
 
 constexpr uint16_t kActCrouch = 1, kActReload = 2, kActDriveBy = 4, kActStrike = 8, kActHorn = 16, kActFiring = 32, kActBurning = 64, kActBloody = 128,
                    kActTorch = 256, kActIndoors = 512;
+
+/// At the door of a vehicle.
+enum class Board : uint8_t { None = 0, In = 1, Out = 2, Last = 2 };
+constexpr int32_t kMostSeats = 16;
 
 struct PlayerAct {
     std::string player;                // written by the server
@@ -41,6 +50,9 @@ struct PlayerAct {
     uint8_t wet = 0;
     uint32_t ride = 0;                                        // vehicle it stands on, and where on it
     double rideX = 0, rideY = 0, rideZ = 0, rideTurn = 0;
+    Board board = Board::None;                                // behind the rest: who does not know it does not read it
+    uint32_t boardCar = 0;
+    uint8_t boardSeat = 0;                                    // 0 is the driver
 };
 
 enum class Event : uint8_t { Blast = 1, Thrown = 2, ObjectBroken = 3, Last = 3 };
@@ -112,6 +124,7 @@ inline Bytes Encode(const PlayerAct& m) {
     detail::Place(w, m.aimX, m.aimY, m.aimZ);
     w.U8(m.wet); w.U32(m.ride);
     if (m.ride != 0) { w.Centi(m.rideX); w.Centi(m.rideY); w.Centi(m.rideZ); w.Heading(m.rideTurn); }
+    if (m.board != Board::None) { w.U8(static_cast<uint8_t>(m.board)); w.U32(m.boardCar); w.U8(m.boardSeat); }
     return std::move(w.b);
 }
 inline Bytes Encode(const WorldEvent& m) {
@@ -149,6 +162,17 @@ inline Bytes Encode(const ObjectMove& m) {
     return std::move(w.b);
 }
 
+inline Bytes Encode(const PlayerCard& m) {
+    detail::Writer w;
+    w.U16(m.slot); w.Peer(m.player);
+    return std::move(w.b);
+}
+inline bool Decode(const Bytes& b, PlayerCard& m) {
+    detail::Reader r(b.data(), b.size());
+    m.slot = r.U16(); m.player = r.Peer();
+    return r.Ok() && m.slot != 0 && !m.player.empty();
+}
+
 inline bool Decode(const Bytes& b, Hello& m) {
     detail::Reader r(b.data(), b.size());
     m.version = r.U8(); m.on = r.U8() == 1; m.generation = r.U32();
@@ -166,6 +190,12 @@ inline bool Decode(const Bytes& b, PlayerAct& m) {
     detail::Place(r, m.aimX, m.aimY, m.aimZ);
     m.wet = r.U8(); m.ride = r.U32();
     if (m.ride != 0) { m.rideX = r.I16() * 0.01; m.rideY = r.I16() * 0.01; m.rideZ = r.I16() * 0.01; m.rideTurn = r.U16() * (ent::detail::kTwoPi / 65536.0); }
+    m.board = Board::None;
+    if (r.Ok() && r.Left() >= 6) {
+        const uint8_t way = r.U8();
+        m.boardCar = r.U32(); m.boardSeat = r.U8();
+        if (way <= static_cast<uint8_t>(Board::Last) && m.boardSeat < kMostSeats) m.board = static_cast<Board>(way);
+    }
     return r.Ok() && move <= static_cast<uint8_t>(Move::Last);
 }
 inline bool Decode(const Bytes& b, WorldEvent& m) {

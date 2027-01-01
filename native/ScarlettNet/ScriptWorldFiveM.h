@@ -670,6 +670,7 @@ inline void World::ForgetFiveM(uint32_t instance) {
 
 inline void World::DefineFiveMGame() {
     DefineControls();
+    DefineBones();
     DefineTexts();
     DefineFades();
     DefineWeather();
