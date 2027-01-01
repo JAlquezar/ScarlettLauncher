@@ -16,8 +16,6 @@ public partial class MainWindow
         {
             if (ChkStreamerPrivacyMode is not null)
                 ChkStreamerPrivacyMode.IsChecked = _config.StreamerPrivacyMode;
-            if (ChkAnonymousTelemetry is not null)
-                ChkAnonymousTelemetry.IsChecked = _config.EnableAnonymousTelemetry;
 
             if (TxtDirectIp is not null && !string.IsNullOrWhiteSpace(_config.CoopRelayAddress) && _config.StreamerPrivacyMode)
                 TxtDirectIp.Text = StreamerPrivacyService.MaskServerAddress(_config.CoopRelayAddress, true);
@@ -58,18 +56,6 @@ public partial class MainWindow
             ConfigStore.Save(_config);
             RefreshLastServerCard();
             SetStatus(I18n.T(_config.StreamerPrivacyMode ? "str.ux.streamer_mode_on" : "str.ux.streamer_mode_off"));
-        }
-    }
-
-    private void OnAnonymousTelemetryChanged(object sender, RoutedEventArgs e)
-    {
-        if (_suppressUxProEvents) return;
-        bool next = ChkAnonymousTelemetry?.IsChecked == true;
-        if (_config.EnableAnonymousTelemetry != next)
-        {
-            _config.EnableAnonymousTelemetry = next;
-            ConfigStore.Save(_config);
-            SetStatus(I18n.T(next ? "str.ux.telemetry_on" : "str.ux.telemetry_off"));
         }
     }
 
