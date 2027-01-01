@@ -35,5 +35,5 @@ Menos cierres del juego, choques sin la cámara lenta, letras más grandes, noti
 | Comprobación | Resultado |
 |---|---|
 | Compilado | Sí |
-| Tests automáticos | @L@, y las comprobaciones en un juego simulado |
+| Tests automáticos | 316 de 316, y las comprobaciones en un juego simulado |
 | Validado en partida | Pendiente |
