@@ -283,7 +283,8 @@ public partial class MainWindow
     private void OnRunnerExited(RunnerExitInfo exit)
     {
         DiagnosticResult diag = ErrorDiagnostics.Diagnose(
-            exit, _recentLines, LarpInstaller.RunnerRootDir(ActiveRunner, _config));
+            exit, _recentLines, LarpInstaller.RunnerRootDir(ActiveRunner, _config),
+            PluginFallLog.Last(Path.Combine(LarpInstaller.RunnerRootDir(ActiveRunner, _config), "mods"), DateTime.UtcNow.AddMinutes(-3)));
 
         if (!exit.WasPreload && exit.ExitCode == 0 && !_pipelineTracker.IsDone)
             PanelPreload.Visibility = Visibility.Collapsed;

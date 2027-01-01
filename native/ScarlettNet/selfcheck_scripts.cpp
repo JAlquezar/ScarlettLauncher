@@ -146,6 +146,7 @@ struct FakeLink : GameLink {
     NativeHandle me{1, 1}, other{2, 1}, car{3, 1};
     std::vector<std::string> log;
     std::string called;
+    uint64_t calledHash = 0;
     Cells last;
     uint64_t answer[4]{};
     uint64_t written[kMaxPointers][2]{};
@@ -232,6 +233,8 @@ struct FakeLink : GameLink {
     bool Talking(const std::string& id) override { return talking.count(id) != 0; }
     void VoiceRange(double metres) override { voice = metres; }
     void Leave() override { ++left; }
+    int heldWeather = -1;
+    void HoldWeather(bool held) override { heldWeather = held ? 1 : 0; }
     NativeHandle LocalPed() override { return me; }
     NativeHandle PedOf(const std::string& id) override { return id == "far" ? NativeHandle{} : other; }
     uint32_t NetIdOf(NativeHandle h) override { return h == car ? 77u : 0u; }
@@ -241,6 +244,7 @@ struct FakeLink : GameLink {
         // Every model is in this game, unless a test says something else. The plugin asks it before each thing that it does with one.
         if (!play && std::strcmp(n.name, "IsModelInCdimage") == 0) { ret[0] = 1; return true; }
         called = n.name;
+        calledHash = n.hash;
         last = cells;
         std::memcpy(ret, answer, sizeof(answer));
         if (play && play(n.name, cells, ret)) return true;
@@ -383,6 +387,7 @@ static void Packages() {
           "join: accepts the offer with its generation and opens its side");
 
     Check(c.Run("hello", "print('I am here', GetCurrentResourceName(), GetResourceMetadata('hello', 'author', 0))", "meta author Somebody\n") && c.Said("0 script:hello I am here\thello\tSomebody"), "package: downloads, runs and reports");
+    Check(c.world.Tell("crash", "where it fell") && c.Until([&] { return c.Why("crash") == "where it fell"; }) && c.Reported("crash") == 1, "a line for the log of the server, as the ones of a resource that fails");
     const int asked = c.offer.asked;
     c.Stop("hello");
     Check(c.Until([&] { return !c.world.IsRunning("hello"); }) && c.Run("hello", "print('I am here', GetCurrentResourceName(), GetResourceMetadata('hello', 'author', 0))", "meta author Somebody\n") && c.offer.asked == asked, "package: the second time nothing is downloaded");
@@ -660,6 +665,10 @@ static void Natives() {
     c.link.answer[0] = Two(0.9f, 0);
     Check(run("print('health', GetVehicleEngineHealth(ped), GetVehiclePetrolTankHealth(ped))") && c.Said("health\t900.0\t900.0"), "natives: the health of a vehicle goes up to 1000 for the script");
     Check(run("SetVehiclePetrolTankHealth(ped, 650.0)") && Near(F(in.at[2]), 0.65) && run("SetVehicleBodyHealth(ped, 5000)") && F(in.at[2]) == 1.0f && run("SetVehicleEngineHealth(ped, -4000.0)") && F(in.at[2]) == 0.0f, "natives: and up to 1 for the game");
+    Check(run("SetVehicleBodyHealth(ped, 600.0)") && Near(F(in.at[2]), 0.5) && run("SetVehicleBodyHealth(ped, 200.0)") && F(in.at[2]) == 0.0f, "natives: the body, so that it is read back as it was written");
+    c.link.answer[0] = Two(0.4f, 0);
+    Check(run("SetVehicleDirtLevel(ped, 7.5)") && Near(F(in.at[2]), 0.5) && run("SetVehicleDirtLevel(ped, 15.0)") && F(in.at[2]) == 1.0f && run("print('dirt', GetVehicleDirtLevel(ped))") && c.Said("dirt\t6.0"), "natives: the dirt goes up to 15 for the script and to 1 for the game");
+    Check(run("SetVehicleSiren(ped, true)") && in.at[2] == 1 && c.link.calledHash == 0x1B9107B9A2DDFF65ull, "natives: the siren is the one that sounds");
     c.link.answer[0] = Two(0.5f, -0.25f);
     c.link.answer[1] = Two(3.1415927f, 0);
     Check(run("local r = GetEntityRotation(ped) print('r', math.floor(r.x * 100), math.floor(r.y * 100), math.floor(r.z + 0.5))") && in.at[2] == 2 && c.Said("r\t2864\t-1433\t180"), "natives: a turn in degrees");
@@ -773,7 +782,7 @@ static void Dialects() {
 
     const std::string engine = "print('e', ('%.2f'):format(GetVehicleEngineHealth(ped))) SetVehicleBodyHealth(ped, FULL)";
     c.link.answer[0] = Two(0.9f, 0);
-    Check(run("fivem", "FULL = 650.0 " + engine) && Near(F(in.at[2]), 0.65) && c.Said("e\t900.00"), "dialect: an engine up to 1000");
+    Check(run("fivem", "FULL = 650.0 " + engine) && Near(F(in.at[2]), 0.5625) && c.Said("e\t900.00"), "dialect: an engine up to 1000, and a body that reads back as it was written");
     Check(run("gta6", "FULL = 0.65 " + engine) && Near(F(in.at[2]), 0.65) && c.Said("e\t0.90"), "dialect: an engine up to 1");
 
     // The game has arguments that FiveM does not, and the other way round.
@@ -2673,6 +2682,48 @@ static const Shape* TextNamed(const std::vector<Shape>& all, const std::string& 
     return nullptr;
 }
 
+/// The names of the weather, and what the resources of FiveM do with them.
+static void Weather() {
+    // As the game keeps them: "rain" stands for "am_rain", and the one of GTA V is nowhere. What it reads back after rain was seen in the game.
+    const weather::Short shorts[] = {{weather::HashOf("sunny"), weather::HashOf("am_sunny")}, {weather::HashOf("rain"), weather::HashOf("am_rain")}};
+    const uint32_t types[] = {weather::HashOf("am_clear"), weather::HashOf("am_sunny"), weather::HashOf("am_rain")};
+    const auto place = [&](const char* name) { return weather::PlaceOf(weather::HashOf(name), shorts, 2, 3, [&](uint32_t i) { return types[i]; }); };
+    Check(place("rain") == 2 && place("RAIN") == 2 && place("am_clear") == 0 && place("FOGGY") == -1 && place("EXTRASUNNY") == -1 && weather::HashOf("rain") == 0x54A69840u && weather::HashOf("am_rain") == 0x2F55E2BEu,
+        "weather: the game looks for a name in its two lists, and the ones of GTA V are in neither");
+    const auto is = [](const char* said, const char* want) { const char* got = weather::Of(std::string(said)); return got && std::strcmp(got, want) == 0; };
+    bool same = true;
+    for (const weather::Name& n : weather::kNames) same = same && is(n.said, n.said) && is(n.own, n.said) && is(n.gtav, n.said) && weather::ForGtaV(weather::HashOf(n.own)) == weather::HashOf(n.gtav);
+    Check(same && is("foggy", "fog") && is("ExtraSunny", "sunny") && is("sunset", "sunny") && is("SMOG", "overcast") && weather::Of(std::string("tiles")) == nullptr && weather::Of(std::string()) == nullptr,
+        "weather: each name of the server and of GTA V has one of this game");
+
+    Client c(L"weather");
+    c.Join();
+    std::vector<Cells> asked;
+    c.link.play = [&](const std::string& name, const Cells& cells, uint64_t* ret) {
+        if (name == "SetWeatherType") asked.push_back(cells);
+        if (name == "GetPrevWeatherTypeHashName") ret[0] = weather::HashOf("am_fog");
+        return true;
+    };
+    Check(c.Run("sky", R"LUA(
+        SetWeatherTypeNowPersist('EXTRASUNNY')
+        print('was', GetPrevWeatherTypeHashName() == GetHashKey('FOGGY'))
+        RegisterCommand('rain', function() SetWeatherTypeOverTime('RAIN', 2.0) end)
+        RegisterCommand('odd', function() SetWeatherTypeNow('CHEESE') SetWeatherTypeNow('CHEESE') end)
+    )LUA") && asked.size() == 1 && uint32_t(asked[0].at[0]) == weather::HashOf("sunny") && asked[0].at[3] == 0 && c.Said("was\ttrue") && c.link.heldWeather == 1,
+        "weather: a resource of FiveM asks for EXTRASUNNY and it is sunny, and the one of the server waits");
+    c.world.OfferCommand("/rain");
+    c.Step(2);
+    const bool slowly = asked.size() == 2 && uint32_t(asked[1].at[0]) == weather::HashOf("rain") && asked[1].at[3] == 1 && uint32_t(asked[1].at[4]) == 0x40000000u;
+    c.Step(130);
+    Check(slowly && asked.size() == 3 && uint32_t(asked[2].at[0]) == weather::HashOf("rain") && asked[2].at[3] == 0, "weather: one that comes little by little stays when it has come");
+    c.world.OfferCommand("/odd");
+    c.Step(2);
+    Check(asked.size() == 3 && std::count_if(c.link.log.begin(), c.link.log.end(), [](const std::string& l) { return l.find("no weather called CHEESE") != std::string::npos; }) == 1, "weather: a name that nobody knows is said once and changes nothing");
+    c.Stop("sky");
+    c.Step(3);
+    Check(c.link.heldWeather == 0, "weather: when the resource stops, the server says again what weather there is");
+}
+
 static void FiveM() {
     // Controls by their number: keyboard and pad, with the chat open, and turned off by another resource.
     {
@@ -3115,6 +3166,10 @@ static void Making() {
     s.Drop(gone);
     for (int i = 0; i < 600; ++i) { now += 16; game.Step(0.016); s.Step(base, 3, now, [](NativeHandle) { return false; }, made); }
     Check(int(game.ents.size()) == before && s.Waiting() == 0, "making: nobody waits for it, nothing stays");
+    room::TheRoom().Tell(4, {540, 600});
+    a = run(s.Ask(o, now));
+    Check(a.state == SpawnAnswer::Failed && a.why == "the game has no room for more" && int(game.ents.size()) == before, "making: with the tables of the game almost full it waits, and then it says why");
+    room::TheRoom().Tell(4, {20, 600});
     for (size_t i = 0; i < Spawner::kMaxWaiting; ++i) s.Ask(o, now);
     Check(s.Ask(o, now) == 0, "making: with a limit");
 }
@@ -3185,7 +3240,7 @@ int main(int count, char** given) {
     const std::set<std::string> only(given + (count > 0 ? 1 : 0), given + count);
     struct Part { const char* name; void (*check)(); bool engine; };
     const Part parts[] = {{"packages", Packages, true}, {"talk", Talk, true}, {"limits", Limits, true}, {"natives", Natives, true}, {"dialects", Dialects, true}, {"hud", Hud, true}, {"base", Base, true}, {"core", Core, true}, {"money", MoneyAndList, true}, {"demo", Demo, true},
-        {"bazaar", Bazaar, true}, {"applications", Applications, true}, {"lab", Lab, true}, {"gamephone", GamePhone, true}, {"chatpage", ChatPage, true}, {"chat", ChatOfTheServer, true}, {"pages", Pages, true}, {"keys", Keys, true}, {"javascript", JavaScript, true}, {"templates", Templates, true}, {"compat", Compat, true}, {"fivem", FiveM, true}, {"lists", Lists, true},
+        {"bazaar", Bazaar, true}, {"applications", Applications, true}, {"lab", Lab, true}, {"gamephone", GamePhone, true}, {"chatpage", ChatPage, true}, {"chat", ChatOfTheServer, true}, {"pages", Pages, true}, {"keys", Keys, true}, {"javascript", JavaScript, true}, {"templates", Templates, true}, {"compat", Compat, true}, {"fivem", FiveM, true}, {"weather", Weather, true}, {"lists", Lists, true},
         {"models", ModelNames, false}, {"making", Making, false}, {"painting", Painting, false}, {"discord", DiscordCheck, false}};
     for (const std::string& name : only) Check(std::any_of(std::begin(parts), std::end(parts), [&](const Part& p) { return name == p.name; }), "there is a part called " + name);
     wchar_t exe[MAX_PATH]{}, temp[MAX_PATH]{};

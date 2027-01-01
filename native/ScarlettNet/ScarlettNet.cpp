@@ -9,6 +9,8 @@
 #include <winhttp.h>
 
 #include "AmbientSync.h"
+#include "BugReport.h"
+#include "CrashLog.h"
 #include "Backend_Scarlett1021.h"
 #include "CharacterStudio.h"
 #include "D3D12Overlay.h"
@@ -23,6 +25,7 @@
 #include "NativeI18n.h"
 #include "NetTransport.h"
 #include "FrameWatch.h"
+#include "GameRoom.h"
 #include "GameWeapons.h"
 #include "LineFile.h"
 #include "NetWatch.h"
@@ -37,6 +40,7 @@
 #include "SessionRules.h"
 #include "Snet2Protocol.h"
 #include "SyncTraceLog.h"
+#include "TaskOrder.h"
 #include "ViewportProjection.h"
 #include "VoiceEngine.h"
 #include "WardrobeCatalog.h"
@@ -144,6 +148,7 @@ HMODULE g_module = nullptr;
 HANDLE g_worker = nullptr;
 HANDLE g_udpWorker = nullptr;
 HANDLE g_keeperThread = nullptr;
+HANDLE g_crashThread = nullptr;
 std::atomic<bool> g_running{false};
 std::atomic<bool> g_allowPause{false};
 std::atomic<bool> g_liveMenus{false};  // an option of the server
@@ -604,6 +609,15 @@ std::string NameOfCall(uintptr_t rva) {
     std::snprintf(t, sizeof(t), "0x%08llX", static_cast<unsigned long long>(rva));
     return t;
 }
+/// The same for whoever writes where the game fell: without asking for memory.
+const char* PlainNameOfCall(uintptr_t rva) {
+    for (const auto& n : scarlett::script::kNatives) if (n.rva == rva) return n.name;
+    for (const auto& n : scarlett::game::kRows) if (n.rva == rva) return n.name;
+    return nullptr;
+}
+std::wstring g_crashDir;
+scarlett::crash::Fell g_fell;  // the time before, until the server has it
+
 struct PartOfFrame {
     const char* name;
     double since = PreciseMs();
@@ -634,6 +648,12 @@ void LogLine(const std::wstring& dir, const std::string& msg) {
         g_logFile.Append(dir + L"\\scarlett_net.log", prefix + msg + "\n");
     }
     SetStatus(msg);
+}
+
+/// From the thread of the game, which does not touch the disk: the worker writes it.
+void LogFromGame(std::string line) {
+    std::lock_guard<std::mutex> lock(g_stateMutex);
+    g_pendingTickLogs.push_back(std::move(line));
 }
 
 bool LoadSessionConfig(const std::wstring& dir, SessionConfig& outCfg) {
@@ -1624,6 +1644,100 @@ void AllowDiscord(const std::wstring& modDir, bool on) {
     g_discord.Allow(on);
 }
 
+/// What is written when the game falls (CrashLog.h). Kept in a file: on until they say no.
+void WriteFalls(const std::wstring& modDir, bool on) {
+    const std::wstring path = modDir + L"\\scarlett_crashlog_off.txt";
+    if (!on) {
+        if (HANDLE f = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, 0, nullptr); f != INVALID_HANDLE_VALUE) CloseHandle(f);
+        scarlett::crash::Close();
+        return;
+    }
+    DeleteFileW(path.c_str());
+    scarlett::crash::Open(modDir, scarlett::net::Snet2ClientSession::kClientTag, &PlainNameOfCall);
+}
+
+/// It does nothing else: when the game stops, the other threads may be waiting for something that it has.
+DWORD WINAPI CrashThread(LPVOID) {
+    namespace crash = scarlett::crash;
+    crash::Watch watch;
+    ULONGLONG keptMs = 0, tasksMs = GetTickCount64();
+    bool told = false;
+    uint32_t tasks = 0;
+    while (g_running.load()) {
+        const ULONGLONG now = GetTickCount64();
+        const uintptr_t base = scarlett::calls::Base();
+        if (now >= keptMs + 5000) {
+            keptMs = now;
+            crash::Keep();
+            crash::KnowModules(base);
+            if (base != 0 && !watch.Sees()) {
+                watch.Use(crash::BeatOf(base));
+                if (!std::exchange(told, true)) LogLine(g_crashDir, watch.Sees() ? "[crash] watching the main loop of the game" : "[crash] another build: a game that stops is not noticed");
+            }
+        }
+        if (now >= tasksMs + 300000) {
+            tasksMs = now;
+            if (const uint32_t n = scarlett::calls::TasksInOrder(); n != std::exchange(tasks, n)) {
+                char line[120];
+                std::snprintf(line, sizeof(line), "[tasks] %u in order so far, the longest wait %.2f ms", n, scarlett::calls::LongestWaitMs());
+                LogLine(g_crashDir, line);
+            }
+        }
+        if (base != 0) {
+            const auto phase = scarlett::abi::IsLoadingScreenActive(base) ? crash::Phase::Loading : scarlett::abi::IsInGameplay(base) ? crash::Phase::Playing : crash::Phase::Title;
+            crash::Now().phase.store(static_cast<int>(phase));
+        }
+        if (const std::string line = watch.Step(now); !line.empty()) LogLine(g_crashDir, line);
+        Sleep(250);
+    }
+    return 0;
+}
+
+/// From the script thread, every two seconds.
+void CountForFalls(uintptr_t base, ULONGLONG now) {
+    static ULONGLONG s_atMs = 0;
+    if (now < s_atMs + 2000) return;
+    s_atMs = now;
+    const scarlett::abi::NativeHandle ped = scarlett::abi::GetLocalPlayerPed(base);
+    if (!ped.IsValid()) return;
+    const auto c = g_entitySync.CrowdAround(base, scarlett::abi::GetEntityCoords(base, ped, true));
+    scarlett::crash::State& s = scarlett::crash::Now();
+    s.cars.store(c.cars); s.people.store(c.people); s.carCopies.store(c.carCopies); s.peopleCopies.store(c.peopleCopies);
+    s.players.store(static_cast<int>(g_remotePeers.LivePeers(base, now).size()) + 1);
+    static_assert(std::size(s.room) == scarlett::room::kCounts);
+    for (size_t i = 0; i < std::size(s.room); ++i)
+        if (const scarlett::room::Count c = scarlett::room::TheRoom().Now(i); c.Known()) s.room[i].store(static_cast<uint64_t>(c.most) << 32 | static_cast<uint32_t>(c.used));
+}
+
+/// The server writes it in its log, so that whoever runs it knows why a player left. Once.
+void TellFall() {
+    if (!g_fell.Any() || !g_snet2.IsConnected() || !g_scripts.Tell("crash", "the last time the game closed by itself: " + g_fell.what.substr(0, 200))) return;
+    if (!g_fell.stack.empty()) g_scripts.Tell("crash", g_fell.stack);
+    g_fell = {};
+    scarlett::crash::Told();
+    LogLine(g_crashDir, "[crash] the server knows about the last fall");
+}
+
+/// "/bug <text>": what the player says, with what was going on.
+void SaveBug(const std::wstring& modDir, const SessionConfig& cfg, const std::string& words) {
+    namespace i18n = scarlett::i18n;
+    if (words.empty()) {
+        g_nametagOverlay.ShowToast(i18n::Tr("Write what happened after /bug", "Escribe detr\xC3\xA1s de /bug qu\xC3\xA9 ha pasado"), 5000);
+        return;
+    }
+    LocalSnapshot me{};
+    { std::lock_guard<std::mutex> lock(g_stateMutex); me = g_localState; }
+    scarlett::crash::State& s = scarlett::crash::Now();
+    char facts[400];
+    std::snprintf(facts, sizeof(facts), "place=%.2f, %.2f, %.2f\r\nheading=%.1f\r\nvehicle=0x%llX\r\nhealth=%d\r\nplayers=%d\r\ncars=%d people=%d copies=%d/%d\r\nplugin=%s\r\nphase=%s\r\n",
+        me.x, me.y, me.z, me.heading, static_cast<unsigned long long>(me.vehicleModel), me.health, s.players.load(), s.cars.load(), s.people.load(), s.carCopies.load(), s.peopleCopies.load(),
+        scarlett::net::Snet2ClientSession::kClientTag, scarlett::crash::PhaseName(s.phase.load()));
+    LogLine(modDir, "[bug] " + words);
+    const std::wstring name = scarlett::bug::Save(modDir, words, std::string(facts) + "server=" + cfg.serverName + "\r\n", GetTickCount64());
+    g_nametagOverlay.ShowToast(name.empty() ? i18n::Tr("The report could not be saved", "No se ha podido guardar el informe")
+                                            : i18n::Tr("Saved. It goes in the ZIP that the launcher makes with Export logs", "Guardado. Va en el ZIP que crea el launcher al exportar los registros"), 6000);
+}
+
 /// The icons of the resources in the phone of the game, and its screen while a page can be in it.
 void StepGamePhone() {
     scarlett::phone::PhoneApps::Step();
@@ -1633,6 +1747,7 @@ void StepGamePhone() {
 void OnGameTick(uintptr_t base, void* scrVmContext) {
     static bool s_leftClean = false;
     if (!g_running.load()) return;
+    scarlett::crash::Now().gameThread.store(GetCurrentThreadId(), std::memory_order_relaxed);
     if (!g_sessionActive.load()) {
         // The player left: the scripts stop now, and undo what they did, not when the next session begins.
         if (g_scripts.Active() && g_scriptGame.NewFrame(base, GetTickCount64())) g_scripts.Step(GetTickCount64());
@@ -1785,11 +1900,13 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
         }
         g_backend.Invoker().DrainTick(base);
         if (g_scriptGame.NewFrame(base, now)) {
+            scarlett::room::TheRoom().Look(base, now);
             const scarlett::calls::SlowCall slow = scarlett::calls::TakeSlowest();
             g_frames.Frame(PreciseMs(), slow.rva == 0 ? std::string() : NameOfCall(slow.rva), slow.ms);
             { PartOfFrame part("full sync"); StepFullSync(base, now); }
             { PartOfFrame part("scripts"); g_scripts.Step(now); }
             { PartOfFrame part("phone"); StepGamePhone(); }
+            CountForFalls(base, now);
             ApplyHudParts();
         }
         const bool liveMenus = LiveMenusOn() && g_worldKeeper.Ready();
@@ -1826,8 +1943,8 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
             (g_entitySync.HandlesTraffic() ? g_entitySync.SuppressVehicles() : hostSuppress);
         const bool ambSuppress = studioSuppress ||
             (g_entitySync.HandlesPeds() ? g_entitySync.SuppressPeds() : hostSuppress);
-        const float tDens = vehSuppress ? 0.0f : g_targetTrafficDensity.load() * g_entitySync.ShareOfCars();
-        const float pDens = ambSuppress ? 0.0f : g_targetPedDensity.load() * g_entitySync.ShareOfPeds();
+        const float tDens = vehSuppress ? 0.0f : g_targetTrafficDensity.load() * g_entitySync.ShareOfCars() * scarlett::room::TheRoom().ShareOfCars();
+        const float pDens = ambSuppress ? 0.0f : g_targetPedDensity.load() * g_entitySync.ShareOfPeds() * scarlett::room::TheRoom().ShareOfPeople();
         if (tDens < 0.999f || tDens > 1.001f) {
             scarlett::abi::SetVehicleDensityMultiplierThisFrame(base, tDens);
             scarlett::abi::SetRandomVehicleDensityMultiplierThisFrame(base, tDens);
@@ -2033,7 +2150,15 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
             scarlett::abi::PauseClock(base, false);
             s_clockStopped = false;
         }
-        scarlett::abi::SetWeatherType(base, env.weather.c_str());
+        if (!g_scriptGame.WeatherHeld()) {
+            const char* weather = scarlett::abi::SetWeatherType(base, env.weather.c_str());
+            static std::string s_weather;
+            if (s_weather != env.weather) {
+                s_weather = env.weather;
+                const int place = scarlett::abi::WeatherPlace(base, scarlett::abi::JoaatLower(weather));
+                LogFromGame("[weather] the server says " + env.weather + ": the game gets " + weather + (place >= 0 ? ", number " + std::to_string(place) + " of its list" : place == -1 ? ", which it does not know" : ", and its list cannot be read"));
+            }
+        }
         g_nametagOverlay.SetModeStatus(env.gameMode, env.friendlyFire);
     }
 
@@ -3026,6 +3151,7 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
                     g_lastSentLookNetId = localVehNetId;
                     g_lastSentLookSig = lookSig;
                     g_lastVehLookSentMs = now;
+                    g_entitySync.LookOf(localVehNetId, std::vector<uint32_t>(lookItems, lookItems + lookCount), lookPreset);
                     std::string itemsPlus;
                     if (lookCount == 0) {
                         itemsPlus = "none";
@@ -3460,6 +3586,7 @@ void ProcessTextDatagram(
                         }
                     }
                     g_remotePeers.OnVehicleLookPacket(netId, items, preset);
+                    g_entitySync.LookOf(netId, items, preset);
                     char lookTrace[224];
                     std::snprintf(
                         lookTrace,
@@ -4068,6 +4195,7 @@ DWORD WINAPI UdpSyncThread(LPVOID) {
             }
         }
 
+        TellFall();
         if (g_scriptGame.TakeLeave()) LeaveServer(udpSock);
         std::vector<std::string> outChats;
         g_nametagOverlay.DrainOutgoingChats(outChats);
@@ -4082,6 +4210,33 @@ DWORD WINAPI UdpSyncThread(LPVOID) {
                     AllowDiscord(modDir, on);
                     g_nametagOverlay.ShowToast(on ? scarlett::i18n::Tr("Your Discord shows what the server says about your game", "Tu Discord muestra lo que el servidor dice de tu partida")
                                                   : scarlett::i18n::Tr("Your Discord does not show anything from the servers", "Tu Discord no muestra nada de los servidores"), 4000);
+                    continue;
+                }
+                if (msg == "/bug" || msg.rfind("/bug ", 0) == 0) {
+                    SaveBug(modDir, cfg, TrimCopy(msg.substr(4)));
+                    continue;
+                }
+                if (msg == "/taskorder on" || msg == "/taskorder off") {
+                    const bool on = msg == "/taskorder on";
+                    scarlett::calls::OrderTasks(on);
+                    LogLine(modDir, std::string("[tasks] ") + (on ? "on, " : "off, ") + std::to_string(scarlett::calls::TasksInOrder()) + " in order so far");
+                    g_nametagOverlay.ShowToast(on ? scarlett::i18n::Tr("The characters get their tasks in the order of the game", "Los personajes reciben sus tareas en el orden del juego")
+                                                  : scarlett::i18n::Tr("The characters get their tasks without an order", "Los personajes reciben sus tareas sin orden"), 4000);
+                    continue;
+                }
+                if (msg == "/limits" || msg == "/limits on" || msg == "/limits off") {
+                    scarlett::room::Room& room = scarlett::room::TheRoom();
+                    if (msg != "/limits") room.Turn(msg == "/limits on");
+                    g_nametagOverlay.ShowToast(std::string(room.On() ? scarlett::i18n::Tr("The game keeps room for what matters", "El juego guarda sitio para lo importante")
+                                                                     : scarlett::i18n::Tr("Nobody waits for room in the game", "Nadie espera a que haya sitio en el juego")) + ": " + room.Numbers(false), 8000);
+                    LogLine(modDir, std::string("[room] ") + (room.On() ? "on, " : "off, ") + room.Numbers(true));
+                    continue;
+                }
+                if (msg == "/crashlog on" || msg == "/crashlog off") {
+                    const bool on = msg == "/crashlog on";
+                    WriteFalls(modDir, on);
+                    g_nametagOverlay.ShowToast(on ? scarlett::i18n::Tr("If the game closes by itself, the reason is written down", "Si el juego se cierra solo, se apunta el motivo")
+                                                  : scarlett::i18n::Tr("Nothing is written down when the game closes by itself", "Ya no se apunta nada cuando el juego se cierra solo"), 4000);
                     continue;
                 }
                 if (msg == "/disconnect") {
@@ -4295,6 +4450,12 @@ DWORD WINAPI WorkerThread(LPVOID) {
     scarlett::trace::ArchiveSessionLog(modDir, L"scarlett_net", L".log", scarlett::trace::SyncTraceLogger::kSessionsKept);
     scarlett::trace::GlobalSyncTrace().Configure(modDir);
     scarlett::trace::WorldLog::Global().Configure(modDir);
+    if (GetFileAttributesW((modDir + L"\\scarlett_crashlog_off.txt").c_str()) == INVALID_FILE_ATTRIBUTES) {
+        g_fell = scarlett::crash::LastFallIn(modDir);  // before this time writes its own
+        WriteFalls(modDir, true);
+    }
+    g_crashDir = modDir;
+    g_crashThread = CreateThread(nullptr, 0, CrashThread, nullptr, 0, nullptr);
     scarlett::input::Install();
     g_remotePeers.SetGameBackend(&g_backend);
     g_remotePeers.SetAmbientBridge(
@@ -4371,6 +4532,9 @@ DWORD WINAPI WorkerThread(LPVOID) {
         g_scriptGame.SetHooks(ScriptHooks());
         g_nametagOverlay.SetSuggester([](const std::string& text) {
             std::vector<scarlett::ui::NametagOverlay::ChatSuggestion> out;
+            const std::string word = text.substr(0, text.find(' '));
+            if (word.size() > 1 && std::string("/bug").rfind(word, 0) == 0)
+                out.push_back({"/bug", scarlett::i18n::Tr("[what happened] Saves a report with the last seconds of the log", "[qu\xC3\xA9 ha pasado] Guarda un informe con los \xC3\xBAltimos segundos del registro")});
             for (auto& hint : g_scripts.Suggest(text, 6)) {
                 std::string rest;
                 for (const std::string& word : hint.words) rest += "[" + word + "] ";
@@ -4417,6 +4581,8 @@ DWORD WINAPI WorkerThread(LPVOID) {
                     g_nametagOverlay.Start();
                     LogLine(modDir, std::string(g_backend.BackendName()) + " hooked RAGE script_tick (W^X=" +
                                     (g_backend.IsTickHookWxProtected() ? "OK" : "OFF") + ")");
+                    LogLine(modDir, scarlett::tasks::Install(base) ? "[tasks] given in the order of the game: " + std::to_string(scarlett::tasks::List().size()) + " functions"
+                                                                   : std::string("[tasks] another build: given without an order"));
                 }
             }
         }
@@ -4504,6 +4670,7 @@ DWORD WINAPI WorkerThread(LPVOID) {
                 }
             }
             g_worldKeeper.TakeLines(drained);
+            for (std::string& line : scarlett::room::TheRoom().TakeLines()) drained.push_back(std::move(line));
             scarlett::menu::PauseMenu::TakeLines(drained);
             scarlett::phone::PhoneApps::TakeLines(drained);
             for (std::string& line : g_scriptGame.TakeLines()) drained.push_back(std::move(line));
@@ -4974,6 +5141,11 @@ DWORD WINAPI WorkerThread(LPVOID) {
         CloseHandle(g_keeperThread);
         g_keeperThread = nullptr;
     }
+    if (g_crashThread != nullptr) {
+        WaitForSingleObject(g_crashThread, 1500);
+        CloseHandle(g_crashThread);
+        g_crashThread = nullptr;
+    }
     scarlett::input::Uninstall();
     g_voiceEngine.Stop();
     g_discord.Stop();
@@ -5007,6 +5179,7 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD reason, LPVOID) {
         g_worker = CreateThread(nullptr, 0, WorkerThread, nullptr, 0, nullptr);
     } else if (reason == DLL_PROCESS_DETACH) {
         g_running.store(false);
+        scarlett::crash::Close();
         g_pages.OnExit();
         scarlett::phone::PhoneGlass::OnExit();
         if (g_worker != nullptr) {
@@ -5018,6 +5191,11 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD reason, LPVOID) {
             WaitForSingleObject(g_udpWorker, 1500);
             CloseHandle(g_udpWorker);
             g_udpWorker = nullptr;
+        }
+        if (g_crashThread != nullptr) {
+            WaitForSingleObject(g_crashThread, 1000);
+            CloseHandle(g_crashThread);
+            g_crashThread = nullptr;
         }
         scarlett::input::Uninstall();
         g_voiceEngine.Stop();

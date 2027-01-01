@@ -175,7 +175,7 @@ bool PackCellsWith(const Native& n, mp::Reader& a, EntityOf&& entity, ModelOf&& 
         const bool written = std::strchr("FVOHI", letter) != nullptr;
         const bool fixed = !rest.empty() && rest[0] == '#' && (!raw || written);
         if (raw && letter == '_') continue;
-        const char kind = !raw ? letter : letter == 'r' ? 'v' : letter == 'd' || letter == 's' ? 'f' : letter;
+        const char kind = !raw ? letter : letter == 'r' ? 'v' : std::strchr("dsku", letter) ? 'f' : letter;
         const std::string value = rest.empty() ? "" : rest.substr(1);
         place = kind == 'v' || kind == 'r';
         const bool number = kind == 'f' || kind == 'd' || kind == 'v' || kind == 'r';
@@ -220,6 +220,8 @@ bool PackCellsWith(const Native& n, mp::Reader& a, EntityOf&& entity, ModelOf&& 
             case 'f': out.Add(detail::FloatCell(next().AsNumber())); break;
             case 'd': out.Add(detail::FloatCell(next().AsNumber() / kDegrees)); break;
             case 's': out.Add(detail::FloatCell(std::clamp(next().AsNumber() / 1000.0, 0.0, 1.0))); break;
+            case 'k': out.Add(detail::FloatCell(std::clamp((next().AsNumber() / 1000.0 - 0.2) / 0.8, 0.0, 1.0))); break;
+            case 'u': out.Add(detail::FloatCell(std::clamp(next().AsNumber() / 15.0, 0.0, 1.0))); break;
             case 'i': out.Add(uint64_t(uint32_t(int32_t(next().AsInt())))); break;
             case 'b': { const detail::Given g = next(); out.Add(g.type == detail::Given::Text ? !g.s.empty() : g.AsNumber() != 0); break; }
             case 'w':
@@ -255,7 +257,7 @@ template <class HandleOf>
 void UnpackResult(const Native& n, const uint64_t ret[4], const Cells& cells, HandleOf&& handle, mp::Writer& out, Dialect dialect = Dialect::FiveM) {
     const auto number = [](uint64_t cell) { const double d = detail::CellFloat(cell); return std::isfinite(d) ? d : 0.0; };
     const auto give = [&](char kind, const uint64_t* at) {
-        if (dialect == Dialect::Gta6) kind = kind == 'r' ? 'v' : std::strchr("dsgn", kind) ? 'f' : kind;
+        if (dialect == Dialect::Gta6) kind = kind == 'r' ? 'v' : std::strchr("dsugn", kind) ? 'f' : kind;
         const double unit = kind == 'r' ? kDegrees : 1.0;
         switch (kind) {
             case 'e': case 'O': out.Int(handle(at[0], at[1])); break;
@@ -263,6 +265,7 @@ void UnpackResult(const Native& n, const uint64_t ret[4], const Cells& cells, Ha
             case 'f': case 'F': out.Number(number(at[0])); break;
             case 'd': { const double d = std::fmod(number(at[0]) * kDegrees, 360.0); out.Number(d < 0 ? d + 360.0 : d); break; }
             case 's': out.Number(std::round(number(at[0]) * 10000.0) / 10.0); break;
+            case 'u': out.Number(std::round(number(at[0]) * 1500.0) / 100.0); break;
             case 'g': out.Number(number(at[0]) * kDegrees); break;
             case 'n': out.Int(std::llround(std::clamp(number(at[0]), -2147483648.0, 2147483647.0))); break;
             case 'h': case 'H':

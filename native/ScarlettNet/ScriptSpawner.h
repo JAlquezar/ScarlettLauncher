@@ -4,6 +4,7 @@
 #pragma once
 
 #include "GameCalls.h"
+#include "GameRoom.h"
 
 #include <cstdint>
 #include <functional>
@@ -73,15 +74,17 @@ public:
     }
 
 private:
-    struct Job { SpawnOrder order; SpawnAnswer answer; uint64_t since = 0, task = 0; int tries = 0; bool dropped = false; };
+    struct Job { SpawnOrder order; SpawnAnswer answer; uint64_t since = 0, task = 0; int tries = 0; bool dropped = false, full = false; };
 
     static SpawnAnswer Fail(std::string why) { SpawnAnswer a; a.state = SpawnAnswer::Failed; a.why = std::move(why); return a; }
 
     static void Advance(Job& j, uintptr_t base, int32_t taskType, uint64_t now, const std::function<bool(abi::NativeHandle)>& taken, Made& made) {
         const SpawnOrder& o = j.order;
         if (j.dropped && j.task == 0) { j.answer = Fail("nobody waits for it"); return; }
-        if (now > j.since + kPatienceMs) { j.answer = Fail(j.task ? "the game did not make it" : "the game did not load its model"); return; }
+        if (now > j.since + kPatienceMs) { j.answer = Fail(j.task ? "the game did not make it" : j.full ? "the game has no room for more" : "the game did not load its model"); return; }
         if (j.task == 0) {
+            j.full = (o.kind == SpawnKind::Vehicle && !room::TheRoom().ForCar(room::For::Script)) || (o.kind == SpawnKind::Ped && !room::TheRoom().ForPerson(room::For::Script));
+            if (j.full) return;
             abi::RequestModel64(base, o.model);
             if (taskType < 0 || !abi::HasModelLoaded64(base, o.model)) return;
             if (o.kind == SpawnKind::Vehicle) j.task = abi::CreateVehicleAsync(base, o.model, o.x, o.y, o.z, o.heading, taskType);
