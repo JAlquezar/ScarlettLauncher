@@ -5184,6 +5184,7 @@ DWORD WINAPI WorkerThread(LPVOID) {
                 const std::string why = scarlett::phone::PhoneApps::Install(g_gameBase.load());
                 scarlett::phone::PhoneGlass::Open(modDir, scarlett::net::Snet2ClientSession::kClientTag);
                 scarlett::picture::PictureStore::The().Open(modDir, scarlett::net::Snet2ClientSession::kClientTag);
+                scarlett::plates::PlateIcons::The().Open(modDir, scarlett::net::Snet2ClientSession::kClientTag);
                 scarlett::ownmodel::ModelStore::The().Open(modDir, scarlett::net::Snet2ClientSession::kClientTag);
                 scarlett::game::ObjectScreens::The().Open(modDir, scarlett::net::Snet2ClientSession::kClientTag);
                 g_live.OpenBodies(modDir, scarlett::net::Snet2ClientSession::kClientTag);

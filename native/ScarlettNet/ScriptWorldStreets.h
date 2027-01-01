@@ -99,6 +99,18 @@ inline void World::DefineStreets() {
         for (const std::string& n : names) { if (n.empty()) out.Nil(); else out.Text(n); }
     });
 
+    // (x, y, cell, across, down). One letter for each cell of a grid, by rows from its corner of the south west: '1' a street for cars goes through
+    // it, '0' its square of 512 metres has none, '.' its square does but not that cell, '?' its square does and is not loaded here. Which ones are
+    // '0' is the same for every player. Nothing when this game does not say it.
+    Define("ScarlettGetStreetGrid", [this](Resource&, mp::Reader& a, mp::Writer& out) {
+        const auto g = detail::Flatten(a);
+        const double x = OneOr(g, 0, 0), y = OneOr(g, 1, 0), cell = OneOr(g, 2, 0), across = OneOr(g, 3, 0), down = OneOr(g, 4, 0);
+        if (!(cell >= 16) || !(across >= 1) || !(down >= 1) || !(across * down <= 16384) || !(std::fabs(x) <= 1e5) || !(std::fabs(y) <= 1e5)) throw mp::Error("ScarlettGetStreetGrid: x, y, the metres of a cell, from 16 on, and how many there are across and down, up to 16384 in all");
+        const std::string cells = game_.StreetGrid(x, y, cell, uint32_t(across), uint32_t(down));
+        out.Array(1);
+        if (cells.empty()) out.Nil(); else out.Text(cells);
+    });
+
     // (x, y, z, least, most). A free place on a street at that distance, better if this player does not see it: where, which way the traffic
     // goes there, and whether it is out of sight. Nothing when there is none.
     DefinePlace("ScarlettFindStreetSpot", [this](Resource&, mp::Reader& a, mp::Writer& out) {
