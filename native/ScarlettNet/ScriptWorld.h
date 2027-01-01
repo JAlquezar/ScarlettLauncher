@@ -7,6 +7,7 @@
 #include "ClipBlock.h"
 #include "Doors.h"
 #include "GroundMarks.h"
+#include "LiveWire.h"
 #include "MapMarks.h"
 #include "PhoneTypes.h"
 #include "ScriptControls.gen.h"
@@ -147,6 +148,8 @@ struct GameLink {
     virtual std::vector<uint32_t> ShopItems(uint32_t /*dollars*/) { return {}; }
     /// ScriptWorldPopulation.h. From 0 to 1.5, and the police 0 or 1; below zero, what the server says for everybody. False when that part is off.
     virtual bool Population(float /*traffic*/, float /*people*/, int /*police*/) { return false; }
+    /// Whether the server has that part of /fullsync on: LiveWire.h.
+    virtual bool Part(uint32_t) { return true; }
     /// ScriptWorldDoors.h. Which doors of the buildings have to be shut or open, and which ones the players have open.
     virtual void Doors(std::vector<doors::Rule>, std::vector<doors::Shared>, uint32_t /*self*/) {}
     virtual bool TakeDoor(doors::Move&) { return false; }
@@ -349,6 +352,7 @@ public:
         help_ = print_ = {};
         fade_ = {};
         game_.EndGround(0);
+        ClearPlaced();
         modelNames_.clear();
         modelShorts_.clear();
         tuned_.clear();
@@ -417,7 +421,7 @@ private:
     struct Model { uint64_t key = 0; bool here = false; };
     struct Waiting { uint32_t ticket; std::string id; bool ready = false; PackageStore::Ready result; };
     struct Player { std::string id, name; };
-    struct Made { uint64_t ticket = 0; uint32_t instance = 0; SpawnKind kind = SpawnKind::Vehicle; enum State : uint8_t { Asked, There } state = Asked; abi::NativeHandle entity{}; };
+    struct Made { uint64_t ticket = 0; uint32_t instance = 0; SpawnKind kind = SpawnKind::Vehicle; enum State : uint8_t { Asked, There } state = Asked; abi::NativeHandle entity{}; bool shared = false; uint64_t model = 0; Bytes held{}; };
     /// Whom this player hears and speaks to besides those who are near.
     struct VoiceLines {
         struct Target { std::set<int64_t> channels, players; };
@@ -1184,6 +1188,33 @@ private:
     void StepDoors();
     int64_t Dimension();
     void StepPopulation();
+
+    // ---------------------------------------------------------------- what the resources place: ScriptWorldPlaced.h
+
+    struct Thing {
+        Bytes said;
+        bool person = false, solid = true;
+        uint64_t model = 0;
+        mp::Vec at, turn, from;  // from: where the one that carries it is
+        double away = 0;
+        std::string does, clip, bone;
+        abi::NativeHandle by{};
+    };
+    struct Shown { Thing is; abi::NativeHandle entity{}, on{}; uint64_t ticket = 0, again = 0, actUntil = 0; };
+    struct Lit { mp::Vec at; int reach = 0; bool gas = false; uint64_t check = 0; };
+    bool Yes(const char* name, const Bytes& args);
+    bool WhereIs(abi::NativeHandle h, mp::Vec& at);
+    std::map<int64_t, Thing> ThingsNear(const mp::Vec& me);
+    void TakeThing(const Shown& s);
+    void HangThing(Shown& s);
+    void SettleThing(Shown& s);
+    void ActThing(Shown& s);
+    void StepPlaced();
+    void StepFires(bool here, const mp::Vec& me);
+    void ClearPlaced();
+    void DefinePlaced();
+    void NoteHeld(const Native& n, Resource& r, mp::Reader args, const Cells& cells, const uint64_t ret[4]);
+    void TellHeld();
     void ForgetDoors(uint32_t instance);
     bool ShutForMe(const Bytes& state) const;
     Bytes Ask(Resource& r, const char* name, const Bytes& args);
@@ -1337,6 +1368,12 @@ private:
     std::map<uint32_t, FoundDoor> doors_;  // ScriptWorldDoors.h
     uint64_t doorsAt_ = 0, populationAt_ = 0;
     bool quiet_ = false;  // there is no police in this dimension
+    std::map<int64_t, Shown> shown_;
+    std::map<int64_t, Lit> lit_;
+    std::set<uint64_t> placedRefused_;
+    std::map<int64_t, int32_t> boneTags_;  // by the place of a bone in the body of this player: its number
+    Bytes heldTold_;
+    uint64_t placedAt_ = 0, placedReadAt_ = 0;
     std::set<uint32_t> shut_;            // the vehicles that do not open for this player
     Landing landing_;
     Stood stood_;                 // where it was before the resources moved it
@@ -1439,6 +1476,7 @@ private:
 #include "ScriptWorldShops.h"
 #include "ScriptWorldPopulation.h"
 #include "ScriptWorldDoors.h"
+#include "ScriptWorldPlaced.h"
 #include "ScriptWorldBones.h"
 #include "ScriptWorldLanding.h"
 #include "ScriptWorldWorkshop.h"

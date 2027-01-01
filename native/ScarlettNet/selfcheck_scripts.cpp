@@ -286,7 +286,8 @@ struct FakeLink : GameLink {
     int mostStars = -1, wantStars = -1, arrest = 0;
     void MostStars(int most) override { mostStars = most; }
     std::vector<float> population;
-    bool populates = true;
+    bool populates = true, parts = true;
+    bool Part(uint32_t) override { return parts; }
     bool Population(float traffic, float people, int police) override { population = {traffic, people, float(police)}; return populates; }
     void WantStars(int stars) override { wantStars = stars; }
     int TakeArrest() override { return std::exchange(arrest, 0); }
@@ -3079,6 +3080,129 @@ static void Populations() {
     Check(is(0.5f, -1, 1) && c.link.mostStars == 6, "population: and back in the first one, what is said of it");
 }
 
+static void PlacedThings() {
+    Client c(L"placed");
+    c.link.wait = 1;
+    std::vector<std::pair<std::string, std::vector<uint64_t>>> asked;
+    bool held = false;
+    uint64_t burning = 0;
+    c.link.play = [&](const std::string& n, const Cells& in, uint64_t* ret) {
+        asked.emplace_back(n, std::vector<uint64_t>(in.at, in.at + in.count));
+        ret[0] = ret[1] = 0;
+        if (n == "GetEntityCoords") { const float at[4] = {100, 200, 30, 0}; std::memcpy(ret, at, 16); }
+        else if (n == "IsEntityAttachedToEntity") ret[0] = held;
+        else if (n == "GetPedBoneIndex") ret[0] = 41;
+        else if (n == "GetEntityBoneIndexByName") ret[0] = uint64_t(int64_t(-1));
+        else if (n == "AttachEntityToEntity") held = true;
+        else if (n == "GetNumberOfFiresInRange") ret[0] = burning;
+        else if (n == "DoesEntityExist" || n == "IsModelInCdimage") ret[0] = 1;
+        return true;
+    };
+    const auto times = [&](const char* name) { return std::count_if(asked.begin(), asked.end(), [&](const auto& a) { return a.first == name; }); };
+    c.Join();
+    const auto one = [](mp::Writer& w, int id, bool person, double x, double y, double sight, const char* does = "", const char* clip = "", bool solid = true) {
+        w.Array(13).Int(id).Bool(person).Int(0x1234).Number(x).Number(y).Number(30).Number(0).Number(0).Number(90).Bool(solid).Number(sight).Text(does).Text(clip);
+    };
+    mp::Writer street;
+    street.Array(5);
+    one(street, 1, false, 110, 200, 120, "", "", false);
+    one(street, 2, true, 105, 200, 80, "WORLD_COOK");
+    one(street, 3, true, 106, 200, 80, "guards", "idle");
+    one(street, 4, false, 120, 220, 10);  // that one is only seen from ten metres
+    one(street, 5, false, 110, 230, 120);
+    const mp::Bytes all = street.Take();
+    c.Bag("global", "scarlett:placed:0:0:1", all);
+    c.Bag("global", "scarlett:placed:2:0:1", all);
+    c.Step(80);
+    std::vector<float> places;
+    for (const SpawnOrder& o : c.link.orders) places.push_back(o.x);
+    Check(places == std::vector<float>{110, 105, 106, 110} && c.link.orders[1].kind == SpawnKind::Ped && c.link.orders[0].kind == SpawnKind::Object && std::abs(c.link.orders[0].heading - 1.5708f) < 0.001f,
+          "placed: what is near is made, and what is far or in another dimension is not");
+    Check(times("FreezeEntityPosition") == 4 && times("SetEntityInvincible") == 2 && times("SetEntityCollision") == 1 && times("TaskStartScenarioInPlaceHash") == 1 && c.link.clips.size() == 1 && c.link.clips[0].second.again,
+          "placed: nothing of it moves, the people do what they were told, and one thing can be walked through");
+    c.Step(200);
+    Check(c.link.orders.size() == 4 && c.link.unmade.empty() && times("TaskStartScenarioInPlaceHash") == 1, "placed: and it is left alone");
+    Check(c.Run("links", R"LUA(
+        local it = ScarlettPlacedEntity(1)
+        print('linked', it ~= 0, ScarlettPlacedId(it), ScarlettPlacedEntity(4), ScarlettPlacedId(PlayerPedId()))
+    )LUA") && c.Said("linked\ttrue\t1\t0\t0"), "placed: a resource of the player knows which one is which");
+    mp::Writer less;
+    less.Array(1);
+    one(less, 1, false, 111, 200, 120);
+    c.Bag("global", "scarlett:placed:0:0:1", less.Take());
+    c.Step(80);
+    Check(c.link.unmade.size() == 4 && c.link.orders.size() == 5 && c.link.orders.back().x == 111, "placed: what the server moved is made again, and the rest goes away");
+
+    c.Bag("player:3", "scarlett:worn", mp::Writer().Array(1).Array(9).Int(8).Int(0x77).Text("57005").Number(0.1).Number(0).Number(0).Number(0).Number(90).Number(0).Take());
+    asked.clear();
+    c.Step(60);
+    const auto hung = std::find_if(asked.begin(), asked.end(), [](const auto& a) { return a.first == "AttachEntityToEntity"; });
+    Check(c.link.orders.size() == 6 && times("AttachEntityToEntity") == 1 && hung->second[2] == c.link.me.lo && hung->second[4] == 41, "placed: what a player carries is on that bone of their body");
+    held = false;
+    c.Step(80);
+    Check(times("AttachEntityToEntity") == 2 && c.link.orders.size() == 6, "placed: and back there if the game let go of it");
+    c.Bag("entity:77", "scarlett:worn", mp::Writer().Array(1).Array(9).Int(9).Int(0x77).Text("boot").Number(0).Number(-1).Number(0.5).Number(0).Number(0).Number(0).Take());
+    held = false;
+    c.Step(60);
+    Check(c.link.orders.size() == 7 && times("GetEntityBoneIndexByName") >= 1, "placed: a vehicle carries things too");
+    c.Bag("player:3", "scarlett:worn", mp::Writer().Nil().Take());
+    c.Step(80);
+    Check(c.link.unmade.size() == 5, "placed: and when it is taken from them, it goes away");
+
+    // What the resources of a player hang from their own body: the others are told, and it is made in each game.
+    c.sent.clear();
+    held = false;
+    const auto shared = [&] { const Message* last = nullptr; for (const Message& m : c.sent) if (m.kind == MessageKind::ClientBagSet && m.key == "scarlett:held") last = &m; return last ? last->data : mp::Bytes{}; };
+    Check(c.Run("prop", R"LUA(
+        local box = CreateObject(0x1234567890ABCDEF, 100.0, 200.0, 30.0, true, true, false)
+        AttachEntityToEntity(box, PlayerPedId(), GetPedBoneIndex(PlayerPedId(), 57005), 0.1, 0.0, 0.0, 0.0, 90.0, 0.0, true, true, false, true, 1, true)
+        local mine = CreateObject(0x1234567890ABCDEF, 100.0, 200.0, 30.0, false, true, false)
+        AttachEntityToEntity(mine, PlayerPedId(), 3, 0.1, 0.0, 0.0, 0.0, 90.0, 0.0, true, true, false, true, 1, true)
+    )LUA"), "placed: a resource hangs things from its player");
+    c.Step(80);
+    const mp::Bytes told = mp::Writer().Array(1).Array(8).Int(0x1234567890ABCDEF).Text("22798").Number(0.1).Number(0).Number(0).Number(0).Number(90).Number(0).Take();
+    Check(shared() == told, "placed: and the others are told of the one that is for everybody, with the number of the bone");
+    held = false;
+    c.Step(80);
+    Check(shared() == mp::Bytes{mp::kNil}, "placed: and that it is over, when it does not hang any more");
+    c.Player(4, "her", "Her");
+    size_t was = c.link.orders.size();
+    c.Bag("player:4", "scarlett:held", told);
+    c.Bag("player:3", "scarlett:held", told);
+    asked.clear();
+    c.Step(80);
+    Check(c.link.orders.size() == was + 1 && times("AttachEntityToEntity") == 1, "placed: what another one hangs from theirs is seen here, and this player's own is not made twice");
+    was = c.link.unmade.size();
+    c.Bag("player:4", "scarlett:held", mp::Writer().Array(1).Array(8).Int(0x1234567890ABCDEF).Text("0").Number(50).Number(0).Number(0).Number(0).Number(0).Number(0).Take());
+    c.Step(80);
+    Check(c.link.unmade.size() == was + 1, "placed: but nothing that hangs far from the body");
+    c.Bag("player:4", "scarlett:held", mp::Writer().Nil().Take());
+
+    c.link.did.clear();
+    c.Bag("global", "scarlett:fires", mp::Writer().Array(2).Array(6).Int(20).Number(101).Number(200).Number(30).Int(5).Bool(true).Array(6).Int(21).Number(900).Number(200).Number(30).Int(5).Bool(false).Take());
+    c.Step(80);
+    Check(c.link.did == std::vector<std::string>{"fire 101 5 gas"}, "placed: the fire that is near burns");
+    burning = 3;
+    c.Step(600);
+    Check(c.link.did.size() == 1, "placed: and is not lit twice");
+    burning = 0;
+    c.Step(600);
+    Check(c.link.did.size() >= 2, "placed: and is lit again if the game let it go out");
+    asked.clear();
+    c.Bag("global", "scarlett:fires", mp::Writer().Nil().Take());
+    c.Step(80);
+    Check(times("StopFireInRange") == 1, "placed: until the server says that it is over");
+    c.link.parts = false;
+    const size_t before = c.link.unmade.size();
+    c.Step(80);
+    Check(c.link.unmade.size() == before + 2, "placed: with that part off there is nothing");
+    c.link.parts = true;
+    const size_t made = c.link.orders.size();
+    c.Bag("global", "scarlett:placed:0:0:1", mp::Writer().Array(2).Array(2).Int(1).Text("no").Text("no").Take());
+    c.Step(80);
+    Check(c.link.orders.size() == made + 1, "placed: what is not understood makes nothing");
+}
+
 static void Doors() {
     Client c(L"doors");
     c.Join();
@@ -4286,7 +4410,7 @@ int main(int count, char** given) {
     const std::set<std::string> only(given + (count > 0 ? 1 : 0), given + count);
     struct Part { const char* name; void (*check)(); bool engine; };
     const Part parts[] = {{"packages", Packages, true}, {"talk", Talk, true}, {"limits", Limits, true}, {"natives", Natives, true}, {"dialects", Dialects, true}, {"hud", Hud, true}, {"base", Base, true}, {"core", Core, true}, {"money", MoneyAndList, true}, {"target", Targets, true}, {"workshop", Workshop, true}, {"places", Places, true}, {"demo", Demo, true},
-        {"bones", Bones, true}, {"bazaar", Bazaar, true}, {"applications", Applications, true}, {"lab", Lab, true}, {"gamephone", GamePhone, true}, {"chatpage", ChatPage, true}, {"chat", ChatOfTheServer, true}, {"pages", Pages, true}, {"keys", Keys, true}, {"javascript", JavaScript, true}, {"templates", Templates, true}, {"compat", Compat, true}, {"fivem", FiveM, true}, {"weather", Weather, true}, {"cars", Cars, true}, {"police", Police, true}, {"shops", Shops, true}, {"doors", Doors, true}, {"population", Populations, true}, {"map", Map, true}, {"ground", Ground, true}, {"gestures", Gestures, true}, {"lists", Lists, true},
+        {"bones", Bones, true}, {"bazaar", Bazaar, true}, {"applications", Applications, true}, {"lab", Lab, true}, {"gamephone", GamePhone, true}, {"chatpage", ChatPage, true}, {"chat", ChatOfTheServer, true}, {"pages", Pages, true}, {"keys", Keys, true}, {"javascript", JavaScript, true}, {"templates", Templates, true}, {"compat", Compat, true}, {"fivem", FiveM, true}, {"weather", Weather, true}, {"cars", Cars, true}, {"police", Police, true}, {"shops", Shops, true}, {"doors", Doors, true}, {"population", Populations, true}, {"placed", PlacedThings, true}, {"map", Map, true}, {"ground", Ground, true}, {"gestures", Gestures, true}, {"lists", Lists, true},
         {"models", ModelNames, false}, {"making", Making, false}, {"painting", Painting, false}, {"discord", DiscordCheck, false}};
     for (const std::string& name : only) Check(std::any_of(std::begin(parts), std::end(parts), [&](const Part& p) { return name == p.name; }), "there is a part called " + name);
     wchar_t exe[MAX_PATH]{}, temp[MAX_PATH]{};

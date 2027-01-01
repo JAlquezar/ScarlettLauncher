@@ -366,6 +366,7 @@ public:
     }
     int64_t ShopPrice(uint32_t item) override { return shops::Prices::Of(shops::Prices::Table(base_), item); }
     std::vector<uint32_t> ShopItems(uint32_t dollars) override { return shops::Prices::Costing(shops::Prices::Table(base_), dollars, 100); }
+    bool Part(uint32_t part) override { return entities_.HasPart(part); }
     bool Population(float traffic, float people, int police) override {
         const bool on = entities_.HasPart(live::kPartPopulation);
         if (!on) { traffic = people = -1.0f; police = -1; }

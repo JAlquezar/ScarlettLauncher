@@ -5,6 +5,8 @@
 
 namespace scarlett::script {
 
+namespace detail { constexpr uint64_t kAttachHash = 0x54F86920946442C7ull, kBoneHash = 0x41A551CEC0BD72F7ull; }  // AttachEntityToEntity and GetPedBoneIndex
+
 /// The server can close all that nobody has gone over ("checked"), or some by their name, while people play.
 inline void World::ChooseNatives() {
     const auto value = [this](const char* name) { const auto it = convars_.find(name); return it == convars_.end() ? std::string() : Lower(it->second); };
@@ -47,6 +49,8 @@ inline void World::CallNative(size_t i, Resource& r, mp::Reader& a, mp::Writer& 
         nativeTold_[i] = true;
         game_.Log(0, "script:" + r.id, std::string(n.name) + ": only one public source gives this name. If it does something else, say it to the authors of Scarlett");
     }
+    const bool hangs = n.hash == detail::kAttachHash || n.hash == detail::kBoneHash;
+    const mp::Reader args = a;
     Cells cells;
     uint64_t ret[4]{};
     bool elsewhere = false;
@@ -71,6 +75,7 @@ inline void World::CallNative(size_t i, Resource& r, mp::Reader& a, mp::Writer& 
     }
     // An entity that is gone gives zero, false or nothing, as in FiveM. The game never sees it.
     if (there && !game_.Call(n, cells, ret)) throw mp::Error(std::string(n.name) + " is not available in this game");
+    if (hangs && there) NoteHeld(n, r, args, cells, ret);
     if (n.result == 'm' && there) { out.Array(1).Int(ModelFor(r, ret[0])); return; }
     UnpackResult(n, ret, cells, [this](uint64_t lo, uint64_t hi) { return HandleOf(abi::NativeHandle{lo, hi}); }, out, r.dialect);
 }
