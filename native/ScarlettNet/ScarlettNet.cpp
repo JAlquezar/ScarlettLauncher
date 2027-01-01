@@ -4702,6 +4702,12 @@ DWORD WINAPI WorkerThread(LPVOID) {
             },
             &g_sounds,
             [modDir](int percent) { scarlett::voice::detail::WriteSmallFile(modDir + L"\\scarlett_sounds.txt", std::to_string(percent)); }});
+        // Kept in a file, as the others: on until the player says no.
+        const std::wstring noPhotos = modDir + L"\\scarlett_photos_off.txt";
+        g_scriptGame.SetPhotos(&scarlett::photo::FramePhoto::The(), GetFileAttributesW(noPhotos.c_str()) == INVALID_FILE_ATTRIBUTES, [noPhotos](bool on) {
+            if (on) DeleteFileW(noPhotos.c_str());
+            else if (HANDLE f = CreateFileW(noPhotos.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, 0, nullptr); f != INVALID_HANDLE_VALUE) CloseHandle(f);
+        });
         g_scriptGame.SetHooks(ScriptHooks());
         g_nametagOverlay.SetSuggester([](const std::string& text) {
             std::vector<scarlett::ui::NametagOverlay::ChatSuggestion> out;

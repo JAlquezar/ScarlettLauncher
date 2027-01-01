@@ -7,6 +7,7 @@
 #include "GroundMarks.h"
 #include "MapMarks.h"
 #include "CityKeeper.h"
+#include "PhotoDesk.h"
 #include "PictureShelf.h"
 #include "SoundMix.h"
 #include "SoundShelf.h"
@@ -130,6 +131,10 @@ struct GameLink {
     /// ScriptWorldPictures.h: the drawings of the resources that the game has. Nothing when it cannot have them.
     virtual picture::Shelf* Pictures() { return nullptr; }
     virtual void PutPictures(uint64_t, bool) {}
+    /// ScriptWorldPhoto.h: who takes the photos of the game, and whether the player lets it.
+    virtual photo::Camera* Camera() { return nullptr; }
+    virtual bool PhotosWanted() { return true; }
+    virtual void KeepPhotos(bool) {}
     virtual void KeepSounds(int /*percent*/) {}
     /// The name of a mark of the map, already as the game takes it.
     virtual void NameMark(int64_t, const std::string&) {}
@@ -274,6 +279,7 @@ public:
         StepPlaces();
         StepLanding();
         StepSounds();
+        StepPhotos();
         ApplyFocus();
         CheckCuts();
         ApplyVoice();
@@ -309,6 +315,7 @@ public:
         ClearPlaces();
         stood_ = {};
         ClearSounds();
+        photosBy_.clear();
         holder_ = filming_ = -1;
         toldBack_.clear();
         fivem_.clear();
@@ -617,6 +624,7 @@ private:
         ForgetPlaces(instance);
         ForgetSounds(instance);
         ForgetPictures(instance);
+        photos_.Forget(instance);
         const auto it = std::find_if(resources_.begin(), resources_.end(), [&](const auto& x) { return x.get() == &r; });
         const std::unique_ptr<Resource> gone = std::move(*it);
         resources_.erase(it);
@@ -995,7 +1003,7 @@ private:
     }
     /// From the chat, or from ExecuteCommand: what is not from here is from the server.
     void Typed(const std::string& line) {
-        if (!open_ || RunCommand(line) || KeyOrders(line) || PlaceOrders(line) || SoundOrders(line)) return;
+        if (!open_ || RunCommand(line) || KeyOrders(line) || PlaceOrders(line) || SoundOrders(line) || PhotoOrders(line)) return;
         if (Lower(line) == "disconnect") { game_.Leave(); return; }
         Message m;
         m.kind = MessageKind::ClientCommand;
@@ -1170,6 +1178,10 @@ private:
     void ForgetPictures(uint32_t instance);
     void ClearSounds();
     bool SoundOrders(const std::string& line);
+    void DefinePhotos();                 // ScriptWorldPhoto.h
+    std::string PhotosOff();
+    void StepPhotos();
+    bool PhotoOrders(const std::string& line);
     void DefineLanding();
     void StepLanding();
     void EndLanding();
@@ -1261,6 +1273,8 @@ private:
     std::map<std::tuple<uint32_t, std::string, picture::Use>, uint64_t> drawings_;  // ScriptWorldPictures.h: of which resource, which file and where
     uint32_t picturesSeen_ = 0;
     bool picturesOff_ = false;
+    photo::Desk photos_;                 // ScriptWorldPhoto.h
+    std::map<std::string, int> photosBy_;  // how many each resource took on this server
     places::Spot placesEye_;
     uint64_t placesAt_ = 0;
     bool placesSeen_ = false, placesOff_ = false;
@@ -1354,3 +1368,4 @@ private:
 #include "ScriptWorldCity.h"
 #include "ScriptWorldSound.h"
 #include "ScriptWorldPictures.h"
+#include "ScriptWorldPhoto.h"

@@ -272,6 +272,17 @@ struct FakeLink : GameLink {
     scarlett::picture::Shelf* Pictures() override { return &drawings; }
     void PutPictures(uint64_t now, bool off) override { drawings.Step(wall, now, off); }
     void KeepSounds(int percent) override { kept = percent; }
+    /// A camera that answers when the test says so.
+    struct Eye : scarlett::photo::Camera {
+        uint64_t number = 0; uint32_t wide = 0; float quality = 0; bool busy = false, answers = true; std::string jpeg = std::string("\xFF\xD8\xFF\x00z", 5), why;
+        uint64_t Ask(uint32_t w, float q) override { if (busy) return 0; busy = true; wide = w; quality = q; return ++number; }
+        bool Take(scarlett::photo::Photo& out) override { if (!busy || !answers) return false; busy = false; out = {number, wide, wide / 2, why.empty() ? jpeg : std::string(), why}; return true; }
+        void GiveUp(const char* w) override { why = w; answers = true; }
+    } eye;
+    bool photosWanted = true;
+    scarlett::photo::Camera* Camera() override { return &eye; }
+    bool PhotosWanted() override { return photosWanted; }
+    void KeepPhotos(bool on) override { photosWanted = on; }
     bool HidePiece(const scarlett::places::Hide& h, bool hide) override { char s[80]; std::snprintf(s, sizeof(s), "%s %.1f %.1f %.1f %.1f", hide ? "hide" : "give", h.at.x, h.at.y, h.at.z, h.radius); cityDid.push_back(s); return true; }
     scarlett::places::PartIs CityPart(uint64_t key) override { const auto it = cityParts.find(key); return it == cityParts.end() ? scarlett::places::PartIs::Unknown : it->second ? scarlett::places::PartIs::Shown : scarlett::places::PartIs::Hidden; }
     void ShowCityPart(uint64_t key, bool show) override { cityParts[key] = show; }
@@ -2048,6 +2059,9 @@ static void Lab() {
     Check(c.Until([&] { return c.Said("the drawing: mark 2881486848, icon asked"); }, 4000) && c.link.inPhone.icons.back().picture == 0x7700000000000060ull, "lab: a star in the phone and on the map");
     close();
     Check(c.link.inPhone.icons.empty() || c.link.inPhone.icons.back().name != "Star", "lab: and they go");
+    show("photo");
+    Check(c.Until([&] { return c.Said("the photo: 960 x 480, 0 KB"); }, 4000), "lab: a photo of the game");
+    close();
     // The screen belongs to one resource, and goes with it.
     Check(c.Run("one", "print('one', ScarlettScreenCard(100, 200, 'x'), ScarlettScreenCard(1, 1, 'x'))") && c.Said("one\ttrue") && c.link.screen == "100x200 x", "screen: for the first one that asks");
     Check(c.Run("two", "print('two', ScarlettScreenCard(100, 200, 'y')) ScarlettScreenOff()") && c.Said("two\tfalse\tanother resource has the screen") && c.link.screen == "100x200 x", "screen: not for a second one, that cannot turn it off either");
@@ -3787,6 +3801,95 @@ static void Drawings() {
     Check(c.link.wall.did.size() == 2 && c.link.wall.did[0].compare(0, 4, "back") == 0, "drawings: the map has its own again when the resource stops");
 }
 
+static void Photos() {
+    Client c(L"photos");
+    c.Join();
+    const char* const shot = R"LUA(
+        function shot(how, form)
+            local number, no = ScarlettTakePhoto(how)
+            if not number then print('no', no) return end
+            CreateThread(function()
+                local photo
+                repeat Wait(0) photo = ScarlettPhoto(number, form) until photo
+                print('photo', photo.width, photo.height, photo.data and #photo.data, photo.why, form and photo.data)
+                print('again', ScarlettPhoto(number).why)
+            end)
+            return number
+        end
+        RegisterCommand(GetCurrentResourceName(), function(_, args) last = shot({ width = tonumber(args[1]), quality = tonumber(args[2]) }, args[3]) end)
+        RegisterCommand('peep', function(_, args) print('peep', ScarlettPhoto(tonumber(args[1])).why) end)
+    )LUA";
+    c.Start("cam", c.offer.Resource("cam", {shot}));
+    c.Start("other", c.offer.Resource("other", {shot}));
+    const auto order = [&](const std::string& what, int steps = 6) { c.link.log.clear(); c.world.OfferCommand(what); c.Step(steps); };
+    const auto later = [&](int ms) { c.Step(ms / 16 + 1); };
+    Check(c.Until([&] { return c.world.IsRunning("cam") && c.world.IsRunning("other"); }), "photos: they start");
+    order("/cam 800 0.5");
+    Check(c.link.eye.wide == 800 && c.link.eye.quality == 0.5f && c.Said("photo\t800\t400\t5\tnil\tnil") && c.Said("again\tthere is no photo with that number"), "photos: the bytes of the file, once");
+    Check(c.Said("cam takes photos of the game"), "photos: and the log of the player says who");
+    order("/cam 800");
+    Check(c.Said("no\tone each second for each resource"), "photos: one each second");
+    later(1100);
+    order("/cam 99999 9 uri");
+    Check(c.link.eye.wide == 1920 && c.link.eye.quality == 1.0f && c.Said("data:image/jpeg;base64,/9j/AHo="), "photos: never wider than the limit, and as a page takes it");
+    later(1100);
+    c.link.eye.answers = false;
+    order("/cam 100");
+    order("/other 200");
+    Check(c.link.eye.wide == 100 && !c.Said("photo\t"), "photos: one after another");
+    order("/peep 3", 2);
+    Check(c.Said("peep\tthere is no photo with that number"), "photos: one of another resource cannot be seen");
+    c.link.eye.answers = true;
+    c.Step(8);
+    Check(c.link.eye.wide == 200 && c.Said("photo\t100\t50\t5") && c.Said("photo\t200\t100\t5"), "photos: and the other one has its turn");
+    later(1100);
+    c.link.eye.answers = false;
+    order("/cam 300");
+    Check(c.Until([&] { return c.Said("photo\tnil\tnil\tnil\tthe game is not showing frames"); }, 9000), "photos: a game without frames does not leave anybody waiting");
+    c.link.eye.why.clear();
+    order("/photos");
+    Check(c.Said("Taken here: cam (4), other (1). /photos on|off") || c.Said("cam (4), other (1). /photos on|off"), "photos: who took them");
+    order("/photos off");
+    Check(!c.link.photosWanted, "photos: the player can turn them off");
+    later(1100);
+    order("/cam 300");
+    Check(c.Said("no\tthe player has the photos off"), "photos: and then there are none");
+    order("/photos on");
+    c.Convar("scarlett_photos", "off");
+    c.Step(2);
+    order("/cam 300");
+    Check(c.link.photosWanted && c.Said("no\tthis server has the photos off"), "photos: the server too");
+    c.Convar("scarlett_photos", "on");
+    // What nobody picks up is not kept, and one that stops leaves nothing.
+    Check(c.Run("lazy", "print('first', (ScarlettTakePhoto())) for i = 1, 3 do Wait(1050) print('n', (ScarlettTakePhoto())) end Wait(1050) print('fifth', ScarlettTakePhoto())", "") && c.Until([&] { return c.Said("fifth\tnil\tthere are already 4"); }, 9000), "photos: four that nobody picks up are the limit");
+    c.Stop("lazy");
+    c.Step(3);
+    order("/cam 320");
+    Check(c.Said("photo\t320\t160\t5"), "photos: and when it stops there is room again");
+    // With the names of screenshot-basic, from BaseResources/photos.
+    wchar_t folder[MAX_PATH]{};
+    if (!GetEnvironmentVariableW(L"SCARLETT_BASE", folder, MAX_PATH)) return;
+    Check(c.Run("photos", FileText(std::wstring(folder) + L"\\photos\\client.lua"), "meta provide screenshot-basic\n"), "photos: the resource of the server starts");
+    Check(c.Run("phone", "exports['screenshot-basic']:requestScreenshot(function(data) print('basic', data) end) exports['screenshot-basic']:requestScreenshotUpload('https://example.org', 'files[]', function(data) print('upload', data) end)")
+        && c.Until([&] { return c.Said("basic\tdata:image/jpeg;base64,/9j/AHo="); }) && c.Said("upload\t{}") && c.Said("does not send files to the internet"), "photos: a script that asks screenshot-basic");
+    c.link.eye.jpeg.assign(60000, 'x');
+    c.sent.clear();
+    c.Step(70);
+    c.Event("photos:ask", mp::Writer().Array(3).Int(7).Int(240000).Number(0.7).Take());
+    std::string whole;
+    int pieces = 0;
+    Check(c.Until([&] {
+        for (const Message& m : c.sent) if (m.name == "photos:piece") { mp::Reader a(m.data); a.Array(); const bool mine = a.Int() == 7 && a.Int() == ++pieces; if (mine && a.Int() == 3) whole += a.Text(); }
+        c.sent.clear();
+        return pieces == 3;
+    }) && whole.size() == 23 + 80000 && whole.compare(0, 23, "data:image/jpeg;base64,") == 0, "photos: for the server, in pieces that fit in an event");
+    c.link.eye.jpeg.assign(200000, 'x');
+    c.Step(70);
+    c.Event("photos:ask", mp::Writer().Array(3).Int(8).Int(240000).Number(0.7).Take());
+    std::string why;
+    Check(c.Until([&] { for (const Message& m : c.sent) if (m.name == "photos:piece") { mp::Reader a(m.data); a.Array(); a.Int(); if (a.Int() == 0) { a.Int(); why = a.Text(); } } c.sent.clear(); return !why.empty(); }, 12000) && why == "it is too big to be sent" && c.link.eye.wide == 320, "photos: smaller and smaller, and then it says it");
+}
+
 static void Sounds() {
     Client c(L"sounds");
     float carX = 100;
@@ -3917,7 +4020,7 @@ int main(int count, char** given) {
     const std::set<std::string> only(given + (count > 0 ? 1 : 0), given + count);
     struct Part { const char* name; void (*check)(); bool engine; };
     const Part parts[] = {{"packages", Packages, true}, {"talk", Talk, true}, {"limits", Limits, true}, {"natives", Natives, true}, {"dialects", Dialects, true}, {"hud", Hud, true}, {"base", Base, true}, {"core", Core, true}, {"money", MoneyAndList, true}, {"demo", Demo, true},
-        {"bones", Bones, true}, {"bazaar", Bazaar, true}, {"applications", Applications, true}, {"lab", Lab, true}, {"gamephone", GamePhone, true}, {"chatpage", ChatPage, true}, {"chat", ChatOfTheServer, true}, {"pages", Pages, true}, {"keys", Keys, true}, {"javascript", JavaScript, true}, {"templates", Templates, true}, {"compat", Compat, true}, {"fivem", FiveM, true}, {"weather", Weather, true}, {"map", Map, true}, {"ground", Ground, true}, {"cars", Cars, true}, {"places", Places, true}, {"city", City, true}, {"sounds", Sounds, true}, {"drawings", Drawings, true}, {"builder", Builder, true}, {"lists", Lists, true},
+        {"bones", Bones, true}, {"bazaar", Bazaar, true}, {"applications", Applications, true}, {"lab", Lab, true}, {"gamephone", GamePhone, true}, {"chatpage", ChatPage, true}, {"chat", ChatOfTheServer, true}, {"pages", Pages, true}, {"keys", Keys, true}, {"javascript", JavaScript, true}, {"templates", Templates, true}, {"compat", Compat, true}, {"fivem", FiveM, true}, {"weather", Weather, true}, {"map", Map, true}, {"ground", Ground, true}, {"cars", Cars, true}, {"places", Places, true}, {"city", City, true}, {"sounds", Sounds, true}, {"drawings", Drawings, true}, {"photos", Photos, true}, {"builder", Builder, true}, {"lists", Lists, true},
         {"models", ModelNames, false}, {"making", Making, false}, {"painting", Painting, false}, {"discord", DiscordCheck, false}};
     for (const std::string& name : only) Check(std::any_of(std::begin(parts), std::end(parts), [&](const Part& p) { return name == p.name; }), "there is a part called " + name);
     wchar_t exe[MAX_PATH]{}, temp[MAX_PATH]{};

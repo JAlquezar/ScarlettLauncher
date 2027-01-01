@@ -12,6 +12,7 @@
 #include <dxgi1_4.h>
 #include <d3dcompiler.h>
 
+#include "FramePhoto.h"
 #include "GameScreen.h"
 #include "NuiDraw.h"
 #include "ViewportProjection.h"
@@ -606,6 +607,18 @@ private:
         device->Release();
     }
 
+    nui::FrameSpace Space() const { return color_.load() == DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020 ? nui::FrameSpace::Pq : nui::FrameSpace::Sdr; }
+
+    void TakePhoto(IDXGISwapChain3* sc) {
+        ID3D12Device* device = nullptr;
+        if (FAILED(sc->GetDevice(IID_PPV_ARGS(&device))) || !device) return;
+        if (ID3D12CommandQueue* queue = QueueOf(sc, device)) {
+            photo::FramePhoto::The().Frame(device, queue, sc, origExecCmdLists_, Space());
+            queue->Release();
+        }
+        device->Release();
+    }
+
     void DrawPages(IDXGISwapChain3* sc) {
         if (!Paint(sc, draw_, *pages_)) return;
         lastPagesMs_.store(GetTickCount64());
@@ -617,8 +630,7 @@ private:
         if (FAILED(sc->GetDevice(IID_PPV_ARGS(&device))) || !device) return false;
         ID3D12CommandQueue* queue = QueueOf(sc, device);
         const auto serialize = reinterpret_cast<nui::FrameDraw::Serialize>(GetProcAddress(modD3d12_, "D3D12SerializeRootSignature"));
-        const nui::FrameSpace space = color_.load() == DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020 ? nui::FrameSpace::Pq : nui::FrameSpace::Sdr;
-        const bool drawn = queue && serialize && draw.Draw(device, queue, sc, origExecCmdLists_, fnD3DCompile_, serialize, space, picture);
+        const bool drawn = queue && serialize && draw.Draw(device, queue, sc, origExecCmdLists_, fnD3DCompile_, serialize, Space(), picture);
         if (queue) queue->Release();
         device->Release();
         return drawn;
@@ -648,6 +660,7 @@ private:
         std::lock_guard<std::mutex> lock(gpuMu_);
         draw_.Settle();
         drawOwn_.Settle();
+        photo::FramePhoto::The().Settle();
         WaitForGpu();
         ReleaseSwapchainOnly();
     }
@@ -943,6 +956,7 @@ private:
         ComPtrGuard<IDXGISwapChain3> sc3Guard(rawSc3);
         framesSeen_.fetch_add(1);
         if (screen::GameScreen::The().On()) PaintScreen(rawSc3);
+        if (photo::FramePhoto::The().On()) TakePhoto(rawSc3);  // before anything of ours is on the frame
         // The pages go under what the plugin writes, except while a script has the screen dark: they stay over that, as in FiveM.
         const bool last = pagesLast_.load();
         if (own_ && pages_ && PagesInFrame()) Paint(rawSc3, drawOwn_, *own_);

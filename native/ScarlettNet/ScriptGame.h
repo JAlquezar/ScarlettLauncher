@@ -149,6 +149,9 @@ public:
         drawings_.Step(picture::PictureStore::The(), now, off);
         for (const auto& line : drawings_.TakeLines()) Log(line.first ? 1 : 0, "pictures", line.second);
     }
+    photo::Camera* Camera() override { return camera_; }
+    bool PhotosWanted() override { return photosWanted_; }
+    void KeepPhotos(bool on) override { photosWanted_ = on; if (keepPhotos_) keepPhotos_(on); }
     void KeepSounds(int percent) override { if (sound_.keep) sound_.keep(percent); }
     bool PieceInFront(double metres, places::Ahead& out) override { return base_ != 0 && city::InFront(base_, ped_, float(metres), out); }
     bool HidePiece(const places::Hide& h, bool hide) override { return base_ != 0 && city::HidePiece(base_, h, hide); }
@@ -317,6 +320,8 @@ public:
         std::function<void(int)> keep;           // how loud the player wants them, for the next day
     };
     void SetVoice(Sound sound) { sound_ = std::move(sound); }
+    /// Who takes the photos, whether the player lets it, and how that is kept for the next day.
+    void SetPhotos(photo::Camera* camera, bool wanted, std::function<void(bool)> keep) { camera_ = camera; photosWanted_ = wanted; keepPhotos_ = std::move(keep); }
     /// From the network thread, which is the one that leaves.
     bool TakeLeave() { return leave_.exchange(false, std::memory_order_acq_rel); }
     void Log(int level, const std::string& who, const std::string& text) override {
@@ -345,6 +350,9 @@ private:
     abi::NativeHandle ped_{};
     Sound sound_;
     picture::Shelf drawings_;
+    photo::Camera* camera_ = nullptr;
+    bool photosWanted_ = true;
+    std::function<void(bool)> keepPhotos_;
     std::atomic<bool> leave_{false};
     std::atomic<const char*> inside_{nullptr};
     std::atomic<uint64_t> since_{0};
