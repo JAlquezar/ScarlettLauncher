@@ -62,7 +62,8 @@ static void Framed(const uint8_t* begin, const uint8_t* end, const uint8_t* info
     RtlAddFunctionTable(&all.back(), 1, reinterpret_cast<DWORD64>(base));
 }
 constexpr uint32_t kFrames = 0x1000;  // where the image keeps them, 16 bytes for each
-enum Frame : uint32_t { kPushesR14, kPushesRbx, kRecordFrame, kTouchesFrame, kTouchesNoMoreFrame };
+enum Frame : uint32_t { kPushesR14, kPushesRbx, kRecordFrame, kTouchesFrame, kTouchesNoMoreFrame, kContactsFrame };
+constexpr size_t kByHand = 3;  // the first places have a small function of their own here
 
 struct Part { uint8_t bytes[0x1200]{}; };
 using PartFn = uint64_t(__fastcall*)(const void*, void*, void*, void*, void*, void*, const void*);
@@ -99,10 +100,19 @@ static void Fill(Image& m) {
     m.Address(guards::kTouches + 13, reinterpret_cast<const void*>(&Job));
     m.Write(guards::kTouchesNoMore, {0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x20, 0x48, 0xB8, 0, 0, 0, 0, 0, 0, 0, 0, 0xFF, 0xD0, 0x48, 0x83, 0xC4, 0x20, 0x5B, 0x5F, 0x5E, 0xC3});
     m.Address(guards::kTouchesNoMore + 9, reinterpret_cast<const void*>(&Job));
+    m.Write(guards::kContacts, {0x56, 0x48, 0x83, 0xEC, 0x20, 0x48, 0xB8, 0, 0, 0, 0, 0, 0, 0, 0, 0xFF, 0xD0, 0x48, 0x83, 0xC4, 0x20, 0x5E, 0xC3});
+    m.Address(guards::kContacts + 7, reinterpret_cast<const void*>(&Job));
+    for (size_t i = kByHand; i < std::size(guards::kPlaces); ++i) {
+        const guards::Place& p = guards::kPlaces[i];
+        m.Write(p.at, {});
+        m.Write(p.away, {});
+        std::memcpy(m.base + p.at, p.code.bytes, p.code.size);
+        std::memcpy(m.base + p.away, p.awayCode.bytes, p.awayCode.size);
+    }
     // Version, bytes of the beginning, how many codes, no frame register. Then, from the last one to the first: where it ends, and what it does.
     m.Write(kFrames, {1, 2, 1, 0, 2, 0xE0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 0, 1, 0x30, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
                       1, 6, 3, 0, 6, 0x42, 2, 0x70, 1, 0x60, 0, 0, 0, 0, 0, 0, 1, 11, 5, 0, 11, 0x42, 7, 0x60, 6, 0xC0, 4, 0xE0, 2, 0xF0, 0, 0,
-                      1, 7, 4, 0, 7, 0x32, 3, 0x30, 2, 0x70, 1, 0x60, 0, 0, 0, 0});
+                      1, 7, 4, 0, 7, 0x32, 3, 0x30, 2, 0x70, 1, 0x60, 0, 0, 0, 0, 1, 5, 2, 0, 5, 0x32, 1, 0x60, 0, 0, 0, 0, 0, 0, 0, 0});
     const auto framed = [&](uint32_t begin, uint32_t bytes, Frame f) { Framed(m.base + begin, m.base + begin + bytes, m.base + kFrames + f * 16); };
     framed(0x024F4FD5 - 4, 14, kPushesRbx);
     framed(0x024F5431 - 5, 19, kPushesR14);
@@ -113,6 +123,165 @@ static void Fill(Image& m) {
     framed(guards::kRecord_, 23, kRecordFrame);
     framed(guards::kTouches, 35, kTouchesFrame);
     framed(guards::kTouchesNoMore, 27, kTouchesNoMoreFrame);
+    framed(guards::kContacts, 23, kContactsFrame);
+}
+
+/// What the processor has when it enters a place, and when it leaves it.
+struct Regs { uint64_t rax = 0, rcx = 0, rdx = 0, rbx = 0, rbp = 0, rsi = 0, rdi = 0, r12 = 0, r13 = 0, r14 = 0, r15 = 0, stack = 0, xmm0 = 0; };
+static Regs g_out;
+static uint64_t g_stack = 0;
+
+/// Writes code over what is there, also when it can already be run.
+static void Poke(uint8_t* at, const std::vector<uint8_t>& code) {
+    DWORD old = 0;
+    VirtualProtect(at, code.size(), PAGE_EXECUTE_READWRITE, &old);
+    std::memcpy(at, code.data(), code.size());
+    VirtualProtect(at, code.size(), PAGE_EXECUTE_READ, &old);
+    FlushInstructionCache(GetCurrentProcess(), at, code.size());
+}
+struct Bytes : std::vector<uint8_t> {
+    Bytes& Put(std::initializer_list<uint8_t> b) { insert(end(), b); return *this; }
+    Bytes& Whole(const void* p) { uint8_t b[8]; std::memcpy(b, &p, 8); insert(end(), b, b + 8); return *this; }
+};
+/// Code that keeps what there is in the processor, and returns that number to whoever entered with Enter().
+static const uint8_t* Landing(uint8_t number) {
+    static uint8_t* made[3]{};
+    if (made[number] != nullptr) return made[number];
+    Bytes b;
+    b.Put({0x48, 0xA3}).Whole(&g_out.rax).Put({0x48, 0xB8}).Whole(&g_out);
+    struct Register { uint8_t prefix, number; };
+    for (const Register r : {Register{0x48, 0x48}, {0x48, 0x50}, {0x48, 0x58}, {0x48, 0x68}, {0x48, 0x70}, {0x48, 0x78}, {0x4C, 0x60}, {0x4C, 0x68}, {0x4C, 0x70}, {0x4C, 0x78}})
+        b.Put({r.prefix, 0x89, r.number, static_cast<uint8_t>((b.size() - 20) / 4 * 8 + 8)});                       // mov [rax + 8 * n], register
+    b.Put({0x48, 0x89, 0x60, 88, 0x66, 0x0F, 0xD6, 0x40, 96});                                                     // mov [rax + 88], rsp; movq [rax + 96], xmm0
+    b.Put({0x48, 0xA1}).Whole(&g_stack).Put({0x48, 0x89, 0xC4, 0xB8, number, 0, 0, 0, 0x48, 0x81, 0xC4, 0xA8, 0, 0, 0});  // mov rsp, [stack]; mov eax, number; add rsp, 0A8h
+    b.Put({0x41, 0x5F, 0x41, 0x5E, 0x41, 0x5D, 0x41, 0x5C, 0x5F, 0x5E, 0x5D, 0x5B, 0xC3});
+    made[number] = static_cast<uint8_t*>(VirtualAlloc(nullptr, 4096, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE));
+    std::memcpy(made[number], b.data(), b.size());
+    return made[number];
+}
+/// The two ways on are at times two bytes apart: there is only room for a short jump, to where the long one fits.
+static void Lands(uint8_t* at, uint8_t number) {
+    const uint8_t far_ = number == 1 ? 0x60 : 0x70;
+    Poke(at, {0xEB, static_cast<uint8_t>(far_ - 2)});
+    Poke(at + far_, Bytes().Put({0xFF, 0x25, 0, 0, 0, 0}).Whole(Landing(number)));
+}
+/// Enters a place with those registers. @return the number of the landing where it ends
+static int Enter(const void* place, const Regs& in) {
+    static uint8_t* code = nullptr;
+    if (code == nullptr) {
+        code = static_cast<uint8_t*>(VirtualAlloc(nullptr, 4096, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE));
+        Bytes b;
+        b.Put({0x53, 0x55, 0x56, 0x57, 0x41, 0x54, 0x41, 0x55, 0x41, 0x56, 0x41, 0x57, 0x48, 0x81, 0xEC, 0xA8, 0, 0, 0});
+        b.Put({0x48, 0x89, 0xE0, 0x48, 0xA3}).Whole(&g_stack);                                                     // mov rax, rsp; mov [stack], rax
+        b.Put({0x49, 0x89, 0xCA, 0x49, 0x89, 0xD3, 0x49, 0x8B, 0x42, 88, 0x48, 0x89, 0x44, 0x24, 0x30});             // r10 = registers, r11 = place, [rsp + 30h] = stack
+        b.Put({0xC7, 0x44, 0x24, 0x2C, 99, 0, 0, 0});
+        b.Put({0x49, 0x8B, 0x4A, 8, 0x49, 0x8B, 0x52, 16, 0x49, 0x8B, 0x5A, 24, 0x49, 0x8B, 0x6A, 32, 0x49, 0x8B, 0x72, 40, 0x49, 0x8B, 0x7A, 48});
+        b.Put({0x4D, 0x8B, 0x62, 56, 0x4D, 0x8B, 0x6A, 64, 0x4D, 0x8B, 0x72, 72, 0x4D, 0x8B, 0x7A, 80, 0x49, 0x8B, 0x02, 0x41, 0xFF, 0xE3});
+        std::memcpy(code, b.data(), b.size());
+    }
+    return reinterpret_cast<int(__fastcall*)(const Regs*, const void*)>(code)(&in, place);
+}
+
+/// The places that only lack something: with it there they go on, and without it they leave by the way of the game, and it is counted.
+static void EachPlace(Image& m) {
+    alignas(16) static uint8_t full[0x2000], none[0x2000];
+    const auto word = [](void* at, uint64_t v) { std::memcpy(at, &v, 8); };
+    const auto ptr = [](const void* p) { return reinterpret_cast<uint64_t>(p); };
+    for (const size_t at : {0x18, 0x20, 0x68, 0x148, 0x780, 0x1180}) word(full + at, ptr(full));
+    word(full, ptr(full));
+    full[0x128] = none[0x128] = 4;
+    const float number = 2.5f;
+    std::memcpy(full + 0x40, &number, 4);
+    guards::State& s = guards::Now();
+    const auto place = [&](uint32_t at) {
+        for (size_t i = 0; i < std::size(guards::kPlaces); ++i) if (guards::kPlaces[i].at == at) return i;
+        return size_t{0};
+    };
+    size_t asked = 0;
+    /// Three ways in: with it there, without it, and (if it says so) one that is neither counted nor there.
+    const auto ask = [&](uint32_t at, const Regs& there, const Regs& gone, const char* what, auto&& more) {
+        const size_t i = place(at);
+        const guards::Place& p = guards::kPlaces[i];
+        const uint32_t on = p.on != 0 ? p.on : p.at + p.code.size;
+        Lands(m.base + p.away, 2);
+        if (on != p.away) Lands(m.base + on, 1);
+        const uint64_t before = s.at[i];
+        bool ok = Enter(m.base + at, there) == (on != p.away ? 1 : 2) && s.at[i] == before;
+        ok = ok && more(g_out, false);
+        ok = Enter(m.base + at, gone) == 2 && s.at[i] == before + 1 && ok;
+        ok = more(g_out, true) && ok;
+        Check(ok, what);
+        ++asked;
+    };
+    const auto any = [](const Regs&, bool) { return true; };
+    const auto with = [](uint64_t Regs::*r, uint64_t v) { Regs x; x.*r = v; return x; };
+
+    ask(0x0506E0A0, with(&Regs::rcx, ptr(full)), with(&Regs::rcx, ptr(none)), "a part without a body does not place it", [](const Regs& r, bool gone) { return r.stack == g_stack - (gone ? 0 : 0x88); });
+    alignas(16) uint8_t moved[16];
+    std::memset(moved, 0xFF, sizeof(moved));
+    Regs a = with(&Regs::rcx, ptr(full)), b = with(&Regs::rcx, ptr(none));
+    a.rdx = b.rdx = ptr(moved);
+    ask(0x05CAE950, a, b, "and has not moved, which is written", [&](const Regs&, bool gone) { return moved[0] == (gone ? 0 : 0xFF) && moved[15] == (gone ? 0 : 0xFF); });
+    ask(0x04FE1A18, with(&Regs::r14, ptr(full)), {}, "a vehicle without its record", any);
+    a = with(&Regs::rcx, ptr(full)), b = with(&Regs::rcx, ptr(none));
+    a.r15 = b.r15 = 2;
+    ask(0x05219680, a, b, "a part of a model without a list", [](const Regs& r, bool gone) { return r.xmm0 == 0 && (gone || r.rax == 0x360); });
+    uint32_t two = 0;
+    std::memcpy(&two, &number, 4);
+    ask(0x04E3FA80, with(&Regs::rcx, ptr(full)), with(&Regs::rcx, ptr(none)), "a number of a person that is not whole", [&](const Regs& r, bool gone) { return r.xmm0 == (gone ? 0 : two); });
+    ask(0x04E3FA80, with(&Regs::rcx, ptr(full)), {}, "and of nobody", [&](const Regs& r, bool gone) { return r.xmm0 == (gone ? 0 : two); });
+    --asked;
+    for (const uint32_t at : {0x009F24FBu, 0x00A7B72Au})
+        for (const uint64_t other : {ptr(none), ptr(m.base + 0x5F40FF8), uint64_t{0}, ~uint64_t{0}})
+            ask(at, with(&Regs::rax, ptr(m.base + 0x5F41100)), with(&Regs::rax, other), "what guides the steps has been given back", [](const Regs& r, bool gone) { return gone || r.rdx == 0x342FB499; });
+    asked -= 6;
+    ask(0x019E3406, with(&Regs::rcx, ptr(full)), with(&Regs::rcx, ptr(none)), "a task of walking without a movement has no copy", [](const Regs& r, bool gone) { return gone ? r.rdi == 0 : r.rax == 4; });
+    none[0x128] = 5;
+    Check(Enter(m.base + 0x019E3406, with(&Regs::rcx, ptr(none))) == 1, "and the other kinds go on as they did");
+    ask(0x0020EAF0, with(&Regs::rdx, ptr(full)), with(&Regs::rdx, ptr(none)), "a task that ends without an owner", any);
+    uint8_t owner[0x100];
+    std::memset(owner, 0xFF, sizeof(owner));
+    ask(0x050E0BD0, with(&Regs::rcx, ptr(owner)), {}, "nor is anything cleared in it", [&](const Regs&, bool) { return owner[0x88] == 0 && owner[0x8F] == 0 && owner[0x87] == 0xFF && owner[0x90] == 0xFF; });
+    for (const uint32_t called : {0x0519FAE0u, 0x05022FB0u}) { m.Write(called, {}); Poke(m.base + called, Bytes().Put({0xB0, 0x57, 0xC3})); }
+    ask(0x05302125, with(&Regs::rdx, 1), {}, "one that waits is asked about nobody", [](const Regs& r, bool gone) { return gone || (r.rax & 0xFF) == 0x57; });
+    ask(0x00F97642, with(&Regs::rax, 5), with(&Regs::rax, 0x1FFFE), "no room for one more", any);
+    a = with(&Regs::rsi, ptr(full)), b = with(&Regs::rsi, ptr(none));
+    a.rbx = b.rbx = 2;
+    ask(0x033AE92A, a, b, "what was under the feet has gone", [](const Regs& r, bool gone) { return r.rbx == (gone ? 0u : 2u); });
+    const size_t feet = place(0x033AE92A);
+    uint64_t counted = s.at[feet];
+    b.rbx = 0;
+    Check(Enter(m.base + 0x033AE92A, b) == 2 && s.at[feet] == counted, "and if there was nothing, nothing is counted");
+    ask(0x01EC8C33, with(&Regs::rax, ptr(full)), {}, "one of the list has lost its object", [](const Regs& r, bool) { return r.r12 == 0xFFFFFFFF00000000; });
+    // It enters with the comparison that the game makes just before.
+    uint8_t* walk = m.base + 0x0531DB44;
+    Poke(walk, Bytes().Put({0x48, 0x39, 0xC3}));
+    const auto step = [&](uint64_t from, uint64_t to, uint64_t now) { word(none + 0x20, from); Regs r = with(&Regs::rsi, ptr(none)); r.rax = to; r.rbx = now; return r; };
+    Lands(m.base + 0x0531DB4D, 2);
+    Lands(m.base + 0x0531DA72, 1);
+    const size_t list = place(0x0531DB47);
+    Check(Enter(walk, step(0x1000, 0x1020, 0x1008)) == 1 && Enter(walk, step(0x1000, 0x1020, 0x1018)) == 1 && Enter(walk, step(0x1000, 0x1020, 0x1020)) == 2 && s.at[list] == 0, "a list that stays as long as it was is gone over whole");
+    Check(Enter(walk, step(0x1000, 0x1018, 0x1020)) == 2 && Enter(walk, step(0x9000, 0x9020, 0x1008)) == 2 && Enter(walk, step(0x1000, 0x1000, 0x1008)) == 2 && s.at[list] == 3, "one that got shorter, or was moved, ends there");
+    ++asked;
+    word(none + 0x20, 0);
+    a = with(&Regs::rdx, ptr(full)), b = {};
+    a.rax = b.rax = 0xFFC20001;
+    ask(0x0082143B, a, b, "an object that is no longer in the table", [](const Regs& r, bool gone) { return gone || r.rax == 1; });
+    ask(0x0082146A, with(&Regs::rdx, ptr(full)), {}, "nor is a mark left on it", [](const Regs&, bool) { return full[0xEC] == 2; });
+    alignas(16) uint8_t ranks[128];
+    a = {};
+    a.rdi = ptr(ranks); a.rbp = ptr(ranks) + 64 + 0x40; a.r14 = ptr(full); a.r13 = 3;
+    full[0x30] = 9;
+    b = a; b.r13 = 4;
+    ask(0x0388B703, a, b, "more parts than were counted", [](const Regs& r, bool gone) { return gone || r.rdx == 9; });
+    ask(0x0519FF33, with(&Regs::stack, ptr(full)), {}, "a list that is not there", [](const Regs& r, bool) { return r.rsi == 99; });
+    const uint64_t stops = ptr(m.base + 0x021B9C40);
+    ask(0x009B2B00, with(&Regs::rax, ptr(full)), with(&Regs::rax, ptr(&stops)), "what had already been deleted", [](const Regs& r, bool gone) { return gone || r.rdx == 1; });
+    full[0x9C] = 7;
+    ask(0x00574D9A, with(&Regs::rax, ptr(full)), {}, "a target that went", [](const Regs& r, bool gone) { return gone ? (r.rax & 0xFF) == 1 : r.rcx == 7; });
+    ask(0x0435D624, with(&Regs::rcx, ptr(full)), {}, "a point in the body of nobody", [](const Regs& r, bool gone) { return gone || (r.rax & 0xFF) == 0x57; });
+    ask(0x00812884, with(&Regs::rsi, ptr(full)), with(&Regs::rsi, ptr(none)), "what an object was joined to", [&](const Regs& r, bool gone) { return r.rcx == (gone ? 0 : ptr(full)); });
+    Check(asked + kByHand == std::size(guards::kPlaces), "no place is left without being asked");
 }
 
 static std::wstring Folder() {
@@ -694,32 +863,51 @@ int main() {
     const uint8_t* page = m.base + 0x024F4FD5 + 5 + away;
     Framed(page, page + 128, m.base + kFrames + kPushesRbx * 16);
     guards::State& s = guards::Now();
-    Check(s.there[guards::kPart] && s.there[guards::kRecord] && s.there[guards::kTurns], "all of them are put");
+    bool all = true;
+    for (int w = 0; w < guards::kCount; ++w) all = all && s.of[w] > 0 && s.put[w] == s.of[w];
+    std::printf("     %s\n", said.c_str());
+    Check(all, "all of them are put");
     Trial file;
     file.Open(here + guards::Guards::kFile, "9.9.9");
     Tried::Step(1000 + Tried::kProvedMs);
     const int early = file.Falls();
     Tried::Step(1001 + Tried::kProvedMs);
-    Check(said.find("no,") == std::string::npos && early == 1 && file.Falls() == 0, "a minute without falling, and it counts as good");
-    Check(wrong == 0 && s.times[guards::kPart] == 0, "whoever was inside meanwhile notices nothing, and nothing is counted");
+    Check(said.find(" 0 of") == std::string::npos && early == 1 && file.Falls() == 0, "a minute without falling, and it counts as good");
+    Check(wrong == 0 && s.Times(guards::kPart) == 0, "whoever was inside meanwhile notices nothing, and nothing is counted");
 
     Check(Ask(link, &alone) == 77 && Ask(kind, &alone) == 55 && Ask(near_, nullptr) == 99, "without what it was joined to, each one takes the way out of the game");
-    Check(s.times[guards::kPart] == 3, "and it is counted");
+    Check(s.Times(guards::kPart) == 3, "and it is counted");
     struct { uint64_t a[2]{}; const void* owner = nullptr; } record;
     const auto slot = reinterpret_cast<guards::RecordFn>(m.base + guards::kRecord_);
-    Check(slot(reinterpret_cast<uintptr_t>(&record), 4) == 0 && s.times[guards::kRecord] == 1, "a record without owner gives nothing");
+    Check(slot(reinterpret_cast<uintptr_t>(&record), 4) == 0 && s.Times(guards::kRecord) == 1, "a record without owner gives nothing");
     record.owner = &joined;
-    Check(slot(reinterpret_cast<uintptr_t>(&record), 4) == 7 && s.times[guards::kRecord] == 1, "and with one, what it gave");
+    Check(slot(reinterpret_cast<uintptr_t>(&record), 4) == 7 && s.Times(guards::kRecord) == 1, "and with one, what it gave");
 
     const int after = Together(m);
-    std::printf("     %d meetings before, %d after; %llu waited, the longest %llu ms\n", met, after, s.times[guards::kTurns].load(), s.longest.load());
-    Check(after == 0 && s.times[guards::kTurns] > 0 && s.skipped == 0, "the two jobs take turns");
+    std::printf("     %d meetings before, %d after; %llu waited, the longest %llu ms\n", met, after, s.Times(guards::kTurns), s.longest.load());
+    Check(after == 0 && s.Times(guards::kTurns) > 0 && s.skipped == 0, "the two jobs take turns");
     g_breaks = true;
     const bool fell = Falls(m.base + guards::kTouches);
     g_breaks = false;
     std::thread([&] { Together(m); }).join();
     Check(fell && s.skipped == 0, "one that fails inside gives its turn back");
-    Check(!s.Told().empty() && s.Told().empty(), "the log says it once");
+    const std::string log = s.Told();
+    std::printf("     %s\n", log.c_str());
+    Check(log.find(" 024F5752 x1") != std::string::npos && log.find(" records x1") != std::string::npos && log.find(" turns x") != std::string::npos && s.Told().empty(), "the log says it once, and where");
+    EachPlace(m);
+    const auto empty = reinterpret_cast<void(__fastcall*)(const void*)>(m.base + guards::kContacts);
+    const void* lists[2]{&m, nullptr};
+    const auto lists2 = [&](const void* list) {
+        g_met = 0;
+        std::vector<std::thread> two;
+        for (int t = 0; t < 3; ++t) two.emplace_back([&] { for (int i = 0; i < 60000; ++i) empty(list); });
+        for (auto& t : two) t.join();
+        return g_met.load();
+    };
+    Check(lists2(&lists[0]) == 0 && s.skipped == 0, "one list is emptied by one at a time");
+    int free = 0;
+    for (int i = 0; i < 100 && free == 0; ++i) free = lists2(&lists[1]);
+    Check(free > 0, "and nobody waits for one that is already empty");
 
     s.on = 0;
     Check(Ask(link, &alone) == 1000 && Ask(near_, nullptr) == 1000 && Ask(link, &linked) == 7 && Ask(near_, &linked) == 7, "switched off, the game is as it was");
