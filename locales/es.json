@@ -758,6 +758,23 @@
     "str.header.export_logs": "Exportar Logs (.zip)",
     "str.header.export_logs_tip": "Crea un ZIP con los logs recientes del juego y ScarlettNet (sin claves ni tokens) listo para enviar",
     "str.ux.logs_zip_saved_fmt": "Exportados {0} archivos de log a {1}",
-    "str.ux.logs_zip_failed_fmt": "No se pudieron exportar los logs: {0}"
+    "str.ux.logs_zip_failed_fmt": "No se pudieron exportar los logs: {0}",
+    "str.fall.title": "El juego se ha cerrado solo",
+    "str.fall.title_hang": "El juego dejó de responder",
+    "str.fall.while_playing": "mientras jugabas",
+    "str.fall.while_loading": "mientras cargaba",
+    "str.fall.while_title": "antes de empezar la partida",
+    "str.fall.game": "Ha fallado algo dentro del propio juego {0}.",
+    "str.fall.inside_fmt": "El juego ha fallado {0}, al hacer algo que le pidió Scarlett o el servidor: {1}.",
+    "str.fall.ours": "Ha fallado una parte de Scarlett {0}.",
+    "str.fall.driver": "Ha fallado el controlador de la tarjeta gráfica {0}.",
+    "str.fall.assert": "El juego encontró algo que no esperaba {0} y se cerró.",
+    "str.fall.heap": "La memoria del juego se dañó {0} y Windows lo cerró.",
+    "str.fall.stack": "El juego entró en un bucle {0} hasta quedarse sin espacio.",
+    "str.fall.hang": "El juego se quedó parado {0}, y tras 30 segundos así se cierra solo. No estaba cargando nada.",
+    "str.fall.hang_lock": "Dos partes del juego se quedaron esperándose la una a la otra {0}, y tras 30 segundos así se cierra solo. No estaba cargando nada.",
+    "str.fall.hang_loading": "La carga estuvo más de 30 segundos sin dar señales, y entonces el juego se cierra solo. Es normal la primera vez o con un disco lento.",
+    "str.fall.action": "Ya puedes volver a entrar. Pulsa Exportar Logs y envíanos el ZIP: lleva el sitio exacto del fallo.",
+    "str.fall.action_loading": "Vuelve a iniciarlo: lo que ya estaba compilado se conserva y continúa desde ahí."
   }
 }

@@ -197,6 +197,13 @@ public:
         return true;
     }
 
+    /// A line for the log of the server, as the ones of the resources that fail. From any thread.
+    bool Tell(const std::string& about, const std::string& text) {
+        if (!Active()) return false;
+        Report(about, 1, text);
+        return true;
+    }
+
     bool OfferChat(const std::string& line);
     bool OfferLine(const std::string& author, const std::string& text);
     uint32_t Hud() const { return hud_.load(std::memory_order_acquire); }

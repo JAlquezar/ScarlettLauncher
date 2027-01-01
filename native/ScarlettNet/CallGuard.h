@@ -41,6 +41,8 @@ inline constexpr uint32_t kMostFaults = 16;
 /// An order that failed so many times is not given again. A question is: its answer is zero, and somebody waits for it.
 inline constexpr uint32_t kMostOfOne = 2;
 inline constexpr double kSlowMs = 2.0;
+/// The last functions that were called, for whoever writes down where the game fell (CrashLog.h).
+inline constexpr int kRemembered = 8;
 
 namespace detail {
 
@@ -54,6 +56,8 @@ struct Room {
     std::atomic<uintptr_t> blocked[kMostFaults]{};
     std::atomic<uintptr_t> slowest{0};
     std::atomic<uint64_t> slowestTicks{0}, slowTicks{4000000};
+    std::atomic<uintptr_t> last[kRemembered]{};
+    std::atomic<uint32_t> lastAt{0};
     std::mutex mu;
     std::vector<Fault> untold;
     std::vector<std::pair<uintptr_t, uint32_t>> times;
@@ -156,6 +160,13 @@ __declspec(noinline) inline bool Run(uintptr_t rva, void(__fastcall* fn)(void*),
     now.rva = rva;
     now.count = count;
     for (int32_t i = 0; i < 3; ++i) now.args[i] = i < count ? args[i] : 0;
+    {
+        // Almost always the same thread: a place lost between two is not worth an operation that waits.
+        detail::Room& r = detail::TheRoom();
+        const uint32_t next = r.lastAt.load(std::memory_order_relaxed);
+        r.last[next % kRemembered].store(rva, std::memory_order_relaxed);
+        r.lastAt.store(next + 1, std::memory_order_relaxed);
+    }
     uint32_t code = 0;
     uintptr_t at = 0;
     const uint64_t from = __rdtsc();
@@ -177,6 +188,12 @@ inline std::vector<Fault> TakeFaults() {
     if (r.faults.load(std::memory_order_relaxed) == 0) return {};
     std::lock_guard<std::mutex> lock(r.mu);
     return std::exchange(r.untold, {});
+}
+/// The last ones first, and zeros if there were fewer.
+inline void Last(uintptr_t (&out)[kRemembered]) noexcept {
+    detail::Room& r = detail::TheRoom();
+    const uint32_t next = r.lastAt.load(std::memory_order_relaxed);
+    for (uint32_t i = 0; i < kRemembered; ++i) out[i] = r.last[(next - 1 - i) % kRemembered].load(std::memory_order_relaxed);
 }
 inline uint32_t FaultCount() { return detail::TheRoom().faults.load(std::memory_order_relaxed); }
 

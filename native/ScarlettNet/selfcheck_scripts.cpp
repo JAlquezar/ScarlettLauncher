@@ -387,6 +387,7 @@ static void Packages() {
           "join: accepts the offer with its generation and opens its side");
 
     Check(c.Run("hello", "print('I am here', GetCurrentResourceName(), GetResourceMetadata('hello', 'author', 0))", "meta author Somebody\n") && c.Said("0 script:hello I am here\thello\tSomebody"), "package: downloads, runs and reports");
+    Check(c.world.Tell("crash", "where it fell") && c.Until([&] { return c.Why("crash") == "where it fell"; }) && c.Reported("crash") == 1, "a line for the log of the server, as the ones of a resource that fails");
     const int asked = c.offer.asked;
     c.Stop("hello");
     Check(c.Until([&] { return !c.world.IsRunning("hello"); }) && c.Run("hello", "print('I am here', GetCurrentResourceName(), GetResourceMetadata('hello', 'author', 0))", "meta author Somebody\n") && c.offer.asked == asked, "package: the second time nothing is downloaded");

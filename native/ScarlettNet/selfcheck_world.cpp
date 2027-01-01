@@ -867,6 +867,8 @@ static void TestPaintedLater() {
     g->Step(1);
     const auto car = [&] { return g->world.Get(g->Copy(kId).lo); };
     Check(car() != nullptr && car()->look == red && car()->painted == 1, "paint: the one it came with, once");
+    const auto around = g->sync.CrowdAround(g->Base(), g->Frame().pos);
+    Check(around.cars == 1 && around.carCopies == 1 && around.peopleCopies == 0, "the car of another counts as a copy, for the log of a fall");
     g->sync.LookOf(kId, blue, 0);
     g->Step(0.5);
     Check(car()->look == blue && car()->painted == 2, "paint: the new one, with the car already there");

@@ -127,6 +127,22 @@ public:
         return out;
     }
 
+    struct Around { int cars = 0, people = 0, carCopies = 0, peopleCopies = 0; };
+    /// How full the world is around a place, for whoever reads why a game closed.
+    Around CrowdAround(uintptr_t base, const abi::Vec3& at) const {
+        NativeHandle raw[256]{};
+        Around c;
+        c.cars = abi::EnumNearbyVehicles(base, at, 400.0f, raw, 256);
+        c.people = abi::EnumNearbyPeds(base, at, 400.0f, raw, 256);
+        std::lock_guard<std::mutex> lock(mu_);
+        for (const auto& kv : rules_.Copies()) {
+            const auto it = bodies_.find(kv.first);
+            if (it == bodies_.end() || !it->second.handle.IsValid() || rules_.Mine(kv.second)) continue;
+            ++(kv.second.kind == Kind::Vehicle ? c.carCopies : c.peopleCopies);
+        }
+        return c;
+    }
+
     bool Simulates(uint32_t netId) const {
         std::lock_guard<std::mutex> lock(mu_);
         const auto it = rules_.Copies().find(netId);

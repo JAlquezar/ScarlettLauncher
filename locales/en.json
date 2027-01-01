@@ -758,6 +758,23 @@
     "str.header.export_logs": "Export Logs (.zip)",
     "str.header.export_logs_tip": "Create a ZIP archive with recent game & ScarlettNet logs (keys & tokens excluded) ready to share",
     "str.ux.logs_zip_saved_fmt": "Exported {0} log files to {1}",
-    "str.ux.logs_zip_failed_fmt": "Failed to export logs: {0}"
+    "str.ux.logs_zip_failed_fmt": "Failed to export logs: {0}",
+    "str.fall.title": "The game closed by itself",
+    "str.fall.title_hang": "The game stopped responding",
+    "str.fall.while_playing": "while you were playing",
+    "str.fall.while_loading": "while it was loading",
+    "str.fall.while_title": "before the game began",
+    "str.fall.game": "Something failed inside the game itself {0}.",
+    "str.fall.inside_fmt": "The game failed {0}, doing something that Scarlett or the server asked for: {1}.",
+    "str.fall.ours": "A part of Scarlett failed {0}.",
+    "str.fall.driver": "The graphics driver failed {0}.",
+    "str.fall.assert": "The game found something that it did not expect {0}, and closed.",
+    "str.fall.heap": "The memory of the game got damaged {0}, and Windows closed it.",
+    "str.fall.stack": "The game went round in circles {0} until it had no room left.",
+    "str.fall.hang": "The game stopped moving {0}, and it closes itself after 30 seconds like that. It was not loading anything.",
+    "str.fall.hang_lock": "Two parts of the game were waiting for each other {0}, and it closes itself after 30 seconds like that. It was not loading anything.",
+    "str.fall.hang_loading": "Loading took more than 30 seconds without a sign of life, and the game closes itself then. It is usual the first time, or with a slow disk.",
+    "str.fall.action": "You can go back in now. Press Export Logs and send us the ZIP: it has the exact place where it failed.",
+    "str.fall.action_loading": "Start it again: what was already compiled is kept, and it goes on from there."
   }
 }
