@@ -39,5 +39,5 @@ Si el juego se cierra dos veces seguidas al ver un objeto propio, no lo intenta 
 | Comprobación | Resultado |
 |---|---|
 | Compilado | Sí |
-| Tests automáticos | @L@, y las comprobaciones en un juego simulado |
+| Tests automáticos | 307 de 307, y las comprobaciones en un juego simulado |
 | Validado en partida | Pendiente |
