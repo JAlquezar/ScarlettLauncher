@@ -22,7 +22,7 @@ inline constexpr uintptr_t kRvaRegistry = 0x07612D90, kRvaLooksFor = 0x01F7D1B9,
 
 inline bool IsTask(std::string_view name) {
     for (const char* part : {"PedTasks", "PedSecondaryTask", "VehicleTasks", "SequenceTask", "SequenceToRepeat", "SequenceProgress", "ScriptTask", "IsTaskActive", "DriveTask", "TaskVehicleChase",
-                             "KeepTask", "StopAnimTask", "UpdateTask", "TaskCombatReady", "RunningTask", "RunningMeleeTask", "RunningMobilePhoneTask", "ScenarioTask"})
+                             "KeepTask", "StopAnimTask", "UpdateTask", "TaskCombatReady", "RunningTask", "RunningMeleeTask", "RunningMobilePhoneTask", "ScenarioTask", "FleeTarget"})
         if (name.find(part) != name.npos) return true;
     return name.substr(0, 4) == "Task";
 }

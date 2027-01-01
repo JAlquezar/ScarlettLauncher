@@ -237,7 +237,7 @@ static void Tasks() {
 
     const std::vector<uint32_t>& list = tasks::List();
     const auto has = [&](uint32_t rva) { return std::binary_search(list.begin(), list.end(), rva); };
-    Check(list.size() > 120 && std::is_sorted(list.begin(), list.end()) && has(0x044BD5C0) && has(0x04BFA020) && has(0x044C5BE0) && !has(0x04504480) && !has(0x044BC040), "tasks: which ones they are (" + std::to_string(list.size()) + ")");
+    Check(list.size() > 120 && std::is_sorted(list.begin(), list.end()) && has(0x044BD5C0) && has(0x04BFA020) && has(0x044C5BE0) && has(0x044BC990) && has(0x044BCA00) && !has(0x04504480) && !has(0x044BC040), "tasks: which ones they are (" + std::to_string(list.size()) + ")");
     Check(!tasks::Install(Base()), "tasks: nothing in another build");
 }
 

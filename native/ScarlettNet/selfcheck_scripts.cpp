@@ -782,7 +782,7 @@ static void Dialects() {
 
     const std::string engine = "print('e', ('%.2f'):format(GetVehicleEngineHealth(ped))) SetVehicleBodyHealth(ped, FULL)";
     c.link.answer[0] = Two(0.9f, 0);
-    Check(run("fivem", "FULL = 650.0 " + engine) && Near(F(in.at[2]), 0.65) && c.Said("e\t900.00"), "dialect: an engine up to 1000");
+    Check(run("fivem", "FULL = 650.0 " + engine) && Near(F(in.at[2]), 0.5625) && c.Said("e\t900.00"), "dialect: an engine up to 1000, and a body that reads back as it was written");
     Check(run("gta6", "FULL = 0.65 " + engine) && Near(F(in.at[2]), 0.65) && c.Said("e\t0.90"), "dialect: an engine up to 1");
 
     // The game has arguments that FiveM does not, and the other way round.

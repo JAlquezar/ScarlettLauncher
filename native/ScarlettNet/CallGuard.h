@@ -89,10 +89,10 @@ inline int32_t GiveBackOf(void* gate, int32_t before) noexcept {
 }
 inline int32_t GiveBack(int32_t before) noexcept { return GiveBackOf(TheRoom().gate.load(std::memory_order_acquire), before); }
 
-/// The game has a list of the tasks that were given. Its own thread takes the lock of that list and then the one of a character; a
-/// function that gives or takes away a task takes the one of the character and then the one of the list. If both happen at once,
-/// each waits for the other for ever, and the game closes itself after 30 s. So before one of those functions, this takes the lock
-/// of all the functions and then the one of the list: then the function already has it, and there is nothing to wait for inside.
+/// The game has a list of the tasks that were given. Once per frame it takes the lock of that list and then the one of each character
+/// (0x01EC84F0). Some functions take them the other way round: it is seen at 0x044D26E0 and 0x044F8320, and the others that give or
+/// take away tasks call code that only exists while the game runs, so they are not ruled out. If both happen at once, each waits for
+/// the other for ever. So before one of those functions, this takes the lock of all the functions and then the one of the list.
 /// @return how many times this thread had the lock of the list before, or -1 if this function needs none of this
 inline int32_t InOrder(uintptr_t rva) noexcept {
     Room& r = TheRoom();
