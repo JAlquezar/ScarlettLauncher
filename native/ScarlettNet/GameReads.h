@@ -50,6 +50,11 @@ inline void WalkAndAim(uintptr_t base, abi::NativeHandle ped, const abi::Vec3& t
     if (ped.IsValid()) TaskGoWhileAimingAt(base, ped, to, at, blend, 0.5f, 0, fire ? 0x40 : 0, fire ? pattern : 0u, abi::NativeHandle{});
 }
 
+/// Each game keeps its own trains and its own animals. A train follows its rails by itself, and the copy of one is only its first
+/// carriage, pushed along; an animal has no clothes, no seat and no weapon to copy. A question that the game cannot answer says no.
+inline bool IsTrain(uintptr_t base, uint64_t model) { return model != 0 && IsThisModelATrain(base, model); }
+inline bool IsAnimal(uintptr_t base, abi::NativeHandle ped) { return ped.IsValid() && !game::IsPedHuman(base, ped) && StateOf(Fn::IsPedHuman).load(std::memory_order_relaxed) < 2; }
+
 struct ObjectSeen { abi::NativeHandle handle{}; uint64_t key = 0; float x = 0, y = 0, z = 0; bool broken = false; };
 
 /// The blow that a body is giving, or taking.

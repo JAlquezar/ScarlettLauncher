@@ -92,6 +92,7 @@ struct Body {
     ULONGLONG engineRestMs = 0;   // until then it goes without engine
     ULONGLONG jumpedMs = 0;       // when it was last put in its place with the engine on
     float gaitX = 0, gaitY = 0;
+    Bytes look;                   // the paint and the parts that it was last given
 };
 
 inline Bytes VehicleLook(uintptr_t base, NativeHandle veh) {

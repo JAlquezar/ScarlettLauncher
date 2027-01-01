@@ -202,6 +202,7 @@ public:
             if (!same) Log(2, "scripts", std::string(n.name) + " is not where it should be: it will not be called");
         }
         if (state_[i] == State::Bad) return false;
+        if (!Mends(n, cells)) return true;
         since_.store(GetTickCount64(), std::memory_order_relaxed);
         inside_.store(n.name, std::memory_order_release);
         const bool done = backend::detail::InvokeNativeAddressPod(base_ + n.rva, cells.at, cells.count, ret);
@@ -210,6 +211,19 @@ public:
         state_[i] = State::Bad;
         Log(2, "scripts", std::string(n.name) + " failed inside the game: it will not be called again");
         return false;
+    }
+
+    /// Resources mend their car in every frame, and each time costs memory that the game does not give back (CarHealth.h).
+    /// @return false if the vehicle already has that health, or if it has been written too often
+    bool Mends(const Native& n, const Cells& cells) {
+        const bool engine = n.hash == 0x74B9AB107423A466ull, body = n.hash == 0x0D73985FAA33551Bull;
+        if (!engine && !body && n.hash != 0x1C4136B3954D6E71ull) return true;
+        const abi::NativeHandle veh{cells.at[0], cells.at[1]};
+        const float v = std::clamp(detail::CellFloat(cells.at[2]), 0.0f, 1.0f) * carhealth::kWhole;
+        using carhealth::Writes;
+        if (engine) return carhealth::TheWrites().May(veh, Writes::kEngine, v, carhealth::Engine(base_, veh), carhealth::Now());
+        if (body) return carhealth::TheWrites().May(veh, Writes::kBody, carhealth::kLeastBody + v * 0.8f, carhealth::Body(base_, veh), carhealth::Now());
+        return carhealth::TheWrites().May(veh, Writes::kTank, v, carhealth::FromGame(game::GetPetrolTankHealth(base_, veh)), carhealth::Now());
     }
 
     /// From the network thread, which goes on when the game does not: the function that has not come back, said once. Empty if there is none.
@@ -226,6 +240,8 @@ public:
     bool ChatAsked() override { return screen_.TakeChatAsk(); }
     void ChatWrite(const std::string& line) override { screen_.WriteChat(line); }
     void NoticesTo(float y) override { screen_.NoticesTo(y); }
+    void HoldWeather(bool held) override { weatherHeld_ = held; }
+    bool WeatherHeld() const { return weatherHeld_; }
     bool Talking(const std::string& playerId) override { return talking_ && talking_(playerId); }
     void VoiceRange(double metres) override { if (range_) range_(metres); }
     void Leave() override { leave_.store(true, std::memory_order_release); }
@@ -251,6 +267,7 @@ private:
     Hooks hooks_;
     Spawner spawner_;
     int32_t taskType_ = -1;
+    bool weatherHeld_ = false;
     game::Wallet wallet_;
     uint64_t wantedModel_ = 0;
     uint64_t frame_ = ~0ull;

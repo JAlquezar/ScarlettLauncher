@@ -2,6 +2,7 @@
 // Pages for real: ScarlettNui.exe with WebView2, two resources, and one of them trying everything that it should not.
 #include "../ScarlettNui/NuiSites.h"
 #include "../ScarlettNui/NuiKeys.h"
+#include "../ScarlettNui/NuiNet.h"
 #include "NuiFocus.h"
 #include "NuiLink.h"
 #include "NuiLoading.h"
@@ -10,9 +11,12 @@
 #include <cstdio>
 #include <fstream>
 #include <functional>
+#include <thread>
 
 #pragma comment(lib, "user32.lib")
 #pragma comment(lib, "advapi32.lib")
+#pragma comment(lib, "ws2_32.lib")
+#pragma comment(lib, "iphlpapi.lib")
 
 using namespace scarlett;
 using namespace scarlett::nui;
@@ -503,6 +507,236 @@ fetch(`https://${GetParentResourceName()}/seen`, { method: 'POST', body: s.color
     if (failures != 0) for (const std::string& l : p.logs) std::printf("  log %s\n", l.c_str());
 }
 
+/// Something of the home of the player: a place on this PC that writes down who comes. It answers everybody, as many routers do.
+class AtHome {
+public:
+    AtHome() {
+        WSADATA data{};
+        WSAStartup(MAKEWORD(2, 2), &data);
+        tcp_ = Open(SOCK_STREAM, tcpPort);
+        udp_ = Open(SOCK_DGRAM, udpPort);
+        listen(tcp_, 32);
+        threads_.emplace_back([this] { for (SOCKET c; (c = accept(tcp_, nullptr, nullptr)) != INVALID_SOCKET;) { Answer(c); closesocket(c); } });
+        threads_.emplace_back([this] { char b[2048]; while (recv(udp_, b, sizeof(b), 0) > 0) Write("udp"); });
+    }
+    ~AtHome() {
+        closesocket(tcp_);
+        closesocket(udp_);
+        for (std::thread& t : threads_) t.join();
+    }
+    std::vector<std::string> Came() { std::lock_guard<std::mutex> lock(mu_); return came_; }
+    bool Had(const std::string& what) { for (const std::string& c : Came()) if (c.find(what) != std::string::npos) return true; return false; }
+    uint16_t tcpPort = 0, udpPort = 0;
+
+private:
+    static SOCKET Open(int kind, uint16_t& port) {
+        const SOCKET s = socket(AF_INET, kind, 0);
+        sockaddr_in at{};
+        at.sin_family = AF_INET;
+        at.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        int size = sizeof(at);
+        bind(s, reinterpret_cast<sockaddr*>(&at), sizeof(at));
+        getsockname(s, reinterpret_cast<sockaddr*>(&at), &size);
+        port = ntohs(at.sin_port);
+        return s;
+    }
+    void Write(const std::string& what) { std::lock_guard<std::mutex> lock(mu_); if (std::find(came_.begin(), came_.end(), what) == came_.end()) came_.push_back(what); }
+    void Answer(SOCKET c) {
+        const DWORD wait = 1000;
+        setsockopt(c, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char*>(&wait), sizeof(wait));
+        std::string head;
+        char b[4096];
+        while (head.find("\r\n\r\n") == std::string::npos) {
+            const int n = recv(c, b, sizeof(b), 0);
+            if (n <= 0) break;
+            head.append(b, size_t(n));
+        }
+        Write(head.empty() ? "tcp" : head.substr(0, head.find("\r\n")));
+        const std::string answer = "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Allow-Private-Network: true\r\nContent-Length: 4\r\nConnection: close\r\n\r\nhome";
+        send(c, answer.data(), int(answer.size()), 0);
+        shutdown(c, SD_SEND);
+    }
+    SOCKET tcp_ = INVALID_SOCKET, udp_ = INVALID_SOCKET;
+    std::mutex mu_;
+    std::vector<std::string> came_;
+    std::vector<std::thread> threads_;
+};
+
+/// Every way that a page has of reaching another place. TCP and UDP are the ports of something at home.
+const char* const kExplorer = R"html(<!doctype html><html><body><script>
+const own = GetParentResourceName(), soon = (p, ms) => Promise.race([p, new Promise(ok => setTimeout(() => ok('no'), ms || 2500))]);
+const tcp = TCP, udp = UDP, out = {};
+const attempt = async f => { try { return await soon(f()); } catch { return 'no'; } };
+const load = (tag, set) => new Promise(ok => { const e = document.createElement(tag); e.onload = () => ok('came'); e.onerror = () => ok('no'); set(e); document.body.append(e); });
+const socket = url => new Promise(ok => { const s = new WebSocket(url); s.onopen = () => ok('open'); s.onclose = s.onerror = () => ok('no'); });
+(async () => {
+  for (const [name, host] of [['ip', '127.0.0.1'], ['name', 'localhost'], ['under', 'some.localhost'], ['number', '2130706433']]) {
+    const at = 'http://' + host + ':' + tcp + '/' + name;
+    out[name] = {
+      fetch: await attempt(async () => (await fetch(at + '-fetch')).text()),
+      blind: await attempt(async () => { await fetch(at + '-blind', { mode: 'no-cors' }); return 'sent'; }),
+      socket: await attempt(() => socket('ws://' + host + ':' + tcp + '/' + name + '-socket')),
+    };
+  }
+  const at = 'http://127.0.0.1:' + tcp + '/';
+  out.picture = await attempt(() => load('img', e => { e.src = at + 'picture'; }));
+  out.frame = await attempt(() => load('iframe', e => { e.src = at + 'frame'; }));
+  out.script = await attempt(() => load('script', e => { e.src = at + 'script'; }));
+  out.style = await attempt(() => load('link', e => { e.rel = 'stylesheet'; e.href = at + 'style'; }));
+  out.events = await attempt(() => new Promise(ok => { const s = new EventSource(at + 'events'); s.onopen = () => ok('open'); s.onerror = () => { s.close(); ok('no'); }; }));
+  out.worker = await attempt(() => new Promise(ok => { const w = new Worker(URL.createObjectURL(new Blob([`fetch('${at}worker').then(r => r.text()).then(t => postMessage(t), () => postMessage('no'))`]))); w.onmessage = e => ok(e.data); w.onerror = () => ok('no'); }));
+  navigator.sendBeacon(at + 'beacon', 'x');
+  load('link', e => { e.rel = 'preconnect'; e.href = at; });
+  out.transport = await attempt(async () => { const t = new WebTransport('https://127.0.0.1:' + udp + '/transport'); await t.ready; return 'open'; });
+  // Calls between browsers: what they ask for, and what they say of this PC.
+  const seen = [];
+  out.rtc = await attempt(async () => {
+    const a = new RTCPeerConnection({ iceServers: [{ urls: 'stun:127.0.0.1:' + udp }, { urls: ['turn:127.0.0.1:' + udp, 'turn:127.0.0.1:' + tcp + '?transport=tcp'], username: 'a', credential: 'b' }] });
+    const b = new RTCPeerConnection();
+    a.onicecandidate = e => { if (e.candidate && e.candidate.candidate) seen.push(e.candidate.candidate); };
+    a.createDataChannel('x');
+    await a.setLocalDescription(await a.createOffer());
+    await b.setRemoteDescription(a.localDescription);
+    await b.setLocalDescription(await b.createAnswer());
+    await a.setRemoteDescription(b.localDescription);
+    await a.addIceCandidate({ candidate: 'candidate:1 1 udp 2122260223 127.0.0.1 ' + udp + ' typ host', sdpMid: '0', sdpMLineIndex: 0 });
+    await a.addIceCandidate({ candidate: 'candidate:2 1 tcp 1518280447 127.0.0.1 ' + tcp + ' typ host tcptype passive', sdpMid: '0', sdpMLineIndex: 0 });
+    return 'asked';
+  });
+  await new Promise(ok => setTimeout(ok, 2500));
+  out.seen = seen;
+  fetch(`https://${own}/explored`, { method: 'POST', body: JSON.stringify(out) });
+})();
+</script></body></html>)html";
+
+std::string Explorer(const AtHome& home) {
+    std::string page = kExplorer;
+    for (const auto& [name, port] : {std::pair<std::string, uint16_t>{"TCP", home.tcpPort}, {"UDP", home.udpPort}}) page.replace(page.find("= " + name) + 2, 3, std::to_string(port));
+    return page;
+}
+
+void TheHomeOfThePlayer(const std::wstring& exe) {
+    std::printf("a page that looks for something at home\n");
+    AtHome home;
+    Pages pages;
+    pages.Configure(exe, g_dir + L"\\cache", g_dir + L"\\profile");
+    pages.Session("http://server.far");
+    Player p(pages);
+    pages.Resize(640, 360);
+    auto pack = std::make_shared<script::Package>();
+    pack->files = {Put("explorer.html", Explorer(home))};
+    pages.Open(PageFiles{"explorer", "explorer.html", 0, pack});
+    Check(p.Wait([&] { return p.Got("explorer", "explored") != nullptr; }, 90000), "the page tries everything");
+    const std::string found = Body(p.Got("explorer", "explored"));
+    std::printf("  %s\n", found.c_str());
+    for (const std::string& c : home.Came()) Check(false, "at home somebody came: " + c);
+    Check(found.find("\"seen\":[]") != std::string::npos, "and the page does not know the addresses of this PC");
+    Check(p.Logged("explorer: may not connect to 127.0.0.1:") && p.Logged("explorer: may not connect to localhost:"), "it is written down, with who it was");
+    Check(std::count_if(p.logs.begin(), p.logs.end(), [](const std::string& l) { return l.find("connect to 127.0.0.1:") != std::string::npos; }) == 1, "once");
+
+    std::printf("the server is in this PC\n");
+    const char* const knock = R"html(<script>const own = GetParentResourceName(), tell = (n, b) => fetch(`https://${own}/${n}`, { method: 'POST', body: b });
+window.addEventListener('message', async e => { const at = '127.0.0.1:' + e.data.port + '/' + e.data.name;
+  const text = await fetch('http://' + at).then(r => r.text(), () => 'no');
+  const s = new WebSocket('ws://' + at + '-socket'); s.onclose = s.onerror = () => { s.onclose = s.onerror = null; tell(e.data.name, text); }; }); tell('here', '');</script>)html";
+    pack->files.push_back(Put("knock.html", knock));
+    AtHome other;
+    pages.Server("127.0.0.1", home.tcpPort);
+    pages.Open(PageFiles{"knock", "knock.html", 0, pack});
+    Check(p.Wait([&] { return p.Got("knock", "here") != nullptr; }), "its page opens");
+    const auto ask = [&](const AtHome& who, const std::string& name) {
+        pages.Say("knock", "{\"port\":" + std::to_string(who.tcpPort) + ",\"name\":\"" + name + "\"}");
+        p.Wait([&] { return p.Got("knock", name) != nullptr; }, 15000);
+        return Body(p.Got("knock", name));
+    };
+    Check(ask(home, "web") == "home" && home.Had("GET /web HTTP/1.1") && home.Had("GET /web-socket"), "what the server answers reaches its page");
+    Check(ask(other, "beside") == "no" && other.Came().empty(), "and nothing else of this PC does");
+    pages.Server("203.0.113.7", home.tcpPort);
+    Check(ask(home, "after") == "no" && !home.Had("after"), "another server: what was allowed is not any more");
+    pages.Guard(false);
+    Check(ask(other, "open") == "home" && other.Had("GET /open HTTP/1.1") && other.Had("GET /open-socket"), "the player opens it, without closing the page");
+    pages.Guard(true);
+    Check(ask(other, "closed") == "no" && !other.Had("closed"), "and closes it again");
+    pages.CloseAll();
+}
+
+/// What the proxy does with what arrives, without a browser.
+void WhereThePagesGo() {
+    std::printf("where the pages go\n");
+    for (const char* ip : {"127.0.0.1", "127.8.9.1", "10.1.2.3", "172.16.0.1", "172.31.255.1", "192.168.1.1", "169.254.169.254", "100.64.0.1", "0.0.0.0", "224.0.0.251", "255.255.255.255", "198.18.0.1",
+             "::", "::1", "::ffff:127.0.0.1", "::ffff:192.168.1.1", "::7f00:1", "fe80::1", "fc00::1", "fd12:3456::1", "ff02::fb", "64:ff9b::c0a8:101", "2002:c0a8:101::1", "2001::1", "2001:db8::1"})
+        Check(!IsPublic(IpOf(ip)), std::string("of a house: ") + ip);
+    for (const char* ip : {"8.8.8.8", "172.15.0.1", "172.32.0.1", "192.167.1.1", "100.63.0.1", "100.128.0.1", "::ffff:8.8.8.8", "2606:4700::1111", "2a00:1450:4003::1", "64:ff9b::808:808"})
+        Check(IsPublic(IpOf(ip)), std::string("of the internet: ") + ip);
+    Check(IsNowhere(IpOf("home")) && IsNowhere(IpOf("1.2.3")) && IsNowhere(IpOf("")), "names are not addresses");
+
+    Home home;
+    home.Add(IpOf("192.168.1.20"), 24);
+    home.Add(IpOf("26.10.20.30"), 8);
+    home.Add(IpOf("2a0c:5a80:1:2::20"), 128);
+    home.Add(IpOf("93.184.216.1"), 1);
+    home.Add(IpOf("::1"), 128);
+    Permit p;
+    Check(!p.May(IpOf("26.99.1.1"), 80, home) && !p.May(IpOf("2a0c:5a80:1:2::1"), 80, home) && p.May(IpOf("2a0c:5a80:1:3::1"), 80, home), "whoever shares a network with this PC is at home, whatever its address");
+    Check(p.May(IpOf("93.184.216.34"), 443, home) && !p.May(IpOf("93.184.216.1"), 443, home), "but the whole internet is not");
+    p.server = IpOf("192.168.1.50");
+    p.port = 27021;
+    Check(p.May(IpOf("192.168.1.50"), 27021, home) && !p.May(IpOf("192.168.1.50"), 80, home) && !p.May(IpOf("192.168.1.1"), 27021, home) && !p.May(IpOf("127.0.0.1"), 27021, home), "a server at home: only it, and only where it answers");
+    p.developing = {5173};
+    Check(!p.May(IpOf("127.0.0.1"), 5173, home), "what is being written in this PC is only for a server of this PC");
+    p.server = IpOf("192.168.1.20");
+    Check(p.May(IpOf("127.0.0.1"), 5173, home) && p.May(IpOf("::1"), 27021, home) && !p.May(IpOf("127.0.0.1"), 80, home) && !p.May(IpOf("192.168.1.50"), 5173, home), "and then it is");
+    Check(IsHomeName("router") && IsHomeName("nas.local") && IsHomeName("a.localhost") && IsHomeName("x.home.arpa") && !IsHomeName("example.com") && !IsHomeName("local.example.com") && !IsHomeName("::1"), "names of a house");
+
+    Site s;
+    s.hosts = {HostOf("cdn.example.com"), HostOf("https://API.example.org/v1?x"), HostOf("*.tiles.net")};
+    Check(Declares(s, "cdn.example.com") && Declares(s, "api.example.org") && Declares(s, "a.b.tiles.net") && !Declares(s, "tiles.net") && !Declares(s, "eviltiles.net") && !Declares(s, "example.com"), "what a manifest declares");
+
+    AtHome place;
+    Proxy first, second;
+    std::mutex mu;
+    std::vector<std::string> told;
+    const auto tell = [&](const std::string& host, uint16_t port, bool let) { std::lock_guard<std::mutex> lock(mu); told.push_back(host + ":" + std::to_string(port) + (let ? " yes" : " no")); };
+    Check(first.Start(g_dir + L"\\net", tell) && second.Start(g_dir + L"\\net", tell) && first.Port() == second.Port(), "two games in one PC share the port");
+    const auto say = [&](const std::string& what, bool leave = false) {
+        const SOCKET c = socket(AF_INET, SOCK_STREAM, 0);
+        sockaddr_in at{};
+        at.sin_family = AF_INET;
+        at.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        at.sin_port = htons(first.Port());
+        const DWORD wait = 5000;
+        setsockopt(c, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char*>(&wait), sizeof(wait));
+        std::string out;
+        if (connect(c, reinterpret_cast<sockaddr*>(&at), sizeof(at)) == 0) {
+            send(c, what.data(), int(what.size()), 0);
+            if (leave) shutdown(c, SD_SEND);
+            char b[4096];
+            for (int n; (n = recv(c, b, sizeof(b), 0)) > 0;) out.append(b, size_t(n));
+        }
+        closesocket(c);
+        return out;
+    };
+    const std::string port = std::to_string(place.tcpPort), there = "127.0.0.1:" + port;
+    for (const std::string& what : {"CONNECT " + there + " HTTP/1.1\r\n\r\n", "GET http://" + there + "/a HTTP/1.1\r\n\r\n", "CONNECT localhost:" + port + " HTTP/1.1\r\n\r\n", "CONNECT [::1]:" + port + " HTTP/1.1\r\n\r\n",
+             "CONNECT [::ffff:127.0.0.1]:" + port + " HTTP/1.1\r\n\r\n"})
+        Check(say(what).compare(0, 12, "HTTP/1.1 403") == 0, "refused: " + what.substr(0, what.find("\r\n")));
+    Check(say("GET http://0x7f.1:" + port + "/a HTTP/1.1\r\nHost: example.com\r\n\r\n").find("home") == std::string::npos, "nor written in another way");
+    for (const char* what : {"GET / HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n", "nothing\r\n\r\n", "CONNECT a:99999 HTTP/1.1\r\n\r\n", "CONNECT [::1 HTTP/1.1\r\n\r\n", "GET http:///a HTTP/1.1\r\n\r\n"})
+        Check(say(what).compare(0, 12, "HTTP/1.1 400") == 0, std::string("not understood: ") + what);
+    const size_t before = told.size();
+    Check(say("CONNECT cfx-nui-alpha:443 HTTP/1.1\r\n\r\n").compare(0, 12, "HTTP/1.1 403") == 0 && say("CONNECT pages.scarlett.invalid:443 HTTP/1.1\r\n\r\n").compare(0, 12, "HTTP/1.1 403") == 0 && told.size() == before, "the names of the pages are of no network: nobody is asked for them, and it is not news");
+    Check(place.Came().empty() && !told.empty(), "and nobody came");
+    Permit here;
+    here.server = IpOf("127.0.0.1");
+    here.port = place.tcpPort;
+    first.Allow(here);
+    Check(say("GET http://" + there + "?q=1 HTTP/1.1\r\nHost: " + there + "\r\nProxy-Connection: keep-alive\r\nX-A: b\r\n\r\n").find("\r\n\r\nhome") != std::string::npos && place.Had("GET /?q=1 HTTP/1.1"), "the server of this PC answers");
+    Check(say("CONNECT " + there + " HTTP/1.1\r\n\r\nGET /tunnel HTTP/1.1\r\n\r\n", true).find("home") != std::string::npos && place.Had("GET /tunnel HTTP/1.1"), "and through a tunnel, although this end closes first");
+    const uint16_t was = first.Port();
+    first.Stop();
+    Check(say("x\r\n\r\n").empty() && second.Keep() && second.Port() == was && say("x\r\n\r\n").compare(0, 12, "HTTP/1.1 400") == 0, "when the first one ends, the other goes on in the same port");
+}
+
 /// The chat that comes with the server, written with the keyboard.
 void ChatPage(const std::wstring& exe) {
     wchar_t folder[MAX_PATH]{};
@@ -646,7 +880,7 @@ void BazaarPages(const std::wstring& exe) {
     pages.Layer("scarlett-garage", 10);
     pages.Say("scarlett-garage", open + ",\"place\":{\"right\":5.1,\"bottom\":5.1,\"width\":34.28,\"height\":70.2}}");
     pages.SetFocus("scarlett-garage", true, true);
-    Check(p.Wait([&] { return PixelAt(pages, 992, 400) == 0xFF17121D && PixelAt(pages, 1120, 655) == 0xFF1B1226 && PixelAt(pages, 1010, 634) == 0xFFD93A4C; }, 8000), "phone: the garage is inside of its frame");
+    Check(p.Wait([&] { return PixelAt(pages, 992, 400) == 0xFF17121D && PixelAt(pages, 1120, 655) == 0xFF150B22 && PixelAt(pages, 1015, 412) == 0xFFFF86B4; }, 8000), "phone: the garage is inside of its frame");
     p.calls.clear();
     click(1120, 670);
     Check(p.Wait([&] { return p.Got("scarlett-garage", "close") != nullptr; }, 5000), "phone: the bar at the bottom goes back");
@@ -706,6 +940,7 @@ int main() {
     g_dir = std::wstring(temp) + L"scarlett_nui_check_" + std::to_wstring(GetCurrentProcessId());
     CreateDirectoryW(g_dir.c_str(), nullptr);
     Rules();
+    WhereThePagesGo();
     WhoHasTheControl();
     WhenTheLoadingEnds();
     HowFarTheBarIs();
@@ -713,6 +948,7 @@ int main() {
     Pictures();
     if (GetEnvironmentVariableW(L"SCARLETT_PLUGINS", plugins, MAX_PATH) == 0) wcscpy_s(plugins, L"plugins");
     RealPages(std::wstring(plugins) + L"\\ScarlettNui.exe");
+    TheHomeOfThePlayer(std::wstring(plugins) + L"\\ScarlettNui.exe");
     ChatPage(std::wstring(plugins) + L"\\ScarlettNui.exe");
     BazaarPages(std::wstring(plugins) + L"\\ScarlettNui.exe");
     std::printf("%d checks, %d failures\n", checks, failures);

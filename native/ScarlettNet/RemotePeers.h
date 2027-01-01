@@ -5,6 +5,7 @@
 #include "ModelKey.h"
 #include "GameAbi.h"
 #include "GameBackend.h"
+#include "GameRoom.h"
 #include "NametagOverlay.h"
 #include "NativeI18n.h"
 #include "RemotePeerDamage.h"
@@ -2694,6 +2695,7 @@ private:
             peer.vehNetId = 0;
             return false;
         }
+        if (!room::TheRoom().ForCar(room::For::Player)) return true;
         scarlett::abi::RequestModel64(base, peer.vehModel);
         if (!scarlett::abi::HasModelLoaded64(base, peer.vehModel)) {
             return true;
@@ -3321,6 +3323,7 @@ private:
             return;
         }
 
+        if (!room::TheRoom().ForPerson(room::For::Player)) { logThrottled(("Peer " + peer.id + " waiting: the game has no room for more people").c_str()); return; }
         scarlett::abi::RequestModel64(base, useModel);
         if (!scarlett::abi::HasModelLoaded64(base, useModel)) {
             char msg[192];

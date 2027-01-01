@@ -33,7 +33,8 @@ public sealed record ScarlettSessionFile(
     string KeyVoiceRadio = "B",
     int VoiceVolume = 100,
     int VoiceRangeMeters = 35,
-    bool StreamerPrivacy = false);
+    bool StreamerPrivacy = false,
+    bool HomeGuard = true);
 
 /// <summary>
 /// Clean-room bridge managing mods/scarlett_session.json, external AOB/NativeDB profiles,

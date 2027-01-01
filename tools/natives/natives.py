@@ -24,8 +24,8 @@ PLUGIN_HEADER = os.path.join(NATIVE, "PluginNatives.gen.h")
 BUILD = "1.0.2.1"
 STAMP = 1794606036  # PE timestamp of that build
 
-KINDS = "evrdsfibhwmpqEJFVOHIP_xz"
-RESULTS = "0evrdgsfibhmn"
+KINDS = "evrdskufibhwmpqEJFVOHIP_xz"
+RESULTS = "0evrdgsufibhmn"
 Row = collections.namedtuple("Row", "group name hash args result line sure", defaults=(True,))
 
 
@@ -201,9 +201,9 @@ class Game:
 
 
 INT = {("int", 1), ("int", 4), ("cmp", 4), ("cmp", 1)}
-FITS = {"f": {("float", 4)}, "d": {("float", 4)}, "s": {("float", 4)}, "i": INT, "b": INT, "w": INT, "h": {("int", 4)}, "m": {("int", 8)}, "p": INT}
+FITS = {"f": {("float", 4)}, "d": {("float", 4)}, "s": {("float", 4)}, "k": {("float", 4)}, "u": {("float", 4)}, "i": INT, "b": INT, "w": INT, "h": {("int", 4)}, "m": {("int", 8)}, "p": INT}
 FITS.update({k: {("int", 8)} for k in "EJFVOHIP"})
-GIVES = {"e": {"pair"}, "v": {"pair"}, "r": {"pair"}, "f": {"float"}, "d": {"float"}, "s": {"float"}, "g": {"float"}, "n": {"float"},
+GIVES = {"e": {"pair"}, "v": {"pair"}, "r": {"pair"}, "f": {"float"}, "d": {"float"}, "s": {"float"}, "u": {"float"}, "g": {"float"}, "n": {"float"},
          "i": {"int32"}, "b": {"int32"}, "h": {"int32"}, "m": {"int64"}, "0": set()}
 
 

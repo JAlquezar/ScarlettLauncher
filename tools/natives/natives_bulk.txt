@@ -1560,7 +1560,6 @@ GetVehicleAcceleration                               | 0xD4D958DC886674C1 | e w=
 GetVehicleAttachedToCargobob                         | 0xA6C187F86AE53D5F | e                                            | e | ?
 GetVehicleCauseOfDestruction                         | 0x0B586D9EFBE0BE69 | e                                            | h | ?
 GetVehicleClass                                      | 0xB9A1D69F41F0839E | e                                            | h | ?
-GetVehicleDirtLevel                                  | 0x08DEC77710F86AAA | e                                            | f | ?
 GetVehicleDoorAngleRatio                             | 0x098A5D55219FEBD4 | e w=0                                        | f | ?
 GetVehicleDoorsLockedForPlayer                       | 0xBE533EC3A71E2B6E | e e                                          | b | ?
 GetVehicleEnveffScale                                | 0xC69FD0AC27EBDCDC | e                                            | f | ?
@@ -1731,7 +1730,6 @@ SetVehicleReduceGrip                                 | 0x119635536CC86D8E | e b=
 SetVehicleRoadLinkForced                             | 0x29FD7AC33D19D987 | e v=0 v=0                                    | 0 | ?
 SetVehicleSearchlight                                | 0x656F4E4D7BF52DB0 | e b=0 b=0 b=0                                | 0 | ?
 SetVehicleShootAtTarget                              | 0x99A4C19248641873 | e e e b=0 b=0                                | 0
-SetVehicleSiren                                      | 0xBF8DB1700AE93DC1 | e b=0                                        | 0 | ?
 SetVehicleStaysFrozenWhenCleanedUp                   | 0x1F7F88DEDC5C5479 | e b=0                                        | 0
 SetVehicleStopInstantlyWhenPlayerInactive            | 0xB7AF8A9837B1EC7B | e b=0                                        | 0
 SetVehicleStrong                                     | 0x36077FC254CEAAEA | e b=0                                        | 0

@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 // Written by tools/natives/natives.py. Do not edit: change plugin.txt and run it again.
-// Table 0100dbdd64071d6581cf35e238098ed035b331671121ed95dca1b8069dc80a52
+// Table 1b31a437971d564ca36b2a19b9b13604613f0c8cefc01e0877a2379bc0f82614
 #pragma once
 
 namespace scarlett::game {
 
 enum class Fn : uint16_t {
+    IsPedHuman,
     IsPedJumping,
     IsPedBeingJacked,
     IsPedClimbing,
@@ -95,6 +96,7 @@ enum class Fn : uint16_t {
     LowerRoof,
     RaiseRoof,
     ExplodeVehicle,
+    IsThisModelATrain,
     IsEntityOnFire,
     StartEntityFire,
     StopEntityFire,
@@ -132,8 +134,9 @@ enum class Fn : uint16_t {
     TaskGoWhileAimingAt,
 };
 
-/// 124 functions. Build 1.0.2.1.
+/// 126 functions. Build 1.0.2.1.
 inline constexpr Row kRows[] = {
+    {"IsPedHuman", 0x566D8862467FF9E2ull, 0x04BD0A10u, 80},  // e -> b
     {"IsPedJumping", 0xFF5F4068312543A6ull, 0x04BD0EA0u, 105},  // e -> b
     {"IsPedBeingJacked", 0x20E676EC65B6801Dull, 0x04BCFCC0u, 105},  // e -> b
     {"IsPedClimbing", 0xB74019DCAC1734B0ull, 0x04BCFF40u, 105},  // e -> b
@@ -223,6 +226,7 @@ inline constexpr Row kRows[] = {
     {"LowerRoof", 0x2B04D92D74EB602Dull, 0x04A8BAF0u, 77},  // e b -> 0
     {"RaiseRoof", 0x7B979FB614C5499Eull, 0x04A8C8C0u, 77},  // e b -> 0
     {"ExplodeVehicle", 0x13A896288A231261ull, 0x04A81600u, 92},  // e x b e -> 0
+    {"IsThisModelATrain", 0x3E120E8B03F73707ull, 0x04A89A20u, 70},  // m -> b
     {"IsEntityOnFire", 0x31DA83C1E4283C8Eull, 0x03C0E2C0u, 80},  // e -> b
     {"StartEntityFire", 0x5BB297DD3B238BE7ull, 0x03C16D70u, 130},  // e f i i -> 0
     {"StopEntityFire", 0x3BF3E1677C6F8AE2ull, 0x03C17470u, 85},  // e b b -> 0
@@ -260,6 +264,7 @@ inline constexpr Row kRows[] = {
     {"TaskGoWhileAimingAt", 0xC7A4753FEECEA54Cull, 0x044C5F80u, 174},  // e v v f f i i h e -> 0
 };
 
+inline bool IsPedHuman(uintptr_t base, abi::NativeHandle p1) { Args a; a.E(p1); return Ask(base, Fn::IsPedHuman, a).B(); }
 inline bool IsPedJumping(uintptr_t base, abi::NativeHandle p1) { Args a; a.E(p1); return Ask(base, Fn::IsPedJumping, a).B(); }
 inline bool IsPedBeingJacked(uintptr_t base, abi::NativeHandle p1) { Args a; a.E(p1); return Ask(base, Fn::IsPedBeingJacked, a).B(); }
 inline bool IsPedClimbing(uintptr_t base, abi::NativeHandle p1) { Args a; a.E(p1); return Ask(base, Fn::IsPedClimbing, a).B(); }
@@ -349,6 +354,7 @@ inline int32_t GetRoofState(uintptr_t base, abi::NativeHandle p1) { Args a; a.E(
 inline void LowerRoof(uintptr_t base, abi::NativeHandle p1, bool p2) { Args a; a.E(p1); a.B(p2); Ask(base, Fn::LowerRoof, a); }
 inline void RaiseRoof(uintptr_t base, abi::NativeHandle p1, bool p2) { Args a; a.E(p1); a.B(p2); Ask(base, Fn::RaiseRoof, a); }
 inline void ExplodeVehicle(uintptr_t base, abi::NativeHandle p1, bool p2, abi::NativeHandle p3) { Args a; a.E(p1); a.Skip(); a.B(p2); a.E(p3); Ask(base, Fn::ExplodeVehicle, a); }
+inline bool IsThisModelATrain(uintptr_t base, uint64_t p1) { Args a; a.M(p1); return Ask(base, Fn::IsThisModelATrain, a).B(); }
 inline bool IsEntityOnFire(uintptr_t base, abi::NativeHandle p1) { Args a; a.E(p1); return Ask(base, Fn::IsEntityOnFire, a).B(); }
 inline void StartEntityFire(uintptr_t base, abi::NativeHandle p1, float p2, int32_t p3, int32_t p4) { Args a; a.E(p1); a.F(p2); a.I(p3); a.I(p4); Ask(base, Fn::StartEntityFire, a); }
 inline void StopEntityFire(uintptr_t base, abi::NativeHandle p1, bool p2, bool p3) { Args a; a.E(p1); a.B(p2); a.B(p3); Ask(base, Fn::StopEntityFire, a); }

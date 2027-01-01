@@ -23,7 +23,8 @@ public sealed record DiagnosticResult(
 /// </summary>
 public static class ErrorDiagnostics
 {
-    public static DiagnosticResult Diagnose(RunnerExitInfo exit, IReadOnlyList<string> recentLogLines, string larpDir)
+    /// <param name="fall">What the plugin wrote about this time, if it did: it knows more than the exit code.</param>
+    public static DiagnosticResult Diagnose(RunnerExitInfo exit, IReadOnlyList<string> recentLogLines, string larpDir, PluginFall? fall = null)
     {
         if (exit.StoppedByUser)
         {
@@ -62,6 +63,9 @@ public static class ErrorDiagnostics
                 "• NVIDIA: abre PowerShell como Administrador y ejecuta: larp.exe nv-profile --mb 2048 (o 1024 en GPUs de 8 GB), y activa Resizable BAR + HAGS.\n" +
                 "• AMD / VRAM justa: inicia en modo Xbox Series S y reduce el Presupuesto de streaming (ej. 2500 MB) en Ajustes.");
         }
+
+        if (fall is not null && !exit.WasPreload && code != -2147483645)
+            return PluginFallLog.Explain(fall);
 
         if (code == -1073741819)
         {
@@ -114,7 +118,7 @@ public static class ErrorDiagnostics
         }
 
         if (code == -2147483645)
-            return DiagnoseBreakpoint(larpDir);
+            return DiagnoseBreakpoint(larpDir, fall);
 
         if (joinedLogs.Contains("no replacement shaders", StringComparison.OrdinalIgnoreCase))
         {
@@ -136,7 +140,7 @@ public static class ErrorDiagnostics
             "Revisa la pestaña Jugar o abre Larp\\logs\\play.log para ver las últimas líneas del error.");
     }
 
-    private static DiagnosticResult DiagnoseBreakpoint(string larpDir)
+    private static DiagnosticResult DiagnoseBreakpoint(string larpDir, PluginFall? fall)
     {
         string tail = ReadCrashLogTail(Path.Combine(larpDir, "data", "7952987A", "crashes.log"));
 
@@ -186,6 +190,10 @@ public static class ErrorDiagnostics
                 "El juego falló al leer un paquete .rpf incompleto o corrupto.",
                 "Verifica la integridad de tus archivos .rpf (especialmente levels.rpf y story000_restofworld.rpf).");
         }
+
+        // The same place closes the game after thirty seconds of loading and after a lock that never opens.
+        if (fall is not null)
+            return PluginFallLog.Explain(fall);
 
         if (tail.Contains("+0x2215c35", StringComparison.OrdinalIgnoreCase)
             || tail.Contains("+0x23cf683", StringComparison.OrdinalIgnoreCase))

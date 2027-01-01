@@ -10,11 +10,13 @@
 #   d heading in degrees     i whole number             b yes or no       h hash of 32 bits, or its name
 #   m model, 64 bits         p this player              q the character of this player
 #   s health of a part of a vehicle, 0 to 1000 for the scripts and 0 to 1 for the game
+#   k health of the body of a vehicle, which the game reads back as 0.2 and 0.8 of what was written (0x01A9C9C0)
+#   u dirt of a vehicle, 0 to 15 for the scripts and 0 to 1 for the game, which does nothing with more (0x05E8B700)
 #   E entity that the game may forget       J whole number that the game may change
 #   F V O H I  number, place, entity, hash or whole number that the game writes: they are given after the result
 #   _  the script gives it and this game does not have it        x  a place that the game does not read
 #   "=n" what is used if the script does not say it.  "#n" always n: the script does not see it.  "V#" written, but not given
-# Result: 0 nothing, or e v r f i b h m s as above, d heading 0..360, g degrees with sign, n number without decimals
+# Result: 0 nothing, or e v r f i b h m s u as above, d heading 0..360, g degrees with sign, n number without decimals
 
 [entity]
 DoesEntityExist                      | 0xD1F0E9882BD42914 | e                               | b
@@ -215,11 +217,12 @@ SetVehicleEngineOn                   | 0x3465D18749B305EB | e b b=1 b=0         
 SetVehicleUndriveable                | 0x8EC5D56B9177B454 | e b                             | 0
 SetVehicleKeepEngineOnWhenAbandoned  | 0x17C5DC7CEAB64580 | e b                             | 0
 SetVehicleFixed                      | 0x562E51A9867EED7D | e                               | 0
-SetVehicleDirtLevel                  | 0x116EA2F58A73CB9F | e f                             | 0
+GetVehicleDirtLevel                  | 0x08DEC77710F86AAA | e                               | u
+SetVehicleDirtLevel                  | 0x116EA2F58A73CB9F | e u                             | 0
 GetVehicleEngineHealth               | 0xBC4DDF7E6F240053 | e                               | s
 SetVehicleEngineHealth               | 0x74B9AB107423A466 | e s                             | 0
 GetVehicleBodyHealth                 | 0x81CC3E91BDEEC47A | e                               | s
-SetVehicleBodyHealth                 | 0x0D73985FAA33551B | e s                             | 0
+SetVehicleBodyHealth                 | 0x0D73985FAA33551B | e k                             | 0
 GetVehiclePetrolTankHealth           | 0x92AF6741E1A564CA | e                               | s
 SetVehiclePetrolTankHealth           | 0x1C4136B3954D6E71 | e s                             | 0
 SetVehicleForwardSpeed               | 0x60ED09180606D50B | e f b=0                         | 0
@@ -229,6 +232,9 @@ SetVehicleHandbrake                  | 0x3B1668EF6E41AE51 | e b                 
 SetVehicleLights                     | 0x6AD351829D60F5F1 | e i                             | 0
 SetVehicleFullbeam                   | 0x9408EC238C9C66B2 | e b                             | 0
 SetVehicleBrakeLights                | 0x50DA6AD7E0691AF6 | e b                             | 0
+# The public list gives this name to 0xBF8DB1700AE93DC1, which writes a mark (0x04A9C510) and does not sound. This one writes what
+# IsVehicleSirenOn reads (0x05A26520).
+SetVehicleSiren                      | 0x1B9107B9A2DDFF65 | e b=0                           | 0
 IsVehicleSirenOn                     | 0x2BD8340A7E0612F6 | e                               | b
 SetVehicleDoorOpen                   | 0x5B98DBEDAAF31C6D | e i b=0 b=0                     | 0
 SetVehicleDoorShut                   | 0xE02F15F695C3DB46 | e i b=0                         | 0

@@ -96,6 +96,8 @@ struct GameLink {
     virtual void ChatByPage(bool) {}
     virtual bool ChatAsked() { return false; }
     virtual void ChatWrite(const std::string&) {}
+    /// A resource says what weather there is: the one of the server is not put on until it stops.
+    virtual void HoldWeather(bool) {}
     /// Down to where the notices of the resources come on the right side, in parts of the height.
     virtual void NoticesTo(float) {}
     virtual void VoiceTones(const std::map<std::string, VoiceTone>&) {}
@@ -192,6 +194,13 @@ public:
         if (!Active() || line.size() < 2 || line[0] != '/') return false;
         std::lock_guard<std::mutex> lock(netMu_);
         inbox_.push_back(In{kTagCommand, Bytes(line.begin() + 1, line.end())});
+        return true;
+    }
+
+    /// A line for the log of the server, as the ones of the resources that fail. From any thread.
+    bool Tell(const std::string& about, const std::string& text) {
+        if (!Active()) return false;
+        Report(about, 1, text);
         return true;
     }
 
@@ -1040,6 +1049,10 @@ private:
     double FadeNow() const;
     void FadeTo(double to, int64_t ms, uint32_t owner);
     void ShowFade();
+    void DefineWeather();
+    void PutWeather(Resource& r, const char* name, double seconds);
+    void StepWeather();
+    void ForgetWeather(uint32_t instance);
     Bytes Ask(Resource& r, const char* name, const Bytes& args);
     bool OnView(Resource& r, const mp::Vec& at, float& x, float& y);
     bool IsNear(Resource& r, const mp::Vec& at, double metres);
@@ -1120,6 +1133,9 @@ private:
     int64_t lastNotice_ = 0;
     bool helpHidden_ = false;
     Fade fade_;
+    uint32_t weatherOf_ = 0;             // ScriptWorldWeather.h: the resource that says what weather there is
+    const char* weatherNext_ = nullptr;  // the one that is coming, and when it has to be there
+    uint64_t weatherAt_ = 0;
     Landing landing_;
     Stood stood_;                 // where it was before the resources moved it
     int64_t holder_ = -1, filming_ = -1;  // the resource that keeps the character still, and the one that shows its own camera
@@ -1201,4 +1217,5 @@ private:
 #include "ScriptWorldPhone.h"
 #include "ScriptWorldFiveM.h"
 #include "ScriptWorldBones.h"
+#include "ScriptWorldWeather.h"
 #include "ScriptWorldLanding.h"

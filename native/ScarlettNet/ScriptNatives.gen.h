@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 // Written by tools/natives/natives.py. Do not edit: change natives.txt and run it again.
-// Table 81ff6beac2a0dc8baef1868ddd981c37a643709c21adf3a548fcff6d1442fcd8
+// Table 958574ba46ee78154b2ec969ccc28a22a67af9501c8f4a584128370a2b99d742
 #pragma once
 
 namespace scarlett::script {
 
-/// 2097 functions, 2084 different in the game. Build 1.0.2.1. From row 370 on nobody has gone over them one by one.
-inline constexpr size_t kFirstOfBulk = 370;
+/// 2097 functions, 2084 different in the game. Build 1.0.2.1. From row 372 on nobody has gone over them one by one.
+inline constexpr size_t kFirstOfBulk = 372;
 inline constexpr Native kNatives[] = {
     {"DoesEntityExist", 0xD1F0E9882BD42914ull, 0x03C07510u, 80, "e", 'b'},
     {"GetEntityCoords", 0x6C660BB25792A0F9ull, 0x03C09D00u, 100, "e b=1", 'v'},
@@ -200,11 +200,12 @@ inline constexpr Native kNatives[] = {
     {"SetVehicleUndriveable", 0x8EC5D56B9177B454ull, 0x04A94DA0u, 77, "e b", '0'},
     {"SetVehicleKeepEngineOnWhenAbandoned", 0x17C5DC7CEAB64580ull, 0x04A93B50u, 77, "e b", '0'},
     {"SetVehicleFixed", 0x562E51A9867EED7Dull, 0x04A93300u, 70, "e", '0'},
-    {"SetVehicleDirtLevel", 0x116EA2F58A73CB9Full, 0x04A92AA0u, 75, "e f", '0'},
+    {"GetVehicleDirtLevel", 0x08DEC77710F86AAAull, 0x04A863A0u, 89, "e", 'u'},
+    {"SetVehicleDirtLevel", 0x116EA2F58A73CB9Full, 0x04A92AA0u, 75, "e u", '0'},
     {"GetVehicleEngineHealth", 0xBC4DDF7E6F240053ull, 0x04A865D0u, 89, "e", 's'},
     {"SetVehicleEngineHealth", 0x74B9AB107423A466ull, 0x04A93100u, 75, "e s", '0'},
     {"GetVehicleBodyHealth", 0x81CC3E91BDEEC47Aull, 0x04A86150u, 89, "e", 's'},
-    {"SetVehicleBodyHealth", 0x0D73985FAA33551Bull, 0x04A91FD0u, 75, "e s", '0'},
+    {"SetVehicleBodyHealth", 0x0D73985FAA33551Bull, 0x04A91FD0u, 75, "e k", '0'},
     {"GetVehiclePetrolTankHealth", 0x92AF6741E1A564CAull, 0x04A87020u, 89, "e", 's'},
     {"SetVehiclePetrolTankHealth", 0x1C4136B3954D6E71ull, 0x04A94170u, 75, "e s", '0'},
     {"SetVehicleForwardSpeed", 0x60ED09180606D50Bull, 0x04A933C0u, 83, "e f b=0", '0'},
@@ -214,6 +215,7 @@ inline constexpr Native kNatives[] = {
     {"SetVehicleLights", 0x6AD351829D60F5F1ull, 0x04A93C10u, 73, "e i", '0'},
     {"SetVehicleFullbeam", 0x9408EC238C9C66B2ull, 0x04A93480u, 77, "e b", '0'},
     {"SetVehicleBrakeLights", 0x50DA6AD7E0691AF6ull, 0x04A92030u, 77, "e b", '0'},
+    {"SetVehicleSiren", 0x1B9107B9A2DDFF65ull, 0x04A94780u, 77, "e b=0", '0'},
     {"IsVehicleSirenOn", 0x2BD8340A7E0612F6ull, 0x04A8A7E0u, 80, "e", 'b'},
     {"SetVehicleDoorOpen", 0x5B98DBEDAAF31C6Dull, 0x04A92E20u, 89, "e i b=0 b=0", '0'},
     {"SetVehicleDoorShut", 0xE02F15F695C3DB46ull, 0x04A92E90u, 81, "e i b=0", '0'},
@@ -1845,7 +1847,6 @@ inline constexpr Native kNatives[] = {
     {"GetVehicleAttachedToCargobob", 0xA6C187F86AE53D5Full, 0x04A86070u, 92, "e", 'e', false},
     {"GetVehicleCauseOfDestruction", 0x0B586D9EFBE0BE69ull, 0x04A861C0u, 79, "e", 'h', false},
     {"GetVehicleClass", 0xB9A1D69F41F0839Eull, 0x04A862E0u, 79, "e", 'h', false},
-    {"GetVehicleDirtLevel", 0x08DEC77710F86AAAull, 0x04A863A0u, 89, "e", 'f', false},
     {"GetVehicleDoorAngleRatio", 0x098A5D55219FEBD4ull, 0x04A86410u, 92, "e w=0", 'f', false},
     {"GetVehicleDoorsLockedForPlayer", 0xBE533EC3A71E2B6Eull, 0x04A864E0u, 94, "e e", 'b', false},
     {"GetVehicleEnveffScale", 0xC69FD0AC27EBDCDCull, 0x04A86640u, 89, "e", 'f', false},
@@ -2016,7 +2017,6 @@ inline constexpr Native kNatives[] = {
     {"SetVehicleRoadLinkForced", 0x29FD7AC33D19D987ull, 0x04A94410u, 99, "e v=0 v=0", '0', false},
     {"SetVehicleSearchlight", 0x656F4E4D7BF52DB0ull, 0x04A944E0u, 93, "e b=0 b=0 b=0", '0', false},
     {"SetVehicleShootAtTarget", 0x99A4C19248641873ull, 0x04A945B0u, 152, "e e e b=0 b=0", '0'},
-    {"SetVehicleSiren", 0xBF8DB1700AE93DC1ull, 0x04A94660u, 77, "e b=0", '0', false},
     {"SetVehicleStaysFrozenWhenCleanedUp", 0x1F7F88DEDC5C5479ull, 0x04A948A0u, 77, "e b=0", '0'},
     {"SetVehicleStopInstantlyWhenPlayerInactive", 0xB7AF8A9837B1EC7Bull, 0x04A94960u, 77, "e b=0", '0'},
     {"SetVehicleStrong", 0x36077FC254CEAAEAull, 0x04A949C0u, 77, "e b=0", '0'},
