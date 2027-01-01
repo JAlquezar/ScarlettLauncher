@@ -6,6 +6,7 @@ using System.Net.Sockets;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using ScarlettLauncher.Services.Joining;
 
 namespace ScarlettLauncher.Services;
 
@@ -34,6 +35,8 @@ public sealed class ServerEndpoint
     [JsonIgnore] public string LiveHostName { get; set; } = "";
     [JsonIgnore] public string ServerVersion { get; set; } = "";
     [JsonIgnore] public int ProtocolVersion { get; set; } = -1;
+    /// <summary>From the directory. Empty when it does not know it.</summary>
+    [JsonIgnore] public string ServerKeyHex { get; set; } = "";
 }
 
 internal sealed class ServerCatalogDocument
@@ -42,7 +45,7 @@ internal sealed class ServerCatalogDocument
     public List<ServerEndpoint> Servers { get; set; } = new();
 }
 
-public sealed record ServerProbeResult(string ServerId, bool Reachable, int? LatencyMs, string StatusText);
+public sealed record ServerProbeResult(string ServerId, bool Reachable, int? LatencyMs, string StatusText, JoinObstacle Obstacle = JoinObstacle.None);
 
 public interface IServerProvider
 {
@@ -137,21 +140,20 @@ public sealed class ScarlettServerProvider : IServerProvider
 
     public async Task<ServerProbeResult> ProbeAsync(ServerEndpoint server, CancellationToken ct)
     {
-        var sw = Stopwatch.StartNew();
         RemoteServerInfo? info = await ScarlettServerClient.GetServerInfoAsync(server.Address, ct);
-        sw.Stop();
-
         if (info is null)
             return new ServerProbeResult(server.Id, false, null, "Offline");
 
         ServerBrowserTools.ApplyLiveInfo(server, info);
 
+        GamePortAnswer? port = await JoinCheck.AskAsync(server.Address, info, ct);
         string lockTag = info.HasPassword ? "🔒 " : "";
         return new ServerProbeResult(
             server.Id,
             true,
-            (int)sw.ElapsedMilliseconds,
-            $"{lockTag}Online · {info.PlayersOnline}/{info.MaxPlayers} · {sw.ElapsedMilliseconds} ms");
+            port?.Ms,
+            $"{lockTag}Online · {info.PlayersOnline}/{info.MaxPlayers}{(port is null ? "" : $" · {port.Ms} ms")}",
+            JoinCheck.Of(info, port));
     }
 
     public string BuildConnectGuide(ServerEndpoint server) =>
@@ -273,7 +275,7 @@ public static class MenyooCoopHelper
 {
     public static string? FindRelayExe(RunnerProfile runner, AppConfig config)
     {
-        string modsDir = ModManager.ModsFolder(LarpInstaller.RunnerRootDir(runner, config));
+        string modsDir = PortFolders.Mods(runner, config);
         string p1 = Path.Combine(modsDir, "relay", "menyoo-relay.exe");
         if (File.Exists(p1)) return p1;
 
@@ -283,12 +285,12 @@ public static class MenyooCoopHelper
 
     public static bool IsMenyooInstalled(RunnerProfile runner, AppConfig config)
     {
-        string modsDir = ModManager.ModsFolder(LarpInstaller.RunnerRootDir(runner, config));
+        string modsDir = PortFolders.Mods(runner, config);
         return File.Exists(Path.Combine(modsDir, "MenyooDX12.dll")) || File.Exists(Path.Combine(modsDir, "dxgi.dll"));
     }
 
     public static string MenyooConfigPath(RunnerProfile runner, AppConfig config) =>
-        Path.Combine(ModManager.ModsFolder(LarpInstaller.RunnerRootDir(runner, config)), "menyooStuff", "menyooConfig.ini");
+        Path.Combine(PortFolders.Mods(runner, config), "menyooStuff", "menyooConfig.ini");
 
     public static void SaveRelaySettings(string configPath, string nickname, string relayAddress)
     {

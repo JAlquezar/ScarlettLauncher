@@ -152,20 +152,25 @@ inline void World::ChatOrder(const std::string& name, const Bytes& args) {
 inline void World::ClearHud() {
     ChooseHud();
     game_.VoiceRange(0);
+    game_.TalkRange(voiceMetres_ = 0);
     std::lock_guard<std::mutex> lock(hintMu_);
     hints_.clear();
 }
 
 inline void World::DefineHud() {
-    // How far the voices of the others are heard, in metres. The server has its own limit, and the player another one.
-    for (const char* name : {"NetworkSetTalkerProximity", "MumbleSetTalkerProximity", "MumbleSetAudioInputDistance", "MumbleSetAudioOutputDistance"})
-        Define(name, [this, name](Resource&, mp::Reader& a, mp::Writer& out) {
-            const double metres = a.Number();
-            if (std::strcmp(name, "MumbleSetAudioInputDistance") != 0) { voiceMetres_ = metres; game_.VoiceRange(metres); }
-            out.Array(0);
-        });
+    // How far this player speaks, in metres: a whisper or a shout. The server has its own limit.
+    for (const char* name : {"NetworkSetTalkerProximity", "MumbleSetTalkerProximity", "MumbleSetAudioInputDistance"})
+        Define(name, [this](Resource&, mp::Reader& a, mp::Writer& out) { game_.TalkRange(voiceMetres_ = a.Number()); out.Array(0); });
+    Define("MumbleSetAudioOutputDistance", [this](Resource&, mp::Reader& a, mp::Writer& out) { game_.VoiceRange(a.Number()); out.Array(0); });
+    // How loud another player is, in this computer. With one value it only says it. It is remembered from one day to the next.
+    Define("ScarlettVoiceVolume", [this](Resource&, mp::Reader& a, mp::Writer& out) {
+        uint32_t n = 0;
+        const bool there = PlayerAt(a, n);
+        const double set = a.End() || a.NextIsNil() ? -1.0 : (std::max)(0.0, (std::min)(2.0, a.Number()));
+        if (there && n != self_) out.Array(1).Number(game_.VolumeOf(players_[n].id, set)); else out.Array(1).Nil();
+    });
     for (const char* name : {"NetworkGetTalkerProximity", "MumbleGetTalkerProximity"})
-        Define(name, [this](Resource&, mp::Reader&, mp::Writer& out) { out.Array(1).Number(voiceMetres_); });
+        Define(name, [this](Resource&, mp::Reader&, mp::Writer& out) { out.Array(1).Number(voiceMetres_ > 0 ? voiceMetres_ : game_.UsualVoice()); });
     for (const char* name : {"NetworkIsPlayerTalking", "MumbleIsPlayerTalking"})
         Define(name, [this](Resource&, mp::Reader& a, mp::Writer& out) {
             uint32_t n = 0;

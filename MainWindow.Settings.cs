@@ -125,7 +125,7 @@ public partial class MainWindow
     // ---------------------------------------------------------------- settings.ini
 
     private string SettingsIniPath() =>
-        Path.Combine(LarpInstaller.RunnerRootDir(ActiveRunner, _config), "data", "7952987A", "settings.ini");
+        Path.Combine(SaveBackupService.TitleDataDir(ActiveRunner, _config), "settings.ini");
 
     private void OnReloadGraphicsIni(object sender, RoutedEventArgs e) => LoadGraphicsIni();
 

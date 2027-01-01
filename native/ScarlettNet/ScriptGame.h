@@ -245,6 +245,11 @@ public:
     void NoticesTo(float y) override { screen_.NoticesTo(y); }
     void HoldWeather(bool held) override { weatherHeld_ = held; }
     bool WeatherHeld() const { return weatherHeld_; }
+    bool Talking(const std::string& playerId) override { return sound_.talking && sound_.talking(playerId); }
+    void VoiceRange(double metres) override { if (sound_.hears) sound_.hears(metres); }
+    void TalkRange(double metres) override { if (sound_.speaks) sound_.speaks(metres); }
+    double UsualVoice() override { return sound_.usual ? sound_.usual() : 35.0; }
+    double VolumeOf(const std::string& playerId, double set) override { return sound_.volume ? sound_.volume(playerId, set) : 1.0; }
     std::string PlateOf(abi::NativeHandle h) override { return Exists(h) ? game::TextOf(game::ReadPlate(base_, h)) : std::string(); }
     void GivePlate(abi::NativeHandle h, const std::string& text) override {
         const game::Plate p = game::PlateFrom(text);
@@ -262,11 +267,16 @@ public:
     }
     double FuelOf(abi::NativeHandle h) override { return Exists(h) ? game::Fuel(base_, h) : -1.0; }
     void GiveFuel(abi::NativeHandle h, double share) override { if (Exists(h)) game::SetFuel(base_, h, static_cast<float>(share)); }
-    bool Talking(const std::string& playerId) override { return talking_ && talking_(playerId); }
-    void VoiceRange(double metres) override { if (range_) range_(metres); }
     void Leave() override { leave_.store(true, std::memory_order_release); }
 
-    void SetVoice(std::function<bool(const std::string&)> talking, std::function<void(double)> range) { talking_ = std::move(talking); range_ = std::move(range); }
+    /// What the scripts ask the voice for.
+    struct Sound {
+        std::function<bool(const std::string&)> talking;
+        std::function<void(double)> hears, speaks;
+        std::function<double()> usual;
+        std::function<double(const std::string&, double)> volume;
+    };
+    void SetVoice(Sound sound) { sound_ = std::move(sound); }
     /// From the network thread, which is the one that leaves.
     bool TakeLeave() { return leave_.exchange(false, std::memory_order_acq_rel); }
     void Log(int level, const std::string& who, const std::string& text) override {
@@ -293,8 +303,7 @@ private:
     uint64_t wantedModel_ = 0;
     uint64_t frame_ = ~0ull;
     abi::NativeHandle ped_{};
-    std::function<bool(const std::string&)> talking_;
-    std::function<void(double)> range_;
+    Sound sound_;
     std::atomic<bool> leave_{false};
     std::atomic<const char*> inside_{nullptr};
     std::atomic<uint64_t> since_{0};

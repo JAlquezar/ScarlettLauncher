@@ -10,6 +10,8 @@ public sealed record PortCapabilities(string Prefix, IReadOnlySet<string> Option
     public static readonly PortCapabilities Unknown = new("", new HashSet<string>(), false);
 }
 
+public enum ModLoading { Loads, OnlyWhereItIsTold, NoSign }
+
 /// <summary>
 /// The engines of the family name their variables <c>PREFIX_NAME</c>. Looking for those names in the program tells
 /// which settings this very version has, and lets a port nobody described be started.
@@ -118,6 +120,22 @@ public static class PortProbe
         int count = 0;
         for (int at; count < 12 && (at = program.IndexOf(wanted)) >= 0; count++) program = program[(at + wanted.Length)..];
         return count;
+    }
+
+    /// <summary>Whether the program loads mods, by the names that it reads. One too small to be an engine tells nothing.</summary>
+    public static ModLoading ModsOf(string exePath, string prefix)
+    {
+        byte[] program = Text(exePath);
+        if (program.Length < 64 * 1024 || Names(program, prefix + "_NO_MODS") || Names(program, prefix + "_MODS_DIR")) return ModLoading.Loads;
+        return Names(program, prefix + "_MODS") ? ModLoading.OnlyWhereItIsTold : ModLoading.NoSign;
+    }
+
+    public static bool Mentions(string exePath, string word) => Text(exePath).AsSpan().IndexOf(Encoding.ASCII.GetBytes(word)) >= 0;
+
+    private static byte[] Text(string exePath)
+    {
+        try { return new FileInfo(exePath).Length > LargestProgram ? [] : File.ReadAllBytes(exePath); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return []; }
     }
 
     private static string KeyOf(string exePath)

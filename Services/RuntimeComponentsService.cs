@@ -173,6 +173,7 @@ public static class RuntimeComponentsService
         RuntimeComponentSpec spec = Specs.FirstOrDefault(s => s.Id.Equals(componentId, StringComparison.OrdinalIgnoreCase))
             ?? throw new ArgumentException($"Componente desconocido: {componentId}", nameof(componentId));
 
+        PortFolders.EnsureOurs(profile, config);
         string baseDir = ResolveRuntimeBaseDir(profile, config);
         Directory.CreateDirectory(baseDir);
         string baseFull = Path.GetFullPath(baseDir);
@@ -295,25 +296,8 @@ public static class RuntimeComponentsService
         return written;
     }
 
-    private static async Task DownloadFileAsync(string url, string dest, IProgress<double>? progress, CancellationToken ct)
-    {
-        using HttpResponseMessage response = await Http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, ct);
-        response.EnsureSuccessStatusCode();
-        long total = response.Content.Headers.ContentLength ?? 0;
-
-        await using Stream input = await response.Content.ReadAsStreamAsync(ct);
-        await using FileStream output = File.Create(dest);
-        byte[] buffer = new byte[81920];
-        long done = 0;
-        int read;
-        while ((read = await input.ReadAsync(buffer, ct)) > 0)
-        {
-            await output.WriteAsync(buffer.AsMemory(0, read), ct);
-            done += read;
-            if (total > 0)
-                progress?.Report((double)done / total);
-        }
-    }
+    private static Task DownloadFileAsync(string url, string dest, IProgress<double>? progress, CancellationToken ct) =>
+        SteadyDownload.ToFileAsync(Http, new ReleaseAsset(Path.GetFileName(new Uri(url).AbsolutePath), url, 0, null), dest, progress, ct);
 
     private static void ValidatePeHeader(string filePath, string label)
     {

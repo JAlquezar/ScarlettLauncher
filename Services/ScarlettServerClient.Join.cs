@@ -13,6 +13,8 @@ public static partial class ScarlettServerClient
 {
     /// <summary>First server protocol that accepts signed joins and SNET2 v3.</summary>
     public const int RequiredServerProtocolVersion = 8;
+    /// <summary>The server is not the one that was known at that address. Nothing was sent to it.</summary>
+    public const string OtherKey = "other_key";
 
     public static async Task<JoinServerResult> JoinServerAsync(
         string address,
@@ -22,7 +24,8 @@ public static partial class ScarlettServerClient
         CancellationToken ct,
         string? rulesAcceptedVersion = null,
         string? identityKeyPath = null,
-        JoinDoor? door = null)
+        JoinDoor? door = null,
+        ExpectedKey? expected = null)
     {
         string baseUrl = NormalizeBaseUrl(address);
         if (string.IsNullOrEmpty(baseUrl))
@@ -30,16 +33,19 @@ public static partial class ScarlettServerClient
 
         try
         {
-            string? challenge = await FetchJoinChallengeAsync(baseUrl, ct);
+            (string? challenge, string server) = await FetchJoinChallengeAsync(baseUrl, ct);
             if (challenge is null)
                 return JoinFailure("server_update_required", I18n.T("str.online.join_server_update_required"));
+
+            if (expected?.Fits(server) == false)
+                return JoinFailure(OtherKey, I18n.T(server.Length > 0 ? "str.join.key_changed" : "str.join.key_missing")) with { ServerKeyHex = server };
 
             (byte[] identitySeed, byte[] identityPublic) = ScarlettEd25519.LoadOrCreateIdentity(identityKeyPath ?? IdentityBackupService.DefaultKeyPath);
             (byte[] sessionSeed, byte[] sessionPublic) = ScarlettEd25519.GenerateKeyPair();
             string identityHex = Convert.ToHexString(identityPublic).ToLowerInvariant();
             string sessionHex = Convert.ToHexString(sessionPublic).ToLowerInvariant();
             string playerId = (profile.PlayerId ?? "").Trim();
-            byte[] signature = ScarlettEd25519.Sign(identitySeed, BuildJoinMessage(playerId, identityHex, sessionHex, challenge));
+            byte[] signature = ScarlettEd25519.Sign(identitySeed, BuildJoinMessage(playerId, identityHex, sessionHex, challenge, server));
 
             var payload = new
             {
@@ -56,6 +62,7 @@ public static partial class ScarlettServerClient
                 joinChallenge = challenge,
                 identitySignatureHex = Convert.ToHexString(signature).ToLowerInvariant(),
                 canWait = door is not null,
+                serverKeyHex = server,
             };
 
             using HttpResponseMessage res = await Http.PostAsJsonAsync($"{baseUrl}/api/join", payload, ct);
@@ -66,7 +73,7 @@ public static partial class ScarlettServerClient
             if (parsed is null)
                 return JoinFailure(null, $"HTTP {(int)res.StatusCode}");
             return parsed.Ok
-                ? parsed with { SessionKeySeed = sessionSeed }
+                ? parsed with { SessionKeySeed = sessionSeed, ServerKeyHex = server }
                 : parsed with { Message = DescribeJoinFailure(parsed) };
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
@@ -108,18 +115,22 @@ public static partial class ScarlettServerClient
     }
 
     /// <summary>Bytes signed with the identity key. The server builds exactly the same text.</summary>
-    public static byte[] BuildJoinMessage(string playerId, string identityKeyHex, string sessionKeyHex, string challenge) =>
-        Encoding.UTF8.GetBytes($"scarlett-join-v1\n{playerId}\n{identityKeyHex}\n{sessionKeyHex}\n{challenge}");
+    /// <param name="serverKeyHex">The server that the player joins. Empty for the servers from before, that wait for the text of then.</param>
+    public static byte[] BuildJoinMessage(string playerId, string identityKeyHex, string sessionKeyHex, string challenge, string serverKeyHex = "") =>
+        Encoding.UTF8.GetBytes(serverKeyHex.Length == 0
+            ? $"scarlett-join-v1\n{playerId}\n{identityKeyHex}\n{sessionKeyHex}\n{challenge}"
+            : $"scarlett-join-v2\n{playerId}\n{identityKeyHex}\n{sessionKeyHex}\n{challenge}\n{serverKeyHex}");
 
-    /// <summary>Returns null when the server is too old to offer challenges.</summary>
-    private static async Task<string?> FetchJoinChallengeAsync(string baseUrl, CancellationToken ct)
+    /// <summary>The challenge, which is null when the server is too old to offer them, and the key that the server says that it has.</summary>
+    private static async Task<(string? Challenge, string ServerKeyHex)> FetchJoinChallengeAsync(string baseUrl, CancellationToken ct)
     {
         using HttpResponseMessage res = await Http.GetAsync($"{baseUrl}/api/join/challenge", ct);
         if (res.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.MethodNotAllowed)
-            return null;
+            return (null, "");
         res.EnsureSuccessStatusCode();
         using JsonDocument doc = JsonDocument.Parse(await res.Content.ReadAsStringAsync(ct));
-        return doc.RootElement.TryGetProperty("challenge", out JsonElement c) && c.GetString() is { Length: > 0 } text ? text : null;
+        string? challenge = doc.RootElement.TryGetProperty("challenge", out JsonElement c) && c.GetString() is { Length: > 0 } text ? text : null;
+        return (challenge, doc.RootElement.TryGetProperty("serverKeyHex", out JsonElement k) && k.ValueKind == JsonValueKind.String ? ServerKeys.Clean(k.GetString()) : "");
     }
 
     private static string DescribeJoinFailure(JoinServerResult result) => result.Code switch
@@ -127,6 +138,10 @@ public static partial class ScarlettServerClient
         "identity_mismatch" => I18n.T("str.online.join_identity_mismatch"),
         "identity_invalid" or "challenge_expired" => I18n.T("str.online.join_identity_invalid"),
         "launcher_update_required" => I18n.T("str.online.join_launcher_update_required"),
+        "other_server" => I18n.T("str.join.other_server"),
+        "wrong_password" => I18n.T("str.join.wrong_password"),
+        "server_full" => I18n.T("str.join.server_full"),
+        "not_whitelisted" => I18n.T("str.join.not_whitelisted"),
         _ => result.Message,
     };
 

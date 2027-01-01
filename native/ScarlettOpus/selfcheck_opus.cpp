@@ -72,6 +72,43 @@ int main()
 
     fnEncDestroy(enc);
     fnDecDestroy(dec);
+    // Two seconds of a fan: almost nothing of it is left, nobody seems to speak, and it takes little of a processor.
+    using FnClean = float (*)(void*, int16_t*, int32_t);
+    auto fnCleanCreate = reinterpret_cast<void* (*)()>(GetProcAddress(mod, "scarlett_clean_create"));
+    auto fnCleanDestroy = reinterpret_cast<void (*)(void*)>(GetProcAddress(mod, "scarlett_clean_destroy"));
+    auto fnClean = reinterpret_cast<FnClean>(GetProcAddress(mod, "scarlett_clean_frames"));
+    if (!fnCleanCreate || !fnCleanDestroy || !fnClean) { std::printf("FAIL exports of the cleaning missing\n"); return 8; }
+    void* clean = fnCleanCreate();
+    if (!clean) { std::printf("FAIL create clean\n"); return 9; }
+    uint32_t dice = 12345;
+    double before = 0, after = 0, low = 0;
+    float sure = 0;
+    LARGE_INTEGER t0{}, t1{}, hz{};
+    QueryPerformanceFrequency(&hz);
+    QueryPerformanceCounter(&t0);
+    for (int f = 0; f < 100; ++f)
+    {
+        int16_t pcm[kFrame];
+        for (int16_t& v : pcm)
+        {
+            dice = dice * 1664525u + 1013904223u;
+            low += 0.05 * ((double(dice >> 16) - 32768.0) * 0.4 - low);
+            v = static_cast<int16_t>(low);
+        }
+        if (f >= 50) for (int16_t v : pcm) before += double(v) * v;
+        const float one = fnClean(clean, pcm, kFrame);
+        if (one < 0) { std::printf("FAIL clean\n"); return 10; }
+        if (f >= 50) { for (int16_t v : pcm) after += double(v) * v; sure = one > sure ? one : sure; }
+    }
+    QueryPerformanceCounter(&t1);
+    const double taken = 100.0 * double(t1.QuadPart - t0.QuadPart) / double(hz.QuadPart) / 2.0;
+    const double less = 10 * std::log10((before + 1) / (after + 1));
+    int16_t odd[481]{};
+    if (fnClean(clean, odd, 481) >= 0 || fnClean(nullptr, odd, 480) >= 0) { std::printf("FAIL clean takes anything\n"); return 11; }
+    fnCleanDestroy(clean);
+    std::printf("clean: a fan is %.1f dB less, somebody speaks %.2f, %.2f%% of a core\n", less, sure, taken);
+    if (less < 12 || sure > 0.6f) { std::printf("FAIL the noise stays\n"); return 12; }
+
     std::printf("SCARLETT_OPUS SELF-CHECK OK (ver=%s, enc=%dB, rms=%.1f, plc=%d)\n",
         fnVer(), encBytes, rms, plcSamples);
     return 0;

@@ -4,13 +4,18 @@ namespace ScarlettLauncher.Services;
 
 public static partial class PortImportService
 {
-    public static Task<PortImportResult> ImportAsync(
+    public static async Task<PortImportResult> ImportAsync(
         PortImportOptions options,
         AppConfig config,
         IProgress<PortImportProgress> progress,
         IProgress<string> log,
-        CancellationToken ct) =>
-        Task.Run(() => ImportCore(options, config, progress, log, ct), ct);
+        CancellationToken ct)
+    {
+        PortImportResult result = await Task.Run(() => ImportCore(options, config, progress, log, ct), ct);
+        // From now on it is the one of Scarlett, and not the one that was used where it was.
+        config.PortPlaces.Remove(options.TargetProfile.Id);
+        return result;
+    }
 
     private static PortImportResult ImportCore(
         PortImportOptions options,
@@ -20,7 +25,7 @@ public static partial class PortImportService
         CancellationToken ct)
     {
         PortImportInspection src = options.Source;
-        string targetRoot = Path.GetFullPath(LarpInstaller.RunnerRootDir(options.TargetProfile, config));
+        string targetRoot = Path.GetFullPath(PortFolders.Own(options.TargetProfile, config));
         if (targetRoot.Equals(Path.GetFullPath(src.SourceFolder), StringComparison.OrdinalIgnoreCase)
             || (!string.IsNullOrEmpty(src.CompanionBinDir)
                 && targetRoot.Equals(Path.GetFullPath(src.CompanionBinDir), StringComparison.OrdinalIgnoreCase)))

@@ -23,7 +23,8 @@ public static class CrashBundleService
         AppConfig config,
         string? gameInstallPath,
         string outputZipPath,
-        string? launcherLogPath = null)
+        string? launcherLogPath = null,
+        string? modsDirectory = null)
     {
         try
         {
@@ -72,10 +73,11 @@ public static class CrashBundleService
 
             if (!string.IsNullOrWhiteSpace(gameInstallPath))
             {
-                included += TryAddRedactedFile(zip, Path.Combine(gameInstallPath, "mods", "scarlett_net.log"), "scarlett_net.redacted.log");
-                included += TryAddRedactedFile(zip, Path.Combine(gameInstallPath, "mods", "ScarlettNet.log"), "ScarlettNet.redacted.log"); // old versions
-                included += TryAddRedactedFile(zip, Path.Combine(gameInstallPath, "mods", "ScarlettNet_crashes.log"), "crashes.redacted.log");
-                included += TryAddRedactedFile(zip, Path.Combine(gameInstallPath, "mods", "scarlett-signatures.json"), "scarlett-signatures.json", redact: false);
+                string mods = modsDirectory ?? Path.Combine(gameInstallPath, "mods");
+                included += TryAddRedactedFile(zip, Path.Combine(mods, "scarlett_net.log"), "scarlett_net.redacted.log");
+                included += TryAddRedactedFile(zip, Path.Combine(mods, "ScarlettNet.log"), "ScarlettNet.redacted.log"); // old versions
+                included += TryAddRedactedFile(zip, Path.Combine(mods, "ScarlettNet_crashes.log"), "crashes.redacted.log");
+                included += TryAddRedactedFile(zip, Path.Combine(mods, "scarlett-signatures.json"), "scarlett-signatures.json", redact: false);
             }
 
             if (!string.IsNullOrWhiteSpace(launcherLogPath))

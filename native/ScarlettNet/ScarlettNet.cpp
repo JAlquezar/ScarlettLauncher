@@ -45,7 +45,7 @@
 #include "SyncTraceLog.h"
 #include "TaskOrder.h"
 #include "ViewportProjection.h"
-#include "VoiceEngine.h"
+#include "VoiceOrders.h"
 #include "WardrobeCatalog.h"
 #include "WheelWish.h"
 
@@ -82,6 +82,7 @@ struct SessionConfig {
     std::string playerId;
     std::string playerName;
     std::string relayAddress;
+    std::string serverKeyHex;
     std::string transportMode;
     std::string language;
     std::string characterModel;
@@ -690,6 +691,7 @@ bool LoadSessionConfig(const std::wstring& dir, SessionConfig& outCfg) {
     outCfg.playerId = ExtractJsonString(raw, "playerId");
     outCfg.playerName = ExtractJsonString(raw, "playerName");
     outCfg.relayAddress = ExtractJsonString(raw, "relayAddress");
+    outCfg.serverKeyHex = ExtractJsonString(raw, "serverKeyHex");
     outCfg.transportMode = ExtractJsonString(raw, "transportMode");
     outCfg.language = ExtractJsonString(raw, "language");
     outCfg.characterModel = ExtractJsonString(raw, "characterModel");
@@ -1538,6 +1540,7 @@ void ApplyHudParts() {
     g_nametagOverlay.SetParts(DrawsPart(kHudChat), DrawsPart(kHudList), DrawsPart(kHudShop));
     g_remotePeers.SetBlipsWanted(DrawsPart(kHudBlips));
     g_voiceEngine.SetWanted(DrawsPart(kHudVoice));
+    g_voiceEngine.SetManners(g_snet2.Agreed(scarlett::net::kCapVoiceManners));
 }
 
 bool LiveMenusOn() { return g_liveMenus.load() && g_sessionActive.load() && g_gameplayReady.load(); }
@@ -2058,6 +2061,7 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
             std::vector<scarlett::ui::NametagItem> fastNametags;
             { PartOfFrame part("players"); g_remotePeers.TickVisualsFast(base, fastPos, now, fastNametags); }
             if (!DrawsPart(scarlett::script::kHudNames)) fastNametags.clear();
+            else { PartOfFrame part("names"); g_remotePeers.LookForWalls(base, fastPed, fastVeh, now); }
             const bool d3dActive = g_d3d12Overlay.IsActivelyCompositing();
             g_nametagOverlay.SetExternalD3dCompositing(
                 d3dActive, g_d3d12Overlay.CanvasWidth(), g_d3d12Overlay.CanvasHeight());
@@ -4153,7 +4157,7 @@ DWORD WINAPI UdpSyncThread(LPVOID) {
         }
 
         std::wstring modDir = ResolveModsDirectory();
-        g_snet2.Configure(modDir, cfg.relayAddress, cfg.playerId, cfg.sessionToken);
+        g_snet2.Configure(modDir, cfg.relayAddress, cfg.playerId, cfg.sessionToken, cfg.serverKeyHex);
         DrainUdpInbox(udpSock, modDir, cfg.relayAddress);
 
         ULONGLONG now = GetTickCount64();
@@ -4305,6 +4309,20 @@ DWORD WINAPI UdpSyncThread(LPVOID) {
                     g_voiceEngine.SetPlayerBlocked(targetId, true);
                     g_nametagOverlay.ShowToast("Voice blocked: " + targetId, 3000);
                     continue;
+                }
+                if (std::vector<std::string> said; scarlett::voice::VoiceOrder(g_voiceEngine, msg, said)) {
+                    for (const std::string& line : said) g_nametagOverlay.PushEvent(scarlett::ui::EventKind::Chat, line, 9000);
+                    continue;
+                }
+                if (std::string said; msg.rfind("/names", 0) == 0) {
+                    scarlett::sight::NameChoices names = g_remotePeers.Names();
+                    const scarlett::sight::NameChoices before = names;
+                    if (scarlett::sight::NameOrder(names, msg, said)) {
+                        g_remotePeers.ChooseNames(names);
+                        if (!(names == before)) scarlett::voice::detail::WriteSmallFile(modDir + L"\\scarlett_names.txt", names.Text());
+                        g_nametagOverlay.PushEvent(scarlett::ui::EventKind::Chat, said, 9000);
+                        continue;
+                    }
                 }
                 if (g_scripts.OfferCommand(msg) || g_scripts.OfferChat(msg)) continue;
                 for (char& ch : msg) {
@@ -4533,6 +4551,7 @@ DWORD WINAPI WorkerThread(LPVOID) {
         return g_entitySync.ResolveVehicle(netId, out);
     });
     g_voiceEngine.SetModDir(modDir);
+    if (std::string text; scarlett::voice::detail::ReadSmallFile(modDir + L"\\scarlett_names.txt", text)) g_remotePeers.ChooseNames(scarlett::sight::NameChoices::Read(text));
     g_inGameBrowser.SetModDir(modDir);
     g_nametagOverlay.SetInFrame([] { return g_d3d12Overlay.PagesInFrame(); });
     g_d3d12Overlay.SetOwn(&g_nametagOverlay.Picture());
@@ -4577,7 +4596,7 @@ DWORD WINAPI WorkerThread(LPVOID) {
         LogLine(modDir, g_scriptEngine.Load(modDir, why) ? "script engine ready: it runs when the server turns client scripts on" : "script engine: " + why);
         g_scripts.Open(modDir, FetchBlob);
         if (GetFileAttributesW((modDir + L"\\scarlett_discord_off.txt").c_str()) != INVALID_FILE_ATTRIBUTES) g_discord.Allow(false);
-        g_scriptGame.SetVoice(
+        g_scriptGame.SetVoice({
             [](const std::string& id) {
                 if (!id.empty()) return g_voiceEngine.IsPeerSpeaking(id, GetTickCount64());
                 bool on = false, muted = false;
@@ -4586,11 +4605,21 @@ DWORD WINAPI WorkerThread(LPVOID) {
                 g_voiceEngine.GetLocalHudState(GetTickCount64(), on, muted, channel, key);
                 return channel >= 0;
             },
-            [](double metres) { g_voiceEngine.SetScriptRange(metres); });
+            [](double metres) { g_voiceEngine.SetScriptRange(metres); },
+            [](double metres) { g_voiceEngine.SetTalkRange(metres); },
+            [] { return g_voiceEngine.UsualRange(); },
+            [](const std::string& id, double volume) {
+                if (volume >= 0.0) g_voiceEngine.SetPlayerVolume(id, static_cast<float>(volume));
+                return static_cast<double>(g_voiceEngine.PlayerVolume(id));
+            }});
         g_scriptGame.SetHooks(ScriptHooks());
         g_nametagOverlay.SetSuggester([](const std::string& text) {
             std::vector<scarlett::ui::NametagOverlay::ChatSuggestion> out;
             const std::string word = text.substr(0, text.find(' '));
+            if (word.size() > 1 && std::string("/mic").rfind(word, 0) == 0)
+                out.push_back({"/mic", scarlett::i18n::Tr("[number] Which microphone is used for your voice", "[n\xC3\xBAmero] Qu\xC3\xA9 micr\xC3\xB3""fono usa tu voz")});
+            if (word.size() > 1 && std::string("/clean").rfind(word, 0) == 0)
+                out.push_back({"/clean", scarlett::i18n::Tr("[on|off] Takes the noise of your microphone away", "[on|off] Quita el ruido de tu micr\xC3\xB3""fono")});
             if (word.size() > 1 && std::string("/bug").rfind(word, 0) == 0)
                 out.push_back({"/bug", scarlett::i18n::Tr("[what happened] Saves a report with the last seconds of the log", "[qu\xC3\xA9 ha pasado] Guarda un informe con los \xC3\xBAltimos segundos del registro")});
             for (auto& hint : g_scripts.Suggest(text, 6)) {

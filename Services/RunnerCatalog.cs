@@ -29,7 +29,7 @@ public static class RunnerCatalog
     };
 
     /// <summary>Everything this version knows: what is offered first, and then what only stays for who has it.</summary>
-    public static IReadOnlyList<RunnerProfile> BuiltInRunners() => [.. PortDefinitions.Current(), .. PortDefinitions.Retired()];
+    public static IReadOnlyList<RunnerProfile> BuiltInRunners() => [.. PortDefinitions.Current(), .. PortDefinitions.Retired(), .. PortDefinitions.FoundOnly()];
 
     /// <summary>What to show: a retired port only appears while it is installed.</summary>
     public static IReadOnlyList<RunnerProfile> Visible(IEnumerable<RunnerProfile> all, AppConfig config) =>
@@ -140,7 +140,7 @@ public static class RunnerCatalog
         var doc = JsonSerializer.Deserialize<RunnerCatalogDocument>(json, JsonOptions);
         if (doc?.Runners is { Count: > 0 })
             return doc.Runners.Where(r => r is not null && !string.IsNullOrWhiteSpace(r.Id)
-                && StaysInside(r.Subfolder) && StaysInside(r.ExeRelativePath) && StaysInside(r.LauncherRelativePath)).ToList();
+                && StaysInside(r.Subfolder) && StaysInside(r.ExeRelativePath) && StaysInside(r.LauncherRelativePath) && StaysInside(r.LocalFolder)).ToList();
 
         return Array.Empty<RunnerProfile>();
     }

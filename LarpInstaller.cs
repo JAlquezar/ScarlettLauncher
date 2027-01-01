@@ -15,14 +15,11 @@ public static class LarpInstaller
 {
     private const string MetadataFileName = "installed-runner.json";
 
-    public static string RunnerRootDir(RunnerProfile profile, AppConfig config)
-    {
-        string sub = string.IsNullOrWhiteSpace(profile.Subfolder) ? "Larp" : profile.Subfolder;
-        return Path.Combine(config.RunnerDir, sub);
-    }
+    public static string RunnerRootDir(RunnerProfile profile, AppConfig config) => PortFolders.Root(profile, config);
 
     public static string ExePath(RunnerProfile profile, AppConfig config)
     {
+        if (PortFolders.Place(profile, config) is { } place) return place.Exe;
         string root = RunnerRootDir(profile, config);
         if (!string.IsNullOrWhiteSpace(profile.ExeRelativePath))
             return Path.Combine(root, profile.ExeRelativePath);
@@ -62,6 +59,8 @@ public static class LarpInstaller
     public static string InstalledVersion(RunnerProfile profile, AppConfig config)
     {
         string root = RunnerRootDir(profile, config);
+        if (PortFolders.Place(profile, config) is not null)
+            return PortImportService.DetectVersionTag(root, root) is { } version ? $"{profile.Name} {version}" : profile.Name;
         if (profile.IsLarpCompatible)
         {
             string build = Path.Combine(root, "BUILD.txt");
@@ -196,6 +195,7 @@ public static class LarpInstaller
         bool forceFull = false,
         bool createBackup = true)
     {
+        PortFolders.EnsureOurs(profile, config);
         log.Report("[scarlett] " + I18n.F("str.ports.install_preparing_fmt", profile.Name, ShortTag(profile, release.Tag)));
 
         bool update = !forceFull && IsInstalled(profile, config);

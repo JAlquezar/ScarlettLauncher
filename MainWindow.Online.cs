@@ -1,6 +1,7 @@
 using System.Windows;
 using System.Windows.Controls;
 using ScarlettLauncher.Services;
+using ScarlettLauncher.Services.Security;
 
 namespace ScarlettLauncher;
 
@@ -68,7 +69,7 @@ public partial class MainWindow
             catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
             catch { /* keep existing/empty master directory on transient hub error */ }
 
-            Dictionary<string, ServerProbeResult> probed = await ServerBrowserTools.ProbeAllConcurrentAsync(AllServers, 8, ct);
+            Dictionary<string, ServerProbeResult> probed = await ServerBrowserTools.ProbeAllConcurrentAsync(ServersToAsk, 8, ct);
             foreach (var kv in probed)
                 _probeResults[kv.Key] = kv.Value;
 
@@ -168,6 +169,7 @@ public partial class MainWindow
         bool rememberPassOverride = false,
         bool launchGameAfter = false)
     {
+        if (!MayJoinWith(ActiveRunner)) return;
         if (!_joinGate.TryEnter(address, launchGameAfter)) { SetStatus(I18n.T("str.online.already_connecting")); return; }
         bool left = false;
         BtnDirectConnect.IsEnabled = false;
@@ -181,6 +183,8 @@ public partial class MainWindow
 
             using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(8));
             RemoteServerInfo? info = await ScarlettServerClient.GetServerInfoAsync(address, cts.Token);
+
+            if (info is not null && !await MayEnterAsync(address, info, cts.Token)) return;
 
             string? rules = !string.IsNullOrWhiteSpace(info?.RulesText) ? info.RulesText : endpoint?.RulesText;
             if (!string.IsNullOrWhiteSpace(rules))
@@ -206,7 +210,16 @@ public partial class MainWindow
 
             // Reading the rules or writing the password does not use up the time of the connection.
             using var joinCts = new CancellationTokenSource(TimeSpan.FromSeconds(8));
-            JoinServerResult res = await JoinWithDoorAsync(address, info?.Name ?? endpoint?.Name ?? address, password, joinCts.Token);
+            ExpectedKey expected = ExpectedKeyOf(address, info);
+            string shown = info?.Name ?? endpoint?.Name ?? address;
+            JoinServerResult res = await JoinWithDoorAsync(address, shown, password, joinCts.Token, expected);
+            if (res.Code == ScarlettServerClient.OtherKey)
+            {
+                if (!AcceptsOtherKey(shown, res)) { SetStatus(I18n.T("str.online.connect_cancelled")); return; }
+                expected = new ExpectedKey(res.ServerKeyHex, "");
+                using var keyCts = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+                res = await JoinWithDoorAsync(address, shown, password, keyCts.Token, expected);
+            }
             if (!res.Ok && res.RulesRequired && !string.IsNullOrWhiteSpace(res.RulesVersion))
             {
                 string? promptRules = string.IsNullOrWhiteSpace(res.RulesText) ? rules : res.RulesText;
@@ -215,7 +228,7 @@ public partial class MainWindow
                 {
                     using var rulesCts = new CancellationTokenSource(TimeSpan.FromSeconds(8));
                     await ScarlettServerClient.AcceptRulesAsync(address, _config.Profile.PlayerId, res.RulesVersion, rulesCts.Token);
-                    res = await JoinWithDoorAsync(address, info?.Name ?? endpoint?.Name ?? address, password, rulesCts.Token, res.RulesVersion);
+                    res = await JoinWithDoorAsync(address, shown, password, rulesCts.Token, expected, res.RulesVersion);
                 }
                 else
                 {
@@ -236,7 +249,8 @@ public partial class MainWindow
                         ProviderKind = "scarlett-server",
                     });
                 }
-                if (res.Message.Contains("whitelist", StringComparison.OrdinalIgnoreCase))
+                if (res.Code == "launcher_update_required") { SetStatus(res.Message); await OfferLauncherUpdateAsync(res.Message); return; }
+                if (res.Code == "not_whitelisted" || res.Message.Contains("whitelist", StringComparison.OrdinalIgnoreCase))
                 {
                     await OfferWhitelistRequestAsync(address, info?.Name ?? address, res.Message);
                     SetStatus(res.Message);
@@ -263,6 +277,8 @@ public partial class MainWindow
                 if (res.Stats is not null) { fav.LastMoney = res.Stats.Money; fav.LastBank = res.Stats.Bank; fav.LastLevel = res.Stats.Level; }
             }
 
+            if (res.ServerKeyHex.Length > 0) ServerKeys.Remember(_config, address, res.ServerKeyHex);
+            else AppendLog($"[scarlett-net] {res.ServerName} is of a version from before (v{info?.ServerVersion}) and does not say its key: the join is signed in the way of then");
             RecordRecentServer(info?.Id ?? endpoint?.Id ?? address, address, res.ServerName, info?.Region ?? endpoint?.Region ?? "—");
             _config.CoopRelayAddress = res.RelayAddress;
             TxtCoopRelayAddr.Text = res.RelayAddress;
@@ -286,15 +302,6 @@ public partial class MainWindow
             SetStatus(I18n.F("str.online.connected_status_fmt", res.ServerName));
             RenderServerCards();
             await OnServerSessionJoinedAsync(address, res);
-            if (ScarlettServerClient.IsOutdatedServer(info))
-            {
-                string verText = string.IsNullOrWhiteSpace(info?.ServerVersion) ? "< v1.17.0" : $"v{info!.ServerVersion}";
-                string outdatedWarn = I18n.F("str.online.outdated_server_warn_fmt", verText);
-                TxtActiveSessionNotice.Text = outdatedWarn;
-                TxtActiveSessionNotice.Foreground = FindBrush("Warn");
-                SetStatus(outdatedWarn);
-                AppendLog($"[scarlett-net] WARNING: {outdatedWarn}");
-            }
             bool launched = _joinGate.LaunchAfter;
             Leave();  // it is inside: while the message waits for an answer, another server can be asked for
             if (!launched)

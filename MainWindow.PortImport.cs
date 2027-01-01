@@ -16,10 +16,13 @@ public partial class MainWindow
         if (ListDetectedExternalPorts is null || _config is null)
             return;
 
-        IReadOnlyList<DetectedExternalSource> detected = PortImportService.DiscoverKnownExternalPorts(_config);
         ListDetectedExternalPorts.Children.Clear();
+        AddFoundPortCards();
+        // What is left are folders without a program: shaders and saves that can be brought.
+        var detected = PortImportService.DiscoverKnownExternalPorts(_config)
+            .Where(d => _foundPorts.All(f => !f.Place.Root.Equals(d.FolderPath, StringComparison.OrdinalIgnoreCase))).ToList();
 
-        if (detected.Count == 0)
+        if (detected.Count + _foundPorts.Count == 0)
         {
             ListDetectedExternalPorts.Children.Add(new TextBlock
             {
@@ -53,7 +56,7 @@ public partial class MainWindow
         }
     }
 
-    private void OnRefreshImportDiscovery(object sender, RoutedEventArgs e) => RefreshExternalImportView();
+    private async void OnRefreshImportDiscovery(object sender, RoutedEventArgs e) => await ShowFoundPortsAsync();
 
     private async void OnBrowseImportSource(object sender, RoutedEventArgs e)
     {
@@ -124,7 +127,7 @@ public partial class MainWindow
 
         CmbImportTargetPort.Items.Clear();
         foreach (RunnerProfile r in VisibleRunners.Union(AllRunners.Where(r => r.Id == insp.SuggestedTargetPortId)))
-            CmbImportTargetPort.Items.Add(new ComboBoxItem { Content = $"{r.Name} ({LarpInstaller.RunnerRootDir(r, _config)})", Tag = r.Id });
+            CmbImportTargetPort.Items.Add(new ComboBoxItem { Content = $"{r.Name} ({PortFolders.Own(r, _config)})", Tag = r.Id });
         SelectCombo(CmbImportTargetPort, insp.SuggestedTargetPortId);
         if (CmbImportTargetPort.SelectedIndex < 0 && CmbImportTargetPort.Items.Count > 0)
             CmbImportTargetPort.SelectedIndex = 0;

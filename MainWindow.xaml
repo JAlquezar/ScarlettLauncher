@@ -641,6 +641,8 @@
                                         </StackPanel>
                                     </DockPanel>
                                     <StackPanel x:Name="ListDetectedExternalPorts" Margin="0,10,0,0" />
+                                    <CheckBox x:Name="ChkFindInstalledPorts" Margin="0,10,0,0" Content="{DynamicResource str.ports.find_toggle}"
+                                              Checked="OnFindInstalledPortsChanged" Unchecked="OnFindInstalledPortsChanged" />
                                 </StackPanel>
                             </Border>
 
@@ -652,10 +654,12 @@
                                             <ColumnDefinition Width="*" />
                                             <ColumnDefinition Width="Auto" />
                                             <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="Auto" />
                                         </Grid.ColumnDefinitions>
                                         <TextBox x:Name="TxtImportSourceDir" Style="{StaticResource Field}" Margin="0,0,8,0" />
                                         <Button Grid.Column="1" Content="{DynamicResource str.common.browse}" Style="{StaticResource Btn}" Margin="0,0,8,0" Click="OnBrowseImportSource" />
-                                        <Button x:Name="BtnInspectImportSource" Grid.Column="2" Content="{DynamicResource str.ports.import_inspect_btn}" Style="{StaticResource BtnAccent}" Click="OnInspectImportSource" />
+                                        <Button x:Name="BtnUseInPlace" Grid.Column="2" Content="{DynamicResource str.ports.use_place}" Style="{StaticResource BtnAccent}" Margin="0,0,8,0" Click="OnUseFolderInPlace" />
+                                        <Button x:Name="BtnInspectImportSource" Grid.Column="3" Content="{DynamicResource str.ports.import_inspect_btn}" Style="{StaticResource Btn}" Click="OnInspectImportSource" />
                                     </Grid>
                                 </StackPanel>
                             </Border>
@@ -1827,7 +1831,10 @@
                                     <CheckBox x:Name="ChkProtectHomeNetwork" Margin="0,0,0,8"
                                               Content="{DynamicResource str.ux.home_network_toggle}"
                                               Checked="OnProtectHomeNetworkChanged" Unchecked="OnProtectHomeNetworkChanged" />
-                                    <CheckBox x:Name="ChkStreamerPrivacyMode" Margin="0,0,0,10"
+                                    <CheckBox x:Name="ChkPingServers" Margin="0,0,0,8"
+                                              Content="{DynamicResource str.ux.ping_toggle}"
+                                              Checked="OnPingServersChanged" Unchecked="OnPingServersChanged" />
+                                    <CheckBox x:Name="ChkStreamerPrivacyMode" Margin="0,0,0,8"
                                               Content="{DynamicResource str.ux.streamer_toggle}"
                                               Checked="OnStreamerPrivacyChanged" Unchecked="OnStreamerPrivacyChanged" />
                                     <WrapPanel>

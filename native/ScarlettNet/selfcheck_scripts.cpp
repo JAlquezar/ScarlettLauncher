@@ -231,7 +231,12 @@ struct FakeLink : GameLink {
     bool ChatAsked() override { return std::exchange(asked, false); }
     void ChatWrite(const std::string& line) override { wrote.push_back(line); }
     bool Talking(const std::string& id) override { return talking.count(id) != 0; }
-    void VoiceRange(double metres) override { voice = metres; }
+    void TalkRange(double metres) override { voice = metres; }
+    void VoiceRange(double metres) override { ears = metres; }
+    double UsualVoice() override { return 30.0; }
+    double VolumeOf(const std::string& id, double set) override { if (set >= 0) volumes[id] = set; return volumes.count(id) ? volumes[id] : 1.0; }
+    double ears = 0;
+    std::map<std::string, double> volumes;
     void Leave() override { ++left; }
     int heldWeather = -1;
     void HoldWeather(bool held) override { heldWeather = held ? 1 : 0; }
@@ -851,8 +856,10 @@ static void Hud() {
     c.Player(4, "you", "You");
     c.Player(5, "far", "Far");
     setting("scarlett_hud", "voice");
-    Check(c.Run("v", "MumbleSetTalkerProximity(12.5) print('voice', MumbleGetTalkerProximity(), NetworkIsPlayerTalking(PlayerId()), MumbleIsPlayerTalking(4), MumbleIsPlayerTalking(5), MumbleIsConnected())")
-          && c.Said("voice\t12.5\ttrue\ttrue\tfalse\ttrue") && c.link.voice == 12.5, "hud: who talks, and how far");
+    Check(c.Run("v", "print('usual', NetworkGetTalkerProximity()) MumbleSetTalkerProximity(12.5) print('voice', MumbleGetTalkerProximity(), NetworkIsPlayerTalking(PlayerId()), MumbleIsPlayerTalking(4), MumbleIsPlayerTalking(5), MumbleIsConnected())")
+          && c.Said("voice\t12.5\ttrue\ttrue\tfalse\ttrue") && c.Said("usual\t30") && c.link.voice == 12.5 && c.link.ears == 0, "hud: who talks, and how far");
+    Check(c.Run("w", "MumbleSetAudioOutputDistance(9.0) print('loud', ScarlettVoiceVolume(4), ScarlettVoiceVolume(4, 0.4), ScarlettVoiceVolume(4), ScarlettVoiceVolume(4, 7.0), ScarlettVoiceVolume(99), ScarlettVoiceVolume(PlayerId(), 0))")
+          && c.Said("loud\t1.0\t0.4\t0.4\t2.0\tnil\tnil") && c.link.ears == 9 && c.link.voice == 12.5 && c.link.volumes.size() == 1, "hud: how loud each one is, and how far this player hears");
     Check(c.Run("bye", "ExecuteCommand('disconnect')") && c.link.left == 1 && !c.Sent(MessageKind::ClientCommand, ""), "hud: a script may take the player out, as in the console of FiveM");
     c.world.OnNewSession("another");
     c.Step(2);
@@ -926,6 +933,19 @@ static void Base() {
 
     { Message m; m.kind = MessageKind::Convar; m.name = "voice_range"; m.text = "18"; c.Send(m); }
     Check(c.Run("voice", code(L"voice")) && c.Until([&] { return c.link.voice == 18; }), "base: the range of server.cfg");
+    Check(c.Run("shout", "ExecuteCommand('voicerange')") && c.Until([&] { return c.link.voice == 36; }) && c.Said("You shout: you are heard up to 36 m"), "base: a shout is the double");
+    Check(c.Run("whisper", "ExecuteCommand('voicerange')") && c.Until([&] { return c.link.voice == 4.5; }) && c.Said("You whisper: you are heard up to 5 m"), "base: a whisper is a quarter");
+    { Message m; m.kind = MessageKind::Convar; m.name = "voice_range"; m.text = ""; c.Send(m); }
+    Check(c.Until([&] { return c.link.voice == 7.5; }), "base: without it, the range is the one of the server");
+    Check(c.Run("back", "ExecuteCommand('voicerange') print('way', exports.voice:GetWay(), exports.voice:SetWay(9))") && c.Until([&] { return c.link.voice == 0; }) && c.Said("way\t2\tfalse"), "base: and a normal voice is the one of the server, without numbers of its own");
+    c.link.log.clear();
+    c.Event("voice:volume", mp::Writer().Array(4).Text("set").Text("You").Int(4).Int(40).Take());
+    c.Event("voice:volume", mp::Writer().Array(4).Text("set").Text("Far").Int(5).Int(300).Take());
+    c.Event("voice:volume", mp::Writer().Array(2).Text("nobody").Text("Zoe").Take());
+    c.Event("voice:volume", mp::Writer().Array(3).Text("set").Text("You").Int(4).Take());
+    Check(c.Until([&] { return c.Said("You: 40 %") && c.Said("Far: 200 %") && c.Said("There is nobody with that name: Zoe"); }) && c.link.volumes["you"] == 0.4 && c.link.volumes["far"] == 2.0 && c.link.volumes.size() == 2, "base: how loud each player is");
+    c.Event("voice:radio", mp::Writer().Array(2).Text("in").Int(25).Take());
+    Check(c.Until([&] { return c.Said("Radio: channel 25"); }), "base: the channel of the radio");
     c.link.log.clear();
     Check(c.Run("chat", FileText((std::wstring(folder) + L"\\chat\\texts.lua").c_str()) + "\n" + code(L"chat")) && c.Sent(MessageKind::ClientEvent, "chat:init"), "base: chat asks for the orders");
     c.Event("chatMessage", mp::Writer().Array(3).Text("Ana").Array(3).Int(255).Int(0).Int(0).Text("old way").Take());
@@ -2813,7 +2833,6 @@ static void Bones() {
 }
 
 static void FiveM() {
-    Bones();
     // Controls by their number: keyboard and pad, with the chat open, and turned off by another resource.
     {
         Client c(L"controls");
@@ -3329,7 +3348,7 @@ int main(int count, char** given) {
     const std::set<std::string> only(given + (count > 0 ? 1 : 0), given + count);
     struct Part { const char* name; void (*check)(); bool engine; };
     const Part parts[] = {{"packages", Packages, true}, {"talk", Talk, true}, {"limits", Limits, true}, {"natives", Natives, true}, {"dialects", Dialects, true}, {"hud", Hud, true}, {"base", Base, true}, {"core", Core, true}, {"money", MoneyAndList, true}, {"demo", Demo, true},
-        {"bazaar", Bazaar, true}, {"applications", Applications, true}, {"lab", Lab, true}, {"gamephone", GamePhone, true}, {"chatpage", ChatPage, true}, {"chat", ChatOfTheServer, true}, {"pages", Pages, true}, {"keys", Keys, true}, {"javascript", JavaScript, true}, {"templates", Templates, true}, {"compat", Compat, true}, {"fivem", FiveM, true}, {"weather", Weather, true}, {"cars", Cars, true}, {"lists", Lists, true},
+        {"bones", Bones, true}, {"bazaar", Bazaar, true}, {"applications", Applications, true}, {"lab", Lab, true}, {"gamephone", GamePhone, true}, {"chatpage", ChatPage, true}, {"chat", ChatOfTheServer, true}, {"pages", Pages, true}, {"keys", Keys, true}, {"javascript", JavaScript, true}, {"templates", Templates, true}, {"compat", Compat, true}, {"fivem", FiveM, true}, {"weather", Weather, true}, {"cars", Cars, true}, {"lists", Lists, true},
         {"models", ModelNames, false}, {"making", Making, false}, {"painting", Painting, false}, {"discord", DiscordCheck, false}};
     for (const std::string& name : only) Check(std::any_of(std::begin(parts), std::end(parts), [&](const Part& p) { return name == p.name; }), "there is a part called " + name);
     wchar_t exe[MAX_PATH]{}, temp[MAX_PATH]{};

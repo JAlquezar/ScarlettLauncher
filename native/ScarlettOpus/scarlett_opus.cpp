@@ -3,6 +3,10 @@
 #define SCARLETT_OPUS_EXPORTS
 #include "scarlett_opus_abi.h"
 #include "opus.h"
+#include "rnnoise.h"
+
+#include <algorithm>
+#include <cmath>
 
 extern "C" {
 
@@ -25,7 +29,7 @@ SCARLETT_OPUS_API void* scarlett_opus_encoder_create(int32_t sample_rate, int32_
     opus_encoder_ctl(enc, OPUS_SET_SIGNAL(OPUS_SIGNAL_VOICE));
     opus_encoder_ctl(enc, OPUS_SET_COMPLEXITY(6));
     opus_encoder_ctl(enc, OPUS_SET_INBAND_FEC(1));
-    opus_encoder_ctl(enc, OPUS_SET_PACKET_LOSS_PERC(5));
+    opus_encoder_ctl(enc, OPUS_SET_PACKET_LOSS_PERC(10));
     opus_encoder_ctl(enc, OPUS_SET_DTX(1));
     return enc;
 }
@@ -75,6 +79,29 @@ SCARLETT_OPUS_API int32_t scarlett_opus_decode(
     const unsigned char* ptr = (data && len > 0) ? data : nullptr;
     int32_t plen = (ptr) ? len : 0;
     return opus_decode(static_cast<OpusDecoder*>(dec), ptr, plen, out_pcm, frame_size, decode_fec ? 1 : 0);
+}
+
+SCARLETT_OPUS_API void* scarlett_clean_create(void)
+{
+    return rnnoise_get_frame_size() == 480 ? rnnoise_create(nullptr) : nullptr;
+}
+
+SCARLETT_OPUS_API void scarlett_clean_destroy(void* clean)
+{
+    if (clean) rnnoise_destroy(static_cast<DenoiseState*>(clean));
+}
+
+SCARLETT_OPUS_API float scarlett_clean_frames(void* clean, int16_t* pcm, int32_t samples)
+{
+    if (!clean || !pcm || samples <= 0 || samples % 480 != 0) return -1.0f;
+    float sure = 0.0f, frame[480];
+    for (int32_t at = 0; at < samples; at += 480)
+    {
+        for (int i = 0; i < 480; ++i) frame[i] = pcm[at + i];
+        sure = (std::max)(sure, rnnoise_process_frame(static_cast<DenoiseState*>(clean), frame, frame));
+        for (int i = 0; i < 480; ++i) pcm[at + i] = static_cast<int16_t>(std::lround((std::max)(-32768.0f, (std::min)(32767.0f, frame[i]))));
+    }
+    return sure;
 }
 
 }

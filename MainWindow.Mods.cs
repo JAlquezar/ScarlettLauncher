@@ -356,7 +356,7 @@ public partial class MainWindow
     {
         try
         {
-            string modsDir = ModManager.ModsFolder(LarpInstaller.RunnerRootDir(ActiveRunner, _config));
+            string modsDir = PortFolders.Mods(ActiveRunner, _config);
             Directory.CreateDirectory(modsDir);
             Process.Start(new ProcessStartInfo("explorer.exe", $"\"{modsDir}\"") { UseShellExecute = true });
         }
