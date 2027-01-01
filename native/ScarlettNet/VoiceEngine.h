@@ -6,6 +6,7 @@
 
 #include "GameAbi.h"
 #include "Snet2Protocol.h"
+#include "VoiceFlow.h"
 
 #include <audioclient.h>
 #include <mmdeviceapi.h>
@@ -19,7 +20,6 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <deque>
 #include <mutex>
 #include <string>
 #include <unordered_map>
@@ -40,7 +40,6 @@ constexpr int kLegacyFrameSamples = 320;
 constexpr int kOpusRate = 48000;
 constexpr int kOpusFrameSamples = 960;      // 20 ms @ 48 kHz
 constexpr int kOpusRenderChunk = 480;       // 10 ms mix quantum @ 48 kHz
-constexpr size_t kOpusRingCap = 14400;      // 300 ms max per-speaker @ 48 kHz
 constexpr int kOpusBitrateBps = 28000;
 
 struct SpeakerPos {
@@ -51,12 +50,10 @@ struct SpeakerPos {
 };
 
 struct RemoteSpeakerStream {
-    std::deque<int16_t> ring;
+    VoiceFlow flow;
     void* opusDec = nullptr;
     int lastChannel = 0;
-    uint32_t lastSeq = 0;
     ULONGLONG lastRxMs = 0;
-    bool primed = false;
     bool hasPos = false;
     float x = 0.0f;
     float y = 0.0f;
@@ -415,7 +412,7 @@ public:
         if (blocked) {
             blockedIds_.insert(key);
             auto it = speakers_.find(playerId);
-            if (it != speakers_.end()) it->second.ring.clear();
+            if (it != speakers_.end()) it->second.flow.Clear();
         } else {
             blockedIds_.erase(key);
         }
@@ -457,36 +454,11 @@ public:
         if (!clientEnabled_ || !serverEnabled_ || !wanted_.load() || vf.senderId == selfId_) return;
         if (blockedIds_.count(detail::ToLowerId(vf.senderId)) > 0) return;
 
+        if (vf.codec > 1 || (vf.codec == 1 && !opus_.IsLoaded())) return;
         RemoteSpeakerStream& st = speakers_[vf.senderId];
-        int16_t pcm48[kOpusFrameSamples]{};
-        int outCount = 0;
-
-        if (vf.codec == 1 && opus_.IsLoaded()) {
-            if (!st.opusDec && opus_.decCreate) st.opusDec = opus_.decCreate(kOpusRate, 1);
-            if (st.opusDec) {
-                int n = opus_.decode(st.opusDec, vf.payload.data(), int(vf.payload.size()), pcm48, kOpusFrameSamples, 0);
-                if (n > 0) outCount = n;
-            }
-        } else if (vf.codec == 0) {
-            int16_t pcm16[kLegacyFrameSamples]{};
-            int n16 = detail::DecodeAdpcm(vf.payload.data(), int(vf.payload.size()), pcm16, kLegacyFrameSamples);
-            if (n16 > 0) {
-                outCount = (std::min)(kOpusFrameSamples, n16 * 3);
-                for (int i = 0; i < n16 && (i * 3 + 2) < kOpusFrameSamples; ++i) {
-                    int16_t s0 = pcm16[i];
-                    int16_t s1 = (i + 1 < n16) ? pcm16[i + 1] : s0;
-                    pcm48[i * 3] = s0;
-                    pcm48[i * 3 + 1] = static_cast<int16_t>((int(s0) * 2 + int(s1)) / 3);
-                    pcm48[i * 3 + 2] = static_cast<int16_t>((int(s0) + int(s1) * 2) / 3);
-                }
-            }
-        }
-
-        if (outCount <= 0) return;
         st.lastChannel = vf.channel;
-        st.lastSeq = vf.sequence;
         st.lastRxMs = nowMs;
-        AppendSpeakerPcmLocked(st, pcm48, outCount);
+        st.flow.Push(vf.sequence, vf.codec, vf.payload, nowMs);
     }
 
     void OnVoicePacket(const std::string& payload, ULONGLONG nowMs) {
@@ -593,13 +565,23 @@ private:
         if (logs_.size() < 32) logs_.push_back(msg);
     }
 
-    void AppendSpeakerPcmLocked(RemoteSpeakerStream& st, const int16_t* pcm48, int count) {
-        while (st.ring.size() + size_t(count) > kOpusRingCap) {
-            size_t drop = (std::min)(st.ring.size(), size_t(count));
-            st.ring.erase(st.ring.begin(), st.ring.begin() + ptrdiff_t(drop));
+    /// One frame of a speaker as sound. Without packet, Opus says how it would have gone on; with `fec`, what the one before it said.
+    int DecodeLocked(RemoteSpeakerStream& st, const std::vector<uint8_t>* packet, uint8_t codec, bool fec, int16_t* pcm48) {
+        if (codec == 1) {
+            if (!st.opusDec && packet && opus_.decCreate) st.opusDec = opus_.decCreate(kOpusRate, 1);
+            if (!st.opusDec) return 0;
+            return opus_.decode(st.opusDec, packet ? packet->data() : nullptr, packet ? int(packet->size()) : 0, pcm48, kOpusFrameSamples, fec ? 1 : 0);
         }
-        st.ring.insert(st.ring.end(), pcm48, pcm48 + count);
-        if (!st.primed && st.ring.size() >= kOpusFrameSamples) st.primed = true;
+        if (!packet || fec) return 0;
+        int16_t pcm16[kLegacyFrameSamples]{};
+        const int n16 = detail::DecodeAdpcm(packet->data(), int(packet->size()), pcm16, kLegacyFrameSamples);
+        for (int i = 0; i < n16; ++i) {
+            const int s0 = pcm16[i], s1 = (i + 1 < n16) ? pcm16[i + 1] : s0;
+            pcm48[i * 3] = static_cast<int16_t>(s0);
+            pcm48[i * 3 + 1] = static_cast<int16_t>((s0 * 2 + s1) / 3);
+            pcm48[i * 3 + 2] = static_cast<int16_t>((s0 + s1 * 2) / 3);
+        }
+        return n16 * 3;
     }
 
     void LoadBlockedPlayersLocked() {
@@ -771,7 +753,7 @@ private:
         localTalkExpiryMs_.store(now + 180ULL);
 
         std::lock_guard<std::mutex> lock(mu_);
-        uint32_t seq = ++txSeq_;
+        uint32_t seq = txSeq_ + 1;
 
         // 1. SNET2 binary Opus 48 kHz frame when libopus loaded
         if (opus_.IsLoaded()) {
@@ -779,6 +761,8 @@ private:
             if (txOpusEnc_) {
                 uint8_t opusBuf[512]{};
                 int32_t encLen = opus_.encode(txOpusEnc_, pcm960, kOpusFrameSamples, opusBuf, sizeof(opusBuf));
+                // One or two bytes are Opus saying that there is only silence: it is not sent, and it spends no number.
+                if (encLen > 0 && encLen <= 2) return;
                 if (encLen > 0 && outgoingVoiceFrames_.size() < 24) {
                     scarlett::net::VoiceFrame vf{};
                     vf.senderId = selfId;
@@ -791,6 +775,7 @@ private:
             }
         }
 
+        txSeq_ = seq;
         // 2. Legacy 16 kHz ADPCM fallback text packet (only drained when SNET2 is in legacy mode)
         int16_t pcm16[kLegacyFrameSamples]{};
         for (int i = 0; i < kLegacyFrameSamples; ++i) pcm16[i] = pcm960[i * 3];
@@ -880,8 +865,10 @@ private:
         if (SUCCEEDED(hrCo)) CoUninitialize();
     }
 
-    bool MixChunk(int32_t* mixL, int32_t* mixR, int count) {
-        ULONGLONG now = GetTickCount64();
+public:
+    /// What everybody says now, in the two ears. Only the thread of the speakers asks for it, and its self-check.
+    bool MixChunk(int32_t* mixL, int32_t* mixR, int count) { return MixChunk(mixL, mixR, count, GetTickCount64()); }
+    bool MixChunk(int32_t* mixL, int32_t* mixR, int count, ULONGLONG now) {
         std::lock_guard<std::mutex> lock(mu_);
         if (!clientEnabled_ || !serverEnabled_ || !wanted_.load()) {
             for (auto& kv : speakers_) if (kv.second.opusDec && opus_.decDestroy) opus_.decDestroy(kv.second.opusDec);
@@ -896,21 +883,15 @@ private:
         for (auto it = speakers_.begin(); it != speakers_.end();) {
             RemoteSpeakerStream& st = it->second;
             if (blockedIds_.count(detail::ToLowerId(it->first)) > 0) {
-                st.ring.clear();
+                st.flow.Clear();
                 ++it;
                 continue;
             }
-            if (st.ring.empty()) {
-                if (now >= st.lastRxMs && (now - st.lastRxMs) > 5000ULL) {
-                    if (st.opusDec && opus_.decDestroy) opus_.decDestroy(st.opusDec);
-                    it = speakers_.erase(it);
-                    continue;
-                }
-                st.primed = false;
-                ++it;
+            if (st.flow.Empty() && now >= st.lastRxMs && (now - st.lastRxMs) > 5000ULL) {
+                if (st.opusDec && opus_.decDestroy) opus_.decDestroy(st.opusDec);
+                it = speakers_.erase(it);
                 continue;
             }
-            if (!st.primed) { ++it; continue; }
 
             float gainL = volumeGain_ * 0.85f, gainR = volumeGain_ * 0.85f;
             const auto toneAt = tones_.find(it->first);
@@ -920,8 +901,7 @@ private:
                 float dx = st.x - listenerPos_.x, dy = st.y - listenerPos_.y, dz = st.z - listenerPos_.z;
                 float dist = std::sqrt(dx * dx + dy * dy + dz * dz);
                 if (dist >= effRange) {
-                    size_t drop = (std::min)(st.ring.size(), size_t(count));
-                    st.ring.erase(st.ring.begin(), st.ring.begin() + ptrdiff_t(drop));
+                    st.flow.Skip(count, now);
                     ++it;
                     continue;
                 }
@@ -936,15 +916,16 @@ private:
                 gainR = volumeGain_ * atten * (std::max)(0.25f, 1.0f - 0.70f * (std::max)(0.0f, -pan));
             }
 
-            size_t avail = (std::min)(st.ring.size(), size_t(count));
-            for (size_t i = 0; i < avail; ++i) {
-                float s = tone.radio ? st.Radio(float(st.ring[i])) : float(st.ring[i]);
-                mixL[i] += int32_t(s * gainL);
-                mixR[i] += int32_t(s * gainR);
+            int16_t said[kOpusRenderChunk];
+            const int n = (std::min)(count, kOpusRenderChunk);
+            if (st.flow.Pull(said, n, now, [&](const std::vector<uint8_t>* packet, uint8_t codec, bool fec, int16_t* out) { return DecodeLocked(st, packet, codec, fec, out); })) {
+                for (int i = 0; i < n; ++i) {
+                    const float s = tone.radio ? st.Radio(float(said[i])) : float(said[i]);
+                    mixL[i] += int32_t(s * gainL);
+                    mixR[i] += int32_t(s * gainR);
+                }
+                any = true;
             }
-            st.ring.erase(st.ring.begin(), st.ring.begin() + ptrdiff_t(avail));
-            if (st.ring.empty()) st.primed = false;
-            any = true;
             ++it;
         }
         return any;
