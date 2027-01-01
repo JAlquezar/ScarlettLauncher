@@ -9,6 +9,7 @@
 #include <windows.h>
 
 #include "fake_game.h"
+#include "CamGate.h"
 #include "ScriptTurn.h"
 #include "ScriptPainter.h"
 #include "ScriptWorld.h"
@@ -1247,6 +1248,96 @@ static void Core() {
     const bool both = safe && frozen;
     c.Stop("admin");
     Check(c.Until([&] { return !c.world.IsRunning("admin"); }) && both && !frozen && !safe, "admin: what it does to a player ends with it, also if they leave the server");
+
+    // Watching somebody: their own body goes along, and nobody sees it here either.
+    {
+        bool seen = true;
+        float hers[3] = {400, 60, 25};
+        const auto usual = c.link.play;
+        c.link.play = [&, usual](const std::string& name, const Cells& in, uint64_t* ret) {
+            if (name == "GetEntityCoords" && in.at[0] == c.link.other.lo && in.at[1] == c.link.other.hi) { ret[0] = Two(hers[0], hers[1]); ret[1] = detail::FloatCell(hers[2]); return true; }
+            if (name == "SetEntityVisible") seen = in.at[2] != 0;
+            return usual(name, in, ret);
+        };
+        c.Player(14, "near", "Near");
+        c.Player(15, "far", "Far");
+        where[0] = 100; where[1] = 50; where[2] = 30;
+        const auto watch = [&](int who, double x) { c.Event("admin:spectate", mp::Writer().Array(2).Int(who).Vector(mp::Vec{x, 1, 2}).Take()); c.Step(3); };
+        const auto come = [&] { c.Event("admin:spectate", mp::Writer().Array(2).Bool(false).Vector(mp::Vec{100, 50, 30}).Take()); c.Step(3); };
+        Check(run("admin", read(at + L"\\admin", {L"lib.lua", L"config.lua", L"client.lua"})), "spectate: the administration starts");
+        watch(14, 390);
+        Check(frozen && !solid && !seen && safe && Near(where[0], 400) && Near(where[2], 25), "spectate: they are where the other one is, not seen, and nothing touches them");
+        hers[0] = 420;
+        c.Step(2);
+        Check(Near(where[0], 420), "spectate: and go along");
+        watch(15, 900);
+        Check(Near(where[0], 900) && !seen, "spectate: of somebody who is not here yet, where the server says");
+        come();
+        seconds(1);
+        Check(!frozen && solid && seen && !safe && Near(where[0], 100) && Near(where[1], 50), "spectate: back where they were, as they were");
+        watch(14, 390);
+        const bool there2 = !seen && Near(where[0], 420);
+        c.Stop("admin");
+        const bool stopped = c.Until([&] { return !c.world.IsRunning("admin"); });
+        Check(stopped && there2, "spectate: the resource stops");
+        seconds(1);  // it is let go when there is ground under it
+        Check(seen && solid && !frozen && !safe && Near(where[0], 100), "spectate: and they are back, as they were: " + std::to_string(seen) + std::to_string(solid) + std::to_string(frozen) + std::to_string(safe) + " " + std::to_string(where[0]));
+        c.link.play = usual;
+    }
+
+    // Who killed them: a camera in front of that player, which is always given back.
+    {
+        float cam[3] = {}, look[3] = {};
+        bool shown = false, active = false, dark = false;
+        int made = 0, broken = 0;
+        const auto usual = c.link.play;
+        c.link.play = [&, usual](const std::string& name, const Cells& in, uint64_t* ret) {
+            const auto point = [&](float out[3]) { out[0] = F(in.at[1]); out[1] = F(in.at[1] >> 32); out[2] = F(in.at[2]); };
+            if (name == "GetEntityCoords" && in.at[0] == c.link.other.lo && in.at[1] == c.link.other.hi) { ret[0] = Two(400, 60); ret[1] = detail::FloatCell(25); return true; }
+            if (name == "GetEntityHeading") { ret[0] = 0; return true; }  // it looks north
+            if (name == "CreateCam" || name == "CreateCamera") { ret[0] = uint64_t(++made); return true; }
+            if (name == "SetCamCoord") point(cam);
+            else if (name == "PointCamAtCoord") point(look);
+            else if (name == "SetCamActive") active = in.at[1] != 0;
+            else if (name == "RenderScriptCams") shown = in.at[0] != 0;
+            else if (name == "DestroyCam") ++broken;
+            else if (name == "IsScreenFadedOut") { ret[0] = dark; return true; }
+            return usual(name, in, ret);
+        };
+        const auto killed = [&](int by) { c.Event("killcam:show", mp::Writer().Array(1).Int(by).Take()); c.Step(4); };
+        health = 200;
+        Check(run("killcam", read(at + L"\\killcam", {L"client.lua"})), "killcam: starts");
+        killed(14);
+        Check(!shown && made == 0, "killcam: not while they are alive");
+        seconds(2);
+        health = 0;
+        killed(14);
+        Check(shown && active && cam[1] > 61 && cam[1] < 63 && Near(look[0], 400) && look[1] < 61, "killcam: in front of who did it, looking at them: " + std::to_string(cam[1]) + " " + std::to_string(look[1]));
+        seconds(2);
+        Check(shown && broken == 0, "killcam: for a while");
+        seconds(4);
+        Check(!shown && !active && made == 1 && broken == 1, "killcam: and it ends by itself");
+        killed(14);
+        const bool again = shown;
+        health = 200;
+        c.Step(3);
+        Check(again && !shown && broken == 2, "killcam: when they get up, at once");
+        health = 0;
+        killed(14);
+        dark = true;
+        c.Step(3);
+        Check(!shown && broken == 3, "killcam: and when the screen goes black to take them somewhere else");
+        dark = false;
+        killed(15);
+        seconds(3);
+        Check(!shown && made == 3, "killcam: of somebody whose body does not arrive, nothing");
+        killed(14);
+        const bool last = shown;
+        c.Stop("killcam");
+        Check(c.Until([&] { return !c.world.IsRunning("killcam"); }) && last && !shown && broken == 4, "killcam: if the resource stops, the camera is given back");
+        health = 200;
+        c.link.play = usual;
+    }
 
     // The city: health and clothes.
     Check(run("scarlett-city", read(shop + L"\\scarlett-city", {L"client.lua"})), "city: starts");
@@ -3336,6 +3427,16 @@ static void Map() {
         namespace turn = scarlett::turn;
         int script = 0, other = 0;
         void* slot = &script;
+        {
+            const uint8_t one[7] = {0x80, 0x3D, 0xCB, 0xC4, 0x10, 0x05, 1}, two[7] = {0x80, 0x3D, 0xB7, 0x0C, 0x00, 0x05, 1}, zero[7] = {0x80, 0x3D, 0xCB, 0xC4, 0x10, 0x05, 0};
+            Check(camgate::TestsFlag(one, camgate::kTests[0]) && camgate::TestsFlag(two, camgate::kTests[1]) && !camgate::TestsFlag(zero, camgate::kTests[0]) && !camgate::TestsFlag(one, camgate::kTests[1]), "cameras: the flag is where the game tests it");
+            uint8_t flag = 0;
+            { const camgate::Open open(&flag); Check(flag == 1 && !open.WasUp(), "cameras: open for the call"); }
+            Check(flag == 0, "cameras: and as it was afterwards");
+            flag = 1;
+            { const camgate::Open open(&flag); Check(open.WasUp(), "cameras: already open"); }
+            Check(flag == 1 && camgate::IsKnown([&](uintptr_t at, void* to, size_t n) { std::memcpy(to, at == camgate::kTests[0] ? one : two, n); return true; }) && !camgate::IsKnown([&](uintptr_t, void* to, size_t n) { std::memcpy(to, one, n); return true; }) && camgate::Needs("RenderScriptCams") && camgate::Needs("CreateCameraWithParams") && !camgate::Needs("SetEntityCoords"), "cameras: only the ones of a camera");
+        }
         turn::Begin(&script);
         { const turn::Nobody alone(&slot); Check(alone && slot == nullptr, "map: nobody is running while the destination is put"); const turn::Nobody again(&slot); Check(!again && slot == nullptr, "map: once"); }
         Check(slot == &script, "map: and afterwards, the same one as before");

@@ -549,6 +549,13 @@ public:
     static constexpr int kSteadyRetries = 4;
     static constexpr int kLaterToRetry = 3;  // later messages confirmed that make a missing one lost, and not only out of order
 
+    // In a line that loses, waiting for the answer before trying again costs a whole trip for each loss, and that is a shot that
+    // lands a second late. So a small message goes up to three times in a row, without waiting. Whoever receives it keeps the first.
+    static constexpr int kSpareCopies = 2;
+    static constexpr size_t kSpareBytes = 256, kSpareInflight = 16;  // bigger, or with more on their way, once: what is missing may be room
+    static constexpr ULONGLONG kLossyForMs = 20000;
+    static constexpr int kLossyPermille = 10;
+
     explicit ReliableLane(uint8_t laneId = 0, bool bounded = false) : bounded_(bounded), laneId_(laneId) {}
 
     /// Stay within kAckWindow. The entity registry needs it; without it the lane works as it always did.
@@ -559,19 +566,35 @@ public:
 
     void Enqueue(uint8_t tag, std::vector<uint8_t> payload) {
         std::lock_guard<std::mutex> lk(mu_);
-        pending_.push_back(OutItem{nextSeq_++, tag, std::move(payload), 0, 0, 0, 0});
+        pending_.push_back(OutItem{nextSeq_++, tag, std::move(payload)});
+    }
+
+    /// What this line loses, of each thousand packets.
+    void NoteLoss(int permille, ULONGLONG nowMs) {
+        if (permille < kLossyPermille) return;
+        std::lock_guard<std::mutex> lk(mu_);
+        lossyUntilMs_ = nowMs + kLossyForMs;
     }
 
     std::vector<Tlv> PollOutgoing(ULONGLONG nowMs, int maxFrames = 12) {
         std::vector<Tlv> out;
         std::lock_guard<std::mutex> lk(mu_);
         uint64_t rto = ComputeRtoUnlocked();
+        const bool spares = nowMs < lossyUntilMs_ && inflight_.size() <= kSpareInflight;
+        const ULONGLONG apart = static_cast<ULONGLONG>((std::max)(30.0, (std::min)(80.0, srtt_ / 4)));
         for (auto& kv : inflight_) {
             if (int(out.size()) >= maxFrames) break;
             if (nowMs >= kv.second.nextRetryMs) {
                 kv.second.retries++;
-                kv.second.lastSentMs = nowMs;
+                kv.second.lastSentMs = kv.second.retriedMs = nowMs;
                 kv.second.nextRetryMs = nowMs + WaitAfterUnlocked(kv.second.retries, rto);
+                kv.second.spares = 0;
+                kv.second.nextSpareMs = nowMs + apart;
+                out.push_back(Wrap(kv.second));
+            } else if (spares && kv.second.spares < kSpareCopies && nowMs >= kv.second.nextSpareMs && kv.second.payload.size() <= kSpareBytes) {
+                kv.second.spares++;
+                kv.second.lastSentMs = nowMs;
+                kv.second.nextSpareMs = nowMs + apart;
                 out.push_back(Wrap(kv.second));
             }
         }
@@ -582,6 +605,7 @@ public:
             pending_.pop_front();
             item.sentAtMs = item.lastSentMs = nowMs;
             item.nextRetryMs = nowMs + rto;
+            item.nextSpareMs = nowMs + apart;
             uint32_t s = item.seq;
             out.push_back(Wrap(item));
             inflight_[s] = std::move(item);
@@ -603,6 +627,8 @@ public:
                     if (it->second.retries == 0 && nowMs >= it->second.sentAtMs) {
                         UpdateRttUnlocked(double(nowMs - it->second.sentAtMs));
                     }
+                    // Sooner than that, the answer is to the first one: it was only late.
+                    else if (it->second.retries != 0 && double(nowMs - it->second.retriedMs) >= srtt_ * 0.75) lossyUntilMs_ = nowMs + kLossyForMs;
                     it = inflight_.erase(it);
                     continue;
                 }
@@ -666,11 +692,18 @@ public:
         pending_.clear(); inflight_.clear(); reorder_.clear();
         nextSeq_ = expectedRecv_ = 1; highestRecv_ = recvBits_ = 0;
         srtt_ = 120.0; rttvar_ = 60.0; hasRtt_ = false;
+        lossyUntilMs_ = 0;
     }
 
 private:
     bool bounded_ = false;
-    struct OutItem { uint32_t seq; uint8_t tag; std::vector<uint8_t> payload; ULONGLONG sentAtMs; ULONGLONG lastSentMs; ULONGLONG nextRetryMs; int retries; };
+    struct OutItem {
+        uint32_t seq;
+        uint8_t tag;
+        std::vector<uint8_t> payload;
+        ULONGLONG sentAtMs = 0, lastSentMs = 0, nextRetryMs = 0, retriedMs = 0, nextSpareMs = 0;
+        int retries = 0, spares = 0;
+    };
 
     std::vector<Tlv> FinishAckUnlocked(Tlv& outAck, std::vector<Tlv> delivered) const {
         outAck.tag = uint8_t(Tag::ReliableAck);
@@ -733,6 +766,7 @@ private:
     double srtt_ = 120.0;
     double rttvar_ = 60.0;
     bool hasRtt_ = false;
+    ULONGLONG lossyUntilMs_ = 0;
 };
 
 enum class SessionState { Idle, SentHello, SentAuth, Connected };
@@ -1142,7 +1176,11 @@ private:
         const double seconds = lastReportMs_ != 0 && nowMs > lastReportMs_ ? (nowMs - lastReportMs_) / 1000.0 : 1.0;
         const auto ms = [](double v) { return static_cast<uint16_t>((std::min)(60000.0, v)); };
         Tlv t{uint8_t(Tag::LinkReport), {}};
-        wire::AppendU16LE(t.payload, static_cast<uint16_t>(sent != 0 ? lost * 1000 / sent : 0));
+        const uint16_t permille = static_cast<uint16_t>(sent != 0 ? lost * 1000 / sent : 0);
+        wire::AppendU16LE(t.payload, permille);
+        // What is lost on the way here tells about the way there: it is the same line.
+        lane0_.NoteLoss(permille, nowMs);
+        lane1_.NoteLoss(permille, nowMs);
         wire::AppendU16LE(t.payload, ms(lastRttMs_));
         wire::AppendU16LE(t.payload, ms(leastRttMs_));
         wire::AppendU32LE(t.payload, static_cast<uint32_t>(arrivedBytes_ / seconds));

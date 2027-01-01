@@ -72,6 +72,7 @@ int main(int argc, char** argv) {
     int stage = 0, wasHurt = 0, wasShot = 0;
     double onAt[3]{}, heardAt[2]{};
     double hitAt = 0, blastAt = 0, hitTook = 0, blastTook[2]{};
+    double ruinAt = 0, ruinTook[2]{}, longest = 0;  // the car of another player: until it blows up for its owner, and until the rest sees it
     const ULONGLONG start = ent::EntitySync::Clock();
     double previous = 0.0;
     timeBeginPeriod(1);
@@ -80,6 +81,7 @@ int main(int argc, char** argv) {
     while (g_now < 47.0) {
         g_now = static_cast<double>(ent::EntitySync::Clock() - start) / 1000.0;
         const double dt = (std::min)(0.1, g_now - previous);
+        longest = (std::max)(longest, g_now - previous);
         previous = g_now;
 
         if (at(7.0, 0)) {
@@ -103,6 +105,7 @@ int main(int argc, char** argv) {
         if (at(12.0, 4)) {
             Expect(orders(b, "TaskReloadWeapon") == 1 && orders(c, "TaskReloadWeapon") == 1, "reloading behind it");
             Expect(orders(b, "TaskIntoCover") == 2 && orders(c, "TaskIntoCover") == 2 && b.live.DoingOf(a.id) == live::Move::Cover, "and still there afterwards");
+            if (orders(b, "TaskIntoCover") != 2 || orders(c, "TaskIntoCover") != 2) std::printf("     native: cover=%d/%d doing=%d longest_frame=%.0fms\n", orders(b, "TaskIntoCover"), orders(c, "TaskIntoCover"), int(b.live.DoingOf(a.id)), longest * 1000);
             me().says.clear();
             // The police comes for the first one.
             a.world.wantedLevel = 2;
@@ -239,6 +242,7 @@ int main(int argc, char** argv) {
             b.world.Leave(b.world.player);
             abi::Ent* copy = c.world.Get(EntOf(c, otherId));
             if (copy != nullptr) { copy->health = 0; copy->dead = true; copy->engine = copy->body = 0; copy->hurtBy = c.world.player; }
+            ruinAt = g_now;
             a.world.Leave(a.world.player);
             a.world.Get(car)->health = 0;
             a.world.Get(car)->dead = true;
@@ -250,6 +254,11 @@ int main(int argc, char** argv) {
             bool ruined = b.world.Get(other)->dead && b.world.Count("ExplodeVehicle", other) == 1;
             for (Player* p : {&a, &c}) { const abi::Ent* e = p->world.Get(EntOf(*p, otherId)); ruined = ruined && e != nullptr && e->dead; }
             Expect(ruined, "whoever blows up the car of another player blows it up for everybody, once");
+            if (!ruined) for (Player* p : {&a, &b, &c}) {
+                const uint64_t is = p == &b ? other : EntOf(*p, otherId);
+                const abi::Ent* e = p->world.Get(is);
+                std::printf("     %s: there=%d dead=%d engine=%.2f mine=%d blown=%d\n", p->id.c_str(), e != nullptr, e != nullptr && e->dead, e != nullptr ? e->engine : -1.0f, p->sync.NetIdOf(H(is), 0) == otherId, int(p->world.Count("ExplodeVehicle", is)));
+            }
         }
         // The server switches it off at 40 and on again at 43.
         if (at(42.0, 14)) {
@@ -262,6 +271,8 @@ int main(int argc, char** argv) {
         if (heardAt[0] == 0 && b.live.Knows(a.id)) heardAt[0] = g_now;
         if (heardAt[1] == 0 && c.live.Knows(a.id)) heardAt[1] = g_now;
         // A lost message arrives later, and with much loss it may be lost twice: how late is part of the result.
+        if (ruinAt != 0 && ruinTook[0] == 0 && b.world.Get(other)->dead) ruinTook[0] = g_now - ruinAt;
+        if (ruinAt != 0 && ruinTook[1] == 0) { const abi::Ent* e = a.world.Get(EntOf(a, otherId)); if (e != nullptr && e->dead) ruinTook[1] = g_now - ruinAt; }
         if (hitTook == 0 && b.wounds > 0) hitTook = g_now - hitAt;
         if (blastTook[0] == 0 && !b.world.blasts.empty()) blastTook[0] = g_now - blastAt;
         if (blastTook[1] == 0 && !c.world.blasts.empty()) blastTook[1] = g_now - blastAt;
@@ -282,6 +293,6 @@ int main(int argc, char** argv) {
         Sleep(12);
     }
     if (std::getenv("SCARLETT_WORLD_LOG") != nullptr) for (auto& p : all) for (const auto& l : p->logs) std::printf("    %s: %s\n", p->id.c_str(), l.c_str());
-    std::printf("WORLD live failed=%d hit=%.0fms explosion=%.0f/%.0fms\n", g_failed, hitTook * 1000, blastTook[0] * 1000, blastTook[1] * 1000);
+    std::printf("WORLD live failed=%d hit=%.0fms explosion=%.0f/%.0fms wreck=%.0f/%.0fms longest_frame=%.0fms\n", g_failed, hitTook * 1000, blastTook[0] * 1000, blastTook[1] * 1000, ruinTook[0] * 1000, ruinTook[1] * 1000, longest * 1000);
     return g_failed == 0 ? 0 : 4;
 }

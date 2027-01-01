@@ -2,6 +2,7 @@
 // What the scripts need from the real game. The rules are in ScriptWorld.h, which the checks run with an invented one.
 #pragma once
 
+#include "CamGate.h"
 #include "CarPapers.h"
 #include "CarWorkshop.h"
 #include "EntitySync.h"
@@ -279,6 +280,12 @@ public:
             toldTurn_ = true;
             return true;
         }
+        std::optional<camgate::Open> cam;
+        if (camgate::Needs(n.name)) {
+            if (camGate_ == State::Unknown) camGate_ = camgate::IsKnown([&](uintptr_t at, void* to, size_t n) { return abi::SafeReadCodeBytes(base_ + at, to, n); }) ? State::Good : State::Bad;
+            if (camGate_ == State::Good) cam.emplace(reinterpret_cast<uint8_t*>(base_ + camgate::kFlag));
+            if (!std::exchange(toldCam_, true)) Log(1, "scripts", std::string("cameras of scripts: ") + (!cam ? "the game is not asked in the usual place" : cam->WasUp() ? "the game had them open" : "the game had them closed, each call opens them"));
+        }
         since_.store(GetTickCount64(), std::memory_order_relaxed);
         inside_.store(n.name, std::memory_order_release);
         const bool done = backend::detail::InvokeNativeAddressPod(base_ + n.rva, cells.at, cells.count, ret);
@@ -431,7 +438,8 @@ private:
     std::atomic<uint64_t> since_{0};
     const char* stuck_ = nullptr;
     std::array<State, std::size(kNatives)> state_{};
-    bool toldTurn_ = false;
+    bool toldTurn_ = false, toldCam_ = false;
+    State camGate_ = State::Unknown;
     ground::Marks ground_;
     clips::Blocks clips_;
     std::mutex mu_;

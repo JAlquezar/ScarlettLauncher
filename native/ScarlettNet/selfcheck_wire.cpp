@@ -5,7 +5,9 @@
 
 #include "Snet2Protocol.h"
 
+#include <algorithm>
 #include <cstdio>
+#include <map>
 #include <random>
 
 #pragma comment(lib, "bcrypt.lib")
@@ -62,6 +64,41 @@ static bool LaneTriesAgainInTime() {
     }
     sender.OnIncomingAck(ack.payload.data(), ack.payload.size(), 1126);
     return sender.PollOutgoing(1126).empty() && receiver.OnIncomingFrame(sent[0].payload.data(), sent[0].payload.size(), ack).size() == 4;
+}
+
+/// In a line that loses, a small message does not wait a whole trip for each loss. Without it, one of each hundred took 660 and 1680 ms.
+static bool LaneDoesNotWaitForEachLoss() {
+    struct Trip { ULONGLONG half, slow; double times; };
+    const auto trip = [](int lossPermille, int delayMs, size_t bytes) {
+        std::mt19937 rng(7);
+        const auto upTo = [&](int n) { return static_cast<int>(rng() % static_cast<uint32_t>(n)); };
+        ReliableLane tx(0), rx(0);
+        tx.SetBounded(true);
+        rx.SetBounded(true);
+        std::multimap<ULONGLONG, std::pair<bool, std::vector<uint8_t>>> way;
+        const auto go = [&](bool ack, std::vector<uint8_t> data, ULONGLONG now) { if (upTo(1000) >= lossPermille) way.emplace(now + delayMs + upTo(30), std::make_pair(ack, std::move(data))); };
+        std::vector<ULONGLONG> at, took;
+        int frames = 0;
+        for (ULONGLONG now = 1000; took.size() < 3000 && now < 2000000; now += 10) {
+            if (now % 200 == 0 && at.size() < 3000) { at.push_back(now); tx.Enqueue(1, std::vector<uint8_t>(bytes, 1)); }
+            if (now % 1000 == 0) tx.NoteLoss(lossPermille, now);
+            for (Tlv& f : tx.PollOutgoing(now)) { ++frames; go(false, std::move(f.payload), now); }
+            while (!way.empty() && way.begin()->first <= now) {
+                const auto next = std::move(way.begin()->second);
+                way.erase(way.begin());
+                if (next.first) { tx.OnIncomingAck(next.second.data(), next.second.size(), now); continue; }
+                Tlv ack{};
+                for (size_t n = rx.OnIncomingFrame(next.second.data(), next.second.size(), ack).size(); n != 0; --n) took.push_back(now - at[took.size()]);
+                go(true, ack.payload, now);
+            }
+        }
+        if (took.size() < 3000) return Trip{99999, 99999, 99};
+        std::sort(took.begin(), took.end());
+        return Trip{took[1500], took[2970], frames / 3000.0};
+    };
+    const Trip home = trip(100, 100, 40), bad = trip(200, 150, 40), good = trip(0, 100, 40), big = trip(200, 100, 600);
+    std::printf("lane: 10%% loss %llu/%llu ms x%.2f, 20%% loss %llu/%llu ms x%.2f, no loss x%.2f, big x%.2f\n", home.half, home.slow, home.times, bad.half, bad.slow, bad.times, good.times, big.times);
+    return home.half < 160 && home.slow < 450 && bad.half < 210 && bad.slow < 700 && bad.times < 3.6 && good.times <= 1.01 && big.times < 1.9;
 }
 
 /// The same bytes as in LiveWireTests.cs of the server.
@@ -194,7 +231,7 @@ int main() {
     std::printf("%s wire: %s\n", wire ? "OK  " : "FAIL", wire ? "shared vectors" : detail.c_str());
     const bool crypto = scarlett::net::crypto::SelfCheckSnet2Crypto(detail);
     std::printf("%s crypto: %s\n", crypto ? "OK  " : "FAIL", crypto ? "published vectors, AES-256-GCM included" : detail.c_str());
-    const bool lane = LaneSurvivesLoss() && LaneTriesAgainInTime();
+    const bool lane = LaneSurvivesLoss() && LaneTriesAgainInTime() && LaneDoesNotWaitForEachLoss();
     std::printf("%s lane: 400 messages in order with 40%% loss both ways\n", lane ? "OK  " : "FAIL");
     const bool look = AppearanceVector();
     std::printf("%s appearance: with and without what the character wears\n", look ? "OK  " : "FAIL");
