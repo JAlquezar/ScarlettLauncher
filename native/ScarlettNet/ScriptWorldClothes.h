@@ -225,7 +225,7 @@ inline void World::StepClothes() {
             const int count = wardrobe_.Count(place, body);
             const std::string line = count == 0 ? detail::PlaceText(place) + " has no clothes with a number for this body: ScarlettSetClothesNumbers can give it some"
                                                 : detail::PlaceText(place) + " has no number " + std::to_string(g.drawable) + " for this body: the last one is " + std::to_string(count - 1);
-            if (clothesTold_.size() < 64 && clothesTold_.insert(line).second) game_.Log(1, "clothes", line);
+            if (clothesTold_.size() < 64 && clothesTold_.insert(line).second) game_.Log(0, "clothes", line);  // usual: they come from GTA V
             if (count == 0) clothesSettled_[place] = {g, WornAt(place)};  // the resource gets back what it wrote
         }
         it = clothesAsked_.erase(it);

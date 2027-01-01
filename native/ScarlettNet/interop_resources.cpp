@@ -130,8 +130,44 @@ struct BenchLink final : ScriptLink {
     void DropMade(uint64_t t) override { spawner.Drop(t); }
     bool Arm(abi::NativeHandle, uint32_t, int32_t, bool) override { return true; }
     bool ChangeModel(uint64_t m) override { model = m; return true; }
-    std::vector<uint64_t> Worn() override { return {0x5, 0x6, 0x7}; }
-    bool Wear(const std::vector<uint64_t>&, bool) override { return true; }
+    /// Some clothes of each kind, for the menus. Number 2 of the trousers is 0x4002, and WEARS says what is on after each change.
+    std::vector<uint64_t> worn{0x5, 0x6, 0x7};
+    static const clothes::Found& Shop() {
+        static const clothes::Found all = [] {
+            clothes::Found f;
+            uint32_t from = 0x1000;
+            for (const char* kind : {"masks", "hats", "shades", "pants", "shoes", "tshirts", "shirts", "jackets"}) {
+                for (uint32_t n = 1; n <= 4; ++n) f.pieces.push_back({from + n, clothes::HashOf(kind), clothes::kMale | clothes::kFemale, {clothes::kBase}});
+                from += 0x1000;
+            }
+            return f;
+        }();
+        return all;
+    }
+    std::vector<uint64_t> Worn() override { return worn; }
+    const clothes::Found* Clothes(bool) override { return &Shop(); }
+    std::vector<uint32_t> KindsOf(const std::vector<uint64_t>& keys) override {
+        std::vector<uint32_t> out;
+        for (const uint64_t key : keys) {
+            const uint32_t item = uint32_t(key);
+            uint32_t kind = item == 0x5 ? clothes::HashOf("shirts") : item == 0x6 ? clothes::HashOf("pants") : item == 0x7 ? clothes::HashOf("shoes") : 0;
+            for (const clothes::Piece& p : Shop().pieces) if (p.item == item) kind = p.category;
+            out.push_back(kind);
+        }
+        return out;
+    }
+    bool Wear(const std::vector<uint64_t>& keys, bool whole) override {
+        if (whole) worn.clear();
+        for (const uint64_t key : keys) {
+            const uint32_t kind = KindsOf({key})[0];
+            worn.erase(std::remove_if(worn.begin(), worn.end(), [&](uint64_t w) { return KindsOf({w})[0] == kind; }), worn.end());
+            worn.push_back(key);
+        }
+        std::printf("WEARS");
+        for (const uint64_t key : worn) std::printf(" %X", uint32_t(key));
+        std::printf("\n");
+        return true;
+    }
     script::VoiceNow Voice() override { script::VoiceNow v; v.on = true; v.key = "N"; return v; }
     void Log(int level, const std::string& who, const std::string& text) override {
         std::string one = text;
