@@ -1774,8 +1774,9 @@ void StepGamePhone() {
 /// In the turn of each script, also without a session: what the resources changed in the scripts and in the shops of the game is given back then.
 void StepStory(uintptr_t base, void* scrVmContext) {
     const ULONGLONG now = GetTickCount64();
-    const bool up = g_sessionActive.load() && g_gameplayReady.load() && g_entitySync.HasPart(scarlett::live::kPartStory) && !scarlett::abi::IsLoadingScreenActive(base);
-    scarlett::story::StoryScripts::Turn(base, scrVmContext, up, now);
+    const bool up = g_sessionActive.load() && g_gameplayReady.load() && !scarlett::abi::IsLoadingScreenActive(base);
+    scarlett::story::StoryScripts::Turn(base, scrVmContext, up && g_entitySync.HasPart(scarlett::live::kPartStory), now);
+    scarlett::doors::TheDesk().Step(base, up && g_entitySync.HasPart(scarlett::live::kPartDoors), now);
     scarlett::story::StoryScripts::Frame(base, now);
     if (!scarlett::shops::ThePrices().Idle()) scarlett::shops::ThePrices().Step(scarlett::shops::Prices::Table(base), now);
 }
@@ -4843,6 +4844,8 @@ DWORD WINAPI WorkerThread(LPVOID) {
             }
             if (const std::string scripts = scarlett::story::TheTurns().Told(); !scripts.empty())
                 LogLine(modDir, "[story] scripts with a turn: " + scripts + (scarlett::story::TheGate().MissionsClosed() ? ". No mission begins" : ". Missions may begin"));
+            static const char* s_doors = nullptr;
+            if (const char* doors = scarlett::doors::TheDesk().State(); doors != nullptr && doors != s_doors) LogLine(modDir, std::string("[doors] ") + (s_doors = doors));
             // The story asks again and again for the same one.
             static uint32_t s_refused = 0, s_lastRefused = 0;
             static ULONGLONG s_refusedMs = 0;

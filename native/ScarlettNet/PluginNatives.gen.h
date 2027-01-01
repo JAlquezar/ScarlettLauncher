@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Written by tools/natives/natives.py. Do not edit: change plugin.txt and run it again.
-// Table d0cc47020197f7dc896b19b92d379587e03a1eee739f6322cb9bb2daa1766915
+// Table d99c0a12b425520fa8defddcf7f14bfa62283c23a67e4e7c45da4a2971b55d8c
 #pragma once
 
 namespace scarlett::game {
@@ -155,6 +155,8 @@ enum class Fn : uint16_t {
     RequestThreadExit,
     SetWorldSystemEnabled,
     IsWorldSystemEnabled,
+    RequestDoorFlags,
+    SetDoorOpenRatio,
     SetPedMaxMoveBlendRatio,
     ForcePedUpdate,
     HidePedWeapons,
@@ -166,7 +168,7 @@ enum class Fn : uint16_t {
     TaskGoWhileAimingAt,
 };
 
-/// 158 functions. Build 1.0.2.1.
+/// 160 functions. Build 1.0.2.1.
 inline constexpr Row kRows[] = {
     {"IsPedHuman", 0x566D8862467FF9E2ull, 0x04BD0A10u, 80},  // e -> b
     {"IsPedJumping", 0xFF5F4068312543A6ull, 0x04BD0EA0u, 105},  // e -> b
@@ -317,6 +319,8 @@ inline constexpr Row kRows[] = {
     {"RequestThreadExit", 0xA8529B93821B9BCEull, 0x04461290u, 59},  // i -> 0
     {"SetWorldSystemEnabled", 0x6DA2FD9E44C7B556ull, 0x03CD75A0u, 66},  // h b -> 0
     {"IsWorldSystemEnabled", 0x47B44F3D493AC37Eull, 0x03CD20F0u, 69},  // h -> b
+    {"RequestDoorFlags", 0x395269F19E3F424Eull, 0x03CD5FF0u, 84},  // m b h h h -> 0
+    {"SetDoorOpenRatio", 0x63A4C87D28A78ABDull, 0x03CD6F80u, 77},  // m f b b -> 0
     {"SetPedMaxMoveBlendRatio", 0xBD882D146BFE0D2Dull, 0x04BD9930u, 116},  // e f -> 0
     {"ForcePedUpdate", 0xEDB7D5E5DDF7BC7Full, 0x04BC9FF0u, 114},  // e b b -> 0
     {"HidePedWeapons", 0x21C39C1303337791ull, 0x04A885A0u, 77},  // e x b -> 0
@@ -477,6 +481,8 @@ inline uint32_t GetHashOfThread(uintptr_t base, int32_t p1) { Args a; a.I(p1); r
 inline void RequestThreadExit(uintptr_t base, int32_t p1) { Args a; a.I(p1); Ask(base, Fn::RequestThreadExit, a); }
 inline void SetWorldSystemEnabled(uintptr_t base, uint32_t p1, bool p2) { Args a; a.H(p1); a.B(p2); Ask(base, Fn::SetWorldSystemEnabled, a); }
 inline bool IsWorldSystemEnabled(uintptr_t base, uint32_t p1) { Args a; a.H(p1); return Ask(base, Fn::IsWorldSystemEnabled, a).B(); }
+inline void RequestDoorFlags(uintptr_t base, uint64_t p1, bool p2, uint32_t p3, uint32_t p4, uint32_t p5) { Args a; a.M(p1); a.B(p2); a.H(p3); a.H(p4); a.H(p5); Ask(base, Fn::RequestDoorFlags, a); }
+inline void SetDoorOpenRatio(uintptr_t base, uint64_t p1, float p2, bool p3, bool p4) { Args a; a.M(p1); a.F(p2); a.B(p3); a.B(p4); Ask(base, Fn::SetDoorOpenRatio, a); }
 inline void SetPedMaxMoveBlendRatio(uintptr_t base, abi::NativeHandle p1, float p2) { Args a; a.E(p1); a.F(p2); Ask(base, Fn::SetPedMaxMoveBlendRatio, a); }
 inline void ForcePedUpdate(uintptr_t base, abi::NativeHandle p1, bool p2, bool p3) { Args a; a.E(p1); a.B(p2); a.B(p3); Ask(base, Fn::ForcePedUpdate, a); }
 inline void HidePedWeapons(uintptr_t base, abi::NativeHandle p1, bool p2) { Args a; a.E(p1); a.Skip(); a.B(p2); Ask(base, Fn::HidePedWeapons, a); }

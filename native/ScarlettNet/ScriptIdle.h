@@ -78,10 +78,7 @@ inline constexpr Idle kIdle[] = {
     {"", "the police, the traffic and the scenes of GTA V are not the ones of this game", "EnableDispatchService SetCreateRandomCopsNotOnScenarios SetCreateRandomCopsOnScenarios SetGarbageTrucks SetScenarioTypeEnabled SetScenarioGroupEnabled "
         "RemoveVehiclesFromGeneratorsInArea"},
     {"f", "the police, the traffic and the scenes of GTA V are not the ones of this game", "DoesRelationshipGroupExist LoadInterior"},
-    {"", "the doors of the buildings have no function that is verified", "AddDoorToSystem RemoveDoorFromSystem DoorSystemSetDoorState DoorSystemSetAutomaticDistance DoorSystemSetAutomaticRate DoorSystemSetHoldOpen DoorSystemSetOpenRatio"},
-    {"0", "the doors of the buildings have no function that is verified", "DoorSystemGetDoorState"},
-    {"f", "the doors of the buildings have no function that is verified", "IsDoorRegisteredWithSystem"},
-    {"f0", "the doors of the buildings have no function that is verified", "DoorSystemFindExistingDoor"},
+    {"", "the doors of this game shut by themselves as the game wants", "DoorSystemSetAutomaticDistance DoorSystemSetAutomaticRate DoorSystemSetHoldOpen"},
     {"", "the phone and the photos of GTA V are not in this game", "CreateMobilePhone DestroyMobilePhone CellCamActivate FreeMemoryForHighQualityPhoto"},
     {"f", "the phone and the photos of GTA V are not in this game", "BeginTakeHighQualityPhoto SaveHighQualityPhoto"},
     {"", "nobody has verified this function in this game", "SetPedToRagdoll SetPedToRagdollWithFall SetPedMinGroundTimeForStungun SetPlayerSprint SetRunSprintMultiplierForPlayer SetSwimMultiplierForPlayer SetPlayerHealthRechargeLimit "

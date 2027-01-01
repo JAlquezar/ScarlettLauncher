@@ -4,6 +4,7 @@
 #pragma once
 
 #include "DiscordLink.h"
+#include "Doors.h"
 #include "PhoneTypes.h"
 #include "ScriptControls.gen.h"
 #include "ScriptDraw.h"
@@ -125,6 +126,11 @@ struct GameLink {
     /// In dollars. Below zero, it is not sold for money.
     virtual int64_t ShopPrice(uint32_t /*item*/) { return -1; }
     virtual std::vector<uint32_t> ShopItems(uint32_t /*dollars*/) { return {}; }
+    /// ScriptWorldDoors.h. Which doors of the buildings have to be shut or open, and which ones the players have open.
+    virtual void Doors(std::vector<doors::Rule>, std::vector<doors::Shared>, uint32_t /*self*/) {}
+    virtual bool TakeDoor(doors::Move&) { return false; }
+    virtual std::vector<doors::Door> DoorsNear() { return {}; }
+    virtual void TurnDoor(uint64_t /*id*/, float /*ratio*/) {}
     /// Down to where the notices of the resources come on the right side, in parts of the height.
     virtual void NoticesTo(float) {}
     virtual void VoiceTones(const std::map<std::string, VoiceTone>&) {}
@@ -293,7 +299,9 @@ public:
         game_.VoiceGate(true);
         ShowDrawing();
         game_.MostStars(6);
-        policeAt_ = shopsAt_ = 0;
+        policeAt_ = shopsAt_ = doorsAt_ = 0;
+        doors_.clear();
+        game_.Doors({}, {}, 0);
         game_.Shops(false, {});
         game_.WorldSystems({});
         focus_.Clear();
@@ -1090,6 +1098,11 @@ private:
     void StepPolice();
     void DefineShops();
     void StepShops();
+    /// A door of a resource of FiveM. A state below zero is none yet.
+    struct FoundDoor { uint32_t owner = 0; mp::Vec at{}; int state = -1; bool Locked() const { return state == 1 || state == 2 || state == 4 || state == 6; } };
+    void DefineDoors();
+    void StepDoors();
+    void ForgetDoors(uint32_t instance);
     bool ShutForMe(const Bytes& state) const;
     Bytes Ask(Resource& r, const char* name, const Bytes& args);
     bool OnView(Resource& r, const mp::Vec& at, float& x, float& y);
@@ -1177,6 +1190,8 @@ private:
     uint64_t carsAt_ = 0;                // ScriptWorldCars.h
     uint64_t policeAt_ = 0;              // ScriptWorldPolice.h
     uint64_t shopsAt_ = 0;               // ScriptWorldShops.h
+    std::map<uint32_t, FoundDoor> doors_;  // ScriptWorldDoors.h
+    uint64_t doorsAt_ = 0;
     std::set<uint32_t> shut_;            // the vehicles that do not open for this player
     Landing landing_;
     Stood stood_;                 // where it was before the resources moved it
@@ -1262,5 +1277,6 @@ private:
 #include "ScriptWorldCars.h"
 #include "ScriptWorldPolice.h"
 #include "ScriptWorldShops.h"
+#include "ScriptWorldDoors.h"
 #include "ScriptWorldBones.h"
 #include "ScriptWorldLanding.h"

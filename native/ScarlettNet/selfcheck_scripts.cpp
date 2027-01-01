@@ -255,6 +255,15 @@ struct FakeLink : GameLink {
     bool shopsClosed = false;
     std::map<uint32_t, uint32_t> shopPrices;
     std::map<uint32_t, bool> systems;
+    std::vector<doors::Rule> doorRules;
+    std::vector<doors::Shared> doorsOpen;
+    std::vector<doors::Move> doorMoves;
+    std::vector<doors::Door> doorsNear;
+    std::map<uint64_t, float> turned;
+    void Doors(std::vector<doors::Rule> rules, std::vector<doors::Shared> open, uint32_t) override { doorRules = std::move(rules); doorsOpen = std::move(open); }
+    bool TakeDoor(doors::Move& out) override { if (doorMoves.empty()) return false; out = doorMoves.front(); doorMoves.erase(doorMoves.begin()); return true; }
+    std::vector<doors::Door> DoorsNear() override { return doorsNear; }
+    void TurnDoor(uint64_t id, float ratio) override { turned[id] = ratio; }
     std::vector<ShopEaten> eaten;
     void Shops(bool closed, const std::map<uint32_t, uint32_t>& dollars) override { shopsClosed = closed; shopPrices = dollars; }
     void WorldSystems(const std::map<uint32_t, bool>& all) override { systems = all; }
@@ -2839,6 +2848,54 @@ static void Shops() {
     Check(!c.link.shopsClosed && c.link.systems.empty(), "shops: what a server said does not go to the next one");
 }
 
+static void Doors() {
+    Client c(L"doors");
+    c.Join();
+    const auto wait = [&] { c.Step(40); };
+    wait();
+    Check(c.link.doorRules.empty() && c.link.doorsOpen.empty(), "doors: nobody said anything, and they are as the game has them");
+    c.Bag("global", "scarlett:doorRules", mp::Writer().Array(1).Array(5).Number(10).Number(20).Number(3).Number(15).Bool(true).Take());
+    c.Bag("player:3", "scarlett:doorRules", mp::Writer().Array(1).Array(5).Number(10).Number(20).Number(3).Number(15).Bool(false).Take());
+    c.Bag("global", "scarlett:openDoors", mp::Writer().Array(4).Int(-5).Int(9).Int(-80).Bool(true).Take());
+    c.Bag("global", "scarlett:openDoors:4", mp::Writer().Array(4).Int(77).Int(2).Int(100).Bool(false).Take());
+    wait();
+    Check(c.link.doorRules.size() == 2 && c.link.doorRules[0].locked && !c.link.doorRules[1].locked && c.link.doorRules[1].metres == 15, "doors: what the server says for everybody, and after it what it says for this player");
+    Check(c.link.doorsOpen.size() == 1 && c.link.doorsOpen[0].id == uint64_t(-5) && c.link.doorsOpen[0].by == 9 && c.link.doorsOpen[0].ratio == -0.8f && c.link.doorsOpen[0].forced, "doors: the ones that somebody has open");
+    c.Bag("player:3", "scarlett:bucket", mp::Writer().Int(4).Take());
+    wait();
+    Check(c.link.doorsOpen.size() == 1 && c.link.doorsOpen[0].id == 77, "doors: in another dimension, the ones of that one");
+
+    doors::Door a, b;
+    a.id = 0xC1D696D9C00AFCACull; a.x = 100; a.y = 50; a.z = 7; a.flags = doors::kLock;
+    b.id = 0x2BULL; b.x = 101; b.y = 50; b.z = 7; b.ratio = 1;
+    c.link.doorsNear = {b, a};
+    c.link.doorMoves = {{b, true}};
+    c.Step(2);
+    const Message* told = c.Sent(MessageKind::ClientEvent, "scarlett:doorMoved");
+    Check(told && told->data == mp::Writer().Array(6).Int(0x2B).Number(101).Number(50).Number(7).Number(1).Bool(true).Take(), "doors: the server is told of the one that this player opens");
+    Check(c.Run("lock", R"LUA(
+        local door = GetHashKey('station')
+        print('none', IsDoorRegisteredWithSystem(door), DoorSystemGetDoorState(door))
+        AddDoorToSystem(door, GetHashKey('v_ilev_door'), vector3(100.2, 50.0, 7.0), false, false, false)
+        DoorSystemSetDoorState(door, 4, false, false)
+        DoorSystemSetDoorState(door, 1, false, false)
+        print('there', IsDoorRegisteredWithSystem(door), DoorSystemGetDoorState(door))
+        DoorSystemSetOpenRatio(door, 0.5, false, false)
+        local found, number = DoorSystemFindExistingDoor(101.1, 50.0, 7.0, 0)
+        print('found', found, number, (DoorSystemFindExistingDoor(500.0, 50.0, 7.0, 0)))
+        DoorSystemSetDoorState(number, 0)
+    )LUA") && c.Said("none\tfalse\t-1") && c.Said("there\ttrue\t1") && c.Said("found\ttrue\t43\tfalse") && c.link.turned == std::map<uint64_t, float>{{0xC1D696D9C00AFCACull, 0.5f}}, "doors: the functions of FiveM, over the door of this game that is there");
+    wait();
+    const auto rule = [&](float x, bool locked) { return std::count_if(c.link.doorRules.begin() + 2, c.link.doorRules.end(), [&](const doors::Rule& r) { return std::fabs(r.x - x) < 0.01f && r.locked == locked && r.metres < 2; }); };
+    Check(c.link.doorRules.size() == 4 && rule(100.2f, true) == 1 && rule(101, false) == 1, "doors: and what they say goes last, so it is what counts");
+    c.Stop("lock");
+    wait();
+    Check(c.link.doorRules.size() == 2, "doors: a resource that stops leaves none");
+    c.world.OnNewSession("server-2");
+    wait();
+    Check(c.link.doorRules.empty() && c.link.doorsOpen.empty(), "doors: what a server said does not go to the next one");
+}
+
 static void Weather() {
     // As the game keeps them: "rain" stands for "am_rain", and the one of GTA V is nowhere. What it reads back after rain was seen in the game.
     const weather::Short shorts[] = {{weather::HashOf("sunny"), weather::HashOf("am_sunny")}, {weather::HashOf("rain"), weather::HashOf("am_rain")}};
@@ -3431,7 +3488,7 @@ int main(int count, char** given) {
     const std::set<std::string> only(given + (count > 0 ? 1 : 0), given + count);
     struct Part { const char* name; void (*check)(); bool engine; };
     const Part parts[] = {{"packages", Packages, true}, {"talk", Talk, true}, {"limits", Limits, true}, {"natives", Natives, true}, {"dialects", Dialects, true}, {"hud", Hud, true}, {"base", Base, true}, {"core", Core, true}, {"money", MoneyAndList, true}, {"demo", Demo, true},
-        {"bones", Bones, true}, {"bazaar", Bazaar, true}, {"applications", Applications, true}, {"lab", Lab, true}, {"gamephone", GamePhone, true}, {"chatpage", ChatPage, true}, {"chat", ChatOfTheServer, true}, {"pages", Pages, true}, {"keys", Keys, true}, {"javascript", JavaScript, true}, {"templates", Templates, true}, {"compat", Compat, true}, {"fivem", FiveM, true}, {"weather", Weather, true}, {"cars", Cars, true}, {"police", Police, true}, {"shops", Shops, true}, {"lists", Lists, true},
+        {"bones", Bones, true}, {"bazaar", Bazaar, true}, {"applications", Applications, true}, {"lab", Lab, true}, {"gamephone", GamePhone, true}, {"chatpage", ChatPage, true}, {"chat", ChatOfTheServer, true}, {"pages", Pages, true}, {"keys", Keys, true}, {"javascript", JavaScript, true}, {"templates", Templates, true}, {"compat", Compat, true}, {"fivem", FiveM, true}, {"weather", Weather, true}, {"cars", Cars, true}, {"police", Police, true}, {"shops", Shops, true}, {"doors", Doors, true}, {"lists", Lists, true},
         {"models", ModelNames, false}, {"making", Making, false}, {"painting", Painting, false}, {"discord", DiscordCheck, false}};
     for (const std::string& name : only) Check(std::any_of(std::begin(parts), std::end(parts), [&](const Part& p) { return name == p.name; }), "there is a part called " + name);
     wchar_t exe[MAX_PATH]{}, temp[MAX_PATH]{};

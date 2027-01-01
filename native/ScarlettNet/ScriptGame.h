@@ -5,6 +5,7 @@
 #include "CarPapers.h"
 #include "EntitySync.h"
 #include "GameScreen.h"
+#include "BuildingDoors.h"
 #include "GameShops.h"
 #include "GameWallet.h"
 #include "LiveWire.h"
@@ -292,6 +293,13 @@ public:
     }
     int64_t ShopPrice(uint32_t item) override { return shops::Prices::Of(shops::Prices::Table(base_), item); }
     std::vector<uint32_t> ShopItems(uint32_t dollars) override { return shops::Prices::Costing(shops::Prices::Table(base_), dollars, 100); }
+    void Doors(std::vector<doors::Rule> rules, std::vector<doors::Shared> open, uint32_t self) override {
+        const bool mine = entities_.HasPart(live::kPartDoors);
+        doors::TheDesk().Say(mine ? std::move(rules) : std::vector<doors::Rule>{}, mine ? std::move(open) : std::vector<doors::Shared>{}, self);
+    }
+    bool TakeDoor(doors::Move& out) override { return doors::TheDesk().Take(out) && entities_.HasPart(live::kPartDoors); }
+    std::vector<doors::Door> DoorsNear() override { return doors::TheBook().Near(); }
+    void TurnDoor(uint64_t id, float ratio) override { if (entities_.HasPart(live::kPartDoors)) doors::TheDesk().Turn(id, ratio); }
     void Leave() override { leave_.store(true, std::memory_order_release); }
 
     /// What the scripts ask the voice for.

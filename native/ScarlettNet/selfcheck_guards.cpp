@@ -6,6 +6,7 @@
 #endif
 #include <windows.h>
 
+#include "BuildingDoors.h"
 #include "GameGuards.h"
 #include "GameShops.h"
 #include "Police.h"
@@ -28,7 +29,7 @@ static void Check(bool ok, const char* what) {
 
 /// As long as the image of the game up to the last place, with memory only where it is needed.
 struct Image {
-    uint8_t* base = static_cast<uint8_t*>(VirtualAlloc(nullptr, 0x6000000, MEM_RESERVE, PAGE_READWRITE));
+    uint8_t* base = static_cast<uint8_t*>(VirtualAlloc(nullptr, 0xB000000, MEM_RESERVE, PAGE_READWRITE));
     void Write(uint32_t at, std::initializer_list<uint8_t> code) {
         VirtualAlloc(base + (at & ~0xFFFu), 0x2000, MEM_COMMIT, PAGE_READWRITE);
         std::memcpy(base + at, code.begin(), code.size());
@@ -171,6 +172,158 @@ static void Starts() {
     story::TheGate().CloseShops(false);
     Check(begin(story::kShopScript) == 41 && !story::TheGate().Goes(story::kShopScript), "story: open again");
     Tried::OnExit();
+}
+
+/// Two doors and a lamp post in the memory of the game, in the square of 32 m that is -46, -20.
+static void DoorsInMemory() {
+    using namespace doors;
+    Image m;
+    const auto put = [&](uintptr_t at, auto value) { VirtualAlloc(m.base + (at & ~uintptr_t(0xFFF)), 0x2000, MEM_COMMIT, PAGE_READWRITE); std::memcpy(m.base + at, &value, sizeof(value)); };
+    m.Write(abi::kRvaScriptMutexLock, {0xC3});
+    m.Write(abi::kRvaScriptMutexUnlock, {0xC3});
+    m.Seal();
+    const auto base = reinterpret_cast<uintptr_t>(m.base);
+    static uint8_t things[4][0x110], groups[2][0x110], records[2][0x110], posts[1][0x110];
+    static uint32_t used[4], postUsed[1];
+    static uint8_t parts[0x38], objects[0x38];
+    const auto set = [](uint8_t* at, auto value) { std::memcpy(at, &value, sizeof(value)); };
+    const auto place = [&](uint8_t* thing, float x, float y, float z) { set(thing + 0x70, x); set(thing + 0x74, y); set(thing + 0x78, z); set(thing + 0x7C, int16_t(-46)); set(thing + 0x7E, int16_t(-20)); };
+    const auto pool = [&](uint8_t* p, void* items, uint32_t slots, uint32_t* marks) { set(p, items); set(p + 8, 0x110u); set(p + 0x0C, slots); set(p + 0x28, marks); set(p + 0x30, kNone); };
+    std::memset(groups, 0x80, sizeof(groups));
+    const auto door = [&](int n, int group, int slot, uint64_t id, uint32_t part, uint32_t flags, uint16_t ratio) {
+        uint8_t* r = records[n];
+        set(r, base + kKind); set(r + 0x10, id); set(r + 0x2C, part); set(r + 0x34, flags); set(r + 0xEA, ratio);
+        groups[group][slot] = uint8_t(id & 0x7F);
+        set(groups[group] + 16 + slot * 16, id);
+        set(groups[group] + 24 + slot * 16, r);
+    };
+    pool(parts, things, 4, used);
+    door(0, 0, 3, 0xC1D696D9C00AFCACull, 0x40000u | 1, 0x01000001, 0);
+    door(1, 1, 15, 0x2E8CBCD62682752Bull, 0x20000u | 2, 0, 0xB800);
+    used[1] = 0x40000u | kNone;
+    used[2] = 0x20000u | kNone;
+    place(things[1], -15, 1, 4);
+    place(things[2], -11, 1, 4);
+    put(kList, 2u); put(kList + 8, &groups[0][0]); put(kParts, &parts[0]);
+    Door found[8];
+    uint32_t all = 0;
+    Check(ReadDoors(base, 0, 512, -1480, -639, 4, 30, found, 8, &all) == 2 && all == 2 && found[0].id == 0xC1D696D9C00AFCACull && found[0].x == -1487 && found[0].y == -639 && found[0].Locked() && !found[0].Open() &&
+          found[1].ratio == -0.5f && found[1].x == -1483 && !found[1].Locked() && found[1].Open(), "doors: two of them, with where they are, the lock and how open");
+    Check(ReadDoors(base, 0, 512, -1490, -639, 4, 5, found, 8, &all) == 1 && ReadDoors(base, 1, 512, -1480, -639, 4, 30, found, 8, &all) == 1, "doors: only the near ones, and the list by parts");
+    used[1] = 0x60000u | kNone;
+    used[2] = 0x20000u;
+    Check(ReadDoors(base, 0, 512, -1480, -639, 4, 30, found, 8, &all) == 0, "doors: one whose place was given to another, or that is not loaded, is none");
+    put(kList + 8, uintptr_t(0x10001));
+    Check(ReadDoors(base, 0, 512, -1480, -639, 4, 30, found, 8, &all) == -1, "doors: a list that cannot be read does not stop the game");
+
+    pool(objects, posts, 1, postUsed);
+    postUsed[0] = kNone;
+    posts[0][0x30] = 4;
+    set(posts[0] + 0xB0, 2u);
+    place(posts[0], 3, 5, 7);
+    put(game::detail::kObjectPool, &objects[0]);
+    game::ObjectSeen seen[4];
+    Check(game::detail::ReadObjects(base, -1470, -636, 7, 5, true, seen, 4, false) == 1 && seen[0].x == -1469 && seen[0].y == -635 && seen[0].z == 7 && seen[0].broken, "objects: a broken one is found where it is, and not inside its square");
+    Check(FromHalf(0) == 0 && FromHalf(0x3C00) == 1 && FromHalf(0xBC00) == -1 && FromHalf(0x3800) == 0.5f && std::fabs(FromHalf(0x2E66) - 0.1f) < 1e-3f && FromHalf(0x7E00) == 0, "doors: how open, as the game keeps it");
+}
+
+/// What the resources and the other players want of the doors. The invented game does what it is asked at once.
+static void DoorsWanted() {
+    using namespace doors;
+    struct Play final : Game {
+        std::vector<Door> all;
+        std::map<uint64_t, uint32_t> own;
+        int flags = 0, turns = 0;
+        bool stuck = false;  // somebody stands in the way
+        Door& Of(uint64_t id) { return *std::find_if(all.begin(), all.end(), [&](const Door& d) { return d.id == id; }); }
+        void Flags(uint64_t id, uint32_t select, uint32_t value, uint32_t release) override {
+            ++flags;
+            Door& d = Of(id);
+            d.flags = (d.flags & ~(select | release)) | (value & select) | (own[id] & release);
+        }
+        void Turn(uint64_t id, float ratio) override { ++turns; if (Door& d = Of(id); !stuck && (d.flags & kStuck) == 0) d.ratio = ratio; }
+    } g;
+    const auto door = [&](uint64_t id, float x, uint32_t flags, float ratio) { Door d; d.id = id; d.x = x; d.flags = g.own[id] = flags; d.ratio = ratio; g.all.push_back(d); };
+    door(1, 1, 0x01000000, 0.8f);
+    door(2, 2, 0x01001FC3, 0);
+    door(3, 40, 0x01000000, 0);
+    Keeper k;
+    uint64_t now = 1000;
+    std::vector<Move> news;
+    const auto run = [&](int steps) { for (int i = 0; i < steps; ++i, now += 250) k.Step(g, g.all, 0, 0, 0, now, news); };
+    run(4);
+    Check(g.flags == 0 && g.turns == 0 && news.empty() && k.Idle(), "doors: with nothing said they are as the game has them");
+
+    k.Want({{0, 0, 0, 10, true}});
+    run(12);
+    const int asked = g.flags + g.turns;
+    Check(g.Of(1).Locked() && g.Of(1).ratio == 0 && (g.Of(1).flags & kStuck) != 0 && (g.Of(2).flags & kBreaks) == 0 && !g.Of(3).Locked() && k.Held() == 2, "doors: the ones of a building are shut first and then locked, without a way to break in");
+    run(20);
+    Check(g.flags + g.turns == asked && news.empty(), "doors: once it is so nothing more is asked, and it is nobody's doing");
+    g.Of(1).flags = g.own[1];
+    run(5);
+    Check(g.Of(1).Locked(), "doors: if the game takes the lock off it is put again");
+    k.Want({{0, 0, 0, 10, true}, {1, 0, 0, 0.5f, false}});
+    run(5);
+    Check(!g.Of(1).Locked() && (g.Of(1).flags & kStuck) == 0 && g.Of(2).Locked() && news.empty(), "doors: the last one that speaks of a door is the one that counts");
+    k.Want({});
+    run(1);
+    Check(g.Of(1).flags == g.own[1] && g.Of(2).flags == g.own[2] && k.Idle(), "doors: with nothing said they go back to what they were");
+
+    // Somebody else opens the third one, which is locked in this game.
+    g.Of(3).flags = g.own[3] = 0x01000001;
+    k.Share({{3, 7, 0.9f, true}}, 5);
+    run(10);
+    Check(g.Of(3).ratio == 0.9f && !g.Of(3).Locked() && g.turns > 0 && news.empty(), "doors: one that somebody else forced is open here");
+    k.Share({}, 5);
+    run(12);
+    Check(g.Of(3).ratio == 0 && g.Of(3).flags == g.own[3] && k.Idle(), "doors: and when nobody has it open it is shut and locked as it was");
+
+    // And this player the first one.
+    news.clear();
+    g.Of(1).ratio = 0.7f;
+    run(1);
+    Check(news.size() == 1 && news[0].door.id == 1 && news[0].door.ratio == 0.7f && !news[0].forced, "doors: one that this player opens is told");
+    k.Share({{1, 5, 0.7f, false}}, 5);
+    run(13);
+    Check(news.size() == 2 && g.Of(1).ratio == 0.7f, "doors: again every three seconds, and its own one is not moved");
+    g.Of(1).ratio = 0;
+    run(2);
+    Check(news.size() == 3 && !news[2].door.Open(), "doors: and when it shuts");
+    news.clear();
+    k.Share({{1, 7, 0.7f, false}}, 5);
+    run(3);
+    g.Of(1).ratio = 0;
+    run(30);
+    Check(news.empty() && g.turns < 40, "doors: one that another has open is not shut by this player, and it is not asked for for ever");
+    k.Share({}, 5);
+    run(12);
+    news.clear();
+    g.Of(2).flags = g.own[2] & ~kLock;
+    g.Of(2).ratio = -0.6f;
+    run(1);
+    Check(news.size() == 1 && news[0].forced && news[0].door.id == 2, "doors: one that was locked and is not was forced");
+    k.Want({{0, 0, 0, 10, true}, {2, 0, 0, 0.5f, false}});
+    g.Of(2).ratio = 0;
+    run(12);
+    news.clear();
+    g.Of(2).ratio = 0.5f;
+    run(1);
+    Check(news.size() == 1 && !news[0].forced && g.Of(1).Locked(), "doors: the one that this player has the key of is told when it opens");
+    k.Share({{1, 7, 1.0f, false}}, 5);
+    run(12);
+    Check(g.Of(1).ratio == 1 && !g.Of(1).Locked(), "doors: a locked one that somebody with the key has open is open here");
+    k.Share({}, 5);
+    run(16);
+    Check(g.Of(1).ratio == 0 && g.Of(1).Locked() && (g.Of(1).flags & kStuck) != 0, "doors: and then it is shut and locked again");
+    g.Of(2).ratio = -0.6f;
+    k.Want({{0, 0, 0, 10, true}});
+    g.stuck = true;
+    run(40);
+    Check(g.Of(2).ratio == -0.6f && !g.Of(2).Locked(), "doors: with somebody in the way it waits");
+    k.Forget();
+    run(1);
+    Check(k.Held() == 0, "doors: what was said in a server does not go to the next one");
 }
 
 /// A server without missions: when they stop beginning, and what has to go on.
@@ -332,6 +485,8 @@ int main() {
     Starts();
     Missions();
     ScriptTurns();
+    DoorsInMemory();
+    DoorsWanted();
     WorldSystems();
     ShopPrices();
     EatenThings();
