@@ -2,9 +2,11 @@
 // What the scripts need from the real game. The rules are in ScriptWorld.h, which the checks run with an invented one.
 #pragma once
 
+#include "CarPapers.h"
 #include "EntitySync.h"
 #include "GameScreen.h"
 #include "GameWallet.h"
+#include "LiveWire.h"
 #include "NametagOverlay.h"
 #include "NativeInvoker.h"
 #include "PhoneApps.h"
@@ -16,6 +18,7 @@
 
 #include <atomic>
 #include <functional>
+#include <map>
 #include <string_view>
 
 namespace scarlett::script {
@@ -247,6 +250,23 @@ public:
     void TalkRange(double metres) override { if (sound_.speaks) sound_.speaks(metres); }
     double UsualVoice() override { return sound_.usual ? sound_.usual() : 35.0; }
     double VolumeOf(const std::string& playerId, double set) override { return sound_.volume ? sound_.volume(playerId, set) : 1.0; }
+    std::string PlateOf(abi::NativeHandle h) override { return Exists(h) ? game::TextOf(game::ReadPlate(base_, h)) : std::string(); }
+    void GivePlate(abi::NativeHandle h, const std::string& text) override {
+        const game::Plate p = game::PlateFrom(text);
+        if (!entities_.HasPart(live::kPartPapers) || !game::Written(p) || game::ReadPlate(base_, h) == p) return;
+        // One that the game does not take, or that it changes back, is not asked for for ever.
+        int& tries = plates_[{h.lo, h.hi}];
+        if (tries < 10 && !game::WritePlate(base_, h, p) && ++tries == 10) Log(1, "scripts", "the plate '" + text + "' could not be put on a vehicle");
+        if (plates_.size() > 256) plates_.clear();
+    }
+    void LockCar(abi::NativeHandle h, bool shut) override {
+        if (!entities_.HasPart(live::kPartPapers) || !Exists(h)) return;
+        game::LockDoors(base_, h, shut ? game::kDoorsShut : game::kDoorsOpen);
+        // Whoever broke in does not have the key either.
+        game::AskForKey(base_, h, shut && abi::GetPedInVehicleSeat(base_, h, -1) == ped_);
+    }
+    double FuelOf(abi::NativeHandle h) override { return Exists(h) ? game::Fuel(base_, h) : -1.0; }
+    void GiveFuel(abi::NativeHandle h, double share) override { if (Exists(h)) game::SetFuel(base_, h, static_cast<float>(share)); }
     void Leave() override { leave_.store(true, std::memory_order_release); }
 
     /// What the scripts ask the voice for.
@@ -278,6 +298,7 @@ private:
     Spawner spawner_;
     int32_t taskType_ = -1;
     bool weatherHeld_ = false;
+    std::map<std::pair<uint64_t, uint64_t>, int> plates_;  // times that the game did not take one
     game::Wallet wallet_;
     uint64_t wantedModel_ = 0;
     uint64_t frame_ = ~0ull;

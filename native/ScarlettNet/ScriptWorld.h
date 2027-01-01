@@ -103,6 +103,12 @@ struct GameLink {
     virtual void ChatWrite(const std::string&) {}
     /// A resource says what weather there is: the one of the server is not put on until it stops.
     virtual void HoldWeather(bool) {}
+    /// ScriptWorldCars.h. The plate is as the resource wrote it, and the fuel goes from 0 to 1: below zero there is no tank.
+    virtual std::string PlateOf(abi::NativeHandle) { return {}; }
+    virtual void GivePlate(abi::NativeHandle, const std::string&) {}
+    virtual void LockCar(abi::NativeHandle, bool /*shut*/) {}
+    virtual double FuelOf(abi::NativeHandle) { return -1; }
+    virtual void GiveFuel(abi::NativeHandle, double) {}
     /// Down to where the notices of the resources come on the right side, in parts of the height.
     virtual void NoticesTo(float) {}
     virtual void VoiceTones(const std::map<std::string, VoiceTone>&) {}
@@ -1058,6 +1064,9 @@ private:
     void PutWeather(Resource& r, const char* name, double seconds);
     void StepWeather();
     void ForgetWeather(uint32_t instance);
+    void DefineCars();
+    void StepCars();
+    bool ShutForMe(const Bytes& state) const;
     Bytes Ask(Resource& r, const char* name, const Bytes& args);
     bool OnView(Resource& r, const mp::Vec& at, float& x, float& y);
     bool IsNear(Resource& r, const mp::Vec& at, double metres);
@@ -1141,6 +1150,8 @@ private:
     uint32_t weatherOf_ = 0;             // ScriptWorldWeather.h: the resource that says what weather there is
     const char* weatherNext_ = nullptr;  // the one that is coming, and when it has to be there
     uint64_t weatherAt_ = 0;
+    uint64_t carsAt_ = 0;                // ScriptWorldCars.h
+    std::set<uint32_t> shut_;            // the vehicles that do not open for this player
     Landing landing_;
     Stood stood_;                 // where it was before the resources moved it
     int64_t holder_ = -1, filming_ = -1;  // the resource that keeps the character still, and the one that shows its own camera
@@ -1221,6 +1232,7 @@ private:
 #include "ScriptWorldMoney.h"
 #include "ScriptWorldPhone.h"
 #include "ScriptWorldFiveM.h"
-#include "ScriptWorldBones.h"
 #include "ScriptWorldWeather.h"
+#include "ScriptWorldCars.h"
+#include "ScriptWorldBones.h"
 #include "ScriptWorldLanding.h"

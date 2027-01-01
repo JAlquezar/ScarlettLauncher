@@ -76,6 +76,18 @@ struct Ent {
     std::vector<uint32_t> loose;                  // parts that came off
     uint64_t on = 0;                              // what it is attached to, or stands on
     float onX = 0, onY = 0, onZ = 0;
+    float wheel = 0, gas = 0, stop = 0;           // of the one that drives it
+    bool hand = false, noPedals = false;          // the second one: it does not listen to them
+    uint8_t ride = 0;                             // which kind of vehicle
+    int rolled = 0, pattern = 0;                  // windows that are down, and how its siren turns
+    float fuel = 1;                               // of 50 litres. Below zero it has no tank
+    std::array<char, 8> plate{};
+    int plates = 0, lock = 0;                     // times that somebody gave it another plate, and how its doors are shut
+    bool keys = false, owned = false, stolen = false;
+    float water = -1e6f;                          // the one that holds it, with small waves
+    bool anchored = false;                        // and then no speed moves it
+    int gear = 0;
+    float deck = -1;                              // a floor over the ground: it holds whoever is above it
     uintptr_t skeleton = 0;                       // only the ones of selfcheck_body.cpp
 };
 
@@ -95,10 +107,12 @@ public:
     std::map<uint32_t, double> outfits;           // the clothes that were asked for, and when they are loaded
     bool noOutfits = false;                       // the game does not take that request
     int wantedCars = 0, wantedPeds = 0;
+    uint8_t rideOfNew = 0;  // which kind of vehicle the next ones are
     double failRate = 0.0, stubbornRate = 0.0;
     double physicsMeters = 1e9;  // beyond it, what a script made keeps its speed and does not move
     double lateRate = 0.0;      // the task is recycled before it finishes, and what it made appears later
     int deleted = 0, created = 0;
+    double workMs = 0;            // what the functions of the game would have taken. Invented: only to compare one way with another
     int burst = 0;               // vehicles that exploded because they were left without tank
 
     /// An order that the game received, for the tests.
@@ -187,6 +201,11 @@ public:
         }
 
         if (n == "IsThisModelATrain") { ret[0] = c[0] == kFakeTrain ? 1 : 0; return; }
+        if (n == "IsPositionOccupied") {
+            for (const auto& kv : ents)
+                if (kv.second.vehicle && kv.first != c[8] && std::hypot(std::hypot(kv.second.x - Num(c[0]), kv.second.y - Num(c[0] >> 32)), kv.second.z - Num(c[1])) < Num(c[2]) + 1.0f) ret[0] = 1;
+            return;
+        }
 
         const uint64_t id = count >= 2 && c[1] == 7 ? c[0] : 0;
         Ent* e = Get(id);
@@ -213,8 +232,20 @@ public:
         if (n == "GetIsTaskActive" && c[2] == 437) { ret[0] = e->leapAt != 0 || e->leaping ? 1 : 0; return; }
         if (n == "GetIsTaskActive" && c[2] == 0x152) { ret[0] = now < e->gunUntil ? 1 : 0; return; }
         if (n == "HasObjectBeenBroken") { ret[0] = e->broken ? 1 : 0; return; }
+        if (n == "IsEntityTouchingEntity") { const Ent* o = Get(c[2]); ret[0] = o != nullptr && std::hypot(std::hypot(o->x - e->x, o->y - e->y), o->z - e->z) < 4.3f ? 1 : 0; return; }
         if (n == "GetVehicleDoorAngle") { ret[0] = Bits(e->door[c[2] % 6]); return; }
         if (n == "GetPetrolTankHealth") { ret[0] = Bits(e->tank); return; }
+        if (n == "GetVehicleTank") {
+            const float most = e->fuel < 0 ? 0.0f : 50.0f, now_ = (std::max)(0.0f, e->fuel) * 50.0f;
+            std::memcpy(reinterpret_cast<void*>(c[2]), &most, 4); std::memcpy(reinterpret_cast<void*>(c[3]), &now_, 4);
+            return;
+        }
+        if (n == "GetVehicleDoorLockStatus") { ret[0] = static_cast<uint64_t>(e->lock); return; }
+        if (n == "IsVehicleKeyLocked") { ret[0] = e->keys ? 1 : 0; return; }
+        if (n == "IsVehicleStolen") { ret[0] = e->stolen ? 1 : 0; return; }
+        if (n == "IsEntityInWater") { ret[0] = e->z < Surface(*e) + 0.6f ? 1 : 0; return; }
+        if (n == "IsBoatAnchored") { ret[0] = e->anchored ? 1 : 0; return; }
+        if (n == "GetLandingGearState") { ret[0] = static_cast<uint64_t>(e->gear); return; }
         if (n == "IsPedPerformingMelee") { ret[0] = !outOfReach && e->nextBlow != 0 && static_cast<uint32_t>(c[3]) == e->nextBlow && now >= e->blowFrom && now < e->blowFrom + 0.5 ? 1 : 0; return; }
         if (n.compare(0, 2, "Is") == 0 || n.compare(0, 3, "Get") == 0) return;
 
@@ -246,11 +277,23 @@ public:
         else if (n == "StartVehicleAlarm") e->says["IsVehicleAlarmActivated"] = 1;
         else if (n == "SetVehicleDirt") e->says["GetVehicleDirt"] = c[2];
         else if (n == "SetPetrolTankHealth") e->tank = (std::min)(1.0f, Num(c[2]));
+        else if (n == "SetVehicleTank") e->fuel = e->fuel < 0 ? e->fuel : Num(c[2]);
+        else if (n == "SetVehicleDoorsLocked") e->lock = static_cast<int>(c[2]);
+        else if (n == "SetVehicleNeedsKeys") e->keys = c[2] != 0;
+        else if (n == "SetBoatAnchor") e->anchored = c[2] != 0;
+        else if (n == "ControlLandingGear") e->gear = (c[2] & 1) != 0 ? 3 : 0;
+        else if (n == "SetVehicleHasBeenOwnedByPlayer") e->owned = c[2] != 0;
+        else if (n == "SetVehicleIsStolen") e->stolen = c[2] != 0;
         else if (n == "LowerRoof") e->says["GetRoofState"] = 2;
         else if (n == "RaiseRoof") e->says["GetRoofState"] = 0;
         else if (n == "StartEntityFire") e->says["IsEntityOnFire"] = 1;
         else if (n == "StopEntityFire") e->says["IsEntityOnFire"] = 0;
         else if (n == "SetVehicleLightSwitch") e->lights = e->lightSwitch = static_cast<int>(c[2]);
+        else if (n == "RollDownWindow") e->rolled |= 1 << c[2];
+        else if (n == "RollUpWindow") e->rolled &= ~(1 << c[2]);
+        else if (n == "SetVehicleInteriorlight") { if (c[2] != 0) e->marks.insert(0xBD3F844Bu); else e->marks.erase(0xBD3F844Bu); }
+        else if (n == "SetVehicleSearchlight") e->says["IsVehicleSearchlightOn"] = c[2];
+        else if (n == "SetVehicleSirenPattern") { e->pattern = static_cast<int>(c[2]); e->siren = c[2] != 0; }
         else if (n == "SetSirenMuted") e->says["IsSirenAudioOn"] = c[2] != 0 ? 0 : 1;
         else if (n == "SetVehicleDoorShut") e->door[c[2] % 6] = 0;
         else if (n == "RemoveVehicleWindow") e->windows = static_cast<uint16_t>(e->windows | 1u << c[2]);
@@ -368,9 +411,12 @@ private:
         ents[t.ent].mission = true;  // like everything that a script creates
         if (t.late) { t.late = false; t.due = 1e18; ++created; return; }
         ents[t.ent].stubborn = t.vehicle && Rand(0, 1) < stubbornRate;
+        if (t.vehicle) ents[t.ent].ride = rideOfNew;
         t.state = 5;
         ++created;
     }
+
+    float Surface(const Ent& e) const { return e.water + 0.2f * static_cast<float>(std::sin(now * 1.5)); }
 
     void Move(Ent& e, float dt) {
         const bool driven = e.vehicle && e.seats.count(0 - 1) != 0;
@@ -399,9 +445,13 @@ private:
             e.vx = e.vy = 0;
         }
         if (e.stubborn) return;
+        if (e.anchored) { e.vx = e.vy = e.vz = e.wz = 0; return; }
+        if (e.water > -1e5f) e.vz += (9.8f + (Surface(e) - e.z) * 15.0f - e.vz * 4.0f) * dt;
+        const bool above = e.deck > 0 && e.z >= e.deck;
         e.vz -= 9.8f * dt;
         e.x += e.vx * dt; e.y += e.vy * dt; e.z += e.vz * dt;
         if (e.z < 0) { e.z = 0; e.vz = 0; }
+        if (above && e.z < e.deck) { e.z = e.deck; e.vz = 0; }
         if (e.z <= 0 && e.vz <= 0) e.leaping = false;
         e.yaw += e.wz * dt;
         e.wz -= e.wz * 2.0f * dt;
@@ -430,7 +480,7 @@ private:
 /// Added to the clock of EntitySync, so that a test can move the time without waiting.
 inline uint64_t& ClockAhead() { static uint64_t ms = 0; return ms; }
 
-inline World& W(uintptr_t base) { return *reinterpret_cast<World*>(base); }
+inline World& W(uintptr_t base) { World& w = *reinterpret_cast<World*>(base); w.workMs += 0.002; return w; }
 inline Ent* E(uintptr_t base, NativeHandle h) { return h.hi == 7 ? W(base).Get(h.lo) : nullptr; }
 inline NativeHandle H(uint64_t id) { return id == 0 ? NativeHandle{} : NativeHandle{id, 7}; }
 
@@ -505,6 +555,7 @@ inline void RequestModel64(uintptr_t b, uint64_t m) { W(b).models.emplace(m, W(b
 inline bool HasModelLoaded64(uintptr_t b, uint64_t m) { const auto it = W(b).models.find(m); return it != W(b).models.end() && W(b).now >= it->second; }
 inline uint64_t FakeCreate(uintptr_t b, bool vehicle, uint64_t m, float x, float y, float z, float yaw) {
     World& w = W(b);
+    w.workMs += 2;
     World::Task t;
     t.model = m; t.x = x; t.y = y; t.z = z; t.yaw = yaw; t.vehicle = vehicle;
     t.due = w.now + w.Rand(0.03, 0.15);
@@ -559,7 +610,7 @@ inline void TaskGoStraightToCoord(uintptr_t b, NativeHandle p, float x, float y,
 inline void TaskFleePed(uintptr_t, NativeHandle, NativeHandle, int32_t = 0, uint64_t = 0) {}
 inline void TaskStartScenarioInPlace(uintptr_t, NativeHandle, uint32_t) {}
 inline void SetVehicleEngineOn(uintptr_t b, NativeHandle h, bool v, bool = true, bool = false) { if (Ent* e = E(b, h)) e->engineOn = v; }
-inline void SetVehicleSiren(uintptr_t b, NativeHandle h, bool v) { if (Ent* e = E(b, h)) e->siren = v; }
+inline void SetVehicleSiren(uintptr_t b, NativeHandle h, bool v) { if (Ent* e = E(b, h)) { e->siren = v; e->pattern = v ? 1 : 0; } }
 inline void SetVehicleForwardSpeed(uintptr_t, NativeHandle, float, bool = false) {}
 inline void SetVehicleBrakeLights(uintptr_t, NativeHandle, bool) {}
 inline void SetVehicleFullbeam(uintptr_t b, NativeHandle h, bool v) { if (Ent* e = E(b, h)) { if (v) e->marks.insert(0xE3A0BAC9u); else e->marks.erase(0xE3A0BAC9u); } }
@@ -626,7 +677,7 @@ inline bool ReadVehicleCustomItemsSeh(uintptr_t b, NativeHandle h, uint32_t* out
 }
 inline bool ReadVehiclePresetSeh(uintptr_t, NativeHandle, uint32_t& p) { p = 0; return true; }
 inline bool ApplyVehiclePreset(uintptr_t, NativeHandle, uint32_t) { return true; }
-inline void SyncVehicleCustomItems(uintptr_t b, NativeHandle h, const uint32_t* v, size_t n) { if (Ent* e = E(b, h)) { ++e->painted; e->look.assign(v, v + n); } }
+inline void SyncVehicleCustomItems(uintptr_t b, NativeHandle h, const uint32_t* v, size_t n) { if (Ent* e = E(b, h)) { W(b).workMs += 2; ++e->painted; e->look.assign(v, v + n); } }
 struct OutfitAsset {
     uint32_t w[3]{};
     bool Plausible() const { return w[0] != 0 && (w[2] >> 24) == 0xFFu && (w[2] & 0xFu) == 4u; }
