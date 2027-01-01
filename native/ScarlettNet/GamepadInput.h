@@ -3,8 +3,11 @@
 #pragma once
 
 #include "PadHid.h"
+#include "WheelSetup.h"
 
 #include <windows.h>
+
+#include <mmsystem.h>
 
 #include <cctype>
 #include <cstdint>
@@ -67,11 +70,13 @@ public:
         }
         winmmMod_ = LoadLibraryW(L"winmm.dll");
         if (winmmMod_) joyGetPosEx_ = reinterpret_cast<JoyGetPosExFn>(GetProcAddress(winmmMod_, "joyGetPosEx"));
+        if (winmmMod_) joyGetCaps_ = reinterpret_cast<JoyGetCapsFn>(GetProcAddress(winmmMod_, "joyGetDevCapsW"));
     }
 
     void Shutdown() {
         xinputGetState_ = nullptr;
         joyGetPosEx_ = nullptr;
+        joyGetCaps_ = nullptr;
         if (xinputMod_) { FreeLibrary(xinputMod_); xinputMod_ = nullptr; }
         if (winmmMod_) { FreeLibrary(winmmMod_); winmmMod_ = nullptr; }
         inited_ = false;
@@ -101,15 +106,29 @@ public:
     }
 
 private:
+    /// What the buttons of a steering wheel do is decided in WheelSetup.h, and opening a menu is not one of those things.
+    bool IsWheel(UINT id) {
+        const ULONGLONG now = GetTickCount64();
+        if (now >= wheelsMs_) {
+            wheelsMs_ = now + 3000;
+            wheels_ = 0;
+            for (UINT i = 0; joyGetCaps_ != nullptr && i < 4; ++i) {
+                JOYCAPSW caps{};
+                if (joyGetCaps_(i, &caps, sizeof(caps)) == 0 && wheel::IsWheel(caps.wMid, caps.wPid)) wheels_ |= 1u << i;
+            }
+        }
+        return (wheels_ >> id & 1) != 0;
+    }
+
     /// A gamepad that nobody above knows, with the order that most of them copy from PlayStation.
-    uint32_t OtherPads() const {
+    uint32_t OtherPads() {
         constexpr uint32_t order[] = {PadX, PadA, PadB, PadY, PadLB, PadRB, 0, 0, PadBack, PadStart, PadL3, PadR3, 0, PadTouchpad};
         uint32_t mask = PadNone;
         for (UINT id = 0; joyGetPosEx_ != nullptr && id < 4; ++id) {
             JoyInfoExRaw ji{};
             ji.dwSize = sizeof(ji);
             ji.dwFlags = 0xFF;  // JOY_RETURNALL
-            if (joyGetPosEx_(id, &ji) != 0) continue;
+            if (joyGetPosEx_(id, &ji) != 0 || IsWheel(id)) continue;
             for (size_t i = 0; i < std::size(order); ++i) if ((ji.dwButtons >> i & 1) != 0) mask |= order[i];
             if (const DWORD pov = ji.dwPOV; pov < 36000) {
                 if (pov <= 4500 || pov >= 31500) mask |= PadDpadUp;
@@ -122,6 +141,7 @@ private:
     }
 
     using JoyGetPosExFn = UINT(WINAPI*)(UINT, JoyInfoExRaw*);
+    using JoyGetCapsFn = UINT(WINAPI*)(UINT_PTR, JOYCAPSW*, UINT);
     using XInputGetStateFn = DWORD(WINAPI*)(DWORD, XInputStateRaw*);
 
     bool inited_ = false;
@@ -129,6 +149,9 @@ private:
     HMODULE winmmMod_ = nullptr;
     XInputGetStateFn xinputGetState_ = nullptr;
     JoyGetPosExFn joyGetPosEx_ = nullptr;
+    JoyGetCapsFn joyGetCaps_ = nullptr;
+    ULONGLONG wheelsMs_ = 0;
+    uint32_t wheels_ = 0;
 };
 
 inline std::string NormUpper(const std::string& raw) {
