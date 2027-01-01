@@ -7,6 +7,7 @@
 #include <windows.h>
 
 #include "GameGuards.h"
+#include "StreetLights.h"
 
 #include <cstdio>
 #include <string>
@@ -23,14 +24,14 @@ static void Check(bool ok, const char* what) {
 
 /// As long as the image of the game up to the last place, with memory only where it is needed.
 struct Image {
-    uint8_t* base = static_cast<uint8_t*>(VirtualAlloc(nullptr, 0x5000000, MEM_RESERVE, PAGE_READWRITE));
+    uint8_t* base = static_cast<uint8_t*>(VirtualAlloc(nullptr, 0x6000000, MEM_RESERVE, PAGE_READWRITE));
     void Write(uint32_t at, std::initializer_list<uint8_t> code) {
         VirtualAlloc(base + (at & ~0xFFFu), 0x2000, MEM_COMMIT, PAGE_READWRITE);
         std::memcpy(base + at, code.begin(), code.size());
     }
     void Address(uint32_t at, const void* to) { std::memcpy(base + at, &to, 8); }
     void Seal() {
-        for (uint32_t at = 0; at < 0x5000000; at += 0x1000) {
+        for (uint32_t at = 0; at < 0x6000000; at += 0x1000) {
             MEMORY_BASIC_INFORMATION m{};
             DWORD old = 0;
             if (VirtualQuery(base + at, &m, sizeof(m)) != 0 && m.State == MEM_COMMIT) VirtualProtect(base + at, 0x1000, PAGE_EXECUTE_READ, &old);
@@ -91,7 +92,34 @@ static int Together(const Image& m) {
 }
 static bool Falls(uint8_t* at) { __try { reinterpret_cast<void(__fastcall*)(void*)>(at)(nullptr); return false; } __except (EXCEPTION_EXECUTE_HANDLER) { return true; } }
 
+/// Where a junction is in its cycle, in a game whose own clock says this.
+static Image Junction(uint32_t ownMs) {
+    Image m;
+    const auto b = [&](int i) { return static_cast<uint8_t>(ownMs >> i * 8); };
+    m.Write(lights::kPhase, {0x56, 0x57, 0x48, 0x83, 0xEC, 0x28, 0x89, 0xD6, 0x89, 0xCF, 0xB8, b(0), b(1), b(2), b(3), 0x01, 0xF0, 0x31, 0xD2, 0xF7, 0xF7, 0x89, 0xD0, 0x48, 0x83, 0xC4, 0x28, 0x5F, 0x5E, 0xC3});
+    m.Seal();
+    return m;
+}
+static void Lights() {
+    using Fn = uint32_t(__fastcall*)(uint32_t, uint32_t);
+    constexpr uint32_t kCycle = 46500;
+    const Image one = Junction(1000), two = Junction(912345);
+    const auto at = [](const Image& m) { return reinterpret_cast<Fn>(m.base + lights::kPhase); };
+    Check(at(one)(kCycle, 500) == 1500 && at(two)(kCycle, 0) == 912345 % kCycle, "lights: two games that began at another time are at another point");
+    Check(lights::StreetLights::Open(Folder(), "9.9.9", reinterpret_cast<uintptr_t>(one.base), 1000).find("clock of the server") != std::string::npos, "lights: it is put");
+    Check(at(one)(kCycle, 500) == 1500, "lights: without a server it goes by its own clock");
+    constexpr int64_t kServer = 1800000012345;
+    lights::Shared() = kServer;
+    Check(at(one)(kCycle, 500) == kServer % kCycle && at(one)(30500, 0) == kServer % 30500, "lights: with one, every junction is where the clock of the server says, whatever its game moved it");
+    lights::Shared() = kServer + 3500;
+    Check(at(one)(kCycle, 0) == (kServer + 3500) % kCycle, "lights: and it goes on");
+    lights::Shared() = 0;
+    Check(at(one)(kCycle, 500) == 1500, "lights: switched off, its own again");
+    Tried::OnExit();
+}
+
 int main() {
+    Lights();
     Image other;
     Fill(other);
     other.base[0x024F57A7 + 4] = 0x48;  // another build: its way out is not that one
@@ -134,9 +162,9 @@ int main() {
     Check(s.there[guards::kPart] && s.there[guards::kRecord] && s.there[guards::kTurns], "all of them are put");
     Trial file;
     file.Open(here + guards::Guards::kFile, "9.9.9");
-    guards::Guards::Step(1000 + guards::Guards::kProvedMs);
+    Tried::Step(1000 + Tried::kProvedMs);
     const int early = file.Falls();
-    guards::Guards::Step(1001 + guards::Guards::kProvedMs);
+    Tried::Step(1001 + Tried::kProvedMs);
     Check(said.find("no,") == std::string::npos && early == 1 && file.Falls() == 0, "a minute without falling, and it counts as good");
     Check(wrong == 0 && s.times[guards::kPart] == 0, "whoever was inside meanwhile notices nothing, and nothing is counted");
 

@@ -231,11 +231,16 @@ static void Off() {
     p.Offer();
     p.Run(0.5);
     Check(p.a.sent[static_cast<uint8_t>(Tag::Hello)] == 1 && p.a.live.On(), "on: the offer is answered once");
+    Check(lights::Shared() == 0, "on: without the clock of the server the junctions keep their own");
+    trace::ServerClock::Global().Heard(1800000000000ULL, 10.0);
     p.Run(0.5);
+    Check(lights::Shared() >= 1800000000000LL, "on: with it, they get it");
     p.Offer(false, 4);
     const int before = p.a.sent[static_cast<uint8_t>(Tag::PlayerAct)];
     p.Run(1);
     Check(!p.a.live.On() && p.a.sent[static_cast<uint8_t>(Tag::PlayerAct)] <= before + 1, "off again: it stops at once");
+    Check(lights::Shared() == 0, "off again: the junctions have their own clock");
+    trace::ServerClock::Global().Forget();
 }
 
 /// Nobody knows before being in the game which order makes a copy jump on the spot: each one is tried, and the best one stays.

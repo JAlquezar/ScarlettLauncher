@@ -159,24 +159,15 @@ private:
 class Guards {
 public:
     static constexpr const wchar_t* kFile = L"scarlett_guards.trial";
-    static constexpr int kFalls = 2;
-    static constexpr ULONGLONG kProvedMs = 60000;
 
     /// @returns what the log says about it
     static std::string Open(const std::wstring& directory, const std::string& version, uintptr_t base, ULONGLONG nowMs) {
-        trial_.Open((directory.empty() || directory.back() == L'\\' ? directory : directory + L"\\") + kFile, version);
-        if (trial_.Falls() >= kFalls) return "the game closed twice right after they were put: with this version there are none";
-        trial_.Begin();
-        sinceMs_ = nowMs;
-        trying_ = true;
+        if (!tried_.Begin(directory, kFile, version, nowMs)) return "the game closed twice right after they were put: with this version there are none";
         Install(base);
         const State& s = Now();
         const auto said = [&](Which w) { return s.there[w] ? "yes" : "no, this build is another one"; };
         return std::string("parts of vehicles: ") + said(kPart) + "; records of people: " + said(kRecord) + "; turns in the list of what touches: " + said(kTurns);
     }
-    static void Step(ULONGLONG nowMs) { if (trying_ && nowMs - sinceMs_ > kProvedMs) OnExit(); }
-    /// It went well, or the game closes in order.
-    static void OnExit() { if (trying_.exchange(false)) trial_.Good(); }
 
     static void Install(uintptr_t base) {
         if (std::exchange(done_, true)) return;
@@ -205,9 +196,7 @@ private:
     static inline RecordFn record_ = nullptr;
     static inline JobFn touch_ = nullptr, leave_ = nullptr;
     static inline Turns turns_;
-    static inline Trial trial_;
-    static inline std::atomic<bool> trying_{false};
-    static inline ULONGLONG sinceMs_ = 0;
+    static inline Tried tried_;
     static inline bool done_ = false;
 };
 

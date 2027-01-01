@@ -8,6 +8,7 @@
 #endif
 #include <windows.h>
 
+#include <atomic>
 #include <cstdio>
 #include <cstdlib>
 #include <string>
@@ -42,6 +43,36 @@ public:
 private:
     std::wstring path_;
     std::string version_;
+};
+
+/// Something that is put in the game once and stays. After a minute without falling it went well.
+class Tried {
+public:
+    static constexpr int kFalls = 2;
+    static constexpr ULONGLONG kProvedMs = 60000;
+
+    /// @returns whether it may be put: not if the game fell twice in a row with it
+    bool Begin(const std::wstring& directory, const wchar_t* file, const std::string& version, ULONGLONG nowMs) {
+        trial_.Open((directory.empty() || directory.back() == L'\\' ? directory : directory + L"\\") + file, version);
+        if (trial_.Falls() >= kFalls) return false;
+        trial_.Begin();
+        sinceMs_ = nowMs;
+        if (!trying_.exchange(true)) { next_ = first_.load(); while (!first_.compare_exchange_weak(next_, this)) {} }
+        return true;
+    }
+    /// All of them.
+    static void Step(ULONGLONG nowMs) { for (Tried* t = first_.load(); t != nullptr; t = t->next_) if (nowMs - t->sinceMs_ > kProvedMs) t->Good(); }
+    /// The game closes in order.
+    static void OnExit() { for (Tried* t = first_.load(); t != nullptr; t = t->next_) t->Good(); }
+
+private:
+    void Good() { if (trying_ && !good_.exchange(true)) trial_.Good(); }
+
+    static inline std::atomic<Tried*> first_{nullptr};
+    Trial trial_;
+    Tried* next_ = nullptr;
+    ULONGLONG sinceMs_ = 0;
+    std::atomic<bool> trying_{false}, good_{false};
 };
 
 }  // namespace scarlett
