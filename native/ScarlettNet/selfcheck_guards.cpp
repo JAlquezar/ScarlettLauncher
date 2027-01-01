@@ -15,6 +15,7 @@
 #include "StoryScripts.h"
 #include "StreetLights.h"
 #include "GameHud.h"
+#include "Wardrobe.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -802,6 +803,153 @@ static void EatenThings() {
     Tried::OnExit();
 }
 
+/// A catalogue and a shop as the game lays them out, in the image of the game.
+struct ClothesOfGame {
+    struct Given { const char* kind; uint32_t item, parent; uint8_t bodies; std::vector<std::pair<uint32_t, bool>> looks; };  // and whether each look is locked
+    std::vector<clothes::Row> rows;
+    std::vector<clothes::Thing> things;
+    std::deque<std::vector<clothes::Look>> looks;
+    std::deque<std::vector<std::array<uint32_t, 2>>> marks;
+    std::array<std::array<uint32_t, 4>, 2> lock{{{{5, 0, 0, 0}}, {{clothes::kLockedPart, 0, 0, 0}}}};
+    clothes::List list{};
+    alignas(8) uint8_t shop[0x70]{};
+
+    void Add(const Given& g, uint32_t category = 0) {
+        clothes::Row r{};
+        r.item = g.item; r.parent = g.parent; r.category = category != 0 ? category : clothes::HashOf(g.kind);
+        std::vector<clothes::Look> all;
+        for (const auto& l : g.looks) { clothes::Look k{}; k.name = l.first; if (l.second) { k.parts = reinterpret_cast<uintptr_t>(lock.data()); k.partCount = 2; } all.push_back(k); }
+        looks.push_back(std::move(all));
+        r.looks = reinterpret_cast<uintptr_t>(looks.back().data());
+        r.lookCount = r.room = uint32_t(looks.back().size());
+        rows.push_back(r);
+        if (g.bodies == 0) return;  // not in the shops
+        marks.push_back({{0x1234, 0}});
+        if ((g.bodies & 1) != 0) marks.back().push_back({clothes::kForMale, 0});
+        if ((g.bodies & 2) != 0) marks.back().push_back({clothes::kForFemale, 0});
+        clothes::Thing t{};
+        t.item = g.item; t.marks = reinterpret_cast<uintptr_t>(marks.back().data()); t.markCount = uint16_t(marks.back().size());
+        things.push_back(t);
+    }
+    clothes::Tables Ready(uint8_t ready = 1) {
+        std::sort(things.begin(), things.end(), [](const auto& a, const auto& b) { return a.item < b.item; });
+        list.rows = reinterpret_cast<uintptr_t>(rows.data()); list.count = list.room = uint32_t(rows.size()); list.ready = ready;
+        const uintptr_t first = reinterpret_cast<uintptr_t>(things.data());
+        const uint16_t n = uint16_t(things.size());
+        std::memcpy(shop + clothes::kThingsAt, &first, 8);
+        std::memcpy(shop + clothes::kThingsAt + 8, &n, 2);
+        return {reinterpret_cast<uintptr_t>(&list), first, n};
+    }
+};
+
+static void Clothes() {
+    using namespace clothes;
+    constexpr uint32_t kDown = HashOf("down");
+    ClothesOfGame g;
+    g.Add({"pants", 300, 0, 1, {{kDown, false}, {kBase, false}}});
+    g.Add({"shorts", 100, 900, 3, {}});                   // it is worn as the one that it comes from
+    g.Add({"pants", 900, 0, 0, {{kBase, false}, {77, true}}});
+    g.Add({"jackets", 200, 0, 2, {{kBase, true}}});       // the story has not given it
+    g.Add({"jackets", 210, 0, 2, {{kBase, false}}});
+    g.Add({"altpants", 310, 0, 1, {{kBase, false}}});
+    g.Add({"rings", 400, 0, 3, {{kBase, false}}});
+    g.Add({"", 410, 0, 1, {{kBase, false}}}, 0x0BADCA7E);
+    g.Add({"hats", 500, 0, 0, {{kBase, false}}});         // nobody sells it
+    g.Add({"hats", 510, 0, 1, {{kBase, false}}});
+    const Tables t = g.Ready();
+    Walk w;
+    w.leastRows = 5; w.leastPieces = 3;
+    int steps = 0;
+    while (!w.Step(t, 1e-9) && ++steps < 100) {}
+    Found& f = w.Result();
+    Check(w.Now() == Walk::State::Done && steps >= 3 && f.frames == steps + 1, "clothes: read a little each time");
+    Check(f.pieces.size() == 4 && f.pieces[0].item == 100 && f.pieces[1].item == 210 && f.pieces[2].item == 300 && f.pieces[3].item == 510, "clothes: the ones of the shops, by their hash");
+    Check(f.pieces[0].looks == std::vector<uint32_t>{kBase} && f.pieces[2].looks == std::vector<uint32_t>({kBase, kDown}) && f.pieces[0].bodies == 3 && f.pieces[2].bodies == 1, "clothes: how each one is worn, the usual way first, without what is locked");
+    Check(f.locked == 1 && f.rows == 10 && f.families == 1 && f.homeless.size() == 3 && f.homeless[HashOf("rings")] == 1 && f.homeless[0x0BADCA7E] == 1, "clothes: what is left out is counted");
+    g.Add({"boots", 950, 0, 0, {}});                      // a model came with its own
+    g.Ready();
+    Check(w.KindsOf(t, {KeyOf(310, 5), 950, 951}) == std::vector<uint32_t>({HashOf("altpants"), HashOf("boots"), 0}), "clothes: the category of any piece, also of one that came later");
+
+    Wardrobe d;
+    d.Fill(f);
+    int n = 0, x = 0;
+    Check(d.Count(4, kMale) == 3 && d.Count(4, kFemale) == 2 && d.Count(11, kMale) == 0 && d.Count(11, kFemale) == 2 && d.Count(Prop(0), kMale) == 1 && d.Count(3, kMale) == 0, "clothes: how many numbers each place has");
+    Check(d.At(4, kMale, 0, 0) == 0ull && d.At(4, kMale, 2, 1) == KeyOf(300, kDown) && d.At(4, kMale, 2, 9) == KeyOf(300, kBase) && !d.At(4, kMale, 3, 0) && d.At(Prop(0), kMale, 0, 0) == KeyOf(510, kBase) && d.At(Prop(0), kMale, -1, 0) == 0ull, "clothes: the piece of a number");
+    Check(d.Textures(4, kMale, 2) == 2 && d.Textures(4, kMale, 0) == 1 && d.Textures(4, kMale, 7) == 0 && d.Find(KeyOf(300, kDown), 4, kMale, n, x) && n == 2 && x == 1 && !d.Find(310, 4, kMale, n, x), "clothes: and the number of a piece");
+    Chosen own;
+    own.Put(4, kMale, 2, 0, KeyOf(777, kBase));
+    own.Put(4, kMale | kFemale, 15, 3, 0);
+    own.Put(3, kMale, 1, 0, KeyOf(400, kBase));
+    d.Choose(own);
+    Check(own.Size() == 3 && d.Count(4, kMale) == 16 && d.At(4, kMale, 2, 0) == KeyOf(777, kBase) && d.At(4, kMale, 1, 0) == KeyOf(100, kBase) && d.At(4, kFemale, 15, 3) == 0ull && d.Textures(4, kFemale, 15) == 4 && !d.At(4, kMale, 9, 0), "clothes: what the owner says counts more");
+    Check(d.Find(777, 4, kMale, n, x) && n == 2 && d.PlaceOf(400, HashOf("rings"), kMale) == 3 && d.PlaceOf(400, HashOf("rings"), kFemale) == kNowhere, "clothes: and gives a place to what had none");
+
+    // One change for everything that was asked for.
+    const uint32_t shirt = HashOf("shirts"), coat = HashOf("coats"), tee = HashOf("tshirts"), pants = HashOf("pants"), hat = HashOf("hats"), dress = HashOf("dress");
+    Wardrobe plain;
+    const std::vector<uint64_t> worn{1, 2, 3, 4};
+    const std::vector<uint32_t> kinds{shirt, pants, hat, 0};
+    Change c = Plan(plain, kMale, worn, kinds, {{11, 20}, {4, 21}}, {{20, shirt}, {21, pants}});
+    Check(!c.whole && !c.nothing && c.keys.size() == 2, "change: the same kinds, one over another");
+    c = Plan(plain, kMale, worn, kinds, {{11, 20}, {Prop(0), 0}}, {{20, coat}});
+    Check(c.whole && c.keys == std::vector<uint64_t>({2, 4, 20}) && c.kept.empty(), "change: another kind in that place, and the hat off");
+    c = Plan(plain, kMale, worn, kinds, {{11, 0}, {4, 0}}, {});
+    Check(c.nothing && c.kept == std::set<size_t>({4, 11}), "change: nobody is left without clothes");
+    c = Plan(plain, kMale, {1, 2, 5}, {shirt, pants, tee}, {{11, 0}}, {});
+    Check(c.whole && c.keys == std::vector<uint64_t>({2, 5}), "change: a shirt goes off when there is another thing under it");
+    c = Plan(plain, kFemale, {6}, {dress}, {{11, 20}}, {{20, shirt}});
+    Check(!c.whole && c.keys == std::vector<uint64_t>{20} && c.kept.count(11) == 1, "change: without the dress there would be nothing on the legs");
+    c = Plan(plain, kMale, worn, kinds, {{11, KeyOf(1, kBase)}, {4, 2}}, {{KeyOf(1, kBase), shirt}, {2, pants}});
+    Check(c.nothing && c.kept.empty(), "change: what is already worn");
+    c = Plan(plain, kMale, worn, kinds, {{11, KeyOf(1, kDown)}}, {{KeyOf(1, kDown), shirt}});
+    Check(!c.nothing && !c.whole && c.keys == std::vector<uint64_t>{KeyOf(1, kDown)} && c.kept.empty(), "change: the same piece worn in another way");
+
+    // In the game: first its code, then its tables, and a list of our own when one of them is not as it was studied.
+    const auto brief = Brief("a reason");
+    Wardrobe b;
+    b.Fill(brief);
+    bool covered = brief.brief && !brief.pieces.empty();
+    for (const size_t place : {size_t(1), size_t(4), size_t(6), size_t(8), size_t(9), size_t(11), Prop(0), Prop(1)}) for (const uint8_t body : {uint8_t(kMale), uint8_t(kFemale)}) covered = covered && b.Count(place, body) > 3;
+    Check(covered && Told(brief, b)[0].find("because a reason") != std::string::npos, "clothes: the short list has something for every usual place");
+    Image m;
+    m.Write(0x00065FB0, {0x0F, 0xB6, 0xC1, 0x48, 0x8D, 0x0C, 0x40, 0xC1, 0xE1, 0x04, 0x48, 0x03, 0x0D, 0xFF, 0x06, 0xAF, 0x0A});
+    m.Write(0x03E24460, {0x56, 0x57, 0x53, 0x80, 0x79, 0x28, 0x01, 0x0F, 0x85});
+    m.Write(0x03E2452C, {0x48, 0x6B, 0xC0, 0x58, 0x48, 0x03, 0x41, 0x10});
+    m.Write(0x03E47955, {0x48, 0x63, 0x50, 0x0C, 0x48, 0x85, 0xD2, 0x7E, 0x20, 0x48, 0x8B, 0x48, 0x10, 0x48, 0x69, 0xD2, 0xB8, 0x00, 0x00, 0x00});
+    m.Write(0x01AAA8B4, {0x81, 0x78, 0x18, 0x67, 0xC0, 0x25, 0x99});
+    m.Write(0x03E49A1C, {0x42, 0x81, 0x3C, 0x09, 0x57, 0xB5, 0xF4, 0x92});
+    m.Write(0x03E9F2A9, {0x48, 0x8B, 0x0D, 0xF0, 0x82, 0xD1, 0x06});
+    m.Write(0x00B1EDA7, {0x48, 0x85, 0xFF, 0x74, 0x4C, 0x0F, 0xB7, 0x4F, 0x60, 0x48, 0x85, 0xC9, 0x74, 0x43, 0x48, 0x8B, 0x57, 0x58});
+    m.Write(0x02F7FD07, {0x81, 0x3C, 0xD1, 0x2E, 0x52, 0x83, 0xBA});
+    m.Write(0x02F7FD25, {0x81, 0x3C, 0xD1, 0xAF, 0xC4, 0x7E, 0x20});
+    m.Write(kLists, {0, 0, 0, 0, 0, 0, 0, 0});
+    m.Write(kThings, {0, 0, 0, 0, 0, 0, 0, 0});
+    const uintptr_t base = reinterpret_cast<uintptr_t>(m.base);
+    Reader early;
+    Check(SameCode(base) && early.Step(base, 1000, true) == nullptr && early.Step(base, 20000, false) == nullptr, "clothes: nothing while the game loads");
+    const Found* late = early.Step(base, 22000, false);
+    Check(late != nullptr && late->brief && early.Step(base, 23000, true) == late, "clothes: it is not waited for for ever");
+    ClothesOfGame big;
+    for (uint32_t i = 1; i <= 1500; ++i) big.Add({i % 3 == 0 ? "pants" : i % 3 == 1 ? "shirts" : "hats", i * 1000003u, 0, uint8_t(1 + i % 3), {{kBase, false}}});
+    big.Ready();
+    m.Address(kLists, &big.list);
+    m.Address(kThings, big.shop);
+    Reader all, parts;
+    const Found* a = all.Step(base, 1000, true);
+    const Found* p = nullptr;
+    for (uint64_t at = 1000; p == nullptr && at < 200000; at += 16) p = parts.Step(base, at, false);
+    Check(a != nullptr && p != nullptr && !a->brief && a->pieces.size() == 1500 && p->pieces.size() == 1500 && a->pieces[7].item == p->pieces[7].item, "clothes: all at once is the same as a little in each frame");
+    Check(all.KindsOf({big.rows[3].item}) == std::vector<uint32_t>{HashOf("shirts")}, "clothes: and the category of one");
+    big.list.rows = 0x12345;
+    Reader broken;
+    const Found* bad = broken.Step(base, 1000, true);
+    Check(bad != nullptr && bad->brief && bad->why.find("could not be read") != std::string::npos, "clothes: a table that is not there does not take the game with it");
+    m.Write(0x00065FB0, {0x0F, 0xB6, 0xC2});
+    Reader other;
+    const Found* o = other.Step(base, 1000, false);
+    Check(o != nullptr && o->brief, "clothes: another version of the game");
+}
+
 int main() {
     std::setvbuf(stdout, nullptr, _IONBF, 0);  // what was said stays said if it closes
     SetPriorityClass(GetCurrentProcess(), ABOVE_NORMAL_PRIORITY_CLASS);  // a turn is waited for 100 ms: other programs do not take them away
@@ -817,6 +965,7 @@ int main() {
     Weathers();
     WorldSystems();
     ShopPrices();
+    Clothes();
     EatenThings();
     Image other;
     Fill(other);

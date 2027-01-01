@@ -31,6 +31,7 @@
 #include "ScriptPackage.h"
 #include "ScriptSpawner.h"
 #include "ScriptStorage.h"
+#include "Wardrobe.h"
 
 #include <atomic>
 #include <random>
@@ -198,6 +199,10 @@ struct GameLink {
     /// In dollars. Below zero, it is not sold for money.
     virtual int64_t ShopPrice(uint32_t /*item*/) { return -1; }
     virtual std::vector<uint32_t> ShopItems(uint32_t /*dollars*/) { return {}; }
+    /// ScriptWorldClothes.h. What this game has to wear: it is read a little in each frame, or the rest of it now. Nothing while it is not known.
+    virtual const clothes::Found* Clothes(bool /*now*/) { return nullptr; }
+    /// The category of each one of those pieces, or zero.
+    virtual std::vector<uint32_t> KindsOf(const std::vector<uint64_t>&) { return {}; }
     /// ScriptWorldPopulation.h. From 0 to 1.5, and the police 0 or 1; below zero, what the server says for everybody. False when that part is off.
     virtual bool Population(float /*traffic*/, float /*people*/, int /*police*/) { return false; }
     virtual void Areas(const std::vector<streets::Area>&) {}
@@ -452,6 +457,7 @@ public:
         ShowDrawing();
         game_.MostStars(6);
         policeAt_ = shopsAt_ = doorsAt_ = populationAt_ = 0;
+        ForgetClothes(0);
         quiet_ = false;
         game_.Population(-1, -1, -1);
         game_.Areas({});
@@ -736,6 +742,7 @@ private:
 
     void LoadInto(Resource& r, const std::string& name, const Bytes& code, std::string& problem) {
         if (r.dialect == Dialect::FiveM) LearnModels(r, std::string(code.begin(), code.end()));
+        clothesSeen_ = clothesSeen_ || UsesClothes(code);
         // Editors on Windows add a mark that Lua does not know.
         const bool mark = code.size() >= 3 && code[0] == 0xEF && code[1] == 0xBB && code[2] == 0xBF;
         std::string why;
@@ -1295,6 +1302,23 @@ private:
     void StepPolice();
     void DefineShops();
     void StepShops();
+    struct Garb { int drawable = 0, texture = 0, palette = 0; };
+    struct Settled { Garb said; std::vector<uint64_t> keys; };  // what was asked for there, and what was worn in that place then
+    static constexpr int kClothesTries = 4;
+    void DefineClothes();
+    std::string ClothesOff() const;
+    bool HasClothes(bool now);
+    bool OwnClothes(Resource& r, int64_t who, const std::string& name);
+    uint8_t BodyNow();
+    void LookAtClothes();
+    std::vector<uint32_t> KindsOfClothes(const std::vector<uint64_t>& keys);
+    static bool UsesClothes(const Bytes& code);
+    std::vector<uint64_t> WornAt(size_t place);
+    Garb GarbAt(size_t place);
+    void AskClothes(size_t place, Garb g);
+    void StepClothes();
+    void CheckChosen();
+    void ForgetClothes(uint32_t instance);
     /// A door of a resource of FiveM. A state below zero is none yet.
     struct FoundDoor { uint32_t owner = 0; mp::Vec at{}; int state = -1; bool Locked() const { return state == 1 || state == 2 || state == 4 || state == 6; } };
     void DefineDoors();
@@ -1649,6 +1673,19 @@ private:
     uint64_t carsAt_ = 0;                // ScriptWorldCars.h
     uint64_t policeAt_ = 0;              // ScriptWorldPolice.h
     uint64_t shopsAt_ = 0;               // ScriptWorldShops.h
+    clothes::Wardrobe wardrobe_;         // ScriptWorldClothes.h
+    bool clothesSeen_ = false, clothesBrief_ = false, clothesFirst_ = false, chosenNews_ = false;
+    uint32_t chosenBy_ = 0;              // the resource that said what some numbers are
+    std::map<size_t, Garb> clothesAsked_;
+    std::map<size_t, Settled> clothesSettled_;
+    std::map<size_t, std::pair<uint64_t, uint64_t>> clothesRefused_;  // the piece that the game did not put on, and until when it is not asked again
+    std::vector<uint64_t> worn_, firstLook_;
+    std::vector<uint32_t> wornKinds_;
+    Bytes clothesBody_;                  // the model that they belong to
+    uint8_t body_ = 0;
+    uint64_t wornAt_ = 0, bodyAt_ = 0, clothesAt_ = 0;
+    int clothesTries_ = 0;
+    std::set<std::string> clothesTold_;
     std::map<uint32_t, FoundDoor> doors_;  // ScriptWorldDoors.h
     uint64_t doorsAt_ = 0, populationAt_ = 0;
     bool quiet_ = false;  // there is no police in this dimension
@@ -1802,6 +1839,7 @@ private:
 #include "ScriptWorldClips.h"
 #include "ScriptWorldPolice.h"
 #include "ScriptWorldShops.h"
+#include "ScriptWorldClothes.h"
 #include "ScriptWorldPopulation.h"
 #include "ScriptWorldDoors.h"
 #include "ScriptWorldPlaced.h"

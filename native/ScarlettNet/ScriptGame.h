@@ -32,6 +32,7 @@
 #include "ScriptWorld.h"
 #include "StoryScripts.h"
 #include "StreetMap.h"
+#include "Wardrobe.h"
 
 #include <atomic>
 #include <functional>
@@ -159,6 +160,11 @@ public:
         uint32_t filled = 0;
         return whole ? abi::ApplyPedOutfitItems(base_, ped_, keys) : abi::DressPedLiveKeys(base_, ped_, keys, step, filled);
     }
+    const clothes::Found* Clothes(bool now) override {
+        if (!now && !share::TheShare().May(share::Work::Looking)) return nullptr;
+        return clothes_.Step(base_, GetTickCount64(), now);
+    }
+    std::vector<uint32_t> KindsOf(const std::vector<uint64_t>& keys) override { return clothes_.KindsOf(keys); }
     bool PlayClip(abi::NativeHandle h, const clips::Clip& c) override {
         if (!Exists(h) || !game::HasAnimDictLoaded(base_, c.set)) return false;
         game::TaskPlayClip(base_, h, clips_.Next(c));
@@ -505,6 +511,7 @@ private:
     int policeHere_ = -1;
     std::map<std::pair<uint64_t, uint64_t>, int> plates_;  // times that the game did not take one
     game::Wallet wallet_;
+    clothes::Reader clothes_;  // the clothes of the game do not change from one server to another
     uint64_t wantedModel_ = 0;
     uint64_t frame_ = ~0ull;
     abi::NativeHandle ped_{};

@@ -172,18 +172,19 @@ inline void World::DefineLooks() {
     const auto dressed = [this](mp::Writer& out, const std::vector<uint64_t>& keys, bool whole) {
         const char* why = keys.empty() ? "invalid" : now_ < dressAt_ ? "busy" : nullptr;
         if (!why && !game_.Wear(keys, whole)) why = "refused";
-        if (!why) dressAt_ = now_ + (whole ? 1000 : 250);
+        if (!why) { dressAt_ = now_ + (whole ? 1000 : 250); wornAt_ = 0; }
         out.Array(why ? 2 : 1).Bool(!why);
         if (why) out.Text(why);
+        return why == nullptr;
     };
-    Define("SetPlayerOutfit", [dressed, item](Resource&, mp::Reader& a, mp::Writer& out) {
+    Define("SetPlayerOutfit", [this, dressed, item](Resource&, mp::Reader& a, mp::Writer& out) {
         std::vector<uint64_t> keys;
         if (!a.NextIsList()) throw mp::Error("argument 1 must be a list of clothes");
         for (size_t n = a.Array(); n > 0; --n) keys.push_back(item(a));
         if (keys.size() > 64) throw mp::Error("up to 64 clothes");
         if (!Absent(a) && a.NextIsList()) { const size_t n = a.Array(); for (size_t i = 0; i < n; ++i) { const uint64_t style = Absent(a) ? 0 : item(a); if (i < keys.size()) keys[i] |= style << 32; } }
         keys.erase(std::remove_if(keys.begin(), keys.end(), [](uint64_t k) { return uint32_t(k) == 0; }), keys.end());
-        dressed(out, keys, true);
+        if (dressed(out, keys, true)) clothesAsked_.clear();  // the last one that says what is worn
     });
     for (const char* name : {"SetPlayerOutfitPiece", "SetPlayerOutfitItem"})
         Define(name, [this, dressed, item](Resource&, mp::Reader& a, mp::Writer& out) {
@@ -275,6 +276,7 @@ inline void World::ShowDrawing() {
     StepDoors();
     StepPlaced();
     StepTies();
+    StepClothes();
     StepArms();
     StepTasks();
     StepSeat();

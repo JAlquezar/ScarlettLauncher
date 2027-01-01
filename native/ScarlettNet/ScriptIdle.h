@@ -21,12 +21,9 @@ inline constexpr Idle kIdle[] = {
     {"z", "the animations of GTA V are not in this game", "GetAnimDuration"},
     {"", "that detail of a mark of the map has no function that is verified", "SetBlipCategory SetBlipRotation SetBlipRouteColour ShowHeadingIndicatorOnBlip ShowNumberOnBlip HideNumberOnBlip SetBlipHighDetail SetBlipSecondaryColour"},
     {"0", "that detail of a mark of the map has no function that is verified", "GetNorthRadarBlip"},
-    {"", "the clothes and the face of GTA V are not in this game: SetPlayerOutfitPiece changes the ones of this", "SetPedComponentVariation SetPedPropIndex ClearPedProp ClearAllPedProps SetPedHeadBlendData SetPedFaceFeature "
-        "SetPedHeadOverlay SetPedHeadOverlayColor SetPedHairColor SetPedEyeColor SetPedDefaultComponentVariation SetPedRandomComponentVariation SetPedHelmet SetPedAoBlobRendering SetPedDecoration SetPedPreloadPropData"},
-    {"0", "the clothes and the face of GTA V are not in this game: SetPlayerOutfitPiece changes the ones of this", "GetPedDrawableVariation GetPedTextureVariation GetPedPaletteVariation GetNumberOfPedDrawableVariations "
-        "GetNumberOfPedTextureVariations GetNumberOfPedPropDrawableVariations GetNumberOfPedPropTextureVariations GetNumHairColors GetNumHeadOverlayValues GetPedHeadOverlayNum GetPedHeadOverlayValue"},
-    {"m", "the clothes and the face of GTA V are not in this game: SetPlayerOutfitPiece changes the ones of this", "GetPedPropIndex GetPedPropTextureIndex"},
-    {"f", "the clothes and the face of GTA V are not in this game: SetPlayerOutfitPiece changes the ones of this", "IsPedComponentVariationValid"},
+    {"", "the face and the hair of GTA V are not in this game", "SetPedHeadBlendData SetPedFaceFeature "
+        "SetPedHeadOverlay SetPedHeadOverlayColor SetPedHairColor SetPedEyeColor SetPedRandomComponentVariation SetPedHelmet SetPedAoBlobRendering SetPedDecoration SetPedPreloadPropData"},
+    {"0", "the face and the hair of GTA V are not in this game", "GetNumHairColors GetNumHeadOverlayValues GetPedHeadOverlayNum GetPedHeadOverlayValue"},
     {"", "that part of a vehicle has no function that is verified", "ToggleVehicleMod SetVehicleExtraColours "
         "SetVehicleDashboardColour SetVehicleInteriorColour SetVehicleInteriorColor "
         "SetVehicleNumberPlateTextIndex SetVehicleRoofLivery SetVehicleTyreSmokeColor SetVehicleWheelHealth SetVehicleWheelSize SetVehicleWheelWidth SetVehicleWheelType SetVehicleXenonLightsColor "
