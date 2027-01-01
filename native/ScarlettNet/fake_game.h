@@ -76,6 +76,7 @@ struct Ent {
     std::vector<uint32_t> loose;                  // parts that came off
     uint64_t on = 0;                              // what it is attached to, or stands on
     float onX = 0, onY = 0, onZ = 0;
+    float deck = -1;                              // a floor over the ground: it holds whoever is above it
     uintptr_t skeleton = 0;                       // only the ones of selfcheck_body.cpp
 };
 
@@ -187,6 +188,11 @@ public:
         }
 
         if (n == "IsThisModelATrain") { ret[0] = c[0] == kFakeTrain ? 1 : 0; return; }
+        if (n == "IsPositionOccupied") {
+            for (const auto& kv : ents)
+                if (kv.second.vehicle && kv.first != c[8] && std::hypot(std::hypot(kv.second.x - Num(c[0]), kv.second.y - Num(c[0] >> 32)), kv.second.z - Num(c[1])) < Num(c[2]) + 1.0f) ret[0] = 1;
+            return;
+        }
 
         const uint64_t id = count >= 2 && c[1] == 7 ? c[0] : 0;
         Ent* e = Get(id);
@@ -213,6 +219,7 @@ public:
         if (n == "GetIsTaskActive" && c[2] == 437) { ret[0] = e->leapAt != 0 || e->leaping ? 1 : 0; return; }
         if (n == "GetIsTaskActive" && c[2] == 0x152) { ret[0] = now < e->gunUntil ? 1 : 0; return; }
         if (n == "HasObjectBeenBroken") { ret[0] = e->broken ? 1 : 0; return; }
+        if (n == "IsEntityTouchingEntity") { const Ent* o = Get(c[2]); ret[0] = o != nullptr && std::hypot(std::hypot(o->x - e->x, o->y - e->y), o->z - e->z) < 4.3f ? 1 : 0; return; }
         if (n == "GetVehicleDoorAngle") { ret[0] = Bits(e->door[c[2] % 6]); return; }
         if (n == "GetPetrolTankHealth") { ret[0] = Bits(e->tank); return; }
         if (n == "IsPedPerformingMelee") { ret[0] = !outOfReach && e->nextBlow != 0 && static_cast<uint32_t>(c[3]) == e->nextBlow && now >= e->blowFrom && now < e->blowFrom + 0.5 ? 1 : 0; return; }
@@ -399,9 +406,11 @@ private:
             e.vx = e.vy = 0;
         }
         if (e.stubborn) return;
+        const bool above = e.deck > 0 && e.z >= e.deck;
         e.vz -= 9.8f * dt;
         e.x += e.vx * dt; e.y += e.vy * dt; e.z += e.vz * dt;
         if (e.z < 0) { e.z = 0; e.vz = 0; }
+        if (above && e.z < e.deck) { e.z = e.deck; e.vz = 0; }
         if (e.z <= 0 && e.vz <= 0) e.leaping = false;
         e.yaw += e.wz * dt;
         e.wz -= e.wz * 2.0f * dt;

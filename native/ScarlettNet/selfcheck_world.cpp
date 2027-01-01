@@ -11,6 +11,7 @@
 
 #include <cstdio>
 #include <memory>
+#include <tuple>
 
 using namespace scarlett;
 using namespace scarlett::ent;
@@ -500,6 +501,94 @@ static void TestCrash() {
     Check(drive(*side, 8, ~0u).first == 0, "not the ones that it drives past");
     auto off = std::make_unique<Game>();
     Check(drive(*off, 0, 0).first == 0, "nor with that part switched off");
+}
+
+/// The car of this player and the copy of the one of somebody else, in this game.
+static void TestBumpWithAPlayer() {
+    const auto crash = [](uint32_t parts, bool felt) {
+        Game g;
+        g.Rules();
+        g.sync.SetLiveParts(parts);
+        g.Car(kId, 30, 0);
+        g.Step(1);
+        const uint64_t own = g.world.Add(true, kCar, 0, 0, 0);
+        g.world.Sit(g.world.player, own, -1);
+        abi::Ent* mine = g.world.Get(own);
+        const NativeHandle copy = g.Copy(kId);
+        double x = 30;
+        bool touched = false;
+        int pulled = 0;
+        float least = 1e9f;
+        for (int i = 0; i < 90; ++i) {
+            if (!touched) mine->vx = 15;
+            g.Drive(kId, x, 0.05, 1);  // somebody is in it: it hardly moves
+            abi::Ent* other = g.world.Get(copy.lo);
+            if (other == nullptr) return std::tuple<int, float, double>(-1, 0.f, 0.0);
+            const bool meets = std::hypot(other->x - mine->x, other->y - mine->y) < 4.3f;
+            if (meets && !touched) {
+                touched = true;
+                if (felt) mine->vx = 6;
+                other->vx = 9;  // what the crash gave it in this game
+                for (int k = 0; k < 5; ++k) { g.Step(0.016); pulled += std::fabs(g.world.Get(copy.lo)->vx - 9) > 1.5f ? 1 : 0; }
+            }
+            if (touched) least = (std::min)(least, mine->vx);
+        }
+        return std::tuple<int, float, double>(touched ? pulled : -1, least, x);
+    };
+    const auto on = crash(~0u & ~64u, true), off = crash(~0u & ~64u & ~4096u, true);
+    Check(std::get<0>(on) == 0 && std::get<0>(off) > 0, "crash with a player: nobody pulls the other car while the game works it out");
+}
+
+/// The traffic of others stops for whoever is in front of it, a copy does not appear on top of anybody, and it comes down from another floor.
+static void TestCopyMindsWhatIsThere() {
+    const auto run = [](uint32_t parts) {
+        Game g;
+        g.Rules(2);
+        g.sync.SetLiveParts(parts);
+        g.Car(kId, 20, 0, Kind::Vehicle, 0, Origin::Ambient);
+        g.Step(1);
+        g.world.Get(g.world.player)->x = 45;
+        double x = 20, nearest = 1e9;
+        const NativeHandle copy = g.Copy(kId);
+        for (int i = 0; i < 50; ++i) {
+            g.Drive(kId, x, 0.05, 10);
+            const abi::Ent* c = g.world.Get(copy.lo);
+            if (c != nullptr && c->x < 45) nearest = (std::min)(nearest, 45.0 - c->x);
+            if (c != nullptr && c->x >= 45) nearest = 0;
+        }
+        return nearest;
+    };
+    Check(run(~0u) > 2.5 && run(~0u & ~4096u) < 1.5, "traffic of another player stops in front of this one, unless that part is off");
+
+    const auto jump = [](uint32_t parts) {
+        Game g;
+        g.Rules();
+        g.sync.SetLiveParts(parts);
+        g.Car(kId, 20, 0);
+        g.Step(1);
+        g.world.Get(g.world.player)->x = 60;
+        double x = 60, worst = 1e9;
+        const NativeHandle copy = g.Copy(kId);
+        for (int i = 0; i < 30; ++i) { g.Drive(kId, x, 0.05, 0); const abi::Ent* c = g.world.Get(copy.lo); if (c != nullptr) worst = (std::min)(worst, static_cast<double>(std::fabs(c->x - 60))); }
+        g.world.Get(g.world.player)->x = 90;
+        for (int i = 0; i < 20; ++i) g.Drive(kId, x, 0.05, 0);
+        const abi::Ent* c = g.world.Get(copy.lo);
+        return std::pair<double, double>(worst, c != nullptr ? std::fabs(c->x - 60) : 99);
+    };
+    const auto safe = jump(~0u), old = jump(~0u & ~4096u);
+    Check(safe.first > 3.0 && safe.second < 1.0 && old.first < 1.0, "a copy does not jump on top of this player: it waits until there is room");
+
+    Game g;
+    g.Rules();
+    g.sync.SetLiveParts(~0u);
+    g.Car(kId, 20, 0);
+    g.Step(1);
+    const NativeHandle copy = g.Copy(kId);
+    abi::Ent* c = g.world.Get(copy.lo);
+    double x = 20, height = 0;
+    if (c != nullptr) c->z = c->deck = 2.6f;  // less than what makes a copy jump at once
+    for (int i = 0; i < 60 && c != nullptr; ++i) { g.Drive(kId, x, 0.05, 0); if (c->z < 1 && height == 0) height = i; }
+    Check(height > 15 && height < 50 && g.Copy(kId) == copy && g.world.created == 1, "a copy that stays on another floor is put on its own after a moment");
 }
 
 /// A driver of the game that changes hands does not go on driving, so the traffic is only taken when there is a crash.
@@ -1184,6 +1273,8 @@ int main() {
     TestWheelOfAnother();
     TestTakenByForce();
     TestCrash();
+    TestBumpWithAPlayer();
+    TestCopyMindsWhatIsThere();
     TestTrafficIsNotTakenForNothing();
     TestOldDamageIsNotAHit();
     TestHitWhileTheOwnerTellsDamage();

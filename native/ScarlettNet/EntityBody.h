@@ -3,6 +3,7 @@
 #pragma once
 
 #include "EntityRules.h"
+#include "EntityTouch.h"
 #ifdef SCARLETT_FAKE_GAME
 #include "fake_game.h"  // the same natives over a small invented world: interop_world.cpp
 #else
@@ -49,6 +50,10 @@ struct Body {
     ULONGLONG modelAskedMs = 0;
     MotionWatch watch;
     FarCarry carry;
+    Bump bump;                  // against the car of this player
+    FloorWatch floor;
+    PlaceWait wait;
+    bool yields = false;        // it stopped for somebody on foot
     bool placed = false;
     ULONGLONG inheritedMs = 0, handsOffUntilMs = 0, lastPushMs = 0, lastSnapLogMs = 0;
     ULONGLONG sampledMs = 0, detailsMs = 0;
@@ -174,10 +179,14 @@ inline void ApplyVehicleState(uintptr_t base, Body& b, uint32_t flags, float ste
     abi::SetVehicleSteerBias(base, b.handle, b.steer);
 }
 
-enum class Moved { Fine, Snapped, Ignores, Carried };
+enum class Moved { Fine, Snapped, Ignores, Carried, Waits, Floor };
+/// What there is where a copy has to go. Mine is this player, or the vehicle of this player.
+enum class Taken { No, Other, Mine };
 
 /// Pushes a vehicle copy towards its pose with speed, so its own wheels and suspension keep working.
-inline Moved DriveCopy(uintptr_t base, Body& b, const Pose& p, double metersAway, ULONGLONG now, float& outError) {
+/// @param watchful whether it minds its floor and what there is where it goes
+/// @param taken asked only before it jumps
+template <class Ask> Moved DriveCopy(uintptr_t base, Body& b, const Pose& p, double metersAway, ULONGLONG now, float& outError, bool watchful, Ask taken) {
     const abi::Vec3 at = abi::GetEntityCoords(base, b.handle, true);
     const abi::Vec3 rot = abi::GetEntityRotation(base, b.handle, 2);
     const float ex = F(p.x) - at.x, ey = F(p.y) - at.y, ez = F(p.z) - at.z;
@@ -202,10 +211,18 @@ inline Moved DriveCopy(uintptr_t base, Body& b, const Pose& p, double metersAway
         place();
         return Moved::Carried;
     }
-    if (!b.placed || error >= F(SnapMeters(speed))) {
+    const bool floor = watchful && b.placed && std::fabs(ez) >= F(FloorWatch::kHigh) && b.floor.Lost(ez, p.vz, abi::GetEntityVelocity(base, b.handle).z, now);
+    if (!b.placed || floor || error >= F(SnapMeters(speed))) {
         const bool first = !b.placed;
+        const Taken there = first || !watchful || b.carry.On() ? Taken::No : taken();
+        if (!b.wait.May(there != Taken::No, there == Taken::Mine, now)) {
+            // It goes as its owner goes, and hardly towards its place: that would be against whatever is there.
+            abi::SetEntityVelocity(base, b.handle, F(p.vx) + Limit(ex, 1.5f), F(p.vy) + Limit(ey, 1.5f), abi::GetEntityVelocity(base, b.handle).z);
+            b.watch.Reset();
+            return Moved::Waits;
+        }
         place();
-        return first ? Moved::Fine : Moved::Snapped;
+        return first ? Moved::Fine : floor ? Moved::Floor : Moved::Snapped;
     }
     if (speed <= 0.3f && error <= 0.35f) {
         // Parked: leave it alone so that it rests on its wheels.
@@ -230,6 +247,8 @@ inline Moved DriveCopy(uintptr_t base, Body& b, const Pose& p, double metersAway
         place();
         return Moved::Carried;
     }
+    // What holds it is a floor: it is put on its own in a moment, and another copy would not do better.
+    if (watchful && std::fabs(ez) >= F(FloorWatch::kHigh) && std::hypot(ex, ey) < 3.0f) { b.watch.Reset(); return Moved::Fine; }
     return b.watch.Ignores(at.x, at.y, at.z, vx, vy, vz, now) ? Moved::Ignores : Moved::Fine;
 }
 

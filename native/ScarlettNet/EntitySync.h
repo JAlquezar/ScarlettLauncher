@@ -424,7 +424,7 @@ public:
 
 private:
     /// The same bits as kPart... in LiveWire.h.
-    static constexpr uint32_t kDents = 1, kCrashes = 64, kGlass = 128;
+    static constexpr uint32_t kDents = 1, kCrashes = 64, kGlass = 128, kContact = 4096;
     bool Has(uint32_t part) const { return (liveParts_.load(std::memory_order_relaxed) & part) != 0; }
 
     using Key = std::pair<uint64_t, uint64_t>;
@@ -1267,9 +1267,15 @@ private:
         if (b.attachedTo != 0 || f.now < b.handsOffUntilMs) { b.watch.Reset(); return; }
         if (!inside && !p.Moving() && abi::GetVehiclePedIsEntering(f.base, f.ped) == b.handle) return;
         float error = 0.0f;
-        const bool wasCarried = b.carry.On();
+        const bool wasCarried = b.carry.On(), watchful = Has(kContact);
         const double metersAway = std::hypot(p.x - f.pos.x, p.y - f.pos.y);
-        const Moved result = DriveCopy(f.base, b, p, metersAway, f.now, error);
+        if (watchful && !inside && metersAway < 60.0 && (Touches(f, c, b, p) || Yields(f, c, b, p))) { b.watch.Reset(); return; }
+        const Moved result = DriveCopy(f.base, b, p, metersAway, f.now, error, watchful, [&] { return WhatIsAt(f, b, p); });
+        if (result == Moved::Waits) ++waits_;
+        if (result == Moved::Floor) {
+            ++floors_;
+            Trace("floor", c.netId, "");
+        }
         if (b.carry.On() != wasCarried) {
             carried_ += wasCarried ? 0u : 1u;
             Trace(wasCarried ? "carry-end" : "carry", c.netId, "");
@@ -1300,6 +1306,56 @@ private:
             b.handsOffUntilMs = f.now + 700ULL;
             rules_.Claim(c.netId, ClaimReason::Interaction);
         }
+    }
+
+    /// The crash between the car of this player and a copy. @returns whether nobody has to pull the copy now.
+    bool Touches(const Frame& f, const Registry::Copy& c, Body& b, const Pose& p) {
+        if (!f.vehicle.IsValid() || f.nativeSeat != -1 || b.attachedTo != 0) { b.bump = Bump{}; return false; }
+        const abi::Vec3 at = abi::GetEntityCoords(f.base, b.handle, true), v = abi::GetEntityVelocity(f.base, f.vehicle);
+        const Bump::Seen s{at.x - f.pos.x, at.y - f.pos.y, at.z - f.pos.z, v.x, v.y, p.vx, p.vy};
+        const Bump::Told t = b.bump.Step(s, c.playback.DelayMs(), f.now, [&] { return game::IsEntityTouchingEntity(f.base, f.vehicle, b.handle); });
+        if (t.hit || t.solved) {
+            // The other game writes the same crash, seen from the other car: the two lines tell whether both saw it alike.
+            char line[120];
+            const double push = std::hypot(t.pushX, t.pushY);
+            if (t.hit) std::snprintf(line, sizeof(line), "closing=%.1f mine=%.1f its=%.1f", t.closing, std::hypot(v.x, v.y), p.Speed());
+            else std::snprintf(line, sizeof(line), "closing=%.1f lost=%.1f push=%.1f", t.closing, t.lost, push);
+            Trace(t.hit ? "bump" : "bump-end", c.netId, line);
+            bumps_ += t.hit ? 1u : 0u;
+            // One push for everything that it hits at once.
+            if (push > 0.0 && abi::ElapsedMs(f.now, pushedMs_) >= 400ULL) {
+                pushedMs_ = f.now;
+                ++pushes_;
+                abi::SetEntityVelocity(f.base, f.vehicle, v.x + F(t.pushX), v.y + F(t.pushY), v.z);
+            }
+        }
+        return t.loose;
+    }
+
+    /// A copy stops for this player when its driver would: the traffic always does, and somebody else when that one is stopping or has
+    /// not been heard of for a moment. Whoever really runs over somebody still does.
+    bool Yields(const Frame& f, const Registry::Copy& c, Body& b, const Pose& p) {
+        const bool was = std::exchange(b.yields, false);
+        if (f.vehicle.IsValid() || !f.ped.IsValid() || p.Speed() < 0.5) return false;
+        const bool stops = c.origin == Origin::Ambient || (c.stateFlags & (scarlett::peers::kVehFlagBrake | scarlett::peers::kVehFlagHandbrake)) != 0 || abi::ElapsedMs(f.now, c.lastPoseMs) > 250ULL;
+        if (!stops) return false;
+        const abi::Vec3 at = abi::GetEntityCoords(f.base, b.handle, true);
+        // Its own game has it far ahead: there nobody is in front of it, and it cannot wait for ever.
+        if (std::hypot(p.x - at.x, p.y - at.y) > 20.0) return false;
+        const double room = RoomAhead(f.pos.x - at.x, f.pos.y - at.y, f.pos.z - at.z, p.vx, p.vy), speed = std::hypot(p.vx, p.vy);
+        if (room < 0.0 || SpeedToStop(room) >= speed) return false;
+        const double part = SpeedToStop(room) / speed;
+        abi::SetEntityVelocity(f.base, b.handle, F(p.vx * part), F(p.vy * part), abi::GetEntityVelocity(f.base, b.handle).z);
+        abi::SetVehicleBrakeLights(f.base, b.handle, true);
+        b.yields = true;
+        if (!was) { ++yields_; Trace("yield", c.netId, ""); }
+        return true;
+    }
+
+    static Taken WhatIsAt(const Frame& f, const Body& b, const Pose& p) {
+        const bool rides = f.vehicle.IsValid();
+        if (std::hypot(p.x - f.pos.x, p.y - f.pos.y) < (rides ? 3.5 : 2.2) && std::fabs(p.z - f.pos.z) < 2.5) return Taken::Mine;
+        return game::IsPositionOccupied(f.base, abi::Vec3{F(p.x), F(p.y), F(p.z) + 0.5f}, 2.0f, true, false, false, b.handle) ? Taken::Other : Taken::No;
     }
 
     void MovePed(const Frame& f, Registry::Copy& c, Body& b) {
@@ -1853,12 +1909,13 @@ private:
             else if (!mine && it->second.carry.On()) ++carried;
         }
         const auto mended = scarlett::carhealth::TheWrites().Count();  // written, and left alone for having been written too often
-        char t[460];
+        char t[560];
         std::snprintf(t, sizeof(t),
-            "mode=%d gen=%u mine=%dv/%dp copies=%dv/%dp waiting=%d created=%u failed=%u replaced=%u snaps=%u refused=%u hits=%u/%u cleared=%u late=%u carried=%d/%u cells=%zu company=%d alike=%u/%u hz=%d/%d/%d poses=%.0f/s apart=%d/%d mended=%u/%u",
+            "mode=%d gen=%u mine=%dv/%dp copies=%dv/%dp waiting=%d created=%u failed=%u replaced=%u snaps=%u refused=%u hits=%u/%u cleared=%u late=%u carried=%d/%u cells=%zu company=%d alike=%u/%u hz=%d/%d/%d poses=%.0f/s apart=%d/%d mended=%u/%u bumps=%u/%u yields=%u floors=%u waits=%u",
             static_cast<int>(rules_.CurrentMode()), rules_.Generation(), mineV, mineP, copyV, copyP, waiting, created_, failed_, replaced_, snaps_,
             refused_, hitsSent_, hitsTaken_, cleared_, late_, carried, carried_, rules_.OwnCells().size(), rules_.ShareAmbient() ? 1 : 0, alike_, alike_ + unlike_,
-            pace_.foot, pace_.cars, pace_.traffic, poses_ / seconds, trains_, animals_, mended.first, mended.second);
+            pace_.foot, pace_.cars, pace_.traffic, poses_ / seconds, trains_, animals_, mended.first, mended.second,
+            bumps_, pushes_, yields_, floors_, waits_);
         poses_ = 0;
         Log(t);
     }
@@ -1915,6 +1972,8 @@ private:
     ULONGLONG lastSeatsMs_ = 0, lastScanMs_ = 0, lastRetireMs_ = 0, lastSummaryMs_ = 0;
     int trains_ = 0, animals_ = 0;  // near in the last look, and left to this game
     uint32_t created_ = 0, failed_ = 0, replaced_ = 0, snaps_ = 0, refused_ = 0, hitsSent_ = 0, hitsTaken_ = 0, cleared_ = 0, late_ = 0, carried_ = 0, alike_ = 0, unlike_ = 0;
+    uint32_t bumps_ = 0, pushes_ = 0, yields_ = 0, floors_ = 0, waits_ = 0;  // waits: frames
+    ULONGLONG pushedMs_ = 0;
 };
 
 }  // namespace scarlett::ent

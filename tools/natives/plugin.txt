@@ -105,6 +105,9 @@ LowerRoof                 | 0x2B04D92D74EB602D | e b                   | 0
 RaiseRoof                 | 0x7B979FB614C5499E | e b                   | 0
 ExplodeVehicle            | 0x13A896288A231261 | e x b e               | 0
 IsThisModelATrain         | 0x3E120E8B03F73707 | m                     | b
+IsEntityTouchingEntity    | 0xB3C37BDC65DCFB59 | e e                   | b
+# A ball around a place. What it looks for: buildings, vehicles, people, objects and dummies; then who does not count.
+IsPositionOccupied        | 0xBC7CEFEA7DA35C12 | v f b#0 b b b b#0 e b#0 | b
 IsEntityOnFire            | 0x31DA83C1E4283C8E | e                     | b
 StartEntityFire           | 0x5BB297DD3B238BE7 | e f i i               | 0
 StopEntityFire            | 0x3BF3E1677C6F8AE2 | e b b                 | 0

@@ -2,6 +2,7 @@
 // Checks of EntityWire.h and EntityRules.h without the game. The hexadecimal vectors are the same as in
 // Snet2EntityProtocolTests.cs and UdpSessionSecurityTests.cs of ScarlettServer.
 #include "EntityRules.h"
+#include "EntityTouch.h"
 
 #include <cstdio>
 #include <random>
@@ -355,6 +356,59 @@ static void TestMotionRules() {
     Check(tries == 6 && now == 15500, "copy: gives up after six attempts, 15.5 s");
 }
 
+/// Two cars on the same line, each frame of 16 ms. "after": what the game left of the speed of this one.
+static void TestBump() {
+    struct End { int hits = 0, pushes = 0; double push = 0; uint64_t looseMs = 0; };
+    const auto crash = [](double mine, double its, double after, bool fromTouching, int frames = 90) {
+        End e;
+        Bump b;
+        double x = fromTouching ? 4 : 10, v = mine;
+        for (int i = 0; i < frames; ++i) {
+            const uint64_t now = 100000u + static_cast<uint64_t>(i) * 16u;
+            const bool touch = x <= 4.3;
+            if (touch && e.hits == 0 && !fromTouching) v = after;  // the game has already worked it out when it says that they touch
+            const Bump::Told t = b.Step(Bump::Seen{x, 0, 0, v, 0, its, 0}, 60, now, [&] { return touch; });
+            e.hits += t.hit ? 1 : 0;
+            if (t.pushX != 0) { ++e.pushes; e.push += -t.pushX; v += t.pushX; }
+            e.looseMs += t.loose ? 16u : 0u;
+            x -= (touch ? 0.0 : v - its) * 0.016;
+        }
+        return e;
+    };
+    const End felt = crash(20, 5, 13, false), wall = crash(20, 5, 20, false), soft = crash(6, 4, 6, false), stuck = crash(20, 5, 20, true), head = crash(15, -15, 15, false);
+    Check(felt.hits == 1 && felt.pushes == 0 && felt.looseMs >= 112 && felt.looseMs <= 272, "bump: a crash that the game worked out is left to the game, and nobody pulls the copy for a moment");
+    Check(wall.hits == 1 && wall.pushes == 1 && wall.push > 4.0 && wall.push <= Bump::kMostPush, "bump: one that took nothing from this car is felt, once and with a limit");
+    Check(head.push <= Bump::kMostPush, "bump: also head on");
+    Check(soft.hits == 0 && stuck.hits == 0, "bump: a touch while parking is not a crash, nor is a copy that appeared against this car");
+    Bump far;
+    bool asked = false;
+    for (int i = 0; i < 20; ++i) far.Step(Bump::Seen{14, 0, 0, 30, 0, 0, 0}, 60, 1000u + static_cast<uint64_t>(i) * 16u, [&] { asked = true; return true; });
+    Bump above;
+    for (int i = 0; i < 20; ++i) above.Step(Bump::Seen{1, 0, 5, 30, 0, 0, 0}, 60, 1000u + static_cast<uint64_t>(i) * 16u, [&] { asked = true; return true; });
+    Check(!asked, "bump: what is far or on a bridge is not even asked about");
+
+    Check(RoomAhead(0, 10, 0, 0, 8) > 7.0 && RoomAhead(0, 10, 0, 0, 8) < 7.4 && RoomAhead(0, -3, 0, 0, 8) < 0 && RoomAhead(3, 10, 0, 0, 8) < 0 && RoomAhead(0, 10, 4, 0, 8) < 0 && RoomAhead(0, 1, 0, 0, 8) == 0,
+        "yield: only for whoever is in front, at the same height");
+    // At each moment it goes as fast as it can still stop.
+    double gap = 30, speed = 14;
+    for (int i = 0; i < 400; ++i) { speed = (std::min)(14.0, SpeedToStop(gap)); gap -= speed * 0.016; }
+    Check(gap > 0.3 && speed < 0.3, "yield: it stops before, and not at once");
+
+    FloorWatch floor;
+    int lost = 0, jump = 0, ramp = 0;
+    for (int i = 0; i < 100; ++i) lost += floor.Lost(4, 0, 0, 5000u + static_cast<uint64_t>(i) * 16u) ? 1 : 0;
+    FloorWatch flies, climbs;
+    for (int i = 0; i < 200; ++i) { jump += flies.Lost(3, 4, 0, 5000u + static_cast<uint64_t>(i) * 16u) ? 1 : 0; ramp += climbs.Lost(1.2, 0, 0, 5000u + static_cast<uint64_t>(i) * 16u) ? 1 : 0; }
+    Check(lost == 1 && jump == 0 && ramp == 0, "floor: a copy on another floor is noticed, and not one that jumps or comes behind on a slope");
+
+    PlaceWait place;
+    Check(place.May(false, false, 100) && !place.May(true, false, 116) && !place.May(true, false, 1000) && place.May(true, false, 1700), "place: it waits for a free one, and not for ever");
+    PlaceWait mine;
+    bool ever = false;
+    for (uint64_t t = 100; t < 20000; t += 16) ever = ever || mine.May(true, true, t);
+    Check(!ever && mine.May(false, false, 20016), "place: on top of this player it waits for as long as it takes");
+}
+
 static void TestLocalUse() {
     LocalSeen s;
     s.meters = 60;
@@ -474,6 +528,7 @@ int main() {
     TestPlayback(0.05, 80, 40, 0.10, "playback: 5% loss");
     TestPlayback(0.15, 120, 80, 0.40, "playback: 15% loss and 80 ms of jitter");
     TestMotionRules();
+    TestBump();
     TestLocalUse();
     TestNews();
     TestRevive();
