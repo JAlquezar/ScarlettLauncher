@@ -1980,9 +1980,63 @@ static void Bazaar() {
     for (int i = 0; i < 240; ++i) c.Step();
     Check(!c.pages.hold.Any() && asked("prices"), "garage: a page that nobody sees gives the keyboard back, and the list goes to the chat");
 
+    {
+        // The car that is outside is on the map, and the way to it when it is asked for.
+        const auto before = c.link.play;
+        int64_t made = 0;
+        std::vector<std::string> map;
+        c.link.play = [&](const std::string& name, const Cells& in, uint64_t* ret) {
+            if (name == "AddBlipForCoord") { ret[0] = uint64_t(++made); map.push_back("add"); return true; }
+            for (const char* seen : {"RemoveBlip", "SetBlipCoords", "SetNewWaypointAtCoord", "SetWaypointOff"}) if (name == seen) { map.push_back(name); return true; }
+            return before && before(name, in, ret);
+        };
+        const auto where = [&](bool there, double x) {
+            map.clear();
+            mp::Writer w;
+            if (there) w.Array(4).Text("Emperor Sultan").Number(x).Number(20).Number(30); else w.Array(0);
+            c.Event("scarlett-garage:where", w.Take());
+            c.Step(3);
+        };
+        const auto did = [&](const char* what) { return std::count(map.begin(), map.end(), what); };
+        where(true, 10);
+        Check(did("add") == 1 && did("SetNewWaypointAtCoord") == 0, "garage: the car that is outside is on the map");
+        where(true, 60);
+        Check(did("add") == 0 && did("SetBlipCoords") == 1, "garage: and its mark goes with it");
+        map.clear();
+        c.Event("scarlett-garage:way", mp::Writer().Array(0).Take());
+        c.Step(3);
+        Check(did("SetNewWaypointAtCoord") == 1 && did("add") == 0, "garage: the way to it, with the same mark");
+        where(false, 0);
+        Check(did("RemoveBlip") == 1 && did("SetWaypointOff") == 1, "garage: stored, or with the player in it, there is none");
+        map.clear();
+        c.Event("scarlett-garage:way", mp::Writer().Array(0).Take());
+        c.Step(3);
+        Check(map.empty(), "garage: and no way to what is not there");
+        c.link.play = before;
+    }
+
     // The phone comes later, and the icon with it.
     c.pages.log.clear();
     Check(run("scarlett-phone", phone) && !c.pages.hold.Any(), "bazaar: the phone starts");
+    {
+        // M is the map of the game, and it pauses it. The config.lua of until 1.11 says it, and the owner keeps that file.
+        const auto keyOf = [&](bool ready, const std::string& said) {
+            c.link.phoneNow.ready = ready;
+            std::vector<std::string> code = phone;
+            code.insert(code.begin() + 1, said);
+            if (!run("scarlett-phone", code)) return std::string("it does not start");
+            type("keys");
+            for (const std::string& line : c.link.log) if (const size_t at = line.find(": Open the phone"); at != std::string::npos) { const size_t from = line.rfind(' ', at - 1) + 1; return line.substr(from, at - from); }
+            return std::string("no key at all");
+        };
+        const std::string old = "Config.key = 'M'";
+        Check(keyOf(true, "") == "-" && keyOf(true, old) == "-", "phone: no key of its own with the one of the game, and not M: " + keyOf(true, old));
+        Check(keyOf(false, "") == "F6" && keyOf(false, old) == "F6", "phone: F6 when that one cannot have the icons: " + keyOf(false, old));
+        Check(keyOf(true, old + " Config.game.both = true") == "F6" && keyOf(true, "Config.key = 'K'") == "K", "phone: also with the two, and the owner chooses another");
+        c.link.phoneNow.ready = false;
+        Check(run("scarlett-phone", phone), "bazaar: the phone starts again");
+        c.pages.log.clear();
+    }
     type("phone");
     Check(c.pages.hold.resource == "scarlett-phone" && c.pages.hold.keyboard && c.pages.Saw("\"id\":\"garage\"") && !c.pages.Saw("shortcut-"), "phone: opens with the icon of the garage, and without those of what is not here");
     press("scarlett-phone", "touch", R"({"id":"nothing"})");
