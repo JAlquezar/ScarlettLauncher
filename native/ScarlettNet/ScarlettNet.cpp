@@ -40,6 +40,7 @@
 #include "SessionRules.h"
 #include "Snet2Protocol.h"
 #include "SyncTraceLog.h"
+#include "TaskOrder.h"
 #include "ViewportProjection.h"
 #include "VoiceEngine.h"
 #include "WardrobeCatalog.h"
@@ -1657,8 +1658,9 @@ void WriteFalls(const std::wstring& modDir, bool on) {
 DWORD WINAPI CrashThread(LPVOID) {
     namespace crash = scarlett::crash;
     crash::Watch watch;
-    ULONGLONG keptMs = 0;
+    ULONGLONG keptMs = 0, tasksMs = GetTickCount64();
     bool told = false;
+    uint32_t tasks = 0;
     while (g_running.load()) {
         const ULONGLONG now = GetTickCount64();
         const uintptr_t base = scarlett::calls::Base();
@@ -1669,6 +1671,14 @@ DWORD WINAPI CrashThread(LPVOID) {
             if (base != 0 && !watch.Sees()) {
                 watch.Use(crash::BeatOf(base));
                 if (!std::exchange(told, true)) LogLine(g_crashDir, watch.Sees() ? "[crash] watching the main loop of the game" : "[crash] another build: a game that stops is not noticed");
+            }
+        }
+        if (now >= tasksMs + 300000) {
+            tasksMs = now;
+            if (const uint32_t n = scarlett::calls::TasksInOrder(); n != std::exchange(tasks, n)) {
+                char line[120];
+                std::snprintf(line, sizeof(line), "[tasks] %u in order so far, the longest wait %.2f ms", n, scarlett::calls::LongestWaitMs());
+                LogLine(g_crashDir, line);
             }
         }
         if (base != 0) {
@@ -4197,6 +4207,14 @@ DWORD WINAPI UdpSyncThread(LPVOID) {
                     SaveBug(modDir, cfg, TrimCopy(msg.substr(4)));
                     continue;
                 }
+                if (msg == "/taskorder on" || msg == "/taskorder off") {
+                    const bool on = msg == "/taskorder on";
+                    scarlett::calls::OrderTasks(on);
+                    LogLine(modDir, std::string("[tasks] ") + (on ? "on, " : "off, ") + std::to_string(scarlett::calls::TasksInOrder()) + " in order so far");
+                    g_nametagOverlay.ShowToast(on ? scarlett::i18n::Tr("The characters get their tasks in the order of the game", "Los personajes reciben sus tareas en el orden del juego")
+                                                  : scarlett::i18n::Tr("The characters get their tasks without an order", "Los personajes reciben sus tareas sin orden"), 4000);
+                    continue;
+                }
                 if (msg == "/limits" || msg == "/limits on" || msg == "/limits off") {
                     scarlett::room::Room& room = scarlett::room::TheRoom();
                     if (msg != "/limits") room.Turn(msg == "/limits on");
@@ -4554,6 +4572,8 @@ DWORD WINAPI WorkerThread(LPVOID) {
                     g_nametagOverlay.Start();
                     LogLine(modDir, std::string(g_backend.BackendName()) + " hooked RAGE script_tick (W^X=" +
                                     (g_backend.IsTickHookWxProtected() ? "OK" : "OFF") + ")");
+                    LogLine(modDir, scarlett::tasks::Install(base) ? "[tasks] given in the order of the game: " + std::to_string(scarlett::tasks::List().size()) + " functions"
+                                                                   : std::string("[tasks] another build: given without an order"));
                 }
             }
         }

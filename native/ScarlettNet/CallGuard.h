@@ -58,6 +58,12 @@ struct Room {
     std::atomic<uint64_t> slowestTicks{0}, slowTicks{4000000};
     std::atomic<uintptr_t> last[kRemembered]{};
     std::atomic<uint32_t> lastAt{0};
+    std::atomic<void*> registry{nullptr};
+    std::atomic<const uint32_t*> tasks{nullptr};
+    std::atomic<size_t> taskCount{0};
+    std::atomic<bool> ordered{true};
+    std::atomic<uint32_t> inOrder{0};
+    std::atomic<uint64_t> longestWait{0};
     std::mutex mu;
     std::vector<Fault> untold;
     std::vector<std::pair<uintptr_t, uint32_t>> times;
@@ -70,10 +76,9 @@ inline thread_local int32_t t_depth = 0;
 /// How many times this thread has the lock. It has to be asked with the lock in hand: the count of another thread says nothing.
 inline int32_t Depth(void* gate) { return *reinterpret_cast<const volatile int32_t*>(static_cast<const uint8_t*>(gate) + 0x10); }
 
-inline int32_t GiveBack(int32_t before) noexcept {
+inline int32_t GiveBackOf(void* gate, int32_t before) noexcept {
     Room& r = TheRoom();
     const LockFn enter = r.enter.load(std::memory_order_acquire), leave = r.leave.load(std::memory_order_acquire);
-    void* gate = r.gate.load(std::memory_order_acquire);
     if (enter == nullptr || leave == nullptr || gate == nullptr) return -1;
     __try {
         enter(gate);
@@ -81,6 +86,36 @@ inline int32_t GiveBack(int32_t before) noexcept {
         for (int32_t i = 0; i <= extra; ++i) leave(gate);
         return extra;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return -1; }
+}
+inline int32_t GiveBack(int32_t before) noexcept { return GiveBackOf(TheRoom().gate.load(std::memory_order_acquire), before); }
+
+/// The game has a list of the tasks that were given. Its own thread takes the lock of that list and then the one of a character; a
+/// function that gives or takes away a task takes the one of the character and then the one of the list. If both happen at once,
+/// each waits for the other for ever, and the game closes itself after 30 s. So before one of those functions, this takes the lock
+/// of all the functions and then the one of the list: then the function already has it, and there is nothing to wait for inside.
+/// @return how many times this thread had the lock of the list before, or -1 if this function needs none of this
+inline int32_t InOrder(uintptr_t rva) noexcept {
+    Room& r = TheRoom();
+    void* registry = r.registry.load(std::memory_order_acquire);
+    if (registry == nullptr || !r.ordered.load(std::memory_order_relaxed)) return -1;
+    const uint32_t* tasks = r.tasks.load(std::memory_order_acquire);
+    if (!std::binary_search(tasks, tasks + r.taskCount.load(std::memory_order_acquire), static_cast<uint32_t>(rva))) return -1;
+    const LockFn enter = r.enter.load(std::memory_order_acquire);
+    void* gate = r.gate.load(std::memory_order_acquire);
+    if (enter == nullptr || gate == nullptr) return -1;
+    enter(gate);
+    const uint64_t from = __rdtsc();
+    enter(registry);
+    const uint64_t waited = __rdtsc() - from;
+    if (waited > r.longestWait.load(std::memory_order_relaxed)) r.longestWait.store(waited, std::memory_order_relaxed);
+    r.inOrder.fetch_add(1, std::memory_order_relaxed);
+    return Depth(registry) - 1;
+}
+inline void OutOfOrder() noexcept {
+    Room& r = TheRoom();
+    const LockFn leave = r.leave.load(std::memory_order_acquire);
+    leave(r.registry.load(std::memory_order_acquire));
+    leave(r.gate.load(std::memory_order_acquire));
 }
 
 inline int Filter(const EXCEPTION_POINTERS* e, uint32_t* code, uintptr_t* at) noexcept {
@@ -133,6 +168,15 @@ inline void UseLock(uintptr_t base, detail::LockFn enter, detail::LockFn leave, 
     r.gate.store(gate);
     r.enter.store(enter);
 }
+/// @param tasks the functions that give and take away tasks, in order; the list has to last
+inline void UseTaskOrder(void* registry, const uint32_t* tasks, size_t count) {
+    detail::Room& r = detail::TheRoom();
+    r.tasks.store(tasks);
+    r.taskCount.store(count);
+    r.registry.store(registry);
+}
+inline void OrderTasks(bool on) { detail::TheRoom().ordered.store(on); }
+inline uint32_t TasksInOrder() { return detail::TheRoom().inOrder.load(std::memory_order_relaxed); }
 inline uintptr_t Base() { return detail::TheRoom().base.load(std::memory_order_relaxed); }
 
 /// Before this plugin starts its turn: what the game itself holds in this thread is not to be given back.
@@ -169,15 +213,18 @@ __declspec(noinline) inline bool Run(uintptr_t rva, void(__fastcall* fn)(void*),
     }
     uint32_t code = 0;
     uintptr_t at = 0;
+    const int32_t registry = detail::InOrder(rva);
     const uint64_t from = __rdtsc();
     __try {
         fn(ctx);
     } __except (detail::Filter(GetExceptionInformation(), &code, &at)) {
+        if (registry >= 0) detail::GiveBackOf(detail::TheRoom().registry.load(), registry);
         detail::Failed(now, code, at, order);
         now = before;
         return false;
     }
     const uint64_t spent = __rdtsc() - from;
+    if (registry >= 0) detail::OutOfOrder();
     if (spent > detail::TheRoom().slowTicks.load(std::memory_order_relaxed)) detail::Slow(rva, spent);
     now = before;
     return true;
@@ -213,6 +260,12 @@ inline SlowCall TakeSlowest() {
     const uint64_t most = r.slowestTicks.exchange(0);
     const uintptr_t rva = r.slowest.exchange(0);
     return most == 0 ? SlowCall{} : SlowCall{rva, static_cast<double>(most) / perMs};
+}
+
+/// The longest that a task waited for its turn. Zero until the speed of the clock is known.
+inline double LongestWaitMs() {
+    const detail::Room& r = detail::TheRoom();
+    return static_cast<double>(r.longestWait.load(std::memory_order_relaxed)) * kSlowMs / static_cast<double>(r.slowTicks.load(std::memory_order_relaxed));
 }
 
 /// @param name what the function is called, or empty.
