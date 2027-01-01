@@ -66,6 +66,8 @@ public:
     }
     void Detach() { std::lock_guard<std::mutex> lock(mu_); Unhook(); }
     bool Attached() const { return hook_ != nullptr; }
+    /// The cursor of the page is still shown: only the thread of the window can take it away, and for that it has to be listened to.
+    bool Owes() const { return pageCursor_.load(); }
     HWND Game() const { return game_.load(); }
 
     /// Any thread. What the pages hold from now on.
@@ -357,7 +359,8 @@ private:
     std::atomic<uint8_t> as_[256]{};  // the keys that are down for the page as another one, in the phone
     float restX_ = 0, restY_ = 0, restWheel_ = 0;
     bool padDown_ = false;
-    bool watched_ = false, front_ = false, pageCursor_ = false;
+    bool watched_ = false, front_ = false;
+    std::atomic<bool> pageCursor_{false};
     int added_ = 0;
 };
 

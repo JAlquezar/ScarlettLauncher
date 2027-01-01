@@ -392,7 +392,7 @@ public:
         if (plates_.size() > 256) plates_.clear();
     }
     void LockCar(abi::NativeHandle h, bool shut) override {
-        if (!entities_.HasPart(live::kPartPapers) || !Exists(h)) return;
+        if ((shut && !entities_.HasPart(live::kPartPapers)) || !Exists(h)) return;
         game::LockDoors(base_, h, shut ? game::kDoorsShut : game::kDoorsOpen);
         // Whoever broke in does not have the key either.
         game::AskForKey(base_, h, shut && abi::GetPedInVehicleSeat(base_, h, -1) == ped_);

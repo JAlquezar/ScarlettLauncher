@@ -290,7 +290,7 @@ private:
                 Log("ScarlettNui.exe is missing: the resources run without their pages");
             }
             HWND game = input_.Game();
-            if (now >= nextLook) { game = FindGameWindow(); nextLook = now + 500; if (any) input_.Attach(game); }
+            if (now >= nextLook) { game = FindGameWindow(); nextLook = now + 500; if (any || input_.Owes()) input_.Attach(game); }
             const InUnitsOf units(game);
             RECT r{};
             const bool seen = game && IsWindowVisible(game) && !IsIconic(game) && GetClientRect(game, &r) && r.right > 0 && r.bottom > 0;

@@ -3705,6 +3705,17 @@ static void Cars() {
     c.Bag("entity:77", "scarlett:lock", mp::Writer().Nil().Take());
     for (int i = 0; i < 40; ++i) c.Step();
     Check(c.link.lock == 0, "cars: open again when the lock goes away");
+    lock(true, {});
+    c.link.parts = false;
+    for (int i = 0; i < 40; ++i) c.Step();
+    Check(c.link.lock == 0, "cars: and with that part off, what was shut is open");
+    c.link.parts = true;
+    for (int i = 0; i < 40; ++i) c.Step();
+    Check(c.link.lock == 1, "cars: and shut again with it on");
+    c.Bag("entity:77", "scarlett:plate", mp::Writer().Int(42).Take());
+    c.link.plate.clear();
+    for (int i = 0; i < 40; ++i) c.Step();
+    Check(c.link.plate.empty() && c.link.lock == 1, "cars: a plate that makes no sense is not written, and the rest goes on");
     c.link.lock = -1;
     c.Bag("entity:77", "scarlett:lock", mp::Writer().Text("closed").Take());
     for (int i = 0; i < 40; ++i) c.Step();
@@ -4563,8 +4574,10 @@ static void CarriedBodies() {
     c.Step(300);
     Check(std::count(c.link.did.begin(), c.link.did.end(), "disarm 2 85") >= 1 && std::count(c.link.did.begin(), c.link.did.end(), "disarm 2 102") == 0, "bodies: and loses what its player does not have, but not what is in its hand");
     c.link.armed.clear();
+    c.link.did.clear();
     c.link.parts = false;
     c.Step(300);
+    Check(std::count(c.link.did.begin(), c.link.did.end(), "disarm 2 68") == 1 && c.link.did.size() == 1, "bodies: with that part off, the copies lose what they were given to be seen with");
     Check(c.link.armed.empty() && shared("scarlett:weapons") == mp::Bytes{mp::kNil}, "bodies: with that part off, nothing is told or given");
 }
 
@@ -5303,6 +5316,25 @@ static void FiveM() {
         Check(frozen, "landing: one more");
         c.world.StopAll();
         Check(!frozen, "landing: nobody stays still when the session ends");
+    }
+    // A resource that keeps the player still, or has its own camera, and stops without giving them back.
+    {
+        Client c(L"holds");
+        c.Join();
+        bool frozen = false, films = false;
+        c.link.play = [&](const std::string& n, const Cells& in, uint64_t*) {
+            if (n == "FreezeEntityPosition") frozen = in.at[2] != 0;
+            else if (n == "RenderScriptCams") films = in.at[0] != 0;
+            return true;
+        };
+        const char* const source = "FreezeEntityPosition(PlayerPedId(), true) RenderScriptCams(true, false, 1, true, true)";
+        Check(c.Run("holds", source) && frozen && films, "holds: a resource keeps the player still, with its own camera");
+        c.Stop("holds");
+        c.Step(2);
+        Check(!frozen && !films, "holds: it stops, and the player has both back");
+        Check(c.Run("again", source) && frozen && films, "holds: another one");
+        c.world.StopAll();
+        Check(!frozen && !films, "holds: and so does the end of the session");
     }
     // Texts, help, notices and marks.
     {

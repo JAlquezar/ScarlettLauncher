@@ -76,6 +76,7 @@ class Reader {
 public:
     Reader(const uint8_t* data, size_t size) : d_(data), n_(size) {}
     explicit Reader(const Bytes& b) : Reader(b.data(), b.size()) {}
+    explicit Reader(const Bytes&&) = delete;  // it only looks at them: they have to be somewhere else for as long as it does
 
     bool End() const { return at_ >= n_; }
     bool NextIsNil() const { return End() || d_[at_] == kNil; }

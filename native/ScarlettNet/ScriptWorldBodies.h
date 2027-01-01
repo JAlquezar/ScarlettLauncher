@@ -139,13 +139,13 @@ inline void World::StepArms() {
         if (now != (armsTold_.empty() ? Bytes{mp::kNil} : armsTold_)) { armsTold_ = now; BagWrite(server_side_, mine, "scarlett:weapons", now, true); }
     }
     for (auto it = arms_.begin(); it != arms_.end();) if (players_.count(it->first) == 0) it = arms_.erase(it); else ++it;
-    if (!on) return;
+    if (!on) { TakeArms(); return; }
     for (const auto& [number, p] : players_) {
         if (number == self_) continue;
         const abi::NativeHandle body = game_.PedOf(p.id);
         std::set<uint32_t> want;
         try {
-            mp::Reader a(BagGet(kPlayerBag + std::to_string(number), "scarlett:weapons"));
+            const Bytes bag = BagGet(kPlayerBag + std::to_string(number), "scarlett:weapons"); mp::Reader a(bag);
             if (!body.IsValid() || !game_.Exists(body) || a.NextIsNil()) continue;
             for (size_t n = (std::min)(a.Array(), detail::kArmsMost); n > 0; --n) want.insert(uint32_t(a.Int()));
         } catch (const mp::Error&) { continue; }
@@ -160,9 +160,20 @@ inline void World::StepArms() {
             if (one == hand || std::find(has.begin(), has.end(), one) != has.end() || s.tries[one] >= detail::kArmsTries) continue;
             ++s.tries[one];
             game_.Arm(body, one, 1, false);
+            s.given.insert(one);
             break;
         }
     }
+}
+
+/// The ones that were given to the copies only so that they are seen on them.
+inline void World::TakeArms() {
+    for (auto& [number, s] : arms_) {
+        if (!game_.Exists(s.body)) continue;
+        const uint32_t hand = game_.WeaponInHand(s.body);
+        for (const uint32_t one : s.given) if (one != hand) game_.Disarm(s.body, one);
+    }
+    arms_.clear();
 }
 
 inline void World::ClearBodies() {

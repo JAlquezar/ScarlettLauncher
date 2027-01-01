@@ -185,13 +185,14 @@ public:
         }
     }
 
+    /// The one of the phone, or the one of an object.
+    static bool AnyOn() { for (const GameScreen& s : All()) if (s.on_.load(std::memory_order_acquire)) return true; return false; }
     /// Just before the game shows a frame, with its queue.
     void Frame(ID3D12Device* device, ID3D12CommandQueue* queue, Execute execute) { for (GameScreen& s : All()) s.OneFrame(device, queue, execute); }
 
 private:
     friend std::array<GameScreen, 1 + kBoards>;
     static std::array<GameScreen, 1 + kBoards>& All() { static std::array<GameScreen, 1 + kBoards>& all = *new std::array<GameScreen, 1 + kBoards>(); return all; }
-    static bool AnyOn() { for (const GameScreen& s : All()) if (s.on_.load(std::memory_order_acquire)) return true; return false; }
     static void WhyAll(const char* text) { for (GameScreen& s : All()) if (s.On()) s.Why(text); }
 
     void OneFrame(ID3D12Device* device, ID3D12CommandQueue* queue, Execute execute) {

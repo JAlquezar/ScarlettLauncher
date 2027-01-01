@@ -195,6 +195,7 @@ std::atomic<ULONGLONG> g_lastMatchingProgMs{0};
 std::atomic<ULONGLONG> g_lastWantedSyncMs{0};
 std::atomic<bool> g_neverWanted{false};
 std::atomic<bool> g_godMode{false};
+bool g_godGiven = false, g_clockStopped = false;  // only the thread of the game: what the session did to it, to undo it
 std::atomic<ULONGLONG> g_clearWantedGraceUntilMs{0};
 std::atomic<bool> g_wasWantedSuppressed{false};
 std::atomic<bool> g_controlsLocked{false};
@@ -1436,6 +1437,7 @@ void ExecuteAdminCommandsOnTick(
                 g_godMode.store(cmd.flagVal);
                 g_lastGodPed = ped;
                 scarlett::abi::SetEntityInvincible(base, ped, cmd.flagVal);
+                g_godGiven = cmd.flagVal;
                 tickLogs.push_back(cmd.flagVal ? "God Mode ON" : "God Mode OFF");
                 g_nametagOverlay.ShowToast(cmd.flagVal
                     ? scarlett::i18n::Tr("God Mode ON", "Modo Dios ON")
@@ -1635,11 +1637,22 @@ void StepFullSync(uintptr_t base, ULONGLONG now) {
     g_pendingTickLogs.insert(g_pendingTickLogs.end(), logs.begin(), logs.end());
 }
 
+/// What a session puts in the game itself, and the game keeps until somebody says otherwise.
+void GiveBackTheGame(uintptr_t base, scarlett::abi::NativeHandle ped) {
+    scarlett::abi::SetMaxWantedLevel(base, scarlett::police::kMostStars);
+    scarlett::abi::SetCreateRandomCops(base, true);
+    if (std::exchange(g_clockStopped, false)) scarlett::abi::PauseClock(base, false);
+    if (!ped.IsValid()) return;
+    scarlett::abi::SetPoliceIgnorePlayer(base, ped, false);
+    if (std::exchange(g_godGiven, false)) scarlett::abi::SetEntityInvincible(base, ped, false);
+}
+
 /// Nothing of the others stays in the world. The vehicle where this player sits is not taken away.
 void CleanUpSession(uintptr_t base) {
     const scarlett::abi::NativeHandle ped = scarlett::abi::GetLocalPlayerPed(base);
     const scarlett::abi::NativeHandle inside = ped.IsValid() && scarlett::abi::IsPedInAnyVehicle(base, ped)
         ? scarlett::abi::GetVehiclePedIsIn(base, ped) : scarlett::abi::NativeHandle{};
+    GiveBackTheGame(base, ped);
     g_remotePeers.CleanupAll(base, inside, ped);
     g_ambientSync.CleanupAll(base);
     g_live.CleanupAll(base);
@@ -1767,7 +1780,6 @@ void CountForFalls(uintptr_t base, ULONGLONG now) {
     static ULONGLONG s_atMs = 0;
     if (now < s_atMs + 2000) return;
     s_atMs = now;
-    scarlett::Tried::Step(now);
     const scarlett::abi::NativeHandle ped = scarlett::abi::GetLocalPlayerPed(base);
     if (!ped.IsValid()) return;
     const auto c = g_entitySync.CrowdAround(base, scarlett::abi::GetEntityCoords(base, ped, true));
@@ -1875,18 +1887,41 @@ void StepStory(uintptr_t base, void* scrVmContext) {
     if (!scarlett::shops::ThePrices().Idle()) scarlett::shops::ThePrices().Step(scarlett::shops::Prices::Table(base), now);
 }
 
+/// The session ended with the one who makes a character in the studio: it goes back to where it was. Nothing else lets it go.
+void LeaveStudio(uintptr_t base) {
+    static ULONGLONG s_lastMs = 0;
+    const ULONGLONG now = GetTickCount64();
+    if (now < s_lastMs + 14 || !g_gameplayReady.load() || scarlett::abi::IsLoadingScreenActive(base)) return;
+    s_lastMs = now;
+    g_remotePeers.SetStudioIsolation(false);
+    g_charStudio.RequestExitToWorld(false);
+    std::vector<std::string> lines;
+    g_charStudio.Tick(base, scarlett::abi::GetLocalPlayerPed(base), false, now, lines);
+    if (!g_charStudio.IsActive()) g_charStudio.ConsumeWorldRestoreFlag();
+    const TickLock lock(g_stateMutex);
+    g_pendingTickLogs.insert(g_pendingTickLogs.end(), lines.begin(), lines.end());
+}
+
 void OnGameTick(uintptr_t base, void* scrVmContext) {
     static bool s_leftClean = false;
     if (!g_running.load()) return;
     scarlett::crash::Now().gameThread.store(GetCurrentThreadId(), std::memory_order_relaxed);
+    if (static ULONGLONG s_triedMs = 0; GetTickCount64() >= s_triedMs + 2000) { s_triedMs = GetTickCount64(); scarlett::Tried::Step(s_triedMs); }
     StepStory(base, scrVmContext);
     if (!g_sessionActive.load()) {
         // The player left: the scripts stop now, and undo what they did, not when the next session begins.
         if (g_scripts.Active() && g_scriptGame.NewFrame(base, GetTickCount64())) g_scripts.Step(GetTickCount64());
         // Its phone may be out, with icons of a server that is not there any more.
         static ULONGLONG s_phoneMs = 0;
-        if (const ULONGLONG at = GetTickCount64(); at >= s_phoneMs + 50) { s_phoneMs = at; StepGamePhone(); }
+        if (const ULONGLONG at = GetTickCount64(); at >= s_phoneMs + 50) {
+            s_phoneMs = at;
+            StepGamePhone();
+            // What was being made when the session ended would stay in the world.
+            g_entitySync.StepAlone(base);
+            g_scriptGame.StepSpawns(base, -1, at);
+        }
         if (g_live.On()) g_live.CleanupAll(base);
+        if (g_charStudio.IsActive()) LeaveStudio(base);
         // With the chat or the shop open when the session ended, the player stayed without controls.
         if (g_controlsLocked.exchange(false)) scarlett::abi::SetPlayerControl(base, true, 0);
         if (!s_leftClean && g_cleanupPeersRequested.load() && g_gameplayReady.load() &&
@@ -2258,6 +2293,7 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
 
     if (g_godMode.load() && ped != g_lastGodPed) {
         scarlett::abi::SetEntityInvincible(base, ped, true);
+        g_godGiven = true;
         g_lastGodPed = ped;
     }
 
@@ -2283,13 +2319,11 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
     if (env.dirty) {
         if (!g_scriptGame.ClockHeld()) scarlett::abi::SetClockTime(base, env.hour, env.minute, 0);
         g_currentWorldHour.store(env.hour);
-        static bool s_clockStopped = false;
         if (env.timeScale == 0) {
             scarlett::abi::PauseClock(base, true);
-            s_clockStopped = true;
-        } else if (s_clockStopped) {
+            g_clockStopped = true;
+        } else if (std::exchange(g_clockStopped, false)) {
             scarlett::abi::PauseClock(base, false);
-            s_clockStopped = false;
         }
         g_sky.Take(env);
         g_nametagOverlay.SetModeStatus(env.gameMode, env.friendlyFire);
@@ -4253,6 +4287,17 @@ void LeaveServer(SOCKET udpSock) {
                            "Has salido del servidor y sigues en tu partida. Para volver o ir a otro: ") + (key == "NONE" ? std::string("/menu") : key), 7000);
 }
 
+/// The game closes in order: what was being tried did not make it fall.
+void NothingFell() {
+    g_pages.OnExit();
+    scarlett::phone::PhoneGlass::OnExit();
+    scarlett::picture::PictureStore::The().OnExit();
+    scarlett::ownmodel::ModelStore::The().OnExit();
+    scarlett::game::ObjectScreens::The().OnExit();
+    g_live.OnExit();
+    scarlett::Tried::OnExit();
+}
+
 void TakeMenuPick(SOCKET udpSock) {
     using scarlett::menu::Pick;
     const Pick pick = scarlett::menu::PauseMenu::TakePick();
@@ -4260,6 +4305,7 @@ void TakeMenuPick(SOCKET udpSock) {
     LogLine(ResolveModsDirectory(), pick == Pick::Quit ? "pause menu: close the game" : "pause menu: leave the server");
     if (pick == Pick::Leave) return LeaveServer(udpSock);
     SayGoodbye(udpSock);
+    NothingFell();
     TerminateProcess(GetCurrentProcess(), 0);  // the build of a console has no row to close itself, and no function for it
 }
 
@@ -4726,6 +4772,7 @@ DWORD WINAPI WorkerThread(LPVOID) {
     std::wstring modDir = ResolveModsDirectory();
     { std::lock_guard<std::mutex> lock(g_logMutex); g_logFile.Close(); }
     scarlett::trace::ArchiveSessionLog(modDir, L"scarlett_net", L".log", scarlett::trace::SyncTraceLogger::kSessionsKept);
+    if (scarlett::ForgetIfClosed(modDir)) LogLine(modDir, "the launcher closed the game the last time: that does not count as a fall");
     scarlett::trace::GlobalSyncTrace().Configure(modDir);
     scarlett::trace::WorldLog::Global().Configure(modDir);
     if (GetFileAttributesW((modDir + L"\\scarlett_crashlog_off.txt").c_str()) == INVALID_FILE_ATTRIBUTES) {
@@ -5452,6 +5499,7 @@ DWORD WINAPI WorkerThread(LPVOID) {
             g_godMode.store(false);
             g_neverWanted.store(false);  // what one server gave does not go to the next one
             g_studioActiveAtomic.store(false);
+            g_pendingOpenStudio.store(false);
             g_nametagOverlay.CloseCharacterStudioOverlay();
             g_voiceEngine.Configure(false, true, "V", "B", 100, 35.0, "");
             g_voiceEngine.SetServerMuted(false);
@@ -5525,13 +5573,7 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD reason, LPVOID) {
     } else if (reason == DLL_PROCESS_DETACH) {
         g_running.store(false);
         scarlett::crash::Close();
-        g_pages.OnExit();
-        scarlett::phone::PhoneGlass::OnExit();
-        scarlett::picture::PictureStore::The().OnExit();
-        scarlett::ownmodel::ModelStore::The().OnExit();
-        scarlett::game::ObjectScreens::The().OnExit();
-        g_live.OnExit();
-        scarlett::Tried::OnExit();
+        NothingFell();
         if (g_worker != nullptr) {
             WaitForSingleObject(g_worker, 1500);
             CloseHandle(g_worker);

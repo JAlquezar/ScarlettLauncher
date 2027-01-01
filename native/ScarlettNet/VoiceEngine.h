@@ -456,9 +456,11 @@ public:
     /// How loud one of the others is, from 0 to 2. It is remembered.
     void SetPlayerVolume(const std::string& playerId, float volume) {
         if (playerId.empty()) return;
+        const std::string id = detail::ToLowerId(playerId);
         std::lock_guard<std::mutex> lock(mu_);
-        choices_.SetVolume(detail::ToLowerId(playerId), volume);
-        SaveChoicesLocked();
+        const float before = choices_.VolumeOf(id);
+        choices_.SetVolume(id, volume);
+        if (choices_.VolumeOf(id) != before) saveMs_ = GetTickCount64() + 1000;  // a slider changes it many times
     }
     float PlayerVolume(const std::string& playerId) const { std::lock_guard<std::mutex> lock(mu_); return choices_.VolumeOf(detail::ToLowerId(playerId)); }
     void SetInputCaptured(bool captured) { inputCaptured_.store(captured); }
@@ -550,6 +552,13 @@ public:
     }
 
     void DrainLogs(std::vector<std::string>& out) {
+        std::string text;
+        std::wstring path;
+        {
+            std::lock_guard<std::mutex> lock(mu_);
+            if (saveMs_ != 0 && GetTickCount64() >= saveMs_) { saveMs_ = 0; if (!modDir_.empty()) { path = modDir_ + L"\\scarlett_voice.txt"; text = choices_.Text(); } }
+        }
+        if (!path.empty()) detail::WriteSmallFile(path, text);  // the thread of the game may be waiting for that lock
         std::lock_guard<std::mutex> lock(mu_);
         if (logs_.empty()) return;
         out.insert(out.end(), logs_.begin(), logs_.end());
@@ -677,6 +686,7 @@ private:
         detail::WriteSmallFile(modDir_ + L"\\scarlett_voice_blocks.json", json);
     }
 
+    ULONGLONG saveMs_ = 0;  // when the volumes have to be written. Zero: they are
     void SaveChoicesLocked() const { if (!modDir_.empty()) detail::WriteSmallFile(modDir_ + L"\\scarlett_voice.txt", choices_.Text()); }
 
     static DWORD WINAPI CaptureThreadEntry(LPVOID param) { static_cast<VoiceEngine*>(param)->CaptureLoop(); return 0; }

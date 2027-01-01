@@ -255,6 +255,56 @@ static void TestGrace() {
     Check(g->Copy(kId).IsValid() && g->Copy(kId) != first && g->Cars() == 1, "one that does not obey later on is still replaced");
 }
 
+/// The session ends with this player in the car of somebody else, and with something on its way.
+static void TestLeavingTheServer() {
+    auto g = std::make_unique<Game>();
+    g->Rules(2);
+    g->sync.SetLiveParts(~0u);
+    g->Car(kId, 20, 0);
+    g->Step(1);
+    const NativeHandle car = g->Copy(kId);
+    g->world.Sit(g->world.player, car.lo, 0);
+    g->flags = scarlett::peers::kVehFlagEngineOn | game::PackPedals(game::Pedals{0, 0.8f, 0, false});
+    double x = 20;
+    g->Drive(kId, x, 1);
+    const bool pressed = g->world.Get(car.lo)->gas > 0.7f;
+    g->world.lateRate = 1.0;
+    g->Car(kId + 1, 60, 0);
+    for (int i = 0; i < 60 && g->world.tasks.empty(); ++i) g->Step(0.02);
+    const bool pending = !g->world.tasks.empty();
+    g->sync.CleanupAll(g->Base());
+    Check(pressed && pending && g->world.Get(car.lo) != nullptr && g->world.Get(car.lo)->gas == 0, "leaving: the car where this player sits stays, and nobody presses its pedals");
+    const auto alone = [&](double seconds) { for (double t = 0; t < seconds; t += 0.05) { abi::ClockAhead() += 50; g->world.Step(0.05); g->sync.StepAlone(g->Base()); } };
+    alone(6);
+    Check(g->Cars() == 1 && g->world.Get(car.lo) != nullptr, "leaving: what was being made does not stay");
+    g->sync.CleanupAll(g->Base());  // the next session begins
+    g->world.Leave(g->world.player);
+    alone(1);
+    Check(g->world.Get(car.lo) != nullptr, "leaving: it does not disappear in front of them");
+    g->world.Get(g->world.player)->x += 400;
+    alone(6);
+    Check(g->Cars() == 0, "leaving: and it goes away once it is left behind, also after another session");
+}
+
+/// The car of a friend stops for this player, who gets in before it has stopped.
+static void TestGetInWhileItYields() {
+    Game g;
+    g.Rules(2);
+    g.sync.SetLiveParts(~0u);
+    g.Car(kId, 20, 0);
+    g.Step(1);
+    g.world.Get(g.world.player)->x = 45;
+    g.flags = scarlett::peers::kVehFlagEngineOn | scarlett::peers::kVehFlagBrake | game::PackPedals(game::Pedals{0, 0, 0.3f, false});  // all of it is only pressed by who yields
+    const NativeHandle copy = g.Copy(kId);
+    double x = 20;
+    bool yields = false;
+    for (int i = 0; i < 50 && !yields; ++i) { g.Drive(kId, x, 0.05, 10); yields = g.world.Get(copy.lo)->stop > 0.9f; }
+    g.world.Sit(g.world.player, copy.lo, 0);
+    g.flags = scarlett::peers::kVehFlagEngineOn | game::PackPedals(game::Pedals{0, 0.8f, 0, false});
+    g.Drive(kId, x, 1, 10);
+    Check(yields && g.world.Get(copy.lo)->stop == 0 && g.world.Get(copy.lo)->gas > 0.7f, "whoever gets into a car that was stopping for them does not travel with its brake on");
+}
+
 /// The driver of another game uses the key of the lights by day.
 static void TestLampsOfAPlayersCar() {
     using namespace scarlett::peers;
@@ -1558,6 +1608,8 @@ int main() {
     TestGrace();
     TestLampsOfAPlayersCar();
     TestGetInWhileReplaced();
+    TestLeavingTheServer();
+    TestGetInWhileItYields();
     TestFarCopyIsCarried();
     TestFarPedestrian();
     TestFleeingPedestrian();

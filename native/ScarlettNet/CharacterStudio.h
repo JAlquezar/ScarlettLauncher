@@ -61,7 +61,7 @@ public:
     }
 
     void RequestExitToWorld(bool saveAndUseWorldSpawn) {
-        if (phase_ == StudioPhase::Inactive) return;
+        if (phase_ != StudioPhase::Active && phase_ != StudioPhase::EnteringRooftop) return;
         useWorldSpawnOnExit_ = saveAndUseWorldSpawn && initialRequired_;
         phaseStartMs_ = GetTickCount64();
         phase_ = StudioPhase::ExitingToWorld;

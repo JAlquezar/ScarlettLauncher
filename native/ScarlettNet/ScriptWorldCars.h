@@ -25,22 +25,31 @@ inline void World::StepCars() {
     if (now_ < carsAt_) return;
     carsAt_ = now_ + 500;
     std::set<uint32_t> shut;
+    const bool papers = game_.Part(live::kPartPapers);
     for (auto b = bags_.lower_bound(kEntityBag); b != bags_.end() && b->first.compare(0, std::strlen(kEntityBag), kEntityBag) == 0; ++b) {
         uint32_t number = 0;
         const auto plate = b->second.find("scarlett:plate"), lock = b->second.find("scarlett:lock");
         if ((plate == b->second.end() && lock == b->second.end()) || !NumberAfter(b->first, kEntityBag, number)) continue;
         const abi::NativeHandle car = game_.EntityOf(number);
         if (!car.IsValid() || !game_.Exists(car)) continue;
-        mp::Reader text(plate == b->second.end() ? Bytes{mp::kNil} : plate->second);
-        if (text.NextIsText()) game_.GivePlate(car, text.Text());
-        if (lock == b->second.end()) continue;
+        if (plate != b->second.end()) {
+            mp::Reader text(plate->second);
+            try { if (text.NextIsText()) game_.GivePlate(car, text.Text()); } catch (const mp::Error&) {}
+        }
+        if (lock == b->second.end() || !papers) continue;
         const bool closed = ShutForMe(lock->second);
         game_.LockCar(car, closed);
         if (closed) shut.insert(number);
     }
-    // The state went away with its resource: the doors open again.
-    for (uint32_t number : shut_) if (shut.count(number) == 0) if (const abi::NativeHandle car = game_.EntityOf(number); car.IsValid()) game_.LockCar(car, false);
+    // The state went away with its resource, or that part was switched off: the doors open again.
+    for (const uint32_t number : shut) shut_.erase(number);
+    OpenCars();
     shut_ = std::move(shut);
+}
+
+inline void World::OpenCars() {
+    for (const uint32_t number : shut_) if (const abi::NativeHandle car = game_.EntityOf(number); car.IsValid()) game_.LockCar(car, false);
+    shut_.clear();
 }
 
 inline void World::DefineCars() {

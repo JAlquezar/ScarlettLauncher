@@ -7,7 +7,7 @@ namespace scarlett::script {
 
 /// The dimension where the server says that this player is.
 inline int64_t World::Dimension() {
-    try { if (mp::Reader a(BagGet(kPlayerBag + std::to_string(self_), "scarlett:bucket")); !a.NextIsNil()) return a.Int(); } catch (const mp::Error&) {}
+    try { const Bytes bag = BagGet(kPlayerBag + std::to_string(self_), "scarlett:bucket"); if (mp::Reader a(bag); !a.NextIsNil()) return a.Int(); } catch (const mp::Error&) {}
     return 0;
 }
 
@@ -16,7 +16,7 @@ inline std::vector<streets::Area> World::AreasHere(int64_t dimension) {
     std::vector<streets::Area> out;
     // {{dimension, x, y, z, metres, traffic, people}, ...}
     try {
-        if (mp::Reader a(BagGet(kGlobalBag, "scarlett:populationAreas")); a.NextIsList()) {
+        const Bytes bag = BagGet(kGlobalBag, "scarlett:populationAreas"); if (mp::Reader a(bag); a.NextIsList()) {
             for (size_t n = a.Array(); n > 0 && out.size() < streets::kMostAreas; --n) {
                 if (a.Array() != 7) break;
                 const int64_t in = a.Int();
@@ -38,7 +38,7 @@ inline void World::StepPopulation() {
     int64_t police = -1;
     const int64_t at = Dimension();
     try {
-        if (mp::Reader a(BagGet(kGlobalBag, "scarlett:population" + (at == 0 ? std::string() : ":" + std::to_string(at)))); !a.NextIsNil() && a.Array() == 3) {
+        const Bytes bag = BagGet(kGlobalBag, "scarlett:population" + (at == 0 ? std::string() : ":" + std::to_string(at))); if (mp::Reader a(bag); !a.NextIsNil() && a.Array() == 3) {
             traffic = a.Number();
             people = a.Number();
             police = a.Int();

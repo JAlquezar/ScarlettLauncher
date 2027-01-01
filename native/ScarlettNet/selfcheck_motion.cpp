@@ -116,6 +116,23 @@ int main() {
         Check(std::hypot(put[pelvis].x, put[pelvis].y) < 0.01f, "or to no side at all");
     }
     {
+        // Names that are not known for the back: the rest of the body goes on.
+        const Person p;
+        const Film film = Dance(Film::Mixamo, 5);
+        std::string text = film.Text();
+        for (size_t at; (at = text.find("Spine")) != std::string::npos;) text.replace(at, 5, "Trunk");
+        const auto m = Motion::Read(text, why);
+        bool good = m && m->Back().empty();
+        for (const auto only : {Only::Whole, Only::Upper, Only::Arms}) {
+            Fit fit;
+            body::Shown s;
+            good = good && (why = fit.Set(m, p.frame, p.where, only)).empty();
+            if (good) fit.At(0.3, How{}, s);
+            good = good && !s.joints.empty();
+        }
+        Check(good, "a file whose back is not known is played too " + why);
+    }
+    {
         // It looks to one side at the beginning: on the body of the game it looks ahead, unless the file is to be followed.
         const Person p;
         Film film;

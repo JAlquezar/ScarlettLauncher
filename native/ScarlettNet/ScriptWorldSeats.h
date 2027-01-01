@@ -133,7 +133,7 @@ inline void World::StepSeat() {
     bool said = false, mine = false;
     std::string why;
     try {
-        if (mp::Reader a(BagGet(kPlayerBag + std::to_string(self_), "scarlett:seat")); !a.NextIsNil()) {
+        const Bytes bag = BagGet(kPlayerBag + std::to_string(self_), "scarlett:seat"); if (mp::Reader a(bag); !a.NextIsNil()) {
             const size_t n = a.Array();
             said = a.Int() == sits_.number;
             mine = a.Truth();

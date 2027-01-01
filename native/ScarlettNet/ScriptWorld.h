@@ -410,6 +410,9 @@ public:
         while (!resources_.empty()) Remove(*resources_.back(), "stopped");
         LeavePhone();
         HandChat(0);
+        FreeOwn();      // also what the server itself asked for
+        StopFilming();
+        OpenCars();
         if (std::exchange(phoneChanged_, false)) game_.PhoneWants({});  // there may not be another step
         kvp_.SaveAll();
         players_.clear();
@@ -1298,6 +1301,7 @@ private:
     void DefineCars();
     void DefineClips();
     void StepCars();
+    void OpenCars();
     void DefinePolice();
     void StepPolice();
     void DefineShops();
@@ -1363,7 +1367,7 @@ private:
     // ---------------------------------------------------------------- what is done to the bodies: ScriptWorldBodies.h
 
     struct Tie { abi::NativeHandle body{}, by{}; Bytes said; uint64_t check = 0; };
-    struct Arms { abi::NativeHandle body{}; std::map<uint32_t, int> tries, extra; };
+    struct Arms { abi::NativeHandle body{}; std::map<uint32_t, int> tries, extra; std::set<uint32_t> given; };
     bool ReadTie(const Bytes& said, abi::NativeHandle& by, std::string& bone, mp::Vec& at, mp::Vec& turn);
     void Untie(Tie& t);
     void StepTies();
@@ -1371,6 +1375,7 @@ private:
     bool WaitsLimp(const Cells& cells);
     void StepLimp();
     void StepArms();
+    void TakeArms();
     void ClearBodies();
     void DefineBodies();
 
@@ -1595,6 +1600,8 @@ private:
     bool OwnIs(const char* question);
     bool OwnAt(mp::Vec& at);
     void HoldOwn(bool still);
+    void FreeOwn();
+    void StopFilming();
     void PutOwn(const mp::Vec& at);
     bool GroundAt(const mp::Vec& at, double& ground);
     bool OverNothing(int64_t thing);

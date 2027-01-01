@@ -268,6 +268,14 @@ static void Boards(Game& game, const std::string& where) {
     first->AddRef();
     Check(first->Release() == 1, where + "boards: nothing of the game is kept");
     phone.Hide();
+    for (int i = 0; i < 80; ++i) round(true);
+    const bool clean = game.At(glass) == kGame;
+    one.Show(1022, 574, true, false, true);
+    one.Paint(plain(0xFF0000FFu, 1022, 574));
+    for (int i = 0; i < 4; ++i) round(true);
+    Check(clean && game.At(first) == "255,0,0 255,0,0", where + "boards: and an object has its page without the phone: " + game.At(first));
+    one.Hide();
+    for (int i = 0; i < 80; ++i) round(true);
 }
 
 int main(int count, char** given) {

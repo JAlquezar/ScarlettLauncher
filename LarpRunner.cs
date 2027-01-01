@@ -14,9 +14,12 @@ public sealed record RunnerExitInfo(int? ExitCode, bool StoppedByUser, bool WasP
 /// </summary>
 public sealed class LarpRunner : IDisposable
 {
+    public const string ClosedFile = "scarlett_closed.txt";
+
     private readonly object _gate = new();
     private Process? _process;
     private volatile bool _stoppedByUser;
+    private string? _modsDirectory;
 
     public event Action<string>? Line;
     public event Action<RunnerExitInfo>? Exited;
@@ -50,6 +53,7 @@ public sealed class LarpRunner : IDisposable
             if (profile.IsLarpCompatible) PortLaunch.PrepareFolders(profile, config, dataDirOverride);
 
             _stoppedByUser = false;
+            _modsDirectory = PortFolders.Mods(profile, config);
             IsPreloadRun = profile.IsLarpCompatible && preload;
             IsHeadlessPrecompileRun = IsPreloadRun && UsesHeadlessPrecompile(profile, info.FileName);
             LastExit = null;
@@ -196,9 +200,11 @@ public sealed class LarpRunner : IDisposable
     public void Stop()
     {
         Process? target;
+        string? mods;
         lock (_gate)
         {
             target = _process;
+            mods = _modsDirectory;
         }
 
         try
@@ -206,6 +212,7 @@ public sealed class LarpRunner : IDisposable
             if (target is { HasExited: false })
             {
                 _stoppedByUser = true;
+                if (TellThePlugin(mods) is { } trouble) Emit($"[scarlett] the plugin could not be told that the game is being closed: {trouble}");
                 target.Kill(entireProcessTree: true);
             }
         }
@@ -213,6 +220,18 @@ public sealed class LarpRunner : IDisposable
         {
             Emit($"[scarlett] stop failed: {ex.Message}");
         }
+    }
+
+    /// <summary>
+    /// The plugin switches off what was being tried when the game fell twice. Closed from here, it did not fall: the plugin finds this
+    /// file the next time. The name is the one of <c>Trial.h</c>.
+    /// </summary>
+    /// <returns>Why it could not be written, or null.</returns>
+    public static string? TellThePlugin(string? modsDirectory)
+    {
+        if (string.IsNullOrWhiteSpace(modsDirectory) || !Directory.Exists(modsDirectory)) return null;
+        try { File.WriteAllText(Path.Combine(modsDirectory, ClosedFile), "closed by the launcher"); return null; }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return ex.Message; }
     }
 
     private void Emit(string? line)

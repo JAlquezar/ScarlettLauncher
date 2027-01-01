@@ -270,7 +270,7 @@ inline void World::StepFires(bool here, const mp::Vec& me) {
     std::map<int64_t, Lit> want;
     const int64_t bucket = here ? Dimension() : 0;
     if (here) try {
-        if (mp::Reader a(BagGet(kGlobalBag, "scarlett:fires" + (bucket == 0 ? std::string() : ":" + std::to_string(bucket)))); !a.NextIsNil())
+        const Bytes bag = BagGet(kGlobalBag, "scarlett:fires" + (bucket == 0 ? std::string() : ":" + std::to_string(bucket))); if (mp::Reader a(bag); !a.NextIsNil())
             for (size_t n = a.Array(); n > 0 && a.Array() == 6; --n) {
                 Lit f;
                 const int64_t id = a.Int();

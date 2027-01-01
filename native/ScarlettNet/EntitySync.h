@@ -401,20 +401,45 @@ public:
         return rules_.Self();
     }
 
+    /// Without a server: what was on its way when the session ended, and the car of somebody else where this player was, once it is left behind.
+    void StepAlone(uintptr_t base) {
+        std::lock_guard<std::mutex> lock(mu_);
+        if (!base || (tasks_.empty() && orphans_.empty() && lost_.empty() && leaving_.empty() && kept_.empty())) return;
+        Frame f;
+        f.base = base;
+        f.now = Clock();
+        f.ped = abi::GetLocalPlayerPed(base);
+        if (!f.ped.IsValid()) return;
+        if (abi::IsPedInAnyVehicle(base, f.ped)) f.vehicle = abi::GetVehiclePedIsIn(base, f.ped);
+        f.pos = abi::GetEntityCoords(base, f.ped, true);
+        PollTasks(f);
+        FindLost(f);
+        FinishLeaving(f);
+    }
+
     /// The player left the server: nothing of the others stays in the world.
     void CleanupAll(uintptr_t base) {
         std::lock_guard<std::mutex> lock(mu_);
         const NativeHandle ped = base ? abi::GetLocalPlayerPed(base) : NativeHandle{};
         const NativeHandle inside = ped.IsValid() && abi::IsPedInAnyVehicle(base, ped) ? abi::GetVehiclePedIsIn(base, ped) : NativeHandle{};
+        NativeHandle stays{};
         for (const auto& kv : rules_.Copies()) {
             const auto it = bodies_.find(kv.first);
-            if (it != bodies_.end() && (it->second.created || !rules_.Mine(kv.second))) DeleteNow(base, it->second.handle, kv.second.kind, inside);
+            if (it == bodies_.end() || (!it->second.created && rules_.Mine(kv.second))) continue;
+            if (inside.IsValid() && it->second.handle == inside && base) {
+                // Nobody moves it any more, and the one of somebody else goes away once it is left behind.
+                LetGo(base, it->second);
+                if (!rules_.Mine(kv.second)) stays = inside;
+            } else {
+                DeleteNow(base, it->second.handle, kv.second.kind, inside);
+            }
         }
         for (Leaving& l : leaving_) DeleteNow(base, l.handle, l.kind, inside);
-        for (NativeHandle h : kept_) DeleteNow(base, h, Kind::Vehicle, inside);
+        for (NativeHandle h : kept_) if (h == inside) stays = h; else DeleteNow(base, h, Kind::Vehicle, inside);
         leaving_.clear();
         sharing_.clear();
         kept_.clear();
+        if (stays.IsValid()) kept_.push_back(stays);
         bodies_.clear();
         byHandle_.clear();
         asked_.clear();
@@ -971,6 +996,13 @@ private:
         return false;
     }
 
+    /// What is kept on the copy of somebody else, and the game would keep for ever.
+    static void LetGo(uintptr_t base, Body& b) {
+        if (b.lightsHeld) { b.lightsHeld = false; live::FreeLights(base, b.handle); }
+        b.pedals.Release(base, b.handle);
+        if (b.tough) { b.tough = false; abi::SetEntityInvincible(base, b.handle, false); }
+    }
+
     static void DeleteNow(uintptr_t base, NativeHandle h, Kind kind, NativeHandle inside) {
         if (!base || !h.IsValid() || h == inside || !abi::DoesEntityExist(base, h)) return;
         if (kind == Kind::Vehicle) abi::SafeDeleteVehicle(base, h);
@@ -1076,12 +1108,10 @@ private:
 
     void SampleOwned(const Frame& f, Registry::Copy& c, Body& b) {
         const bool atWheel = b.handle == f.vehicle && f.nativeSeat == -1;
-        if (b.lightsHeld) { b.lightsHeld = false; live::FreeLights(f.base, b.handle); }
-        b.pedals.Release(f.base, b.handle);
+        LetGo(f.base, b);
         // In between it is enough to notice that something parked starts to move.
         if (!rules_.PoseDue(c, f.now) && abi::ElapsedMs(f.now, b.sampledMs) < 90ULL) return;
         b.sampledMs = f.now;
-        if (b.tough) { b.tough = false; abi::SetEntityInvincible(f.base, b.handle, false); }
         if (b.created && b.inheritedMs == 0) {
             b.inheritedMs = f.now;
             // As a copy it only listened to orders. Now nobody gives them.
@@ -1319,7 +1349,9 @@ private:
         float error = 0.0f;
         const bool wasCarried = b.carry.On(), watchful = Has(kContact);
         const double metersAway = std::hypot(p.x - f.pos.x, p.y - f.pos.y);
-        if (watchful && !inside && metersAway < 60.0 && (Touches(f, c, b, p) || Yields(f, c, b, p))) { b.watch.Reset(); return; }
+        const bool careful = watchful && !inside && metersAway < 60.0;
+        if (!careful) b.yields = false;  // otherwise it would go with its brake on while this player travels in it
+        if (careful && (Touches(f, c, b, p) || Yields(f, c, b, p))) { b.watch.Reset(); return; }
         const Moved result = DriveCopy(f.base, b, p, metersAway, f.now, error, watchful, [&] { return WhatIsAt(f, b, p); });
         if (result == Moved::Waits) ++waits_;
         if (result == Moved::Floor) {

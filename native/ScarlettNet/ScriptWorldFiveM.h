@@ -670,8 +670,8 @@ inline void World::Obey(const Bytes& order) {
 }
 
 inline void World::ForgetFiveM(uint32_t instance) {
-    if (holder_ == int64_t(instance)) holder_ = -1;
-    if (filming_ == int64_t(instance)) filming_ = -1;
+    if (holder_ == int64_t(instance)) FreeOwn();
+    if (filming_ == int64_t(instance)) StopFilming();
     ForgetMarks(instance);
     if (list_.owner == instance) EndList(false);
     list_.answers.erase(instance);

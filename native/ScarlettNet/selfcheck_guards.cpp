@@ -1022,6 +1022,22 @@ int main() {
     const int early = file.Falls();
     Tried::Step(1001 + Tried::kProvedMs);
     Check(said.find(" 0 of") == std::string::npos && early == 1 && file.Falls() == 0, "a minute without falling, and it counts as good");
+    {
+        Tried later;
+        later.Begin(here, L"scarlett_later.trial", "9.9.9", 500000);
+        Trial of;
+        of.Open(here + L"scarlett_later.trial", "9.9.9");
+        Tried::Step(499990);
+        Check(of.Falls() == 1, "a clock that goes a little behind proves nothing");
+        Trial two;
+        two.Open(here + L"scarlett_two.trial", "9.9.9");
+        two.Begin();
+        two.Begin();
+        const bool none = !ForgetIfClosed(here) && two.Falls() == 2;
+        FILE* f = nullptr;
+        if (_wfopen_s(&f, (here + kClosedFile).c_str(), L"wb") == 0 && f) std::fclose(f);
+        Check(none && ForgetIfClosed(here) && two.Falls() == 0 && of.Falls() == 0 && !ForgetIfClosed(here), "closed by the launcher, nothing that was being tried made it fall. It counts once");
+    }
     Check(wrong == 0 && s.Times(guards::kPart) == 0, "whoever was inside meanwhile notices nothing, and nothing is counted");
 
     Check(Ask(link, &alone) == 77 && Ask(kind, &alone) == 55 && Ask(near_, nullptr) == 99, "without what it was joined to, each one takes the way out of the game");

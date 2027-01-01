@@ -165,7 +165,7 @@ inline bool World::GetIn(Tasking& t, abi::NativeHandle ride, abi::NativeHandle c
 /// Who it has to fight: the one that the server says, or somebody of the street who attacks whoever it protects, or it.
 inline abi::NativeHandle World::FoeOf(uint32_t id, Tasking& t, abi::NativeHandle guarded, const mp::Vec& me) {
     int64_t said = 0;
-    try { if (mp::Reader a(BagGet(kEntityBag + std::to_string(id), "scarlett:foe")); !a.NextIsNil()) said = a.Int(); } catch (const mp::Error&) {}
+    try { const Bytes bag = BagGet(kEntityBag + std::to_string(id), "scarlett:foe"); if (mp::Reader a(bag); !a.NextIsNil()) said = a.Int(); } catch (const mp::Error&) {}
     const auto fights = [&](abi::NativeHandle h) {
         mp::Vec at;
         return h.IsValid() && !(h == t.body) && !(h == guarded) && WhereIs(h, at) && detail::Gap(at, me) <= detail::kFoeLost && !Yes("IsEntityDead", mp::Writer().Array(1).Int(HandleOf(h)).Take());
@@ -385,7 +385,7 @@ inline void World::StepTasks() {
         const abi::NativeHandle body = game_.EntityOf(id);
         if (!game_.Exists(body)) continue;
         int64_t series = 0, done = 0;
-        try { if (mp::Reader a(BagGet(kEntityBag + std::to_string(id), "scarlett:step")); !a.NextIsNil() && a.Array() == 2) { series = a.Int(); done = a.Int(); } } catch (const mp::Error&) { series = 0; }
+        try { const Bytes bag = BagGet(kEntityBag + std::to_string(id), "scarlett:step"); if (mp::Reader a(bag); !a.NextIsNil() && a.Array() == 2) { series = a.Int(); done = a.Int(); } } catch (const mp::Error&) { series = 0; }
         Tasking& t = tasking_[id];
         const bool fresh = !(t.body == body), other = t.said != has.first;
         if (fresh || other) {

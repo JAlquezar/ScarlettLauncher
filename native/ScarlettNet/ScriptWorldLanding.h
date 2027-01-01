@@ -28,6 +28,15 @@ inline void World::HoldOwn(bool still) {
     Ask(server_side_, "FreezeEntityPosition", mp::Writer().Array(2).Int(HandleOf(game_.LocalPed())).Bool(still).Take());
 }
 
+/// The resource that kept it still is not there any more. While it waits for the ground, it is the landing that lets it go.
+inline void World::FreeOwn() {
+    if (std::exchange(holder_, -1) >= 0 && !landing_.on && game_.LocalPed().IsValid()) HoldOwn(false);
+}
+
+inline void World::StopFilming() {
+    if (std::exchange(filming_, -1) >= 0) Ask(server_side_, "RenderScriptCams", mp::Writer().Array(5).Bool(false).Bool(false).Int(0).Bool(true).Bool(true).Take());
+}
+
 inline void World::PutOwn(const mp::Vec& at) {
     Ask(server_side_, "SetEntityCoordsNoOffset", mp::Writer().Array(2).Int(HandleOf(game_.LocalPed())).Vector(at).Take());
 }

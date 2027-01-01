@@ -45,6 +45,21 @@ private:
     std::string version_;
 };
 
+/// The launcher closes the game without asking it. It leaves this file first: what was being tried did not make it fall.
+inline constexpr const wchar_t* kClosedFile = L"scarlett_closed.txt";
+
+/// Before anything is tried. @returns whether the launcher closed it the last time
+inline bool ForgetIfClosed(std::wstring directory) {
+    if (!directory.empty() && directory.back() != L'\\') directory += L'\\';
+    if (!DeleteFileW((directory + kClosedFile).c_str())) return false;
+    WIN32_FIND_DATAW one{};
+    const HANDLE h = FindFirstFileW((directory + L"scarlett_*.trial").c_str(), &one);
+    if (h == INVALID_HANDLE_VALUE) return true;
+    do DeleteFileW((directory + one.cFileName).c_str()); while (FindNextFileW(h, &one));
+    FindClose(h);
+    return true;
+}
+
 /// Something that is put in the game once and stays. After a minute without falling it went well.
 class Tried {
 public:
@@ -61,7 +76,7 @@ public:
         return true;
     }
     /// All of them.
-    static void Step(ULONGLONG nowMs) { for (Tried* t = first_.load(); t != nullptr; t = t->next_) if (nowMs - t->sinceMs_ > kProvedMs) t->Good(); }
+    static void Step(ULONGLONG nowMs) { for (Tried* t = first_.load(); t != nullptr; t = t->next_) if (nowMs > t->sinceMs_ + kProvedMs) t->Good(); }
     /// The game closes in order.
     static void OnExit() { for (Tried* t = first_.load(); t != nullptr; t = t->next_) t->Good(); }
 

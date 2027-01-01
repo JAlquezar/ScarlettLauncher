@@ -120,8 +120,9 @@ private:
 
     bool Done(const Turn& t, DWORD ms) {
         if (!fence_ || t.fence == 0 || fence_->GetCompletedValue() >= t.fence) return true;
-        fence_->SetEventOnCompletion(t.fence, event_);
-        return WaitForSingleObject(event_, ms) == WAIT_OBJECT_0 || fence_->GetCompletedValue() >= t.fence;
+        ResetEvent(event_);  // one that was not waited for until the end leaves it signalled
+        if (SUCCEEDED(fence_->SetEventOnCompletion(t.fence, event_))) WaitForSingleObject(event_, ms);
+        return fence_->GetCompletedValue() >= t.fence;
     }
     static void Change(ID3D12GraphicsCommandList* list, ID3D12Resource* what, D3D12_RESOURCE_STATES from, D3D12_RESOURCE_STATES to) {
         D3D12_RESOURCE_BARRIER b{};

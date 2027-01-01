@@ -955,7 +955,7 @@ private:
             return;
         ComPtrGuard<IDXGISwapChain3> sc3Guard(rawSc3);
         framesSeen_.fetch_add(1);
-        if (screen::GameScreen::The().On()) PaintScreen(rawSc3);
+        if (screen::GameScreen::AnyOn()) PaintScreen(rawSc3);
         if (photo::FramePhoto::The().On()) TakePhoto(rawSc3);  // before anything of ours is on the frame
         // The pages go under what the plugin writes, except while a script has the screen dark: they stay over that, as in FiveM.
         const bool last = pagesLast_.load();

@@ -164,6 +164,7 @@ private:
     };
 
     static void Share(Node& node, int hips, const std::vector<int>& back, float much) {
+        if (back.empty()) { node.a = hips; return; }  // a file without a back that is known
         const float u = much * static_cast<float>(back.size());
         const auto one = static_cast<size_t>((std::max)(0.0f, std::ceil(u) - 1));
         const auto link = [&](size_t i) { return i == 0 ? hips : back[(std::min)(i, back.size()) - 1]; };
