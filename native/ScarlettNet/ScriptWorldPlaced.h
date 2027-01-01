@@ -53,7 +53,7 @@ inline std::map<int64_t, World::Thing> World::ThingsNear(const mp::Vec& me) {
     };
     const auto keep = [&](int64_t id, Thing&& t, double sight) {
         const auto shown = shown_.find(id);
-        if (t.away <= sight * (shown != shown_.end() ? detail::kPlacedStays : 1)) around.emplace(id, std::move(t));
+        if (t.away <= sight * (shown != shown_.end() ? detail::kPlacedStays : 1) && OwnModel(t.model) >= 0) around.emplace(id, std::move(t));
     };
     const std::string squares = "scarlett:placed:" + std::to_string(Dimension()) + ":";
     const auto square = [](double v) { return int(std::floor(v / detail::kPlacedSquare)); };

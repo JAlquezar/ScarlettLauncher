@@ -11,6 +11,7 @@
 #include "BoneTags.h"
 #include "CallGuard.h"
 #include "GameWeather.h"
+#include "ModelGate.h"
 #include "ModelKey.h"
 #include "TaskSlots.h"
 
@@ -97,6 +98,7 @@ constexpr int32_t   kNoSeat                   = -1;            // wire value: -1
 constexpr int32_t   kNativeNoSeat             = -3;            // RAGE 9 native GET_SEAT_PED_IS_USING when on foot
 constexpr uintptr_t kNatRequestModel         = 0x04461060ULL; // u64 ->
 constexpr uintptr_t kNatHasModelLoaded       = 0x044695E0ULL; // u64 -> b
+constexpr uintptr_t kNatModelNoLonger        = 0x04460770ULL; // u64 ->
 constexpr uintptr_t kNatIsModelValid         = 0x0445F9B0ULL; // u64 -> b
 constexpr uintptr_t kNatIsModelAPed          = 0x044604E0ULL; // u64 -> b
 constexpr uintptr_t kNatIsModelAVehicle      = 0x04460540ULL; // u64 -> b
@@ -1454,16 +1456,27 @@ inline void SetRelationshipBetweenGroups(uintptr_t base, int32_t relType, uint32
     InvokeNative(base, kNatSetRelBetweenGroups, args, 3, nullptr);
 }
 
-inline void RequestModel64(uintptr_t base, uint64_t modelHash64) {
+inline void AskGameForModel(uintptr_t base, uint64_t modelHash64) {
     uint64_t args[2] = {modelHash64, 0ULL};
     InvokeNative(base, kNatRequestModel, args, 1, nullptr);
 }
 
-inline bool HasModelLoaded64(uintptr_t base, uint64_t modelHash64) {
+inline bool GameHasModel(uintptr_t base, uint64_t modelHash64) {
     uint64_t args[2] = {modelHash64, 0ULL};
     uint64_t ret[4]{};
     InvokeNative(base, kNatHasModelLoaded, args, 1, ret);
     return (ret[0] & 0xFFFFFFFFULL) != 0;
+}
+
+/// The models of the resources are not asked to the game until they have their own shape: ModelGate.h.
+inline void RequestModel64(uintptr_t base, uint64_t modelHash64) {
+    if (!ownmodel::Gate::Ask(modelHash64)) AskGameForModel(base, modelHash64);
+}
+inline bool HasModelLoaded64(uintptr_t base, uint64_t modelHash64) { return !ownmodel::Gate::Waits(modelHash64) && GameHasModel(base, modelHash64); }
+
+inline void SetModelAsNoLongerNeeded(uintptr_t base, uint64_t modelHash64) {
+    uint64_t args[2] = {modelHash64, 0ULL};
+    InvokeNative(base, kNatModelNoLonger, args, 1, nullptr);
 }
 
 // 13-cell ABI: +0x30 unread slot MUST be 0, +0x60 scriptTypeId is a verified Task<Ped> scrType index, heading in RADIANS.

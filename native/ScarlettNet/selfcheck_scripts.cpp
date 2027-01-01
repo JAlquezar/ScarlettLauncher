@@ -177,10 +177,10 @@ struct FakeLink : GameLink {
     std::vector<double> sticks;
     bool Sticks(double axes[4]) override { if (sticks.size() != 4) return false; std::copy(sticks.begin(), sticks.end(), axes); return true; }
     std::string Language() override { return language; }
-    uint64_t Make(const SpawnOrder& o) override { orders.push_back(o); waited = 0; return orders.size(); }
+    uint64_t Make(const SpawnOrder& o) override { orders.push_back(o); waited = 0; scarlett::ownmodel::Gate::Ask(o.model); return orders.size(); }
     SpawnAnswer MadeNow(uint64_t ticket) override {
         SpawnAnswer a;
-        if (++waited < wait) return a;
+        if (++waited < wait || scarlett::ownmodel::Gate::Waits(orders[size_t(ticket - 1)].model)) return a;
         a.state = orders[size_t(ticket - 1)].model == 0xBAD000000000ull ? SpawnAnswer::Failed : SpawnAnswer::Made;
         a.why = "the game refused it";
         a.entity = NativeHandle{1000 + ticket, 1};
@@ -298,6 +298,30 @@ struct FakeLink : GameLink {
     scarlett::picture::Shelf drawings;
     scarlett::picture::Shelf* Pictures() override { return &drawings; }
     void PutPictures(uint64_t now, bool off) override { drawings.Step(wall, now, off); }
+    /// A game that reads any model at once.
+    struct Clay : scarlett::ownmodel::Store {
+        std::vector<std::string> did;
+        std::map<size_t, std::string> names;
+        std::map<size_t, std::shared_ptr<const scarlett::ownmodel::Content>> has;
+        std::set<size_t> in;
+        std::set<std::string> taken;
+        bool worn = false;
+        std::string Add(const scarlett::ownmodel::Content& c, size_t& place) override { if (taken.count(c.name)) return scarlett::ownmodel::Shelf::kTaken; place = names.size(); names[place] = c.name; did.push_back("add " + c.name); return {}; }
+        void Give(size_t place, std::shared_ptr<const scarlett::ownmodel::Content> c) override { has[place] = std::move(c); did.push_back("give " + names[place]); }
+        void Ask(size_t place) override { in.insert(place); }
+        int Look(size_t place, std::string&) override { return in.count(place) != 0; }
+        std::string Dress(size_t) override { return {}; }
+        bool StillDressed(size_t place) override { return in.count(place) != 0; }
+        bool Used(size_t) override { return worn; }
+        bool LetGo(size_t place) override { in.erase(place); did.push_back("out " + names[place]); return true; }
+        bool Free(size_t place) override { has.erase(place); return true; }
+    } clay;
+    scarlett::ownmodel::Shelf ownModels;
+    int retried = 0;
+    ~FakeLink() { scarlett::ownmodel::Gate::Use(nullptr); }
+    scarlett::ownmodel::Shelf* Models() override { scarlett::ownmodel::Gate::Use(&ownModels.TheGate()); return &ownModels; }
+    void PutModels(uint64_t now, bool off) override { ownModels.Step(clay, now, off); }
+    void RetryModels() override { ++retried; }
     void KeepSounds(int percent) override { kept = percent; }
     /// A camera that answers when the test says so.
     struct Eye : scarlett::photo::Camera {
@@ -2502,7 +2526,14 @@ static void Lab() {
     const std::string bell = FileText(std::wstring(folder) + L"\\scarlett-lab\\sounds\\bell.wav");
     const std::string bellFile = "file " + c.offer.Put(B(bell)) + " " + std::to_string(bell.size()) + " sounds/bell.wav\n";
     const std::string star = FileText(std::wstring(folder) + L"\\scarlett-lab\\drawings\\star.png");
-    const std::string starFile = "file " + c.offer.Put(B(star)) + " " + std::to_string(star.size()) + " drawings/star.png\nfile " + c.offer.Put(B("<p>")) + " 3 html/board.html\n";
+    const std::string starFile = "file " + c.offer.Put(B(star)) + " " + std::to_string(star.size()) + " drawings/star.png\nfile " + c.offer.Put(B("<p>")) + " 3 html/board.html\n" + [&] {
+        std::string models;
+        for (const char* n : {"models/lab_arrow.model", "models/lab_cube.model", "models/lab_cube.png"}) {
+            const std::string data = FileText(std::wstring(folder) + L"\\scarlett-lab\\" + std::wstring(n, n + std::strlen(n)));
+            models += "file " + c.offer.Put(B(data)) + " " + std::to_string(data.size()) + " " + n + "\n";
+        }
+        return models + "meta scarlett_model models/lab_arrow.model\nmeta scarlett_model models/lab_cube.model\n";
+    }();
     c.Start("scarlett-lab", c.offer.Resource("scarlett-lab", code, bellFile + starFile));
     Check(c.Until([&] { return c.sent.size() > before && c.Reported("scarlett-lab") >= 0; }) && c.Reported("scarlett-lab") == 0, "lab: it starts " + c.Why("scarlett-lab"));
 
@@ -2565,6 +2596,11 @@ static void Lab() {
     Check(c.Until([&] { return c.Said("objects and lights that are there: 5 of 6, 2 of 2"); }, 8000) && c.link.orders.size() >= 5, "lab: a map of objects, and a name that is wrong on purpose does not stop the others");
     close();
     Check(c.Until([&] { return c.link.unmade.size() >= 5; }), "lab: and it goes when the test ends");
+    const size_t made = c.link.orders.size();
+    show("model");
+    Check(c.Until([&] { return c.Said("the models of the lab: the arrow in ") && c.Said(" ms, 1 of 1 of the map"); }, 20000) && c.link.orders.size() == made + 2 && c.link.orders[made].model == abi::ModelFromText("lab_arrow")
+          && c.link.ownModels.IsReady(abi::ModelFromText("lab_cube")) && !c.Said("cannot be used"), "lab: two models of its own, one of the script and one of a map");
+    close();
     c.link.ahead = {0x3505FBFE0F42198Full, 12, {3, 4, 1}, {0.5f, 0.5f, 4}, 3.2f};
     show("piece");
     Check(c.Until([&] { return c.Said("it was hidden: 0x3505FBFE0F42198F, 0.5 x 0.5 x 4.0"); }, 12000) && c.Until([&] { return !c.link.cityDid.empty(); }) && c.link.cityDid.back() == "hide 3.0 4.0 1.0 0.5", "lab: the piece that the player looks at goes");
@@ -5323,6 +5359,100 @@ static void Drawings() {
     Check(c.link.wall.did.size() == 2 && c.link.wall.did[0].compare(0, 4, "back") == 0, "drawings: the map has its own again when the resource stops");
 }
 
+/// The models that a resource brings, with each way of putting one in the world.
+static void OwnModels() {
+    Client c(L"ownmodels");
+    const std::string flat = "piece\ncorner 0 0 0 0 0 1 0 0\ncorner 1 0 0 0 0 1 1 0\ncorner 0 1 0 0 0 1 0 1\nface 1 2 3\n", head = "scarlett-model 1\n";
+    const uint64_t arrow = abi::ModelFromText("arrow"), tower = abi::ModelFromText("tower");
+    std::vector<uint64_t> gameAsked;
+    c.link.wait = 1;
+    c.link.play = [&](const std::string& name, const Cells& in, uint64_t* ret) {
+        ret[0] = ret[1] = 0;
+        if (name == "GetEntityCoords") { ret[0] = Two(100, 200); ret[1] = detail::FloatCell(30); }
+        else if (name == "RequestModel" || name == "HasModelLoaded" || name == "IsModelInCdimage") { gameAsked.push_back(in.at[0]); ret[0] = (in.at[0] != arrow && in.at[0] != tower) || c.link.ownModels.IsReady(in.at[0]); }
+        else if (name == "DoesEntityExist") ret[0] = 1;
+        return true;
+    };
+    c.Join();
+    const auto file = [&](const std::string& data, const std::string& path) { return "file " + c.offer.Put(B(data)) + " " + std::to_string(data.size()) + " " + path + "\n"; };
+    const auto count = [&](uint64_t model) { return std::count_if(c.link.orders.begin(), c.link.orders.end(), [&](const SpawnOrder& o) { return o.model == model; }); };
+
+    // A resource with what it should not have: each one is said, and the good one works.
+    const std::string bad = file(head + flat + "face 1 2 9\n", "m/broken.model") + file("RSC8....", "m/game.model") + file(head + "picture none.png\n" + flat, "m/none.model") + file(head + "picture odd.png\n" + flat, "m/odd.model")
+        + file(PngText(24, 24), "m/odd.png") + file(head + "picture cut.png\n" + flat, "m/cut.model") + file(PngText(64, 64).substr(0, 300), "m/cut.png") + file(head + flat, "m/0x1122334455667788.model");
+    std::string metas;
+    for (const char* n : {"broken", "game", "none", "odd", "cut", "0x1122334455667788", "absent"}) metas += std::string("meta scarlett_model m/") + n + ".model\n";
+    c.Start("bad", c.offer.Resource("bad", {}, bad + metas));
+    Check(c.Until([&] { return c.Said("m/absent.model: it did not come"); }) && c.Said("m/broken.model: line 7: a face needs three corners") && c.Said("m/game.model: line 1: a model begins with the line") && c.Said("m/none.model: its picture none.png did not come")
+          && c.Said("m/odd.model: its picture odd.png needs sides of 16") && c.Said("m/cut.model: its picture cut.png: it is cut short") && c.Said("a model has a name that cannot be used") && c.link.clay.did.empty() && c.link.ownModels.Empty(),
+        "own models: what is not one is said in words, and the game does not hear of it");
+    c.Stop("bad");
+
+    const std::string code = R"LUA(
+        local arrow = GetHashKey('arrow')
+        print('is', IsModelInCdimage(arrow), IsModelValid(arrow), HasModelLoaded(arrow))
+        RegisterCommand('want', function() CreateThread(function()
+            RequestModel(arrow)
+            print('first', HasModelLoaded(arrow))
+            while not HasModelLoaded(arrow) do Wait(0) end
+            thing = CreateObject(arrow, 101.0, 201.0, 30.0, false, false, false)
+            print('made', thing ~= 0)
+        end) end)
+        RegisterCommand('ask', function() print('now', IsModelInCdimage(arrow), HasModelLoaded(arrow)) end)
+    )LUA";
+    const auto arrows = [&](const std::string& more) { return c.offer.Resource("arrows", {code}, file(head + flat + more, "models/arrow.model") + file(head + "picture sky.png\n" + flat, "models/tower.model") + file(PngText(64, 32), "models/sky.png")
+        + file("scarlett-map 1\nobject tower 103 203 30\n", "maps/a.map") + "meta scarlett_model models/arrow.model\nmeta scarlett_model models/tower.model\nmeta scarlett_map maps/a.map\n"); };
+    c.Start("arrows", arrows("color 200 10 10\n"));
+    Check(c.Until([&] { return c.Said("is\ttrue\ttrue\tfalse"); }), "own models: a script finds it as one of the game, and it is not loaded yet");
+    Check(c.Until([&] { return count(tower) == 1 && c.link.clay.in.size() == 1; }) && c.link.clay.has.begin()->second->image->width == 64 && c.link.clay.has.begin()->second->name == "tower", "own models: a map has one, with its picture, and only that one is read");
+    c.world.OfferCommand("/want");
+    Check(c.Until([&] { return c.Said("made\ttrue"); }) && c.Said("first\tfalse") && count(arrow) == 1, "own models: a script asks for it, waits, and puts it in the world");
+    const auto plain = std::find_if(c.link.clay.has.begin(), c.link.clay.has.end(), [](const auto& h) { return h.second->name == "arrow"; });
+    Check(plain != c.link.clay.has.end() && plain->second->image->rgba.size() == 16 * 16 * 4 && plain->second->image->rgba[0] == 200 && plain->second->image->rgba[3] == 255, "own models: one color is a small picture");
+    Check(std::find(gameAsked.begin(), gameAsked.end(), arrow) == gameAsked.end() || c.link.ownModels.IsReady(arrow), "own models: the game is not asked before it is ready");
+
+    mp::Writer placed;
+    placed.Array(1);
+    placed.Array(13).Int(1).Bool(false).Int(int64_t(arrow)).Number(105).Number(205).Number(30).Number(0).Number(0).Number(0).Bool(true).Number(100).Text("").Text("");
+    c.Bag("global", "scarlett:placed:0:0:1", placed.Take());
+    Check(c.Until([&] { return count(arrow) == 2; }), "own models: and the server puts one for everybody");
+    c.Step(40);
+
+    c.link.log.clear();
+    const size_t gone = c.link.unmade.size();
+    c.Convar("scarlett_models", "off");
+    c.Step(80);
+    Check(c.link.unmade.size() == gone + 3 && c.Said("the models of the resources are off"), "own models: turned off in the server, everything that wears one goes");
+    c.world.OfferCommand("/ask");
+    c.Step(3);
+    Check(c.Said("now\tfalse\ttrue"), "own models: and the scripts do not find it, nor wait for it");
+    c.Step(600);
+    Check(c.link.clay.in.empty(), "own models: and the game gets its memory back");
+    c.Convar("scarlett_models", "on");
+    Check(c.Until([&] { return count(tower) == 2 && count(arrow) == 3; }), "own models: turned on, the map and the server put theirs again");
+    c.world.OfferCommand("/models off");
+    c.Step(5);
+    Check(c.Said("The models of this server are off") && c.link.ownModels.Is(arrow) == -1, "own models: and a player turns them off for them");
+    c.world.OfferCommand("/models on");
+    Check(c.Until([&] { return count(tower) == 3; }) && c.Said("Models in the game: ") && c.link.retried == 1, "own models: /models on");
+
+    c.Stop("arrows");
+    c.Step(3);
+    Check(c.link.ownModels.Is(arrow) == -1, "own models: without its resource it cannot be used");
+    c.link.clay.did.clear();
+    c.Start("arrows", arrows("color 10 200 10\n"));
+    Check(c.Until([&] { return c.link.ownModels.IsReady(tower); }, 15000) && std::find(c.link.clay.did.begin(), c.link.clay.did.end(), "add tower") == c.link.clay.did.end(), "own models: it starts again, and its name is not written twice");
+    c.world.OfferCommand("/want");
+    Check(c.Until([&] { return c.link.ownModels.IsReady(arrow); }, 15000) && std::any_of(c.link.clay.has.begin(), c.link.clay.has.end(), [](const auto& h) { return h.second->name == "arrow" && h.second->shape.color[1] == 200; }), "own models: with what its file says now");
+
+    c.link.clay.taken.insert("sultan2");
+    c.Start("other", c.offer.Resource("other", {}, file(head + flat, "sultan2.model") + file(head + flat + "box 0 0 0 1 1 1\n", "arrow.model") + "meta scarlett_model sultan2.model\nmeta scarlett_model arrow.model\n"));
+    Check(c.Until([&] { return c.Said("the game has one with that name") && c.Said("arrow.model: the resource arrows has another model with the same name"); }), "own models: a name of the game, or of another resource, stays with who had it");
+    c.world.OnSessionEnd();
+    c.Step(3);
+    Check(c.link.ownModels.Is(arrow) == -1 && c.link.ownModels.Is(tower) == -1, "own models: after the server nobody has them");
+}
+
 /// The resource "heldphones" of the server: the phone of each player, in the hand of that player in the games of the others.
 static void PhonesInHand() {
     wchar_t folder[MAX_PATH]{};
@@ -6100,10 +6230,11 @@ static void Sky() {
 }
 
 int main(int count, char** given) {
+    std::setvbuf(stdout, nullptr, _IONBF, 0);  // what it had said when it was stopped is known
     const std::set<std::string> only(given + (count > 0 ? 1 : 0), given + count);
     struct Part { const char* name; void (*check)(); bool engine; };
     const Part parts[] = {{"packages", Packages, true}, {"talk", Talk, true}, {"limits", Limits, true}, {"natives", Natives, true}, {"dialects", Dialects, true}, {"hud", Hud, true}, {"base", Base, true}, {"core", Core, true}, {"money", MoneyAndList, true}, {"target", Targets, true}, {"workshop", Workshop, true}, {"places", Places, true}, {"demo", Demo, true},
-        {"bones", Bones, true}, {"tasks", CharacterTasks, true}, {"bazaar", Bazaar, true}, {"applications", Applications, true}, {"races", Races, true}, {"zones", Zones, true}, {"lab", Lab, true}, {"labfunctions", LabFunctions, true}, {"gamephone", GamePhone, true}, {"chatpage", ChatPage, true}, {"chat", ChatOfTheServer, true}, {"pages", Pages, true}, {"keys", Keys, true}, {"javascript", JavaScript, true}, {"templates", Templates, true}, {"compat", Compat, true}, {"fivem", FiveM, true}, {"weather", Weather, true}, {"cars", Cars, true}, {"police", Police, true}, {"shops", Shops, true}, {"doors", Doors, true}, {"population", Populations, true}, {"streets", StreetsForScripts, true}, {"placed", PlacedThings, true}, {"sight", Sight, true}, {"sky", Sky, true}, {"carried", CarriedBodies, true}, {"map", Map, true}, {"ground", Ground, true}, {"gestures", Gestures, true}, {"lists", Lists, true}, {"city", City, true}, {"sounds", Sounds, true}, {"drawings", Drawings, true}, {"photos", Photos, true}, {"inhand", PhonesInHand, true}, {"boards", Boards, true}, {"builder", Builder, true}, {"things", Things, true},
+        {"bones", Bones, true}, {"tasks", CharacterTasks, true}, {"bazaar", Bazaar, true}, {"applications", Applications, true}, {"races", Races, true}, {"zones", Zones, true}, {"lab", Lab, true}, {"labfunctions", LabFunctions, true}, {"gamephone", GamePhone, true}, {"chatpage", ChatPage, true}, {"chat", ChatOfTheServer, true}, {"pages", Pages, true}, {"keys", Keys, true}, {"javascript", JavaScript, true}, {"templates", Templates, true}, {"compat", Compat, true}, {"fivem", FiveM, true}, {"weather", Weather, true}, {"cars", Cars, true}, {"police", Police, true}, {"shops", Shops, true}, {"doors", Doors, true}, {"population", Populations, true}, {"streets", StreetsForScripts, true}, {"placed", PlacedThings, true}, {"sight", Sight, true}, {"sky", Sky, true}, {"carried", CarriedBodies, true}, {"map", Map, true}, {"ground", Ground, true}, {"gestures", Gestures, true}, {"lists", Lists, true}, {"city", City, true}, {"sounds", Sounds, true}, {"drawings", Drawings, true}, {"ownmodels", OwnModels, true}, {"photos", Photos, true}, {"inhand", PhonesInHand, true}, {"boards", Boards, true}, {"builder", Builder, true}, {"things", Things, true},
         {"models", ModelNames, false}, {"making", Making, false}, {"painting", Painting, false}, {"discord", DiscordCheck, false}};
     for (const std::string& name : only) Check(std::any_of(std::begin(parts), std::end(parts), [&](const Part& p) { return name == p.name; }), "there is a part called " + name);
     wchar_t exe[MAX_PATH]{}, temp[MAX_PATH]{};

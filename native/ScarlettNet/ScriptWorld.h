@@ -10,6 +10,7 @@
 #include "GroundMarks.h"
 #include "LiveWire.h"
 #include "MapMarks.h"
+#include "ModelShelf.h"
 #include "CityKeeper.h"
 #include "PhotoDesk.h"
 #include "PictureShelf.h"
@@ -30,6 +31,7 @@
 
 #include <atomic>
 #include <random>
+#include <deque>
 #include <set>
 #include <sstream>
 #include <unordered_map>
@@ -145,6 +147,10 @@ struct GameLink {
     /// ScriptWorldPictures.h: the drawings of the resources that the game has. Nothing when it cannot have them.
     virtual picture::Shelf* Pictures() { return nullptr; }
     virtual void PutPictures(uint64_t, bool) {}
+    /// ScriptWorldOwnModels.h: the models of the resources that the game has. Nothing when it cannot have them.
+    virtual ownmodel::Shelf* Models() { return nullptr; }
+    virtual void PutModels(uint64_t, bool) {}
+    virtual void RetryModels() {}
     /// ScriptWorldPhoto.h: who takes the photos of the game, and whether the player lets it.
     virtual photo::Camera* Camera() { return nullptr; }
     virtual bool PhotosWanted() { return true; }
@@ -357,6 +363,7 @@ public:
         StartReady();
         StepPages();
         StepPictures();
+        StepModels();
         StepPhone();
         StepChat();
         Frame();
@@ -681,6 +688,7 @@ private:
         Resource& mine = *r;
         resources_.push_back(std::move(r));
         OpenPage(mine);  // before its scripts: what they say to it while they load waits for it
+        OpenModels(mine);
         OpenPlaces(mine);
         std::string problem;
         size_t script = 0;
@@ -726,6 +734,7 @@ private:
         ForgetPlaces(instance);
         ForgetSounds(instance);
         ForgetPictures(instance);
+        ForgetModels(instance);
         photos_.Forget(instance);
         ForgetBoards(instance);
         const auto it = std::find_if(resources_.begin(), resources_.end(), [&](const auto& x) { return x.get() == &r; });
@@ -1107,7 +1116,7 @@ private:
     }
     /// From the chat, or from ExecuteCommand: what is not from here is from the server.
     void Typed(const std::string& line) {
-        if (!open_ || RunCommand(line) || KeyOrders(line) || PlaceOrders(line) || SoundOrders(line) || PhotoOrders(line) || BoardOrders(line)) return;
+        if (!open_ || RunCommand(line) || KeyOrders(line) || PlaceOrders(line) || SoundOrders(line) || PhotoOrders(line) || BoardOrders(line) || ModelOrders(line)) return;
         if (Lower(line) == "disconnect") { game_.Leave(); return; }
         Message m;
         m.kind = MessageKind::ClientCommand;
@@ -1442,6 +1451,16 @@ private:
     void DrawMark(Mark& m);
     void StepPictures();
     void ForgetPictures(uint32_t instance);
+    // ScriptWorldOwnModels.h: one whose file was not read yet.
+    struct ModelComing { uint32_t instance = 0; std::string path, name; uint64_t key = 0; };
+    void OpenModels(Resource& r);
+    std::string ReadModel(const Resource& r, const ModelComing& m, ownmodel::Content& out);
+    int OwnModel(uint64_t key);
+    bool ModelWaits(uint64_t key, bool wanted);
+    bool ModelsOff() const;
+    void StepModels();
+    void ForgetModels(uint32_t instance);
+    bool ModelOrders(const std::string& line);
     void ClearSounds();
     bool SoundOrders(const std::string& line);
     void DefinePhotos();                 // ScriptWorldPhoto.h
@@ -1597,6 +1616,8 @@ private:
     std::map<std::tuple<uint32_t, std::string, picture::Use>, uint64_t> drawings_;  // ScriptWorldPictures.h: of which resource, which file and where
     uint32_t picturesSeen_ = 0;
     bool picturesOff_ = false;
+    std::deque<ModelComing> modelsComing_;  // ScriptWorldOwnModels.h
+    bool modelsOff_ = false, modelsWereOff_ = false;
     photo::Desk photos_;                 // ScriptWorldPhoto.h
     std::map<std::string, int> photosBy_;  // how many each resource took on this server
     places::Spot placesEye_;
@@ -1721,5 +1742,6 @@ private:
 #include "ScriptWorldStreets.h"
 #include "ScriptWorldSound.h"
 #include "ScriptWorldPictures.h"
+#include "ScriptWorldOwnModels.h"
 #include "ScriptWorldPhoto.h"
 #include "ScriptWorldBoards.h"

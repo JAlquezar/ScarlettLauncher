@@ -5,7 +5,11 @@
 
 namespace scarlett::script {
 
-namespace detail { constexpr uint64_t kAttachHash = 0x54F86920946442C7ull, kBoneHash = 0x41A551CEC0BD72F7ull, kLimpHash = 0xA95AB1D54ED7C88Full; }  // AttachEntityToEntity, GetPedBoneIndex and SetPedCanRagdoll
+namespace detail {
+constexpr uint64_t kAttachHash = 0x54F86920946442C7ull, kBoneHash = 0x41A551CEC0BD72F7ull, kLimpHash = 0xA95AB1D54ED7C88Full;  // AttachEntityToEntity, GetPedBoneIndex and SetPedCanRagdoll
+constexpr uint64_t kAskModelHash = 0x9DB903CF05D701C5ull, kHasModelHash = 0x622A2E49ED7C4747ull;                            // RequestModel and HasModelLoaded
+constexpr uint64_t kModelHereHash = 0x8E930071290C4928ull, kModelValidHash = 0xF848F103C6D37271ull;                          // IsModelInCdimage and IsModelValid
+}  // namespace detail
 
 /// The server can close all that nobody has gone over ("checked"), or some by their name, while people play.
 inline void World::ChooseNatives() {
@@ -70,6 +74,14 @@ inline void World::CallNative(size_t i, Resource& r, mp::Reader& a, mp::Writer& 
     if (elsewhere) {
         // The scripts wait in a loop until it has loaded: they go on, and whoever makes something with it finds out.
         if (std::strcmp(n.name, "HasModelLoaded") == 0) { out.Array(1).Bool(true); return; }
+        UnpackResult(n, ret, cells, [this](uint64_t lo, uint64_t hi) { return HandleOf(abi::NativeHandle{lo, hi}); }, out, r.dialect);
+        return;
+    }
+    // One of a resource is not asked to the game until it has its own shape: until then it is not loaded. And whether it can be used is known here:
+    // the game keeps the name of one that was turned off.
+    const bool whether = n.hash == detail::kModelHereHash || n.hash == detail::kModelValidHash, asked = n.hash == detail::kAskModelHash || n.hash == detail::kHasModelHash;
+    if ((whether || asked) && there && cells.count > 0 && (whether ? OwnModel(cells.at[0]) != 0 : ModelWaits(cells.at[0], n.hash == detail::kAskModelHash))) {
+        ret[0] = whether && OwnModel(cells.at[0]) > 0;
         UnpackResult(n, ret, cells, [this](uint64_t lo, uint64_t hi) { return HandleOf(abi::NativeHandle{lo, hi}); }, out, r.dialect);
         return;
     }
