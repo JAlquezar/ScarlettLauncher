@@ -25,7 +25,7 @@ internal sealed class FakeServer : IAsyncDisposable
             {
                 HttpListenerContext ctx;
                 try { ctx = await _listener.GetContextAsync(); }
-                catch (Exception ex) when (ex is HttpListenerException or ObjectDisposedException) { return; }
+                catch (Exception ex) when (ex is HttpListenerException or ObjectDisposedException || !_listener.IsListening) { return; }  // it was closed, maybe while it started
                 if (ctx.Request.HttpMethod == "POST")
                 {
                     using var reader = new StreamReader(ctx.Request.InputStream);
