@@ -6233,7 +6233,7 @@ static void Gestures() {
     d.Join();
     d.link.language = "es";
     uint32_t scene = 0, cleared = 0;
-    bool knows = true, man = true, driving = false;
+    bool knows = true, man = true, driving = false, bench = false, sits = false;
     float stick = 0;
     d.link.play = [&](const std::string& name, const Cells& in, uint64_t* ret) {
         ret[0] = 0;
@@ -6245,6 +6245,11 @@ static void Gestures() {
         else if (name == "IsPedUsingScenarioHash") ret[0] = scene != 0 && scene == uint32_t(in.at[2]);
         else if (name == "ClearPedTasks") { scene = 0; ++cleared; }
         else if (name == "GetControlNormal") ret[0] = detail::FloatCell(stick);
+        else if (name == "FindScenarioOfTypeHash") ret[0] = bench ? 0xB1 : 0;
+        else if (name == "GetScenarioPointType") ret[0] = 0xD764A948u;
+        else if (name == "TaskUseScenarioPoint") sits = true;
+        else if (name == "IsPedUsingThisScenario") ret[0] = sits;
+        if (name == "ClearPedTasks") sits = false;
         return true;
     };
     const auto run = [&](const std::string& id, const std::vector<std::string>& code, const std::string& more = "") {
@@ -6305,6 +6310,31 @@ static void Gestures() {
     type("e wait");
     Check(scene == 0 && d.pages.Saw("a pie"), "gestures: not in a vehicle");
     driving = false;
+    // The benches of the city: none near, one that the server gives, and one that somebody else has.
+    type("e asiento");
+    Check(!sits && d.pages.Saw("ningún sitio libre"), "gestures: no seat near");
+    bench = true;
+    const auto answers = [&](bool yes) {
+        int64_t number = 0;
+        for (const Message& m : d.sent) if (m.name == "scarlett:seatAsked") { mp::Reader a(m.data); a.Array(); number = a.Int(); }
+        mp::Writer w;
+        if (yes) w.Array(4).Int(number).Bool(true).Vector({0, 0, 0}).Int(0); else w.Array(3).Int(number).Bool(false).Text("taken");
+        d.Bag("player:3", "scarlett:seat", w.Take());
+        d.Step(30);
+    };
+    type("e seat");
+    answers(true);
+    const bool seated = sits;
+    const uint32_t before = cleared;
+    d.pages.down = {'W'};
+    d.Step(8);
+    d.pages.down.clear();
+    Check(seated && !sits && cleared == before + 1, "gestures: in a bench of the city, until they walk");
+    type("e seat");
+    answers(false);
+    Check(!sits && d.pages.Saw("acaba de ocuparlo"), "gestures: another player has that one");
+    d.now += 400;
+    d.Step(8);
     type("e");
     Check(d.pages.hold.keyboard && d.pages.Saw("\"title\":\"Gestos\"") && d.pages.Saw("Bailar") && d.pages.Saw("Hacer deporte"), "gestures: the menu");
     d.pages.Call("scarlett", "seen", "{\"token\":1}");
