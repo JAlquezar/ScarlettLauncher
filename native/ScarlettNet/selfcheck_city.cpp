@@ -183,6 +183,18 @@ static void PlatesAsIcons() {
     std::memcpy(pool.data() + 0x30, &full, 4);
     std::memcpy(game.At(g::kMarks), &itself, 8);
     Check(plates::PlateIcons::MarksLeft(base) == 2, "plates: how many marks the game can still have");
+    std::vector<uint8_t> map(0x400);
+    const auto put = [&](size_t at, float v) { std::memcpy(map.data() + at, &v, 4); };
+    const uint64_t kind = 0x1122334455667788ull;
+    std::memcpy(map.data(), &kind, 8);
+    put(0x300, -150), put(0x304, 420), put(0x314, 3), put(0x3A0, 12), put(0x3A4, 1.5f);
+    plates::View v;
+    const bool looks = plates::PlateIcons::Look(map.data(), kind, v);
+    Check(looks && v.x == -150 && v.y == 420 && v.closer == 2 && v.most == 8, "plates: where the map looks, and how near");
+    plates::View same = v;
+    const bool other = plates::PlateIcons::Look(map.data(), 5, same) || plates::PlateIcons::Look(nullptr, 0, same) || plates::PlateIcons::Look(reinterpret_cast<const uint8_t*>(0x10000), 0, same);
+    put(0x304, NAN);
+    Check(!other && !plates::PlateIcons::Look(map.data(), kind, same) && same.y == 420, "plates: what is not a map any more changes nothing");
     uint32_t name = 0;
     Check(plates::PlateIcons::The().Ready(0) == "wait" && plates::PlateIcons::The().Icon("1", name) == "wait" && name == 0 && !plates::PlateIcons::The().Last(5).zoom, "plates: and before there is a game, it waits");
 }

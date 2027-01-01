@@ -151,11 +151,31 @@ public:
     }
     size_t Made() const { return icons_.size(); }
 
-    /// The big map as it was the last time that it was moved.
+    /// The big map: as it is now, or as it was the last time that the game said how near it is, if that one is not there any more.
     View Last(uint64_t now) const {
         const uint64_t at = s_at.load(std::memory_order_acquire);
         if (at == 0) return {};
-        return {s_x.load(std::memory_order_relaxed), s_y.load(std::memory_order_relaxed), s_closer.load(std::memory_order_relaxed), s_most.load(std::memory_order_relaxed), true, now > at ? now - at : 0};
+        View v{s_x.load(std::memory_order_relaxed), s_y.load(std::memory_order_relaxed), s_closer.load(std::memory_order_relaxed), s_most.load(std::memory_order_relaxed), true, now > at ? now - at : 0};
+        Look(s_map.load(std::memory_order_relaxed), s_kind.load(std::memory_order_relaxed), v);
+        return v;
+    }
+    /// Where a map of the game looks, and how near. False, and v as it was, if that is not a map. kind: what its first bytes have to be, or 0.
+    static bool Look(const uint8_t* map, uint64_t kind, View& v) {
+        float place[2]{}, near_ = 0, ends[2]{};
+        uint64_t is = 0;
+        __try {
+            if (map == nullptr) return false;
+            std::memcpy(&is, map, sizeof(is));
+            std::memcpy(place, map + 0x300, sizeof(place));
+            std::memcpy(&near_, map + 0x314, sizeof(near_));
+            std::memcpy(ends, map + 0x3A0, sizeof(ends));
+        } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+        if ((kind != 0 && is != kind) || !(ends[1] > 0) || !(ends[0] > ends[1]) || !(near_ > 0) || !std::isfinite(near_ + ends[0]) || !(std::fabs(place[0]) < 30000) || !(std::fabs(place[1]) < 30000)) return false;
+        v.x = place[0];
+        v.y = place[1];
+        v.closer = near_ / ends[1];
+        v.most = ends[0] / ends[1];
+        return true;
     }
 
     /// How many marks the game can still have, of all kinds.
@@ -183,17 +203,14 @@ private:
     }
     static uintptr_t __fastcall OnZoom(uint8_t* map, float zoom, uint8_t a, uint8_t b, uint8_t c) {
         const uintptr_t done = s_zoom(map, zoom, a, b, c);
-        float place[2]{}, near_ = 0, ends[2]{};
-        __try {
-            std::memcpy(place, map + 0x300, sizeof(place));
-            std::memcpy(&near_, map + 0x314, sizeof(near_));
-            std::memcpy(ends, map + 0x3A0, sizeof(ends));
-        } __except (EXCEPTION_EXECUTE_HANDLER) { return done; }
-        if (!(ends[1] > 0) || !(ends[0] > ends[1]) || !(near_ > 0) || !std::isfinite(place[0] + place[1] + near_ + ends[0])) return done;
-        s_x.store(place[0], std::memory_order_relaxed);
-        s_y.store(place[1], std::memory_order_relaxed);
-        s_closer.store(near_ / ends[1], std::memory_order_relaxed);
-        s_most.store(ends[0] / ends[1], std::memory_order_relaxed);
+        View v;
+        if (!Look(map, 0, v)) return done;
+        s_x.store(v.x, std::memory_order_relaxed);
+        s_y.store(v.y, std::memory_order_relaxed);
+        s_closer.store(v.closer, std::memory_order_relaxed);
+        s_most.store(v.most, std::memory_order_relaxed);
+        s_kind.store(*reinterpret_cast<const uint64_t*>(map), std::memory_order_relaxed);
+        s_map.store(map, std::memory_order_relaxed);
         s_at.store(GetTickCount64(), std::memory_order_release);
         return done;
     }
@@ -201,7 +218,8 @@ private:
     static inline hook::InlineHook s_hook;
     static inline ZoomFn s_zoom = nullptr;
     static inline std::atomic<float> s_x{0}, s_y{0}, s_closer{1}, s_most{0};
-    static inline std::atomic<uint64_t> s_at{0};
+    static inline std::atomic<uint64_t> s_at{0}, s_kind{0};
+    static inline std::atomic<const uint8_t*> s_map{nullptr};
 
     std::wstring directory_;
     std::string version_, broken_;
