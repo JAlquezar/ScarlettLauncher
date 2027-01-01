@@ -6,6 +6,7 @@
 #include "EntityBody.h"
 #include "EntityJournal.h"
 #include "GameCalls.h"
+#include "GameRoom.h"
 
 #include <atomic>
 #include <functional>
@@ -259,6 +260,9 @@ public:
         for (const auto& w : wanted) {
             const Registry::Copy& c = *rules_.Find(w.second);
             Body& b = bodies_[w.second];
+            // Before its model is asked for: that already takes a place.
+            const room::For who = c.origin == Origin::Ambient ? room::For::Traffic : c.origin == Origin::Script ? room::For::Script : room::For::Player;
+            if (!(c.kind == Kind::Vehicle ? room::TheRoom().ForCar(who) : room::TheRoom().ForPerson(who))) continue;
             if (!abi::IsModelInCdImage64(base, c.model)) { CreateFailed(w.second, "not in the image yet", now); continue; }
             if (!abi::HasModelLoaded64(base, c.model)) {
                 if (++asked > kMostModels) break;

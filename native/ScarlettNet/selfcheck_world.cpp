@@ -854,6 +854,22 @@ static void TestTrainsAndAnimals() {
     }
 }
 
+/// With the tables of the game almost full, the traffic of the others waits and the car of a player does not.
+static void TestRoom() {
+    room::Room& tables = room::TheRoom();
+    tables.Tell(0, {175, 200});
+    auto g = std::make_unique<Game>();
+    g->Rules();
+    g->Car(kId, 20, 0, Kind::Vehicle, 0, Origin::Ambient);
+    g->Car(kId + 1, 40, 0, Kind::Vehicle, 0, Origin::Player);
+    g->Step(3);
+    Check(!g->Copy(kId).IsValid() && g->Copy(kId + 1).IsValid(), "room: a car of the traffic waits, and the one of a player does not");
+    tables.Tell(0, {100, 200});
+    g->Step(3);
+    Check(g->Copy(kId).IsValid(), "room: and it comes when there is room");
+    tables.Tell(0, {10, 200});
+}
+
 /// A car that is painted once it is already there, also when nobody drives it and when it has to be made again.
 static void TestPaintedLater() {
     using Items = std::vector<uint32_t>;
@@ -1182,6 +1198,7 @@ int main() {
     TestLongLoad();
     TestTrafficAtSpeed();
     TestTrainsAndAnimals();
+    TestRoom();
     TestPaintedLater();
     TestHealthOfCars();
     TestPaceOfPoses();

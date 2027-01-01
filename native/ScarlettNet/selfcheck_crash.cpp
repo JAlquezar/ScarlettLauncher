@@ -60,6 +60,7 @@ static int Child(const std::string& how) {
     crash::State& s = crash::Now();
     s.phase = static_cast<int>(crash::Phase::Playing);
     s.cars = 12; s.people = 34; s.carCopies = 5; s.peopleCopies = 6;
+    s.room[1] = uint64_t(150) << 32 | 140;
     s.gameThread = GetCurrentThreadId();
     s.frameMs = GetTickCount64();
     const uint64_t args[2] = {0xAB, 0xCD};
@@ -130,7 +131,7 @@ int main(int argc, char** argv) {
     End e = Run(L"fault");
     std::printf("%s", e.log.c_str());
     Check(e.code == 0xC0000005 && e.asked, "a fall: whoever was before is still asked, and decides");
-    Check(Has(e.log, "kind=fault") && Has(e.log, "code=0xC0000005 at=selfcheck_crash.exe+0x") && Has(e.log, "read=0x8 phase=playing") && Has(e.log, "of=game") && Has(e.log, "cars=12 people=34 copies=5/6"), "a fall: what, where and what was going on");
+    Check(Has(e.log, "kind=fault") && Has(e.log, "code=0xC0000005 at=selfcheck_crash.exe+0x") && Has(e.log, "read=0x8 phase=playing") && Has(e.log, "of=game") && Has(e.log, "cars=12 people=34 copies=5/6") && Has(e.log, "room=0/0,140/150,"), "a fall: what, where and what was going on");
     Check(Has(e.log, "calls=0x00001234:SetSomething") && !Has(e.log, "inside="), "a fall: the last function of the game that was called");
     Check(Times(e.log, "[crash] #") >= 6 && Has(e.log, "#1 selfcheck_crash.exe+0x") && Has(e.log, "KERNEL32.DLL+0x") && Has(e.log, "[crash] end"), "a fall: who called whom, to the beginning");
     Check(Has(e.log, "registers rax=0x") && Has(e.log, " r15=0x"), "a fall: the registers");

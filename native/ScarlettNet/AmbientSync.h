@@ -6,6 +6,7 @@
 #include "GameAbi.h"
 #include "CarHealth.h"
 #include "GameReads.h"
+#include "GameRoom.h"
 #include "SyncBase64.h"
 #include "SyncTraceLog.h"
 
@@ -2658,11 +2659,11 @@ private:
         }
 
         const bool canSpawnVeh = !vehSpawn_.active && !pedSpawn_.active &&
-            readyVeh != nullptr &&
+            readyVeh != nullptr && room::TheRoom().ForCar(room::For::Traffic) &&
             activeVehCount < kMaxTrackedVehs && followerVehs_.size() < kMaxTrackedVehs + 12 &&
             scarlett::abi::ElapsedMs(nowMs, lastVehSpawnSubmitMs_) >= kVehSpawnSpacingMs;
         const bool canSpawnPed = !pedSpawn_.active && !vehSpawn_.active &&
-            readyPed != nullptr &&
+            readyPed != nullptr && room::TheRoom().ForPerson(room::For::Traffic) &&
             activePedCount < kMaxTrackedPeds && followerPeds_.size() < kMaxTrackedPeds + 12 &&
             scarlett::abi::ElapsedMs(nowMs, lastPedSpawnSubmitMs_) >= kPedSpawnSpacingMs;
 

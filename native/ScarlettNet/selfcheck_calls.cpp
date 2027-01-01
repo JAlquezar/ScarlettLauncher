@@ -9,6 +9,7 @@
 
 #include "FrameWatch.h"
 #include "GameAbi.h"
+#include "GameRoom.h"
 #include "VehicleParts.h"
 
 #include <cstdio>
@@ -168,6 +169,73 @@ static void TooMany() {
     Check(Free(), "without keeping the lock either");
 }
 
+/// The tables of the game that close it when they are full.
+static void HowFull() {
+    struct Header { uint64_t data = 1; uint32_t place = 0, most = 0, used = 0; uint8_t rest[0x40]{}; };
+    static Header heads[room::kTableCount];
+    static uint8_t maker[0x80]{};
+    const int most[] = {200, 150, 250, 300, 600};
+    for (size_t i = 0; i < room::kTableCount; ++i) {
+        const room::Table& t = room::kTables[i];
+        heads[i].place = t.place; heads[i].most = most[i];
+        Page(t.putsIt); Page(t.at);
+        std::memcpy(g_image + t.putsIt, t.code, sizeof(t.code));
+        *reinterpret_cast<void**>(g_image + t.at) = &heads[i];
+    }
+    Page(room::kRvaScriptCarsAsked); Page(room::kRvaMakerAsked); Page(room::kRvaMaker);
+    int32_t& cars = *reinterpret_cast<int32_t*>(Page(room::kRvaScriptCars));
+    int32_t& coming = *reinterpret_cast<int32_t*>(maker + room::kMakerWaiting);
+    *reinterpret_cast<void**>(g_image + room::kRvaMaker) = maker;
+    std::memcpy(g_image + room::kRvaMakerAsked, room::kMakerAsked, sizeof(room::kMakerAsked));
+
+    room::Room r;
+    uint64_t now = 1000;
+    const auto look = [&] { r.Look(Base(), now += 200); };
+    const auto who = [&](bool car) { return car ? int(r.ForCar(room::For::Traffic)) * 100 + int(r.ForCar(room::For::Script)) * 10 + int(r.ForCar(room::For::Player))
+                                                : int(r.ForPerson(room::For::Traffic)) * 100 + int(r.ForPerson(room::For::Script)) * 10 + int(r.ForPerson(room::For::Player)); };
+    Check(who(true) == 111 && who(false) == 111, "room: before the first look nobody waits");
+    cars = 99;
+    look();
+    std::vector<std::string> said = r.TakeLines();
+    Check(said.size() == 1 && said[0].find("not in this build") != std::string::npos && said[0].find("script cars") != std::string::npos && !r.Now(room::kScriptCars).Known() && who(true) == 111,
+          "room: a number whose code is another one is not read");
+
+    std::memcpy(g_image + room::kRvaScriptCarsAsked, room::kScriptCarsAsked, sizeof(room::kScriptCarsAsked));
+    room::Room again;
+    const auto both = [&] { again.Look(Base(), now += 200); };
+    cars = 80; coming = 3;
+    both();
+    Check(again.Now(room::kScriptCars).used == 83 && again.ForCar(room::For::Traffic), "room: the cars that there are and the ones on their way");
+    cars = 84;
+    both();
+    Check(!again.ForCar(room::For::Traffic) && again.ForCar(room::For::Script) && again.ForPerson(room::For::Traffic), "room: near the hundred the traffic waits, and the people do not");
+    cars = 79;
+    both();
+    Check(!again.ForCar(room::For::Traffic), "room: one car less does not open it again");
+    cars = 60;
+    both();
+    Check(again.ForCar(room::For::Traffic), "room: and some less do");
+
+    for (const auto& step : {std::pair<int, int>{160, 111}, {171, 11}, {185, 1}, {195, 0}}) {
+        heads[0].used = step.first;
+        look();
+        Check(who(true) == step.second && who(false) == 111, "room: " + std::to_string(step.first) + " of 200 models of cars");
+    }
+    Check(r.ShareOfCars() < 1.0f && r.ShareOfPeople() == 1.0f, "room: and then the game itself makes fewer cars");
+    r.Turn(false);
+    Check(who(true) == 111 && r.ShareOfCars() == 1.0f, "room: switched off, nobody waits");
+    r.Turn(true);
+    heads[0].used = 201;
+    look();
+    Check(r.Now(0).used == 195, "room: a number that cannot be is not believed");
+    heads[0].used = 20; heads[4].used = 400;
+    look();
+    Check(who(true) == 111 && who(false) == 11, "room: the movements are for the people");
+    *reinterpret_cast<void**>(g_image + room::kTables[4].at) = reinterpret_cast<void*>(uintptr_t(0x10));
+    look();
+    Check(r.Now(4).used == 400, "room: a table that is not there is not read");
+}
+
 int main() {
     g_image = static_cast<uint8_t*>(VirtualAlloc(nullptr, 0xB000000, MEM_RESERVE, PAGE_NOACCESS));
     Page(abi::kRvaScriptEntityMutex);
@@ -179,6 +247,7 @@ int main() {
     Times();
     Doors();
     TooMany();
+    HowFull();
     std::printf(g_failed == 0 ? "ALL OK\n" : "%d FAILED\n", g_failed);
     return g_failed;
 }

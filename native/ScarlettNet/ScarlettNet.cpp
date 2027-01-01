@@ -25,6 +25,7 @@
 #include "NativeI18n.h"
 #include "NetTransport.h"
 #include "FrameWatch.h"
+#include "GameRoom.h"
 #include "GameWeapons.h"
 #include "LineFile.h"
 #include "NetWatch.h"
@@ -1691,6 +1692,9 @@ void CountForFalls(uintptr_t base, ULONGLONG now) {
     scarlett::crash::State& s = scarlett::crash::Now();
     s.cars.store(c.cars); s.people.store(c.people); s.carCopies.store(c.carCopies); s.peopleCopies.store(c.peopleCopies);
     s.players.store(static_cast<int>(g_remotePeers.LivePeers(base, now).size()) + 1);
+    static_assert(std::size(s.room) == scarlett::room::kCounts);
+    for (size_t i = 0; i < std::size(s.room); ++i)
+        if (const scarlett::room::Count c = scarlett::room::TheRoom().Now(i); c.Known()) s.room[i].store(static_cast<uint64_t>(c.most) << 32 | static_cast<uint32_t>(c.used));
 }
 
 /// The server writes it in its log, so that whoever runs it knows why a player left. Once.
@@ -1884,6 +1888,7 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
         }
         g_backend.Invoker().DrainTick(base);
         if (g_scriptGame.NewFrame(base, now)) {
+            scarlett::room::TheRoom().Look(base, now);
             const scarlett::calls::SlowCall slow = scarlett::calls::TakeSlowest();
             g_frames.Frame(PreciseMs(), slow.rva == 0 ? std::string() : NameOfCall(slow.rva), slow.ms);
             { PartOfFrame part("full sync"); StepFullSync(base, now); }
@@ -1926,8 +1931,8 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
             (g_entitySync.HandlesTraffic() ? g_entitySync.SuppressVehicles() : hostSuppress);
         const bool ambSuppress = studioSuppress ||
             (g_entitySync.HandlesPeds() ? g_entitySync.SuppressPeds() : hostSuppress);
-        const float tDens = vehSuppress ? 0.0f : g_targetTrafficDensity.load() * g_entitySync.ShareOfCars();
-        const float pDens = ambSuppress ? 0.0f : g_targetPedDensity.load() * g_entitySync.ShareOfPeds();
+        const float tDens = vehSuppress ? 0.0f : g_targetTrafficDensity.load() * g_entitySync.ShareOfCars() * scarlett::room::TheRoom().ShareOfCars();
+        const float pDens = ambSuppress ? 0.0f : g_targetPedDensity.load() * g_entitySync.ShareOfPeds() * scarlett::room::TheRoom().ShareOfPeople();
         if (tDens < 0.999f || tDens > 1.001f) {
             scarlett::abi::SetVehicleDensityMultiplierThisFrame(base, tDens);
             scarlett::abi::SetRandomVehicleDensityMultiplierThisFrame(base, tDens);
@@ -4192,6 +4197,14 @@ DWORD WINAPI UdpSyncThread(LPVOID) {
                     SaveBug(modDir, cfg, TrimCopy(msg.substr(4)));
                     continue;
                 }
+                if (msg == "/limits" || msg == "/limits on" || msg == "/limits off") {
+                    scarlett::room::Room& room = scarlett::room::TheRoom();
+                    if (msg != "/limits") room.Turn(msg == "/limits on");
+                    g_nametagOverlay.ShowToast(std::string(room.On() ? scarlett::i18n::Tr("The game keeps room for what matters", "El juego guarda sitio para lo importante")
+                                                                     : scarlett::i18n::Tr("Nobody waits for room in the game", "Nadie espera a que haya sitio en el juego")) + ": " + room.Numbers(false), 8000);
+                    LogLine(modDir, std::string("[room] ") + (room.On() ? "on, " : "off, ") + room.Numbers(true));
+                    continue;
+                }
                 if (msg == "/crashlog on" || msg == "/crashlog off") {
                     const bool on = msg == "/crashlog on";
                     WriteFalls(modDir, on);
@@ -4628,6 +4641,7 @@ DWORD WINAPI WorkerThread(LPVOID) {
                 }
             }
             g_worldKeeper.TakeLines(drained);
+            for (std::string& line : scarlett::room::TheRoom().TakeLines()) drained.push_back(std::move(line));
             scarlett::menu::PauseMenu::TakeLines(drained);
             scarlett::phone::PhoneApps::TakeLines(drained);
             for (std::string& line : g_scriptGame.TakeLines()) drained.push_back(std::move(line));

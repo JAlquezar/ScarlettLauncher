@@ -40,6 +40,7 @@ inline constexpr DWORD kFileBytes = 256 * 1024;
 struct State {
     std::atomic<int> phase{0}, players{0}, cars{-1}, people{-1}, carCopies{0}, peopleCopies{0};
     std::atomic<uint64_t> frameMs{0}, sinceMs{0};
+    std::atomic<uint64_t> room[6]{};  // places taken and, above, places that there are, in the order of GameRoom.h
     std::atomic<uint32_t> gameThread{0};
 };
 
@@ -191,6 +192,9 @@ inline void Write(const char* kind, const EXCEPTION_RECORD* x, const CONTEXT* c,
     t.S(" phase=").S(PhaseName(s.phase.load(std::memory_order_relaxed))).S(" up=").U(since == 0 ? 0 : (now - since) / 1000);
     if (frame != 0) t.S(" frame=").U(now > frame ? now - frame : 0);
     t.S(" players=").I(s.players.load()).S(" cars=").I(s.cars.load()).S(" people=").I(s.people.load()).S(" copies=").I(s.carCopies.load()).S("/").I(s.peopleCopies.load()).S("\r\n");
+    t.S("[crash] room=");
+    for (const auto& r6 : s.room) { const uint64_t v = r6.load(); t.S(&r6 == s.room ? "" : ",").U(v & 0xFFFFFFFF).S("/").U(v >> 32); }
+    t.S("\r\n");
     Calls(t, x != nullptr);
     if (const uint32_t owner = OwnerOf(calls::detail::TheRoom().gate.load()); owner != 0 && owner != 0xFFFFFFFF) t.S("[crash] gate=").U(owner).S("\r\n");
     Flush(t);  // the rest may not get anywhere

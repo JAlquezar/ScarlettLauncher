@@ -3166,6 +3166,10 @@ static void Making() {
     s.Drop(gone);
     for (int i = 0; i < 600; ++i) { now += 16; game.Step(0.016); s.Step(base, 3, now, [](NativeHandle) { return false; }, made); }
     Check(int(game.ents.size()) == before && s.Waiting() == 0, "making: nobody waits for it, nothing stays");
+    room::TheRoom().Tell(4, {540, 600});
+    a = run(s.Ask(o, now));
+    Check(a.state == SpawnAnswer::Failed && a.why == "the game has no room for more" && int(game.ents.size()) == before, "making: with the tables of the game almost full it waits, and then it says why");
+    room::TheRoom().Tell(4, {20, 600});
     for (size_t i = 0; i < Spawner::kMaxWaiting; ++i) s.Ask(o, now);
     Check(s.Ask(o, now) == 0, "making: with a limit");
 }
