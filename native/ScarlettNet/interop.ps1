@@ -43,7 +43,7 @@ function Wait-Run($j) {
 }
 try {
     foreach ($name in 'world', 'live') {
-        & cmd.exe /c "`"$vcvars`" >nul && cl.exe /nologo /O2 /EHsc /MT /W4 /std:c++17 /Fo`"$out\\`" /Fe`"$out\$name.exe`" `"$root\interop_$name.cpp`" ws2_32.lib bcrypt.lib winmm.lib winhttp.lib user32.lib"
+        & cmd.exe /c "`"$vcvars`" >nul && cl.exe /nologo /O2 /EHsc /MT /W4 /std:c++17 /bigobj /Fo`"$out\\`" /Fe`"$out\$name.exe`" `"$root\interop_$name.cpp`" ws2_32.lib bcrypt.lib winmm.lib winhttp.lib user32.lib"
         if ($LASTEXITCODE -ne 0) { throw "cl.exe exited with code $LASTEXITCODE" }
     }
     & dotnet build $server -c Release --nologo -v q -o "$out\host"
