@@ -910,7 +910,7 @@ void BazaarPages(const std::wstring& exe) {
         {"scarlett-bank", "bank", R"({"cash":5000,"bank":15000,"number":"5550142","least":1,"most":100000,"deposit":true,"moves":[],"people":[]})", {VK_RIGHT, VK_RETURN, VK_DOWN, VK_DOWN, VK_RETURN, VK_DOWN, VK_RETURN}, R"({"order":"deposit","about":{"amount":5000})"},
         {"scarlett-contacts", "contacts", R"({"number":"5550142","longest":240,"messages":true,"places":true,"bank":true,"blocked":[],"contacts":[],"chats":[],"people":[{"number":"5550177","name":"Ana","near":true}]})", {VK_RETURN}, R"({"order":"share")"},
         {"scarlett-groups", "group", R"({"me":1,"most":6,"safe":true,"invitation":"Ana","members":[],"people":[],"talk":[]})", {VK_DOWN, VK_RETURN}, R"({"order":"accept")"},
-        {"scarlett-races", "races", R"({"me":1,"may":true,"laps":10,"wait":30,"fewest":4,"tracks":[{"name":"port","points":4,"km":1.5,"loop":true,"shape":[[0,0],[9,0],[9,9],[0,9]]}],"race":{"track":"port","laps":1,"by":"Ana","open":true,"starts":20,"total":4,"racers":[]}})", {VK_RETURN}, R"({"order":"join")"},
+        {"scarlett-races", "races", R"({"me":1,"may":true,"laps":10,"wait":30,"fewest":4,"tracks":[{"name":"port","points":4,"km":1.5,"loop":true,"shape":[[0,0],[9,0],[9,9],[0,9]]}],"races":[{"id":1,"track":"port","laps":1,"by":"Ana","open":true,"starts":20,"racers":0}],"race":{"id":1,"track":"port","laps":1,"by":"Ana","open":true,"starts":20,"total":4,"racers":[]}})", {VK_RETURN}, R"({"order":"join")"},
     };
     for (const App& a : apps) {
         pages.Open(PageFiles{a.resource, "html/index.html", 0, package(a.resource, {"index.html", "style.css", "kit.css", "kit.js", "app.js", "kit.woff2"})});

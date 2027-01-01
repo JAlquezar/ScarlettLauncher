@@ -1955,6 +1955,110 @@ static void Applications() {
     Check(std::none_of(c.link.log.begin(), c.link.log.end(), [](const std::string& l) { return l[0] == '2'; }), "applications: no errors");
 }
 
+/// A race in the game of one of the racers: the place of the start, the ghosts, and back to the last point.
+static void Races() {
+    wchar_t folder[MAX_PATH]{};
+    if (!GetEnvironmentVariableW(L"SCARLETT_BAZAAR", folder, MAX_PATH)) { std::printf("--   races: ScarlettServer is not beside this repository, not checked\n"); return; }
+    const auto code = [&](const char* settings) {
+        std::vector<std::string> all;
+        for (const wchar_t* n : {L"config.lua", L"texts.lua", L"kit.lua", L"client.lua"}) all.push_back(FileText((std::wstring(folder) + L"\\scarlett-races\\" + n).c_str()));
+        all.insert(all.begin() + 1, settings);
+        return all;
+    };
+    Client c(L"races");
+    c.Join();
+    c.Player(4, "rival", "Ana");
+    const NativeHandle theirs{9, 1};
+    float mine[3]{}, other[3]{2, 0, 0};
+    std::vector<std::string> did;
+    c.link.play = [&](const std::string& n, const Cells& in, uint64_t* ret) {
+        const auto f = [&](int i) { float v; const uint32_t bits = uint32_t(in.at[i]); std::memcpy(&v, &bits, 4); return std::to_string(int(std::lround(v * 100))); };
+        ret[0] = 0;
+        if (n == "DoesEntityExist") ret[0] = in.at[0] != 0;
+        else if (n == "GetVehiclePedIsIn") { const NativeHandle& h = in.at[0] == c.link.me.lo ? c.link.car : theirs; ret[0] = h.lo; ret[1] = h.hi; }
+        else if (n == "GetEntityCoords") std::memcpy(ret, in.at[0] == theirs.lo || in.at[0] == c.link.other.lo ? other : mine, 12);
+        else if (n == "SetEntityNoCollisionEntity") did.push_back(std::to_string(in.at[0]) + (in.at[in.count - 1] & 1 ? " hits " : " through ") + std::to_string(in.at[in.count - 1 > 2 ? 2 : 1]));
+        else if (n == "FreezeEntityPosition") did.push_back(std::string(in.at[in.count - 1] & 1 ? "held " : "free ") + std::to_string(in.at[0]));
+        else if (n == "SetEntityHeading") did.push_back("looks " + f(in.count - 1));
+        else if (n == "SetVehicleFixed") did.push_back("fixed");
+        else return n.rfind("Set", 0) == 0 || n.rfind("Get", 0) == 0;
+        return true;
+    };
+    const auto joined = [&] { std::string all; for (const std::string& d : did) if (all.find(d + ";") == std::string::npos) all += d + "; "; did.clear(); return all; };
+    const auto start = [&](const char* settings) {
+        const size_t before = c.sent.size();
+        c.Start("scarlett-races", c.offer.Resource("scarlett-races", code(settings)));
+        return c.Until([&] { return c.sent.size() > before && c.Reported("scarlett-races") >= 0; }) && c.Reported("scarlett-races") == 0;
+    };
+    const auto stop = [&] { c.Stop("scarlett-races"); return c.Until([&] { return !c.world.IsRunning("scarlett-races"); }); };
+    const auto track = [&] {
+        mp::Writer w;
+        w.Array(3).Array(2).Array(3).Int(100).Int(0).Int(0).Array(3).Int(200).Int(0).Int(0);
+        c.Event("scarlett-races:track", w.Int(1).Int(1).Take());
+        c.Step(2);
+    };
+    const auto grid = [&](bool place) {
+        mp::Writer w;
+        w.Array(2);
+        if (place) w.Array(4).Int(9).Int(0).Int(0).Int(270); else w.Nil();
+        c.Event("scarlett-races:grid", w.Array(2).Int(3).Int(4).Take());
+        c.Step(20);
+    };
+    const auto tell = [&](const char* key) { c.Event("scarlett-races:tell", mp::Writer().Array(1).Text(key).Take()); c.Step(2); };
+    const auto passes = [&] { c.Step(20); return joined().find("3 through 9") != std::string::npos; };
+
+    Check(start("Config.phone = false"), "races: it starts");
+    track();
+    Check(c.link.points.size() == 1 && c.link.points[0].second && c.link.points[0].first.x == 100, "races: the start is seen in the street while they wait");
+    grid(true);
+    std::string said = joined();
+    Check(said.find("looks 471") != std::string::npos && said.find("held 3") != std::string::npos && said.find("3 through 9") != std::string::npos && said.find("9 through 3") != std::string::npos,
+          "races: my car is in its place, still, and the others pass through it in both ways: " + said);
+    tell("go");
+    Check(joined().find("free 3") != std::string::npos && passes(), "races: it is free at the start, and they are ghosts until the end");
+    c.Event("scarlett-races:back", mp::Writer().Array(2).Array(4).Int(100).Int(0).Int(0).Int(90).Int(77).Take());
+    c.Step(3);
+    said = joined();
+    Check(said.find("fixed") != std::string::npos && said.find("looks 157") != std::string::npos, "races: back to the last point, with the car as new: " + said);
+    c.Event("scarlett-races:back", mp::Writer().Array(2).Array(4).Int(100).Int(0).Int(0).Int(90).Int(5).Take());
+    c.Step(3);
+    Check(joined().find("fixed") == std::string::npos && c.Said("Your vehicle is gone"), "races: and if the car is not there any more, it says it");
+
+    // Two that are one inside of the other when it ends would jump if they were solid at once.
+    c.Event("scarlett-races:end", mp::Writer().Array(0).Take());
+    c.Step(20);
+    const bool waits = joined().find("hits") == std::string::npos;
+    other[0] = 30;
+    c.Step(20);
+    said = joined();
+    Check(waits && said.find("3 hits 9") != std::string::npos && said.find("9 hits 3") != std::string::npos, "races: at the end they are solid again, when they are apart: " + said);
+
+    track();
+    grid(true);
+    joined();
+    c.Step(900);
+    Check(joined().find("free 3") != std::string::npos, "races: without the word of the server, nobody is left without being able to drive");
+    Check(stop() && joined().find("3 hits 9") != std::string::npos, "races: when it stops, nothing is left as a ghost");
+
+    Check(start("Config.phone = false Config.ghosts = 2"), "races: ghosts for two seconds");
+    track();
+    grid(false);
+    said = joined();
+    Check(said.find("looks") == std::string::npos && said.find("held 3") != std::string::npos && said.find("3 through 9") != std::string::npos, "races: a track from before, each one from where they are: " + said);
+    tell("go");
+    const bool first = passes();
+    c.Step(120);
+    joined();
+    Check(first && !passes(), "races: and then they hit each other");
+    Check(stop() && start("Config.phone = false Config.ghosts = false"), "races: without ghosts");
+    track();
+    grid(true);
+    tell("go");
+    Check(!passes(), "races: nobody is one");
+    stop();
+    Check(std::none_of(c.link.log.begin(), c.link.log.end(), [](const std::string& l) { return l[0] == '2'; }), "races: no errors");
+}
+
 /// The icons of the resources in the phone of the game.
 static void GamePhone() {
     Client c(L"gamephone");
@@ -4286,7 +4390,7 @@ int main(int count, char** given) {
     const std::set<std::string> only(given + (count > 0 ? 1 : 0), given + count);
     struct Part { const char* name; void (*check)(); bool engine; };
     const Part parts[] = {{"packages", Packages, true}, {"talk", Talk, true}, {"limits", Limits, true}, {"natives", Natives, true}, {"dialects", Dialects, true}, {"hud", Hud, true}, {"base", Base, true}, {"core", Core, true}, {"money", MoneyAndList, true}, {"target", Targets, true}, {"workshop", Workshop, true}, {"places", Places, true}, {"demo", Demo, true},
-        {"bones", Bones, true}, {"bazaar", Bazaar, true}, {"applications", Applications, true}, {"lab", Lab, true}, {"gamephone", GamePhone, true}, {"chatpage", ChatPage, true}, {"chat", ChatOfTheServer, true}, {"pages", Pages, true}, {"keys", Keys, true}, {"javascript", JavaScript, true}, {"templates", Templates, true}, {"compat", Compat, true}, {"fivem", FiveM, true}, {"weather", Weather, true}, {"cars", Cars, true}, {"police", Police, true}, {"shops", Shops, true}, {"doors", Doors, true}, {"population", Populations, true}, {"map", Map, true}, {"ground", Ground, true}, {"gestures", Gestures, true}, {"lists", Lists, true},
+        {"bones", Bones, true}, {"bazaar", Bazaar, true}, {"applications", Applications, true}, {"races", Races, true}, {"lab", Lab, true}, {"gamephone", GamePhone, true}, {"chatpage", ChatPage, true}, {"chat", ChatOfTheServer, true}, {"pages", Pages, true}, {"keys", Keys, true}, {"javascript", JavaScript, true}, {"templates", Templates, true}, {"compat", Compat, true}, {"fivem", FiveM, true}, {"weather", Weather, true}, {"cars", Cars, true}, {"police", Police, true}, {"shops", Shops, true}, {"doors", Doors, true}, {"population", Populations, true}, {"map", Map, true}, {"ground", Ground, true}, {"gestures", Gestures, true}, {"lists", Lists, true},
         {"models", ModelNames, false}, {"making", Making, false}, {"painting", Painting, false}, {"discord", DiscordCheck, false}};
     for (const std::string& name : only) Check(std::any_of(std::begin(parts), std::end(parts), [&](const Part& p) { return name == p.name; }), "there is a part called " + name);
     wchar_t exe[MAX_PATH]{}, temp[MAX_PATH]{};
