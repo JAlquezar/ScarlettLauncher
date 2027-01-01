@@ -24,8 +24,12 @@ struct PeerView {
     double Speed() const { return std::sqrt(vx * vx + vy * vy); }
 };
 
-/// Nothing, everything, the tasks only (the weapon may change), or its place only (it aims and shoots, but does not walk).
-enum class Hold : uint8_t { None = 0, Body = 1, Tasks = 2, Place = 3 };
+/// Nothing, everything, the tasks only (the weapon may change), its place only (it aims and shoots, but does not walk), or what its
+/// player is seen to do: no order at all, since its posture says it.
+enum class Hold : uint8_t { None = 0, Body = 1, Tasks = 2, Place = 3, Posed = 4 };
+
+/// Where a copy with the posture of its player has to be, at the instant that is being shown.
+struct PosedCopy { std::string id; double x = 0, y = 0, vx = 0, vy = 0; };
 
 constexpr uint32_t kUnarmed = 0xA2719263u, kAnyPattern = 0x5D60E4E0u;
 inline bool Armed(uint32_t weapon) { return weapon != 0 && weapon != kUnarmed && weapon != 0x5595784Fu; }
@@ -223,6 +227,7 @@ public:
     Hold Step(uintptr_t base, uint64_t now, const PeerView& p, NativeHandle target, const abi::Vec3& me, bool direct = false) {
         if (p.ped != body_) Forget(p.ped);
         if (!p.ped.IsValid()) return Hold::None;
+        Stiff(base, false);
         if (!p.alive || !known_ || now - news_.At() > kSilenceMs) {
             if (p.alive) LetGo(base, now, p);
             else { Finish(base, now, p); blow_.Cancel(base, p.ped); }
@@ -270,9 +275,33 @@ public:
         return Reload(base, now, p) ? Hold::Tasks : Hold::None;
     }
 
+    /// The same, for a copy that is seen with the real posture of its player. A jump, a punch or a fall are in it, so they are not
+    /// ordered. What needs something besides the body goes on being ordered: a parachute, a magazine, what somebody has in the hands.
+    /// @param loose its player is in the air, on the ground, in the water or climbing
+    Hold StepPosed(uintptr_t base, uint64_t now, const PeerView& p, bool loose) {
+        if (p.ped != body_) Forget(p.ped);
+        Stiff(base, true);
+        const bool flies = act_.move == Move::FreeFall || act_.move == Move::Parachute;
+        if (doing_ != Move::Normal && !flies) Finish(base, now, p);
+        if (blow_.On()) blow_.Cancel(base, p.ped);
+        jumps_ = climbs_ = strikes_ = 0;
+        staggerMs_ = 0;
+        looks_ = false;
+        if (flies) {
+            const abi::Vec3 at = abi::GetEntityCoords(base, p.ped, true);
+            Choose(base, now, p, at);
+            if (doing_ != Move::Normal) { Run(base, now, p, at); return Hold::Body; }
+        }
+        if (loose) return Hold::Posed;
+        if (Scenario(base, p)) return Hold::Body;
+        Crouch(base, p);
+        return Reload(base, now, p) ? Hold::Tasks : (act_.flags & kActStrike) != 0 ? Hold::Posed : Hold::None;
+    }
+
     /// Nobody will say anything else: the copy goes back to its usual life.
     void LetGo(uintptr_t base, uint64_t now, const PeerView& p) {
         if (!p.ped.IsValid() || p.ped != body_) return;
+        Stiff(base, false);
         const bool low = crouched_, busy = scenario_ != 0;
         blow_.Cancel(base, p.ped);
         gun_.Stop(base, p.ped);
@@ -286,6 +315,13 @@ public:
     }
 
 private:
+    /// A body that its game knocks down obeys its physics and not its posture.
+    void Stiff(uintptr_t base, bool on) {
+        if (stiff_ == on) return;
+        stiff_ = on;
+        abi::SetPedCanRagdoll(base, body_, !on);
+    }
+
     void NoteBlow() {
         Blow::Outcome o;
         if (!blow_.TakeOutcome(o)) return;
@@ -323,6 +359,7 @@ private:
         gun_.Forget();
         horn_ = NativeHandle{};
         looks_ = false;
+        stiff_ = false;
     }
 
     /// A player bends the knees, or takes a last step, before leaving the ground. A copy that is told to jump goes up almost at
@@ -672,7 +709,7 @@ private:
     JumpWays* ways_ = nullptr;
     JumpWays::Way way_ = JumpWays::Stride;
     unsigned tried_ = 0;             // ways that did nothing in this jump
-    bool onSpot_ = false, sawTask_ = false;
+    bool onSpot_ = false, sawTask_ = false, stiff_ = false;
     bool known_ = false, crouched_ = false, stands_ = false, left_ = false, looks_ = false;
     NativeHandle body_{}, horn_{};
     Move doing_ = Move::Normal;

@@ -1537,10 +1537,12 @@ void StepFullSync(uintptr_t base, ULONGLONG now) {
     f.immortal = g_godMode.load();
     const int32_t hour = g_currentWorldHour.load();
     f.night = hour >= 20 || hour < 6;
+    f.postures = g_snet2.Agreed(scarlett::net::kCapPosture);
     const LiveSync::Result r = g_live.Step(f, g_live.On() ? g_remotePeers.LivePeers(base, now) : std::vector<scarlett::live::PeerView>{});
     g_remotePeers.SetFullSync(g_live.On());
     g_remotePeers.SetCatchUp(g_live.CatchesUp());
     g_remotePeers.SetHolds(r.holds);
+    g_remotePeers.SetPosed(r.posed);
     for (const scarlett::abi::Vec3& at : r.blasts) g_remotePeers.SetBlast(at, now);
     for (const LiveSync::Wound& w : r.wounds) g_nametagOverlay.ShowDamageFlash(w.amount, "NPC");
     std::vector<std::string> logs = g_live.TakeLogs();
@@ -4553,6 +4555,7 @@ DWORD WINAPI WorkerThread(LPVOID) {
                 s_phoneTried = true;
                 const std::string why = scarlett::phone::PhoneApps::Install(g_gameBase.load());
                 scarlett::phone::PhoneGlass::Open(modDir, scarlett::net::Snet2ClientSession::kClientTag);
+                g_live.OpenBodies(modDir, scarlett::net::Snet2ClientSession::kClientTag);
                 LogLine(modDir, why.empty() ? "[phone] ready for the icons of the resources" : "[phone] WARNING the phone of the game stays as it is: " + why);
             }
             if (scarlett::input::ConsumeBlockedPauseNotify()) {
@@ -4999,6 +5002,7 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD reason, LPVOID) {
         g_running.store(false);
         g_pages.OnExit();
         scarlett::phone::PhoneGlass::OnExit();
+        g_live.OnExit();
         if (g_worker != nullptr) {
             WaitForSingleObject(g_worker, 1500);
             CloseHandle(g_worker);

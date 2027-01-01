@@ -11,7 +11,9 @@
 #pragma once
 
 #include "BodyPlay.h"
+#ifndef SCARLETT_FAKE_GAME
 #include "InlineHook.h"
+#endif
 
 #include <atomic>
 
@@ -320,6 +322,8 @@ private:
 
 inline Stage& TheStage() { static Stage s; return s; }
 
+#ifndef SCARLETT_FAKE_GAME
+
 /// Our functions in front of the two of the game.
 class BodyHooks {
 public:
@@ -378,5 +382,7 @@ private:
     static inline ComposeFn compose_ = nullptr;
     static inline int state_ = 0;
 };
+
+#endif
 
 }  // namespace scarlett::body

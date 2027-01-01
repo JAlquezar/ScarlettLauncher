@@ -65,9 +65,11 @@ enum Caps : uint32_t {
     // Bit 8 belonged to the builds of 2026-12-16 and has other rules.
     // Bit 9 is only announced by v2.29.0 and v2.29.1. Now the client answers the offer of the server.
     kCapAesGcm = 1u << 10,  // on its own: a Windows without it does not announce it
+    // Bit 11 is kept for the short movement.
+    kCapPosture = 1u << 12,  // the real posture of the bodies
     kCapsAllImplemented = kCapEncryptedAead | kCapReliableLanes | kCapQuantizedSync |
                           kCapRoutingBuckets | kCapAreaHostAmbient | kCapVehicleDamageV2 |
-                          kCapClockSync | kCapVoiceOpus48k,
+                          kCapClockSync | kCapVoiceOpus48k | kCapPosture,
 };
 
 struct Tlv {
@@ -855,6 +857,12 @@ public:
     bool IsConnected() const {
         std::lock_guard<std::mutex> lk(mu_);
         return state_ == SessionState::Connected;
+    }
+
+    /// What both sides speak in this session.
+    bool Agreed(uint32_t cap) const {
+        std::lock_guard<std::mutex> lk(mu_);
+        return state_ == SessionState::Connected && (negotiatedCaps_ & cap) != 0;
     }
 
     bool HasSessionKey() const {

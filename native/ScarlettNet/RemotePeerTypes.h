@@ -52,6 +52,8 @@ struct PendingRemoteShot {
 
 struct RemotePeer {
     live::Hold hold = live::Hold::None;  // the full synchronization is moving this copy
+    bool posed = false;                  // it has the posture of its player, who was going like this at the instant that is shown
+    double posedX = 0, posedY = 0, posedVx = 0, posedVy = 0;
     std::string id;
     std::string displayName;
     float targetX = 0.0f;

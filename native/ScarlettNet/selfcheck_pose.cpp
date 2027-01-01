@@ -9,7 +9,7 @@
 #endif
 #include <windows.h>
 
-#include "BodyRig.h"
+#include "fake_doll.h"
 
 #include <cstdio>
 #include <memory>
@@ -22,139 +22,6 @@ using namespace scarlett::body;
 static int g_failed = 0;
 static void Check(bool ok, const std::string& what) { std::printf("%s %s\n", ok ? "OK  " : "FAIL", what.c_str()); if (!ok) ++g_failed; }
 static std::string F(double v, int digits = 2) { char t[40]; std::snprintf(t, sizeof(t), "%.*f", digits, v); return t; }
-
-static Turn About(float x, float y, float z, float angle) {
-    const float n = std::sqrt(x * x + y * y + z * z), s = std::sin(angle / 2) / n;
-    return {x * s, y * s, z * s, std::cos(angle / 2)};
-}
-
-// ---------------------------------------------------------------- an invented skeleton
-
-/// Common bones that an animation moves, others that the game works out from them, and clothes. As in the game, some bones have no
-/// room of their own in the block of numbers.
-class Doll {
-public:
-    static constexpr int kCommon = 140, kTotal = 180;
-
-    explicit Doll(unsigned print = 0) {
-        for (int i = 0; i < kTotal; ++i) {
-            // Pelvis, a column, and limbs of eight bones that hang from it.
-            int p = i < 4 ? i - 1 : i < 12 ? i - 1 : 4 + (i - 12) / 8 % 8;
-            if (i >= 12 && (i - 12) % 8 != 0) p = i - 1;
-            if (i >= kCommon) p = i - kCommon;
-            if (i == 20 && print != 0) p = 6;
-            parents[i] = static_cast<int16_t>(p);
-            restAt[i] = i == 0 ? Spot{0, 0, 0} : i < 12 ? Spot{0.01f, 0.0f, 0.08f} : Spot{0.02f + 0.02f * (i % 3), 0.01f, -0.06f};
-        }
-        slotOf.assign(kTotal, -1);
-        int slot = 0;
-        for (int i = 0; i < kTotal; ++i) if (i % 23 != 22) slotOf[i] = static_cast<int16_t>(slot++);
-        slots = slot;
-        const size_t bytes = 48ull * (2ull * slots + 1) + 2ull * kTotal;
-        memory.assign(bytes / 16 + 2, Line{});
-        auto* rows = reinterpret_cast<uint8_t*>(memory.data());
-        std::memcpy(rows + 48ull * (2ull * slots + 1), slotOf.data(), 2ull * kTotal);
-        rest.assign(80 * kCommon, 0);
-        for (int i = 0; i < kCommon; ++i) { const float w = 1; std::memcpy(&rest[80 * i + 12], &w, 4); std::memcpy(&rest[80 * i + 16], &restAt[i], 12); }
-        const auto put = [](std::vector<uint8_t>& to, size_t at, uint64_t v, size_t n) { std::memcpy(&to[at], &v, n); };
-        piece.assign(0x80, 0);
-        put(piece, 0x28, reinterpret_cast<uint64_t>(rest.data()), 8);
-        put(piece, 0x40, reinterpret_cast<uint64_t>(parents), 8);
-        put(piece, 0x6C, kCommon, 2);
-        skeleton.assign(0x200, 0);
-        put(skeleton, 0, reinterpret_cast<uint64_t>(rows), 8);
-        put(skeleton, 0x18, reinterpret_cast<uint64_t>(piece.data()), 8);
-        put(skeleton, 0x1D0, kCommon, 4);
-        put(skeleton, 0x1D4, kTotal, 4);
-        put(skeleton, 0x1D8, static_cast<uint64_t>(slots), 4);
-        // The block: a place and a turn for each bone, and one without room that all share.
-        block.assign(2 * kTotal + 1, Line{});
-        map.assign(6 * kTotal + 16, 0);
-        for (int i = 0; i < kTotal; ++i) {
-            const bool no = slotOf[i] < 0;
-            map[16 + 6 * i] = static_cast<uint16_t>(no ? 0x8000 | 8 * kTotal : 8 * i);
-            map[16 + 6 * i + 1] = static_cast<uint16_t>(no ? 0x8000 | 8 * kTotal : 8 * i + 4);
-        }
-        std::memset(&memory[0], 0, 48);
-    }
-    static bool Animated(int i) { return i < 12 || (i < kCommon && (i - 12) % 8 < 5); }
-
-    uintptr_t Skeleton() const { return reinterpret_cast<uintptr_t>(skeleton.data()); }
-    uintptr_t Block() const { return reinterpret_cast<uintptr_t>(block.data()); }
-    uintptr_t Map() const { return reinterpret_cast<uintptr_t>(map.data() + 16); }
-
-    /// The animation of this game: it says how its bones are, and nothing of the rest.
-    void Animate(double t, float size = 1.0f) {
-        for (int i = 0; i < kTotal; ++i) {
-            if (slotOf[i] < 0) continue;
-            if (!Animated(i)) { std::memset(&block[2 * i], 0xFF, 32); continue; }
-            const Turn q = About(1.0f + i % 3, static_cast<float>(i % 5), 1.0f, size * 0.6f * static_cast<float>(std::sin(t * (1.5 + 0.1 * (i % 7)) + i)));
-            Spot at = restAt[i];
-            if (i == 1) at.z += size * 0.05f * static_cast<float>(std::sin(t * 6));
-            std::memcpy(&block[2 * i], &at, 12);
-            std::memcpy(&block[2 * i + 1], &q, 16);
-        }
-    }
-    /// What the job of the muscles does here: the others are half of the one that they hang from.
-    void Muscles() {
-        for (int i = 0; i < kTotal; ++i) {
-            if (slotOf[i] < 0 || Animated(i)) continue;
-            Turn up;
-            if (slotOf[parents[i]] >= 0) std::memcpy(&up, &block[2 * parents[i] + 1], 16);
-            const Turn half = Between(Turn{}, up, 0.5f);
-            std::memcpy(&block[2 * i], &restAt[i], 12);
-            std::memcpy(&block[2 * i + 1], &half, 16);
-        }
-    }
-    void Compose() {
-        auto* rows = reinterpret_cast<rig::Row*>(memory.data());
-        for (int i = 0; i < kTotal; ++i) {
-            if (slotOf[i] < 0) continue;
-            rig::Row local{};
-            Spot at;
-            std::memcpy(&at, &block[2 * i], 12);
-            std::memcpy(&local.q, &block[2 * i + 1], 16);
-            uint32_t no; std::memcpy(&no, &local.q, 4);
-            if (no == 0xFFFFFFFFu) { local.q = Turn{}; at = restAt[i]; }
-            local.at[0] = at.x; local.at[1] = at.y; local.at[2] = at.z;
-            for (float& k : local.size) k = 1;
-            rows[slotOf[i]] = local;
-            const int p = parents[i];
-            if (p >= 0 && slotOf[p] >= 0) {
-                const rig::Row& up = rows[slots + 1 + slotOf[p]];
-                const Spot to = Spot{up.at[0], up.at[1], up.at[2]} + up.q * at;
-                local.q = up.q * local.q;
-                Settle(local.q);
-                local.at[0] = to.x; local.at[1] = to.y; local.at[2] = to.z;
-            }
-            rows[slots + 1 + slotOf[i]] = local;
-        }
-    }
-    void Frame(double t, float size = 1.0f) {
-        Stage& s = TheStage();
-        Animate(t, size);
-        if (s.IsOwn(Skeleton())) { uint8_t said[kMostBones]; const int n = s.Note(Block(), Map(), said, 0); Muscles(); s.Note(Block(), Map(), said, n); }
-        else { s.Write(Skeleton(), Block(), Map()); Muscles(); }
-        s.Write(Skeleton(), Block(), Map());
-        Compose();
-    }
-    Spot Placed(int i) const { const auto& r = reinterpret_cast<const rig::Row*>(memory.data())[slots + 1 + slotOf[i]]; return {r.at[0], r.at[1], r.at[2]}; }
-    /// How far its bones are from those of another: on average, and the worst.
-    std::pair<double, double> Off(const Doll& o) const {
-        double sum = 0, most = 0; int n = 0;
-        for (int i = 0; i < kTotal; ++i) if (slotOf[i] >= 0) { const double d = Apart(Placed(i), o.Placed(i)); sum += d; most = (std::max)(most, d); ++n; }
-        return {sum / n, most};
-    }
-
-    struct alignas(16) Line { float v[4]{}; };
-    int16_t parents[kTotal]{};
-    Spot restAt[kTotal];
-    std::vector<int16_t> slotOf;
-    int slots = 0;
-    std::vector<Line> memory, block;
-    std::vector<uint8_t> rest, piece, skeleton;
-    std::vector<uint16_t> map;
-};
 
 // ---------------------------------------------------------------- the numbers
 
@@ -205,8 +72,10 @@ static void Bytes() {
     std::string hex;
     for (const uint8_t v : b) { char t[3]; std::snprintf(t, sizeof(t), "%02x", v); hex += t; }
     std::printf("  vector: %s\n", hex.c_str());
-    const char* const kVector = "";
-    if (kVector[0] != 0) Check(hex == kVector, "the bytes that the server also knows");
+    static const char* const kVector =
+#include "pose_vector.inc"
+    ;
+    Check(hex == kVector, "the bytes that the server also knows");
     int taken = 0;
     for (size_t n = 0; n < b.size(); ++n) { Pose cut; taken += wire::Decode(b.data(), n, cut) ? 1 : 0; }
     Check(taken == 0, "a piece of it is not taken for a whole one");
@@ -484,6 +353,88 @@ static void Threads() {
     Check(stage.Idle(), "and with nobody to show, nothing is done");
 }
 
+// ---------------------------------------------------------------- the two hooks
+
+static int g_muscles = 0, g_composes = 0;
+static Doll* g_doll = nullptr;
+static uint64_t __fastcall RealMuscles(uintptr_t) { ++g_muscles; g_doll->Muscles(); return 1; }
+static uint64_t __fastcall RealCompose(uintptr_t, uintptr_t, uintptr_t, uintptr_t) { ++g_composes; g_doll->Compose(); return 7; }
+
+/// A function that begins as the one of the game and then calls one of here.
+static void Forge(uint8_t* at, const uint8_t* start, size_t n, uint32_t room, void* to) {
+    std::vector<uint8_t> c(start, start + n);
+    c.insert(c.end(), {0x48, 0xB8});
+    const auto p = reinterpret_cast<uint64_t>(to);
+    for (int i = 0; i < 8; ++i) c.push_back(static_cast<uint8_t>(p >> 8 * i));
+    c.insert(c.end(), {0xFF, 0xD0, 0x48, 0x81, 0xC4});
+    for (int i = 0; i < 4; ++i) c.push_back(static_cast<uint8_t>(room >> 8 * i));
+    c.insert(c.end(), {0x5B, 0x5D, 0x5F, 0x5E, 0x41, 0x5C, 0x41, 0x5D, 0x41, 0x5E, 0x41, 0x5F, 0xC3});
+    VirtualAlloc(reinterpret_cast<void*>(reinterpret_cast<uintptr_t>(at) & ~uintptr_t(0xFFF)), 0x2000, MEM_COMMIT, PAGE_EXECUTE_READWRITE);
+    std::memcpy(at, c.data(), c.size());
+}
+
+static void Hooks() {
+    std::printf("hooks\n");
+    auto* image = static_cast<uint8_t*>(VirtualAlloc(nullptr, 0x06000000, MEM_RESERVE, PAGE_EXECUTE_READWRITE));
+    const auto base = reinterpret_cast<uintptr_t>(image);
+    Forge(image + rig::kMuscles, rig::kMusclesStart, sizeof(rig::kMusclesStart), 0xC8, reinterpret_cast<void*>(&RealMuscles));
+    Forge(image + rig::kCompose, rig::kComposeStart, sizeof(rig::kComposeStart), 0x128, reinterpret_cast<void*>(&RealCompose));
+    Check(BodyHooks::Install(base) && BodyHooks::There(), "both functions are found by how they begin, and taken");
+
+    Doll me, copy;
+    Stage& stage = TheStage();
+    stage.Clear();
+    const auto run = [&](Doll& d, double t, float size) {
+        g_doll = &d;
+        d.Animate(t, size);
+        uint8_t job[0x70]{}, body[0x48]{}, table[8]{};
+        const auto put = [](uint8_t* at, uintptr_t v) { std::memcpy(at, &v, 8); };
+        put(job + 0x28, d.Block());
+        put(job + 0x40, reinterpret_cast<uintptr_t>(body));
+        put(body + 0x40, d.Skeleton());
+        put(job + 0x48, reinterpret_cast<uintptr_t>(table));
+        put(table, d.Map() - 0x20);
+        const uint64_t a = reinterpret_cast<uint64_t(__fastcall*)(uintptr_t)>(base + rig::kMuscles)(reinterpret_cast<uintptr_t>(job));
+        const uint64_t b = reinterpret_cast<uint64_t(__fastcall*)(uintptr_t, uintptr_t, uintptr_t, uintptr_t)>(base + rig::kCompose)(d.Skeleton(), d.Block(), d.Map(), 0);
+        return a == 1 && b == 7;
+    };
+    Check(run(me, 0.5, 1) && g_muscles == 1 && g_composes == 1, "with nobody to show the game does the same as before, and gives the same answers");
+
+    auto look = std::make_unique<Body>();
+    rig::ReadBody(me.Skeleton(), *look);
+    for (int i = 0; i < 100; ++i) { stage.Learn(me.Skeleton(), look->rig, look->bones); run(me, i * 0.016, 1); }
+    int wrong = 0;
+    for (int i = 0; i < Doll::kCommon; ++i) if (me.slotOf[i] >= 0 && stage.Who().Animated(i) != Doll::Animated(i)) ++wrong;
+    Check(stage.Who().Known() && wrong == 0, "from the job of our own body it learns who moves each bone");
+
+    bool told[kMostBones]{};
+    for (int i = 0; i < Doll::kCommon; ++i) told[i] = stage.Who().Animated(i);
+    run(me, 2.0, 1);
+    rig::ReadBody(me.Skeleton(), *look);
+    Teller teller;
+    Pose p;
+    teller.Tell(*look, told, 1000, p);
+    Shown s;
+    s.weight = 1;
+    s.joints = p.joints;
+    s.shifts = p.shifts;
+    stage.Begin();
+    stage.Put(copy.Skeleton(), Doll::kCommon, s);
+    stage.End();
+    run(copy, 9.0, 0.4f);
+    Check(copy.Off(me).second < 0.004, "a copy comes out of the game with the posture of its player: " + F(copy.Off(me).second * 1000, 1) + " mm the worst bone");
+    stage.Clear();
+    run(copy, 9.0, 0.4f);
+    Check(copy.Off(me).second > 0.05 && !stage.Broken(), "and without it, with its own again");
+
+    uint8_t nothing[0x70]{};
+    stage.Learn(me.Skeleton(), look->rig, look->bones);
+    g_doll = &me;
+    reinterpret_cast<uint64_t(__fastcall*)(uintptr_t)>(base + rig::kMuscles)(reinterpret_cast<uintptr_t>(nothing));
+    Check(!stage.Broken(), "a job with nothing inside goes on to the game without being touched");
+    stage.Clear();
+}
+
 int main() {
     Numbers();
     Bytes();
@@ -492,6 +443,7 @@ int main() {
     Clocks();
     Guides();
     Threads();
+    Hooks();
     std::printf("selfcheck_pose: %d failed\n", g_failed);
     return g_failed == 0 ? 0 : 1;
 }

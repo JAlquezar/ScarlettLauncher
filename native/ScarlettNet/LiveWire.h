@@ -9,15 +9,20 @@ namespace scarlett::live {
 
 using ent::Bytes;
 
-enum class Tag : uint8_t { Hello = 0x23, PlayerAct = 0x24, WorldEvent = 0x25, NpcAct = 0x26, NpcHit = 0x27, VehicleAct = 0x28, VehicleShape = 0x29, ObjectMove = 0x2A };
-inline bool IsLiveTag(uint8_t tag) { return tag >= 0x23 && tag <= 0x2A; }
+enum class Tag : uint8_t { Hello = 0x23, PlayerAct = 0x24, WorldEvent = 0x25, NpcAct = 0x26, NpcHit = 0x27, VehicleAct = 0x28, VehicleShape = 0x29, ObjectMove = 0x2A,
+                          Posture = 0x2C, PlayerCard = 0x2E };
+inline bool IsLiveTag(uint8_t tag) { return (tag >= 0x23 && tag <= 0x2A) || tag == 0x2C || tag == 0x2E; }
 constexpr uint8_t kVersion = 3;
 
 /// Parts that the server can switch off one by one.
-constexpr uint32_t kPartDents = 1, kPartBlows = 2, kPartObjects = 4, kPartRiding = 8, kPartMarks = 16, kPartRooms = 32, kPartCrashes = 64, kPartGlass = 128, kPartRunning = 256;
+constexpr uint32_t kPartDents = 1, kPartBlows = 2, kPartObjects = 4, kPartRiding = 8, kPartMarks = 16, kPartRooms = 32, kPartCrashes = 64, kPartGlass = 128, kPartRunning = 256, kPartPosture = 512;
 
 /// Offer of the server, and the answer of the client. Without the answer nothing else is sent.
 struct Hello { uint8_t version = kVersion; bool on = false; uint32_t generation = 0, off = 0; };
+
+/// The short number with which the server names a player in what it says many times each second. What comes after it in the
+/// message is for later versions, and it is not looked at.
+struct PlayerCard { uint16_t slot = 0; std::string player; };
 
 /// What the body does. Only one at a time, and it decides who moves the copy.
 enum class Move : uint8_t { Normal = 0, Jump = 1, Climb = 2, Ladder = 3, Fall = 4, Ragdoll = 5, Swim = 6, Dive = 7, FreeFall = 8, Parachute = 9, Cover = 10, Last = 10 };
@@ -147,6 +152,17 @@ inline Bytes Encode(const ObjectMove& m) {
     detail::Place(w, m.x, m.y, m.z);
     w.Centi(m.pitch); w.Centi(m.roll); w.Centi(m.yaw);
     return std::move(w.b);
+}
+
+inline Bytes Encode(const PlayerCard& m) {
+    detail::Writer w;
+    w.U16(m.slot); w.Peer(m.player);
+    return std::move(w.b);
+}
+inline bool Decode(const Bytes& b, PlayerCard& m) {
+    detail::Reader r(b.data(), b.size());
+    m.slot = r.U16(); m.player = r.Peer();
+    return r.Ok() && m.slot != 0 && !m.player.empty();
 }
 
 inline bool Decode(const Bytes& b, Hello& m) {

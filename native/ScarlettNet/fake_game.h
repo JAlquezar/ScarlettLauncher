@@ -67,6 +67,7 @@ struct Ent {
     std::vector<uint32_t> loose;                  // parts that came off
     uint64_t on = 0;                              // what it is attached to, or stands on
     float onX = 0, onY = 0, onZ = 0;
+    uintptr_t skeleton = 0;                       // only the ones of selfcheck_body.cpp
 };
 
 class World {

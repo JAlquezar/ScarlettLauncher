@@ -121,6 +121,20 @@ public:
         }
     }
 
+    /// The copies with the real posture of their player. LiveSync.h already puts them in their place, and here they are only told to
+    /// walk: the legs that are seen are those of the posture, and the steps that are heard are those of this game.
+    void SetPosed(const std::vector<live::PosedCopy>& posed) {
+        std::lock_guard<std::mutex> lock(mu_);
+        for (auto& kv : peers_) {
+            RemotePeer& p = kv.second;
+            const auto it = std::find_if(posed.begin(), posed.end(), [&](const live::PosedCopy& o) { return o.id == kv.first; });
+            const bool now = it != posed.end();
+            if (now != p.posed) RestFoot(p);
+            p.posed = now;
+            if (now) { p.posedX = it->x; p.posedY = it->y; p.posedVx = it->vx; p.posedVy = it->vy; }
+        }
+    }
+
     void CollectHealth(std::vector<std::pair<std::string, int32_t>>& out) const {
         std::lock_guard<std::mutex> lock(mu_);
         for (const auto& kv : peers_) out.emplace_back(kv.first, kv.second.syncedHealth);
@@ -1981,6 +1995,11 @@ private:
                 peer.smoothFootHdg + WrapRadians(peer.targetHeadingRad - peer.smoothFootHdg) * alpha);
         }
 
+        if (peer.posed && peer.hold == live::Hold::None && peer.seat < 0) {
+            WalkPosed(base, nowMs, peer, cur);
+            ShowFootNametag(base, localPos, nowMs, peer, cur, outNametags);
+            return;
+        }
         if (peer.hold != live::Hold::None) {
             peer.smoothFootX = cur.x;
             peer.smoothFootY = cur.y;
@@ -2278,6 +2297,42 @@ private:
             char text[160];
             std::snprintf(text, sizeof(text), "[peer-foot] %s went on at %.2f m/s after the order to stop", peer.displayName.c_str(), own);
             pendingLogs_.push_back(text);
+        }
+        peer.gaitTaskActive = peer.foot.Going();
+    }
+
+    /// A copy with the posture of its player is only told to go and to stop.
+    static void WalkPosed(uintptr_t base, ULONGLONG nowMs, RemotePeer& peer, const scarlett::abi::Vec3& cur) {
+        peer.hasSmoothFoot = true;
+        peer.smoothFootX = cur.x; peer.smoothFootY = cur.y; peer.smoothFootZ = cur.z;
+        peer.place.Reset();
+        peer.runaway.Reset();
+        peer.kickMs = 0;
+        if (peer.needsImmediateTaskClear) {
+            scarlett::abi::ClearPedTasksImmediately(base, peer.ped);
+            RestFoot(peer);
+            peer.needsImmediateTaskClear = false;
+        }
+        if (AimsOnFoot(peer)) { peer.foot.Reset(); return; }
+        const scarlett::abi::Vec3 v = scarlett::abi::GetEntityVelocity(base, peer.ped);
+        foot::Heard heard;
+        heard.x = peer.posedX; heard.y = peer.posedY;
+        heard.vx = peer.posedVx; heard.vy = peer.posedVy;
+        heard.sprint = peer.isSprinting;
+        const foot::Order order = peer.foot.Step(nowMs, heard, {cur.x, cur.y, v.x, v.y});
+        if (order.kind == foot::Order::Kind::Go) {
+            scarlett::abi::TaskGoStraightToCoord(base, peer.ped, static_cast<float>(order.x), static_cast<float>(order.y), cur.z, peer.foot.OrderRatio(), -1, peer.targetHeadingRad, false);
+            peer.footTaskMode = FootTaskMode::Move;
+            peer.lastGaitTaskMs = nowMs;
+        } else if (order.kind == foot::Order::Kind::Stop) {
+            scarlett::abi::ClearPedTasks(base, peer.ped, false);
+            scarlett::abi::SetPedDesiredMoveBlendRatio(base, peer.ped, 0.0f);
+            peer.footTaskMode = FootTaskMode::Idle;
+            peer.lastGaitTaskMs = nowMs;
+        }
+        if (peer.foot.Going()) {
+            game::SetPedMaxMoveBlendRatio(base, peer.ped, 3.0f);
+            scarlett::abi::SetPedDesiredMoveBlendRatio(base, peer.ped, peer.foot.Ratio());
         }
         peer.gaitTaskActive = peer.foot.Going();
     }

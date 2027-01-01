@@ -3,6 +3,7 @@
 // copies of the rest do the same. The server switches it on with /fullsync; while it is off nothing here runs.
 #pragma once
 
+#include "BodySync.h"
 #include "EntitySync.h"
 #include "LiveDents.h"
 #include "LiveGuard.h"
@@ -24,11 +25,13 @@ public:
         NativeHandle ped{}, vehicle{};
         abi::Vec3 pos{};
         bool immortal = false, night = false;
+        bool postures = false;  // the server speaks of them
     };
     struct Out { uint8_t tag = 0; Bytes payload; bool reliable = false; };
     struct Wound { uint32_t netId = 0; int amount = 0; };
     struct Result {
         std::vector<std::pair<std::string, Hold>> holds;  // copies that nobody else may move
+        std::vector<PosedCopy> posed;
         std::vector<Wound> wounds;                        // what characters of others did to this player
         std::vector<abi::Vec3> blasts;                    // explosions of this game
     };
@@ -77,7 +80,12 @@ public:
         for (const WorldEvent& e : events_) Happen(f, e);
         events_.clear();
 
-        Local(f, peers);
+        const double fine = Fine();
+        bodies_.Begin(f.base, fine, f.postures && Has(kPartPosture));
+        for (std::string& note : bodies_.TakeNotes()) Log(note);
+        for (const Heard& h : postures_) bodies_.Hear(h.payload, h.at);
+        postures_.clear();
+        Local(f, peers, fine);
         for (const PeerView& p : peers) {
             BodyActor& a = actors_[p.id];
             a.Learn(&jumpWays_);
@@ -89,8 +97,13 @@ public:
             if (!heard) { look.rider.LetGo(f.base); look.marks.LetGo(f.base); }
             PeerView still = p;
             if (rides) still.vx = still.vy = still.vz = 0;  // it does not walk: the vehicle goes
-            Hold hold = a.Step(f.base, f.now, still, target, f.pos, Has(kPartBlows));
-            if (rides && hold == Hold::None) hold = Hold::Place;
+            const bool walks = heard && p.alive && p.seat < 0 && !abi::IsPedInAnyVehicle(f.base, p.ped);
+            const scarlett::body::Shown* body = walks ? bodies_.Show(f.base, fine, p.id, p.ped) : nullptr;
+            Hold hold = body != nullptr ? a.StepPosed(f.base, f.now, still, (body->flags & (scarlett::body::kPoseAir | scarlett::body::kPoseLimp | scarlett::body::kPoseClimbs | scarlett::body::kPoseWater)) != 0)
+                                        : a.Step(f.base, f.now, still, target, f.pos, Has(kPartBlows));
+            if (rides && (hold == Hold::None || hold == Hold::Posed)) hold = Hold::Place;
+            if (body != nullptr && hold != Hold::Body && hold != Hold::Place) Lead(f, p, *body, fine, look, out);
+            else look.guide.Reset();
             for (const std::string& note : a.TakeNotes()) {
                 Trace("copy", p.id, 0, At(p.x, p.y, p.z), note);
                 if (log_->On()) log_->Write(scarlett::trace::WorldLog::Event("act", "shown").Text("who", p.id.substr(0, 8)).Text("why", note));
@@ -105,6 +118,8 @@ public:
             const NativeHandle own = p.ped.IsValid() ? game::GetProjectileOfPed(f.base, p.ped) : NativeHandle{};
             if (own.IsValid()) { alignas(16) NativeHandle gone = own; game::DeleteObject(f.base, &gone); ++stats_.removed; }
         }
+
+        bodies_.End(fine);
 
         std::vector<PeerView> people = peers;
         PeerView me;
@@ -146,28 +161,43 @@ public:
         outbox_.clear();
     }
 
+    /// Where it notes that the postures are being tried, and that the game closes in order.
+    void OpenBodies(const std::wstring& directory, const std::string& version) { bodies_.Open(directory, version); }
+    void OnExit() { bodies_.OnExit(); }
+
     std::vector<std::string> TakeLogs() { return std::exchange(logs_, {}); }
 
     // For the tests
+    scarlett::body::BodySync& Bodies() { return bodies_; }
     bool Knows(const std::string& id) const { return actors_.count(id) != 0 && actors_.at(id).Act().seq != 0; }
     const PlayerAct& LocalAct() const { return tracker_.Now(); }
     Move DoingOf(const std::string& id) const { const auto it = actors_.find(id); return it == actors_.end() ? Move::Normal : it->second.Doing(); }
 
 private:
-    struct In { uint8_t tag = 0; Bytes payload; };
+    struct In { uint8_t tag = 0; Bytes payload; double at = 0; };
+    struct Heard { Bytes payload; double at = 0; };
     struct Tracked { uint64_t ms = 0; abi::Vec3 at{}; };
 
     struct Stats { uint32_t acts = 0, actsIn = 0, npcs = 0, npcsIn = 0, hits = 0, hitsIn = 0, cars = 0, carsIn = 0, blasts = 0, blastsIn = 0, thrown = 0, thrownIn = 0, broken = 0, brokenIn = 0, removed = 0, pushed = 0, pushedIn = 0; };
 
     /// What is seen on a copy besides its movements.
-    struct Look { Marks marks; Rider rider; };
+    struct Look { Marks marks; Rider rider; scarlett::body::Guide guide; double guidedMs = 0; };
 
     bool Has(uint32_t part) const { return (off_ & part) == 0; }
 
+    static double Fine() {
+#ifdef SCARLETT_FAKE_GAME
+        return static_cast<double>(ent::EntitySync::Clock());
+#else
+        return scarlett::body::FineMs();
+#endif
+    }
+
     void Push(uint8_t tag, Bytes payload) {
+        const double at = Fine();
         std::lock_guard<std::mutex> lock(netMu_);
-        const bool again = tag == static_cast<uint8_t>(Tag::PlayerAct) || tag == static_cast<uint8_t>(Tag::NpcAct);
-        if (inbox_.size() < 8000 || !again) inbox_.push_back(In{tag, std::move(payload)});  // the rest is only told once
+        const bool again = tag == static_cast<uint8_t>(Tag::PlayerAct) || tag == static_cast<uint8_t>(Tag::NpcAct) || tag == static_cast<uint8_t>(Tag::Posture);
+        if (inbox_.size() < 8000 || !again) inbox_.push_back(In{tag, std::move(payload), at});  // the rest is only told once
     }
     template <class M> void Send(Tag tag, const M& m, bool reliable) {
         Out o{static_cast<uint8_t>(tag), Encode(m), reliable};
@@ -197,6 +227,8 @@ private:
         tracked_.clear();
         looks_.clear();
         peers_.clear();
+        bodies_.Clear();
+        postures_.clear();
         dents_.Clear();
         pushed_.Clear();
         standing_ = Rider{};
@@ -221,7 +253,7 @@ private:
             std::lock_guard<std::mutex> lock(netMu_);
             in.swap(inbox_);
         }
-        for (const In& m : in) {
+        for (In& m : in) {
             if (m.tag == 0) {
                 // Another session: whoever is there now does not know anything of this one.
                 if (On()) Reset(f.base);
@@ -252,6 +284,8 @@ private:
                 case Tag::NpcHit: { NpcHit h; if (Decode(m.payload, h)) { ++stats_.hitsIn; hits_.push_back(h); } break; }
                 case Tag::VehicleAct: { VehicleAct a; if (Decode(m.payload, a)) { ++stats_.carsIn; cars_.Tell(a, f.now); } break; }
                 case Tag::VehicleShape: { ShapePart p; if (Decode(m.payload, p)) dents_.Tell(p, f.now); break; }
+                case Tag::PlayerCard: { PlayerCard c; if (Decode(m.payload, c)) bodies_.Card(c.slot, c.player); break; }
+                case Tag::Posture: postures_.push_back(Heard{std::move(m.payload), m.at}); break;
                 case Tag::ObjectMove: { ObjectMove o; if (Decode(m.payload, o)) { ++stats_.pushedIn; pushed_.Tell(o, f.now); } break; }
                 default: break;
             }
@@ -457,10 +491,44 @@ private:
 
     static std::string Hex(uint32_t v) { char t[12]; std::snprintf(t, sizeof(t), "%08X", v); return t; }
 
-    void Local(const Frame& f, const std::vector<PeerView>& peers) {
+    /// The place of a copy goes with its posture: both are of the same instant, and that is why its feet do not slide.
+    void Lead(const Frame& f, const PeerView& p, const scarlett::body::Shown& s, double fine, Look& look, Result& out) {
+        const abi::Vec3 at = abi::GetEntityCoords(f.base, p.ped, true);
+        const scarlett::body::Guide::Move m = look.guide.Step((fine - look.guidedMs) / 1000.0, s, at.x, at.y, at.z);
+        look.guidedMs = fine;
+        if (m.any) abi::SetEntityCoordsNoOffset(f.base, p.ped, static_cast<float>(m.x), static_cast<float>(m.y), static_cast<float>(m.z));
+        // In the air its own game would make it fall at its own pace.
+        if ((s.flags & (scarlett::body::kPoseAir | scarlett::body::kPoseClimbs | scarlett::body::kPoseWater)) != 0)
+            abi::SetEntityVelocity(f.base, p.ped, static_cast<float>(s.vx), static_cast<float>(s.vy), static_cast<float>(s.vz));
+        abi::SetEntityHeading(f.base, p.ped, static_cast<float>(s.heading));
+        out.posed.push_back(PosedCopy{p.id, s.x, s.y, s.vx, s.vy});
+    }
+
+    /// The posture of this player, for whoever is near enough to see it.
+    void Pose(const Frame& f, const RawAct& r, const std::vector<PeerView>& peers, double fine) {
+        if (!bodies_.On()) return;
+        const bool seen = !r.seated && !r.dead && std::any_of(peers.begin(), peers.end(), [&](const PeerView& p) { return Apart(f.pos, p.x, p.y, p.z) < 65.0; });
+        scarlett::body::BodySync::Me me;
+        me.ped = f.ped;
+        me.x = f.pos.x; me.y = f.pos.y; me.z = f.pos.z;
+        me.heading = r.heading;
+        const abi::Vec3 v = abi::GetEntityVelocity(f.base, f.ped);
+        me.vx = v.x; me.vy = v.y; me.vz = v.z;
+        using namespace scarlett::body;
+        me.flags = static_cast<uint8_t>((r.inAir || r.jumping || r.falling || r.freeFall || r.parachute ? kPoseAir : 0) | (r.ragdoll ? kPoseLimp : 0) | (r.climbing || r.ladder ? kPoseClimbs : 0) |
+                                        (r.swimming || r.underWater ? kPoseWater : 0));
+        Bytes b;
+        if (!bodies_.Tell(f.base, fine, me, seen, b)) return;
+        std::lock_guard<std::mutex> lock(netMu_);
+        if (outbox_.size() < 4000) outbox_.push_back(Out{static_cast<uint8_t>(Tag::Posture), std::move(b), false});
+    }
+
+    void Local(const Frame& f, const std::vector<PeerView>& peers, double fine) {
         const Move before = tracker_.Now().move;
         const uint8_t jumps = tracker_.Now().jumps, strikes = tracker_.Now().strikes, reloads = tracker_.Now().reloads;
-        tracker_.Update(Read(f, peers), f.now);
+        const RawAct raw = Read(f, peers);
+        Pose(f, raw, peers, fine);
+        tracker_.Update(raw, f.now);
         const PlayerAct& a = tracker_.Now();
         if (a.move != before || a.jumps != jumps || a.strikes != strikes || a.reloads != reloads) {
             char t[96];
@@ -579,6 +647,7 @@ private:
             peers_.size(), stats_.acts, stats_.actsIn, npcs, fights_.Fighting(), fights_.Playing(), stats_.npcs, stats_.npcsIn, stats_.hits, stats_.hitsIn,
             cars, stats_.cars, stats_.carsIn, stats_.blasts, stats_.blastsIn, stats_.thrown, stats_.thrownIn, stats_.broken, stats_.brokenIn, guard_.undone, shelter_.undone, stats_.removed);
         Log(t);
+        if (const std::string said = bodies_.Summary(Fine()); !said.empty()) Log(said);
         const Dents::Stats& d = dents_.Numbers();
         if (d.told + d.heard + d.failed + stats_.pushed + stats_.pushedIn == 0) return;
         std::snprintf(t, sizeof(t), "dents told=%u/%u bent=%u repaired=%u failed=%u pushed=%u/%u", d.told, d.heard, d.bent, d.repaired, d.failed, stats_.pushed, stats_.pushedIn);
@@ -598,6 +667,8 @@ private:
     std::map<std::string, BodyActor> actors_;
     JumpWays jumpWays_;
     std::map<std::string, Look> looks_;
+    scarlett::body::BodySync bodies_;
+    std::vector<Heard> postures_;          // those that arrived since the last frame
     Rider standing_;                       // this player
     Dents dents_;
     PushedThings pushed_;
