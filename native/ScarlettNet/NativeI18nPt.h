@@ -126,7 +126,7 @@ inline constexpr Phrase kPortuguese[] = {
     {"Online: World stays live in pause", "Online: o mundo continua ao vivo na pausa"},
     {" takes your car", " pega o seu carro"},
     {"Passenger seat (driver: ", "Assento de passageiro (motorista: "},
-    {"ScarlettNet v2.51.0 connected", "ScarlettNet v2.51.0 conectado"},
+    {"connected", "conectado"},
     {"Connected (F2: Players \xC2\xB7 Y: Chat \xC2\xB7 F3: Character \xC2\xB7 F11: Shop)", "Conectado (F2: Jogadores \xC2\xB7 Y: Chat \xC2\xB7 F3: Personagem \xC2\xB7 F11: Loja)"},
     {"Revived by ", "Reanimado por "},
     {"Selected Lucia Caminos", "Lucia Caminos selecionada"},
