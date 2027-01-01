@@ -28,7 +28,7 @@ function Invoke-Check([string]$name) {
     throw "Native self-check failed: $name (exit $code)"
 }
 try {
-    foreach ($name in 'selfcheck_sync', 'selfcheck_entities', 'selfcheck_world', 'selfcheck_wire', 'selfcheck_scripts', 'selfcheck_live', 'selfcheck_bodies', 'selfcheck_foot', 'selfcheck_menu', 'selfcheck_phone', 'selfcheck_nui', 'selfcheck_frame', 'selfcheck_desk', 'selfcheck_calls', 'selfcheck_wallet', 'selfcheck_download') {
+    foreach ($name in 'selfcheck_sync', 'selfcheck_entities', 'selfcheck_world', 'selfcheck_wire', 'selfcheck_scripts', 'selfcheck_live', 'selfcheck_bodies', 'selfcheck_foot', 'selfcheck_menu', 'selfcheck_phone', 'selfcheck_nui', 'selfcheck_frame', 'selfcheck_desk', 'selfcheck_calls', 'selfcheck_wallet', 'selfcheck_download', 'selfcheck_crash') {
         & cmd.exe /c "`"$vcvars`" >nul && cl.exe /nologo /O2 /EHsc /MT /W4 /WX /std:c++17 /Fo`"$out\\`" /Fe`"$out\$name.exe`" `"$root\$name.cpp`""
         if ($LASTEXITCODE -ne 0) { throw "cl.exe exited with code $LASTEXITCODE" }
         Invoke-Check $name

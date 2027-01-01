@@ -69,8 +69,7 @@ inline constexpr Idle kIdle[] = {
         "SetEntityDrawOutline SetEntityDrawOutlineColor SetEntityDrawOutlineShader"},
     {"0", "the particles and the effects of the screen of GTA V are not in this game", "StartNetworkedParticleFxNonLoopedAtCoord StartParticleFxLoopedAtCoord StartParticleFxLoopedOnEntity StartParticleFxLoopedOnEntityBone "
         "StartParticleFxNonLoopedAtCoord StartParticleFxNonLoopedOnEntity StartParticleFxNonLoopedOnPedBone"},
-    {"", "the weather of this game has other names, and nobody has checked them", "SetWeatherTypeNow SetWeatherTypeNowPersist SetWeatherTypeOvertimePersist SetWeatherTypeOverTime SetWeatherTypePersist SetRainLevel SetWind "
-        "SetArtificialLightsState SetArtificialLightsStateAffectsVehicles SetForceVehicleTrails SetForcePedFootstepsTracks"},
+    {"", "the rain by itself, the wind and the lights of the city have no function that is verified", "SetRainLevel SetWind SetArtificialLightsState SetArtificialLightsStateAffectsVehicles SetForceVehicleTrails SetForcePedFootstepsTracks"},
     {"", "taking a weapon away, and its parts, have no function that is verified", "RemoveAllPedWeapons RemoveWeaponFromPed GiveWeaponComponentToPed RemoveWeaponComponentFromPed SetPedWeaponTintIndex GiveWeaponComponentToWeaponObject "
         "SetWeaponObjectTintIndex SetCanPedEquipWeapon SetWeaponsNoAutoswap ToggleUsePickupsForPlayer SetPlayerCanDoDriveBy DisablePlayerVehicleRewards"},
     {"0", "taking a weapon away, and its parts, have no function that is verified", "CreateWeaponObject GetPedWeaponTintIndex"},

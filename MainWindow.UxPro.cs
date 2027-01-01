@@ -177,7 +177,7 @@ public partial class MainWindow
             : null;
         FlushLog();
         string launcherLog = _logFile.FilePath;
-        CrashBundleResult result = CrashBundleService.ExportRedactedBundle(_config, installRoot, dlg.FileName, launcherLog);
+        CrashBundleResult result = CrashBundleService.ExportRedactedBundle(_config, installRoot, dlg.FileName, launcherLog, installRoot is null ? null : PortFolders.Mods(ActiveRunner, _config));
         if (result.Ok)
         {
             SetStatus(I18n.F("str.ux.crash_bundle_saved_fmt", result.IncludedFileCount, result.BundlePath));

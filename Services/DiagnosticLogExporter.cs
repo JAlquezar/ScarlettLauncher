@@ -19,6 +19,7 @@ public static class DiagnosticLogExporter
     private const int MaxTailBytes = 6 * 1024 * 1024;
     private const int MaxArchivedSessions = 5;
     private const int MaxWorldSessions = 3;
+    private const int MaxBugReports = 10;
 
     private static readonly JsonSerializerOptions PrettyJson = new()
     {
@@ -122,6 +123,8 @@ public static class DiagnosticLogExporter
                 count += TryAddSharedText(zip, Path.Combine(modsDir, "scarlett_known_servers.json"), "mods/scarlett_known_servers.json");
                 count += TryAddSharedText(zip, Path.Combine(modsDir, "scarlett-signatures.json"), "mods/scarlett-signatures.json");
                 count += TryAddSharedText(zip, Path.Combine(modsDir, "ScarlettNet_crashes.log"), "mods/ScarlettNet_crashes.log");
+                count += TryAddRecentSharedText(zip, Path.Combine(modsDir, "ScarlettNet_crashes.log.old"), "mods/ScarlettNet_crashes.log.old", TimeSpan.FromHours(48));
+                count += AddBugReports(zip, modsDir);
                 count += TryAddRedactedSessionJson(zip, Path.Combine(modsDir, "scarlett_session.json"), "mods/scarlett_session.redacted.json");
             }
 
@@ -215,6 +218,19 @@ public static class DiagnosticLogExporter
                 // The rest of the files are worth sending without this one.
             }
         }
+        return count;
+    }
+
+    /// <summary>What the player wrote with /bug in the game: a folder for each, with its date as the name.</summary>
+    private static int AddBugReports(ZipArchive zip, string modsDir)
+    {
+        var all = new DirectoryInfo(Path.Combine(modsDir, "scarlett_bugs"));
+        if (!all.Exists)
+            return 0;
+        int count = 0;
+        foreach (DirectoryInfo one in all.EnumerateDirectories().OrderByDescending(d => d.Name, StringComparer.Ordinal).Take(MaxBugReports))
+            foreach (string file in new[] { "report.txt", "scarlett_net.log", "scarlett_world.jsonl" })
+                count += TryAddSharedText(zip, Path.Combine(one.FullName, file), $"mods/scarlett_bugs/{one.Name}/{file}");
         return count;
     }
 
