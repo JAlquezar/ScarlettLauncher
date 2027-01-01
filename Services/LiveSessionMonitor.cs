@@ -98,6 +98,7 @@ public sealed class LiveSessionMonitor : IDisposable
 
                 if (res.StatusCode == System.Net.HttpStatusCode.Unauthorized)
                 {
+                    if (ct.IsCancellationRequested) return;  // another session took its place meanwhile
                     bool lost = _wasLost;
                     Stop();
                     Ended?.Invoke(SessionEnd.Read(body, lost));

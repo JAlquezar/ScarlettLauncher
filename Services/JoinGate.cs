@@ -7,6 +7,7 @@ namespace ScarlettLauncher.Services;
 public sealed class JoinGate
 {
     private bool _busy;
+    public bool Busy => _busy;
     private string _address = "";
 
     /// <summary>Somebody asked for the game to be opened afterwards, in this entry or in one to the same server that was asked for meanwhile.</summary>

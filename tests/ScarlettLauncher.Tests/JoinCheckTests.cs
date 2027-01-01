@@ -133,6 +133,40 @@ public sealed class JoinCheckTests
         Assert.DoesNotContain("administración", text);
     }
 
+    [Fact]
+    public async Task TheLauncher_NoticesThatTheSessionIsOver()
+    {
+        await using var srv = new FakeServer(_ => (401, """{"ok":false,"kicked":false,"code":"elsewhere"}"""), []);
+        using var monitor = new LiveSessionMonitor { PollInterval = TimeSpan.FromMilliseconds(20) };
+        Task<SessionEnd> ended = EndOf(monitor);
+        monitor.Start(srv.Address, "token", "Vice");
+        Assert.Equal("elsewhere", (await ended.WaitAsync(TimeSpan.FromSeconds(10))).Code);
+        Assert.False(monitor.IsActive);
+    }
+
+    [Fact]
+    public async Task AServerThatRestarted_IsToldFromOneThatTookThePlayerOut()
+    {
+        var before = new FakeServer(_ => (200, """{"commands":[]}"""), []);
+        using var monitor = new LiveSessionMonitor { PollInterval = TimeSpan.FromMilliseconds(20) };
+        Task<SessionEnd> ended = EndOf(monitor);
+        var lost = new TaskCompletionSource();
+        monitor.ConnectionLost += _ => lost.TrySetResult();
+        monitor.Start(before.Address, "token", "Vice");
+        await before.DisposeAsync();
+        await lost.Task.WaitAsync(TimeSpan.FromSeconds(30));
+        // The same address again, that remembers nobody.
+        await using var after = new FakeServer(path => path == "/api/info" ? (200, """{"id":"id","name":"Vice"}""") : (401, """{"ok":false,"kicked":false,"code":"unknown"}"""), [], new Uri($"http://{before.Address}").Port);
+        Assert.Equal("restarted", (await ended.WaitAsync(TimeSpan.FromSeconds(30))).Code);
+    }
+
+    private static Task<SessionEnd> EndOf(LiveSessionMonitor monitor)
+    {
+        var ended = new TaskCompletionSource<SessionEnd>(TaskCreationOptions.RunContinuationsAsynchronously);
+        monitor.Ended += end => ended.TrySetResult(end);
+        return ended.Task;
+    }
+
     [Theory]
     [InlineData("wrong_password", "str.join.wrong_password")]
     [InlineData("server_full", "str.join.server_full")]

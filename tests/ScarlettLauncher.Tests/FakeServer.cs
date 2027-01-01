@@ -11,9 +11,9 @@ internal sealed class FakeServer : IAsyncDisposable
     private readonly HttpListener _listener = new();
     private readonly Task _loop;
 
-    public FakeServer(Func<string, (int Status, string Json)> reply, List<string> posts)
+    public FakeServer(Func<string, (int Status, string Json)> reply, List<string> posts, int port = 0)
     {
-        var probe = new TcpListener(IPAddress.Loopback, 0);
+        var probe = new TcpListener(IPAddress.Loopback, port);
         probe.Start();
         Address = $"127.0.0.1:{((IPEndPoint)probe.LocalEndpoint).Port}";
         probe.Stop();

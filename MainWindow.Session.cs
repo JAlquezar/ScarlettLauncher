@@ -33,6 +33,12 @@ public partial class MainWindow
         _sessionMonitor.Ended += end => Dispatcher.BeginInvoke(async () =>
         {
             (string address, string server) = (_activeSessionAddress, _sessionMonitor.ServerName);
+            if (_joinGate.Busy || _sessionMonitor.IsActive)
+            {
+                // The player is joining again, and that is what ended the session of before.
+                AppendLog($"[scarlett-net] session over ({end.Code}) while joining");
+                return;
+            }
             BorderActiveSession.Visibility = Visibility.Collapsed;
             _activeSessionAddress = "";
             _activeSessionTemplateZip = null;
