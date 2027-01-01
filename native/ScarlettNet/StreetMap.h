@@ -74,8 +74,9 @@ public:
         return out;
     }
 
-    /// Cells from the south west, by rows: '1' a street goes through that one, '0' none does, '?' there are streets in its square, that is not
-    /// loaded now. Which squares have any is known of the whole map. Nothing in another build, or if the game keeps them in another way.
+    /// Cells from the south west, by rows: '1' a street goes through that one, '0' there are none in its square, '.' there are, but not in that
+    /// cell, '?' there are, and the square is not loaded now. So '0' is the same for everybody, wherever they are. Nothing in another build, or
+    /// if the game keeps them in another way.
     std::string Grid(double x, double y, double cell, uint32_t across, uint32_t down) const {
         constexpr size_t kAll = size_t(detail::kAcross) * detail::kDown;
         std::vector<uint32_t> files(kAll);
@@ -98,10 +99,9 @@ public:
             detail::Square s;
             const bool open = Open(number, s);
             if (open) raw.resize(s.count * detail::kPointBytes);
-            if (!open || !detail::Peek(s.points, raw.data(), raw.size())) {
-                for (int64_t r = low; r < high; ++r) for (int64_t c = left; c < right; ++c) if (char& it = out[size_t(r * across + c)]; it == '0') it = '?';
-                continue;
-            }
+            const bool read = open && detail::Peek(s.points, raw.data(), raw.size());
+            for (int64_t r = low; r < high; ++r) for (int64_t c = left; c < right; ++c) if (char& it = out[size_t(r * across + c)]; it != '1' && it != '?') it = read ? '.' : '?';
+            if (!read) continue;
             for (uint32_t i = 0; i < s.count; ++i) {
                 const uint8_t* const at = raw.data() + i * detail::kPointBytes;
                 const double c = std::floor((detail::Field<float>(at) - x) / cell), r = std::floor((detail::Field<float>(at + 4) - y) / cell);

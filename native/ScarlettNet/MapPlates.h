@@ -16,7 +16,7 @@
 
 namespace scarlett::plates {
 
-inline constexpr size_t kMostOfOne = 8192;   // that a resource may say
+inline constexpr size_t kMostOfOne = 10000;   // that a resource may say
 inline constexpr size_t kMostShown = 200;    // on the map at the same time, of all the resources: each one is a mark of the game
 inline constexpr size_t kMostLetters = 5;
 inline constexpr float kApart = 1024.0f;     // metres between two of them with the map as far as it goes

@@ -105,7 +105,7 @@ static void TheStreets() {
     Check(book.Grid(0, 0, 256, 4, 2).empty(), "streets: no grid while the game has not said which squares have streets");
     for (uint32_t i = 0; i < 4800; ++i) Streets::Put(s.store.data() + 0x12B548 + i * 4, i == here || i == west || i == here + 2 ? 0x14000000u + i : 0x3FFFFFu);
     Streets::Put(s.store.data() + 0x13004C, uint32_t(3));
-    Check(book.Grid(-512, 0, 256, 8, 2) == "011000??" "000100??", "streets: the cells of a grid with a street, without any, and the ones that nobody knows yet");
+    Check(book.Grid(-512, 0, 256, 8, 2) == ".11.00??" "...100??", "streets: the cells of a grid with a street, without any, and the ones that nobody knows yet");
     Check(book.Grid(-512, 0, 1024, 3, 1) == "1?0" && book.Grid(-9000, 0, 256, 4, 1) == "0000" && book.Grid(NAN, 0, 256, 4, 1).empty() && book.Grid(0, 0, 0, 4, 1).empty(), "streets: with other cells, and where there is no map");
     s.store[0x131F18] = 1;
     Check(book.Grid(-512, 0, 256, 8, 2).empty() && streets::Book(0).Grid(0, 0, 256, 4, 2).empty(), "streets: no grid if the game keeps them in groups, nor in another build");

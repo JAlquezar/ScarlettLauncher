@@ -39,7 +39,7 @@ inline void World::DefinePlates() {
             }
             if (!(std::fabs(at.x) < 20000) || !(std::fabs(at.y) < 20000)) throw mp::Error("ScarlettMapPlates: that place is not of this map");
             if (!plates::Good(text)) throw mp::Error("ScarlettMapPlates: from 1 to 5 digits, letters without accents or a dash, and not '" + text.substr(0, 40) + "'");
-            if (all.size() >= plates::kMostOfOne) throw mp::Error("ScarlettMapPlates: up to 8192");
+            if (all.size() >= plates::kMostOfOne) throw mp::Error("ScarlettMapPlates: up to " + std::to_string(plates::kMostOfOne));
             all.push_back({float(at.x), float(at.y), std::move(text)});
         }
         if (a.NextIsMap()) for (size_t n = a.Map(); n > 0; --n) {

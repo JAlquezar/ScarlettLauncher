@@ -5968,6 +5968,112 @@ static void Plates() {
     Check(marks.empty(), "plates: and nothing is asked of it");
 }
 
+/// The resource of the postal codes, in the game of a player: the map, the corner of the screen and the way to one.
+static void PostalCodes() {
+    wchar_t base[MAX_PATH]{}, bazaar[MAX_PATH]{};
+    if (!GetEnvironmentVariableW(L"SCARLETT_BASE", base, MAX_PATH) || !GetEnvironmentVariableW(L"SCARLETT_BAZAAR", bazaar, MAX_PATH)) { std::printf("--   postals: ScarlettServer is not beside this repository, not checked\n"); return; }
+    const auto of = [&](const wchar_t* file) { return FileText((std::wstring(bazaar) + L"\\scarlett-postals\\" + file).c_str()); };
+    const std::vector<std::string> code = {FileText((std::wstring(base) + L"\\scarlett\\lib.lua").c_str()), of(L"config.lua"), of(L"codes.lua"), of(L"client.lua")};
+    Client c(L"postals");
+    c.link.language = "en";
+    c.Join();
+    float where[3] = {100, 100, 5}, way[2] = {0, 0};
+    bool going = false;
+    std::map<int64_t, std::string> marks;
+    int64_t next = 500;
+    c.link.play = [&](const std::string& name, const Cells& in, uint64_t* ret) {
+        if (name == "GetEntityCoords") { ret[0] = Two(where[0], where[1]); ret[1] = detail::FloatCell(where[2]); return true; }
+        if (name == "DoesEntityExist") { ret[0] = 1; return true; }
+        if (name == "SetNewWaypointAtCoord") { going = true; for (int i = 0; i < 2; ++i) std::memcpy(&way[i], &in.at[i], 4); return true; }
+        if (name == "SetWaypointOff") { going = false; return true; }
+        if (name == "IsWaypointActive") { ret[0] = going; return true; }
+        if (name == "GetWaypointCoords") { ret[0] = Two(way[0], way[1]); ret[1] = 0; return true; }
+        if (name == "BlipAddForCoords") { ret[0] = uint64_t(++next); marks[next] = ""; return true; }
+        if (name == "RemoveBlip") { int32_t id = 0; std::memcpy(&id, reinterpret_cast<const void*>(in.at[0]), 4); marks.erase(id); return true; }
+        return false;
+    };
+    Check(c.Run("scarlett", "exports('bar', function(id, b) print('bar', id, b and Scarlett_read(b.label), b and b.line) end) exports('notify', function(t) print('said', Scarlett_read(t)) end) function Scarlett_read(t) return type(t) == 'table' and t.en or t end"), "postals: a core that says what it is asked");
+    const auto run = [&] {
+        const size_t before = c.sent.size();
+        c.Start("scarlett-postals", c.offer.Resource("scarlett-postals", code, "meta provide nearest-postal\n"));
+        return c.Until([&] { return c.sent.size() > before && c.Reported("scarlett-postals") >= 0; }) && c.Reported("scarlett-postals") == 0;
+    };
+    const auto wait = [&](int ms) { for (int i = 0; i < ms; i += 250) { c.now += 250; c.Step(2); } };
+    // The streets of this game: two squares to each side of the middle. Some are loaded and the others are not.
+    std::string streets(45 * 50, '0'), known = streets;
+    for (int row = 18; row < 22; ++row) for (int column = 21; column < 25; ++column) { streets[size_t(row * 45 + column)] = column < 23 ? '?' : row < 20 ? '.' : '1'; known[size_t(row * 45 + column)] = '1'; }
+    Check(run() && !c.Sent(MessageKind::ClientEvent, "scarlett-postals:here"), "postals: it starts, and waits for the game to know the city");
+    c.link.grid = streets;
+    wait(3000);
+    const auto here = std::find_if(c.sent.rbegin(), c.sent.rend(), [](const Message& m) { return m.kind == MessageKind::ClientEvent && m.name == "scarlett-postals:here"; });
+    Check(here != c.sent.rend() && c.link.gridAsked == "-11776 -10240 512 45 50" && mp::Reader(here->data).Array() == 1 && std::search(here->data.begin(), here->data.end(), known.begin(), known.end()) != here->data.end(), "postals: it tells the server which squares have streets, whether they are loaded or not");
+    c.Event("scarlett-postals:codes", mp::Writer().Array(2).Bool(false).Text(known).Take());
+    wait(1500);
+    Check(c.Said("bar\tpostal\tPostal 5640\ttrue"), "postals: the code of where the player is, in the corner");
+    Check(marks.empty(), "postals: nothing on the map while it is closed");
+    c.link.menu = true;
+    c.link.map = {100, 100, 1, 12, true, 0};
+    c.Step(40);
+    Check(marks.size() == 4 && std::any_of(c.link.markNames.begin(), c.link.markNames.end(), [](const auto& m) { return m.second.rfind("Postal code ", 0) == 0; }), "postals: a few plates with the map far away: " + std::to_string(marks.size()));
+    c.link.map.closer = 12;
+    c.Step(120);
+    Check(marks.size() == 64 && c.link.plateIcons.count("5640") == 1, "postals: and all of them from near: " + std::to_string(marks.size()));
+    c.link.menu = false;
+    c.link.map.ago = 60000;
+    c.Step(10);
+
+    Check(c.Run("other", R"LUA(
+        local near, place = exports['scarlett-postals']:NearestPostal(vector3(400.0, 100.0, 0.0)), exports['scarlett-postals']:FindPostal(5741)
+        print('mine', near.code, math.floor(near.metres), place.x, place.y, exports['scarlett-postals']:NearestPostal().code, exports['scarlett-postals']:FindPostal('1000'))
+        local theirs = exports['nearest-postal']
+        print('theirs', theirs:getPostal(), math.floor(theirs:getDistance()), theirs:getNearest().code, math.floor(theirs:getNearest().dist))
+    )LUA") && c.Said("mine\t5740\t32\t384.0\t384.0\t5640\tnil") && c.Said("theirs\t5640\t39\t5640\t39"), "postals: the other resources ask, also the ones written for nearest-postal");
+
+    const auto go = [&](const char* which, double x, double y) { c.link.log.clear(); c.Event("scarlett-postals:way", mp::Writer().Array(3).Text(which).Number(x).Number(y).Take()); wait(1000); };
+    const auto off = [&] { c.link.log.clear(); c.Event("scarlett-postals:way", mp::Writer().Array(0).Take()); c.Step(3); };
+    go("5840", 640, 128);
+    Check(going && way[0] == 640 && way[1] == 128, "postals: the way to one");
+    off();
+    Check(!going && c.Said("said\tThe way is no longer on your map"), "postals: and it is taken away");
+    off();
+    Check(c.Said("said\tYou have no way to a postal code"), "postals: only once");
+    go("5840", 640, 128);
+    way[0] = -700;
+    off();
+    Check(going && way[0] == -700, "postals: a mark that the player put since then stays");
+    go("5840", 640, 128);
+    where[0] = 560;
+    wait(1500);
+    Check(!going && c.Said("said\tYou are at 5840") && c.Said("bar\tpostal\tPostal 5840\ttrue"), "postals: it ends when they arrive");
+
+    c.link.log.clear();
+    c.Event("scarlett-postals:screen", mp::Writer().Array(1).Bool(false).Take());
+    wait(1500);
+    Check(c.Said("bar\tpostal\tnil"), "postals: each player takes it from their screen");
+    c.Event("scarlett-postals:screen", mp::Writer().Array(1).Bool(true).Take());
+    wait(1500);
+    Check(c.Said("bar\tpostal\tPostal 5840"), "postals: and brings it back");
+
+    // The ones of the owner take their place, and the server turns all of it off.
+    c.link.log.clear();
+    c.Event("scarlett-postals:codes", mp::Writer().Array(2).Array(2).Array(3).Number(500.0).Number(100.0).Text("512").Array(3).Number(5000.0).Number(0.0).Text("B-2").Bool(false).Take());
+    c.link.menu = true;
+    c.link.map.ago = 0;
+    wait(3000);
+    Check(c.Said("bar\tpostal\tPostal 512") && marks.size() == 2 && c.link.plateIcons.count("B-2") == 1, "postals: the codes of the owner take the place of these ones");
+    c.link.log.clear();
+    c.Convar("scarlett_postals", "off");
+    wait(1500);
+    Check(c.Said("bar\tpostal\tnil") && marks.empty(), "postals: the server turns them off");
+    c.Convar("scarlett_postals", "on");
+    wait(3000);
+    Check(c.Said("bar\tpostal\tPostal 512") && marks.size() == 2, "postals: and on again");
+    c.Stop("scarlett-postals");
+    c.Step(10);
+    Check(marks.empty(), "postals: nothing is left behind");
+    for (const std::string& line : c.link.log) if (line.find("scarlett-postals") != std::string::npos && line.find(".lua:") != std::string::npos) Check(false, "postals: " + line);
+}
+
 /// The models that a resource brings, with each way of putting one in the world.
 static void OwnModels() {
     Client c(L"ownmodels");
@@ -7112,7 +7218,7 @@ int main(int count, char** given) {
     const std::set<std::string> only(given + (count > 0 ? 1 : 0), given + count);
     struct Part { const char* name; void (*check)(); bool engine; };
     const Part parts[] = {{"packages", Packages, true}, {"talk", Talk, true}, {"limits", Limits, true}, {"natives", Natives, true}, {"dialects", Dialects, true}, {"hud", Hud, true}, {"base", Base, true}, {"core", Core, true}, {"money", MoneyAndList, true}, {"target", Targets, true}, {"workshop", Workshop, true}, {"places", Places, true}, {"demo", Demo, true},
-        {"bones", Bones, true}, {"tasks", CharacterTasks, true}, {"traffic", StoppedCars, true}, {"seats", CitySeats, true}, {"bazaar", Bazaar, true}, {"applications", Applications, true}, {"races", Races, true}, {"zones", Zones, true}, {"lab", Lab, true}, {"clothes", ClothesByNumber, true}, {"labfunctions", LabFunctions, true}, {"gamephone", GamePhone, true}, {"chatpage", ChatPage, true}, {"chat", ChatOfTheServer, true}, {"pages", Pages, true}, {"keys", Keys, true}, {"javascript", JavaScript, true}, {"templates", Templates, true}, {"compat", Compat, true}, {"fivem", FiveM, true}, {"weather", Weather, true}, {"cars", Cars, true}, {"police", Police, true}, {"shops", Shops, true}, {"doors", Doors, true}, {"population", Populations, true}, {"streets", StreetsForScripts, true}, {"placed", PlacedThings, true}, {"sight", Sight, true}, {"sky", Sky, true}, {"carried", CarriedBodies, true}, {"map", Map, true}, {"ground", Ground, true}, {"gestures", Gestures, true}, {"lists", Lists, true}, {"city", City, true}, {"sounds", Sounds, true}, {"motions", Motions, true}, {"drawings", Drawings, true}, {"plates", Plates, true}, {"ownmodels", OwnModels, true}, {"photos", Photos, true}, {"inhand", PhonesInHand, true}, {"boards", Boards, true}, {"builder", Builder, true}, {"things", Things, true},
+        {"bones", Bones, true}, {"tasks", CharacterTasks, true}, {"traffic", StoppedCars, true}, {"seats", CitySeats, true}, {"bazaar", Bazaar, true}, {"applications", Applications, true}, {"races", Races, true}, {"zones", Zones, true}, {"lab", Lab, true}, {"clothes", ClothesByNumber, true}, {"labfunctions", LabFunctions, true}, {"gamephone", GamePhone, true}, {"chatpage", ChatPage, true}, {"chat", ChatOfTheServer, true}, {"pages", Pages, true}, {"keys", Keys, true}, {"javascript", JavaScript, true}, {"templates", Templates, true}, {"compat", Compat, true}, {"fivem", FiveM, true}, {"weather", Weather, true}, {"cars", Cars, true}, {"police", Police, true}, {"shops", Shops, true}, {"doors", Doors, true}, {"population", Populations, true}, {"streets", StreetsForScripts, true}, {"placed", PlacedThings, true}, {"sight", Sight, true}, {"sky", Sky, true}, {"carried", CarriedBodies, true}, {"map", Map, true}, {"ground", Ground, true}, {"gestures", Gestures, true}, {"lists", Lists, true}, {"city", City, true}, {"sounds", Sounds, true}, {"motions", Motions, true}, {"drawings", Drawings, true}, {"plates", Plates, true}, {"postals", PostalCodes, true}, {"ownmodels", OwnModels, true}, {"photos", Photos, true}, {"inhand", PhonesInHand, true}, {"boards", Boards, true}, {"builder", Builder, true}, {"things", Things, true},
         {"models", ModelNames, false}, {"making", Making, false}, {"painting", Painting, false}, {"discord", DiscordCheck, false}};
     for (const std::string& name : only) Check(std::any_of(std::begin(parts), std::end(parts), [&](const Part& p) { return name == p.name; }), "there is a part called " + name);
     wchar_t exe[MAX_PATH]{}, temp[MAX_PATH]{};

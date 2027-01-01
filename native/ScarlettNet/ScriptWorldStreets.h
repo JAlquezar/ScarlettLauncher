@@ -100,7 +100,8 @@ inline void World::DefineStreets() {
     });
 
     // (x, y, cell, across, down). One letter for each cell of a grid, by rows from its corner of the south west: '1' a street for cars goes through
-    // it, '0' none does, '?' its part of the city has streets and is not loaded here. Nothing when this game does not say it.
+    // it, '0' its square of 512 metres has none, '.' its square does but not that cell, '?' its square does and is not loaded here. Which ones are
+    // '0' is the same for every player. Nothing when this game does not say it.
     Define("ScarlettGetStreetGrid", [this](Resource&, mp::Reader& a, mp::Writer& out) {
         const auto g = detail::Flatten(a);
         const double x = OneOr(g, 0, 0), y = OneOr(g, 1, 0), cell = OneOr(g, 2, 0), across = OneOr(g, 3, 0), down = OneOr(g, 4, 0);
