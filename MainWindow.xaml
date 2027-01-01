@@ -1831,6 +1831,9 @@
                                     <CheckBox x:Name="ChkProtectHomeNetwork" Margin="0,0,0,8"
                                               Content="{DynamicResource str.ux.home_network_toggle}"
                                               Checked="OnProtectHomeNetworkChanged" Unchecked="OnProtectHomeNetworkChanged" />
+                                    <CheckBox x:Name="ChkPingServers" Margin="0,0,0,8"
+                                              Content="{DynamicResource str.ux.ping_toggle}"
+                                              Checked="OnPingServersChanged" Unchecked="OnPingServersChanged" />
                                     <CheckBox x:Name="ChkStreamerPrivacyMode" Margin="0,0,0,8"
                                               Content="{DynamicResource str.ux.streamer_toggle}"
                                               Checked="OnStreamerPrivacyChanged" Unchecked="OnStreamerPrivacyChanged" />

@@ -6,6 +6,7 @@ using System.Net.Sockets;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using ScarlettLauncher.Services.Joining;
 
 namespace ScarlettLauncher.Services;
 
@@ -42,7 +43,7 @@ internal sealed class ServerCatalogDocument
     public List<ServerEndpoint> Servers { get; set; } = new();
 }
 
-public sealed record ServerProbeResult(string ServerId, bool Reachable, int? LatencyMs, string StatusText);
+public sealed record ServerProbeResult(string ServerId, bool Reachable, int? LatencyMs, string StatusText, JoinObstacle Obstacle = JoinObstacle.None);
 
 public interface IServerProvider
 {
@@ -137,21 +138,20 @@ public sealed class ScarlettServerProvider : IServerProvider
 
     public async Task<ServerProbeResult> ProbeAsync(ServerEndpoint server, CancellationToken ct)
     {
-        var sw = Stopwatch.StartNew();
         RemoteServerInfo? info = await ScarlettServerClient.GetServerInfoAsync(server.Address, ct);
-        sw.Stop();
-
         if (info is null)
             return new ServerProbeResult(server.Id, false, null, "Offline");
 
         ServerBrowserTools.ApplyLiveInfo(server, info);
 
+        GamePortAnswer? port = await JoinCheck.AskAsync(server.Address, info, ct);
         string lockTag = info.HasPassword ? "🔒 " : "";
         return new ServerProbeResult(
             server.Id,
             true,
-            (int)sw.ElapsedMilliseconds,
-            $"{lockTag}Online · {info.PlayersOnline}/{info.MaxPlayers} · {sw.ElapsedMilliseconds} ms");
+            port?.Ms,
+            $"{lockTag}Online · {info.PlayersOnline}/{info.MaxPlayers}{(port is null ? "" : $" · {port.Ms} ms")}",
+            JoinCheck.Of(info, port));
     }
 
     public string BuildConnectGuide(ServerEndpoint server) =>

@@ -13,6 +13,9 @@ public partial class MainWindow
     private readonly StringBuilder _relayLog = new();
     private IReadOnlyList<ServerEndpoint> _serverCatalog = OnlineDirectory.LoadLocalOrBuiltIn();
     private IReadOnlyList<ServerEndpoint> _masterServers = Array.Empty<ServerEndpoint>();
+    /// <summary>The ones that the player wrote, and with the setting on the ones of the hub too.</summary>
+    private IEnumerable<ServerEndpoint> ServersToAsk => _config.PingServers ? AllServers : AllServers.Where(s => s.IsCustom);
+
     private readonly Dictionary<string, ServerProbeResult> _probeResults = new(StringComparer.OrdinalIgnoreCase);
     private CancellationTokenSource? _onlineCts;
     private bool _suppressOnlineUi;
@@ -67,7 +70,7 @@ public partial class MainWindow
             }
             RenderServerCards();
 
-            Dictionary<string, ServerProbeResult> probed = await ServerBrowserTools.ProbeAllConcurrentAsync(AllServers, 6, ct);
+            Dictionary<string, ServerProbeResult> probed = await ServerBrowserTools.ProbeAllConcurrentAsync(ServersToAsk, 6, ct);
             foreach (var kv in probed)
                 _probeResults[kv.Key] = kv.Value;
             RenderServerCards();

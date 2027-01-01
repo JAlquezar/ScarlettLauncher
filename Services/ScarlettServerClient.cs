@@ -267,6 +267,7 @@ public static partial class ScarlettServerClient
                 IsCustom = false,
             };
             ServerBrowserTools.ApplyLiveInfo(endpoint, info);
+            if (string.IsNullOrWhiteSpace(info.ServerVersion)) endpoint.ProtocolVersion = -1;  // the server did not say it to the hub, and nothing is known
             list.Add(endpoint);
         }
 

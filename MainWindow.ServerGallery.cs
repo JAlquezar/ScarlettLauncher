@@ -4,6 +4,7 @@ using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Effects;
 using ScarlettLauncher.Services;
+using ScarlettLauncher.Services.Joining;
 
 namespace ScarlettLauncher;
 
@@ -156,6 +157,10 @@ public partial class MainWindow
             && srv.ProtocolVersion < ScarlettServerClient.RecommendedServerProtocolVersion)
         {
             leftTop.Children.Add(MakeGlassBadge(I18n.T("str.online.outdated_badge"), FindBrush("Warn"), 4));
+        }
+        else if (probe is { Obstacle: not JoinObstacle.None })
+        {
+            leftTop.Children.Add(MakeGlassBadge(JoinCheck.Short(probe.Obstacle), FindBrush("Warn"), 4));
         }
         topBar.Children.Add(leftTop);
         grid.Children.Add(topBar);

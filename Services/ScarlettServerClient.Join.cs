@@ -127,6 +127,9 @@ public static partial class ScarlettServerClient
         "identity_mismatch" => I18n.T("str.online.join_identity_mismatch"),
         "identity_invalid" or "challenge_expired" => I18n.T("str.online.join_identity_invalid"),
         "launcher_update_required" => I18n.T("str.online.join_launcher_update_required"),
+        "wrong_password" => I18n.T("str.join.wrong_password"),
+        "server_full" => I18n.T("str.join.server_full"),
+        "not_whitelisted" => I18n.T("str.join.not_whitelisted"),
         _ => result.Message,
     };
 

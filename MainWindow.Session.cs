@@ -30,18 +30,21 @@ public partial class MainWindow
             AppendLog($"[scarlett-net] {type}: {payload}");
         });
 
-        _sessionMonitor.Kicked += reason => Dispatcher.BeginInvoke(() =>
+        _sessionMonitor.Ended += end => Dispatcher.BeginInvoke(async () =>
         {
+            (string address, string server) = (_activeSessionAddress, _sessionMonitor.ServerName);
             BorderActiveSession.Visibility = Visibility.Collapsed;
             _activeSessionAddress = "";
             _activeSessionTemplateZip = null;
             _activeSessionTemplateSha256 = null;
             _activeSessionTemplateSource = "local";
             ScarlettNetBridge.ClearSessionFile(ActiveRunner, _config);
-            string msg = I18n.F("str.session.kicked_fmt", reason);
+            string msg = end.Describe(server);
             SetStatus(msg);
-            AppendLog($"[scarlett-net] {msg}");
-            MessageBox.Show(this, msg, "Scarlett Launcher", MessageBoxButton.OK, MessageBoxImage.Warning);
+            AppendLog($"[scarlett-net] session over ({end.Code}): {msg}");
+            if (!end.CanReturn || address.Length == 0) MessageBox.Show(this, msg, "Scarlett Launcher", MessageBoxButton.OK, MessageBoxImage.Warning);
+            // The game that is open takes the new session by itself.
+            else if (Ask($"{msg}\n\n{I18n.T("str.end.return_ask")}", MessageBoxImage.Question)) await ConnectToScarlettServerAsync(address, null, null);
         });
 
         _sessionMonitor.LeftFromGame += () => Dispatcher.BeginInvoke(() =>
@@ -53,6 +56,13 @@ public partial class MainWindow
         _sessionMonitor.ConnectionLost += server => Dispatcher.BeginInvoke(() =>
         {
             TxtActiveSessionNotice.Text = I18n.F("str.session.reconnecting_fmt", server);
+            TxtActiveSessionNotice.Foreground = FindBrush("Warn");
+            SetStatus(TxtActiveSessionNotice.Text);
+        });
+
+        _sessionMonitor.StillLost += (server, minutes) => Dispatcher.BeginInvoke(() =>
+        {
+            TxtActiveSessionNotice.Text = I18n.F("str.end.silent_fmt", server, minutes);
             TxtActiveSessionNotice.Foreground = FindBrush("Warn");
             SetStatus(TxtActiveSessionNotice.Text);
         });

@@ -68,7 +68,7 @@ public partial class MainWindow
             catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
             catch { /* keep existing/empty master directory on transient hub error */ }
 
-            Dictionary<string, ServerProbeResult> probed = await ServerBrowserTools.ProbeAllConcurrentAsync(AllServers, 8, ct);
+            Dictionary<string, ServerProbeResult> probed = await ServerBrowserTools.ProbeAllConcurrentAsync(ServersToAsk, 8, ct);
             foreach (var kv in probed)
                 _probeResults[kv.Key] = kv.Value;
 
@@ -183,6 +183,8 @@ public partial class MainWindow
             using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(8));
             RemoteServerInfo? info = await ScarlettServerClient.GetServerInfoAsync(address, cts.Token);
 
+            if (info is not null && !await MayEnterAsync(address, info, cts.Token)) return;
+
             string? rules = !string.IsNullOrWhiteSpace(info?.RulesText) ? info.RulesText : endpoint?.RulesText;
             if (!string.IsNullOrWhiteSpace(rules))
             {
@@ -237,7 +239,8 @@ public partial class MainWindow
                         ProviderKind = "scarlett-server",
                     });
                 }
-                if (res.Message.Contains("whitelist", StringComparison.OrdinalIgnoreCase))
+                if (res.Code == "launcher_update_required") { SetStatus(res.Message); await OfferLauncherUpdateAsync(res.Message); return; }
+                if (res.Code == "not_whitelisted" || res.Message.Contains("whitelist", StringComparison.OrdinalIgnoreCase))
                 {
                     await OfferWhitelistRequestAsync(address, info?.Name ?? address, res.Message);
                     SetStatus(res.Message);
@@ -287,15 +290,6 @@ public partial class MainWindow
             SetStatus(I18n.F("str.online.connected_status_fmt", res.ServerName));
             RenderServerCards();
             await OnServerSessionJoinedAsync(address, res);
-            if (ScarlettServerClient.IsOutdatedServer(info))
-            {
-                string verText = string.IsNullOrWhiteSpace(info?.ServerVersion) ? "< v1.17.0" : $"v{info!.ServerVersion}";
-                string outdatedWarn = I18n.F("str.online.outdated_server_warn_fmt", verText);
-                TxtActiveSessionNotice.Text = outdatedWarn;
-                TxtActiveSessionNotice.Foreground = FindBrush("Warn");
-                SetStatus(outdatedWarn);
-                AppendLog($"[scarlett-net] WARNING: {outdatedWarn}");
-            }
             bool launched = _joinGate.LaunchAfter;
             Leave();  // it is inside: while the message waits for an answer, another server can be asked for
             if (!launched)

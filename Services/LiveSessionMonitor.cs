@@ -1,6 +1,7 @@
 using System.IO;
 using System.Net.Http;
 using System.Text.Json;
+using ScarlettLauncher.Services.Joining;
 
 namespace ScarlettLauncher.Services;
 
@@ -15,6 +16,9 @@ public sealed class LiveSessionMonitor : IDisposable
     private CancellationTokenSource? _cts;
     private int _failureStreak;
     private bool _offlineNoticeRaised;
+    private bool _wasLost;
+    private DateTime _lostAt;
+    private int _minutesTold;
 
     public TimeSpan PollInterval { get; init; } = TimeSpan.FromSeconds(2);
     public bool IsActive { get; private set; }
@@ -24,8 +28,11 @@ public sealed class LiveSessionMonitor : IDisposable
 
     public event Action<string>? AnnouncementReceived;
     public event Action<string, string>? AdminActionReceived;
-    public event Action<string>? Kicked;
+    /// <summary>The server does not know this session any more: it took the player out, or it is another run of it.</summary>
+    public event Action<SessionEnd>? Ended;
     public event Action<string>? ConnectionLost;
+    /// <summary>It goes on without answering. Arguments: its name and the minutes.</summary>
+    public event Action<string, int>? StillLost;
     public event Action<string>? Reconnected;
     /// <summary>The player left from the menu of the game: the plugin deletes the session file.</summary>
     public event Action? LeftFromGame;
@@ -42,7 +49,7 @@ public sealed class LiveSessionMonitor : IDisposable
         SessionToken = sessionToken;
         ServerName = string.IsNullOrWhiteSpace(serverName) ? baseUrl : serverName;
         _failureStreak = 0;
-        _offlineNoticeRaised = false;
+        _offlineNoticeRaised = _wasLost = false;
         IsActive = true;
 
         _cts = new CancellationTokenSource();
@@ -91,7 +98,9 @@ public sealed class LiveSessionMonitor : IDisposable
 
                 if (res.StatusCode == System.Net.HttpStatusCode.Unauthorized)
                 {
-                    ProcessUnauthorized(body);
+                    bool lost = _wasLost;
+                    Stop();
+                    Ended?.Invoke(SessionEnd.Read(body, lost));
                     return;
                 }
 
@@ -103,6 +112,7 @@ public sealed class LiveSessionMonitor : IDisposable
                         Reconnected?.Invoke(ServerName);
                     }
                     _failureStreak = 0;
+                    _wasLost = false;
                     DispatchCommands(body);
                 }
             }
@@ -115,12 +125,15 @@ public sealed class LiveSessionMonitor : IDisposable
                 _failureStreak++;
                 if (_failureStreak >= 2 && !_offlineNoticeRaised)
                 {
-                    _offlineNoticeRaised = true;
+                    _offlineNoticeRaised = _wasLost = true;
+                    (_lostAt, _minutesTold) = (DateTime.UtcNow, 0);
                     ConnectionLost?.Invoke(ServerName);
                 }
 
                 if (_offlineNoticeRaised)
                     await TryProbeRecoveryAsync(ct);
+                int minutes = _offlineNoticeRaised ? (int)(DateTime.UtcNow - _lostAt).TotalMinutes : 0;
+                if (minutes > _minutesTold) StillLost?.Invoke(ServerName, _minutesTold = minutes);
             }
         }
     }
@@ -139,24 +152,6 @@ public sealed class LiveSessionMonitor : IDisposable
         }
         catch (OperationCanceledException) { /* exit cleanly */ }
         catch { /* still restarting */ }
-    }
-
-    private void ProcessUnauthorized(string body)
-    {
-        string reason = "Sesión finalizada por el servidor.";
-        bool wasKicked = false;
-        try
-        {
-            using JsonDocument doc = JsonDocument.Parse(body);
-            wasKicked = doc.RootElement.TryGetProperty("kicked", out JsonElement k) && k.GetBoolean();
-            if (doc.RootElement.TryGetProperty("reason", out JsonElement r) && r.ValueKind == JsonValueKind.String)
-                reason = r.GetString() ?? reason;
-        }
-        catch { /* keep default reason */ }
-
-        Stop();
-        if (wasKicked)
-            Kicked?.Invoke(reason);
     }
 
     private void DispatchCommands(string body)

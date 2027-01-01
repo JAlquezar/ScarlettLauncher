@@ -12,7 +12,7 @@ En resumen: no hay cuentas, ni anuncios, ni estadísticas de uso. El launcher de
 |---|---|---|---|
 | `github.com` y sus direcciones (`api.github.com`, `raw.githubusercontent.com`) | Versiones nuevas del launcher, listas de ports y mods, versiones nuevas de los ports que tienes | El nombre y la versión del launcher | Las del launcher: **Ajustes**, "Comprobar actualizaciones del launcher al iniciar". Lo demás no tiene interruptor |
 | `scarlett-api.jalquezar.com`, el hub de Scarlett | Lista de servidores públicos, listas de ports y mods, avisos y el `ScarlettNet.asi` actual | El nombre y la versión del launcher. Ni tu nombre ni tu identidad | No tiene interruptor. Con otra dirección en "URL del Master Directory", usa ese hub |
-| Cada servidor de tu lista | Enseñar cuántos jugadores hay y a qué distancia está | Nada más, pero quien lo lleva puede ver que tu dirección IP ha preguntado | No tiene interruptor |
+| Cada servidor de tu lista | Enseñar cuántos jugadores hay, a qué distancia está y si puedes entrar. Pregunta en su puerto web y en el puerto del juego | Nada más, pero quien lo lleva puede ver que tu dirección IP ha preguntado | **Ajustes**, "Preguntar a cada servidor de la lista a qué distancia está". Entonces solo se pregunta a los que añadiste tú, y a los demás cuando los miras |
 | `portwatch-vi.xyz` | Clasificación de los ports, otra vez cada minuto mientras miras esa página | El nombre y la versión del launcher | No tiene interruptor |
 
 Algunos ports se publican en otros sitios (`victorybogdy.xyz`, `radicle.network` o el que añadas tú). El launcher pregunta allí cuando busca sus versiones.

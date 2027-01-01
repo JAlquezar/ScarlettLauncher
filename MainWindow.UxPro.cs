@@ -18,6 +18,8 @@ public partial class MainWindow
                 ChkStreamerPrivacyMode.IsChecked = _config.StreamerPrivacyMode;
             if (ChkProtectHomeNetwork is not null)
                 ChkProtectHomeNetwork.IsChecked = _config.ProtectHomeNetwork;
+            if (ChkPingServers is not null)
+                ChkPingServers.IsChecked = _config.PingServers;
             if (ChkFindInstalledPorts is not null)
                 ChkFindInstalledPorts.IsChecked = _config.FindInstalledPorts;
             if (ChkChecksBeforePlaying is not null)
@@ -56,6 +58,13 @@ public partial class MainWindow
     {
         if (_suppressUxProEvents) return;
         _config.ChecksBeforePlaying = ChkChecksBeforePlaying?.IsChecked == true;
+        ConfigStore.Save(_config);
+    }
+
+    private void OnPingServersChanged(object sender, RoutedEventArgs e)
+    {
+        if (_suppressUxProEvents) return;
+        _config.PingServers = ChkPingServers?.IsChecked == true;
         ConfigStore.Save(_config);
     }
 

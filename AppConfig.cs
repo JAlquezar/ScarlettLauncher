@@ -83,6 +83,8 @@ public sealed class AppConfig
     /// <summary>The programs of those that the player stopped using: they are not taken again by themselves.</summary>
     public List<string> RefusedPortPlaces { get; set; } = new();
     public bool FindInstalledPorts { get; set; } = true;
+    /// <summary>Off, the list only says what the hub says, and no server sees this PC until the player looks at it.</summary>
+    public bool PingServers { get; set; } = true;
     public bool AutoCheckLauncherUpdates { get; set; } = true;
     public bool AutoUpdateInstalledPorts { get; set; }
     public bool AutoBackupSavesOnLaunch { get; set; } = true;
