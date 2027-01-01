@@ -15,6 +15,7 @@
 #include "PictureShelf.h"
 #include "SoundMix.h"
 #include "SoundShelf.h"
+#include "Streets.h"
 #include "MapPlacer.h"
 #include "PhoneTypes.h"
 #include "ScriptControls.gen.h"
@@ -175,6 +176,12 @@ struct GameLink {
     virtual std::vector<uint32_t> ShopItems(uint32_t /*dollars*/) { return {}; }
     /// ScriptWorldPopulation.h. From 0 to 1.5, and the police 0 or 1; below zero, what the server says for everybody. False when that part is off.
     virtual bool Population(float /*traffic*/, float /*people*/, int /*police*/) { return false; }
+    virtual void Areas(const std::vector<streets::Area>&) {}
+    /// ScriptWorldStreets.h: the streets that are loaded around the player, the nearest first, and what the game writes for a label.
+    virtual std::vector<streets::Point> StreetsNear(const mp::Vec&, double /*metres*/, size_t /*most*/) { return {}; }
+    virtual bool StreetPoint(uint32_t /*id*/, streets::Point&) { return false; }
+    virtual streets::Way StreetWay(uint32_t /*id*/, float /*dx*/, float /*dy*/) { return {}; }
+    virtual std::string GameWords(uint32_t /*label*/) { return {}; }
     /// ScriptWorldBodies.h. The players whose copies hang from something: nobody else moves them.
     virtual void Tied(const std::set<std::string>&) {}
     virtual bool Fall(abi::NativeHandle, int32_t /*least*/, int32_t /*most*/) { return false; }
@@ -412,6 +419,8 @@ public:
         policeAt_ = shopsAt_ = doorsAt_ = populationAt_ = 0;
         quiet_ = false;
         game_.Population(-1, -1, -1);
+        game_.Areas({});
+        ownAreas_.clear();
         doors_.clear();
         game_.Doors({}, {}, 0);
         game_.Shops(false, {});
@@ -1249,6 +1258,7 @@ private:
     void StepDoors();
     int64_t Dimension();
     void StepPopulation();
+    std::vector<streets::Area> AreasHere(int64_t dimension);
 
     // ---------------------------------------------------------------- what the resources place: ScriptWorldPlaced.h
 
@@ -1370,6 +1380,9 @@ private:
     void ClearPlaces();
     bool PlaceOrders(const std::string& line);
     void DefineCity();                   // ScriptWorldCity.h
+    void DefineStreets();                // ScriptWorldStreets.h
+    bool StreetAt(const mp::Vec& at, double number, streets::Point& out);
+    void ForgetAreas(uint32_t instance);
     bool PieceOrders(const std::string& line);
     // ScriptWorldSound.h: one that a script asked for, until it is over.
     struct Noise { uint32_t instance = 0; std::string name; sound::How how; double from = 0; int64_t entity = 0; uint64_t askedAt = 0; bool loading = true; };
@@ -1511,6 +1524,9 @@ private:
     std::map<uint32_t, FoundDoor> doors_;  // ScriptWorldDoors.h
     uint64_t doorsAt_ = 0, populationAt_ = 0;
     bool quiet_ = false;  // there is no police in this dimension
+    std::map<int64_t, std::pair<uint32_t, streets::Area>> ownAreas_;  // ScriptWorldStreets.h: by their number, of whom and where
+    int64_t lastArea_ = 0;
+    std::minstd_rand random_{std::random_device{}()};
     std::map<int64_t, Shown> shown_;
     std::map<int64_t, Lit> lit_;
     std::set<uint64_t> placedRefused_;
@@ -1655,6 +1671,7 @@ private:
 #include "ScriptWorldSight.h"
 #include "ScriptWorldPlaces.h"
 #include "ScriptWorldCity.h"
+#include "ScriptWorldStreets.h"
 #include "ScriptWorldSound.h"
 #include "ScriptWorldPictures.h"
 #include "ScriptWorldPhoto.h"

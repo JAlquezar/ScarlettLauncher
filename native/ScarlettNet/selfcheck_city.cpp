@@ -6,9 +6,12 @@
 #include <windows.h>
 
 #include "CityParts.h"
+#include "StreetMap.h"
 
 #include <cstdio>
+#include <map>
 #include <random>
+#include <tuple>
 #include <vector>
 
 using namespace scarlett;
@@ -38,6 +41,82 @@ struct Table {
     int Is(uint64_t key) const { return city::detail::StateIn(bytes.data(), rows, key); }
 };
 
+/// Streets in memory, as the game has them: squares with their points and their lanes.
+struct Streets {
+    struct Square { std::vector<uint8_t> points, lanes; uint8_t head[0x50]{}; };
+    std::vector<uint8_t> store = std::vector<uint8_t>(0xC30 + 4800 * 8);
+    std::map<uint32_t, Square> squares;
+    template <class T> static void Put(uint8_t* at, T v) { std::memcpy(at, &v, sizeof(v)); }
+    uint32_t Point(uint32_t square, float x, float y, float z, uint32_t marks = 0) {
+        Square& s = squares[square];
+        const uint32_t n = uint32_t(s.points.size() / 0x34), id = square | n << 16;
+        s.points.resize(s.points.size() + 0x34);
+        uint8_t* p = s.points.data() + n * 0x34;
+        Put(p, x); Put(p + 4, y); Put(p + 8, z); Put(p + 0x0C, marks); Put(p + 0x14, id);
+        return id;
+    }
+    /// The lanes of a point go together, one after another.
+    void Lanes(uint32_t from, std::vector<std::tuple<uint32_t, int, int, int>> all) {
+        Square& s = squares[from & 0xFFFF];
+        uint8_t* p = s.points.data() + (from >> 16) * 0x34;
+        Put(p + 0x26, int16_t(s.lanes.size() / 0x20));
+        p[0x2C] = uint8_t(all.size());
+        for (const auto& [to, in, out, marks] : all) {
+            s.lanes.resize(s.lanes.size() + 0x20);
+            uint8_t* l = s.lanes.data() + s.lanes.size() - 0x20;
+            Put(l + 4, to); l[0x14] = uint8_t(marks); l[0x1A] = uint8_t(in); l[0x1B] = uint8_t(out);
+        }
+    }
+    uintptr_t Ready() {
+        for (auto& [n, s] : squares) {
+            Put(s.head, s.points.data()); Put(s.head + 8, uint16_t(s.points.size() / 0x34)); Put(s.head + 0x10, s.lanes.data());
+            Put(store.data() + 0xC30 + n * 8, &s.head[0]);
+        }
+        return reinterpret_cast<uintptr_t>(store.data());
+    }
+};
+
+static void TheStreets() {
+    Streets s;
+    const uint32_t here = 40 * 60 + 30, west = here - 1;  // the one that begins in (0, 0), and the one before it
+    const uint32_t a = s.Point(here, 10, 100, 5), b = s.Point(here, 10, 200, 5), c = s.Point(west, -40, 100, 5), dead = s.Point(here, 12, 101, 5, 0x40), far_ = s.Point(here, 500, 500, 5), lost = s.Point(here, NAN, 0, 0);
+    // From a: two lanes to the north and one back, a short cut to the west, and a square that is not loaded.
+    s.Lanes(a, {{b, 1, 2, 0}, {c, 0, 1, 4}, {uint32_t(7), 1, 1, 0}});
+    s.Lanes(b, {{a, 2, 1, 0}});
+    s.Lanes(c, {{a, 1, 0, 0}});
+    const streets::Book book(s.Ready());
+    auto all = book.Near(0, 100, 5, 300, 10);
+    Check(all.size() == 3 && all[0].id == a && all[1].id == c && all[2].id == b && std::fabs(all[0].metres - 10) < 0.01f, "streets: the nearest points first, also of the square beside, and not the ones that are not for cars");
+    Check(book.Near(0, 100, 5, 300, 1).size() == 1 && book.Near(0, 100, 5, 300, 1)[0].id == a && book.Near(0, 100, 5, 5, 10).empty() && book.Near(0, 100, 5, 2000, 10).size() == 4, "streets: only as many, and as far, as somebody asks for");
+    streets::Point p;
+    Check(book.Find(b, p) && p.y == 200 && !book.Find(here | 99u << 16, p) && !book.Find(0xFFFFFFFF, p) && !book.Find(5, p) && !book.Find(lost, p), "streets: a point by its number, and none for one that is not there");
+    streets::Way w = book.From(a, 0, 1);
+    Check(w.known && w.heading < 0.01f && w.lanes == 3, "streets: to the north, which is zero, with its three lanes");
+    w = book.From(a, -1, 0);
+    Check(w.known && w.heading < 0.01f, "streets: a short cut is not the street, although it goes where somebody looks");
+    w = book.From(b, 0, 1);
+    Check(w.known && std::fabs(w.heading - 180) < 0.01f, "streets: with one way out, that one");
+    w = book.From(c, 1, 0);
+    Check(w.known && std::fabs(w.heading - 90) < 0.01f && w.lanes == 1, "streets: where nobody can leave, the way of the ones who arrive");
+    Check(!book.From(far_, 0, 1).known && !book.From(dead | 0x00FF0000, 0, 1).known, "streets: a point without lanes has no way");
+    Check(streets::Book(0).Near(0, 0, 0, 100, 5).empty() && streets::Book(0x20000).Near(0, 0, 0, 100, 5).empty() && book.Near(NAN, 0, 0, 100, 5).empty() && book.Near(1e9f, 1e9f, 0, 100, 5).empty(), "streets: nothing outside of the map, nor in another build");
+    Check(std::fabs(streets::Degrees(1, 0) - 270) < 0.01f && std::fabs(streets::Degrees(-1, 0) - 90) < 0.01f, "streets: the degrees of the game: zero is the north and ninety the west");
+
+    Check(streets::Clean("~h~Ocean Drive~s~ ") == "Ocean Drive" && streets::Clean("").empty() && streets::Clean("  \x01 ").empty() && streets::Clean("Calle Ocho\xC3") == "Calle Ocho" && streets::Clean("Ca\xC3\xB1" "a") == "Ca\xC3\xB1" "a" &&
+          streets::Clean("Ca\xC3\xB1") == "Ca\xC3\xB1", "names: without the marks of the game, and never half a letter");
+    Check(streets::Words(0, 5).empty(), "names: none in another build");
+
+    const std::vector<streets::Area> areas = {{0, 0, 0, 200, 0, 0.5f}, {1000, 0, 0, 30, 0, 0}, {0, 0, 0, 300, 0.4f, -1}};
+    streets::Amount n = streets::Around(areas, 0, 0, 0, {-1, -1});
+    Check(n.cars == 0 && n.people == 0.5f, "areas: in the middle of two, the one that wants less");
+    n = streets::Around(areas, 190, 0, 0, {1, 0.2f});
+    Check(n.cars == 0.4f && n.people == 0.2f, "areas: near the edge of one the game goes on making its traffic, for the street outside");
+    n = streets::Around(areas, 1000, 0, 0, {-1, 1});
+    Check(n.cars == -1 && n.people == 1, "areas: and a small place does not empty the streets around it");
+    Check(streets::Bare(areas, 1010, 0, 0, true) && streets::Bare(areas, 1010, 0, 0, false) && !streets::Bare(areas, 1031, 0, 0, true) && streets::Bare(areas, 199, 0, 0, true) && !streets::Bare(areas, 199, 0, 0, false) && !streets::Bare({}, 0, 0, 0, true),
+          "areas: what comes into one without traffic is not wanted there");
+}
+
 int main() {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     Table t(64);
@@ -66,6 +145,7 @@ int main() {
     Check(p != nullptr && p->model == 2, "pieces: one whose size is no number is left out");
     static city::Piece out[city::kMostPieces];
     Check(city::Find(0, 0, 0, 0, 1, out) == -1 && city::Find(0x10000, NAN, 0, 0, 1, out) == -1 && city::Find(0x10000, 0, 0, 0, 1000, out) == -1, "pieces: nothing is asked of a game that is not this one, nor for a place that cannot be");
+    TheStreets();
     std::printf("%s\n", g_failed == 0 ? "ALL OK" : "FAILED");
     return g_failed == 0 ? 0 : 1;
 }

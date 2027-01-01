@@ -339,6 +339,7 @@ inline void World::ForgetCompat(uint32_t instance) {
     ForgetMade(instance);
     ForgetFires(instance);
     ForgetSight(instance);
+    ForgetAreas(instance);
     ForgetFiveM(instance);
     if (screenOf_ == instance) { screenOf_ = 0; game_.ScreenOff(); }
     ForgetPhone(instance);

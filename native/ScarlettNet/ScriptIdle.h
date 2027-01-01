@@ -45,7 +45,7 @@ inline constexpr Idle kIdle[] = {
     {"f", "that measure of a vehicle has no function that is verified", "GetVehicleHandbrake IsThisModelABicycle"},
     {"c", "the game has not said which name each vehicle has", "GetDisplayNameFromVehicleModel"},
     {"l", "the game has not said which name each vehicle has", "GetAllVehicleModels"},
-    {"s", "the names of the streets and of the districts are not read from this game yet", "GetStreetNameFromHashKey GetNameOfZone"},
+    {"s", "the names of the districts are not read from this game yet", "GetNameOfZone"},
     {"", "the drawings of GTA V (scaleform and textures) are not in this game", "BeginScaleformMovieMethod PushScaleformMovieFunction EndScaleformMovieMethod PopScaleformMovieFunctionVoid ScaleformMovieMethodAddParamInt "
         "PushScaleformMovieFunctionParameterInt ScaleformMovieMethodAddParamFloat PushScaleformMovieFunctionParameterFloat ScaleformMovieMethodAddParamBool PushScaleformMovieFunctionParameterBool "
         "ScaleformMovieMethodAddParamPlayerNameString ScaleformMovieMethodAddParamTextureNameString PushScaleformMovieFunctionParameterString BeginTextCommandScaleformString EndTextCommandScaleformString DrawScaleformMovie ReleaseNamedRendertarget LinkNamedRendertarget SetScaleformFitRendertarget SetScriptGfxDrawBehindPausemenu "

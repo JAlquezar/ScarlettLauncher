@@ -407,6 +407,10 @@ GetSafeCoordForPed                   | 0x75BE663549E37178 | v b=0 V i=0         
 GetScreenCoordFromWorldCoord         | 0x3374F13934AF2850 | v F F                           | b
 World3dToScreen2d                    | 0x3374F13934AF2850 | v F F                           | b
 GetStreetNameAtCoord                 | 0x4B3E1B3FD14BEF8D | v H H                           | 0
+# The kerb. The whole number is the side: -1 the nearest one, 0 and 1 each of them.
+GetPositionBySideOfRoad              | 0x737FF61BE90B904E | v i=-1 V                        | b
+GetPointOnRoadSide                   | 0x737FF61BE90B904E | v i=-1 V                        | b
+IsPointOnRoad                        | 0x03AC94F6EDA40B54 | v _                             | b
 GetInteriorAtCoords                  | 0xA3B96F8F322C9361 | v                               | i
 GetInteriorFromEntity                | 0xA89B909E4BE89767 | e                               | i
 IsInteriorReady                      | 0x2BA240376BEA9F2D | i                               | b

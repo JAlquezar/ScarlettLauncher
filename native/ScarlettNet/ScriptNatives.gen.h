@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 // Written by tools/natives/natives.py. Do not edit: change natives.txt and run it again.
-// Table 05da9ee62486f8d35eae2590d2f2e5799977c63a3f6175cfb9e9e91cf61fda81
+// Table 4a2b7271fd4c8645e0e2c53681717b2d56ca671d1658aff527c424689cf7bf86
 #pragma once
 
 namespace scarlett::script {
 
-/// 2116 functions, 2103 different in the game. Build 1.0.2.1. From row 393 on nobody has gone over them one by one.
-inline constexpr size_t kFirstOfBulk = 393;
+/// 2118 functions, 2104 different in the game. Build 1.0.2.1. From row 396 on nobody has gone over them one by one.
+inline constexpr size_t kFirstOfBulk = 396;
 inline constexpr Native kNatives[] = {
     {"DoesEntityExist", 0xD1F0E9882BD42914ull, 0x03C07510u, 80, "e", 'b'},
     {"GetEntityCoords", 0x6C660BB25792A0F9ull, 0x03C09D00u, 100, "e b=1", 'v'},
@@ -368,6 +368,9 @@ inline constexpr Native kNatives[] = {
     {"GetScreenCoordFromWorldCoord", 0x3374F13934AF2850ull, 0x03C0C570u, 88, "v F F", 'b'},
     {"World3dToScreen2d", 0x3374F13934AF2850ull, 0x03C0C570u, 88, "v F F", 'b'},
     {"GetStreetNameAtCoord", 0x4B3E1B3FD14BEF8Dull, 0x0445D900u, 78, "v H H", '0'},
+    {"GetPositionBySideOfRoad", 0x737FF61BE90B904Eull, 0x04469310u, 87, "v i=-1 V", 'b'},
+    {"GetPointOnRoadSide", 0x737FF61BE90B904Eull, 0x04469310u, 87, "v i=-1 V", 'b'},
+    {"IsPointOnRoad", 0x03AC94F6EDA40B54ull, 0x0445FF20u, 80, "v _", 'b'},
     {"GetInteriorAtCoords", 0xA3B96F8F322C9361ull, 0x03E85D40u, 79, "v", 'i'},
     {"GetInteriorFromEntity", 0xA89B909E4BE89767ull, 0x03E85E00u, 79, "e", 'i'},
     {"IsInteriorReady", 0x2BA240376BEA9F2Dull, 0x03E8BDF0u, 69, "i", 'b'},
@@ -984,7 +987,6 @@ inline constexpr Native kNatives[] = {
     {"IsSystemPaused", 0x720E1FEEB8C2F549ull, 0x03E86BE0u, 64, "", 'b', false},
     {"Log10", 0x9E8C7CE1C021404Full, 0x03E8E530u, 56, "f=0", 'f', false},
     {"RemoveDispatchSpawnBlockingArea", 0x797223A4B608AE09ull, 0x03E8EFB0u, 59, "w=0", '0'},
-    {"RemovePopMultiplierSphere", 0x1ACBD22F4F52F0C1ull, 0x03E8F2E0u, 66, "w=0 b=0", '0', false},
     {"SetCurrWeatherState", 0x5E2192A205C1C357ull, 0x03E92010u, 75, "h=0 h=0 f=0 b=0", '0'},
     {"SetGravityLevel", 0x469B4D7149A5CD26ull, 0x03E907E0u, 59, "w=0", '0', false},
     {"SetRain", 0xD97CF029E6C203FAull, 0x03E913F0u, 61, "f=0", '0'},

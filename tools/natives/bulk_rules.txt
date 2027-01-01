@@ -108,6 +108,8 @@ fix IsNavmeshLoadedInArea             | 2=v
 fix GetCollisionNormalOfLastHitForEntity | result=v
 
 # ---- this player
+# The places with other traffic are of the plugin: ScriptWorldStreets.h. The game gives no function with a name to make one.
+mine RemovePopMultiplierSphere
 mine DisablePlayerInteractiveFocusPreset GetTimeSinceLastNearMiss GetTimeSincePlayerDroveAgainstTraffic GetTimeSincePlayerDroveOnPavement
 mine GetTimeSincePlayerHitPed GetTimeSincePlayerHitVehicle IsPlayerControlOn IsPlayerFreeAimingAtEntity IsPlayerFreeFocusing
 mine IsPlayerFreeForAmbientTask IsPlayerPlaying IsPlayerTargettingAnything IsPlayerTargettingEntity ModifyPlayerUiPrompt

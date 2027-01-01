@@ -11,6 +11,25 @@ inline int64_t World::Dimension() {
     return 0;
 }
 
+/// The places of that dimension with an amount of their own: the ones of the server and the ones of the scripts of this player.
+inline std::vector<streets::Area> World::AreasHere(int64_t dimension) {
+    std::vector<streets::Area> out;
+    // {{dimension, x, y, z, metres, traffic, people}, ...}
+    try {
+        if (mp::Reader a(BagGet(kGlobalBag, "scarlett:populationAreas")); a.NextIsList()) {
+            for (size_t n = a.Array(); n > 0 && out.size() < streets::kMostAreas; --n) {
+                if (a.Array() != 7) break;
+                const int64_t in = a.Int();
+                streets::Area one;
+                for (float* v : {&one.x, &one.y, &one.z, &one.metres, &one.cars, &one.people}) *v = float(a.Number());
+                if (in == dimension && one.metres > 0 && std::isfinite(one.x + one.y + one.z + one.metres + one.cars + one.people)) out.push_back(one);
+            }
+        }
+    } catch (const mp::Error&) { out.clear(); }
+    for (const auto& o : ownAreas_) out.push_back(o.second.second);
+    return out;
+}
+
 inline void World::StepPopulation() {
     if (now_ < populationAt_) return;
     populationAt_ = now_ + 250;
@@ -25,7 +44,11 @@ inline void World::StepPopulation() {
             police = a.Int();
         }
     } catch (const mp::Error&) { traffic = people = -1; police = -1; }
-    quiet_ = game_.Population(float((std::min)(traffic, 1.5)), float((std::min)(people, 1.5)), static_cast<int>(std::clamp<int64_t>(police, -1, 1))) && police == 0;
+    const std::vector<streets::Area> areas = AreasHere(at);
+    streets::Amount here{float((std::min)(traffic, 1.5)), float((std::min)(people, 1.5))};
+    if (mp::Vec me{}; !areas.empty() && OwnAt(me)) here = streets::Around(areas, float(me.x), float(me.y), float(me.z), here);
+    quiet_ = game_.Population(here.cars, here.people, static_cast<int>(std::clamp<int64_t>(police, -1, 1))) && police == 0;
+    game_.Areas(areas);
 }
 
 }  // namespace scarlett::script

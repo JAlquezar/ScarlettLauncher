@@ -28,6 +28,7 @@
 #include "ScriptSpawner.h"
 #include "ScriptWorld.h"
 #include "StoryScripts.h"
+#include "StreetMap.h"
 
 #include <atomic>
 #include <functional>
@@ -414,6 +415,11 @@ public:
         entities_.SetEmpty(traffic == 0.0f, people == 0.0f);
         return on;
     }
+    void Areas(const std::vector<streets::Area>& all) override { entities_.SetAreas(entities_.HasPart(live::kPartPopulation) ? all : std::vector<streets::Area>{}); }
+    std::vector<streets::Point> StreetsNear(const mp::Vec& at, double metres, size_t most) override { return streets::TheBook(base_).Near(float(at.x), float(at.y), float(at.z), float(metres), most); }
+    bool StreetPoint(uint32_t id, streets::Point& out) override { return streets::TheBook(base_).Find(id, out); }
+    streets::Way StreetWay(uint32_t id, float dx, float dy) override { return streets::TheBook(base_).From(id, dx, dy); }
+    std::string GameWords(uint32_t label) override { return streets::Words(base_, label); }
     /// What there has to be where this player is, when everywhere else it is that much.
     float TrafficHere(float usual) const { return traffic_ < 0 ? usual : traffic_; }
     float PeopleHere(float usual) const { return people_ < 0 ? usual : people_; }

@@ -271,7 +271,15 @@ inline void World::DefineTexts() {
     };
     DefineFiveM("AddTextEntry", [label](Resource& r, mp::Reader& a, mp::Writer& out) { const auto g = detail::Flatten(a); if (g.size() > 1) label(r, detail::Joaat(detail::TextOf(g[0])), detail::TextOf(g[1])); out.Array(0); });
     DefineFiveM("AddTextEntryByHash", [label](Resource& r, mp::Reader& a, mp::Writer& out) { const auto g = detail::Flatten(a); if (g.size() > 1) label(r, uint32_t(g[0].AsInt()), detail::TextOf(g[1])); out.Array(0); });
-    DefineFiveM("GetLabelText", [this](Resource&, mp::Reader& a, mp::Writer& out) { const std::string* l = Absent(a) ? nullptr : LabelOf(a.Text()); out.Array(1).Text(l ? *l : "NULL"); });
+    DefineFiveM("GetLabelText", [this](Resource&, mp::Reader& a, mp::Writer& out) { 
+        const std::string name = Absent(a) ? std::string() : a.Text();
+        const std::string* l = name.empty() ? nullptr : LabelOf(name);
+        out.Array(1);
+        // Of a resource, or of the game itself.
+        if (l != nullptr) { out.Text(*l); return; }
+        const std::string words = name.empty() ? std::string() : game_.GameWords(detail::Joaat(name));
+        out.Text(words.empty() ? "NULL" : words);
+    });
     DefineFiveM("DoesTextLabelExist", [this](Resource& r, mp::Reader& a, mp::Writer& out) {
         const std::string name = a.Text();
         const Bytes got = Ask(r, "DoesTextLabelExist", mp::Writer().Array(1).Text(name).Take());
@@ -694,6 +702,7 @@ inline void World::DefineFiveMGame() {
     DefineThings();
     DefinePlaces();
     DefineCity();
+    DefineStreets();
     DefineSounds();
     DefinePhotos();
     DefineIdle();

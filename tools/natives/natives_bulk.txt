@@ -636,7 +636,6 @@ IsStuntJumpInProgress                                | 0xDF426314DCD4B02A |     
 IsSystemPaused                                       | 0x720E1FEEB8C2F549 |                                              | b | ?
 Log10                                                | 0x9E8C7CE1C021404F | f=0                                          | f | ?
 RemoveDispatchSpawnBlockingArea                      | 0x797223A4B608AE09 | w=0                                          | 0
-RemovePopMultiplierSphere                            | 0x1ACBD22F4F52F0C1 | w=0 b=0                                      | 0 | ?
 SetCurrWeatherState                                  | 0x5E2192A205C1C357 | h=0 h=0 f=0 b=0                              | 0
 SetGravityLevel                                      | 0x469B4D7149A5CD26 | w=0                                          | 0 | ?
 SetRain                                              | 0xD97CF029E6C203FA | f=0                                          | 0

@@ -337,6 +337,18 @@ struct FakeLink : GameLink {
     int mostStars = -1, wantStars = -1, arrest = 0;
     void MostStars(int most) override { mostStars = most; }
     std::vector<float> population;
+    std::vector<streets::Area> areas;
+    std::vector<streets::Point> road;  // the nearest first
+    std::map<uint32_t, std::string> words;
+    void Areas(const std::vector<streets::Area>& all) override { areas = all; }
+    std::vector<streets::Point> StreetsNear(const mp::Vec&, double metres, size_t most) override {
+        std::vector<streets::Point> out;
+        for (const auto& p : road) if (p.metres <= metres && out.size() < most) out.push_back(p);
+        return out;
+    }
+    bool StreetPoint(uint32_t id, streets::Point& out) override { for (const auto& p : road) if (p.id == id) { out = p; return true; } return false; }
+    streets::Way StreetWay(uint32_t id, float dx, float dy) override { return {id != 99, streets::Degrees(dx, dy), 3}; }
+    std::string GameWords(uint32_t label) override { const auto it = words.find(label); return it != words.end() ? it->second : std::string(); }
     bool populates = true, parts = true;
     bool Part(uint32_t) override { return parts; }
     std::set<std::string> tied;
@@ -3571,6 +3583,65 @@ static void Populations() {
     c.Bag("global", "scarlett:population", mp::Writer().Array(3).Number(0.5).Number(-1).Int(1).Take());
     c.Bag("player:3", "scarlett:bucket", mp::Writer().Nil().Take());
     Check(is(0.5f, -1, 1) && c.link.mostStars == 6, "population: and back in the first one, what is said of it");
+
+    // The player is at (10, 20, 30) of the made up game.
+    c.link.play = [](const std::string& name, const Cells&, uint64_t* ret) {
+        if (name != "GetEntityCoords") return false;
+        const float at[3] = {10, 20, 30};
+        std::memcpy(ret, at, 8); std::memcpy(ret + 1, at + 2, 4);
+        return true;
+    };
+    const auto area = [](mp::Writer& w, int64_t in, double x, double metres, double cars, double people) { w.Array(7).Int(in).Number(x).Number(20).Number(30).Number(metres).Number(cars).Number(people); };
+    mp::Writer w;
+    w.Array(3);
+    area(w, 0, 10, 200, 0, -1); area(w, 7, 10, 200, 0, 0); area(w, 0, 900, 50, 0, 0);
+    c.Bag("global", "scarlett:populationAreas", w.Take());
+    Check(is(0, -1, 1) && c.link.areas.size() == 2 && c.link.areas[1].x == 900, "areas: the ones of this dimension, and in the middle of one there is the traffic that it says");
+    Check(c.Run("closed", "local z = AddPopMultiplierSphere(10.0, 20.0, 30.0, 100.0, 0.25, 1.0, false, true) print('zone', z > 0, DoesPopMultiplierSphereExist(z)) "
+                          "RegisterCommand('open', function() RemovePopMultiplierSphere(z, false) print('zone', DoesPopMultiplierSphereExist(z), DoesPopMultiplierSphereExist(nil)) end)", "meta scarlett_dialect fivem\n") && c.Said("zone\ttrue\ttrue"),
+          "areas: a resource of FiveM makes one of its own");
+    Check(is(0, 0.25f, 1) && c.link.areas.size() == 3, "areas: and it counts with the ones of the server");
+    c.world.OfferCommand("/open");
+    Check(is(0, -1, 1) && c.link.areas.size() == 2 && c.Said("zone\tfalse\tfalse"), "areas: until it takes it away");
+    c.Bag("global", "scarlett:populationAreas", mp::Writer().Array(1).Array(2).Int(0).Int(5).Take());
+    Check(is(0.5f, -1, 1) && c.link.areas.empty(), "areas: a list that is not understood is no list");
+}
+
+/// The streets of the game for the scripts: FiveM's names, and the ones of Scarlett.
+static void StreetsForScripts() {
+    Client c(L"streets");
+    c.Join();
+    c.link.road = {{100, 200, 5, 11, 20}, {150, 200, 5, 12, 60}, {190, 200, 5, 99, 100}, {200, 200, 5, 13, 110}};
+    c.link.words = {{7, "Ocean Drive"}, {detail::Joaat("HELLO_GAME"), "Hi"}};
+    bool taken = false, seen = false;
+    c.link.play = [&](const std::string& name, const Cells& cells, uint64_t* ret) {
+        if (name == "IsPositionOccupied") { ret[0] = taken; return true; }
+        if (name == "IsSphereVisible") { ret[0] = seen; return true; }
+        if (name != "GetStreetNameAtCoord") return false;
+        uint32_t street = 7, other = 8;
+        std::memcpy(reinterpret_cast<void*>(cells.at[2]), &street, 4); std::memcpy(reinterpret_cast<void*>(cells.at[3]), &other, 4);
+        return true;
+    };
+    Check(c.Run("road", "local ok, at, turn = GetClosestVehicleNodeWithHeading(80.0, 200.0, 5.0, 1, 3.0, 0) print('first', ok, at.x, turn) "
+                        "local b, second = GetNthClosestVehicleNode(80.0, 200.0, 5.0, 2, 0, 0, 0) print('second', b, second.x) "
+                        "local d, p, h, lanes = GetNthClosestVehicleNodeWithHeading(vector3(80.0, 200.0, 5.0), 0, 9, 3.0, 2.5) print('lanes', d, p.x, h, lanes) "
+                        "local id = GetNthClosestVehicleNodeId(80.0, 200.0, 5.0, 2, 1, 0, 0) print('id', id, GetVehicleNodePosition(id).x) "
+                        "local r, any, which = GetRandomVehicleNode(80.0, 200.0, 5.0, 70.0, false, false, false) print('random', r, any.x < 151.0, which == 11 or which == 12) "
+                        "print('name', GetStreetNameFromHashKey(GetStreetNameAtCoord(1.0, 2.0, 3.0)), GetStreetNameFromHashKey(8) == '', GetLabelText('HELLO_GAME'), GetLabelText('NOTHING')) "
+                        "local s, x = ScarlettGetStreet(1.0, 2.0, 3.0) print('street', s, x)",
+                "meta scarlett_dialect fivem\n") && c.Said("first\ttrue\t100.0\t270.0") && c.Said("second\ttrue\t150.0") && c.Said("lanes\ttrue\t100.0\t270.0\t3") && c.Said("id\t12\t150.0") && c.Said("random\ttrue\ttrue\ttrue"),
+          "streets: the nearest point, the next one, its way and its number");
+    Check(c.Said("name\tOcean Drive\ttrue\tHi\tNULL") && c.Said("street\tOcean Drive\tnil"), "streets: what each one is called, in the words of the game");
+    Check(c.Run("spot", "RegisterCommand('spot', function() local at, turn, hidden = ScarlettFindStreetSpot(80.0, 200.0, 5.0) print('spot', at and at.x > 101.0 and at.x ~= 190.0, hidden) end) print('wrong', pcall(ScarlettFindStreetSpot, 1.0, 2.0, 3.0, 90.0, 10.0))") && c.Said("wrong\tfalse"),
+          "streets: a distance that ends before it begins is refused");
+    const auto spot = [&](const char* said) { c.link.log.clear(); c.world.OfferCommand("/spot"); c.Step(4); return c.Said(said); };
+    Check(spot("spot\ttrue\ttrue"), "streets: a free place far enough, where the player does not see it, and with a way");
+    seen = true;
+    Check(spot("spot\ttrue\tfalse"), "streets: one in sight when there is no other");
+    taken = true;
+    Check(spot("spot\tnil\tnil"), "streets: none when all of them are taken");
+    c.link.road.clear();
+    Check(c.Run("none", "local ok, at, turn = GetClosestVehicleNodeWithHeading(80.0, 200.0, 5.0, 1, 3.0, 0) print('none', ok, at.x, turn)") && c.Said("none\tfalse\t0.0\t0.0"), "streets: where none is loaded, it says so");
 }
 
 static void PlacedThings() {
@@ -5847,7 +5918,7 @@ int main(int count, char** given) {
     const std::set<std::string> only(given + (count > 0 ? 1 : 0), given + count);
     struct Part { const char* name; void (*check)(); bool engine; };
     const Part parts[] = {{"packages", Packages, true}, {"talk", Talk, true}, {"limits", Limits, true}, {"natives", Natives, true}, {"dialects", Dialects, true}, {"hud", Hud, true}, {"base", Base, true}, {"core", Core, true}, {"money", MoneyAndList, true}, {"target", Targets, true}, {"workshop", Workshop, true}, {"places", Places, true}, {"demo", Demo, true},
-        {"bones", Bones, true}, {"bazaar", Bazaar, true}, {"applications", Applications, true}, {"races", Races, true}, {"zones", Zones, true}, {"lab", Lab, true}, {"labfunctions", LabFunctions, true}, {"gamephone", GamePhone, true}, {"chatpage", ChatPage, true}, {"chat", ChatOfTheServer, true}, {"pages", Pages, true}, {"keys", Keys, true}, {"javascript", JavaScript, true}, {"templates", Templates, true}, {"compat", Compat, true}, {"fivem", FiveM, true}, {"weather", Weather, true}, {"cars", Cars, true}, {"police", Police, true}, {"shops", Shops, true}, {"doors", Doors, true}, {"population", Populations, true}, {"placed", PlacedThings, true}, {"sight", Sight, true}, {"sky", Sky, true}, {"carried", CarriedBodies, true}, {"map", Map, true}, {"ground", Ground, true}, {"gestures", Gestures, true}, {"lists", Lists, true}, {"city", City, true}, {"sounds", Sounds, true}, {"drawings", Drawings, true}, {"photos", Photos, true}, {"inhand", PhonesInHand, true}, {"boards", Boards, true}, {"builder", Builder, true}, {"things", Things, true},
+        {"bones", Bones, true}, {"bazaar", Bazaar, true}, {"applications", Applications, true}, {"races", Races, true}, {"zones", Zones, true}, {"lab", Lab, true}, {"labfunctions", LabFunctions, true}, {"gamephone", GamePhone, true}, {"chatpage", ChatPage, true}, {"chat", ChatOfTheServer, true}, {"pages", Pages, true}, {"keys", Keys, true}, {"javascript", JavaScript, true}, {"templates", Templates, true}, {"compat", Compat, true}, {"fivem", FiveM, true}, {"weather", Weather, true}, {"cars", Cars, true}, {"police", Police, true}, {"shops", Shops, true}, {"doors", Doors, true}, {"population", Populations, true}, {"streets", StreetsForScripts, true}, {"placed", PlacedThings, true}, {"sight", Sight, true}, {"sky", Sky, true}, {"carried", CarriedBodies, true}, {"map", Map, true}, {"ground", Ground, true}, {"gestures", Gestures, true}, {"lists", Lists, true}, {"city", City, true}, {"sounds", Sounds, true}, {"drawings", Drawings, true}, {"photos", Photos, true}, {"inhand", PhonesInHand, true}, {"boards", Boards, true}, {"builder", Builder, true}, {"things", Things, true},
         {"models", ModelNames, false}, {"making", Making, false}, {"painting", Painting, false}, {"discord", DiscordCheck, false}};
     for (const std::string& name : only) Check(std::any_of(std::begin(parts), std::end(parts), [&](const Part& p) { return name == p.name; }), "there is a part called " + name);
     wchar_t exe[MAX_PATH]{}, temp[MAX_PATH]{};
