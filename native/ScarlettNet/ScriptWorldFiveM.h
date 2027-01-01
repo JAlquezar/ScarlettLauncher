@@ -85,7 +85,7 @@ inline void World::DefineControls() {
             const bool shut = disabledControls_.count(int(index)) != 0;
             if (plain == "IsControlEnabled") { out.Array(1).Bool(!shut); return; }
             const bool value = plain.compare(0, 3, "Get") == 0;
-            if (!button || (value && index < 7)) {  // a stick or the mouse: only the game knows how much
+            if (!button || (value && (index < 7 || index == 30 || index == 31))) {  // a stick, the mouse or the two ways of walking: only the game knows how much
                 if (gameHas() && (off || !shut)) { inGame(); return; }
                 if (value) { if (plain == "GetControlValue") out.Array(1).Int(127); else out.Array(1).Number(0); }
                 else out.Array(1).Bool(plain == "IsControlReleased");
@@ -679,6 +679,7 @@ inline void World::DefineFiveMGame() {
     DefineMap();
     DefinePoints();
     DefineCars();
+    DefineClips();
     DefineShapes();
     DefineLanding();
     DefineIdle();

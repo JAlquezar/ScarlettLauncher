@@ -136,6 +136,11 @@ public:
         uint32_t filled = 0;
         return whole ? abi::ApplyPedOutfitItems(base_, ped_, keys) : abi::DressPedLiveKeys(base_, ped_, keys, step, filled);
     }
+    bool PlayClip(abi::NativeHandle h, const clips::Clip& c) override {
+        if (!Exists(h) || !game::HasAnimDictLoaded(base_, c.set)) return false;
+        game::TaskPlayClip(base_, h, clips_.Next(c));
+        return true;
+    }
     bool GameNotice(const std::string& kind, const std::string& title, const std::string& line, double seconds) override {
         const notice::Kind* k = notice::KindOf(kind);
         return k && notice::Show(base_, *k, title, line, seconds);
@@ -335,6 +340,7 @@ private:
     std::array<State, std::size(kNatives)> state_{};
     bool toldTurn_ = false;
     ground::Marks ground_;
+    clips::Blocks clips_;
     std::mutex mu_;
     std::vector<std::string> lines_;
 };

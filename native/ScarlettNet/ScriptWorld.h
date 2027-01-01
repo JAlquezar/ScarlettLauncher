@@ -4,6 +4,7 @@
 #pragma once
 
 #include "DiscordLink.h"
+#include "ClipBlock.h"
 #include "GroundMarks.h"
 #include "MapMarks.h"
 #include "PhoneTypes.h"
@@ -115,6 +116,8 @@ struct GameLink {
     virtual void TakePoint(int64_t) {}
     /// A notice with the look of the game: band, big, tip, line or card. False if it does not take it.
     virtual bool GameNotice(const std::string&, const std::string&, const std::string&, double) { return false; }
+    /// A clip of the game on a body: ScriptWorldClips.h. False if its dictionary is not loaded.
+    virtual bool PlayClip(abi::NativeHandle, const clips::Clip&) { return false; }
     /// The name of a mark of the map, already as the game takes it.
     virtual void NameMark(int64_t, const std::string&) {}
     /// ScriptWorldCars.h. The plate is as the resource wrote it, and the fuel goes from 0 to 1: below zero there is no tank.
@@ -1107,6 +1110,7 @@ private:
     bool AsObject(Resource& r, int64_t kind, const mp::Vec& at, const mp::Vec& size, uint32_t colour, float alpha);
     void ForgetMarks(uint32_t instance);
     void DefineCars();
+    void DefineClips();
     void StepCars();
     bool ShutForMe(const Bytes& state) const;
     Bytes Ask(Resource& r, const char* name, const Bytes& args);
@@ -1281,5 +1285,6 @@ private:
 #include "ScriptWorldWeather.h"
 #include "ScriptWorldMap.h"
 #include "ScriptWorldCars.h"
+#include "ScriptWorldClips.h"
 #include "ScriptWorldBones.h"
 #include "ScriptWorldLanding.h"

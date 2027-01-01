@@ -245,6 +245,8 @@ struct FakeLink : GameLink {
     void NameMark(int64_t mark, const std::string& text) override { markNames[mark] = text; }
     std::vector<std::string> gameNotices;
     bool GameNotice(const std::string& kind, const std::string& title, const std::string& line, double seconds) override { gameNotices.push_back(kind + '|' + title + '|' + line + '|' + std::to_string(int(seconds))); return true; }
+    std::vector<std::pair<NativeHandle, scarlett::clips::Clip>> clips;
+    bool PlayClip(NativeHandle h, const scarlett::clips::Clip& c) override { clips.emplace_back(h, c); return c.set != scarlett::script::detail::Joaat("not@loaded"); }
     scarlett::ground::Marks ground;
     std::map<int32_t, scarlett::ground::Spec> standing;
     std::vector<std::pair<mp::Vec, bool>> points;
@@ -3348,13 +3350,13 @@ static void FiveM() {
             print('him', SetPlayerModel(PlayerId(), GetHashKey('mp_m_freemode_01')), GetPlayerModelChangeState())
             print('her', SetPlayerModel(PlayerId(), `mp_f_freemode_01`), GetPlayerModelChangeState())
             print('idle', TaskPlayAnim(PlayerPedId(), 'a', 'b'), GetVehicleOilLevel(1), GetPedPropIndex(1, 0), HasScaleformMovieLoaded(RequestScaleformMovie('x')), GetDisplayNameFromVehicleModel(1), #GetAllVehicleModels(), DoorSystemFindExistingDoor(1, 2, 3, 4))
-            TaskPlayAnim(1) TaskPlayAnim(2)
+            TaskPlayAnim(1, 'a', 'b') TaskPlayAnim(2, 'a', 'b')
             print('none', NobodyHasThis, rawget(_G, 'NobodyHasThis'))
             print('anim', HasAnimDictLoaded('amb@x'), HasAnimSetLoaded('move'))
             print('sums', math.floor(Sin(90) + 0.5), math.floor(Cos(0) + 0.5), GetClosestObjectOfType(0.0, 0.0, 0.0, 5.0, 0xE35F4C932B2E9C3F, false) ~= 0, GetClosestObjectOfType(0.0, 0.0, 0.0, 5.0, GetHashKey('x'), false), IsNetworkLoadingScene(), UpdateOnscreenKeyboard())
         )LUA"), "fivem: a resource with the names of GTA V");
         Check(c.Said("him\ttrue\t0") && c.Said("her\ttrue\t1") && c.link.wantModel == 0xCBBE9E407F67D2CCull, "fivem: the two people of GTA Online are the two of this game, and nobody changes into who they are");
-        Check(c.Said("idle\tnil\t100.0\t-1\ttrue\tCARNOTFOUND\t0\tfalse\t0") && std::count_if(c.link.log.begin(), c.link.log.end(), [](const std::string& l) { return l.find("TaskPlayAnim does nothing here") != std::string::npos; }) == 1, "fivem: what does nothing answers something, and says so once");
+        Check(c.Said("idle\tnil\t100.0\t-1\ttrue\tCARNOTFOUND\t0\tfalse\t0") && std::count_if(c.link.log.begin(), c.link.log.end(), [](const std::string& l) { return l.find("the animation 'a/b' of GTA V is not in this game") != std::string::npos; }) == 1, "fivem: what does nothing answers something, and says so once");
         Check(c.Said("none\tnil\tnil") && c.Said("anim\ttrue\ttrue") && c.Said("sums\t1\t1\ttrue\t0\tfalse\t2"), "fivem: the rest");
     }
     // The same bytes are in CompatFunctionsTests.cs of the server.
@@ -3548,11 +3550,168 @@ static void DiscordCheck() {
 }
 
 /// Without words, all. With them, only those: several of these can go at the same time.
+/// What moves a body: the clips of the game, and what the resources of FiveM ask for with the names of GTA V.
+static void Gestures() {
+    namespace cl = scarlett::clips;
+    {
+        cl::Blocks blocks;
+        cl::Clip c;
+        c.set = 0x11, c.name = 0x22;
+        const auto* p = static_cast<const uint8_t*>(blocks.Next(c));
+        const auto u = [&](size_t at) { uint32_t v; std::memcpy(&v, p + at, 4); return v; };
+        const auto f = [&](size_t at) { float v; std::memcpy(&v, p + at, 4); return v; };
+        Check(reinterpret_cast<uintptr_t>(p) % 16 == 0 && u(0x08) == 0x11 && u(0x0C) == 0x22 && f(0x14) == 1 && u(0x1C) == 0 && u(0x28) == 0xFFFFFFFF && u(0x38) == 0x4000 && p[0x40] == 0, "gestures: a clip with the whole body, as the game reads it");
+        cl::ReadFlags(49, c);
+        c.ms = 1500;
+        const auto* before = p;
+        p = static_cast<const uint8_t*>(blocks.Next(c));
+        Check(p != before && u(0x1C) == scarlett::script::detail::Joaat("bonemask_upperonly") && u(0x28) == 1500 && u(0x38) == (0x4000u | 1u | 48u) && p[0x40] == 1 && before[0x40] == 0, "gestures: and one of the upper body, that starts again, while they walk");
+    }
+    Client c(L"gestures");
+    c.Join();
+    bool hands = false;
+    std::vector<std::pair<std::string, uint32_t>> names;
+    c.link.play = [&](const std::string& name, const Cells& in, uint64_t* ret) {
+        names.emplace_back(name, in.count > 2 ? uint32_t(in.at[2]) : 0u);
+        if (name == "DoesAnimDictExist" || name == "HasAnimDictLoaded") ret[0] = in.at[0] == scarlett::script::detail::Joaat("this@game");
+        else if (name == "TaskHandsUp") hands = true;
+        else if (name == "IsPedUsingScenarioHash") ret[0] = 1;
+        return true;
+    };
+    const auto asked = [&](const char* what) { return std::count_if(names.begin(), names.end(), [&](const auto& n) { return n.first == what; }); };
+    Check(c.Run("own", R"LUA(
+        local me = PlayerPedId()
+        print('own', ScarlettPlayClip(me, 'this@game', 'wave', { ms = 900, only = 'arms', speed = 2 }), ScarlettPlayClip(me, 'this@game', 'wave', 49), ScarlettPlayClip(me, 'not@loaded', 'wave'), ScarlettPlayClip(0, 'this@game', 'wave'), (pcall(ScarlettPlayClip, me)))
+    )LUA") && c.Said("own\ttrue\ttrue\tfalse\tfalse\tfalse") && c.link.clips.size() == 3 && c.link.clips[0].second.part == cl::Part::Arms && c.link.clips[0].second.ms == 900 && c.link.clips[0].second.speed == 2 && c.link.clips[1].second.again,
+        "gestures: a resource plays a clip of the game");
+    c.link.clips.clear();
+    Check(c.Run("five", R"LUA(
+        local me = PlayerPedId()
+        RequestAnimDict('this@game') while not HasAnimDictLoaded('this@game') do Wait(0) end
+        TaskPlayAnim(me, 'this@game', 'wave', 8.0, -8.0, 700, 49, 0, false, false, false)
+        RequestAnimDict('mp_player_intdrink') while not HasAnimDictLoaded('mp_player_intdrink') do Wait(0) end
+        print('before', IsEntityPlayingAnim(me, 'mp_player_intdrink', 'loop_bottle', 3))
+        TaskPlayAnim(me, 'mp_player_intdrink', 'loop_bottle', 1.0, -1.0, 2000, 49, 0, 0, 0, 0)
+        print('drinks', IsEntityPlayingAnim(me, 'mp_player_intdrink', 'loop_bottle', 3), IsEntityPlayingAnim(me, 'mp_player_intdrink', 'other', 3))
+        CreateThread(function() Wait(2500) print('later', IsEntityPlayingAnim(me, 'mp_player_intdrink', 'loop_bottle', 3)) end)
+    )LUA") && c.Said("before\tfalse") && c.Said("drinks\ttrue\tfalse") && c.link.clips.size() == 1 && c.link.clips[0].second.ms == 700 && asked("TaskStartScenarioInPlaceHash") == 1,
+        "gestures: an animation of this game is that one, and one of GTA V is the scene that looks like it");
+    const auto ended = asked("ClearPedTasks");
+    c.now += 2600;
+    c.Step(3);
+    Check(c.Said("later\tfalse") && asked("ClearPedTasks") == ended + 1, "gestures: it ends when it was said");
+    Check(c.Run("six", R"LUA(
+        local me = PlayerPedId()
+        TaskPlayAnim(me, 'missminuteman_1ig_2', 'handsup_base', 8.0, 8.0, -1, 50, 0, false, false, false)
+        print('hands', IsEntityPlayingAnim(me, 'missminuteman_1ig_2', 'handsup_base', 3))
+        StopAnimTask(me, 'missminuteman_1ig_2', 'handsup_base', 1.0)
+        print('down', IsEntityPlayingAnim(me, 'missminuteman_1ig_2', 'handsup_base', 3))
+        TaskPlayAnim(me, 'nobody@knows', 'this', 8.0, 8.0, -1, 1, 0, false, false, false)
+        print('unknown', IsEntityPlayingAnim(me, 'nobody@knows', 'this', 3))
+        ClearPedTasks(me)
+        print('cleared', IsEntityPlayingAnim(me, 'nobody@knows', 'this', 3))
+        TaskStartScenarioInPlace(me, 'WORLD_HUMAN_SMOKING', 0, true)
+        print('smokes', IsPedUsingScenario(me, 'WORLD_HUMAN_SMOKING'))
+    )LUA") && hands && c.Said("hands\ttrue") && c.Said("down\tfalse") && c.Said("unknown\ttrue") && c.Said("cleared\tfalse") && c.Said("smokes\ttrue") && asked("TaskStartScenarioInPlaceHash") == 2 && std::count(names.begin(), names.end(), std::make_pair(std::string("TaskStartScenarioInPlaceHash"), 0x53C5566Fu)) == 1 && std::count(names.begin(), names.end(), std::make_pair(std::string("IsPedUsingScenarioHash"), 0x53C5566Fu)) == 1,
+        "gestures: hands up, one that nobody knows, and the scenes of GTA V");
+
+    // The resource that every server has: its menu on the page of the core, and its orders.
+    wchar_t base[MAX_PATH]{}, bazaar[MAX_PATH]{};
+    if (!GetEnvironmentVariableW(L"SCARLETT_BASE", base, MAX_PATH) || !GetEnvironmentVariableW(L"SCARLETT_BAZAAR", bazaar, MAX_PATH)) { std::printf("--   gestures: ScarlettServer is not beside this repository, not checked\n"); return; }
+    const std::wstring core = std::wstring(base) + L"\\scarlett\\", mine = std::wstring(bazaar) + L"\\scarlett-gestures\\";
+    Client d(L"gestures2");
+    d.Join();
+    d.link.language = "es";
+    uint32_t scene = 0, cleared = 0;
+    bool knows = true, man = true, driving = false;
+    float stick = 0;
+    d.link.play = [&](const std::string& name, const Cells& in, uint64_t* ret) {
+        ret[0] = 0;
+        if (name == "DoesEntityExist") ret[0] = 1;
+        else if (name == "IsPedMale") ret[0] = man;
+        else if (name == "IsPedInAnyVehicle") ret[0] = driving;
+        else if (name == "GetEntityHealth") ret[0] = 200;
+        else if (name == "TaskStartScenarioInPlaceHash") scene = knows ? uint32_t(in.at[2]) : 0;
+        else if (name == "IsPedUsingScenarioHash") ret[0] = scene != 0 && scene == uint32_t(in.at[2]);
+        else if (name == "ClearPedTasks") { scene = 0; ++cleared; }
+        else if (name == "GetControlNormal") ret[0] = detail::FloatCell(stick);
+        return true;
+    };
+    const auto run = [&](const std::string& id, const std::vector<std::string>& code, const std::string& more = "") {
+        d.Start(id, d.offer.Resource(id, code, more));
+        return d.Until([&] { return d.Reported(id) >= 0; }) && d.Reported(id) == 0;
+    };
+    const auto type = [&](const std::string& line) { d.link.log.clear(); d.pages.log.clear(); d.world.OfferCommand("/" + line); d.Step(8); };
+    const auto pick = [&](int token, int index) { d.pages.log.clear(); d.pages.Call("scarlett", "pick", "{\"token\":" + std::to_string(token) + ",\"index\":" + std::to_string(index) + "}"); d.Step(8); };
+    Check(run("scarlett", {FileText(core + L"lib.lua"), FileText(core + L"client.lua")}, "file " + d.offer.Put(B("<p>")) + " 3 html/index.html\nmeta ui_page html/index.html\n") &&
+        run("scarlett-gestures", {FileText(core + L"lib.lua"), FileText(mine + L"config.lua"), FileText(mine + L"list.lua"), FileText(mine + L"client.lua")}), "gestures: the resource starts");
+    d.pages.Call("scarlett", "ready");
+    d.Step(4);
+    type("e sit");
+    Check(scene == 0xA1D77BBF, "gestures: /e sit");
+    d.now += 400;
+    d.Step(8);
+    type("e Brazos cruzados");
+    Check(scene == 0x03F4C5C7, "gestures: by its name in the other language, one after another");
+    d.now += 400;
+    d.Step(8);
+    d.pages.down = {'W'};
+    d.Step(8);
+    d.pages.down.clear();
+    Check(scene == 0 && cleared == 1, "gestures: walking ends it");
+    type("e wait");
+    d.now += 400;
+    d.Step(8);
+    const bool waits = scene == 0x27800188;
+    stick = -0.8f;
+    d.Step(8);
+    stick = 0;
+    Check(waits && scene == 0 && cleared == 2, "gestures: also with the stick of a gamepad");
+    type("e fumarp");
+    const bool begins = scene == 0x4226A092;
+    type("e parar");
+    Check(begins && scene == 0 && cleared == 3, "gestures: the beginning of a word is enough, and a word to stop");
+    type("e baila");
+    const bool several = scene == 0 && d.pages.Saw("bailarmal");
+    type("e nada de esto");
+    Check(several && scene == 0 && d.pages.Saw("nada de esto"), "gestures: when there are several it says which, and when there is none, that");
+    type("e flirt");
+    const bool notHis = scene == 0 && d.pages.Saw("no tiene ese gesto");
+    type("e stretch");
+    const bool his = scene == 0xD9FB3C93;
+    type("e stop");
+    man = false;
+    type("e stretch");
+    Check(notHis && his && scene == 0x65591ABB, "gestures: each body has its own");
+    type("e stop");
+    man = true;
+    knows = false;
+    type("e wait");
+    d.now += 2600;
+    d.Step(10);
+    Check(d.pages.Saw("no sabe hacer eso"), "gestures: if the game does not want it, it is said");
+    knows = true;
+    driving = true;
+    type("e wait");
+    Check(scene == 0 && d.pages.Saw("a pie"), "gestures: not in a vehicle");
+    driving = false;
+    type("e");
+    Check(d.pages.hold.keyboard && d.pages.Saw("\"title\":\"Gestos\"") && d.pages.Saw("Bailar") && d.pages.Saw("Hacer deporte"), "gestures: the menu");
+    d.pages.Call("scarlett", "seen", "{\"token\":1}");
+    pick(1, 6);
+    const bool dances = d.pages.Saw("Perreo") == false && d.pages.Saw("/e bailar");
+    pick(2, 1);
+    Check(dances && scene != 0 && !d.pages.hold.keyboard, "gestures: one of the menu, that closes to see it");
+    d.Stop("scarlett-gestures");
+    d.Step(4);
+    Check(scene == 0, "gestures: nothing stays when the resource stops");
+}
+
 int main(int count, char** given) {
     const std::set<std::string> only(given + (count > 0 ? 1 : 0), given + count);
     struct Part { const char* name; void (*check)(); bool engine; };
     const Part parts[] = {{"packages", Packages, true}, {"talk", Talk, true}, {"limits", Limits, true}, {"natives", Natives, true}, {"dialects", Dialects, true}, {"hud", Hud, true}, {"base", Base, true}, {"core", Core, true}, {"money", MoneyAndList, true}, {"demo", Demo, true},
-        {"bones", Bones, true}, {"bazaar", Bazaar, true}, {"applications", Applications, true}, {"lab", Lab, true}, {"gamephone", GamePhone, true}, {"chatpage", ChatPage, true}, {"chat", ChatOfTheServer, true}, {"pages", Pages, true}, {"keys", Keys, true}, {"javascript", JavaScript, true}, {"templates", Templates, true}, {"compat", Compat, true}, {"fivem", FiveM, true}, {"weather", Weather, true}, {"map", Map, true}, {"ground", Ground, true}, {"cars", Cars, true}, {"lists", Lists, true},
+        {"bones", Bones, true}, {"bazaar", Bazaar, true}, {"applications", Applications, true}, {"lab", Lab, true}, {"gamephone", GamePhone, true}, {"chatpage", ChatPage, true}, {"chat", ChatOfTheServer, true}, {"pages", Pages, true}, {"keys", Keys, true}, {"javascript", JavaScript, true}, {"templates", Templates, true}, {"compat", Compat, true}, {"fivem", FiveM, true}, {"weather", Weather, true}, {"map", Map, true}, {"ground", Ground, true}, {"gestures", Gestures, true}, {"cars", Cars, true}, {"lists", Lists, true},
         {"models", ModelNames, false}, {"making", Making, false}, {"painting", Painting, false}, {"discord", DiscordCheck, false}};
     for (const std::string& name : only) Check(std::any_of(std::begin(parts), std::end(parts), [&](const Part& p) { return name == p.name; }), "there is a part called " + name);
     wchar_t exe[MAX_PATH]{}, temp[MAX_PATH]{};

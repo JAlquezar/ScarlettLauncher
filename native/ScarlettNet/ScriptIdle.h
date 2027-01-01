@@ -15,7 +15,7 @@ namespace scarlett::script {
 struct Idle { const char* back; const char* why; const char* names; };
 
 inline constexpr Idle kIdle[] = {
-    {"", "the animations of GTA V are not in this game", "TaskPlayAnim TaskPlayAnimAdvanced TaskMoveNetworkByName SetTaskMoveNetworkSignalBool SetTaskMoveNetworkSignalFloat RequestAnimSet SetPedMovementClipset "
+    {"", "the animations of GTA V are not in this game", "TaskMoveNetworkByName SetTaskMoveNetworkSignalBool SetTaskMoveNetworkSignalFloat RequestAnimSet SetPedMovementClipset "
         "ResetPedMovementClipset SetPedStrafeClipset ResetPedStrafeClipset ResetPedWeaponMovementClipset SetPedStealthMovement PlayPedAmbientSpeechNative"},
     {"f", "the animations of GTA V are not in this game", "RequestTaskMoveNetworkStateTransition"},
     {"z", "the animations of GTA V are not in this game", "GetAnimDuration"},
@@ -86,7 +86,7 @@ inline constexpr Idle kIdle[] = {
         "SetGameplayCamRelativeHeading SetGameplayCamRelativePitch TaskGoStraightToCoord SetNetworkIdExistsOnAllMachines SetNetworkIdCanMigrate NetworkRegisterEntityAsNetworked NetworkSetEntityInvisibleToNetwork "
         "NetworkSetLocalPlayerSyncLookAt NetworkSessionLeaveSinglePlayer NetworkSetInSpectatorMode SetLocalPlayerVisibleLocally TriggerScreenblurFadeIn TriggerScreenblurFadeOut NetworkUseHighPrecisionBlending"},
     {"0", "nobody has verified this function in this game", "NetworkGetEntityKillerOfPlayer GetFollowPedCamViewMode GetCamViewModeForContext GetCamActiveViewModeContext"},
-    {"f", "nobody has verified this function in this game", "GetPlayerInvincible IsPedUsingScenario"},
+    {"f", "nobody has verified this function in this game", "GetPlayerInvincible"},
     {"f0", "nobody has verified this function in this game", "GetClosestPed"},
     {"h", "how long somebody can be under the water is not known", "GetPlayerUnderwaterTimeRemaining"},
 };
