@@ -44,7 +44,8 @@ public:
     enum : int { kEngine, kBody, kTank };
 
     /// @param want, is from 0 to 1000, as it is read
-    bool May(abi::NativeHandle veh, int part, float want, float is, uint64_t now) {
+    /// @param must a vehicle that has to blow up: that happens once, and without it the players would not see the same
+    bool May(abi::NativeHandle veh, int part, float want, float is, uint64_t now, bool must = false) {
         if (std::fabs(want - is) < kSame) return false;
         std::lock_guard<std::mutex> lock(mu_);
         if (cars_.size() > 256) for (auto it = cars_.begin(); it != cars_.end();) it = now - it->second.ms > 600000 ? cars_.erase(it) : std::next(it);
@@ -54,8 +55,8 @@ public:
         if (p.ms != 0 && now - p.ms < 2000 && std::fabs(p.want - want) < kSame && std::fabs(p.was - is) < kSame) return false;
         c.left = (std::min)(kAtOnce, c.left + static_cast<double>(now - c.ms) / kMsForOne);
         c.ms = now;
-        if (c.left < 1 || c.all >= kMost) { ++refused_; return false; }
-        c.left -= 1;
+        if (!must && (c.left < 1 || c.all >= kMost)) { ++refused_; return false; }
+        c.left = (std::max)(0.0, c.left - 1);
         ++c.all;
         ++done_;
         p = Part{want, is, now};
@@ -80,14 +81,17 @@ inline uint64_t Now() {
 #endif
 }
 
-inline void SetEngine(uintptr_t base, abi::NativeHandle veh, float v) {
+inline void SetEngine(uintptr_t base, abi::NativeHandle veh, float v, bool must = false) {
     const float want = ToGame(v);
-    if (veh.IsValid() && TheWrites().May(veh, Writes::kEngine, want * kWhole, Engine(base, veh), Now())) abi::SetVehicleEngineHealth(base, veh, want);
+    if (veh.IsValid() && TheWrites().May(veh, Writes::kEngine, want * kWhole, Engine(base, veh), Now(), must)) abi::SetVehicleEngineHealth(base, veh, want);
 }
-inline void SetBody(uintptr_t base, abi::NativeHandle veh, float v) {
+inline void SetBody(uintptr_t base, abi::NativeHandle veh, float v, bool must = false) {
     const float want = BodyToGame(v);
-    if (veh.IsValid() && TheWrites().May(veh, Writes::kBody, kLeastBody + want * (kWhole - kLeastBody), Body(base, veh), Now())) abi::SetVehicleBodyHealth(base, veh, want);
+    if (veh.IsValid() && TheWrites().May(veh, Writes::kBody, kLeastBody + want * (kWhole - kLeastBody), Body(base, veh), Now(), must)) abi::SetVehicleBodyHealth(base, veh, want);
 }
+/// The hits of the others have left nothing of it. Not zero: the body never reads less than that, and what is almost there is not written.
+inline void TakeAll(uintptr_t base, abi::NativeHandle veh) { SetEngine(base, veh, 0.0f, true); SetBody(base, veh, 0.0f, true); }
+inline bool NothingLeft(uintptr_t base, abi::NativeHandle veh) { return Engine(base, veh) <= Writes::kSame && Body(base, veh) <= kLeastBody + Writes::kSame; }
 inline int32_t Whole(float v) { return static_cast<int32_t>(std::lround(v)); }
 
 }  // namespace scarlett::carhealth

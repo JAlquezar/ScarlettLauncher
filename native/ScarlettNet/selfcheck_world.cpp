@@ -922,6 +922,13 @@ static void TestHealthOfCars() {
     const uint64_t other = world.Add(true, kCar, 9, 0, 0);
     carhealth::SetEngine(base, H(other), 400);
     Check(std::fabs(carhealth::Engine(base, H(other)) - 400) < 1, "health: and the others go on");
+    Check(!carhealth::NothingLeft(base, H(other)), "health: a vehicle that runs badly is not one that blows up");
+    carhealth::SetEngine(base, H(other), 3);
+    carhealth::TakeAll(base, H(other));
+    Check(carhealth::NothingLeft(base, H(other)), "health: with nothing left its owner knows that it has to blow up, although the body reads 200");
+    car.deaf = false;
+    carhealth::TakeAll(base, H(id));
+    Check(carhealth::NothingLeft(base, H(id)), "health: also the one that was being left alone");
 }
 
 static void TestTrafficAtSpeed() {
