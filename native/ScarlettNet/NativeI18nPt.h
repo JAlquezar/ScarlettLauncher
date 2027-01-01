@@ -278,6 +278,11 @@ inline constexpr Phrase kPortuguese[] = {
     {"Watches & Jewelry", "Rel\xC3\xB3gios / Joias"},
     {"Gloves, Bags & Gear", "Luvas / Mochilas"},
     {"Body Armor", "Colete T\xC3\xA1tico"},
+    // The models that a resource brings.
+    {" (it cannot be used)", " (n\xC3\xA3o pode ser usado)"},
+    {" (waiting)", " (esperando)"},
+    {"The models of this server are off. ", "Os modelos deste servidor est\xC3\xA3o desligados. "},
+    {"Models in the game: ", "Modelos no jogo: "},
 };
 
 }  // namespace scarlett::i18n
