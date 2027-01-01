@@ -199,6 +199,13 @@ public static partial class SystemReadinessService
     [DllImport("kernel32.dll", SetLastError = true)]
     private static extern bool GlobalMemoryStatusEx(ref MemoryStatusEx lpBuffer);
 
+    /// <summary>What can still be given to programs, with the page file.</summary>
+    public static long ReadFreeMemoryBytes()
+    {
+        var st = new MemoryStatusEx { dwLength = (uint)Marshal.SizeOf<MemoryStatusEx>() };
+        return GlobalMemoryStatusEx(ref st) ? (long)Math.Min(long.MaxValue, st.ullAvailPageFile) : 0;
+    }
+
     private static long ReadTotalPhysicalMemoryBytes()
     {
         var st = new MemoryStatusEx { dwLength = (uint)Marshal.SizeOf<MemoryStatusEx>() };

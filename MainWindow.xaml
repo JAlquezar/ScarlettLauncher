@@ -1841,6 +1841,8 @@
                                               Content="{DynamicResource str.ux.streamer_toggle}"
                                               Checked="OnStreamerPrivacyChanged" Unchecked="OnStreamerPrivacyChanged" />
                                     <WrapPanel>
+                                        <Button x:Name="BtnSecondGame" Content="{DynamicResource str.second.open}"
+                                                Style="{StaticResource Btn}" Margin="0,0,8,6" Click="OnOpenSecondGame" />
                                         <Button x:Name="BtnExportCrashBundle" Content="{DynamicResource str.ux.btn_crash_bundle}"
                                                 Style="{StaticResource Btn}" Margin="0,0,8,6" Click="OnExportCrashBundle" />
                                         <Button x:Name="BtnBackupIdentity" Content="{DynamicResource str.ux.btn_identity_backup}"

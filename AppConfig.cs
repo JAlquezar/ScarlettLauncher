@@ -138,8 +138,7 @@ public sealed class AppConfig
 
 public static class ConfigStore
 {
-    public static string Dir =>
-        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ScarlettLauncher");
+    public static string Dir => LauncherProfile.Dir;
 
     public static string FilePath => Path.Combine(Dir, "config.json");
 
@@ -147,8 +146,18 @@ public static class ConfigStore
 
     public static AppConfig Load()
     {
-        // A corrupt file must never stop the launcher: the copy of the last good one, and then the defaults.
-        AppConfig config = Read(FilePath) ?? Read(FilePath + BackupSuffix) ?? new AppConfig();
+        if (LauncherProfile.IsMain) return LoadFrom(FilePath);
+        AppConfig first = LoadFrom(Path.Combine(LauncherProfile.MainDir, "config.json"));
+        return File.Exists(FilePath) ? LoadFrom(FilePath) : SecondGame.Start(first);
+    }
+
+    public static AppConfig Copy(AppConfig config) => Complete(JsonSerializer.Deserialize<AppConfig>(JsonSerializer.Serialize(config, Json))!);
+
+    // A corrupt file must never stop the launcher: the copy of the last good one, and then the defaults.
+    public static AppConfig LoadFrom(string path) => Complete(Read(path) ?? Read(path + BackupSuffix) ?? new AppConfig());
+
+    private static AppConfig Complete(AppConfig config)
+    {
 
         if (string.IsNullOrWhiteSpace(config.ActiveRunnerId))
             config.ActiveRunnerId = RunnerCatalog.DefaultRunnerId;

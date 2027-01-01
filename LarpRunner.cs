@@ -128,6 +128,8 @@ public sealed class LarpRunner : IDisposable
             || File.Exists(ScarlettNetBridge.SessionFilePath(profile, config));
         if (isOnline) info.Environment["SCARLETT_MP"] = "1";
         else info.Environment.Remove("SCARLETT_MP");
+        if (LauncherProfile.IsMain) info.Environment.Remove(LauncherProfile.Variable);
+        else info.Environment[LauncherProfile.Variable] = LauncherProfile.Name;
 
         return info;
     }

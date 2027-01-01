@@ -38,7 +38,7 @@ public static class SaveBackupService
     public static string BackupsDir(string runnerId)
     {
         string safeId = string.IsNullOrWhiteSpace(runnerId) ? "default" : runnerId.Trim();
-        return Path.Combine(ConfigStore.Dir, "backups", safeId);
+        return Path.Combine(LauncherProfile.MainDir, "backups", safeId);
     }
 
     public static string TitleDataDir(RunnerProfile runner, AppConfig config) =>

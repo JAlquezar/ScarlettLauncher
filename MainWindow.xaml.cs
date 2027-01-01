@@ -43,8 +43,7 @@ public partial class MainWindow : Window
         TxtSidebarVersion.Text = $"v{typeof(MainWindow).Assembly.GetName().Version?.ToString(3) ?? "0.6.0"}";
 
         if (string.IsNullOrWhiteSpace(_config.RunnerDir))
-            _config.RunnerDir = Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ScarlettLauncher", "ports");
+            _config.RunnerDir = Path.Combine(ConfigStore.Dir, "ports");
 
         if (string.IsNullOrWhiteSpace(_config.GameDir))
         {
@@ -64,6 +63,7 @@ public partial class MainWindow : Window
         InitializeProFeatures();
         InitializePortBoard();
         InitializeSessionMonitor();
+        InitializeSecondGame();
         AppendLog("[scarlett] ready");
         SetStatus(I18n.T("str.status.ready"));
         _ = InitializeCatalogAsync();

@@ -70,7 +70,7 @@ public static class OnlineSaveProfileService
         if (best is not null)
             return best.FilePath;
 
-        string rootBackupsDir = Path.Combine(ConfigStore.Dir, "backups");
+        string rootBackupsDir = Path.Combine(LauncherProfile.MainDir, "backups");
         if (!Directory.Exists(rootBackupsDir))
             return null;
 

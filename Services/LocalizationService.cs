@@ -55,7 +55,7 @@ public static class I18n
 
     public static string CurrentCode { get; private set; } = "es";
     public static string AppLocalesDir => Path.Combine(AppContext.BaseDirectory, "locales");
-    public static string UserLocalesDir => Path.Combine(ConfigStore.Dir, "locales");
+    public static string UserLocalesDir => Path.Combine(LauncherProfile.MainDir, "locales");
 
     public static IReadOnlyList<LocaleDescriptor> DiscoverLocales(string? extraDir = null)
     {

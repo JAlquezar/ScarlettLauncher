@@ -14,6 +14,7 @@ public partial class App : Application
 
     protected override void OnStartup(StartupEventArgs e)
     {
+        LauncherProfile.Choose(e.Args);
         ForceTourRequested = e.Args.Any(a => string.Equals(a, "--tour", StringComparison.OrdinalIgnoreCase));
         LauncherUpdater.WaitForPreviousProcess(e.Args);
         LauncherUpdater.CleanupOldUpdateFiles();
@@ -26,11 +27,11 @@ public partial class App : Application
 
         DeepLinkService.TryFindDeepLinkArg(e.Args, out string initialDeepLink);
 
-        _instanceMutex = new Mutex(true, @"Local\ScarlettLauncher.SingleInstance", out _ownsMutex);
+        _instanceMutex = new Mutex(true, LauncherProfile.Own(@"Local\ScarlettLauncher.SingleInstance"), out _ownsMutex);
         if (!_ownsMutex)
         {
             if (!string.IsNullOrWhiteSpace(initialDeepLink) &&
-                DeepLinkService.TryForwardToRunningInstance(initialDeepLink))
+                DeepLinkService.TryForwardToRunningInstance(initialDeepLink, LauncherProfile.Own(DeepLinkService.PipeName)))
             {
                 Shutdown();
                 return;
@@ -47,7 +48,7 @@ public partial class App : Application
         try
         {
             string? exePath = Environment.ProcessPath;
-            if (!string.IsNullOrWhiteSpace(exePath))
+            if (!string.IsNullOrWhiteSpace(exePath) && LauncherProfile.IsMain)
                 DeepLinkService.RegisterCurrentUserProtocol(exePath);
         }
         catch { /* non-fatal registry check */ }
@@ -70,7 +71,7 @@ public partial class App : Application
             win.Show();
 
             _deepLinkPipeCts = DeepLinkService.StartPipeListener(uri =>
-                Dispatcher.BeginInvoke(() => win.HandleIncomingDeepLink(uri)));
+                Dispatcher.BeginInvoke(() => win.HandleIncomingDeepLink(uri)), LauncherProfile.Own(DeepLinkService.PipeName));
 
             if (!string.IsNullOrWhiteSpace(initialDeepLink))
                 Dispatcher.BeginInvoke(() => win.HandleIncomingDeepLink(initialDeepLink));
