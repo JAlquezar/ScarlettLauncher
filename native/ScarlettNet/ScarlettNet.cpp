@@ -1793,6 +1793,7 @@ void StepGamePhone() {
     scarlett::phone::PhoneGlass::Step(g_d3d12Overlay.IsInstalled() && scarlett::phone::PhoneApps::Inside());
     scarlett::picture::PictureStore::The().Step(g_gameBase.load(), GetTickCount64());
     scarlett::game::ObjectScreens::The().Step(GetTickCount64());
+    g_scriptGame.KeepModels(GetTickCount64());
 }
 
 /// The weather of the server, and the way from one to the next. In the thread of the game.
@@ -4996,6 +4997,7 @@ DWORD WINAPI WorkerThread(LPVOID) {
                 const std::string why = scarlett::phone::PhoneApps::Install(g_gameBase.load());
                 scarlett::phone::PhoneGlass::Open(modDir, scarlett::net::Snet2ClientSession::kClientTag);
                 scarlett::picture::PictureStore::The().Open(modDir, scarlett::net::Snet2ClientSession::kClientTag);
+                scarlett::ownmodel::ModelStore::The().Open(modDir, scarlett::net::Snet2ClientSession::kClientTag);
                 scarlett::game::ObjectScreens::The().Open(modDir, scarlett::net::Snet2ClientSession::kClientTag);
                 g_live.OpenBodies(modDir, scarlett::net::Snet2ClientSession::kClientTag);
                 LogLine(modDir, "[guards] " + scarlett::guards::Guards::Open(modDir, scarlett::net::Snet2ClientSession::kClientTag, g_gameBase.load(), GetTickCount64()));
@@ -5473,6 +5475,7 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD reason, LPVOID) {
         g_pages.OnExit();
         scarlett::phone::PhoneGlass::OnExit();
         scarlett::picture::PictureStore::The().OnExit();
+        scarlett::ownmodel::ModelStore::The().OnExit();
         scarlett::game::ObjectScreens::The().OnExit();
         g_live.OnExit();
         scarlett::Tried::OnExit();

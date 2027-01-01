@@ -42,6 +42,7 @@ inline void World::LearnModels(Resource& r, const std::string& code) {
 /// The game says it. What it does not have now may be there later, so only the good answers are kept.
 inline bool World::ModelIsHere(uint64_t key) {
     if (key == 0) return false;
+    if (const int own = OwnModel(key); own != 0) return own > 0;
     if (modelsHere_.count(key) != 0) return true;
     static const size_t kAsk = size_t(std::find_if(std::begin(kNatives), std::end(kNatives), [](const Native& n) { return std::strcmp(n.name, "IsModelInCdimage") == 0; }) - std::begin(kNatives));
     if (kAsk >= std::size(kNatives)) return true;

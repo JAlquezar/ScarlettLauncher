@@ -69,6 +69,20 @@ public:
     void Forget(uint32_t owner) { Erase([&](const Sheet& s) { return s.owner == owner; }); }
     bool Remove(uint32_t owner, const std::string& name) { return Erase([&](const Sheet& s) { return s.owner == owner && s.name == name; }); }
 
+    /// A model that a resource brings came, or went away: the game does not say it.
+    void Tell(uint64_t model, bool is) {
+        if (sheets_.empty()) { models_.erase(model); return; }
+        models_[model] = is;
+        for (Sheet& s : sheets_)
+            for (Piece& p : s.pieces) {
+                if (p.what.model != model) continue;
+                if (!is) Leave(p);
+                p.again = 0;
+                p.failed = 0;
+            }
+        Changed();
+    }
+
     /// Off: nothing is there, and the maps are kept for when they come back.
     void Turn(bool on) { if (on_ != on) { on_ = on; lookAt_ = 0; } }
     bool On() const { return on_; }

@@ -16,6 +16,7 @@
 #include "MapCalls.h"
 #include "GameWeapons.h"
 #include "MapThings.h"
+#include "ModelStore.h"
 #include "NametagOverlay.h"
 #include "NativeInvoker.h"
 #include "PhoneApps.h"
@@ -168,6 +169,16 @@ public:
         for (const auto& line : drawings_.TakeLines()) Log(line.first ? 1 : 0, "pictures", line.second);
         if (!drawnSaid_ && picture::PictureStore::Drawn() > 0) { drawnSaid_ = true; Log(0, "pictures", "the phone of the game asked for the drawing of a resource, and it has it"); }
     }
+    ownmodel::Shelf* Models() override { ownmodel::Gate::Use(&models_.TheGate()); return &models_; }
+    void PutModels(uint64_t now, bool off) override {
+        ownmodel::ModelStore::The().Step(base_, now);
+        models_.Step(ownmodel::ModelStore::The(), now, modelsOff_ = off);
+        // How many shapes of ours the game has built: it reads one again each time that it took it out of its memory.
+        if (const uint32_t built = ownmodel::ModelStore::Built(); built != modelsBuilt_ && now >= modelsTold_) { modelsTold_ = now + 30000; modelsBuilt_ = built; Log(0, "models", "shapes of the resources that the game has built: " + std::to_string(built)); }
+    }
+    void RetryModels() override { ownmodel::ModelStore::The().Again(); }
+    /// Also when there is no server: the game gets back what nobody uses.
+    void KeepModels(uint64_t now) { if (!models_.Empty() && base_ != 0) PutModels(now, modelsOff_); }
     photo::Camera* Camera() override { return camera_; }
     bool PhotosWanted() override { return photosWanted_; }
     void KeepPhotos(bool on) override { photosWanted_ = on; if (keepPhotos_) keepPhotos_(on); }
@@ -471,6 +482,10 @@ private:
     abi::NativeHandle ped_{};
     Sound sound_;
     picture::Shelf drawings_;
+    ownmodel::Shelf models_;
+    bool modelsOff_ = false;
+    uint32_t modelsBuilt_ = 0;
+    uint64_t modelsTold_ = 0;
     bool drawnSaid_ = false;  // once per game: it is the only sign in the log that the icon of a resource was on the screen
     photo::Camera* camera_ = nullptr;
     bool photosWanted_ = true, screensWanted_ = true;

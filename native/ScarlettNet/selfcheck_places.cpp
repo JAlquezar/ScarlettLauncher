@@ -227,6 +227,12 @@ static void Placing() {
     g.unknown.clear();
     run(4000);
     Check(g.there.size() == 6 && g.asked <= 6, "placing: unless the game knows it later, when that part of the city has come (" + std::to_string(g.asked) + ")");
+    p.Tell(abi::ModelFromText("nobody"), false);
+    run(100);
+    const size_t without = g.there.size();
+    p.Tell(abi::ModelFromText("nobody"), true);
+    run(300);
+    Check(without == 3 && g.there.size() == 6, "placing: the models of a resource go and come when it says so, without waiting");
     g.shone = 0;
     run(1);
     Check(g.shone == kMostShining && p.Now().shining == kMostShining, "placing: a limit of lights in each frame");
