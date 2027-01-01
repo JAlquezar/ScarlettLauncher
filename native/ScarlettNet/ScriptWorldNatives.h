@@ -21,6 +21,7 @@ inline void World::ChooseNatives() {
     // The ones of FiveM that are made here, too: one by its name, or all of them with "fivem". Then a resource gets what it got before
     // they were made, that is the one of the game with the same name when there is one.
     closed_.clear();
+    off_ = off;
     const bool all = off.count("fivem") != 0;
     if (off.empty()) return;
     for (const auto* names : {&fivemIds_, &idleIds_})

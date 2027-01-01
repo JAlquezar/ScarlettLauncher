@@ -230,6 +230,14 @@ struct FakeLink : GameLink {
     std::vector<uint32_t> CarSlots(NativeHandle) override { return slots; }
     std::vector<uint32_t> CarParts(NativeHandle, uint32_t slot) override { return fits[slot]; }
     std::vector<uint32_t> PartsFor(uint32_t slot) override { return everywhere[slot]; }
+    std::map<uint64_t, bool> map;  // the parts of the map that are not always there
+    std::vector<std::string> did;
+    int Disarm(NativeHandle h, uint32_t w) override { did.push_back("disarm " + std::to_string(h.lo) + " " + std::to_string(w)); return 1; }
+    int MapPart(uint64_t key) override { const auto it = map.find(key); return it == map.end() ? -1 : it->second; }
+    void ShowMapPart(uint64_t key, bool on) override { map[key] = on; did.push_back(on ? "show" : "hide"); }
+    void HideModel(const float at[3], float r, uint64_t, bool scripts, bool hide) override { did.push_back((hide ? "away " : "back ") + std::to_string(int(at[0])) + " " + std::to_string(int(r)) + (scripts ? " all" : "")); }
+    bool Burn(const float at[3], int reach, bool gas) override { did.push_back("fire " + std::to_string(int(at[0])) + " " + std::to_string(reach) + (gas ? " gas" : "")); return true; }
+    void TuneRadio(NativeHandle h, uint32_t station) override { did.push_back("radio " + std::to_string(h.lo) + " " + std::to_string(station)); }
 
     void ClearChat() override { ++cleared; }
     bool byPage = false, asked = false;
@@ -3527,11 +3535,103 @@ static void DiscordCheck() {
     CloseHandle(pipe);
 }
 
+/// What was waiting for a function of the game: weapons away, the parts of the map, fires and the radio.
+static void Places() {
+    Client c(L"places");
+    const uint64_t part = scarlett::abi::MurmurHash3_x64_128_Lo("harbour_party"), always = scarlett::abi::MurmurHash3_x64_128_Lo("harbour"), bench = scarlett::abi::MurmurHash3_x64_128_Lo("prop_bench");
+    c.link.map = {{part, false}, {always, true}};
+    double x = 0;
+    bool heli = false;
+    c.link.play = [&](const std::string& n, const Cells& in, uint64_t* ret) {
+        ret[0] = 0;
+        if (n == "DoesEntityExist") ret[0] = in.at[0] != 0;
+        else if (n == "IsEntityAVehicle") ret[0] = in.at[0] == c.link.car.lo;
+        else if (n == "IsModelInCdimage") ret[0] = in.at[0] == bench || in.at[0] == 0x1234567890ull;
+        else if (n == "GetEntityModel") ret[0] = 0x1234567890ull;
+        else if (n == "GetVehiclePedIsIn") { ret[0] = c.link.car.lo; ret[1] = c.link.car.hi; }
+        else if (n == "IsThisModelAHeli") ret[0] = heli;
+        else if (n == "IsThisModelAPlane") ret[0] = !heli;
+        else if (n == "StopFireInRange") { float f; const uint32_t bits = uint32_t(in.at[0]); std::memcpy(&f, &bits, 4); c.link.did.push_back("out " + std::to_string(int(f))); }
+        else if (n == "GetEntityCoords") { const float f[2] = {float(x), 0}; std::memcpy(ret, f, 8); }
+        return true;
+    };
+    c.link.around = {Seen{c.link.me, 11, 1, 2, 3}, Seen{c.link.other, 6, 4, 0, 0}, Seen{c.link.car, 0, 5, 0, 0}};
+    const auto joined = [&] { std::string all; for (const std::string& d : c.link.did) all += d + "; "; c.link.did.clear(); return all; };
+    const char* const shell = "RegisterCommand('run', function(_, args) load(table.concat(args, ' '))() end)";
+    c.Join();
+    Check(c.Run("town", shell) && c.Run("other", "RegisterCommand('too', function(_, args) load(table.concat(args, ' '))() end)"), "places: they start");
+    const auto run = [&](const std::string& code) { c.world.OfferCommand("/run " + code); c.Step(2); };
+    const auto too = [&](const std::string& code) { c.world.OfferCommand("/too " + code); c.Step(2); };
+
+    run("RemoveWeaponFromPed(PlayerPedId(), GetHashKey([[WEAPON_PISTOL]])) RemoveAllPedWeapons(PlayerPedId(), true)");
+    Check(joined() == "disarm 1 " + std::to_string(weapons::Named("WEAPON_PISTOL")) + "; disarm 1 0; ", "places: a weapon away by the name of FiveM, and all of them");
+    run("RemoveWeaponFromPed(PlayerPedId(), GetHashKey([[WEAPON_UNARMED]])) RemoveWeaponFromPed(PlayerPedId(), 0) for _, p in ipairs(GetGamePool([[CPed]])) do if p ~= PlayerPedId() then RemoveAllPedWeapons(p, true) end end");
+    Check(c.link.did.empty(), "places: the empty hand is not a weapon, and nobody takes the ones of somebody else: " + joined());
+    c.Event("scarlett:order", mp::Writer().Array(3).Text("RemoveAllPedWeapons").Array(2).Int(0).Int(3).Bool(true).Take());
+    c.Step(2);
+    Check(joined() == "disarm 1 0; ", "places: a script of the server can");
+
+    run("print([[before]], IsIplActive([[harbour_party]]), IsIplActive([[harbour]]), IsIplActive([[shr_int]])) RequestIpl([[harbour_party]]) RequestIpl([[harbour]]) RequestIpl([[shr_int]]) print([[after]], IsIplActive([[harbour_party]]))");
+    Check(c.Said("before\tfalse\ttrue\tfalse") && c.Said("after\ttrue") && joined() == "show; ", "places: a part of the map is shown, and the ones that the game does not have never reach it");
+    Check(c.Said("'shr_int'"), "places: and the log says which one is not there");
+    too("RequestIpl([[harbour_party]]) RemoveIpl([[harbour]])");
+    Check(joined() == "hide; " && !c.link.map[always], "places: one that was there is hidden");
+    c.Stop("town");
+    c.Step(2);
+    Check(c.link.map[part] && joined().empty(), "places: it stays while another resource wants it");
+    c.Stop("other");
+    c.Step(2);
+    Check(!c.link.map[part] && c.link.map[always], "places: when nobody does, the map is as it was");
+    c.link.did.clear();
+
+    Check(c.Run("town", shell), "places: again");
+    run("CreateModelHide(10.0, 0.0, 0.0, 5.0, [[prop_bench]], true) CreateModelHideExcludingScriptObjects(20.0, 0.0, 0.0, 2.0, [[prop_bench]], true) CreateModelHide(10.0, 0.0, 0.0, 5.0, [[prop_bench]], true) CreateModelHide(1.0, 0.0, 0.0, 5.0, [[prop_from_before]], true)");
+    Check(joined() == "away 10 5 all; away 20 2; ", "places: each thing of the map once, and only what this game has");
+    c.now += 2100;
+    c.Step(3);
+    // They take turns, one in each frame: whose it is now does not matter.
+    const auto both = [&](const char* first, const char* second) { const std::string all = joined(); return all == std::string(first) + second || all == std::string(second) + first; };
+    Check(both("back 10 5 all; away 10 5 all; ", "back 20 2; away 20 2; "), "places: again each while, for what the map loads afterwards");
+    x = 5000;
+    c.now += 2100;
+    c.Step(3);
+    Check(both("back 10 5 all; ", "back 20 2; "), "places: and let go far from there");
+    x = 0;
+    c.now += 2100;
+    c.Step(3);
+    Check(both("away 10 5 all; ", "away 20 2; "), "places: until the player is back");
+    run("RemoveModelHide(10.0, 0.0, 0.0, 5.0, [[prop_bench]], false)");
+    { const std::string all = joined(); Check(all == "back 10 5 all; ", "places: a script gives it back: " + all); }
+
+    run("fire = StartScriptFire(30.0, 0.0, 0.0, 99, true) print([[fire]], fire) RemoveScriptFire(fire) RemoveScriptFire(fire) StartScriptFire(40.0, 0.0, 0.0, 3, false)");
+    Check(c.Said("fire\t1") && joined() == "fire 30 25 gas; out 30; fire 40 3; ", "places: a fire, and out with it once");
+    c.Stop("town");
+    c.Step(2);
+    Check(joined() == "back 20 2; out 40; ", "places: with the resource go its fires, and the map has its things");
+
+    Check(c.Run("town", shell), "places: and again");
+    run("for i = 1, 70 do last = StartScriptFire(1.0, 0.0, 0.0, 0, false) end print([[last]], last)");
+    Check(c.Said("last\t-1") && c.link.did.size() == 64, "places: 64 fires for each resource");
+    c.link.did.clear();
+    run("car = GetGamePool([[CVehicle]])[1] SetVehRadioStation(car, [[OFF]]) SetVehRadioStation(car, [[radio_one]]) SetVehRadioStation(0, [[OFF]])");
+    Check(joined() == "radio 3 0; radio 3 " + std::to_string(detail::Joaat("radio_one")) + "; ", "places: the radio of a vehicle");
+    run("print([[flies]], IsPedInAnyHeli(PlayerPedId()), IsPedInAnyPlane(PlayerPedId()))");
+    Check(c.Said("flies\tfalse\ttrue"), "places: what the player flies");
+    heli = true;
+    run("print([[flies]], IsPedInAnyHeli(PlayerPedId()), IsPedInAnyPlane(PlayerPedId()))");
+    Check(c.Said("flies\ttrue\tfalse"), "places: and when it is the other");
+    Check(std::none_of(c.link.log.begin(), c.link.log.end(), [](const std::string& l) { return l[0] == '2'; }), "places: no errors");
+    c.Convar("scarlett_natives_off", "requestipl");
+    c.link.did.clear();
+    run("RequestIpl([[harbour_party]])");
+    Check(c.link.did.empty() && c.Said("turned off in this server"), "places: the server turns it off while people play");
+}
+
 /// Without words, all. With them, only those: several of these can go at the same time.
 int main(int count, char** given) {
     const std::set<std::string> only(given + (count > 0 ? 1 : 0), given + count);
     struct Part { const char* name; void (*check)(); bool engine; };
-    const Part parts[] = {{"packages", Packages, true}, {"talk", Talk, true}, {"limits", Limits, true}, {"natives", Natives, true}, {"dialects", Dialects, true}, {"hud", Hud, true}, {"base", Base, true}, {"core", Core, true}, {"money", MoneyAndList, true}, {"target", Targets, true}, {"workshop", Workshop, true}, {"demo", Demo, true},
+    const Part parts[] = {{"packages", Packages, true}, {"talk", Talk, true}, {"limits", Limits, true}, {"natives", Natives, true}, {"dialects", Dialects, true}, {"hud", Hud, true}, {"base", Base, true}, {"core", Core, true}, {"money", MoneyAndList, true}, {"target", Targets, true}, {"workshop", Workshop, true}, {"places", Places, true}, {"demo", Demo, true},
         {"bazaar", Bazaar, true}, {"applications", Applications, true}, {"lab", Lab, true}, {"gamephone", GamePhone, true}, {"chatpage", ChatPage, true}, {"chat", ChatOfTheServer, true}, {"pages", Pages, true}, {"keys", Keys, true}, {"javascript", JavaScript, true}, {"templates", Templates, true}, {"compat", Compat, true}, {"fivem", FiveM, true}, {"weather", Weather, true}, {"lists", Lists, true},
         {"models", ModelNames, false}, {"making", Making, false}, {"painting", Painting, false}, {"discord", DiscordCheck, false}};
     for (const std::string& name : only) Check(std::any_of(std::begin(parts), std::end(parts), [&](const Part& p) { return name == p.name; }), "there is a part called " + name);

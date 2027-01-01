@@ -44,7 +44,7 @@ inline constexpr Idle kIdle[] = {
     {"k", "that part of a vehicle has no function that is verified", "GetVehicleWheelHealth"},
     {"z", "that measure of a vehicle has no function that is verified", "GetVehicleWheelSize GetVehicleWheelWidth GetVehicleSteeringAngle GetVehicleCurrentRpm"},
     {"0", "that measure of a vehicle has no function that is verified", "GetVehicleCurrentGear GetVehicleClassFromName"},
-    {"f", "that measure of a vehicle has no function that is verified", "GetVehicleHandbrake IsPedInAnyHeli IsPedInAnyPlane IsThisModelABicycle"},
+    {"f", "that measure of a vehicle has no function that is verified", "GetVehicleHandbrake IsThisModelABicycle"},
     {"c", "the game has not said which name each vehicle has", "GetDisplayNameFromVehicleModel"},
     {"l", "the game has not said which name each vehicle has", "GetAllVehicleModels"},
     {"s", "the names of the streets and of the districts are not read from this game yet", "GetStreetNameFromHashKey GetNameOfZone"},
@@ -68,7 +68,7 @@ inline constexpr Idle kIdle[] = {
     {"", "the game has no box to write in: a page (NUI) can have one", "DisplayOnscreenKeyboard"},
     {"0", "the game has no box to write in: a page (NUI) can have one", "GetOnscreenKeyboardStatus"},
     {"n", "the game has no box to write in: a page (NUI) can have one", "GetOnscreenKeyboardResult"},
-    {"", "the sounds of GTA V are not in this game: a page (NUI) can sound", "PlaySoundFrontend PlaySoundFromEntity StartAudioScene StopAudioScene SetAudioFlag SetVehRadioStation SetUserRadioControlEnabled "
+    {"", "the sounds of GTA V are not in this game: a page (NUI) can sound", "PlaySoundFrontend PlaySoundFromEntity StartAudioScene StopAudioScene SetAudioFlag SetUserRadioControlEnabled "
         "ReleaseSoundId ReleaseNamedScriptAudioBank"},
     {"m", "the sounds of GTA V are not in this game: a page (NUI) can sound", "GetSoundId"},
     {"t", "the sounds of GTA V are not in this game: a page (NUI) can sound", "RequestScriptAudioBank"},
@@ -77,13 +77,13 @@ inline constexpr Idle kIdle[] = {
     {"0", "the particles and the effects of the screen of GTA V are not in this game", "StartNetworkedParticleFxNonLoopedAtCoord StartParticleFxLoopedAtCoord StartParticleFxLoopedOnEntity StartParticleFxLoopedOnEntityBone "
         "StartParticleFxNonLoopedAtCoord StartParticleFxNonLoopedOnEntity StartParticleFxNonLoopedOnPedBone"},
     {"", "the rain by itself, the wind and the lights of the city have no function that is verified", "SetRainLevel SetWind SetArtificialLightsState SetArtificialLightsStateAffectsVehicles SetForceVehicleTrails SetForcePedFootstepsTracks"},
-    {"", "taking a weapon away, and its parts, have no function that is verified", "RemoveAllPedWeapons RemoveWeaponFromPed GiveWeaponComponentToPed RemoveWeaponComponentFromPed SetPedWeaponTintIndex GiveWeaponComponentToWeaponObject "
+    {"", "the parts of the weapons have no function that is verified", "GiveWeaponComponentToPed RemoveWeaponComponentFromPed SetPedWeaponTintIndex GiveWeaponComponentToWeaponObject "
         "SetWeaponObjectTintIndex SetCanPedEquipWeapon SetWeaponsNoAutoswap SetWeaponsNoAutoreload ToggleUsePickupsForPlayer SetPlayerCanDoDriveBy DisablePlayerVehicleRewards "
         "N_0x762db2d380b48d04 N_0xf92099527db8e2a7 RefillAmmoInstantly SetAmmoInClip TaskSwapWeapon SetPedGadget SetPlayerParachuteTintIndex"},
-    {"z", "taking a weapon away, and its parts, have no function that is verified", "GetWeaponTimeBetweenShots"},
-    {"f0", "taking a weapon away, and its parts, have no function that is verified", "GetAmmoInClip GetCurrentPedVehicleWeapon"},
-    {"0", "taking a weapon away, and its parts, have no function that is verified", "CreateWeaponObject GetPedWeaponTintIndex CreateParachuteBagObject"},
-    {"f", "taking a weapon away, and its parts, have no function that is verified", "HasPedGotWeaponComponent HasPedBeenDamagedByWeapon GetMaxAmmo DoesWeaponTakeWeaponComponent IsPedPlantingBomb"},
+    {"z", "the parts of the weapons have no function that is verified", "GetWeaponTimeBetweenShots"},
+    {"f0", "the parts of the weapons have no function that is verified", "GetAmmoInClip GetCurrentPedVehicleWeapon"},
+    {"0", "the parts of the weapons have no function that is verified", "CreateWeaponObject GetPedWeaponTintIndex CreateParachuteBagObject"},
+    {"f", "the parts of the weapons have no function that is verified", "HasPedGotWeaponComponent HasPedBeenDamagedByWeapon GetMaxAmmo DoesWeaponTakeWeaponComponent IsPedPlantingBomb"},
     {"", "who can hurt whom is decided by the server: /pvp", "NetworkSetFriendlyFireOption SetCanAttackFriendly DisablePlayerFiring"},
     {"", "the police, the traffic and the scenes of GTA V are not the ones of this game", "EnableDispatchService SetCreateRandomCopsNotOnScenarios SetCreateRandomCopsOnScenarios SetGarbageTrucks SetScenarioTypeEnabled SetScenarioGroupEnabled "
         "RemoveVehiclesFromGeneratorsInArea"},

@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 // Written by tools/natives/natives.py. Do not edit: change natives.txt and run it again.
-// Table cfded79753d8c0097f092e875bc4754e89d7dec2eb59487c3939c451264302f7
+// Table f2a7a3cbf30919c972a4665bd00251cf5b9fedc7bbc13b8679733f581137f624
 #pragma once
 
 namespace scarlett::script {
 
-/// 2109 functions, 2096 different in the game. Build 1.0.2.1. From row 386 on nobody has gone over them one by one.
-inline constexpr size_t kFirstOfBulk = 386;
+/// 2113 functions, 2100 different in the game. Build 1.0.2.1. From row 390 on nobody has gone over them one by one.
+inline constexpr size_t kFirstOfBulk = 390;
 inline constexpr Native kNatives[] = {
     {"DoesEntityExist", 0xD1F0E9882BD42914ull, 0x03C07510u, 80, "e", 'b'},
     {"GetEntityCoords", 0x6C660BB25792A0F9ull, 0x03C09D00u, 100, "e b=1", 'v'},
@@ -240,6 +240,7 @@ inline constexpr Native kNatives[] = {
     {"RemoveVehiclePart", 0xBAF45734DD937C4Eull, 0x04A8CF40u, 73, "e h", '0'},
     {"GetVehiclePartSlot", 0xAC7E989CA0303B7Aull, 0x04A86C40u, 68, "h", 'h'},
     {"GetVehiclePartColor", 0xCC9674C536710C5Cull, 0x04A858D0u, 81, "h I I I", 'b'},
+    {"GetVehicleRadioStation", 0x383462BD52AD0E50ull, 0x04BF40D0u, 99, "e", 'h'},
     {"SetVehicleHasBeenOwnedByPlayer", 0x12C6863A44A5C057ull, 0x04A935A0u, 77, "e b", '0'},
     {"SetVehicleExclusiveDriver", 0xC46B9C49394640EDull, 0x04A931D0u, 88, "e e i=0", '0'},
     {"GetClosestVehicle", 0xC9BAE7E4AD0BA2FCull, 0x04A824C0u, 108, "v f m=0 i=71", 'e'},
@@ -358,6 +359,9 @@ inline constexpr Native kNatives[] = {
     {"GetGroundZFor_3dCoord", 0x9CE61954D5D63565ull, 0x03E85910u, 64, "v F V#", 'b'},
     {"GetGroundZAndNormalFor_3dCoord", 0x9CE61954D5D63565ull, 0x03E85910u, 64, "v F V", 'b'},
     {"GetGroundZAndNormalFor3dCoord", 0x9CE61954D5D63565ull, 0x03E85910u, 64, "v F V", 'b'},
+    {"GetWaterHeight", 0xD77EC09603574DC0ull, 0x04A879A0u, 84, "v F", 'b'},
+    {"GetWaterHeightNoWaves", 0x5D9D3FC0230C96F5ull, 0x04A87930u, 84, "v F", 'b'},
+    {"GetSafeCoordForPed", 0x75BE663549E37178ull, 0x04BCE580u, 95, "v b=0 V i=0", 'b'},
     {"GetScreenCoordFromWorldCoord", 0x3374F13934AF2850ull, 0x03C0C570u, 88, "v F F", 'b'},
     {"World3dToScreen2d", 0x3374F13934AF2850ull, 0x03C0C570u, 88, "v F F", 'b'},
     {"GetStreetNameAtCoord", 0x4B3E1B3FD14BEF8Dull, 0x0445D900u, 78, "v H H", '0'},

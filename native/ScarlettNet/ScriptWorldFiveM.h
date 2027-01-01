@@ -628,7 +628,7 @@ inline std::string World::IdleList() {
 /// A script of the server moves somebody of this computer, or what this computer moves for the rest: a name of this list and its arguments,
 /// where a pair is an entity (zero and a player, or one and its number of the network). One that is not here is nobody's fault.
 inline void World::Obey(const Bytes& order) {
-    static const std::set<std::string> kKnown = {"SetEntityCoords", "SetEntityHeading", "FreezeEntityPosition", "SetPedArmour", "GiveWeaponToPed", "SetPedAmmo", "ClearPedTasks", "ClearPedTasksImmediately",
+    static const std::set<std::string> kKnown = {"SetEntityCoords", "SetEntityHeading", "FreezeEntityPosition", "SetPedArmour", "GiveWeaponToPed", "RemoveWeaponFromPed", "RemoveAllPedWeapons", "SetPedAmmo", "ClearPedTasks", "ClearPedTasksImmediately",
         "TaskWarpPedIntoVehicle", "SetPedIntoVehicle", "SetVehicleDoorsLocked", "SetVehicleColours", "SetVehicleCustomPrimaryColour", "SetVehicleCustomSecondaryColour"};
     std::string name;
     try {
@@ -676,6 +676,7 @@ inline void World::DefineFiveMGame() {
     DefineShapes();
     DefineLanding();
     DefineWorkshop();
+    DefinePlaces();
     DefineIdle();
     // The rounds of a weapon are kept by their kind.
     DefineFiveM("SetPedAmmo", [this](Resource& r, mp::Reader& a, mp::Writer& out) {

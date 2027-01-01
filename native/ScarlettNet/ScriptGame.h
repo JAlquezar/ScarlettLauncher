@@ -6,6 +6,8 @@
 #include "EntitySync.h"
 #include "GameScreen.h"
 #include "GameWallet.h"
+#include "GameWeapons.h"
+#include "MapParts.h"
 #include "NametagOverlay.h"
 #include "NativeInvoker.h"
 #include "PhoneApps.h"
@@ -182,6 +184,42 @@ public:
     std::vector<uint32_t> CarSlots(abi::NativeHandle car) override { return workshop::Places(base_, car); }
     std::vector<uint32_t> CarParts(abi::NativeHandle car, uint32_t slot) override { return workshop::Parts(base_, car, slot); }
     std::vector<uint32_t> PartsFor(uint32_t slot) override { return workshop::AllParts(base_, slot); }
+
+    /// Each one that the body carries is in one of its places, and it is taken away by its own number. It goes some frames later.
+    int Disarm(abi::NativeHandle h, uint32_t weapon) override {
+        if (!Exists(h)) return 0;
+        int taken = 0;
+        for (const int32_t place : {0, 1, 2, 3, 9, 10}) {
+            uint32_t held = 0;
+            alignas(16) uint64_t which[2]{};
+            if (!game::GetPedWeaponAt(base_, h, &held, place, false) || held == 0 || held == weapons::kEmptyHand || (weapon != 0 && held != weapon)) continue;
+            if (game::GetPedWeaponGuid(base_, h, which, place, false) && (which[0] | which[1]) != 0) { game::RemovePedWeaponByGuid(base_, h, which, 0); ++taken; }
+        }
+        return taken;
+    }
+    int MapPart(uint64_t key) override { return !mapparts::Has(base_, key) ? -1 : game::IsIplActiveHash(base_, key) ? 1 : 0; }
+    void ShowMapPart(uint64_t key, bool on) override { if (on) game::RequestIplHash(base_, key); else game::RemoveIplHash(base_, key); }
+    void HideModel(const float at[3], float radius, uint64_t model, bool scripts, bool hide) override {
+        if (base_ == 0) return;
+        const abi::Vec3 where{at[0], at[1], at[2]};
+        if (!hide) game::RemoveModelHide(base_, where, radius, model, false);
+        else if (scripts) game::CreateModelHide(base_, where, radius, model, true, false);
+        else game::CreateModelHideExcludingScriptObjects(base_, where, radius, model, true);
+    }
+    bool Burn(const float at[3], int reach, bool gas) override { return base_ != 0 && game::StartScriptFire(base_, abi::Vec3{at[0], at[1], at[2]}, float(reach), nullptr, 1.0f, gas ? 1 : 0) != 0; }
+    /// The game is given what its own menu of the vehicle fills in. The first one is only a place that can be read.
+    void TuneRadio(abi::NativeHandle car, uint32_t station) override {
+        if (!Exists(car)) return;
+        alignas(16) uint64_t order[8]{};
+        static const uint64_t s_nothing[8]{};
+        order[0] = reinterpret_cast<uint64_t>(s_nothing);
+        order[1] = uint64_t(station) << 32 | 8;
+        order[3] = (station != 0 ? 1ull : 2ull) << 32;
+        order[4] = station != 0 ? 1 : 0xFFFFFFFF00000002ull;
+        order[5] = station != 0 ? 0x0001000100000000ull : 0x00010001FFFFFFFFull;
+        order[6] = 0x100;
+        game::SetVehicleRadioStation(base_, car, order);
+    }
 
     std::vector<std::string> TakeLines() { std::lock_guard<std::mutex> lock(mu_); return std::exchange(lines_, {}); }
 

@@ -112,6 +112,20 @@ struct GameLink {
     virtual std::vector<uint32_t> CarParts(abi::NativeHandle, uint32_t /*slot*/) { return {}; }
     /// The parts of any vehicle of the game for that slot.
     virtual std::vector<uint32_t> PartsFor(uint32_t /*slot*/) { return {}; }
+
+    // ---- ScriptWorldPlaces.h.
+
+    /// Takes that weapon away, or all of them with zero. How many it took.
+    virtual int Disarm(abi::NativeHandle, uint32_t /*weapon*/) { return 0; }
+    /// A part of the map that comes with the game and is not always there: -1 the game has none with that key, 0 hidden, 1 shown.
+    virtual int MapPart(uint64_t) { return -1; }
+    virtual void ShowMapPart(uint64_t, bool) {}
+    /// What the map has with that model around a place, and with `scripts` also what the scripts made.
+    virtual void HideModel(const float[3], float /*radius*/, uint64_t /*model*/, bool /*scripts*/, bool /*hide*/) {}
+    /// How far the flames go, from 0 to 25. False when the game did not want to.
+    virtual bool Burn(const float[3], int /*reach*/, bool /*gas*/) { return false; }
+    /// Zero turns it off.
+    virtual void TuneRadio(abi::NativeHandle, uint32_t /*station*/) {}
 };
 
 /// The parts of the screen that the plugin draws and a resource can take over.
@@ -233,6 +247,7 @@ public:
         CheckCuts();
         ApplyVoice();
         StepWorkshop();
+        StepHides();
         ShowDrawing();
         TellLoading();
         kvp_.Step(now);
@@ -1104,6 +1119,30 @@ private:
     int PaintNumber(const Tuned* t, abi::NativeHandle car, int side, bool* exact = nullptr);
     int PartNumber(const Tuned* t, abi::NativeHandle car, int kind);
     void DefineWorkshop();
+
+    // ---------------------------------------------------------------- what is taken away or brought: ScriptWorldPlaces.h
+
+    /// A part of the map that the scripts showed or hid, how it was before, and who wants it so.
+    struct MapHold { bool before = false; std::set<uint32_t> who; };
+    struct Hide {
+        uint32_t instance = 0;
+        float at[3]{}, radius = 0;
+        uint64_t model = 0;
+        bool scripts = false, away = false;
+        uint64_t next = 0;
+        bool Same(const Hide& o) const { return model == o.model && radius == o.radius && at[0] == o.at[0] && at[1] == o.at[1] && at[2] == o.at[2]; }
+    };
+    struct Fire { uint32_t instance = 0; int64_t number = 0; mp::Vec at; };
+    bool TurnedOff(const char* name) const { return !off_.empty() && off_.count(Lower(name)) != 0; }
+    void DefinePlace(const char* name, Function f);
+    static uint64_t MapPartAt(const detail::Given& g);
+    void WantMapPart(Resource& r, const detail::Given& g, bool shown);
+    void PutHide(Hide& h, bool away);
+    void PutOut(const Fire& f);
+    void StepHides();
+    void ForgetPlaces(uint32_t instance);
+    void DefinePlaces();
+
     void DefineLanding();
     void StepLanding();
     void EndLanding();
@@ -1250,6 +1289,13 @@ private:
     std::map<uint32_t, Kit> kits_;                          // what the game says does not change while it runs
     std::map<uint32_t, std::vector<uint32_t>> paints_;
     std::unordered_map<uint32_t, int64_t> partColours_;
+    std::set<std::string> off_;                             // what the server turned off, in small letters
+    std::map<uint64_t, MapHold> mapHolds_;
+    std::vector<Hide> hides_;
+    std::vector<Fire> fires_;
+    uint64_t hidesAt_ = 0;
+    size_t hideTurn_ = 0;
+    int64_t fireNumber_ = 0;
     std::vector<Function> functions_;
 };
 
@@ -1269,3 +1315,4 @@ private:
 #include "ScriptWorldWeather.h"
 #include "ScriptWorldLanding.h"
 #include "ScriptWorldWorkshop.h"
+#include "ScriptWorldPlaces.h"

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Written by tools/natives/natives.py. Do not edit: change plugin.txt and run it again.
-// Table b603085da1cb74eed100efb5dfdc341225578edab6e4052956e99614b2ec332b
+// Table 1c7d582b94fceef2402ab35979f2ceda722d5773720c70c02bfe1b7b6772cf59
 #pragma once
 
 namespace scarlett::game {
@@ -117,6 +117,16 @@ enum class Fn : uint16_t {
     GetInteriorAtCoords,
     IsValidInterior,
     IsInteriorReady,
+    RequestIplHash,
+    RemoveIplHash,
+    IsIplActiveHash,
+    CreateModelHide,
+    CreateModelHideExcludingScriptObjects,
+    RemoveModelHide,
+    StartScriptFire,
+    GetPedWeaponAt,
+    RemovePedWeaponByGuid,
+    SetVehicleRadioStation,
     SetPedMaxMoveBlendRatio,
     ForcePedUpdate,
     HidePedWeapons,
@@ -128,7 +138,7 @@ enum class Fn : uint16_t {
     TaskGoWhileAimingAt,
 };
 
-/// 120 functions. Build 1.0.2.1.
+/// 130 functions. Build 1.0.2.1.
 inline constexpr Row kRows[] = {
     {"IsPedHuman", 0x566D8862467FF9E2ull, 0x04BD0A10u, 80},  // e -> b
     {"IsPedJumping", 0xFF5F4068312543A6ull, 0x04BD0EA0u, 105},  // e -> b
@@ -241,6 +251,16 @@ inline constexpr Row kRows[] = {
     {"GetInteriorAtCoords", 0xA3B96F8F322C9361ull, 0x03E85D40u, 79},  // v -> i
     {"IsValidInterior", 0xA6086093FE83E4CEull, 0x03E8C660u, 69},  // i -> b
     {"IsInteriorReady", 0x2BA240376BEA9F2Dull, 0x03E8BDF0u, 69},  // i -> b
+    {"RequestIplHash", 0x85651925A68983A5ull, 0x04469F30u, 60},  // m -> 0
+    {"RemoveIplHash", 0x4BFEB469A5C1A308ull, 0x04469D40u, 60},  // m -> 0
+    {"IsIplActiveHash", 0xEF42C48328864646ull, 0x044698F0u, 70},  // m -> b
+    {"CreateModelHide", 0x04C3BBD9F967B74Cull, 0x03C06BC0u, 97},  // v f m b b -> 0
+    {"CreateModelHideExcludingScriptObjects", 0x65554E822EC9F6F5ull, 0x03C06B50u, 87},  // v f m b -> 0
+    {"RemoveModelHide", 0x8909DEC5C0C7567Aull, 0x03C11140u, 87},  // v f m b -> 0
+    {"StartScriptFire", 0xFBAFC777947C9E81ull, 0x03C170A0u, 122},  // v f P f i -> i
+    {"GetPedWeaponAt", 0x465FE2ABC5781BB4ull, 0x04A82950u, 96},  // e P i b -> b
+    {"RemovePedWeaponByGuid", 0x6E7EEB7AAE3C48EAull, 0x04A8D3D0u, 87},  // e P i -> i
+    {"SetVehicleRadioStation", 0x334FA1E99A0A0520ull, 0x04BF73E0u, 181},  // e P -> i
     {"SetPedMaxMoveBlendRatio", 0xBD882D146BFE0D2Dull, 0x04BD9930u, 116},  // e f -> 0
     {"ForcePedUpdate", 0xEDB7D5E5DDF7BC7Full, 0x04BC9FF0u, 114},  // e b b -> 0
     {"HidePedWeapons", 0x21C39C1303337791ull, 0x04A885A0u, 77},  // e x b -> 0
@@ -363,6 +383,16 @@ inline void DeleteObject(uintptr_t base, const void* p1) { Args a; a.P(p1); Ask(
 inline int32_t GetInteriorAtCoords(uintptr_t base, const abi::Vec3& p1) { Args a; a.V(p1); return Ask(base, Fn::GetInteriorAtCoords, a).I(); }
 inline bool IsValidInterior(uintptr_t base, int32_t p1) { Args a; a.I(p1); return Ask(base, Fn::IsValidInterior, a).B(); }
 inline bool IsInteriorReady(uintptr_t base, int32_t p1) { Args a; a.I(p1); return Ask(base, Fn::IsInteriorReady, a).B(); }
+inline void RequestIplHash(uintptr_t base, uint64_t p1) { Args a; a.M(p1); Ask(base, Fn::RequestIplHash, a); }
+inline void RemoveIplHash(uintptr_t base, uint64_t p1) { Args a; a.M(p1); Ask(base, Fn::RemoveIplHash, a); }
+inline bool IsIplActiveHash(uintptr_t base, uint64_t p1) { Args a; a.M(p1); return Ask(base, Fn::IsIplActiveHash, a).B(); }
+inline void CreateModelHide(uintptr_t base, const abi::Vec3& p1, float p2, uint64_t p3, bool p4, bool p5) { Args a; a.V(p1); a.F(p2); a.M(p3); a.B(p4); a.B(p5); Ask(base, Fn::CreateModelHide, a); }
+inline void CreateModelHideExcludingScriptObjects(uintptr_t base, const abi::Vec3& p1, float p2, uint64_t p3, bool p4) { Args a; a.V(p1); a.F(p2); a.M(p3); a.B(p4); Ask(base, Fn::CreateModelHideExcludingScriptObjects, a); }
+inline void RemoveModelHide(uintptr_t base, const abi::Vec3& p1, float p2, uint64_t p3, bool p4) { Args a; a.V(p1); a.F(p2); a.M(p3); a.B(p4); Ask(base, Fn::RemoveModelHide, a); }
+inline int32_t StartScriptFire(uintptr_t base, const abi::Vec3& p1, float p2, const void* p3, float p4, int32_t p5) { Args a; a.V(p1); a.F(p2); a.P(p3); a.F(p4); a.I(p5); return Ask(base, Fn::StartScriptFire, a).I(); }
+inline bool GetPedWeaponAt(uintptr_t base, abi::NativeHandle p1, const void* p2, int32_t p3, bool p4) { Args a; a.E(p1); a.P(p2); a.I(p3); a.B(p4); return Ask(base, Fn::GetPedWeaponAt, a).B(); }
+inline int32_t RemovePedWeaponByGuid(uintptr_t base, abi::NativeHandle p1, const void* p2, int32_t p3) { Args a; a.E(p1); a.P(p2); a.I(p3); return Ask(base, Fn::RemovePedWeaponByGuid, a).I(); }
+inline int32_t SetVehicleRadioStation(uintptr_t base, abi::NativeHandle p1, const void* p2) { Args a; a.E(p1); a.P(p2); return Ask(base, Fn::SetVehicleRadioStation, a).I(); }
 inline void SetPedMaxMoveBlendRatio(uintptr_t base, abi::NativeHandle p1, float p2) { Args a; a.E(p1); a.F(p2); Ask(base, Fn::SetPedMaxMoveBlendRatio, a); }
 inline void ForcePedUpdate(uintptr_t base, abi::NativeHandle p1, bool p2, bool p3) { Args a; a.E(p1); a.B(p2); a.B(p3); Ask(base, Fn::ForcePedUpdate, a); }
 inline void HidePedWeapons(uintptr_t base, abi::NativeHandle p1, bool p2) { Args a; a.E(p1); a.Skip(); a.B(p2); Ask(base, Fn::HidePedWeapons, a); }
