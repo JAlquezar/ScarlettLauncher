@@ -373,6 +373,8 @@ public:
         static detail::Where game, holds;
         game.thread = thread;
         holds.thread = detail::OwnerOf(calls::detail::TheRoom().gate.load());
+        // With that one in its own hand, it may be waiting for the one of the tasks.
+        if (holds.thread == 0 || holds.thread == 0xFFFFFFFF || holds.thread == thread) holds.thread = detail::OwnerOf(calls::detail::TheRoom().registry.load());
         const bool another = holds.thread != 0 && holds.thread != 0xFFFFFFFF && holds.thread != thread && holds.thread != GetCurrentThreadId() && Look(holds);
         if (!Look(game) || !detail::Enter()) return {};
         detail::Write("stopped", nullptr, &game.at, thread, another ? &holds : nullptr);

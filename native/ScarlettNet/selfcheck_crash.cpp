@@ -80,7 +80,9 @@ static int Child(const std::string& how) {
         static uint64_t gate[4]{};
         static uint64_t beat = 1;
         std::thread has([] { gate[0] = uint64_t(GetCurrentThreadId()) << 32 | 1; Sleep(20000); });
-        calls::UseLock(0, nullptr, nullptr, gate);
+        static uint64_t mine[4]{uint64_t(GetCurrentThreadId()) << 32 | 1};
+        calls::UseLock(0, nullptr, nullptr, mine);  // the one of the functions is in its own hand, and it waits for the one of the tasks
+        calls::UseTaskOrder(gate, nullptr, 0);
         std::thread other([&] {
             crash::Watch w;
             w.Use(&beat);
