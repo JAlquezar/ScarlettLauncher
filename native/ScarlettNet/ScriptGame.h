@@ -226,6 +226,8 @@ public:
     bool ChatAsked() override { return screen_.TakeChatAsk(); }
     void ChatWrite(const std::string& line) override { screen_.WriteChat(line); }
     void NoticesTo(float y) override { screen_.NoticesTo(y); }
+    void HoldWeather(bool held) override { weatherHeld_ = held; }
+    bool WeatherHeld() const { return weatherHeld_; }
     bool Talking(const std::string& playerId) override { return talking_ && talking_(playerId); }
     void VoiceRange(double metres) override { if (range_) range_(metres); }
     void Leave() override { leave_.store(true, std::memory_order_release); }
@@ -251,6 +253,7 @@ private:
     Hooks hooks_;
     Spawner spawner_;
     int32_t taskType_ = -1;
+    bool weatherHeld_ = false;
     game::Wallet wallet_;
     uint64_t wantedModel_ = 0;
     uint64_t frame_ = ~0ull;

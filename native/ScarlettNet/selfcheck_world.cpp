@@ -830,6 +830,30 @@ static void TestLongLoad() {
 }
 
 /// On a highway everything is left behind in seconds: what counts is what comes, and it has to be there before this player is.
+/// A train and a dog stay in each game: they are not asked for in a cell of ours, nor taken away in one of somebody else.
+static void TestTrainsAndAnimals() {
+    for (const bool ours : {true, false}) {
+        auto g = std::make_unique<Game>();
+        detail::Writer rules;
+        const uint8_t cells[] = {3, 1, 0xA0, 0x00, 1, 0, 0, 0, static_cast<uint8_t>(ours ? 2 : 0), 0, 0, 0, 0, 0, 0, 0xFF, 0xFF};
+        for (size_t i = 0; i < (ours ? sizeof(cells) : 9); ++i) rules.U8(cells[i]);
+        g->Tell(Msg::Rules, rules);
+        const uint64_t train = g->world.Add(true, abi::kFakeTrain, 30, 30, 0), dog = g->world.Add(false, abi::kFakeDog, 12, 12, 0);
+        const uint64_t car = g->world.Add(true, kCar, 30, 20, 0), man = g->world.Add(false, abi::kFakePeds[1], 12, 20, 0);
+        std::map<uint64_t, int> asked;
+        for (int i = 0; i < 1500; ++i) {
+            g->Step(0.016);
+            for (const auto& out : g->sync.TakeOutgoing()) {
+                if (out.tag != static_cast<uint8_t>(Msg::SpawnReq)) continue;
+                for (const uint64_t m : {abi::kFakeTrain, abi::kFakeDog, kCar, abi::kFakePeds[1]})
+                    for (size_t at = 0; at + 8 <= out.payload.size(); ++at) if (std::memcmp(out.payload.data() + at, &m, 8) == 0) { ++asked[m]; break; }
+            }
+        }
+        if (ours) Check(asked[kCar] > 0 && asked[abi::kFakePeds[1]] > 0 && asked[abi::kFakeTrain] == 0 && asked[abi::kFakeDog] == 0, "a car and a person are shared, a train and a dog are not");
+        else Check(g->world.Get(car) == nullptr && g->world.Get(man) == nullptr && g->world.Get(train) != nullptr && g->world.Get(dog) != nullptr, "in the cell of another the car and the person make room, and the train and the dog stay");
+    }
+}
+
 static void TestTrafficAtSpeed() {
     constexpr float kFast = 55;  // 200 km/h
     // This player at the wheel, going along the x axis. Straight on: the game of the test has no road.
@@ -1103,6 +1127,7 @@ int main() {
     TestDriverWhoseSeatWasLost();
     TestLongLoad();
     TestTrafficAtSpeed();
+    TestTrainsAndAnimals();
     TestPaceOfPoses();
     TestSameClothes();
     TestLogOfTheWorld();

@@ -28,6 +28,7 @@ struct NativeHandle {
 
 constexpr uint64_t kFakeCars[] = {0xE35F4C932B2E9C3FULL, 0x370BE17E0B6B7ED5ULL, 0xC5DFEB180225A12AULL};
 constexpr uint64_t kFakePeds[] = {0x1111000011110000ULL, 0x2222000022220000ULL};
+constexpr uint64_t kFakeTrain = 0x7A14000000000001ULL, kFakeDog = 0xD06000000000D06EULL;
 
 struct Ent {
     bool vehicle = false, mission = false, player = false, dead = false, engineOn = false, siren = false;
@@ -173,9 +174,12 @@ public:
             return;
         }
 
+        if (n == "IsThisModelATrain") { ret[0] = c[0] == kFakeTrain ? 1 : 0; return; }
+
         const uint64_t id = count >= 2 && c[1] == 7 ? c[0] : 0;
         Ent* e = Get(id);
         if (e == nullptr) return;
+        if (n == "IsPedHuman") { ret[0] = e->model != kFakeDog ? 1 : 0; return; }
         const auto yes = e->until.find(n);
         if (yes != e->until.end() && now < yes->second) { ret[0] = 1; return; }
         const auto said = e->says.find(n);
@@ -475,7 +479,7 @@ inline uint32_t GetPedRelationshipGroupHash(uintptr_t, NativeHandle) { return 0;
 inline bool GetScreenCoordFromWorldCoord(uintptr_t, float, float, float, float&, float&) { return false; }
 
 inline bool IsModelInCdImage64(uintptr_t, uint64_t m) { return m != 0; }
-inline bool IsModelAPed64(uintptr_t, uint64_t m) { return m == kFakePeds[0] || m == kFakePeds[1]; }
+inline bool IsModelAPed64(uintptr_t, uint64_t m) { return m == kFakePeds[0] || m == kFakePeds[1] || m == kFakeDog; }
 inline void RequestModel64(uintptr_t b, uint64_t m) { W(b).models.emplace(m, W(b).now + 0.15); }
 inline bool HasModelLoaded64(uintptr_t b, uint64_t m) { const auto it = W(b).models.find(m); return it != W(b).models.end() && W(b).now >= it->second; }
 inline uint64_t FakeCreate(uintptr_t b, bool vehicle, uint64_t m, float x, float y, float z, float yaw) {

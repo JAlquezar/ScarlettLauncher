@@ -635,6 +635,12 @@ void LogLine(const std::wstring& dir, const std::string& msg) {
     SetStatus(msg);
 }
 
+/// From the thread of the game, which does not touch the disk: the worker writes it.
+void LogFromGame(std::string line) {
+    std::lock_guard<std::mutex> lock(g_stateMutex);
+    g_pendingTickLogs.push_back(std::move(line));
+}
+
 bool LoadSessionConfig(const std::wstring& dir, SessionConfig& outCfg) {
     std::wstring path = dir + L"\\scarlett_session.json";
     FILE* fp = nullptr;
@@ -2031,7 +2037,15 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
             scarlett::abi::PauseClock(base, false);
             s_clockStopped = false;
         }
-        scarlett::abi::SetWeatherType(base, env.weather.c_str());
+        if (!g_scriptGame.WeatherHeld()) {
+            const char* weather = scarlett::abi::SetWeatherType(base, env.weather.c_str());
+            static std::string s_weather;
+            if (s_weather != env.weather) {
+                s_weather = env.weather;
+                const int place = scarlett::abi::WeatherPlace(base, scarlett::abi::JoaatLower(weather));
+                LogFromGame("[weather] the server says " + env.weather + ": the game gets " + weather + (place >= 0 ? ", number " + std::to_string(place) + " of its list" : place == -1 ? ", which it does not know" : ", and its list cannot be read"));
+            }
+        }
         g_nametagOverlay.SetModeStatus(env.gameMode, env.friendlyFire);
     }
 

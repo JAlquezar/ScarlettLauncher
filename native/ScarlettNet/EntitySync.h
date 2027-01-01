@@ -1613,6 +1613,7 @@ private:
             if (abi::GetVehicleTrailerVehicle(f.base, s.h, trailer)) pulled.insert(KeyOf(trailer));
         }
         size_t vehicles = 0, peds = 0;
+        trains_ = animals_ = 0;
         for (const auto& kv : rules_.Copies()) {
             if (kv.second.origin != Origin::Ambient || !rules_.Mine(kv.second)) continue;
             ++(kv.second.kind == Kind::Vehicle ? vehicles : peds);
@@ -1636,7 +1637,9 @@ private:
             seen.ownCell = rules_.OwnsCellAt(at.x, at.y);
             // What is being left behind would arrive at the others when nobody is there any more.
             seen.meters = seen.ownCell ? (std::max)(s.meters, s.soon) : s.meters;
-            const bool chase = !seen.busy && !trailer && rules_.ShareAmbient() && ChasesIn(f, s.h);
+            seen.apart = game::IsTrain(f.base, abi::GetEntityModel(f.base, s.h));
+            trains_ += seen.apart ? 1 : 0;
+            const bool chase = !seen.busy && !seen.apart && !trailer && rules_.ShareAmbient() && ChasesIn(f, s.h);
             const LocalUse use = chase ? LocalUse::Register : DecideLocal(rules_.ShareAmbient(), seen, reach, (std::max)(kRemoveMeters, reach));
             // There was no room for it several times: nobody else sees it, and a street that is not the same for everybody is worse
             // than one car less. Not one that is near or that somebody uses.
@@ -1665,7 +1668,9 @@ private:
                 seen.busy = abi::IsEntityAMissionEntity(f.base, s.h) || !SharedPedModel(f, s.h);
                 seen.ownCell = rules_.OwnsCellAt(at.x, at.y);
                 seen.meters = s.meters;
-                const bool chase = !seen.busy && rules_.ShareAmbient() && Chases(f, s.h);
+                seen.apart = game::IsAnimal(f.base, s.h);
+                animals_ += seen.apart ? 1 : 0;
+                const bool chase = !seen.busy && !seen.apart && rules_.ShareAmbient() && Chases(f, s.h);
                 const LocalUse use = chase ? LocalUse::Register : DecideLocal(rules_.ShareAmbient(), seen, kRegisterPedMeters, kRegisterPedMeters);
                 if (use == LocalUse::Register && !chase && refusals_.count(KeyOf(s.h)) != 0) ++pedsWaiting;
                 if (use == LocalUse::Register && asks > 0 && (chase || peds < kMaxOwnPeds) && !abi::IsPedDeadOrDying(f.base, s.h)) {
@@ -1790,10 +1795,10 @@ private:
         }
         char t[420];
         std::snprintf(t, sizeof(t),
-            "mode=%d gen=%u mine=%dv/%dp copies=%dv/%dp waiting=%d created=%u failed=%u replaced=%u snaps=%u refused=%u hits=%u/%u cleared=%u late=%u carried=%d/%u cells=%zu company=%d alike=%u/%u hz=%d/%d/%d poses=%.0f/s",
+            "mode=%d gen=%u mine=%dv/%dp copies=%dv/%dp waiting=%d created=%u failed=%u replaced=%u snaps=%u refused=%u hits=%u/%u cleared=%u late=%u carried=%d/%u cells=%zu company=%d alike=%u/%u hz=%d/%d/%d poses=%.0f/s apart=%d/%d",
             static_cast<int>(rules_.CurrentMode()), rules_.Generation(), mineV, mineP, copyV, copyP, waiting, created_, failed_, replaced_, snaps_,
             refused_, hitsSent_, hitsTaken_, cleared_, late_, carried, carried_, rules_.OwnCells().size(), rules_.ShareAmbient() ? 1 : 0, alike_, alike_ + unlike_,
-            pace_.foot, pace_.cars, pace_.traffic, poses_ / seconds);
+            pace_.foot, pace_.cars, pace_.traffic, poses_ / seconds, trains_, animals_);
         poses_ = 0;
         Log(t);
     }
@@ -1847,6 +1852,7 @@ private:
     ForgetFn forget_;
     std::vector<std::string> logs_;
     ULONGLONG lastSeatsMs_ = 0, lastScanMs_ = 0, lastRetireMs_ = 0, lastSummaryMs_ = 0;
+    int trains_ = 0, animals_ = 0;  // near in the last look, and left to this game
     uint32_t created_ = 0, failed_ = 0, replaced_ = 0, snaps_ = 0, refused_ = 0, hitsSent_ = 0, hitsTaken_ = 0, cleared_ = 0, late_ = 0, carried_ = 0, alike_ = 0, unlike_ = 0;
 };
 

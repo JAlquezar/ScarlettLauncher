@@ -232,6 +232,8 @@ struct FakeLink : GameLink {
     bool Talking(const std::string& id) override { return talking.count(id) != 0; }
     void VoiceRange(double metres) override { voice = metres; }
     void Leave() override { ++left; }
+    int heldWeather = -1;
+    void HoldWeather(bool held) override { heldWeather = held ? 1 : 0; }
     NativeHandle LocalPed() override { return me; }
     NativeHandle PedOf(const std::string& id) override { return id == "far" ? NativeHandle{} : other; }
     uint32_t NetIdOf(NativeHandle h) override { return h == car ? 77u : 0u; }
@@ -2673,6 +2675,48 @@ static const Shape* TextNamed(const std::vector<Shape>& all, const std::string& 
     return nullptr;
 }
 
+/// The names of the weather, and what the resources of FiveM do with them.
+static void Weather() {
+    // As the game keeps them: "rain" stands for "am_rain", and the one of GTA V is nowhere. What it reads back after rain was seen in the game.
+    const weather::Short shorts[] = {{weather::HashOf("sunny"), weather::HashOf("am_sunny")}, {weather::HashOf("rain"), weather::HashOf("am_rain")}};
+    const uint32_t types[] = {weather::HashOf("am_clear"), weather::HashOf("am_sunny"), weather::HashOf("am_rain")};
+    const auto place = [&](const char* name) { return weather::PlaceOf(weather::HashOf(name), shorts, 2, 3, [&](uint32_t i) { return types[i]; }); };
+    Check(place("rain") == 2 && place("RAIN") == 2 && place("am_clear") == 0 && place("FOGGY") == -1 && place("EXTRASUNNY") == -1 && weather::HashOf("rain") == 0x54A69840u && weather::HashOf("am_rain") == 0x2F55E2BEu,
+        "weather: the game looks for a name in its two lists, and the ones of GTA V are in neither");
+    const auto is = [](const char* said, const char* want) { const char* got = weather::Of(std::string(said)); return got && std::strcmp(got, want) == 0; };
+    bool same = true;
+    for (const weather::Name& n : weather::kNames) same = same && is(n.said, n.said) && is(n.own, n.said) && is(n.gtav, n.said) && weather::ForGtaV(weather::HashOf(n.own)) == weather::HashOf(n.gtav);
+    Check(same && is("foggy", "fog") && is("ExtraSunny", "sunny") && is("sunset", "sunny") && is("SMOG", "overcast") && weather::Of(std::string("tiles")) == nullptr && weather::Of(std::string()) == nullptr,
+        "weather: each name of the server and of GTA V has one of this game");
+
+    Client c(L"weather");
+    c.Join();
+    std::vector<Cells> asked;
+    c.link.play = [&](const std::string& name, const Cells& cells, uint64_t* ret) {
+        if (name == "SetWeatherType") asked.push_back(cells);
+        if (name == "GetPrevWeatherTypeHashName") ret[0] = weather::HashOf("am_fog");
+        return true;
+    };
+    Check(c.Run("sky", R"LUA(
+        SetWeatherTypeNowPersist('EXTRASUNNY')
+        print('was', GetPrevWeatherTypeHashName() == GetHashKey('FOGGY'))
+        RegisterCommand('rain', function() SetWeatherTypeOverTime('RAIN', 2.0) end)
+        RegisterCommand('odd', function() SetWeatherTypeNow('CHEESE') SetWeatherTypeNow('CHEESE') end)
+    )LUA") && asked.size() == 1 && uint32_t(asked[0].at[0]) == weather::HashOf("sunny") && asked[0].at[3] == 0 && c.Said("was\ttrue") && c.link.heldWeather == 1,
+        "weather: a resource of FiveM asks for EXTRASUNNY and it is sunny, and the one of the server waits");
+    c.world.OfferCommand("/rain");
+    c.Step(2);
+    const bool slowly = asked.size() == 2 && uint32_t(asked[1].at[0]) == weather::HashOf("rain") && asked[1].at[3] == 1 && uint32_t(asked[1].at[4]) == 0x40000000u;
+    c.Step(130);
+    Check(slowly && asked.size() == 3 && uint32_t(asked[2].at[0]) == weather::HashOf("rain") && asked[2].at[3] == 0, "weather: one that comes little by little stays when it has come");
+    c.world.OfferCommand("/odd");
+    c.Step(2);
+    Check(asked.size() == 3 && std::count_if(c.link.log.begin(), c.link.log.end(), [](const std::string& l) { return l.find("no weather called CHEESE") != std::string::npos; }) == 1, "weather: a name that nobody knows is said once and changes nothing");
+    c.Stop("sky");
+    c.Step(3);
+    Check(c.link.heldWeather == 0, "weather: when the resource stops, the server says again what weather there is");
+}
+
 static void FiveM() {
     // Controls by their number: keyboard and pad, with the chat open, and turned off by another resource.
     {
@@ -3185,7 +3229,7 @@ int main(int count, char** given) {
     const std::set<std::string> only(given + (count > 0 ? 1 : 0), given + count);
     struct Part { const char* name; void (*check)(); bool engine; };
     const Part parts[] = {{"packages", Packages, true}, {"talk", Talk, true}, {"limits", Limits, true}, {"natives", Natives, true}, {"dialects", Dialects, true}, {"hud", Hud, true}, {"base", Base, true}, {"core", Core, true}, {"money", MoneyAndList, true}, {"demo", Demo, true},
-        {"bazaar", Bazaar, true}, {"applications", Applications, true}, {"lab", Lab, true}, {"gamephone", GamePhone, true}, {"chatpage", ChatPage, true}, {"chat", ChatOfTheServer, true}, {"pages", Pages, true}, {"keys", Keys, true}, {"javascript", JavaScript, true}, {"templates", Templates, true}, {"compat", Compat, true}, {"fivem", FiveM, true}, {"lists", Lists, true},
+        {"bazaar", Bazaar, true}, {"applications", Applications, true}, {"lab", Lab, true}, {"gamephone", GamePhone, true}, {"chatpage", ChatPage, true}, {"chat", ChatOfTheServer, true}, {"pages", Pages, true}, {"keys", Keys, true}, {"javascript", JavaScript, true}, {"templates", Templates, true}, {"compat", Compat, true}, {"fivem", FiveM, true}, {"weather", Weather, true}, {"lists", Lists, true},
         {"models", ModelNames, false}, {"making", Making, false}, {"painting", Painting, false}, {"discord", DiscordCheck, false}};
     for (const std::string& name : only) Check(std::any_of(std::begin(parts), std::end(parts), [&](const Part& p) { return name == p.name; }), "there is a part called " + name);
     wchar_t exe[MAX_PATH]{}, temp[MAX_PATH]{};
