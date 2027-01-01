@@ -6,6 +6,9 @@
 #include "GameAbi.h"
 #include "GameBackend.h"
 #include "GameRoom.h"
+#include "MapCalls.h"
+#include "MapMarks.h"
+#include "NameSight.h"
 #include "NametagOverlay.h"
 #include "NativeI18n.h"
 #include "RemotePeerDamage.h"
@@ -583,7 +586,7 @@ public:
         for (const auto& kv : peers_) {
             const RemotePeer& p = kv.second;
             const bool inVeh = (p.seat >= 0 && p.vehicle.IsValid() && scarlett::abi::DoesEntityExist(base, p.vehicle));
-            const float maxRange = inVeh ? 120.0f : 80.0f;
+            const float maxRange = static_cast<float>(sight::NameChoices::kMost);
             float wx = p.targetX;
             float wy = p.targetY;
             float wz = p.targetZ + 1.15f;
@@ -607,7 +610,7 @@ public:
                 (wx - localPos.x) * (wx - localPos.x) +
                 (wy - localPos.y) * (wy - localPos.y) +
                 (wz - localPos.z) * (wz - localPos.z));
-            if (distToLocal > maxRange) continue;
+            if (distToLocal > maxRange || !sight_.InRange(distToLocal, inVeh) || !sight_.Shows(p.id, GetTickCount64())) continue;
 
             const bool isDead = (p.stage == SpawnStage::DeadRespawnWait) || (p.syncedHealth <= 0);
             const bool isSpeaking = speakingIds.count(p.id) != 0;
@@ -624,6 +627,42 @@ public:
             tag.speaking = isSpeaking;
             out.push_back(std::move(tag));
         }
+    }
+
+    sight::NameChoices Names() const { std::lock_guard<std::mutex> lock(mu_); return sight_.Choices(); }
+    void ChooseNames(const sight::NameChoices& c) { std::lock_guard<std::mutex> lock(mu_); sight_.Choose(c); }
+
+    /// Who is behind a wall has no name over the head. In the thread of the game, once in each frame.
+    void LookForWalls(uintptr_t base, const scarlett::abi::NativeHandle& ped, const scarlett::abi::NativeHandle& vehicle, ULONGLONG nowMs) {
+        if (studioIsolated_) return;
+        std::lock_guard<std::mutex> lock(mu_);
+        scarlett::abi::Vec3 eye{};
+        sight_.Tick(nowMs, [&](const std::string& id) {
+            const auto it = peers_.find(id);
+            if (it == peers_.end()) return sight::Line::Unknown;
+            const RemotePeer& p = it->second;
+            const bool aboard = p.seat >= 0 && p.vehicle.IsValid() && p.hasRender;
+            scarlett::abi::Vec3 head{p.renderX, p.renderY, p.renderZ + 0.9f, 0.0f};
+            if (!aboard) {
+                if (!p.ped.IsValid() || !scarlett::abi::DoesEntityExist(base, p.ped)) return sight::Line::Unknown;
+                head = ResolveNametagAnchor(base, p, scarlett::abi::GetEntityCoords(base, p.ped, true));
+                head.z -= 0.36f;
+            }
+            if (eye.x == 0.0f && eye.y == 0.0f) eye = scarlett::abi::GetGameplayCamCoord(base);
+            if (!IsFinite3(head.x, head.y, head.z) || !IsFinite3(eye.x, eye.y, eye.z)) return sight::Line::Unknown;
+            scarlett::abi::Vec3 at{};
+            scarlett::abi::NativeHandle what{};
+            const int met = scarlett::abi::FirstInTheWay(base, eye, head, vehicle.IsValid() ? vehicle : ped, at, what);
+            if (met < 0) return sight::Line::Unknown;
+            if (met == 0) return sight::Line::Clear;
+            if (what.IsValid()) {
+                if (what == ped || what == vehicle) return sight::Line::Clear;
+                // Another player who crosses is not a wall.
+                for (const auto& other : peers_) if (what == other.second.ped || (aboard && what == p.vehicle)) return sight::Line::Clear;
+            }
+            const float dx = at.x - head.x, dy = at.y - head.y, dz = at.z - head.z;
+            return dx * dx + dy * dy + dz * dz < sight::kHeadRoom * sight::kHeadRoom ? sight::Line::Clear : sight::Line::Blocked;
+        });
     }
 
     /// The mark of each player on the map. The change is made in the next frame.
@@ -870,10 +909,10 @@ public:
                     float ldy = cur.y - localPos.y;
                     float ldz = cur.z - localPos.z;
                     float distToLocal = std::sqrt(ldx * ldx + ldy * ldy + ldz * ldz);
-                    if (distToLocal <= 80.0f) {
+                    if (sight_.InRange(distToLocal, false)) {
                         float sx = 0.0f;
                         float sy = 0.0f;
-                        if (scarlett::abi::GetScreenCoordFromWorldCoord(base, cur.x, cur.y, cur.z + 0.7f, sx, sy)) {
+                        if (scarlett::abi::GetScreenCoordFromWorldCoord(base, cur.x, cur.y, cur.z + 0.7f, sx, sy) && sight_.Shows(peer.id, nowMs)) {
                             outNametags.push_back(scarlett::ui::NametagItem{peer.displayName, sx, sy, distToLocal, 0.0f, true});
                         }
                     }
@@ -1939,14 +1978,14 @@ private:
         float ldy = peer.renderY - localPos.y;
         float ldz = peer.renderZ - localPos.z;
         float distToLocal = std::sqrt(ldx * ldx + ldy * ldy + ldz * ldz);
-        if (distToLocal <= 120.0f) {
+        if (sight_.InRange(distToLocal, true)) {
             float sx = 0.0f;
             float sy = 0.0f;
             float anchorZ = peer.renderZ + (peer.seat == 0 ? 1.6f : 1.5f);
             bool w2sOk = scarlett::abi::GetScreenCoordFromWorldCoord(
                 base, peer.renderX, peer.renderY, anchorZ, sx, sy);
             RecordW2sDiagnostics(peer, w2sOk, sx, sy, distToLocal, nowMs);
-            if (w2sOk) {
+            if (w2sOk && sight_.Shows(peer.id, nowMs)) {
                 float maxHp = static_cast<float>((std::max)(1, peer.cachedMaxHealth));
                 float hpPct = (std::max)(0.0f, (std::min)(1.0f, static_cast<float>(peer.syncedHealth) / maxHp));
                 outNametags.push_back(scarlett::ui::NametagItem{
@@ -2382,7 +2421,7 @@ private:
         float ldy = cur.y - localPos.y;
         float ldz = cur.z - localPos.z;
         float distToLocal = std::sqrt(ldx * ldx + ldy * ldy + ldz * ldz);
-        if (distToLocal <= 80.0f) {
+        if (sight_.InRange(distToLocal, false)) {
             bool usedBone = false;
             float boneDz = 0.0f;
             scarlett::abi::Vec3 anchor = ResolveNametagAnchor(base, peer, cur, &usedBone, &boneDz);
@@ -2391,7 +2430,7 @@ private:
             bool w2sOk = scarlett::abi::GetScreenCoordFromWorldCoord(
                 base, anchor.x, anchor.y, anchor.z, sx, sy);
             RecordW2sDiagnostics(peer, w2sOk, sx, sy, distToLocal, nowMs, usedBone ? 1 : 0, boneDz);
-            if (w2sOk) {
+            if (w2sOk && sight_.Shows(peer.id, nowMs)) {
                 float maxHp = static_cast<float>((std::max)(1, peer.cachedMaxHealth));
                 float hpPct = (std::max)(0.0f, (std::min)(1.0f, static_cast<float>(peer.syncedHealth) / maxHp));
                 outNametags.push_back(scarlett::ui::NametagItem{
@@ -4116,6 +4155,7 @@ private:
     std::vector<OrphanVehTask> orphanVehTasks_;
     std::vector<scarlett::abi::NativeHandle> pendingDeleteVehicles_;
     std::unordered_set<std::string> speakingIds_;
+    mutable sight::NameSight sight_;
     std::atomic<bool> blipsWanted_{true};
     bool blipsShown_ = true;
 
@@ -4123,11 +4163,18 @@ private:
         peer.blipHandle = 0;
         peer.blipIsCoord = false;
         if (!blipsShown_) return;
-        peer.blipHandle = scarlett::abi::BlipAddForEntity(base, scarlett::abi::kBlipStyleDebugPink, ped);
-        if (peer.blipHandle != 0) return;
-        peer.blipHandle = scarlett::abi::BlipAddForCoords(
-            base, scarlett::abi::kBlipStyleDebugPink, peer.targetX, peer.targetY, peer.targetZ);
-        peer.blipIsCoord = (peer.blipHandle != 0);
+        // The blue dot of somebody that is on the same side, with the name in the legend of the map. If this game does not take it, the mark of always.
+        for (const uint32_t style : {marks::kBase, scarlett::abi::kBlipStyleDebugPink}) {
+            peer.blipHandle = scarlett::abi::BlipAddForEntity(base, style, ped);
+            if (peer.blipHandle == 0) {
+                peer.blipHandle = scarlett::abi::BlipAddForCoords(base, style, peer.targetX, peer.targetY, peer.targetZ);
+                peer.blipIsCoord = (peer.blipHandle != 0);
+            }
+            if (peer.blipHandle == 0) continue;
+            if (style == marks::kBase) game::AddBlipModifier(base, peer.blipHandle, marks::kDot);
+            game::NameMark(base, peer.blipHandle, marks::Label(peer.displayName));
+            return;
+        }
     }
     uint32_t remoteRelGroup_ = 0;
     bool studioIsolated_ = false;

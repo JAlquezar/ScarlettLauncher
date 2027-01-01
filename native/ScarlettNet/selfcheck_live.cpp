@@ -56,7 +56,11 @@ static void Wire() {
     k.netId = 0xE0000002u; k.victim = "p2"; k.weapon = 50; k.amount = 25;
     VehicleAct v;
     v.netId = 0xE0000003u; v.seq = 8; v.flags = kCarLeft | kCarWreck; v.doors[0] = 255; v.doors[5] = 128; v.windows = 0x0801; v.dirt = 12; v.tank = 200;
-    const std::pair<const char*, std::string> made[] = {{"hello", Hex(Encode(h))}, {"player", Hex(Encode(a))}, {"event", Hex(Encode(e))}, {"npc", Hex(Encode(n))}, {"hit", Hex(Encode(k))}, {"car", Hex(Encode(v))}, {"shape", Hex(Encode(Split(0xE0000003u, 9, bent).at(0)))}, {"object", Hex(Encode(o))}, {"door", Hex(Encode(d))}};
+    VehicleAct x;
+    x.netId = 0xE0000003u; x.seq = 9; x.flags = kCarCabin | kCarSearchlight | 3u << 12 | 5u << 16;
+    VehicleAct w;
+    w.netId = 0xE0000003u; w.seq = 10; w.flags = 2u << 20 | kCarGearUp; w.fuel = 127; std::memcpy(w.plate, "EN4  76T", 8);
+    const std::pair<const char*, std::string> made[] = {{"hello", Hex(Encode(h))}, {"player", Hex(Encode(a))}, {"event", Hex(Encode(e))}, {"npc", Hex(Encode(n))}, {"hit", Hex(Encode(k))}, {"car", Hex(Encode(v))}, {"shape", Hex(Encode(Split(0xE0000003u, 9, bent).at(0)))}, {"object", Hex(Encode(o))}, {"door", Hex(Encode(d))}, {"extras", Hex(Encode(x))}, {"papers", Hex(Encode(w))}};
     static const char* const kShared[] = {
 #include "live_vectors.inc"
     };
@@ -68,6 +72,12 @@ static void Wire() {
     PlayerAct back;
     WorldEvent eb;
     VehicleAct vb;
+    Bytes papers = Encode(w);
+    bool told = Decode(papers, vb) && vb.fuel == 127 && std::memcmp(vb.plate, "EN4  76T", 8) == 0;
+    papers.back() = '<';
+    told = told && Decode(papers, vb) && vb.fuel == 127 && vb.plate[0] == 0;
+    papers.resize(papers.size() - 9);
+    Check(told && Decode(papers, vb) && vb.fuel == 255 && vb.plate[0] == 0 && vb.tank == 255, "wire: the papers of a vehicle, also of a game that does not know them");
     Check(Decode(Encode(a), back) && back.targetPlayer == "p2" && back.strikes == 255 && back.move == Move::Climb && std::fabs(back.y + 2.25) < 0.001 && back.scenario == 5, "wire: a player comes back equal");
     Check(Decode(Encode(e), eb) && eb.model == e.model && std::fabs(eb.vy + 1.5) < 0.01, "wire: an event comes back equal");
     Check(Decode(Encode(v), vb) && vb.doors[5] == 128 && vb.windows == 0x0801 && vb.tank == 200, "wire: a vehicle comes back equal");
@@ -805,6 +815,78 @@ static void VehicleState() {
     handsOff = {};
     run(1);
     Check(c.door[1] == 0, "and then it closes");
+    o.rolled = 5; o.marks.insert(game::kMarkCabin); o.says["IsVehicleSearchlightOn"] = 1;
+    o.siren = c.siren = true;  // the one of the copy comes with its pose
+    o.pattern = 3; c.pattern = 1;
+    run(1);
+    Check(c.rolled == 1, "windows that go down, except the one that is broken");  // the third one
+    Check(c.marks.count(game::kMarkCabin) == 1 && c.says["IsVehicleSearchlightOn"] == 1 && c.pattern == 3, "the light inside, the searchlight and the way that the siren turns");
+    o.rolled = 0; o.marks.erase(game::kMarkCabin); o.says["IsVehicleSearchlightOn"] = 0; o.pattern = 2;
+    run(1);
+    Check(c.rolled == 0 && c.marks.count(game::kMarkCabin) == 0 && c.says["IsVehicleSearchlightOn"] == 0 && c.pattern == 2, "and all of them back");
+    a.Extras(false); b.Extras(false);
+    o.rolled = 15; o.marks.insert(game::kMarkCabin);
+    run(1);
+    Check(c.rolled == 0 && c.marks.count(game::kMarkCabin) == 0, "not with that part switched off");
+    a.Extras(true); b.Extras(true);
+    o.rolled = 0; o.marks.erase(game::kMarkCabin); o.siren = c.siren = false;
+    o.gear = 1;
+    run(1);
+    const int gears = other.Count("ControlLandingGear", copy);
+    Check(c.gear == 3 && gears == 1, "the wheels of an aircraft go in, and it is told once");
+    o.gear = 0;
+    run(1);
+    Check(c.gear == 0 && other.Count("ControlLandingGear", copy) == 2, "and out");
+    c.gear = 4; o.gear = 3;
+    run(8);
+    Check(c.gear == 4 && other.Count("ControlLandingGear", copy) == 2, "broken ones are left alone");
+    a.Craft(false); b.Craft(false);
+    c.gear = 0;
+    run(4);
+    Check(c.gear == 0, "nor with that part switched off");
+    a.Craft(true); b.Craft(true);
+    o.gear = 0;
+    run(1);
+    // Its papers.
+    o.plate = {'E', 'N', '4', ' ', ' ', '7', '6', 'T'}; o.fuel = 0.5f; o.lock = 2;
+    c.seats[-1] = other.player;
+    run(3);
+    Check(std::fabs(c.fuel - 0.5f) < 0.01f && c.plate == o.plate && c.plates == 1, "fuel and plate, that is written once");
+    Check(c.lock == 0, "its doors are not shut under somebody");
+    c.seats.clear();
+    run(1);
+    Check(c.lock == 2, "and they are when nobody is inside");
+    c.fuel = 0.3f;
+    o.lock = 1;
+    run(6);
+    Check(std::fabs(c.fuel - 0.5f) < 0.01f && c.lock == 1 && c.plates == 1, "the engine of the copy burns nothing, and the doors open again");
+    a.Fuel(false); b.Fuel(false); a.Papers(false); b.Papers(false);
+    o.fuel = 0.1f; o.plate[0] = 'X'; o.lock = 2;
+    run(3);
+    Check(std::fabs(c.fuel - 0.5f) < 0.01f && c.plate[0] == 'E' && c.lock == 1, "papers: not with those parts switched off");
+    a.Fuel(true); b.Fuel(true); a.Papers(true); b.Papers(true);
+    o.lock = 1;
+    {
+        // The police of the game looks for whoever gets into a car that is not theirs.
+        CarStates mine_;
+        std::vector<VehicleAct> none;
+        CarView given{0xE0000009u, H(car), true, true, false, true};
+        o.stolen = o.keys = true;
+        mine_.Sample(ob, now, {given}, false, none);
+        Check(!o.stolen && o.owned && !o.keys, "papers: one that the server gave is of whoever drives it, and starts");
+        o.stolen = true;
+        mine_.Sample(ob, now + 1000, {given}, false, none);
+        Check(!o.stolen, "papers: also when the game thinks it again later");
+        o.stolen = true; o.owned = false;
+        given.given = false;
+        CarStates street;
+        street.Sample(ob, now, {given}, false, none);
+        Check(o.stolen && !o.owned, "papers: one of the street is still stolen");
+        o.stolen = false;
+    }
+    const auto plate = [](const char* text) { const game::Plate p = game::PlateFrom(text); return game::Written(p) ? std::string(p.data(), 8) : std::string(); };
+    Check(plate("en4 76t") == "EN4  76T" && plate("LS 42") == "LS    42" && plate("A") == "       A" && plate("ABCD1234") == "ABCD1234" && plate(" X9 ") == "      X9" && plate("AB CD EF") == "AB CD EF" &&
+          plate("") == "" && plate("   ") == "" && plate("ABC-123") == "" && plate("ABCDEFGHI") == "", "papers: where the letters of a plate go");
     o.says["IsEntityOnFire"] = 1;
     run(1);
     Check(c.says["IsEntityOnFire"] == 1, "fire");
@@ -831,6 +913,44 @@ static void VehicleState() {
     const size_t blasts = other.blasts.size();
     again.Play(cb, now, {CarView{theirs.netId, H(late), false}}, {}, [](const abi::Vec3&, NativeHandle) { return false; }, lit);
     Check(other.Get(late)->dead && other.blasts.size() == blasts, "whoever arrives later finds the wreck, without an explosion");
+}
+
+/// A car that waited alone in the street: whoever makes it again in its game also takes care of it.
+static void LeftAlone() {
+    abi::World w(5);
+    const uintptr_t base = reinterpret_cast<uintptr_t>(&w);
+    const uint64_t id = w.Add(true, abi::kFakeCars[0], 0, 0, 0);
+    abi::Ent& c = *w.Get(id);
+    c.fuel = 1;
+    CarStates s;
+    CarView v{0xE0000001u, H(id), true};
+    std::vector<uint32_t> lit;
+    uint64_t now = 100000;
+    std::vector<VehicleAct> told;
+    const auto run = [&](double seconds) {
+        for (double t = 0; t < seconds; t += 0.016) {
+            now += 16;
+            s.Sample(base, now, {v}, false, told);
+            s.Play(base, now, {v}, {}, [](const abi::Vec3&, NativeHandle) { return false; }, lit);
+        }
+    };
+    run(1);
+    Check(told.size() == 1 && told[0].fuel == 254, "left alone: a new one is as the game makes it");
+    VehicleAct was;
+    was.netId = v.netId; was.seq = 0; was.flags = kCarRoofDown; was.windows = 2; was.dirt = 128; was.fuel = 127; was.doors[1] = 255;
+    std::memcpy(was.plate, "EN4  76T", 8);
+    told.clear();
+    s.Tell(was, now);
+    run(1);
+    Check(c.windows == 2 && std::fabs(c.fuel - 0.5f) < 0.01f && c.door[1] == 1 && std::string(c.plate.data(), 8) == "EN4  76T" && c.says["GetRoofState"] == 2, "left alone: and then it is as the server says that it was");
+    Check(told.size() == 1 && told[0].fuel == 127 && told[0].windows == 2 && std::memcmp(told[0].plate, was.plate, 8) == 0, "left alone: what it says of it from then on is the same");
+    c.fuel = 0.4f; c.door[1] = 0;
+    run(7);
+    Check(std::fabs(c.fuel - 0.4f) < 0.01f && c.door[1] == 0, "left alone: it is not given again");
+    v.driven = true;
+    s.Tell(was, now);
+    run(2);
+    Check(std::fabs(c.fuel - 0.4f) < 0.01f, "left alone: who is at the wheel knows better");
 }
 
 /// Water, blood, fire, torch, a building and the back of a truck.
@@ -1143,6 +1263,7 @@ int main() {
     Objects();
     Characters();
     VehicleState();
+    LeftAlone();
     Marked();
     Switches();
     Riding();

@@ -8,9 +8,11 @@
 #include <windows.h>
 
 #include "EntitySync.h"
+#include "FrameShare.h"
 
 #include <cstdio>
 #include <memory>
+#include <tuple>
 
 using namespace scarlett;
 using namespace scarlett::ent;
@@ -73,6 +75,18 @@ struct Game {
         }
     }
     uint32_t flags = 0;  // of what Drive() moves
+    Pose pose;           // of what Tell() says
+    int Orders(const char* name) const { return static_cast<int>(std::count_if(world.orders.begin(), world.orders.end(), [&](const auto& o) { return std::string(o.name) == name; })); }
+    /// Its owner has it where pose says.
+    void Tell(double seconds) {
+        for (double t = 0; t < seconds; t += 0.05) {
+            Snapshot s;
+            s.netId = kId; s.epoch = 1; s.sequence = ++sequence; s.pose = pose; s.health = 1000; s.stateFlags = flags;
+            s.sentMs = static_cast<uint16_t>(now);
+            sync.OnMessage(static_cast<uint8_t>(Msg::Snapshot), Encode(s));
+            Step(0.05);
+        }
+    }
     void Tell(Msg tag, detail::Writer& w) { sync.OnMessage(static_cast<uint8_t>(tag), w.b); }
     void Rules(uint8_t mode = 1, uint8_t generation = 1) {
         detail::Writer w;
@@ -115,9 +129,9 @@ struct Game {
         w.U32(id); w.U8(1); w.U8(0); w.U8(0); w.U8(0);
         Tell(Msg::Despawn, w);
     }
-    void Car(uint32_t id, double x, double y, Kind kind = Kind::Vehicle, uint32_t driver = 0, Origin origin = Origin::Player, const Bytes& look = {}) {
+    void Car(uint32_t id, double x, double y, Kind kind = Kind::Vehicle, uint32_t driver = 0, Origin origin = Origin::Player, const Bytes& look = {}, const VehicleDamage* damage = nullptr) {
         detail::Writer w;
-        w.U32(id); w.I32(0); w.U8(1); w.U8(static_cast<uint8_t>(kind)); w.U8(static_cast<uint8_t>(origin)); w.U8(0);
+        w.U32(id); w.I32(0); w.U8(1); w.U8(static_cast<uint8_t>(kind)); w.U8(static_cast<uint8_t>(origin)); w.U8(damage != nullptr ? 1 : 0);
         w.U64(kind == Kind::Vehicle ? kCar : abi::kFakePeds[0]);
         w.Peer("other");
         w.U32(1);
@@ -129,6 +143,7 @@ struct Game {
         w.U8(driver != 0 ? 1 : 0);
         if (driver != 0) { w.U8(0); w.U8(1); w.U32(driver); }
         w.Meta(look);
+        if (damage != nullptr) w.DamageBlock(*damage);
         Tell(Msg::Create, w);
     }
     int Cars() {
@@ -502,6 +517,255 @@ static void TestCrash() {
     Check(drive(*off, 0, 0).first == 0, "nor with that part switched off");
 }
 
+/// The car of this player and the copy of the one of somebody else, in this game.
+static void TestBumpWithAPlayer() {
+    const auto crash = [](uint32_t parts, bool felt) {
+        Game g;
+        g.Rules();
+        g.sync.SetLiveParts(parts);
+        g.Car(kId, 30, 0);
+        g.Step(1);
+        const uint64_t own = g.world.Add(true, kCar, 0, 0, 0);
+        g.world.Sit(g.world.player, own, -1);
+        abi::Ent* mine = g.world.Get(own);
+        const NativeHandle copy = g.Copy(kId);
+        double x = 30;
+        bool touched = false;
+        int pulled = 0;
+        float least = 1e9f;
+        for (int i = 0; i < 90; ++i) {
+            if (!touched) mine->vx = 15;
+            g.Drive(kId, x, 0.05, 1);  // somebody is in it: it hardly moves
+            abi::Ent* other = g.world.Get(copy.lo);
+            if (other == nullptr) return std::tuple<int, float, double>(-1, 0.f, 0.0);
+            const bool meets = std::hypot(other->x - mine->x, other->y - mine->y) < 4.3f;
+            if (meets && !touched) {
+                touched = true;
+                if (felt) mine->vx = 6;
+                other->vx = 9;  // what the crash gave it in this game
+                for (int k = 0; k < 5; ++k) { g.Step(0.016); pulled += std::fabs(g.world.Get(copy.lo)->vx - 9) > 1.5f ? 1 : 0; }
+            }
+            if (touched) least = (std::min)(least, mine->vx);
+        }
+        return std::tuple<int, float, double>(touched ? pulled : -1, least, x);
+    };
+    const auto on = crash(~0u & ~64u, true), off = crash(~0u & ~64u & ~4096u, true);
+    Check(std::get<0>(on) == 0 && std::get<0>(off) > 0, "crash with a player: nobody pulls the other car while the game works it out");
+}
+
+/// The wheel and the pedals of its driver reach the copy, and it is left alone when nobody drives it here.
+static void TestPedals() {
+    using game::Pedals;
+    for (const float v : {-1.0f, -0.4f, 0.0f, 0.6f, 1.0f}) {
+        const uint32_t bits = game::PackPedals(Pedals{0, v, std::fabs(v), false});
+        const Pedals p = game::UnpackPedals(bits | 127u | kFlagDead, 0.25f, true, false, false);
+        Check(std::fabs(p.throttle - v) < 0.04f && std::fabs(p.brake - std::fabs(v)) < 0.04f && p.steer == 0.25f && p.handbrake && (bits & (127u | kFlagDead | kFlagCop | kFlagFleeing)) == 0,
+            "pedals: they come back almost equal and use bits of nobody");
+    }
+    const Pedals before = game::UnpackPedals(scarlett::peers::kVehFlagThrottle, 0, false, true, false);
+    Check(before.throttle == 1 && before.brake == 0, "pedals: of a game that only says yes or no");
+
+    const auto drive = [](uint32_t parts, Origin origin, bool deaf, uint8_t ride) {
+        auto g = std::make_unique<Game>();
+        g->Rules(2);
+        g->sync.SetLiveParts(parts);
+        g->Car(kId, 20, 0, Kind::Vehicle, 0, origin);
+        g->Step(1);
+        abi::Ent* c = g->world.Get(g->Copy(kId).lo);
+        if (c == nullptr) return g;
+        c->noPedals = deaf;
+        c->ride = ride;
+        for (auto& kv : g->world.ents) kv.second.ride = ride;
+        g->flags = scarlett::peers::kVehFlagEngineOn | game::PackPedals(Pedals{0, 0.8f, 0, false});
+        double x = 20;
+        g->Drive(kId, x, 2);
+        return g;
+    };
+    const auto gas = [](Game& g) { const abi::Ent* c = g.world.Get(g.Copy(kId).lo); return c != nullptr ? c->gas : -9.0f; };
+    auto on = drive(~0u, Origin::Player, false, 0);
+    Check(std::fabs(gas(*on) - 0.8f) < 0.04f, "pedals: a copy has the ones of its driver");
+    double x = 40;
+    on->flags = 0;
+    on->Drive(kId, x, 0.5, 0);
+    Check(gas(*on) == 0, "pedals: and none when the engine stops");
+    on->flags = scarlett::peers::kVehFlagEngineOn | game::PackPedals(Pedals{0, 1, 0, false});
+    on->Drive(kId, x, 0.5);
+    on->Give(kId, 2, "me");
+    on->Step(0.5);
+    Check(gas(*on) == 0, "pedals: whoever receives the car receives it without anybody pressing them");
+    auto off = drive(~0u & ~8192u, Origin::Player, false, 0);
+    auto traffic = drive(~0u, Origin::Ambient, false, 0);
+    auto boat = drive(~0u, Origin::Player, false, 9);
+    Check(gas(*off) == 0 && gas(*traffic) == 0 && gas(*boat) == 0, "pedals: not in the traffic, nor in a boat, nor with that part off");
+    auto deaf = drive(~0u, Origin::Player, true, 0);
+    Check(gas(*deaf) == 0 && deaf->Copy(kId).IsValid(), "pedals: a car that does not listen goes the older way");
+}
+
+static void TestTurns() {
+    using turns::Angles;
+    using turns::Frame;
+    const auto apart = [](const Angles& a, const Angles& b) { return turns::Between(turns::FrameOf(a), turns::FrameOf(b)).Size(); };
+    double worst = 0, off = 0;
+    for (double pitch = -1.5; pitch <= 1.5; pitch += 0.3) for (double roll = -3.1; roll < 3.1; roll += 0.7) for (double yaw = -3.1; yaw < 3.1; yaw += 0.7) {
+        const Angles a{pitch, roll, yaw}, b{-pitch * 0.5, roll + 1.9, yaw - 2.2};
+        worst = (std::max)(worst, apart(a, turns::AnglesOf(turns::FrameOf(a))));
+        const Frame f = turns::FrameOf(a);
+        off = (std::max)(off, apart(b, turns::AnglesOf(turns::Turned(f, turns::Between(f, turns::FrameOf(b))))));
+    }
+    Check(worst < 1e-6 && off < 1e-6, "turns: each one comes back from its frame, and the way between two arrives");
+    const turns::Spin half = turns::Between(turns::FrameOf({}), turns::FrameOf({0, 3.14159265358979, 0}));
+    Check(std::fabs(std::fabs(half.y) - 3.14159) < 0.001 && std::fabs(half.x) + std::fabs(half.z) < 0.001, "turns: half a turn too");
+    const turns::Spin left = turns::Between(turns::FrameOf({}), turns::FrameOf({0, 0, 0.3})), nose = turns::Between(turns::FrameOf({}), turns::FrameOf({0.2, 0, 0}));
+    Check(std::fabs(left.z - 0.3) < 1e-9 && std::fabs(nose.x - 0.2) < 1e-9, "turns: to the left around the height, and the nose up around the wings");
+
+    // At the top of a loop: 80 degrees up, and a moment later 80 degrees up on the other side.
+    ent::PosePlayback play;
+    ent::Pose p;
+    p.pitch = 80;
+    play.Add(p, 1000, 1000);
+    p.roll = 180; p.yaw = 3.14159265358979;
+    play.Add(p, 1100, 1100);
+    double highest = 0, step = 0;
+    Angles last{80 * 3.14159265358979 / 180, 0, 0};
+    for (uint64_t now = 1100; now <= 1400; now += 5) {
+        ent::Pose at;
+        if (!play.At(now, at)) continue;
+        const Angles a{at.pitch * 3.14159265358979 / 180, at.roll * 3.14159265358979 / 180, at.yaw};
+        step = (std::max)(step, apart(last, a));
+        highest = (std::max)(highest, at.pitch);
+        last = a;
+    }
+    Check(highest > 89 && step < 0.05, "a loop goes over the top, and not around it");
+}
+
+/// Aircraft and boats: no ground holds them.
+static void TestCraft() {
+    const auto make = [](uint32_t parts, uint8_t ride, double z, Origin origin = Origin::Player) {
+        auto g = std::make_unique<Game>();
+        g->Rules(2);
+        g->sync.SetLiveParts(parts);
+        g->world.rideOfNew = ride;
+        g->Car(kId, 20, 0, Kind::Vehicle, 0, origin);
+        g->pose.x = 20; g->pose.z = z;
+        g->flags = scarlett::peers::kVehFlagEngineOn;
+        return g;
+    };
+    const uint32_t old = ~0u & ~65536u;
+
+    const auto hover = [&](uint32_t parts) {
+        auto g = make(parts, 5, 30);
+        double low = 0;
+        for (int i = 0; i < 100; ++i) {
+            g->Tell(0.05);
+            const abi::Ent* c = g->world.Get(g->Copy(kId).lo);
+            if (i > 20 && c != nullptr) low = (std::max)(low, std::fabs(c->z - 30.0));
+        }
+        std::printf("     a helicopter that hovers: its copy is at most %.2f m from its height, %d times its blades\n", low, g->Orders("SetHeliBladesFullSpeed"));
+        return std::make_pair(low, g->Orders("SetHeliBladesFullSpeed"));
+    };
+    const auto now = hover(~0u), before = hover(old);
+    Check(now.first < 0.12 && before.first > 0.3, "whoever hovers is held, and not left to rest as a parked car");
+    Check(now.second >= 4 && now.second <= 7 && before.second == 0, "and its blades turn from the start, once a second");
+
+    auto landed = make(~0u, 5, 0);
+    landed->Tell(3);
+    Check(landed->Orders("SetHeliBladesFullSpeed") == 0, "on the ground its engine does it by itself");
+
+    const auto police = [&](uint32_t parts) { auto g = make(parts, 5, 30, Origin::Ambient); g->Tell(2); const abi::Ent* c = g->world.Get(g->Copy(kId).lo); return c != nullptr && c->engineOn; };
+    Check(police(~0u) && !police(old), "a helicopter of the game keeps its engine on, unlike the cars of the traffic");
+
+    const auto sail = [&](uint32_t parts) {
+        auto g = make(parts, 9, 1.2);
+        g->Tell(1);
+        const NativeHandle first = g->Copy(kId);
+        abi::Ent* c = g->world.Get(first.lo);
+        if (c == nullptr) return std::make_tuple(99.0, 99.0, 0);
+        c->water = 0.6f;
+        c->anchored = true;
+        double apart = 0;
+        g->pose.vx = 8;
+        for (int i = 0; i < 120; ++i) {
+            g->pose.x += 8 * 0.05;
+            g->Tell(0.05);
+            c = g->world.Get(g->Copy(kId).lo);
+            if (c == nullptr) continue;
+            if (c->water < -1e5f) { c->water = 0.6f; c->anchored = true; }  // another one is at anchor too
+            if (i > 60) apart = (std::max)(apart, static_cast<double>(std::fabs(c->z - 0.6f)));
+        }
+        return std::make_tuple(c != nullptr ? std::fabs(c->x - g->pose.x) : 99.0, apart, g->world.created);
+    };
+    const auto [behind, high, made] = sail(~0u);
+    const auto [oldBehind, oldHigh, oldMade] = sail(old);
+    std::printf("     a boat at anchor: %.1f m behind, %.2f m from its water, %d made. As before: %.1f m, %.2f m, %d\n", behind, high, made, oldBehind, oldHigh, oldMade);
+    Check(behind < 2.5 && made == 1 && (oldBehind > 2.5 || oldMade > 1), "a boat at anchor is let go when its owner leaves, and nobody makes another one");
+    Check(high < 0.35 && oldHigh > high, "and it goes over the water of this game");
+
+    auto quay = make(~0u, 9, 0.9);
+    quay->Tell(1);
+    abi::Ent* c = quay->world.Get(quay->Copy(kId).lo);
+    Check(c != nullptr, "a boat at the quay");
+    if (c == nullptr) return;
+    c->water = 0.6f; c->anchored = true;
+    quay->pose.vz = 0.25;  // the waves of its owner
+    quay->Tell(2);
+    Check(c->anchored, "a boat that stays is left at anchor");
+    quay->pose.yaw = 1.2;
+    quay->Tell(1);
+    Check(std::fabs(c->yaw - 1.2f) < 0.05f && c->anchored, "one that turned on the spot is put as its owner has it: at anchor it does not listen to how fast it turns");
+}
+
+/// The traffic of others stops for whoever is in front of it, a copy does not appear on top of anybody, and it comes down from another floor.
+static void TestCopyMindsWhatIsThere() {
+    const auto run = [](uint32_t parts) {
+        Game g;
+        g.Rules(2);
+        g.sync.SetLiveParts(parts);
+        g.Car(kId, 20, 0, Kind::Vehicle, 0, Origin::Ambient);
+        g.Step(1);
+        g.world.Get(g.world.player)->x = 45;
+        double x = 20, nearest = 1e9;
+        const NativeHandle copy = g.Copy(kId);
+        for (int i = 0; i < 50; ++i) {
+            g.Drive(kId, x, 0.05, 10);
+            const abi::Ent* c = g.world.Get(copy.lo);
+            if (c != nullptr && c->x < 45) nearest = (std::min)(nearest, 45.0 - c->x);
+            if (c != nullptr && c->x >= 45) nearest = 0;
+        }
+        return nearest;
+    };
+    Check(run(~0u) > 2.5 && run(~0u & ~4096u) < 1.5, "traffic of another player stops in front of this one, unless that part is off");
+
+    const auto jump = [](uint32_t parts) {
+        Game g;
+        g.Rules();
+        g.sync.SetLiveParts(parts);
+        g.Car(kId, 20, 0);
+        g.Step(1);
+        g.world.Get(g.world.player)->x = 60;
+        double x = 60, worst = 1e9;
+        const NativeHandle copy = g.Copy(kId);
+        for (int i = 0; i < 30; ++i) { g.Drive(kId, x, 0.05, 0); const abi::Ent* c = g.world.Get(copy.lo); if (c != nullptr) worst = (std::min)(worst, static_cast<double>(std::fabs(c->x - 60))); }
+        g.world.Get(g.world.player)->x = 90;
+        for (int i = 0; i < 20; ++i) g.Drive(kId, x, 0.05, 0);
+        const abi::Ent* c = g.world.Get(copy.lo);
+        return std::pair<double, double>(worst, c != nullptr ? std::fabs(c->x - 60) : 99);
+    };
+    const auto safe = jump(~0u), old = jump(~0u & ~4096u);
+    Check(safe.first > 3.0 && safe.second < 1.0 && old.first < 1.0, "a copy does not jump on top of this player: it waits until there is room");
+
+    Game g;
+    g.Rules();
+    g.sync.SetLiveParts(~0u);
+    g.Car(kId, 20, 0);
+    g.Step(1);
+    const NativeHandle copy = g.Copy(kId);
+    abi::Ent* c = g.world.Get(copy.lo);
+    double x = 20, height = 0;
+    if (c != nullptr) c->z = c->deck = 2.6f;  // less than what makes a copy jump at once
+    for (int i = 0; i < 60 && c != nullptr; ++i) { g.Drive(kId, x, 0.05, 0); if (c->z < 1 && height == 0) height = i; }
+    Check(height > 15 && height < 50 && g.Copy(kId) == copy && g.world.created == 1, "a copy that stays on another floor is put on its own after a moment");
+}
+
 /// A driver of the game that changes hands does not go on driving, so the traffic is only taken when there is a crash.
 static void TestTrafficIsNotTakenForNothing() {
     auto g = std::make_unique<Game>();
@@ -870,6 +1134,21 @@ static void TestRoom() {
     tables.Tell(0, {10, 200});
 }
 
+/// A damaged car that nobody moves is of whoever makes it first, before there is time to look at it again.
+static void TestTakesItDamaged() {
+    auto g = std::make_unique<Game>();
+    g->Rules();
+    g->Step(0.1);
+    VehicleDamage d;
+    d.engine = 400; d.body = 600; d.tyres = 2;
+    g->Car(kId, 20, 0, Kind::Vehicle, 0, Origin::Player, {}, &d);
+    for (int i = 0; i < 300 && !g->Copy(kId).IsValid(); ++i) g->Step(0.016);
+    g->Give(kId, 2, "me");
+    g->Step(1);
+    const abi::Ent* car = g->world.Get(g->Copy(kId).lo);
+    Check(car != nullptr && std::fabs(car->engine - 0.4f) < 0.03f && std::fabs(car->body - 0.6f) < 0.03f && car->tyres == 2, "a damaged car that waited alone is damaged for whoever takes it");
+}
+
 /// A car that is painted once it is already there, also when nobody drives it and when it has to be made again.
 static void TestPaintedLater() {
     using Items = std::vector<uint32_t>;
@@ -1173,6 +1452,64 @@ static void TestLogOfTheWorld() {
     trace::ServerClock::Global().Forget();
 }
 
+/// Somebody arrives where there are many cars. They are made all the same, and no frame is the one that pays for several.
+static abi::World* g_busy = nullptr;
+static void TestManyAtOnce() {
+    share::FrameShare& share = share::TheShare();
+    double worst[2]{}, last[2]{};
+    detail::Writer look;
+    for (const uint32_t v : {0u, 1u, 2u, 3u}) look.U32(v);
+    for (const bool on : {false, true}) {
+        auto g = std::make_unique<Game>();
+        g_busy = &g->world;
+        share.On(on);
+        share.SetClock([] { return g_busy->workMs; });
+        g->world.models[kCar] = 0;
+        g->Rules(2);
+        for (uint32_t i = 0; i < 40; ++i) g->Car(kId + i, 20.0 + 6 * (i % 8), 6.0 * (i / 8), Kind::Vehicle, 0, Origin::Player, look.b);
+        int there = 0;
+        for (int frame = 0; frame < 900; ++frame) {
+            abi::ClockAhead() += 16;
+            g->now = EntitySync::Clock();
+            g->world.Step(0.016);
+            const double before = g->world.workMs;
+            share.Frame(g->now);
+            share.In();
+            std::vector<std::string> logs;
+            g->sync.Create(g->Base(), 1);
+            g->sync.Fast(g->Frame());
+            if (frame % 2 == 0) g->sync.Slow(g->Frame(), false, {}, logs);
+            // In the same moment all of them get another colour.
+            if (frame == 600) { for (uint32_t i = 0; i < 40; ++i) g->sync.LookOf(kId + i, {7, 8}, 0); }
+            share.Out();
+            worst[on] = (std::max)(worst[on], g->world.workMs - before);
+            int now = 0;
+            for (uint32_t i = 0; i < 40; ++i) now += g->Copy(kId + i).IsValid() ? 1 : 0;
+            if (now > there) { there = now; last[on] = frame * 0.016; }
+        }
+        int right = 0;
+        for (uint32_t i = 0; i < 40; ++i) if (const abi::Ent* e = g->world.Get(g->Copy(kId + i).lo)) right += e->look == std::vector<uint32_t>{7, 8} ? 1 : 0;
+        Check(there == 40 && right == 40, on ? "share: all of them are there, with their last paint" : "share: off, all of them are there too");
+    }
+    share.On(true);
+    share.SetClock([] { return 0.0; });
+    std::printf("     the longest frame: %.1f ms without it and %.1f ms with it; the last car at %.1f s and %.1f s\n", worst[0], worst[1], last[0], last[1]);
+    Check(worst[1] < share::FrameShare::kOursMs + 3.5 && worst[1] < worst[0] / 2, "share: no frame pays for more than one of them");
+    Check(last[1] < last[0] + 1.5, "share: and they do not take much longer to be there");
+}
+
+static void TestProgramsWithoutTasks() {
+    share::WithoutTasks memo;
+    Check(!memo.Known(0x1000, 5, 1000), "tasks: a program that was never looked at is looked at");
+    memo.Remember(0x1000, 5, 1000);
+    for (uintptr_t i = 1; i < 10; ++i) memo.Remember(0x1000 + i, 5, 1000 + i);
+    Check(memo.Known(0x1000, 5, 20000) && memo.Known(0x1009, 5, 20000), "tasks: the ones without them are not read again and again");
+    Check(!memo.Known(0x1000, 6, 20000), "tasks: one that has loaded more types is");
+    Check(!memo.Known(0x1000, 5, 1000 + share::WithoutTasks::kForgetMs), "tasks: and all of them from time to time");
+    for (uintptr_t i = 0; i < 40; ++i) memo.Remember(0x2000 + i, 5, 30000 + i);
+    Check(memo.Known(0x2000 + 39, 5, 31000) && !memo.Known(0x2000, 5, 31000), "tasks: with more than fit, the oldest is forgotten");
+}
+
 int main() {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     TestLateCar();
@@ -1191,11 +1528,17 @@ int main() {
     TestWheelOfAnother();
     TestTakenByForce();
     TestCrash();
+    TestBumpWithAPlayer();
+    TestPedals();
+    TestTurns();
+    TestCraft();
+    TestCopyMindsWhatIsThere();
     TestTrafficIsNotTakenForNothing();
     TestOldDamageIsNotAHit();
     TestHitWhileTheOwnerTellsDamage();
     TestOneHitOneClaim();
     TestGlass();
+    TestTakesItDamaged();
     TestInheritedTrafficGoesOn();
     TestGettingIntoRefusedTraffic();
     TestTheServerDecidesHowMany();
@@ -1207,6 +1550,8 @@ int main() {
     TestTrainsAndAnimals();
     TestRoom();
     TestPaintedLater();
+    TestManyAtOnce();
+    TestProgramsWithoutTasks();
     TestHealthOfCars();
     TestPaceOfPoses();
     TestSameClothes();

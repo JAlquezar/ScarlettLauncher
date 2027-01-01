@@ -4,6 +4,7 @@
 #pragma once
 
 #include "DiscordLink.h"
+#include "MapMarks.h"
 #include "PhoneTypes.h"
 #include "ScriptControls.gen.h"
 #include "ScriptDraw.h"
@@ -105,6 +106,14 @@ struct GameLink {
     virtual void ChatWrite(const std::string&) {}
     /// A resource says what weather there is: the one of the server is not put on until it stops.
     virtual void HoldWeather(bool) {}
+    /// The name of a mark of the map, already as the game takes it.
+    virtual void NameMark(int64_t, const std::string&) {}
+    /// ScriptWorldCars.h. The plate is as the resource wrote it, and the fuel goes from 0 to 1: below zero there is no tank.
+    virtual std::string PlateOf(abi::NativeHandle) { return {}; }
+    virtual void GivePlate(abi::NativeHandle, const std::string&) {}
+    virtual void LockCar(abi::NativeHandle, bool /*shut*/) {}
+    virtual double FuelOf(abi::NativeHandle) { return -1; }
+    virtual void GiveFuel(abi::NativeHandle, double) {}
     /// Down to where the notices of the resources come on the right side, in parts of the height.
     virtual void NoticesTo(float) {}
     virtual void VoiceTones(const std::map<std::string, VoiceTone>&) {}
@@ -352,7 +361,10 @@ private:
     struct Pressed { bool now = false, before = false; };
     struct Pen { float size = 1, left = 0, right = 1, alpha = 1; uint32_t colour = 0xFFFFFF; int align = 0; uint8_t edge = 0; };
     struct Writing { std::string entry; std::vector<std::string> parts; };
-    struct FiveMPart { Pen pen; Writing writing; bool origin = false; mp::Vec at; };
+    // ScriptWorldMap.h: a mark of the map, with what was said of it and what it wears.
+    struct Mark { marks::Look look; mp::Vec at; bool area = false, follows = false; std::vector<uint32_t> worn; uint32_t picture = 0, dot = 0; uint64_t until = 0; };
+    static constexpr size_t kMostMarks = 512;  // of each resource
+    struct FiveMPart { Pen pen; Writing writing; bool origin = false; mp::Vec at; std::map<int64_t, Mark> marks; };
     struct Line { std::string text; std::vector<std::pair<uint32_t, uint32_t>> inks; };
     struct Notice { uint32_t owner = 0; std::string title, text; uint64_t until = 0; int64_t number = 0; };
     struct Fade { double from = 0, to = 0; uint64_t at = 0; uint32_t ms = 0, owner = 0; };
@@ -1073,6 +1085,18 @@ private:
     void PutWeather(Resource& r, const char* name, double seconds);
     void StepWeather();
     void ForgetWeather(uint32_t instance);
+    void DefineMap();
+    Mark* MarkOf(int64_t id);
+    void DressMark(Resource& r, int64_t id, Mark& m);
+    int64_t KeepMark(Resource& r, int64_t id, Mark m);
+    mp::Vec WhereMark(Resource& r, int64_t id, const Mark& m);
+    void GoTo(Resource& r, const mp::Vec& at);
+    void RouteTo(Resource& r, int64_t id, bool on);
+    void StepMap();
+    void ForgetMarks(uint32_t instance);
+    void DefineCars();
+    void StepCars();
+    bool ShutForMe(const Bytes& state) const;
     Bytes Ask(Resource& r, const char* name, const Bytes& args);
     bool OnView(Resource& r, const mp::Vec& at, float& x, float& y);
     bool IsNear(Resource& r, const mp::Vec& at, double metres);
@@ -1156,6 +1180,11 @@ private:
     uint32_t weatherOf_ = 0;             // ScriptWorldWeather.h: the resource that says what weather there is
     const char* weatherNext_ = nullptr;  // the one that is coming, and when it has to be there
     uint64_t weatherAt_ = 0;
+    int64_t route_ = 0;                  // ScriptWorldMap.h: the mark that the player is being taken to
+    mp::Vec routeAt_;
+    uint64_t routeNext_ = 0;
+    uint64_t carsAt_ = 0;                // ScriptWorldCars.h
+    std::set<uint32_t> shut_;            // the vehicles that do not open for this player
     Landing landing_;
     Stood stood_;                 // where it was before the resources moved it
     int64_t holder_ = -1, filming_ = -1;  // the resource that keeps the character still, and the one that shows its own camera
@@ -1237,6 +1266,8 @@ private:
 #include "ScriptWorldMoney.h"
 #include "ScriptWorldPhone.h"
 #include "ScriptWorldFiveM.h"
-#include "ScriptWorldBones.h"
 #include "ScriptWorldWeather.h"
+#include "ScriptWorldMap.h"
+#include "ScriptWorldCars.h"
+#include "ScriptWorldBones.h"
 #include "ScriptWorldLanding.h"

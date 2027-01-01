@@ -5,6 +5,7 @@
 
 #include "EntityBody.h"
 #include "EntityJournal.h"
+#include "FrameShare.h"
 #include "GameCalls.h"
 #include "GameRoom.h"
 
@@ -167,6 +168,7 @@ public:
         for (const auto& kv : byHandle_) out.push_back(NativeHandle{kv.first.first, kv.first.second});
         for (const Leaving& l : leaving_) out.push_back(l.handle);
         for (NativeHandle h : kept_) out.push_back(h);
+        for (const Task& t : tasks_) if (t.made.IsValid()) out.push_back(t.made);
     }
 
     /// These copies are fighting: for a moment they get no walking orders.
@@ -193,6 +195,7 @@ public:
     }
 
     /// Parts of the full synchronization that change how vehicles are treated. Zero while it is off.
+    bool HasPart(uint32_t part) const { return Has(part); }
     void SetLiveParts(uint32_t parts) { liveParts_.store(parts, std::memory_order_relaxed); }
 
     /// These copies have just been repaired: all their damage is given to them again.
@@ -274,6 +277,7 @@ public:
             b.modelAskedMs = 0;
             const float x = F(c.pose.x), y = F(c.pose.y), z = F(c.pose.z), yaw = F(c.pose.yaw);
             if (BeingMade(c.kind, c.model, x, y)) continue;
+            if (!share::TheShare().May(share::Work::Making)) return;
             const std::vector<NativeHandle> before = LikeIt(base, c.kind, c.model, x, y, z);
             const uint64_t ptr = c.kind == Kind::Vehicle
                 ? abi::CreateVehicleAsync(base, c.model, x, y, z, yaw, taskType)
@@ -355,7 +359,7 @@ public:
             }
             TakeHits(f);
             RetireInherited(f);
-            if (HandlesTraffic() && abi::ElapsedMs(f.now, lastScanMs_) >= (Fast() ? 250ULL : 400ULL)) {
+            if (HandlesTraffic() && abi::ElapsedMs(f.now, lastScanMs_) >= (Fast() ? 250ULL : 400ULL) && share::TheShare().May(share::Work::Looking)) {
                 lastScanMs_ = f.now;
                 ScanTraffic(f, foreign);
             }
@@ -424,7 +428,7 @@ public:
 
 private:
     /// The same bits as kPart... in LiveWire.h.
-    static constexpr uint32_t kDents = 1, kCrashes = 64, kGlass = 128;
+    static constexpr uint32_t kDents = 1, kCrashes = 64, kGlass = 128, kContact = 4096, kCabin = 8192, kCraft = 65536;
     bool Has(uint32_t part) const { return (liveParts_.load(std::memory_order_relaxed) & part) != 0; }
 
     using Key = std::pair<uint64_t, uint64_t>;
@@ -440,6 +444,7 @@ private:
         float x = 0.0f, y = 0.0f, z = 0.0f;
         uint32_t turn = 0;                  // of its slot
         std::vector<NativeHandle> before;   // equal ones that were already there
+        NativeHandle made{};                // it is there, and waits for a frame with time to be dressed
     };
     /// The game made it and the answer was missed. It appears later with nobody in charge of it.
     struct Lost { Task task; ULONGLONG since = 0, nextMs = 0; };
@@ -566,6 +571,8 @@ private:
 
     void Bind(uint32_t netId, Body& b, NativeHandle h) {
         b.handle = h;
+        b.rideKnown = false;
+        b.pedals = game::CopyPedals{};
         byHandle_[KeyOf(h)] = netId;
     }
 
@@ -780,7 +787,17 @@ private:
         const Registry::Copy* c = rules_.Find(task.netId);
         const auto it = bodies_.find(task.netId);
         if (c == nullptr || it == bodies_.end() || rules_.Mine(*c)) {
-            orphans_.push_back(take());
+            const Task t = take();
+            if (t.made.IsValid()) leaving_.push_back(Leaving{t.made, t.kind, f.now, "its answer came late", t.netId});
+            else orphans_.push_back(t);
+            return;
+        }
+        if (task.made.IsValid()) {
+            const bool there = abi::DoesEntityExist(f.base, task.made);
+            if (there && !share::TheShare().May(share::Work::Arriving)) return;
+            const Task t = take();
+            if (there) Created(f, *c, it->second, t.made, t);
+            else CreateFailed(t.netId, "the game removed it", f.now);
             return;
         }
         NativeHandle h{};
@@ -802,6 +819,11 @@ private:
                 else orphans_.push_back(t);
             }
             CreateFailed(t.netId, done ? "another entity came back" : state >= 6 ? "the game cancelled it" : "no answer", f.now);
+            return;
+        }
+        if (!share::TheShare().May(share::Work::Arriving)) {
+            // The game may give its slot to another one: from here on only what it made counts.
+            tasks_.insert(tasks_.begin() + static_cast<std::ptrdiff_t>(index), t)->made = h;
             return;
         }
         Created(f, *c, it->second, h, t);
@@ -894,6 +916,7 @@ private:
                 b.look = now != looks_.end() ? now->second.bytes : c.metadata;
             }
             WearVehicleLook(f.base, h, b.look);
+            Hurt(f, c, b);  // in a moment it may be ours, and then nobody tells it any more
             RemoveTwin(f, c, h);
         } else {
             abi::SetBlockingOfNonTemporaryEvents(f.base, h, true);
@@ -1036,6 +1059,7 @@ private:
     void SampleOwned(const Frame& f, Registry::Copy& c, Body& b) {
         const bool atWheel = b.handle == f.vehicle && f.nativeSeat == -1;
         if (b.lightsHeld) { b.lightsHeld = false; live::FreeLights(f.base, b.handle); }
+        b.pedals.Release(f.base, b.handle);
         // In between it is enough to notice that something parked starts to move.
         if (!rules_.PoseDue(c, f.now) && abi::ElapsedMs(f.now, b.sampledMs) < 90ULL) return;
         b.sampledMs = f.now;
@@ -1251,10 +1275,11 @@ private:
     void MoveVehicle(const Frame& f, Registry::Copy& c, Body& b) {
         b.inheritedMs = 0;
         const bool inside = b.handle == f.vehicle;
-        if (inside && f.nativeSeat == -1) { b.watch.Reset(); return; }  // the server is about to hand it over, or to say no
+        if (inside && f.nativeSeat == -1) { b.watch.Reset(); b.pedals.Release(f.base, b.handle); return; }  // the server is about to hand it over, or to say no
         Pose p;
         if (!c.playback.At(f.now, p)) p = Still(c.pose);
-        ApplyVehicleState(f.base, b, c.stateFlags, p.steer, c.origin == Origin::Ambient, f.now);
+        b.craft = Has(kCraft);
+        ApplyVehicleState(f.base, b, c.stateFlags, p.steer, c.origin == Origin::Ambient, f.now, Has(kCabin));
         if (b.lightsAskedMs != 0 && f.now - b.lightsAskedMs >= 400ULL) {
             b.lightsAskedMs = 0;
             using namespace scarlett::peers;
@@ -1267,9 +1292,15 @@ private:
         if (b.attachedTo != 0 || f.now < b.handsOffUntilMs) { b.watch.Reset(); return; }
         if (!inside && !p.Moving() && abi::GetVehiclePedIsEntering(f.base, f.ped) == b.handle) return;
         float error = 0.0f;
-        const bool wasCarried = b.carry.On();
+        const bool wasCarried = b.carry.On(), watchful = Has(kContact);
         const double metersAway = std::hypot(p.x - f.pos.x, p.y - f.pos.y);
-        const Moved result = DriveCopy(f.base, b, p, metersAway, f.now, error);
+        if (watchful && !inside && metersAway < 60.0 && (Touches(f, c, b, p) || Yields(f, c, b, p))) { b.watch.Reset(); return; }
+        const Moved result = DriveCopy(f.base, b, p, metersAway, f.now, error, watchful, [&] { return WhatIsAt(f, b, p); });
+        if (result == Moved::Waits) ++waits_;
+        if (result == Moved::Floor) {
+            ++floors_;
+            Trace("floor", c.netId, "");
+        }
         if (b.carry.On() != wasCarried) {
             carried_ += wasCarried ? 0u : 1u;
             Trace(wasCarried ? "carry-end" : "carry", c.netId, "");
@@ -1300,6 +1331,56 @@ private:
             b.handsOffUntilMs = f.now + 700ULL;
             rules_.Claim(c.netId, ClaimReason::Interaction);
         }
+    }
+
+    /// The crash between the car of this player and a copy. @returns whether nobody has to pull the copy now.
+    bool Touches(const Frame& f, const Registry::Copy& c, Body& b, const Pose& p) {
+        if (!f.vehicle.IsValid() || f.nativeSeat != -1 || b.attachedTo != 0) { b.bump = Bump{}; return false; }
+        const abi::Vec3 at = abi::GetEntityCoords(f.base, b.handle, true), v = abi::GetEntityVelocity(f.base, f.vehicle);
+        const Bump::Seen s{at.x - f.pos.x, at.y - f.pos.y, at.z - f.pos.z, v.x, v.y, p.vx, p.vy};
+        const Bump::Told t = b.bump.Step(s, c.playback.DelayMs(), f.now, [&] { return game::IsEntityTouchingEntity(f.base, f.vehicle, b.handle); });
+        if (t.hit || t.solved) {
+            // The other game writes the same crash, seen from the other car: the two lines tell whether both saw it alike.
+            char line[120];
+            const double push = std::hypot(t.pushX, t.pushY);
+            if (t.hit) std::snprintf(line, sizeof(line), "closing=%.1f mine=%.1f its=%.1f", t.closing, std::hypot(v.x, v.y), p.Speed());
+            else std::snprintf(line, sizeof(line), "closing=%.1f lost=%.1f push=%.1f", t.closing, t.lost, push);
+            Trace(t.hit ? "bump" : "bump-end", c.netId, line);
+            bumps_ += t.hit ? 1u : 0u;
+            // One push for everything that it hits at once.
+            if (push > 0.0 && abi::ElapsedMs(f.now, pushedMs_) >= 400ULL) {
+                pushedMs_ = f.now;
+                ++pushes_;
+                abi::SetEntityVelocity(f.base, f.vehicle, v.x + F(t.pushX), v.y + F(t.pushY), v.z);
+            }
+        }
+        return t.loose;
+    }
+
+    /// A copy stops for this player when its driver would: the traffic always does, and somebody else when that one is stopping or has
+    /// not been heard of for a moment. Whoever really runs over somebody still does.
+    bool Yields(const Frame& f, const Registry::Copy& c, Body& b, const Pose& p) {
+        const bool was = std::exchange(b.yields, false);
+        if (f.vehicle.IsValid() || !f.ped.IsValid() || p.Speed() < 0.5) return false;
+        const bool stops = c.origin == Origin::Ambient || (c.stateFlags & (scarlett::peers::kVehFlagBrake | scarlett::peers::kVehFlagHandbrake)) != 0 || abi::ElapsedMs(f.now, c.lastPoseMs) > 250ULL;
+        if (!stops) return false;
+        const abi::Vec3 at = abi::GetEntityCoords(f.base, b.handle, true);
+        // Its own game has it far ahead: there nobody is in front of it, and it cannot wait for ever.
+        if (std::hypot(p.x - at.x, p.y - at.y) > 20.0) return false;
+        const double room = RoomAhead(f.pos.x - at.x, f.pos.y - at.y, f.pos.z - at.z, p.vx, p.vy), speed = std::hypot(p.vx, p.vy);
+        if (room < 0.0 || SpeedToStop(room) >= speed) return false;
+        const double part = SpeedToStop(room) / speed;
+        abi::SetEntityVelocity(f.base, b.handle, F(p.vx * part), F(p.vy * part), abi::GetEntityVelocity(f.base, b.handle).z);
+        abi::SetVehicleBrakeLights(f.base, b.handle, true);
+        b.yields = true;
+        if (!was) { ++yields_; Trace("yield", c.netId, ""); }
+        return true;
+    }
+
+    static Taken WhatIsAt(const Frame& f, const Body& b, const Pose& p) {
+        const bool rides = f.vehicle.IsValid();
+        if (std::hypot(p.x - f.pos.x, p.y - f.pos.y) < (rides ? 3.5 : 2.2) && std::fabs(p.z - f.pos.z) < 2.5) return Taken::Mine;
+        return game::IsPositionOccupied(f.base, abi::Vec3{F(p.x), F(p.y), F(p.z) + 0.5f}, 2.0f, true, false, false, b.handle) ? Taken::Other : Taken::No;
     }
 
     void MovePed(const Frame& f, Registry::Copy& c, Body& b) {
@@ -1411,6 +1492,7 @@ private:
             }
         }
         for (auto& n : news) {
+            if (!share::TheShare().May(share::Work::Painting)) break;  // it is still news the next time
             Body& b = bodies_[n.first];
             WearVehicleLook(f.base, b.handle, n.second);
             b.look = std::move(n.second);
@@ -1445,17 +1527,21 @@ private:
         for (const auto& kv : rules_.Copies()) {
             const Registry::Copy& c = kv.second;
             const auto it = bodies_.find(kv.first);
-            if (c.kind != Kind::Vehicle || !c.hasDamage || rules_.Mine(c) || backend_ == nullptr || it == bodies_.end()) continue;
-            Body& b = it->second;
-            if (!b.handle.IsValid() || b.tough || f.now < b.holdDamageUntilMs) continue;
-            const auto target = ToGame(c.damage);
-            if (std::abs(target.engHp - b.damage.engHp) <= 25 && std::abs(target.bodyHp - b.damage.bodyHp) <= 25 &&
-                target.tyreMask == b.damage.tyreMask && target.doorMask == b.damage.doorMask && target.winMask == b.damage.winMask) continue;
-            backend_->ApplyVehicleVisualDamageIncremental(b.handle, target, b.damage);
-            b.probeEngine = scarlett::carhealth::Engine(f.base, b.handle);
-            b.probeBody = scarlett::carhealth::Body(f.base, b.handle);
-            b.probeTyres = ReadBurstTyres(f.base, b.handle);
+            if (c.kind != Kind::Vehicle || rules_.Mine(c) || it == bodies_.end()) continue;
+            Hurt(f, c, it->second, true);
         }
+    }
+
+    void Hurt(const Frame& f, const Registry::Copy& c, Body& b, bool mayWait = false) {
+        if (!c.hasDamage || backend_ == nullptr || !b.handle.IsValid() || b.tough || f.now < b.holdDamageUntilMs) return;
+        const auto target = ToGame(c.damage);
+        if (std::abs(target.engHp - b.damage.engHp) <= 25 && std::abs(target.bodyHp - b.damage.bodyHp) <= 25 &&
+            target.tyreMask == b.damage.tyreMask && target.doorMask == b.damage.doorMask && target.winMask == b.damage.winMask) return;
+        if (mayWait && !share::TheShare().May(share::Work::Denting)) return;
+        backend_->ApplyVehicleVisualDamageIncremental(b.handle, target, b.damage);
+        b.probeEngine = scarlett::carhealth::Engine(f.base, b.handle);
+        b.probeBody = scarlett::carhealth::Body(f.base, b.handle);
+        b.probeTyres = ReadBurstTyres(f.base, b.handle);
     }
 
     /// What we do to a copy is a request. Its owner applies it and the result comes back in the next poses.
@@ -1660,6 +1746,7 @@ private:
         for (const NativeHandle& h : foreign) skip.insert(KeyOf(h));
         for (const Leaving& l : leaving_) skip.insert(KeyOf(l.handle));
         for (const auto& kv : asked_) skip.insert(KeyOf(kv.second.handle));
+        for (const Task& t : tasks_) if (t.made.IsValid()) skip.insert(KeyOf(t.made));
         for (auto it = waitUntil_.begin(); it != waitUntil_.end();) it = f.now >= it->second.until ? waitUntil_.erase(it) : std::next(it);
         for (auto it = refusals_.begin(); it != refusals_.end();) it = !abi::DoesEntityExist(f.base, NativeHandle{it->first.first, it->first.second}) || byHandle_.count(it->first) != 0 ? refusals_.erase(it) : std::next(it);
         ChooseBrisk();
@@ -1853,12 +1940,13 @@ private:
             else if (!mine && it->second.carry.On()) ++carried;
         }
         const auto mended = scarlett::carhealth::TheWrites().Count();  // written, and left alone for having been written too often
-        char t[460];
+        char t[560];
         std::snprintf(t, sizeof(t),
-            "mode=%d gen=%u mine=%dv/%dp copies=%dv/%dp waiting=%d created=%u failed=%u replaced=%u snaps=%u refused=%u hits=%u/%u cleared=%u late=%u carried=%d/%u cells=%zu company=%d alike=%u/%u hz=%d/%d/%d poses=%.0f/s apart=%d/%d mended=%u/%u",
+            "mode=%d gen=%u mine=%dv/%dp copies=%dv/%dp waiting=%d created=%u failed=%u replaced=%u snaps=%u refused=%u hits=%u/%u cleared=%u late=%u carried=%d/%u cells=%zu company=%d alike=%u/%u hz=%d/%d/%d poses=%.0f/s apart=%d/%d mended=%u/%u bumps=%u/%u yields=%u floors=%u waits=%u",
             static_cast<int>(rules_.CurrentMode()), rules_.Generation(), mineV, mineP, copyV, copyP, waiting, created_, failed_, replaced_, snaps_,
             refused_, hitsSent_, hitsTaken_, cleared_, late_, carried, carried_, rules_.OwnCells().size(), rules_.ShareAmbient() ? 1 : 0, alike_, alike_ + unlike_,
-            pace_.foot, pace_.cars, pace_.traffic, poses_ / seconds, trains_, animals_, mended.first, mended.second);
+            pace_.foot, pace_.cars, pace_.traffic, poses_ / seconds, trains_, animals_, mended.first, mended.second,
+            bumps_, pushes_, yields_, floors_, waits_);
         poses_ = 0;
         Log(t);
     }
@@ -1915,6 +2003,8 @@ private:
     ULONGLONG lastSeatsMs_ = 0, lastScanMs_ = 0, lastRetireMs_ = 0, lastSummaryMs_ = 0;
     int trains_ = 0, animals_ = 0;  // near in the last look, and left to this game
     uint32_t created_ = 0, failed_ = 0, replaced_ = 0, snaps_ = 0, refused_ = 0, hitsSent_ = 0, hitsTaken_ = 0, cleared_ = 0, late_ = 0, carried_ = 0, alike_ = 0, unlike_ = 0;
+    uint32_t bumps_ = 0, pushes_ = 0, yields_ = 0, floors_ = 0, waits_ = 0;  // waits: frames
+    ULONGLONG pushedMs_ = 0;
 };
 
 }  // namespace scarlett::ent

@@ -298,6 +298,8 @@ DoesBlipExist                        | 0xBF7F4C4E327D05E8 | i                   
 SetBlipCoords                        | 0x1DC2B631B0098B0A | i v                             | b
 SetBlipSprite                        | 0xF812ADA38B08B2CD | i h b=0                         | 0
 SetBlipScale                         | 0x84D05DA82C78BBE9 | i f                             | b
+BlipOverrideColour                   | 0xB8122E322D15FD34 | i b h=0                         | b
+SetNewWaypointAtCoord                | 0x43D5F41AED047FF0 | f f f i=0                       | 0
 IsWaypointActive                     | 0x3954A11BDFD4E440 |                                 | b
 SetWaypointOff                       | 0xFDF2CBC60573BE17 |                                 | 0
 

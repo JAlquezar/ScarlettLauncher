@@ -105,11 +105,37 @@ LowerRoof                 | 0x2B04D92D74EB602D | e b                   | 0
 RaiseRoof                 | 0x7B979FB614C5499E | e b                   | 0
 ExplodeVehicle            | 0x13A896288A231261 | e x b e               | 0
 IsThisModelATrain         | 0x3E120E8B03F73707 | m                     | b
+IsEntityTouchingEntity    | 0xB3C37BDC65DCFB59 | e e                   | b
+# A ball around a place. What it looks for: buildings, vehicles, people, objects and dummies; then who does not count.
+IsPositionOccupied        | 0xBC7CEFEA7DA35C12 | v f b#0 b b b b#0 e b#0 | b
 IsEntityOnFire            | 0x31DA83C1E4283C8E | e                     | b
 StartEntityFire           | 0x5BB297DD3B238BE7 | e f i i               | 0
 StopEntityFire            | 0x3BF3E1677C6F8AE2 | e b b                 | 0
 GetPetrolTankHealth       | 0x92AF6741E1A564CA | e                     | f
 SetPetrolTankHealth       | 0x1C4136B3954D6E71 | e f                   | 0
+RollDownWindow            | 0x295C2A6C00FD3840 | e i                   | 0
+RollUpWindow              | 0xDA11EA31D6B94BA3 | e i                   | 0
+SetVehicleInteriorlight   | 0x0A0EB658A09199B2 | e b                   | 0
+IsVehicleSearchlightOn    | 0x75184D8663916D1F | e                     | b
+SetVehicleSearchlight     | 0x656F4E4D7BF52DB0 | e b b b#0             | 0
+SetVehicleSirenPattern    | 0x23E82748BCEE97B8 | e i i#0 i#0           | 0
+# How much its tanks hold and how much there is; and a share of it, from 0 to 1.
+GetVehicleTank            | 0x9D3825FF88C2ACF0 | e P P                 | 0
+SetVehicleTank            | 0x27AF2B2CB362AC7B | e f                   | 0
+GetVehicleDoorLockStatus  | 0xB0DB962C379802EB | e                     | i
+SetVehicleDoorsLocked     | 0xF8A2AA2669087595 | e i                   | 0
+IsVehicleKeyLocked        | 0x4ED3FB8C7EAA94AF | e                     | b
+SetVehicleNeedsKeys       | 0xE0EF4FFB6A7C23C7 | e b                   | 0
+SetVehicleNeverUnlocks    | 0xEF7185CF3B34C7C6 | e b                   | 0
+SetVehicleHasBeenOwnedByPlayer | 0x12C6863A44A5C057 | e b              | 0
+IsVehicleStolen           | 0x14E9193CDDCCA2CF | e                     | b
+SetVehicleIsStolen        | 0x200DA36593CD037E | e b                   | 0
+IsEntityInWater           | 0x53BB98DC221A3EDA | e                     | b
+IsBoatAnchored            | 0x9189233313C710AC | e                     | b
+SetBoatAnchor             | 0xFA46D9A65154FBB0 | e b                   | 0
+SetHeliBladesFullSpeed    | 0xEF04CB3267A60B06 | e                     | 0
+GetLandingGearState       | 0xE0A329F24C24000F | e                     | i
+ControlLandingGear        | 0xEA900015AEBAFFA7 | e i                   | 0
 IsVehicleAlarmActivated   | 0xBADBA0A62170658B | e                     | b
 SetVehicleAlarm           | 0xAF1B44ADE11A2AB3 | e b                   | 0
 StartVehicleAlarm         | 0x8CE5AE8F25EDCFF7 | e                     | 0
@@ -135,6 +161,9 @@ DeleteObject              | 0x78DD3D9C6CE6EBD9 | P                     | 0
 GetInteriorAtCoords       | 0xA3B96F8F322C9361 | v                     | i
 IsValidInterior           | 0xA6086093FE83E4CE | i                     | b
 IsInteriorReady           | 0x2BA240376BEA9F2D | i                     | b
+SetBlipLabel              | 0x6D506409F43F5177 | i P                   | 0
+AddBlipModifier           | 0x40E921D099D2C9B5 | i h                   | b
+SetBlipColour             | 0xB8122E322D15FD34 | i b h                 | b
 
 [later]
 SetPedMaxMoveBlendRatio    | 0xBD882D146BFE0D2D | e f                   | 0

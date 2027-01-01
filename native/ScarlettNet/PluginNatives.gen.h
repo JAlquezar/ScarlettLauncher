@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Written by tools/natives/natives.py. Do not edit: change plugin.txt and run it again.
-// Table 1b31a437971d564ca36b2a19b9b13604613f0c8cefc01e0877a2379bc0f82614
+// Table e4527d937a602362f2d4f45c23bb1e75cf4bd8efa5b88cf2feb2823dca20d452
 #pragma once
 
 namespace scarlett::game {
@@ -97,11 +97,35 @@ enum class Fn : uint16_t {
     RaiseRoof,
     ExplodeVehicle,
     IsThisModelATrain,
+    IsEntityTouchingEntity,
+    IsPositionOccupied,
     IsEntityOnFire,
     StartEntityFire,
     StopEntityFire,
     GetPetrolTankHealth,
     SetPetrolTankHealth,
+    RollDownWindow,
+    RollUpWindow,
+    SetVehicleInteriorlight,
+    IsVehicleSearchlightOn,
+    SetVehicleSearchlight,
+    SetVehicleSirenPattern,
+    GetVehicleTank,
+    SetVehicleTank,
+    GetVehicleDoorLockStatus,
+    SetVehicleDoorsLocked,
+    IsVehicleKeyLocked,
+    SetVehicleNeedsKeys,
+    SetVehicleNeverUnlocks,
+    SetVehicleHasBeenOwnedByPlayer,
+    IsVehicleStolen,
+    SetVehicleIsStolen,
+    IsEntityInWater,
+    IsBoatAnchored,
+    SetBoatAnchor,
+    SetHeliBladesFullSpeed,
+    GetLandingGearState,
+    ControlLandingGear,
     IsVehicleAlarmActivated,
     SetVehicleAlarm,
     StartVehicleAlarm,
@@ -123,6 +147,9 @@ enum class Fn : uint16_t {
     GetInteriorAtCoords,
     IsValidInterior,
     IsInteriorReady,
+    SetBlipLabel,
+    AddBlipModifier,
+    SetBlipColour,
     SetPedMaxMoveBlendRatio,
     ForcePedUpdate,
     HidePedWeapons,
@@ -134,7 +161,7 @@ enum class Fn : uint16_t {
     TaskGoWhileAimingAt,
 };
 
-/// 126 functions. Build 1.0.2.1.
+/// 153 functions. Build 1.0.2.1.
 inline constexpr Row kRows[] = {
     {"IsPedHuman", 0x566D8862467FF9E2ull, 0x04BD0A10u, 80},  // e -> b
     {"IsPedJumping", 0xFF5F4068312543A6ull, 0x04BD0EA0u, 105},  // e -> b
@@ -227,11 +254,35 @@ inline constexpr Row kRows[] = {
     {"RaiseRoof", 0x7B979FB614C5499Eull, 0x04A8C8C0u, 77},  // e b -> 0
     {"ExplodeVehicle", 0x13A896288A231261ull, 0x04A81600u, 92},  // e x b e -> 0
     {"IsThisModelATrain", 0x3E120E8B03F73707ull, 0x04A89A20u, 70},  // m -> b
+    {"IsEntityTouchingEntity", 0xB3C37BDC65DCFB59ull, 0x03C0E5A0u, 94},  // e e -> b
+    {"IsPositionOccupied", 0xBC7CEFEA7DA35C12ull, 0x03E8C290u, 168},  // v f b#0 b b b b#0 e b#0 -> b
     {"IsEntityOnFire", 0x31DA83C1E4283C8Eull, 0x03C0E2C0u, 80},  // e -> b
     {"StartEntityFire", 0x5BB297DD3B238BE7ull, 0x03C16D70u, 130},  // e f i i -> 0
     {"StopEntityFire", 0x3BF3E1677C6F8AE2ull, 0x03C17470u, 85},  // e b b -> 0
     {"GetPetrolTankHealth", 0x92AF6741E1A564CAull, 0x04A87020u, 89},  // e -> f
     {"SetPetrolTankHealth", 0x1C4136B3954D6E71ull, 0x04A94170u, 75},  // e f -> 0
+    {"RollDownWindow", 0x295C2A6C00FD3840ull, 0x04A8DA70u, 73},  // e i -> 0
+    {"RollUpWindow", 0xDA11EA31D6B94BA3ull, 0x04A8DB30u, 73},  // e i -> 0
+    {"SetVehicleInteriorlight", 0x0A0EB658A09199B2ull, 0x04A939D0u, 77},  // e b -> 0
+    {"IsVehicleSearchlightOn", 0x75184D8663916D1Full, 0x04A8A6C0u, 80},  // e -> b
+    {"SetVehicleSearchlight", 0x656F4E4D7BF52DB0ull, 0x04A944E0u, 93},  // e b b b#0 -> 0
+    {"SetVehicleSirenPattern", 0x23E82748BCEE97B8ull, 0x04A8F360u, 81},  // e i i#0 i#0 -> 0
+    {"GetVehicleTank", 0x9D3825FF88C2ACF0ull, 0x04A86FC0u, 78},  // e P P -> 0
+    {"SetVehicleTank", 0x27AF2B2CB362AC7Bull, 0x04A90D90u, 75},  // e f -> 0
+    {"GetVehicleDoorLockStatus", 0xB0DB962C379802EBull, 0x04A86480u, 79},  // e -> i
+    {"SetVehicleDoorsLocked", 0xF8A2AA2669087595ull, 0x04A92FE0u, 73},  // e i -> 0
+    {"IsVehicleKeyLocked", 0x4ED3FB8C7EAA94AFull, 0x04A96D60u, 80},  // e -> b
+    {"SetVehicleNeedsKeys", 0xE0EF4FFB6A7C23C7ull, 0x04A93EA0u, 77},  // e b -> 0
+    {"SetVehicleNeverUnlocks", 0xEF7185CF3B34C7C6ull, 0x04A93F00u, 77},  // e b -> 0
+    {"SetVehicleHasBeenOwnedByPlayer", 0x12C6863A44A5C057ull, 0x04A935A0u, 77},  // e b -> 0
+    {"IsVehicleStolen", 0x14E9193CDDCCA2CFull, 0x04A8A8A0u, 80},  // e -> b
+    {"SetVehicleIsStolen", 0x200DA36593CD037Eull, 0x04A93AF0u, 77},  // e b -> 0
+    {"IsEntityInWater", 0x53BB98DC221A3EDAull, 0x03C0E0A0u, 80},  // e -> b
+    {"IsBoatAnchored", 0x9189233313C710ACull, 0x04A889A0u, 80},  // e -> b
+    {"SetBoatAnchor", 0xFA46D9A65154FBB0ull, 0x04A8E620u, 77},  // e b -> 0
+    {"SetHeliBladesFullSpeed", 0xEF04CB3267A60B06ull, 0x04A8FC00u, 70},  // e -> 0
+    {"GetLandingGearState", 0xE0A329F24C24000Full, 0x04A83D70u, 79},  // e -> i
+    {"ControlLandingGear", 0xEA900015AEBAFFA7ull, 0x04A80000u, 73},  // e i -> 0
     {"IsVehicleAlarmActivated", 0xBADBA0A62170658Bull, 0x04A89C70u, 80},  // e -> b
     {"SetVehicleAlarm", 0xAF1B44ADE11A2AB3ull, 0x04A91BA0u, 77},  // e b -> 0
     {"StartVehicleAlarm", 0x8CE5AE8F25EDCFF7ull, 0x04A95860u, 70},  // e -> 0
@@ -253,6 +304,9 @@ inline constexpr Row kRows[] = {
     {"GetInteriorAtCoords", 0xA3B96F8F322C9361ull, 0x03E85D40u, 79},  // v -> i
     {"IsValidInterior", 0xA6086093FE83E4CEull, 0x03E8C660u, 69},  // i -> b
     {"IsInteriorReady", 0x2BA240376BEA9F2Dull, 0x03E8BDF0u, 69},  // i -> b
+    {"SetBlipLabel", 0x6D506409F43F5177ull, 0x044BC6E0u, 164},  // i P -> 0
+    {"AddBlipModifier", 0x40E921D099D2C9B5ull, 0x044BC2F0u, 72},  // i h -> b
+    {"SetBlipColour", 0xB8122E322D15FD34ull, 0x044BC410u, 80},  // i b h -> b
     {"SetPedMaxMoveBlendRatio", 0xBD882D146BFE0D2Dull, 0x04BD9930u, 116},  // e f -> 0
     {"ForcePedUpdate", 0xEDB7D5E5DDF7BC7Full, 0x04BC9FF0u, 114},  // e b b -> 0
     {"HidePedWeapons", 0x21C39C1303337791ull, 0x04A885A0u, 77},  // e x b -> 0
@@ -355,11 +409,35 @@ inline void LowerRoof(uintptr_t base, abi::NativeHandle p1, bool p2) { Args a; a
 inline void RaiseRoof(uintptr_t base, abi::NativeHandle p1, bool p2) { Args a; a.E(p1); a.B(p2); Ask(base, Fn::RaiseRoof, a); }
 inline void ExplodeVehicle(uintptr_t base, abi::NativeHandle p1, bool p2, abi::NativeHandle p3) { Args a; a.E(p1); a.Skip(); a.B(p2); a.E(p3); Ask(base, Fn::ExplodeVehicle, a); }
 inline bool IsThisModelATrain(uintptr_t base, uint64_t p1) { Args a; a.M(p1); return Ask(base, Fn::IsThisModelATrain, a).B(); }
+inline bool IsEntityTouchingEntity(uintptr_t base, abi::NativeHandle p1, abi::NativeHandle p2) { Args a; a.E(p1); a.E(p2); return Ask(base, Fn::IsEntityTouchingEntity, a).B(); }
+inline bool IsPositionOccupied(uintptr_t base, const abi::Vec3& p1, float p2, bool p3, bool p4, bool p5, abi::NativeHandle p6) { Args a; a.V(p1); a.F(p2); a.B(0); a.B(p3); a.B(p4); a.B(p5); a.B(0); a.E(p6); a.B(0); return Ask(base, Fn::IsPositionOccupied, a).B(); }
 inline bool IsEntityOnFire(uintptr_t base, abi::NativeHandle p1) { Args a; a.E(p1); return Ask(base, Fn::IsEntityOnFire, a).B(); }
 inline void StartEntityFire(uintptr_t base, abi::NativeHandle p1, float p2, int32_t p3, int32_t p4) { Args a; a.E(p1); a.F(p2); a.I(p3); a.I(p4); Ask(base, Fn::StartEntityFire, a); }
 inline void StopEntityFire(uintptr_t base, abi::NativeHandle p1, bool p2, bool p3) { Args a; a.E(p1); a.B(p2); a.B(p3); Ask(base, Fn::StopEntityFire, a); }
 inline float GetPetrolTankHealth(uintptr_t base, abi::NativeHandle p1) { Args a; a.E(p1); return Ask(base, Fn::GetPetrolTankHealth, a).F(); }
 inline void SetPetrolTankHealth(uintptr_t base, abi::NativeHandle p1, float p2) { Args a; a.E(p1); a.F(p2); Ask(base, Fn::SetPetrolTankHealth, a); }
+inline void RollDownWindow(uintptr_t base, abi::NativeHandle p1, int32_t p2) { Args a; a.E(p1); a.I(p2); Ask(base, Fn::RollDownWindow, a); }
+inline void RollUpWindow(uintptr_t base, abi::NativeHandle p1, int32_t p2) { Args a; a.E(p1); a.I(p2); Ask(base, Fn::RollUpWindow, a); }
+inline void SetVehicleInteriorlight(uintptr_t base, abi::NativeHandle p1, bool p2) { Args a; a.E(p1); a.B(p2); Ask(base, Fn::SetVehicleInteriorlight, a); }
+inline bool IsVehicleSearchlightOn(uintptr_t base, abi::NativeHandle p1) { Args a; a.E(p1); return Ask(base, Fn::IsVehicleSearchlightOn, a).B(); }
+inline void SetVehicleSearchlight(uintptr_t base, abi::NativeHandle p1, bool p2, bool p3) { Args a; a.E(p1); a.B(p2); a.B(p3); a.B(0); Ask(base, Fn::SetVehicleSearchlight, a); }
+inline void SetVehicleSirenPattern(uintptr_t base, abi::NativeHandle p1, int32_t p2) { Args a; a.E(p1); a.I(p2); a.I(0); a.I(0); Ask(base, Fn::SetVehicleSirenPattern, a); }
+inline void GetVehicleTank(uintptr_t base, abi::NativeHandle p1, const void* p2, const void* p3) { Args a; a.E(p1); a.P(p2); a.P(p3); Ask(base, Fn::GetVehicleTank, a); }
+inline void SetVehicleTank(uintptr_t base, abi::NativeHandle p1, float p2) { Args a; a.E(p1); a.F(p2); Ask(base, Fn::SetVehicleTank, a); }
+inline int32_t GetVehicleDoorLockStatus(uintptr_t base, abi::NativeHandle p1) { Args a; a.E(p1); return Ask(base, Fn::GetVehicleDoorLockStatus, a).I(); }
+inline void SetVehicleDoorsLocked(uintptr_t base, abi::NativeHandle p1, int32_t p2) { Args a; a.E(p1); a.I(p2); Ask(base, Fn::SetVehicleDoorsLocked, a); }
+inline bool IsVehicleKeyLocked(uintptr_t base, abi::NativeHandle p1) { Args a; a.E(p1); return Ask(base, Fn::IsVehicleKeyLocked, a).B(); }
+inline void SetVehicleNeedsKeys(uintptr_t base, abi::NativeHandle p1, bool p2) { Args a; a.E(p1); a.B(p2); Ask(base, Fn::SetVehicleNeedsKeys, a); }
+inline void SetVehicleNeverUnlocks(uintptr_t base, abi::NativeHandle p1, bool p2) { Args a; a.E(p1); a.B(p2); Ask(base, Fn::SetVehicleNeverUnlocks, a); }
+inline void SetVehicleHasBeenOwnedByPlayer(uintptr_t base, abi::NativeHandle p1, bool p2) { Args a; a.E(p1); a.B(p2); Ask(base, Fn::SetVehicleHasBeenOwnedByPlayer, a); }
+inline bool IsVehicleStolen(uintptr_t base, abi::NativeHandle p1) { Args a; a.E(p1); return Ask(base, Fn::IsVehicleStolen, a).B(); }
+inline void SetVehicleIsStolen(uintptr_t base, abi::NativeHandle p1, bool p2) { Args a; a.E(p1); a.B(p2); Ask(base, Fn::SetVehicleIsStolen, a); }
+inline bool IsEntityInWater(uintptr_t base, abi::NativeHandle p1) { Args a; a.E(p1); return Ask(base, Fn::IsEntityInWater, a).B(); }
+inline bool IsBoatAnchored(uintptr_t base, abi::NativeHandle p1) { Args a; a.E(p1); return Ask(base, Fn::IsBoatAnchored, a).B(); }
+inline void SetBoatAnchor(uintptr_t base, abi::NativeHandle p1, bool p2) { Args a; a.E(p1); a.B(p2); Ask(base, Fn::SetBoatAnchor, a); }
+inline void SetHeliBladesFullSpeed(uintptr_t base, abi::NativeHandle p1) { Args a; a.E(p1); Ask(base, Fn::SetHeliBladesFullSpeed, a); }
+inline int32_t GetLandingGearState(uintptr_t base, abi::NativeHandle p1) { Args a; a.E(p1); return Ask(base, Fn::GetLandingGearState, a).I(); }
+inline void ControlLandingGear(uintptr_t base, abi::NativeHandle p1, int32_t p2) { Args a; a.E(p1); a.I(p2); Ask(base, Fn::ControlLandingGear, a); }
 inline bool IsVehicleAlarmActivated(uintptr_t base, abi::NativeHandle p1) { Args a; a.E(p1); return Ask(base, Fn::IsVehicleAlarmActivated, a).B(); }
 inline void SetVehicleAlarm(uintptr_t base, abi::NativeHandle p1, bool p2) { Args a; a.E(p1); a.B(p2); Ask(base, Fn::SetVehicleAlarm, a); }
 inline void StartVehicleAlarm(uintptr_t base, abi::NativeHandle p1) { Args a; a.E(p1); Ask(base, Fn::StartVehicleAlarm, a); }
@@ -381,6 +459,9 @@ inline void DeleteObject(uintptr_t base, const void* p1) { Args a; a.P(p1); Ask(
 inline int32_t GetInteriorAtCoords(uintptr_t base, const abi::Vec3& p1) { Args a; a.V(p1); return Ask(base, Fn::GetInteriorAtCoords, a).I(); }
 inline bool IsValidInterior(uintptr_t base, int32_t p1) { Args a; a.I(p1); return Ask(base, Fn::IsValidInterior, a).B(); }
 inline bool IsInteriorReady(uintptr_t base, int32_t p1) { Args a; a.I(p1); return Ask(base, Fn::IsInteriorReady, a).B(); }
+inline void SetBlipLabel(uintptr_t base, int32_t p1, const void* p2) { Args a; a.I(p1); a.P(p2); Ask(base, Fn::SetBlipLabel, a); }
+inline bool AddBlipModifier(uintptr_t base, int32_t p1, uint32_t p2) { Args a; a.I(p1); a.H(p2); return Ask(base, Fn::AddBlipModifier, a).B(); }
+inline bool SetBlipColour(uintptr_t base, int32_t p1, bool p2, uint32_t p3) { Args a; a.I(p1); a.B(p2); a.H(p3); return Ask(base, Fn::SetBlipColour, a).B(); }
 inline void SetPedMaxMoveBlendRatio(uintptr_t base, abi::NativeHandle p1, float p2) { Args a; a.E(p1); a.F(p2); Ask(base, Fn::SetPedMaxMoveBlendRatio, a); }
 inline void ForcePedUpdate(uintptr_t base, abi::NativeHandle p1, bool p2, bool p3) { Args a; a.E(p1); a.B(p2); a.B(p3); Ask(base, Fn::ForcePedUpdate, a); }
 inline void HidePedWeapons(uintptr_t base, abi::NativeHandle p1, bool p2) { Args a; a.E(p1); a.Skip(); a.B(p2); Ask(base, Fn::HidePedWeapons, a); }

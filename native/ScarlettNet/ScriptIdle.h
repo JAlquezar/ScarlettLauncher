@@ -19,10 +19,8 @@ inline constexpr Idle kIdle[] = {
         "ResetPedMovementClipset SetPedStrafeClipset ResetPedStrafeClipset ResetPedWeaponMovementClipset SetPedStealthMovement PlayPedAmbientSpeechNative"},
     {"f", "the animations of GTA V are not in this game", "RequestTaskMoveNetworkStateTransition"},
     {"z", "the animations of GTA V are not in this game", "GetAnimDuration"},
-    {"", "the colour, the name and the group of a mark of the map have no function that is verified", "SetBlipColour SetBlipDisplay SetBlipAsShortRange SetBlipCategory SetBlipAlpha SetBlipRotation SetBlipRoute SetBlipRouteColour "
-        "ShowHeadingIndicatorOnBlip PulseBlip ShowNumberOnBlip HideNumberOnBlip ClearAllBlipRoutes BeginTextCommandSetBlipName EndTextCommandSetBlipName SetNewWaypoint SetBlipFlashes SetBlipHighDetail SetBlipSecondaryColour"},
-    {"f", "the colour, the name and the group of a mark of the map have no function that is verified", "DoesBlipHaveGpsRoute"},
-    {"0", "the colour, the name and the group of a mark of the map have no function that is verified", "GetBlipSprite GetNorthRadarBlip"},
+    {"", "that detail of a mark of the map has no function that is verified", "SetBlipCategory SetBlipRotation SetBlipRouteColour ShowHeadingIndicatorOnBlip ShowNumberOnBlip HideNumberOnBlip SetBlipHighDetail SetBlipSecondaryColour"},
+    {"0", "that detail of a mark of the map has no function that is verified", "GetNorthRadarBlip"},
     {"", "the clothes and the face of GTA V are not in this game: SetPlayerOutfitPiece changes the ones of this", "SetPedComponentVariation SetPedPropIndex ClearPedProp ClearAllPedProps SetPedHeadBlendData SetPedFaceFeature "
         "SetPedHeadOverlay SetPedHeadOverlayColor SetPedHairColor SetPedEyeColor SetPedDefaultComponentVariation SetPedRandomComponentVariation SetPedHelmet SetPedAoBlobRendering SetPedDecoration"},
     {"0", "the clothes and the face of GTA V are not in this game: SetPlayerOutfitPiece changes the ones of this", "GetPedDrawableVariation GetPedTextureVariation GetPedPaletteVariation GetNumberOfPedDrawableVariations "
@@ -31,14 +29,14 @@ inline constexpr Idle kIdle[] = {
     {"", "the colours and the parts of the vehicles have no function that is verified", "SetVehicleMod ToggleVehicleMod SetVehicleColours SetVehicleExtraColours SetVehicleCustomPrimaryColour SetVehicleCustomSecondaryColour "
         "ClearVehicleCustomPrimaryColour ClearVehicleCustomSecondaryColour SetVehicleDashboardColour SetVehicleInteriorColour SetVehicleInteriorColor SetVehicleNeonLightEnabled SetVehicleNeonLightsColour "
         "SetVehicleNumberPlateTextIndex SetVehicleRoofLivery SetVehicleTyreSmokeColor SetVehicleWheelHealth SetVehicleWheelSize SetVehicleWheelWidth SetVehicleWheelType SetVehicleWindowTint SetVehicleXenonLightsColor "
-        "SetVehicleXenonLightsCustomColor SetVehicleFuelLevel SetVehicleOilLevel SetVehicleAutoRepairDisabled SetDefaultVehicleNumberPlateTextPattern"},
+        "SetVehicleXenonLightsCustomColor SetVehicleOilLevel SetVehicleAutoRepairDisabled SetDefaultVehicleNumberPlateTextPattern"},
     {"0", "the colours and the parts of the vehicles have no function that is verified", "GetNumVehicleMods GetVehicleModKit GetVehicleDashboardColour GetVehicleInteriorColour GetVehicleWheelType GetVehicleNumberPlateTextIndex GetVehicleXenonLightsColor"},
     {"m", "the colours and the parts of the vehicles have no function that is verified", "GetVehicleMod GetVehicleLivery GetVehicleRoofLivery GetVehicleWindowTint"},
     {"00", "the colours and the parts of the vehicles have no function that is verified", "GetVehicleColours GetVehicleExtraColours"},
     {"000", "the colours and the parts of the vehicles have no function that is verified", "GetVehicleCustomPrimaryColour GetVehicleCustomSecondaryColour GetVehicleNeonLightsColour GetVehicleTyreSmokeColor"},
     {"f000", "the colours and the parts of the vehicles have no function that is verified", "GetVehicleXenonLightsCustomColor"},
     {"f", "the colours and the parts of the vehicles have no function that is verified", "GetIsVehiclePrimaryColourCustom GetIsVehicleSecondaryColourCustom GetVehicleModVariation IsToggleModOn IsVehicleNeonLightEnabled DoesExtraExist"},
-    {"h", "how much fuel or oil a vehicle has is not known: it always says that it is full", "GetVehicleFuelLevel GetVehicleOilLevel"},
+    {"h", "how much oil a vehicle has is not known: it always says that it is full", "GetVehicleOilLevel"},
     {"k", "the colours and the parts of the vehicles have no function that is verified", "GetVehicleWheelHealth"},
     {"z", "that measure of a vehicle has no function that is verified", "GetVehicleWheelSize GetVehicleWheelWidth GetVehicleSteeringAngle GetVehicleCurrentRpm"},
     {"0", "that measure of a vehicle has no function that is verified", "GetVehicleCurrentGear GetVehicleClassFromName"},
