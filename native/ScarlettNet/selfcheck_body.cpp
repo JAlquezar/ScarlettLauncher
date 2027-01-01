@@ -31,7 +31,7 @@ struct Side {
     Doll me, other;       // the skeleton of this player, and the one of the copy
     uint64_t copy = 0;
     LiveSync::Result last;
-    std::vector<std::string> logs;
+    std::vector<std::string> logs, talking;
 
     Side(std::string name, uint32_t seed, Stage& s, unsigned print = 0) : id(std::move(name)), world(seed), stage(s), other(print) {
         entities.SetSelf(id);
@@ -87,6 +87,7 @@ struct Pair {
         f.ped = H(s.world.player);
         f.pos = abi::GetEntityCoords(f.base, f.ped);
         f.postures = agreed;
+        f.talking = s.talking;
         s.last = s.live.Step(f, {p});
         for (std::string& line : s.live.TakeLogs()) s.logs.push_back(std::move(line));
     }
@@ -255,11 +256,49 @@ static void Backs() {
     }
 }
 
+static void Details() {
+    std::printf("the details\n");
+    {
+        FallenWatch w;
+        Check(w.Step(true, true, 1000) == FallenWatch::Do::Nothing && w.Step(true, true, 2900) == FallenWatch::Do::Nothing && w.Step(true, true, 3000) == FallenWatch::Do::Free &&
+            w.Step(true, true, 3100) == FallenWatch::Do::Nothing && w.Step(true, true, 4500) == FallenWatch::Do::Again && w.Step(true, true, 8000) == FallenWatch::Do::Nothing, "a copy on the ground: two seconds, freed, and then made again");
+        FallenWatch both;
+        both.Step(true, true, 1000);
+        both.Step(true, false, 2500);
+        Check(both.Step(true, true, 3200) == FallenWatch::Do::Nothing, "while its player is down too, it stays there");
+    }
+    {
+        auto p = std::make_unique<Pair>();
+        p->Offer();
+        p->Run(2);
+        int again = 0;
+        p->Run(5, [&](double) { p->b.Copy().ragdoll = true; again += static_cast<int>(p->b.last.again.size()); });
+        Check(again == 1 && p->b.Orders("PlayFacialAnim") == 0, "the copy that does not get up is asked for again, once: " + std::to_string(again));
+    }
+    {
+        auto p = std::make_unique<Pair>();
+        p->Offer();
+        p->Run(2);
+        p->b.talking = {"A"};
+        p->Run(6);
+        const int first = p->b.Orders("PlayFacialAnim");
+        Check(first >= 2 && first <= 6 && p->b.world.Count("RequestAnimDict", 0) >= 1, "the mouth of whoever talks moves: " + std::to_string(first) + " clips in six seconds");
+        p->b.talking.clear();
+        p->Run(3);
+        Check(p->b.Orders("PlayFacialAnim") == first, "and stops with the voice");
+        p->Offer(kPartFaces);
+        p->b.talking = {"A"};
+        p->Run(3);
+        Check(p->b.Orders("PlayFacialAnim") == first, "switched off in the server, it does not move");
+    }
+}
+
 int main() {
     Walks();
     Leaps();
     Fights();
     Backs();
+    Details();
     std::printf("selfcheck_body: %d failed\n", g_failed);
     return g_failed == 0 ? 0 : 1;
 }

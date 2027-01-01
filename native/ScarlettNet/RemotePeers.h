@@ -108,6 +108,18 @@ public:
         blastMs_ = nowMs;
     }
 
+    /// Those copies are taken away and made again in the same place.
+    void MakeAgain(const std::vector<std::string>& ids) {
+        std::lock_guard<std::mutex> lock(mu_);
+        for (const std::string& id : ids) if (const auto it = peers_.find(id); it != peers_.end()) it->second.again = true;
+    }
+
+    /// Who was heard in the last frame.
+    std::vector<std::string> Speaking() const {
+        std::lock_guard<std::mutex> lock(mu_);
+        return std::vector<std::string>(speakingIds_.begin(), speakingIds_.end());
+    }
+
     /// A held copy gets no orders from here until it is let go. Then the usual ones begin again.
     void SetHolds(const std::vector<std::pair<std::string, live::Hold>>& holds) {
         std::lock_guard<std::mutex> lock(mu_);
@@ -3653,17 +3665,19 @@ private:
         // Live character morph sync: allow real players to mirror Jason/Lucia/custom models directly.
         bool isBot = AnyBody(peer);
         bool canSyncModel = (!isBot || !IsProtagonistOrLocal(peer.requestedModel64, fallbackPedModel64));
-        if (peer.requestedModel64 != 0 &&
+        const bool again = std::exchange(peer.again, false);
+        const bool another = peer.requestedModel64 != 0 &&
             peer.requestedModel64 != peer.activeModel64 &&
             canSyncModel &&
             (scarlett::abi::ElapsedMs(nowMs, peer.lastModelChangeMs) >= 2500ULL) &&
-            scarlett::abi::IsModelInCdImage64(base, peer.requestedModel64)) {
+            scarlett::abi::IsModelInCdImage64(base, peer.requestedModel64);
+        if (again || another) {
             if (peer.blipHandle != 0) scarlett::abi::RemoveBlip(base, peer.blipHandle);
             DetachPedAndReleaseVehicleUnlocked(base, peer, localVehicle, nowMs, true);
             scarlett::abi::SafeDeletePed(base, peer.ped);
             peer.hand.Forget();
             const uint64_t oldModel = peer.activeModel64;
-            peer.activeModel64 = peer.requestedModel64;
+            if (another) peer.activeModel64 = peer.requestedModel64;
             peer.lastModelChangeMs = nowMs;
             peer.stage = SpawnStage::Idle;
             peer.nextRetryMs = nowMs + 100;
@@ -3716,7 +3730,7 @@ private:
                     live::Apart(blastAt_, pedCheckPos.x, pedCheckPos.y, pedCheckPos.z) < 20.0;
                 int32_t maxCap = isFirearm || byBlast ? 150 : 35;
                 int32_t dmg = (std::max)(1, (std::min)(maxCap, rawDelta));
-                pendingHits_.push_back(PeerHitOut{peer.id, localWeaponHash, dmg});
+                pendingHits_.push_back(PeerHitOut{peer.id, localWeaponHash, dmg, byBlast ? scarlett::abi::kNoBone : scarlett::abi::GetPedLastDamageBone(base, peer.ped)});
                 peer.lastHitSentMs = nowMs;
             }
             ResetDamageProbe(base, peer.ped, peer, nowMs, false);

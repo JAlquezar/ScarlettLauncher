@@ -189,6 +189,28 @@ private:
     uint64_t since_ = 0;
 };
 
+/// A copy that stays on the ground while its player has been standing for a while. First its orders are taken away, and if that is not
+/// enough it is made again.
+class FallenWatch {
+public:
+    enum class Do : uint8_t { Nothing, Free, Again };
+    static constexpr uint64_t kFreeMs = 2000, kAgainMs = 3500, kRestMs = 10000;
+    Do Step(bool copyDown, bool playerUp, uint64_t now) {
+        if (!copyDown || !playerUp) { since_ = 0; freed_ = false; return Do::Nothing; }
+        if (since_ == 0) since_ = now;
+        if (!freed_ && now - since_ >= kFreeMs) { freed_ = true; return Do::Free; }
+        if (now - since_ < kAgainMs || now < restMs_) return Do::Nothing;
+        since_ = 0;
+        freed_ = false;
+        restMs_ = now + kRestMs;
+        return Do::Again;
+    }
+
+private:
+    uint64_t since_ = 0, restMs_ = 0;
+    bool freed_ = false;
+};
+
 /// How many times something happened since the last look. The counters have 8 bits and wrap around.
 class Counter {
 public:

@@ -930,13 +930,16 @@ static void Core() {
     c.link.language = "en";
     int health = 200, blips = 0;
     float where[3] = {100, 50, 30}, ground = 20, heading = -1;
-    bool frozen = false, solid = true, safe = false, driving = false;
+    bool frozen = false, solid = true, safe = false, driving = false, bound = false;
     std::set<uint32_t> marks;
     c.link.play = [&](const std::string& name, const Cells& in, uint64_t* ret) {
         ret[0] = 0;
         if (name == "GetEntityHealth") ret[0] = uint64_t(health);
         else if (name == "GetEntityMaxHealth") ret[0] = 200;
         else if (name == "SetEntityHealth") health = int(in.at[2]);
+        else if (name == "CuffPed") bound = true;
+        else if (name == "UncuffPed") bound = false;
+        else if (name == "IsPedCuffed") ret[0] = bound;
         else if (name == "IsEntityDead") ret[0] = health <= 0;
         else if (name == "DoesEntityExist") ret[0] = 1;
         else if (name == "GetFrameTime") ret[0] = detail::FloatCell(0.02f);
@@ -1206,12 +1209,22 @@ static void Core() {
     Check(health == 40, "roleplay: with /god there is none of it");
     order("admin:god", false);
     health = 200;
+    const auto cuffs = [&](bool on) { c.Event("scarlett-roleplay:cuffs", mp::Writer().Array(1).Bool(on).Take()); c.Step(3); };
+    cuffs(true);
+    const bool behind = bound;
+    bound = false;  // another body: it comes without them
+    seconds(1);
+    const bool kept = bound;
+    cuffs(false);
+    seconds(1);
+    Check(behind && kept && !bound, "roleplay: the hands of whoever is in handcuffs go behind the back, also after coming back to life");
+    cuffs(true);
     marks.clear();
     for (int i = 0; i < 2; ++i) { c.Event("scarlett-roleplay:mark", mp::Writer().Array(3).Number(1).Number(2).Number(3).Take()); c.Step(3); }
     Check(marks.size() == 1, "roleplay: one call on the map at a time");
     c.pages.log.clear();
     c.Stop("scarlett-roleplay");
-    Check(c.Until([&] { return !c.world.IsRunning("scarlett-roleplay"); }) && marks.empty() && c.pages.Saw("\"bars\":[]"), "roleplay: it takes its bars and its mark with it");
+    Check(c.Until([&] { return !c.world.IsRunning("scarlett-roleplay"); }) && marks.empty() && !bound && c.pages.Saw("\"bars\":[]"), "roleplay: it takes its bars, its mark and the handcuffs with it");
     order("scarlett:hold", true);
     const bool tied = frozen;
     order("scarlett:hold", false);
@@ -2673,7 +2686,43 @@ static const Shape* TextNamed(const std::vector<Shape>& all, const std::string& 
     return nullptr;
 }
 
+/// The bones of a person by the numbers of GTA V, as every resource that hangs something from a hand has them.
+static void Bones() {
+    namespace bn = scarlett::bones;
+    // The ones that the executable itself turns from a name, and some of GTA V that were always the hash of theirs.
+    Check(bn::TagOf("SKEL_Head") == 21030 && bn::TagOf("skel_r_hand") == 22798 && bn::TagOf("SKEL_L_Hand") == 34606 && bn::TagOf("SKEL_Pelvis") == 56200, "bones: a number comes from the name");
+    Check(bn::TagOf("IK_R_Hand") == 6286 && bn::TagOf("IK_Head") == 12844 && bn::TagOf("MH_L_Knee") == 46078, "bones: some are the same in both games");
+    bool apart = true, ordered = true, comesBack = true;
+    for (const bn::Old& o : bn::kOld) {
+        for (const bn::Old& other : bn::kOld) apart = apart && (bn::TagOf(other.name) != o.tag || other.name == o.name);
+        ordered = ordered && (&o == bn::kOld || (&o)[-1].tag < o.tag);
+        comesBack = comesBack && bn::TagOf(bn::OldOf(bn::ToGtaV(bn::TagOf(o.name)))->name) == bn::TagOf(o.name);
+    }
+    Check(apart && ordered && comesBack, "bones: no number means one bone there and another one here");
+    Check(bn::FromGtaV(31086).first == 21030 && bn::FromGtaV(777).first == 777 && bn::ToGtaV(21030) == 31086 && bn::ToGtaV(22798) == 57005, "bones: there and back");
+
+    Client c(L"bones");
+    c.Join();
+    int64_t at = 0;
+    c.link.play = [&](const std::string& name, const Cells& in, uint64_t* ret) {
+        if (name == "GetPedBoneIndex") { const int32_t t = int32_t(in.at[2]); ret[0] = uint64_t(t == 21030 ? 40 : t == 22798 ? 60 : t == 14414 ? 20 : t == 777 ? 7 : 0xFFFFFFFFull); return true; }
+        if (name == "GetPedBoneCoords") { at = int64_t(in.at[2]); return true; }
+        if (name == "GetPedLastDamageBone") { ret[0] = 1; *reinterpret_cast<uint64_t*>(in.at[2]) = 21030; return true; }
+        return false;
+    };
+    Check(c.Run("bones", R"LUA(
+        local ped = PlayerPedId()
+        print('hand', GetPedBoneIndex(ped, 28422), GetPedBoneIndex(ped, 57005), GetPedBoneIndex(ped, 31086), GetPedBoneIndex(ped, 24818), GetPedBoneIndex(ped, 0), GetPedBoneIndex(ped, 60309), GetPedBoneIndex(ped, 777))
+        local was, bone = GetPedLastDamageBone(ped)
+        print('shot', was, bone)
+        GetPedBoneCoords(ped, 0x796E, 0.0, 0.0, 0.1)
+    )LUA") && c.Said("hand\t60\t60\t40\t20\t0\t-1\t7") && c.Said("shot\ttrue\t31086") && at == 21030, "bones: the hand, the head and where the shot went in, for a resource of FiveM");
+    at = 0;
+    Check(c.Run("here", "print('here', GetPedBoneIndex(PlayerPedId(), 31086), GetPedBoneIndex(PlayerPedId(), 21030))", "meta scarlett_dialect gta6\n") && c.Said("here\t-1\t40"), "bones: a resource of this game says the ones of this game");
+}
+
 static void FiveM() {
+    Bones();
     // Controls by their number: keyboard and pad, with the chat open, and turned off by another resource.
     {
         Client c(L"controls");

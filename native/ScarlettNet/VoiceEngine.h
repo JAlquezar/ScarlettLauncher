@@ -525,6 +525,9 @@ public:
         logs_.clear();
     }
 
+    /// This player is being sent to somebody in this moment.
+    bool TalkingNow(ULONGLONG nowMs) const { return localTalkChannel_.load() >= 0 && nowMs <= localTalkExpiryMs_.load(); }
+
     bool IsPeerSpeaking(const std::string& peerId, ULONGLONG nowMs) const {
         if (peerId.empty()) return false;
         std::lock_guard<std::mutex> lock(mu_);

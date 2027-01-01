@@ -1026,6 +1026,7 @@ private:
     void DefineCompat();
     void DefineFiveMGame();
     void DefineControls();
+    void DefineBones();
     void DefineTexts();
     void DefineFades();
     void DefineShapes();
@@ -1199,4 +1200,5 @@ private:
 #include "ScriptWorldMoney.h"
 #include "ScriptWorldPhone.h"
 #include "ScriptWorldFiveM.h"
+#include "ScriptWorldBones.h"
 #include "ScriptWorldLanding.h"

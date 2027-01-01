@@ -9,6 +9,7 @@
 #include "LiveGuard.h"
 #include "LiveMarks.h"
 #include "LivePushed.h"
+#include "TalkFace.h"
 #include "LiveWorld.h"
 #include "WorldLog.h"
 
@@ -26,6 +27,8 @@ public:
         abi::Vec3 pos{};
         bool immortal = false, night = false;
         bool postures = false;  // the server speaks of them
+        bool talks = false;     // this player, now
+        std::vector<std::string> talking;  // the others that are heard
     };
     struct Out { uint8_t tag = 0; Bytes payload; bool reliable = false; };
     struct Wound { uint32_t netId = 0; int amount = 0; };
@@ -34,6 +37,7 @@ public:
         std::vector<PosedCopy> posed;
         std::vector<Wound> wounds;                        // what characters of others did to this player
         std::vector<abi::Vec3> blasts;                    // explosions of this game
+        std::vector<std::string> again;                   // copies that have to be made again
     };
 
     explicit LiveSync(ent::EntitySync& entities) : entities_(entities) {}
@@ -109,6 +113,7 @@ public:
                 if (log_->On()) log_->Write(scarlett::trace::WorldLog::Event("act", "shown").Text("who", p.id.substr(0, 8)).Text("why", note));
                 if (++noted_ <= 60) Log("copy of " + p.id.substr(0, 8) + ": " + note);
             }
+            GetUp(f, p, a.Act(), walks, body, look, out);
             if (heard && p.alive) {
                 if (Has(kPartMarks)) look.marks.Show(f.base, f.now, p, a.Act());
                 if (Has(kPartRooms)) look.marks.Enter(f.base, f.now, p, a.Act());
@@ -120,6 +125,7 @@ public:
         }
 
         bodies_.End(fine);
+        Talk(f, peers);
 
         std::vector<PeerView> people = peers;
         PeerView me;
@@ -181,9 +187,32 @@ private:
     struct Stats { uint32_t acts = 0, actsIn = 0, npcs = 0, npcsIn = 0, hits = 0, hitsIn = 0, cars = 0, carsIn = 0, blasts = 0, blastsIn = 0, thrown = 0, thrownIn = 0, broken = 0, brokenIn = 0, removed = 0, pushed = 0, pushedIn = 0; };
 
     /// What is seen on a copy besides its movements.
-    struct Look { Marks marks; Rider rider; scarlett::body::Guide guide; double guidedMs = 0; };
+    struct Look { Marks marks; Rider rider; scarlett::body::Guide guide; double guidedMs = 0; FallenWatch fallen; };
 
     bool Has(uint32_t part) const { return (off_ & part) == 0; }
+
+    /// Nobody is left lying on the ground while its player walks.
+    void GetUp(const Frame& f, const PeerView& p, const PlayerAct& act, bool walks, const scarlett::body::Shown* body, Look& look, Result& out) {
+        const bool falls = act.move == Move::Ragdoll || act.move == Move::Fall || act.move == Move::FreeFall || act.move == Move::Parachute;
+        const bool limp = body != nullptr && (body->flags & (scarlett::body::kPoseLimp | scarlett::body::kPoseAir)) != 0;
+        switch (look.fallen.Step(walks && abi::IsPedRagdoll(f.base, p.ped), walks && !falls && !limp, f.now)) {
+            case FallenWatch::Do::Nothing: return;
+            case FallenWatch::Do::Free: abi::ClearPedTasksImmediately(f.base, p.ped); return;
+            case FallenWatch::Do::Again:
+                out.again.push_back(p.id);
+                Log("copy of " + p.id.substr(0, 8) + ": it stayed on the ground while its player walks, so it is made again");
+                return;
+        }
+    }
+
+    void Talk(const Frame& f, const std::vector<PeerView>& peers) {
+        if (!Has(kPartFaces)) { faces_.Clear(); return; }
+        std::vector<std::pair<std::string, NativeHandle>> now;
+        for (const std::string& id : f.talking)
+            for (const PeerView& p : peers) if (p.id == id && p.alive && p.ped.IsValid() && std::hypot(p.x - f.pos.x, p.y - f.pos.y) < 40.0) now.emplace_back(id, p.ped);
+        if (f.talks) now.emplace_back(std::string(), f.ped);
+        faces_.Step(f.base, f.now, now);
+    }
 
     static double Fine() {
 #ifdef SCARLETT_FAKE_GAME
@@ -228,6 +257,7 @@ private:
         looks_.clear();
         peers_.clear();
         bodies_.Clear();
+        faces_.Clear();
         postures_.clear();
         dents_.Clear();
         pushed_.Clear();
@@ -668,6 +698,7 @@ private:
     JumpWays jumpWays_;
     std::map<std::string, Look> looks_;
     scarlett::body::BodySync bodies_;
+    TalkFace faces_;
     std::vector<Heard> postures_;          // those that arrived since the last frame
     Rider standing_;                       // this player
     Dents dents_;

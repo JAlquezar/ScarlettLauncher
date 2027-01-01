@@ -11,6 +11,9 @@
 IsPedJumping              | 0xFF5F4068312543A6 | e                     | b
 IsPedBeingJacked          | 0x20E676EC65B6801D | e                     | b
 IsPedClimbing             | 0xB74019DCAC1734B0 | e                     | b
+PlayFacialAnim            | 0x5363FF121E19A357 | e h h                 | 0
+RequestAnimDict           | 0xCDE06B4B579D5D52 | h                     | 0
+HasAnimDictLoaded         | 0xFF64BF35D8009017 | h                     | b
 IsPedVaulting             | 0x0A8CF4A1EE838F2E | e                     | b
 IsPedClimbingLadder       | 0x4972AD4AA69BCBDB | e                     | b
 IsPedFalling              | 0x0E3B205C046D5EFD | e                     | b

@@ -149,7 +149,7 @@ GetPedCauseOfDeath                   | 0x4D2D23A6E9001BD5 | e                   
 GetPedSourceOfDeath                  | 0x147B8D736C3749B2 | e                               | e
 GetPedTimeOfDeath                    | 0xCEE51675E1677E84 | e                               | i
 GetPedLastDamageBone                 | 0x42615B6328A69F09 | e I                             | b
-ApplyDamageToPed                     | 0x29C0E72B968EA831 | e i i#1 e#0 b#0 h#0             | 0
+ApplyDamageToPed                     | 0x29C0E72B968EA831 | e i i#-1 e#0 b#0 h#0            | 0
 ResurrectPed                         | 0x74639FCA8E43717C | e                               | 0
 GetPedMaxHealth                      | 0x17CDB10CB8FF5BE9 | e                               | i
 SetPedMaxHealth                      | 0xB0CBE62C0A09C873 | e i                             | 0

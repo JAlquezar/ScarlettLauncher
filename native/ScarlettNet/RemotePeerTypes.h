@@ -181,6 +181,7 @@ struct RemotePeer {
     float lastGaitDirX = 0.0f;
     float lastGaitDirY = 0.0f;
     FootTaskMode footTaskMode = FootTaskMode::Idle;
+    bool again = false;  // it has to be made once more
     foot::Follower foot;  // with the full synchronization, who says how it walks
     foot::Patience aimBack;
     foot::Placer place;
@@ -301,6 +302,7 @@ struct PeerHitOut {
     std::string victimId;
     uint32_t weaponHash = 0;
     int32_t damage = 0;
+    int32_t bone = -1;  // where it went in
 };
 
 struct PeerEvent {

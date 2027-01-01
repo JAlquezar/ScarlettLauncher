@@ -8,6 +8,7 @@
 #include <cstring>
 #include <vector>
 
+#include "BoneTags.h"
 #include "CallGuard.h"
 #include "ModelKey.h"
 #include "TaskSlots.h"
@@ -89,7 +90,8 @@ constexpr uintptr_t kNatGetGameplayCamRot    = 0x03CD1FC0ULL; // i32 -> v3 (1 ce
 constexpr uintptr_t kNatIsPlayerFreeAiming   = 0x04503140ULL; // i32 -> b (1 cell)
 constexpr uintptr_t kNatShootSingleBulletIgn = 0x03E843B0ULL; // 16 cells ->
 constexpr uintptr_t kNatTaskForceShootCoord  = 0x044C59B0ULL; // 7 cells ->
-constexpr int32_t   kBoneHead                 = 0x796E;        // SKEL_Head
+constexpr int32_t   kBoneHead                 = bones::kHead;  // SKEL_Head: the number of GTA V, 0x796E, is nothing here
+constexpr int32_t   kNoBone                   = -1;
 constexpr int32_t   kNoSeat                   = -1;            // wire value: -1=on foot, 0=driver, 1+=passenger
 constexpr int32_t   kNativeNoSeat             = -3;            // RAGE 9 native GET_SEAT_PED_IS_USING when on foot
 constexpr uintptr_t kNatRequestModel         = 0x04461060ULL; // u64 ->
@@ -116,7 +118,8 @@ constexpr uintptr_t kNatIsPedInMeleeCombat   = 0x04BD0AF0ULL; // h -> b (2 cells
 constexpr uintptr_t kNatGetPedMoney          = 0x04BCD440ULL; // h -> u32
 constexpr uintptr_t kNatIsPedDeadOrDying     = 0x04BD0030ULL; // h, b -> b
 constexpr uintptr_t kNatIsPedShooting        = 0x04BD1930ULL; // h -> b (2 cells)
-constexpr uintptr_t kNatApplyDamageToPed     = 0x04BD88B0ULL; // h, i32 dmg, i32 flags, h instigator, b, u32 wpn -> (8 cells)
+constexpr uintptr_t kNatApplyDamageToPed     = 0x04BD88B0ULL; // h, i32 dmg, i32 bone (-1 none), h instigator, b, u32 wpn -> (8 cells)
+constexpr uintptr_t kNatGetPedLastDamageBone = 0x04BDCFE0ULL; // h, i32* -> b (3 cells)
 constexpr uintptr_t kNatSetPedFleeAttr       = 0x04BD8D60ULL; // h, i32, b -> (4 cells)
 constexpr uintptr_t kNatSetPedCombatAttr     = 0x03CD7A40ULL; // h, i32, b -> (4 cells)
 constexpr uintptr_t kNatSetPedDiesWhenInjured = 0x04BD8AC0ULL; // h, b -> (3 cells)
@@ -703,19 +706,31 @@ inline void ApplyDamageToPed(
     NativeHandle victim,
     int32_t damage,
     NativeHandle instigator,
-    uint32_t weaponHash = 0) {
+    uint32_t weaponHash = 0,
+    int32_t bone = kNoBone) {
     if (!base || !victim.IsValid() || damage <= 0) return;
     uint64_t args[8] = {
         victim.lo,
         victim.hi,
         static_cast<uint64_t>(static_cast<uint32_t>(damage)),
-        1ULL,  // armor-respecting damage flag
+        static_cast<uint64_t>(static_cast<uint32_t>(bone)),
         instigator.lo,
         instigator.hi,
         0ULL,
         static_cast<uint64_t>(weaponHash),
     };
     InvokeNative(base, kNatApplyDamageToPed, args, 8, nullptr);
+}
+
+/// Where the game says that it was hit the last time, or kNoBone.
+inline int32_t GetPedLastDamageBone(uintptr_t base, NativeHandle h) {
+    if (!base || !h.IsValid()) return kNoBone;
+    alignas(16) uint64_t out[2]{};
+    uint64_t args[3] = {h.lo, h.hi, reinterpret_cast<uint64_t>(out)};
+    uint64_t ret[4]{};
+    InvokeNative(base, kNatGetPedLastDamageBone, args, 3, ret);
+    const int32_t bone = static_cast<int32_t>(static_cast<uint32_t>(out[0]));
+    return (ret[0] & 0xFF) != 0 && bone > 0 && bone <= 0xFFFF ? bone : kNoBone;
 }
 
 inline int32_t GetPedArmour(uintptr_t base, NativeHandle ped, int32_t slot = 0) {

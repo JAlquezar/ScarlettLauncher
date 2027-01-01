@@ -14,6 +14,7 @@
 #include <string>
 #include <vector>
 
+#include "BoneTags.h"
 #include "TaskSlots.h"
 
 namespace scarlett::abi {
@@ -46,6 +47,7 @@ struct Ent {
     std::vector<uint32_t> look;
     uint32_t outfit = 0, pieces = 0;              // the one of the game that it wears, and the one that somebody tried to copy piece by piece
     bool object = false, broken = false, shooting = false, ragdoll = false;
+    int hitBone = -1;
     int armour = 0, proofs = 0, lights = 0;
     int lightSwitch = 0;                          // 0: the game decides by itself all the time, and undoes what anybody else lit
     uint32_t weapon = 0, blow = 0, nextBlow = 0;  // the one it gives, and the one it was told to give
@@ -121,6 +123,7 @@ public:
         for (const Order& o : orders) n += o.name == name && o.ent == ent ? 1 : 0;
         return n;
     }
+    std::set<uint64_t> clips;  // sets of animations in memory
     void Note(const char* name, uint64_t ent, std::vector<uint64_t> cells = {}) { orders.push_back(Order{name, ent, now, std::move(cells)}); if (orders.size() > 20000) orders.erase(orders.begin(), orders.begin() + 10000); }
 
     static float Num(uint64_t cell) { const uint32_t b = static_cast<uint32_t>(cell); float v = 0; std::memcpy(&v, &b, 4); return v; }
@@ -163,6 +166,8 @@ public:
         if (n == "DeleteObject") { uint64_t h[2]; std::memcpy(h, reinterpret_cast<const void*>(c[0]), 16); Note(name, h[0]); Delete(h[0]); return; }
 
         if (n == "GetInteriorAtCoords") { ret[0] = Num(c[0]) > roomFrom ? 9 : 0; return; }
+        if (n == "RequestAnimDict") { Note(name, 0, {c[0]}); clips.insert(c[0]); return; }
+        if (n == "HasAnimDictLoaded") { ret[0] = clips.count(c[0]); return; }
         if (n == "IsValidInterior" || n == "IsInteriorReady") { ret[0] = c[0] == 9 ? 1 : 0; return; }
         if (n == "TaskPutPedIntoMelee") {
             uint64_t who[4];
@@ -464,7 +469,7 @@ inline void SetVehicleBodyHealth(uintptr_t b, NativeHandle h, float v) { if (Ent
 inline bool IsVehicleTyreBurst(uintptr_t b, NativeHandle h, int32_t w, bool = false) { const Ent* e = E(b, h); return e && (e->tyres >> w & 1) != 0; }
 inline void SetVehicleTyreBurst(uintptr_t b, NativeHandle h, int32_t w, bool = true, float = 1000.0f) { if (Ent* e = E(b, h)) e->tyres = static_cast<uint8_t>(e->tyres | 1u << w); }
 inline void SmashVehicleWindow(uintptr_t b, NativeHandle h, int32_t w) { if (Ent* e = E(b, h)) e->windows = static_cast<uint16_t>(e->windows | 1u << w); }
-inline void ApplyDamageToPed(uintptr_t b, NativeHandle h, int32_t d, NativeHandle by, uint32_t) { if (Ent* e = E(b, h)) { e->health = (std::max)(0, e->health - d); if (by.IsValid()) e->hurtBy = by.lo; } }
+inline void ApplyDamageToPed(uintptr_t b, NativeHandle h, int32_t d, NativeHandle by, uint32_t, int32_t bone = -1) { if (Ent* e = E(b, h)) { e->health = (std::max)(0, e->health - d); e->hitBone = bone; if (by.IsValid()) e->hurtBy = by.lo; } }
 inline void SetEntityHealth(uintptr_t b, NativeHandle h, int32_t v) { if (Ent* e = E(b, h)) { e->health = v; e->dead = v <= 0; } }
 inline bool GetIsVehicleEngineRunning(uintptr_t b, NativeHandle h) { const Ent* e = E(b, h); return e && e->engineOn; }
 inline bool IsVehicleSirenOn(uintptr_t b, NativeHandle h) { const Ent* e = E(b, h); return e && e->siren; }
@@ -545,7 +550,8 @@ inline void SetVehicleSteerBias(uintptr_t, NativeHandle, float) {}
 inline void SetBlockingOfNonTemporaryEvents(uintptr_t, NativeHandle, bool) {}
 inline void SetPedFleeAttributes(uintptr_t, NativeHandle, int32_t, bool) {}
 inline void SetPedCanRagdoll(uintptr_t, NativeHandle, bool) {}
-constexpr int32_t kBoneHead = 0x796E;
+constexpr int32_t kBoneHead = bones::kHead, kNoBone = -1;
+inline int32_t GetPedLastDamageBone(uintptr_t b, NativeHandle h) { const Ent* e = E(b, h); return e ? e->hitBone : kNoBone; }
 inline Vec3 GetPedBoneCoords(uintptr_t b, NativeHandle h, int32_t, float, float, float) {
     const Ent* e = E(b, h);
     if (!e) return {};
