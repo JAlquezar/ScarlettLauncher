@@ -529,6 +529,7 @@ inline void World::DefineShapes() {
         ink(g, 13, colour, alpha);
         out.Array(0);
         if (alpha <= 0 || !IsNear(r, at, kMarkMetres)) return;
+        if (AsObject(r, kind, at, size, colour, alpha)) return;
         const double rx = std::fabs(size.x) / 2, ry = std::fabs(size.y) / 2;
         std::vector<mp::Vec> p;
         if (kind == 1) {
@@ -676,6 +677,7 @@ inline void World::DefineFiveMGame() {
     DefineFades();
     DefineWeather();
     DefineMap();
+    DefinePoints();
     DefineCars();
     DefineShapes();
     DefineLanding();

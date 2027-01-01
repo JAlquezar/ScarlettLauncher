@@ -164,6 +164,8 @@ IsInteriorReady           | 0x2BA240376BEA9F2D | i                     | b
 SetBlipLabel              | 0x6D506409F43F5177 | i P                   | 0
 AddBlipModifier           | 0x40E921D099D2C9B5 | i h                   | b
 SetBlipColour             | 0xB8122E322D15FD34 | i b h                 | b
+CreateMarker              | 0x3EE3A8EDB00C611A | P                     | i
+RemoveMarker              | 0xAD5DE3C4D6CD6A2C | i                     | i
 
 [later]
 SetPedMaxMoveBlendRatio    | 0xBD882D146BFE0D2D | e f                   | 0
