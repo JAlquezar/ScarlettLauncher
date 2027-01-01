@@ -279,6 +279,8 @@ constexpr uintptr_t kNatDoesCamExist           = 0x03CD0250ULL; // i32 -> b (1 c
 constexpr uintptr_t kNatPointCamAtCoord        = 0x03CD5500ULL; // i32, v3 -> (3 cells)
 constexpr uintptr_t kNatRenderScriptCams       = 0x03CD5EE0ULL; // b, b, i32, b, b, i32 -> (6 cells)
 constexpr uintptr_t kNatSetCamActive           = 0x03CD64A0ULL; // i32, b -> (2 cells)
+constexpr uintptr_t kNatStartShapeTestRay    = 0x04462E00ULL; // v3, v3, i32, h, i32 -> i32 (8 cells), made at once
+constexpr uintptr_t kNatGetShapeTestResult   = 0x0445F390ULL; // i32, i32*, v3*, v3*, h*, b -> i32: 2 is ready (6 cells)
 constexpr uintptr_t kNatSetCamCoord            = 0x03CD6540ULL; // i32, v3, b -> (4 cells)
 constexpr uintptr_t kNatSetCamFov              = 0x03CD6640ULL; // i32, f32 -> (2 cells)
 constexpr uintptr_t kNatGetGroundZAndNormal    = 0x03E85910ULL; // v3, f32*, v3* -> b (4 cells)
@@ -1000,6 +1002,34 @@ inline Vec3 GetGameplayCamCoord(uintptr_t base) {
     uint64_t ret[4]{};
     InvokeNative(base, kNatGetGameplayCamCoord, nullptr, 0, ret);
     return Vec3{U32ToFloat(ret[0]), U32ToFloat(ret[0] >> 32), U32ToFloat(ret[1]), 0.0f};
+}
+
+/// What a line between two points meets first. Made at once, in the same call.
+/// @returns -1 when the game does not say, 0 with nothing in the way, 1 when something is
+inline int FirstInTheWay(uintptr_t base, const Vec3& from, const Vec3& to, NativeHandle ignore, Vec3& at, NativeHandle& what) {
+    at = Vec3{}; what = NativeHandle{};
+    if (!base) return -1;
+    uint64_t args[8] = {
+        static_cast<uint64_t>(FloatToU32(from.x)) | (static_cast<uint64_t>(FloatToU32(from.y)) << 32), static_cast<uint64_t>(FloatToU32(from.z)),
+        static_cast<uint64_t>(FloatToU32(to.x)) | (static_cast<uint64_t>(FloatToU32(to.y)) << 32), static_cast<uint64_t>(FloatToU32(to.z)),
+        0xFFFFFFFFULL,  // the map, cars, people, things and plants
+        ignore.lo, ignore.hi, 7};  // not glass, nor what can be walked through
+    uint64_t test[4]{};
+    InvokeNative(base, kNatStartShapeTestRay, args, 8, test);
+    if (static_cast<uint32_t>(test[0]) == 0) return -1;
+    // The game writes these sixteen bytes at a time and closes if they are not aligned.
+    alignas(16) uint32_t hit[4]{};
+    alignas(16) float end[4]{};
+    alignas(16) float normal[4]{};
+    alignas(16) uint64_t entity[2]{};
+    uint64_t ask[6] = {static_cast<uint32_t>(test[0]), reinterpret_cast<uint64_t>(hit), reinterpret_cast<uint64_t>(end), reinterpret_cast<uint64_t>(normal), reinterpret_cast<uint64_t>(entity), 0};
+    uint64_t ready[4]{};
+    InvokeNative(base, kNatGetShapeTestResult, ask, 6, ready);
+    if (static_cast<uint32_t>(ready[0]) != 2) return -1;
+    if (hit[0] == 0) return 0;
+    at = Vec3{end[0], end[1], end[2], 0.0f};
+    what.lo = entity[0]; what.hi = entity[1];
+    return 1;
 }
 
 inline Vec3 GetGameplayCamRot(uintptr_t base, int32_t rotOrder = 2) {

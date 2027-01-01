@@ -2035,6 +2035,7 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
             std::vector<scarlett::ui::NametagItem> fastNametags;
             { PartOfFrame part("players"); g_remotePeers.TickVisualsFast(base, fastPos, now, fastNametags); }
             if (!DrawsPart(scarlett::script::kHudNames)) fastNametags.clear();
+            else { PartOfFrame part("names"); g_remotePeers.LookForWalls(base, fastPed, fastVeh, now); }
             const bool d3dActive = g_d3d12Overlay.IsActivelyCompositing();
             g_nametagOverlay.SetExternalD3dCompositing(
                 d3dActive, g_d3d12Overlay.CanvasWidth(), g_d3d12Overlay.CanvasHeight());
@@ -4272,6 +4273,16 @@ DWORD WINAPI UdpSyncThread(LPVOID) {
                     for (const std::string& line : said) g_nametagOverlay.PushEvent(scarlett::ui::EventKind::Chat, line, 9000);
                     continue;
                 }
+                if (std::string said; msg.rfind("/names", 0) == 0) {
+                    scarlett::sight::NameChoices names = g_remotePeers.Names();
+                    const scarlett::sight::NameChoices before = names;
+                    if (scarlett::sight::NameOrder(names, msg, said)) {
+                        g_remotePeers.ChooseNames(names);
+                        if (!(names == before)) scarlett::voice::detail::WriteSmallFile(modDir + L"\\scarlett_names.txt", names.Text());
+                        g_nametagOverlay.PushEvent(scarlett::ui::EventKind::Chat, said, 9000);
+                        continue;
+                    }
+                }
                 if (g_scripts.OfferCommand(msg) || g_scripts.OfferChat(msg)) continue;
                 for (char& ch : msg) {
                     if (ch == '|' || ch == '\r' || ch == '\n') ch = ' ';
@@ -4499,6 +4510,7 @@ DWORD WINAPI WorkerThread(LPVOID) {
         return g_entitySync.ResolveVehicle(netId, out);
     });
     g_voiceEngine.SetModDir(modDir);
+    if (std::string text; scarlett::voice::detail::ReadSmallFile(modDir + L"\\scarlett_names.txt", text)) g_remotePeers.ChooseNames(scarlett::sight::NameChoices::Read(text));
     g_inGameBrowser.SetModDir(modDir);
     g_nametagOverlay.SetInFrame([] { return g_d3d12Overlay.PagesInFrame(); });
     g_d3d12Overlay.SetOwn(&g_nametagOverlay.Picture());
