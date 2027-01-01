@@ -134,10 +134,14 @@ public static partial class SystemReadinessService
             }
             case "webview2":
             {
-                await RunElevatedPowerShellAsync(
-                    "winget install --id Microsoft.EdgeWebView2Runtime --accept-package-agreements --accept-source-agreements --silent",
-                    ct);
-                return "Instalación de WebView2 lanzada correctamente.";
+                await WebView2Installer.InstallAsync(ct);
+                return I18n.T("str.preflight.webview2_done");
+            }
+            case "plugin_copies":
+            {
+                IReadOnlyList<string> stayed = PluginCopies.SetAside(PluginCopies.Find(active, config));
+                if (stayed.Count > 0) throw new IOException(I18n.F("str.preflight.copies_stayed_fmt", string.Join(" · ", stayed)));
+                return I18n.T("str.preflight.copies_done");
             }
             case "defender":
             {

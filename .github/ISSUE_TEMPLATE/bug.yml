@@ -1,0 +1,51 @@
+name: Something does not work
+description: Tell us about an error
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: Issues are public. Do not write passwords, keys or the address of a private server.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to see it
+      placeholder: |
+        1.
+        2.
+        3.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version of the launcher
+    validations:
+      required: true
+  - type: input
+    id: port
+    attributes:
+      label: Port and its version
+      placeholder: LarpCity v0.5.0
+  - type: input
+    id: pc
+    attributes:
+      label: Graphics card and version of Windows
+  - type: dropdown
+    id: where
+    attributes:
+      label: Where does it happen?
+      options:
+        - In the launcher
+        - In the game, alone
+        - In a server
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: The ZIP of "Export Logs" has no keys or passwords, but it has your name and the addresses of the servers. If you do not want them in public, paste only the lines of the error.

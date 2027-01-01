@@ -40,4 +40,4 @@ powershell -ExecutionPolicy Bypass -File native\ScarlettNet\selfcheck.ps1   # ru
 powershell -ExecutionPolicy Bypass -File native\ScarlettNet\interop.ps1     # real client code against a real server, over an invented world
 ```
 
-`interop.ps1` needs the `ScarlettServer` repository next to this one.
+`interop.ps1` needs the `ScarlettServer` repository next to this one. It starts twelve servers at once; with `-AtOnce 4 -Retry`, as CI runs it, they go in fours, and what came late gets one more try, alone.

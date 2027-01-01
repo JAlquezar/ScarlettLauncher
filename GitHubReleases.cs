@@ -99,13 +99,13 @@ public static class GitHubReleases
     }
 
     public static Task DownloadAsync(ReleaseAsset asset, string destination, IProgress<double>? progress,
-        CancellationToken ct) =>
-        DownloadCoreAsync(asset, destination, progress, ct);
+        CancellationToken ct, HttpClient? http = null) =>
+        DownloadCoreAsync(asset, destination, progress, http ?? Http, ct);
 
     private static async Task DownloadCoreAsync(ReleaseAsset asset, string destination, IProgress<double>? progress,
-        CancellationToken ct)
+        HttpClient http, CancellationToken ct)
     {
-        using var response = await Http.GetAsync(asset.Url, HttpCompletionOption.ResponseHeadersRead, ct);
+        using var response = await http.GetAsync(asset.Url, HttpCompletionOption.ResponseHeadersRead, ct);
         response.EnsureSuccessStatusCode();
 
         long total = response.Content.Headers.ContentLength ?? asset.Size;

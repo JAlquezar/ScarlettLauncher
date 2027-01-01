@@ -16,8 +16,10 @@ public partial class MainWindow
         {
             if (ChkStreamerPrivacyMode is not null)
                 ChkStreamerPrivacyMode.IsChecked = _config.StreamerPrivacyMode;
-            if (ChkAnonymousTelemetry is not null)
-                ChkAnonymousTelemetry.IsChecked = _config.EnableAnonymousTelemetry;
+            if (ChkProtectHomeNetwork is not null)
+                ChkProtectHomeNetwork.IsChecked = _config.ProtectHomeNetwork;
+            if (ChkChecksBeforePlaying is not null)
+                ChkChecksBeforePlaying.IsChecked = _config.ChecksBeforePlaying;
 
             if (TxtDirectIp is not null && !string.IsNullOrWhiteSpace(_config.CoopRelayAddress) && _config.StreamerPrivacyMode)
                 TxtDirectIp.Text = StreamerPrivacyService.MaskServerAddress(_config.CoopRelayAddress, true);
@@ -48,6 +50,24 @@ public partial class MainWindow
         }
     }
 
+    private void OnChecksBeforePlayingChanged(object sender, RoutedEventArgs e)
+    {
+        if (_suppressUxProEvents) return;
+        _config.ChecksBeforePlaying = ChkChecksBeforePlaying?.IsChecked == true;
+        ConfigStore.Save(_config);
+    }
+
+    private void OnProtectHomeNetworkChanged(object sender, RoutedEventArgs e)
+    {
+        if (_suppressUxProEvents) return;
+        bool next = ChkProtectHomeNetwork?.IsChecked == true;
+        if (_config.ProtectHomeNetwork == next) return;
+        _config.ProtectHomeNetwork = next;
+        ConfigStore.Save(_config);
+        RefreshActiveSessionConfig();
+        SetStatus(I18n.T(next ? "str.ux.home_network_on" : "str.ux.home_network_off"));
+    }
+
     private void OnStreamerPrivacyChanged(object sender, RoutedEventArgs e)
     {
         if (_suppressUxProEvents) return;
@@ -58,18 +78,6 @@ public partial class MainWindow
             ConfigStore.Save(_config);
             RefreshLastServerCard();
             SetStatus(I18n.T(_config.StreamerPrivacyMode ? "str.ux.streamer_mode_on" : "str.ux.streamer_mode_off"));
-        }
-    }
-
-    private void OnAnonymousTelemetryChanged(object sender, RoutedEventArgs e)
-    {
-        if (_suppressUxProEvents) return;
-        bool next = ChkAnonymousTelemetry?.IsChecked == true;
-        if (_config.EnableAnonymousTelemetry != next)
-        {
-            _config.EnableAnonymousTelemetry = next;
-            ConfigStore.Save(_config);
-            SetStatus(I18n.T(next ? "str.ux.telemetry_on" : "str.ux.telemetry_off"));
         }
     }
 

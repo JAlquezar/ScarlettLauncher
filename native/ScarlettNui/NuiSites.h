@@ -78,8 +78,21 @@ struct Site {
     std::string page;         // the path of its page, or a whole address when the page lives in another place
     std::string outside;      // the origin of that other place, or nothing
     int layer = 0;
+    std::vector<std::string> hosts;  // the places of the internet that its manifest declares
     std::map<std::string, script::PackageFile> files;  // by their path in lower case: Windows does not tell them apart
 };
+
+/// What the manifest writes in page_hosts: cdn.example.com, *.example.com, or a whole address. Nothing when it is none of them.
+inline std::string HostOf(const std::string& declared) {
+    const auto u = ParseUrl(declared.find("://") == std::string::npos ? "https://" + declared : declared);
+    return u ? u->host : "";
+}
+inline bool Declares(const Site& s, const std::string& host) {
+    if (!s.outside.empty() && HostOf(s.outside) == host) return true;
+    return std::any_of(s.hosts.begin(), s.hosts.end(), [&](const std::string& h) {
+        return h == host || (h.size() > 2 && h[0] == '*' && h[1] == '.' && host.size() > h.size() - 1 && host.compare(host.size() - h.size() + 1, h.size() - 1, h, 1, h.size() - 1) == 0);
+    });
+}
 
 /// The code of the resource is not for pages: neither what it declares about itself nor what runs in the game.
 inline bool IsServable(const script::PackageFile& f) {
@@ -112,6 +125,14 @@ public:
     void Close(const std::string& name) { sites_.erase(LowerOf(name)); }
     void Clear() { sites_.clear(); }
     size_t Count() const { return sites_.size(); }
+    bool AnyDeclares(const std::string& host) const { return std::any_of(sites_.begin(), sites_.end(), [&](const auto& kv) { return Declares(kv.second, host); }); }
+    /// The ports of this PC where somebody writes the page of a resource: ui_page 'http://localhost:5173'.
+    std::vector<int> LocalPorts() const {
+        std::vector<int> out;
+        for (const auto& kv : sites_)
+            if (const auto u = ParseUrl(kv.second.outside); u && u->scheme == "http") out.push_back(u->port.empty() ? 80 : std::atoi(u->port.c_str()));
+        return out;
+    }
 
     const Site* Of(const std::string& name) const { const auto it = sites_.find(LowerOf(name)); return it == sites_.end() ? nullptr : &it->second; }
     Site* Of(const std::string& resource) { return const_cast<Site*>(std::as_const(*this).Of(resource)); }

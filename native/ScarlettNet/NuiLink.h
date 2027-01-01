@@ -225,6 +225,10 @@ public:
     void SetFocus(const std::string& resource, bool keyboard, bool pointer) { std::lock_guard<std::mutex> lock(mu_); focus_ = {resource, keyboard, pointer}; SendFocus(); }
     void Show(bool shown) { std::lock_guard<std::mutex> lock(mu_); if (shown == shown_) return; shown_ = shown; SendShown(); }
     void Links(bool allowed) { std::lock_guard<std::mutex> lock(mu_); if (allowed == links_) return; links_ = allowed; SendLinks(); }
+    /// Whether the pages see the network of the player, and the server where the player is: its address, in numbers, and the port where it
+    /// answers the web. They reach that one wherever it is.
+    void Guard(bool closed) { std::lock_guard<std::mutex> lock(mu_); if (closed == guard_) return; guard_ = closed; SendNetwork(); }
+    void Server(const std::string& address, int port) { std::lock_guard<std::mutex> lock(mu_); if (address == address_ && port == port_) return; address_ = address; port_ = port; SendNetwork(); }
     void Key(uint32_t message, uint64_t w, uint64_t l, uint32_t modifiers) { mp::Writer m; m.Array(4).Int(message).Int(int64_t(w)).Int(int64_t(l)).Int(modifiers); Post(ToPages::Key, m); }
     void Mouse(uint32_t message, uint32_t buttons, uint32_t data, int x, int y) { mp::Writer m; m.Array(5).Int(message).Int(buttons).Int(data).Int(x).Int(y); Post(ToPages::Mouse, m); }
 
@@ -332,6 +336,7 @@ private:
         SendSize();
         SendShown();
         SendLinks();
+        SendNetwork();
         for (PageFiles& page : open_) {
             SendOpen(page);
             for (const std::string& json : std::exchange(page.early, {})) SendSay(page.resource, json);
@@ -369,14 +374,18 @@ private:
 
     void SendOpen(const PageFiles& p) {
         mp::Writer w;
-        w.Array(5).Text(p.resource).Text(p.page).Int(p.layer).Array(p.package->files.size());
+        w.Array(6).Text(p.resource).Text(p.page).Int(p.layer).Array(p.package->files.size());
         for (const script::PackageFile& f : p.package->files) w.Array(4).Text(f.path).Text(f.sha).Int(int64_t(f.bytes)).Bool(f.script);
         w.Text(p.data);
+        const size_t hosts = (std::min)(size_t(64), size_t(p.package->MetaCount("page_host")));
+        w.Array(hosts);
+        for (size_t i = 0; i < hosts; ++i) w.Text(*p.package->Meta("page_host", int64_t(i)));
         Send(ToPages::Open, w);
     }
     void SendSay(const std::string& resource, const std::string& json) { mp::Writer w; w.Array(2).Text(resource).Text(json); Send(ToPages::Say, w); }
     void SendShown() { mp::Writer w; w.Array(1).Bool(shown_); Send(ToPages::Shown, w); }
     void SendLinks() { mp::Writer w; w.Array(1).Bool(links_); Send(ToPages::Links, w); }
+    void SendNetwork() { mp::Writer w; w.Array(3).Bool(guard_).Text(address_).Int(port_); Send(ToPages::Network, w); }
     void SendFocus() { mp::Writer w; w.Array(3).Text(focus_.resource).Bool(focus_.keyboard).Bool(focus_.pointer); Send(ToPages::Focus, w); }
 
     /// Each size is a new piece of memory: a picture is never read with the measures of another.
@@ -408,7 +417,9 @@ private:
     std::shared_ptr<Process> process_;
     std::deque<uint64_t> starts_;
     uint64_t now_ = 0, nextStart_ = 0, startedAt_ = 0, idleSince_ = 0;
-    bool failed_ = false, shown_ = true, links_ = true, drop_ = false;
+    bool failed_ = false, shown_ = true, links_ = true, drop_ = false, guard_ = true;
+    std::string address_;  // of the server, in numbers
+    int port_ = 0;
     std::atomic<bool> ready_{false}, drawn_{false}, tellsWriting_{false};
     std::atomic<size_t> count_{0};
     std::atomic<uint64_t> hole_{0};

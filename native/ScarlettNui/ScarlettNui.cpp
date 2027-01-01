@@ -3,6 +3,7 @@
 // It has no window on the screen: WebView2 paints a visual that belongs to nobody, and Windows.Graphics.Capture gives
 // its picture, which goes to the game through shared memory. The game is the only one that starts it and talks to it.
 #include "NuiKeys.h"
+#include "NuiNet.h"
 #include "NuiProtocol.h"
 #include "NuiScripts.h"
 #include "NuiSites.h"
@@ -175,8 +176,8 @@ public:
         if (!Begin()) return 1;
         SetTimer(nullptr, 0, 1000, nullptr);
         while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
-            if (msg.hwnd == nullptr && msg.message == kWake) { Receive(); continue; }
-            if (msg.hwnd == nullptr && msg.message == WM_TIMER) { Expire(); continue; }
+            if (msg.hwnd == nullptr && msg.message == kWake) { Receive(); Connected(); continue; }
+            if (msg.hwnd == nullptr && msg.message == WM_TIMER) { Expire(); net_.Keep(); continue; }
             TranslateMessage(&msg);
             DispatchMessageW(&msg);
         }
@@ -184,6 +185,7 @@ public:
     }
 
 private:
+    struct Trip { std::string host; uint16_t port = 0; bool let = false; };
     struct Pending { ComPtr<ICoreWebView2WebResourceRequestedEventArgs> args; ComPtr<ICoreWebView2Deferral> deferral; std::string allow; uint64_t since = 0; };
 
     void Send(ToGame kind, const mp::Writer& body) {
@@ -211,9 +213,15 @@ private:
         // WebView2 wants a window that it belongs to. This one is never shown.
         window_ = CreateWindowExW(WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW, wc.lpszClassName, L"Scarlett", WS_POPUP, 0, 0, 1, 1, nullptr, nullptr, wc.hInstance, nullptr);
 
+        const bool net = net_.Start(store, [this](const std::string& host, uint16_t port, bool let) {
+            { std::lock_guard<std::mutex> lock(mu_); if (trips_.size() < 1024) trips_.push_back({host, port, let}); }
+            PostThreadMessageW(thread_, kWake, 0, 0);
+        });
+        if (!net) Log(2, "", "the pages have no internet: this PC did not give a port for it");
         auto options = Microsoft::WRL::Make<CoreWebView2EnvironmentOptions>();
         // Pages may sound without a click, as in FiveM, and they keep moving although no window of theirs is on the screen.
-        options->put_AdditionalBrowserArguments(L"--autoplay-policy=no-user-gesture-required --disable-features=CalculateNativeWinOcclusion,msSmartScreenProtection --disable-background-timer-throttling --disable-renderer-backgrounding --disable-backgrounding-occluded-windows");
+        const std::wstring arguments = L"--autoplay-policy=no-user-gesture-required --disable-features=CalculateNativeWinOcclusion,msSmartScreenProtection --disable-background-timer-throttling --disable-renderer-backgrounding --disable-backgrounding-occluded-windows --disable-background-networking" + net_.Arguments();
+        options->put_AdditionalBrowserArguments(arguments.c_str());
         ComPtr<ICoreWebView2EnvironmentOptions4> schemes;
         if (SUCCEEDED(options.As(&schemes))) {
             auto nui = Microsoft::WRL::Make<CoreWebView2CustomSchemeRegistration>(L"nui");
@@ -412,6 +420,7 @@ private:
             case ToPages::Close: {
                 const std::string id = r.Text();
                 sites_.Close(id);
+                Permits();
                 Order("{\"t\":\"close\",\"id\":" + Quoted(id) + "}");
                 Visible();
                 break;
@@ -463,6 +472,13 @@ private:
             case ToPages::Layer: { const std::string id = r.Text(); Order("{\"t\":\"layer\",\"id\":" + Quoted(id) + ",\"layer\":" + std::to_string(r.Int()) + "}"); break; }
             case ToPages::Shown: shown_ = r.Truth(); Visible(); break;
             case ToPages::Links: links_ = r.Truth(); break;
+            case ToPages::Network: {
+                permit_.guard = r.Truth();
+                permit_.server = IpOf(r.Text());
+                permit_.port = uint16_t(r.Int());
+                Permits();
+                break;
+            }
             default: break;
         }
     }
@@ -499,12 +515,46 @@ private:
             if (script::IsSha(f.sha) && script::IsPackagePath(f.path)) s.files[LowerOf(f.path)] = std::move(f);
         }
         const std::string id = s.resource, data = r.Text();
+        for (size_t n = r.End() ? 0 : r.Array(); n > 0; --n) if (std::string host = HostOf(r.Text()); !host.empty()) s.hosts.push_back(std::move(host));
         const int layer = s.layer;
         std::string why;
         if (!sites_.Open(std::move(s), why)) { Log(2, ResourceOf(id), why); return; }
         const Site& site = *sites_.Of(id);
+        Permits();
         Order("{\"t\":\"open\",\"id\":" + Quoted(id) + ",\"url\":" + Quoted(sites_.UrlOf(site)) + ",\"origin\":" + Quoted(site.outside.empty() ? OriginOf(site.resource) : site.outside) + ",\"layer\":" + std::to_string(layer) + ",\"data\":" + Quoted(data) + "}");
         Visible();
+    }
+
+    // ---------------------------------------------------------------- where the pages connect to
+
+    void Permits() {
+        permit_.developing.clear();
+        for (const int port : sites_.LocalPorts()) permit_.developing.insert(uint16_t(port));
+        net_.Allow(permit_);
+    }
+    /// Who asks for something of another place. It is seen here before it goes out; what a WebSocket asks for is only seen when it goes.
+    void Asked(const std::string& url, const std::string& origin, const std::string& from) {
+        const auto u = ParseUrl(url);
+        if (!u || u->host.empty() || (u->scheme != "https" && u->scheme != "http")) return;
+        const Site* who = sites_.OfOrigin(origin.empty() || origin == "null" ? from : origin);
+        if (!who) return;
+        if (asked_.size() < 1024) asked_.emplace(u->host, who->resource);
+        Undeclared(who->resource, u->host, Declares(*who, u->host));
+    }
+    void Connected() {
+        std::vector<Trip> trips;
+        { std::lock_guard<std::mutex> lock(mu_); trips.swap(trips_); }
+        for (const Trip& t : trips) {
+            const auto who = asked_.find(t.host);
+            const std::string resource = who == asked_.end() ? "" : who->second;
+            if (t.let) { if (resource.empty()) Undeclared("", t.host, sites_.AnyDeclares(t.host)); }
+            else if (told_.size() < 1024 && told_.insert("no " + t.host).second) Log(1, resource, "may not connect to " + t.host + ":" + std::to_string(t.port) + ": the pages do not see the network of the player");
+        }
+    }
+    /// It may go there. It is written once, so that whoever reads the log knows with whom the pages talk.
+    void Undeclared(const std::string& resource, const std::string& host, bool declared) {
+        if (!declared && told_.size() < 1024 && told_.insert(resource + " " + host).second)
+            Log(0, resource, (resource.empty() ? "a page connects to " : "its page connects to ") + host + ", which is not in the page_hosts of " + (resource.empty() ? "any" : "its") + " manifest");
     }
 
     void Visible() { controller_->put_IsVisible(shown_ && sites_.Count() > 0); }
@@ -555,7 +605,7 @@ private:
         // A question to one's own origin does not say from where it comes. Only the script of the page can write this header there.
         if (origin.empty() && mark.empty() && (v.kind == Sites::Kind::Call || v.kind == Sites::Kind::Log || v.kind == Sites::Kind::Link)) { v.kind = Sites::Kind::Refused; v.why = "a call that did not come from its page"; }
         switch (v.kind) {
-            case Sites::Kind::Pass: return S_OK;
+            case Sites::Kind::Pass: Asked(url, origin, HeaderOf(h.Get(), L"Referer")); return S_OK;
             case Sites::Kind::Root: Respond(a, 200, "Content-Type: text/html; charset=utf-8\r\nCache-Control: no-store", kRootPage, std::strlen(kRootPage), ""); return S_OK;
             case Sites::Kind::Allowed:
                 Respond(a, 204, "Access-Control-Allow-Methods: GET, HEAD, POST, PUT, PATCH, DELETE\r\nAccess-Control-Allow-Headers: *, X-Scarlett, Content-Type\r\nAccess-Control-Max-Age: 600", "", 0, v.allow);
@@ -677,6 +727,11 @@ private:
     ComPtr<ICoreWebView2> view_;
     ComPtr<ICoreWebView2_22> view22_;
     Sites sites_;
+    Proxy net_;
+    Permit permit_;
+    std::vector<Trip> trips_;                    // what the proxy did, until this thread looks at it
+    std::map<std::string, std::string> asked_;   // a place, and the first resource that asked for something there
+    std::set<std::string> told_;
     std::map<int64_t, Pending> calls_;
     std::map<std::string, uint64_t> checked_;
     std::map<std::string, int> logs_;

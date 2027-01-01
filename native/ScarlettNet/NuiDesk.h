@@ -70,11 +70,15 @@ public:
     // ---- The thread of the network.
 
     /// Another session, or none with "": nothing of the previous one is seen any more, although the game runs no scripts yet.
-    void NewSession(const std::string& server) {
+    /// The address is the one that answered, in numbers, and the port is the one of its web: its pages may ask there wherever it is.
+    void NewSession(const std::string& server, const std::string& address = "", int port = 0) {
         session_ = !server.empty();
         loading_.Session(server);
         pages_.Session(server);
+        pages_.Server(address, port);
     }
+    /// The player decides whether the pages see their network. By default, no.
+    void Guard(bool closed) { pages_.Guard(closed); }
     void OnLoadScreen(const Bytes& part) { if (loading_.Hear(part) && wake_) SetEvent(wake_); }
 
     /// The loading screen is over everything: our own menus and names are not drawn over it.
