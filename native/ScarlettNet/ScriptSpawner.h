@@ -83,7 +83,8 @@ private:
         if (j.dropped && j.task == 0) { j.answer = Fail("nobody waits for it"); return; }
         if (now > j.since + kPatienceMs) { j.answer = Fail(j.task ? "the game did not make it" : j.full ? "the game has no room for more" : "the game did not load its model"); return; }
         if (j.task == 0) {
-            j.full = (o.kind == SpawnKind::Vehicle && !room::TheRoom().ForCar(room::For::Script)) || (o.kind == SpawnKind::Ped && !room::TheRoom().ForPerson(room::For::Script));
+            const room::Room& room = room::TheRoom();
+            j.full = !(o.kind == SpawnKind::Vehicle ? room.ForCar(room::For::Script) : o.kind == SpawnKind::Ped ? room.ForPerson(room::For::Script) : room.ForThing(room::For::Script));
             if (j.full) return;
             abi::RequestModel64(base, o.model);
             if (taskType < 0 || !abi::HasModelLoaded64(base, o.model)) return;

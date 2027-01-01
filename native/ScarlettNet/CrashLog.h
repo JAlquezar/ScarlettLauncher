@@ -40,7 +40,7 @@ inline constexpr DWORD kFileBytes = 256 * 1024;
 struct State {
     std::atomic<int> phase{0}, players{0}, cars{-1}, people{-1}, carCopies{0}, peopleCopies{0};
     std::atomic<uint64_t> frameMs{0}, sinceMs{0};
-    std::atomic<uint64_t> room[6]{};  // places taken and, above, places that there are, in the order of GameRoom.h
+    std::atomic<uint64_t> room[8]{};  // places taken and, above, places that there are, in the order of GameRoom.h
     std::atomic<uint32_t> gameThread{0};
 };
 

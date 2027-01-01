@@ -246,7 +246,7 @@ static void HowFull() {
     struct Header { uint64_t data = 1; uint32_t place = 0, most = 0, used = 0; uint8_t rest[0x40]{}; };
     static Header heads[room::kTableCount];
     static uint8_t maker[0x80]{};
-    const int most[] = {200, 150, 250, 300, 600};
+    const int most[] = {200, 150, 250, 300, 600, 1000, 1850};
     for (size_t i = 0; i < room::kTableCount; ++i) {
         const room::Table& t = room::kTables[i];
         heads[i].place = t.place; heads[i].most = most[i];
@@ -303,6 +303,16 @@ static void HowFull() {
     heads[0].used = 20; heads[4].used = 400;
     look();
     Check(who(true) == 111 && who(false) == 11, "room: the movements are for the people");
+    heads[4].used = 100; heads[5].used = 950;
+    look();
+    Check(who(true) == 1 && who(false) == 1 && !r.ForThing(room::For::Script) && r.ForThing(room::For::Player), "room: the things of the scripts are of cars, people and objects");
+    heads[5].used = 880; heads[4].used = 400;
+    look();
+    Check(r.ForThing(room::For::Script) && r.ForThing(room::For::Traffic) == false, "room: and with room again only the traffic waits");
+    heads[5].used = 100; heads[6].used = 1800;
+    look();
+    Check(!r.ForThing(room::For::Script) && r.ForCar(room::For::Player), "room: the same with the list of the owners");
+    heads[6].used = 100;
     *reinterpret_cast<void**>(g_image + room::kTables[4].at) = reinterpret_cast<void*>(uintptr_t(0x10));
     look();
     Check(r.Now(4).used == 400, "room: a table that is not there is not read");

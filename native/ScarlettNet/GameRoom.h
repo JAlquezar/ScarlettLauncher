@@ -23,13 +23,15 @@
 namespace scarlett::room {
 
 enum class For : int { Traffic = 0, Script = 1, Player = 2 };
+/// Who takes a place in a table: the cars, the people, or everything that a script makes, whatever it is.
+enum class Of : uint8_t { Car, Person, All };
 
 struct Count { int used = -1, most = 0; bool Known() const { return most > 0 && used >= 0; } };
 
 /// A table of the game: where its address is, and the code that puts it there, which is compared before reading anything.
 struct Table {
     const char* name;
-    bool cars;             // or people
+    Of of;
     uint32_t at, putsIt;
     uint8_t code[7];
     uint32_t place;        // bytes of each place, as its header says
@@ -38,12 +40,15 @@ struct Table {
 
 // The places of a car model are one for each model that is loaded and not one for each car; the parts of a car, one for each.
 // Somebody on foot takes a movement for each thing that they do at once, and a pedestrian always has several.
+// The last two are of everything that a script makes and keeps, also an object: a map of a resource is the first that could fill them.
 inline constexpr Table kTables[] = {
-    {"car models", true, 0x08FE0848, 0x059059B9, {0x48, 0x89, 0x3D, 0x88, 0xAE, 0x6D, 0x03}, 0x700, {15, 8, 3}},
-    {"car parts A", true, 0x099AADE0, 0x05B081DC, {0x48, 0x89, 0x3D, 0xFD, 0x2B, 0xEA, 0x03}, 0xA00, {15, 8, 3}},
-    {"car parts B", true, 0x099AB7A8, 0x05B1159C, {0x48, 0x89, 0x3D, 0x05, 0xA2, 0xE9, 0x03}, 0x1E0, {15, 8, 3}},
-    {"car parts C", true, 0x099AADA8, 0x05B0847C, {0x48, 0x89, 0x3D, 0x25, 0x29, 0xEA, 0x03}, 0x560, {15, 8, 3}},
-    {"movements", false, 0x0A9E8AD0, 0x05AD8729, {0x48, 0x89, 0x35, 0xA0, 0x03, 0xF1, 0x04}, 0x600, {35, 15, 5}},
+    {"car models", Of::Car, 0x08FE0848, 0x059059B9, {0x48, 0x89, 0x3D, 0x88, 0xAE, 0x6D, 0x03}, 0x700, {15, 8, 3}},
+    {"car parts A", Of::Car, 0x099AADE0, 0x05B081DC, {0x48, 0x89, 0x3D, 0xFD, 0x2B, 0xEA, 0x03}, 0xA00, {15, 8, 3}},
+    {"car parts B", Of::Car, 0x099AB7A8, 0x05B1159C, {0x48, 0x89, 0x3D, 0x05, 0xA2, 0xE9, 0x03}, 0x1E0, {15, 8, 3}},
+    {"car parts C", Of::Car, 0x099AADA8, 0x05B0847C, {0x48, 0x89, 0x3D, 0x25, 0x29, 0xEA, 0x03}, 0x560, {15, 8, 3}},
+    {"movements", Of::Person, 0x0A9E8AD0, 0x05AD8729, {0x48, 0x89, 0x35, 0xA0, 0x03, 0xF1, 0x04}, 0x600, {35, 15, 5}},
+    {"script things", Of::All, 0x07BC4FD8, 0x05B49FDC, {0x48, 0x89, 0x3D, 0xF5, 0xAF, 0x07, 0x02}, 0x78, {10, 6, 2}},
+    {"owners", Of::All, 0x098F84A0, 0x05C8FE89, {0x48, 0x89, 0x35, 0x10, 0x86, 0xC6, 0x03}, 0x20, {10, 6, 2}},
 };
 inline constexpr size_t kTableCount = std::size(kTables), kScriptCars = kTableCount, kCounts = kTableCount + 1;
 
@@ -54,7 +59,7 @@ inline constexpr int kMostScriptCars = 100, kKeepScriptCars[3] = {15, 6, 0};
 inline constexpr int kAgain = 4;  // percent more that has to be free before somebody who waits goes on
 
 inline const char* NameOf(size_t i) { return i < kTableCount ? kTables[i].name : "script cars"; }
-inline bool OfCars(size_t i) { return i >= kTableCount || kTables[i].cars; }
+inline bool Takes(size_t i, Of what) { const Of of = i < kTableCount ? kTables[i].of : Of::Car; return of == what || of == Of::All; }
 inline int Keep(size_t i, int who) { return i < kTableCount ? kTables[i].keep[who] : kKeepScriptCars[who]; }
 
 namespace detail {
@@ -128,11 +133,12 @@ public:
 
     Count Now(size_t i) const { const uint64_t v = now_[i].load(std::memory_order_relaxed); return {v == 0 ? -1 : static_cast<int>(v & 0xFFFFFFFF), static_cast<int>(v >> 32)}; }
 
-    bool ForCar(For who) const { return Fits(true, who); }
-    bool ForPerson(For who) const { return Fits(false, who); }
+    bool ForCar(For who) const { return Fits(Of::Car, who); }
+    bool ForPerson(For who) const { return Fits(Of::Person, who); }
+    bool ForThing(For who) const { return Fits(Of::All, who); }
     /// The traffic that the game itself makes takes from the same tables: less of it while it is not enough for what the resources make.
-    float ShareOfCars() const { return Fits(true, For::Script, kTableCount) ? 1.0f : 0.4f; }
-    float ShareOfPeople() const { return Fits(false, For::Script, kTableCount) ? 1.0f : 0.4f; }
+    float ShareOfCars() const { return Fits(Of::Car, For::Script, kTableCount) ? 1.0f : 0.4f; }
+    float ShareOfPeople() const { return Fits(Of::Person, For::Script, kTableCount) ? 1.0f : 0.4f; }
 
     std::string Numbers(bool peaks) const {
         std::string s;
@@ -147,9 +153,9 @@ public:
     std::vector<std::string> TakeLines() { std::lock_guard<std::mutex> lock(mu_); return std::exchange(lines_, {}); }
 
 private:
-    bool Fits(bool cars, For who, size_t count = kCounts) const {
+    bool Fits(Of what, For who, size_t count = kCounts) const {
         if (!On()) return true;
-        for (size_t i = 0; i < count; ++i) if (OfCars(i) == cars && waits_[i].load(std::memory_order_relaxed) > static_cast<int>(who)) return false;
+        for (size_t i = 0; i < count; ++i) if (Takes(i, what) && waits_[i].load(std::memory_order_relaxed) > static_cast<int>(who)) return false;
         return true;
     }
     void Say(const std::string& text) { std::lock_guard<std::mutex> lock(mu_); if (lines_.size() < 50) lines_.push_back("[room] " + text); }
