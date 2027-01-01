@@ -572,8 +572,8 @@ static void Limits() {
         for _, n in ipairs({'execute', 'remove', 'rename', 'exit', 'getenv', 'tmpname', 'setlocale'}) do if os and os[n] ~= nil then found[#found + 1] = 'os.' .. n end end
         for _, n in ipairs({'io', 'os', 'package', 'ffi', 'debug', '../x', 'C:/Windows/win.ini', '@other/x', '@/x'}) do if pcall(require, n) then found[#found + 1] = 'require ' .. n end end
         for k in pairs(debug) do if k ~= 'traceback' and k ~= 'getinfo' then found[#found + 1] = 'debug.' .. k end end
-        for level = 0, 4 do for k, v in pairs(debug.getinfo(level, 'Slnutf') or {}) do if type(v) == 'function' or type(v) == 'table' then found[#found + 1] = 'getinfo.' .. k end end end
-        for k, v in pairs(debug.getinfo(print, 'Sutf')) do if type(v) == 'function' or type(v) == 'table' then found[#found + 1] = 'getinfo.' .. k end end
+        for level = 0, 4 do for k, v in pairs(debug.getinfo(level, 'Slnut') or {}) do if type(v) == 'function' or type(v) == 'table' then found[#found + 1] = 'getinfo.' .. k end end end
+        for _, f in ipairs({print, load, CreateThread, debug.getinfo}) do if debug.getinfo(f, 'f').func == f or debug.getinfo(f, 'f').func() ~= nil then found[#found + 1] = 'getinfo.func' end end
         print('found', #found, table.concat(found, ','))
         print('bytecode', load(string.dump and string.dump(function() end) or '\27Lua', 'x', 'b'))
         print('http', PerformHttpRequest, SaveResourceFile)
@@ -717,7 +717,7 @@ static void Natives() {
     Check(run("SetEntityLodDist(ped)") && in.count == 3 && in.at[2] == 0, "bulk: what the script leaves out is 0, as in FiveM");
     Check(run("SetEntityCoordsAndHeading(ped, 1.0, 2.0, 3.0, 90.0)") && Near(F(in.at[4]), 1.5707963), "bulk: a heading is in degrees also there");
     Check(run("print('hog', IsPedBeingHogtied(ped))") && c.Said("hog\tfalse"), "bulk: a question answers yes or no, and never 0");
-    Check(run("print('crash', ViCrashNowInt, SetGamePaused, SetAmmoInClip, QueueSavegameOperation, TerminateThread)") && c.Said("crash\tnil\tnil\tnil\tnil\tnil"), "bulk: the ones that close the game or touch the saved one do not exist");
+    Check(run("print('crash', ViCrashNowInt, SetGamePaused, RequestThreadExit, QueueSavegameOperation, TerminateThread, select('#', SetAmmoInClip(0, 0, 1)))") && c.Said("crash\tnil\tnil\tnil\tnil\tnil\t0"), "bulk: the ones that close the game or touch the saved one do not exist");
     c.link.log.clear();
     Check(run("SetAnimalMood(ped, true) SetAnimalMood(ped, false)") && std::count_if(c.link.log.begin(), c.link.log.end(), [](const std::string& s) { return s.find("only one public source") != std::string::npos; }) == 1, "bulk: a name that one source gives is said, once");
 
