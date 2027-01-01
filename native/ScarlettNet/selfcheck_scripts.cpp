@@ -260,6 +260,17 @@ struct FakeLink : GameLink {
     std::set<uint64_t> gone;
     bool Exists(NativeHandle h) override { return h.IsValid() && gone.count(h.lo) == 0; }
     scarlett::sound::Mix* Sounds() override { return &mix; }
+    /// A game that takes any drawing.
+    struct Wall : scarlett::picture::Store {
+        std::vector<std::string> did;
+        std::string PutInPhone(const scarlett::picture::Image& p, uint64_t& name) override { name = 0x7700000000000000ull | p.width; did.push_back("phone"); return {}; }
+        std::string PutOnMap(size_t place, const scarlett::picture::Image&, uint32_t& name) override { name = 0xABC00000u + uint32_t(place); did.push_back("map"); return {}; }
+        bool StillOnMap(size_t) override { return true; }
+        void BackOnMap(size_t place) override { did.push_back("back" + std::to_string(place)); }
+    } wall;
+    scarlett::picture::Shelf drawings;
+    scarlett::picture::Shelf* Pictures() override { return &drawings; }
+    void PutPictures(uint64_t now, bool off) override { drawings.Step(wall, now, off); }
     void KeepSounds(int percent) override { kept = percent; }
     bool HidePiece(const scarlett::places::Hide& h, bool hide) override { char s[80]; std::snprintf(s, sizeof(s), "%s %.1f %.1f %.1f %.1f", hide ? "hide" : "give", h.at.x, h.at.y, h.at.z, h.radius); cityDid.push_back(s); return true; }
     scarlett::places::PartIs CityPart(uint64_t key) override { const auto it = cityParts.find(key); return it == cityParts.end() ? scarlett::places::PartIs::Unknown : it->second ? scarlett::places::PartIs::Shown : scarlett::places::PartIs::Hidden; }
@@ -1931,6 +1942,7 @@ static void Lab() {
     int target = -1, blocked = 0, chosen = 0, screens = 0, loads = 3;
     bool shared = true, open = true;
     c.link.play = [&](const std::string& n, const Cells& in, uint64_t* ret) {
+        if (n == "BlipAddForCoords") { ret[0] = 77; return true; }
         ret[0] = 0;
         const auto number = [&](int i) { return int32_t(uint32_t(in.at[i])); };
         if (n == "DoesEntityExist" || n == "IsModelInCdimage") ret[0] = in.at[0] != abi::ModelFromText("there_is_no_such_thing");
@@ -1958,7 +1970,9 @@ static void Lab() {
     const size_t before = c.sent.size();
     const std::string bell = FileText(std::wstring(folder) + L"\\scarlett-lab\\sounds\\bell.wav");
     const std::string bellFile = "file " + c.offer.Put(B(bell)) + " " + std::to_string(bell.size()) + " sounds/bell.wav\n";
-    c.Start("scarlett-lab", c.offer.Resource("scarlett-lab", code, bellFile));
+    const std::string star = FileText(std::wstring(folder) + L"\\scarlett-lab\\drawings\\star.png");
+    const std::string starFile = "file " + c.offer.Put(B(star)) + " " + std::to_string(star.size()) + " drawings/star.png\n";
+    c.Start("scarlett-lab", c.offer.Resource("scarlett-lab", code, bellFile + starFile));
     Check(c.Until([&] { return c.sent.size() > before && c.Reported("scarlett-lab") >= 0; }) && c.Reported("scarlett-lab") == 0, "lab: it starts " + c.Why("scarlett-lab"));
 
     show("phone");
@@ -1985,7 +1999,7 @@ static void Lab() {
     Check(c.Until([&] { return !c.world.IsRunning("scarlett-lab"); }) && c.link.screen.empty() && joined() == "wear delete destroy forget " && c.Said("screen off"), "lab: stopping the resource gives all back, in order: " + joined());
 
     // The other way of asking for a texture, and a game that does not take the phone out.
-    c.Start("scarlett-lab", c.offer.Resource("scarlett-lab", code, bellFile));
+    c.Start("scarlett-lab", c.offer.Resource("scarlett-lab", code, bellFile + starFile));
     c.Until([&] { return c.world.IsRunning("scarlett-lab"); });
 
     // The icons of the phone of the game.
@@ -2030,6 +2044,10 @@ static void Lab() {
     Check(c.Until(hear, 4000), "lab: the bell sounds");
     close();
     Check(c.Until([&] { hear(); return c.link.mix.Count().sounds == 0; }), "lab: and ends with its test");
+    show("drawing");
+    Check(c.Until([&] { return c.Said("the drawing: mark 2881486848, icon asked"); }, 4000) && c.link.inPhone.icons.back().picture == 0x7700000000000060ull, "lab: a star in the phone and on the map");
+    close();
+    Check(c.link.inPhone.icons.empty() || c.link.inPhone.icons.back().name != "Star", "lab: and they go");
     // The screen belongs to one resource, and goes with it.
     Check(c.Run("one", "print('one', ScarlettScreenCard(100, 200, 'x'), ScarlettScreenCard(1, 1, 'x'))") && c.Said("one\ttrue") && c.link.screen == "100x200 x", "screen: for the first one that asks");
     Check(c.Run("two", "print('two', ScarlettScreenCard(100, 200, 'y')) ScarlettScreenOff()") && c.Said("two\tfalse\tanother resource has the screen") && c.link.screen == "100x200 x", "screen: not for a second one, that cannot turn it off either");
@@ -3697,6 +3715,78 @@ static std::string WaveText(double seconds, int16_t v) {
     for (uint32_t i = 0; i < frames; ++i) put(uint16_t(v), 2);
     return b;
 }
+/// A PNG without packing: a clear corner and the rest full.
+static std::string PngText(uint32_t w, uint32_t h, bool clear = true) {
+    std::string raw;
+    for (uint32_t y = 0; y < h; ++y) { raw += '\0'; for (uint32_t x = 0; x < w; ++x) raw += std::string("\x20\x80\xC0", 3) + char(clear && x < w / 2 && y < h / 2 ? 0 : 0xFF); }
+    const auto big = [](uint32_t v) { std::string s; for (int i = 3; i >= 0; --i) s += char(v >> (8 * i)); return s; };
+    const auto piece = [&](const std::string& name, const std::string& body) { const std::string all = name + body; return big(uint32_t(body.size())) + all + big(scarlett::picture::detail::Crc(reinterpret_cast<const uint8_t*>(all.data()), all.size())); };
+    std::string packed = "\x78\x01";
+    for (size_t at = 0; at < raw.size(); at += 60000) {
+        const size_t n = (std::min)(raw.size() - at, size_t(60000));
+        packed += char(at + n == raw.size());
+        for (const size_t v : {n, n ^ 0xFFFF}) { packed += char(v); packed += char(v >> 8); }
+        packed += raw.substr(at, n);
+    }
+    uint32_t a = 1, b = 0;
+    for (const char v : raw) { a = (a + uint8_t(v)) % 65521; b = (b + a) % 65521; }
+    return std::string("\x89PNG\r\n\x1a\n", 8) + piece("IHDR", big(w) + big(h) + std::string("\x08\x06\0\0\0", 5)) + piece("IDAT", packed + big(b << 16 | a)) + piece("IEND", "");
+}
+
+/// A PNG of the resource where a name of the game can go.
+static void Drawings() {
+    Client c(L"drawings");
+    c.Join();
+    std::vector<std::string> did;
+    int64_t next = 40;
+    c.link.play = [&](const std::string& name, const Cells& in, uint64_t* ret) {
+        char t[80];
+        if (name == "BlipAddForCoords") ret[0] = uint64_t(++next);
+        else if (name == "SetBlipSprite") { std::snprintf(t, sizeof(t), "%d %08X", int(in.at[0]), uint32_t(in.at[1])); did.push_back(t); }
+        return true;
+    };
+    const auto took = [&](const std::vector<std::string>& want) { const bool same = did == want; if (!same) for (const auto& d : did) std::printf("      %s\n", d.c_str()); did.clear(); return same; };
+    const auto file = [&](const std::string& data, const std::string& path) { return "file " + c.offer.Put(B(data)) + " " + std::to_string(data.size()) + " " + path + "\n"; };
+    const std::string good = PngText(96, 64), full = PngText(40, 40, false);
+    const std::string files = file(good, "img/taxi.png") + file(full, "img/full.png") + file(good.substr(0, 900), "img/cut.png") + file("GIF89a", "img/gif.png") + file(std::string(600 * 1024, 'x'), "img/big.png");
+    c.Start("cab", c.offer.Resource("cab", {R"LUA(
+        print('add', ScarlettPhoneAdd('cab', 'Taxi', 'cab:open', 'img/taxi.png'), ScarlettPhoneAdd('bad', 'Mal', 'cab:open', 'img/cut.png'))
+        shop = AddBlipForCoord(10.0, 20.0, 30.0)
+        SetBlipSprite(shop, 52)
+        RegisterCommand('draw', function() SetBlipSprite(shop, 'img/taxi.png') end)
+        RegisterCommand('plain', function() SetBlipSprite(shop, 361) end)
+        RegisterCommand('full', function() SetBlipSprite(shop, './img/full.png') end)
+        RegisterCommand('bad', function() SetBlipSprite(shop, 'img/gif.png') SetBlipSprite(shop, 'img/big.png') SetBlipSprite(shop, 'img/none.png') SetBlipSprite(shop, 'img/none.png') end)
+    )LUA"}, files));
+    namespace mk = scarlett::marks;
+    const auto code = [](const char* name) { char t[16]; std::snprintf(t, sizeof(t), "41 %08X", mk::HashOf(name)); return std::string(t); };
+    Check(c.Until([&] { return c.Said("add\ttrue\ttrue"); }) && c.Said("drawing img/cut.png: it is cut short"), "drawings: a PNG that is broken is said, and the icon stays with the usual one");
+    Check(c.Until([&] { return c.link.inPhone.icons.size() == 2 && c.link.inPhone.icons[0].picture == 0x7700000000000060ull; }) && c.link.inPhone.icons[1].picture == 0, "drawings: an icon of the phone has its own");
+    did.clear();
+    const auto order = [&](const char* what, int steps = 4) { c.world.OfferCommand(what); c.Step(steps); };
+    order("/draw");
+    Check(took({"41 ABC00000"}), "drawings: and a mark of the map");
+    order("/full");
+    Check(took({"41 ABC00001"}) && c.Said("it will be a full square"), "drawings: another one, and that it is a full square is said");
+    c.link.log.clear();
+    order("/bad");
+    Check(did.empty() && c.Said("img/gif.png: it is not a PNG") && c.Said("img/big.png: it is bigger than 512 KB") && std::count_if(c.link.log.begin(), c.link.log.end(), [](const std::string& l) { return l.find("img/none.png: it is not in the files") != std::string::npos; }) == 1,
+        "drawings: what is not one leaves the mark as it was, and it is said once");
+    c.Convar("scarlett_pictures", "off");
+    c.Step(4);
+    Check(took({code("blip_store_convenience")}) && c.link.inPhone.icons[0].picture == 0, "drawings: the server turns them off, and all is as before");
+    c.Convar("scarlett_pictures", "on");
+    c.Step(8);
+    Check(!did.empty() && did.back() == "41 ABC00001" && c.link.inPhone.icons[0].picture == 0x7700000000000060ull, "drawings: and on again");
+    did.clear();
+    order("/plain");
+    Check(took({code("blip_store_gas_station")}), "drawings: a mark goes back to one of the game");
+    c.link.wall.did.clear();
+    c.Stop("cab");
+    c.Step(3);
+    Check(c.link.wall.did.size() == 2 && c.link.wall.did[0].compare(0, 4, "back") == 0, "drawings: the map has its own again when the resource stops");
+}
+
 static void Sounds() {
     Client c(L"sounds");
     float carX = 100;
@@ -3827,7 +3917,7 @@ int main(int count, char** given) {
     const std::set<std::string> only(given + (count > 0 ? 1 : 0), given + count);
     struct Part { const char* name; void (*check)(); bool engine; };
     const Part parts[] = {{"packages", Packages, true}, {"talk", Talk, true}, {"limits", Limits, true}, {"natives", Natives, true}, {"dialects", Dialects, true}, {"hud", Hud, true}, {"base", Base, true}, {"core", Core, true}, {"money", MoneyAndList, true}, {"demo", Demo, true},
-        {"bones", Bones, true}, {"bazaar", Bazaar, true}, {"applications", Applications, true}, {"lab", Lab, true}, {"gamephone", GamePhone, true}, {"chatpage", ChatPage, true}, {"chat", ChatOfTheServer, true}, {"pages", Pages, true}, {"keys", Keys, true}, {"javascript", JavaScript, true}, {"templates", Templates, true}, {"compat", Compat, true}, {"fivem", FiveM, true}, {"weather", Weather, true}, {"map", Map, true}, {"ground", Ground, true}, {"cars", Cars, true}, {"places", Places, true}, {"city", City, true}, {"sounds", Sounds, true}, {"builder", Builder, true}, {"lists", Lists, true},
+        {"bones", Bones, true}, {"bazaar", Bazaar, true}, {"applications", Applications, true}, {"lab", Lab, true}, {"gamephone", GamePhone, true}, {"chatpage", ChatPage, true}, {"chat", ChatOfTheServer, true}, {"pages", Pages, true}, {"keys", Keys, true}, {"javascript", JavaScript, true}, {"templates", Templates, true}, {"compat", Compat, true}, {"fivem", FiveM, true}, {"weather", Weather, true}, {"map", Map, true}, {"ground", Ground, true}, {"cars", Cars, true}, {"places", Places, true}, {"city", City, true}, {"sounds", Sounds, true}, {"drawings", Drawings, true}, {"builder", Builder, true}, {"lists", Lists, true},
         {"models", ModelNames, false}, {"making", Making, false}, {"painting", Painting, false}, {"discord", DiscordCheck, false}};
     for (const std::string& name : only) Check(std::any_of(std::begin(parts), std::end(parts), [&](const Part& p) { return name == p.name; }), "there is a part called " + name);
     wchar_t exe[MAX_PATH]{}, temp[MAX_PATH]{};

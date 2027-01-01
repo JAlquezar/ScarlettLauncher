@@ -7,6 +7,7 @@
 #include "GroundMarks.h"
 #include "MapMarks.h"
 #include "CityKeeper.h"
+#include "PictureShelf.h"
 #include "SoundMix.h"
 #include "SoundShelf.h"
 #include "MapPlacer.h"
@@ -126,6 +127,9 @@ struct GameLink {
     virtual void ShowCityPart(uint64_t, bool) {}
     /// ScriptWorldSound.h: the sounds of the resources. Nothing when this computer does not play them.
     virtual sound::Mix* Sounds() { return nullptr; }
+    /// ScriptWorldPictures.h: the drawings of the resources that the game has. Nothing when it cannot have them.
+    virtual picture::Shelf* Pictures() { return nullptr; }
+    virtual void PutPictures(uint64_t, bool) {}
     virtual void KeepSounds(int /*percent*/) {}
     /// The name of a mark of the map, already as the game takes it.
     virtual void NameMark(int64_t, const std::string&) {}
@@ -263,6 +267,7 @@ public:
         Receive();
         StartReady();
         StepPages();
+        StepPictures();
         StepPhone();
         StepChat();
         Frame();
@@ -362,7 +367,7 @@ private:
     struct KeyState { bool down = false, before = false, ours = true; };
     /// What a resource has in the phone of the game.
     struct PhonePart {
-        struct Mine { std::string id, event; phone::Icon icon; };
+        struct Mine { std::string id, event; phone::Icon icon; uint64_t drawing = 0; };
         std::vector<Mine> mine;
         std::set<uint32_t> hidden, locked;
     };
@@ -389,7 +394,7 @@ private:
     struct Pen { float size = 1, left = 0, right = 1, alpha = 1; uint32_t colour = 0xFFFFFF; int align = 0; uint8_t edge = 0; };
     struct Writing { std::string entry; std::vector<std::string> parts; };
     // ScriptWorldMap.h: a mark of the map, with what was said of it and what it wears.
-    struct Mark { marks::Look look; mp::Vec at; bool area = false, follows = false; std::vector<uint32_t> worn; uint32_t picture = 0, dot = 0; uint64_t until = 0; };
+    struct Mark { marks::Look look; mp::Vec at; bool area = false, follows = false; std::vector<uint32_t> worn; uint32_t picture = 0, dot = 0; uint64_t until = 0, drawing = 0; int64_t plain = 0; };
     static constexpr size_t kMostMarks = 512;  // of each resource
     struct FiveMPart { Pen pen; Writing writing; bool origin = false; mp::Vec at; std::map<int64_t, Mark> marks; std::set<int64_t> points; uint64_t noticeAt = 0; };
     struct Line { std::string text; std::vector<std::pair<uint32_t, uint32_t>> inks; };
@@ -611,6 +616,7 @@ private:
         ForgetCompat(instance);
         ForgetPlaces(instance);
         ForgetSounds(instance);
+        ForgetPictures(instance);
         const auto it = std::find_if(resources_.begin(), resources_.end(), [&](const auto& x) { return x.get() == &r; });
         const std::unique_ptr<Resource> gone = std::move(*it);
         resources_.erase(it);
@@ -1155,6 +1161,13 @@ private:
     void StepSounds();
     bool PlaceNoise(Noise& n);
     void ForgetSounds(uint32_t instance);
+    // ScriptWorldPictures.h
+    static bool IsDrawing(const std::string& name);
+    uint64_t DrawingOf(Resource& r, const std::string& file, picture::Use use);
+    uint64_t DrawingName(uint64_t id);
+    void DrawMark(Mark& m);
+    void StepPictures();
+    void ForgetPictures(uint32_t instance);
     void ClearSounds();
     bool SoundOrders(const std::string& line);
     void DefineLanding();
@@ -1245,6 +1258,9 @@ private:
     std::map<int64_t, Noise> noises_;
     std::set<std::string> noiseTold_;
     int64_t lastNoise_ = 0;
+    std::map<std::tuple<uint32_t, std::string, picture::Use>, uint64_t> drawings_;  // ScriptWorldPictures.h: of which resource, which file and where
+    uint32_t picturesSeen_ = 0;
+    bool picturesOff_ = false;
     places::Spot placesEye_;
     uint64_t placesAt_ = 0;
     bool placesSeen_ = false, placesOff_ = false;
@@ -1337,3 +1353,4 @@ private:
 #include "ScriptWorldPlaces.h"
 #include "ScriptWorldCity.h"
 #include "ScriptWorldSound.h"
+#include "ScriptWorldPictures.h"

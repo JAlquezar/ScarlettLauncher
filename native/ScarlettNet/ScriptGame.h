@@ -14,6 +14,7 @@
 #include "NativeInvoker.h"
 #include "PhoneApps.h"
 #include "PhoneGlass.h"
+#include "PictureStore.h"
 #include "RemotePeers.h"
 #include "ScreenCard.h"
 #include "ScriptSpawner.h"
@@ -142,6 +143,12 @@ public:
         return k && notice::Show(base_, *k, title, line, seconds);
     }
     sound::Mix* Sounds() override { return sound_.mix; }
+    picture::Shelf* Pictures() override { return &drawings_; }
+    void PutPictures(uint64_t now, bool off) override {
+        picture::PictureStore::The().Step(base_, now);
+        drawings_.Step(picture::PictureStore::The(), now, off);
+        for (const auto& line : drawings_.TakeLines()) Log(line.first ? 1 : 0, "pictures", line.second);
+    }
     void KeepSounds(int percent) override { if (sound_.keep) sound_.keep(percent); }
     bool PieceInFront(double metres, places::Ahead& out) override { return base_ != 0 && city::InFront(base_, ped_, float(metres), out); }
     bool HidePiece(const places::Hide& h, bool hide) override { return base_ != 0 && city::HidePiece(base_, h, hide); }
@@ -337,6 +344,7 @@ private:
     uint64_t frame_ = ~0ull;
     abi::NativeHandle ped_{};
     Sound sound_;
+    picture::Shelf drawings_;
     std::atomic<bool> leave_{false};
     std::atomic<const char*> inside_{nullptr};
     std::atomic<uint64_t> since_{0};

@@ -1781,6 +1781,7 @@ void SaveBug(const std::wstring& modDir, const SessionConfig& cfg, const std::st
 void StepGamePhone() {
     scarlett::phone::PhoneApps::Step();
     scarlett::phone::PhoneGlass::Step(g_d3d12Overlay.IsInstalled() && scarlett::phone::PhoneApps::Inside());
+    scarlett::picture::PictureStore::The().Step(g_gameBase.load(), GetTickCount64());
 }
 
 void OnGameTick(uintptr_t base, void* scrVmContext) {
@@ -4908,6 +4909,7 @@ DWORD WINAPI WorkerThread(LPVOID) {
                 s_phoneTried = true;
                 const std::string why = scarlett::phone::PhoneApps::Install(g_gameBase.load());
                 scarlett::phone::PhoneGlass::Open(modDir, scarlett::net::Snet2ClientSession::kClientTag);
+                scarlett::picture::PictureStore::The().Open(modDir, scarlett::net::Snet2ClientSession::kClientTag);
                 g_live.OpenBodies(modDir, scarlett::net::Snet2ClientSession::kClientTag);
                 LogLine(modDir, "[guards] " + scarlett::guards::Guards::Open(modDir, scarlett::net::Snet2ClientSession::kClientTag, g_gameBase.load(), GetTickCount64()));
                 LogLine(modDir, why.empty() ? "[phone] ready for the icons of the resources" : "[phone] WARNING the phone of the game stays as it is: " + why);
@@ -5363,6 +5365,7 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD reason, LPVOID) {
         scarlett::crash::Close();
         g_pages.OnExit();
         scarlett::phone::PhoneGlass::OnExit();
+        scarlett::picture::PictureStore::The().OnExit();
         g_live.OnExit();
         scarlett::guards::Guards::OnExit();
         if (g_worker != nullptr) {
