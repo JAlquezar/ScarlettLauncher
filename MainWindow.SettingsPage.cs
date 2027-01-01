@@ -131,7 +131,8 @@ public partial class MainWindow
     private void WriteOptionsIni()
     {
         RunnerProfile active = ActiveRunner;
-        if (!active.IsLarpCompatible || !LarpInstaller.IsInstalled(active, _config))
+        // Of one that somebody else installed, its settings are theirs: it is told the same when it starts.
+        if (!active.IsLarpCompatible || !LarpInstaller.IsInstalled(active, _config) || PortFolders.Place(active, _config) is not null)
             return;
 
         try

@@ -139,7 +139,7 @@ public static class ServerBrowserTools
 
         if (!string.IsNullOrWhiteSpace(remote.Sha256) && !string.IsNullOrWhiteSpace(remote.FileName))
         {
-            string runnerRoot = LarpInstaller.RunnerRootDir(runner, config);
+            string runnerRoot = PortFolders.ModsRoot(runner, config);
             string? relMatch = local.Files.FirstOrDefault(f =>
                 Path.GetFileName(f).Equals(remote.FileName, StringComparison.OrdinalIgnoreCase));
             if (!string.IsNullOrEmpty(relMatch))

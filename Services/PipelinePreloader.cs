@@ -48,8 +48,8 @@ public static class PipelinePreloader
         if (!Directory.Exists(larpDir))
             return new PipelineCacheInfo(PipelineCacheState.Unknown, 0, false, "Caché: runner no instalado");
 
-        string pipelinesDir = Path.Combine(larpDir, "cache", "pipelines");
-        string shadersDir = Path.Combine(larpDir, "cache", "shaders");
+        string pipelinesDir = Path.Combine(PortFolders.Cache(profile, config), "pipelines");
+        string shadersDir = Path.Combine(PortFolders.Cache(profile, config), "shaders");
         bool hasPipelinesDir = Directory.Exists(pipelinesDir);
         bool hasShadersDir = Directory.Exists(shadersDir);
         if (!hasPipelinesDir && !hasShadersDir)

@@ -160,6 +160,7 @@ public static class RunnerVersionService
     {
         if (!File.Exists(zipPath))
             throw new FileNotFoundException("No se encontró el snapshot de versión.", zipPath);
+        PortFolders.EnsureOurs(profile, config);
 
         string rootDir = Path.GetFullPath(LarpInstaller.RunnerRootDir(profile, config));
         Directory.CreateDirectory(rootDir);

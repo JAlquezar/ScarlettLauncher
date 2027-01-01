@@ -273,7 +273,7 @@ public static partial class PortImportService
             ?? listed.FirstOrDefault(p => p.LauncherRelativePath is { Length: > 0 } and not "launch.exe" && File.Exists(Path.Combine(folder, p.LauncherRelativePath)));
     }
 
-    private static string? DetectVersionTag(string primary, string secondary)
+    internal static string? DetectVersionTag(string primary, string secondary)
     {
         foreach (string root in new[] { secondary, primary }.Distinct(StringComparer.OrdinalIgnoreCase))
         {

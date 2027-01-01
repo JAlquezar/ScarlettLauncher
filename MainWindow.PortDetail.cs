@@ -58,9 +58,12 @@ public partial class MainWindow
     private IEnumerable<(string Text, string Brush)> PortNotices(PortRow row)
     {
         RunnerProfile port = row.Port;
-        if (port.Retired) yield return (I18n.T(port.OriginGone ? "str.ports.notice_gone" : "str.ports.notice_retired"), "Warn");
+        PortPlace? place = PortFolders.Place(port, _config);
+        if (place is not null) yield return (I18n.F("str.ports.notice_place_fmt", place.Root, PortFolders.Mods(port, _config)), "Muted");
+        if (place is { LoadsMods: false }) yield return (I18n.T("str.ports.no_mods"), "Warn");
+        if (port.Retired && !port.FoundOnly) yield return (I18n.T(port.OriginGone ? "str.ports.notice_gone" : "str.ports.notice_retired"), "Warn");
         if (port.ManualReason.Length > 0) yield return (I18n.T(port.ManualReason), "Warn");
-        if (!row.InCatalog || port.IsCustom) yield return (I18n.T("str.ports.notice_unreviewed"), "Warn");
+        if (!row.InCatalog || (port.IsCustom && place is null)) yield return (I18n.T("str.ports.notice_unreviewed"), "Warn");
         if (!row.FitsGpu) yield return (I18n.F("str.ports.notice_gpu_fmt", port.GpuTag), "Warn");
         if (row.Installed && _config.PortSettings.TryGetValue(port.Id, out PortSettings? own) && !own.IsEmpty)
             yield return (I18n.T("str.ports.notice_own_settings"), "Muted");
@@ -140,7 +143,8 @@ public partial class MainWindow
         RunnerProfile port = row.Port;
         bool free = !_busy && !_runner.IsRunning;
         bool active = port.Id.Equals(ActiveRunner.Id, StringComparison.OrdinalIgnoreCase);
-        bool update = row.Installed && _latestByRunnerId.TryGetValue(port.Id, out ReleaseInfo? latest)
+        bool ours = PortFolders.Place(port, _config) is null;
+        bool update = row.Installed && ours && _latestByRunnerId.TryGetValue(port.Id, out ReleaseInfo? latest)
             && LarpInstaller.IsUpdateAvailable(LarpInstaller.InstalledTag(port, _config), latest.Tag);
 
         void Main(string text, string style, bool enabled, RoutedEventHandler click)
@@ -174,12 +178,13 @@ public partial class MainWindow
             more.Children.Add(button);
         }
         if (row.InCatalog && !port.Retired && port.ManualReason != "str.ports.manual_linux" || row.Installed) More("str.ports.options_btn", true, (_, _) => OpenPortOptions(port.Id));
-        if (port.HasReleases && row.InCatalog) More("str.ports.versions_menu", true, (_, _) => OpenPortVersionsTab(port.Id));
+        if (port.HasReleases && row.InCatalog && ours) More("str.ports.versions_menu", true, (_, _) => OpenPortVersionsTab(port.Id));
         if (row.Installed) More("str.ports.open_folder", true, (_, _) => OpenPortFolder(port));
+        if (!ours) More("str.ports.leave_place", free, (_, _) => LeavePortPlace(port));
         if (port.Repo is { } repo && !port.OriginGone) More("str.ports.open_web", true, (_, _) => OpenExternalUrl(repo.WebUrl));
         if (row.Lab is not null) More("str.ports.open_portwatch", true, (_, _) => OpenExternalUrl(PortWatchLab.SiteUrl));
         if (row.InCatalog) More(PortCoverService.HasCustomPortCover(_config, port.Id) ? "str.ports.reset_cover" : "str.ports.change_cover", true, (_, _) => ChangePortCover(port));
-        if (port.IsCustom && row.InCatalog) More("str.ports.remove_custom", free, (_, _) => RemoveCustomPort(port.Id));
+        if (port.IsCustom && row.InCatalog && ours) More("str.ports.remove_custom", free, (_, _) => RemoveCustomPort(port.Id));
         PanelPortActions.Children.Add(more);
     }
 

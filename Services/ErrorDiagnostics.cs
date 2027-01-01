@@ -24,7 +24,7 @@ public sealed record DiagnosticResult(
 public static class ErrorDiagnostics
 {
     /// <param name="fall">What the plugin wrote about this time, if it did: it knows more than the exit code.</param>
-    public static DiagnosticResult Diagnose(RunnerExitInfo exit, IReadOnlyList<string> recentLogLines, string larpDir, PluginFall? fall = null)
+    public static DiagnosticResult Diagnose(RunnerExitInfo exit, IReadOnlyList<string> recentLogLines, string larpDir, PluginFall? fall = null, string? dataDir = null)
     {
         if (exit.StoppedByUser)
         {
@@ -118,7 +118,7 @@ public static class ErrorDiagnostics
         }
 
         if (code == -2147483645)
-            return DiagnoseBreakpoint(larpDir, fall);
+            return DiagnoseBreakpoint(dataDir ?? Path.Combine(larpDir, "data"), fall);
 
         if (joinedLogs.Contains("no replacement shaders", StringComparison.OrdinalIgnoreCase))
         {
@@ -140,9 +140,9 @@ public static class ErrorDiagnostics
             "Revisa la pestaña Jugar o abre Larp\\logs\\play.log para ver las últimas líneas del error.");
     }
 
-    private static DiagnosticResult DiagnoseBreakpoint(string larpDir, PluginFall? fall)
+    private static DiagnosticResult DiagnoseBreakpoint(string dataDir, PluginFall? fall)
     {
-        string tail = ReadCrashLogTail(Path.Combine(larpDir, "data", "7952987A", "crashes.log"));
+        string tail = ReadCrashLogTail(Path.Combine(dataDir, "7952987A", "crashes.log"));
 
         if (tail.Contains("+0x3e42541", StringComparison.OrdinalIgnoreCase))
         {

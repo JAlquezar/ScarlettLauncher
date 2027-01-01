@@ -4,6 +4,7 @@ using System.Net.Http;
 using System.Net.Http.Json;
 using System.Security.Cryptography;
 using System.Text.Json;
+using ScarlettLauncher.Services.Security;
 
 namespace ScarlettLauncher.Services;
 
@@ -74,7 +75,8 @@ public sealed record RemoteServerInfo(
     string? SaveTemplateName = null,
     string? ServerVersion = null,
     int ProtocolVersion = 0,
-    bool RequireRulesAcceptance = false);
+    bool RequireRulesAcceptance = false,
+    string? GameKeyHex = null);
 
 public sealed record JoinServerResult(
     bool Ok,
@@ -99,6 +101,10 @@ public sealed record JoinServerResult(
     /// <summary>Private key of this session. Only written next to the session file for the game plugin.</summary>
     [System.Text.Json.Serialization.JsonIgnore]
     public byte[]? SessionKeySeed { get; init; }
+
+    /// <summary>The key that the server said that it has. Empty in the servers from before.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string ServerKeyHex { get; init; } = "";
 
     // The generated ToString would print the token.
     public override string ToString() => $"JoinServerResult {{ Ok = {Ok}, Code = {Code}, ServerName = {ServerName} }}";
@@ -214,39 +220,7 @@ public static partial class ScarlettServerClient
             ? mod.DownloadUrl.Trim()
             : $"{NormalizeBaseUrl(address)}/api/mods/download/{Uri.EscapeDataString(mod.FileName)}";
 
-        string? dir = Path.GetDirectoryName(destFile);
-        if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
-
-        using var res = await Http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, ct);
-        res.EnsureSuccessStatusCode();
-        long total = res.Content.Headers.ContentLength ?? mod.SizeBytes;
-
-        await using (FileStream fs = File.Create(destFile))
-        await using (Stream src = await res.Content.ReadAsStreamAsync(ct))
-        {
-            byte[] buf = new byte[64 * 1024];
-            long received = 0;
-            int read;
-            while ((read = await src.ReadAsync(buf, ct)) > 0)
-            {
-                await fs.WriteAsync(buf.AsMemory(0, read), ct);
-                received += read;
-                if (total > 0)
-                    progress?.Report(Math.Clamp((double)received / total, 0.0, 1.0));
-            }
-        }
-
-        if (!string.IsNullOrWhiteSpace(mod.Sha256))
-        {
-            await using FileStream check = File.OpenRead(destFile);
-            string actual = Convert.ToHexString(await SHA256.HashDataAsync(check, ct)).ToLowerInvariant();
-            if (!actual.Equals(mod.Sha256.Trim(), StringComparison.OrdinalIgnoreCase))
-            {
-                check.Close();
-                File.Delete(destFile);
-                throw new InvalidDataException($"SHA-256 inválido para {mod.Name}: esperado {mod.Sha256}, recibido {actual}.");
-            }
-        }
+        await SteadyDownload.ToFileAsync(Http, new ReleaseAsset(mod.Name, url, 0, mod.Sha256), destFile, progress, ct, insist: false);
     }
 
     public static async Task<bool> AcceptRulesAsync(string address, string playerId, string rulesVersion, CancellationToken ct)
@@ -299,6 +273,8 @@ public static partial class ScarlettServerClient
                 IsCustom = false,
             };
             ServerBrowserTools.ApplyLiveInfo(endpoint, info);
+            if (string.IsNullOrWhiteSpace(info.ServerVersion)) endpoint.ProtocolVersion = -1;  // the server did not say it to the hub, and nothing is known
+            endpoint.ServerKeyHex = ServerKeys.Clean(info.GameKeyHex);
             list.Add(endpoint);
         }
 

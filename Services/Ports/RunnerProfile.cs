@@ -45,6 +45,18 @@ public sealed class RunnerProfile
     /// <summary>The command that widens the shader heap of the NVIDIA driver: <c>nv-profile</c> or <c>nvprofile</c>.</summary>
     public string NvProfileCommand { get; set; } = "";
     public string ExtraArgsTemplate { get; set; } = "";
+
+    /// <summary>The word before the path of the game when Scarlett starts the engine.</summary>
+    public string RunCommand { get; set; } = "run";
+
+    /// <summary>Variables without which it does not load mods, one in each line.</summary>
+    public string ModsVariables { get; set; } = "";
+
+    /// <summary>Its folder in <c>%LOCALAPPDATA%</c>, when nobody tells it another.</summary>
+    public string LocalFolder { get; set; } = "";
+
+    /// <summary>It loads mods from that folder, and does not look beside itself.</summary>
+    public bool ModsOnlyInLocal { get; set; }
     public List<string> PreserveDirs { get; set; } = new() { "data", "data-online", "mods", "cache" };
 
     /// <summary>Components of <see cref="RuntimeComponentsService"/> its package leaves out and it needs.</summary>
@@ -56,6 +68,9 @@ public sealed class RunnerProfile
 
     /// <summary>No longer offered. It stays for who has it installed.</summary>
     public bool Retired { get; set; }
+
+    /// <summary>Scarlett does not install it, and uses the one that the player has. It is also retired, which is how it is not offered.</summary>
+    public bool FoundOnly { get; set; }
 
     /// <summary>Its repository is gone: there is nothing to ask for.</summary>
     public bool OriginGone { get; set; }

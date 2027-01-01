@@ -14,7 +14,7 @@ public static class PortLaunch
     [
         "CACHE_DIR", "DATA_DIR", "GAME_DIR", "SHADER_REPLACE", "DLSS_PATH", "FSR_PATH", "XESS_PATH", "STREAMLINE_DIR",
         "DLSS_INT8", "DLSS_INT8_DIR", "DS_TRIGGERS", "TRAINER", "NO_MODS", "PRELOAD", "PRELOAD_THREADS", "PRELOAD_CPU",
-        "PIPELINE_WORKERS", "ASYNC_COMPUTE", "NO_TEARING", "LAZY_PIPELINES", "LOG",
+        "MODS", "PIPELINE_WORKERS", "ASYNC_COMPUTE", "NO_TEARING", "LAZY_PIPELINES", "LOG",
         .. PortOptions.All.Select(o => o.Key),
     ];
 
@@ -22,7 +22,9 @@ public static class PortLaunch
         config.PortSettings.TryGetValue(port.Id, out PortSettings? settings) ? settings : new PortSettings();
 
     public static string OwnLauncherPath(RunnerProfile port, AppConfig config) =>
-        port.LauncherRelativePath.Length == 0 ? "" : Path.Combine(LarpInstaller.RunnerRootDir(port, config), port.LauncherRelativePath);
+        port.LauncherRelativePath.Length == 0 ? ""
+        : PortFolders.Place(port, config) is { } place && Path.GetFileName(place.Exe).Equals(Path.GetFileName(port.LauncherRelativePath), StringComparison.OrdinalIgnoreCase) ? place.Exe
+        : Path.Combine(LarpInstaller.RunnerRootDir(port, config), port.LauncherRelativePath);
 
     /// <summary>The program of the port opens instead of the game: it has no other way, or the player prefers it.</summary>
     public static bool OpensOwnLauncher(RunnerProfile port, AppConfig config) =>
@@ -33,11 +35,14 @@ public static class PortLaunch
     {
         string prefix = port.VariablePrefix + "_";
         string exeDir = Path.GetDirectoryName(info.FileName) ?? root;
-        string dataDir = string.IsNullOrWhiteSpace(dataDirOverride) ? Path.Combine(root, "data") : dataDirOverride;
-        string cacheDir = Path.Combine(root, "cache");
+        PortPlace? place = PortFolders.Place(port, config);
+        string dataDir = !string.IsNullOrWhiteSpace(dataDirOverride) ? dataDirOverride : place is null ? Path.Combine(root, "data") : place.DataDir;
+        string cacheDir = place is null ? Path.Combine(root, "cache") : place.CacheDir;
 
         foreach (string name in Managed) info.Environment.Remove(prefix + name);
         void Set(string name, string value) => info.Environment[prefix + name] = value;
+        // Of a port that somebody else installed, a folder that is not known is left to it.
+        void SetKnown(string name, string folder) { if (folder.Length > 0) Set(name, folder); }
         void SetFolder(string name, string folder)
         {
             string dir = RuntimeFolder(root, exeDir, folder);
@@ -46,17 +51,22 @@ public static class PortLaunch
 
         info.Environment["NO_COLOR"] = "1";
         Set("LOG", "info");
-        Set("CACHE_DIR", cacheDir);
+        SetKnown("CACHE_DIR", cacheDir);
         Set("GAME_DIR", config.GameDir);
         SetFolder("SHADER_REPLACE", "shader-replace");
+        if (place is not null)
+        {
+            SetKnown("SHADER_REPLACE", place.ShaderReplaceDir);
+            if (place.ModsVariable.Length > 0) Set(place.ModsVariable, place.ModsDir);
+        }
 
         if (preload && AddPrepareCommand(info, config, port, gameExe))
         {
-            Set("DATA_DIR", dataDir);
+            SetKnown("DATA_DIR", dataDir);
             return;
         }
 
-        Set("DATA_DIR", dataDir);
+        SetKnown("DATA_DIR", dataDir);
         SetFolder("DLSS_PATH", "dlss");
         SetFolder("FSR_PATH", "fsr");
         SetFolder("XESS_PATH", "xess");
@@ -64,6 +74,9 @@ public static class PortLaunch
         SetFolder("DLSS_INT8_DIR", "dlss-int8");
         AddLauncherSettings(config, port, exeDir, Set);
         if (config.DisableModsOnLaunch) Set("NO_MODS", "1");
+        foreach ((string name, string value) in PortOptions.ReadVariables(port.ModsVariables).Variables)
+            if (config.DisableModsOnLaunch) info.Environment.Remove(name);
+            else info.Environment[name] = value;
         if (preload)
         {
             Set("PRELOAD", "1");
@@ -86,10 +99,11 @@ public static class PortLaunch
     }
 
     /// <summary>The folders named above, made when the port is really going to start.</summary>
-    public static void PrepareFolders(string root, string? dataDirOverride)
+    public static void PrepareFolders(RunnerProfile port, AppConfig config, string? dataDirOverride)
     {
-        foreach (string folder in new[] { Path.Combine(root, "cache"), Path.Combine(root, "logs"),
-            string.IsNullOrWhiteSpace(dataDirOverride) ? Path.Combine(root, "data") : dataDirOverride })
+        string root = LarpInstaller.RunnerRootDir(port, config);
+        string[] folders = PortFolders.Place(port, config) is null ? [Path.Combine(root, "cache"), Path.Combine(root, "logs"), Path.Combine(root, "data")] : [];
+        foreach (string folder in string.IsNullOrWhiteSpace(dataDirOverride) ? folders : [.. folders.Take(2), dataDirOverride])
             Directory.CreateDirectory(folder);
     }
 
@@ -124,7 +138,7 @@ public static class PortLaunch
 
     private static void AddRunArguments(ProcessStartInfo info, AppConfig config, PortSettings own, RunnerProfile port, string gameExe)
     {
-        info.ArgumentList.Add("run");
+        info.ArgumentList.Add(port.RunCommand.Length > 0 ? port.RunCommand : "run");
         info.ArgumentList.Add(gameExe);
         info.ArgumentList.Add("--execute");
         if (config.ConsoleMode == "series-s")

@@ -133,7 +133,7 @@ int main(int argc, char** argv) {
 
     const std::string dir = argv[1];
     scarlett::net::Snet2ClientSession session;
-    session.Configure(std::wstring(dir.begin(), dir.end()), endpoint, argv[3], argv[4]);
+    session.Configure(std::wstring(dir.begin(), dir.end()), endpoint, argv[3], argv[4], argc > 7 ? argv[7] : "");  // the key that the launcher said
     if (!session.HasSessionKey()) { std::printf("NOKEY\n"); return 3; }
 
     const ULONGLONG end = GetTickCount64() + static_cast<ULONGLONG>(std::atoi(argv[5])) * 1000ULL;

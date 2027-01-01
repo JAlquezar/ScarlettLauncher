@@ -53,7 +53,7 @@ public static class OnlineSaveProfileService
 
     public static string IsolatedDataDir(RunnerProfile runner, AppConfig config, string? serverAddress) =>
         Path.Combine(
-            LarpInstaller.RunnerRootDir(runner, config),
+            PortFolders.Own(runner, config),
             "data-online",
             SanitizeServerKey(serverAddress));
 
