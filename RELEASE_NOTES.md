@@ -1,52 +1,55 @@
-# Scarlett Launcher v2.17.0
+# Scarlett Launcher v2.18.0
 
-Los demás se mueven como se mueven de verdad, suben a los coches por la puerta y se les oye mejor. Trae ScarlettNet v2.51.0. Cambia el protocolo de red: úsalo con Scarlett Server v2.22.0.
+Entras con un código, cambias de servidor sin salir del juego y la ciudad es igual para todos. Trae ScarlettNet v2.52.0. Úsalo con Scarlett Server v2.23.0.
 
 ## Nuevo
 
-- **La postura real de cada jugador.** Los saltos, las peleas y las caídas se ven como ocurren, con los huesos en su sitio, y la boca se mueve al hablar.
-- **Suben y bajan de los coches por su puerta**, a la vez que su jugador.
-- **Choques entre jugadores**, y copias que no atraviesan lo que tienen delante.
-- **Volante, ventanillas, luz interior, sirenas, combustible y matrícula** se ven iguales para todos. Un coche cerrado solo lo abre quien tiene su llave.
-- **Helicópteros, aviones y barcos:** se quedan quietos en el aire, hacen giros completos y flotan en el agua de cada juego.
-- **Voz más clara:** quita el ruido de tu micrófono, tapa los cortes de la línea e iguala el volumen. La radio y las llamadas suenan a radio y a llamada. `/mic` elige el micrófono.
-- **El mapa:** cada jugador sale con su nombre, y los sitios, tu coche y las carreras con su icono, su color y la ruta.
-- **Marcas en el suelo del propio juego:** los círculos de las tiendas tienen luz y las paredes los tapan. Las carreras enseñan el punto siguiente con su haz y los metros que faltan.
-- **Nombres sobre las cabezas:** ya no se ven a través de las paredes. `/names` lo cambia.
+- **Entrar con un código.** Escríbelo donde antes iba la dirección. El launcher busca el servidor y abre el camino. Tiene que seguir abierto mientras juegas: si lo cierras, te avisa.
+- **Menú de Scarlett dentro del juego, con F1:** servidores, partida rápida, ajustes, teclas y consola. Necesita el launcher abierto.
+- **Permiso antes de descargar.** Ves cuánto ocupa lo que pide un servidor y decides.
+- **Vuelves solo** cuando el servidor se reinicia.
+- **Dos juegos en un PC.** En Ajustes, "Abrir un segundo juego". La guía está en `docs/DOS_JUEGOS.md`.
+- **Una cámara baja del cielo** al entrar. Se corta al andar.
+- **La misma ciudad:** semáforos, clima, puertas, radio de los coches y la gente de la calle se ven igual en todos los juegos.
+- **Gestos, gente a cuestas y armas guardadas** se ven en los demás, y también el móvil en su mano.
+- **Lo que añaden los recursos:** objetos, luces, sonidos desde su sitio, dibujos en el móvil y en el mapa, fotos y pantallas en la calle.
+- **`/hidehud`** elige qué paneles del juego se ven.
 
 ## Cambia
 
-- **Las descargas siguen donde se cortaron**, también otro día.
-- **La lista de servidores mide el retraso de verdad**, en el puerto del juego, y dice por qué no se puede entrar.
-- **Reconoce más ports** ya instalados en tu PC y los usa donde están.
-- **Menos tirones con mucha gente:** el trabajo que puede esperar, espera.
+- **La entrada va cifrada** y comprueba que el servidor es el que dice ser antes de enviar nada.
+- **Con mala línea** lo importante llega antes.
+- **Una página que se queda en blanco** devuelve el teclado a los 5 segundos.
 
 ## Arreglado
 
-- Tres sitios en los que el juego se cerraba con más gente cerca.
-- Volver al mismo servidor decía que había entrado otra persona.
+- Los objetos de la calle que se rompen o se empujan no se encontraban nunca. Ahora los ven todos.
+- Quien cambiaba de dimensión seguía medio minuto de pie en el juego de los demás.
 
 ## Si algo falla
 
 | Para | Haz |
 |---|---|
-| Que los nombres se vean a través de las paredes | `/names walls off` en el chat del juego |
-| Que no quite el ruido del micrófono | `/clean off` en el chat del juego |
-| Lo demás | Se apaga en la consola del servidor. La lista está en las notas de Scarlett Server v2.22.0 |
+| Que F1 no abra el menú | `/menu off` en el chat del juego |
+| Entrar sin la cámara del cielo | `setr scarlett_sky off` en la consola del servidor |
+| Bajar o quitar los sonidos de los recursos | `/sounds 50` o `/sounds off` en el chat del juego |
+| Que los recursos no hagan fotos | `/photos off` en el chat del juego |
+| Quitar las pantallas o los mapas de objetos | `/screens off` o `/maps off` en el chat del juego |
+| Lo demás | Se apaga en la consola del servidor. La lista está en las notas de Scarlett Server v2.23.0 |
 
 ## English
 
-- You see how each player really moves: jumps, fights and falls happen on your screen as they do on theirs.
-- People get into cars through the door, and steering, windows, sirens, fuel and plates look the same for everybody.
-- Voice is clearer: less microphone noise, fewer cuts, even volume, and `/mic` to pick the microphone.
-- Circles on the ground are now real objects of the game, and races show the next point with its light.
-- Players have their name on the map, and names over heads no longer show through walls.
-- Downloads go on from where they were cut. None of this has been played in GTA VI yet: use it with Scarlett Server v2.22.0.
+- Join with a code: type it where the address goes, and keep the launcher open while you play.
+- F1 opens the Scarlett menu inside the game: servers, settings, keys and console.
+- You are asked before a server downloads anything, and you return by yourself when it restarts.
+- Traffic lights, weather, doors, car radios and the people of the street look the same for everybody.
+- Gestures, carried people, holstered weapons and the phone in the hand are seen on the others.
+- None of this has been played in GTA VI yet. Use it with Scarlett Server v2.23.0.
 
 ## Estado
 
 | Comprobación | Resultado |
 |---|---|
 | Compilado | Sí |
-| Tests automáticos | Sí, 233 de 233, y las comprobaciones en un juego simulado |
+| Tests automáticos | 297 de 297, y las comprobaciones en un juego simulado |
 | Validado en partida | Pendiente |
