@@ -79,6 +79,7 @@ public static partial class SystemReadinessService
 
         checks.Add(CheckConflictingOverlays());
         checks.Add(CheckGameAndShaders(config, active));
+        checks.Add(PluginCopies.Check(active, config));
 
         int ok = checks.Count(c => c.Status == ReadinessStatus.Ok);
         int warn = checks.Count(c => c.Status == ReadinessStatus.Warn);
@@ -342,7 +343,7 @@ public static partial class SystemReadinessService
     public static ReadinessCheck EvaluateWebView2(string? version) => version is not null
         ? new ReadinessCheck("webview2", "Microsoft Edge WebView2", ReadinessStatus.Ok, $"WebView2 {version}: las páginas de los servidores se pueden ver.")
         : new ReadinessCheck("webview2", "Microsoft Edge WebView2", ReadinessStatus.Warn,
-            "Falta WebView2: el juego funciona, pero no se verán las páginas de los servidores (menús, inventarios).", "Instalar WebView2 (winget)", RequiresAdmin: true);
+            "Falta WebView2: el juego funciona, pero no se verán las páginas de los servidores (menús, inventarios).", "Instalar WebView2");
 
     private static ReadinessCheck CheckDefenderExclusions(string runnerRoot, string gameDir)
     {

@@ -18,6 +18,8 @@ public partial class MainWindow
                 ChkStreamerPrivacyMode.IsChecked = _config.StreamerPrivacyMode;
             if (ChkProtectHomeNetwork is not null)
                 ChkProtectHomeNetwork.IsChecked = _config.ProtectHomeNetwork;
+            if (ChkChecksBeforePlaying is not null)
+                ChkChecksBeforePlaying.IsChecked = _config.ChecksBeforePlaying;
             if (ChkAnonymousTelemetry is not null)
                 ChkAnonymousTelemetry.IsChecked = _config.EnableAnonymousTelemetry;
 
@@ -48,6 +50,13 @@ public partial class MainWindow
                 ? I18n.T("str.settings.display_borderless")
                 : I18n.T("str.settings.display_windowed"));
         }
+    }
+
+    private void OnChecksBeforePlayingChanged(object sender, RoutedEventArgs e)
+    {
+        if (_suppressUxProEvents) return;
+        _config.ChecksBeforePlaying = ChkChecksBeforePlaying?.IsChecked == true;
+        ConfigStore.Save(_config);
     }
 
     private void OnProtectHomeNetworkChanged(object sender, RoutedEventArgs e)

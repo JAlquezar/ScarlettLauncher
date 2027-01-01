@@ -227,6 +227,7 @@ public partial class MainWindow
                 MessageBoxButton.OK, MessageBoxImage.Warning);
             return;
         }
+        if (!preload && !MayPlay(active)) return;
         _config.ConsoleMode = console;
         ConfigStore.Save(_config);
         WriteOptionsIni();

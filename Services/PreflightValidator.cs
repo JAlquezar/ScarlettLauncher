@@ -40,6 +40,8 @@ public static class PreflightValidator
     {
         var gameChecks = ValidateGame(config.GameDir);
         var runnerChecks = ValidateRunner(LarpInstaller.RunnerRootDir(profile, config), profile, config);
+        if (PluginCopies.Find(profile, config) is { Count: > 0 } copies)
+            runnerChecks.Add(new PreflightCheckItem("ScarlettNet.asi", false, true, I18n.F("str.preflight.copies_found_fmt", string.Join(" · ", copies))));
         return new PreflightReport(gameChecks, runnerChecks);
     }
 
@@ -61,6 +63,8 @@ public static class PreflightValidator
         items.Add(File.Exists(exePath)
             ? new PreflightCheckItem(GameLocator.ExeName, true, false, "Presente.")
             : new PreflightCheckItem(GameLocator.ExeName, false, false, $"No encontrado en {gameDir}."));
+        if (File.Exists(exePath) && GameBuild.Explain(GameBuild.Read(exePath)) is { } problem)
+            items.Add(new PreflightCheckItem(GameLocator.ExeName, false, true, problem));
 
         bool hasRpf = false;
         try
