@@ -457,7 +457,8 @@ struct FakeLink : GameLink {
     std::vector<uint32_t> ShopItems(uint32_t dollars) override { return dollars == 45 ? std::vector<uint32_t>{0x1A2B3C4D, 0xAB} : std::vector<uint32_t>{}; }
     NativeHandle LocalPed() override { return me; }
     NativeHandle PedOf(const std::string& id) override { return id == "far" ? NativeHandle{} : other; }
-    uint32_t NetIdOf(NativeHandle h) override { return h == car ? 77u : 0u; }
+    std::map<uint64_t, uint32_t> numbers;  // of others that everybody knows
+    uint32_t NetIdOf(NativeHandle h) override { const auto p = numbers.find(h.lo); return h == car ? 77u : p != numbers.end() ? p->second : 0u; }
     std::map<uint32_t, NativeHandle> bodies;  // the characters of the server, by their number
     std::set<uint32_t> others;                // what another game moves
     std::vector<uint32_t> tasked;
@@ -6317,6 +6318,107 @@ static void Motions() {
     Check(c.Until([&] { return c.Said("without them nobody would see it"); }), "motions: without the postures it is said why it is not done");
 }
 
+/// The stations of the server, in the game of each player: bazaar/scarlett-radio.
+static void RadioOfTheServer() {
+    wchar_t base[MAX_PATH]{}, bazaar[MAX_PATH]{};
+    if (!GetEnvironmentVariableW(L"SCARLETT_BASE", base, MAX_PATH) || !GetEnvironmentVariableW(L"SCARLETT_BAZAAR", bazaar, MAX_PATH)) { std::printf("--   radio: ScarlettServer is not beside this repository, not checked\n"); return; }
+    const std::wstring mine = std::wstring(bazaar) + L"\\scarlett-radio\\";
+    Client c(L"radio");
+    c.link.language = "en";
+    c.link.mix.Listen({100, 200, 30}, 0);
+    const NativeHandle other{0x9A, 1};
+    bool sits = true, drives = true, own = true;
+    float away = 10;
+    c.link.around = {Seen{c.link.car, 0, 100, 200, 30}, Seen{other, 0, 110, 200, 30}};
+    c.link.numbers[other.lo] = 78;
+    c.link.bodies[78] = other;
+    c.link.play = [&](const std::string& name, const Cells& in, uint64_t* ret) {
+        ret[0] = ret[1] = 0;
+        const auto give = [&](const NativeHandle& h) { ret[0] = h.lo; ret[1] = h.hi; };
+        if (name == "GetEntityCoords") { ret[0] = Two(in.at[0] == other.lo ? 100 + away : 100, 200); ret[1] = detail::FloatCell(30); }
+        else if (name == "GetVehiclePedIsIn" && sits) give(c.link.car);
+        else if (name == "GetPedInVehicleSeat" && drives && in.at[0] == c.link.car.lo) give(c.link.me);
+        else if (name == "IsVehicleRadioOn") ret[0] = own && in.at[0] == c.link.car.lo;
+        else if (name == "DoesEntityExist" || name == "IsEntityAVehicle") ret[0] = 1;
+        return true;
+    };
+    c.Join();
+    const auto hear = [&](int pieces = 40) { double loud = 0; for (int k = 0; k < pieces; ++k) { int32_t l[480]{}, r[480]{}; c.link.mix.Pull(l, r, 480); loud = (std::max)(std::fabs(double(l[479])), std::fabs(double(r[479]))); } return loud; };
+    const auto sounds = [&](size_t n) { return c.Until([&] { hear(4); return c.link.mix.Count().sounds == n; }); };
+    const auto asked = [&] { const Message* m = c.Sent(MessageKind::ClientEvent, "scarlett-radio:tune"); return m ? Hex(m->data) : std::string("nothing"); };
+    std::string files;
+    for (const auto& [path, loud] : {std::pair<std::string, int16_t>{"songs/a.wav", int16_t(9000)}, {"songs/b.wav", int16_t(3000)}, {"songs/rock/c.wav", int16_t(6000)}}) {
+        const std::string wave = WaveText(20, loud);
+        files += "file " + c.offer.Put(B(wave)) + " " + std::to_string(wave.size()) + " " + path + "\n";
+    }
+    c.Start("scarlett-radio", c.offer.Resource("scarlett-radio", {FileText(std::wstring(base) + L"\\scarlett\\lib.lua"), FileText(mine + L"config.lua"), FileText(mine + L"client.lua")}, files));
+    Check(c.Until([&] { return c.Reported("scarlett-radio") >= 0; }) && c.Reported("scarlett-radio") == 0 && c.Sent(MessageKind::ClientEvent, "scarlett-radio:here"), "radio: it starts, and asks for the stations");
+    c.world.OfferCommand("/radio");
+    c.Step(3);
+    Check(c.Said("no songs of its own"), "radio: until they come there is nothing to choose");
+    {
+        mp::Writer w;
+        w.Array(2).Array(2);
+        const auto station = [&](const char* id, const char* name, std::initializer_list<const char*> songs) {
+            w.Map(3).Text("id").Text(id).Text("name").Text(name).Text("songs").Array(songs.size());
+            for (const char* s : songs) w.Map(3).Text("file").Text(s).Text("title").Text(std::string("Song ") + s[std::strlen(s) - 5]).Text("seconds").Number(20);
+        };
+        station("radio", "Scarlett FM", {"songs/a.wav", "songs/b.wav"});
+        station("rock", "Rock", {"songs/rock/c.wav"});
+        w.Int(25'000);  // it began so long ago: the second song, in its second 5
+        c.Event("scarlett-radio:stations", w.Take());
+    }
+    c.Step(40);
+    Check(c.link.mix.Count().sounds == 0 && c.link.did.empty(), "radio: with nothing tuned nothing is heard, and the radio of the game is left alone");
+
+    c.Bag("entity:77", "scarlettRadio", mp::Writer().Text("radio").Take());
+    Check(sounds(1) && hear() > 1900 && hear() < 2300, "radio: in the car that is tuned, the song of now: " + std::to_string(hear()));
+    Check(c.Said("Scarlett FM: Song b"), "radio: and its name");
+    Check(c.Until([&] { return !c.link.did.empty(); }) && c.link.did.back() == "radio " + std::to_string(c.link.car.lo) + " 0", "radio: the one of the game goes off");
+    own = false;
+    c.Step(30);
+    c.link.log.clear();
+    c.now += 16'000;
+    Check(c.Until([&] { return c.Said("Scarlett FM: Song a"); }) && c.Until([&] { return hear() > 6000 && hear() < 6600; }) && sounds(1), "radio: after the last one comes the first one: " + std::to_string(hear()));
+    c.Step(200);
+    c.sent.clear();
+    c.world.OfferCommand("/radio ro");
+    c.Step(3);
+    Check(asked() == "91a4726f636b", "radio: /radio with how a station begins: " + asked());
+    c.world.OfferCommand("/radio jazz");
+    c.Step(3);
+    Check(c.Said("The stations are: Scarlett FM, Rock"), "radio: and which ones there are");
+    c.sent.clear();
+    own = true;  // the player chose one in the wheel of the game
+    Check(c.Until([&] { return asked() != "nothing"; }) && asked() == "91c0", "radio: who turns on the one of the game wants that one: " + asked());
+    c.Bag("entity:77", "scarlettRadio", mp::Writer().Nil().Take());
+    Check(sounds(0), "radio: and this one ends");
+
+    // Somebody else's, from outside.
+    sits = false;
+    c.Bag("entity:78", "scarlettRadio", mp::Writer().Text("rock").Take());
+    Check(sounds(1) && hear() > 300 && hear() < 2100, "radio: the one of a car that is near is heard lower: " + std::to_string(hear()));
+    c.world.OfferCommand("/radio rock");
+    c.Step(3);
+    Check(c.Said("From one of the front seats"), "radio: on foot there is none to choose");
+    away = 40;
+    Check(sounds(0), "radio: and not from far");
+    c.Event("scarlett-radio:speaker", mp::Writer().Array(1).Map(6).Text("name").Text("bar").Text("x").Number(100).Text("y").Number(205).Text("z").Number(30).Text("reach").Number(30).Text("station").Text("rock").Take());
+    Check(sounds(1) && hear() > 1500, "radio: a speaker: " + std::to_string(hear()));
+    c.Event("scarlett-radio:speaker", mp::Writer().Array(0).Take());
+    Check(sounds(0), "radio: until one goes away");
+    sits = true;
+    drives = false;
+    c.Bag("entity:77", "scarlettRadio", mp::Writer().Text("rock").Take());
+    c.sent.clear();
+    Check(sounds(1), "radio: who sits behind hears it too");
+    c.Step(300);
+    Check(asked() == "nothing", "radio: and does not choose for the others");
+    c.Stop("scarlett-radio");
+    Check(sounds(0), "radio: with the resource it ends");
+    Check(std::none_of(c.link.log.begin(), c.link.log.end(), [](const std::string& l) { return l[0] == '2'; }), "radio: no errors");
+}
+
 static void Sounds() {
     Client c(L"sounds");
     float carX = 100;
@@ -7029,7 +7131,7 @@ int main(int count, char** given) {
     const std::set<std::string> only(given + (count > 0 ? 1 : 0), given + count);
     struct Part { const char* name; void (*check)(); bool engine; };
     const Part parts[] = {{"packages", Packages, true}, {"talk", Talk, true}, {"limits", Limits, true}, {"natives", Natives, true}, {"dialects", Dialects, true}, {"hud", Hud, true}, {"base", Base, true}, {"core", Core, true}, {"money", MoneyAndList, true}, {"target", Targets, true}, {"workshop", Workshop, true}, {"places", Places, true}, {"demo", Demo, true},
-        {"bones", Bones, true}, {"tasks", CharacterTasks, true}, {"traffic", StoppedCars, true}, {"seats", CitySeats, true}, {"bazaar", Bazaar, true}, {"applications", Applications, true}, {"races", Races, true}, {"zones", Zones, true}, {"lab", Lab, true}, {"clothes", ClothesByNumber, true}, {"labfunctions", LabFunctions, true}, {"gamephone", GamePhone, true}, {"chatpage", ChatPage, true}, {"chat", ChatOfTheServer, true}, {"pages", Pages, true}, {"keys", Keys, true}, {"javascript", JavaScript, true}, {"templates", Templates, true}, {"compat", Compat, true}, {"fivem", FiveM, true}, {"weather", Weather, true}, {"cars", Cars, true}, {"police", Police, true}, {"shops", Shops, true}, {"doors", Doors, true}, {"population", Populations, true}, {"streets", StreetsForScripts, true}, {"placed", PlacedThings, true}, {"sight", Sight, true}, {"sky", Sky, true}, {"carried", CarriedBodies, true}, {"map", Map, true}, {"ground", Ground, true}, {"gestures", Gestures, true}, {"lists", Lists, true}, {"city", City, true}, {"sounds", Sounds, true}, {"motions", Motions, true}, {"drawings", Drawings, true}, {"ownmodels", OwnModels, true}, {"photos", Photos, true}, {"inhand", PhonesInHand, true}, {"boards", Boards, true}, {"builder", Builder, true}, {"things", Things, true},
+        {"bones", Bones, true}, {"tasks", CharacterTasks, true}, {"traffic", StoppedCars, true}, {"seats", CitySeats, true}, {"bazaar", Bazaar, true}, {"radio", RadioOfTheServer, true}, {"applications", Applications, true}, {"races", Races, true}, {"zones", Zones, true}, {"lab", Lab, true}, {"clothes", ClothesByNumber, true}, {"labfunctions", LabFunctions, true}, {"gamephone", GamePhone, true}, {"chatpage", ChatPage, true}, {"chat", ChatOfTheServer, true}, {"pages", Pages, true}, {"keys", Keys, true}, {"javascript", JavaScript, true}, {"templates", Templates, true}, {"compat", Compat, true}, {"fivem", FiveM, true}, {"weather", Weather, true}, {"cars", Cars, true}, {"police", Police, true}, {"shops", Shops, true}, {"doors", Doors, true}, {"population", Populations, true}, {"streets", StreetsForScripts, true}, {"placed", PlacedThings, true}, {"sight", Sight, true}, {"sky", Sky, true}, {"carried", CarriedBodies, true}, {"map", Map, true}, {"ground", Ground, true}, {"gestures", Gestures, true}, {"lists", Lists, true}, {"city", City, true}, {"sounds", Sounds, true}, {"motions", Motions, true}, {"drawings", Drawings, true}, {"ownmodels", OwnModels, true}, {"photos", Photos, true}, {"inhand", PhonesInHand, true}, {"boards", Boards, true}, {"builder", Builder, true}, {"things", Things, true},
         {"models", ModelNames, false}, {"making", Making, false}, {"painting", Painting, false}, {"discord", DiscordCheck, false}};
     for (const std::string& name : only) Check(std::any_of(std::begin(parts), std::end(parts), [&](const Part& p) { return name == p.name; }), "there is a part called " + name);
     wchar_t exe[MAX_PATH]{}, temp[MAX_PATH]{};
