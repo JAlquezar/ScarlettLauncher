@@ -163,6 +163,23 @@ public sealed class SteadyDownloadTests : IDisposable
         Assert.Empty(Left);
     }
 
+    /// <summary>Each one ends while the others begin, and that is when one could take the file that another was about to move.</summary>
+    [Fact]
+    public async Task ManyOfTheSame_EndAndBeginAtTheSameTime()
+    {
+        var site = new Site { Data = _whole };
+        await Task.WhenAll(Enumerable.Range(0, 6).Select(i => Task.Run(async () =>
+        {
+            string mine = Path.Combine(_dir, $"{i}.zip");
+            for (int round = 0; round < 40; round++)
+            {
+                await SteadyDownload.ToFileAsync(site.Client, new ReleaseAsset("o", "https://e.org/file.zip", 0, Sha(_whole)), mine, null, default, pause: TimeSpan.Zero, folder: Parts);
+                Assert.Equal(_whole, File.ReadAllBytes(mine));
+            }
+        })));
+        Assert.Empty(Left);
+    }
+
     [Fact]
     public async Task WhatNobodyCameBackFor_IsForgotten()
     {

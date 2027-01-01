@@ -133,9 +133,11 @@ public static class SteadyDownload
 
     private static void ForgetOld(string folder)
     {
-        foreach (string file in Directory.EnumerateFiles(folder, "*.part*"))
+        // With the time of when they were listed: one that has just gone away would look like a very old one.
+        foreach (FileInfo file in new DirectoryInfo(folder).EnumerateFiles("*.part*"))
         {
-            try { if (DateTime.UtcNow - File.GetLastWriteTimeUtc(file) > Kept) File.Delete(file); }
+            if (DateTime.UtcNow - file.LastWriteTimeUtc <= Kept) continue;
+            try { using FileStream _ = new(file.FullName, FileMode.Open, FileAccess.ReadWrite, FileShare.None, 1, FileOptions.DeleteOnClose); }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { /* somebody is using it */ }
         }
     }
@@ -143,7 +145,7 @@ public static class SteadyDownload
     /// <summary>What there is of a file, and the tag of the version that it is.</summary>
     private sealed class Part : IDisposable
     {
-        private readonly string _path;
+        private readonly string _path, _alone;
         private readonly FileStream _file;
         private readonly bool _shared;
         private EntityTagHeaderValue? _tag;
@@ -158,12 +160,13 @@ public static class SteadyDownload
             string what = Sha.Length > 0 ? Sha : $"{asset.Url}|{asset.Size}";  // the same file may come from another place the next time
             string key = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(what))).ToLowerInvariant()[..32];
             _path = Path.Combine(folder, key + ".part");
+            _alone = Path.Combine(folder, $"{key}.{Guid.NewGuid():N}.part");
             try { _file = Open(_path); }
-            catch (IOException)
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
                 // The same file is being brought by somebody else: this one goes by itself, and leaves nothing behind.
                 _shared = true;
-                _path = Path.Combine(folder, $"{key}.{Guid.NewGuid():N}.part");
+                _path = _alone;
                 _file = Open(_path);
             }
             _file.Seek(0, SeekOrigin.End);
@@ -207,23 +210,35 @@ public static class SteadyDownload
 
         public void MoveTo(string destination)
         {
-            _file.Dispose();
-            if (Path.GetDirectoryName(destination) is { Length: > 0 } folder) Directory.CreateDirectory(folder);
-            File.Move(_path, destination, overwrite: true);
+            // While it is still open it takes a name that nobody else looks for. With the one of before, whoever began the same file now would take it.
+            _file.Flush();
             File.Delete(TagPath);
+            if (!_shared) File.Move(_path, _alone);
             _moved = true;
+            _file.Dispose();
+            try
+            {
+                if (Path.GetDirectoryName(destination) is { Length: > 0 } folder) Directory.CreateDirectory(folder);
+                File.Move(_alone, destination, overwrite: true);
+            }
+            catch
+            {
+                // It cannot go there, and it is whole: another try finds it under the name that it had.
+                if (!_shared && !File.Exists(_path)) File.Move(_alone, _path); else File.Delete(_alone);
+                throw;
+            }
         }
 
         public void Dispose()
         {
             if (_moved) return;
             bool nothing = _file.CanRead && _file.Length == 0;
-            _file.Dispose();
-            if (!nothing && !_shared) return;
-            File.Delete(_path);
+            if (!nothing && !_shared) { _file.Dispose(); return; }
             File.Delete(TagPath);
+            File.Delete(_path);  // before it is let go, so that it is still the one of this download
+            _file.Dispose();
         }
 
-        private static FileStream Open(string path) => new(path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None, 1 << 16, FileOptions.Asynchronous);
+        private static FileStream Open(string path) => new(path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.Delete, 1 << 16, FileOptions.Asynchronous);
     }
 }
