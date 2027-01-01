@@ -1,21 +1,25 @@
-# Scarlett Launcher v2.22.0
+# Scarlett Launcher v2.23.0
 
-Los objetos propios de un servidor se tocan tal como son, no solo con cajas. Trae ScarlettNet v2.56.0. Úsalo con Scarlett Server v2.27.0.
+Nuestras aplicaciones vuelven al móvil del juego con cualquier port, tu coche es tuyo también para la policía y los talleres, y conserva su tuneo. Trae ScarlettNet v2.57.0. Úsalo con Scarlett Server v2.28.0.
 
-## Nuevo
+## Arreglado
 
-- **Rampas que se suben, cuevas en las que se entra y torres redondas,** en los servidores que traen sus propios objetos. Hasta 4.096 caras por objeto, y los coches no notan las juntas de un suelo liso.
+- **El móvil, con Suspect.** Ese port pone funciones suyas delante de algunas del juego, y Scarlett las tomaba por desconocidas: salían las aplicaciones originales y no las nuestras. Ahora las reconoce, y con ellas vuelven también los objetos y los dibujos propios de los servidores.
+- **Tu coche es tuyo.** El juego olvidaba de quién era un coche dado por el servidor al terminar de crearlo. Al montar lo tomaba por robado, avisaba a la policía y los talleres pedían registrarlo. Ahora se vigila mientras el coche existe.
+- **El tuneo se ve.** La pintura y las piezas se ponen hasta que el coche las lleva de verdad.
+- **El dinero del juego es el del servidor,** también con una partida avanzada: se cuenta todo lo que hay en la cartera y en el banco, no solo una parte.
 
 ## Si algo falla
 
-`/models off` en el chat quita los modelos propios solo para ti, y `/models` dice cómo va cada uno. Si el juego no acepta la forma de un objeto, falta ese y los demás siguen.
+`scarlett_net.log` dice si el juego olvidó de quién es un coche, cuántas piezas lleva y qué pasa con el móvil. `/fullsync papers off` en la consola del servidor apaga lo de la propiedad de los coches.
 
 ## English
 
-- The objects that a server brings can be touched just as they are: ramps to go up, caves to go into and round towers.
-- Cars do not feel the joints of a flat floor.
-- `/models off` takes them away, only for you.
-- None of this has been played in GTA VI yet. Use it with Scarlett Server v2.27.0.
+- Our applications are in the phone of the game again when you play with Suspect, and the objects and drawings of the servers work with it too.
+- A car that the server gives you is yours: the police is not called when you get in, and the workshops do not ask for its papers.
+- The paint and the parts of your car are put on until it really has them.
+- The money of the game is the one of the server, also with a finished story.
+- Not played in GTA VI yet. Use it with Scarlett Server v2.28.0.
 
 ## Estado
 

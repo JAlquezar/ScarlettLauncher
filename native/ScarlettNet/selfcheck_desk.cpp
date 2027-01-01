@@ -236,6 +236,16 @@ static LONG WINAPI Broke(EXCEPTION_POINTERS* e) {
     ExitProcess(3);
 }
 
+/// The window of the pages of this check. A game that is open in the same computer has its own, with the same class.
+static HWND OurPages() {
+    for (HWND h = nullptr; (h = FindWindowExW(nullptr, h, L"ScarlettPages", nullptr)) != nullptr;) {
+        DWORD of = 0;
+        GetWindowThreadProcessId(h, &of);
+        if (of == GetCurrentProcessId()) return h;
+    }
+    return nullptr;
+}
+
 int main() {
     setvbuf(stdout, nullptr, _IONBF, 0);
     SetUnhandledExceptionFilter(&Broke);
@@ -591,10 +601,10 @@ int main() {
         Sleep(500);
         desk.HoldInput(Hold{"menu", true, true, false});
         desk.PagesInWindow(true);
-        Check(Until([&] { const HWND over = FindWindowW(L"ScarlettPages", nullptr); return over && IsWindowVisible(over) && game.pixel == 0x00FF00; }, 5000), "frame: with /nui window they leave the frame while they are open");
+        Check(Until([&] { const HWND over = OurPages(); return over && IsWindowVisible(over) && game.pixel == 0x00FF00; }, 5000), "frame: with /nui window they leave the frame while they are open");
         Check(Until([&] { return !frame.PagesInFrame(); }, 3000) && !desk.PutInPhone(phone).empty(), "phone: and from a window they cannot be in the phone");
         desk.PagesInWindow(false);
-        Check(Until([&] { const HWND over = FindWindowW(L"ScarlettPages", nullptr); return over && !IsWindowVisible(over) && game.pixel == 0xFF0000; }, 5000), "frame: and with /nui on they come back");
+        Check(Until([&] { const HWND over = OurPages(); return over && !IsWindowVisible(over) && game.pixel == 0xFF0000; }, 5000), "frame: and with /nui on they come back");
         desk.ClosePage("menu");
         Check(Until([&] { return game.pixel == 0x00FF00; }, 3000), "desk: a page that closes is not seen any more");
         desk.HoldInput(Hold{"menu", true, true, false});
@@ -789,7 +799,7 @@ int main() {
         desk.PageSession("server-1");
         desk.OpenPage("menu", "index.html", package);
         HWND over = nullptr;
-        Check(Until([&] { over = FindWindowW(L"ScarlettPages", nullptr); return over && IsWindowVisible(over); }, 40000) && Said("closed twice"), "window: after two falls the pages go in a window over the game");
+        Check(Until([&] { over = OurPages(); return over && IsWindowVisible(over); }, 40000) && Said("closed twice"), "window: after two falls the pages go in a window over the game");
         RECT a{}, b{};
         GetWindowRect(over, &a);
         GetWindowRect(game.window, &b);
