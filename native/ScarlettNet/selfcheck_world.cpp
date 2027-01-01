@@ -8,6 +8,7 @@
 #include <windows.h>
 
 #include "EntitySync.h"
+#include "FrameShare.h"
 
 #include <cstdio>
 #include <memory>
@@ -1133,7 +1134,6 @@ static void TestRoom() {
     tables.Tell(0, {10, 200});
 }
 
-/// A car that is painted once it is already there, also when nobody drives it and when it has to be made again.
 /// A damaged car that nobody moves is of whoever makes it first, before there is time to look at it again.
 static void TestTakesItDamaged() {
     auto g = std::make_unique<Game>();
@@ -1149,6 +1149,7 @@ static void TestTakesItDamaged() {
     Check(car != nullptr && std::fabs(car->engine - 0.4f) < 0.03f && std::fabs(car->body - 0.6f) < 0.03f && car->tyres == 2, "a damaged car that waited alone is damaged for whoever takes it");
 }
 
+/// A car that is painted once it is already there, also when nobody drives it and when it has to be made again.
 static void TestPaintedLater() {
     using Items = std::vector<uint32_t>;
     const Items red{1, 2, 3}, blue{1, 2, 4, 5};
@@ -1451,6 +1452,64 @@ static void TestLogOfTheWorld() {
     trace::ServerClock::Global().Forget();
 }
 
+/// Somebody arrives where there are many cars. They are made all the same, and no frame is the one that pays for several.
+static abi::World* g_busy = nullptr;
+static void TestManyAtOnce() {
+    share::FrameShare& share = share::TheShare();
+    double worst[2]{}, last[2]{};
+    detail::Writer look;
+    for (const uint32_t v : {0u, 1u, 2u, 3u}) look.U32(v);
+    for (const bool on : {false, true}) {
+        auto g = std::make_unique<Game>();
+        g_busy = &g->world;
+        share.On(on);
+        share.SetClock([] { return g_busy->workMs; });
+        g->world.models[kCar] = 0;
+        g->Rules(2);
+        for (uint32_t i = 0; i < 40; ++i) g->Car(kId + i, 20.0 + 6 * (i % 8), 6.0 * (i / 8), Kind::Vehicle, 0, Origin::Player, look.b);
+        int there = 0;
+        for (int frame = 0; frame < 900; ++frame) {
+            abi::ClockAhead() += 16;
+            g->now = EntitySync::Clock();
+            g->world.Step(0.016);
+            const double before = g->world.workMs;
+            share.Frame(g->now);
+            share.In();
+            std::vector<std::string> logs;
+            g->sync.Create(g->Base(), 1);
+            g->sync.Fast(g->Frame());
+            if (frame % 2 == 0) g->sync.Slow(g->Frame(), false, {}, logs);
+            // In the same moment all of them get another colour.
+            if (frame == 600) { for (uint32_t i = 0; i < 40; ++i) g->sync.LookOf(kId + i, {7, 8}, 0); }
+            share.Out();
+            worst[on] = (std::max)(worst[on], g->world.workMs - before);
+            int now = 0;
+            for (uint32_t i = 0; i < 40; ++i) now += g->Copy(kId + i).IsValid() ? 1 : 0;
+            if (now > there) { there = now; last[on] = frame * 0.016; }
+        }
+        int right = 0;
+        for (uint32_t i = 0; i < 40; ++i) if (const abi::Ent* e = g->world.Get(g->Copy(kId + i).lo)) right += e->look == std::vector<uint32_t>{7, 8} ? 1 : 0;
+        Check(there == 40 && right == 40, on ? "share: all of them are there, with their last paint" : "share: off, all of them are there too");
+    }
+    share.On(true);
+    share.SetClock([] { return 0.0; });
+    std::printf("     the longest frame: %.1f ms without it and %.1f ms with it; the last car at %.1f s and %.1f s\n", worst[0], worst[1], last[0], last[1]);
+    Check(worst[1] < share::FrameShare::kOursMs + 3.5 && worst[1] < worst[0] / 2, "share: no frame pays for more than one of them");
+    Check(last[1] < last[0] + 1.5, "share: and they do not take much longer to be there");
+}
+
+static void TestProgramsWithoutTasks() {
+    share::WithoutTasks memo;
+    Check(!memo.Known(0x1000, 5, 1000), "tasks: a program that was never looked at is looked at");
+    memo.Remember(0x1000, 5, 1000);
+    for (uintptr_t i = 1; i < 10; ++i) memo.Remember(0x1000 + i, 5, 1000 + i);
+    Check(memo.Known(0x1000, 5, 20000) && memo.Known(0x1009, 5, 20000), "tasks: the ones without them are not read again and again");
+    Check(!memo.Known(0x1000, 6, 20000), "tasks: one that has loaded more types is");
+    Check(!memo.Known(0x1000, 5, 1000 + share::WithoutTasks::kForgetMs), "tasks: and all of them from time to time");
+    for (uintptr_t i = 0; i < 40; ++i) memo.Remember(0x2000 + i, 5, 30000 + i);
+    Check(memo.Known(0x2000 + 39, 5, 31000) && !memo.Known(0x2000, 5, 31000), "tasks: with more than fit, the oldest is forgotten");
+}
+
 int main() {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     TestLateCar();
@@ -1491,6 +1550,8 @@ int main() {
     TestTrainsAndAnimals();
     TestRoom();
     TestPaintedLater();
+    TestManyAtOnce();
+    TestProgramsWithoutTasks();
     TestHealthOfCars();
     TestPaceOfPoses();
     TestSameClothes();

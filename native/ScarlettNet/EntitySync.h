@@ -5,6 +5,7 @@
 
 #include "EntityBody.h"
 #include "EntityJournal.h"
+#include "FrameShare.h"
 #include "GameCalls.h"
 #include "GameRoom.h"
 
@@ -167,6 +168,7 @@ public:
         for (const auto& kv : byHandle_) out.push_back(NativeHandle{kv.first.first, kv.first.second});
         for (const Leaving& l : leaving_) out.push_back(l.handle);
         for (NativeHandle h : kept_) out.push_back(h);
+        for (const Task& t : tasks_) if (t.made.IsValid()) out.push_back(t.made);
     }
 
     /// These copies are fighting: for a moment they get no walking orders.
@@ -275,6 +277,7 @@ public:
             b.modelAskedMs = 0;
             const float x = F(c.pose.x), y = F(c.pose.y), z = F(c.pose.z), yaw = F(c.pose.yaw);
             if (BeingMade(c.kind, c.model, x, y)) continue;
+            if (!share::TheShare().May(share::Work::Making)) return;
             const std::vector<NativeHandle> before = LikeIt(base, c.kind, c.model, x, y, z);
             const uint64_t ptr = c.kind == Kind::Vehicle
                 ? abi::CreateVehicleAsync(base, c.model, x, y, z, yaw, taskType)
@@ -356,7 +359,7 @@ public:
             }
             TakeHits(f);
             RetireInherited(f);
-            if (HandlesTraffic() && abi::ElapsedMs(f.now, lastScanMs_) >= (Fast() ? 250ULL : 400ULL)) {
+            if (HandlesTraffic() && abi::ElapsedMs(f.now, lastScanMs_) >= (Fast() ? 250ULL : 400ULL) && share::TheShare().May(share::Work::Looking)) {
                 lastScanMs_ = f.now;
                 ScanTraffic(f, foreign);
             }
@@ -441,6 +444,7 @@ private:
         float x = 0.0f, y = 0.0f, z = 0.0f;
         uint32_t turn = 0;                  // of its slot
         std::vector<NativeHandle> before;   // equal ones that were already there
+        NativeHandle made{};                // it is there, and waits for a frame with time to be dressed
     };
     /// The game made it and the answer was missed. It appears later with nobody in charge of it.
     struct Lost { Task task; ULONGLONG since = 0, nextMs = 0; };
@@ -783,7 +787,17 @@ private:
         const Registry::Copy* c = rules_.Find(task.netId);
         const auto it = bodies_.find(task.netId);
         if (c == nullptr || it == bodies_.end() || rules_.Mine(*c)) {
-            orphans_.push_back(take());
+            const Task t = take();
+            if (t.made.IsValid()) leaving_.push_back(Leaving{t.made, t.kind, f.now, "its answer came late", t.netId});
+            else orphans_.push_back(t);
+            return;
+        }
+        if (task.made.IsValid()) {
+            const bool there = abi::DoesEntityExist(f.base, task.made);
+            if (there && !share::TheShare().May(share::Work::Arriving)) return;
+            const Task t = take();
+            if (there) Created(f, *c, it->second, t.made, t);
+            else CreateFailed(t.netId, "the game removed it", f.now);
             return;
         }
         NativeHandle h{};
@@ -805,6 +819,11 @@ private:
                 else orphans_.push_back(t);
             }
             CreateFailed(t.netId, done ? "another entity came back" : state >= 6 ? "the game cancelled it" : "no answer", f.now);
+            return;
+        }
+        if (!share::TheShare().May(share::Work::Arriving)) {
+            // The game may give its slot to another one: from here on only what it made counts.
+            tasks_.insert(tasks_.begin() + static_cast<std::ptrdiff_t>(index), t)->made = h;
             return;
         }
         Created(f, *c, it->second, h, t);
@@ -1473,6 +1492,7 @@ private:
             }
         }
         for (auto& n : news) {
+            if (!share::TheShare().May(share::Work::Painting)) break;  // it is still news the next time
             Body& b = bodies_[n.first];
             WearVehicleLook(f.base, b.handle, n.second);
             b.look = std::move(n.second);
@@ -1508,15 +1528,16 @@ private:
             const Registry::Copy& c = kv.second;
             const auto it = bodies_.find(kv.first);
             if (c.kind != Kind::Vehicle || rules_.Mine(c) || it == bodies_.end()) continue;
-            Hurt(f, c, it->second);
+            Hurt(f, c, it->second, true);
         }
     }
 
-    void Hurt(const Frame& f, const Registry::Copy& c, Body& b) {
+    void Hurt(const Frame& f, const Registry::Copy& c, Body& b, bool mayWait = false) {
         if (!c.hasDamage || backend_ == nullptr || !b.handle.IsValid() || b.tough || f.now < b.holdDamageUntilMs) return;
         const auto target = ToGame(c.damage);
         if (std::abs(target.engHp - b.damage.engHp) <= 25 && std::abs(target.bodyHp - b.damage.bodyHp) <= 25 &&
             target.tyreMask == b.damage.tyreMask && target.doorMask == b.damage.doorMask && target.winMask == b.damage.winMask) return;
+        if (mayWait && !share::TheShare().May(share::Work::Denting)) return;
         backend_->ApplyVehicleVisualDamageIncremental(b.handle, target, b.damage);
         b.probeEngine = scarlett::carhealth::Engine(f.base, b.handle);
         b.probeBody = scarlett::carhealth::Body(f.base, b.handle);
@@ -1725,6 +1746,7 @@ private:
         for (const NativeHandle& h : foreign) skip.insert(KeyOf(h));
         for (const Leaving& l : leaving_) skip.insert(KeyOf(l.handle));
         for (const auto& kv : asked_) skip.insert(KeyOf(kv.second.handle));
+        for (const Task& t : tasks_) if (t.made.IsValid()) skip.insert(KeyOf(t.made));
         for (auto it = waitUntil_.begin(); it != waitUntil_.end();) it = f.now >= it->second.until ? waitUntil_.erase(it) : std::next(it);
         for (auto it = refusals_.begin(); it != refusals_.end();) it = !abi::DoesEntityExist(f.base, NativeHandle{it->first.first, it->first.second}) || byHandle_.count(it->first) != 0 ? refusals_.erase(it) : std::next(it);
         ChooseBrisk();

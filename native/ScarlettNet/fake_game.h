@@ -112,6 +112,7 @@ public:
     double physicsMeters = 1e9;  // beyond it, what a script made keeps its speed and does not move
     double lateRate = 0.0;      // the task is recycled before it finishes, and what it made appears later
     int deleted = 0, created = 0;
+    double workMs = 0;            // what the functions of the game would have taken. Invented: only to compare one way with another
     int burst = 0;               // vehicles that exploded because they were left without tank
 
     /// An order that the game received, for the tests.
@@ -479,7 +480,7 @@ private:
 /// Added to the clock of EntitySync, so that a test can move the time without waiting.
 inline uint64_t& ClockAhead() { static uint64_t ms = 0; return ms; }
 
-inline World& W(uintptr_t base) { return *reinterpret_cast<World*>(base); }
+inline World& W(uintptr_t base) { World& w = *reinterpret_cast<World*>(base); w.workMs += 0.002; return w; }
 inline Ent* E(uintptr_t base, NativeHandle h) { return h.hi == 7 ? W(base).Get(h.lo) : nullptr; }
 inline NativeHandle H(uint64_t id) { return id == 0 ? NativeHandle{} : NativeHandle{id, 7}; }
 
@@ -554,6 +555,7 @@ inline void RequestModel64(uintptr_t b, uint64_t m) { W(b).models.emplace(m, W(b
 inline bool HasModelLoaded64(uintptr_t b, uint64_t m) { const auto it = W(b).models.find(m); return it != W(b).models.end() && W(b).now >= it->second; }
 inline uint64_t FakeCreate(uintptr_t b, bool vehicle, uint64_t m, float x, float y, float z, float yaw) {
     World& w = W(b);
+    w.workMs += 2;
     World::Task t;
     t.model = m; t.x = x; t.y = y; t.z = z; t.yaw = yaw; t.vehicle = vehicle;
     t.due = w.now + w.Rand(0.03, 0.15);
@@ -675,7 +677,7 @@ inline bool ReadVehicleCustomItemsSeh(uintptr_t b, NativeHandle h, uint32_t* out
 }
 inline bool ReadVehiclePresetSeh(uintptr_t, NativeHandle, uint32_t& p) { p = 0; return true; }
 inline bool ApplyVehiclePreset(uintptr_t, NativeHandle, uint32_t) { return true; }
-inline void SyncVehicleCustomItems(uintptr_t b, NativeHandle h, const uint32_t* v, size_t n) { if (Ent* e = E(b, h)) { ++e->painted; e->look.assign(v, v + n); } }
+inline void SyncVehicleCustomItems(uintptr_t b, NativeHandle h, const uint32_t* v, size_t n) { if (Ent* e = E(b, h)) { W(b).workMs += 2; ++e->painted; e->look.assign(v, v + n); } }
 struct OutfitAsset {
     uint32_t w[3]{};
     bool Plausible() const { return w[0] != 0 && (w[2] >> 24) == 0xFFu && (w[2] & 0xFu) == 4u; }

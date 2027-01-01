@@ -24,6 +24,7 @@
 #include "NametagOverlay.h"
 #include "NativeI18n.h"
 #include "NetTransport.h"
+#include "FrameShare.h"
 #include "FrameWatch.h"
 #include "GameRoom.h"
 #include "GameWeapons.h"
@@ -619,22 +620,36 @@ const char* PlainNameOfCall(uintptr_t rva) {
 std::wstring g_crashDir;
 scarlett::crash::Fell g_fell;  // the time before, until the server has it
 
+/// Without what the parts inside it take.
 struct PartOfFrame {
     const char* name;
-    double since = PreciseMs();
+    double since = PreciseMs(), told = g_frames.Told();
     explicit PartOfFrame(const char* n) : name(n) {}
     PartOfFrame(const PartOfFrame&) = delete;
     PartOfFrame& operator=(const PartOfFrame&) = delete;
-    ~PartOfFrame() { g_frames.Spent(name, PreciseMs() - since); }
+    ~PartOfFrame() { g_frames.Spent(name, (std::max)(0.0, PreciseMs() - since - (g_frames.Told() - told))); }
 };
 
 /// What none of the parts measures. Without it, time of ours looked like time of the game.
 struct RestOfFrame {
-    double since = PreciseMs(), told = g_frames.Told();
-    RestOfFrame() = default;
+    PartOfFrame part{"the rest"};
+    RestOfFrame() { scarlett::share::TheShare().In(); }
     RestOfFrame(const RestOfFrame&) = delete;
     RestOfFrame& operator=(const RestOfFrame&) = delete;
-    ~RestOfFrame() { g_frames.Spent("the rest", (std::max)(0.0, PreciseMs() - since - (g_frames.Told() - told))); }
+    ~RestOfFrame() { scarlett::share::TheShare().Out(); }
+};
+
+/// For the thread of the game: if another one has the lock, how long it waits is told as such.
+struct TickLock {
+    std::mutex& mu;
+    explicit TickLock(std::mutex& m) : mu(m) {
+        if (mu.try_lock()) return;
+        PartOfFrame part("waiting for the network");
+        mu.lock();
+    }
+    TickLock(const TickLock&) = delete;
+    TickLock& operator=(const TickLock&) = delete;
+    ~TickLock() { mu.unlock(); }
 };
 
 void SetStatus(const std::string& status) {
@@ -1575,7 +1590,7 @@ void StepFullSync(uintptr_t base, ULONGLONG now) {
     std::vector<std::string> logs = g_live.TakeLogs();
     for (std::string& line : g_frames.TakeLines()) logs.push_back(std::move(line));
     if (logs.empty()) return;
-    std::lock_guard<std::mutex> lock(g_stateMutex);
+    const TickLock lock(g_stateMutex);
     g_pendingTickLogs.insert(g_pendingTickLogs.end(), logs.begin(), logs.end());
 }
 
@@ -1796,7 +1811,10 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
         const bool progSwitchedLongAgo =
             (!needInitial && curProgAddr != cachedProg &&
              scarlett::abi::ElapsedMs(now, g_lastMatchingProgMs.load()) >= staleProgMs);
-        if ((needInitial || progSwitchedLongAgo) && g_lastScannedProgram.load() != curProgAddr) {
+        static scarlett::share::WithoutTasks s_without;
+        const uint32_t groups = scarlett::abi::TypeGroupsOf(curProg);
+        if ((needInitial || progSwitchedLongAgo) && g_lastScannedProgram.load() != curProgAddr && !s_without.Known(curProgAddr, groups, now)) {
+            PartOfFrame part("looking for the tasks");
             g_lastScannedProgram.store(curProgAddr);
             scarlett::abi::PedTaskTypeInfo info{};
             if (scarlett::abi::FindPedTaskTypeId(base, curProg, info) >= 0) {
@@ -1816,7 +1834,7 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
                     static_cast<unsigned long long>(info.gcSpan),
                     info.wasRedirected ? 1 : 0);
                 {
-                    std::lock_guard<std::mutex> lock(g_stateMutex);
+                    const TickLock lock(g_stateMutex);
                     g_pedTaskLogMsg = buf;
                 }
                 g_pedTaskProgram.store(curProgAddr);
@@ -1824,6 +1842,7 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
                 g_lastMatchingProgMs.store(now);
                 g_hasPedTaskLog.store(true);
             } else {
+                s_without.Remember(curProgAddr, groups, now);
                 std::unique_lock<std::mutex> lock(g_stateMutex, std::try_to_lock);
                 if (lock.owns_lock() && info.totalTypesScanned > g_lastScanDiag.totalTypesScanned) {
                     g_lastScanDiag = info;
@@ -1838,6 +1857,7 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
     // Submit pending Task<Ped> / Vehicle / Object requests right on the matching scrProgram tick,
     // before the 50 ms gameplay cadence throttle, so morphs and spawns never miss their host script.
     if (g_gameplayReady.load() && curProgAddr != 0 && curProgAddr == cachedPedTaskProg && cachedPedTaskId >= 0) {
+        PartOfFrame asking("asking the game");
         std::vector<std::string> fastLogs;
         if (!g_ambientSync.HasActiveSpawnTask() && !g_entitySync.HasActiveTask()) {
             TrySubmitPendingAsyncOnMatchingProgram(base, cachedPedTaskId, now, fastLogs);
@@ -1907,13 +1927,14 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
         }
         g_backend.Invoker().DrainTick(base);
         if (g_scriptGame.NewFrame(base, now)) {
-            scarlett::room::TheRoom().Look(base, now);
+            { PartOfFrame part("tables"); scarlett::room::TheRoom().Look(base, now); }
             const scarlett::calls::SlowCall slow = scarlett::calls::TakeSlowest();
             g_frames.Frame(PreciseMs(), slow.rva == 0 ? std::string() : NameOfCall(slow.rva), slow.ms);
+            scarlett::share::TheShare().Frame(now);
             { PartOfFrame part("full sync"); StepFullSync(base, now); }
             { PartOfFrame part("scripts"); g_scripts.Step(now); }
             { PartOfFrame part("phone"); StepGamePhone(); }
-            CountForFalls(base, now);
+            { PartOfFrame part("for a fall"); CountForFalls(base, now); }
             ApplyHudParts();
         }
         const bool liveMenus = LiveMenusOn() && g_worldKeeper.Ready();
@@ -1921,6 +1942,7 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
         g_scriptMenuOpen = g_worldKeeper.ScriptsRan(now) && liveMenus;
         g_nametagOverlay.SetGameMenuOpen(g_scriptMenuOpen);
         {
+            PartOfFrame part("pause and story");
             bool pauseNotice = false;
             const ULONGLONG swapUntil = g_allowPartnerSwapUntilMs.load(std::memory_order_acquire);
             const bool allowSwap = (swapUntil != 0 && now < swapUntil);
@@ -1998,7 +2020,7 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
                 base, fastPed, fastVeh, fastModel64, fastNativeSeat, now, ambExcludedForPeers);
             std::string fastSelfId;
             {
-                std::lock_guard<std::mutex> lock(g_stateMutex);
+                const TickLock lock(g_stateMutex);
                 fastSelfId = g_localPlayerId;
             }
             std::vector<scarlett::abi::NativeHandle> fastExcluded;
@@ -2012,9 +2034,10 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
             scarlett::abi::NativeHandle partnerFast = scarlett::abi::GetPartnerPed(base);
             if (partnerFast.IsValid()) fastExcluded.push_back(partnerFast);
             std::vector<std::string> fastAmbUdp;
+            PartOfFrame old("old traffic");
             g_ambientSync.FastTick(base, fastPed, fastVeh, now, fastSelfId, fastAmbUdp, fastExcluded);
             if (!fastAmbUdp.empty()) {
-                std::lock_guard<std::mutex> lock(g_stateMutex);
+                const TickLock lock(g_stateMutex);
                 g_outgoingRawUdp.insert(g_outgoingRawUdp.end(), fastAmbUdp.begin(), fastAmbUdp.end());
             }
             if (!g_cleanupPeersRequested.load()) {
@@ -2101,7 +2124,7 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
     if (!g_loggedWelcomeToast.exchange(true)) {
         std::string srvName;
         {
-            std::lock_guard<std::mutex> lock(g_stateMutex);
+            const TickLock lock(g_stateMutex);
             srvName = g_cachedServerName;
         }
         std::string connectedPrefix = scarlett::i18n::Tr("ScarlettNet v2.50.0 connected", "ScarlettNet v2.50.0 conectado");
@@ -2136,7 +2159,7 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
     std::vector<PendingAdminCmd> cmds;
     PendingWorldEnv env{};
     {
-        std::lock_guard<std::mutex> lock(g_stateMutex);
+        const TickLock lock(g_stateMutex);
         if (!g_pendingCmds.empty()) {
             cmds.swap(g_pendingCmds);
         }
@@ -2171,7 +2194,7 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
 
     std::vector<PendingCombatAction> combatActions;
     {
-        std::lock_guard<std::mutex> lock(g_stateMutex);
+        const TickLock lock(g_stateMutex);
         if (!g_pendingCombatActions.empty()) {
             combatActions.swap(g_pendingCombatActions);
         }
@@ -2255,7 +2278,7 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
                     if (next == 0) next = 1;
                     uint16_t peerTag = 0x5EEDu;
                     {
-                        std::lock_guard<std::mutex> lk(g_stateMutex);
+                        const TickLock lk(g_stateMutex);
                         uint32_t fnv = 2166136261u;
                         for (unsigned char ch : g_localPlayerId) {
                             fnv ^= ch;
@@ -2470,7 +2493,7 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
             float ex = camPos.x + fx * 60.0f;
             float ey = camPos.y + fy * 60.0f;
             float ez = camPos.z + fz * 60.0f;
-            std::lock_guard<std::mutex> lock(g_stateMutex);
+            const TickLock lock(g_stateMutex);
             if (!g_localPlayerId.empty()) {
                 char shotPkt[256];
                 std::snprintf(
@@ -2507,7 +2530,7 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
         scarlett::studio::StudioSpot cs{}, ws{};
         std::string appBase;
         {
-            std::lock_guard<std::mutex> lock(g_stateMutex);
+            const TickLock lock(g_stateMutex);
             cs = g_creatorSpawn;
             ws = g_worldSpawn;
             appBase = g_localAppearance.baseType;
@@ -2522,15 +2545,16 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
         static ULONGLONG s_nextWornMs = 0;
         bool dressing = false;  // the saved clothes go on one by one: only the result matters to the others
         {
-            std::lock_guard<std::mutex> lock(g_stateMutex);
+            const TickLock lock(g_stateMutex);
             dressing = !g_localAppearance.restoreQueue.empty() || g_pendingMorph.phase != PlayerMorphPhase::None;
         }
         if (now >= s_nextWornMs && !dressing) {
             s_nextWornMs = now + 1000;
             std::vector<uint64_t> keys;
             const uint64_t model = scarlett::abi::GetEntityModel(base, ped);
+            PartOfFrame part("own clothes");
             const bool read = scarlett::abi::CapturePedOutfitItems(base, ped, keys) && !keys.empty();
-            std::lock_guard<std::mutex> lock(g_stateMutex);
+            const TickLock lock(g_stateMutex);
             if (read || model != g_wornModel) {
                 if (keys.size() != g_wornKeys.size() || model != g_wornModel)
                     tickLogs.push_back("[outfit] our character wears " + std::to_string(keys.size()) + " pieces");
@@ -2544,7 +2568,7 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
     {
         std::string switchBase;
         {
-            std::lock_guard<std::mutex> lock(g_stateMutex);
+            const TickLock lock(g_stateMutex);
             if (g_localAppearance.pendingBaseSwitch && g_pendingMorph.phase == PlayerMorphPhase::None) {
                 g_localAppearance.pendingBaseSwitch = false;
                 switchBase = g_localAppearance.baseType;
@@ -2570,7 +2594,7 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
         bool skipQueueForMorph = false;
         float rDirt = 0.0f, rWet = 0.0f;
         {
-            std::lock_guard<std::mutex> lock(g_stateMutex);
+            const TickLock lock(g_stateMutex);
             if (!g_localAppearance.restoreQueue.empty() && g_pendingMorph.phase == PlayerMorphPhase::None && now >= g_localAppearance.nextRestoreMs) {
                 // The saved clothes are of the two leads: another body cannot wear them.
                 const uint64_t chosen = g_overrideCharacterModel.empty() ? 0 : ResolveModelHash64(g_overrideCharacterModel);
@@ -2617,7 +2641,7 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
             case scarlett::ui::CharActionKind::SelectBaseProtagonist: {
                 uint32_t targetChar = (act.intParam == 1) ? 0xD058819FU : 0x072B3FF4U;
                 {
-                    std::lock_guard<std::mutex> lock(g_stateMutex);
+                    const TickLock lock(g_stateMutex);
                     g_localAppearance.baseType = (act.intParam == 1) ? "lucia" : "jason";
                     g_localAppearance.modelHash.clear();
                     g_overrideCharacterModel.clear();
@@ -2668,7 +2692,7 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
                         CleanupOldMorphedTempPeds(base, partner);
                         uint32_t newCh = scarlett::abi::GetPlayerCharacterHash(base);
                         {
-                            std::lock_guard<std::mutex> lock(g_stateMutex);
+                            const TickLock lock(g_stateMutex);
                             g_overrideCharacterModel.clear();
                             g_localAppearance.baseType = (newCh == 0xD058819FU) ? "lucia" : "jason";
                             g_localAppearance.modelHash.clear();
@@ -2688,7 +2712,7 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
                     g_originalProtagonistPed = scarlett::abi::NativeHandle{};
                     g_pendingMorph = PendingPlayerMorph{};
                     {
-                        std::lock_guard<std::mutex> lock(g_stateMutex);
+                        const TickLock lock(g_stateMutex);
                         g_overrideCharacterModel.clear();
                         g_localAppearance.baseType = (targetChar == 0xD058819FU) ? "lucia" : "jason";
                         g_localAppearance.modelHash.clear();
@@ -2729,7 +2753,7 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
                 } else {
                     g_originalProtagonistPed = scarlett::abi::NativeHandle{};
                     {
-                        std::lock_guard<std::mutex> lock(g_stateMutex);
+                        const TickLock lock(g_stateMutex);
                         g_overrideCharacterModel.clear();
                     }
                     g_nametagOverlay.ShowToast(
@@ -2739,7 +2763,7 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
             }
             case scarlett::ui::CharActionKind::MorphModel: {
                 {
-                    std::lock_guard<std::mutex> lock(g_stateMutex);
+                    const TickLock lock(g_stateMutex);
                     char mhBuf[32];
                     std::snprintf(mhBuf, sizeof(mhBuf), "0x%llX", static_cast<unsigned long long>(act.modelHash));
                     g_localAppearance.baseType = "ped";
@@ -2795,7 +2819,7 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
                 tickLogs.push_back(logBuf);
 
                 if (ok && itemHash != 0) {
-                    std::lock_guard<std::mutex> lock(g_stateMutex);
+                    const TickLock lock(g_stateMutex);
                     g_localAppearance.catItems[act.intParam] = itemHash;
                     g_pendingSendAppearance.store(true);
                     if (!g_localPlayerId.empty() && !g_studioActiveAtomic.load()) {
@@ -2823,7 +2847,7 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
             }
             case scarlett::ui::CharActionKind::SetDirt: {
                 scarlett::abi::SetOutfitDirtLevel(base, ped, act.floatParam);
-                { std::lock_guard<std::mutex> lock(g_stateMutex); g_localAppearance.dirt = act.floatParam; }
+                { const TickLock lock(g_stateMutex); g_localAppearance.dirt = act.floatParam; }
                 tickLogs.push_back("Wardrobe action: SetOutfitDirtLevel=" + act.label);
                 g_nametagOverlay.ShowToast(
                     std::string(scarlett::i18n::Tr("Dirt: ", "Suciedad: ")) + act.label, 2500);
@@ -2831,7 +2855,7 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
             }
             case scarlett::ui::CharActionKind::SetWetness: {
                 scarlett::abi::SetOutfitWetnessLevel(base, ped, act.floatParam);
-                { std::lock_guard<std::mutex> lock(g_stateMutex); g_localAppearance.wetness = act.floatParam; }
+                { const TickLock lock(g_stateMutex); g_localAppearance.wetness = act.floatParam; }
                 tickLogs.push_back("Wardrobe action: SetOutfitWetnessLevel=" + act.label);
                 g_nametagOverlay.ShowToast(
                     std::string(scarlett::i18n::Tr("Wetness: ", "Mojado: ")) + act.label, 2500);
@@ -2842,7 +2866,7 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
                 scarlett::abi::SetOutfitWetnessLevel(base, ped, 0.0f);
                 scarlett::abi::ResetAllPedPropsVisibility(base, ped);
                 {
-                    std::lock_guard<std::mutex> lock(g_stateMutex);
+                    const TickLock lock(g_stateMutex);
                     g_localAppearance.dirt = 0.0f;
                     g_localAppearance.wetness = 0.0f;
                 }
@@ -2854,7 +2878,7 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
                 uint8_t gMask = static_cast<uint8_t>(act.intParam == 2 ? 2 : 1);
                 static constexpr uint8_t kRandCats[] = {0, 1, 9, 14, 16, 20};
                 ULONGLONG seed = now ^ static_cast<ULONGLONG>(ped.lo);
-                std::lock_guard<std::mutex> lock(g_stateMutex);
+                const TickLock lock(g_stateMutex);
                 g_localAppearance.restoreQueue.clear();
                 for (uint8_t rcId : kRandCats) {
                     int n = scarlett::wardrobe::CountItemsInCategory(rcId, gMask);
@@ -2915,7 +2939,7 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
         g_remotePeers.SetStudioIsolation(true);
         g_charStudio.Tick(base, ped, g_godMode.load(), now, tickLogs);
         std::string curBase;
-        { std::lock_guard<std::mutex> lock(g_stateMutex); curBase = g_localAppearance.baseType; }
+        { const TickLock lock(g_stateMutex); curBase = g_localAppearance.baseType; }
         bool isFemNow = (curBase == "lucia") || (scarlett::abi::GetPlayerCharacterHash(base) == 0xD058819FU);
         g_nametagOverlay.SetStudioOverlayState(
             true,
@@ -2932,7 +2956,7 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
             0);
         if (g_charStudio.ConsumeWorldRestoreFlag()) {
             g_ambientSync.SetGracePeriod(now + 2000ULL);
-            std::lock_guard<std::mutex> lock(g_stateMutex);
+            const TickLock lock(g_stateMutex);
             if (g_lastServerEnv.dirty) g_pendingEnv = g_lastServerEnv;
         }
     }
@@ -2997,7 +3021,7 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
     std::string selfIdCopy;
     std::string modeCopy;
     {
-        std::lock_guard<std::mutex> lock(g_stateMutex);
+        const TickLock lock(g_stateMutex);
         localNameCopy = g_localPlayerName;
         serverTitleCopy = g_cachedServerName;
         selfIdCopy = g_localPlayerId;
@@ -3064,15 +3088,19 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
         !g_charStudio.IsActive() && !localAsyncBusy && !g_remotePeers.HasPendingAsyncWork() &&
         !g_entitySync.HasActiveTask();
     std::vector<std::string> outAmbUdp;
-    g_ambientSync.SlowTick(
-        base, ped, localVehicle, pos, velocity, localWeapon, selfIdCopy, now,
-        activePedTaskTypeId, excludedAmbient, outAmbUdp, tickLogs, allowAmbientSpawns);
+    {
+        PartOfFrame part("old traffic");
+        g_ambientSync.SlowTick(
+            base, ped, localVehicle, pos, velocity, localWeapon, selfIdCopy, now,
+            activePedTaskTypeId, excludedAmbient, outAmbUdp, tickLogs, allowAmbientSpawns);
+    }
     if (!outAmbUdp.empty()) {
-        std::lock_guard<std::mutex> lock(g_stateMutex);
+        const TickLock lock(g_stateMutex);
         g_outgoingRawUdp.insert(g_outgoingRawUdp.end(), outAmbUdp.begin(), outAmbUdp.end());
     }
 
     if (localVehicle.IsValid() && localSeat == 0 && localVehNetId != 0 && !selfIdCopy.empty()) {
+        PartOfFrame part("own car");
         scarlett::backend::VehicleVisualDamageState curDmg{};
         g_backend.SampleVehicleVisualDamage(localVehicle, curDmg);
         uint32_t deformSum = 0;
@@ -3125,7 +3153,7 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
                 vdNode.doorMask = curDmg.doorMask;
                 vdNode.winMask = curDmg.winMask;
                 std::memcpy(vdNode.deformZones, curDmg.deformZones, sizeof(vdNode.deformZones));
-                std::lock_guard<std::mutex> lock(g_stateMutex);
+                const TickLock lock(g_stateMutex);
                 if (g_outgoingSnet2VehDmg.size() < 8) {
                     g_outgoingSnet2VehDmg.push_back(vdNode);
                 }
@@ -3137,13 +3165,14 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
                     static_cast<unsigned int>(curDmg.tyreMask),
                     static_cast<unsigned int>(curDmg.doorMask),
                     static_cast<unsigned int>(curDmg.winMask));
-                std::lock_guard<std::mutex> lock(g_stateMutex);
+                const TickLock lock(g_stateMutex);
                 g_outgoingRawUdp.push_back(dmgPkt);
             }
         }
     }
 
     if (localVehicle.IsValid() && localSeat == 0 && localVehNetId != 0 && !selfIdCopy.empty()) {
+        PartOfFrame part("own car");
         if (localVehNetId != g_lastSentLookNetId ||
             scarlett::abi::ElapsedMs(now, g_lastVehLookSampleMs) >= 500ULL) {
             g_lastVehLookSampleMs = now;
@@ -3192,7 +3221,7 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
                             "veh_look", "tx", selfIdCopy, vehModel, localVehNetId,
                             telemetryPos.x, telemetryPos.y, telemetryPos.z, lookTrace);
                     }
-                    std::lock_guard<std::mutex> lock(g_stateMutex);
+                    const TickLock lock(g_stateMutex);
                     g_outgoingRawUdp.push_back(lookPkt);
                 }
             }
@@ -3204,7 +3233,7 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
     if (!outgoingHits.empty() && !selfIdCopy.empty()) {
         int32_t totalHitDmg = 0;
         {
-            std::lock_guard<std::mutex> lock(g_stateMutex);
+            const TickLock lock(g_stateMutex);
             for (const auto& h : outgoingHits) {
                 char hitPkt[192];
                 std::snprintf(
@@ -3265,14 +3294,14 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
                         g_nametagOverlay.ShowToast(revMsg, 3000);
                         g_nametagOverlay.PushEvent(scarlett::ui::EventKind::Info, revMsg);
                         if (!selfIdCopy.empty()) {
-                            std::lock_guard<std::mutex> lock(g_stateMutex);
+                            const TickLock lock(g_stateMutex);
                             g_outgoingRawUdp.push_back("REVIVE:" + selfIdCopy + "|" + downedId);
                         }
                     }
                 } else if (!selfIdCopy.empty()) {
                     s_revives[downedId].Asked(now);
                     tickLogs.push_back("[revive] asked for " + downedId);
-                    std::lock_guard<std::mutex> lock(g_stateMutex);
+                    const TickLock lock(g_stateMutex);
                     g_outgoingRawUdp.push_back("REVIVE:" + selfIdCopy + "|" + downedId);
                 }
             }
@@ -3341,6 +3370,7 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
         }
         voiceSpeakers.push_back(std::move(sp));
     }
+    PartOfFrame labels("labels and list");
     std::vector<scarlett::peers::WorldTagSnapshot> worldTagSnaps;
     g_remotePeers.CollectWorldTagSnapshots(base, pos, speakingIds, worldTagSnaps);
     std::vector<scarlett::d3d12::DrawWorldTag> d3dTags;
@@ -3392,7 +3422,7 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
         telemetryPos.x, telemetryPos.y, telemetryPos.z,
         std::sqrt(velocity.x * velocity.x + velocity.y * velocity.y + velocity.z * velocity.z), now);
 
-    std::lock_guard<std::mutex> lock(g_stateMutex);
+    const TickLock lock(g_stateMutex);
     if (!tickLogs.empty()) {
         g_pendingTickLogs.insert(g_pendingTickLogs.end(), tickLogs.begin(), tickLogs.end());
     }

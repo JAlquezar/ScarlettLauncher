@@ -246,6 +246,7 @@ private:
     void Reset(uintptr_t base) {
         entities_.SetPursuit(false);
         entities_.SetLiveParts(0);
+        share::TheShare().On(true);
         entities_.SetAttackers({});
         entities_.TakeHurt();
         if (base != 0) {
@@ -601,6 +602,7 @@ private:
         cars_.Fuel(Has(kPartFuel));
         cars_.Papers(Has(kPartPapers));
         cars_.Craft(Has(kPartCraft));
+        share::TheShare().On(Has(kPartShare));
         cars_.Sample(f.base, f.now, cars, f.night, acts);
         for (const VehicleAct& a : acts) { Send(Tag::VehicleAct, a, true); ++stats_.cars; }
         // While this player gets in or out, the doors belong to this game.
@@ -688,6 +690,7 @@ private:
             cars, stats_.cars, stats_.carsIn, stats_.blasts, stats_.blastsIn, stats_.thrown, stats_.thrownIn, stats_.broken, stats_.brokenIn, guard_.undone, shelter_.undone, stats_.removed);
         Log(t);
         if (const std::string said = bodies_.Summary(Fine()); !said.empty()) Log(said);
+        if (const std::string said = share::TheShare().Told(); !said.empty()) Log("waited for a frame with time / went without it: " + said);
         const Dents::Stats& d = dents_.Numbers();
         if (d.told + d.heard + d.failed + stats_.pushed + stats_.pushedIn == 0) return;
         std::snprintf(t, sizeof(t), "dents told=%u/%u bent=%u repaired=%u failed=%u pushed=%u/%u", d.told, d.heard, d.bent, d.repaired, d.failed, stats_.pushed, stats_.pushedIn);

@@ -454,6 +454,9 @@ inline uint64_t ComputeGcSpanAligned(uint64_t gcWord) {
     return ((raw + 8ULL + 7ULL) & ~7ULL);
 }
 
+/// How many groups of types a program has loaded.
+inline uint32_t TypeGroupsOf(const void* scrProgram) { return *reinterpret_cast<const uint32_t*>(static_cast<const uint8_t*>(scrProgram) + 0x144); }
+
 inline int32_t FindPedTaskTypeId(uintptr_t base, void* scrProgram, PedTaskTypeInfo& outInfo) {
     outInfo = PedTaskTypeInfo{};
     if (!scrProgram) return -1;
