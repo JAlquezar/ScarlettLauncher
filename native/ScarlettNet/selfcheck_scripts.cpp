@@ -1373,6 +1373,120 @@ static void MoneyAndList() {
     Check(std::none_of(c.link.log.begin(), c.link.log.end(), [](const std::string& l) { return l[0] == '2'; }), "money and list: no errors");
 }
 
+/// To look at a thing and choose, with the names of Scarlett, of ox_target and of qb-target.
+static void Targets() {
+    wchar_t base[MAX_PATH]{};
+    if (!GetEnvironmentVariableW(L"SCARLETT_BASE", base, MAX_PATH)) { std::printf("--   target: ScarlettServer is not beside this repository, not checked\n"); return; }
+    const auto file = [&](const wchar_t* name) { return FileText(std::wstring(base) + L"\\target\\" + name); };
+    Client c(L"target");
+    c.link.language = "es";
+    // The player is at 0, looks along y, and there is one thing, or the wall.
+    uint64_t under = 0;
+    float wall[3] = {0, 2, 0};
+    int type = 2;
+    c.link.play = [&](const std::string& n, const Cells& cells, uint64_t* ret) {
+        const auto put = [](uint64_t* to, float x, float y, float z) { uint32_t v[4]; const float f[4] = {x, y, z, 0}; std::memcpy(v, f, 16); to[0] = v[0] | uint64_t(v[1]) << 32; to[1] = v[2]; };
+        if (n == "DoesEntityExist") ret[0] = cells.at[0] != 0;
+        else if (n == "GetEntityType") ret[0] = uint64_t(type);
+        else if (n == "IsEntityAPed") ret[0] = type == 1;
+        else if (n == "IsEntityAVehicle") ret[0] = type == 2;
+        else if (n == "IsEntityAnObject") ret[0] = type == 3;
+        else if (n == "GetEntityModel") ret[0] = 77;
+        else if (n == "GetEntityCoords") { if (cells.at[0] == c.link.car.lo) put(ret, 0, 2.5f, 0); }
+        else if (n == "GetShapeTestResult") {
+            *reinterpret_cast<uint64_t*>(cells.at[1]) = 1;
+            put(reinterpret_cast<uint64_t*>(cells.at[2]), wall[0], wall[1], wall[2]);
+            auto* entity = reinterpret_cast<uint64_t*>(cells.at[4]);
+            entity[0] = under; entity[1] = under ? 1 : 0;
+            ret[0] = 2;
+        } else ret[0] = 0;
+        return true;
+    };
+    c.Join();
+    const std::string page = "file " + c.offer.Put(B("<p>")) + " 3 html/index.html\nmeta ui_page html/index.html\nmeta game gta6\nmeta scarlett_dialect fivem\nmeta provide ox_target\nmeta provide qb-target\nmeta provide qtarget\n";
+    c.Start("target", c.offer.Resource("target", {file(L"shapes.lua"), file(L"list.lua"), file(L"who.lua"), file(L"names.lua"), file(L"client.lua")}, page));
+    Check(c.Until([&] { return c.Reported("target") == 0; }), "target: starts");
+    const auto press = [&](int key) { c.pages.down.insert(key); c.Step(2); c.pages.down.erase(key); c.Step(4); };
+    const auto hold = [&](bool on) { if (on) { c.pages.log.clear(); c.sent.clear(); c.pages.down.insert(VK_LMENU); } else c.pages.down.erase(VK_LMENU); c.Step(on ? 12 : 3); };
+    hold(true); hold(false);
+    Check(c.Said("hacen falta las p") && !c.pages.Saw("\"type\":\"open\""), "target: without its page it says so");
+    c.pages.Call("target", "ready");
+    c.Step(3);
+    Check(c.pages.Saw("\"pick\":\"Elegir\""), "target: its words, in the language of the player");
+
+    Check(c.Run("shop", R"LUA(
+        local t = exports.ox_target
+        t:addGlobalVehicle({ { name = 'boot', label = 'Boot', icon = 'fa-solid fa-car', distance = 3.0, onSelect = function(data) print('boot', data.entity == NetworkGetEntityFromNetworkId(77), data.distance, data.name, data.onSelect) end },
+            { name = 'lock', label = 'Lock', serverEvent = 'shop:lock', extra = 5 }, { name = 'far', label = 'Far', distance = 1.0 }, { name = 'no', label = 'No', canInteract = function() return false end } })
+        exports['qb-target']:AddTargetModel({ 77 }, { options = { { num = 2, type = 'client', event = 'shop:wash', label = 'Wash', canInteract = function(entity, distance, data) return data.label == 'Wash' and distance == 2.0 end },
+            { num = 1, label = 'Repair', job = { mechanic = 2 }, action = function(entity) print('repair', entity == NetworkGetEntityFromNetworkId(77)) end } }, distance = 2.5 })
+        AddEventHandler('shop:wash', function(data) print('wash', data.label, data.entity ~= 0) end)
+        zone = t:addBoxZone({ name = 'till', coords = vector3(0.0, 4.0, 0.0), size = vector3(1.0, 1.0, 1.0), rotation = 45.0, options = { { label = 'Till', event = 'shop:till' } } })
+        AddEventHandler('shop:till', function(data) print('till', data.zone == zone, data.entity) end)
+        exports.qtarget:AddCircleZone('bell', vector3(0.0, 1.0, 0.1), 0.3, { name = 'bell' }, { options = { { label = 'Bell', command = 'ring', type = 'command', event = 'ring' } }, distance = 2.0 })
+        RegisterCommand('ring', function() print('ring') end)
+        t:addSphereZone({ coords = vector3(0.0, 9.0, 0.0), radius = 1.0, options = { label = 'Too far' } })
+        t:addModel(88, { label = 'Another' })
+        print('zones', t:zoneExists('till'), t:zoneExists('nothing'), t:isActive())
+    )LUA") && c.Said("zones\ttrue\tfalse\tfalse"), "target: a resource with the names of ox_target, qtarget and qb-target");
+
+    under = c.link.car.lo;
+    hold(true);
+    const auto options = [&] { std::string all; for (const std::string& l : c.pages.log) if (l.find("\"type\":\"options\"") != std::string::npos) all = l; return all; };
+    std::string seen = options();
+    Check(c.pages.Saw("\"type\":\"open\"") && !c.pages.hold.Any(), "target: with Alt held it opens, and takes neither the keys nor the mouse");
+    const size_t repair = seen.find("Repair"), wash = seen.find("Wash"), boot = seen.find("Boot"), lock = seen.find("Lock");
+    Check(repair < wash && wash < boot && boot < lock && lock != std::string::npos && seen.find("Bell") != std::string::npos, "target: what can be done with what is in front, in the order that they gave: " + seen);
+    Check(seen.find("Far") == std::string::npos && seen.find("\"No\"") == std::string::npos && seen.find("Too") == std::string::npos && seen.find("Another") == std::string::npos && seen.find("Till") == std::string::npos, "target: and nothing of what is far, of another thing or not now");
+    press(289);
+    Check(c.pages.Saw("\"on\":2"), "target: the wheel goes to the next one");
+    press(1);
+    Check(c.Said("wash\tWash\ttrue") && c.pages.Saw("\"type\":\"close\""), "target: a click does it, and it closes");
+    hold(false);
+    hold(true); press(288); press(288); press(1);
+    const Message* asked = c.Sent(MessageKind::ClientEvent, "shop:lock");
+    Check(asked && Hex(asked->data).find(Hex(mp::Writer().Text("entity").Int(77).Take())) != std::string::npos && Hex(asked->data).find(Hex(mp::Writer().Text("extra").Int(5).Take())) != std::string::npos, "target: an event of the server gets the number of the network");
+    hold(false);
+    hold(true); press(1); hold(false);
+    Check(c.Said("repair\ttrue"), "target: qb-target gives only the entity to its actions");
+    hold(true); press(289); press(289); press(1); hold(false);
+    Check(c.Said("boot\ttrue\t2.0\tboot\tnil"), "target: and ox_target what the option had, without its functions");
+
+    under = 0; wall[1] = 4;
+    hold(true);
+    seen = options();
+    Check(seen.find("Till") != std::string::npos && seen.find("Bell") != std::string::npos && seen.find("Boot") == std::string::npos, "target: the places that the look goes through: " + seen);
+    c.pages.log.clear();
+    wall[0] = 3; c.Step(12);
+    Check(options().find("\"options\":[]") != std::string::npos, "target: it changes as one looks around");
+    hold(false);
+    Check(c.pages.Saw("\"type\":\"close\""), "target: it goes when the key is let go");
+    wall[0] = 0;
+
+    // What the server says, and what its script chose.
+    const auto text = [](mp::Writer& w, const char* k, const char* v) { w.Text(k).Text(v); };
+    mp::Writer w;
+    w.Array(2).Array(1).Map(2).Text("key").Text("bakery/oven").Text("target").Map(4).Text("at").Vector(mp::Vec{0, 3, 0}).Text("size").Number(0.5).Text("reach").Number(3.5).Text("options").Array(1).Map(2).Text("label").Map(2);
+    text(w, "en", "Oven"); text(w, "es", "Horno"); text(w, "note", "24 h");
+    c.Event("target:some", w.Bool(true).Take());
+    c.Step(3);
+    hold(true);
+    seen = options();
+    for (int i = 0; i < 4 && !c.Sent(MessageKind::ClientEvent, "target:use"); ++i) { if (i) press(289); press(1); hold(false); if (!c.Sent(MessageKind::ClientEvent, "target:use")) hold(true); for (int k = 0; k < i; ++k) press(289); }
+    asked = c.Sent(MessageKind::ClientEvent, "target:use");
+    Check(seen.find("Horno") != std::string::npos && seen.find("24 h") != std::string::npos && asked && Hex(asked->data).find(Hex(mp::Writer().Text("bakery/oven").Int(1).Int(0).Take())) != std::string::npos, "target: one of the server, in the language of the player, is told to it: " + seen);
+    hold(false);
+    mp::Writer none;
+    c.Event("target:some", none.Array(1).Array(1).Map(1).Text("key").Text("bakery/oven").Take());
+    c.Stop("shop");
+    c.Until([&] { return !c.world.IsRunning("shop"); });
+    under = c.link.car.lo; wall[1] = 2;
+    hold(true);
+    Check(options().empty() && c.pages.Saw("\"type\":\"open\""), "target: what a resource put goes with it: " + options());
+    hold(false);
+    Check(std::none_of(c.link.log.begin(), c.link.log.end(), [](const std::string& l) { return l[0] == '2'; }), "target: no errors");
+}
+
 static void Bazaar() {
     wchar_t folder[MAX_PATH]{};
     if (!GetEnvironmentVariableW(L"SCARLETT_BAZAAR", folder, MAX_PATH)) { std::printf("--   bazaar: ScarlettServer is not beside this repository, not checked\n"); return; }
@@ -3282,7 +3396,7 @@ static void DiscordCheck() {
 int main(int count, char** given) {
     const std::set<std::string> only(given + (count > 0 ? 1 : 0), given + count);
     struct Part { const char* name; void (*check)(); bool engine; };
-    const Part parts[] = {{"packages", Packages, true}, {"talk", Talk, true}, {"limits", Limits, true}, {"natives", Natives, true}, {"dialects", Dialects, true}, {"hud", Hud, true}, {"base", Base, true}, {"core", Core, true}, {"money", MoneyAndList, true}, {"demo", Demo, true},
+    const Part parts[] = {{"packages", Packages, true}, {"talk", Talk, true}, {"limits", Limits, true}, {"natives", Natives, true}, {"dialects", Dialects, true}, {"hud", Hud, true}, {"base", Base, true}, {"core", Core, true}, {"money", MoneyAndList, true}, {"target", Targets, true}, {"demo", Demo, true},
         {"bazaar", Bazaar, true}, {"applications", Applications, true}, {"lab", Lab, true}, {"gamephone", GamePhone, true}, {"chatpage", ChatPage, true}, {"chat", ChatOfTheServer, true}, {"pages", Pages, true}, {"keys", Keys, true}, {"javascript", JavaScript, true}, {"templates", Templates, true}, {"compat", Compat, true}, {"fivem", FiveM, true}, {"weather", Weather, true}, {"lists", Lists, true},
         {"models", ModelNames, false}, {"making", Making, false}, {"painting", Painting, false}, {"discord", DiscordCheck, false}};
     for (const std::string& name : only) Check(std::any_of(std::begin(parts), std::end(parts), [&](const Part& p) { return name == p.name; }), "there is a part called " + name);
