@@ -38,8 +38,7 @@ inline void World::StepDoors() {
         }
     });
     for (const auto& [hash, d] : doors_) if (d.state >= 0) rules.push_back({float(d.at.x), float(d.at.y), float(d.at.z), float(detail::kDoorReach), d.Locked()});
-    int64_t bucket = 0;
-    read(BagGet(mine, "scarlett:bucket"), [&](mp::Reader& a) { bucket = a.Int(); });
+    const int64_t bucket = Dimension();
     std::vector<doors::Shared> open;
     // {door, player, how open in hundredths, whether it was forced, ...}
     read(BagGet(kGlobalBag, "scarlett:openDoors" + (bucket == 0 ? std::string() : ":" + std::to_string(bucket))), [&](mp::Reader& a) {

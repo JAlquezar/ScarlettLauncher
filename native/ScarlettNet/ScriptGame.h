@@ -295,6 +295,19 @@ public:
     }
     int64_t ShopPrice(uint32_t item) override { return shops::Prices::Of(shops::Prices::Table(base_), item); }
     std::vector<uint32_t> ShopItems(uint32_t dollars) override { return shops::Prices::Costing(shops::Prices::Table(base_), dollars, 100); }
+    bool Population(float traffic, float people, int police) override {
+        const bool on = entities_.HasPart(live::kPartPopulation);
+        if (!on) { traffic = people = -1.0f; police = -1; }
+        traffic_ = traffic;
+        people_ = people;
+        policeHere_ = police;
+        entities_.SetEmpty(traffic == 0.0f, people == 0.0f);
+        return on;
+    }
+    /// What there has to be where this player is, when everywhere else it is that much.
+    float TrafficHere(float usual) const { return traffic_ < 0 ? usual : traffic_; }
+    float PeopleHere(float usual) const { return people_ < 0 ? usual : people_; }
+    bool PoliceHere(bool usual) const { return policeHere_ < 0 ? usual : policeHere_ != 0; }
     void Doors(std::vector<doors::Rule> rules, std::vector<doors::Shared> open, uint32_t self) override {
         const bool mine = entities_.HasPart(live::kPartDoors);
         doors::TheDesk().Say(mine ? std::move(rules) : std::vector<doors::Rule>{}, mine ? std::move(open) : std::vector<doors::Shared>{}, self);
@@ -333,6 +346,8 @@ private:
     Spawner spawner_;
     int32_t taskType_ = -1;
     bool weatherHeld_ = false, clockHeld_ = false;
+    float traffic_ = -1.0f, people_ = -1.0f;
+    int policeHere_ = -1;
     std::map<std::pair<uint64_t, uint64_t>, int> plates_;  // times that the game did not take one
     game::Wallet wallet_;
     uint64_t wantedModel_ = 0;

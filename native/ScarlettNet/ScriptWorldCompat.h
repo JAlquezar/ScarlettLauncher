@@ -266,6 +266,7 @@ inline void World::ShowDrawing() {
     ShowFade();
     StepWeather();
     StepCars();
+    StepPopulation();
     StepPolice();
     StepShops();
     StepDoors();

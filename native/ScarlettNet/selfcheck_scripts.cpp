@@ -252,6 +252,9 @@ struct FakeLink : GameLink {
     void GiveFuel(NativeHandle h, double share) override { if (h == car) fuel = share; }
     int mostStars = -1, wantStars = -1, arrest = 0;
     void MostStars(int most) override { mostStars = most; }
+    std::vector<float> population;
+    bool populates = true;
+    bool Population(float traffic, float people, int police) override { population = {traffic, people, float(police)}; return populates; }
     void WantStars(int stars) override { wantStars = stars; }
     int TakeArrest() override { return std::exchange(arrest, 0); }
     bool shopsClosed = false;
@@ -2850,6 +2853,27 @@ static void Shops() {
     Check(!c.link.shopsClosed && c.link.systems.empty(), "shops: what a server said does not go to the next one");
 }
 
+/// Each dimension with its own traffic, people and police.
+static void Populations() {
+    Client c(L"population");
+    c.Join();
+    const auto is = [&](float traffic, float people, float police) { c.Step(40); return c.link.population == std::vector<float>{traffic, people, police}; };
+    Check(is(-1, -1, -1) && c.link.mostStars == 6, "population: nobody said anything, and it is what the server says for everybody");
+    c.Bag("global", "scarlett:population:7", mp::Writer().Array(3).Number(0).Number(0.25).Int(0).Take());
+    Check(is(-1, -1, -1), "population: what is said of another dimension is not for this player");
+    c.Bag("player:3", "scarlett:bucket", mp::Writer().Int(7).Take());
+    Check(is(0, 0.25f, 0) && c.link.mostStars == 0, "population: in that one there is no traffic, few people, and no police or stars");
+    c.link.populates = false;
+    c.Step(80);
+    Check(c.link.mostStars == 6, "population: with that part off, the stars are as always");
+    c.link.populates = true;
+    c.Bag("global", "scarlett:population:7", mp::Writer().Array(3).Number(0).Text("x").Int(0).Take());
+    Check(is(-1, -1, -1), "population: what is not understood changes nothing");
+    c.Bag("global", "scarlett:population", mp::Writer().Array(3).Number(0.5).Number(-1).Int(1).Take());
+    c.Bag("player:3", "scarlett:bucket", mp::Writer().Nil().Take());
+    Check(is(0.5f, -1, 1) && c.link.mostStars == 6, "population: and back in the first one, what is said of it");
+}
+
 static void Doors() {
     Client c(L"doors");
     c.Join();
@@ -3507,7 +3531,7 @@ int main(int count, char** given) {
     const std::set<std::string> only(given + (count > 0 ? 1 : 0), given + count);
     struct Part { const char* name; void (*check)(); bool engine; };
     const Part parts[] = {{"packages", Packages, true}, {"talk", Talk, true}, {"limits", Limits, true}, {"natives", Natives, true}, {"dialects", Dialects, true}, {"hud", Hud, true}, {"base", Base, true}, {"core", Core, true}, {"money", MoneyAndList, true}, {"demo", Demo, true},
-        {"bones", Bones, true}, {"bazaar", Bazaar, true}, {"applications", Applications, true}, {"lab", Lab, true}, {"gamephone", GamePhone, true}, {"chatpage", ChatPage, true}, {"chat", ChatOfTheServer, true}, {"pages", Pages, true}, {"keys", Keys, true}, {"javascript", JavaScript, true}, {"templates", Templates, true}, {"compat", Compat, true}, {"fivem", FiveM, true}, {"weather", Weather, true}, {"cars", Cars, true}, {"police", Police, true}, {"shops", Shops, true}, {"doors", Doors, true}, {"lists", Lists, true},
+        {"bones", Bones, true}, {"bazaar", Bazaar, true}, {"applications", Applications, true}, {"lab", Lab, true}, {"gamephone", GamePhone, true}, {"chatpage", ChatPage, true}, {"chat", ChatOfTheServer, true}, {"pages", Pages, true}, {"keys", Keys, true}, {"javascript", JavaScript, true}, {"templates", Templates, true}, {"compat", Compat, true}, {"fivem", FiveM, true}, {"weather", Weather, true}, {"cars", Cars, true}, {"police", Police, true}, {"shops", Shops, true}, {"doors", Doors, true}, {"population", Populations, true}, {"lists", Lists, true},
         {"models", ModelNames, false}, {"making", Making, false}, {"painting", Painting, false}, {"discord", DiscordCheck, false}};
     for (const std::string& name : only) Check(std::any_of(std::begin(parts), std::end(parts), [&](const Part& p) { return name == p.name; }), "there is a part called " + name);
     wchar_t exe[MAX_PATH]{}, temp[MAX_PATH]{};

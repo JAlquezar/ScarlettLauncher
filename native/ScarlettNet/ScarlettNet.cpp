@@ -2040,8 +2040,8 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
             (g_entitySync.HandlesTraffic() ? g_entitySync.SuppressVehicles() : hostSuppress);
         const bool ambSuppress = studioSuppress ||
             (g_entitySync.HandlesPeds() ? g_entitySync.SuppressPeds() : hostSuppress);
-        const float tDens = vehSuppress ? 0.0f : g_targetTrafficDensity.load() * g_entitySync.ShareOfCars() * scarlett::room::TheRoom().ShareOfCars();
-        const float pDens = ambSuppress ? 0.0f : g_targetPedDensity.load() * g_entitySync.ShareOfPeds() * scarlett::room::TheRoom().ShareOfPeople();
+        const float tDens = vehSuppress ? 0.0f : g_scriptGame.TrafficHere(g_targetTrafficDensity.load()) * g_entitySync.ShareOfCars() * scarlett::room::TheRoom().ShareOfCars();
+        const float pDens = ambSuppress ? 0.0f : g_scriptGame.PeopleHere(g_targetPedDensity.load()) * g_entitySync.ShareOfPeds() * scarlett::room::TheRoom().ShareOfPeople();
         if (tDens < 0.999f || tDens > 1.001f) {
             scarlett::abi::SetVehicleDensityMultiplierThisFrame(base, tDens);
             scarlett::abi::SetRandomVehicleDensityMultiplierThisFrame(base, tDens);
@@ -2051,7 +2051,7 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
             scarlett::abi::SetPedDensityMultiplierThisFrame(base, pDens);
             scarlett::abi::SetScenarioPedDensityMultiplierThisFrame(base, pDens);
         }
-        const bool wantCops = g_randomCopsEnabled.load() && !g_neverWanted.load() && !ambSuppress;
+        const bool wantCops = g_scriptGame.PoliceHere(g_randomCopsEnabled.load()) && !g_neverWanted.load() && !ambSuppress;
         if (wantCops != g_lastRandomCopsApplied.load() ||
             scarlett::abi::ElapsedMs(now, g_lastCopsApplyMs.load()) >= 2000ULL) {
             g_lastRandomCopsApplied.store(wantCops);

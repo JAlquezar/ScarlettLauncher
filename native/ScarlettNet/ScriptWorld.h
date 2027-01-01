@@ -128,6 +128,8 @@ struct GameLink {
     /// In dollars. Below zero, it is not sold for money.
     virtual int64_t ShopPrice(uint32_t /*item*/) { return -1; }
     virtual std::vector<uint32_t> ShopItems(uint32_t /*dollars*/) { return {}; }
+    /// ScriptWorldPopulation.h. From 0 to 1.5, and the police 0 or 1; below zero, what the server says for everybody. False when that part is off.
+    virtual bool Population(float /*traffic*/, float /*people*/, int /*police*/) { return false; }
     /// ScriptWorldDoors.h. Which doors of the buildings have to be shut or open, and which ones the players have open.
     virtual void Doors(std::vector<doors::Rule>, std::vector<doors::Shared>, uint32_t /*self*/) {}
     virtual bool TakeDoor(doors::Move&) { return false; }
@@ -301,7 +303,9 @@ public:
         game_.VoiceGate(true);
         ShowDrawing();
         game_.MostStars(6);
-        policeAt_ = shopsAt_ = doorsAt_ = 0;
+        policeAt_ = shopsAt_ = doorsAt_ = populationAt_ = 0;
+        quiet_ = false;
+        game_.Population(-1, -1, -1);
         doors_.clear();
         game_.Doors({}, {}, 0);
         game_.Shops(false, {});
@@ -1105,6 +1109,8 @@ private:
     struct FoundDoor { uint32_t owner = 0; mp::Vec at{}; int state = -1; bool Locked() const { return state == 1 || state == 2 || state == 4 || state == 6; } };
     void DefineDoors();
     void StepDoors();
+    int64_t Dimension();
+    void StepPopulation();
     void ForgetDoors(uint32_t instance);
     bool ShutForMe(const Bytes& state) const;
     Bytes Ask(Resource& r, const char* name, const Bytes& args);
@@ -1195,7 +1201,8 @@ private:
     uint64_t policeAt_ = 0;              // ScriptWorldPolice.h
     uint64_t shopsAt_ = 0;               // ScriptWorldShops.h
     std::map<uint32_t, FoundDoor> doors_;  // ScriptWorldDoors.h
-    uint64_t doorsAt_ = 0;
+    uint64_t doorsAt_ = 0, populationAt_ = 0;
+    bool quiet_ = false;  // there is no police in this dimension
     std::set<uint32_t> shut_;            // the vehicles that do not open for this player
     Landing landing_;
     Stood stood_;                 // where it was before the resources moved it
@@ -1281,6 +1288,7 @@ private:
 #include "ScriptWorldCars.h"
 #include "ScriptWorldPolice.h"
 #include "ScriptWorldShops.h"
+#include "ScriptWorldPopulation.h"
 #include "ScriptWorldDoors.h"
 #include "ScriptWorldBones.h"
 #include "ScriptWorldLanding.h"

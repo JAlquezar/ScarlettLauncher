@@ -656,12 +656,14 @@ struct LocalSeen {
     bool busy = false;           // a player inside, or a script needs it
     bool apart = false;          // a train or an animal: each game keeps its own
     bool ownCell = false;
+    bool empty = false;          // in this dimension there has to be nothing of its kind
     double meters = 0.0;
 };
 
 /// Only the holder of a map cell registers what its game creates there. The others make room for the copies.
 /// Without anybody near to see it, nothing is registered and nothing is removed.
 inline LocalUse DecideLocal(bool shareAmbient, const LocalSeen& s, double registerMeters, double removeMeters) {
+    if (s.empty && !s.registered && !s.busy) return s.meters <= removeMeters ? LocalUse::Remove : LocalUse::Leave;
     if (!shareAmbient || s.registered || s.busy || s.apart) return LocalUse::Leave;
     if (s.ownCell) return s.meters <= registerMeters ? LocalUse::Register : LocalUse::Leave;
     return s.meters <= removeMeters ? LocalUse::Remove : LocalUse::Leave;

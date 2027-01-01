@@ -8,7 +8,7 @@ namespace scarlett::script {
 inline void World::StepPolice() {
     if (now_ < policeAt_) return;
     policeAt_ = now_ + 250;
-    int64_t most = 6;
+    int64_t most = quiet_ ? 0 : 6;  // ScriptWorldPopulation.h
     const auto lower = [&](const Bytes& said) { if (mp::Reader a(said); !a.NextIsNil()) most = (std::min)(most, a.Int()); };
     try {
         lower(BagGet(kGlobalBag, "scarlett:maxStars"));
