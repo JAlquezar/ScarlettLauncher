@@ -192,7 +192,21 @@ struct FakeLink : GameLink {
     bool ChangeModel(uint64_t m) override { wantModel = m; model = 1; return true; }
     int ModelState() override { return model; }
     std::vector<uint64_t> Worn() override { return worn; }
-    bool Wear(const std::vector<uint64_t>& k, bool w) override { wearing = k; whole = w; return true; }
+    bool Wear(const std::vector<uint64_t>& k, bool w) override { wearing = k; whole = w; ++dressed; if (dresses) Dress(k, w); return true; }
+    /// What a shop has, and the category of any piece. The fake game puts on what it is told when `dresses` says so.
+    std::optional<scarlett::clothes::Found> shop;
+    std::map<uint32_t, uint32_t> kinds;
+    bool dresses = false, slowShop = false;
+    int dressed = 0;
+    void Dress(const std::vector<uint64_t>& k, bool all) {
+        if (all) { worn = k; return; }
+        for (const uint64_t one : k) {
+            worn.erase(std::remove_if(worn.begin(), worn.end(), [&](uint64_t w) { return kinds[uint32_t(w)] == kinds[uint32_t(one)]; }), worn.end());
+            worn.push_back(one);
+        }
+    }
+    const scarlett::clothes::Found* Clothes(bool now) override { return shop && (now || !slowShop) ? &*shop : nullptr; }
+    std::vector<uint32_t> KindsOf(const std::vector<uint64_t>& keys) override { std::vector<uint32_t> out; for (const uint64_t k : keys) { const auto it = kinds.find(uint32_t(k)); out.push_back(it == kinds.end() ? 0 : it->second); } return out; }
     void Draw(std::vector<Shape>&& s) override { shapes = std::move(s); ++draws; }
     std::string screen;            // the measures and the line of the card, or nothing if there is none
     NativeHandle carried{};
@@ -6241,12 +6255,139 @@ static void Sky() {
     }
 }
 
+/// The clothes of GTA V by their number, over the ones of this game.
+static void ClothesByNumber() {
+    using namespace scarlett::clothes;
+    const auto stock = [](Client& c) {
+        Found f;
+        const auto add = [&](uint32_t item, const char* kind, uint8_t bodies, std::vector<uint32_t> looks = {kBase}) { f.pieces.push_back({item, HashOf(kind), bodies, std::move(looks)}); c.link.kinds[item] = HashOf(kind); };
+        add(100, "pants", 3); add(110, "pants", 1, {kBase, 7}); add(120, "shirts", 1); add(130, "jackets", 1); add(140, "tshirts", 3); add(150, "hats", 3); add(160, "hats", 1, {kBase, 8}); add(170, "shoes", 1); add(180, "shades", 1); add(190, "masks", 3);
+        f.homeless[HashOf("rings")] = 4;
+        c.link.shop = f;
+        c.link.kinds[20] = HashOf("shirts"); c.link.kinds[21] = HashOf("pants"); c.link.kinds[22] = HashOf("shoes"); c.link.kinds[400] = HashOf("gloves");
+        c.link.worn = {20, 21, 22, 30};  // with the number 30 there is something that nobody knows
+        c.link.dresses = true;
+        c.link.play = [](const std::string& n, const Cells&, uint64_t* ret) { ret[0] = n == "IsPedMale" || n == "DoesEntityExist"; return true; };
+    };
+    {
+        Client c(L"clothes");
+        stock(c);
+        c.Join();
+        Check(c.Run("skin", R"LUA(
+            local me = PlayerPedId()
+            print('count', GetNumberOfPedDrawableVariations(me, 4), GetNumberOfPedDrawableVariations(me, 11), GetNumberOfPedDrawableVariations(me, 2), GetNumberOfPedPropDrawableVariations(me, 0), GetNumberOfPedPropDrawableVariations(me, 1))
+            print('looks', GetNumberOfPedTextureVariations(me, 4, 2), GetNumberOfPedTextureVariations(me, 4, 9), GetNumberOfPedPropTextureVariations(me, 0, 1), IsPedComponentVariationValid(me, 4, 2, 1), IsPedComponentVariationValid(me, 4, 2, 2), IsPedComponentVariationValid(me, 4, 3, 0))
+            print('before', GetPedDrawableVariation(me, 4), GetPedDrawableVariation(me, 1), GetPedPropIndex(me, 0), GetPedPropTextureIndex(me, 0))
+            SetPedComponentVariation(me, 4, 2, 1, 2)
+            SetPedComponentVariation(me, 11, 2, 0, 0)
+            SetPedComponentVariation(me, 8, 0, 0, 0)
+            SetPedPropIndex(me, 0, 1, 1, true)
+            print('at once', GetPedDrawableVariation(me, 4), GetPedTextureVariation(me, 4), GetPedPaletteVariation(me, 4), GetPedPropIndex(me, 0), GetPedPropTextureIndex(me, 0))
+        )LUA"), "clothes: a resource of FiveM");
+        Check(c.Said("count\t3\t3\t0\t2\t2") && c.Said("looks\t2\t0\t2\ttrue\tfalse\tfalse"), "clothes: how many there are of each one");
+        Check(c.Said("before\t-1\t0\t-1\t-1") && c.Said("at once\t2\t1\t2\t1\t1"), "clothes: what is asked for is what is answered");
+        Check(c.link.dressed == 1 && c.link.whole && c.link.worn == std::vector<uint64_t>({22, 30, KeyOf(110, 7), KeyOf(130, kBase), KeyOf(160, 8)}), "clothes: everything in one change, and what is not known stays");
+        c.Step(200);
+        Check(c.link.dressed == 1 && c.Said("component 4: 2/1") && c.Said("without a place in FiveM: rings 4"), "clothes: nothing more when it is on, and the log says what there is");
+        Check(c.Run("after", "local me = PlayerPedId() print('after', GetPedDrawableVariation(me, 4), GetPedTextureVariation(me, 4), GetPedDrawableVariation(me, 11), GetPedPropIndex(me, 0), GetPedDrawableVariation(me, 6))") && c.Said("after\t2\t1\t2\t1\t-1"), "clothes: another resource gets the same numbers");
+        c.link.log.clear();
+        Check(c.Run("off", "local me = PlayerPedId() SetPedComponentVariation(me, 4, 0, 0, 0) SetPedComponentVariation(me, 11, 0, 0, 0) SetPedComponentVariation(me, 6, 0, 0, 0) ClearAllPedProps(me) print('zero', GetPedDrawableVariation(me, 11), GetPedPropIndex(me, 0))"), "clothes: everything off");
+        c.Step(200);
+        Check(c.Said("zero\t0\t-1") && c.link.worn == std::vector<uint64_t>({22, 30, KeyOf(110, 7), KeyOf(130, kBase)}), "clothes: the torso, the legs and the feet keep what they had");
+        Check(c.Run("bad", "local me = PlayerPedId() SetPedComponentVariation(me, 4, 99, 0, 0) SetPedComponentVariation(me, 2, 5, 1, 0) SetPedComponentVariation(me, 4, -1, 0, 0) SetPedComponentVariation(me, 77, 1, 0, 0)"), "clothes: numbers that there are not");
+        c.Step(60);
+        Check(c.Said("component 4 has no number 99 for this body: the last one is 2") && c.Said("component 2 has no clothes with a number") && c.link.worn.size() == 4 && c.Run("hair", "print('hair', GetPedDrawableVariation(PlayerPedId(), 2), GetPedTextureVariation(PlayerPedId(), 2))") && c.Said("hair\t5\t1"), "clothes: they change nothing, and the log says it");
+        Check(c.Run("first", "SetPedDefaultComponentVariation(PlayerPedId()) SetPedPropIndex(PlayerPedId(), 1, 1, 0, true)"), "clothes: the first ones");
+        c.Step(200);
+        Check(c.link.worn == std::vector<uint64_t>({20, 21, 22, 30, KeyOf(180, kBase)}), "clothes: back to what the body had before the first number, and something more");
+        Check(c.Run("glasses", "SetPedPropIndex(PlayerPedId(), 1, 0, 0, true)"), "clothes: no glasses");
+        c.Step(200);
+        Check(c.link.worn == std::vector<uint64_t>({20, 21, 22, 30}), "clothes: the number zero of the glasses is none, as in FiveM");
+        // Somebody else, and the functions of this game.
+        Check(c.Run("other", "local who = GetPlayerPed(GetPlayerFromServerId(4)) or 0 print('other', GetPedDrawableVariation(0, 4), GetPedPropIndex(0, 0), GetNumberOfPedDrawableVariations(0, 4), SetPedComponentVariation(0, 4, 1, 0, 0)) SetPedComponentVariation(0, 4, 1, 0, 0)") && c.Said("other\t0\t-1\t0") && c.Said("SetPedComponentVariation does nothing here: the clothes by number are only for the player of this computer"), "clothes: nobody else is dressed");
+        const int before = c.link.dressed;
+        Check(c.Run("own", "SetPedComponentVariation(PlayerPedId(), 1, 1, 0, 0) print('own', SetPlayerOutfit({ 21, 20 }))") && c.Said("own\ttrue"), "clothes: SetPlayerOutfit is the last one that says it");
+        c.Step(200);
+        Check(c.link.dressed == before + 1 && c.link.worn == std::vector<uint64_t>({21, 20}), "clothes: and what had been asked for by number is forgotten");
+        Check(c.Run("none", "print('none', GetPedDrawableVariation(PlayerPedId(), 1))") && c.Said("none\t0"), "clothes: also in the answers");
+        // Turned off and on by the server.
+        c.Convar("scarlett_clothes", "off");
+        Check(c.Run("closed", "print('closed', GetNumberOfPedDrawableVariations(PlayerPedId(), 4)) SetPedComponentVariation(PlayerPedId(), 1, 1, 0, 0)") && c.Said("closed\t0") && c.Said("this server has the clothes by number off"), "clothes: the server turns it off");
+        c.Step(100);
+        Check(c.link.dressed == before + 1, "clothes: and nothing is put on");
+        c.Convar("scarlett_clothes", "short");
+        Check(c.Run("short", "print('short', GetNumberOfPedDrawableVariations(PlayerPedId(), 4) > 10)") && c.Said("short\ttrue") && c.Said("the short list of the plugin"), "clothes: with the short list");
+    }
+    {
+        Client c(L"clothes2");
+        stock(c);
+        c.Join();
+        // A game that does not put one on.
+        c.link.dresses = false;
+        Check(c.Run("stuck", "SetPedComponentVariation(PlayerPedId(), 4, 1, 0, 0)"), "clothes: a game that does not want to");
+        c.Step(1500);
+        Check(c.link.dressed == 4 && c.Said("the game did not take it after 4 times: component 4 with 0x00000064"), "clothes: it is tried four times: " + std::to_string(c.link.dressed));
+        Check(c.Run("again", "CreateThread(function() while true do SetPedComponentVariation(PlayerPedId(), 4, 1, 0, 0) Wait(0) end end)"), "clothes: a resource that asks for it in every frame");
+        c.Step(600);
+        Check(c.link.dressed == 4, "clothes: does not begin again at once");
+        c.Stop("again");
+        c.link.dresses = true;
+
+        // What the owner says.
+        Check(c.Run("numbers", R"LUA(
+            print('set', ScarlettSetClothesNumbers({
+                components = { [3] = { [1] = 400 }, [4] = { [1] = { [0] = 100, [3] = 100 }, [15] = false }, [11] = { 20 } },
+                props = { [0] = { [5] = '0x00000096' } },
+                female = { components = { [4] = { [1] = 100 } } },
+                male = { components = { [4] = { [1] = { [0] = 21, [3] = { item = 110, variant = 7 } } } } },
+            }))
+            local me = PlayerPedId()
+            print('mine', GetNumberOfPedDrawableVariations(me, 4), GetNumberOfPedTextureVariations(me, 4, 1), GetPedDrawableVariation(me, 4), GetPedDrawableVariation(me, 11), GetNumberOfPedPropDrawableVariations(me, 0))
+        )LUA") && c.Said("set\t9") && c.Said("mine\t16\t4\t1\t1\t6"), "clothes: the numbers of the owner");
+        Check(c.Run("uses", "local me = PlayerPedId() SetPedComponentVariation(me, 4, 1, 3, 0) SetPedComponentVariation(me, 3, 1, 0, 0) SetPedPropIndex(me, 0, 5, 0, true)"), "clothes: for every resource");
+        c.Step(300);
+        Check(c.link.worn == std::vector<uint64_t>({20, 22, 30, KeyOf(400, kBase), KeyOf(110, 7), KeyOf(150, kBase)}), "clothes: with the pieces that the owner said");
+        for (const auto& wrong : std::vector<std::pair<const char*, const char*>>{
+                 {"{ componets = {} }", "'componets' is not known"}, {"{ components = { [12] = {} } }", "components: '12' is not a number from 0 to 11"}, {"{ props = { [1] = { x = 5 } } }", "props[1]: 'x' is not a number from 0 to 9999"},
+                 {"{ components = { [4] = { [2] = { [300] = 5 } } } }", "components[4][2]: '300' is not a number from 0 to 255"}, {"{ components = { [4] = { [2] = true } } }", "components[4][2] must be the hash of a piece"},
+                 {"{ components = { [4] = { [2] = { item = 5, colour = 3 } } } }", "components[4][2] has 'colour'"}, {"5", "argument 1 must be a table"}, {"{ male = { components = { [4] = 7 } } }", "male.components[4] must be a table"}}) {
+            c.link.log.clear();
+            Check(c.Run("wrong", std::string("print('wrong', pcall(ScarlettSetClothesNumbers, ") + wrong.first + "))") && c.Said(std::string("wrong\tfalse")) && c.Said(wrong.second), std::string("clothes: a table that is wrong says where: ") + wrong.second);
+        }
+        Check(c.Run("still", "print('still', GetNumberOfPedDrawableVariations(PlayerPedId(), 4))") && c.Said("still\t16"), "clothes: and the one before stays");
+        Check(c.Run("many", "local all = {} for i = 1, 9000 do all[i] = i end print('many', pcall(ScarlettSetClothesNumbers, { components = { [4] = all } }))") && c.Said("up to 8192 pieces"), "clothes: not without an end");
+        Check(c.Run("list", R"LUA(
+            local kinds = ScarlettGetClothes() local pants = ScarlettGetClothes('pants') local worn = ScarlettGetClothes('worn')
+            print('kinds', #kinds, kinds[1].category, kinds[1].prop, kinds[1].count)
+            print('pants', #pants, pants[2].hash, pants[2].drawable, pants[2].component, #pants[2].variants, pants[2].variants[2])
+            print('worn', #worn, worn[1].hash, worn[1].category, worn[1].component, worn[1].drawable, worn[3].category, worn[3].hash)
+            print('not', pcall(ScarlettGetClothes, 'capes'))
+        )LUA") && c.Said("kinds\t8\thats\t0\t2") && c.Said("pants\t2\t110\t2\t4\t2\t7") && c.Said("worn\t6\t20\tshirts\t11\t1\tnil\t30") && c.Said("there are no clothes called 'capes' for this body: hats, jackets"), "clothes: what there is, for a resource of this game");
+        c.Stop("numbers");
+        c.Step(2);
+        Check(c.Run("gone", "print('gone', GetNumberOfPedDrawableVariations(PlayerPedId(), 4), ScarlettSetClothesNumbers(nil))") && c.Said("gone\t3\t0"), "clothes: the numbers go with the resource that gave them");
+    }
+    {
+        // The game has not loaded its clothes yet.
+        Client c(L"clothes3");
+        stock(c);
+        const auto later = std::exchange(c.link.shop, std::nullopt);
+        c.Join();
+        Check(c.Run("early", "print('early', GetNumberOfPedDrawableVariations(PlayerPedId(), 4), ScarlettGetClothes()) SetPedComponentVariation(PlayerPedId(), 4, 1, 0, 0)") && c.Said("early\t0\tnil\tthe game has not loaded its clothes yet"), "clothes: before the game has them");
+        c.Step(100);
+        Check(c.link.dressed == 0, "clothes: it waits");
+        c.link.shop = later;
+        c.Step(10);
+        Check(c.link.dressed == 1 && c.link.worn == std::vector<uint64_t>({20, 22, 30, KeyOf(100, kBase)}), "clothes: and is done when they are there");
+    }
+}
+
 int main(int count, char** given) {
     std::setvbuf(stdout, nullptr, _IONBF, 0);  // what it had said when it was stopped is known
     const std::set<std::string> only(given + (count > 0 ? 1 : 0), given + count);
     struct Part { const char* name; void (*check)(); bool engine; };
     const Part parts[] = {{"packages", Packages, true}, {"talk", Talk, true}, {"limits", Limits, true}, {"natives", Natives, true}, {"dialects", Dialects, true}, {"hud", Hud, true}, {"base", Base, true}, {"core", Core, true}, {"money", MoneyAndList, true}, {"target", Targets, true}, {"workshop", Workshop, true}, {"places", Places, true}, {"demo", Demo, true},
-        {"bones", Bones, true}, {"tasks", CharacterTasks, true}, {"bazaar", Bazaar, true}, {"applications", Applications, true}, {"races", Races, true}, {"zones", Zones, true}, {"lab", Lab, true}, {"labfunctions", LabFunctions, true}, {"gamephone", GamePhone, true}, {"chatpage", ChatPage, true}, {"chat", ChatOfTheServer, true}, {"pages", Pages, true}, {"keys", Keys, true}, {"javascript", JavaScript, true}, {"templates", Templates, true}, {"compat", Compat, true}, {"fivem", FiveM, true}, {"weather", Weather, true}, {"cars", Cars, true}, {"police", Police, true}, {"shops", Shops, true}, {"doors", Doors, true}, {"population", Populations, true}, {"streets", StreetsForScripts, true}, {"placed", PlacedThings, true}, {"sight", Sight, true}, {"sky", Sky, true}, {"carried", CarriedBodies, true}, {"map", Map, true}, {"ground", Ground, true}, {"gestures", Gestures, true}, {"lists", Lists, true}, {"city", City, true}, {"sounds", Sounds, true}, {"drawings", Drawings, true}, {"ownmodels", OwnModels, true}, {"photos", Photos, true}, {"inhand", PhonesInHand, true}, {"boards", Boards, true}, {"builder", Builder, true}, {"things", Things, true},
+        {"bones", Bones, true}, {"tasks", CharacterTasks, true}, {"bazaar", Bazaar, true}, {"applications", Applications, true}, {"races", Races, true}, {"zones", Zones, true}, {"lab", Lab, true}, {"clothes", ClothesByNumber, true}, {"labfunctions", LabFunctions, true}, {"gamephone", GamePhone, true}, {"chatpage", ChatPage, true}, {"chat", ChatOfTheServer, true}, {"pages", Pages, true}, {"keys", Keys, true}, {"javascript", JavaScript, true}, {"templates", Templates, true}, {"compat", Compat, true}, {"fivem", FiveM, true}, {"weather", Weather, true}, {"cars", Cars, true}, {"police", Police, true}, {"shops", Shops, true}, {"doors", Doors, true}, {"population", Populations, true}, {"streets", StreetsForScripts, true}, {"placed", PlacedThings, true}, {"sight", Sight, true}, {"sky", Sky, true}, {"carried", CarriedBodies, true}, {"map", Map, true}, {"ground", Ground, true}, {"gestures", Gestures, true}, {"lists", Lists, true}, {"city", City, true}, {"sounds", Sounds, true}, {"drawings", Drawings, true}, {"ownmodels", OwnModels, true}, {"photos", Photos, true}, {"inhand", PhonesInHand, true}, {"boards", Boards, true}, {"builder", Builder, true}, {"things", Things, true},
         {"models", ModelNames, false}, {"making", Making, false}, {"painting", Painting, false}, {"discord", DiscordCheck, false}};
     for (const std::string& name : only) Check(std::any_of(std::begin(parts), std::end(parts), [&](const Part& p) { return name == p.name; }), "there is a part called " + name);
     wchar_t exe[MAX_PATH]{}, temp[MAX_PATH]{};

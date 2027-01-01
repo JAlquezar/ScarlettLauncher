@@ -22,6 +22,7 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -40,10 +41,8 @@ inline constexpr uint32_t HashOf(const char* text) {
     h += h << 3; h ^= h >> 11; return h + (h << 15);
 }
 inline constexpr uint64_t KeyOf(uint32_t item, uint32_t look) { return uint64_t(look) << 32 | item; }
-inline constexpr bool SameKey(uint64_t a, uint64_t b) {
-    const auto look = [](uint64_t k) { return uint32_t(k >> 32) == 0 ? kBase : uint32_t(k >> 32); };
-    return uint32_t(a) == uint32_t(b) && look(a) == look(b);
-}
+inline constexpr uint32_t LookOf(uint64_t key) { return uint32_t(key >> 32) == 0 ? kBase : uint32_t(key >> 32); }
+inline constexpr bool SameKey(uint64_t a, uint64_t b) { return uint32_t(a) == uint32_t(b) && LookOf(a) == LookOf(b); }
 
 // ---------------------------------------------------------------- where each category goes
 
@@ -367,13 +366,7 @@ public:
     }
     std::vector<uint32_t> KindsOf(const std::vector<uint64_t>& keys) {
         if (ready_ && !ready_->brief) return walk_.KindsOf(tables_, keys);
-        std::vector<uint32_t> out;
-        for (const uint64_t k : keys) {
-            uint32_t category = 0;
-            if (ready_) for (const Piece& p : ready_->pieces) if (p.item == uint32_t(k)) category = p.category;
-            out.push_back(category);
-        }
-        return out;
+        return std::vector<uint32_t>(keys.size());
     }
 
 private:
@@ -409,15 +402,27 @@ public:
     }
     /// The first number that is that piece.
     bool Find(uint64_t key, size_t place, uint8_t body, int& drawable, int& texture) const {
-        if (const auto* in = In(place, body)) for (const auto& d : *in) for (const auto& t : d.second) if (t.second != 0 && SameKey(t.second, key)) { drawable = d.first; texture = t.first; return true; }
-        return false;
+        const auto it = numbers_.find({place, body, uint32_t(key), LookOf(key)});
+        if (it == numbers_.end()) return false;
+        drawable = it->second.first;
+        texture = it->second.second;
+        return true;
     }
     /// The place where the owner puts that piece, whatever its look is.
-    size_t PlaceOf(uint32_t item, uint8_t body) const {
-        for (const auto& p : all_) if (p.first.second == body) for (const auto& d : p.second) for (const auto& t : d.second) if (uint32_t(t.second) == item && item != 0) return p.first.first;
-        return kNowhere;
+    size_t PlaceOf(uint32_t item, uint8_t body) const { const auto it = places_.find({body, item}); return it == places_.end() ? kNowhere : it->second; }
+    std::set<uint32_t> Items() const { std::set<uint32_t> out; for (const auto& p : places_) out.insert(p.first.second); return out; }
+    /// After the last Put: each piece with its first number.
+    void Index() {
+        numbers_.clear();
+        places_.clear();
+        for (const auto& p : all_)
+            for (const auto& d : p.second)
+                for (const auto& t : d.second)
+                    if (t.second != 0) {
+                        numbers_.emplace(std::tuple(p.first.first, p.first.second, uint32_t(t.second), LookOf(t.second)), std::pair(d.first, t.first));
+                        places_.emplace(std::pair(p.first.second, uint32_t(t.second)), p.first.first);
+                    }
     }
-    std::set<uint32_t> Items() const { std::set<uint32_t> out; for (const auto& p : all_) for (const auto& d : p.second) for (const auto& t : d.second) if (t.second != 0) out.insert(uint32_t(t.second)); return out; }
 
 private:
     using Drawables = std::map<int, std::map<int, uint64_t>>;
@@ -429,24 +434,29 @@ private:
         return it == in->end() ? nullptr : &it->second;
     }
     std::map<std::pair<size_t, uint8_t>, Drawables> all_;
+    std::map<std::tuple<size_t, uint8_t, uint32_t, uint32_t>, std::pair<int, int>> numbers_;  // place, body, piece and look
+    std::map<std::pair<uint8_t, uint32_t>, size_t> places_;
     size_t size_ = 0;
 };
 
-/// Number 0 of a component is nothing and its pieces begin in 1. The ones of a prop begin in 0, and nothing is -1, as in FiveM.
+/// Number 0 of a component is nothing and its pieces begin in 1. In a prop nothing is -1 and they begin in 0, except the glasses: number 0
+/// of the ones of FiveM is no glasses, and the resources count on it.
 class Wardrobe {
 public:
     void Fill(const Found& found) {
         for (auto& b : by_) for (auto& p : b) p.clear();
+        brief_.clear();
         for (const Piece& p : found.pieces)
             if (const size_t place = clothes::PlaceOf(p.category); place != kNowhere)
                 for (const int b : {0, 1}) if ((p.bodies & (1 << b)) != 0) by_[b][place].push_back(&p);
+        if (found.brief) for (const Piece& p : found.pieces) brief_[p.item] = p.category;
         full_ = true;
     }
     bool Full() const { return full_; }
-    void Choose(Chosen chosen) { chosen_ = std::move(chosen); }
+    void Choose(Chosen chosen) { chosen_ = std::move(chosen); chosen_.Index(); }
     const Chosen& Choice() const { return chosen_; }
 
-    static int First(size_t place) { return place < kComponents ? 1 : 0; }
+    static int First(size_t place) { return place < kComponents || place == Prop(1) ? 1 : 0; }
     const std::vector<const Piece*>& Of(size_t place, uint8_t body) const { return by_[body == kFemale ? 1 : 0][place]; }
     int Count(size_t place, uint8_t body) const {
         const size_t own = Of(place, body).size();
@@ -455,12 +465,12 @@ public:
     int Textures(size_t place, uint8_t body, int drawable) const {
         if (const int said = chosen_.Textures(place, body, drawable); said > 0) return said;
         if (const Piece* p = PieceAt(place, body, drawable)) return int(p->looks.size());
-        return place < kComponents && drawable == 0 && Count(place, body) > 0 ? 1 : 0;
+        return drawable == 0 && First(place) == 1 && Count(place, body) > 0 ? 1 : 0;
     }
     /// Zero is nothing in that place. Without a value, that number does not exist. A look that is not there is the usual one.
     std::optional<uint64_t> At(size_t place, uint8_t body, int drawable, int texture) const {
         if (chosen_.Textures(place, body, drawable) > 0) { const auto said = chosen_.At(place, body, drawable, texture); return said ? said : chosen_.At(place, body, drawable, 0); }
-        if (drawable == First(place) - 1) return 0;
+        if (drawable < First(place)) return drawable == 0 || (drawable == -1 && place >= kComponents) ? std::optional<uint64_t>(0) : std::nullopt;
         const Piece* p = PieceAt(place, body, drawable);
         if (p == nullptr) return std::nullopt;
         return KeyOf(p->item, p->looks[texture >= 0 && size_t(texture) < p->looks.size() ? size_t(texture) : 0]);
@@ -470,12 +480,13 @@ public:
         const auto& in = Of(place, body);
         const auto it = std::lower_bound(in.begin(), in.end(), uint32_t(key), [](const Piece* p, uint32_t item) { return p->item < item; });
         if (it == in.end() || (*it)->item != uint32_t(key)) return false;
-        const uint32_t look = uint32_t(key >> 32) == 0 ? kBase : uint32_t(key >> 32);
-        const auto l = std::find((*it)->looks.begin(), (*it)->looks.end(), look);
+        const auto l = std::find((*it)->looks.begin(), (*it)->looks.end(), LookOf(key));
         drawable = int(it - in.begin()) + First(place);
         texture = l == (*it)->looks.end() ? 0 : int(l - (*it)->looks.begin());
         return true;
     }
+    /// Only the ones of the short list.
+    uint32_t KindOfPiece(uint32_t item) const { const auto it = brief_.find(item); return it == brief_.end() ? 0 : it->second; }
     size_t PlaceOf(uint32_t item, uint32_t category, uint8_t body) const { const size_t said = chosen_.PlaceOf(item, body); return said != kNowhere ? said : clothes::PlaceOf(category); }
 
 private:
@@ -485,6 +496,7 @@ private:
         return i >= 0 && size_t(i) < in.size() ? in[size_t(i)] : nullptr;
     }
     std::array<std::array<std::vector<const Piece*>, kPlaces>, 2> by_;
+    std::map<uint32_t, uint32_t> brief_;
     Chosen chosen_;
     bool full_ = false;
 };
@@ -498,7 +510,8 @@ struct Change {
 };
 
 /// All that was asked for in different places, at once. Nobody is left without anything on the torso, the legs or the feet.
-inline Change Plan(const Wardrobe& w, uint8_t body, const std::vector<uint64_t>& worn, const std::vector<uint32_t>& kinds, const std::map<size_t, uint64_t>& want, const std::map<uint64_t, uint32_t>& kindsOfNew) {
+/// @param all `worn` is not on yet, and it goes on too
+inline Change Plan(const Wardrobe& w, uint8_t body, const std::vector<uint64_t>& worn, const std::vector<uint32_t>& kinds, const std::map<size_t, uint64_t>& want, const std::map<uint64_t, uint32_t>& kindsOfNew, bool all = false) {
     Change out;
     const auto newKind = [&](uint64_t k) { const auto it = kindsOfNew.find(k); return it == kindsOfNew.end() ? 0u : it->second; };
     struct One { uint64_t key; uint32_t kind; size_t place; bool stays; };
@@ -525,9 +538,9 @@ inline Change Plan(const Wardrobe& w, uint8_t body, const std::vector<uint64_t>&
         const auto it = want.find(o.place);
         off = off || it == want.end() || it->second == 0 || o.kind == 0 || newKind(it->second) != o.kind;
     }
-    out.nothing = !off && fresh.empty();
-    out.whole = off;
-    if (off) out.keys.insert(out.keys.end(), fresh.begin(), fresh.end()); else out.keys = fresh;
+    out.nothing = !off && !all && fresh.empty();
+    out.whole = off || all;
+    if (out.whole) out.keys.insert(out.keys.end(), fresh.begin(), fresh.end()); else out.keys = fresh;
     return out;
 }
 
