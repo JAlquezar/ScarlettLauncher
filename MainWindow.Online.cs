@@ -34,6 +34,8 @@ public partial class MainWindow
         {
             using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(8));
             _masterServers = await ScarlettServerClient.FetchMasterDirectoryAsync(masterUrl, cts.Token);
+            _newsAt = DateTime.MinValue;
+            await RefreshNewsAsync(masterUrl, cts.Token);
             _catalogRunners = await RunnerCatalog.FetchRemoteCatalogAsync(cts.Token, masterUrl);
             _modCatalog = await ModCatalog.FetchRemoteCatalogAsync(cts.Token, masterUrl);
             BackendStatusInfo? st = await BackendDiscoveryService.FetchBackendStatusAsync(masterUrl, cts.Token);
@@ -81,7 +83,10 @@ public partial class MainWindow
         {
             string effectiveMaster = await BackendDiscoveryService.ResolveEffectiveBackendUrlAsync(_config.MasterServerUrl, ct);
             if (!string.IsNullOrWhiteSpace(effectiveMaster))
+            {
                 _masterServers = await ScarlettServerClient.FetchMasterDirectoryAsync(effectiveMaster, ct);
+                await RefreshNewsAsync(effectiveMaster, ct);
+            }
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
         catch (Exception ex) { AppendLog($"[scarlett] the hub did not give its list, so the one of before stays: {ex.Message}"); }

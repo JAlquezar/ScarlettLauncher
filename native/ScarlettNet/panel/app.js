@@ -79,6 +79,7 @@ function mark() {
 function drawAbout(row) {
   const all = [];
   if (row?.server) all.push(...aboutServer(row.server));
+  else if (row?.news) all.push(...aboutNews(row.news));
   else if (row) {
     all.push(make('h2', row.label));
     for (const text of [row.note, catching === row.id && words.pressNote]) if (text) all.push(make('p', text));
@@ -148,8 +149,8 @@ function draw() {
 
 // ---------------------------------------------------------------- servers
 
-let launcher = { list: [], looking: false, entry: { phase: '' }, here: '' };
-const VIEWS = ['all', 'favorites', 'recent'];
+let launcher = { list: [], news: [], looking: false, entry: { phase: '' }, here: '' };
+const VIEWS = ['all', 'rising', 'favorites', 'recent'];
 let view = 'all';
 const typed = () => at('search').value.trim();
 const isAddress = text => /^(https?:\/\/)?(\[[0-9a-f:]+\]|[a-z0-9-]+(\.[a-z0-9-]+)+|localhost)(:\d{1,5})?\/?$/i.test(text) || /^[a-z0-9]{4}([- ][a-z0-9]{4}){2}$/i.test(text);
@@ -174,12 +175,15 @@ function serverRows() {
     const quick = line('quick', words.quick, { note: words.quickNote, does: words.enter, sure: leaving });
     quick.enter = () => { if (state.server && sure !== 'quick') { sure = 'quick'; return mark(); } sure = ''; started = true; order({ do: 'quick' }); };
     all.push(quick, ...leaveRow());
+    all.push(...newsRow());
     const turn = by => { view = VIEWS[(VIEWS.indexOf(view) + by + VIEWS.length) % VIEWS.length]; draw(); };
     all.push(line('view', words.view, { enter: () => turn(1), left: () => turn(-1), right: () => turn(1), parts: [turns(words[view], () => turn(-1), () => turn(1))] }));
   }
-  const fits = list.filter(s => text ? `${s.name} ${s.tags.join(' ')} ${s.region} ${s.shown}`.toLowerCase().includes(text) : view === 'favorites' ? s.favorite : view === 'recent' ? s.last > 0 : true);
+  // When nobody is filling up, the ones with more people.
+  const rising = !text && view === 'rising', some = rising && list.some(s => s.gained > 0);
+  const fits = list.filter(s => text ? `${s.name} ${s.tags.join(' ')} ${s.region} ${s.shown}`.toLowerCase().includes(text) : rising ? s.up !== false && (some ? s.gained > 0 : s.players > 0) : view === 'favorites' ? s.favorite : view === 'recent' ? s.last > 0 : true);
   const rank = s => (s.up === false ? 2 : s.up ? 0 : 1);
-  fits.sort((a, b) => (view === 'recent' && !text ? b.last - a.last : rank(a) - rank(b) || b.favorite - a.favorite || b.players - a.players || (a.ping ?? 9999) - (b.ping ?? 9999)) || a.name.localeCompare(b.name));
+  fits.sort((a, b) => (rising ? (b.gained ?? 0) - (a.gained ?? 0) || b.players - a.players : view === 'recent' && !text ? b.last - a.last : rank(a) - rank(b) || b.favorite - a.favorite || b.players - a.players || (a.ping ?? 9999) - (b.ping ?? 9999)) || a.name.localeCompare(b.name));
   for (const s of fits) {
     const star = drawing(STAR, s.favorite ? 'star full' : 'star');
     star.addEventListener('click', e => { e.stopPropagation(); order({ do: 'favorite', address: s.address }); });
@@ -187,6 +191,7 @@ function serverRows() {
     const r = line(s.address, s.name, { server: s, does: words.enter, sure: leaving, parts: [
       (s.password || s.list) && drawing(LOCK),
       here && make('span', words.here),
+      s.gained > 0 && s.up !== false && make('span', `+${s.gained}`, 'gained'),
       make('span', s.max > 0 && s.up !== false ? `${s.players} / ${s.max}` : '', 'people'),
       make('span', s.up === false ? '-' : s.ping != null ? `${s.ping} ms` : '', 'ping' + (s.ping == null ? '' : s.ping < 70 ? ' good' : s.ping > 140 ? ' slow' : ''))] });
     r.element.prepend(star);
@@ -194,7 +199,7 @@ function serverRows() {
     if (!here) r.enter = () => enter(r, s.address, s.name);
     all.push(r);
   }
-  if (fits.length === 0) all.push(plain(state.launcher === null ? words.wait : launcher.looking ? words.looking : text ? words.noneFound : { all: words.noneAll, favorites: words.noneFavorites, recent: words.noneRecent }[view]));
+  if (fits.length === 0) all.push(plain(state.launcher === null ? words.wait : launcher.looking ? words.looking : text ? words.noneFound : { all: words.noneAll, rising: words.noneRising, favorites: words.noneFavorites, recent: words.noneRecent }[view]));
   else if (launcher.looking) all.push(plain(words.looking));
   return all;
 }
@@ -209,6 +214,7 @@ function aboutServer(s) {
   const facts = make('dl');
   const fact = (name, what) => { if (what !== '' && what != null) facts.append(make('dt', name), make('dd', what)); };
   fact(words.players, s.max > 0 ? `${s.players} / ${s.max}` : '');
+  fact(words.gained, s.gained > 0 ? `+${s.gained}` : '');
   fact(words.ping, s.ping != null ? `${s.ping} ms` : '');
   fact(words.region, s.region);
   fact(words.runs, s.version);
@@ -217,6 +223,21 @@ function aboutServer(s) {
   return [make('h2', s.name), s.about && make('p', s.about), s.tags.length > 0 && make('p', s.tags.map(t => '#' + t).join('  ')), facts, make('p', s.shown),
     s.password && make('p', words.password), s.list && make('p', words.guests),
     (s.note || s.up !== true) && make('p', s.note || (s.up === false ? words.silent : words.unknown), s.up === false || s.note ? 'warn' : '')].filter(Boolean);
+}
+
+let reading = 0;
+function newsRow() {
+  const all = launcher.news;
+  if (all.length === 0) return [];
+  reading %= all.length;
+  const turn = by => { reading = (reading + by + all.length) % all.length; draw(); };
+  const row = line('news', words.news, { enter: () => turn(1), left: () => turn(-1), right: () => turn(1), parts: [turns(`${reading + 1} / ${all.length}`, () => turn(-1), () => turn(1))] });
+  row.news = all[reading];
+  return [row];
+}
+function aboutNews(n) {
+  const day = n.date && new Intl.DateTimeFormat(state.language, { day: 'numeric', month: 'long', timeZone: 'UTC' }).format(new Date(n.date));
+  return [make('h2', n.title), make('p', day || words.notice), n.text && make('p', n.text)].filter(Boolean);
 }
 
 // ---------------------------------------------------------------- what the launcher asks before entering
@@ -529,8 +550,8 @@ addEventListener('message', e => {
     draw();
     drawEntry();
   } else if (m.type === 'launcher') {
-    const list = m.said.list ?? launcher.list, changed = list !== launcher.list || m.said.looking !== launcher.looking || m.said.here !== launcher.here;
-    launcher = { list, looking: !!m.said.looking, entry: m.said.entry ?? { phase: '' }, here: m.said.here ?? '' };
+    const list = m.said.list ?? launcher.list, news = m.said.news ?? launcher.news, changed = list !== launcher.list || news !== launcher.news || m.said.looking !== launcher.looking || m.said.here !== launcher.here;
+    launcher = { list, news, looking: !!m.said.looking, entry: m.said.entry ?? { phase: '' }, here: m.said.here ?? '' };
     if (changed && tab === 'servers') draw();
     drawEntry();
   } else if (m.type === 'microphones') { microphones = m.all; if (tab === 'settings') draw(); }

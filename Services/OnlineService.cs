@@ -37,6 +37,8 @@ public sealed class ServerEndpoint
     [JsonIgnore] public int ProtocolVersion { get; set; } = -1;
     /// <summary>From the directory. Empty when it does not know it.</summary>
     [JsonIgnore] public string ServerKeyHex { get; set; } = "";
+    /// <summary>From the directory: the people that it has more than half an hour ago.</summary>
+    [JsonIgnore] public int Gained { get; set; }
 }
 
 internal sealed class ServerCatalogDocument

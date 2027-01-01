@@ -113,6 +113,12 @@ public static class ServerBrowserTools
                 .ThenBy(s => s.Name, StringComparer.OrdinalIgnoreCase)
                 .ToList(),
 
+            "rising" => query
+                .OrderByDescending(s => s.Gained)
+                .ThenByDescending(s => s.PlayersOnline)
+                .ThenBy(s => s.Name, StringComparer.OrdinalIgnoreCase)
+                .ToList(),
+
             "recent" => query
                 .OrderByDescending(s => FindRecent(config, s)?.LastJoinedUtc ?? DateTimeOffset.MinValue)
                 .ThenBy(s => s.Name, StringComparer.OrdinalIgnoreCase)

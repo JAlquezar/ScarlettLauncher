@@ -61,6 +61,7 @@ public partial class MainWindow
             if (!string.IsNullOrWhiteSpace(effectiveMaster))
             {
                 _masterServers = await ScarlettServerClient.FetchMasterDirectoryAsync(effectiveMaster, ct);
+                await RefreshNewsAsync(effectiveMaster, ct);
                 BackendStatusInfo? st = await BackendDiscoveryService.FetchBackendStatusAsync(effectiveMaster, ct);
                 if (!string.IsNullOrWhiteSpace(st?.GlobalNotice))
                     SetStatus(st!.GlobalNotice);

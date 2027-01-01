@@ -98,6 +98,7 @@ public partial class MainWindow : Window
         if (TabPortsOptions.IsChecked == true) _ = ShowPortOptionsAsync(_optionsPortId ?? ActiveRunner.Id);
         RenderModsViews();
         RefreshOnlineView();
+        RenderNews();
         PopulateDisplayInfo();
         RefreshHardwareAndProViews();
         RefreshLastServerCard();

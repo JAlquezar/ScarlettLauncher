@@ -1124,6 +1124,13 @@
                                     </Grid>
                                 </Border>
 
+                                <Border x:Name="PanelNews" Style="{StaticResource Card}" Padding="16,12,16,4" Margin="0,4,0,10" Visibility="Collapsed">
+                                    <DockPanel>
+                                        <Button x:Name="BtnMoreNews" DockPanel.Dock="Right" Style="{StaticResource Btn}" VerticalAlignment="Top" Margin="16,0,0,8" Click="OnMoreNews" />
+                                        <StackPanel x:Name="ListNews" />
+                                    </DockPanel>
+                                </Border>
+
                                 <DockPanel Margin="0,4,0,14">
                                     <WrapPanel DockPanel.Dock="Left" VerticalAlignment="Center">
                                         <RadioButton x:Name="RadFilterAll" Style="{StaticResource SubNav}" GroupName="srvFilter"
@@ -1138,6 +1145,7 @@
                                             <ComboBoxItem Content="{DynamicResource str.online.sort_favs}" Tag="favs" />
                                             <ComboBoxItem Content="{DynamicResource str.online.sort_ping}" Tag="ping" />
                                             <ComboBoxItem Content="{DynamicResource str.online.sort_players}" Tag="players" />
+                                            <ComboBoxItem Content="{DynamicResource str.online.sort_rising}" Tag="rising" />
                                             <ComboBoxItem Content="{DynamicResource str.online.sort_recent}" Tag="recent" />
                                         </ComboBox>
                                         <ComboBox x:Name="CmbServerRegion" Width="115" Margin="8,0,0,0" SelectedIndex="0" SelectionChanged="OnServerSortOrRegionChanged">

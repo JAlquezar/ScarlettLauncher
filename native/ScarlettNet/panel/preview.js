@@ -7,14 +7,15 @@
   const values = { keyChat: 'Y', keyScoreboard: 'F2', keyCharacter: 'F3', keyShop: 'F11', keyVoicePtt: 'V', keyVoiceRadio: 'B', keyMenu: 'F1', padChat: 'lb_up', padScoreboard: 'lb_down', padCharacter: 'rb_right', padShop: 'rb_left', padVoice: 'rb_down',
     voiceEnabled: 'true', voicePushToTalk: 'true', voiceVolume: '100', voiceRangeMeters: '35', homeGuard: 'true', returnsAlone: 'true', askDownload: 'true', pingServers: 'true', streamerPrivacy: 'false', language };
   const keys = [['voicerange', language === 'es' ? 'Susurrar, hablar o gritar' : 'Whisper, speak or shout', 'F9'], ['admin-menu', 'Administration', 'F4'], ['+playerlist', 'Players', 'F2'], ['use', 'Use the place where you are', 'E'], ['phone', 'Phone', '-']];
-  const row = (name, address, players, max, ping, more = {}) => ({ id: address, name, address, shown: address, region: 'EU', about: '', tags: [], players, max, password: false, list: false, mods: 0, version: '2.51.0', up: ping != null, ping, note: '', favorite: false, last: 0, ...more });
+  const row = (name, address, players, max, ping, more = {}) => ({ id: address, name, address, shown: address, region: 'EU', about: '', tags: [], players, max, password: false, list: false, mods: 0, version: '2.51.0', gained: 0, up: ping != null, ping, note: '', favorite: false, last: 0, ...more });
   const list = [
     row('Vice Nights RP', '203.0.113.10:30120', 84, 128, 24, { about: 'Roleplay in Spanish and English. Jobs, houses and a city that never sleeps.', tags: ['roleplay', 'es', 'economy'], favorite: true, last: Date.now() / 1000 - 7200 }),
-    row('Leonida Drift Club', '203.0.113.11:30120', 31, 64, 48, { tags: ['cars'], password: true }),
+    row('Leonida Drift Club', '203.0.113.11:30120', 31, 64, 48, { tags: ['cars'], password: true, gained: 9 }),
     row('Freeroam EU #1', '203.0.113.12:30120', 12, 64, 31, { last: Date.now() / 1000 - 90000 }),
     row('A server with a very long name that does not fit in one line of the list', '203.0.113.13:30120', 0, 32, 160, { mods: 3 }),
     row('My test server', '192.168.1.40:30120', 0, 8, null, { up: false, note: language === 'es' ? 'No responde' : 'It does not answer', favorite: true }),
   ];
+  const news = [{ id: 'a', date: '2027-01-01', title: 'Change server without leaving the game', text: 'F1 opens the Scarlett menu: the list of servers, quick play, your settings and your keys.', url: '' }, { id: 'b', date: '2026-12-31', title: 'Play with friends using a code', text: 'The server gives a code of twelve letters and numbers. Whoever writes it where the address goes can join.', url: '' }];
   const entry = { '': { phase: '' }, looking: { phase: 'looking', server: list[0].name }, joining: { phase: 'joining', server: list[0].name }, waiting: { phase: 'waiting', server: list[0].name, text: 'You are number 3 in the queue.' },
     failed: { phase: 'failed', server: list[0].name, text: 'The server is full.' }, inside: { phase: 'inside', server: list[0].name, address: list[0].address },
     rules: { phase: 'ask', ask: 'rules', number: 1, server: list[0].name, text: '1. Respect everybody.\n2. No cheats.\n3. Speak with your character.\n4. What happens in the city stays in the city.' },
@@ -22,9 +23,10 @@
     download: { phase: 'ask', ask: 'download', number: 4, server: list[0].name, text: '', files: 214, bytes: 73400320 }, otherKey: { phase: 'ask', ask: 'otherKey', number: 5, server: list[0].name, text: 'This server showed another key than the last time.' } };
   let tab = asked.get('tab') || 'servers', now = entry[asked.get('entry') || ''];
   const state = () => say({ type: 'state', tab, language: values.language, version: 'preview', launcher: asked.get('launcher') !== 'no', server: asked.get('in') ? list[0].name : '', clean: true, pad: asked.get('pad') || '', values: { ...values }, keys: keys.map(k => [...k]) });
-  const launcher = () => asked.get('launcher') === 'no' || say({ type: 'launcher', said: { number: 1, list, looking: false, entry: { address: '', server: '', text: '', ask: 'none', number: 0, files: 0, bytes: 0, ...now }, here: asked.get('in') ? list[0].address : '', settings: values } });
+  const launcher = () => asked.get('launcher') === 'no' || say({ type: 'launcher', said: { number: 1, list, news, looking: false, entry: { address: '', server: '', text: '', ask: 'none', number: 0, files: 0, bytes: 0, ...now }, here: asked.get('in') ? list[0].address : '', settings: values } });
   window.GetParentResourceName = () => 'scarlett.panel';
   window.calls = [];
+  if (asked.get('pick')) setTimeout(() => { chosen[tab] = asked.get('pick'); draw(); }, 300);
   const real = window.fetch.bind(window);
   window.fetch = async (url, init = {}) => {
     if (!String(url).startsWith('https://scarlett.panel/')) return real(url, init);

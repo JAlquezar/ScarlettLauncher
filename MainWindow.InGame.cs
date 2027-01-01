@@ -57,10 +57,12 @@ public partial class MainWindow
             case "set": took = TakeGameSettings(order.Values); break;
         }
         if (order.Seen >= 0 && !_gameLooking && DateTime.UtcNow - _gameLookedAt > GameListIsOld) _ = LookForGameAsync();
+        JsonElement? fresh = ListForGame(order.Seen);
         return JsonSerializer.Serialize(new
         {
             number = _gameListNumber,
-            list = ListForGame(order.Seen),
+            list = fresh?.GetProperty("list"),
+            news = fresh?.GetProperty("news"),
             looking = _gameLooking,
             entry = GameEntry.State,
             here = _activeSessionAddress,
@@ -71,11 +73,11 @@ public partial class MainWindow
 
     private List<ServerEndpoint> GameServers() => ServerRows.All(AllServers, _config, _gameExtras);
 
-    /// <summary>Null when the game already has it.</summary>
+    /// <summary>The servers and the news. Null when the game already has them.</summary>
     private JsonElement? ListForGame(int seen)
     {
         if (seen < 0) return null;
-        string now = JsonSerializer.Serialize(ServerRows.Of(GameServers(), _config, _probeResults), ServerRows.Options);
+        string now = JsonSerializer.Serialize(new { list = ServerRows.Of(GameServers(), _config, _probeResults), news = HubNews.In(_news, I18n.CurrentCode) }, ServerRows.Options);
         if (now != _gameList) { _gameList = now; ++_gameListNumber; }
         if (seen == _gameListNumber) return null;
         using JsonDocument doc = JsonDocument.Parse(now);

@@ -215,6 +215,8 @@ public partial class MainWindow
         });
 
         var chips = new WrapPanel { Margin = new Thickness(0, 8, 0, 8), MinHeight = 22 };
+        if (srv.Gained > 0)
+            chips.Children.Add(MakePill(I18n.F("str.online.gained_fmt", srv.Gained), FindBrush("Panel2"), FindBrush("Ok")));
         if (srv.RequiredModsCount > 0)
             chips.Children.Add(MakePill(I18n.F("str.online.mods_count_fmt", srv.RequiredModsCount), FindBrush("Panel2"), FindBrush("Warn")));
         foreach (string tag in (srv.Tags ?? []).Where(t => !string.IsNullOrWhiteSpace(t)).Take(4))

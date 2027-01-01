@@ -7,7 +7,7 @@ namespace ScarlettLauncher.Services.InGame;
 
 /// <summary>A server as the page of the game draws it.</summary>
 public sealed record ServerRow(string Id, string Name, string Address, string Shown, string Region, string About, string[] Tags, int Players, int Max,
-    bool Password, bool List, int Mods, string Version, bool? Up, int? Ping, string Note, bool Favorite, long Last);
+    bool Password, bool List, int Mods, string Version, bool? Up, int? Ping, string Note, bool Favorite, long Last, int Gained);
 
 /// <summary>The servers that the launcher knows, for the game: the ones of its list, the favorites and the last ones.</summary>
 public static class ServerRows
@@ -46,7 +46,7 @@ public static class ServerRows
                 s.Region, about.Length > MaxAbout ? about[..MaxAbout] : about, [.. s.Tags.Take(MaxTags)], s.PlayersOnline, s.MaxPlayers, s.HasPassword, s.WhitelistEnabled, s.RequiredModsCount, s.ServerVersion,
                 probe?.Reachable, probe?.LatencyMs, JoinCheck.Short(probe?.Obstacle ?? JoinObstacle.None),
                 config.FavoriteServers.Any(f => Is(s, f.ServerId, f.Address)),
-                config.RecentServers.Where(r => Is(s, r.ServerId, r.Address)).Select(r => r.LastJoinedUtc.ToUnixTimeSeconds()).DefaultIfEmpty(0).Max());
+                config.RecentServers.Where(r => Is(s, r.ServerId, r.Address)).Select(r => r.LastJoinedUtc.ToUnixTimeSeconds()).DefaultIfEmpty(0).Max(), s.Gained);
         });
 
     public static bool Is(ServerEndpoint server, string id, string address) =>

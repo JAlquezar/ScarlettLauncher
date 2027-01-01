@@ -76,7 +76,8 @@ public sealed record RemoteServerInfo(
     string? ServerVersion = null,
     int ProtocolVersion = 0,
     bool RequireRulesAcceptance = false,
-    string? GameKeyHex = null);
+    string? GameKeyHex = null,
+    int Gained = 0);
 
 public sealed record JoinServerResult(
     bool Ok,
@@ -286,6 +287,7 @@ public static partial class ScarlettServerClient
             ServerBrowserTools.ApplyLiveInfo(endpoint, info);
             if (string.IsNullOrWhiteSpace(info.ServerVersion)) endpoint.ProtocolVersion = -1;  // the server did not say it to the hub, and nothing is known
             endpoint.ServerKeyHex = ServerKeys.Clean(info.GameKeyHex);
+            endpoint.Gained = Math.Max(0, info.Gained);
             list.Add(endpoint);
         }
 
