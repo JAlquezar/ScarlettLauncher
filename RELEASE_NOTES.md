@@ -11,7 +11,7 @@ Volantes con fuerza, códigos postales en el mapa y un repaso a fondo para que s
 
 - **Al salir de un servidor, tu juego vuelve a ser el tuyo:** la policía, la hora, la invencibilidad y el coche en el que ibas de pasajero.
 - Salir con el creador de personaje abierto te deja donde estabas, y no atrapado en él.
-- Un clic dado nada más abrirse un menú ya no se pierde, y dos seguidos ya no dejan la pantalla con un velo gris.
+- Un clic dado nada más abrirse un menú ya no se pierde, y dos seguidos ya no dejan la pantalla con un velo gris. Lo que se teclea justo después de un clic va a donde fue el clic.
 - Cerrar el juego desde el launcher ya no cuenta como si se hubiera caído, así que no se apagan funciones por error.
 - El juego se cerraba con algunos archivos de movimiento de Blender sin espalda.
 - Dos descargas del mismo archivo a la vez ya no se estorban.

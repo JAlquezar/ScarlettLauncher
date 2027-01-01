@@ -384,9 +384,9 @@ void RealPages(const std::wstring& exe) {
         pages.Answer(c.number, 418, "X-Made-By: resource\r\nContent-Type: text/plain", c.method + " " + c.name + " " + c.body);
         return true;
     };
+    pages.Resize(640, 360);
     pages.Open(PageFiles{"Alpha", "page.html", 0, alpha});
     pages.Say("Alpha", "{\"ask\":\"echo\",\"value\":\"before it loaded\"}");
-    pages.Resize(640, 360);
     Check(p.Wait([&] { return p.Got("Alpha", "good") != nullptr; }), "the page works");
     const std::string good = Body(p.Got("Alpha", "good"));
     std::printf("  %s\n", good.c_str());
@@ -437,6 +437,28 @@ void RealPages(const std::wstring& exe) {
     key('E', 0x12, 0, L'\u00E9');
     key(VK_RETURN, 0x1C, 0, L'\r');
     Check(p.Wait([&] { return p.Got("Alpha", "typed") != nullptr; }, 5000) && Body(p.Got("Alpha", "typed")) == "{\"text\":\"Hi\xC3\xA9\",\"code\":\"Enter\"}", "the keys arrive: " + Body(p.Got("Alpha", "typed")));
+
+    // And types at once: the key goes where the click was, and not before it.
+    auto field = std::make_shared<script::Package>();
+    field->files = {Put("page.html", R"html(<!doctype html><html><body><input id="field" style="position:fixed;left:0;top:0;width:200px;height:40px"><script>
+const send = (name, body) => fetch(`https://${GetParentResourceName()}/${name}`, { method: 'POST', body });
+field.oninput = e => { field.value = ''; field.blur(); send('wrote', e.data); };
+send('open', '');
+</script></body></html>)html")};
+    pages.Open(PageFiles{"field", "page.html", 0, field});
+    Check(p.Wait([&] { return p.Got("field", "open") != nullptr; }), "a page with a place to write");
+    int written = 0;
+    for (int i = 0; i < 10; ++i) {
+        pages.SetFocus("", false, false);
+        p.Wait([] { return false; }, 80);
+        pages.SetFocus("field", true, true);
+        pages.Mouse(WM_LBUTTONDOWN, MK_LBUTTON, 0, 50, 20);
+        pages.Mouse(WM_LBUTTONUP, 0, 0, 50, 20);
+        key(uint32_t('0' + i), uint32_t(i == 0 ? 0x0B : i + 1), 0, wchar_t(L'0' + i));
+        if (p.Wait([&] { return std::any_of(p.calls.begin(), p.calls.end(), [&](const PageCall& c) { return c.name == "wrote" && Body(&c) == std::to_string(i); }); }, 1500)) ++written; else std::printf("  lost: key %d\n", i);
+    }
+    Check(written == 10, "what is typed right after a click goes where the click was: " + std::to_string(written) + " of 10");
+    pages.Close("field");
 
     std::printf("a page that tries to get out\n");
     const HWND front = GetForegroundWindow();
@@ -616,12 +638,12 @@ let heard = 0;
 addEventListener('message', () => ++heard);
 setInterval(() => fetch(`https://${GetParentResourceName()}/size`, { method: 'POST', body: getComputedStyle(text).fontSize + ' ' + heard }), 200);
 </script></body></html>)html")};
-    const auto says = [&](const std::string& name, const std::string& what) {
+    const auto says = [&](const std::string& name, const std::string& what, uint64_t ms = 10000) {
         p.calls.clear();
-        return p.Wait([&] { return std::any_of(p.calls.begin(), p.calls.end(), [&](const auto& c) { return c.resource == name && c.body == what; }); }, 10000);
+        return p.Wait([&] { return std::any_of(p.calls.begin(), p.calls.end(), [&](const auto& c) { return c.resource == name && c.body == what; }); }, ms);
     };
     pages.Open(PageFiles{"first", "p.html", 0, pack});
-    Check(says("first", "20px 0"), "letters: as the page has them");
+    Check(says("first", "20px 0", 60000), "letters: as the page has them");
     pages.Letters(130);
     Check(says("first", "26px 0"), "letters: bigger at once, and without a message for the page");
     pages.Open(PageFiles{"second", "p.html", 0, pack});

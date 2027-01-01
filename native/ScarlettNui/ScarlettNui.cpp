@@ -178,6 +178,7 @@ public:
         SetTimer(nullptr, 0, 1000, nullptr);
         while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
             if (msg.hwnd == nullptr && msg.message == kWake) { Receive(); Connected(); continue; }
+            if (msg.hwnd == nullptr && msg.message == WM_TIMER && soon_ != 0 && msg.wParam == soon_) { Play(); continue; }
             if (msg.hwnd == nullptr && msg.message == WM_TIMER) { Expire(); net_.Keep(); continue; }
             TranslateMessage(&msg);
             DispatchMessageW(&msg);
@@ -374,8 +375,9 @@ private:
             if (at == std::string::npos) return;
             const std::string id = json.substr(at + 6, json.find('"', at + 6) - at - 6);
             if (json.find("\"t\":\"bad\"") != std::string::npos) { LogOf(ResourceOf(id), 2, "a message for its page is not valid JSON"); return; }
-            if (json.find("\"t\":\"focus\"") != std::string::npos) { if (id == focus_) PlayKeys(); return; }
-            if (json.find("\"t\":\"aim\"") != std::string::npos) { if (id == focus_) PlayMouse(); return; }
+            if (json.find("\"t\":\"focus\"") != std::string::npos) { if (id == focus_) { keysWait_ = 0; Play(); } return; }
+            if (json.find("\"t\":\"aim\"") != std::string::npos) { if (id == focus_) { mouseWait_ = 0; Play(); } return; }
+            if (json.find("\"t\":\"clicked\"") != std::string::npos) { if (clicks_ > 0 && --clicks_ == 0) { clickWait_ = 0; Play(); } return; }
             if (json.find("\"t\":\"writing\"") != std::string::npos) {
                 mp::Writer w;
                 w.Array(2).Text(id).Bool(json.find("\"ok\":true") != std::string::npos);
@@ -396,20 +398,53 @@ private:
             Send(ToGame::Loaded, w);
         }
     }
-    void Press(const std::string& event) { view_->CallDevToolsProtocolMethod(L"Input.dispatchKeyEvent", Wide(event).c_str(), nullptr); }
 
-    /// What the player pressed while the focus was on its way to the page. A key that arrives before it is lost, and the ones after it too.
-    void PlayKeys() {
-        keysWait_ = 0;
-        for (const std::string& event : std::exchange(early_, {})) Press(event);
+    /// Something that the player did: a key, as the browser wants it, or something of the mouse when there is no key.
+    struct Did {
+        std::string key;
+        COREWEBVIEW2_MOUSE_EVENT_KIND what = COREWEBVIEW2_MOUSE_EVENT_KIND_MOVE;
+        COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS keys = COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS_NONE;
+        UINT32 extra = 0;
+        POINT at{};
+        bool Moves() const { return key.empty() && what == COREWEBVIEW2_MOUSE_EVENT_KIND_MOVE; }
+        bool Clicks() const {
+            switch (key.empty() ? what : COREWEBVIEW2_MOUSE_EVENT_KIND_MOVE) {
+                case COREWEBVIEW2_MOUSE_EVENT_KIND_LEFT_BUTTON_DOWN: case COREWEBVIEW2_MOUSE_EVENT_KIND_LEFT_BUTTON_DOUBLE_CLICK:
+                case COREWEBVIEW2_MOUSE_EVENT_KIND_RIGHT_BUTTON_DOWN: case COREWEBVIEW2_MOUSE_EVENT_KIND_RIGHT_BUTTON_DOUBLE_CLICK:
+                case COREWEBVIEW2_MOUSE_EVENT_KIND_MIDDLE_BUTTON_DOWN: case COREWEBVIEW2_MOUSE_EVENT_KIND_MIDDLE_BUTTON_DOUBLE_CLICK:
+                case COREWEBVIEW2_MOUSE_EVENT_KIND_X_BUTTON_DOWN: case COREWEBVIEW2_MOUSE_EVENT_KIND_X_BUTTON_DOUBLE_CLICK: return true;
+                default: return false;
+            }
+        }
+    };
+    static constexpr uint64_t kClickMs = 150;  // a page inside another one does not say that it was clicked
+    bool Waits(const Did& d) const { return d.key.empty() ? mouseWait_ != 0 : keysWait_ != 0 || clickWait_ != 0; }
+    void Do(const Did& d) {
+        if (d.key.empty()) {
+            if (d.Clicks()) { ++clicks_; clickWait_ = GetTickCount64() + kClickMs; }
+            composition_->SendMouseInput(d.what, d.keys, d.extra, d.at);
+        } else view_->CallDevToolsProtocolMethod(L"Input.dispatchKeyEvent", Wide(d.key).c_str(), nullptr);
     }
-
-    struct MouseEvent { COREWEBVIEW2_MOUSE_EVENT_KIND what; COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS keys; UINT32 extra; POINT at; };
-    void Mouse(const MouseEvent& e) { composition_->SendMouseInput(e.what, e.keys, e.extra, e.at); }
-    /// The same for the mouse: a click that arrives before the page has the pointer is lost, and the page loses the keyboard with it.
-    void PlayMouse() {
-        mouseWait_ = 0;
-        for (const MouseEvent& e : std::exchange(earlyMouse_, {})) Mouse(e);
+    /// What the player did while the page was getting the keyboard and the pointer: before that, it would be lost. It goes in the order in which
+    /// it was done, so that what is typed after a click goes where the click was: the keys are faster, and wait until the page has the click.
+    void Play() {
+        const uint64_t now = GetTickCount64();
+        if (now >= keysWait_) keysWait_ = 0;
+        if (now >= mouseWait_) mouseWait_ = 0;
+        if (now >= clickWait_) clickWait_ = 0, clicks_ = 0;
+        while (!early_.empty() && !Waits(early_.front())) {
+            const Did next = std::move(early_.front());
+            early_.pop_front();
+            Do(next);
+        }
+        if (early_.empty() && soon_ != 0) KillTimer(nullptr, std::exchange(soon_, 0));
+    }
+    void Take(Did d) {
+        Play();
+        if (early_.empty() && !Waits(d)) { Do(d); return; }
+        if (soon_ == 0) soon_ = SetTimer(nullptr, 0, 50, nullptr);
+        if (d.Moves() && !early_.empty() && early_.back().Moves()) early_.back() = std::move(d);
+        else early_.push_back(std::move(d));
     }
 
     bool Order(const std::string& json) { return SUCCEEDED(view_->PostWebMessageAsJson(Wide(json).c_str())); }
@@ -449,13 +484,14 @@ private:
                 break;
             }
             case ToPages::Focus: {
-                PlayKeys();
-                PlayMouse();
-                const std::string before = pointer_ ? focus_ : std::string();
-                focus_ = r.Text();
-                keyboard_ = r.Truth();
-                pointer_ = r.Truth();
-                if (pointer_ && focus_ != before) mouseWait_ = GetTickCount64() + 500;
+                const std::string id = r.Text();
+                const bool keyboard = r.Truth(), pointer = r.Truth(), there = pointer && pointer_ && id == focus_;
+                // What was done for the page that had it before is for that one.
+                if (!there) { keysWait_ = mouseWait_ = clickWait_ = 0; clicks_ = 0; Play(); }
+                focus_ = id;
+                keyboard_ = keyboard;
+                pointer_ = pointer;
+                if (pointer_ && !there) mouseWait_ = GetTickCount64() + 500;
                 Order("{\"t\":\"focus\",\"id\":" + Quoted(focus_) + ",\"keyboard\":" + (keyboard_ ? "true" : "false") + ",\"pointer\":" + (pointer_ ? "true" : "false") + "}");
                 keysWait_ = keyboard_ ? GetTickCount64() + 500 : 0;
                 if (!pointer_) composition_->SendMouseInput(COREWEBVIEW2_MOUSE_EVENT_KIND_LEAVE, COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS_NONE, 0, POINT{0, 0});
@@ -466,8 +502,9 @@ private:
                 const uint64_t w = uint64_t(r.Int()), l = uint64_t(r.Int());
                 const std::string event = KeyEvent(message, w, l, uint32_t(r.Int()));
                 if (event.empty()) break;
-                if (GetTickCount64() >= keysWait_) PlayKeys();
-                if (keysWait_) early_.push_back(event); else Press(event);
+                Did d;
+                d.key = event;
+                Take(std::move(d));
                 break;
             }
             case ToPages::Mouse: {
@@ -475,11 +512,7 @@ private:
                 const auto keys = COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS(r.Int());
                 const UINT32 extra = UINT32(r.Int());
                 const POINT at{LONG(r.Int()), LONG(r.Int())};
-                const MouseEvent e{what, keys, extra, at};
-                if (GetTickCount64() >= mouseWait_) PlayMouse();
-                if (!mouseWait_) { Mouse(e); break; }
-                const auto moves = [](const MouseEvent& m) { return m.what == COREWEBVIEW2_MOUSE_EVENT_KIND_MOVE; };
-                if (moves(e) && !earlyMouse_.empty() && moves(earlyMouse_.back())) earlyMouse_.back() = e; else if (earlyMouse_.size() < 200) earlyMouse_.push_back(e);
+                Take(Did{{}, what, keys, extra, at});
                 break;
             }
             case ToPages::Answer: {
@@ -697,8 +730,7 @@ private:
     /// Nobody answered: the page must not wait for ever.
     void Expire() {
         const uint64_t now = GetTickCount64();
-        if (keysWait_ && now >= keysWait_) PlayKeys();
-        if (mouseWait_ && now >= mouseWait_) PlayMouse();
+        Play();
         for (auto it = calls_.begin(); it != calls_.end();) {
             if (now - it->second.since < kCallMs) { ++it; continue; }
             RespondText(it->second.args.Get(), 504, "nobody answered", it->second.allow);
@@ -781,9 +813,11 @@ private:
     std::map<std::string, int> logs_;
     std::string focus_;
     uint64_t keysWait_ = 0;           // until when the keys wait for the page to say that it has the focus
-    std::vector<std::string> early_;  // the ones that wait
     uint64_t mouseWait_ = 0;          // the same, until the browser finds the page under the pointer
-    std::vector<MouseEvent> earlyMouse_;
+    uint64_t clickWait_ = 0;          // the keys, until the page says that it has the click
+    int clicks_ = 0;                  // the ones that it has not said yet
+    std::deque<Did> early_;           // what waits, in its order
+    UINT_PTR soon_ = 0;               // looks at it, while there is something
     int64_t lastCall_ = 0;
     uint64_t logSecond_ = 0, lastLink_ = 0;
     bool ready_ = false, shown_ = true, links_ = true, mayRest_ = true, keyboard_ = false, pointer_ = false;

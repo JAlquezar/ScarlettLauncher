@@ -19,7 +19,7 @@ const again = frame => { if (document.activeElement) document.activeElement.blur
 // The browser knows which page is under the pointer from the last picture that reached the screen, which is some behind the one that is made now.
 const aim = (id, frames) => requestAnimationFrame(() => frames > 1 ? aim(id, frames - 1) : tell('aim', id, true));
 // A click that falls between the pages is of nobody. It must not take the keyboard from them, nor select them: the browser would paint them all grey.
-addEventListener('mousedown', e => e.preventDefault(), true);
+addEventListener('mousedown', e => { e.preventDefault(); tell('clicked', '', true); }, true);
 // Out of the view, a page that shows nothing and does not have the control is not painted.
 const size = p => p.frame.contentWindow.postMessage({ scarlettText: letters }, p.origin);
 const rest = (id, p) => p.frame.classList.toggle('resting', mayRest && !p.seen && id !== held);
@@ -80,10 +80,11 @@ chrome.webview.addEventListener('message', e => { const f = orders[e.data.t]; if
 // Whether the player writes in a page: in the phone of the game, only then has it every key.
 addEventListener('message', e => {
   if (!e.data) return;
-  const { scarlettWriting: writing, scarlettSeen: seen } = e.data;
+  const { scarlettWriting: writing, scarlettSeen: seen, scarlettClicked: clicked } = e.data;
   for (const [id, p] of pages) {
     if (p.frame.contentWindow !== e.source) continue;
     if (typeof writing === 'boolean') tell('writing', id, writing);
+    if (clicked === true) tell('clicked', id, true);
     if (typeof seen === 'boolean') { p.seen = seen; rest(id, p); tell('seen', id, seen); }
   }
 });
@@ -140,6 +141,8 @@ inline constexpr const char* kPageScript = R"js((() => {
       clearInterval(look);
       if (now) look = setInterval(() => { if (!takes(document.activeElement)) say(false); }, 200);
     };
+    // The browser takes the mouse and the keyboard by different ways, and the keyboard is faster: what is typed after a click waits for this.
+    window.addEventListener('mousedown', () => window.parent.postMessage({ scarlettClicked: true }, '*'), true);
     document.addEventListener('focusin', e => say(takes(e.target)), true);
     document.addEventListener('focusout', e => say(takes(e.relatedTarget)), true);
     document.adoptedStyleSheets = [clear];
