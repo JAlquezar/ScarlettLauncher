@@ -30,6 +30,7 @@ Welcome to **Scarlett Launcher**, an open-source (`Apache-2.0`) Windows launcher
 - Browse public directories or connect directly via `IP:Port` (with optional DPAPI encrypted password storage).
 - Inspect server rules, banner, social links, synced stats, and required mods.
 - The launcher remembers the key of each server. If one day the server at the same address has another, it asks you before sending anything: whoever runs it may have installed it again, or it may be another server.
+- When a server says that it is going to restart, the game stays open and you go back in by yourself as soon as it is on again. The launcher has to be open. It is turned off in **Settings**.
 - Click **Connect & Play** to automatically switch to any linked Modpack, verify/download mandatory mods (SHA-256), write `mods/scarlett_session.json`, deploy the native clean-room **`ScarlettNet.asi`** bridge, and launch the game with live announcement & reconnect monitoring.
 
 ## 6. Hosting Your Own 2nd-PC Server

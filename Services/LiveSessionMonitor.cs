@@ -19,12 +19,16 @@ public sealed class LiveSessionMonitor : IDisposable
     private bool _wasLost;
     private DateTime _lostAt;
     private int _minutesTold;
+    private DateTime? _restartAt;
 
     public TimeSpan PollInterval { get; init; } = TimeSpan.FromSeconds(2);
     public bool IsActive { get; private set; }
     public string ServerName { get; private set; } = "";
     public string ServerUrl { get; private set; } = "";
     public string SessionToken { get; private set; } = "";
+
+    /// <summary>The server said that it restarts, and that is not long ago: the end of the session is that.</summary>
+    public bool RestartIsExpected => _restartAt is { } at && DateTime.UtcNow < at + ReturnPlan.Patience;
 
     public event Action<string>? AnnouncementReceived;
     public event Action<string, string>? AdminActionReceived;
@@ -50,6 +54,7 @@ public sealed class LiveSessionMonitor : IDisposable
         ServerName = string.IsNullOrWhiteSpace(serverName) ? baseUrl : serverName;
         _failureStreak = 0;
         _offlineNoticeRaised = _wasLost = false;
+        _restartAt = null;
         IsActive = true;
 
         _cts = new CancellationTokenSource();
@@ -101,7 +106,7 @@ public sealed class LiveSessionMonitor : IDisposable
                     if (ct.IsCancellationRequested) return;  // another session took its place meanwhile
                     bool lost = _wasLost;
                     Stop();
-                    Ended?.Invoke(SessionEnd.Read(body, lost));
+                    Ended?.Invoke(SessionEnd.Read(body, lost) with { RestartWasSaid = RestartIsExpected });
                     return;
                 }
 
@@ -177,6 +182,12 @@ public sealed class LiveSessionMonitor : IDisposable
                         : (payload.TryGetProperty("message", out JsonElement m) ? (m.GetString() ?? "") : "");
                     if (!string.IsNullOrWhiteSpace(text))
                         AnnouncementReceived?.Invoke(text);
+                }
+                else if (type.Equals("restart", StringComparison.OrdinalIgnoreCase))
+                {
+                    // Its words come apart, as an announcement. Less than zero is that it was cancelled.
+                    if (payload.TryGetProperty("seconds", out JsonElement s) && int.TryParse(s.GetString(), out int seconds))
+                        _restartAt = seconds < 0 ? null : DateTime.UtcNow.AddSeconds(seconds);
                 }
                 else if (!string.IsNullOrWhiteSpace(type))
                 {

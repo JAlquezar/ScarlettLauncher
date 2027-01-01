@@ -9,6 +9,9 @@ public sealed record SessionEnd(string Code, string Said)
     /// <summary>The player can go back in at once: nobody took them out.</summary>
     public bool CanReturn => Code is "restarted" or "unknown";
 
+    /// <summary>The server had said that it was going to restart.</summary>
+    public bool RestartWasSaid { get; init; }
+
     /// <param name="wasLost">Whether the server had stopped answering before this: then it is another run of it, which knows nobody.</param>
     public static SessionEnd Read(string body, bool wasLost)
     {

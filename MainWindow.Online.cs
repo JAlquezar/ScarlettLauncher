@@ -301,6 +301,7 @@ public partial class MainWindow
                 statsLine, string.IsNullOrWhiteSpace(res.Motd) ? "—" : res.Motd);
             SetStatus(I18n.F("str.online.connected_status_fmt", res.ServerName));
             RenderServerCards();
+            _activeSessionPassword = password;
             await OnServerSessionJoinedAsync(address, res);
             bool launched = _joinGate.LaunchAfter;
             Leave();  // it is inside: while the message waits for an answer, another server can be asked for

@@ -1834,6 +1834,9 @@
                                     <CheckBox x:Name="ChkPingServers" Margin="0,0,0,8"
                                               Content="{DynamicResource str.ux.ping_toggle}"
                                               Checked="OnPingServersChanged" Unchecked="OnPingServersChanged" />
+                                    <CheckBox x:Name="ChkReturnAfterRestart" Margin="0,0,0,8"
+                                              Content="{DynamicResource str.ux.return_toggle}"
+                                              Checked="OnReturnAfterRestartChanged" Unchecked="OnReturnAfterRestartChanged" />
                                     <CheckBox x:Name="ChkStreamerPrivacyMode" Margin="0,0,0,8"
                                               Content="{DynamicResource str.ux.streamer_toggle}"
                                               Checked="OnStreamerPrivacyChanged" Unchecked="OnStreamerPrivacyChanged" />

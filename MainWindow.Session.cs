@@ -48,6 +48,11 @@ public partial class MainWindow
             string msg = end.Describe(server);
             SetStatus(msg);
             AppendLog($"[scarlett-net] session over ({end.Code}): {msg}");
+            if (end is { CanReturn: true, RestartWasSaid: true } && _config.ReturnAfterRestart && address.Length > 0)
+            {
+                if (await ReturnAsync(address, server)) return;
+                msg = I18n.F("str.end.no_return_fmt", server);
+            }
             if (!end.CanReturn || address.Length == 0) MessageBox.Show(this, msg, "Scarlett Launcher", MessageBoxButton.OK, MessageBoxImage.Warning);
             // The game that is open takes the new session by itself.
             else if (Ask($"{msg}\n\n{I18n.T("str.end.return_ask")}", MessageBoxImage.Question)) await ConnectToScarlettServerAsync(address, null, null);
@@ -150,7 +155,8 @@ public partial class MainWindow
                 VoiceRangeMeters: _config.VoiceRangeMeters,
                 StreamerPrivacy: _config.StreamerPrivacyMode,
                 HomeGuard: _config.ProtectHomeNetwork,
-                ServerKeyHex: res.ServerKeyHex);
+                ServerKeyHex: res.ServerKeyHex,
+                ReturnsAlone: _config.ReturnAfterRestart);
 
             if (res.SessionKeySeed is { } sessionSeed)
                 ScarlettNetBridge.WriteSessionKey(ActiveRunner, _config, sessionSeed);
@@ -227,6 +233,7 @@ public partial class MainWindow
             VoiceVolume = _config.VoiceVolume,
             VoiceRangeMeters = _config.VoiceRangeMeters,
             HomeGuard = _config.ProtectHomeNetwork,
+            ReturnsAlone = _config.ReturnAfterRestart,
             WrittenUtc = DateTimeOffset.UtcNow,
         };
         try { ScarlettNetBridge.WriteSessionFile(ActiveRunner, _config, _activeSessionFile); }
@@ -330,6 +337,7 @@ public partial class MainWindow
     {
         _sessionMonitor.Stop();
         _activeSessionFile = null;
+        _activeSessionPassword = null;
         ScarlettNetBridge.ClearSessionFile(ActiveRunner, _config);
         BorderActiveSession.Visibility = Visibility.Collapsed;
         _activeSessionAddress = "";

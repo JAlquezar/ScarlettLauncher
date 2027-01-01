@@ -20,6 +20,8 @@ public partial class MainWindow
                 ChkProtectHomeNetwork.IsChecked = _config.ProtectHomeNetwork;
             if (ChkPingServers is not null)
                 ChkPingServers.IsChecked = _config.PingServers;
+            if (ChkReturnAfterRestart is not null)
+                ChkReturnAfterRestart.IsChecked = _config.ReturnAfterRestart;
             if (ChkFindInstalledPorts is not null)
                 ChkFindInstalledPorts.IsChecked = _config.FindInstalledPorts;
             if (ChkChecksBeforePlaying is not null)
@@ -59,6 +61,14 @@ public partial class MainWindow
         if (_suppressUxProEvents) return;
         _config.ChecksBeforePlaying = ChkChecksBeforePlaying?.IsChecked == true;
         ConfigStore.Save(_config);
+    }
+
+    private void OnReturnAfterRestartChanged(object sender, RoutedEventArgs e)
+    {
+        if (_suppressUxProEvents) return;
+        _config.ReturnAfterRestart = ChkReturnAfterRestart?.IsChecked == true;
+        ConfigStore.Save(_config);
+        RefreshActiveSessionConfig();
     }
 
     private void OnPingServersChanged(object sender, RoutedEventArgs e)

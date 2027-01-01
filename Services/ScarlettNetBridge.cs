@@ -35,7 +35,8 @@ public sealed record ScarlettSessionFile(
     int VoiceRangeMeters = 35,
     bool StreamerPrivacy = false,
     bool HomeGuard = true,
-    string ServerKeyHex = "");
+    string ServerKeyHex = "",
+    bool ReturnsAlone = false);
 
 /// <summary>
 /// Clean-room bridge managing mods/scarlett_session.json, external AOB/NativeDB profiles,

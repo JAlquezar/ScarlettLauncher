@@ -19,6 +19,7 @@
 #include "GameAbi.h"
 #include "InGameBrowser.h"
 #include "InputBlocker.h"
+#include "LauncherLink.h"
 #include "LiveMenus.h"
 #include "LocalPlayerMorph.h"
 #include "NametagOverlay.h"
@@ -92,6 +93,7 @@ struct SessionConfig {
     std::string padCharacter;
     std::string padShop;
     bool allowPause = false;
+    bool returnsAlone = false;  // the launcher goes back in by itself after a restart that was said
     bool homeGuard = true;  // the pages of the server do not see the network of the player
     bool voiceEnabled = true;
     bool voicePushToTalk = true;
@@ -688,6 +690,7 @@ bool LoadSessionConfig(const std::wstring& dir, SessionConfig& outCfg) {
     outCfg.padShop = ExtractJsonString(raw, "padShop");
     outCfg.allowPause = ExtractJsonBool(raw, "allowPause", false);
     outCfg.homeGuard = ExtractJsonBool(raw, "homeGuard", true);
+    outCfg.returnsAlone = ExtractJsonBool(raw, "returnsAlone", false);
     outCfg.voiceEnabled = ExtractJsonBool(raw, "voiceEnabled", true);
     outCfg.voicePushToTalk = ExtractJsonBool(raw, "voicePushToTalk", true);
     outCfg.keyVoicePtt = ExtractJsonString(raw, "keyVoicePtt");
@@ -3830,6 +3833,23 @@ std::string BuildCmdSignature(const PendingAdminCmd& c) {
     return std::string(buf);
 }
 
+/// When the server said that it was going to restart. Zero when it did not.
+std::atomic<ULONGLONG> g_restartSaidMs{0};
+
+/// What the player reads when the server does not know the session any more and nobody took them out.
+const char* SayWhyOut(bool returnsAlone) {
+    const ULONGLONG said = g_restartSaidMs.exchange(0), now = GetTickCount64();
+    if (said == 0 || now > said + 600000ULL)
+        return scarlett::i18n::Tr("Session ended. Join again from the launcher.", "Sesi\xC3\xB3n terminada. Vuelve a entrar desde el launcher.");
+    if (!scarlett::launcher::IsOpen())
+        return scarlett::i18n::Tr("The server has restarted. Open the Scarlett launcher to go back in.",
+                                  "El servidor se ha reiniciado. Abre el launcher de Scarlett para volver a entrar.");
+    return returnsAlone ? scarlett::i18n::Tr("The server is restarting. You go back in by yourself.",
+                                             "El servidor se est\xC3\xA1 reiniciando. Vuelves a entrar solo.")
+                        : scarlett::i18n::Tr("The server has restarted. The launcher asks you whether to go back in.",
+                                             "El servidor se ha reiniciado. El launcher te pregunta si quieres volver.");
+}
+
 void DispatchPolledCommands(const std::string& body, const std::wstring& modDir) {
     size_t keyPos = body.find("\"commands\"");
     if (keyPos == std::string::npos) return;
@@ -3886,6 +3906,10 @@ void DispatchPolledCommands(const std::string& body, const std::wstring& modDir)
                         g_nametagOverlay.PushEvent(scarlett::ui::EventKind::Server, "[" + std::string(scarlett::i18n::Tr("Server", "Servidor")) + "] " + text, 8500);
                         LogLine(modDir, "Server announce: " + text);
                     }
+                } else if (type == "restart") {
+                    // Its words come apart, as an announcement. Less than zero is that it was cancelled.
+                    const long left = std::strtol(ExtractJsonString(cmdJson, "seconds").c_str(), nullptr, 10);
+                    g_restartSaidMs.store(left < 0 ? 0 : GetTickCount64() + static_cast<ULONGLONG>(left) * 1000);
                 } else if (type == "wanted") {
                     std::string lvlStr = ExtractJsonString(cmdJson, "level");
                     int32_t lvl = !lvlStr.empty()
@@ -5094,8 +5118,7 @@ DWORD WINAPI WorkerThread(LPVOID) {
                         g_snet2.Reset();
                         g_nametagOverlay.ShowToast(
                             kicked ? scarlett::i18n::Tr("You were removed from the server.", "Has sido expulsado del servidor.")
-                                   : scarlett::i18n::Tr("Session ended. Join again from the launcher.",
-                                                        "Sesi\xC3\xB3n terminada. Vuelve a entrar desde el launcher."), 8000);
+                                   : SayWhyOut(cfg.returnsAlone), 8000);
                     } else if (status == 200 && body.find("\"id\"") != std::string::npos) {
                         LogLine(modDir, "Commands received: " + body);
                         AppendFileLine(modDir + L"\\scarlett_events.jsonl", body);

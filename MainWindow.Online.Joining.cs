@@ -40,7 +40,7 @@ public partial class MainWindow
         return MessageBox.Show(this, $"{res.Message}\n\n{I18n.T("str.join.key_ask")}", server, MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) == MessageBoxResult.Yes;
     }
 
-    private async Task<JoinServerResult> JoinWithDoorAsync(string address, string server, string? password, CancellationToken ct, ExpectedKey expected, string? rulesVersion = null)
+    private async Task<JoinServerResult> JoinWithDoorAsync(string address, string server, string? password, CancellationToken ct, ExpectedKey expected, string? rulesVersion = null, bool quiet = false)
     {
         var door = new JoinDoor();
         JoinWaitWindow? window = null;
@@ -49,7 +49,7 @@ public partial class MainWindow
             if (door.GaveUp) return;
             if (window is null)
             {
-                window = new JoinWaitWindow(door, server) { Owner = IsVisible ? this : null };
+                window = new JoinWaitWindow(door, server) { Owner = IsVisible ? this : null, ShowActivated = !quiet };
                 window.Show();
             }
             window.Show(wait);
