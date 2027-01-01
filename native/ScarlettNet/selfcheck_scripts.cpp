@@ -6269,7 +6269,9 @@ static void Motions() {
     c.link.limp = false;
     Check(c.Run("none", "print('no', ScarlettPlayMotion(PlayerPedId(), 'motions/none.bvh'), ScarlettPlayMotion(987654, '@moves/motions/Wave.bvh'), pcall(ScarlettPlayMotion))") && c.Said("no\tfalse\tfalse\tfalse")
         && c.Said("motions/none.bvh: it is not in the files of its fxmanifest.lua"), "motions: what is not there, or is of nobody, is not done");
-    Check(c.Run("lamp", "print('lamp', ScarlettPlayMotion(PlayerPedId(), '@moves/motions/lamp.bvh'))") && c.Until([&] { return c.Said("@moves/motions/lamp.bvh: no joint is called Hips"); }), "motions: and a file that has nobody in it is told");
+    // It may be told before the resource has finished starting: another thread reads it.
+    c.Run("lamp", "print('lamp', ScarlettPlayMotion(PlayerPedId(), '@moves/motions/lamp.bvh'))");
+    Check(c.Until([&] { return c.Said("lamp\ttrue") && c.Said("@moves/motions/lamp.bvh: no joint is called Hips"); }), "motions: and a file that has nobody in it is told");
     c.Run("last", "ScarlettPlayMotion(PlayerPedId(), '@moves/motions/Wave.bvh')");
     c.Until([&] { return c.link.moving.size() == 1; });
     Check(c.Run("stop", "print('stops', ScarlettStopMotion(PlayerPedId(), 50), ScarlettStopMotion(4))") && c.Said("stops\ttrue\tfalse") && c.link.moving.empty(), "motions: it stops when it is told");
