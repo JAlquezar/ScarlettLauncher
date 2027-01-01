@@ -2235,7 +2235,7 @@ static void Lab() {
     wchar_t folder[MAX_PATH]{};
     if (!GetEnvironmentVariableW(L"SCARLETT_BAZAAR", folder, MAX_PATH)) { std::printf("--   lab: ScarlettServer is not beside this repository, not checked\n"); return; }
     std::vector<std::string> code;
-    for (const wchar_t* n : {L"config.lua", L"tests.lua", L"texts.lua", L"phone.lua", L"client.lua"}) code.push_back(FileText(std::wstring(folder) + L"\\scarlett-lab\\" + n));
+    for (const wchar_t* n : {L"config.lua", L"tests.lua", L"texts.lua", L"functions.lua", L"phone.lua", L"functions_client.lua", L"client.lua"}) code.push_back(FileText(std::wstring(folder) + L"\\scarlett-lab\\" + n));
 
     constexpr uint64_t kPhone = 0x27FF07A669B198F4ull;
     Client c(L"lab");
