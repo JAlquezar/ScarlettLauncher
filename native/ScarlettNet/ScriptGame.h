@@ -249,6 +249,8 @@ public:
     void NoticesTo(float y) override { screen_.NoticesTo(y); }
     void HoldWeather(bool held) override { weatherHeld_ = held; }
     bool WeatherHeld() const { return weatherHeld_; }
+    void HoldClock(bool held) override { clockHeld_ = held; }
+    bool ClockHeld() const { return clockHeld_; }
     bool Talking(const std::string& playerId) override { return sound_.talking && sound_.talking(playerId); }
     void VoiceRange(double metres) override { if (sound_.hears) sound_.hears(metres); }
     void TalkRange(double metres) override { if (sound_.speaks) sound_.speaks(metres); }
@@ -330,7 +332,7 @@ private:
     Hooks hooks_;
     Spawner spawner_;
     int32_t taskType_ = -1;
-    bool weatherHeld_ = false;
+    bool weatherHeld_ = false, clockHeld_ = false;
     std::map<std::pair<uint64_t, uint64_t>, int> plates_;  // times that the game did not take one
     game::Wallet wallet_;
     uint64_t wantedModel_ = 0;

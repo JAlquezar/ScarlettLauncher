@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // The weather, for the resources of FiveM: their names are the ones of GTA V, and here each one gets the one of this game that looks most
-// like it. While a resource says what weather there is, the one of the server waits. Part of ScriptWorld.h.
+// like it. While a resource says what weather there is, the one of the server waits, and the same with the time. Part of ScriptWorld.h.
 #pragma once
 
 #include "GameWeather.h"
@@ -36,6 +36,15 @@ inline void World::DefineWeather() {
             weatherAt_ = now_ + uint64_t(seconds * 1000);
             PutWeather(r, weather, seconds);
         });
+    DefineFiveM("NetworkOverrideClockTime", [this](Resource& r, mp::Reader& a, mp::Writer& out) {
+        const std::vector<detail::Given> g = detail::Flatten(a);
+        const auto part = [&](size_t i, double most) { return int64_t(std::clamp(detail::NumberAt(g, i), 0.0, most)); };
+        if (clockOf_ == 0) game_.HoldClock(true);
+        clockOf_ = r.instance;
+        Ask(r, "SetClockTime", mp::Writer().Array(4).Int(part(0, 23)).Int(part(1, 59)).Int(part(2, 59)).Bool(false).Data());
+        out.Array(0);
+    });
+    DefineFiveM("NetworkClearClockTimeOverride", [this](Resource&, mp::Reader&, mp::Writer& out) { LeaveClock(clockOf_); out.Array(0); });
     for (const char* name : {"GetPrevWeatherTypeHashName", "GetNextWeatherTypeHashName"})
         DefineFiveM(name, [this, name](Resource& r, mp::Reader&, mp::Writer& out) {
             const Bytes got = Ask(r, name, mp::Writer().Array(0).Take());
@@ -50,8 +59,15 @@ inline void World::StepWeather() {
     if (Resource* r = Find(weatherOf_)) PutWeather(*r, name, 0);
 }
 
-/// The server says again what weather there is.
+inline void World::LeaveClock(uint32_t instance) {
+    if (clockOf_ == 0 || clockOf_ != instance) return;
+    clockOf_ = 0;
+    game_.HoldClock(false);
+}
+
+/// The server says again what weather there is, and what time.
 inline void World::ForgetWeather(uint32_t instance) {
+    LeaveClock(instance);
     if (weatherOf_ == 0 || weatherOf_ != instance) return;
     weatherOf_ = 0;
     weatherNext_ = nullptr;

@@ -106,6 +106,8 @@ struct GameLink {
     virtual void ChatWrite(const std::string&) {}
     /// A resource says what weather there is: the one of the server is not put on until it stops.
     virtual void HoldWeather(bool) {}
+    /// The same, with the time.
+    virtual void HoldClock(bool) {}
     /// ScriptWorldCars.h. The plate is as the resource wrote it, and the fuel goes from 0 to 1: below zero there is no tank.
     virtual std::string PlateOf(abi::NativeHandle) { return {}; }
     virtual void GivePlate(abi::NativeHandle, const std::string&) {}
@@ -1092,6 +1094,7 @@ private:
     void PutWeather(Resource& r, const char* name, double seconds);
     void StepWeather();
     void ForgetWeather(uint32_t instance);
+    void LeaveClock(uint32_t instance);
     void DefineCars();
     void StepCars();
     void DefinePolice();
@@ -1185,6 +1188,7 @@ private:
     bool helpHidden_ = false;
     Fade fade_;
     uint32_t weatherOf_ = 0;             // ScriptWorldWeather.h: the resource that says what weather there is
+    uint32_t clockOf_ = 0;               // and the one that says what time it is
     const char* weatherNext_ = nullptr;  // the one that is coming, and when it has to be there
     uint64_t weatherAt_ = 0;
     uint64_t carsAt_ = 0;                // ScriptWorldCars.h

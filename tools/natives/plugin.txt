@@ -172,6 +172,7 @@ SetWorldSystemEnabled     | 0x6DA2FD9E44C7B556 | h b                   | 0
 IsWorldSystemEnabled      | 0x47B44F3D493AC37E | h                     | b
 # A door of a building, by its number (BuildingDoors.h). Which layer, the bits that it says, how they are, and the ones that it no longer says.
 RequestDoorFlags          | 0x395269F19E3F424E | m b h h h             | 0
+SetCurrWeatherState       | 0x5E2192A205C1C357 | h h f b               | 0
 SetDoorOpenRatio          | 0x63A4C87D28A78ABD | m f b b               | 0
 
 [later]

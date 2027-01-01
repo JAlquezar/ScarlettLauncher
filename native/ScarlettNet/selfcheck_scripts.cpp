@@ -240,6 +240,8 @@ struct FakeLink : GameLink {
     void Leave() override { ++left; }
     int heldWeather = -1;
     void HoldWeather(bool held) override { heldWeather = held ? 1 : 0; }
+    int heldClock = -1;
+    void HoldClock(bool held) override { heldClock = held ? 1 : 0; }
     std::string plate = "EN4  76T";
     int lock = -1;                 // the last thing that was asked of the doors
     double fuel = 0.25;
@@ -2912,9 +2914,11 @@ static void Weather() {
     Client c(L"weather");
     c.Join();
     std::vector<Cells> asked;
+    std::vector<int> hours;
     c.link.play = [&](const std::string& name, const Cells& cells, uint64_t* ret) {
         if (name == "SetWeatherType") asked.push_back(cells);
         if (name == "GetPrevWeatherTypeHashName") ret[0] = weather::HashOf("am_fog");
+        if (name == "SetClockTime") hours.push_back(int(cells.at[0]) * 100 + int(cells.at[1]));
         return true;
     };
     Check(c.Run("sky", R"LUA(
@@ -2932,6 +2936,21 @@ static void Weather() {
     c.world.OfferCommand("/odd");
     c.Step(2);
     Check(asked.size() == 3 && std::count_if(c.link.log.begin(), c.link.log.end(), [](const std::string& l) { return l.find("no weather called CHEESE") != std::string::npos; }) == 1, "weather: a name that nobody knows is said once and changes nothing");
+    c.Run("hours", R"LUA(
+        NetworkOverrideClockTime(21, 30, 0)
+        RegisterCommand('free', function() NetworkClearClockTimeOverride() end)
+        RegisterCommand('night', function() NetworkOverrideClockTime(2, 15) end)
+    )LUA");
+    const bool evening = hours == std::vector<int>{2130} && c.link.heldClock == 1;
+    c.world.OfferCommand("/free");
+    c.Step(2);
+    const bool free = c.link.heldClock == 0;
+    c.world.OfferCommand("/night");
+    c.Step(2);
+    const bool night = hours == std::vector<int>{2130, 215} && c.link.heldClock == 1;
+    c.Stop("hours");
+    c.Step(3);
+    Check(evening && free && night && c.link.heldClock == 0, "weather: a resource says what time it is, and the clock of the server waits until it leaves it or stops");
     c.Stop("sky");
     c.Step(3);
     Check(c.link.heldWeather == 0, "weather: when the resource stops, the server says again what weather there is");

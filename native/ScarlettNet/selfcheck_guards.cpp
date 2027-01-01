@@ -7,6 +7,7 @@
 #include <windows.h>
 
 #include "BuildingDoors.h"
+#include "WeatherBlend.h"
 #include "GameGuards.h"
 #include "GameShops.h"
 #include "Police.h"
@@ -228,6 +229,55 @@ static void DoorsInMemory() {
 }
 
 /// What the resources and the other players want of the doors. The invented game does what it is asked at once.
+/// The sky goes from one weather to the next at the pace of the server.
+static void Weathers() {
+    using weather::Blend;
+    Blend b;
+    uint64_t now = 100000;
+    std::optional<Blend::Put> last;
+    int puts = 0;
+    float most = 0;  // the biggest step
+    const auto run = [&](int ms) {
+        for (int i = 0; i < ms; i += 20, now += 20)
+            if (const auto p = b.Step(now)) {
+                if (last && !std::strcmp(last->to, p->to) && !std::strcmp(last->from, p->from)) most = (std::max)(most, std::fabs(p->at - last->at));
+                last = p;
+                ++puts;
+            }
+    };
+    const auto is = [&](const char* from, const char* to, float at) { return last && !std::strcmp(last->from, from) && !std::strcmp(last->to, to) && std::fabs(last->at - at) < 0.03f; };
+    run(1000);
+    Check(puts == 0, "weather: without a server there is nothing to put");
+    b.Take("clear", "rain", now - 20000, 40000);
+    run(20);
+    Check(is("clear", "rain", 0.5f), "weather: whoever comes in halfway begins halfway");
+    run(10000);
+    Check(is("clear", "rain", 0.75f) && most < 0.02f, "weather: and goes on at the pace of the server");
+    run(11000);
+    const int whole = puts;
+    run(5000);
+    Check(last->at == 1.0f && puts == whole && !b.Changing(), "weather: at the end it is the whole of it, and it is put once");
+    b.Take(nullptr, "rain", 0, 0);
+    run(1000);
+    Check(puts == whole + 1 && last->at == 1.0f, "weather: each time that the server says it, it is put again, in case somebody changed it");
+    b.Take("rain", "clouds", now, 10000);
+    run(3000);
+    most = 0;
+    b.Take("clouds", "fog", now, 10000);
+    run(400);
+    Check(is("rain", "clouds", 0.4f), "weather: another one is asked for before the end: first this one ends");
+    run(3000);
+    Check(last && !std::strcmp(last->from, "clouds") && !std::strcmp(last->to, "fog") && last->at < 0.3f, "weather: and then the new one begins");
+    run(4000);
+    Check(is("clouds", "fog", 0.74f) && most < 0.06f, "weather: which catches up without a jump");
+    b.Take("fog", "clouds", now, 10000);
+    run(200);
+    Check(is("fog", "clouds", 0.26f), "weather: back to the one of before, from where it was");
+    b.Take(nullptr, "sunny", 0, 0);
+    run(20);
+    Check(last && !std::strcmp(last->to, "sunny") && last->at == 1.0f, "weather: one that takes no time is there at once");
+}
+
 static void DoorsWanted() {
     using namespace doors;
     struct Play final : Game {
@@ -487,6 +537,7 @@ int main() {
     ScriptTurns();
     DoorsInMemory();
     DoorsWanted();
+    Weathers();
     WorldSystems();
     ShopPrices();
     EatenThings();

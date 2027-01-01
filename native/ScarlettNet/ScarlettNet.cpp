@@ -17,6 +17,7 @@
 #include "EntitySync.h"
 #include "LiveSync.h"
 #include "GameAbi.h"
+#include "WeatherBlend.h"
 #include "InGameBrowser.h"
 #include "InputBlocker.h"
 #include "LiveMenus.h"
@@ -108,6 +109,9 @@ struct SessionConfig {
 struct PendingWorldEnv {
     bool dirty = false;
     std::string weather = "clear";
+    std::string weatherFrom;       // only while it changes
+    uint64_t weatherSince = 0;     // GetTickCount64
+    uint64_t weatherOver = 0;
     int hour = 12;
     int minute = 0;
     int timeScale = 1;
@@ -1771,6 +1775,54 @@ void StepGamePhone() {
     scarlett::phone::PhoneGlass::Step(g_d3d12Overlay.IsInstalled() && scarlett::phone::PhoneApps::Inside());
 }
 
+/// The weather of the server, and the way from one to the next. In the thread of the game.
+class SkyOfServer {
+public:
+    void Take(const PendingWorldEnv& env) {
+        const char* to = scarlett::weather::Of(env.weather);
+        const char* from = env.weatherOver != 0 && !deaf_ && g_entitySync.HasPart(scarlett::live::kPartSky) ? scarlett::weather::Of(env.weatherFrom) : nullptr;
+        blend_.Take(from, to ? to : "clear", env.weatherSince, env.weatherOver);
+        if (said_ == env.weather) return;
+        said_ = env.weather;
+        checks_ = 0;
+        const int place = PlaceOf(to ? to : "clear");
+        LogFromGame("[weather] the server says " + env.weather + (from ? ", " + std::to_string(env.weatherOver / 1000) + " s from " + env.weatherFrom : "") + ": the game gets " + (to ? to : "clear") +
+                    (place >= 0 ? ", number " + std::to_string(place) + " of its list" : place == -1 ? ", which it does not know" : ", and its list cannot be read"));
+    }
+
+    void Step(uintptr_t base, uint64_t now) {
+        base_ = base;
+        const auto put = blend_.Step(now);
+        if (!put) return;
+        const int from = PlaceOf(put->from), to = PlaceOf(put->to);
+        if (put->at >= 1.0f || from < 0 || to < 0) {
+            scarlett::abi::SetWeatherType(base, put->to);
+            last_ = {-1, -1};
+            return;
+        }
+        // What was put the last time has to be still there.
+        if (last_.first == from && last_.second == to && checks_ < kChecks && ++checks_ == kChecks) {
+            deaf_ = !scarlett::abi::WeatherIs(base, from, to);
+            LogFromGame(deaf_ ? "[weather] the game does not keep a mix of two: from here on it changes at once" : "[weather] the game goes little by little from one to the next");
+            if (deaf_) { blend_.Take(nullptr, put->to, 0, 0); return; }
+        }
+        scarlett::game::SetCurrWeatherState(base, scarlett::weather::HashOf(put->from), scarlett::weather::HashOf(put->to), put->at, false);
+        last_ = {from, to};
+    }
+
+    void Forget() { blend_.Forget(); last_ = {-1, -1}; }
+
+private:
+    static constexpr int kChecks = 5;
+    int PlaceOf(const char* name) const { return scarlett::abi::WeatherPlace(base_, scarlett::weather::HashOf(name)); }
+    scarlett::weather::Blend blend_;
+    std::string said_;
+    std::pair<int, int> last_{-1, -1};
+    int checks_ = 0;
+    bool deaf_ = false;
+    uintptr_t base_ = 0;
+} g_sky;
+
 /// In the turn of each script, also without a session: what the resources changed in the scripts and in the shops of the game is given back then.
 void StepStory(uintptr_t base, void* scrVmContext) {
     const ULONGLONG now = GetTickCount64();
@@ -2187,7 +2239,7 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
     }
 
     if (env.dirty) {
-        scarlett::abi::SetClockTime(base, env.hour, env.minute, 0);
+        if (!g_scriptGame.ClockHeld()) scarlett::abi::SetClockTime(base, env.hour, env.minute, 0);
         g_currentWorldHour.store(env.hour);
         static bool s_clockStopped = false;
         if (env.timeScale == 0) {
@@ -2197,17 +2249,11 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
             scarlett::abi::PauseClock(base, false);
             s_clockStopped = false;
         }
-        if (!g_scriptGame.WeatherHeld()) {
-            const char* weather = scarlett::abi::SetWeatherType(base, env.weather.c_str());
-            static std::string s_weather;
-            if (s_weather != env.weather) {
-                s_weather = env.weather;
-                const int place = scarlett::abi::WeatherPlace(base, scarlett::abi::JoaatLower(weather));
-                LogFromGame("[weather] the server says " + env.weather + ": the game gets " + weather + (place >= 0 ? ", number " + std::to_string(place) + " of its list" : place == -1 ? ", which it does not know" : ", and its list cannot be read"));
-            }
-        }
+        g_sky.Take(env);
         g_nametagOverlay.SetModeStatus(env.gameMode, env.friendlyFire);
     }
+    if (g_scriptGame.WeatherHeld() || g_studioActiveAtomic.load()) g_sky.Forget();
+    else g_sky.Step(base, GetTickCount64());
 
     std::vector<PendingCombatAction> combatActions;
     {
@@ -3488,6 +3534,8 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
 
 void ApplyWorldJson(const std::string& json) {
     std::string weather = ExtractJsonString(json, "weather");
+    const std::string weatherFrom = ExtractJsonString(json, "weatherFrom");
+    const int weatherMs = ExtractJsonInt(json, "weatherMs", 0), weatherOver = weatherFrom.empty() ? 0 : (std::max)(0, ExtractJsonInt(json, "weatherOver", 0));
     int hour = ExtractJsonInt(json, "gameHour", ExtractJsonInt(json, "hour", -1));
     int minute = ExtractJsonInt(json, "gameMinute", ExtractJsonInt(json, "minute", 0));
     int scale = ExtractJsonInt(json, "timeScale", 1);
@@ -3516,7 +3564,7 @@ void ApplyWorldJson(const std::string& json) {
     g_liveMenus.store(liveMenus);
     std::lock_guard<std::mutex> lock(g_stateMutex);
     g_gameMode = mode;
-    g_lastServerEnv = PendingWorldEnv{true, weather, hour, minute, scale, mode, ff};
+    g_lastServerEnv = PendingWorldEnv{true, weather, weatherFrom, GetTickCount64() - static_cast<uint64_t>((std::max)(0, weatherMs)), static_cast<uint64_t>(weatherOver), hour, minute, scale, mode, ff};
     if (!g_studioActiveAtomic.load()) {
         g_pendingEnv = g_lastServerEnv;
     }
@@ -3863,7 +3911,7 @@ void DrainUdpInbox(SOCKET sock, const std::wstring& modDir, const std::string& r
                 LogLine(modDir, "SNET2 assigned routing bucket " + std::to_string(ba.bucketId));
                 if (!ba.weather.empty() || ba.hour >= 0) {
                     std::lock_guard<std::mutex> lock(g_stateMutex);
-                    if (!ba.weather.empty()) g_lastServerEnv.weather = ba.weather;
+                    if (!ba.weather.empty()) { g_lastServerEnv.weather = ba.weather; g_lastServerEnv.weatherFrom.clear(); g_lastServerEnv.weatherOver = 0; }
                     if (ba.hour >= 0) g_lastServerEnv.hour = ba.hour;
                     if (ba.minute >= 0) g_lastServerEnv.minute = ba.minute;
                     g_lastServerEnv.dirty = true;

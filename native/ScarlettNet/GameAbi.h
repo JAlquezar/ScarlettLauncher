@@ -203,6 +203,7 @@ constexpr uintptr_t kNatSetWeatherType        = 0x03E920D0ULL; // u32, b, b, b, 
 constexpr uintptr_t kWeatherPlaceFn           = 0x01CD5210ULL; // hash -> its place in the list, or -1
 constexpr uintptr_t kWeatherShorts            = 0x0AB45ED4ULL; // u32 count, then the list of {short name, own name}
 constexpr uintptr_t kWeatherTypes             = 0x0AB45E80ULL; // u32 count; the list is at +0x38, 0x38 bytes each
+constexpr uintptr_t kWeatherPair              = 0x0AB46190ULL; // the place of the one that goes, and of the one that comes
 constexpr uintptr_t kNatCreateVehicle         = 0x04A80260ULL; // 0x60B struct + u64 + i32 -> u64
 constexpr uintptr_t kNatDeleteVehicle         = 0x04A80530ULL; // h* ->
 constexpr uintptr_t kNatSetVehicleFixed       = 0x04A93300ULL; // h ->
@@ -2240,6 +2241,12 @@ inline int WeatherPlace(uintptr_t base, uint32_t hash) {
         return h;
     });
     return read ? place : -2;
+}
+
+/// Whether what is in the sky is that pair.
+inline bool WeatherIs(uintptr_t base, int from, int to) {
+    int32_t pair[2]{};
+    return SafeReadCodeBytes(base + kWeatherPair, pair, sizeof(pair)) && pair[0] == from && pair[1] == to;
 }
 
 /// @return the name that the game was asked for.
