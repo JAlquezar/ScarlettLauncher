@@ -833,14 +833,15 @@ public:
         return answerWithAes_;
     }
 
-    void Configure(const std::wstring& modDir, const std::string& endpoint, const std::string& pid, const std::string& token) {
+    void Configure(const std::wstring& modDir, const std::string& endpoint, const std::string& pid, const std::string& token, const std::string& serverKeyHex = {}) {
         std::lock_guard<std::mutex> lk(mu_);
-        if (endpoint_ != endpoint || playerId_ != pid || token_ != token) {
+        if (endpoint_ != endpoint || playerId_ != pid || token_ != token || serverKeyHex_ != serverKeyHex) {
             ResetLocked();
             modDir_ = modDir;
             endpoint_ = endpoint;
             playerId_ = pid;
             token_ = token;
+            serverKeyHex_ = serverKeyHex;
             hasKey_ = crypto::LoadSessionKey(modDir_, edSeed_, edPub_);
             failedAttempts_ = 0;
             nextAttemptMs_ = 0;
@@ -1022,7 +1023,7 @@ public:
                 res.warningLog = "SNET2 rejected ServerHello with invalid Ed25519 signature";
                 return true;
             }
-            crypto::TofuStatus tofu = crypto::VerifyOrPinServerTofu(modDir_, endpoint_, srvEdPub);
+            crypto::TofuStatus tofu = crypto::CheckServerKey(modDir_, endpoint_, srvEdPub, serverKeyHex_);
             if (tofu == crypto::TofuStatus::Mismatch) {
                 res.tofuMismatch = true;
                 res.warningLog = "SECURITY WARNING: Server Ed25519 identity key changed (TOFU mismatch)!";
@@ -1210,6 +1211,7 @@ private:
     std::string endpoint_;
     std::string playerId_;
     std::string token_;
+    std::string serverKeyHex_;  // empty when the launcher or the server are from before
     SessionState state_ = SessionState::Idle;
     std::array<uint8_t, 32> edSeed_{};
     std::array<uint8_t, 32> edPub_{};

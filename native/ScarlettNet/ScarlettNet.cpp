@@ -75,6 +75,7 @@ struct SessionConfig {
     std::string playerId;
     std::string playerName;
     std::string relayAddress;
+    std::string serverKeyHex;
     std::string transportMode;
     std::string language;
     std::string characterModel;
@@ -652,6 +653,7 @@ bool LoadSessionConfig(const std::wstring& dir, SessionConfig& outCfg) {
     outCfg.playerId = ExtractJsonString(raw, "playerId");
     outCfg.playerName = ExtractJsonString(raw, "playerName");
     outCfg.relayAddress = ExtractJsonString(raw, "relayAddress");
+    outCfg.serverKeyHex = ExtractJsonString(raw, "serverKeyHex");
     outCfg.transportMode = ExtractJsonString(raw, "transportMode");
     outCfg.language = ExtractJsonString(raw, "language");
     outCfg.characterModel = ExtractJsonString(raw, "characterModel");
@@ -3969,7 +3971,7 @@ DWORD WINAPI UdpSyncThread(LPVOID) {
         }
 
         std::wstring modDir = ResolveModsDirectory();
-        g_snet2.Configure(modDir, cfg.relayAddress, cfg.playerId, cfg.sessionToken);
+        g_snet2.Configure(modDir, cfg.relayAddress, cfg.playerId, cfg.sessionToken, cfg.serverKeyHex);
         DrainUdpInbox(udpSock, modDir, cfg.relayAddress);
 
         ULONGLONG now = GetTickCount64();

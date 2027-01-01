@@ -35,6 +35,8 @@ public sealed class ServerEndpoint
     [JsonIgnore] public string LiveHostName { get; set; } = "";
     [JsonIgnore] public string ServerVersion { get; set; } = "";
     [JsonIgnore] public int ProtocolVersion { get; set; } = -1;
+    /// <summary>From the directory. Empty when it does not know it.</summary>
+    [JsonIgnore] public string ServerKeyHex { get; set; } = "";
 }
 
 internal sealed class ServerCatalogDocument

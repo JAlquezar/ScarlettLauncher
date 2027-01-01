@@ -4,6 +4,7 @@ using System.Net.Http;
 using System.Net.Http.Json;
 using System.Security.Cryptography;
 using System.Text.Json;
+using ScarlettLauncher.Services.Security;
 
 namespace ScarlettLauncher.Services;
 
@@ -74,7 +75,8 @@ public sealed record RemoteServerInfo(
     string? SaveTemplateName = null,
     string? ServerVersion = null,
     int ProtocolVersion = 0,
-    bool RequireRulesAcceptance = false);
+    bool RequireRulesAcceptance = false,
+    string? GameKeyHex = null);
 
 public sealed record JoinServerResult(
     bool Ok,
@@ -99,6 +101,10 @@ public sealed record JoinServerResult(
     /// <summary>Private key of this session. Only written next to the session file for the game plugin.</summary>
     [System.Text.Json.Serialization.JsonIgnore]
     public byte[]? SessionKeySeed { get; init; }
+
+    /// <summary>The key that the server said that it has. Empty in the servers from before.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string ServerKeyHex { get; init; } = "";
 
     // The generated ToString would print the token.
     public override string ToString() => $"JoinServerResult {{ Ok = {Ok}, Code = {Code}, ServerName = {ServerName} }}";
@@ -268,6 +274,7 @@ public static partial class ScarlettServerClient
             };
             ServerBrowserTools.ApplyLiveInfo(endpoint, info);
             if (string.IsNullOrWhiteSpace(info.ServerVersion)) endpoint.ProtocolVersion = -1;  // the server did not say it to the hub, and nothing is known
+            endpoint.ServerKeyHex = ServerKeys.Clean(info.GameKeyHex);
             list.Add(endpoint);
         }
 

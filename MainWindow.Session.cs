@@ -143,7 +143,8 @@ public partial class MainWindow
                 VoiceVolume: _config.VoiceVolume,
                 VoiceRangeMeters: _config.VoiceRangeMeters,
                 StreamerPrivacy: _config.StreamerPrivacyMode,
-                HomeGuard: _config.ProtectHomeNetwork);
+                HomeGuard: _config.ProtectHomeNetwork,
+                ServerKeyHex: res.ServerKeyHex);
 
             if (res.SessionKeySeed is { } sessionSeed)
                 ScarlettNetBridge.WriteSessionKey(ActiveRunner, _config, sessionSeed);

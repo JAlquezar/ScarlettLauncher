@@ -1,6 +1,7 @@
 using System.Windows;
 using ScarlettLauncher.Services;
 using ScarlettLauncher.Services.Joining;
+using ScarlettLauncher.Services.Security;
 
 namespace ScarlettLauncher;
 
@@ -28,7 +29,18 @@ public partial class MainWindow
         if (_pendingLauncherUpdate is not null) OnApplyLauncherUpdate(this, new RoutedEventArgs());
     }
 
-    private async Task<JoinServerResult> JoinWithDoorAsync(string address, string server, string? password, CancellationToken ct, string? rulesVersion = null)
+    private ExpectedKey ExpectedKeyOf(string address, RemoteServerInfo? info) => ServerKeys.Expected(
+        _config, address, _masterServers.FirstOrDefault(s => s.Address.Equals(address.Trim(), StringComparison.OrdinalIgnoreCase))?.ServerKeyHex,
+        ScarlettNetBridge.ModsDirectory(ActiveRunner, _config), $"{info?.Host}:{info?.RelayPort}");
+
+    /// <summary>The server at that address has another key. Only the player knows whether that was to be expected.</summary>
+    private bool AcceptsOtherKey(string server, JoinServerResult res)
+    {
+        AppendLog($"[scarlett-net] {server}: the key of the server is not the one that was known ({(res.ServerKeyHex.Length > 0 ? res.ServerKeyHex[..16] : "it says none")})");
+        return MessageBox.Show(this, $"{res.Message}\n\n{I18n.T("str.join.key_ask")}", server, MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) == MessageBoxResult.Yes;
+    }
+
+    private async Task<JoinServerResult> JoinWithDoorAsync(string address, string server, string? password, CancellationToken ct, ExpectedKey expected, string? rulesVersion = null)
     {
         var door = new JoinDoor();
         JoinWaitWindow? window = null;
@@ -42,7 +54,7 @@ public partial class MainWindow
             }
             window.Show(wait);
         });
-        try { return await ScarlettServerClient.JoinServerAsync(address, _config.Profile, password, InstalledModTokens(), ct, rulesVersion, door: door); }
+        try { return await ScarlettServerClient.JoinServerAsync(address, _config.Profile, password, InstalledModTokens(), ct, rulesVersion, door: door, expected: expected); }
         finally { window?.Finish(); }
     }
 }

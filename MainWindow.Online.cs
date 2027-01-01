@@ -1,6 +1,7 @@
 using System.Windows;
 using System.Windows.Controls;
 using ScarlettLauncher.Services;
+using ScarlettLauncher.Services.Security;
 
 namespace ScarlettLauncher;
 
@@ -209,7 +210,16 @@ public partial class MainWindow
 
             // Reading the rules or writing the password does not use up the time of the connection.
             using var joinCts = new CancellationTokenSource(TimeSpan.FromSeconds(8));
-            JoinServerResult res = await JoinWithDoorAsync(address, info?.Name ?? endpoint?.Name ?? address, password, joinCts.Token);
+            ExpectedKey expected = ExpectedKeyOf(address, info);
+            string shown = info?.Name ?? endpoint?.Name ?? address;
+            JoinServerResult res = await JoinWithDoorAsync(address, shown, password, joinCts.Token, expected);
+            if (res.Code == ScarlettServerClient.OtherKey)
+            {
+                if (!AcceptsOtherKey(shown, res)) { SetStatus(I18n.T("str.online.connect_cancelled")); return; }
+                expected = new ExpectedKey(res.ServerKeyHex, "");
+                using var keyCts = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+                res = await JoinWithDoorAsync(address, shown, password, keyCts.Token, expected);
+            }
             if (!res.Ok && res.RulesRequired && !string.IsNullOrWhiteSpace(res.RulesVersion))
             {
                 string? promptRules = string.IsNullOrWhiteSpace(res.RulesText) ? rules : res.RulesText;
@@ -218,7 +228,7 @@ public partial class MainWindow
                 {
                     using var rulesCts = new CancellationTokenSource(TimeSpan.FromSeconds(8));
                     await ScarlettServerClient.AcceptRulesAsync(address, _config.Profile.PlayerId, res.RulesVersion, rulesCts.Token);
-                    res = await JoinWithDoorAsync(address, info?.Name ?? endpoint?.Name ?? address, password, rulesCts.Token, res.RulesVersion);
+                    res = await JoinWithDoorAsync(address, shown, password, rulesCts.Token, expected, res.RulesVersion);
                 }
                 else
                 {
@@ -267,6 +277,8 @@ public partial class MainWindow
                 if (res.Stats is not null) { fav.LastMoney = res.Stats.Money; fav.LastBank = res.Stats.Bank; fav.LastLevel = res.Stats.Level; }
             }
 
+            if (res.ServerKeyHex.Length > 0) ServerKeys.Remember(_config, address, res.ServerKeyHex);
+            else AppendLog($"[scarlett-net] {res.ServerName} is of a version from before (v{info?.ServerVersion}) and does not say its key: the join is signed in the way of then");
             RecordRecentServer(info?.Id ?? endpoint?.Id ?? address, address, res.ServerName, info?.Region ?? endpoint?.Region ?? "—");
             _config.CoopRelayAddress = res.RelayAddress;
             TxtCoopRelayAddr.Text = res.RelayAddress;

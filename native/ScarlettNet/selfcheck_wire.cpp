@@ -89,6 +89,33 @@ static bool Goodbye() {
     return uint8_t(Tag::Goodbye) == 5 && read.size() == 1 && read[0].tag == 5 && read[0].payload.empty();
 }
 
+// The list that the game keeps: alone, and when the launcher says which server it is.
+bool ServerKeyIsKept() {
+    using scarlett::net::crypto::CheckServerKey;
+    using scarlett::net::crypto::ToHex;
+    using scarlett::net::crypto::TofuStatus;
+    wchar_t temp[MAX_PATH]{};
+    if (GetTempPathW(MAX_PATH, temp) == 0) return false;
+    const std::wstring dir = std::wstring(temp) + L"scarlett-keys-" + std::to_wstring(GetCurrentProcessId());
+    const std::wstring file = dir + L"\\scarlett_known_servers.json";
+    CreateDirectoryW(dir.c_str(), nullptr);
+    DeleteFileW(file.c_str());
+    uint8_t a[32]{}, b[32]{};
+    a[0] = 1;
+    b[0] = 2;
+    const std::string hexB = ToHex(b, 32), one = "10.0.0.1:27019", two = "10.0.0.2:27019";
+    bool ok = CheckServerKey(dir, one, a, "") == TofuStatus::PinnedNew && CheckServerKey(dir, two, a, "") == TofuStatus::PinnedNew &&
+              CheckServerKey(dir, one, a, "") == TofuStatus::Matched && CheckServerKey(dir, one, b, "") == TofuStatus::Mismatch;
+    // The launcher waits for another one: no, and nothing is kept.
+    ok = ok && CheckServerKey(dir, one, a, hexB) == TofuStatus::Mismatch && CheckServerKey(dir, one, a, "") == TofuStatus::Matched;
+    // The player said yes to the new one in the launcher: it takes the place of the other, and only there.
+    ok = ok && CheckServerKey(dir, one, b, hexB) == TofuStatus::PinnedNew && CheckServerKey(dir, one, b, "") == TofuStatus::Matched &&
+         CheckServerKey(dir, one, a, "") == TofuStatus::Mismatch && CheckServerKey(dir, two, a, "") == TofuStatus::Matched;
+    DeleteFileW(file.c_str());
+    RemoveDirectoryW(dir.c_str());
+    return ok;
+}
+
 int main() {
     std::string detail;
     const bool wire = SelfCheckSnet2Wire(detail);
@@ -101,7 +128,9 @@ int main() {
     std::printf("%s appearance: with and without what the character wears\n", look ? "OK  " : "FAIL");
     const bool bye = Goodbye();
     std::printf("%s goodbye: the same message as the server waits for\n", bye ? "OK  " : "FAIL");
-    const bool all = wire && crypto && lane && look && bye;
+    const bool keys = ServerKeyIsKept();
+    std::printf("%s server key: the one that the launcher says, or the one that was kept\n", keys ? "OK  " : "FAIL");
+    const bool all = wire && crypto && lane && look && bye && keys;
     std::printf(all ? "selfcheck_wire: OK\n" : "selfcheck_wire: FAILED\n");
     return all ? 0 : 1;
 }

@@ -878,7 +878,7 @@ inline bool LoadSessionKey(const std::wstring& modDir, std::array<uint8_t, 32>& 
     return true;
 }
 
-inline TofuStatus VerifyOrPinServerTofu(const std::wstring& modDir, const std::string& endpoint, const uint8_t* serverPub32) {
+inline TofuStatus VerifyOrPinServerTofu(const std::wstring& modDir, const std::string& endpoint, const uint8_t* serverPub32, bool replace = false) {
     if (endpoint.empty() || !serverPub32) return TofuStatus::InvalidInput;
     std::string hexPub = ToHex(serverPub32, 32);
     std::wstring path = modDir + L"\\scarlett_known_servers.json";
@@ -887,6 +887,7 @@ inline TofuStatus VerifyOrPinServerTofu(const std::wstring& modDir, const std::s
         std::ifstream in(path, std::ios::binary);
         if (in.is_open()) content.assign((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
     }
+    std::string nextJson;
     std::string keyToken = "\"" + endpoint + "\"";
     size_t pos = content.find(keyToken);
     if (pos != std::string::npos) {
@@ -897,14 +898,17 @@ inline TofuStatus VerifyOrPinServerTofu(const std::wstring& modDir, const std::s
         size_t v2 = (v1 != std::string::npos) ? content.find('"', v1 + 1) : std::string::npos;
         if (v1 != std::string::npos && v2 != std::string::npos) {
             std::string existing = content.substr(v1 + 1, v2 - v1 - 1);
-            return (existing == hexPub) ? TofuStatus::Matched : TofuStatus::Mismatch;
+            if (existing == hexPub) return TofuStatus::Matched;
+            if (!replace) return TofuStatus::Mismatch;
+            nextJson = content.substr(0, v1 + 1) + hexPub + content.substr(v2);
         }
     }
 
     std::string entry = "  \"" + endpoint + "\": \"" + hexPub + "\"";
     size_t closeBrace = content.rfind('}');
-    std::string nextJson;
-    if (closeBrace == std::string::npos || content.find('"') == std::string::npos) {
+    if (!nextJson.empty()) {
+        // the rest of the list stays as it was
+    } else if (closeBrace == std::string::npos || content.find('"') == std::string::npos) {
         nextJson = "{\n" + entry + "\n}\n";
     } else {
         std::string head = content.substr(0, closeBrace);
@@ -919,6 +923,14 @@ inline TofuStatus VerifyOrPinServerTofu(const std::wstring& modDir, const std::s
     }
     MoveFileExW(tmp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING);
     return TofuStatus::PinnedNew;
+}
+
+// The launcher says in the session file which server the player joined: that one has to answer, and it takes the place of the one that
+// was kept. Without it, as with the servers and launchers from before, the one that was kept decides.
+inline TofuStatus CheckServerKey(const std::wstring& modDir, const std::string& endpoint, const uint8_t* serverPub32, const std::string& expectedHex) {
+    if (!serverPub32) return TofuStatus::InvalidInput;
+    if (expectedHex.empty()) return VerifyOrPinServerTofu(modDir, endpoint, serverPub32);
+    return ToHex(serverPub32, 32) == expectedHex ? VerifyOrPinServerTofu(modDir, endpoint, serverPub32, true) : TofuStatus::Mismatch;
 }
 
 inline bool SelfCheckSnet2Crypto(std::string& outDetail) {

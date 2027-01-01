@@ -105,6 +105,8 @@ public sealed class AppConfig
     public long TotalPlaySeconds { get; set; }
     public List<ModpackProfile> Modpacks { get; set; } = new();
     public List<RecentServerEntry> RecentServers { get; set; } = new();
+    /// <summary>The key of each server by its address. See <see cref="ServerKeys"/>.</summary>
+    public Dictionary<string, string> ServerKeys { get; set; } = new();
     public bool EnableDiscordRpc { get; set; }
     public string DiscordAppId { get; set; } = "";
     public double BackdropOpacity { get; set; } = 0.78;
@@ -157,6 +159,7 @@ public static class ConfigStore
         config.FavoriteServers ??= new List<FavoriteServerEntry>();
         config.Modpacks ??= new List<ModpackProfile>();
         config.RecentServers ??= new List<RecentServerEntry>();
+        config.ServerKeys ??= new Dictionary<string, string>();
         config.Profile ??= new UserProfile();
 
         if (string.IsNullOrWhiteSpace(config.Profile.PlayerId))
