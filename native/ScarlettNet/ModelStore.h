@@ -98,10 +98,11 @@ public:
         if (!dressed_) { dressed_ = true; Try(); }
         game::ForDress q{base_, o.q.info, o.q.slot, 0, o.content->image.get(), o.texture, nullptr};
         const uint64_t args[3]{o.key};
-        if (!o.content->shape.boxes.empty()) {
+        if (o.content->shape.Stops()) {
             if (o.bounds == 0 || o.boundsOf != o.content->id) {
-                game::ForBounds b{base_, &o.content->shape, 0};
+                game::ForBounds b{base_, &o.content->shape, &o.content->mesh, 0, false};
                 if (!calls::Run(game::kGroup, &game::MakeBounds, &b, args, 1, false)) return Broken("the game failed while it made a collision");
+                if (b.noFaces) return "the game did not take its solid faces";  // the models that have only boxes go on
                 if (b.at == 0) return Broken("the game did not make a collision");
                 o.bounds = b.at;
                 o.boundsOf = o.content->id;
@@ -178,6 +179,8 @@ private:
             {game::kSetBound, "\x48\x85\xD2\x75\x1A\x31\xD2\x48\x8B\x41\x20\x48\x89\x51\x20\x48\x85\xC0\x75\x01\xC3\x48\x89\xC1", 24},
             {game::kGroup, "\x56\x48\x83\xEC\x20\x48\x89\xCE\xE8\xE3\x8B\xC2\x04\xC4\xE2\x79\x18\x15\x82\x97\xE4\x05\xC5\xF8", 24},
             {game::kBox, "\x56\x57\x53\x48\x83\xEC\x20\x4C\x89\xC3\x48\x89\xD7\x48\x89\xCE\xE8\xEB\xA5\xA8\x04\x48\x8D\x05", 24},
+            {game::kMakeBound, "\x56\x48\x83\xEC\x30\x31\xC0\x83\xF9\x0E\x0F\x87\x13\x03\x00\x00\x89\xC9\x48\x8D\x15\x5F\xFD\x5E", 24},
+            {game::kMakeTree, "\x56\x57\x53\x48\x83\xEC\x40\x48\x89\xCE\xB9\x70\x00\x00\x00\xE8\xEC\x16\x7D\x00\x48\x89\xC7\x48", 24},
             {game::kSetPicture, "\x41\x57\x41\x56\x41\x54\x56\x57\x55\x53\x48\x83\xEC\x30\x0F\xB7\x69\x18\x66\x85\xED\x0F\x84\xC2", 24},
             {game::kEndPicture, "\x56\x48\x83\xEC\x20\x66\xB8\xFF\xFF\x66\xF0\x0F\xC1\x41\x46\x0F\xB7\xC0\xFF\xC8", 20},
             {picture::game::kMakeTexture, "\x41\x57\x41\x56\x41\x55\x41\x54\x56\x57\x55\x53\x48\x83\xEC\x68\x49\x89\xCC\x48\x89\xD1", 22},

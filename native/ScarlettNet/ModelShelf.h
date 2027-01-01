@@ -7,7 +7,7 @@
 // game where it is written are read by many threads, and nothing is ever taken out of them.
 #pragma once
 
-#include "ModelFile.h"
+#include "ModelSolid.h"
 #include "ModelGate.h"
 #include "PictureFile.h"
 
@@ -23,6 +23,7 @@ struct Content {
     uint64_t key = 0;
     std::string id;  // what its files say: the same one is the same model
     Shape shape;
+    solid::Mesh mesh;  // what stops somebody face by face, as the game keeps it
     std::shared_ptr<const picture::Image> image;
 };
 
@@ -206,7 +207,7 @@ private:
             if (!why.empty()) return Fail(s, why, now);
             Go(s, Here, now);
             s.look = now + kLookMs;
-            if (!std::exchange(s.told, true)) Say(false, "the model " + s.content->name + " is in the game: " + std::to_string(s.content->shape.faces.size()) + " faces and " + std::to_string(s.content->shape.boxes.size()) + " boxes");
+            if (!std::exchange(s.told, true)) Say(false, "the model " + s.content->name + " is in the game: " + std::to_string(s.content->shape.faces.size()) + " faces and " + std::to_string(s.content->shape.boxes.size()) + " boxes" + (s.content->mesh.faces == 0 ? "" : ", and " + std::to_string(s.content->mesh.faces) + " faces that stop who touches them"));
             return;
         }
         case Here:

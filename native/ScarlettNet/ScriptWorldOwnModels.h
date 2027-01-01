@@ -30,6 +30,8 @@ inline std::string World::ReadModel(const Resource& r, const ModelComing& m, own
     std::vector<places::Wrong> wrong;
     if (!ownmodel::Read(std::string_view(reinterpret_cast<const char*>(data.data()), data.size()), out.shape, wrong))
         return wrong.empty() ? "it cannot be read" : (wrong[0].line > 0 ? "line " + std::to_string(wrong[0].line) + ": " : std::string()) + wrong[0].why;
+    out.mesh = ownmodel::solid::Build(out.shape);
+    if (out.mesh.faces == 0 && !out.shape.solidFaces.empty()) return "none of its solid faces has a surface";
     out.name = m.name;
     out.key = m.key;
     out.id = f->sha;

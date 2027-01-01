@@ -6,8 +6,10 @@
 #include <windows.h>
 
 #include "ModelBlocks.h"
+#include "ModelSolid.h"
 #include "ModelShelf.h"
 
+#include <chrono>
 #include <cstdio>
 #include <functional>
 #include <random>
@@ -28,8 +30,11 @@ static const std::pair<const char*, const char*> kLines[] = {
     {"picture a-1_b.png  # next to it", ""},
     {"box -1 -1 0 1 1 2.5", ""},
     {"box 0 0 0 0.01 0.01 0.01", ""},
+    {"solid", ""},
     {"corner -64 64 0.0001 -0.577 0.577 0.577 -3.99 3.99", ""},
-    {"vertex 1 2 3", "'vertex' is not known: a line begins with piece, corner, face, box, color or picture"},
+    {"vertex 1 2 3", "'vertex' is not known: a line begins with piece, corner, face, box, solid, color or picture"},
+    {"piece hidden", "a piece is only 'piece', or 'piece solid' when it is not seen and stops who touches it"},
+    {"solid 1", "there is something left over: '1'"},
     {"corner 1 2", "'z' needs a number from -64 to 64"},
     {"corner 1 2 65 0 0 1 0 0", "'z' needs a number from -64 to 64, and it has '65'"},
     {"corner 1 2 1e1 0 0 1 0 0", "'z' needs a number from -64 to 64, and it has '1e1'"},
@@ -60,6 +65,11 @@ static const std::pair<const char*, const char*> kBodies[] = {
     {"piece\npiece\n", "line 3: piece 1 has no faces"},
     {"color 1 2 3\ncolor 1 2 3\n", "line 3: a model has one color or one picture"},
     {"color 1 2 3\npicture a.png\n", "line 3: a model has one color or one picture"},
+    {"piece solid\ncorner 0 0 0\ncorner 1 0 0\ncorner 0 1 0\nface 1 2 3\n", "nothing of it is seen: it needs a piece that is not only solid"},
+    {"piece solid\ncorner 0 0 0 0 0 1 0 0\n", "line 3: there is something left over: '0'"},
+    {"piece solid\n", "piece 1 has no faces"},
+    {"piece solid\npiece\n", "line 3: piece 1 has no faces"},
+    {"piece solid\ncorner 0 0 0\nface 1 1 1\n", "line 4: a face comes after the corners of its piece, and there are not three yet"},
     {"piece\ncorner 0 0 0 0 0 1 0 0\ncorner 0.001 0 0 0 0 1 0 0\ncorner 0 0.001 0 0 0 1 0 0\nface 1 2 3\n", "it is smaller than a centimetre"},
 };
 
@@ -89,6 +99,9 @@ static void Reading() {
     Check(!Read(std::string(kMostBytes + 1, 'a'), s, wrong) && Told(wrong[0]) == "it is over 4 MB", "reading: one that is too big is not even looked at");
     Check(First("piece\n" + Times("corner 1 2 3 0 0 1 0 0\n", 127)) == "line 129: a piece has up to 126 corners" && First(kFlat + Times("face 1 2 3\n", 76)) == "line 82: a piece has up to 76 faces"
           && First(Times(kFlat, 513)) == "line 2562: a model has up to 512 pieces" && First(kFlat + Times("box 0 0 0 1 1 1\n", 65)) == "line 71: a model has up to 64 boxes", "reading: each thing has its limit");
+    const std::string hidden = "piece solid\ncorner 0 0 0\ncorner 1 0 0\ncorner 0 1 0\n" + Times("face 1 2 3\n", 64);
+    Check(First(kFlat + Times(hidden, 64)).empty() && First(kFlat + Times(hidden, 64) + "piece solid\ncorner 0 0 0\ncorner 1 0 0\ncorner 0 1 0\nface 1 2 3\n") == "line 4363: the solid pieces of a model have up to 4096 faces between all of them"
+          && First(kFlat + Times(hidden, 64) + "solid\n") == "'solid' makes each one of its faces stop who touches it, and there are up to 4096: it has 4097" && First(kFlat + Times(hidden, 63) + "solid\n").empty(), "reading: and the faces that stop somebody, theirs");
     Check(!Read("scarlett-model 1\n" + Times("nothing\n", 1000), s, wrong) && wrong.size() == scarlett::places::kMostWrong, "reading: after twenty that are wrong it stops");
 
     std::string windows = "\xEF\xBB\xBF\r\nscarlett-model 1\r\n" + kFlat + "color 1 2 3\nbox -1 -2 -3 1 2 3\n";
@@ -204,6 +217,111 @@ static Shape Ball(int around, int up) {
     s.low = {1.75f, -1.25f, -1.25f};
     s.high = {4.25f, 1.25f, 1.25f};
     return s;
+}
+
+// ---------------------------------------------------------------- what stops somebody, face by face
+
+struct Told3 { uint16_t corner[3], next[3]; uint8_t turn[3], kind; Vec at[3]; };
+/// A face as the game reads it in the block.
+static Told3 FaceOf(const solid::Mesh& m, size_t i) {
+    Told3 t;
+    const uint8_t* const from = &m.block[m.atFaces + 16 * i];
+    std::memcpy(t.turn, from, 3);
+    t.kind = from[3];
+    std::memcpy(t.corner, from + 4, 6);
+    std::memcpy(t.next, from + 10, 6);
+    for (int k = 0; k < 3; ++k) {
+        int16_t q[3];
+        std::memcpy(q, &m.block[size_t(t.corner[k]) * 6], 6);
+        t.at[k] = {q[0] * m.step.x + m.middle.x, q[1] * m.step.y + m.middle.y, q[2] * m.step.z + m.middle.z};
+    }
+    return t;
+}
+static solid::Mesh Of(const std::string& body) {
+    Shape s;
+    std::vector<Wrong> wrong;
+    if (!Read("scarlett-model 1\n" + body, s, wrong)) std::printf("     | %s\n", wrong.empty() ? "nothing" : wrong[0].why.c_str());
+    return solid::Build(s);
+}
+/// Everybody knows who is at the other side, and both say the same.
+static bool Agree(const solid::Mesh& m) {
+    for (size_t i = 0; i < m.faces; ++i) for (int k = 0; k < 3; ++k) {
+        const Told3 t = FaceOf(m, i);
+        if (t.kind != 0 || t.corner[k] >= m.corners) return false;
+        if (t.next[k] == solid::kNobody) { if (t.turn[k] != solid::kOpen) return false; continue; }
+        if (t.next[k] >= m.faces) return false;
+        const Told3 o = FaceOf(m, t.next[k]);
+        bool back = false;
+        for (int j = 0; j < 3; ++j) back = back || (o.next[j] == i && o.corner[j] == t.corner[(k + 1) % 3] && o.corner[(j + 1) % 3] == t.corner[k] && o.turn[j] == t.turn[k]);
+        if (!back) return false;
+    }
+    return true;
+}
+static std::string Cube(float size) {
+    std::string s = "piece solid\n";
+    for (int i = 0; i < 8; ++i) s += "corner " + std::to_string(i & 1 ? size : -size) + " " + std::to_string(i & 2 ? size : -size) + " " + std::to_string(i & 4 ? size : -size) + "\n";
+    const int sides[6][4] = {{1, 3, 4, 2}, {5, 6, 8, 7}, {1, 2, 6, 5}, {3, 7, 8, 4}, {1, 5, 7, 3}, {2, 4, 8, 6}};
+    for (const auto& q : sides) for (const int k : {1, 2}) s += "face " + std::to_string(q[0]) + " " + std::to_string(q[k]) + " " + std::to_string(q[k + 1]) + "\n";
+    return s;
+}
+
+static void Solid() {
+    const solid::Mesh cube = Of(kFlat + Cube(2));
+    int flat = 0, square = 0, out = 0;
+    for (size_t i = 0; i < cube.faces; ++i) {
+        const Told3 t = FaceOf(cube, i);
+        for (int k = 0; k < 3; ++k) { flat += t.turn[k] == 0; square += t.turn[k] == 127; }
+        out += solid::detail::Dot(solid::detail::Cross(solid::detail::Less(t.at[1], t.at[0]), solid::detail::Less(t.at[2], t.at[0])), t.at[0]) > 0;
+    }
+    Check(cube.faces == 12 && cube.corners == 8 && cube.closed && Agree(cube) && flat == 12 && square == 24 && out == 12, "solid: a cube turns half a half turn in each of its edges, and nothing in the line that cuts each side in two");
+    Check(std::fabs(cube.high.x - 2.04f) < 1e-5f && std::fabs(cube.low.z + 2.04f) < 1e-5f && std::fabs(cube.radius - 2.04f * 1.7320508f) < 1e-4f && std::fabs(FaceOf(cube, 0).at[0].x + 2) < 1e-4f, "solid: it is where it was, with the skin that the game gives to everything");
+
+    // A floor that is drawn in two pieces: who goes over the joint does not feel it.
+    const std::string floor = "piece\ncorner 0 0 0 0 0 1 0 0\ncorner 4 0 0 0 0 1 1 0\ncorner 4 4 0 0 0 1 1 1\ncorner 0 4 0 0 0 1 0 1\nface 1 2 3\nface 1 3 4\n"
+        "piece\ncorner 4 0 0 0 0 1 0 0\ncorner 8 0 0 0 0 1 1 0\ncorner 8 4 0 0 0 1 1 1\ncorner 4 4 0 0 0 1 0 1\nface 1 2 3\nface 1 3 4\n";
+    const solid::Mesh ground = Of(floor + "solid\n");
+    int open = 0, smooth = 0;
+    for (size_t i = 0; i < ground.faces; ++i) for (const uint8_t t : FaceOf(ground, i).turn) { open += t == solid::kOpen; smooth += t == 0; }
+    Check(ground.faces == 4 && ground.corners == 6 && !ground.closed && Agree(ground) && open == 6 && smooth == 6, "solid: a floor in two pieces is one floor, and only its border is a border");
+    Check(Of(floor).faces == 0, "solid: and what does not say that it is solid stops nobody");
+
+    // A ramp that goes up and another that goes down: only in the one that stands out does the surface turn.
+    const auto fold = [](const char* height) { return Of(kFlat + "piece solid\ncorner 0 0 0\ncorner 0 4 0\ncorner -4 0 0\ncorner 4 0 " + height + "\nface 1 2 3\nface 1 4 2\n"); };
+    const solid::Mesh in = fold("4"), over = fold("-4"), barely = fold("-0.02");
+    const auto joint = [](const solid::Mesh& m) { const Told3 t = FaceOf(m, 0); return t.next[0] == 1 ? int(t.turn[0]) : -1; };
+    Check(Agree(in) && Agree(over) && joint(in) == 0 && joint(over) == 63 && joint(barely) == 1, "solid: a corner that goes in has no turn, one of an eighth has 63 steps, and a tiny one is never nothing: " + std::to_string(joint(in)) + " " + std::to_string(joint(over)) + " " + std::to_string(joint(barely)));
+
+    const solid::Mesh thin = Of(kFlat + "piece solid\ncorner 0 0 0\ncorner 9 0 0\ncorner 4 0 0\ncorner 4 4 0\nface 1 2 3\nface 1 2 4\n");
+    Check(thin.faces == 1 && thin.corners == 3 && Of(kFlat + "piece solid\ncorner 0 0 0\ncorner 9 0 0\ncorner 4 0 0\nface 1 2 3\n").faces == 0, "solid: a face without a surface is not there");
+    // Three walls in one edge, and the same face twice: nobody has two at the other side.
+    Check(Agree(Of(kFlat + "piece solid\ncorner 0 0 0\ncorner 0 0 4\ncorner 4 0 0\ncorner -4 1 0\ncorner 0 4 0\nface 1 2 3\nface 2 1 4\nface 2 1 5\nface 1 2 3\n")), "solid: with more than two faces in one edge, each one has one neighbour at most");
+
+    std::vector<uint8_t> body(solid::kBody + 16, 0xCD);
+    std::memset(body.data(), 0, solid::kBody);
+    body[0x9D] = body[0xAD] = 0xCD;
+    solid::Fill(body.data(), cube, 0x1000, 77);
+    const auto get = [&](size_t at, auto v) { std::memcpy(&v, &body[at], sizeof(v)); return v; };
+    Check(get(0xD4, 0u) == 12 && get(0xD0, 0u) == 8 && get(0x84, uint16_t(0)) == 8 && get(0x9C, 1.f) == 0 && get(0xAC, 1.f) == 0 && get(0xB0, uint64_t(0)) == 0x1000 && get(0x88, uint64_t(0)) == 0x1000 + cube.atFaces && get(0xF0, uint64_t(0)) % 16 == 0 && get(0x118, uint64_t(0)) + 12 <= 0x1000 + cube.block.size() && get(0x3C, 0u) == 77
+          && get(0x2C, 0.f) == solid::kSkin && get(0x90, 0.f) == cube.step.x && body[0xD8] == 1 && body[0xD9] == 1 && body[0x110] == 1 && body[0x120] == 1 && body[solid::kBody] == 0xCD, "solid: each thing in its place");
+
+    // The biggest one, and whatever comes.
+    Shape big;
+    std::mt19937 chance(11);
+    for (int i = 0; i < 65; ++i) for (int j = 0; j < 33; ++j) big.solidCorners.push_back({float(i), float(j), float(chance() % 1000) / 500});
+    for (uint32_t i = 0; i < 64; ++i) for (uint32_t j = 0; j < 32; ++j) { const uint32_t a = i * 33 + j; big.solidFaces.push_back({a, a + 33, a + 34}); big.solidFaces.push_back({a, a + 34, a + 1}); }
+    const auto before = std::chrono::steady_clock::now();
+    const solid::Mesh most = solid::Build(big);
+    const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - before).count();
+    Check(most.faces == kMostSolid && most.corners == 65 * 33 && Agree(most) && !most.closed, "solid: the biggest one, in " + std::to_string(ms) + " ms");
+    bool all = true;
+    for (int round = 0; round < 300; ++round) {
+        Shape s;
+        for (int i = 0; i < 20; ++i) s.solidCorners.push_back({float(chance() % 5), float(chance() % 5), float(chance() % 3)});
+        for (int i = 0; i < 40; ++i) s.solidFaces.push_back({uint32_t(chance() % 20), uint32_t(chance() % 20), uint32_t(chance() % 20)});
+        const solid::Mesh m = solid::Build(s);
+        all = all && Agree(m) && m.faces <= 40 && m.corners <= 20;
+    }
+    Check(all, "solid: and faces by chance do no harm");
 }
 
 static void Writing() {
@@ -447,6 +565,7 @@ static void Shelves() {
 
 int main() {
     Reading();
+    Solid();
     Writing();
     Shelves();
     std::printf("\n%s\n", g_failed == 0 ? "ALL OK" : "SOME FAILED");

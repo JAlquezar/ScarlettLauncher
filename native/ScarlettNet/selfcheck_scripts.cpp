@@ -2710,11 +2710,11 @@ static void Lab() {
     const std::string star = FileText(std::wstring(folder) + L"\\scarlett-lab\\drawings\\star.png");
     const std::string starFile = "file " + c.offer.Put(B(star)) + " " + std::to_string(star.size()) + " drawings/star.png\nfile " + c.offer.Put(B("<p>")) + " 3 html/board.html\n" + [&] {
         std::string models;
-        for (const char* n : {"models/lab_arrow.model", "models/lab_cube.model", "models/lab_cube.png"}) {
+        for (const char* n : {"models/lab_arrow.model", "models/lab_cube.model", "models/lab_ramp.model", "models/lab_cube.png"}) {
             const std::string data = FileText(std::wstring(folder) + L"\\scarlett-lab\\" + std::wstring(n, n + std::strlen(n)));
             models += "file " + c.offer.Put(B(data)) + " " + std::to_string(data.size()) + " " + n + "\n";
         }
-        return models + "meta scarlett_model models/lab_arrow.model\nmeta scarlett_model models/lab_cube.model\n";
+        return models + "meta scarlett_model models/lab_arrow.model\nmeta scarlett_model models/lab_cube.model\nmeta scarlett_model models/lab_ramp.model\n";
     }();
     c.Start("scarlett-lab", c.offer.Resource("scarlett-lab", code, bellFile + starFile));
     Check(c.Until([&] { return c.sent.size() > before && c.Reported("scarlett-lab") >= 0; }) && c.Reported("scarlett-lab") == 0, "lab: it starts " + c.Why("scarlett-lab"));
@@ -2780,8 +2780,8 @@ static void Lab() {
     Check(c.Until([&] { return c.link.unmade.size() >= 5; }), "lab: and it goes when the test ends");
     const size_t made = c.link.orders.size();
     show("model");
-    Check(c.Until([&] { return c.Said("the models of the lab: the arrow in ") && c.Said(" ms, 1 of 1 of the map"); }, 20000) && c.link.orders.size() == made + 2 && c.link.orders[made].model == abi::ModelFromText("lab_arrow")
-          && c.link.ownModels.IsReady(abi::ModelFromText("lab_cube")) && !c.Said("cannot be used"), "lab: two models of its own, one of the script and one of a map");
+    Check(c.Until([&] { return c.Said("the models of the lab: the arrow in ") && c.Said(" ms, 2 of 2 of the map"); }, 20000) && c.link.orders.size() == made + 3 && c.link.orders[made].model == abi::ModelFromText("lab_arrow")
+          && c.link.ownModels.IsReady(abi::ModelFromText("lab_cube")) && c.link.ownModels.IsReady(abi::ModelFromText("lab_ramp")) && !c.Said("cannot be used") && c.Said("28 faces that stop who touches them"), "lab: three models of its own, one of the script and two of a map, and one of them is a ramp");
     close();
     c.link.ahead = {0x3505FBFE0F42198Full, 12, {3, 4, 1}, {0.5f, 0.5f, 4}, 3.2f};
     show("piece");

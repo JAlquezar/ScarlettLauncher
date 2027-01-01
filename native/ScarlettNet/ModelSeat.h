@@ -27,6 +27,8 @@ constexpr uintptr_t kIsIn = 0x04DA2360, kLetGo = 0x04F665F0;
 // What hangs from a shape.
 constexpr uintptr_t kPlace = 0x0054BB90, kBuffer = 0x0006DC20;
 constexpr uintptr_t kMakeBody = 0x000B7520, kBodyTable = 0x06622850, kSetBound = 0x0542C750, kGroup = 0x0017D740, kGroupTable = 0x0667B360, kBox = 0x0031BD30, kBoxTable = 0x0667B090;
+constexpr uintptr_t kMakeBound = 0x0017D8B0, kMeshTable = 0x0667B160, kMakeTree = 0x047C5A30;
+constexpr uint8_t kMeshKind = 5;
 constexpr uintptr_t kSetPicture = 0x00293E90, kEndPicture = 0x04FB0380;
 
 constexpr uint32_t kNone = 0x3FFFFF, kPictureName = 0xC8E8C282;  // the one that a surface shows
@@ -57,7 +59,7 @@ inline void WriteSizes(uintptr_t info, const Shape& s) {
     At<float>(info + 0x2C) = radius;
     At<float>(info + 0x3C) = (std::min)((std::max)(At<float>(info + 0x3C), 80 + 10 * radius), 500.f);
     uint8_t& kind = At<uint8_t>(info + 0x84);
-    kind = uint8_t((kind & ~0x28) | (s.boxes.empty() ? 0 : 0x20));
+    kind = uint8_t((kind & ~0x28) | (s.Stops() ? 0x20 : 0));
 }
 
 // ---------------------------------------------------------------- its name
@@ -163,11 +165,25 @@ inline void __fastcall Look(void* at) {
 
 // ---------------------------------------------------------------- its collision and its picture
 
-/// Made by the game: one group with the boxes in it. It is kept until the game closes.
-struct ForBounds { uintptr_t base; const Shape* shape; uintptr_t at; };
+/// The faces that stop somebody, in one that the game makes: it looks for them through a tree of its own, that it makes too. Nothing when it did not.
+inline uintptr_t MakeMesh(uintptr_t b, const solid::Mesh& m) {
+    void* const block = _aligned_malloc(m.block.size(), 16);
+    if (block == nullptr) return 0;
+    std::memcpy(block, m.block.data(), m.block.size());
+    const uintptr_t one = reinterpret_cast<uintptr_t(__fastcall*)(uint32_t)>(b + kMakeBound)(kMeshKind);
+    if (one == 0 || At<uintptr_t>(one) != b + kMeshTable || At<uint8_t>(one + 0x10) != kMeshKind || At<uintptr_t>(one + 0x130) != 0) { _aligned_free(block); return 0; }
+    solid::Fill(reinterpret_cast<uint8_t*>(one), m, reinterpret_cast<uintptr_t>(block), kHeld);
+    reinterpret_cast<void(__fastcall*)(uintptr_t)>(b + kMakeTree)(one);
+    const uintptr_t tree = At<uintptr_t>(one + 0x130);
+    return tree != 0 && At<uintptr_t>(tree + 0x50) != 0 && At<uint32_t>(tree + 0x5C) != 0 ? one : 0;
+}
+
+/// Made by the game: one group with the boxes in it, and after them the faces. It is kept until the game closes.
+struct ForBounds { uintptr_t base; const Shape* shape; const solid::Mesh* mesh; uintptr_t at; bool noFaces; };
 inline void __fastcall MakeBounds(void* to) {
     ForBounds& q = *static_cast<ForBounds*>(to);
-    const size_t n = q.shape->boxes.size(), list = 0xB0, now = list + ((8 * n + 15) & ~size_t(15)), before = now + 0x40 * n, boxes = before + 0x40 * n, size = boxes + 0x70 * n;
+    const size_t boxed = q.shape->boxes.size(), n = boxed + (q.mesh->faces != 0 ? 1 : 0);
+    const size_t list = 0xB0, now = list + ((8 * n + 15) & ~size_t(15)), before = now + 0x40 * n, boxes = before + 0x40 * n, size = boxes + 0x70 * boxed;
     q.at = 0;
     const auto at = reinterpret_cast<uintptr_t>(_aligned_malloc(size, 16));
     if (at == 0) return;
@@ -175,7 +191,8 @@ inline void __fastcall MakeBounds(void* to) {
     reinterpret_cast<uintptr_t(__fastcall*)(uintptr_t)>(q.base + kGroup)(at);
     if (At<uintptr_t>(at) != q.base + kGroupTable || At<uint8_t>(at + 0x10) != 6) return;
     Vec low = q.shape->low, high = q.shape->high;  // all that is drawn, too: what is out of this is not seen
-    for (size_t i = 0; i < n; ++i) {
+    for (const size_t matrix : {now, before}) for (size_t i = 0; i < n; ++i) for (size_t a = 0; a < 4; ++a) At<float>(at + matrix + 0x40 * i + a * 0x14) = 1;
+    for (size_t i = 0; i < boxed; ++i) {
         const Box& box = q.shape->boxes[i];
         const uintptr_t one = at + boxes + 0x70 * i;
         alignas(16) float from[4]{}, to_[4]{};
@@ -185,16 +202,21 @@ inline void __fastcall MakeBounds(void* to) {
             to_[a] = half;
             detail::Of(low, a) = (std::min)(detail::Of(low, a), detail::Of(box.low, a));
             detail::Of(high, a) = (std::max)(detail::Of(high, a), detail::Of(box.high, a));
-            for (const size_t matrix : {now, before}) {
-                At<float>(at + matrix + 0x40 * i + size_t(a) * 0x14) = 1;
-                At<float>(at + matrix + 0x40 * i + 0x30 + size_t(a) * 4) = middle;
-                At<float>(at + matrix + 0x40 * i + 0x3C) = 1;
-            }
+            for (const size_t matrix : {now, before}) At<float>(at + matrix + 0x40 * i + 0x30 + size_t(a) * 4) = middle;
         }
         reinterpret_cast<uintptr_t(__fastcall*)(uintptr_t, const float*, const float*)>(q.base + kBox)(one, from, to_);
         if (At<uintptr_t>(one) != q.base + kBoxTable || At<uint8_t>(one + 0x10) != 3) return;
         At<uint32_t>(one + 0x3C) = kHeld;
         At<uintptr_t>(at + list + 8 * i) = one;
+    }
+    if (q.mesh->faces != 0) {
+        const uintptr_t one = MakeMesh(q.base, *q.mesh);
+        if (one == 0) { q.noFaces = true; return; }
+        At<uintptr_t>(at + list + 8 * boxed) = one;
+        for (int a = 0; a < 3; ++a) {
+            detail::Of(low, a) = (std::min)(detail::Of(low, a), detail::Of(q.mesh->low, a));
+            detail::Of(high, a) = (std::max)(detail::Of(high, a), detail::Of(q.mesh->high, a));
+        }
     }
     for (int a = 0; a < 3; ++a) {
         const float middle = (detail::Of(low, a) + detail::Of(high, a)) / 2;
