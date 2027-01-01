@@ -5,6 +5,7 @@
 #include "CarPapers.h"
 #include "EntitySync.h"
 #include "GameScreen.h"
+#include "GameShops.h"
 #include "GameWallet.h"
 #include "LiveWire.h"
 #include "NametagOverlay.h"
@@ -16,6 +17,7 @@
 #include "ScreenCard.h"
 #include "ScriptSpawner.h"
 #include "ScriptWorld.h"
+#include "StoryScripts.h"
 
 #include <atomic>
 #include <functional>
@@ -271,6 +273,25 @@ public:
     void MostStars(int most) override { police::ThePolice().SetMost(most); }
     void WantStars(int stars) override { police::ThePolice().Ask(stars); }
     int TakeArrest() override { return police::ThePolice().TakeArrest(); }
+    void Shops(bool closed, const std::map<uint32_t, uint32_t>& dollars) override {
+        const bool mine = entities_.HasPart(live::kPartShops);
+        shopsClosed_ = mine && closed;
+        story::TheGate().CloseShops(shopsClosed_);
+        shops::ThePrices().Want(mine ? dollars : std::map<uint32_t, uint32_t>{});
+    }
+    void WorldSystems(const std::map<uint32_t, bool>& systems) override {
+        std::map<uint32_t, bool> all = entities_.HasPart(live::kPartShops) ? systems : std::map<uint32_t, bool>{};
+        if (shopsClosed_) all.emplace(story::kShopSystem, false);
+        story::TheSystems().Want(std::move(all));
+    }
+    bool TakeEaten(script::ShopEaten& out) override {
+        shops::Eaten e;
+        if (!shops::TheTable().Take(e) || !entities_.HasPart(live::kPartShops)) return false;
+        out = {shops::KindName(e.kind), e.item};
+        return true;
+    }
+    int64_t ShopPrice(uint32_t item) override { return shops::Prices::Of(shops::Prices::Table(base_), item); }
+    std::vector<uint32_t> ShopItems(uint32_t dollars) override { return shops::Prices::Costing(shops::Prices::Table(base_), dollars, 100); }
     void Leave() override { leave_.store(true, std::memory_order_release); }
 
     /// What the scripts ask the voice for.
@@ -309,6 +330,7 @@ private:
     abi::NativeHandle ped_{};
     Sound sound_;
     std::atomic<bool> leave_{false};
+    bool shopsClosed_ = false;
     std::atomic<const char*> inside_{nullptr};
     std::atomic<uint64_t> since_{0};
     const char* stuck_ = nullptr;

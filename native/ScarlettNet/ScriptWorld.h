@@ -27,6 +27,8 @@ namespace scarlett::script {
 struct Seen { abi::NativeHandle entity{}; int type = 0; float x = 0, y = 0, z = 0; };
 /// How a player sounds here. A volume below zero is the one of the distance.
 struct VoiceTone { float volume = -1; bool radio = false; bool operator==(const VoiceTone& o) const { return volume == o.volume && radio == o.radio; } };
+/// What the player ate or drank: "food", "drink" or "alcohol", and its number.
+struct ShopEaten { std::string kind; uint32_t item = 0; };
 /// The microphone of this player.
 struct VoiceNow { bool on = false, open = false, talking = false, muted = false; double level = 0; std::string key; };
 
@@ -114,6 +116,15 @@ struct GameLink {
     virtual void WantStars(int) {}
     /// The stars that they had when the police arrested them, once. Zero if it did not.
     virtual int TakeArrest() { return 0; }
+    /// ScriptWorldShops.h. Whether the shops of the game are closed, and what things cost in them if it is not what the game says.
+    virtual void Shops(bool /*closed*/, const std::map<uint32_t, uint32_t>& /*dollars*/) {}
+    /// The systems of the game that have to be on or off. The rest, as the game wants.
+    virtual void WorldSystems(const std::map<uint32_t, bool>&) {}
+    /// One thing each time.
+    virtual bool TakeEaten(ShopEaten&) { return false; }
+    /// In dollars. Below zero, it is not sold for money.
+    virtual int64_t ShopPrice(uint32_t /*item*/) { return -1; }
+    virtual std::vector<uint32_t> ShopItems(uint32_t /*dollars*/) { return {}; }
     /// Down to where the notices of the resources come on the right side, in parts of the height.
     virtual void NoticesTo(float) {}
     virtual void VoiceTones(const std::map<std::string, VoiceTone>&) {}
@@ -282,7 +293,9 @@ public:
         game_.VoiceGate(true);
         ShowDrawing();
         game_.MostStars(6);
-        policeAt_ = 0;
+        policeAt_ = shopsAt_ = 0;
+        game_.Shops(false, {});
+        game_.WorldSystems({});
         focus_.Clear();
         ApplyFocus();
         generation_ = 0;
@@ -1075,6 +1088,8 @@ private:
     void StepCars();
     void DefinePolice();
     void StepPolice();
+    void DefineShops();
+    void StepShops();
     bool ShutForMe(const Bytes& state) const;
     Bytes Ask(Resource& r, const char* name, const Bytes& args);
     bool OnView(Resource& r, const mp::Vec& at, float& x, float& y);
@@ -1161,6 +1176,7 @@ private:
     uint64_t weatherAt_ = 0;
     uint64_t carsAt_ = 0;                // ScriptWorldCars.h
     uint64_t policeAt_ = 0;              // ScriptWorldPolice.h
+    uint64_t shopsAt_ = 0;               // ScriptWorldShops.h
     std::set<uint32_t> shut_;            // the vehicles that do not open for this player
     Landing landing_;
     Stood stood_;                 // where it was before the resources moved it
@@ -1245,5 +1261,6 @@ private:
 #include "ScriptWorldWeather.h"
 #include "ScriptWorldCars.h"
 #include "ScriptWorldPolice.h"
+#include "ScriptWorldShops.h"
 #include "ScriptWorldBones.h"
 #include "ScriptWorldLanding.h"

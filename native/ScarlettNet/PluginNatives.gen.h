@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Written by tools/natives/natives.py. Do not edit: change plugin.txt and run it again.
-// Table fcd26754bada68a552eb47ef19e745227fd70dd05c2e9b4c2dadaf7566d1d019
+// Table d0cc47020197f7dc896b19b92d379587e03a1eee739f6322cb9bb2daa1766915
 #pragma once
 
 namespace scarlett::game {
@@ -149,6 +149,12 @@ enum class Fn : uint16_t {
     IsInteriorReady,
     IsPlayerBeingArrested,
     ResetPlayerArrestState,
+    ScriptThreadIteratorReset,
+    ScriptThreadIteratorGetNextThreadId,
+    GetHashOfThread,
+    RequestThreadExit,
+    SetWorldSystemEnabled,
+    IsWorldSystemEnabled,
     SetPedMaxMoveBlendRatio,
     ForcePedUpdate,
     HidePedWeapons,
@@ -160,7 +166,7 @@ enum class Fn : uint16_t {
     TaskGoWhileAimingAt,
 };
 
-/// 152 functions. Build 1.0.2.1.
+/// 158 functions. Build 1.0.2.1.
 inline constexpr Row kRows[] = {
     {"IsPedHuman", 0x566D8862467FF9E2ull, 0x04BD0A10u, 80},  // e -> b
     {"IsPedJumping", 0xFF5F4068312543A6ull, 0x04BD0EA0u, 105},  // e -> b
@@ -305,6 +311,12 @@ inline constexpr Row kRows[] = {
     {"IsInteriorReady", 0x2BA240376BEA9F2Dull, 0x03E8BDF0u, 69},  // i -> b
     {"IsPlayerBeingArrested", 0x9C3A7C8B37E7C516ull, 0x03E8BB00u, 115},  // e b#0 -> b
     {"ResetPlayerArrestState", 0x3CE0E8AFED6E86CEull, 0x03E8F900u, 95},  // e -> 0
+    {"ScriptThreadIteratorReset", 0x232797B2C6C7D147ull, 0x04461FA0u, 49},  //  -> 0
+    {"ScriptThreadIteratorGetNextThreadId", 0x817C8283C31C04E9ull, 0x04461F50u, 63},  //  -> i
+    {"GetHashOfThread", 0xCA4D7C2F8DB34762ull, 0x0445E410u, 68},  // i -> h
+    {"RequestThreadExit", 0xA8529B93821B9BCEull, 0x04461290u, 59},  // i -> 0
+    {"SetWorldSystemEnabled", 0x6DA2FD9E44C7B556ull, 0x03CD75A0u, 66},  // h b -> 0
+    {"IsWorldSystemEnabled", 0x47B44F3D493AC37Eull, 0x03CD20F0u, 69},  // h -> b
     {"SetPedMaxMoveBlendRatio", 0xBD882D146BFE0D2Dull, 0x04BD9930u, 116},  // e f -> 0
     {"ForcePedUpdate", 0xEDB7D5E5DDF7BC7Full, 0x04BC9FF0u, 114},  // e b b -> 0
     {"HidePedWeapons", 0x21C39C1303337791ull, 0x04A885A0u, 77},  // e x b -> 0
@@ -459,6 +471,12 @@ inline bool IsValidInterior(uintptr_t base, int32_t p1) { Args a; a.I(p1); retur
 inline bool IsInteriorReady(uintptr_t base, int32_t p1) { Args a; a.I(p1); return Ask(base, Fn::IsInteriorReady, a).B(); }
 inline bool IsPlayerBeingArrested(uintptr_t base, abi::NativeHandle p1) { Args a; a.E(p1); a.B(0); return Ask(base, Fn::IsPlayerBeingArrested, a).B(); }
 inline void ResetPlayerArrestState(uintptr_t base, abi::NativeHandle p1) { Args a; a.E(p1); Ask(base, Fn::ResetPlayerArrestState, a); }
+inline void ScriptThreadIteratorReset(uintptr_t base) { Args a;  Ask(base, Fn::ScriptThreadIteratorReset, a); }
+inline int32_t ScriptThreadIteratorGetNextThreadId(uintptr_t base) { Args a;  return Ask(base, Fn::ScriptThreadIteratorGetNextThreadId, a).I(); }
+inline uint32_t GetHashOfThread(uintptr_t base, int32_t p1) { Args a; a.I(p1); return Ask(base, Fn::GetHashOfThread, a).H(); }
+inline void RequestThreadExit(uintptr_t base, int32_t p1) { Args a; a.I(p1); Ask(base, Fn::RequestThreadExit, a); }
+inline void SetWorldSystemEnabled(uintptr_t base, uint32_t p1, bool p2) { Args a; a.H(p1); a.B(p2); Ask(base, Fn::SetWorldSystemEnabled, a); }
+inline bool IsWorldSystemEnabled(uintptr_t base, uint32_t p1) { Args a; a.H(p1); return Ask(base, Fn::IsWorldSystemEnabled, a).B(); }
 inline void SetPedMaxMoveBlendRatio(uintptr_t base, abi::NativeHandle p1, float p2) { Args a; a.E(p1); a.F(p2); Ask(base, Fn::SetPedMaxMoveBlendRatio, a); }
 inline void ForcePedUpdate(uintptr_t base, abi::NativeHandle p1, bool p2, bool p3) { Args a; a.E(p1); a.B(p2); a.B(p3); Ask(base, Fn::ForcePedUpdate, a); }
 inline void HidePedWeapons(uintptr_t base, abi::NativeHandle p1, bool p2) { Args a; a.E(p1); a.Skip(); a.B(p2); Ask(base, Fn::HidePedWeapons, a); }

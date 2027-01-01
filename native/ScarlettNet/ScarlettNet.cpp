@@ -1771,10 +1771,19 @@ void StepGamePhone() {
     scarlett::phone::PhoneGlass::Step(g_d3d12Overlay.IsInstalled() && scarlett::phone::PhoneApps::Inside());
 }
 
+/// In the turn of each script, also without a session: what the resources changed in the scripts and in the shops of the game is given back then.
+void StepStory(uintptr_t base, void* scrVmContext) {
+    const ULONGLONG now = GetTickCount64();
+    scarlett::story::StoryScripts::Turn(base, scrVmContext, now);
+    scarlett::story::StoryScripts::Frame(base, now);
+    if (!scarlett::shops::ThePrices().Idle()) scarlett::shops::ThePrices().Step(scarlett::shops::Prices::Table(base), now);
+}
+
 void OnGameTick(uintptr_t base, void* scrVmContext) {
     static bool s_leftClean = false;
     if (!g_running.load()) return;
     scarlett::crash::Now().gameThread.store(GetCurrentThreadId(), std::memory_order_relaxed);
+    StepStory(base, scrVmContext);
     if (!g_sessionActive.load()) {
         // The player left: the scripts stop now, and undo what they did, not when the next session begins.
         if (g_scripts.Active() && g_scriptGame.NewFrame(base, GetTickCount64())) g_scripts.Step(GetTickCount64());
@@ -4827,7 +4836,16 @@ DWORD WINAPI WorkerThread(LPVOID) {
                 g_live.OpenBodies(modDir, scarlett::net::Snet2ClientSession::kClientTag);
                 LogLine(modDir, "[guards] " + scarlett::guards::Guards::Open(modDir, scarlett::net::Snet2ClientSession::kClientTag, g_gameBase.load(), GetTickCount64()));
                 LogLine(modDir, "[lights] " + scarlett::lights::StreetLights::Open(modDir, scarlett::net::Snet2ClientSession::kClientTag, g_gameBase.load(), GetTickCount64()));
+                LogLine(modDir, "[story] " + scarlett::story::StoryScripts::Open(modDir, scarlett::net::Snet2ClientSession::kClientTag, g_gameBase.load(), GetTickCount64()));
+                LogLine(modDir, "[shops] " + scarlett::shops::Meals::Open(modDir, scarlett::net::Snet2ClientSession::kClientTag, g_gameBase.load(), GetTickCount64()));
                 LogLine(modDir, why.empty() ? "[phone] ready for the icons of the resources" : "[phone] WARNING the phone of the game stays as it is: " + why);
+            }
+            static uint32_t s_refused = 0;
+            if (const uint32_t refused = scarlett::story::TheGate().Refused(); refused != s_refused) {
+                s_refused = refused;
+                char line[120];
+                std::snprintf(line, sizeof(line), "[story] the game wanted to begin the script %08X and it was not let (%u so far, %u asked to end)", scarlett::story::TheGate().LastRefused(), refused, scarlett::story::StoryScripts::Ended());
+                LogLine(modDir, line);
             }
             if (scarlett::input::ConsumeBlockedPauseNotify()) {
                 g_nametagOverlay.ShowToast(

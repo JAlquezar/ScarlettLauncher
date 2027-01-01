@@ -7,10 +7,13 @@
 #include <windows.h>
 
 #include "GameGuards.h"
+#include "GameShops.h"
 #include "Police.h"
+#include "StoryScripts.h"
 #include "StreetLights.h"
 
 #include <cstdio>
+#include <set>
 #include <string>
 #include <thread>
 #include <vector>
@@ -148,9 +151,134 @@ static void Stars() {
     Check(p.Step(0, true, 6, 60000).release && p.TakeArrest() == 0, "police: without stars there is no arrest to tell");
 }
 
+/// The game begins a script: as its function does, with the name in the first value and the number of the script in the answer.
+static void Starts() {
+    Image m;
+    m.Write(story::kStart, {0x56, 0x48, 0x83, 0xEC, 0x30, 0x83, 0x79, 0x10, 0x00, 0x48, 0x8B, 0x41, 0x08, 0x48, 0xC7, 0x00, 41, 0, 0, 0, 0x48, 0x83, 0xC4, 0x30, 0x5E, 0xC3});
+    m.Seal();
+    const auto begin = [&](uint32_t script, int32_t count = 3) {
+        uint64_t values[3]{script, 0, 0}, answer = 7;
+        uintptr_t call[3]{reinterpret_cast<uintptr_t>(values), reinterpret_cast<uintptr_t>(&answer), static_cast<uint32_t>(count)};
+        reinterpret_cast<void(__fastcall*)(uintptr_t*)>(m.base + story::kStart)(call);
+        return answer;
+    };
+    Check(story::StoryScripts::Open(Folder(), "9.9.9", reinterpret_cast<uintptr_t>(m.base), 1000).find("ask before") != std::string::npos, "story: it is put");
+    Check(begin(story::kShopScript) == 41 && begin(0x1234) == 41, "story: with nothing said every script begins");
+    story::TheGate().CloseShops(true);
+    Check(begin(story::kShopScript) == 0 && begin(story::kCounters[2]) == 0 && begin(0x1234) == 41, "story: with the shops closed they do not begin, and the rest do");
+    Check(story::TheGate().Refused() == 2 && story::TheGate().LastRefused() == story::kCounters[2] && story::TheGate().Goes(story::kShopScript) && !story::TheGate().Goes(0x1234), "story: it is known which one was refused, and the one that runs goes");
+    Check(begin(story::kShopScript, -1) == 41, "story: when the game only asks which function it is, it is not touched");
+    story::TheGate().CloseShops(false);
+    Check(begin(story::kShopScript) == 41 && !story::TheGate().Goes(story::kShopScript), "story: open again");
+    Tried::OnExit();
+}
+
+/// Which script asked for which system. A system is on while somebody asks for it.
+struct FakeSystems final : story::Systems::Game {
+    std::set<std::pair<uint32_t, uint32_t>> asked;
+    uint32_t turn = 0;
+    int switched = 0;
+    bool Asked(uint32_t script, uint32_t system) override { return asked.count({script, system}) != 0; }
+    bool On(uint32_t system) override { for (const auto& a : asked) if (a.second == system) return true; return false; }
+    void Switch(uint32_t system, bool on) override { ++switched; if (on) asked.insert({turn, system}); else asked.erase({turn, system}); }
+};
+static void WorldSystems() {
+    FakeSystems g;
+    g.asked = {{1, 50}, {2, 50}, {1, 60}};
+    story::Systems s;
+    const auto turns = [&](uint64_t now, std::initializer_list<uint32_t> scripts) { for (const uint32_t t : scripts) { g.turn = t; s.Turn(g, t, now); } };
+    turns(1000, {1, 2, 3});
+    Check(s.Idle() && g.switched == 0, "systems: with no rule nothing is touched");
+    s.Want({{50, false}});
+    turns(1000, {1});
+    Check(g.On(50), "systems: another script still asks for it");
+    turns(1016, {1, 2, 3});
+    Check(!g.On(50) && g.On(60) && g.switched == 2, "systems: taken from each one in its turn, and the others stay");
+    g.asked.insert({2, 50});  // the story turns it on again
+    turns(1100, {1, 2, 3});
+    Check(g.On(50), "systems: it is not looked at in every frame");
+    turns(1600, {1, 2, 3});
+    Check(!g.On(50), "systems: but it goes off again");
+    s.Want({{50, false}, {70, true}});
+    turns(1700, {3, 1, 2});
+    Check(g.On(70) && g.asked.count({3, 70}) == 1 && g.asked.count({1, 70}) == 0, "systems: one that nobody asked for is turned on, once");
+    s.Want({});
+    turns(1800, {1, 2});
+    Check(g.asked.count({1, 50}) == 1 && g.asked.count({2, 50}) == 1 && g.On(70) && !s.Idle(), "systems: without the rule each script has what it had");
+    turns(1800, {3});
+    Check(!g.On(70) && s.Idle(), "systems: and what was turned on goes off");
+    s.Want({{60, false}});
+    turns(3000, {1});
+    s.Want({});
+    turns(4000, {2});
+    turns(4000 + story::Systems::kGiveBackMs, {2});
+    Check(s.Idle(), "systems: a script that ended is not waited for for ever");
+}
+
+/// Two things in the first list and one in the second, as the game lays them out.
+static void ShopPrices() {
+    using namespace shops;
+    Coin hat[2]{{kDollars, 45}, {0x99, 3}}, hatMember[1]{{kDollars, 30}}, gun[1]{{kDollars, 900}}, medal[1]{{0x99, 5}};
+    Way hatWays[2]{}, gunWays[1]{}, medalWays[1]{};
+    hatWays[0].coins = hat; hatWays[0].count = 2;
+    hatWays[1].coins = hatMember; hatWays[1].count = 1;
+    gunWays[0].coins = gun; gunWays[0].count = 1;
+    medalWays[0].coins = medal; medalWays[0].count = 1;
+    Thing first[2]{}, second[1]{};
+    first[0].item = 10; first[0].ways = hatWays; first[0].count = 2;
+    first[1].item = 20; first[1].ways = medalWays; first[1].count = 1;
+    second[0].item = 15; second[0].ways = gunWays; second[0].count = 1;
+    alignas(8) uint8_t table[0x60]{};
+    const auto list = [&](size_t at, Thing* t, uint16_t n) { std::memcpy(table + at, &t, 8); std::memcpy(table + at + 8, &n, 2); };
+    list(0x30, first, 2);
+    list(0x48, second, 1);
+    Check(Prices::Of(table, 10) == 30 && Prices::Of(table, 15) == 900 && Prices::Of(table, 20) == -1 && Prices::Of(table, 99) == -1 && Prices::Of(nullptr, 10) == -1, "prices: the lowest one in money of each thing");
+    Check(Prices::Costing(table, 30, 10) == std::vector<uint32_t>{10} && Prices::Costing(table, 31, 10).empty(), "prices: what costs that");
+    Prices p;
+    p.Step(table, 1000);
+    p.Want({{10, 5}, {15, 0}, {20, 7}, {99, 1}});
+    p.Step(table, 1000);
+    Check(hat[0].much == 5 && hatMember[0].much == 5 && gun[0].much == 0 && hat[1].much == 3 && medal[0].much == 5 && p.Changed() == 3, "prices: every way of paying it with money, and no other coin");
+    hat[0].much = 45;  // the game made its table again
+    p.Step(table, 1500);
+    Check(hat[0].much == 45, "prices: looked at once in a while");
+    p.Step(table, 2000);
+    Check(hat[0].much == 5, "prices: and written again");
+    p.Want({{10, 8}});
+    p.Step(table, 2100);
+    Check(hat[0].much == 8 && hatMember[0].much == 8 && gun[0].much == 900, "prices: another one, and the one that nobody wants any more as it was");
+    hatMember[0].much = 77;  // somebody else
+    p.Want({});
+    p.Step(table, 2200);
+    Check(hat[0].much == 45 && hatMember[0].much == 77 && p.Idle(), "prices: at the end the ones of the game, and what another wrote is left alone");
+}
+
+static int g_counted = 0;
+static void Count(void*) { ++g_counted; }
+static void EatenThings() {
+    Image m;
+    m.Write(shops::kEaten, {0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x20, 0x48, 0x89, 0xCB, 0x48, 0xB8, 0, 0, 0, 0, 0, 0, 0, 0, 0xFF, 0xD0, 0x48, 0x83, 0xC4, 0x20, 0x5B, 0x5F, 0x5E, 0xC3});
+    m.Address(shops::kEaten + 12, reinterpret_cast<const void*>(&Count));
+    m.Seal();
+    const auto eat = [&](uint32_t item, uint32_t kind) { reinterpret_cast<void(__fastcall*)(void*, uint32_t, uint32_t)>(m.base + shops::kEaten)(nullptr, item, kind); };
+    Check(shops::Meals::Open(Folder(), "9.9.9", reinterpret_cast<uintptr_t>(m.base), 1000).find("know what the player eats") != std::string::npos, "meals: it is put");
+    shops::Eaten e;
+    Check(!shops::TheTable().Take(e), "meals: nothing yet");
+    eat(77, shops::kFood);
+    eat(78, shops::kDrink);
+    eat(79, 0);
+    Check(g_counted == 3, "meals: the game goes on counting them");
+    Check(shops::TheTable().Take(e) && e.item == 77 && std::string(shops::KindName(e.kind)) == "food" && shops::TheTable().Take(e) && e.item == 78 && e.kind == shops::kDrink && !shops::TheTable().Take(e), "meals: each one once, and what is not food or drink, never");
+    Tried::OnExit();
+}
+
 int main() {
     Lights();
     Stars();
+    Starts();
+    WorldSystems();
+    ShopPrices();
+    EatenThings();
     Image other;
     Fill(other);
     other.base[0x024F57A7 + 4] = 0x48;  // another build: its way out is not that one

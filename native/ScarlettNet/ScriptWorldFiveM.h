@@ -676,6 +676,7 @@ inline void World::DefineFiveMGame() {
     DefineWeather();
     DefineCars();
     DefinePolice();
+    DefineShops();
     DefineShapes();
     DefineLanding();
     DefineIdle();

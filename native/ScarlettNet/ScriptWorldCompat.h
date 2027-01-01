@@ -267,6 +267,7 @@ inline void World::ShowDrawing() {
     StepWeather();
     StepCars();
     StepPolice();
+    StepShops();
     if (drawing_.empty() && !drew_) return;
     drew_ = !drawing_.empty();
     game_.Draw(std::exchange(drawing_, {}));

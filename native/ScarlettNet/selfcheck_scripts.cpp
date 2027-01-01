@@ -252,6 +252,15 @@ struct FakeLink : GameLink {
     void MostStars(int most) override { mostStars = most; }
     void WantStars(int stars) override { wantStars = stars; }
     int TakeArrest() override { return std::exchange(arrest, 0); }
+    bool shopsClosed = false;
+    std::map<uint32_t, uint32_t> shopPrices;
+    std::map<uint32_t, bool> systems;
+    std::vector<ShopEaten> eaten;
+    void Shops(bool closed, const std::map<uint32_t, uint32_t>& dollars) override { shopsClosed = closed; shopPrices = dollars; }
+    void WorldSystems(const std::map<uint32_t, bool>& all) override { systems = all; }
+    bool TakeEaten(ShopEaten& out) override { if (eaten.empty()) return false; out = eaten.front(); eaten.erase(eaten.begin()); return true; }
+    int64_t ShopPrice(uint32_t item) override { return item == 0x1A2B3C4D ? 45 : -1; }
+    std::vector<uint32_t> ShopItems(uint32_t dollars) override { return dollars == 45 ? std::vector<uint32_t>{0x1A2B3C4D, 0xAB} : std::vector<uint32_t>{}; }
     NativeHandle LocalPed() override { return me; }
     NativeHandle PedOf(const std::string& id) override { return id == "far" ? NativeHandle{} : other; }
     uint32_t NetIdOf(NativeHandle h) override { return h == car ? 77u : 0u; }
@@ -2796,6 +2805,40 @@ static void Police() {
     Check(wait() == 6, "police: what a server said does not go to the next one");
 }
 
+/// The shops of the game: closed or open, what things cost, and what the player eats.
+static void Shops() {
+    Client c(L"shops");
+    c.Join();
+    const auto wait = [&] { c.Step(60); };
+    wait();
+    Check(!c.link.shopsClosed && c.link.shopPrices.empty() && c.link.systems.empty(), "shops: nobody said anything, and they are as the game has them");
+    c.Bag("player:3", "scarlett:shopsClosed", mp::Writer().Bool(true).Take());
+    c.Bag("global", "scarlett:shopPrices", mp::Writer().Array(4).Int(0x1A2B3C4D).Int(150).Int(0xFFFFFFFF).Int(0).Take());
+    wait();
+    Check(c.link.shopsClosed && c.link.shopPrices == std::map<uint32_t, uint32_t>{{0x1A2B3C4D, 150}, {0xFFFFFFFF, 0}}, "shops: closed for this player, and what the server says that things cost");
+    c.Bag("global", "scarlett:worldSystems", mp::Writer().Array(4).Int(7).Bool(false).Int(8).Bool(true).Take());
+    c.Bag("player:3", "scarlett:worldSystems", mp::Writer().Array(2).Int(7).Bool(true).Take());
+    wait();
+    Check(c.link.systems == std::map<uint32_t, bool>{{7, true}, {8, true}}, "shops: the systems of the game, and what is said of one player counts more");
+    c.Bag("global", "scarlett:shopPrices", mp::Writer().Text("cheap").Take());
+    c.Bag("player:3", "scarlett:shopsClosed", mp::Writer().Nil().Take());
+    wait();
+    Check(!c.link.shopsClosed && c.link.shopPrices.empty() && c.link.systems.size() == 2, "shops: open again, and prices that make no sense are none");
+
+    Check(c.Run("prices", "print('price', ScarlettGetShopPrice('1a2b3c4d'), ScarlettGetShopPrice('0x1A2B3C4D'), ScarlettGetShopPrice(0x1A2B3C4D), ScarlettGetShopPrice('hat')) local all = ScarlettFindShopItems(45) print('found', #all, all[1], all[2], #ScarlettFindShopItems(46), #ScarlettFindShopItems(-1))") &&
+          c.Said("price\t45\t45\t45\tnil") && c.Said("found\t2\t1a2b3c4d\t000000ab\t0\t0"), "shops: a resource asks what a thing costs, and which ones cost that");
+    Check(c.Run("meals", "AddEventHandler('scarlett:itemConsumed', function(kind, item) print('ate', kind, item) end)"), "shops: a resource that waits for a meal");
+    c.link.eaten = {{"food", 0xAB}, {"drink", 2}};
+    c.Step(2);
+    const Message* told = c.Sent(MessageKind::ClientEvent, "scarlett:itemConsumed");
+    Check(c.Said("ate\tfood\t000000ab") && c.Said("ate\tdrink\t00000002") && told && told->data == mp::Writer().Array(2).Text("drink").Text("00000002").Take(), "shops: the resources and the server are told of each bite");
+    c.Bag("global", "scarlett:shopsClosed", mp::Writer().Bool(true).Take());
+    wait();
+    c.world.OnNewSession("server-2");
+    wait();
+    Check(!c.link.shopsClosed && c.link.systems.empty(), "shops: what a server said does not go to the next one");
+}
+
 static void Weather() {
     // As the game keeps them: "rain" stands for "am_rain", and the one of GTA V is nowhere. What it reads back after rain was seen in the game.
     const weather::Short shorts[] = {{weather::HashOf("sunny"), weather::HashOf("am_sunny")}, {weather::HashOf("rain"), weather::HashOf("am_rain")}};
@@ -3388,7 +3431,7 @@ int main(int count, char** given) {
     const std::set<std::string> only(given + (count > 0 ? 1 : 0), given + count);
     struct Part { const char* name; void (*check)(); bool engine; };
     const Part parts[] = {{"packages", Packages, true}, {"talk", Talk, true}, {"limits", Limits, true}, {"natives", Natives, true}, {"dialects", Dialects, true}, {"hud", Hud, true}, {"base", Base, true}, {"core", Core, true}, {"money", MoneyAndList, true}, {"demo", Demo, true},
-        {"bones", Bones, true}, {"bazaar", Bazaar, true}, {"applications", Applications, true}, {"lab", Lab, true}, {"gamephone", GamePhone, true}, {"chatpage", ChatPage, true}, {"chat", ChatOfTheServer, true}, {"pages", Pages, true}, {"keys", Keys, true}, {"javascript", JavaScript, true}, {"templates", Templates, true}, {"compat", Compat, true}, {"fivem", FiveM, true}, {"weather", Weather, true}, {"cars", Cars, true}, {"police", Police, true}, {"lists", Lists, true},
+        {"bones", Bones, true}, {"bazaar", Bazaar, true}, {"applications", Applications, true}, {"lab", Lab, true}, {"gamephone", GamePhone, true}, {"chatpage", ChatPage, true}, {"chat", ChatOfTheServer, true}, {"pages", Pages, true}, {"keys", Keys, true}, {"javascript", JavaScript, true}, {"templates", Templates, true}, {"compat", Compat, true}, {"fivem", FiveM, true}, {"weather", Weather, true}, {"cars", Cars, true}, {"police", Police, true}, {"shops", Shops, true}, {"lists", Lists, true},
         {"models", ModelNames, false}, {"making", Making, false}, {"painting", Painting, false}, {"discord", DiscordCheck, false}};
     for (const std::string& name : only) Check(std::any_of(std::begin(parts), std::end(parts), [&](const Part& p) { return name == p.name; }), "there is a part called " + name);
     wchar_t exe[MAX_PATH]{}, temp[MAX_PATH]{};

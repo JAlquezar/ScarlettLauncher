@@ -19,7 +19,7 @@ constexpr uint8_t kVersion = 3;
 /// Parts that the server can switch off one by one.
 constexpr uint32_t kPartDents = 1, kPartBlows = 2, kPartObjects = 4, kPartRiding = 8, kPartMarks = 16, kPartRooms = 32, kPartCrashes = 64, kPartGlass = 128, kPartRunning = 256, kPartPosture = 512, kPartFaces = 1024, kPartBoarding = 2048,
                    kPartContact = 4096, kPartCabin = 8192, kPartFuel = 16384, kPartPapers = 32768, kPartCraft = 65536, kPartShare = 131072, kPartGuards = 262144, kPartLights = 524288,
-                   kPartPolice = 1048576;
+                   kPartPolice = 1048576, kPartShops = 2097152;
 
 /// Offer of the server, and the answer of the client. Without the answer nothing else is sent.
 struct Hello { uint8_t version = kVersion; bool on = false; uint32_t generation = 0, off = 0; };
