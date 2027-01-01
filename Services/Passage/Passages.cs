@@ -18,7 +18,7 @@ public static class Passages
     private static readonly Dictionary<string, PassageWay> Ways = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>The window says which hub there is. Without it there are no codes.</summary>
-    public static WayTools Tools { get; set; } = new(new HttpClient { Timeout = TimeSpan.FromSeconds(10) }, _ => Task.FromResult(""), Stun.Usual);
+    public static WayTools Tools { get; set; } = new(new HttpClient(Ipv6.Handler()) { Timeout = TimeSpan.FromSeconds(10) }, _ => Task.FromResult(""), Stun.Usual);
 
     public static HttpMessageHandler Handler() => new Route();
 
@@ -47,11 +47,11 @@ public static class Passages
     {
         int colon = name.LastIndexOf(':'), web = int.Parse(name[(colon + 1)..]);
         IPAddress[] found;
-        try { found = await Dns.GetHostAddressesAsync(name[..colon].Trim('[', ']'), AddressFamily.InterNetwork, ct); }
+        try { found = await Dns.GetHostAddressesAsync(name[..colon].Trim('[', ']'), ct); }
         catch (SocketException) { return null; }
-        if (found.Length == 0) return null;
+        if ((found.FirstOrDefault(a => a.AddressFamily == AddressFamily.InterNetwork) ?? found.FirstOrDefault()) is not { } address) return null;
         // With other ports, they are usually one beside the other, as the usual ones.
-        var at = new IPEndPoint(found[0], web == WebPort ? GamePort : Math.Max(1, web - 1));
+        var at = new IPEndPoint(address, web == WebPort ? GamePort : Math.Max(1, web - 1));
         if (await OpenAsync(name, () => PassageWay.Straight(Tools, at, web), Straight, ct) is not { } way) return null;
         // In the same PC there may be two servers, and the address says which one it is.
         if (await ScarlettServerClient.GetServerInfoAsync(name, ct) is { } info && info.InfoPort == web) return way;
@@ -105,11 +105,11 @@ public static class Passages
     }
 
     /// <summary>Whether the game goes by the launcher now: closing it would take the player out of the server.</summary>
-    public static bool CarriesTheGame { get { lock (Gate) return Ways.Values.Any(w => w is { Kept: true, IsGuided: true }); } }
+    public static bool CarriesTheGame { get { lock (Gate) return Ways.Values.Any(w => w is { Kept: true, CarriesTheGame: true }); } }
 
     /// <summary>Where the game and the launcher find the port of the game of that server.</summary>
     public static (string Host, int Port) GameOf(string address, int relayPort) =>
-        Of(address) is { IsGuided: true } way ? (IPAddress.Loopback.ToString(), way.Door.GamePort)
+        Of(address) is { CarriesTheGame: true } way ? (IPAddress.Loopback.ToString(), way.Door.GamePort)
         : (Uri.TryCreate(ScarlettServerClient.NormalizeBaseUrl(address), UriKind.Absolute, out Uri? url) ? url.IdnHost : "", relayPort);
 
     /// <summary>What the game is told: the web of the server, its port of the game, and whether both are really this launcher.</summary>
@@ -118,7 +118,7 @@ public static class Passages
         string url = ScarlettServerClient.NormalizeBaseUrl(address);
         if (Of(address) is not { } way) return (url, relayAddress, false);
         string local = $"http://localhost:{way.Door.WebPort}";
-        if (way.IsGuided) return (local, $"{IPAddress.Loopback}:{way.Door.GamePort}", true);
+        if (way.CarriesTheGame) return (local, $"{IPAddress.Loopback}:{way.Door.GamePort}", true);
         // The server says the name with which it was called, and by the passage that is the one of this PC.
         (string host, int port) = OnlineDirectory.ParseHostPort(relayAddress, GamePort);
         if (host is "localhost" or "127.0.0.1" && Uri.TryCreate(url, UriKind.Absolute, out Uri? real)) host = real.IdnHost;

@@ -15,7 +15,8 @@ namespace ScarlettLauncher.Tests;
 /// </summary>
 internal sealed class PassageServer : IDisposable
 {
-    private readonly Socket _port = new(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp);
+    private readonly Socket _port;
+    private readonly IPAddress _here;
     private readonly HttpListener _web = new();
     private readonly byte[] _secret = RandomNumberGenerator.GetBytes(32), _seed;
     private readonly int _webPort;
@@ -35,12 +36,14 @@ internal sealed class PassageServer : IDisposable
     public string HubUrl => $"http://localhost:{_webPort}";
     public int Links => _links.Count;
 
-    public PassageServer(byte[]? seed = null, int port = 0)
+    public PassageServer(byte[]? seed = null, int port = 0, bool six = false)
     {
+        _here = six ? IPAddress.IPv6Loopback : IPAddress.Loopback;
+        _port = new(_here.AddressFamily, SocketType.Dgram, ProtocolType.Udp);
         _seed = seed ?? RandomNumberGenerator.GetBytes(32);
         KeyHex = Convert.ToHexString(ScarlettEd25519.PublicKeyFromSeed(_seed)).ToLowerInvariant();
         if (OperatingSystem.IsWindows()) _port.IOControl((IOControlCode)(-1744830452), new byte[4], null);
-        _port.Bind(new IPEndPoint(IPAddress.Loopback, port));
+        _port.Bind(new IPEndPoint(_here, port));
         var probe = new TcpListener(IPAddress.Loopback, 0);
         probe.Start();
         _webPort = ((IPEndPoint)probe.LocalEndpoint).Port;
@@ -86,11 +89,12 @@ internal sealed class PassageServer : IDisposable
         foreach (var a in System.Text.Json.JsonDocument.Parse(body).RootElement.GetProperty("addresses").EnumerateArray())
         {
             IPEndPoint his = IPEndPoint.Parse(a.GetString()!);
-            var here = new IPEndPoint(IPAddress.Loopback, his.Port); // the player of the test is in this PC
+            if (his.AddressFamily != _here.AddressFamily) continue;
+            var here = new IPEndPoint(_here, his.Port); // the player of the test is in this PC
             _let[here.ToString()] = true;
             _port.SendTo(PassageWire.Opener, here);
         }
-        return $$"""{"ok":true,"serverKeyHex":"{{KeyHex}}","name":"Casa","addresses":["192.0.2.9:{{Port}}","127.0.0.1:{{Port}}"]}""";
+        return $$"""{"ok":true,"serverKeyHex":"{{KeyHex}}","name":"Casa","addresses":["192.0.2.9:{{Port}}","{{new IPEndPoint(_here, Port)}}"]}""";
     }
 
     private async Task ListenAsync()
@@ -99,7 +103,7 @@ internal sealed class PassageServer : IDisposable
         while (!_stop.IsCancellationRequested)
         {
             SocketReceiveFromResult r;
-            try { r = await _port.ReceiveFromAsync(b.AsMemory(), SocketFlags.None, new IPEndPoint(IPAddress.Any, 0), _stop.Token); } catch (Exception) { return; }
+            try { r = await _port.ReceiveFromAsync(b.AsMemory(), SocketFlags.None, new IPEndPoint(_here, 0), _stop.Token); } catch (Exception) { return; }
             var from = (IPEndPoint)r.RemoteEndPoint;
             byte[] d = b[..r.ReceivedBytes];
             if (Closed && !_let.ContainsKey(from.ToString())) continue;

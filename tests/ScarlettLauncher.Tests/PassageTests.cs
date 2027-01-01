@@ -100,6 +100,49 @@ public sealed class PassageTests : IDisposable
         Assert.False(Passages.CarriesTheGame);
     }
 
+    /// <summary>The plugin only speaks IPv4, so by IPv6 the launcher carries the game too. With a code it is found out alone, and an address is also good.</summary>
+    [Fact]
+    public async Task ByIpv6_TheGameIsCarried_WithACodeAndWithItsAddress()
+    {
+        if (!Socket.OSSupportsIPv6) return;
+        using var server = new PassageServer(six: true) { Closed = true };
+        HubOf(server);
+        Passages.Tools = Passages.Tools with { Six = () => IPAddress.Parse("2a01:db8:1:2::4") };
+        Assert.Equal("Casa", (await ScarlettServerClient.GetServerInfoAsync(server.Code, default))?.Name);
+        PassageWay way = Passages.Of(server.Code)!;
+        Assert.Equal(new IPEndPoint(IPAddress.IPv6Loopback, server.Port), way.Remote);
+        Assert.Contains(server.Asked, a => a.StartsWith("/api/v1/meet/knock", StringComparison.Ordinal) && a.Contains("[2a01:db8:1:2::4]:", StringComparison.Ordinal));
+        await PlayAsync(Passages.ForTheGame(server.Code, "").Relay);
+
+        server.Closed = false;
+        string address = $"[::1]:{server.WrittenPort}";
+        Assert.NotNull(await Passages.OpenAsync(address, null, default));
+        (string url, string relay, bool away) = Passages.ForTheGame(address, $"localhost:{server.Port}");
+        Assert.True(away);
+        Assert.StartsWith("http://localhost:", url);
+        Assert.Equal("127.0.0.1", Passages.GameOf(address, server.Port).Host);
+        await PlayAsync(relay);
+        Passages.Keep(address);
+        Assert.True(Passages.CarriesTheGame);
+    }
+
+    private static async Task PlayAsync(string relay)
+    {
+        using var game = new UdpClient(new IPEndPoint(IPAddress.Loopback, 0));
+        game.Connect(IPEndPoint.Parse(relay));
+        await game.SendAsync(new byte[] { 0x53, 0x32, 7, 42 });
+        using var patience = new CancellationTokenSource(5000);
+        Assert.Equal(new byte[] { 0x53, 0x32, 9, 0x53, 0x32, 7, 42 }, (await game.ReceiveAsync(patience.Token)).Buffer);
+    }
+
+    [Theory]
+    [InlineData("[2a01:db8::5]:30000", "http://[2a01:db8::5]:30000")]
+    [InlineData("[2a01:db8::5]", "http://[2a01:db8::5]:27020")]
+    [InlineData("2a01:db8::5", "http://[2a01:db8::5]:27020")]
+    [InlineData("203.0.113.5:30000", "http://203.0.113.5:30000")]
+    [InlineData("play.example.com", "http://play.example.com:27020")]
+    public void AnAddressOfIpv6_IsUnderstood(string written, string url) => Assert.Equal(url, ScarlettServerClient.NormalizeBaseUrl(written));
+
     /// <summary>The plugin keeps the address that it was told, so the door of this PC has to be the same one when the server comes back.</summary>
     [Fact]
     public async Task WhenTheServerComesBack_TheGameIsCarriedAgain_WithoutAskingForIt()

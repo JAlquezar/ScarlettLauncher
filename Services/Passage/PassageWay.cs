@@ -25,6 +25,7 @@ public enum WayProblem
 public sealed record WayTools(HttpClient Http, Func<CancellationToken, Task<string>> Hub, IReadOnlyList<string> Stun)
 {
     public Func<IReadOnlyList<IPAddress>> Inside { get; init; } = OfThisComputer;
+    public Func<IPAddress?> Six { get; init; } = Ipv6.OfThisComputer;
 
     private static IReadOnlyList<IPAddress> OfThisComputer() =>
         [.. NetworkInterface.GetAllNetworkInterfaces()
@@ -63,7 +64,7 @@ public sealed class PassageWay : IDisposable
     public static PassageWay Straight(WayTools tools, IPEndPoint server, int web)
     {
         var way = new PassageWay(tools, server, "");
-        way._web = AnswersAsync(tools.Http, $"http://{server.Address}:{web}/api/info");
+        way._web = AnswersAsync(tools.Http, $"http://{new IPEndPoint(server.Address, web)}/api/info");
         return way;
     }
 
@@ -84,6 +85,8 @@ public sealed class PassageWay : IDisposable
 
     public LocalDoor Door { get; }
     public bool IsGuided => _straight is null;
+    /// <summary>Whether the game goes by here too: nothing else is let in, or the address is of IPv6 and the plugin only speaks IPv4.</summary>
+    public bool CarriesTheGame => _straight is not { AddressFamily: AddressFamily.InterNetwork };
     public bool IsOpen => _port.Link is not null;
     public string ServerKeyHex => _port.ServerKeyHex;
     public bool WebIsOpen => _web is { IsCompletedSuccessfully: true, Result: true };
@@ -119,7 +122,8 @@ public sealed class PassageWay : IDisposable
         if (_straight is { } at) return await _port.OpenAsync(() => [at], k => known.Length == 0 || k == known, patience, ct) ? WayProblem.None : WayProblem.Closed;
 
         IPEndPoint? outside = await SeenFromOutsideAsync(ct);
-        string[] mine = [.. _tools.Inside().Select(a => new IPEndPoint(a, _port.LocalPort)).Prepend(outside).OfType<IPEndPoint>().Distinct().Select(a => a.ToString())];
+        IPEndPoint? six = _port.SixPort != 0 && _tools.Six() is { } own ? new(own, _port.SixPort) : null;
+        string[] mine = [.. _tools.Inside().Select(a => new IPEndPoint(a, _port.LocalPort)).Prepend(six).Prepend(outside).OfType<IPEndPoint>().Distinct().Select(a => a.ToString())];
         Host? host;
         try
         {
@@ -135,7 +139,8 @@ public sealed class PassageWay : IDisposable
 
         // The code says which key it is: not even the hub can put another server in its place.
         if (InviteCode.Of(host?.ServerKeyHex) != _code) return WayProblem.NoHub;
-        IPEndPoint[] his = [.. (host!.Addresses ?? []).Take(6).Select(a => IPEndPoint.TryParse(a, out IPEndPoint? e) ? e : null).OfType<IPEndPoint>().Where(e => e.AddressFamily == AddressFamily.InterNetwork && e.Port >= 1024)];
+        IPEndPoint[] his = [.. (host!.Addresses ?? []).Take(6).Select(a => IPEndPoint.TryParse(a, out IPEndPoint? e) ? e : null).OfType<IPEndPoint>()
+            .Where(e => e.Port >= 1024 && (e.AddressFamily == AddressFamily.InterNetwork || Ipv6.IsPublic(e.Address) || e.Address.Equals(IPAddress.IPv6Loopback)))];
         if (his.Length == 0) return WayProblem.Closed;
         return await _port.OpenAsync(() => his, k => k == host.ServerKeyHex!.ToLowerInvariant(), patience, ct) ? WayProblem.None : WayProblem.Closed;
     }

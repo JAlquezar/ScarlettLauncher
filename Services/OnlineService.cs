@@ -268,6 +268,8 @@ public static class OnlineDirectory
             return (string.Empty, defaultPort);
 
         string trimmed = address.Trim();
+        if (trimmed[0] != '[' && System.Net.IPAddress.TryParse(trimmed, out System.Net.IPAddress? six) && six.AddressFamily == System.Net.Sockets.AddressFamily.InterNetworkV6)
+            return (trimmed, defaultPort);  // all its colons are of the address
         int lastColon = trimmed.LastIndexOf(':');
         if (lastColon > 0 && !trimmed.EndsWith(']') && int.TryParse(trimmed[(lastColon + 1)..], out int parsedPort))
             return (trimmed[..lastColon].Trim('[', ']'), parsedPort);

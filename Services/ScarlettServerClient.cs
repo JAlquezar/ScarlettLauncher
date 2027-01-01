@@ -140,7 +140,7 @@ public static partial class ScarlettServerClient
             && !raw.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
         {
             (string host, int port) = OnlineDirectory.ParseHostPort(raw, defaultPort);
-            return string.IsNullOrWhiteSpace(host) ? string.Empty : $"http://{host}:{port}";
+            return string.IsNullOrWhiteSpace(host) ? string.Empty : host.Contains(':') ? $"http://[{host}]:{port}" : $"http://{host}:{port}";
         }
 
         return raw;
