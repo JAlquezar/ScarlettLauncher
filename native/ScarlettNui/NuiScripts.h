@@ -8,7 +8,7 @@ namespace scarlett::nui {
 inline constexpr const char* kRootPage = R"html(<!doctype html>
 <html><head><meta charset="utf-8"><title>Scarlett</title>
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'nonce-scarlett'; style-src 'nonce-scarlett'; frame-src https: http: nui:">
-<style nonce="scarlett">html,body{margin:0;height:100%;overflow:hidden;background:transparent}
+<style nonce="scarlett">html,body{margin:0;height:100%;overflow:hidden;background:transparent;user-select:none}
 iframe{position:absolute;left:0;top:0;width:100%;height:100%;border:0;background:transparent;pointer-events:none}iframe.pointer{pointer-events:auto}iframe.resting{left:-300vw}</style></head>
 <body><script nonce="scarlett">
 'use strict';
@@ -16,6 +16,10 @@ const pages = new Map();
 let typing = '', held = '', mayRest = true, letters = 1;
 const tell = (t, id, ok) => chrome.webview.postMessage({ t, id, ok });
 const again = frame => { if (document.activeElement) document.activeElement.blur(); frame.focus(); };
+// The browser knows which page is under the pointer from the last picture that reached the screen, which is some behind the one that is made now.
+const aim = (id, frames) => requestAnimationFrame(() => frames > 1 ? aim(id, frames - 1) : tell('aim', id, true));
+// A click that falls between the pages is of nobody. It must not take the keyboard from them, nor select them: the browser would paint them all grey.
+addEventListener('mousedown', e => e.preventDefault(), true);
 // Out of the view, a page that shows nothing and does not have the control is not painted.
 const size = p => p.frame.contentWindow.postMessage({ scarlettText: letters }, p.origin);
 const rest = (id, p) => p.frame.classList.toggle('resting', mayRest && !p.seen && id !== held);
@@ -59,6 +63,7 @@ const orders = {
     const p = pages.get(m.id);
     if (p && (m.keyboard || m.pointer)) p.frame.focus(); else if (document.activeElement) document.activeElement.blur();
     tell('focus', m.id, true);
+    if (m.pointer) aim(m.id, 4);
   },
   // A page for an object: it has the measures that its resource asked for, and is made smaller until it fits in its place.
   place(m) {

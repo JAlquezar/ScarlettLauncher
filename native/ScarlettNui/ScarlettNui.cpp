@@ -375,6 +375,7 @@ private:
             const std::string id = json.substr(at + 6, json.find('"', at + 6) - at - 6);
             if (json.find("\"t\":\"bad\"") != std::string::npos) { LogOf(ResourceOf(id), 2, "a message for its page is not valid JSON"); return; }
             if (json.find("\"t\":\"focus\"") != std::string::npos) { if (id == focus_) PlayKeys(); return; }
+            if (json.find("\"t\":\"aim\"") != std::string::npos) { if (id == focus_) PlayMouse(); return; }
             if (json.find("\"t\":\"writing\"") != std::string::npos) {
                 mp::Writer w;
                 w.Array(2).Text(id).Bool(json.find("\"ok\":true") != std::string::npos);
@@ -401,6 +402,14 @@ private:
     void PlayKeys() {
         keysWait_ = 0;
         for (const std::string& event : std::exchange(early_, {})) Press(event);
+    }
+
+    struct MouseEvent { COREWEBVIEW2_MOUSE_EVENT_KIND what; COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS keys; UINT32 extra; POINT at; };
+    void Mouse(const MouseEvent& e) { composition_->SendMouseInput(e.what, e.keys, e.extra, e.at); }
+    /// The same for the mouse: a click that arrives before the page has the pointer is lost, and the page loses the keyboard with it.
+    void PlayMouse() {
+        mouseWait_ = 0;
+        for (const MouseEvent& e : std::exchange(earlyMouse_, {})) Mouse(e);
     }
 
     bool Order(const std::string& json) { return SUCCEEDED(view_->PostWebMessageAsJson(Wide(json).c_str())); }
@@ -441,9 +450,12 @@ private:
             }
             case ToPages::Focus: {
                 PlayKeys();
+                PlayMouse();
+                const std::string before = pointer_ ? focus_ : std::string();
                 focus_ = r.Text();
                 keyboard_ = r.Truth();
                 pointer_ = r.Truth();
+                if (pointer_ && focus_ != before) mouseWait_ = GetTickCount64() + 500;
                 Order("{\"t\":\"focus\",\"id\":" + Quoted(focus_) + ",\"keyboard\":" + (keyboard_ ? "true" : "false") + ",\"pointer\":" + (pointer_ ? "true" : "false") + "}");
                 keysWait_ = keyboard_ ? GetTickCount64() + 500 : 0;
                 if (!pointer_) composition_->SendMouseInput(COREWEBVIEW2_MOUSE_EVENT_KIND_LEAVE, COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS_NONE, 0, POINT{0, 0});
@@ -463,7 +475,11 @@ private:
                 const auto keys = COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS(r.Int());
                 const UINT32 extra = UINT32(r.Int());
                 const POINT at{LONG(r.Int()), LONG(r.Int())};
-                composition_->SendMouseInput(what, keys, extra, at);
+                const MouseEvent e{what, keys, extra, at};
+                if (GetTickCount64() >= mouseWait_) PlayMouse();
+                if (!mouseWait_) { Mouse(e); break; }
+                const auto moves = [](const MouseEvent& m) { return m.what == COREWEBVIEW2_MOUSE_EVENT_KIND_MOVE; };
+                if (moves(e) && !earlyMouse_.empty() && moves(earlyMouse_.back())) earlyMouse_.back() = e; else if (earlyMouse_.size() < 200) earlyMouse_.push_back(e);
                 break;
             }
             case ToPages::Answer: {
@@ -682,6 +698,7 @@ private:
     void Expire() {
         const uint64_t now = GetTickCount64();
         if (keysWait_ && now >= keysWait_) PlayKeys();
+        if (mouseWait_ && now >= mouseWait_) PlayMouse();
         for (auto it = calls_.begin(); it != calls_.end();) {
             if (now - it->second.since < kCallMs) { ++it; continue; }
             RespondText(it->second.args.Get(), 504, "nobody answered", it->second.allow);
@@ -765,6 +782,8 @@ private:
     std::string focus_;
     uint64_t keysWait_ = 0;           // until when the keys wait for the page to say that it has the focus
     std::vector<std::string> early_;  // the ones that wait
+    uint64_t mouseWait_ = 0;          // the same, until the browser finds the page under the pointer
+    std::vector<MouseEvent> earlyMouse_;
     int64_t lastCall_ = 0;
     uint64_t logSecond_ = 0, lastLink_ = 0;
     bool ready_ = false, shown_ = true, links_ = true, mayRest_ = true, keyboard_ = false, pointer_ = false;

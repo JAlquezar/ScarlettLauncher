@@ -409,6 +409,20 @@ void RealPages(const std::wstring& exe) {
     pages.Mouse(WM_LBUTTONDOWN, MK_LBUTTON, 0, 50, 60);
     pages.Mouse(WM_LBUTTONUP, 0, 0, 50, 60);
     Check(p.Wait([&] { return p.Got("Alpha", "click") != nullptr; }, 5000) && Body(p.Got("Alpha", "click")) == "{\"x\":50,\"y\":60}", "a click arrives where it was made");
+    // The player clicks as soon as the page is there, before it has the pointer.
+    int early = 0;
+    for (int i = 0; i < 10; ++i) {
+        const int x = 30 + i;
+        pages.SetFocus("", false, false);
+        p.Wait([] { return false; }, 80);
+        pages.SetFocus("Alpha", true, true);
+        pages.Mouse(WM_LBUTTONDOWN, MK_LBUTTON, 0, x, 60);
+        pages.Mouse(WM_LBUTTONUP, 0, 0, x, 60);
+        const std::string wanted = "{\"x\":" + std::to_string(x) + ",\"y\":60}";
+        if (p.Wait([&] { return std::any_of(p.calls.begin(), p.calls.end(), [&](const PageCall& c) { return c.name == "click" && Body(&c) == wanted; }); }, 1500)) ++early; else std::printf("  lost: %d\n", i);
+    }
+    Check(early == 10, "a click at the same time as the focus is not lost: " + std::to_string(early) + " of 10");
+    Check(PixelAt(pages, 50, 50) == 0xFF00FF00 && PixelAt(pages, 500, 300) == 0, "and the pages are not covered with the grey of what is selected");
     pages.Say("Alpha", "{\"ask\":\"type\"}");
     p.Wait([&] { return p.Got("Alpha", "typing") != nullptr; }, 5000);
     const auto key = [&](uint32_t vk, uint32_t scan, uint32_t mods, wchar_t c) {
@@ -437,7 +451,7 @@ void RealPages(const std::wstring& exe) {
     Check(p.Got("Alpha", "steal") == nullptr, "the other resource never heard it");
     Check(GetForegroundWindow() == front, "nothing took the screen");
     pages.Say("Alpha", "{\"ask\":\"color\",\"value\":\"#ff0000\"}");
-    Check(p.Wait([&] { return PixelAt(pages, 50, 50) == 0xFFFF0000; }, 5000), "the other goes on");
+    Check(p.Wait([&] { return PixelAt(pages, 50, 50) == 0xFFFF0000; }, 5000), "the other goes on: " + std::to_string(PixelAt(pages, 50, 50)));
 
     std::printf("a loading screen, and a message that wants to be an order\n");
     beta->files.push_back(Put("load.html", R"html(<body style="margin:0;background:#0000ff"><script>
@@ -1138,6 +1152,7 @@ int main(int argc, char** argv) {
     CreateDirectoryW(g_dir.c_str(), nullptr);
     if (GetEnvironmentVariableW(L"SCARLETT_PLUGINS", plugins, MAX_PATH) == 0) wcscpy_s(plugins, L"plugins");
     const std::string only = argc > 1 ? argv[1] : "";
+    if (only == "real") { RealPages(std::wstring(plugins) + L"\\ScarlettNui.exe"); std::printf("%d checks, %d failures\n", checks, failures); return failures == 0 ? 0 : 1; }
     if (only != "boards") BigLetters(std::wstring(plugins) + L"\\ScarlettNui.exe");
     if (only == "letters") { std::printf("%d checks, %d failures\n", checks, failures); return failures == 0 ? 0 : 1; }
     if (only != "boards") RestingPages(std::wstring(plugins) + L"\\ScarlettNui.exe");
