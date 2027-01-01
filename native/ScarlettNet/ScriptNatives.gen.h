@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 // Written by tools/natives/natives.py. Do not edit: change natives.txt and run it again.
-// Table 05da9ee62486f8d35eae2590d2f2e5799977c63a3f6175cfb9e9e91cf61fda81
+// Table 4dc7d9537da9dae1ef3e3d5fcde872d4a42a9d3fc3c61ce7187452c3f107295f
 #pragma once
 
 namespace scarlett::script {
 
-/// 2116 functions, 2103 different in the game. Build 1.0.2.1. From row 393 on nobody has gone over them one by one.
-inline constexpr size_t kFirstOfBulk = 393;
+/// 2118 functions, 2105 different in the game. Build 1.0.2.1. From row 395 on nobody has gone over them one by one.
+inline constexpr size_t kFirstOfBulk = 395;
 inline constexpr Native kNatives[] = {
     {"DoesEntityExist", 0xD1F0E9882BD42914ull, 0x03C07510u, 80, "e", 'b'},
     {"GetEntityCoords", 0x6C660BB25792A0F9ull, 0x03C09D00u, 100, "e b=1", 'v'},
@@ -183,6 +183,8 @@ inline constexpr Native kNatives[] = {
     {"TaskGoToEntity", 0x14F2E77D95F8EDBAull, 0x044C6440u, 168, "e e i=-1 f=1 f=1", '0'},
     {"TaskWanderStandard", 0xD8B095E444631F88ull, 0x044CA780u, 79, "e f=10 i=10", '0'},
     {"TaskHandsUp", 0x865806EF0D154CE6ull, 0x044C6A30u, 101, "e i e=0 i=-1 i=0", '0'},
+    {"TaskFleePed", 0x9202831602BAE8A5ull, 0x044C5260u, 92, "e e i=0 m#0", '0'},
+    {"TaskFleeCoord", 0x40B49B1BA7BD7DB7ull, 0x044C5010u, 92, "e v i=0 m#0", '0'},
     {"TaskRappelFromHeli", 0xED06E9B6F696C4FCull, 0x044C7E90u, 75, "e f", '0'},
     {"GetPedInVehicleSeat", 0x8F49AC9944BF22DDull, 0x04A85110u, 96, "e i", 'e'},
     {"GetDriverOfVehicle", 0x9C8175D8D69C4A3Eull, 0x04A82E70u, 92, "e", 'e'},
