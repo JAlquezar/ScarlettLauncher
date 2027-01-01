@@ -171,6 +171,17 @@ public static partial class ScarlettServerClient
         }
     }
 
+    /// <summary>The files that the server sends to the game, with their sizes. Null when it does not say it.</summary>
+    public static async Task<string?> GetResourceManifestAsync(string address, CancellationToken ct)
+    {
+        try
+        {
+            using HttpResponseMessage res = await Http.GetAsync($"{NormalizeBaseUrl(address)}/api/resources/manifest", ct);
+            return res.IsSuccessStatusCode ? await res.Content.ReadAsStringAsync(ct) : null;
+        }
+        catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException && !ct.IsCancellationRequested) { return null; }
+    }
+
     public static async Task<RemotePlayerProfile?> GetPlayerProfileAsync(string address, string playerId, CancellationToken ct)
     {
         string baseUrl = NormalizeBaseUrl(address);

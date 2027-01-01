@@ -73,6 +73,8 @@ public partial class App : Application
             _deepLinkPipeCts = DeepLinkService.StartPipeListener(uri =>
                 Dispatcher.BeginInvoke(() => win.HandleIncomingDeepLink(uri)), LauncherProfile.Own(DeepLinkService.PipeName));
 
+            win.StartGameLine();
+
             if (!string.IsNullOrWhiteSpace(initialDeepLink))
                 Dispatcher.BeginInvoke(() => win.HandleIncomingDeepLink(initialDeepLink));
         }

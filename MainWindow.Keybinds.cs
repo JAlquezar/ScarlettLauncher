@@ -70,6 +70,8 @@ public partial class MainWindow
             BtnKeyVoicePtt.Content = _capturingBindSlot == "voice_ptt" ? pressPrompt : _config.Keybinds.KeyVoicePtt;
         if (BtnKeyVoiceRadio is not null)
             BtnKeyVoiceRadio.Content = _capturingBindSlot == "voice_radio" ? pressPrompt : _config.Keybinds.KeyVoiceRadio;
+        if (BtnKeyMenu is not null)
+            BtnKeyMenu.Content = _capturingBindSlot == "menu" ? pressPrompt : _config.Keybinds.KeyMenu;
     }
 
     private void UpdateVoiceLabelsText()
@@ -116,6 +118,7 @@ public partial class MainWindow
             case "shop": _config.Keybinds.KeyShop = token; break;
             case "voice_ptt": _config.Keybinds.KeyVoicePtt = token; break;
             case "voice_radio": _config.Keybinds.KeyVoiceRadio = token; break;
+            case "menu": _config.Keybinds.KeyMenu = token; break;
         }
         _capturingBindSlot = null;
         ConfigStore.Save(_config);

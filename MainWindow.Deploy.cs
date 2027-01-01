@@ -38,7 +38,7 @@ public partial class MainWindow
             status = I18n.T("str.session.plugin_in_use");
             AppendLog($"[scarlett-net] ScarlettNet.asi could not be updated: {ex.Message}");
             SetStatus(status);
-            MessageBox.Show(this, status, "Scarlett Launcher", MessageBoxButton.OK, MessageBoxImage.Warning);
+            if (!GameEntry.Busy) MessageBox.Show(this, status, "Scarlett Launcher", MessageBoxButton.OK, MessageBoxImage.Warning);
             return false;
         }
     }

@@ -59,20 +59,7 @@ public partial class MainWindow
 
         try
         {
-            _serverCatalog = await OnlineDirectory.FetchRemoteAsync(ct);
-            try
-            {
-                string effectiveMaster = await BackendDiscoveryService.ResolveEffectiveBackendUrlAsync(_config.MasterServerUrl, ct);
-                if (!string.IsNullOrWhiteSpace(effectiveMaster))
-                    _masterServers = await ScarlettServerClient.FetchMasterDirectoryAsync(effectiveMaster, ct);
-            }
-            catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
-            catch { /* keep existing/empty master directory on transient hub error */ }
-
-            Dictionary<string, ServerProbeResult> probed = await ServerBrowserTools.ProbeAllConcurrentAsync(ServersToAsk, 8, ct);
-            foreach (var kv in probed)
-                _probeResults[kv.Key] = kv.Value;
-
+            await RefreshServersAsync(() => ServersToAsk, ct);
             RenderServerCards();
             SetStatus(I18n.T("str.online.probed_ok"));
         }
@@ -83,6 +70,23 @@ public partial class MainWindow
             SetStatus($"{I18n.T("str.online.master_sync_error")}: {ex.Message}");
         }
         finally { BtnProbeServers.IsEnabled = true; }
+    }
+
+    /// <param name="toAsk">Looked at when the new list is already here.</param>
+    private async Task RefreshServersAsync(Func<IEnumerable<ServerEndpoint>> toAsk, CancellationToken ct)
+    {
+        _serverCatalog = await OnlineDirectory.FetchRemoteAsync(ct);
+        try
+        {
+            string effectiveMaster = await BackendDiscoveryService.ResolveEffectiveBackendUrlAsync(_config.MasterServerUrl, ct);
+            if (!string.IsNullOrWhiteSpace(effectiveMaster))
+                _masterServers = await ScarlettServerClient.FetchMasterDirectoryAsync(effectiveMaster, ct);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+        catch (Exception ex) { AppendLog($"[scarlett] the hub did not give its list, so the one of before stays: {ex.Message}"); }
+
+        foreach ((string id, ServerProbeResult answer) in await ServerBrowserTools.ProbeAllConcurrentAsync(toAsk(), 8, ct))
+            _probeResults[id] = answer;
     }
 
     private void OnServerFilterChanged(object sender, RoutedEventArgs e)
@@ -261,31 +265,7 @@ public partial class MainWindow
                 return;
             }
 
-            if (remember || fav is not null)
-            {
-                if (fav is null)
-                {
-                    fav = new FavoriteServerEntry { ServerId = info?.Id ?? endpoint?.Id ?? address, Address = address, Name = res.ServerName };
-                    _config.FavoriteServers.Add(fav);
-                }
-                if (remember && !string.IsNullOrEmpty(password))
-                {
-                    fav.EncryptedPassword = CredentialVault.Protect(password);
-                    fav.RememberPassword = true;
-                }
-                fav.LastJoinedUtc = DateTimeOffset.UtcNow;
-                if (res.Stats is not null) { fav.LastMoney = res.Stats.Money; fav.LastBank = res.Stats.Bank; fav.LastLevel = res.Stats.Level; }
-            }
-
-            if (res.ServerKeyHex.Length > 0) ServerKeys.Remember(_config, address, res.ServerKeyHex);
-            else AppendLog($"[scarlett-net] {res.ServerName} is of a version from before (v{info?.ServerVersion}) and does not say its key: the join is signed in the way of then");
-            RecordRecentServer(info?.Id ?? endpoint?.Id ?? address, address, res.ServerName, info?.Region ?? endpoint?.Region ?? "—");
-            _config.CoopRelayAddress = res.RelayAddress;
-            TxtCoopRelayAddr.Text = res.RelayAddress;
-            ConfigStore.Save(_config);
-            RefreshLastServerCard();
-            _ = UpdateDiscordPresenceAsync($"Server: {res.ServerName}", res.TransportMode ?? "native-udp");
-
+            KeepEntered(address, endpoint, info, res, password, remember);
             if (!string.Equals(res.TransportMode, "native-udp", StringComparison.OrdinalIgnoreCase)
                 && MenyooCoopHelper.IsMenyooInstalled(ActiveRunner, _config))
             {
@@ -301,7 +281,6 @@ public partial class MainWindow
                 statsLine, string.IsNullOrWhiteSpace(res.Motd) ? "—" : res.Motd);
             SetStatus(I18n.F("str.online.connected_status_fmt", res.ServerName));
             RenderServerCards();
-            _activeSessionPassword = password;
             await OnServerSessionJoinedAsync(address, res);
             bool launched = _joinGate.LaunchAfter;
             Leave();  // it is inside: while the message waits for an answer, another server can be asked for
@@ -318,6 +297,37 @@ public partial class MainWindow
             _joinGate.Leave();
             BtnDirectConnect.IsEnabled = true;
         }
+    }
+
+    /// <summary>What stays of a server that let the player in: its key, its password if it was asked for, and its place among the last ones.</summary>
+    private void KeepEntered(string address, ServerEndpoint? endpoint, RemoteServerInfo? info, JoinServerResult res, string? password, bool remember)
+    {
+        FavoriteServerEntry? fav = FindFavorite(endpoint, address);
+        if (remember || fav is not null)
+        {
+            if (fav is null)
+            {
+                fav = new FavoriteServerEntry { ServerId = info?.Id ?? endpoint?.Id ?? address, Address = address, Name = res.ServerName };
+                _config.FavoriteServers.Add(fav);
+            }
+            if (remember && !string.IsNullOrEmpty(password))
+            {
+                fav.EncryptedPassword = CredentialVault.Protect(password);
+                fav.RememberPassword = true;
+            }
+            fav.LastJoinedUtc = DateTimeOffset.UtcNow;
+            if (res.Stats is not null) { fav.LastMoney = res.Stats.Money; fav.LastBank = res.Stats.Bank; fav.LastLevel = res.Stats.Level; }
+        }
+
+        if (res.ServerKeyHex.Length > 0) ServerKeys.Remember(_config, address, res.ServerKeyHex);
+        else AppendLog($"[scarlett-net] {res.ServerName} is of a version from before (v{info?.ServerVersion}) and does not say its key: the join is signed in the way of then");
+        RecordRecentServer(info?.Id ?? endpoint?.Id ?? address, address, res.ServerName, info?.Region ?? endpoint?.Region ?? "—");
+        _config.CoopRelayAddress = res.RelayAddress;
+        TxtCoopRelayAddr.Text = res.RelayAddress;
+        ConfigStore.Save(_config);
+        RefreshLastServerCard();
+        _activeSessionPassword = password;
+        _ = UpdateDiscordPresenceAsync($"Server: {res.ServerName}", res.TransportMode ?? "native-udp");
     }
 
     private void RecordRecentServer(string serverId, string address, string name, string region)

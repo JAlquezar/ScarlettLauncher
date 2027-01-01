@@ -40,13 +40,17 @@ public partial class MainWindow
         return MessageBox.Show(this, $"{res.Message}\n\n{I18n.T("str.join.key_ask")}", server, MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) == MessageBoxResult.Yes;
     }
 
-    private async Task<JoinServerResult> JoinWithDoorAsync(string address, string server, string? password, CancellationToken ct, ExpectedKey expected, string? rulesVersion = null, bool quiet = false)
+    private async Task<JoinServerResult> JoinWithDoorAsync(string address, string server, string? password, CancellationToken ct, ExpectedKey expected, string? rulesVersion = null, bool quiet = false,
+        Action<JoinWait>? told = null, CancellationToken leave = default)
     {
         var door = new JoinDoor();
         JoinWaitWindow? window = null;
+        using CancellationTokenRegistration leaving = leave.Register(door.GiveUp);
         door.Changed += wait => Dispatcher.Invoke(() =>
         {
             if (door.GaveUp) return;
+            told?.Invoke(wait);
+            if (told is not null && window is null && wait.CardId == 0) return;  // whoever listens says it: only a form needs a window
             if (window is null)
             {
                 window = new JoinWaitWindow(door, server) { Owner = IsVisible ? this : null, ShowActivated = !quiet };

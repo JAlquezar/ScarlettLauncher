@@ -51,6 +51,8 @@ public sealed class OnlineKeybinds
     public string KeyShop { get; set; } = "F11";
     public string KeyVoicePtt { get; set; } = "V";
     public string KeyVoiceRadio { get; set; } = "B";
+    /// <summary>The servers, the settings and the console inside the game. "NONE" takes them away.</summary>
+    public string KeyMenu { get; set; } = "F1";
     public string PadChat { get; set; } = "lb_up";
     public string PadScoreboard { get; set; } = "lb_down";
     public string PadCharacter { get; set; } = "rb_right";
@@ -87,6 +89,10 @@ public sealed class AppConfig
     public bool PingServers { get; set; } = true;
     /// <summary>Goes back in without asking when the server said that it was going to restart.</summary>
     public bool ReturnAfterRestart { get; set; } = true;
+    /// <summary>Entering from inside the game, how much the server is going to send is said before it starts.</summary>
+    public bool AskBeforeDownloading { get; set; } = true;
+    /// <summary>The servers from which the player takes whatever they send, by their address.</summary>
+    public List<string> AlwaysDownloadFrom { get; set; } = new();
     public bool AutoCheckLauncherUpdates { get; set; } = true;
     public bool AutoUpdateInstalledPorts { get; set; }
     public bool AutoBackupSavesOnLaunch { get; set; } = true;
@@ -171,6 +177,7 @@ public static class ConfigStore
         config.Modpacks ??= new List<ModpackProfile>();
         config.RecentServers ??= new List<RecentServerEntry>();
         config.ServerKeys ??= new Dictionary<string, string>();
+        config.AlwaysDownloadFrom ??= new List<string>();
         config.Profile ??= new UserProfile();
 
         if (string.IsNullOrWhiteSpace(config.Profile.PlayerId))

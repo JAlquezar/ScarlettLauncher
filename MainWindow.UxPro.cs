@@ -97,6 +97,7 @@ public partial class MainWindow
         {
             _config.StreamerPrivacyMode = next;
             ConfigStore.Save(_config);
+            RefreshActiveSessionConfig();
             RefreshLastServerCard();
             SetStatus(I18n.T(_config.StreamerPrivacyMode ? "str.ux.streamer_mode_on" : "str.ux.streamer_mode_off"));
         }

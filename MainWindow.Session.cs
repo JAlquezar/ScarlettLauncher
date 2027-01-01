@@ -88,6 +88,7 @@ public partial class MainWindow
 
     private async Task OnServerSessionJoinedAsync(string address, JoinServerResult res)
     {
+        TakeGameChoices();
         string before = _activeSessionAddress;
         _activeSessionAddress = address;
         string pluginStatus = "ScarlettNet.asi (no runner)";
@@ -156,7 +157,8 @@ public partial class MainWindow
                 StreamerPrivacy: _config.StreamerPrivacyMode,
                 HomeGuard: _config.ProtectHomeNetwork,
                 ServerKeyHex: res.ServerKeyHex,
-                ReturnsAlone: _config.ReturnAfterRestart);
+                ReturnsAlone: _config.ReturnAfterRestart,
+                KeyMenu: _config.Keybinds.KeyMenu);
 
             if (res.SessionKeySeed is { } sessionSeed)
                 ScarlettNetBridge.WriteSessionKey(ActiveRunner, _config, sessionSeed);
@@ -234,6 +236,8 @@ public partial class MainWindow
             VoiceRangeMeters = _config.VoiceRangeMeters,
             HomeGuard = _config.ProtectHomeNetwork,
             ReturnsAlone = _config.ReturnAfterRestart,
+            KeyMenu = _config.Keybinds.KeyMenu,
+            StreamerPrivacy = _config.StreamerPrivacyMode,
             WrittenUtc = DateTimeOffset.UtcNow,
         };
         try { ScarlettNetBridge.WriteSessionFile(ActiveRunner, _config, _activeSessionFile); }

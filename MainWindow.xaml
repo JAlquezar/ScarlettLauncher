@@ -968,6 +968,8 @@
                                                         <RowDefinition Height="Auto" />
                                                         <RowDefinition Height="6" />
                                                         <RowDefinition Height="Auto" />
+                                                        <RowDefinition Height="6" />
+                                                        <RowDefinition Height="Auto" />
                                                     </Grid.RowDefinitions>
 
                                                     <TextBlock Grid.Row="0" Grid.Column="0" Text="{DynamicResource str.online.kb_chat}" VerticalAlignment="Center" Margin="0,0,8,0" Style="{StaticResource Small}" />
@@ -1024,9 +1026,15 @@
                                                         <TextBlock x:Name="TxtVoiceRangeVal" Grid.Column="1" Text="35 m" HorizontalAlignment="Right" VerticalAlignment="Center" Style="{StaticResource Small}" />
                                                     </Grid>
 
-                                                    <TextBlock Grid.Row="8" Grid.Column="0" Grid.ColumnSpan="7" Text="{DynamicResource str.online.kb_hint}"
+                                                    <TextBlock Grid.Row="8" Grid.Column="0" Text="{DynamicResource str.online.kb_menu}" VerticalAlignment="Center" Margin="0,0,8,0" Style="{StaticResource Small}" />
+                                                    <Button Grid.Row="8" Grid.Column="1" x:Name="BtnKeyMenu" Tag="menu" Style="{StaticResource Btn}" Margin="0,0,6,0" Padding="8,4"
+                                                            Click="OnCaptureKeybindClick" PreviewKeyDown="OnKeybindButtonPreviewKeyDown" />
+                                                    <TextBlock Grid.Row="8" Grid.Column="2" Grid.ColumnSpan="5" Text="{DynamicResource str.online.kb_menu_hint}"
                                                                VerticalAlignment="Center" FontSize="11" Foreground="{StaticResource Muted}" TextWrapping="Wrap" />
-                                                    <Button Grid.Row="8" Grid.Column="8" Content="{DynamicResource str.online.kb_reset}" Style="{StaticResource Btn}" Padding="10,4" Click="OnResetOnlineKeybinds" />
+
+                                                    <TextBlock Grid.Row="10" Grid.Column="0" Grid.ColumnSpan="7" Text="{DynamicResource str.online.kb_hint}"
+                                                               VerticalAlignment="Center" FontSize="11" Foreground="{StaticResource Muted}" TextWrapping="Wrap" />
+                                                    <Button Grid.Row="10" Grid.Column="8" Content="{DynamicResource str.online.kb_reset}" Style="{StaticResource Btn}" Padding="10,4" Click="OnResetOnlineKeybinds" />
                                                 </Grid>
                                             </StackPanel>
                                         </Expander>
