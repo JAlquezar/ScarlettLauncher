@@ -5225,6 +5225,7 @@ static std::string Called(const Native& n) {
             case 'e': case 'E': case 'O': return "entity";
             case 'v': case 'V': return given ? "x, y, z" : "vector3";
             case 'r': return given ? "x, y, z in degrees" : "vector3 in degrees";
+            case 't': return "scenario point";
             case 'd': return "heading";
             case 'g': return "degrees";
             case 'i': case 'I': case 'J': case 'n': return "whole";
