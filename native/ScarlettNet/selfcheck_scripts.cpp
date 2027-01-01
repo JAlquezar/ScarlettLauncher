@@ -228,9 +228,21 @@ struct FakeLink : GameLink {
     int64_t inHand = 0, saved = 0;
     int moneySet = 0;
     bool slowWallet = false;       // an empty wallet stays so for a moment, as the one of the game
-    bool Money(int64_t& c, int64_t& b) override { c = inHand; b = saved; return wallet; }
+    int lateWallet = 0;            // looks until it does what it is asked. Meanwhile it does not say how much there is
+    int toGo = 0;
+    int64_t soonHand = 0, soonSaved = 0;
+    bool Money(int64_t& c, int64_t& b) override {
+        if (toGo > 0 && --toGo == 0) { inHand = soonHand; saved = soonSaved; }
+        c = inHand; b = saved;
+        return wallet && toGo == 0;
+    }
     bool SetMoney(int64_t& c, int64_t& b) override {
-        if (!wallet) return false;
+        if (!wallet || toGo > 0) return false;
+        if (lateWallet > 0) {
+            if (c == inHand && b == saved) return true;
+            soonHand = c; soonSaved = b; toGo = lateWallet; ++moneySet;
+            return false;
+        }
         if (slowWallet && inHand == 0) c = 0;
         inHand = c; saved = b; ++moneySet;
         return true;
@@ -1634,7 +1646,11 @@ static void MoneyAndList() {
     c.pages.Call("scarlett", "ready");
     c.Step(4);
     server(5000, 15000);
-    Check(has(5000, 15000) && c.pages.Saw("\"look\":\"on\"") && c.pages.Saw("\"cash\":5000") && quiet(), "money: the game has the one of the server, and it is on the screen");
+    Check(has(5000, 15000) && c.pages.Saw("\"look\":\"on\"") && c.pages.Saw("\"cash\":5000") && c.pages.Saw("\"top\":17") && quiet(), "money: the game has the one of the server, and it is on the screen, under the weapon of the game");
+    Check((c.link.panels & scarlett::hud::PanelBit(scarlett::hud::PanelNamed("money"))) != 0, "money: the counter of the game would say the same, so only one is seen");
+    game(0, 88);
+    Check(has(5000, 15000) && quiet(), "money: what the game still moves while its save loads is not a purchase");
+    c.Step(220);
 
     game(4200, 15000);
     Check(told("scarlett:game:spent") == "92d10320c2" && c.link.inHand == 4200, "money: a shop of the game charges, and the server is told: " + told("scarlett:game:spent"));
@@ -1647,6 +1663,46 @@ static void MoneyAndList() {
     Check(told("scarlett:game:earned") == "9164", "money: what the game gives is only told: " + told("scarlett:game:earned"));
     server(4300, 14900);
     Check(has(4300, 14900), "money: and it goes away if the server says that it does not count");
+
+    // The game pays some things with a bit of each one.
+    game(4105, 14495);
+    Check(told("scarlett:game:spent") == "92d10258c2", "money: a purchase paid with cash and with the bank is one: " + told("scarlett:game:spent"));
+    c.link.moneySet = 0;
+    c.sent.clear();
+    server(3700, 14900, -600);
+    Check(has(4105, 14495) && c.link.moneySet == 0, "money: the same in all: it is not moved while the player may be buying");
+    c.Step(400);
+    Check(has(3700, 14900) && quiet(), "money: and then it is shared out as the server says");
+
+    // More cash than what the shops of the game can take: it goes to its bank.
+    server(213321, 80);
+    c.Step(10);
+    Check(has(20000, 193401) && quiet(), "money: with a lot of cash, the rest is in the bank of the game");
+    game(20000, 188401);
+    Check(told("scarlett:game:spent") == "92d11388c2", "money: a workshop charges it from there, and the server is told: " + told("scarlett:game:spent"));
+    c.link.moneySet = 0;
+    c.sent.clear();
+    server(208321, 80, -5000);
+    c.Step(400);
+    Check(has(20000, 188401) && c.link.moneySet == 0 && quiet(), "money: the server charges its cash, and there is nothing to put right");
+
+    // The game does what it is asked some looks later.
+    c.link.lateWallet = 6;
+    server(9000, 500);
+    const bool still = has(20000, 188401);
+    c.Step(200);
+    Check(still && has(9000, 500) && quiet(), "money: what the server changes arrives some frames later, and it is nobody's purchase");
+    game(8900, 500);
+    Check(told("scarlett:game:spent") == "9264c2", "money: and the next purchase counts: " + told("scarlett:game:spent"));
+    c.sent.clear();
+    server(8900, 500, -100);
+    c.link.lateWallet = 0;
+
+    // The game loses its things for a moment.
+    game(0, 0);
+    Check(has(8900, 500) && quiet(), "money: everything gone at once is the game that loads, and not a purchase of everything");
+    c.Step(220);
+    server(4300, 14900);
 
     game(4000, 14900);
     c.sent.clear();

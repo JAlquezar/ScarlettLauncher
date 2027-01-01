@@ -272,8 +272,18 @@ public:
     }
     void PhoneWants(const phone::Order& order) override { phone::PhoneApps::Want(order); }
     phone::Now Phone() override { return phone::PhoneApps::State(); }
-    bool Money(int64_t& cash, int64_t& bank) override { return wallet_.Resolve(base_) && wallet_.Read(cash, bank); }
-    bool SetMoney(int64_t& cash, int64_t& bank) override { return wallet_.Resolve(base_) && wallet_.Set(cash, bank, GetTickCount64()); }
+    bool Money(int64_t& cash, int64_t& bank) override { return OpenWallet() && wallet_.Read(cash, bank, GetTickCount64()); }
+    bool SetMoney(int64_t& cash, int64_t& bank) override { return OpenWallet() && wallet_.Set(cash, bank, GetTickCount64()); }
+    bool OpenWallet() {
+        if (storyMoney_) return false;
+        if (wallet_.Asked() || base_ == 0) return wallet_.Resolve(base_);
+        storyMoney_ = !game::HasOwnProfile();
+        if (storyMoney_) { Log(1, "money", "this game plays with the save of the story, without a profile for the server: its money is not touched, and it goes apart from the one of the server"); return false; }
+        const bool open = wallet_.Resolve(base_);
+        if (open) Log(0, "money", "the shops, the workshops and the cash machines of the game charge the money of the server");
+        else Log(1, "money", "the money of the game goes apart from the one of the server: a function is another one: " + abi::Begins(base_, wallet_.Other()));
+        return open;
+    }
     bool PhoneOut() override { return phone::PhoneApps::Out(); }
     std::vector<std::string> PhoneTaps() override { return phone::PhoneApps::TakeTaps(); }
     std::string PhoneGlass() override { return !hooks_.framed || !hooks_.framed() ? "the plugin is not inside of the frames of the game" : phone::PhoneGlass::Why(); }
@@ -520,6 +530,7 @@ private:
     int policeHere_ = -1;
     std::map<std::pair<uint64_t, uint64_t>, int> plates_;  // times that the game did not take one
     game::Wallet wallet_;
+    bool storyMoney_ = false;  // it plays with the save of the story
     clothes::Reader clothes_;  // the clothes of the game do not change from one server to another
     uint64_t wantedModel_ = 0;
     uint64_t frame_ = ~0ull;
