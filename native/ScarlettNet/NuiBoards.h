@@ -76,7 +76,7 @@ public:
         pages_.Session(server);
         Wake();
     }
-    void Server(const std::string& address, int port) { pages_.Server(address, port); }
+    void Server(const std::string& address, int port, bool away = false) { pages_.Server(address, port, away); }
     void Guard(bool closed) { pages_.Guard(closed); }
     DWORD ProcessId() const { return pages_.Pid(); }
 
