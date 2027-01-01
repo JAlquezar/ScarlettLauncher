@@ -202,7 +202,7 @@ public partial class MainWindow
     {
         var body = new StackPanel { Margin = new Thickness(14, 12, 14, 14) };
 
-        string summary = !string.IsNullOrWhiteSpace(srv.Motd) ? srv.Motd : srv.Description;
+        string summary = !string.IsNullOrWhiteSpace(srv.Motd) ? srv.Motd : I18n.Or($"str.serverdesc.{srv.Id}", srv.Description);
         body.Children.Add(new TextBlock
         {
             Text = string.IsNullOrWhiteSpace(summary) ? provider.DisplayName : summary,

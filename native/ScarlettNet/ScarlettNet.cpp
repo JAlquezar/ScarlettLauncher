@@ -36,6 +36,8 @@
 #include "LineFile.h"
 #include "NetWatch.h"
 #include "NuiDesk.h"
+#include "PadGame.h"
+#include "PadOrders.h"
 #include "PadPoll.h"
 #include "PauseMenu.h"
 #include "PhoneApps.h"
@@ -98,6 +100,7 @@ struct SessionConfig {
     std::string padScoreboard;
     std::string padCharacter;
     std::string padShop;
+    std::string padVoice;
     bool allowPause = false;
     bool returnsAlone = false;  // the launcher goes back in by itself after a restart that was said
     bool homeGuard = true;  // the pages of the server do not see the network of the player
@@ -385,7 +388,10 @@ static float WrapLocalRadians(float value) {
     return value;
 }
 
-static bool PollFirstXInput(ScarlettXInputState& outSt) {
+static constexpr const wchar_t* kPadsOffFile = L"\\scarlett_pads_off.txt";
+
+/// The gamepad that the player uses, as XInput says it. It may be of another maker.
+static bool PollPad(ScarlettXInputState& outSt) {
     using FnXInputGetState = DWORD(WINAPI*)(DWORD, ScarlettXInputState*);
     static FnXInputGetState s_xiGetState = nullptr;
     static std::atomic<bool> s_xiInit{false};
@@ -398,14 +404,23 @@ static bool PollFirstXInput(ScarlettXInputState& outSt) {
             s_xiGetState = reinterpret_cast<FnXInputGetState>(GetProcAddress(xiMod, "XInputGetState"));
         }
     }
-    if (!s_xiGetState) return false;
     static scarlett::input::PadPoll s_pads;  // the thread of the pages asks too
-    return s_pads.First(GetTickCount64(), [&](int slot) {
+    const ULONGLONG now = GetTickCount64();
+    const bool any = s_xiGetState != nullptr && s_pads.First(now, [&](int slot) {
         ScarlettXInputState st{};
         if (s_xiGetState(static_cast<DWORD>(slot), &st) != 0) return false;
         outSt = st;
         return true;
     });
+    const auto way = [](SHORT v) { return (std::max)(-1.0f, float(v) / 32767.0f); };
+    const ScarlettXInputGamepad& g = outSt.Gamepad;
+    const scarlett::pads::State xbox{any ? g.wButtons : 0u, g.bLeftTrigger / 255.0f, g.bRightTrigger / 255.0f, way(g.sThumbLX), way(g.sThumbLY), way(g.sThumbRX), way(g.sThumbRY)};
+    scarlett::pads::State pad;
+    if (!scarlett::pads::PadHub::The().Read(now, any ? &xbox : nullptr, pad)) return false;
+    const auto raw = [](float v) { return static_cast<SHORT>(std::lround(v * 32767.0f)); };
+    outSt.Gamepad = {static_cast<WORD>(pad.buttons), static_cast<BYTE>(std::lround(pad.leftTrigger * 255.0f)), static_cast<BYTE>(std::lround(pad.rightTrigger * 255.0f)),
+                     raw(pad.leftX), raw(pad.leftY), raw(pad.rightX), raw(pad.rightY)};
+    return true;
 }
 
 static bool SampleLocalAimInputHeld() {
@@ -415,7 +430,7 @@ static bool SampleLocalAimInputHeld() {
     if (fgPid != GetCurrentProcessId()) return false;
     if (scarlett::input::PlayerKeyDown(VK_RBUTTON)) return true;
     ScarlettXInputState st{};
-    return PollFirstXInput(st) && st.Gamepad.bLeftTrigger > 60;
+    return PollPad(st) && st.Gamepad.bLeftTrigger > 60;
 }
 
 /// The key or the button to get into a car.
@@ -426,7 +441,7 @@ static bool SampleGetInHeld() {
     if (fgPid != GetCurrentProcessId() || g_nametagOverlay.IsInputCaptured()) return false;
     if (scarlett::input::PlayerKeyDown('F')) return true;
     ScarlettXInputState st{};
-    return PollFirstXInput(st) && (st.Gamepad.wButtons & 0x8000U) != 0;  // Y
+    return PollPad(st) && (st.Gamepad.wButtons & 0x8000U) != 0;  // Y
 }
 
 static scarlett::WheelWish g_wheelWish;
@@ -538,7 +553,7 @@ static void SampleLocalDriverInputs(
     g_prevHKeyDown = hDown;
 
     ScarlettXInputState st{};
-    if (PollFirstXInput(st)) {
+    if (PollPad(st)) {
         int lxRaw = static_cast<int>(st.Gamepad.sThumbLX);
         if (lxRaw > 7849 || lxRaw < -7849) {
             float padSteer = (std::max)(-1.0f, (std::min)(1.0f, -static_cast<float>(lxRaw) / 32767.0f));
@@ -724,6 +739,7 @@ bool LoadSessionConfig(const std::wstring& dir, SessionConfig& outCfg) {
     outCfg.padScoreboard = g_panel.Get("padScoreboard");
     outCfg.padCharacter = g_panel.Get("padCharacter");
     outCfg.padShop = g_panel.Get("padShop");
+    outCfg.padVoice = g_panel.Get("padVoice");
     outCfg.homeGuard = on("homeGuard", true);
     outCfg.returnsAlone = on("returnsAlone", false);
     outCfg.voiceEnabled = on("voiceEnabled", true);
@@ -736,7 +752,7 @@ bool LoadSessionConfig(const std::wstring& dir, SessionConfig& outCfg) {
     scarlett::i18n::SetLanguageFromCode(outCfg.language);
     g_nametagOverlay.SetInputBinds(
         outCfg.keyChat, outCfg.keyScoreboard, outCfg.keyCharacter, outCfg.keyShop,
-        outCfg.padChat, outCfg.padScoreboard, outCfg.padCharacter, outCfg.padShop);
+        outCfg.padChat, outCfg.padScoreboard, outCfg.padCharacter, outCfg.padShop, outCfg.padVoice);
     return !outCfg.serverUrl.empty() && !outCfg.sessionToken.empty();
 }
 
@@ -1650,7 +1666,7 @@ scarlett::script::ScriptGame::Hooks ScriptHooks() {
     h.dark = [](bool on) { g_d3d12Overlay.SetPagesLast(on); };
     h.sticks = [](double* axes) {
         ScarlettXInputState st{};
-        if (!PollFirstXInput(st)) return false;
+        if (!PollPad(st)) return false;
         const SHORT raw[4] = {st.Gamepad.sThumbLX, st.Gamepad.sThumbLY, st.Gamepad.sThumbRX, st.Gamepad.sThumbRY};
         for (int i = 0; i < 4; ++i) axes[i] = (std::max)(-1.0, raw[i] / 32767.0);
         return true;
@@ -1661,7 +1677,7 @@ scarlett::script::ScriptGame::Hooks ScriptHooks() {
         if (g_spawnedVehicles.size() >= 32) g_spawnedVehicles.erase(g_spawnedVehicles.begin());
         g_spawnedVehicles.push_back(e);  // the traffic of before leaves it alone
     };
-    h.language = [] { return std::string(scarlett::i18n::IsEs() ? "es" : "en"); };
+    h.language = [] { return std::string(scarlett::i18n::Code()); };
     h.voice = [] {
         scarlett::script::VoiceNow v;
         int channel = -1;
@@ -2216,7 +2232,7 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
             const TickLock lock(g_stateMutex);
             srvName = g_cachedServerName;
         }
-        std::string connectedPrefix = scarlett::i18n::Tr("ScarlettNet v2.52.0 connected", "ScarlettNet v2.52.0 conectado");
+        std::string connectedPrefix = std::string("ScarlettNet v2.52.0 ") + scarlett::i18n::Tr("connected", "conectado");
         g_nametagOverlay.ShowToast(
             srvName.empty() ? connectedPrefix : ("ScarlettNet v2.52.0 -> " + srvName),
             4500);
@@ -3488,6 +3504,7 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
     bool voiceHudMuted = false;
     int voiceTalkCh = -1;
     std::string voicePttLabel;
+    if (g_nametagOverlay.PadTalks(now)) g_voiceEngine.HoldTalk(now);
     g_voiceEngine.GetLocalHudState(now, voiceHudEnabled, voiceHudMuted, voiceTalkCh, voicePttLabel);
     g_nametagOverlay.SetVoiceHudState(voiceHudEnabled, voiceHudMuted, voiceTalkCh, voicePttLabel);
 
@@ -4285,6 +4302,18 @@ bool OwnOrder(SOCKET udpSock, const std::wstring& modDir, const SessionConfig& c
         for (const std::string& line : said) g_nametagOverlay.PushEvent(scarlett::ui::EventKind::Chat, line, 9000);
         return true;
     }
+    {
+        std::string said;
+        bool on = scarlett::pads::PadHid::The().On(), changed = false;
+        if (scarlett::pads::PadOrder(msg, on, changed, said)) {
+            const std::wstring off = modDir + kPadsOffFile;
+            if (changed && on) { DeleteFileW(off.c_str()); scarlett::pads::PadHid::The().Start(); }
+            else if (changed) { scarlett::voice::detail::WriteSmallFile(off, ""); scarlett::pads::PadHid::The().Stop(); }
+            LogLine(modDir, std::string("[pad] ") + (on ? "on, " : "off, ") + std::to_string(scarlett::pads::PadGame::Kept()) + " times kept from the game");
+            g_nametagOverlay.PushEvent(scarlett::ui::EventKind::Chat, said, 9000);
+            return true;
+        }
+    }
     if (std::string said; msg.rfind("/names", 0) == 0) {
         scarlett::sight::NameChoices names = g_remotePeers.Names();
         const scarlett::sight::NameChoices before = names;
@@ -4738,7 +4767,7 @@ DWORD WINAPI WorkerThread(LPVOID) {
             ScarlettXInputState st{};
             scarlett::nui::PadState out;
             const auto way = [](SHORT v) { return float(v) / 32768.0f; };
-            if (PollFirstXInput(st)) out = {st.Gamepad.wButtons, st.Gamepad.bLeftTrigger > 60, st.Gamepad.bRightTrigger > 60, way(st.Gamepad.sThumbLX), way(st.Gamepad.sThumbLY), way(st.Gamepad.sThumbRX), way(st.Gamepad.sThumbRY)};
+            if (PollPad(st)) out = {st.Gamepad.wButtons, st.Gamepad.bLeftTrigger > 60, st.Gamepad.bRightTrigger > 60, way(st.Gamepad.sThumbLX), way(st.Gamepad.sThumbLY), way(st.Gamepad.sThumbRX), way(st.Gamepad.sThumbRY)};
             return out;
         };
         plugin.world = [] { return g_gameplayReady.load(); };
@@ -4786,6 +4815,7 @@ DWORD WINAPI WorkerThread(LPVOID) {
                 else if (HANDLE f = CreateFileW(file.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, 0, nullptr); f != INVALID_HANDLE_VALUE) CloseHandle(f);
             };
         };
+        if (isOn(kPadsOffFile)) scarlett::pads::PadHid::The().Start();
         g_scriptGame.SetPhotos(&scarlett::photo::FramePhoto::The(), isOn(L"\\scarlett_photos_off.txt"), keep(L"\\scarlett_photos_off.txt"));
         g_scriptGame.SetScreens(isOn(L"\\scarlett_screens_off.txt"), keep(L"\\scarlett_screens_off.txt"));
         g_scriptGame.SetHooks(ScriptHooks());
@@ -4796,6 +4826,8 @@ DWORD WINAPI WorkerThread(LPVOID) {
                 out.push_back({"/mic", scarlett::i18n::Tr("[number] Which microphone is used for your voice", "[n\xC3\xBAmero] Qu\xC3\xA9 micr\xC3\xB3""fono usa tu voz")});
             if (word.size() > 1 && std::string("/clean").rfind(word, 0) == 0)
                 out.push_back({"/clean", scarlett::i18n::Tr("[on|off] Takes the noise of your microphone away", "[on|off] Quita el ruido de tu micr\xC3\xB3""fono")});
+            if (word.size() > 1 && std::string("/pad").rfind(word, 0) == 0)
+                out.push_back({"/pad", scarlett::i18n::Tr("[on|off] PlayStation and Switch gamepads in our menus", "[on|off] Mandos de PlayStation y Switch en nuestros men\xC3\xBAs")});
             if (word.size() > 1 && std::string("/menu").rfind(word, 0) == 0)
                 out.push_back({"/menu", scarlett::i18n::Tr("[on|off] Servers, settings, keys and console. With off, its key does nothing", "[on|off] Servidores, ajustes, teclas y consola. Con off, su tecla no hace nada")});
             if (word.size() > 1 && std::string("/bug").rfind(word, 0) == 0)
@@ -4938,6 +4970,7 @@ DWORD WINAPI WorkerThread(LPVOID) {
             for (std::string& line : scarlett::room::TheRoom().TakeLines()) drained.push_back(std::move(line));
             scarlett::menu::PauseMenu::TakeLines(drained);
             scarlett::phone::PhoneApps::TakeLines(drained);
+            scarlett::pads::PadHid::The().TakeLines(drained);
             for (std::string& line : g_scriptGame.TakeLines()) drained.push_back(std::move(line));
             if (std::string line = g_scriptGame.Stuck(GetTickCount64()); !line.empty()) drained.push_back(std::move(line));
             for (const std::string& line : drained) {
@@ -4945,6 +4978,13 @@ DWORD WINAPI WorkerThread(LPVOID) {
             }
         };
         drainAllLogs();
+
+        // Also without a server: the menu of the servers opens there too.
+        static bool s_padsTried = false;
+        if (!s_padsTried && g_gameplayReady.load()) {
+            s_padsTried = true;
+            LogLine(modDir, "[pad] " + scarlett::pads::PadGame::Open(modDir, scarlett::net::Snet2ClientSession::kClientTag, g_gameBase.load(), GetTickCount64()));
+        }
 
         SessionConfig cfg{};
         bool haveCfg = LoadSessionConfig(modDir, cfg);
@@ -4958,7 +4998,7 @@ DWORD WINAPI WorkerThread(LPVOID) {
             cfg = lastCfg;
             haveCfg = true;
         }
-        scarlett::menu::PauseMenu::Say(haveCfg && g_sessionActive.load() && !WasLeft(cfg.sessionToken), scarlett::i18n::IsEs());
+        scarlett::menu::PauseMenu::Say(haveCfg && g_sessionActive.load() && !WasLeft(cfg.sessionToken), scarlett::i18n::Now());
         if (haveCfg && (endedToken.empty() || cfg.sessionToken != endedToken) && !WasLeft(cfg.sessionToken)) {
             {
                 std::lock_guard<std::mutex> lk(g_udpCfgMutex);

@@ -19,10 +19,10 @@ public sealed record PreflightReport(
         {
             var issues = GameChecks.Concat(RunnerChecks)
                 .Where(c => !c.Passed)
-                .Select(c => c.IsWarningOnly ? $"[Aviso] {c.Name}: {c.Detail}" : $"[Falta] {c.Name}: {c.Detail}")
+                .Select(c => c.IsWarningOnly ? I18n.F("str.pre.notice_fmt", c.Name, c.Detail) : I18n.F("str.pre.missing_fmt", c.Name, c.Detail))
                 .ToList();
 
-            return issues.Count == 0 ? "Todas las comprobaciones previas correctas." : string.Join("\n", issues);
+            return issues.Count == 0 ? I18n.T("str.pre.all_ok") : string.Join("\n", issues);
         }
     }
 }
@@ -55,14 +55,14 @@ public static class PreflightValidator
                 GameLocator.ExeName,
                 false,
                 false,
-                "Carpeta del juego no seleccionada o no existe."));
+                I18n.T("str.pre.no_game_dir")));
             return items;
         }
 
         string exePath = Path.Combine(gameDir, GameLocator.ExeName);
         items.Add(File.Exists(exePath)
             ? new PreflightCheckItem(GameLocator.ExeName, true, false, "Presente.")
-            : new PreflightCheckItem(GameLocator.ExeName, false, false, $"No encontrado en {gameDir}."));
+            : new PreflightCheckItem(GameLocator.ExeName, false, false, I18n.F("str.pre.not_in_fmt", gameDir)));
         if (File.Exists(exePath) && GameBuild.Explain(GameBuild.Read(exePath)) is { } problem)
             items.Add(new PreflightCheckItem(GameLocator.ExeName, false, true, problem));
 
@@ -73,22 +73,22 @@ public static class PreflightValidator
         }
         catch (Exception ex)
         {
-            items.Add(new PreflightCheckItem("Archivos .rpf", false, false, $"Error al leer carpeta: {ex.Message}"));
+            items.Add(new PreflightCheckItem(I18n.T("str.pre.rpf_files"), false, false, I18n.F("str.pre.dir_error_fmt", ex.Message)));
         }
 
         string appdataPath = Path.Combine(gameDir, "appdata0.rpf");
         bool hasAppdata = File.Exists(appdataPath);
         if (hasRpf && hasAppdata)
         {
-            items.Add(new PreflightCheckItem("Archivos .rpf", true, false, "appdata0.rpf y paquetes presentes."));
+            items.Add(new PreflightCheckItem(I18n.T("str.pre.rpf_files"), true, false, I18n.T("str.pre.rpf_ok")));
         }
         else if (!hasRpf)
         {
-            items.Add(new PreflightCheckItem("Archivos .rpf", false, false, "No hay archivos .rpf junto al ejecutable."));
+            items.Add(new PreflightCheckItem(I18n.T("str.pre.rpf_files"), false, false, I18n.T("str.pre.no_rpf")));
         }
         else
         {
-            items.Add(new PreflightCheckItem("appdata0.rpf", false, false, "Falta appdata0.rpf en la carpeta del juego."));
+            items.Add(new PreflightCheckItem("appdata0.rpf", false, false, I18n.T("str.pre.no_appdata0")));
         }
 
         string ttdbPath = Path.Combine(gameDir, "data", "ttdb", "graphics", "ttdb_graphics.ttpf");
@@ -98,7 +98,7 @@ public static class PreflightValidator
                 "ttdb_graphics.ttpf",
                 false,
                 true,
-                "No encontrado en data\\ttdb\\graphics\\ (puede causar crash +0x3e42541 tras la pantalla de título)."));
+                I18n.T("str.pre.no_ttdb")));
 
         return items;
     }
@@ -109,7 +109,7 @@ public static class PreflightValidator
 
         if (string.IsNullOrWhiteSpace(runnerRoot) || !Directory.Exists(runnerRoot))
         {
-            items.Add(new PreflightCheckItem(profile.Name, false, false, "El runner no está instalado."));
+            items.Add(new PreflightCheckItem(profile.Name, false, false, I18n.T("str.pre.no_runner")));
             return items;
         }
 
@@ -117,8 +117,8 @@ public static class PreflightValidator
         {
             string genericExe = profile.IsLarpCompatible ? PortLaunch.OwnLauncherPath(profile, config) : LarpInstaller.ExePath(profile, config);
             items.Add(!string.IsNullOrEmpty(genericExe) && File.Exists(genericExe)
-                ? new PreflightCheckItem(Path.GetFileName(genericExe), true, false, "Ejecutable presente.")
-                : new PreflightCheckItem(profile.Name, false, false, "No se encontró el ejecutable .exe del runner."));
+                ? new PreflightCheckItem(Path.GetFileName(genericExe), true, false, I18n.T("str.pre.exe_ok"))
+                : new PreflightCheckItem(profile.Name, false, false, I18n.T("str.pre.no_runner_exe")));
             return items;
         }
 
@@ -133,7 +133,7 @@ public static class PreflightValidator
 
         items.Add(File.Exists(exePath)
             ? new PreflightCheckItem(exeLabel, true, false, "Presente.")
-            : new PreflightCheckItem(exeLabel, false, false, "Falta el ejecutable del runner."));
+            : new PreflightCheckItem(exeLabel, false, false, I18n.T("str.pre.exe_missing")));
 
         if (!profile.NeedsShaderReplace)
         {
@@ -147,8 +147,8 @@ public static class PreflightValidator
             : Path.Combine(runnerRoot, "shader-replace");
         string shaderReplaceLabel = usesBinLayout ? "bin\\shader-replace" : "shader-replace";
         items.Add(HasAtLeastOneEntry(shaderReplaceDir)
-            ? new PreflightCheckItem(shaderReplaceLabel, true, false, "Shaders de reemplazo presentes.")
-            : new PreflightCheckItem(shaderReplaceLabel, false, false, $"Carpeta {shaderReplaceLabel} ausente o vacía. Reinstala el port."));
+            ? new PreflightCheckItem(shaderReplaceLabel, true, false, I18n.T("str.pre.shaders_ok"))
+            : new PreflightCheckItem(shaderReplaceLabel, false, false, I18n.F("str.pre.shaders_missing_fmt", shaderReplaceLabel)));
 
         if (!usesBinLayout && Directory.Exists(shaderReplaceDir)
             && File.Exists(Path.Combine(shaderReplaceDir, ".shader-pack-version")))
@@ -157,7 +157,7 @@ public static class PreflightValidator
                 shaderReplaceLabel,
                 false,
                 true,
-                "Se detectaron shaders externos mezclados (.shader-pack-version). Usa Ajustes -> PC y Componentes para revisar o reinstala el port."));
+                I18n.T("str.pre.shaders_mixed")));
         }
 
         items.Add(CheckAgility(runnerRoot, exeDir, hasRuntimeScript));
@@ -167,21 +167,21 @@ public static class PreflightValidator
             string sdlPath = Path.Combine(exeDir, "SDL3.dll");
             string sdlLabel = Path.GetRelativePath(runnerRoot, sdlPath);
             items.Add(File.Exists(sdlPath)
-                ? new PreflightCheckItem(sdlLabel, true, false, "SDL3 presente.")
-                : new PreflightCheckItem(sdlLabel, false, false, "Falta SDL3.dll. Pulsa Instalar / Reparar para descargar runtimes verificados."));
+                ? new PreflightCheckItem(sdlLabel, true, false, I18n.T("str.pre.sdl_ok"))
+                : new PreflightCheckItem(sdlLabel, false, false, I18n.T("str.pre.no_sdl")));
         }
 
         string dlssDir = Path.Combine(exeDir, "dlss");
         string dlssLabel = Path.GetRelativePath(runnerRoot, dlssDir);
         items.Add(Directory.Exists(dlssDir)
             ? new PreflightCheckItem(dlssLabel, true, false, "Presente.")
-            : new PreflightCheckItem(dlssLabel, false, !usesBinLayout, $"Falta carpeta {dlssLabel}."));
+            : new PreflightCheckItem(dlssLabel, false, !usesBinLayout, I18n.F("str.pre.folder_missing_fmt", dlssLabel)));
 
         string fsrDir = Path.Combine(exeDir, "fsr");
         string fsrLabel = Path.GetRelativePath(runnerRoot, fsrDir);
         items.Add(Directory.Exists(fsrDir)
             ? new PreflightCheckItem(fsrLabel, true, false, "Presente.")
-            : new PreflightCheckItem(fsrLabel, false, !usesBinLayout, $"Falta carpeta {fsrLabel}."));
+            : new PreflightCheckItem(fsrLabel, false, !usesBinLayout, I18n.F("str.pre.folder_missing_fmt", fsrLabel)));
 
         return items;
     }
@@ -191,10 +191,10 @@ public static class PreflightValidator
         string d3d12Core = Path.Combine(exeDir, "D3D12", "D3D12Core.dll");
         string d3d12Label = Path.GetRelativePath(runnerRoot, d3d12Core);
         string missing = hasRuntimeScript
-            ? "Falta D3D12Core.dll. Pulsa Instalar / Reparar para descargar runtimes verificados."
-            : "Falta D3D12Core.dll. Pulsa Instalar / Reparar.";
+            ? I18n.T("str.pre.no_d3d12_get")
+            : I18n.T("str.pre.no_d3d12");
         return File.Exists(d3d12Core)
-            ? new PreflightCheckItem(d3d12Label, true, false, "Agility SDK presente.")
+            ? new PreflightCheckItem(d3d12Label, true, false, I18n.T("str.pre.agility_ok"))
             : new PreflightCheckItem(d3d12Label, false, false, missing);
     }
 

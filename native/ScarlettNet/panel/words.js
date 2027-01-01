@@ -1,4 +1,4 @@
-// What the panel says, in the two languages of the plugin.
+// What the panel says, in each language of the plugin.
 'use strict';
 
 const WORDS = {
@@ -41,7 +41,7 @@ const WORDS = {
     menuNone: 'Without a key, this menu opens by writing /menu in the chat.', both: 'The same key as: {0}', noKeys: 'The resources of this server do not use keys of their own.', noServer: 'The keys of a server appear here when you are in one.', resource: 'A resource of this server uses it ({0}).',
     // Console
     filter: 'Show only the lines with...', order: 'Write an order, for example /bug the car disappeared', nothing: 'Nothing yet.',
-    orders: [['/bug', 'what happened: saves a report with the last seconds of the log'], ['/mic', 'the microphones, and a number to choose one'], ['/clean', 'on or off: takes the noise of your microphone away'], ['/volume', 'name and percentage: how loud one person is'], ['/names', 'on, off, walls on, walls off or metres: the names over the heads'], ['/keys', 'the keys of this server'], ['/bind', 'order and key: changes one of them'], ['/menu', 'on or off: the key of this menu'], ['/disconnect', 'leaves the server and stays in the game'], ['/limits', 'how much room the game has for cars and people'], ['/discord', 'on or off: what your Discord shows'], ['/crashlog', 'on or off: writes down why the game closed'], ['/taskorder', 'on or off: the order of the tasks of the characters']],
+    orders: [['/bug', 'what happened: saves a report with the last seconds of the log'], ['/mic', 'the microphones, and a number to choose one'], ['/pad', 'on or off: the PlayStation and Switch gamepads in our menus; alone, which one is there'], ['/clean', 'on or off: takes the noise of your microphone away'], ['/volume', 'name and percentage: how loud one person is'], ['/names', 'on, off, walls on, walls off or metres: the names over the heads'], ['/keys', 'the keys of this server'], ['/bind', 'order and key: changes one of them'], ['/menu', 'on or off: the key of this menu'], ['/disconnect', 'leaves the server and stays in the game'], ['/limits', 'how much room the game has for cars and people'], ['/discord', 'on or off: what your Discord shows'], ['/crashlog', 'on or off: writes down why the game closed'], ['/taskorder', 'on or off: the order of the tasks of the characters']],
   },
   es: {
     servers: 'Servidores', settings: 'Ajustes', keys: 'Teclas', console: 'Consola',
@@ -76,6 +76,41 @@ const WORDS = {
     keyMenu: 'Este menú', keyChat: 'Chat', keyScoreboard: 'Jugadores', keyCharacter: 'Personaje', keyShop: 'Tienda', keyVoicePtt: 'Hablar', keyVoiceRadio: 'Hablar por la radio', gamepad: 'Mando', pad: 'Mando: {0}', padNote: 'Con las flechas a los lados cambias los botones del mando.', padNone: 'Ninguno',
     menuNone: 'Sin tecla, este menú se abre escribiendo /menu en el chat.', both: 'La misma tecla que: {0}', noKeys: 'Los recursos de este servidor no usan teclas propias.', noServer: 'Las teclas de un servidor aparecen aquí cuando estás en uno.', resource: 'La usa un recurso de este servidor ({0}).',
     filter: 'Mostrar solo las líneas con...', order: 'Escribe una orden, por ejemplo /bug el coche ha desaparecido', nothing: 'Nada todavía.',
-    orders: [['/bug', 'qué ha pasado: guarda un informe con los últimos segundos del registro'], ['/mic', 'los micrófonos, y un número para elegir uno'], ['/clean', 'on u off: quita el ruido de tu micrófono'], ['/volume', 'nombre y porcentaje: cómo de alto se oye a una persona'], ['/names', 'on, off, walls on, walls off o metros: los nombres sobre las cabezas'], ['/keys', 'las teclas de este servidor'], ['/bind', 'orden y tecla: cambia una de ellas'], ['/menu', 'on u off: la tecla de este menú'], ['/disconnect', 'sale del servidor y sigue en el juego'], ['/limits', 'cuánto sitio tiene el juego para coches y gente'], ['/discord', 'on u off: lo que muestra tu Discord'], ['/crashlog', 'on u off: apunta por qué se ha cerrado el juego'], ['/taskorder', 'on u off: el orden de las tareas de los personajes']],
+    orders: [['/bug', 'qué ha pasado: guarda un informe con los últimos segundos del registro'], ['/mic', 'los micrófonos, y un número para elegir uno'], ['/pad', 'on u off: los mandos de PlayStation y Switch en nuestros menús; sin nada más, cuál hay'], ['/clean', 'on u off: quita el ruido de tu micrófono'], ['/volume', 'nombre y porcentaje: cómo de alto se oye a una persona'], ['/names', 'on, off, walls on, walls off o metros: los nombres sobre las cabezas'], ['/keys', 'las teclas de este servidor'], ['/bind', 'orden y tecla: cambia una de ellas'], ['/menu', 'on u off: la tecla de este menú'], ['/disconnect', 'sale del servidor y sigue en el juego'], ['/limits', 'cuánto sitio tiene el juego para coches y gente'], ['/discord', 'on u off: lo que muestra tu Discord'], ['/crashlog', 'on u off: apunta por qué se ha cerrado el juego'], ['/taskorder', 'on u off: el orden de las tareas de los personajes']],
+  },
+  pt: {
+    servers: 'Servidores', settings: 'Configurações', keys: 'Teclas', console: 'Console',
+    playing: 'Em {0}', alone: 'Jogando sozinho', version: 'Scarlett {0}',
+    enter: 'Entrar', change: 'Mudar', close: 'Fechar', erase: 'Del', back: 'Voltar', tab: 'Aba', favorite: 'Favorito', again: 'Procurar de novo', search: 'Procurar', run: 'Executar', none: 'Sem tecla', usual: 'A de sempre', pick: 'Escolher',
+    searchHere: 'Procure por nome, ou escreva um endereço ou um código', quick: 'Jogo rápido', quickNote: 'O launcher procura um servidor com gente e bom ping, e tenta até três.',
+    view: 'Mostrar', all: 'Todos', favorites: 'Favoritos', recent: 'Os últimos', looking: 'Procurando servidores...', direct: 'Entrar em {0}', directNote: 'Não está na lista. Você entra com o que escreveu.',
+    leave: 'Sair de {0}', leaveNote: 'Você sai do servidor e continua no seu jogo.', here: 'Você está aqui', sureLeave: 'Aperte de novo: você sai de {0} para entrar',
+    noneAll: 'Não há servidores na lista agora. Acima você pode escrever o endereço ou o código de um.', noneFavorites: 'Você ainda não tem favoritos. Aperte F sobre um servidor.', noneRecent: 'Você ainda não esteve em nenhum servidor.', noneFound: 'Nenhum servidor com esse nome.',
+    closed: 'O launcher está fechado', closedNote: 'É o launcher que entra nos servidores, porque só ele tem a sua identidade. Abra o launcher e a lista aparece aqui sozinha. Não precisa fechar o jogo.',
+    wait: 'Perguntando ao launcher...', players: 'Jogadores', ping: 'Ping', region: 'Região', needs: 'Mods de que precisa', runs: 'Versão', last: 'Última vez', password: 'Tem senha', guests: 'Só para quem está na lista dele', silent: 'Não responde', unknown: 'Ainda não perguntado',
+    lookingAt: 'Olhando {0}', joining: 'Entrando em {0}', waiting: 'Esperando {0}', inside: 'Você está em {0}', insideText: 'O jogo está indo para lá.', failed: 'Você não conseguiu entrar em {0}', failedAny: 'Você não conseguiu entrar', cancel: 'Cancelar', ok: 'Fechar isto', moment: 'Um momento...',
+    rules: 'As regras de {0}', accept: 'Aceito', no: 'Não, voltar', passwordOf: 'A senha de {0}', remember: 'Entrar e lembrar', once: 'Entrar',
+    silentTitle: 'Talvez o jogo não chegue a {0}', tryIt: 'Tentar mesmo assim', otherKey: '{0} não é o mesmo de antes', trust: 'Confio, entrar',
+    download: '{0} tem arquivos para você', files: '{0} arquivos, {1}', filesUnknown: 'Ele não disse quantos são.', downloadText: 'São as páginas, os sons e o código dos recursos dele. Ficam neste computador, então da próxima vez só vem o que mudou.', yesOnce: 'Baixar, desta vez', yesAlways: 'Sempre deste servidor',
+    voice: 'Voz', privacy: 'Servidores e privacidade', menu: 'O menu',
+    voiceEnabled: 'Chat de voz', voiceEnabledNote: 'Você ouve quem está perto, e quem está perto ouve você.',
+    microphone: 'Microfone', microphoneNote: 'A barra se mexe quando você fala, também sem servidor. O do Windows é o que o Windows escolheu para falar.', windows: 'O do Windows', noMicrophone: 'Não há nenhum',
+    clean: 'Tirar o ruído', cleanNote: 'Ventiladores, teclado e a rua se ouvem menos.',
+    voicePushToTalk: 'Falar', hold: 'Enquanto segura {0}', open: 'Sempre', voicePushToTalkNote: 'Com Sempre, o microfone abre sozinho quando você fala.',
+    voiceVolume: 'Volume dos outros', voiceVolumeNote: 'Para mudar só uma pessoa: /volume no console.',
+    voiceRangeMeters: 'Até onde você ouve', metres: '{0} m', voiceRangeMetersNote: 'O servidor pode diminuir.',
+    distance: 'Sussurrar, falar ou gritar', distanceNote: 'Esta tecla muda até onde a sua voz chega. Ela é mudada em Teclas.', distanceNone: 'Não há neste servidor',
+    homeGuard: 'Proteger a rede da minha casa', homeGuardNote: 'As páginas de um servidor não podem ver seu roteador nem os outros computadores da sua casa.',
+    askDownload: 'Perguntar antes de baixar', askDownloadNote: 'Diz quanto há antes de você entrar em um servidor pela primeira vez.',
+    returnsAlone: 'Voltar depois de um reinício', returnsAloneNote: 'Quando o servidor avisa que vai reiniciar, você volta a entrar sozinho assim que ele abrir.',
+    pingServers: 'Medir o ping da lista', pingServersNote: 'Cada servidor da lista vê seu endereço quando é medido. Sem isto, só os seus são perguntados.',
+    streamerPrivacy: 'Ocultar endereços', streamerPrivacyNote: 'Para quem mostra a tela: os endereços não aparecem aqui nem no launcher.',
+    language: 'Idioma', languageNote: 'O do launcher e o de tudo o que a Scarlett desenha no jogo.',
+    yes: 'Sim', off: 'Não', closedSettings: 'O launcher está fechado. O que você mudar já funciona, e o launcher pega quando abrir.',
+    own: 'Scarlett', ofServer: 'Este servidor', press: 'Aperte uma tecla', pressNote: 'Esc deixa como estava.', notThat: 'Essa tecla não pode ser usada aqui. Servem as letras, os números, de F1 a F12, Tab, Insert, Home, End, Page Up e Page Down.', notThatServer: 'Essa tecla não é conhecida.',
+    keyMenu: 'Este menu', keyChat: 'Chat', keyScoreboard: 'Jogadores', keyCharacter: 'Personagem', keyShop: 'Loja', keyVoicePtt: 'Falar', keyVoiceRadio: 'Falar no rádio', gamepad: 'Controle', pad: 'Controle: {0}', padNote: 'Com as setas para os lados você muda os botões do controle.', padNone: 'Nenhum',
+    menuNone: 'Sem tecla, este menu abre escrevendo /menu no chat.', both: 'A mesma tecla que: {0}', noKeys: 'Os recursos deste servidor não usam teclas próprias.', noServer: 'As teclas de um servidor aparecem aqui quando você está em um.', resource: 'Um recurso deste servidor usa ({0}).',
+    filter: 'Mostrar só as linhas com...', order: 'Escreva um comando, por exemplo /bug o carro sumiu', nothing: 'Nada ainda.',
+    orders: [['/bug', 'o que aconteceu: salva um relatório com os últimos segundos do registro'], ['/mic', 'os microfones, e um número para escolher um'], ['/pad', 'on ou off: os controles de PlayStation e Switch nos nossos menus; sozinho, qual está ligado'], ['/clean', 'on ou off: tira o ruído do seu microfone'], ['/volume', 'nome e porcentagem: o volume de uma pessoa'], ['/names', 'on, off, walls on, walls off ou metros: os nomes sobre as cabeças'], ['/keys', 'as teclas deste servidor'], ['/bind', 'comando e tecla: muda uma delas'], ['/menu', 'on ou off: a tecla deste menu'], ['/disconnect', 'sai do servidor e continua no jogo'], ['/limits', 'quanto espaço o jogo tem para carros e pessoas'], ['/discord', 'on ou off: o que o seu Discord mostra'], ['/crashlog', 'on ou off: anota por que o jogo fechou'], ['/taskorder', 'on ou off: a ordem das tarefas dos personagens']],
   },
 };

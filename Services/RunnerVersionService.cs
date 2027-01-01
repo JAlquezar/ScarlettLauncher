@@ -159,7 +159,7 @@ public static class RunnerVersionService
     public static string RollbackSnapshot(string zipPath, RunnerProfile profile, AppConfig config, IProgress<string> log)
     {
         if (!File.Exists(zipPath))
-            throw new FileNotFoundException("No se encontró el snapshot de versión.", zipPath);
+            throw new FileNotFoundException(I18n.T("str.err.no_snapshot"), zipPath);
         PortFolders.EnsureOurs(profile, config);
 
         string rootDir = Path.GetFullPath(LarpInstaller.RunnerRootDir(profile, config));
@@ -190,7 +190,7 @@ public static class RunnerVersionService
 
                 string target = Path.GetFullPath(Path.Combine(rootDir, rel));
                 if (!target.StartsWith(rootPrefix, StringComparison.OrdinalIgnoreCase))
-                    throw new InvalidDataException($"Entrada insegura en snapshot bloqueada: {entry.FullName}");
+                    throw new InvalidDataException(I18n.F("str.err.zip_outside_fmt", entry.FullName));
 
                 Directory.CreateDirectory(Path.GetDirectoryName(target)!);
                 entry.ExtractToFile(target, overwrite: true);

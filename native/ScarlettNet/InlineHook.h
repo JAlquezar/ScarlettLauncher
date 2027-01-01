@@ -29,33 +29,12 @@ public:
         return true;
     }
 
-    /// Whether the five bytes of a jump fit there in a single write: in eight bytes of the processor, or in sixteen.
-    static bool OneWrite(const uint8_t* target) { const auto at = reinterpret_cast<uintptr_t>(target); return (at & 7) <= 3 || (at & 15) <= 11; }
+    /// Whether that many bytes, the five of a jump, fit there in a single write: in eight bytes of the processor, or in sixteen.
+    static bool OneWrite(const uint8_t* target, size_t bytes = 5) { const auto at = reinterpret_cast<uintptr_t>(target); return (at & 7) + bytes <= 8 || (at & 15) + bytes <= 16; }
     /// @param step where it goes, less than 2 GB away
-    static bool PutJump(uint8_t* target, const uint8_t* step) {
-        if (!OneWrite(target)) return false;
-        const auto at = reinterpret_cast<uintptr_t>(target);
-        const size_t wide = (at & 7) <= 3 ? 8 : 16, in = at & (wide - 1);
-        uint8_t* block = target - in;
-        const auto away = static_cast<int32_t>(step - (target + 5));
-        alignas(16) uint8_t patch[16];
-        std::memcpy(patch, block, wide);
-        patch[in] = 0xE9;
-        std::memcpy(patch + in + 1, &away, 4);
-        LONG64 half[2]{};
-        std::memcpy(half, patch, wide);
-        DWORD old = 0, none = 0;
-        if (!VirtualProtect(block, wide, PAGE_EXECUTE_READWRITE, &old)) return false;
-        if (wide == 8) InterlockedExchange64(reinterpret_cast<volatile LONG64*>(block), half[0]);
-        else {
-            alignas(16) LONG64 was[2];
-            std::memcpy(was, block, 16);
-            while (!InterlockedCompareExchange128(reinterpret_cast<volatile LONG64*>(block), half[1], half[0], was)) {}
-        }
-        VirtualProtect(block, wide, old, &none);
-        FlushInstructionCache(GetCurrentProcess(), block, wide);
-        return true;
-    }
+    static bool PutJump(uint8_t* target, const uint8_t* step) { return Put(target, step, 0xE9, 5); }
+    /// The same with a call, that comes back. What is left of the instruction that was there does nothing.
+    static bool PutCall(uint8_t* target, const uint8_t* step, size_t bytes) { return bytes >= 5 && Put(target, step, 0xE8, bytes); }
     static void Jump(uint8_t* at, const void* to) {
         const uint8_t code[6] = {0xFF, 0x25, 0, 0, 0, 0};
         std::memcpy(at, code, 6);
@@ -87,12 +66,57 @@ public:
         return nullptr;
     }
 
-private:
     static bool Same(const uint8_t* at, const uint8_t* want, size_t n) {
         __try { return std::memcmp(at, want, n) == 0; } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
     }
+
+private:
+    static bool Put(uint8_t* target, const uint8_t* step, uint8_t code, size_t bytes) {
+        if (!OneWrite(target, bytes)) return false;
+        const auto at = reinterpret_cast<uintptr_t>(target);
+        const size_t wide = (at & 7) + bytes <= 8 ? 8 : 16, in = at & (wide - 1);
+        uint8_t* block = target - in;
+        const auto away = static_cast<int32_t>(step - (target + 5));
+        alignas(16) uint8_t patch[16];
+        std::memcpy(patch, block, wide);
+        patch[in] = code;
+        std::memcpy(patch + in + 1, &away, 4);
+        for (size_t i = 5; i < bytes; ++i) patch[in + i] = 0x90;
+        LONG64 half[2]{};
+        std::memcpy(half, patch, wide);
+        DWORD old = 0, none = 0;
+        if (!VirtualProtect(block, wide, PAGE_EXECUTE_READWRITE, &old)) return false;
+        if (wide == 8) InterlockedExchange64(reinterpret_cast<volatile LONG64*>(block), half[0]);
+        else {
+            alignas(16) LONG64 was[2];
+            std::memcpy(was, block, 16);
+            while (!InterlockedCompareExchange128(reinterpret_cast<volatile LONG64*>(block), half[1], half[0], was)) {}
+        }
+        VirtualProtect(block, wide, old, &none);
+        FlushInstructionCache(GetCurrentProcess(), block, wide);
+        return true;
+    }
     void Drop() { VirtualFree(page_, 0, MEM_RELEASE); page_ = nullptr; }
 
+    uint8_t* page_ = nullptr;
+};
+
+/// The same for a single call of the game: it goes to ours, with what it was going to give to the other.
+class CallHook {
+public:
+    /// @param first the whole instruction of the call
+    bool Install(uint8_t* target, const uint8_t* first, size_t bytes, void* ours) {
+        if (page_ != nullptr || !IsReadableExec(target) || !InlineHook::Same(target, first, bytes)) return false;
+        page_ = InlineHook::Near(target);
+        if (page_ == nullptr) return false;
+        InlineHook::Jump(page_, ours);
+        if (InlineHook::Seal(page_) && InlineHook::PutCall(target, page_, bytes)) return true;
+        VirtualFree(page_, 0, MEM_RELEASE);
+        page_ = nullptr;
+        return false;
+    }
+
+private:
     uint8_t* page_ = nullptr;
 };
 

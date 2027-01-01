@@ -281,7 +281,7 @@ public partial class MainWindow
                 {
                     int restoredFiles = SaveBackupService.RestoreBackup(b.FilePath, ActiveRunner, _config);
                     RenderSaveBackups();
-                    string statusMsg = $"{I18n.F("str.settings.backup_restored_fmt", b.FileName)} ({restoredFiles} archivos)";
+                    string statusMsg = I18n.F("str.settings.restored_files_fmt", I18n.F("str.settings.backup_restored_fmt", b.FileName), restoredFiles);
                     SetStatus(statusMsg);
                     AppendLog($"[scarlett] {statusMsg}");
                 }

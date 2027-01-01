@@ -4,7 +4,7 @@
   const asked = new URLSearchParams(location.search), language = asked.get('language') || 'en';
   document.documentElement.style.background = 'linear-gradient(160deg, #6f93a8, #31505f 55%, #1f2a22)';
   const say = data => postMessage(data, '*');
-  const values = { keyChat: 'Y', keyScoreboard: 'F2', keyCharacter: 'F3', keyShop: 'F11', keyVoicePtt: 'V', keyVoiceRadio: 'B', keyMenu: 'F1', padChat: 'lb_up', padScoreboard: 'lb_down', padCharacter: 'rb_right', padShop: 'rb_left',
+  const values = { keyChat: 'Y', keyScoreboard: 'F2', keyCharacter: 'F3', keyShop: 'F11', keyVoicePtt: 'V', keyVoiceRadio: 'B', keyMenu: 'F1', padChat: 'lb_up', padScoreboard: 'lb_down', padCharacter: 'rb_right', padShop: 'rb_left', padVoice: 'rb_down',
     voiceEnabled: 'true', voicePushToTalk: 'true', voiceVolume: '100', voiceRangeMeters: '35', homeGuard: 'true', returnsAlone: 'true', askDownload: 'true', pingServers: 'true', streamerPrivacy: 'false', language };
   const keys = [['voicerange', language === 'es' ? 'Susurrar, hablar o gritar' : 'Whisper, speak or shout', 'F9'], ['admin-menu', 'Administration', 'F4'], ['+playerlist', 'Players', 'F2'], ['use', 'Use the place where you are', 'E'], ['phone', 'Phone', '-']];
   const row = (name, address, players, max, ping, more = {}) => ({ id: address, name, address, shown: address, region: 'EU', about: '', tags: [], players, max, password: false, list: false, mods: 0, version: '2.51.0', up: ping != null, ping, note: '', favorite: false, last: 0, ...more });
@@ -21,7 +21,7 @@
     password: { phase: 'ask', ask: 'password', number: 2, server: list[1].name, text: '' }, silent: { phase: 'ask', ask: 'silent', number: 3, server: list[2].name, text: 'The port of the game (UDP 30121) does not answer.' },
     download: { phase: 'ask', ask: 'download', number: 4, server: list[0].name, text: '', files: 214, bytes: 73400320 }, otherKey: { phase: 'ask', ask: 'otherKey', number: 5, server: list[0].name, text: 'This server showed another key than the last time.' } };
   let tab = asked.get('tab') || 'servers', now = entry[asked.get('entry') || ''];
-  const state = () => say({ type: 'state', tab, language: values.language, version: 'preview', launcher: asked.get('launcher') !== 'no', server: asked.get('in') ? list[0].name : '', clean: true, values: { ...values }, keys: keys.map(k => [...k]) });
+  const state = () => say({ type: 'state', tab, language: values.language, version: 'preview', launcher: asked.get('launcher') !== 'no', server: asked.get('in') ? list[0].name : '', clean: true, pad: asked.get('pad') || '', values: { ...values }, keys: keys.map(k => [...k]) });
   const launcher = () => asked.get('launcher') === 'no' || say({ type: 'launcher', said: { number: 1, list, looking: false, entry: { address: '', server: '', text: '', ask: 'none', number: 0, files: 0, bytes: 0, ...now }, here: asked.get('in') ? list[0].address : '', settings: values } });
   window.GetParentResourceName = () => 'scarlett.panel';
   window.calls = [];

@@ -246,7 +246,7 @@ public static class RunnerArchive
         if (proc.ExitCode != 0)
         {
             throw new InvalidOperationException(
-                $"La descarga verificada de runtimes falló (código {proc.ExitCode}). Puedes reintentar pulsando Instalar / Reparar.");
+                I18n.F("str.err.runtimes_fmt", proc.ExitCode));
         }
 
         log.Report("[scarlett] " + I18n.T("str.ports.install_libraries_ready"));

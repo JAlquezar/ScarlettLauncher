@@ -38,7 +38,8 @@ public sealed record ScarlettSessionFile(
     string ServerKeyHex = "",
     bool ReturnsAlone = false,
     string KeyMenu = "F1",
-    bool ServerAway = false);
+    bool ServerAway = false,
+    string PadVoice = "rb_down");
 
 /// <summary>
 /// Clean-room bridge managing mods/scarlett_session.json, external AOB/NativeDB profiles,

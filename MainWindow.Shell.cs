@@ -38,7 +38,7 @@ public partial class MainWindow
 
     private void OnToggleQuickLanguage(object sender, RoutedEventArgs e)
     {
-        string next = I18n.CurrentCode.StartsWith("es", StringComparison.OrdinalIgnoreCase) ? "en" : "es";
+        string next = I18n.NextBuiltIn(I18n.BuiltInCode);
         _config.Language = next;
         ConfigStore.Save(_config);
         I18n.Apply(next);
@@ -72,7 +72,7 @@ public partial class MainWindow
             ? $"{I18n.T("str.home.game_detected")} · {GameSize(_config.GameDir)}"
             : I18n.T("str.home.game_missing");
 
-        TxtHeaderLang.Text = I18n.CurrentCode.StartsWith("es", StringComparison.OrdinalIgnoreCase) ? "ES" : "EN";
+        TxtHeaderLang.Text = I18n.BuiltInCode.ToUpperInvariant();
     }
 
     private void RefreshHeroBanner()

@@ -1,5 +1,7 @@
 # Scarlett Launcher v1.20.1 — End-User Guide
 
+Em português: [GUIA_DO_JOGADOR.md](GUIA_DO_JOGADOR.md).
+
 Welcome to **Scarlett Launcher**, an open-source (`Apache-2.0`) Windows launcher for compatibility ports/runners, mods, hardware presets, save backups, and dedicated community servers.
 
 > **Legal Notice:** Scarlett Launcher never ships or downloads game files. You must provide your own legally obtained installation containing `game_scarlett_master.exe` and `.rpf` archives.
@@ -20,7 +22,7 @@ Welcome to **Scarlett Launcher**, an open-source (`Apache-2.0`) Windows launcher
 
 ## 3. Hardware, HDR & Save Backups
 - Open **Settings -> Hardware, Saves & Menu** to auto-detect your GPU/VRAM via DXGI 1.6, apply recommended `series-s` / `series-x` + `stream_budget` presets, import HDR peak nits from `IDXGIOutput6`, choose your target display monitor, and create dated `.zip` backups of `saves/` and `storage/`.
-- Open **Settings -> General & Display** to customize UI **Language** (EN/ES or drop-in `locales/<code>.json`), **Accent Color**, **Backdrop Opacity**, and **Custom Backdrop Image**.
+- Open **Settings -> General & Display** to customize UI **Language** (English, Spanish, Brazilian Portuguese or drop-in `locales/<code>.json`), **Accent Color**, **Backdrop Opacity**, and **Custom Backdrop Image**.
 
 ## 4. Mods & Modpacks
 - In **Mods**, install curated packages with SHA-256 verification, import local `.zip`/`.asi`/`.dll`/script files, toggle individual mods cleanly without deleting files, or save named **Modpacks** linked to specific servers.
@@ -50,6 +52,15 @@ Press **F1** in the game, also when you play alone. It needs Microsoft WebView2,
 - When a server has files that are not on your PC yet, the game tells you how many they are and how big before it downloads them. You can say yes once, always for that server, or no. **Settings > Ask before downloading** turns the question off.
 - The key is changed in the menu itself or in **Settings** of the launcher. `/menu` in the chat opens it, `/menu off` leaves it without a key and `/menu on` gives it back.
 - If the menu does not answer, **Shift+Esc** closes it.
+
+### Gamepads
+The gamepads of Xbox, PlayStation (DualShock 4 and DualSense) and Switch Pro work in the menus of Scarlett and in the pages of the servers, by USB or Bluetooth and without another program. The menus write the buttons as they are on yours.
+
+- **Speak**: hold **RB** or **R1** and press down on the cross. It is changed in **F1 > Keys**, next to the key to speak, or in the launcher.
+- While a menu is open, the character does not hear the gamepad.
+- `/pad` says which one is being read. `/pad off` leaves the PlayStation and Switch ones only for the game, and `/pad on` brings them back.
+- The game itself hears them through the port. If yours does not move the character, look at the gamepad settings of the port.
+- A Switch gamepad by USB only speaks when the port wakes it up. If our menus do not hear it, use Bluetooth.
 
 ## 6. Hosting Your Own 2nd-PC Server
 Use **Scarlett Server Host** (`ScarlettServer v0.5.0+`) — it requires **no GTA 6 installation or heavy GPU**, supports `--headless --profile <name>`, native UDP real-time world sync, modular resources, roles/whitelist/backups, and Discord Webhooks.

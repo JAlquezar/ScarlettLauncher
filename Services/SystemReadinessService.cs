@@ -84,7 +84,7 @@ public static partial class SystemReadinessService
         int ok = checks.Count(c => c.Status == ReadinessStatus.Ok);
         int warn = checks.Count(c => c.Status == ReadinessStatus.Warn);
         int bad = checks.Count(c => c.Status == ReadinessStatus.Bad);
-        string summary = $"{ok} OK · {warn} avisos · {bad} críticos";
+        string summary = I18n.F("str.ready.summary_fmt", ok, warn, bad);
         return new ReadinessReport(DateTimeOffset.Now, summary, checks);
     }
 
@@ -115,7 +115,7 @@ public static partial class SystemReadinessService
         long freeBytesOnSysDrive)
     {
         if (pagingFiles is null || pagingFiles.Length == 0 || pagingFiles.All(string.IsNullOrWhiteSpace))
-            return (ReadinessStatus.Bad, "Archivo de paginación desactivado. El compilador y el juego pueden fallar (error 1455 / 0xC0000409).", true);
+            return (ReadinessStatus.Bad, I18n.T("str.ready.pagefile_off"), true);
 
         bool hasManaged = pagingFiles.Any(line =>
         {
@@ -130,9 +130,9 @@ public static partial class SystemReadinessService
         if (hasManaged)
         {
             if (freeBytesOnSysDrive > 0 && freeGb < 20.0)
-                return (ReadinessStatus.Warn, $"Administrado por Windows, pero solo quedan {freeGb:F1} GB libres en sistema (se recomiendan >= 20 GB libres).", false);
+                return (ReadinessStatus.Warn, I18n.F("str.ready.pagefile_low_fmt", freeGb), false);
 
-            return (ReadinessStatus.Ok, "Administrado por Windows: crecerá automáticamente al compilar shaders.", false);
+            return (ReadinessStatus.Ok, I18n.T("str.ready.pagefile_auto"), false);
         }
 
         long maxCustomMb = 0;
@@ -146,28 +146,28 @@ public static partial class SystemReadinessService
         long ramMb = Math.Max(0, ramBytes / (1024 * 1024));
         long wantedMb = Math.Max(16 * 1024, (36 * 1024) - ramMb);
         if (maxCustomMb >= wantedMb)
-            return (ReadinessStatus.Ok, $"Tamaño fijo suficiente ({maxCustomMb / 1024.0:F0} GB máximo).", false);
+            return (ReadinessStatus.Ok, I18n.F("str.ready.pagefile_fixed_fmt", maxCustomMb / 1024.0), false);
 
         return (ReadinessStatus.Warn,
-            $"Tamaño fijo reducido ({maxCustomMb / 1024.0:F1} GB; recomendado >= {wantedMb / 1024.0:F0} GB o Administrado por Windows).",
+            I18n.F("str.ready.pagefile_small_fmt", maxCustomMb / 1024.0, wantedMb / 1024.0),
             true);
     }
 
     private static ReadinessCheck CheckGpu(GpuInfo? gpu, bool isNvidia, bool isAmd, AppConfig config)
     {
         if (gpu is null)
-            return new ReadinessCheck("gpu", "GPU DXGI", ReadinessStatus.Info, "No se pudo detectar la GPU principal.");
+            return new ReadinessCheck("gpu", "GPU DXGI", ReadinessStatus.Info, I18n.T("str.ready.gpu_unknown"));
 
         string tag = isNvidia ? "NVIDIA" : isAmd ? "AMD" : "Other";
         bool gpuMismatch = (isNvidia && config.ActiveRunnerId.Contains("amd", StringComparison.OrdinalIgnoreCase))
             || (isAmd && config.ActiveRunnerId.Contains("nvidia", StringComparison.OrdinalIgnoreCase));
         if (gpuMismatch)
         {
-            return new ReadinessCheck("gpu", "GPU principal", ReadinessStatus.Warn,
-                $"{gpu.Name} ({gpu.VramGb} GB VRAM) · El port activo apunta a otro fabricante ({config.ActiveRunnerId}).");
+            return new ReadinessCheck("gpu", I18n.T("str.ready.gpu"), ReadinessStatus.Warn,
+                I18n.F("str.ready.gpu_other_fmt", gpu.Name, gpu.VramGb, config.ActiveRunnerId));
         }
 
-        return new ReadinessCheck("gpu", $"GPU principal ({tag})", ReadinessStatus.Ok, $"{gpu.Name} · {gpu.VramGb} GB VRAM.");
+        return new ReadinessCheck("gpu", I18n.F("str.ready.gpu_fmt", tag), ReadinessStatus.Ok, $"{gpu.Name} · {gpu.VramGb} GB VRAM.");
     }
 
     private static ReadinessCheck CheckNvidiaDriver()
@@ -190,15 +190,15 @@ public static partial class SystemReadinessService
                     {
                         bool recent = maj > 572 || (maj == 572 && min >= 16);
                         return recent
-                            ? new ReadinessCheck("nvidia_driver", "Driver NVIDIA", ReadinessStatus.Ok, $"Versión {maj}.{min:D2} ({desc}).")
-                            : new ReadinessCheck("nvidia_driver", "Driver NVIDIA", ReadinessStatus.Warn, $"Versión {maj}.{min:D2} antigua; se recomienda >= 572.16.");
+                            ? new ReadinessCheck("nvidia_driver", "Driver NVIDIA", ReadinessStatus.Ok, I18n.F("str.ready.driver_ok_fmt", maj, min, desc))
+                            : new ReadinessCheck("nvidia_driver", "Driver NVIDIA", ReadinessStatus.Warn, I18n.F("str.ready.driver_old_fmt", maj, min));
                     }
                 }
             }
         }
         catch { /* ignore registry permission limits */ }
 
-        return new ReadinessCheck("nvidia_driver", "Driver NVIDIA", ReadinessStatus.Info, "No se pudo leer la versión del controlador NVIDIA.");
+        return new ReadinessCheck("nvidia_driver", "Driver NVIDIA", ReadinessStatus.Info, I18n.T("str.ready.driver_unknown"));
     }
 
     private static ReadinessCheck CheckNvProfile(string exePath, string runnerRoot, string command)
@@ -216,35 +216,35 @@ public static partial class SystemReadinessService
             };
             using Process? p = Process.Start(psi);
             if (p is null)
-                return new ReadinessCheck("nv_profile", "Perfil NVIDIA Shader Heap", ReadinessStatus.Info, "No se pudo consultar nvprofile.");
+                return new ReadinessCheck("nv_profile", I18n.T("str.ready.heap"), ReadinessStatus.Info, I18n.T("str.ready.heap_ask"));
 
             string output = p.StandardOutput.ReadToEnd() + "\n" + p.StandardError.ReadToEnd();
             if (!p.WaitForExit(5000))
             {
                 try { p.Kill(); } catch { /* timeout kill */ }
-                return new ReadinessCheck("nv_profile", "Perfil NVIDIA Shader Heap", ReadinessStatus.Info, "Tiempo de espera agotado comprobando nvprofile.");
+                return new ReadinessCheck("nv_profile", I18n.T("str.ready.heap"), ReadinessStatus.Info, I18n.T("str.ready.heap_late"));
             }
 
             if (isVodka)
             {
                 return p.ExitCode switch
                 {
-                    0 or 3 => new ReadinessCheck("nv_profile", "Perfil NVIDIA Shader Heap", ReadinessStatus.Ok, "Shader heap ampliado configurado en el driver NVIDIA."),
-                    2 => new ReadinessCheck("nv_profile", "Perfil NVIDIA Shader Heap", ReadinessStatus.Warn,
-                        "El shader heap del driver está en 512 MB por defecto (puede causar 0x887A0005).", "Aplicar perfil NVIDIA", RequiresAdmin: true),
-                    _ => new ReadinessCheck("nv_profile", "Perfil NVIDIA Shader Heap", ReadinessStatus.Info, $"Estado nvprofile código {p.ExitCode}."),
+                    0 or 3 => new ReadinessCheck("nv_profile", I18n.T("str.ready.heap"), ReadinessStatus.Ok, I18n.T("str.ready.heap_ok")),
+                    2 => new ReadinessCheck("nv_profile", I18n.T("str.ready.heap"), ReadinessStatus.Warn,
+                        I18n.T("str.ready.heap_small"), I18n.T("str.ready.heap_fix"), RequiresAdmin: true),
+                    _ => new ReadinessCheck("nv_profile", I18n.T("str.ready.heap"), ReadinessStatus.Info, I18n.F("str.ready.heap_code_fmt", p.ExitCode)),
                 };
             }
 
             bool configured = output.Contains("2048", StringComparison.Ordinal) || output.Contains("1024", StringComparison.Ordinal);
             return configured
-                ? new ReadinessCheck("nv_profile", "Perfil NVIDIA Shader Heap", ReadinessStatus.Ok, $"Perfil de shader heap elevado detectado en {Path.GetFileName(exePath)}.")
-                : new ReadinessCheck("nv_profile", "Perfil NVIDIA Shader Heap", ReadinessStatus.Warn,
-                    "Shader heap sin elevar para larp.exe (riesgo de 0x887A0005 en sesiones largas).", "Aplicar perfil NVIDIA (2048 MB)", RequiresAdmin: true);
+                ? new ReadinessCheck("nv_profile", I18n.T("str.ready.heap"), ReadinessStatus.Ok, I18n.F("str.ready.heap_found_fmt", Path.GetFileName(exePath)))
+                : new ReadinessCheck("nv_profile", I18n.T("str.ready.heap"), ReadinessStatus.Warn,
+                    I18n.T("str.ready.heap_larp"), I18n.T("str.ready.heap_fix_mb"), RequiresAdmin: true);
         }
         catch
         {
-            return new ReadinessCheck("nv_profile", "Perfil NVIDIA Shader Heap", ReadinessStatus.Info, "No se pudo consultar el perfil NVIDIA.");
+            return new ReadinessCheck("nv_profile", I18n.T("str.ready.heap"), ReadinessStatus.Info, I18n.T("str.ready.heap_unknown"));
         }
     }
 
@@ -257,12 +257,12 @@ public static partial class SystemReadinessService
             string sysDrive = Path.GetPathRoot(Environment.SystemDirectory) ?? "C:\\";
             long freeBytes = new DriveInfo(sysDrive).AvailableFreeSpace;
             (ReadinessStatus status, string detail, bool canFix) = EvaluatePagefile(entries, ramBytes, freeBytes);
-            return new ReadinessCheck("pagefile", "Memoria virtual (Pagefile)", status, detail,
-                canFix ? "Configurar administrado por Windows" : null, RequiresAdmin: canFix, NeedsReboot: canFix);
+            return new ReadinessCheck("pagefile", I18n.T("str.ready.pagefile"), status, detail,
+                canFix ? I18n.T("str.ready.pagefile_fix") : null, RequiresAdmin: canFix, NeedsReboot: canFix);
         }
         catch
         {
-            return new ReadinessCheck("pagefile", "Memoria virtual (Pagefile)", ReadinessStatus.Info, "No se pudo leer PagingFiles en el registro.");
+            return new ReadinessCheck("pagefile", I18n.T("str.ready.pagefile"), ReadinessStatus.Info, I18n.T("str.ready.pagefile_unknown"));
         }
     }
 
@@ -274,15 +274,15 @@ public static partial class SystemReadinessService
             int? mode = key?.GetValue("HwSchMode") as int?;
             return mode switch
             {
-                2 => new ReadinessCheck("hags", "HAGS (Hardware GPU Scheduling)", ReadinessStatus.Ok, "Activado (necesario para DLSS Frame Generation)."),
+                2 => new ReadinessCheck("hags", "HAGS (Hardware GPU Scheduling)", ReadinessStatus.Ok, I18n.T("str.ready.hags_on")),
                 1 => new ReadinessCheck("hags", "HAGS (Hardware GPU Scheduling)", ReadinessStatus.Warn,
-                    "Desactivado: DLSS Frame Generation no funcionará.", "Activar HAGS", RequiresAdmin: true, NeedsReboot: true),
-                _ => new ReadinessCheck("hags", "HAGS (Hardware GPU Scheduling)", ReadinessStatus.Info, "Modo por defecto de Windows no especificado."),
+                    I18n.T("str.ready.hags_off"), I18n.T("str.ready.hags_fix"), RequiresAdmin: true, NeedsReboot: true),
+                _ => new ReadinessCheck("hags", "HAGS (Hardware GPU Scheduling)", ReadinessStatus.Info, I18n.T("str.ready.hags_default")),
             };
         }
         catch
         {
-            return new ReadinessCheck("hags", "HAGS (Hardware GPU Scheduling)", ReadinessStatus.Info, "No se pudo consultar HwSchMode.");
+            return new ReadinessCheck("hags", "HAGS (Hardware GPU Scheduling)", ReadinessStatus.Info, I18n.T("str.ready.hags_unknown"));
         }
     }
 
@@ -294,13 +294,13 @@ public static partial class SystemReadinessService
             string? val = key?.GetValue(Path.GetFullPath(exePath)) as string;
             bool ok = !string.IsNullOrEmpty(val) && val.Contains("GpuPreference=2", StringComparison.OrdinalIgnoreCase);
             return ok
-                ? new ReadinessCheck("gpu_pref", "Preferencia GPU de Windows", ReadinessStatus.Ok, $"Alto rendimiento configurado para {Path.GetFileName(exePath)}.")
-                : new ReadinessCheck("gpu_pref", "Preferencia GPU de Windows", ReadinessStatus.Warn,
-                    $"Windows no tiene forzado Alto Rendimiento para {Path.GetFileName(exePath)}.", "Forzar Alto Rendimiento", RequiresAdmin: false);
+                ? new ReadinessCheck("gpu_pref", I18n.T("str.ready.gpu_pref"), ReadinessStatus.Ok, I18n.F("str.ready.gpu_pref_ok_fmt", Path.GetFileName(exePath)))
+                : new ReadinessCheck("gpu_pref", I18n.T("str.ready.gpu_pref"), ReadinessStatus.Warn,
+                    I18n.F("str.ready.gpu_pref_no_fmt", Path.GetFileName(exePath)), I18n.T("str.ready.gpu_pref_fix"), RequiresAdmin: false);
         }
         catch
         {
-            return new ReadinessCheck("gpu_pref", "Preferencia GPU de Windows", ReadinessStatus.Info, "No se pudo leer UserGpuPreferences.");
+            return new ReadinessCheck("gpu_pref", I18n.T("str.ready.gpu_pref"), ReadinessStatus.Info, I18n.T("str.ready.gpu_pref_unknown"));
         }
     }
 
@@ -316,9 +316,9 @@ public static partial class SystemReadinessService
         catch { /* ignore */ }
 
         return (dllOk || regOk)
-            ? new ReadinessCheck("vcredist", "Visual C++ Redistributable x64", ReadinessStatus.Ok, "Runtime MSVC x64 presente.")
+            ? new ReadinessCheck("vcredist", "Visual C++ Redistributable x64", ReadinessStatus.Ok, I18n.T("str.ready.vc_ok"))
             : new ReadinessCheck("vcredist", "Visual C++ Redistributable x64", ReadinessStatus.Bad,
-                "Falta VC++ Redistributable x64.", "Instalar VC++ x64 (winget)", RequiresAdmin: true);
+                I18n.T("str.ready.vc_missing"), I18n.T("str.ready.vc_fix"), RequiresAdmin: true);
     }
 
     /// <summary>The version of the WebView2 of Windows, or null. It draws the pages of the resources, and Windows keeps it up to date.</summary>
@@ -341,9 +341,9 @@ public static partial class SystemReadinessService
     }
 
     public static ReadinessCheck EvaluateWebView2(string? version) => version is not null
-        ? new ReadinessCheck("webview2", "Microsoft Edge WebView2", ReadinessStatus.Ok, $"WebView2 {version}: las páginas de los servidores se pueden ver.")
+        ? new ReadinessCheck("webview2", "Microsoft Edge WebView2", ReadinessStatus.Ok, I18n.F("str.ready.webview_ok_fmt", version))
         : new ReadinessCheck("webview2", "Microsoft Edge WebView2", ReadinessStatus.Warn,
-            "Falta WebView2: el juego funciona, pero no se verán las páginas de los servidores (menús, inventarios).", "Instalar WebView2");
+            I18n.T("str.ready.webview_missing"), I18n.T("str.ready.webview_fix"));
 
     private static ReadinessCheck CheckDefenderExclusions(string runnerRoot, string gameDir)
     {
@@ -357,7 +357,7 @@ public static partial class SystemReadinessService
                 bool hasGame = string.IsNullOrWhiteSpace(gameDir)
                     || names.Any(n => gameDir.StartsWith(n.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase));
                 if (hasRunner && hasGame)
-                    return new ReadinessCheck("defender", "Exclusión Windows Defender", ReadinessStatus.Ok, "Carpetas del port y del juego excluidas de escaneo en tiempo real.");
+                    return new ReadinessCheck("defender", I18n.T("str.ready.defender"), ReadinessStatus.Ok, I18n.T("str.ready.defender_ok"));
             }
         }
         catch
@@ -365,8 +365,8 @@ public static partial class SystemReadinessService
             // Tamper protection restricts reading Exclusions\Paths without elevation.
         }
 
-        return new ReadinessCheck("defender", "Exclusión Windows Defender", ReadinessStatus.Info,
-            "Añadir exclusión para carpetas de ports y del juego acelera la compilación de shaders.",
-            "Añadir exclusión Defender", RequiresAdmin: true);
+        return new ReadinessCheck("defender", I18n.T("str.ready.defender"), ReadinessStatus.Info,
+            I18n.T("str.ready.defender_better"),
+            I18n.T("str.ready.defender_fix"), RequiresAdmin: true);
     }
 }

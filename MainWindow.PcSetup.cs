@@ -132,7 +132,7 @@ public partial class MainWindow
             return;
 
         _pcFixBusy = true;
-        SetStatus($"Aplicando: {check.FixActionLabel}…");
+        SetStatus(I18n.F("str.ready.applying_fmt", check.FixActionLabel));
         try
         {
             string msg = await SystemReadinessService.ApplyFixAsync(check.Id, _config, ActiveRunner, CancellationToken.None);
@@ -222,7 +222,7 @@ public partial class MainWindow
         if (TxtComponentsProgress is not null)
         {
             TxtComponentsProgress.Visibility = Visibility.Visible;
-            TxtComponentsProgress.Text = componentId is null ? I18n.T("str.system.installing_missing") : $"Instalando {componentId}…";
+            TxtComponentsProgress.Text = componentId is null ? I18n.T("str.system.installing_missing") : I18n.F("str.mods.installing_fmt", componentId);
         }
 
         var log = new Progress<string>(line =>

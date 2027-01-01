@@ -43,6 +43,9 @@ public static class I18n
         AllowTrailingCommas = true,
     };
 
+    /// <summary>The ones that come inside the program, in the order of the button that changes them.</summary>
+    public static IReadOnlyList<string> BuiltInCodes { get; } = ["en", "es", "pt"];
+
     private static readonly Dictionary<string, string> ActiveStrings = new(StringComparer.OrdinalIgnoreCase);
     private static readonly Dictionary<string, string> FallbackStrings = new(StringComparer.OrdinalIgnoreCase);
     private static ResourceDictionary? _activeResourceDict;
@@ -54,6 +57,11 @@ public static class I18n
     public static event Action? LanguageChanged;
 
     public static string CurrentCode { get; private set; } = "es";
+
+    /// <summary>The one of <see cref="BuiltInCodes"/> that the texts are in: a pack of somebody else counts as English.</summary>
+    public static string BuiltInCode => BuiltInCodes.FirstOrDefault(c => CurrentCode.StartsWith(c, StringComparison.OrdinalIgnoreCase)) ?? "en";
+
+    public static string NextBuiltIn(string code) => BuiltInCodes[(BuiltInCodes.ToList().IndexOf(code) + 1) % BuiltInCodes.Count];
     public static string AppLocalesDir => Path.Combine(AppContext.BaseDirectory, "locales");
     public static string UserLocalesDir => Path.Combine(LauncherProfile.MainDir, "locales");
 
@@ -61,7 +69,7 @@ public static class I18n
     {
         var map = new Dictionary<string, (LocaleDescriptor Desc, LocalePack Pack)>(StringComparer.OrdinalIgnoreCase);
 
-        foreach (string code in new[] { "en", "es" })
+        foreach (string code in BuiltInCodes)
         {
             if (TryLoadEmbedded(code, out LocalePack? pack) && pack is not null)
                 RegisterPack(map, code, pack, "built-in");
@@ -99,7 +107,7 @@ public static class I18n
     public static void Apply(string? requestedCode, string? extraDir = null)
     {
         var map = new Dictionary<string, (LocaleDescriptor Desc, LocalePack Pack)>(StringComparer.OrdinalIgnoreCase);
-        foreach (string code in new[] { "en", "es" })
+        foreach (string code in BuiltInCodes)
         {
             if (TryLoadEmbedded(code, out LocalePack? emb) && emb is not null)
                 RegisterPack(map, code, emb, "built-in");
@@ -147,6 +155,9 @@ public static class I18n
             return fb;
         return key;
     }
+
+    /// <summary>For what comes from a list that somebody else may have made: our text when there is one, and theirs when there is not.</summary>
+    public static string Or(string key, string theirs) => T(key) is { } text && text != key ? text : theirs;
 
     public static string F(string key, params object?[] args)
     {

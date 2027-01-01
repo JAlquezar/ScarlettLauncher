@@ -89,7 +89,7 @@ Larp\bin\larp.exe run "<game_dir>\game_scarlett_master.exe" --execute
 | `AppConfig.cs` / `OptionsIni.cs` / `DarkTitleBar.cs` | JSON config persistence, INI editor, and dark title bar P/Invoke. |
 | `MainWindow.Theme.cs` & `Services/ThemeService.cs` | Live accent presets, backdrop opacity slider & custom backdrop image selector. |
 | `tests/ScarlettLauncher.Tests/` | Automated xUnit tests (fake `larp.exe` contract, INI round-trip, anti zip-slip, DPAPI, i18n parity). |
-| `docs/USER_GUIDE.md` & `docs/progress.html` | End-user guide and local progress dashboard for Chrome. |
+| `docs/USER_GUIDE.md`, `docs/GUIA_DO_JOGADOR.md` & `docs/progress.html` | End-user guide, in English and in Brazilian Portuguese, and local progress dashboard for Chrome. |
 
 ---
 

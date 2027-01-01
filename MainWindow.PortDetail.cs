@@ -21,7 +21,7 @@ public partial class MainWindow
 
         RunnerProfile port = row.Port;
         PanelPortDetail.Children.Add(BuildPortHead(row));
-        string about = I18n.T($"str.portdesc.{port.Id}") is { } text && !text.StartsWith("str.", StringComparison.Ordinal) ? text : port.Description;
+        string about = I18n.Or($"str.portdesc.{port.Id}", port.Description);
         if (about.Length > 0)
             PanelPortDetail.Children.Add(new TextBlock { Text = about, TextWrapping = TextWrapping.Wrap, LineHeight = 19, Margin = new Thickness(0, 14, 0, 0) });
         foreach ((string notice, string brush) in PortNotices(row)) PanelPortDetail.Children.Add(BuildPortNotice(notice, brush));

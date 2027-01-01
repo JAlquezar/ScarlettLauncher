@@ -35,7 +35,7 @@ public:
     using Listener = bool (*)(uint32_t, const uint32_t*);
     static void Listen(Listener l) { s_listener = l; }
 
-    static void Say(bool online, bool spanish) { s_online = online; s_spanish = spanish; }
+    static void Say(bool online, i18n::Lang language) { s_online = online; s_language = language; }
     static Pick TakePick() { return static_cast<Pick>(s_pick.exchange(0)); }
 
     static void TakeLines(std::vector<std::string>& out) {
@@ -63,7 +63,7 @@ private:
             std::lock_guard<std::mutex> lock(one);
             std::string why;
             std::vector<uint8_t> made;
-            if (!AddRows(data, static_cast<size_t>(size), RowsFor(s_online, s_spanish), made, why)) {
+            if (!AddRows(data, static_cast<size_t>(size), RowsFor(s_online, s_language), made, why)) {
                 Log("the menu of the game stays as it is: " + why);
                 return nullptr;
             }
@@ -97,7 +97,8 @@ private:
     static inline ReadFn s_read = nullptr;
     static inline NewsFn s_news = nullptr;
     static inline std::atomic<Listener> s_listener{nullptr};
-    static inline std::atomic<bool> s_online{false}, s_spanish{false};
+    static inline std::atomic<bool> s_online{false};
+    static inline std::atomic<i18n::Lang> s_language{i18n::Lang::En};
     static inline std::atomic<int> s_pick{0};
     static inline std::mutex s_gate;
     static inline std::vector<std::string> s_lines;

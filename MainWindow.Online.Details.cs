@@ -31,7 +31,7 @@ public partial class MainWindow
         BarDetailModProgress.Visibility = Visibility.Collapsed;
         TxtDetailTitle.Text = !string.IsNullOrWhiteSpace(srv.LiveHostName) ? srv.LiveHostName : srv.Name;
         TxtDetailMeta.Text = $"{srv.Address} · {srv.Region}";
-        TxtDetailMotd.Text = !string.IsNullOrWhiteSpace(srv.Motd) ? srv.Motd : srv.Description;
+        TxtDetailMotd.Text = !string.IsNullOrWhiteSpace(srv.Motd) ? srv.Motd : I18n.Or($"str.serverdesc.{srv.Id}", srv.Description);
         TxtDetailStats.Text = I18n.T("str.online.loading");
         ListDetailMods.Children.Clear();
         BtnInstallDetailMods.Visibility = Visibility.Collapsed;
@@ -74,13 +74,13 @@ public partial class MainWindow
             {
                 int garageCount = profile.Stats.OwnedVehicles?.Length ?? 0;
                 string garageStr = garageCount > 0 ? $" · {I18n.F("str.online.garage_count_fmt", garageCount)}" : "";
-                TxtDetailStats.Text = $"Nv.{profile.Stats.Level} · ${profile.Stats.Money:N0} | Banco: ${profile.Stats.Bank:N0}{garageStr} · Conexiones: {profile.ConnectionsCount}";
+                TxtDetailStats.Text = I18n.F("str.online.my_numbers_fmt", profile.Stats.Level, profile.Stats.Money, profile.Stats.Bank, garageStr, profile.ConnectionsCount);
             }
             else
             {
                 FavoriteServerEntry? fav = FindFavorite(srv, srv.Address);
                 TxtDetailStats.Text = fav is { LastJoinedUtc: not null }
-                    ? $"Caché: Nv.{fav.LastLevel} · ${fav.LastMoney:N0} | Banco: ${fav.LastBank:N0}"
+                    ? I18n.F("str.online.last_known_fmt", fav.LastLevel, fav.LastMoney, fav.LastBank)
                     : I18n.T("str.online.new_on_server");
             }
 

@@ -4,6 +4,7 @@
 #pragma once
 
 #include "NativeI18n.h"
+#include "PadReports.h"
 #include "PanelChoices.h"
 #include "PanelConsole.h"
 #include "PanelFiles.h"
@@ -35,7 +36,7 @@ struct Screen {
 };
 
 /// The settings that are of the launcher, with the names of the session file. The rest of that file is not touched here.
-inline constexpr const char* kSettings[] = {"keyChat", "keyScoreboard", "keyCharacter", "keyShop", "keyVoicePtt", "keyVoiceRadio", "keyMenu", "padChat", "padScoreboard", "padCharacter", "padShop",
+inline constexpr const char* kSettings[] = {"keyChat", "keyScoreboard", "keyCharacter", "keyShop", "keyVoicePtt", "keyVoiceRadio", "keyMenu", "padChat", "padScoreboard", "padCharacter", "padShop", "padVoice",
     "voiceEnabled", "voicePushToTalk", "voiceVolume", "voiceRangeMeters", "homeGuard", "returnsAlone", "askDownload", "pingServers", "streamerPrivacy", "language"};
 
 struct ScriptKey { std::string command, label, key; };
@@ -184,7 +185,7 @@ private:
         askedAt_ = 0;
         said_.clear();
         microphonesTold_ = false;
-        screen_.OpenOwn(package, kPage, "{\"language\":\"" + std::string(i18n::IsEs() ? "es" : "en") + "\"}");
+        screen_.OpenOwn(package, kPage, "{\"language\":\"" + std::string(i18n::Code()) + "\"}");
     }
     void Gone() { shown_ = alive_ = false; typing_ = 0; }
 
@@ -270,8 +271,8 @@ private:
             for (const ScriptKey& k : plugin_.keys()) keys += std::string(keys.size() > 1 ? "," : "") + "[" + Quote(k.command) + "," + Quote(k.label) + "," + Quote(k.key) + "]";
             Values values;
             { std::lock_guard<std::mutex> lock(mu_); values = base_; }
-            const std::string state = "{\"type\":\"state\",\"tab\":\"" + tab + "\",\"language\":\"" + (i18n::IsEs() ? "es" : "en") + "\",\"version\":" + Quote(plugin_.version) + ",\"launcher\":" +
-                (launcher_ ? "true" : asked_ > 0 && !everHeard_ ? "null" : "false") + ",\"server\":" + Quote(plugin_.server()) + ",\"clean\":" + (plugin_.clean() ? "true" : "false") +
+            const std::string state = "{\"type\":\"state\",\"tab\":\"" + tab + "\",\"language\":\"" + i18n::Code() + "\",\"version\":" + Quote(plugin_.version) + ",\"launcher\":" +
+                (launcher_ ? "true" : asked_ > 0 && !everHeard_ ? "null" : "false") + ",\"server\":" + Quote(plugin_.server()) + ",\"pad\":" + Quote(pads::NameOf(pads::InUse().load())) + ",\"clean\":" + (plugin_.clean() ? "true" : "false") +
                 ",\"values\":" + Object(values) + ",\"keys\":" + keys + "]}";
             if (state != said_) { said_ = state; screen_.SayOwn(state); }
         }

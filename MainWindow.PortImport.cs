@@ -114,16 +114,15 @@ public partial class MainWindow
         TxtImportDetectedKind.Text = insp.DetectedKindLabel;
 
         string binInfo = insp.CompanionBinDir is not null && !insp.CompanionBinDir.Equals(insp.SourceFolder, StringComparison.OrdinalIgnoreCase)
-            ? $"Binarios: {insp.CompanionBinDir}\n"
+            ? I18n.F("str.import.binaries_fmt", insp.CompanionBinDir)
             : "";
         double cacheGb = insp.CacheBytes / 1073741824.0;
         double cacheMb = insp.CacheBytes / 1048576.0;
         string cacheSizeStr = cacheGb >= 1.0 ? $"{cacheGb:F2} GB" : $"{cacheMb:F1} MB";
 
         TxtImportDetectedSummary.Text =
-            $"{binInfo}Caché detectada: {insp.CacheFileCount:N0} archivos ({cacheSizeStr}) — " +
-            $"{insp.ShaderFileCount:N0} shaders · {insp.PipelineFileCount:N0} blobs de pipeline\n" +
-            $"Versión: {insp.DetectedVersionTag ?? "—"}  ·  Partidas: {(insp.HasSaves ? "Sí" : "No")}  ·  Mods: {insp.ModCount}";
+            I18n.F("str.import.found_fmt", binInfo, insp.CacheFileCount, cacheSizeStr, insp.ShaderFileCount, insp.PipelineFileCount,
+                insp.DetectedVersionTag ?? "—", I18n.T(insp.HasSaves ? "str.common.yes" : "str.common.no"), insp.ModCount);
 
         CmbImportTargetPort.Items.Clear();
         foreach (RunnerProfile r in VisibleRunners.Union(AllRunners.Where(r => r.Id == insp.SuggestedTargetPortId)))
@@ -183,7 +182,7 @@ public partial class MainWindow
             if (BarImportProgress is not null && p.TotalFiles > 0)
                 BarImportProgress.Value = Math.Clamp((double)p.FilesProcessed / p.TotalFiles, 0, 1);
             if (TxtImportProgress is not null)
-                TxtImportProgress.Text = $"{p.FilesProcessed:N0} / {p.TotalFiles:N0} archivos ({p.BytesProcessed / 1048576.0:F1} MB) · {p.CurrentStep}";
+                TxtImportProgress.Text = I18n.F("str.import.progress_fmt", p.FilesProcessed, p.TotalFiles, p.BytesProcessed / 1048576.0, p.CurrentStep);
         });
 
         try

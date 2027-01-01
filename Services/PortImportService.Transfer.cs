@@ -30,7 +30,7 @@ public static partial class PortImportService
             || (!string.IsNullOrEmpty(src.CompanionBinDir)
                 && targetRoot.Equals(Path.GetFullPath(src.CompanionBinDir), StringComparison.OrdinalIgnoreCase)))
         {
-            throw new InvalidOperationException("La carpeta origen y la carpeta destino del port son exactamente la misma.");
+            throw new InvalidOperationException(I18n.T("str.err.import_same"));
         }
 
         string? safetyBackupZip = null;

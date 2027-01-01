@@ -52,7 +52,7 @@ public static class ModManager
     {
         log.Report($"[scarlett] consultando release de {entry.Name} ({entry.RepoSlug})");
         ReleaseInfo release = await CheckLatestReleaseAsync(entry, ct)
-            ?? throw new InvalidOperationException($"No se encontró ninguna release para {entry.RepoSlug}.");
+            ?? throw new InvalidOperationException(I18n.F("str.err.mod_no_release_fmt", entry.RepoSlug));
 
         var zips = release.Assets.Where(a => a.Name.EndsWith(".zip", StringComparison.OrdinalIgnoreCase)).ToList();
         ReleaseAsset? asset = string.IsNullOrWhiteSpace(entry.AssetPattern)
@@ -61,7 +61,7 @@ public static class ModManager
               ?? zips.FirstOrDefault();
 
         if (asset is null)
-            throw new InvalidOperationException($"La release {release.Tag} no tiene archivo .zip compatible.");
+            throw new InvalidOperationException(I18n.F("str.err.mod_no_zip_fmt", release.Tag));
 
         string tempZip = Path.Combine(Path.GetTempPath(), $"scarlett-mod-{Guid.NewGuid():N}.zip");
         try
@@ -159,7 +159,7 @@ public static class ModManager
         IProgress<string> log)
     {
         if (!File.Exists(sourcePath))
-            throw new FileNotFoundException("No se encontró el archivo seleccionado.", sourcePath);
+            throw new FileNotFoundException(I18n.T("str.err.file_not_found"), sourcePath);
 
         string runnerRoot = PortFolders.ModsRoot(runner, config);
         string ext = Path.GetExtension(sourcePath).ToLowerInvariant();
@@ -193,7 +193,7 @@ public static class ModManager
         }
         else
         {
-            throw new NotSupportedException($"Formato no soportado ({ext}). Usa .zip, .dll, .asi o .luau.");
+            throw new NotSupportedException(I18n.F("str.err.mod_format_fmt", ext));
         }
 
         var record = new InstalledModRecord
@@ -224,7 +224,7 @@ public static class ModManager
         {
             record = LoadAllMods(runner, config).FirstOrDefault(m => m.Id.Equals(modId, StringComparison.OrdinalIgnoreCase));
             if (record is null)
-                throw new InvalidOperationException($"Mod no encontrado: {modId}");
+                throw new InvalidOperationException(I18n.F("str.err.mod_unknown_fmt", modId));
             doc.Mods.Add(record);
         }
 

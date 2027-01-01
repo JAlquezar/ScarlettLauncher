@@ -23,7 +23,7 @@ public static partial class SystemReadinessService
                 if (!string.IsNullOrEmpty(root) && Directory.Exists(root))
                 {
                     double free = new DriveInfo(root).AvailableFreeSpace / 1073741824.0;
-                    notes.Add($"Disco {root.TrimEnd('\\')}: {free:F1} GB libres");
+                    notes.Add(I18n.F("str.ready.disk_fmt", root.TrimEnd('\\'), free));
                     if (free < 20.0) lowDisk = true;
                 }
             }
@@ -31,7 +31,7 @@ public static partial class SystemReadinessService
         }
 
         ReadinessStatus status = (lowRam || lowDisk) ? ReadinessStatus.Warn : ReadinessStatus.Ok;
-        return new ReadinessCheck("memory_disk", "Memoria RAM y espacio en disco", status, string.Join(" · ", notes));
+        return new ReadinessCheck("memory_disk", I18n.T("str.ready.memory_disk"), status, string.Join(" · ", notes));
     }
 
     private static ReadinessCheck CheckVramPreset(GpuInfo gpu, AppConfig config)
@@ -40,12 +40,12 @@ public static partial class SystemReadinessService
         bool ok = string.Equals(config.ConsoleMode, rec.ConsoleMode, StringComparison.OrdinalIgnoreCase)
             && (rec.StreamBudget == "default" || string.Equals(config.StreamBudget, rec.StreamBudget, StringComparison.OrdinalIgnoreCase));
         if (ok)
-            return new ReadinessCheck("vram_preset", "Preset para tu VRAM", ReadinessStatus.Ok,
-                $"Coincide con la recomendación para {gpu.VramGb} GB VRAM ({rec.ConsoleMode}, budget {rec.StreamBudget}).");
+            return new ReadinessCheck("vram_preset", I18n.T("str.ready.preset"), ReadinessStatus.Ok,
+                I18n.F("str.ready.preset_ok_fmt", gpu.VramGb, rec.ConsoleMode, rec.StreamBudget));
 
-        return new ReadinessCheck("vram_preset", "Preset para tu VRAM", ReadinessStatus.Warn,
-            $"Para {gpu.VramGb} GB VRAM se recomienda {rec.ConsoleMode} · budget {rec.StreamBudget} · {rec.FrameRate} FPS.",
-            "Aplicar preset recomendado", RequiresAdmin: false);
+        return new ReadinessCheck("vram_preset", I18n.T("str.ready.preset"), ReadinessStatus.Warn,
+            I18n.F("str.ready.preset_other_fmt", gpu.VramGb, rec.ConsoleMode, rec.StreamBudget, rec.FrameRate),
+            I18n.T("str.ready.preset_fix"), RequiresAdmin: false);
     }
 
     private static ReadinessCheck CheckConflictingOverlays()
@@ -63,18 +63,18 @@ public static partial class SystemReadinessService
         }
 
         return found.Count == 0
-            ? new ReadinessCheck("overlays", "Overlays y remappers", ReadinessStatus.Ok, "No hay hooks conflictivos activos (RTSS/SpecialK/reWASD).")
-            : new ReadinessCheck("overlays", "Overlays y remappers", ReadinessStatus.Warn,
-                $"Activos en segundo plano: {string.Join(", ", found)}. Si hay crash al iniciar D3D12, ciérralos temporalmente.");
+            ? new ReadinessCheck("overlays", I18n.T("str.ready.overlays"), ReadinessStatus.Ok, I18n.T("str.ready.hooks_none"))
+            : new ReadinessCheck("overlays", I18n.T("str.ready.overlays"), ReadinessStatus.Warn,
+                I18n.F("str.ready.hooks_fmt", string.Join(", ", found)));
     }
 
     private static ReadinessCheck CheckGameAndShaders(AppConfig config, RunnerProfile active)
     {
         PreflightReport report = PreflightValidator.Validate(config, active);
         if (report.IsReadyToLaunch && !report.HasWarnings)
-            return new ReadinessCheck("game_shaders", "Archivos del juego y shader-replace", ReadinessStatus.Ok, "Ejecutable, .rpf, shader-replace y DLLs críticas verificados.");
+            return new ReadinessCheck("game_shaders", I18n.T("str.ready.files"), ReadinessStatus.Ok, I18n.T("str.ready.files_ok"));
 
-        return new ReadinessCheck("game_shaders", "Archivos del juego y shader-replace",
+        return new ReadinessCheck("game_shaders", I18n.T("str.ready.files"),
             report.IsReadyToLaunch ? ReadinessStatus.Warn : ReadinessStatus.Bad,
             report.SummaryText.Replace('\n', ' '));
     }
@@ -87,10 +87,10 @@ public static partial class SystemReadinessService
         {
             case "gpu_pref":
             {
-                if (!File.Exists(exePath)) throw new FileNotFoundException("Ejecutable del port no instalado.", exePath);
+                if (!File.Exists(exePath)) throw new FileNotFoundException(I18n.T("str.err.port_not_installed"), exePath);
                 using RegistryKey key = Registry.CurrentUser.CreateSubKey(UserGpuPrefKey);
                 key.SetValue(Path.GetFullPath(exePath), "GpuPreference=2;");
-                return $"Preferencia GPU Alto Rendimiento guardada para {Path.GetFileName(exePath)}.";
+                return I18n.F("str.ready.gpu_pref_done_fmt", Path.GetFileName(exePath));
             }
             case "vram_preset":
             {
@@ -100,22 +100,22 @@ public static partial class SystemReadinessService
                 config.StreamBudget = rec.StreamBudget;
                 config.FrameRate = rec.FrameRate;
                 ConfigStore.Save(config);
-                return $"Preset aplicado: {rec.ConsoleMode}, stream_budget={rec.StreamBudget}, {rec.FrameRate} FPS.";
+                return I18n.F("str.ready.preset_done_fmt", rec.ConsoleMode, rec.StreamBudget, rec.FrameRate);
             }
             case "nv_profile":
             {
-                if (!File.Exists(exePath)) throw new FileNotFoundException("Ejecutable del port no instalado.", exePath);
+                if (!File.Exists(exePath)) throw new FileNotFoundException(I18n.T("str.err.port_not_installed"), exePath);
                 string args = active.NvProfileCommand == "nv-profile" ? "nv-profile --mb 2048" : active.NvProfileCommand;
                 if (args.Length == 0) throw new InvalidOperationException(I18n.F("str.ports.err_no_nvprofile_fmt", active.Name));
                 await RunElevatedCommandAsync(exePath, args, runnerRoot, ct);
-                return "Perfil NVIDIA Shader Heap aplicado.";
+                return I18n.T("str.ready.heap_done");
             }
             case "hags":
             {
                 await RunElevatedPowerShellAsync(
                     @"Set-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\GraphicsDrivers' -Name 'HwSchMode' -Type DWord -Value 2",
                     ct);
-                return "HAGS activado (requiere reiniciar Windows para surtir efecto).";
+                return I18n.T("str.ready.hags_done");
             }
             case "pagefile":
             {
@@ -123,14 +123,14 @@ public static partial class SystemReadinessService
                 await RunElevatedPowerShellAsync(
                     $"Set-ItemProperty -Path 'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Memory Management' -Name 'PagingFiles' -Type MultiString -Value @('{drive}\\pagefile.sys 0 0')",
                     ct);
-                return "Pagefile configurado como Administrado por Windows (requiere reiniciar Windows).";
+                return I18n.T("str.ready.pagefile_done");
             }
             case "vcredist":
             {
                 await RunElevatedPowerShellAsync(
                     "winget install --id Microsoft.VCRedist.2015+.x64 --accept-package-agreements --accept-source-agreements --silent",
                     ct);
-                return "Instalación de VC++ x64 lanzada correctamente.";
+                return I18n.T("str.ready.vc_done");
             }
             case "webview2":
             {
@@ -150,12 +150,12 @@ public static partial class SystemReadinessService
                 if (Directory.Exists(runnerRoot)) paths.Add(runnerRoot);
                 if (!string.IsNullOrWhiteSpace(config.GameDir) && Directory.Exists(config.GameDir)) paths.Add(config.GameDir);
                 string psArray = string.Join(", ", paths.Distinct(StringComparer.OrdinalIgnoreCase).Select(p => $"'{QuotePs(p)}'"));
-                if (string.IsNullOrEmpty(psArray)) throw new InvalidOperationException("No hay carpetas válidas configuradas para excluir.");
+                if (string.IsNullOrEmpty(psArray)) throw new InvalidOperationException(I18n.T("str.err.no_folders"));
                 await RunElevatedPowerShellAsync($"Add-MpPreference -ExclusionPath @({psArray})", ct);
-                return "Exclusiones de Windows Defender aplicadas.";
+                return I18n.T("str.ready.defender_done");
             }
             default:
-                throw new NotSupportedException($"No hay autocorrección registrada para '{checkId}'.");
+                throw new NotSupportedException(I18n.F("str.err.no_fix_fmt", checkId));
         }
     }
 
@@ -171,10 +171,10 @@ public static partial class SystemReadinessService
     {
         var psi = new ProcessStartInfo(fileName, args) { UseShellExecute = true, Verb = "runas" };
         if (!string.IsNullOrWhiteSpace(workingDir)) psi.WorkingDirectory = workingDir;
-        using Process? proc = Process.Start(psi) ?? throw new InvalidOperationException("No se pudo iniciar el proceso elevado.");
+        using Process? proc = Process.Start(psi) ?? throw new InvalidOperationException(I18n.T("str.err.elevated_start"));
         await proc.WaitForExitAsync(ct);
         if (proc.ExitCode != 0)
-            throw new InvalidOperationException($"El proceso elevado terminó con código {proc.ExitCode}.");
+            throw new InvalidOperationException(I18n.F("str.err.elevated_code_fmt", proc.ExitCode));
     }
 
     private static string QuotePs(string value) => value.Replace("'", "''");

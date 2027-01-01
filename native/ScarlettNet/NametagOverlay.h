@@ -112,6 +112,7 @@ struct InputBinds {
     uint32_t padScoreboard = scarlett::input::PadLB | scarlett::input::PadDpadDown;
     uint32_t padCharacter = scarlett::input::PadRB | scarlett::input::PadDpadRight;
     uint32_t padShop = scarlett::input::PadRB | scarlett::input::PadDpadLeft;
+    uint32_t padVoice = scarlett::input::PadRB | scarlett::input::PadDpadDown;
     std::string keyChatLabel = "Y";
     std::string keyScoreboardLabel = "F2";
     std::string keyCharacterLabel = "F3";
@@ -356,6 +357,9 @@ public:
         return chatOpenAtomic_.load() || charMenuOpenAtomic_.load() || shopMenuOpenAtomic_.load() || scoreboardOpenAtomic_.load();
     }
 
+    /// The buttons to speak are down in the gamepad.
+    bool PadTalks(ULONGLONG nowMs) const { const ULONGLONG at = padTalkMs_.load(); return at != 0 && nowMs < at + 120; }
+
     void SetInputBinds(
         const std::string& keyChat,
         const std::string& keyScoreboard,
@@ -364,7 +368,8 @@ public:
         const std::string& padChat,
         const std::string& padScoreboard,
         const std::string& padCharacter,
-        const std::string& padShop) {
+        const std::string& padShop,
+        const std::string& padVoice) {
         InputBinds next{};
         next.vkChat = scarlett::input::ParseKeyBindVk(keyChat, 'Y');
         next.vkScoreboard = scarlett::input::ParseKeyBindVk(keyScoreboard, VK_F2);
@@ -374,6 +379,7 @@ public:
         next.padScoreboard = scarlett::input::ParsePadBindMask(padScoreboard, scarlett::input::PadLB | scarlett::input::PadDpadDown);
         next.padCharacter = scarlett::input::ParsePadBindMask(padCharacter, scarlett::input::PadRB | scarlett::input::PadDpadRight);
         next.padShop = scarlett::input::ParsePadBindMask(padShop, scarlett::input::PadRB | scarlett::input::PadDpadLeft);
+        next.padVoice = scarlett::input::ParsePadBindMask(padVoice, scarlett::input::PadRB | scarlett::input::PadDpadDown);
         next.keyChatLabel = keyChat.empty() ? "Y" : keyChat;
         next.keyScoreboardLabel = keyScoreboard.empty() ? "F2" : keyScoreboard;
         next.keyCharacterLabel = keyCharacter.empty() ? "F3" : keyCharacter;
@@ -964,6 +970,9 @@ private:
         return 0xFF;
     }
 
+    /// A button as it is written on the gamepad that is in use. Without one, as on the one of Xbox.
+    static std::string Pad(uint32_t button) { return scarlett::pads::NameOf(scarlett::pads::InUse().load(), button); }
+
     void DrawCharacterMenu(const InputBinds& binds) {
         if (!dibBits_ || !scratchBits_ || !charMenuOpen_) return;
         const int itemCount = GetCharTabItemCount(charTab_);
@@ -998,7 +1007,7 @@ private:
         std::snprintf(
             badgeBuf, sizeof(badgeBuf), "%s  \xC2\xB7  %s",
             charIsFemale_ ? "Lucia (F)" : "Jason (M)",
-            scarlett::i18n::IsEs() ? camNamesEs[cz] : camNamesEn[cz]);
+            scarlett::i18n::Tr(camNamesEn[cz], camNamesEs[cz]));
         int bw = 0, bh = 0;
         if (RasterizeToScratch(Utf8ToWide(badgeBuf), panelW - 32, bw, bh)) {
             BlitScratchText(x0 + 16, y0 + 27, bw, bh, 150, 215, 185);
@@ -1037,9 +1046,7 @@ private:
         int pedIdx = (pedTotal > 0) ? ((pedModelIdx_ % pedTotal + pedTotal) % pedTotal) : 0;
         const char* catNameStr = (pedCategoryIdx_ == 0)
             ? scarlett::i18n::Tr("All Verified Models", "Todos Verificados")
-            : (scarlett::i18n::IsEs()
-                ? scarlett::peds::kPedCategoryNamesEs[pedCategoryIdx_ - 1]
-                : scarlett::peds::kPedCategoryNamesEn[pedCategoryIdx_ - 1]);
+            : scarlett::i18n::Tr(scarlett::peds::kPedCategoryNamesEn[pedCategoryIdx_ - 1], scarlett::peds::kPedCategoryNamesEs[pedCategoryIdx_ - 1]);
         char catRowBuf[160];
         std::snprintf(catRowBuf, sizeof(catRowBuf), "%s: \xE2\x97\x84 %d/9 \xE2\x96\xBA %s (%d)",
             scarlett::i18n::Tr("Category", "Categor\xC3\xAD" "a"),
@@ -1095,7 +1102,7 @@ private:
                 rowText = (sel ? "\xE2\x96\xB6  " : "   ") + std::string(ctaLabel);
             } else if (catId != 0xFF) {
                 const auto* cat = scarlett::wardrobe::FindCategory(catId);
-                const char* catNm = cat ? (scarlett::i18n::IsEs() ? cat->nameEs : cat->nameEn) : "Item";
+                const char* catNm = cat ? scarlett::i18n::Tr(cat->nameEn, cat->nameEs) : "Item";
                 int total = scarlett::wardrobe::CountItemsInCategory(catId, genderMask);
                 int idx = (total > 0) ? (catSelections_[catId] % total) : 0;
                 if (idx < 0) idx = 0;
@@ -1125,17 +1132,19 @@ private:
             }
         }
 
-        const char* foot1 = scarlett::i18n::Tr(
-            "Tab/LB-RB: Section  \xC2\xB7  \xE2\x86\x90\xE2\x86\x92: Change  \xC2\xB7  PgUp/PgDn: \xC2\xB1" "10",
-            "Tab/LB-RB: Pesta\xC3\xB1" "a  \xC2\xB7  \xE2\x86\x90\xE2\x86\x92: Cambiar  \xC2\xB7  ReP\xC3\xA1g/AvP\xC3\xA1g: \xC2\xB1" "10");
+        const std::string foot1 = "Tab/" + Pad(scarlett::pads::kL1) + "-" + Pad(scarlett::pads::kR1) + scarlett::i18n::Tr(
+            ": Section  \xC2\xB7  \xE2\x86\x90\xE2\x86\x92: Change  \xC2\xB7  PgUp/PgDn: \xC2\xB1" "10",
+            ": Pesta\xC3\xB1" "a  \xC2\xB7  \xE2\x86\x90\xE2\x86\x92: Cambiar  \xC2\xB7  ReP\xC3\xA1g/AvP\xC3\xA1g: \xC2\xB1" "10");
         const char* foot2 = scarlett::i18n::Tr(
-            "Q/E: Rotate  \xC2\xB7  C: Camera  \xC2\xB7  R: Random  \xC2\xB7  Enter: Apply",
-            "Q/E: Rotar  \xC2\xB7  C: C\xC3\xA1mara  \xC2\xB7  R: Aleatorio  \xC2\xB7  Enter: Aplicar");
+            "Q/E: Rotate  \xC2\xB7  C: Camera  \xC2\xB7  R: Random  \xC2\xB7  Enter/%s: Apply",
+            "Q/E: Rotar  \xC2\xB7  C: C\xC3\xA1mara  \xC2\xB7  R: Aleatorio  \xC2\xB7  Enter/%s: Aplicar");
+        char foot2Text[160];
+        std::snprintf(foot2Text, sizeof(foot2Text), foot2, Pad(scarlett::pads::kA).c_str());
         int fw1 = 0, fh1 = 0, fw2 = 0, fh2 = 0;
-        if (RasterizeToScratch(Utf8ToWide(foot1), panelW - 24, fw1, fh1)) {
+        if (RasterizeToScratch(Utf8ToWide(foot1.c_str()), panelW - 24, fw1, fh1)) {
             BlitScratchText(x0 + 14, y0 + panelH - footH + 2, fw1, fh1, 155, 165, 185);
         }
-        if (RasterizeToScratch(Utf8ToWide(foot2), panelW - 24, fw2, fh2)) {
+        if (RasterizeToScratch(Utf8ToWide(foot2Text), panelW - 24, fw2, fh2)) {
             BlitScratchText(x0 + 14, y0 + panelH - footH + 19, fw2, fh2, 130, 195, 165);
         }
         (void)binds;
@@ -1324,7 +1333,7 @@ private:
             char labelBuf[160];
             if (i < 6) {
                 bool isOwned = IsVehicleOwnedUnlocked(kVehRows[i].id, owned);
-                const char* nm = scarlett::i18n::IsEs() ? kVehRows[i].es : kVehRows[i].en;
+                const char* nm = scarlett::i18n::Tr(kVehRows[i].en, kVehRows[i].es);
                 if (isOwned) {
                     std::snprintf(labelBuf, sizeof(labelBuf), "%s  [%s]", nm, garTag);
                 } else {
@@ -1361,10 +1370,12 @@ private:
         }
 
         const char* foot = scarlett::i18n::Tr(
-            "\xE2\x86\x91\xE2\x86\x93 Select \xC2\xB7 Enter/A Confirm \xC2\xB7 Esc/B Close",
-            "\xE2\x86\x91\xE2\x86\x93 Mover \xC2\xB7 Enter/X Confirmar \xC2\xB7 Esc/O Cerrar");
+            "\xE2\x86\x91\xE2\x86\x93 Select \xC2\xB7 Enter/%s Confirm \xC2\xB7 Esc/%s Close",
+            "\xE2\x86\x91\xE2\x86\x93 Mover \xC2\xB7 Enter/%s Confirmar \xC2\xB7 Esc/%s Cerrar");
+        char footText[160];
+        std::snprintf(footText, sizeof(footText), foot, Pad(scarlett::pads::kA).c_str(), Pad(scarlett::pads::kB).c_str());
         int fw = 0, fh = 0;
-        if (RasterizeToScratch(Utf8ToWide(foot), panelW - 24, fw, fh)) {
+        if (RasterizeToScratch(Utf8ToWide(footText), panelW - 24, fw, fh)) {
             BlitScratchText(x0 + 14, y0 + panelH - footH, fw, fh, 150, 160, 180);
         }
     }
@@ -1643,7 +1654,7 @@ private:
             voiceEnSnap = voiceEnabled_;
             voiceMutSnap = voiceMuted_;
             voiceChSnap = voiceTalkChannel_;
-            voiceKeySnap = voicePttLabel_;
+            voiceKeySnap = PadTalks(GetTickCount64()) ? scarlett::input::FormatPadHint(binds_.padVoice) : voicePttLabel_;
             charReqSnap = charMenuRequested_;
             charMenuRequested_ = 0;
             studioReqSnap = studioOpenReq_;
@@ -1796,6 +1807,8 @@ private:
                            ((scarlett::input::RawGetAsyncKeyState(VK_MENU) & 0x8000) != 0);
         uint32_t padMask = (ready && gameFocused && !scarlett::input::PageHasKeys()) ? padReader_.PollMask() : 0;
 
+        const bool padTalks = gameActive && !charMenuOpen_ && !shopMenuOpen_ && bindsSnap.padVoice != 0 && (padMask & bindsSnap.padVoice) == bindsSnap.padVoice;
+        padTalkMs_.store(padTalks ? GetTickCount64() : 0);
         if (gameActive) {
             bool keyChatDown = !ctrlAltDown && bindsSnap.vkChat > 0 && scarlett::input::PlayerKeyDown(bindsSnap.vkChat);
             bool padChatDown = bindsSnap.padChat != 0 && ((padMask & bindsSnap.padChat) == bindsSnap.padChat);
@@ -2279,6 +2292,7 @@ private:
     bool voiceMuted_ = false;
     int voiceTalkChannel_ = -1;
     std::string voicePttLabel_ = "V";
+    std::atomic<ULONGLONG> padTalkMs_{0};
     std::atomic<bool> gameplayReady_{false}, gameMenuOpen_{false};
     std::atomic<bool> chatOpenAtomic_{false};
     std::atomic<bool> charMenuOpenAtomic_{false};

@@ -127,7 +127,7 @@ public partial class MainWindow : Window
         ChkDiscordRpc.IsChecked = _config.EnableDiscordRpc;
         TxtDiscordAppId.Text = _config.DiscordAppId;
         TxtLauncherVersionInfo.Text =
-            $"Versión instalada: {LauncherUpdater.CurrentTag}  ·  github.com/{LauncherUpdater.RepoOwner}/{LauncherUpdater.RepoName}";
+            I18n.F("str.update.installed_fmt", LauncherUpdater.CurrentTag, LauncherUpdater.RepoOwner, LauncherUpdater.RepoName);
         SelectCombo(CmbChannel, _config.Channel);
         SelectCombo(CmbConsole, _config.ConsoleMode);
         SelectCombo(CmbFrameRate, _config.FrameRate.ToString());
@@ -157,12 +157,12 @@ public partial class MainWindow : Window
             long bytes = new DirectoryInfo(dir).EnumerateFiles("*", SearchOption.TopDirectoryOnly)
                 .Where(f => f.Extension.Equals(".rpf", StringComparison.OrdinalIgnoreCase))
                 .Sum(f => f.Length);
-            return bytes > 0 ? $"{bytes / 1073741824.0:F1} GB en .rpf" : "sin .rpf";
+            return bytes > 0 ? I18n.F("str.home.rpf_size_fmt", bytes / 1073741824.0) : I18n.T("str.home.rpf_none");
         }
         catch (Exception ex)
         {
             Debug.WriteLine($"[scarlett] GameSize failed: {ex.Message}");
-            return "tamaño no disponible";
+            return I18n.T("str.home.rpf_unknown");
         }
     }
 
