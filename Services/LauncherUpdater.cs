@@ -43,7 +43,7 @@ public static partial class LauncherUpdater
         {
             string size = update.Asset.Size > 0 ? $" ({update.Asset.Size / 1048576.0:F1} MB)" : "";
             log.Report($"[scarlett] descargando {update.Asset.Name}{size}");
-            await GitHubReleases.DownloadAsync(update.Asset, tempZip, progress, ct);
+            await GitHubReleases.DownloadAsync(update.Asset with { Sha256 = update.ExpectedSha256 }, tempZip, progress, ct);
             await ApplyFromZipAsync(tempZip, update.ExpectedSha256, update.Asset.Size, InstallDir, log, ct);
             return Path.Combine(InstallDir, ExeFileName);
         }

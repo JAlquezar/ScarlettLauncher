@@ -162,33 +162,13 @@ public static class OnlineAssetSyncService
         string expectedSha256,
         CancellationToken ct)
     {
-        Directory.CreateDirectory(Path.GetDirectoryName(targetPath)!);
-        using HttpResponseMessage res = await client.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, ct);
-        if (!res.IsSuccessStatusCode)
-            return false;
-
-        if (res.Headers.TryGetValues("X-Sha256", out IEnumerable<string>? hdrVals))
+        try
         {
-            string? hdrSha = NormalizeSha(hdrVals.FirstOrDefault());
-            if (!string.IsNullOrEmpty(hdrSha) && !hdrSha.Equals(expectedSha256, StringComparison.OrdinalIgnoreCase))
-                return false;
+            await SteadyDownload.ToFileAsync(client, new ReleaseAsset(Path.GetFileName(targetPath), url, 0, expectedSha256), targetPath, null, ct, insist: false);
+            return true;
         }
-
-        string tmp = targetPath + ".tmp";
-        await using (FileStream fs = File.Create(tmp))
-        await using (Stream src = await res.Content.ReadAsStreamAsync(ct))
-        {
-            await src.CopyToAsync(fs, ct);
-        }
-
-        if (!MatchesSha256(tmp, expectedSha256))
-        {
-            try { File.Delete(tmp); } catch { /* ignore */ }
-            return false;
-        }
-
-        File.Move(tmp, targetPath, overwrite: true);
-        return true;
+        catch (InvalidDataException) { return false; }
+        catch (HttpRequestException ex) when (ex.StatusCode is not null) { return false; }
     }
 
     private static bool MatchesSha256(string filePath, string expectedSha)
