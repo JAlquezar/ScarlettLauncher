@@ -2687,6 +2687,10 @@ static void LabFunctions() {
         else if (n == "World3dToScreen2d" || n == "GetScreenCoordFromWorldCoord" || n == "GetGroundZFor_3dCoord") ret[0] = 1;
         return true;
     };
+    scarlett::clothes::Found shop;
+    for (const uint32_t n : {100u, 101u, 102u}) { shop.pieces.push_back({n, scarlett::clothes::HashOf("pants"), 3, {scarlett::clothes::kBase}}); shop.pieces.push_back({n + 100, scarlett::clothes::HashOf("hats"), 3, {scarlett::clothes::kBase}}); }
+    c.link.shop = shop;
+    c.link.worn = {100};
     c.Join();
     c.link.language = "es";
     c.Start("scarlett-lab", c.offer.Resource("scarlett-lab", code));
@@ -6379,6 +6383,37 @@ static void ClothesByNumber() {
         c.link.shop = later;
         c.Step(10);
         Check(c.link.dressed == 1 && c.link.worn == std::vector<uint64_t>({20, 22, 30, KeyOf(100, kBase)}), "clothes: and is done when they are there");
+    }
+    // /lab clothes: what somebody who writes the table needs, and it can be read back as Lua.
+    wchar_t folder[MAX_PATH]{};
+    if (!GetEnvironmentVariableW(L"SCARLETT_BAZAAR", folder, MAX_PATH)) { std::printf("--   clothes: ScarlettServer is not beside this repository, the order of the lab is not checked\n"); return; }
+    {
+        Client c(L"clothes lab");
+        stock(c);
+        c.link.worn = {KeyOf(110, 7), 20, 400, 30, KeyOf(170, kBase), KeyOf(160, 8)};
+        const auto had = std::exchange(c.link.shop, std::nullopt);
+        c.Join();
+        c.link.language = "en";
+        std::vector<std::string> code;
+        for (const wchar_t* n : {L"config.lua", L"tests.lua", L"texts.lua", L"functions.lua", L"phone.lua", L"functions_client.lua", L"client.lua"}) code.push_back(FileText(std::wstring(folder) + L"\\scarlett-lab\\" + n));
+        c.Start("scarlett-lab", c.offer.Resource("scarlett-lab", code));
+        Check(c.Until([&] { return c.Reported("scarlett-lab") == 0; }), "clothes: the lab " + c.Why("scarlett-lab"));
+        const auto ask = [&](const char* which, const char* number) { c.link.log.clear(); c.Event("scarlett-lab:clothes", mp::Writer().Array(2).Text(which).Text(number).Take()); c.Step(100); };
+        ask("", "");
+        Check(c.Said("The game has not loaded its clothes yet"), "clothes: too early");
+        c.link.shop = had;
+        ask("", "");
+        Check(c.Said("pants: components[4][2] = { item = 0x0000006E, variant = 0x00000007 }") && c.Said("shoes: components[6][1] = 0x000000AA") && c.Said("hats: props[0][1] = { item = 0x000000A0, variant = 0x00000008 }"), "clothes: what is worn, as it goes in the table");
+        Check(c.Said("shirts: components[11][?] = 0x00000014") && c.Said("gloves: 0x00000190, without a place in FiveM") && c.Said("?: 0x0000001E, without a place in FiveM") && c.Said("pants (2)"), "clothes: also what has no number, and which others there are");
+        ask("pants", "");
+        Check(c.Said("components[4][1] = 0x00000064") && c.Said("components[4][2] = 0x0000006E"), "clothes: the pieces of a category");
+        ask("pants", "1");
+        Check(c.Said("components[4][1] = 0x00000064") && !c.Said("components[4][2]") && std::find(c.link.worn.begin(), c.link.worn.end(), KeyOf(100, kBase)) != c.link.worn.end(), "clothes: and one of them is put on");
+        ask("hats", "77");
+        Check(c.Said("There is no number 77"), "clothes: one that there is not");
+        ask("rockets", "");
+        Check(c.Said("There are no clothes called 'rockets'") && c.Said("pants (2)"), "clothes: a category that there is not");
+        Check(std::none_of(c.link.log.begin(), c.link.log.end(), [](const std::string& l) { return l[0] == '2'; }), "clothes: no errors in the lab");
     }
 }
 
