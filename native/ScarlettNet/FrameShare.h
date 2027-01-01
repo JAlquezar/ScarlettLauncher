@@ -15,7 +15,7 @@
 
 namespace scarlett::share {
 
-enum class Work : uint8_t { Making, Arriving, Painting, Denting, Looking, Count };
+enum class Work : uint8_t { Making, Arriving, Painting, Denting, Looking, Posing, Count };
 
 /// Only the thread of the game.
 class FrameShare {
@@ -23,7 +23,7 @@ public:
     /// In our games it was 0.5 to 0.9 ms on average, and the frames that somebody noticed had 6 or more.
     static constexpr double kOursMs = 3;
     /// What each one waits at most. Then one of them goes, whatever this frame has had.
-    static constexpr uint64_t kLongestMs[static_cast<size_t>(Work::Count)] = {150, 120, 1500, 1000, 300};
+    static constexpr uint64_t kLongestMs[static_cast<size_t>(Work::Count)] = {150, 120, 1500, 1000, 300, 100};
 
     using Clock = double (*)();
     void SetClock(Clock clock) { clock_ = clock; }
@@ -51,7 +51,7 @@ public:
     uint32_t Forced(Work work) const { return works_[static_cast<size_t>(work)].forced; }
     /// For the log: how often each one waited, and how often it went because it had waited enough. Empty when nothing waited.
     std::string Told() const {
-        static constexpr const char* kNames[] = {"making", "arriving", "painting", "denting", "looking"};
+        static constexpr const char* kNames[] = {"making", "arriving", "painting", "denting", "looking", "posing"};
         std::string out;
         for (size_t i = 0; i < works_.size(); ++i) {
             if (works_[i].waits == 0) continue;

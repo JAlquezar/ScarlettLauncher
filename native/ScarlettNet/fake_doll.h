@@ -119,7 +119,7 @@ public:
     }
     void Frame(double t, float size = 1.0f, Stage& s = TheStage()) {
         Animate(t, size);
-        if (s.IsOwn(Skeleton())) { uint8_t said[kMostBones]; const int n = s.Note(Block(), Map(), said, 0); Muscles(); s.Note(Block(), Map(), said, n); }
+        if (Hands* h = s.Teaches(Skeleton())) { uint8_t said[kMostBones]; const int n = s.Note(*h, Skeleton(), Block(), Map(), said, 0); Muscles(); s.Note(*h, Skeleton(), Block(), Map(), said, n); }
         else { s.Write(Skeleton(), Block(), Map()); Muscles(); }
         s.Write(Skeleton(), Block(), Map());
         Compose();

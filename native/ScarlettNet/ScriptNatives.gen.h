@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 // Written by tools/natives/natives.py. Do not edit: change natives.txt and run it again.
-// Table 996285e2134cf03506d75ac4a6a28d8f51bfcc6d9952dea7e793a6f4d967b999
+// Table 05da9ee62486f8d35eae2590d2f2e5799977c63a3f6175cfb9e9e91cf61fda81
 #pragma once
 
 namespace scarlett::script {
 
-/// 2115 functions, 2102 different in the game. Build 1.0.2.1. From row 392 on nobody has gone over them one by one.
-inline constexpr size_t kFirstOfBulk = 392;
+/// 2116 functions, 2103 different in the game. Build 1.0.2.1. From row 393 on nobody has gone over them one by one.
+inline constexpr size_t kFirstOfBulk = 393;
 inline constexpr Native kNatives[] = {
     {"DoesEntityExist", 0xD1F0E9882BD42914ull, 0x03C07510u, 80, "e", 'b'},
     {"GetEntityCoords", 0x6C660BB25792A0F9ull, 0x03C09D00u, 100, "e b=1", 'v'},
@@ -241,6 +241,7 @@ inline constexpr Native kNatives[] = {
     {"GetVehiclePartSlot", 0xAC7E989CA0303B7Aull, 0x04A86C40u, 68, "h", 'h'},
     {"GetVehiclePartColor", 0xCC9674C536710C5Cull, 0x04A858D0u, 81, "h I I I", 'b'},
     {"GetVehicleRadioStation", 0x383462BD52AD0E50ull, 0x04BF40D0u, 99, "e", 'h'},
+    {"IsVehicleRadioOn", 0x2D6C7D8A73506B74ull, 0x04BF3FF0u, 87, "e b#1", 'b'},
     {"SetVehicleHasBeenOwnedByPlayer", 0x12C6863A44A5C057ull, 0x04A935A0u, 77, "e b", '0'},
     {"SetVehicleExclusiveDriver", 0xC46B9C49394640EDull, 0x04A931D0u, 88, "e e i=0", '0'},
     {"GetClosestVehicle", 0xC9BAE7E4AD0BA2FCull, 0x04A824C0u, 108, "v f m=0 i=71", 'e'},

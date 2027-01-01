@@ -252,10 +252,16 @@ private:
 };
 
 
+/// A song goes on by itself, so it is only told when it is not where the last time said that it would be.
+inline bool Differs(const Radio& a, const Radio& b) {
+    if (a.station != b.station || a.song != b.song || a.list != b.list) return true;
+    return a.song != 0 && std::abs(static_cast<int64_t>(static_cast<int32_t>(a.began - b.began))) > 1500;
+}
+
 /// What is worth telling of a vehicle. The dirt, the doors and the fuel move all the time, so small changes wait.
 inline bool Differs(const VehicleAct& a, const VehicleAct& b) {
     if (a.flags != b.flags || a.windows != b.windows || std::abs(a.dirt - b.dirt) > 25 || std::abs(a.tank - b.tank) > 25) return true;
-    if (std::abs(a.fuel - b.fuel) > 3 || std::memcmp(a.plate, b.plate, sizeof(a.plate)) != 0) return true;
+    if (std::abs(a.fuel - b.fuel) > 3 || std::memcmp(a.plate, b.plate, sizeof(a.plate)) != 0 || Differs(a.radio, b.radio)) return true;
     for (int i = 0; i < kDoors; ++i) if (std::abs(a.doors[i] - b.doors[i]) > 25) return true;
     return false;
 }

@@ -7,6 +7,7 @@
 #include "CarPapers.h"
 #include "Craft.h"
 #include "LiveBody.h"
+#include "LiveRadio.h"
 
 #include <map>
 
@@ -29,6 +30,8 @@ public:
     void Papers(bool on) { papers_ = on; }
     /// The landing gear.
     void Craft(bool on) { craft_ = on; }
+    /// @param clock milliseconds of the server, or zero while nobody has told them
+    void Radio(bool on, int64_t clock) { radio_ = on; clock_ = clock; }
 
     void Sample(uintptr_t base, uint64_t now, const std::vector<CarView>& cars, bool night, std::vector<VehicleAct>& out) {
         for (const CarView& v : cars) {
@@ -44,6 +47,8 @@ public:
             a.netId = v.netId;
             ReadPapers(base, now, v, c, a);
             if (craft_ && craft::GearUp(game::GetLandingGearState(base, v.vehicle))) a.flags |= kCarGearUp;
+            // The one of a street car is of whoever lives there. From the moment that a player has been at its wheel, it is told.
+            if (radio_ && (v.driven || v.given || c.act.radio.station != 0)) a.radio = ReadRadio(base, v.vehicle, clock_);
             // A new owner tells everything: the server only keeps what the current one says.
             const bool first = !c.told || !c.mine || c.vehicle != v.vehicle;
             c.mine = true;
@@ -91,6 +96,14 @@ public:
             c.owed = v.mine && papers_ && now - c.sinceMs < kOwedMs && !HasPlate(base, v.vehicle, c.act);
             if (c.owed) c.slowMs = (std::min)(c.slowMs, now + 500);
             if ((c.act.flags & (kCarLights | kCarHighBeam)) != 0) lit.push_back(v.netId);
+        }
+    }
+
+    /// What the copies should be playing.
+    void Heard(const std::vector<CarView>& cars, std::vector<Radios::One>& out) const {
+        for (const CarView& v : cars) {
+            const auto it = cars_.find(v.netId);
+            if (it != cars_.end() && !v.mine && it->second.known && it->second.act.radio.station != 0 && (it->second.act.flags & kCarWreck) == 0) out.push_back({v.netId, v.vehicle, it->second.act.radio});
         }
     }
 
@@ -297,7 +310,8 @@ private:
     }
 
     std::map<uint32_t, Car> cars_;
-    bool extras_ = true, fuel_ = true, papers_ = true, craft_ = true;
+    bool extras_ = true, fuel_ = true, papers_ = true, craft_ = true, radio_ = true;
+    int64_t clock_ = 0;
 };
 
 /// Vehicles that have just been destroyed. The explosion of a copy that its owner still has in one piece is not told to anybody.

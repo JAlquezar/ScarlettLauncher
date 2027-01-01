@@ -264,6 +264,7 @@ GetVehiclePartSlot                   | 0xAC7E989CA0303B7A | h                   
 GetVehiclePartColor                  | 0xCC9674C536710C5C | h I I I                         | b
 # The hash of its name, "radio_" and something else. The last one, also when it is turned off.
 GetVehicleRadioStation               | 0x383462BD52AD0E50 | e                               | h
+IsVehicleRadioOn                     | 0x2D6C7D8A73506B74 | e b#1                           | b
 SetVehicleHasBeenOwnedByPlayer       | 0x12C6863A44A5C057 | e b                             | 0
 SetVehicleExclusiveDriver            | 0xC46B9C49394640ED | e e i=0                         | 0
 GetClosestVehicle                    | 0xC9BAE7E4AD0BA2FC | v f m=0 i=71                    | e

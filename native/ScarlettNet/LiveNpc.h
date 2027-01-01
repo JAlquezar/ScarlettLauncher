@@ -128,8 +128,9 @@ public:
         c.act = a;
     }
 
+    /// @param posed the ones that have the posture of their character: a blow is already in it
     /// @param busy characters that must not get walking orders for a moment
-    void Play(uintptr_t base, uint64_t now, const std::vector<NpcView>& npcs, const std::vector<PeerView>& people, std::vector<uint32_t>& busy) {
+    void Play(uintptr_t base, uint64_t now, const std::vector<NpcView>& npcs, const std::vector<PeerView>& people, const std::vector<uint32_t>& posed, std::vector<uint32_t>& busy) {
         wanted_.clear();
         for (const NpcView& n : npcs) {
             const auto it = copies_.find(n.netId);
@@ -140,6 +141,7 @@ public:
             // It is ours now, and it would stay aiming where it was told.
             if (n.mine && n.alive && c.playing) abi::ClearPedTasks(base, n.ped, false);
             if (n.mine || !n.alive) { c.playing = false; c.gun.Forget(); c.blow.Stop(); continue; }
+            if (std::find(posed.begin(), posed.end(), n.netId) != posed.end()) { c.strikes = 0; if (c.blow.On()) c.blow.Stop(); }
             const bool fights = now - c.news.At() < kSilenceMs && c.act.flags != 0;
             if (!fights && !c.blow.On()) {
                 c.strikes = c.shots = 0;

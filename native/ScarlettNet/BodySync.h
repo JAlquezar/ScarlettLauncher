@@ -88,16 +88,35 @@ inline bool PrintOf(uintptr_t skeleton, uint32_t& print, int& common) noexcept {
 
 }  // namespace world
 
+/// Where somebody is, and what goes with a posture.
+struct Standing { abi::NativeHandle ped{}; double x = 0, y = 0, z = 0, heading = 0, vx = 0, vy = 0, vz = 0; uint8_t flags = 0; };
+
+/// What was read of a body, as it is said: from standing straight towards its heading.
+inline void Stand(Body& b, const Turn& tilt, const Standing& me) {
+    b.turn[0] = tilt * b.turn[0];
+    b.at[0] = tilt * b.at[0];
+    b.x = me.x; b.y = me.y; b.z = me.z; b.heading = me.heading;
+    b.vx = static_cast<float>(me.vx); b.vy = static_cast<float>(me.vy); b.vz = static_cast<float>(me.vz);
+    b.flags = me.flags;
+}
+/// And the other way: a copy may lean by itself.
+inline void Unlean(Shown& s, const Turn& tilt) {
+    const Turn back = Back(tilt);
+    if (!s.joints.empty() && s.joints.front().bone == 0) s.joints.front().turn = back * s.joints.front().turn;
+    for (Shift& t : s.shifts) if (t.bone == 0) t.at = back * t.at;
+}
+
 class BodySync {
 public:
     static constexpr const wchar_t* kFile = L"scarlett_body.trial";
     static constexpr int kFalls = 2;
     static constexpr double kProvedMs = 20000, kForgetMs = 30000;
 
-    struct Me { abi::NativeHandle ped{}; double x = 0, y = 0, z = 0, heading = 0, vx = 0, vy = 0, vz = 0; uint8_t flags = 0; };
+    using Me = Standing;
 
     /// For the tests, where two games live in one program.
     void SetStage(Stage& s) { stage_ = &s; }
+    Stage& Where() const { return *stage_; }
 
     /// Where it notes that it is being tried, in case the game closes.
     void Open(const std::wstring& directory, const std::string& version) {
@@ -148,11 +167,7 @@ public:
         const int got = rig::ReadBody(s.skeleton, body_);
         if (got != 1) { ++stats_.unread; return false; }
         for (int i = 0; i < body_.bones; ++i) animated_[i] = who.Animated(i);
-        body_.turn[0] = s.tilt * body_.turn[0];
-        body_.at[0] = s.tilt * body_.at[0];
-        body_.x = me.x; body_.y = me.y; body_.z = me.z; body_.heading = me.heading;
-        body_.vx = static_cast<float>(me.vx); body_.vy = static_cast<float>(me.vy); body_.vz = static_cast<float>(me.vz);
-        body_.flags = me.flags;
+        Stand(body_, s.tilt, me);
         Pose p;
         if (!teller_.Tell(body_, animated_, nowMs, p)) return false;
         out = wire::Encode(p);
@@ -192,9 +207,7 @@ public:
             if (!o.toldOther) { o.toldOther = true; Say("the skeleton of the copy of " + id.substr(0, 8) + " is not the one of its player"); }
             return nullptr;
         }
-        const Turn back = Back(s.tilt);
-        if (!o.shown.joints.empty() && o.shown.joints.front().bone == 0) o.shown.joints.front().turn = back * o.shown.joints.front().turn;
-        for (Shift& t : o.shown.shifts) if (t.bone == 0) t.at = back * t.at;
+        Unlean(o.shown, s.tilt);
         if (!stage_->Put(s.skeleton, o.common, o.shown)) return nullptr;
         ++stats_.shown;
         return &o.shown;

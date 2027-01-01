@@ -12,18 +12,20 @@ namespace scarlett::live {
 using ent::Bytes;
 
 enum class Tag : uint8_t { Hello = 0x23, PlayerAct = 0x24, WorldEvent = 0x25, NpcAct = 0x26, NpcHit = 0x27, VehicleAct = 0x28, VehicleShape = 0x29, ObjectMove = 0x2A,
-                          Posture = 0x2C, PlayerCard = 0x2E };
-inline bool IsLiveTag(uint8_t tag) { return (tag >= 0x23 && tag <= 0x2A) || tag == 0x2C || tag == 0x2E; }
+                          Posture = 0x2C, PlayerCard = 0x2E, NpcPosture = 0x30 };
+inline bool IsLiveTag(uint8_t tag) { return (tag >= 0x23 && tag <= 0x2A) || tag == 0x2C || tag == 0x2E || tag == 0x30; }
 constexpr uint8_t kVersion = 3;
 
 /// Parts that the server can switch off one by one.
 constexpr uint32_t kPartDents = 1, kPartBlows = 2, kPartObjects = 4, kPartRiding = 8, kPartMarks = 16, kPartRooms = 32, kPartCrashes = 64, kPartGlass = 128, kPartRunning = 256, kPartPosture = 512, kPartFaces = 1024, kPartBoarding = 2048,
                    kPartContact = 4096, kPartCabin = 8192, kPartFuel = 16384, kPartPapers = 32768, kPartCraft = 65536, kPartShare = 131072, kPartGuards = 262144, kPartLights = 524288,
                    kPartPolice = 1048576, kPartShops = 2097152, kPartStory = 4194304, kPartDoors = 8388608,
-                   kPartSky = 16777216, kPartPopulation = 67108864, kPartPlaced = 134217728, kPartTies = 268435456, kPartArms = 536870912;  // the one between the first two is only of the server
+                   kPartSky = 16777216, kPartPopulation = 67108864, kPartPlaced = 134217728, kPartTies = 268435456, kPartArms = 536870912,  // the one between the first two is only of the server
+                   kPartRadio = 2147483648u;
+constexpr uint64_t kPartPeople = 1ull << 32;
 
 /// Offer of the server, and the answer of the client. Without the answer nothing else is sent.
-struct Hello { uint8_t version = kVersion; bool on = false; uint32_t generation = 0, off = 0; };
+struct Hello { uint8_t version = kVersion; bool on = false; uint32_t generation = 0; uint64_t off = 0; };
 
 /// The short number with which the server names a player in what it says many times each second. What comes after it in the
 /// message is for later versions, and it is not looked at.
@@ -97,6 +99,13 @@ constexpr uint32_t kCarLeft = 1, kCarRight = 2, kCarLights = 4, kCarHighBeam = 8
                    kCarExtras = kCarCabin | kCarSearchlight | kCarPattern | kCarRolled;
 constexpr int kDoors = 6, kWindows = 12;
 
+/// The radio of a vehicle. The songs go with the clock of the server, so nobody has to say again and again where one is.
+struct Radio {
+    uint32_t station = 0;              // its name, or the one of having it turned off. Zero: it is not known, and it is nobody's business
+    uint32_t list = 0, song = 0;       // both zero while somebody speaks, and when the clock is not known
+    uint32_t began = 0;                // when it was at the beginning: the last 32 bits of the milliseconds of the server
+};
+
 struct VehicleAct {
     uint32_t netId = 0, seq = 0, flags = 0;
     uint8_t doors[kDoors]{};           // how open, 0 to 255
@@ -104,6 +113,7 @@ struct VehicleAct {
     uint8_t dirt = 0, tank = 255;
     uint8_t fuel = 255;                // from 0 to 254, and 255 when it has none. Behind the rest, as what follows: who does not know it does not read it
     char plate[8]{};                   // as the game shows it, or all zeros
+    Radio radio;
 };
 
 /// An object of the map that somebody pushed. Its model and its first place say which one it is.
@@ -125,7 +135,8 @@ inline void Place(Reader& r, double& x, double& y, double& z) { x = r.I32() * 0.
 
 inline Bytes Encode(const Hello& m) {
     detail::Writer w;
-    w.U8(m.version); w.U8(m.on ? 1 : 0); w.U32(m.generation); w.U32(m.off);
+    w.U8(m.version); w.U8(m.on ? 1 : 0); w.U32(m.generation); w.U32(static_cast<uint32_t>(m.off));
+    if (m.off >> 32 != 0) w.U32(static_cast<uint32_t>(m.off >> 32));  // whoever does not know these parts does not read them
     return std::move(w.b);
 }
 inline Bytes Encode(const PlayerAct& m) {
@@ -166,6 +177,8 @@ inline Bytes Encode(const VehicleAct& m) {
     w.U16(m.windows); w.U8(m.dirt); w.U8(m.tank);
     w.U8(m.fuel);
     for (const char c : m.plate) w.U8(static_cast<uint8_t>(c));
+    if (m.radio.station != 0) w.U32(m.radio.station);
+    if (m.radio.station != 0 && m.radio.song != 0) { w.U32(m.radio.list); w.U32(m.radio.song); w.U32(m.radio.began); }
     return std::move(w.b);
 }
 inline Bytes Encode(const ObjectMove& m) {
@@ -192,6 +205,7 @@ inline bool Decode(const Bytes& b, Hello& m) {
     detail::Reader r(b.data(), b.size());
     m.version = r.U8(); m.on = r.U8() == 1; m.generation = r.U32();
     if (m.version >= 2) m.off = r.U32();
+    if (b.size() >= 14) m.off |= static_cast<uint64_t>(r.U32()) << 32;
     return r.Ok() && m.version != 0;
 }
 inline bool Decode(const Bytes& b, PlayerAct& m) {
@@ -241,6 +255,7 @@ inline bool Decode(const Bytes& b, VehicleAct& m) {
     m.windows = r.U16(); m.dirt = r.U8(); m.tank = r.U8();
     m.fuel = 255;
     std::memset(m.plate, 0, sizeof(m.plate));
+    m.radio = Radio{};
     if (!r.Ok()) return false;
     if (r.Left() < 1 + sizeof(m.plate)) return true;
     m.fuel = r.U8();
@@ -250,6 +265,8 @@ inline bool Decode(const Bytes& b, VehicleAct& m) {
         good = good && (c == ' ' || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9'));
     }
     if (!good) std::memset(m.plate, 0, sizeof(m.plate));
+    if (r.Left() >= 4) m.radio.station = r.U32();
+    if (r.Left() >= 12) { m.radio.list = r.U32(); m.radio.song = r.U32(); m.radio.began = r.U32(); }
     return true;
 }
 inline bool Decode(const Bytes& b, ObjectMove& m) {

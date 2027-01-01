@@ -60,7 +60,11 @@ static void Wire() {
     x.netId = 0xE0000003u; x.seq = 9; x.flags = kCarCabin | kCarSearchlight | 3u << 12 | 5u << 16;
     VehicleAct w;
     w.netId = 0xE0000003u; w.seq = 10; w.flags = 2u << 20 | kCarGearUp; w.fuel = 127; std::memcpy(w.plate, "EN4  76T", 8);
-    const std::pair<const char*, std::string> made[] = {{"hello", Hex(Encode(h))}, {"player", Hex(Encode(a))}, {"event", Hex(Encode(e))}, {"npc", Hex(Encode(n))}, {"hit", Hex(Encode(k))}, {"car", Hex(Encode(v))}, {"shape", Hex(Encode(Split(0xE0000003u, 9, bent).at(0)))}, {"object", Hex(Encode(o))}, {"door", Hex(Encode(d))}, {"extras", Hex(Encode(x))}, {"papers", Hex(Encode(w))}};
+    VehicleAct y;
+    y.netId = 0xE0000003u; y.seq = 11; y.radio = {0x11223344u, 0x05060708u, 0x01020304u, 0xCCDDEEFFu};
+    VehicleAct z;
+    z.netId = 0xE0000003u; z.seq = 12; z.radio.station = game::kRadioOff;
+    const std::pair<const char*, std::string> made[] = {{"hello", Hex(Encode(h))}, {"player", Hex(Encode(a))}, {"event", Hex(Encode(e))}, {"npc", Hex(Encode(n))}, {"hit", Hex(Encode(k))}, {"car", Hex(Encode(v))}, {"shape", Hex(Encode(Split(0xE0000003u, 9, bent).at(0)))}, {"object", Hex(Encode(o))}, {"door", Hex(Encode(d))}, {"extras", Hex(Encode(x))}, {"papers", Hex(Encode(w))}, {"radio", Hex(Encode(y))}, {"silence", Hex(Encode(z))}};
     static const char* const kShared[] = {
 #include "live_vectors.inc"
     };
@@ -81,6 +85,8 @@ static void Wire() {
     Check(Decode(Encode(a), back) && back.targetPlayer == "p2" && back.strikes == 255 && back.move == Move::Climb && std::fabs(back.y + 2.25) < 0.001 && back.scenario == 5, "wire: a player comes back equal");
     Check(Decode(Encode(e), eb) && eb.model == e.model && std::fabs(eb.vy + 1.5) < 0.01, "wire: an event comes back equal");
     Check(Decode(Encode(v), vb) && vb.doors[5] == 128 && vb.windows == 0x0801 && vb.tank == 200, "wire: a vehicle comes back equal");
+    Check(Decode(Encode(y), vb) && vb.radio.station == 0x11223344u && vb.radio.list == 0x05060708u && vb.radio.song == 0x01020304u && vb.radio.began == 0xCCDDEEFFu &&
+          Decode(Encode(z), vb) && vb.radio.station == game::kRadioOff && vb.radio.song == 0 && Decode(Encode(w), vb) && vb.radio.station == 0, "wire: the radio of a vehicle, turned off, and of a game that does not know it");
     ObjectMove ob;
     Shape sb;
     Check(Decode(Encode(o), ob) && ob.rest && ob.model == o.model && std::fabs(ob.roll + 20) < 0.01 && std::fabs(ob.z - 3.5) < 0.001, "wire: an object comes back equal");
@@ -739,7 +745,7 @@ static void Characters() {
             a.Wounds(ob, now, {mine}, {victim}, H(own.player), wounds);
             for (const NpcHit& h : wounds) { ++hits; taken += h.amount; }
             std::vector<uint32_t> busy;
-            b.Play(cb, now, {theirs}, {self}, busy);
+            b.Play(cb, now, {theirs}, {self}, {}, busy);
             for (const auto& w : b.Wanted()) { abi::GiveWeaponToPedAsync(cb, w.ped, w.weapon, 100, 1); b.Given(w.ped, now); break; }
         }
     };
@@ -920,6 +926,119 @@ static void VehicleState() {
     Check(other.Get(late)->dead && other.blasts.size() == blasts, "whoever arrives later finds the wreck, without an explosion");
 }
 
+/// Two players, each with a game that chose its own songs.
+static void SharedRadio() {
+    constexpr uint32_t kRock = 0x1001, kSoul = 0x1002, kOnlyThere = 0x1003;
+    abi::World own(3), other(4);
+    const uintptr_t ob = reinterpret_cast<uintptr_t>(&own), cb = reinterpret_cast<uintptr_t>(&other);
+    const uint64_t car = own.Add(true, abi::kFakeCars[0], 0, 0, 0), copy = other.Add(true, abi::kFakeCars[0], 10, 0, 0);
+    abi::Ent &o = *own.Get(car), &c = *other.Get(copy);
+    own.stations[kRock] = {7, 70, -50}; own.stations[kSoul] = {8, 80, -10}; own.stations[kOnlyThere] = {9, 90, 0};
+    other.stations[kRock] = {7, 71, -120}; other.stations[kSoul] = {8, 80, -11};
+    CarStates a, b;
+    Radios radios;
+    CarView mine{0xE0000001u, H(car), true, true}, theirs{0xE0000001u, H(copy)};
+    const abi::Vec3 me{0, 0, 0};
+    NativeHandle inside{};
+    bool driving = false, on = true;
+    uint64_t now = 100000;
+    int told = 0;
+    constexpr int64_t kServer = 1798761600000;
+    std::vector<uint32_t> lit;
+    const auto run = [&](double seconds) {
+        for (double t = 0; t < seconds; t += 0.02) {
+            now += 20; own.now += 0.02; other.now += 0.02;
+            // The clock of each game says the same but for some milliseconds.
+            a.Radio(on, kServer + static_cast<int64_t>(now)); b.Radio(on, kServer + static_cast<int64_t>(now) + 30);
+            std::vector<VehicleAct> acts;
+            a.Sample(ob, now, {mine}, false, acts);
+            told += static_cast<int>(acts.size());
+            for (const VehicleAct& m : acts) b.Tell(m, now);
+            b.Play(cb, now, {theirs}, {}, [](const abi::Vec3&, NativeHandle) { return false; }, lit);
+            std::vector<Radios::One> heard;
+            b.Heard({theirs}, heard);
+            radios.Play(cb, now, kServer + static_cast<int64_t>(now) + 30, me, inside, driving, heard);
+        }
+    };
+    const auto apart = [&](uint32_t station) { return std::fabs((own.now - own.stations[station].began) - (other.now - other.stations[station].began)); };
+    run(2);
+    Check(told == 1 && c.station == 0 && other.Count("SetVehicleRadioStation", copy) == 0, "radio: off is off for both, and it is said once");
+    o.station = kRock;
+    run(4);
+    Check(c.station == kRock && other.stations[kRock].song == 70 && apart(kRock) < 0.3, "radio: the same station, the same song and the same second");
+    Check(told == 2 && other.stations[kRock].starts == 1, "radio: and it is said once");
+    run(60);
+    Check(told == 2 && other.stations[kRock].starts == 1 && other.stations[kRock].skips == 0 && other.Count("SetVehicleRadioStation", copy) == 1, "radio: a song goes on by itself in both");
+    own.stations[kRock].song = 72; own.stations[kRock].began = own.now;
+    run(4);
+    Check(told == 3 && other.stations[kRock].song == 72 && apart(kRock) < 0.3, "radio: the next song");
+    own.stations[kRock].began -= 30;
+    run(5);
+    Check(told == 4 && other.stations[kRock].skips == 1 && apart(kRock) < 0.3, "radio: whoever drives goes forward in it");
+    other.stations[kRock].began += 1.5;
+    run(5);
+    Check(other.stations[kRock].skips == 1, "radio: a second and a half is not worth a jump");
+    own.stations[kRock].song = 0;
+    run(2);
+    Check(c.station == kRock && other.stations[kRock].song == 72, "radio: while somebody speaks in it there is nothing to follow");
+    o.station = kSoul;
+    run(4);
+    Check(c.station == kSoul && other.stations[kSoul].starts == 0 && other.stations[kSoul].skips == 0, "radio: another station, that was already at the same place");
+    // This player drives with that station too: nobody touches what they hear.
+    const uint64_t my = other.Add(true, abi::kFakeCars[0], 2, 0, 0);
+    other.Get(my)->station = kSoul;
+    inside = H(my); driving = true;
+    own.stations[kSoul].song = 81;
+    run(5);
+    Check(other.stations[kSoul].song == 80 && other.stations[kSoul].starts == 0, "radio: the station of whoever drives is theirs");
+    driving = false;
+    run(4);
+    Check(other.stations[kSoul].song == 81, "radio: and as a passenger it is not");
+    c.x = 60;
+    own.stations[kSoul].song = 82;
+    run(4);
+    Check(other.stations[kSoul].song == 81, "radio: from far away it is not heard");
+    inside = H(copy);
+    run(4);
+    Check(other.stations[kSoul].song == 82, "radio: whoever sits in it always hears it");
+    inside = {}; c.x = 10;
+    // Songs that this game does not have, and a station too.
+    other.stations[kSoul].shut = true;
+    own.stations[kSoul].song = 83;
+    run(40);
+    Check(other.stations[kSoul].starts == 5, "radio: what this game does not want is tried three times");
+    other.stations[kSoul].shut = false;
+    o.station = kOnlyThere;
+    const size_t orders = other.Count("SetVehicleRadioStation", copy);
+    run(20);
+    Check(c.station == kSoul && other.Count("SetVehicleRadioStation", copy) == orders, "radio: a station that this game does not have is left alone");
+    c.noRadio = true;
+    o.station = kRock;
+    run(60);
+    Check(other.Count("SetVehicleRadioStation", copy) - orders <= 9, "radio: one that does not take it is not asked all the time");
+    c.noRadio = false;
+    run(12);
+    Check(c.station == kRock, "radio: and when it does, it is given");
+    c.station = kSoul;
+    run(2);
+    Check(c.station == kRock, "radio: the game of this player cannot change it");
+    o.station = 0;
+    run(2);
+    Check(c.station == 0, "radio: and off again");
+    on = false;
+    o.station = kRock;
+    const int before = told;
+    run(3);
+    Check(c.station == 0 && told <= before + 1, "radio: not with that part switched off");
+    on = true;
+    // One of the street, that nobody ever drove.
+    CarStates street;
+    std::vector<VehicleAct> acts;
+    street.Radio(true, kServer);
+    street.Sample(ob, now, {CarView{0xE0000005u, H(car), true}}, false, acts);
+    Check(acts.size() == 1 && acts[0].radio.station == 0, "radio: the one of a street car is not told");
+}
+
 /// A car that waited alone in the street: whoever makes it again in its game also takes care of it.
 static void LeftAlone() {
     abi::World w(5);
@@ -1022,6 +1141,12 @@ static void Switches() {
     p.a.Me().blow = 0xABCD;
     p.Run(1);
     Check(p.b.Orders("SetPedWetness") == 0 && p.b.Orders("ForceRoomForEntity") == 0 && p.b.Orders("TaskPutPedIntoMelee") == 0, "a part that the server switched off does nothing");
+    Hello more;
+    more.on = true;
+    more.generation = 7;
+    more.off = kPartDents | kPartPeople;
+    Hello back;
+    Check(Hex(Encode(more)) == "0301070000000100000001000000" && Decode(Encode(more), back) && back.off == more.off, "the parts past the first 32 go behind, as in LiveWireTests.cs");
     Hello old;
     old.version = 1;
     old.on = true;
@@ -1279,6 +1404,7 @@ int main() {
     Characters();
     VehicleState();
     LeftAlone();
+    SharedRadio();
     Marked();
     Switches();
     Riding();

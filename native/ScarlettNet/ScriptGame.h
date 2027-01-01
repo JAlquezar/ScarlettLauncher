@@ -2,6 +2,7 @@
 // What the scripts need from the real game. The rules are in ScriptWorld.h, which the checks run with an invented one.
 #pragma once
 
+#include "CamGate.h"
 #include "CarPapers.h"
 #include "CarWorkshop.h"
 #include "EntitySync.h"
@@ -242,19 +243,7 @@ public:
         else game::CreateModelHideExcludingScriptObjects(base_, where, radius, model, true);
     }
     bool Burn(const float at[3], int reach, bool gas) override { return base_ != 0 && game::StartScriptFire(base_, abi::Vec3{at[0], at[1], at[2]}, float(reach), nullptr, 1.0f, gas ? 1 : 0) != 0; }
-    /// The game is given what its own menu of the vehicle fills in. The first one is only a place that can be read.
-    void TuneRadio(abi::NativeHandle car, uint32_t station) override {
-        if (!Exists(car)) return;
-        alignas(16) uint64_t order[8]{};
-        static const uint64_t s_nothing[8]{};
-        order[0] = reinterpret_cast<uint64_t>(s_nothing);
-        order[1] = uint64_t(station) << 32 | 8;
-        order[3] = (station != 0 ? 1ull : 2ull) << 32;
-        order[4] = station != 0 ? 1 : 0xFFFFFFFF00000002ull;
-        order[5] = station != 0 ? 0x0001000100000000ull : 0x00010001FFFFFFFFull;
-        order[6] = 0x100;
-        game::SetVehicleRadioStation(base_, car, order);
-    }
+    void TuneRadio(abi::NativeHandle car, uint32_t station) override { if (Exists(car)) game::TuneRadio(base_, car, station); }
 
     std::vector<std::string> TakeLines() { std::lock_guard<std::mutex> lock(mu_); return std::exchange(lines_, {}); }
 
@@ -287,6 +276,12 @@ public:
             if (!toldTurn_) Log(1, "scripts", std::string(n.name) + " is not asked: it is not known how to do it without stopping the game");
             toldTurn_ = true;
             return true;
+        }
+        std::optional<camgate::Open> cam;
+        if (camgate::Needs(n.name)) {
+            if (camGate_ == State::Unknown) camGate_ = camgate::IsKnown([&](uintptr_t at, void* to, size_t n) { return abi::SafeReadCodeBytes(base_ + at, to, n); }) ? State::Good : State::Bad;
+            if (camGate_ == State::Good) cam.emplace(reinterpret_cast<uint8_t*>(base_ + camgate::kFlag));
+            if (!std::exchange(toldCam_, true)) Log(1, "scripts", std::string("cameras of scripts: ") + (!cam ? "the game is not asked in the usual place" : cam->WasUp() ? "the game had them open" : "the game had them closed, each call opens them"));
         }
         since_.store(GetTickCount64(), std::memory_order_relaxed);
         inside_.store(n.name, std::memory_order_release);
@@ -459,7 +454,8 @@ private:
     std::atomic<uint64_t> since_{0};
     const char* stuck_ = nullptr;
     std::array<State, std::size(kNatives)> state_{};
-    bool toldTurn_ = false;
+    bool toldTurn_ = false, toldCam_ = false;
+    State camGate_ = State::Unknown;
     ground::Marks ground_;
     clips::Blocks clips_;
     std::mutex mu_;

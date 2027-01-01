@@ -87,6 +87,8 @@ struct Ent {
     float water = -1e6f;                          // the one that holds it, with small waves
     bool anchored = false;                        // and then no speed moves it
     int gear = 0;
+    uint32_t station = 0;                         // what its radio plays, or zero when it is off
+    bool noRadio = false;
     float deck = -1;                              // a floor over the ground: it holds whoever is above it
     uintptr_t skeleton = 0;                       // only the ones of selfcheck_body.cpp
 };
@@ -117,6 +119,16 @@ public:
 
     /// An order that the game received, for the tests.
     struct Order { std::string name; uint64_t ent = 0; double at = 0; std::vector<uint64_t> cells; };
+    struct RadioStation { uint32_t list = 1, song = 0; double began = 0; float length = 200; int starts = 0, skips = 0; bool shut = false; };
+    std::map<uint32_t, RadioStation> stations;    // one of each, whatever the number of vehicles that play it
+    bool StartSong(uint32_t station, uint32_t list, uint32_t song, float second) {
+        const auto it = stations.find(station);
+        if (it == stations.end()) return false;
+        ++it->second.starts;
+        if (it->second.shut) return false;
+        it->second.list = list; it->second.song = song; it->second.began = now - second;
+        return true;
+    }
     struct Blast { uint32_t type = 0; float x = 0, y = 0, z = 0; double at = 0; };
     std::vector<Order> orders;
     std::vector<Blast> blasts;
@@ -207,6 +219,16 @@ public:
             return;
         }
 
+        if (n == "GetRadioSong" || n == "GetRadioSongTime" || n == "GetRadioSongLength" || n == "SkipRadioToTime") {
+            const auto it = stations.find(static_cast<uint32_t>(c[0]));
+            if (it == stations.end()) return;
+            RadioStation& s = it->second;
+            if (n == "GetRadioSong") ret[0] = s.song;
+            else if (n == "GetRadioSongTime") ret[0] = Bits(static_cast<float>(now - s.began));
+            else if (n == "GetRadioSongLength") ret[0] = Bits(s.length);
+            else { ++s.skips; s.began = now - Num(c[1]); ret[0] = 1; }
+            return;
+        }
         const uint64_t id = count >= 2 && c[1] == 7 ? c[0] : 0;
         Ent* e = Get(id);
         if (e == nullptr) return;
@@ -245,6 +267,8 @@ public:
         if (n == "IsVehicleStolen") { ret[0] = e->stolen ? 1 : 0; return; }
         if (n == "IsEntityInWater") { ret[0] = e->z < Surface(*e) + 0.6f ? 1 : 0; return; }
         if (n == "IsBoatAnchored") { ret[0] = e->anchored ? 1 : 0; return; }
+        if (n == "IsVehicleRadioOn") { ret[0] = e->station != 0 ? 1 : 0; return; }
+        if (n == "GetVehicleRadioStation") { ret[0] = e->station; return; }
         if (n == "GetLandingGearState") { ret[0] = static_cast<uint64_t>(e->gear); return; }
         if (n == "IsPedPerformingMelee") { ret[0] = !outOfReach && e->nextBlow != 0 && static_cast<uint32_t>(c[3]) == e->nextBlow && now >= e->blowFrom && now < e->blowFrom + 0.5 ? 1 : 0; return; }
         if (n.compare(0, 2, "Is") == 0 || n.compare(0, 3, "Get") == 0) return;
@@ -281,6 +305,10 @@ public:
         else if (n == "SetVehicleDoorsLocked") e->lock = static_cast<int>(c[2]);
         else if (n == "SetVehicleNeedsKeys") e->keys = c[2] != 0;
         else if (n == "SetBoatAnchor") e->anchored = c[2] != 0;
+        else if (n == "SetVehicleRadioStation") {
+            const uint64_t* order = reinterpret_cast<const uint64_t*>(c[2]);
+            if (!e->noRadio) e->station = order[3] >> 32 == 1 ? static_cast<uint32_t>(order[1] >> 32) : 0;
+        }
         else if (n == "ControlLandingGear") e->gear = (c[2] & 1) != 0 ? 3 : 0;
         else if (n == "SetVehicleHasBeenOwnedByPlayer") e->owned = c[2] != 0;
         else if (n == "SetVehicleIsStolen") e->stolen = c[2] != 0;

@@ -265,6 +265,10 @@ public:
     static constexpr uint32_t kTurnOf = 7;
     static constexpr float kShifted = 0.005f;
 
+    /// @param stepMs how often it is asked
+    /// @param mostJoints with fewer than all of them, the ones that move the most of the body go first
+    explicit Teller(uint8_t stepMs = kStepMs, int mostJoints = kMostJoints) : stepMs_(stepMs), mostJoints_(static_cast<size_t>(mostJoints)) {}
+
     void Reset() { said_ = false; }
 
     /// @param animated whether an animation is who moves each bone; the rest is worked out by each game
@@ -294,7 +298,7 @@ public:
         out = Pose{};
         out.seq = ++seq_;
         out.stampMs = static_cast<uint32_t>(static_cast<uint64_t>(nowMs));
-        out.stepMs = kStepMs;
+        out.stepMs = stepMs_;
         out.flags = static_cast<uint8_t>(b.flags | (said_ && quiet_ > 0 && stillBefore_ ? kPoseHeld : 0));
         out.rig = b.rig;
         out.x = b.x; out.y = b.y; out.z = b.z; out.heading = b.heading;
@@ -323,9 +327,9 @@ private:
             if (!longOne && said_ && Moved(i, b.turn[i]) < kShortMoves && static_cast<uint32_t>(i) % kTurnOf != turn) continue;
             picked_.push_back(i);
         }
-        if (picked_.size() > static_cast<size_t>(kMostJoints)) {
-            std::stable_sort(picked_.begin(), picked_.end(), [&](int l, int r) { return Weight(l) > Weight(r); });
-            picked_.resize(kMostJoints);
+        if (picked_.size() > mostJoints_) {
+            std::stable_sort(picked_.begin(), picked_.end(), [&](int l, int r) { return Weight(b, l) > Weight(b, r); });
+            picked_.resize(mostJoints_);
             std::sort(picked_.begin(), picked_.end());
         }
         for (const int i : picked_) {
@@ -333,7 +337,8 @@ private:
             last_[i] = b.turn[i];
         }
     }
-    float Weight(int i) const { return i < kRoots ? 1e6f : reach_[i]; }
+    /// What was left out goes on moving away from what was said of it, and ends up being the first.
+    float Weight(const Body& b, int i) const { return i < kRoots ? 1e6f : said_ ? Moved(i, b.turn[i]) : reach_[i]; }
 
     void PickShifts(const Body& b, const bool* animated, Pose& out) {
         shifts_.clear();
@@ -349,6 +354,8 @@ private:
         out.shifts = shifts_;
     }
 
+    uint8_t stepMs_;
+    size_t mostJoints_;
     bool said_ = false, stillBefore_ = false;
     uint32_t rig_ = 0, seq_ = 0;
     int quiet_ = 0;
