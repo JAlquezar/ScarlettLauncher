@@ -1,25 +1,16 @@
-# Scarlett Launcher v2.23.0
+# Scarlett Launcher v2.23.1
 
-Nuestras aplicaciones vuelven al móvil del juego con cualquier port, tu coche es tuyo también para la policía y los talleres, y conserva su tuneo. Trae ScarlettNet v2.57.0. Úsalo con Scarlett Server v2.28.0.
+Los recursos en JavaScript de un servidor que se pasan de memoria o de tiempo se paran sin afectar al juego. Trae ScarlettNet v2.57.0. Úsalo con Scarlett Server v2.28.1. Si vienes de una versión anterior a la v2.23.0, lee también sus notas: el móvil con Suspect, tu coche, su tuneo y el dinero.
 
 ## Arreglado
 
-- **El móvil, con Suspect.** Ese port pone funciones suyas delante de algunas del juego, y Scarlett las tomaba por desconocidas: salían las aplicaciones originales y no las nuestras. Ahora las reconoce, y con ellas vuelven también los objetos y los dibujos propios de los servidores.
-- **Tu coche es tuyo.** El juego olvidaba de quién era un coche dado por el servidor al terminar de crearlo. Al montar lo tomaba por robado, avisaba a la policía y los talleres pedían registrarlo. Ahora se vigila mientras el coche existe.
-- **El tuneo se ve.** La pintura y las piezas se ponen hasta que el coche las lleva de verdad.
-- **El dinero del juego es el del servidor,** también con una partida avanzada: se cuenta todo lo que hay en la cartera y en el banco, no solo una parte.
-
-## Si algo falla
-
-`scarlett_net.log` dice si el juego olvidó de quién es un coche, cuántas piezas lleva y qué pasa con el móvil. `/fullsync papers off` en la consola del servidor apaga lo de la propiedad de los coches.
+- **Un recurso en JavaScript que gasta su memoria o su tiempo se para solo él,** también mientras se lee un archivo muy largo. El juego sigue.
 
 ## English
 
-- Our applications are in the phone of the game again when you play with Suspect, and the objects and drawings of the servers work with it too.
-- A car that the server gives you is yours: the police is not called when you get in, and the workshops do not ask for its papers.
-- The paint and the parts of your car are put on until it really has them.
-- The money of the game is the one of the server, also with a finished story.
-- Not played in GTA VI yet. Use it with Scarlett Server v2.28.0.
+- A JavaScript resource of a server that uses up its memory or its time is stopped without affecting the game.
+- It includes everything of v2.23.0: our applications in the phone of the game with Suspect, and your own car with its paint and parts.
+- Not played in GTA VI yet. Use it with Scarlett Server v2.28.1.
 
 ## Estado
 
