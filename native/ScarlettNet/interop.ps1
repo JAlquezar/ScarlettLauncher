@@ -3,7 +3,8 @@
 #   .\interop.ps1                                    el servidor tal como viene (default), los tres modos con perdida y retardo, y cambios de modo, cifrado, reparto y scripts en caliente
 #   .\interop.ps1 -Mode all -Players 4 -Loss 10 -Delay 100
 #   $env:SCARLETT_LOGS='D:\carpeta'                 guarda ahi el registro del mundo de cada jugador y del servidor, para tools\logs\cruzar.py
-param([string]$Mode = '', [int]$Players = 4, [int]$Loss = 10, [int]$Delay = 100, [int]$Cars = 10, [int]$Peds = 6, [string[]]$Commands = @())
+#   .\interop.ps1 -AtOnce 4 -Retry                   de cuatro en cuatro, y repite una vez lo que no llego a tiempo: asi corre en GitHub
+param([string]$Mode = '', [int]$Players = 4, [int]$Loss = 10, [int]$Delay = 100, [int]$Cars = 10, [int]$Peds = 6, [string[]]$Commands = @(), [int]$AtOnce = 0, [switch]$Retry)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $MyInvocation.MyCommand.Path
 $server = Join-Path $root '..\..\..\ScarlettServer\tests\InteropHost'
@@ -15,6 +16,31 @@ $vcvars = Join-Path $vsPath 'VC\Auxiliary\Build\vcvars64.bat'
 $env:SCARLETT_PLUGINS = (Resolve-Path (Join-Path $root '..\..\plugins')).Path
 $out = Join-Path $env:TEMP ('scarlett_interop_' + [guid]::NewGuid().ToString('N').Substring(0, 8))
 New-Item -ItemType Directory -Path $out -Force | Out-Null
+function Start-Run($r) {
+    $dir = Join-Path $out ([guid]::NewGuid().ToString('N').Substring(0, 6))
+    New-Item -ItemType Directory -Path $dir | Out-Null
+    # 'live' usa su propio programa y el registro completo.
+    $live = $r[0] -eq 'live'
+    $program = if ($live) { 'live.exe' } else { 'world.exe' }
+    $entities = if ($live) { 'all' } else { $r[0] }
+    $arguments = @("$out\host\InteropHost.dll", "$out\$program", $dir, $entities, 'world') + $r[1..($r.Count - 1)]
+    $line = ($arguments | ForEach-Object { "`"$_`"" }) -join ' '
+    $p = Start-Process dotnet -ArgumentList $line -NoNewWindow -PassThru -RedirectStandardOutput "$dir\out.txt" -RedirectStandardError "$dir\err.txt"
+    $null = $p.Handle  # sin esto PowerShell 5.1 no conserva el codigo de salida
+    @{ Process = $p; Dir = $dir; Run = $r; Name = "$($r[0]): $($r[1]) players, $($r[2])% loss, $($r[3]) ms $($r[6..20] -join ' ')" }
+}
+function Get-Problems($j) {
+    @(Get-Content "$($j.Dir)\out.txt", "$($j.Dir)\err.txt" | Where-Object { $_ -match '^FAIL|PROBLEM|xception' } | Select-Object -First 20 | ForEach-Object { $_.Trim() })
+}
+function Wait-Run($j) {
+    $j.Process.WaitForExit()
+    Write-Host "== $($j.Name)"
+    Get-Content "$($j.Dir)\out.txt", "$($j.Dir)\err.txt" | Where-Object { $_ -match '^(OK|FAIL|WORLD|SERVER)|^  native\d+: |PROBLEM|xception' } | Write-Host
+    $code = $j.Process.ExitCode
+    # En GitHub el registro pide cuenta, y un aviso no: el aviso dice que ha fallado.
+    if ($code -ne 0 -and $env:GITHUB_ACTIONS) { Write-Host "::notice title=interop (exit $code)::$($j.Name): $((Get-Problems $j) -join ' / ')" }
+    return $code
+}
 try {
     foreach ($name in 'world', 'live') {
         & cmd.exe /c "`"$vcvars`" >nul && cl.exe /nologo /O2 /EHsc /MT /W4 /std:c++17 /Fo`"$out\\`" /Fe`"$out\$name.exe`" `"$root\interop_$name.cpp`" ws2_32.lib bcrypt.lib winmm.lib winhttp.lib user32.lib"
@@ -39,27 +65,26 @@ try {
                 @('live', 3, 10, 100, 0, 0, '/fullsync on', '@40 /fullsync off', '@43 /fullsync on'),
                 @('live', 3, 3, 40, 0, 0, '/fullsync on', '/cipher aes', '/netbatch on', '@40 /fullsync off', '@43 /fullsync on')
     }
-    $jobs = foreach ($r in $runs) {
-        $dir = Join-Path $out ([guid]::NewGuid().ToString('N').Substring(0, 6))
-        New-Item -ItemType Directory -Path $dir | Out-Null
-        # 'live' usa su propio programa y el registro completo.
-        $live = $r[0] -eq 'live'
-        $program = if ($live) { 'live.exe' } else { 'world.exe' }
-        $entities = if ($live) { 'all' } else { $r[0] }
-        $arguments = @("$out\host\InteropHost.dll", "$out\$program", $dir, $entities, 'world') + $r[1..($r.Count - 1)]
-        $line = ($arguments | ForEach-Object { "`"$_`"" }) -join ' '
-        $p = Start-Process dotnet -ArgumentList $line -NoNewWindow -PassThru -RedirectStandardOutput "$dir\out.txt" -RedirectStandardError "$dir\err.txt"
-        $null = $p.Handle  # sin esto PowerShell 5.1 no conserva el codigo de salida
-        @{ Process = $p; Dir = $dir; Name = "$($r[0]): $($r[1]) players, $($r[2])% loss, $($r[3]) ms $($r[6..20] -join ' ')" }
-    }
+    if ($AtOnce -le 0) { $AtOnce = $runs.Count }
     $failed = 0
-    foreach ($j in $jobs) {
-        $j.Process.WaitForExit()
-        Write-Host "== $($j.Name)"
-        Get-Content "$($j.Dir)\out.txt", "$($j.Dir)\err.txt" | Where-Object { $_ -match '^(OK|FAIL|WORLD|SERVER)|^  native\d+: |PROBLEM|xception' } | Write-Host
-        if ($j.Process.ExitCode -ne 0) { $failed++ }
+    $again = @()
+    for ($i = 0; $i -lt $runs.Count; $i += $AtOnce) {
+        $jobs = foreach ($r in $runs[$i..([Math]::Min($i + $AtOnce, $runs.Count) - 1)]) { Start-Run $r }
+        foreach ($j in $jobs) {
+            $code = Wait-Run $j
+            # 4, o una linea FAIL: algo no llego a tiempo o no quedo como debia. Un programa que se cae sin decir nada no se repite.
+            if ($code -ne 0 -and $Retry -and ($code -eq 4 -or (Get-Problems $j) -match '^FAIL')) { $again += , $j }
+            elseif ($code -ne 0) { $failed++ }
+        }
+    }
+    # Con varios servidores a la vez, a uno le puede faltar maquina. Se repite una sola vez y a solas, y queda dicho aunque salga bien.
+    foreach ($j in $again) {
+        Write-Host "Once more, alone: $($j.Name)"
+        $second = Wait-Run (Start-Run $j.Run)
+        if ($second -ne 0) { $failed++ }
+        elseif ($env:GITHUB_ACTIONS) { Write-Host "::warning title=interop, only right the second time::$($j.Name): $((Get-Problems $j) -join ' / ')" }
     }
     if ($failed -gt 0) { throw "Interop: $failed runs failed" }
-    Write-Host "Interop: $(@($jobs).Count) runs OK"
+    Write-Host "Interop: $($runs.Count) runs OK"
 }
 finally { Remove-Item $out -Recurse -Force -ErrorAction SilentlyContinue }

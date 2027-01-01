@@ -6,6 +6,7 @@
 #include "EntityBody.h"
 #include "EntityJournal.h"
 #include "GameCalls.h"
+#include "GameRoom.h"
 
 #include <atomic>
 #include <functional>
@@ -127,6 +128,22 @@ public:
         return out;
     }
 
+    struct Around { int cars = 0, people = 0, carCopies = 0, peopleCopies = 0; };
+    /// How full the world is around a place, for whoever reads why a game closed.
+    Around CrowdAround(uintptr_t base, const abi::Vec3& at) const {
+        NativeHandle raw[256]{};
+        Around c;
+        c.cars = abi::EnumNearbyVehicles(base, at, 400.0f, raw, 256);
+        c.people = abi::EnumNearbyPeds(base, at, 400.0f, raw, 256);
+        std::lock_guard<std::mutex> lock(mu_);
+        for (const auto& kv : rules_.Copies()) {
+            const auto it = bodies_.find(kv.first);
+            if (it == bodies_.end() || !it->second.handle.IsValid() || rules_.Mine(kv.second)) continue;
+            ++(kv.second.kind == Kind::Vehicle ? c.carCopies : c.peopleCopies);
+        }
+        return c;
+    }
+
     bool Simulates(uint32_t netId) const {
         std::lock_guard<std::mutex> lock(mu_);
         const auto it = rules_.Copies().find(netId);
@@ -191,6 +208,15 @@ public:
         }
     }
 
+    /// The paint and the parts that this vehicle has now. Its owner tells them when they change, and the server every now and then.
+    void LookOf(uint32_t netId, const std::vector<uint32_t>& items, uint32_t preset) {
+        detail::Writer w;
+        w.U32(preset);
+        for (const uint32_t v : items) w.U32(v);
+        std::lock_guard<std::mutex> lock(netMu_);
+        looks_[netId] = Look{std::move(w.b), Clock()};
+    }
+
     /// Somebody is after this player: whoever chases is registered here, also in the cells of others.
     void SetPursuit(bool on) { pursuit_.store(on, std::memory_order_relaxed); }
 
@@ -234,6 +260,9 @@ public:
         for (const auto& w : wanted) {
             const Registry::Copy& c = *rules_.Find(w.second);
             Body& b = bodies_[w.second];
+            // Before its model is asked for: that already takes a place.
+            const room::For who = c.origin == Origin::Ambient ? room::For::Traffic : c.origin == Origin::Script ? room::For::Script : room::For::Player;
+            if (!(c.kind == Kind::Vehicle ? room::TheRoom().ForCar(who) : room::TheRoom().ForPerson(who))) continue;
             if (!abi::IsModelInCdImage64(base, c.model)) { CreateFailed(w.second, "not in the image yet", now); continue; }
             if (!abi::HasModelLoaded64(base, c.model)) {
                 if (++asked > kMostModels) break;
@@ -319,6 +348,7 @@ public:
                 lastSeatsMs_ = f.now;
                 SeatPeds(f);
                 AttachTrailers(f);
+                Paint(f);
                 SendHits(f);  // before the news of its owner, which would wipe a hit of this same moment
                 ApplyDamage(f);
                 if (Has(kCrashes)) TakeBeforeCrash(f);
@@ -385,6 +415,7 @@ public:
         wants_.store(false, std::memory_order_relaxed);
         std::lock_guard<std::mutex> net(netMu_);
         outbox_.clear();
+        looks_.clear();
         // What came after the last connection already belongs to the next server.
         size_t from = inbox_.size();
         while (from > 0 && inbox_[from - 1].tag != 0) --from;
@@ -398,6 +429,7 @@ private:
 
     using Key = std::pair<uint64_t, uint64_t>;
     struct In { uint8_t tag = 0; std::vector<uint8_t> payload; ULONGLONG at = 0; };
+    struct Look { Bytes bytes; ULONGLONG at = 0; };
     struct Task {
         uint32_t netId = 0;
         Kind kind = Kind::Vehicle;
@@ -856,7 +888,12 @@ private:
                 if (who.IsValid() && who != f.ped && IdOf(who) == 0 && !abi::IsPedAPlayer(f.base, who) && !abi::IsEntityAMissionEntity(f.base, who))
                     abi::SafeDeletePed(f.base, who);
             }
-            WearVehicleLook(f.base, h, c.metadata);
+            {
+                std::lock_guard<std::mutex> net(netMu_);
+                const auto now = looks_.find(c.netId);
+                b.look = now != looks_.end() ? now->second.bytes : c.metadata;
+            }
+            WearVehicleLook(f.base, h, b.look);
             RemoveTwin(f, c, h);
         } else {
             abi::SetBlockingOfNonTemporaryEvents(f.base, h, true);
@@ -1359,6 +1396,28 @@ private:
         }
     }
 
+    /// A copy that was painted after it was made. What it came with is not enough: the server tells it again as it was at first.
+    void Paint(const Frame& f) {
+        std::vector<std::pair<uint32_t, Bytes>> news;
+        {
+            std::lock_guard<std::mutex> lock(netMu_);
+            for (auto it = looks_.begin(); it != looks_.end();) {
+                const Registry::Copy* c = rules_.Find(it->first);
+                if (c == nullptr && abi::ElapsedMs(f.now, it->second.at) > 30000ULL) { it = looks_.erase(it); continue; }
+                const auto body = bodies_.find(it->first);
+                if (c != nullptr && c->kind == Kind::Vehicle && !rules_.Mine(*c) && body != bodies_.end() && body->second.handle.IsValid() && body->second.look != it->second.bytes)
+                    news.emplace_back(it->first, it->second.bytes);
+                ++it;
+            }
+        }
+        for (auto& n : news) {
+            Body& b = bodies_[n.first];
+            WearVehicleLook(f.base, b.handle, n.second);
+            b.look = std::move(n.second);
+            Log("vehicle 0x" + Hex(n.first) + " has new paint or parts: " + std::to_string(b.look.size() / 4 - 1));
+        }
+    }
+
     void AttachTrailers(const Frame& f) {
         for (const auto& kv : rules_.Copies()) {
             const Registry::Copy& c = kv.second;
@@ -1613,6 +1672,7 @@ private:
             if (abi::GetVehicleTrailerVehicle(f.base, s.h, trailer)) pulled.insert(KeyOf(trailer));
         }
         size_t vehicles = 0, peds = 0;
+        trains_ = animals_ = 0;
         for (const auto& kv : rules_.Copies()) {
             if (kv.second.origin != Origin::Ambient || !rules_.Mine(kv.second)) continue;
             ++(kv.second.kind == Kind::Vehicle ? vehicles : peds);
@@ -1636,7 +1696,9 @@ private:
             seen.ownCell = rules_.OwnsCellAt(at.x, at.y);
             // What is being left behind would arrive at the others when nobody is there any more.
             seen.meters = seen.ownCell ? (std::max)(s.meters, s.soon) : s.meters;
-            const bool chase = !seen.busy && !trailer && rules_.ShareAmbient() && ChasesIn(f, s.h);
+            seen.apart = game::IsTrain(f.base, abi::GetEntityModel(f.base, s.h));
+            trains_ += seen.apart ? 1 : 0;
+            const bool chase = !seen.busy && !seen.apart && !trailer && rules_.ShareAmbient() && ChasesIn(f, s.h);
             const LocalUse use = chase ? LocalUse::Register : DecideLocal(rules_.ShareAmbient(), seen, reach, (std::max)(kRemoveMeters, reach));
             // There was no room for it several times: nobody else sees it, and a street that is not the same for everybody is worse
             // than one car less. Not one that is near or that somebody uses.
@@ -1665,7 +1727,9 @@ private:
                 seen.busy = abi::IsEntityAMissionEntity(f.base, s.h) || !SharedPedModel(f, s.h);
                 seen.ownCell = rules_.OwnsCellAt(at.x, at.y);
                 seen.meters = s.meters;
-                const bool chase = !seen.busy && rules_.ShareAmbient() && Chases(f, s.h);
+                seen.apart = game::IsAnimal(f.base, s.h);
+                animals_ += seen.apart ? 1 : 0;
+                const bool chase = !seen.busy && !seen.apart && rules_.ShareAmbient() && Chases(f, s.h);
                 const LocalUse use = chase ? LocalUse::Register : DecideLocal(rules_.ShareAmbient(), seen, kRegisterPedMeters, kRegisterPedMeters);
                 if (use == LocalUse::Register && !chase && refusals_.count(KeyOf(s.h)) != 0) ++pedsWaiting;
                 if (use == LocalUse::Register && asks > 0 && (chase || peds < kMaxOwnPeds) && !abi::IsPedDeadOrDying(f.base, s.h)) {
@@ -1788,12 +1852,13 @@ private:
             if (it == bodies_.end() || !it->second.handle.IsValid()) ++waiting;
             else if (!mine && it->second.carry.On()) ++carried;
         }
-        char t[420];
+        const auto mended = scarlett::carhealth::TheWrites().Count();  // written, and left alone for having been written too often
+        char t[460];
         std::snprintf(t, sizeof(t),
-            "mode=%d gen=%u mine=%dv/%dp copies=%dv/%dp waiting=%d created=%u failed=%u replaced=%u snaps=%u refused=%u hits=%u/%u cleared=%u late=%u carried=%d/%u cells=%zu company=%d alike=%u/%u hz=%d/%d/%d poses=%.0f/s",
+            "mode=%d gen=%u mine=%dv/%dp copies=%dv/%dp waiting=%d created=%u failed=%u replaced=%u snaps=%u refused=%u hits=%u/%u cleared=%u late=%u carried=%d/%u cells=%zu company=%d alike=%u/%u hz=%d/%d/%d poses=%.0f/s apart=%d/%d mended=%u/%u",
             static_cast<int>(rules_.CurrentMode()), rules_.Generation(), mineV, mineP, copyV, copyP, waiting, created_, failed_, replaced_, snaps_,
             refused_, hitsSent_, hitsTaken_, cleared_, late_, carried, carried_, rules_.OwnCells().size(), rules_.ShareAmbient() ? 1 : 0, alike_, alike_ + unlike_,
-            pace_.foot, pace_.cars, pace_.traffic, poses_ / seconds);
+            pace_.foot, pace_.cars, pace_.traffic, poses_ / seconds, trains_, animals_, mended.first, mended.second);
         poses_ = 0;
         Log(t);
     }
@@ -1801,6 +1866,7 @@ private:
     mutable std::mutex mu_;
     std::mutex netMu_;
     std::vector<In> inbox_;
+    std::map<uint32_t, Look> looks_;
     std::vector<Registry::Out> outbox_;
     std::atomic<Mode> mode_{Mode::Off};
     std::atomic<uint32_t> liveParts_{0};
@@ -1847,6 +1913,7 @@ private:
     ForgetFn forget_;
     std::vector<std::string> logs_;
     ULONGLONG lastSeatsMs_ = 0, lastScanMs_ = 0, lastRetireMs_ = 0, lastSummaryMs_ = 0;
+    int trains_ = 0, animals_ = 0;  // near in the last look, and left to this game
     uint32_t created_ = 0, failed_ = 0, replaced_ = 0, snaps_ = 0, refused_ = 0, hitsSent_ = 0, hitsTaken_ = 0, cleared_ = 0, late_ = 0, carried_ = 0, alike_ = 0, unlike_ = 0;
 };
 

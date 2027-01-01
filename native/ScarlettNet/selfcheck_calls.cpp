@@ -9,6 +9,8 @@
 
 #include "FrameWatch.h"
 #include "GameAbi.h"
+#include "GameRoom.h"
+#include "TaskOrder.h"
 #include "VehicleParts.h"
 
 #include <cstdio>
@@ -168,7 +170,146 @@ static void TooMany() {
     Check(Free(), "without keeping the lock either");
 }
 
+/// Two threads that take two locks the other way round, as the game and a function that gives a task.
+static Gate g_list, g_somebody;
+static std::atomic<int> g_step{0};
+static bool g_met = false;
+/// As Enter, but it gives up: a test that stays for ever tells nothing.
+static bool Within(Gate& g, int ms) {
+    for (const uint64_t until = GetTickCount64() + ms; GetTickCount64() < until; SwitchToThread()) {
+        uint32_t nobody = 0;
+        if (g.owner.load() == GetCurrentThreadId()) { ++g.count; return true; }
+        if (g.owner.compare_exchange_strong(nobody, GetCurrentThreadId())) { g.count = 1; return true; }
+    }
+    return false;
+}
+/// It gives a task: the character, and then the list.
+static void __fastcall GivesTask(abi::RageNativeCallCtx*) {
+    Enter(&TheGate());
+    Enter(&g_somebody);
+    g_step = 1;
+    for (const uint64_t until = GetTickCount64() + 300; g_step == 1 && GetTickCount64() < until;) SwitchToThread();
+    if (Within(g_list, 400)) Leave(&g_list); else g_met = true;
+    Leave(&g_somebody);
+    if (g_breaks) { Enter(&g_list); Enter(&g_list); Enter(&g_somebody); Leave(&g_somebody); Break(); }
+    Leave(&TheGate());
+}
+static void Tasks() {
+    constexpr uint32_t kGives = 0x1000500, kNotTask = 0x1000600;
+    static const uint32_t only[] = {kGives};
+    Put(kGives, GivesTask); Put(kNotTask, GivesTask);
+    calls::TakeFaults();
+    const auto both = [&](uint32_t rva) {
+        g_step = 0; g_met = false;
+        // The thread of the game: the list, and then each character.
+        std::thread game([] {
+            for (const uint64_t until = GetTickCount64() + 200; g_step == 0 && GetTickCount64() < until;) SwitchToThread();
+            if (!Within(g_list, 2000)) return;
+            g_step = 2;
+            if (Within(g_somebody, 200)) Leave(&g_somebody); else g_met = true;
+            Leave(&g_list);
+        });
+        Tell(rva);
+        game.join();
+        return g_met;
+    };
+    const uint32_t count = calls::TasksInOrder();
+    Check(both(kGives), "tasks: without an order, the two threads wait for each other");
+    calls::UseTaskOrder(&g_list, only, 1);
+    Check(!both(kGives) && calls::TasksInOrder() == count + 1 && g_list.owner == 0 && Free(), "tasks: with the list first they do not, and both locks are free after");
+    Check(both(kNotTask) && calls::TasksInOrder() == count + 1, "tasks: a function that gives none is called as always");
+    calls::OrderTasks(false);
+    Check(both(kGives), "tasks: switched off, as before");
+    calls::OrderTasks(true);
+
+    g_breaks = true;
+    g_step = 2;
+    calls::Begin();
+    Tell(kGives);
+    g_breaks = false;
+    Check(g_list.owner == 0 && g_list.count == 0 && Free() && calls::TakeFaults().size() == 1, "tasks: one that fails with both in hand gives both back");
+    Enter(&g_list);
+    g_step = 2;
+    Tell(kGives);
+    Check(g_list.owner == GetCurrentThreadId() && g_list.count == 1, "tasks: what this thread had before stays");
+    Leave(&g_list);
+    calls::UseTaskOrder(nullptr, nullptr, 0);
+
+    const std::vector<uint32_t>& list = tasks::List();
+    const auto has = [&](uint32_t rva) { return std::binary_search(list.begin(), list.end(), rva); };
+    Check(list.size() > 120 && std::is_sorted(list.begin(), list.end()) && has(0x044BD5C0) && has(0x04BFA020) && has(0x044C5BE0) && has(0x044BC990) && has(0x044BCA00) && !has(0x04504480) && !has(0x044BC040), "tasks: which ones they are (" + std::to_string(list.size()) + ")");
+    Check(!tasks::Install(Base()), "tasks: nothing in another build");
+}
+
+/// The tables of the game that close it when they are full.
+static void HowFull() {
+    struct Header { uint64_t data = 1; uint32_t place = 0, most = 0, used = 0; uint8_t rest[0x40]{}; };
+    static Header heads[room::kTableCount];
+    static uint8_t maker[0x80]{};
+    const int most[] = {200, 150, 250, 300, 600};
+    for (size_t i = 0; i < room::kTableCount; ++i) {
+        const room::Table& t = room::kTables[i];
+        heads[i].place = t.place; heads[i].most = most[i];
+        Page(t.putsIt); Page(t.at);
+        std::memcpy(g_image + t.putsIt, t.code, sizeof(t.code));
+        *reinterpret_cast<void**>(g_image + t.at) = &heads[i];
+    }
+    Page(room::kRvaScriptCarsAsked); Page(room::kRvaMakerAsked); Page(room::kRvaMaker);
+    int32_t& cars = *reinterpret_cast<int32_t*>(Page(room::kRvaScriptCars));
+    int32_t& coming = *reinterpret_cast<int32_t*>(maker + room::kMakerWaiting);
+    *reinterpret_cast<void**>(g_image + room::kRvaMaker) = maker;
+    std::memcpy(g_image + room::kRvaMakerAsked, room::kMakerAsked, sizeof(room::kMakerAsked));
+
+    room::Room r;
+    uint64_t now = 1000;
+    const auto look = [&] { r.Look(Base(), now += 200); };
+    const auto who = [&](bool car) { return car ? int(r.ForCar(room::For::Traffic)) * 100 + int(r.ForCar(room::For::Script)) * 10 + int(r.ForCar(room::For::Player))
+                                                : int(r.ForPerson(room::For::Traffic)) * 100 + int(r.ForPerson(room::For::Script)) * 10 + int(r.ForPerson(room::For::Player)); };
+    Check(who(true) == 111 && who(false) == 111, "room: before the first look nobody waits");
+    cars = 99;
+    look();
+    std::vector<std::string> said = r.TakeLines();
+    Check(said.size() == 1 && said[0].find("not in this build") != std::string::npos && said[0].find("script cars") != std::string::npos && !r.Now(room::kScriptCars).Known() && who(true) == 111,
+          "room: a number whose code is another one is not read");
+
+    std::memcpy(g_image + room::kRvaScriptCarsAsked, room::kScriptCarsAsked, sizeof(room::kScriptCarsAsked));
+    room::Room again;
+    const auto both = [&] { again.Look(Base(), now += 200); };
+    cars = 80; coming = 3;
+    both();
+    Check(again.Now(room::kScriptCars).used == 83 && again.ForCar(room::For::Traffic), "room: the cars that there are and the ones on their way");
+    cars = 84;
+    both();
+    Check(!again.ForCar(room::For::Traffic) && again.ForCar(room::For::Script) && again.ForPerson(room::For::Traffic), "room: near the hundred the traffic waits, and the people do not");
+    cars = 79;
+    both();
+    Check(!again.ForCar(room::For::Traffic), "room: one car less does not open it again");
+    cars = 60;
+    both();
+    Check(again.ForCar(room::For::Traffic), "room: and some less do");
+
+    for (const auto& step : {std::pair<int, int>{160, 111}, {171, 11}, {185, 1}, {195, 0}}) {
+        heads[0].used = step.first;
+        look();
+        Check(who(true) == step.second && who(false) == 111, "room: " + std::to_string(step.first) + " of 200 models of cars");
+    }
+    Check(r.ShareOfCars() < 1.0f && r.ShareOfPeople() == 1.0f, "room: and then the game itself makes fewer cars");
+    r.Turn(false);
+    Check(who(true) == 111 && r.ShareOfCars() == 1.0f, "room: switched off, nobody waits");
+    r.Turn(true);
+    heads[0].used = 201;
+    look();
+    Check(r.Now(0).used == 195, "room: a number that cannot be is not believed");
+    heads[0].used = 20; heads[4].used = 400;
+    look();
+    Check(who(true) == 111 && who(false) == 11, "room: the movements are for the people");
+    *reinterpret_cast<void**>(g_image + room::kTables[4].at) = reinterpret_cast<void*>(uintptr_t(0x10));
+    look();
+    Check(r.Now(4).used == 400, "room: a table that is not there is not read");
+}
+
 int main() {
+    std::setvbuf(stdout, nullptr, _IONBF, 0);
     g_image = static_cast<uint8_t*>(VirtualAlloc(nullptr, 0xB000000, MEM_RESERVE, PAGE_NOACCESS));
     Page(abi::kRvaScriptEntityMutex);
     new (&TheGate()) Gate();
@@ -178,7 +319,9 @@ int main() {
     Fails();
     Times();
     Doors();
+    Tasks();
     TooMany();
+    HowFull();
     std::printf(g_failed == 0 ? "ALL OK\n" : "%d FAILED\n", g_failed);
     return g_failed;
 }

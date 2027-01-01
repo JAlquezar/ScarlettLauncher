@@ -6,30 +6,60 @@ on:
   pull_request:
     branches: [ main ]
 
+# The actions of others go by their commit, which nobody can move. The version is next to it.
 jobs:
+  # With only documents, the test that reads them is enough. docs/compat is not one of them: the native checks use its lists.
+  what-changed:
+    runs-on: ${{ github.event_name != 'pull_request' && vars.LINUX_RUNNER || 'ubuntu-latest' }}
+    outputs:
+      code: ${{ steps.look.outputs.code }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+
+      - name: Look for something that is not a document
+        id: look
+        shell: bash
+        env:
+          BEFORE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          # Without a commit to compare with (a new branch, a history that was written again), everything is tested.
+          code=true
+          if files=$(git diff --name-only "$BEFORE" "$GITHUB_SHA") && [ -n "$files" ]; then
+            echo "$files"
+            if ! grep -qvE '^(docs/[^/]+|[^/]+\.md|\.github/(ISSUE_TEMPLATE/.+|pull_request_template\.md))$' <<< "$files"; then code=false; fi
+          fi
+          echo "code=$code" | tee -a "$GITHUB_OUTPUT"
+
   build:
+    needs: what-changed
     # WINDOWS_RUNNER: a variable of the repository, for when GitHub gives no machine. Never for a pull request.
     runs-on: ${{ github.event_name != 'pull_request' && vars.WINDOWS_RUNNER || 'windows-latest' }}
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Repository rules (file size, no compiled artifacts)
         shell: pwsh
         run: ./tools/check-repo.ps1
 
       - name: Table of game functions (the header matches natives.txt)
+        if: needs.what-changed.outputs.code == 'true'
         run: python tools/natives/natives.py --check
 
       - name: Table of controls (the header matches controls.txt)
+        if: needs.what-changed.outputs.code == 'true'
         run: python tools/natives/controls.py --check
 
       - name: Setup .NET 8
-        uses: actions/setup-dotnet@v4
+        uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4.3.1
         with:
           dotnet-version: '8.0.x'
 
       - name: Build Native ScarlettNet.asi, Proxy, ScarlettNui.exe & scarlett_opus.dll
+        if: needs.what-changed.outputs.code == 'true'
         shell: pwsh
         run: |
           powershell -ExecutionPolicy Bypass -File native/ScarlettNet/build.ps1
@@ -40,6 +70,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Build Native scarlett_script.dll (from ScarlettServer)
+        if: needs.what-changed.outputs.code == 'true'
         shell: pwsh
         run: |
           $scriptRepo = Join-Path $env:RUNNER_TEMP "ScarlettServerScript"
@@ -56,13 +87,62 @@ jobs:
           }
 
       - name: Native self-checks (no game needed, with the real script engine)
+        if: needs.what-changed.outputs.code == 'true'
         shell: pwsh
         run: |
           powershell -ExecutionPolicy Bypass -File native/ScarlettNet/selfcheck.ps1
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+      - name: Build the tool that signs the releases
+        if: needs.what-changed.outputs.code == 'true'
+        run: dotnet build tools/signing/signing.csproj -c Release --nologo
+
       - name: Build Release
+        if: needs.what-changed.outputs.code == 'true'
         run: dotnet build ScarlettLauncher.csproj -c Release --nologo
 
       - name: Run Unit Tests
+        if: needs.what-changed.outputs.code == 'true'
         run: dotnet test tests/ScarlettLauncher.Tests/ScarlettLauncher.Tests.csproj -c Release --nologo
+
+      - name: Test the documents
+        if: needs.what-changed.outputs.code != 'true'
+        run: dotnet test tests/ScarlettLauncher.Tests/ScarlettLauncher.Tests.csproj -c Release --nologo --filter "FullyQualifiedName~PrivacyPageTests"
+
+  # The network code of the plugin against a real server, with players, losses and delays made up. The two repositories go side by side.
+  interop:
+    needs: what-changed
+    if: needs.what-changed.outputs.code == 'true'
+    runs-on: ${{ github.event_name != 'pull_request' && vars.WINDOWS_RUNNER || 'windows-latest' }}
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          path: ScarlettLauncher
+
+      - name: Checkout of ScarlettServer
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          repository: JAlquezar/ScarlettServer
+          ref: main
+          path: ScarlettServer
+
+      - name: Setup .NET 8
+        uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4.3.1
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Build Native scarlett_script.dll (from ScarlettServer)
+        shell: pwsh
+        run: |
+          $plugins = Join-Path $env:GITHUB_WORKSPACE "ScarlettLauncher/plugins"
+          powershell -ExecutionPolicy Bypass -File ScarlettServer/native/ScarlettScript/build_script.ps1 -CopyToDir $plugins
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (-not (Test-Path (Join-Path $plugins "scarlett_script.dll"))) { throw "scarlett_script.dll not built" }
+
+      - name: Plugin and server together (four servers at once, and one more try for what came late)
+        shell: pwsh
+        run: |
+          powershell -ExecutionPolicy Bypass -File ScarlettLauncher/native/ScarlettNet/interop.ps1 -AtOnce 4 -Retry
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

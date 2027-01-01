@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "CallGuard.h"
+#include "GameWeather.h"
 #include "ModelKey.h"
 #include "TaskSlots.h"
 
@@ -196,6 +197,9 @@ constexpr uintptr_t kNatSetPlayerWantedLevel  = 0x03E91DB0ULL; // h, i32 ->
 constexpr uintptr_t kNatSetClockTime          = 0x03CD69A0ULL; // i32, i32, i32, b ->
 constexpr uintptr_t kNatPauseClock            = 0x03CD53C0ULL; // b ->
 constexpr uintptr_t kNatSetWeatherType        = 0x03E920D0ULL; // u32, b, b, b, f32, b, b ->
+constexpr uintptr_t kWeatherPlaceFn           = 0x01CD5210ULL; // hash -> its place in the list, or -1
+constexpr uintptr_t kWeatherShorts            = 0x0AB45ED4ULL; // u32 count, then the list of {short name, own name}
+constexpr uintptr_t kWeatherTypes             = 0x0AB45E80ULL; // u32 count; the list is at +0x38, 0x38 bytes each
 constexpr uintptr_t kNatCreateVehicle         = 0x04A80260ULL; // 0x60B struct + u64 + i32 -> u64
 constexpr uintptr_t kNatDeleteVehicle         = 0x04A80530ULL; // h* ->
 constexpr uintptr_t kNatSetVehicleFixed       = 0x04A93300ULL; // h ->
@@ -1677,28 +1681,6 @@ inline void PauseClock(uintptr_t base, bool paused) {
     InvokeNative(base, kNatPauseClock, args, 1, nullptr);
 }
 
-inline void SetWeatherType(uintptr_t base, const char* serverWeather) {
-    const char* name = "CLEAR";
-    if (serverWeather) {
-        if (std::strcmp(serverWeather, "clouds") == 0) name = "CLOUDS";
-        else if (std::strcmp(serverWeather, "rain") == 0) name = "RAIN";
-        else if (std::strcmp(serverWeather, "thunder") == 0) name = "THUNDER";
-        else if (std::strcmp(serverWeather, "fog") == 0) name = "FOGGY";
-        else if (std::strcmp(serverWeather, "sunset") == 0) name = "EXTRASUNNY";
-    }
-    uint32_t hash = JoaatLower(name);
-    uint64_t args[7] = {
-        static_cast<uint64_t>(hash),
-        1ULL,
-        1ULL,
-        0ULL,
-        static_cast<uint64_t>(FloatToU32(0.0f)),
-        0ULL,
-        0ULL,
-    };
-    InvokeNative(base, kNatSetWeatherType, args, 7, nullptr);
-}
-
 inline bool IsModelInCdImage64(uintptr_t base, uint64_t modelHash64) {
     if (!base || modelHash64 == 0) return false;
     uint64_t args[2] = {modelHash64, 0ULL};
@@ -2189,6 +2171,44 @@ inline bool MatchesPrologue(uintptr_t base, uintptr_t rva, const uint8_t* sig, s
     if (!base || !sig || len == 0 || len > 32) return false;
     uint8_t actual[32]{};
     return SafeReadCodeBytes(base + rva, actual, len) && std::memcmp(actual, sig, len) == 0;
+}
+
+/// Where a weather is in the list of the game, read as its own function does (0x01CD5210). -1: it does not know that name, and asking for
+/// it would do nothing. -2: the list cannot be read.
+inline int WeatherPlace(uintptr_t base, uint32_t hash) {
+    static constexpr uint8_t kSig[] = {0x8B, 0x05, 0xBE, 0x0C, 0xE7, 0x08, 0x48, 0x85, 0xC0, 0x74, 0x1D, 0x48, 0x8B, 0x15, 0xB6, 0x0C, 0xE7, 0x08};
+    if (!MatchesPrologue(base, kWeatherPlaceFn, kSig, sizeof(kSig))) return -2;
+    uint32_t shortCount = 0, typeCount = 0;
+    uintptr_t shorts = 0, types = 0;
+    if (!SafeReadCodeBytes(base + kWeatherShorts, &shortCount, 4) || !SafeReadCodeBytes(base + kWeatherShorts + 4, &shorts, 8) ||
+        !SafeReadCodeBytes(base + kWeatherTypes, &typeCount, 4) || !SafeReadCodeBytes(base + kWeatherTypes + 0x38, &types, 8)) return -2;
+    weather::Short some[weather::kMostTypes];
+    if (typeCount == 0 || typeCount > weather::kMostTypes || shortCount > weather::kMostTypes) return -2;
+    if (shortCount != 0 && !SafeReadCodeBytes(shorts, some, shortCount * sizeof(weather::Short))) return -2;
+    bool read = true;
+    const int place = weather::PlaceOf(hash, some, shortCount, typeCount, [&](uint32_t i) {
+        uint32_t h = 0;
+        read = read && SafeReadCodeBytes(types + uintptr_t(i) * weather::kTypeBytes, &h, sizeof(h));
+        return h;
+    });
+    return read ? place : -2;
+}
+
+/// @return the name that the game was asked for.
+inline const char* SetWeatherType(uintptr_t base, const char* serverWeather) {
+    const char* name = weather::Of(serverWeather ? serverWeather : "");
+    if (!name || WeatherPlace(base, JoaatLower(name)) == -1) name = "clear";
+    uint64_t args[7] = {
+        static_cast<uint64_t>(JoaatLower(name)),
+        1ULL,
+        1ULL,
+        0ULL,
+        static_cast<uint64_t>(FloatToU32(0.0f)),
+        0ULL,
+        0ULL,
+    };
+    InvokeNative(base, kNatSetWeatherType, args, 7, nullptr);
+    return name;
 }
 
 inline bool VerifyLiveLookPrologues(uintptr_t base) noexcept {
@@ -3364,9 +3384,9 @@ inline void SyncVehicleCustomItems(
     if (!base || !veh.IsValid() || (!desiredItems && desiredCount > 0)) return;
     if (!VerifyVehCustomPrologues(base) || !DoesEntityExist(base, veh)) return;
 
-    uint32_t curItems[64]{};
+    uint32_t curItems[200]{};  // as many as are read and told: with fewer, the last ones were never taken off
     size_t curCount = 0;
-    ReadVehicleCustomItemsPodSeh(base, veh, curItems, 64, curCount);
+    ReadVehicleCustomItemsPodSeh(base, veh, curItems, 200, curCount);
 
     for (size_t i = 0; i < curCount; ++i) {
         uint32_t cur = curItems[i];

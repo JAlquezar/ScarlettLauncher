@@ -5,6 +5,8 @@
 
 #include "GameAbi.h"
 #include "CarHealth.h"
+#include "GameReads.h"
+#include "GameRoom.h"
 #include "SyncBase64.h"
 #include "SyncTraceLog.h"
 
@@ -1404,7 +1406,7 @@ private:
             if (drv.IsValid() && scarlett::abi::IsPedAPlayer(base, drv)) continue;
 
             uint64_t model = scarlett::abi::GetEntityModel(base, vh);
-            if (model == 0) continue;
+            if (model == 0 || scarlett::game::IsTrain(base, model)) continue;
 
             scarlett::abi::Vec3 vPos = scarlett::abi::GetEntityCoords(base, vh, true);
             if (isClaimedHostVeh(vh, model, vPos)) continue;
@@ -1774,7 +1776,7 @@ private:
             uint64_t model = scarlett::abi::GetEntityModel(base, ph);
             if (model == 0 || model == kProtagonistJasonModel64 || model == kProtagonistLuciaModel64 ||
                 !scarlett::abi::IsModelInCdImage64(base, model) ||
-                !scarlett::abi::IsModelAPed64(base, model)) {
+                !scarlett::abi::IsModelAPed64(base, model) || scarlett::game::IsAnimal(base, ph)) {
                 return;
             }
 
@@ -2086,7 +2088,7 @@ private:
             scarlett::abi::NativeHandle vh = vehs[i];
             if (!vh.IsValid() || vh == localVehicle || ContainsHandle(excludedHandles, vh) ||
                 IsTrackedFollowerEntityUnlocked(vh) || !scarlett::abi::DoesEntityExist(base, vh) ||
-                scarlett::abi::IsEntityAMissionEntity(base, vh)) {
+                scarlett::abi::IsEntityAMissionEntity(base, vh) || scarlett::game::IsTrain(base, scarlett::abi::GetEntityModel(base, vh))) {
                 continue;
             }
             if (!HasAnySeatOccupant(base, vh)) {
@@ -2132,7 +2134,7 @@ private:
             if (!ph.IsValid() || ph == localPed || ContainsHandle(excludedHandles, ph) ||
                 IsTrackedFollowerEntityUnlocked(ph) || !scarlett::abi::DoesEntityExist(base, ph) ||
                 scarlett::abi::IsPedAPlayer(base, ph) || scarlett::abi::IsEntityAMissionEntity(base, ph) ||
-                scarlett::abi::IsPedInAnyVehicle(base, ph)) {
+                scarlett::abi::IsPedInAnyVehicle(base, ph) || scarlett::game::IsAnimal(base, ph)) {
                 continue;
             }
             EnqueueFadeOutCleanupUnlocked(ph, false, nowMs);
@@ -2657,11 +2659,11 @@ private:
         }
 
         const bool canSpawnVeh = !vehSpawn_.active && !pedSpawn_.active &&
-            readyVeh != nullptr &&
+            readyVeh != nullptr && room::TheRoom().ForCar(room::For::Traffic) &&
             activeVehCount < kMaxTrackedVehs && followerVehs_.size() < kMaxTrackedVehs + 12 &&
             scarlett::abi::ElapsedMs(nowMs, lastVehSpawnSubmitMs_) >= kVehSpawnSpacingMs;
         const bool canSpawnPed = !pedSpawn_.active && !vehSpawn_.active &&
-            readyPed != nullptr &&
+            readyPed != nullptr && room::TheRoom().ForPerson(room::For::Traffic) &&
             activePedCount < kMaxTrackedPeds && followerPeds_.size() < kMaxTrackedPeds + 12 &&
             scarlett::abi::ElapsedMs(nowMs, lastPedSpawnSubmitMs_) >= kPedSpawnSpacingMs;
 

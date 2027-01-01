@@ -665,12 +665,14 @@ inline void World::ForgetFiveM(uint32_t instance) {
     if (help_.owner == instance) help_ = {};
     if (print_.owner == instance) print_ = {};
     if (fade_.owner == instance && fade_.to > 0) FadeTo(0, 500, 0);
+    ForgetWeather(instance);
 }
 
 inline void World::DefineFiveMGame() {
     DefineControls();
     DefineTexts();
     DefineFades();
+    DefineWeather();
     DefineShapes();
     DefineLanding();
     DefineIdle();

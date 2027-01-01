@@ -8,6 +8,7 @@
 # Letters: those of natives.txt, and  P address of memory of the plugin.  "#n" always n: the C++ function does not have it.
 
 [character]
+IsPedHuman                | 0x566D8862467FF9E2 | e                     | b
 IsPedJumping              | 0xFF5F4068312543A6 | e                     | b
 IsPedBeingJacked          | 0x20E676EC65B6801D | e                     | b
 IsPedClimbing             | 0xB74019DCAC1734B0 | e                     | b
@@ -97,6 +98,7 @@ GetRoofState              | 0xB0FD0B996326BA85 | e                     | i
 LowerRoof                 | 0x2B04D92D74EB602D | e b                   | 0
 RaiseRoof                 | 0x7B979FB614C5499E | e b                   | 0
 ExplodeVehicle            | 0x13A896288A231261 | e x b e               | 0
+IsThisModelATrain         | 0x3E120E8B03F73707 | m                     | b
 IsEntityOnFire            | 0x31DA83C1E4283C8E | e                     | b
 StartEntityFire           | 0x5BB297DD3B238BE7 | e f i i               | 0
 StopEntityFire            | 0x3BF3E1677C6F8AE2 | e b b                 | 0

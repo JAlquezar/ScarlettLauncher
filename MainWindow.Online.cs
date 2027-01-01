@@ -202,6 +202,8 @@ public partial class MainWindow
                 remember = rem;
             }
 
+            await OfferWebView2Async();
+
             // Reading the rules or writing the password does not use up the time of the connection.
             using var joinCts = new CancellationTokenSource(TimeSpan.FromSeconds(8));
             JoinServerResult res = await JoinWithDoorAsync(address, info?.Name ?? endpoint?.Name ?? address, password, joinCts.Token);

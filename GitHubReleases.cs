@@ -98,6 +98,7 @@ public static class GitHubReleases
         return await response.Content.ReadAsStringAsync(ct);
     }
 
-    public static Task DownloadAsync(ReleaseAsset asset, string destination, IProgress<double>? progress, CancellationToken ct) =>
-        SteadyDownload.ToFileAsync(Http, asset, destination, progress, ct);
+    public static Task DownloadAsync(ReleaseAsset asset, string destination, IProgress<double>? progress,
+        CancellationToken ct, HttpClient? http = null) =>
+        SteadyDownload.ToFileAsync(http ?? Http, asset, destination, progress, ct);
 }

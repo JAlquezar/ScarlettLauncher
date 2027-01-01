@@ -132,7 +132,8 @@ public partial class MainWindow
                 KeyVoiceRadio: _config.Keybinds.KeyVoiceRadio,
                 VoiceVolume: _config.VoiceVolume,
                 VoiceRangeMeters: _config.VoiceRangeMeters,
-                StreamerPrivacy: _config.StreamerPrivacyMode);
+                StreamerPrivacy: _config.StreamerPrivacyMode,
+                HomeGuard: _config.ProtectHomeNetwork);
 
             if (res.SessionKeySeed is { } sessionSeed)
                 ScarlettNetBridge.WriteSessionKey(ActiveRunner, _config, sessionSeed);
@@ -208,6 +209,7 @@ public partial class MainWindow
             KeyVoiceRadio = _config.Keybinds.KeyVoiceRadio,
             VoiceVolume = _config.VoiceVolume,
             VoiceRangeMeters = _config.VoiceRangeMeters,
+            HomeGuard = _config.ProtectHomeNetwork,
             WrittenUtc = DateTimeOffset.UtcNow,
         };
         try { ScarlettNetBridge.WriteSessionFile(ActiveRunner, _config, _activeSessionFile); }

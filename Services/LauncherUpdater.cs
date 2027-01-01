@@ -1,6 +1,8 @@
 using System.Diagnostics;
 using System.IO;
 using System.IO.Compression;
+using System.Net;
+using System.Net.Http;
 using System.Security.Cryptography;
 
 namespace ScarlettLauncher.Services;
@@ -36,21 +38,46 @@ public static partial class LauncherUpdater
         LauncherUpdateInfo update,
         IProgress<string> log,
         IProgress<double> progress,
-        CancellationToken ct)
+        CancellationToken ct,
+        IReadOnlyList<byte[]>? keys = null,
+        HttpClient? http = null,
+        string? installDir = null)
     {
+        installDir ??= InstallDir;
         string tempZip = Path.Combine(Path.GetTempPath(), $"scarlett-selfupdate-{Guid.NewGuid():N}.zip");
         try
         {
+            SignedFile? signed = await RequireSignatureAsync(update, http ?? PageHttp, keys ?? ReleaseSignature.TrustedKeys, ct);
             string size = update.Asset.Size > 0 ? $" ({update.Asset.Size / 1048576.0:F1} MB)" : "";
             log.Report($"[scarlett] descargando {update.Asset.Name}{size}");
-            await GitHubReleases.DownloadAsync(update.Asset with { Sha256 = update.ExpectedSha256 }, tempZip, progress, ct);
-            await ApplyFromZipAsync(tempZip, update.ExpectedSha256, update.Asset.Size, InstallDir, log, ct);
-            return Path.Combine(InstallDir, ExeFileName);
+            await GitHubReleases.DownloadAsync(update.Asset with { Sha256 = signed?.Sha256 ?? update.ExpectedSha256 }, tempZip, progress, ct, http);
+            await ApplyFromZipAsync(tempZip, signed?.Sha256 ?? update.ExpectedSha256, signed?.Size ?? update.Asset.Size, installDir, log, ct);
+            return Path.Combine(installDir, ExeFileName);
         }
         finally
         {
             TryDeleteFile(tempZip, log);
         }
+    }
+
+    /// <summary>What the signature says of the package, or null while this version has no key to ask for one.</summary>
+    private static async Task<SignedFile?> RequireSignatureAsync(LauncherUpdateInfo update, HttpClient http, IReadOnlyList<byte[]> keys, CancellationToken ct)
+    {
+        if (keys.Count == 0) return null;
+        string? signed = null;
+        string url = $"{RepoUrl}/releases/download/{Uri.EscapeDataString(update.LatestTag)}/{ReleaseSignature.FileName}";
+        using (HttpResponseMessage res = await http.GetAsync(url, ct))
+        {
+            if (res.StatusCode != HttpStatusCode.NotFound)
+                signed = await res.EnsureSuccessStatusCode().Content.ReadAsStringAsync(ct);
+        }
+
+        return ReleaseSignature.Check(signed, keys, RepoName, update.LatestTag, CurrentTag, update.Asset.Name, out SignedFile? file) switch
+        {
+            SignatureVerdict.Good => file,
+            SignatureVerdict.Missing => throw new InvalidDataException(I18n.F("str.home.update_unsigned_fmt", update.LatestTag)),
+            _ => throw new InvalidDataException(I18n.F("str.home.update_bad_signature_fmt", update.LatestTag)),
+        };
     }
 
     public static async Task ApplyFromZipAsync(

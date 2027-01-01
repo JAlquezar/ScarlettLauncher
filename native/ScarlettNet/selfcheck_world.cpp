@@ -830,6 +830,100 @@ static void TestLongLoad() {
 }
 
 /// On a highway everything is left behind in seconds: what counts is what comes, and it has to be there before this player is.
+/// A train and a dog stay in each game: they are not asked for in a cell of ours, nor taken away in one of somebody else.
+static void TestTrainsAndAnimals() {
+    for (const bool ours : {true, false}) {
+        auto g = std::make_unique<Game>();
+        detail::Writer rules;
+        const uint8_t cells[] = {3, 1, 0xA0, 0x00, 1, 0, 0, 0, static_cast<uint8_t>(ours ? 2 : 0), 0, 0, 0, 0, 0, 0, 0xFF, 0xFF};
+        for (size_t i = 0; i < (ours ? sizeof(cells) : 9); ++i) rules.U8(cells[i]);
+        g->Tell(Msg::Rules, rules);
+        const uint64_t train = g->world.Add(true, abi::kFakeTrain, 30, 30, 0), dog = g->world.Add(false, abi::kFakeDog, 12, 12, 0);
+        const uint64_t car = g->world.Add(true, kCar, 30, 20, 0), man = g->world.Add(false, abi::kFakePeds[1], 12, 20, 0);
+        std::map<uint64_t, int> asked;
+        for (int i = 0; i < 1500; ++i) {
+            g->Step(0.016);
+            for (const auto& out : g->sync.TakeOutgoing()) {
+                if (out.tag != static_cast<uint8_t>(Msg::SpawnReq)) continue;
+                for (const uint64_t m : {abi::kFakeTrain, abi::kFakeDog, kCar, abi::kFakePeds[1]})
+                    for (size_t at = 0; at + 8 <= out.payload.size(); ++at) if (std::memcmp(out.payload.data() + at, &m, 8) == 0) { ++asked[m]; break; }
+            }
+        }
+        if (ours) Check(asked[kCar] > 0 && asked[abi::kFakePeds[1]] > 0 && asked[abi::kFakeTrain] == 0 && asked[abi::kFakeDog] == 0, "a car and a person are shared, a train and a dog are not");
+        else Check(g->world.Get(car) == nullptr && g->world.Get(man) == nullptr && g->world.Get(train) != nullptr && g->world.Get(dog) != nullptr, "in the cell of another the car and the person make room, and the train and the dog stay");
+    }
+}
+
+/// With the tables of the game almost full, the traffic of the others waits and the car of a player does not.
+static void TestRoom() {
+    room::Room& tables = room::TheRoom();
+    tables.Tell(0, {175, 200});
+    auto g = std::make_unique<Game>();
+    g->Rules();
+    g->Car(kId, 20, 0, Kind::Vehicle, 0, Origin::Ambient);
+    g->Car(kId + 1, 40, 0, Kind::Vehicle, 0, Origin::Player);
+    g->Step(3);
+    Check(!g->Copy(kId).IsValid() && g->Copy(kId + 1).IsValid(), "room: a car of the traffic waits, and the one of a player does not");
+    tables.Tell(0, {100, 200});
+    g->Step(3);
+    Check(g->Copy(kId).IsValid(), "room: and it comes when there is room");
+    tables.Tell(0, {10, 200});
+}
+
+/// A car that is painted once it is already there, also when nobody drives it and when it has to be made again.
+static void TestPaintedLater() {
+    using Items = std::vector<uint32_t>;
+    const Items red{1, 2, 3}, blue{1, 2, 4, 5};
+    detail::Writer w;
+    w.U32(0);
+    for (const uint32_t v : red) w.U32(v);
+    auto g = std::make_unique<Game>();
+    g->Rules();
+    g->Car(kId, 20, 0, Kind::Vehicle, 0, Origin::Player, w.b);
+    g->Step(1);
+    const auto car = [&] { return g->world.Get(g->Copy(kId).lo); };
+    Check(car() != nullptr && car()->look == red && car()->painted == 1, "paint: the one it came with, once");
+    const auto around = g->sync.CrowdAround(g->Base(), g->Frame().pos);
+    Check(around.cars == 1 && around.carCopies == 1 && around.peopleCopies == 0, "the car of another counts as a copy, for the log of a fall");
+    g->sync.LookOf(kId, blue, 0);
+    g->Step(0.5);
+    Check(car()->look == blue && car()->painted == 2, "paint: the new one, with the car already there");
+    for (int i = 0; i < 20; ++i) { g->sync.LookOf(kId, blue, 0); g->Step(0.2); }
+    Check(car()->painted == 2, "paint: told again and again, it is given once");
+    g->world.Delete(g->Copy(kId).lo);
+    g->Step(3);
+    Check(car() != nullptr && car()->look == blue, "paint: and the one that is made again has the last one");
+    g->sync.LookOf(kId + 1, blue, 0);
+    g->Step(0.5);
+    g->Car(kId + 1, 40, 0, Kind::Vehicle, 0, Origin::Player, w.b);
+    g->Step(1);
+    Check(g->world.Get(g->Copy(kId + 1).lo)->look == blue, "paint: what was told before the car appeared is not lost");
+}
+
+/// What is written as the body of a vehicle is read back as 0.2 and 0.8 of it, and every write costs memory.
+static void TestHealthOfCars() {
+    abi::World world{9};
+    const uintptr_t base = reinterpret_cast<uintptr_t>(&world);
+    const uint64_t id = world.Add(true, kCar, 0, 0, 0);
+    abi::Ent& car = *world.Get(id);
+    bool same = true;
+    for (const float v : {900.0f, 500.0f, 310.0f, 1000.0f}) { carhealth::SetBody(base, H(id), v); same = same && std::fabs(carhealth::Body(base, H(id)) - v) < 1; }
+    Check(same && car.records == 4, "health: the body reads what was asked for");
+    carhealth::SetBody(base, H(id), 1000);
+    carhealth::SetEngine(base, H(id), 1000);
+    Check(car.records == 4, "health: what is already there is not written");
+    carhealth::SetBody(base, H(id), 0);
+    const int before = car.records;
+    for (int i = 0; i < 10; ++i) { abi::ClockAhead() += 3000; carhealth::SetBody(base, H(id), 0); }
+    Check(std::fabs(carhealth::Body(base, H(id)) - 200) < 1 && car.records == before, "health: a body with nothing left reads 200, and is left alone");
+    car.deaf = true;
+    for (int i = 0; i < 60 * 60 * 30; ++i) { abi::ClockAhead() += 33; carhealth::SetBody(base, H(id), i % 2 ? 1000.0f : 700.0f); }
+    Check(car.records > before && car.records <= carhealth::Writes::kMost, "health: a vehicle that does not mend, asked for an hour, stops being written");
+    const uint64_t other = world.Add(true, kCar, 9, 0, 0);
+    carhealth::SetEngine(base, H(other), 400);
+    Check(std::fabs(carhealth::Engine(base, H(other)) - 400) < 1, "health: and the others go on");
+}
+
 static void TestTrafficAtSpeed() {
     constexpr float kFast = 55;  // 200 km/h
     // This player at the wheel, going along the x axis. Straight on: the game of the test has no road.
@@ -1103,6 +1197,10 @@ int main() {
     TestDriverWhoseSeatWasLost();
     TestLongLoad();
     TestTrafficAtSpeed();
+    TestTrainsAndAnimals();
+    TestRoom();
+    TestPaintedLater();
+    TestHealthOfCars();
     TestPaceOfPoses();
     TestSameClothes();
     TestLogOfTheWorld();
