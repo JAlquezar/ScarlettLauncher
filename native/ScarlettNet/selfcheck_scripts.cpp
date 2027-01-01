@@ -6466,12 +6466,18 @@ static void Gestures() {
     d.link.language = "es";
     uint32_t scene = 0, cleared = 0;
     bool knows = true, man = true, driving = false, bench = false, sits = false;
+    mp::Vec at;
+    double heading = 0;
     float stick = 0;
     d.link.play = [&](const std::string& name, const Cells& in, uint64_t* ret) {
         ret[0] = 0;
         if (name == "DoesEntityExist") ret[0] = 1;
         else if (name == "IsPedMale") ret[0] = man;
         else if (name == "IsPedInAnyVehicle") ret[0] = driving;
+        else if (name == "GetEntityCoords") { ret[0] = Two(float(at.x), float(at.y)); ret[1] = Two(float(at.z), 0); }
+        else if (name == "TaskGoToCoordAnyMeans" || name == "SetEntityCoordsNoOffset") at = {detail::CellFloat(in.at[2]), detail::CellFloat(in.at[2] >> 32), detail::CellFloat(in.at[3])};
+        else if (name == "SetEntityHeading") heading = detail::CellFloat(in.at[2]);
+        else if (name == "GetPedBoneIndex") ret[0] = 1;
         else if (name == "GetEntityHealth") ret[0] = 200;
         else if (name == "TaskStartScenarioInPlaceHash") scene = knows ? uint32_t(in.at[2]) : 0;
         else if (name == "IsPedUsingScenarioHash") ret[0] = scene != 0 && scene == uint32_t(in.at[2]);
@@ -6490,8 +6496,10 @@ static void Gestures() {
     };
     const auto type = [&](const std::string& line) { d.link.log.clear(); d.pages.log.clear(); d.world.OfferCommand("/" + line); d.Step(8); };
     const auto pick = [&](int token, int index) { d.pages.log.clear(); d.pages.Call("scarlett", "pick", "{\"token\":" + std::to_string(token) + ",\"index\":" + std::to_string(index) + "}"); d.Step(8); };
+    const auto motion = [&](const std::wstring& name) { const std::string t = FileText(mine + L"motions\\" + name + L".bvh"); return "file " + d.offer.Put(B(t)) + " " + std::to_string(t.size()) + " motions/highfive_" + (name.back() == L'a' ? "a" : "b") + ".bvh\n"; };
     Check(run("scarlett", {FileText(core + L"lib.lua"), FileText(core + L"client.lua")}, "file " + d.offer.Put(B("<p>")) + " 3 html/index.html\nmeta ui_page html/index.html\n") &&
-        run("scarlett-gestures", {FileText(core + L"lib.lua"), FileText(mine + L"config.lua"), FileText(mine + L"list.lua"), FileText(mine + L"client.lua")}), "gestures: the resource starts");
+        run("scarlett-gestures", {FileText(core + L"lib.lua"), FileText(mine + L"config.lua"), FileText(mine + L"list.lua"), FileText(mine + L"two.lua"), FileText(mine + L"client.lua")},
+            motion(L"highfive_a") + motion(L"highfive_b")), "gestures: the resource starts");
     d.pages.Call("scarlett", "ready");
     d.Step(4);
     type("e sit");
@@ -6542,6 +6550,36 @@ static void Gestures() {
     type("e wait");
     Check(scene == 0 && d.pages.Saw("a pie"), "gestures: not in a vehicle");
     driving = false;
+    // For two: this player is asked, says yes, goes to their side and begins when the server says so.
+    const auto told = [&](const std::string& name) { return std::count_if(d.sent.begin(), d.sent.end(), [&](const Message& m) { return m.name == "scarlett-gestures:" + name; }); };
+    type("e hug");
+    Check(told("two") == 1 && scene == 0, "gestures: one for two is asked to the server");
+    type("e yes");
+    Check(told("answer") == 0, "gestures: there is nothing to answer yet");
+    d.Event("scarlett-gestures:asked", mp::Writer().Array(1).Int(12000).Take());
+    type("e si");
+    type("e si");
+    Check(told("answer") == 1, "gestures: yes, once");
+    type("e wait");
+    d.Event("scarlett-gestures:prepare", mp::Writer().Array(4).Text("highfive").Text("b").Vector({0, 0, 0}).Number(90).Take());
+    const bool ready = d.Until([&] { return told("ready") == 1; });
+    Check(ready && scene == 0 && std::hypot(at.x + 0.96, at.y) < 0.02 && std::fabs(heading - 4.7124) < 0.01, "gestures: what was being done ends, and they go in front of who asked, looking at them");
+    Check(d.link.moving.empty(), "gestures: they wait for each other");
+    d.Event("scarlett-gestures:begin", mp::Writer().Array(0).Take());
+    Check(d.Until([&] { return d.link.moving.size() == 1; }) && !d.link.moving.front().how.again && d.link.moving.front().length > 1.5, "gestures: and begin");
+    d.now += 400;
+    d.Step(8);
+    d.pages.down = {'W'};
+    d.Step(8);
+    d.pages.down.clear();
+    Check(told("end") == 1, "gestures: walking ends it for both");
+    d.Event("scarlett-gestures:over", mp::Writer().Array(1).Text("left").Take());
+    d.Step(8);
+    Check(d.link.moving.empty() && d.pages.Saw("se ha ido"), "gestures: and it is over");
+    d.Event("scarlett-gestures:prepare", mp::Writer().Array(4).Text("hug").Text("a").Vector({0, 0, 0}).Number(90).Take());
+    Check(d.Until([&] { return told("ready") == 2; }), "gestures: one whose files are not there is not begun");
+    d.Event("scarlett-gestures:over", mp::Writer().Array(0).Take());
+    d.Step(4);
     // The benches of the city: none near, one that the server gives, and one that somebody else has.
     type("e asiento");
     Check(!sits && d.pages.Saw("ningún sitio libre"), "gestures: no seat near");
