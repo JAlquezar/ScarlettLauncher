@@ -3,6 +3,7 @@
 // the police of the first one does, has to be seen in the other two worlds once, in time and without hurting anybody twice.
 // Usage: interop_live <dir with one folder per player> <host:port> <loss %> <delay ms> <cars> <peds> <id:token>...
 #include "interop_player.h"
+#include "fake_doll.h"
 
 namespace {
 
@@ -64,6 +65,14 @@ int main(int argc, char** argv) {
     const auto me = [&]() -> abi::Ent& { return a.world.ents[a.world.player]; };
     const auto orders = [&](Player& p, const char* name) { return p.world.Count(name, p.bodies[a.id]); };
 
+    // The policeman has a skeleton in the three worlds, and only the first one moves it.
+    static body::Stage stages[3];
+    for (int i = 0; i < 3; ++i) all[static_cast<size_t>(i)]->live.Bodies().SetStage(stages[i]);
+    body::Doll copBody, copCopy[2];
+    std::deque<std::vector<body::Spot>> film;
+    double apart = 0;
+    int frames = 0, posed[2]{};
+
     uint64_t cop = 0, second = 0, car = 0, other = 0;
     uint32_t copId = 0, carId = 0, otherId = 0;
     double nickAt = 0, lastNick = 0.0;
@@ -115,6 +124,7 @@ int main(int argc, char** argv) {
             abi::Ent& e = *a.world.Get(cop);
             e.native = true;
             e.weapon = 50;
+            e.skeleton = copBody.Skeleton();
             e.says["IsPedInCombat"] = 1;
         }
         if (at(16.5, 6)) {
@@ -165,6 +175,8 @@ int main(int argc, char** argv) {
             blastAt = g_now;
         }
         if (at(28.0, 10)) {
+            Expect(posed[0] > 100 && frames > 0 && apart / frames < 0.03 && posed[1] == 0, "the policeman has in the second world the body that he has in the first one, and not where he is far away");
+            std::printf("     %d frames, %.1f mm on average; in the third one %d\n", posed[0], frames > 0 ? 1000 * apart / frames : 0.0, posed[1]);
             const auto one = [](Player& p) { return p.world.blasts.size() == 1 && p.world.blasts[0].type == 5 && std::hypot(p.world.blasts[0].x - 30, p.world.blasts[0].y - 40) < 1.5; };
             const bool same = one(a) && one(b) && one(c);
             Expect(same, "an explosion is one explosion everywhere, in the same place");
@@ -283,7 +295,30 @@ int main(int argc, char** argv) {
             p.world.Step(dt);
             Network(p, net, to);
             p.sync.Create(p.Base(), 1);
+            const size_t who = static_cast<size_t>(&one - all.data());
+            if (who == 0) {
+                copBody.Frame(g_now, 1.0f, stages[0]);
+                std::vector<body::Spot> now;
+                for (int k = 0; k < body::Doll::kTotal; ++k) now.push_back(copBody.slotOf[static_cast<size_t>(k)] >= 0 ? copBody.Placed(k) : body::Spot{});
+                film.push_back(std::move(now));
+                if (film.size() > 90) film.pop_front();
+            } else if (abi::Ent* e = copId != 0 ? p.world.Get(EntOf(p, copId)) : nullptr) e->skeleton = copCopy[who - 1].Skeleton();
             p.Live();
+            if (who != 0 && copId != 0 && g_now > 20 && g_now < 28) {
+                body::Doll& doll = copCopy[who - 1];
+                doll.Frame(g_now * 1.3 + 2, 0.4f, stages[who]);
+                if (stages[who].Taken() != 0) ++posed[who - 1];
+                if (who == 1 && stages[1].Taken() != 0) {
+                    double best = 9;
+                    for (const auto& then : film) {
+                        double sum = 0; int n = 0;
+                        for (int k = 0; k < body::Doll::kTotal; ++k) if (doll.slotOf[static_cast<size_t>(k)] >= 0) { sum += body::Apart(doll.Placed(k), then[static_cast<size_t>(k)]); ++n; }
+                        best = (std::min)(best, sum / n);
+                    }
+                    apart += best;
+                    ++frames;
+                }
+            }
             p.sync.Fast(p.Frame());
             if (g_now >= p.nextSlow) {
                 p.nextSlow = g_now + 0.033;

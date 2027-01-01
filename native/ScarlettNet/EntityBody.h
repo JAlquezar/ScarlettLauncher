@@ -97,6 +97,7 @@ struct Body {
     bool faraway = false;            // it was sent farther than where its owner was going to be
     ULONGLONG gaitMs = 0, seatMs = 0;
     ULONGLONG busyUntilMs = 0;    // it is fighting, and somebody else gives it orders
+    ULONGLONG posedUntilMs = 0;   // it has the posture of its character, and somebody else puts it in its place
     ULONGLONG lightsUntilMs = 0;  // somebody else gives its lights
     bool lightsOwed = false;      // and meanwhile nobody gave it the ones of its pose
     bool lightsHeld = false;      // its switch was moved here, so its game does not decide by itself
@@ -309,7 +310,8 @@ inline void WalkCopy(uintptr_t base, Body& b, const Registry::Copy& c, const Pos
     const float ex = F(p.x) - at.x, ey = F(p.y) - at.y, ez = F(p.z) - at.z;
     const float error = std::sqrt(ex * ex + ey * ey + ez * ez);
     const float speed = std::hypot(F(p.vx), F(p.vy));
-    if (!b.placed || error > 4.0f) {
+    const bool posed = b.placed && now < b.posedUntilMs;
+    if (!b.placed || (error > 4.0f && !posed)) {
         abi::SetEntityCoordsNoOffset(base, b.handle, F(p.x), F(p.y), F(p.z));
         abi::SetEntityHeading(base, b.handle, F(p.yaw));
         b.placed = true;
@@ -328,7 +330,7 @@ inline void WalkCopy(uintptr_t base, Body& b, const Registry::Copy& c, const Pos
         b.gaitMs = now;
         b.gaitX = at.x;
         b.gaitY = at.y;
-        if (still && distant && error > 0.6f) {
+        if (still && distant && error > 0.6f && !posed) {
             abi::SetEntityCoordsNoOffset(base, b.handle, F(p.x), F(p.y), F(p.z));
             abi::SetEntityHeading(base, b.handle, F(p.yaw));
             return;
@@ -344,7 +346,7 @@ inline void WalkCopy(uintptr_t base, Body& b, const Registry::Copy& c, const Pos
         // It was sent far and its owner has stopped.
         b.faraway = false;
         abi::TaskGoStraightToCoord(base, b.handle, F(p.x), F(p.y), F(p.z), 1.0f, 1200, F(p.yaw), true);
-    } else if (error > 0.6f) {
+    } else if (error > 0.6f && !posed) {
         abi::SetEntityCoordsNoOffset(base, b.handle, at.x + ex * 0.25f, at.y + ey * 0.25f, at.z + ez * 0.25f);
         abi::SetEntityHeading(base, b.handle, F(p.yaw));
     }

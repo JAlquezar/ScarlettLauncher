@@ -12,8 +12,8 @@ namespace scarlett::live {
 using ent::Bytes;
 
 enum class Tag : uint8_t { Hello = 0x23, PlayerAct = 0x24, WorldEvent = 0x25, NpcAct = 0x26, NpcHit = 0x27, VehicleAct = 0x28, VehicleShape = 0x29, ObjectMove = 0x2A,
-                          Posture = 0x2C, PlayerCard = 0x2E };
-inline bool IsLiveTag(uint8_t tag) { return (tag >= 0x23 && tag <= 0x2A) || tag == 0x2C || tag == 0x2E; }
+                          Posture = 0x2C, PlayerCard = 0x2E, NpcPosture = 0x30 };
+inline bool IsLiveTag(uint8_t tag) { return (tag >= 0x23 && tag <= 0x2A) || tag == 0x2C || tag == 0x2E || tag == 0x30; }
 constexpr uint8_t kVersion = 3;
 
 /// Parts that the server can switch off one by one.
@@ -22,9 +22,10 @@ constexpr uint32_t kPartDents = 1, kPartBlows = 2, kPartObjects = 4, kPartRiding
                    kPartPolice = 1048576, kPartShops = 2097152, kPartStory = 4194304, kPartDoors = 8388608,
                    kPartSky = 16777216, kPartPopulation = 67108864,  // the one between them is only of the server
                    kPartRadio = 2147483648u;
+constexpr uint64_t kPartPeople = 1ull << 32;
 
 /// Offer of the server, and the answer of the client. Without the answer nothing else is sent.
-struct Hello { uint8_t version = kVersion; bool on = false; uint32_t generation = 0, off = 0; };
+struct Hello { uint8_t version = kVersion; bool on = false; uint32_t generation = 0; uint64_t off = 0; };
 
 /// The short number with which the server names a player in what it says many times each second. What comes after it in the
 /// message is for later versions, and it is not looked at.
@@ -134,7 +135,8 @@ inline void Place(Reader& r, double& x, double& y, double& z) { x = r.I32() * 0.
 
 inline Bytes Encode(const Hello& m) {
     detail::Writer w;
-    w.U8(m.version); w.U8(m.on ? 1 : 0); w.U32(m.generation); w.U32(m.off);
+    w.U8(m.version); w.U8(m.on ? 1 : 0); w.U32(m.generation); w.U32(static_cast<uint32_t>(m.off));
+    if (m.off >> 32 != 0) w.U32(static_cast<uint32_t>(m.off >> 32));  // whoever does not know these parts does not read them
     return std::move(w.b);
 }
 inline Bytes Encode(const PlayerAct& m) {
@@ -203,6 +205,7 @@ inline bool Decode(const Bytes& b, Hello& m) {
     detail::Reader r(b.data(), b.size());
     m.version = r.U8(); m.on = r.U8() == 1; m.generation = r.U32();
     if (m.version >= 2) m.off = r.U32();
+    if (b.size() >= 14) m.off |= static_cast<uint64_t>(r.U32()) << 32;
     return r.Ok() && m.version != 0;
 }
 inline bool Decode(const Bytes& b, PlayerAct& m) {

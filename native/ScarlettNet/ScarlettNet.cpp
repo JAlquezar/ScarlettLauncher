@@ -1594,6 +1594,7 @@ void StepFullSync(uintptr_t base, ULONGLONG now) {
     const int32_t hour = g_currentWorldHour.load();
     f.night = hour >= 20 || hour < 6;
     f.postures = g_snet2.Agreed(scarlett::net::kCapPosture);
+    f.people = g_snet2.Agreed(scarlett::net::kCapNpcPosture);
     f.talking = g_remotePeers.Speaking();
     f.talks = g_voiceEngine.TalkingNow(now);
     const LiveSync::Result r = g_live.Step(f, g_live.On() ? g_remotePeers.LivePeers(base, now) : std::vector<scarlett::live::PeerView>{});

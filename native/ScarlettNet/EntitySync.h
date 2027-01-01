@@ -180,6 +180,13 @@ public:
         for (uint32_t id : ids) { const auto it = bodies_.find(id); if (it != bodies_.end()) it->second.busyUntilMs = until; }
     }
 
+    /// These copies have the posture of their character, and go where it says: here they only get the orders to walk.
+    void Posed(const std::vector<uint32_t>& ids, ULONGLONG ms) {
+        std::lock_guard<std::mutex> lock(mu_);
+        const ULONGLONG until = Clock() + ms;
+        for (uint32_t id : ids) { const auto it = bodies_.find(id); if (it != bodies_.end()) it->second.posedUntilMs = until; }
+    }
+
     /// How often the server wants to know about the player, on foot and moving.
     int FootMs() const { return footMs_.load(std::memory_order_relaxed); }
 
@@ -197,8 +204,8 @@ public:
     }
 
     /// Parts of the full synchronization that change how vehicles are treated. Zero while it is off.
-    bool HasPart(uint32_t part) const { return Has(part); }
-    void SetLiveParts(uint32_t parts) { liveParts_.store(parts, std::memory_order_relaxed); }
+    bool HasPart(uint64_t part) const { return Has(part); }
+    void SetLiveParts(uint64_t parts) { liveParts_.store(parts, std::memory_order_relaxed); }
 
     /// These copies have just been repaired: all their damage is given to them again.
     void Redo(const std::vector<uint32_t>& ids) {
@@ -431,7 +438,7 @@ public:
 private:
     /// The same bits as kPart... in LiveWire.h.
     static constexpr uint32_t kDents = 1, kCrashes = 64, kGlass = 128, kContact = 4096, kCabin = 8192, kCraft = 65536;
-    bool Has(uint32_t part) const { return (liveParts_.load(std::memory_order_relaxed) & part) != 0; }
+    bool Has(uint64_t part) const { return (liveParts_.load(std::memory_order_relaxed) & part) != 0; }
 
     using Key = std::pair<uint64_t, uint64_t>;
     struct In { uint8_t tag = 0; std::vector<uint8_t> payload; ULONGLONG at = 0; };
@@ -1961,7 +1968,7 @@ private:
     std::map<uint32_t, Look> looks_;
     std::vector<Registry::Out> outbox_;
     std::atomic<Mode> mode_{Mode::Off};
-    std::atomic<uint32_t> liveParts_{0};
+    std::atomic<uint64_t> liveParts_{0};
     std::atomic<int> footMs_{1000 / Registry::kUsualRates.foot};
     Rates pace_ = Registry::kUsualRates;
     uint32_t poses_ = 0;  // sent since the last summary

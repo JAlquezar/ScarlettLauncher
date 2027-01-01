@@ -10,6 +10,7 @@
 #include "LiveDents.h"
 #include "LiveGuard.h"
 #include "LiveMarks.h"
+#include "LivePeople.h"
 #include "LivePushed.h"
 #include "ServerClock.h"
 #include "StreetLights.h"
@@ -30,7 +31,7 @@ public:
         NativeHandle ped{}, vehicle{};
         abi::Vec3 pos{};
         bool immortal = false, night = false;
-        bool postures = false;  // the server speaks of them
+        bool postures = false, people = false;  // the server speaks of them, and of the ones of the characters
         bool talks = false;     // this player, now
         std::vector<std::string> talking;  // the others that are heard
     };
@@ -132,6 +133,7 @@ public:
             if (own.IsValid()) { alignas(16) NativeHandle gone = own; game::DeleteObject(f.base, &gone); ++stats_.removed; }
         }
 
+        People(f, npcs, peers, fine);
         bodies_.End(fine);
         Talk(f, peers);
 
@@ -197,7 +199,7 @@ private:
     /// What is seen on a copy besides its movements.
     struct Look { Marks marks; Rider rider; Boarder board; scarlett::body::Guide guide; double guidedMs = 0; FallenWatch fallen; };
 
-    bool Has(uint32_t part) const { return (off_ & part) == 0; }
+    bool Has(uint64_t part) const { return (off_ & part) == 0; }
 
     /// Nobody is left lying on the ground while its player walks.
     void GetUp(const Frame& f, const PeerView& p, const PlayerAct& act, bool walks, const scarlett::body::Shown* body, Look& look, Result& out) {
@@ -270,6 +272,9 @@ private:
         bodies_.Clear();
         faces_.Clear();
         postures_.clear();
+        street_.Clear();
+        streetPoses_.clear();
+        posed_.clear();
         dents_.Clear();
         pushed_.Clear();
         standing_ = Rider{};
@@ -328,6 +333,7 @@ private:
                 case Tag::VehicleShape: { ShapePart p; if (Decode(m.payload, p)) dents_.Tell(p, f.now); break; }
                 case Tag::PlayerCard: { PlayerCard c; if (Decode(m.payload, c)) bodies_.Card(c.slot, c.player); break; }
                 case Tag::Posture: postures_.push_back(Heard{std::move(m.payload), m.at}); break;
+                case Tag::NpcPosture: streetPoses_.push_back(Heard{std::move(m.payload), m.at}); break;
                 case Tag::ObjectMove: { ObjectMove o; if (Decode(m.payload, o)) { ++stats_.pushedIn; pushed_.Tell(o, f.now); } break; }
                 default: break;
             }
@@ -342,7 +348,7 @@ private:
         on_.store(on, std::memory_order_release);
         off_ = h.off;
         char without[40]{};
-        if (on && off_ != 0) std::snprintf(without, sizeof(without), ", without parts 0x%X", off_);
+        if (on && off_ != 0) std::snprintf(without, sizeof(without), ", without parts 0x%llX", static_cast<unsigned long long>(off_));
         Log(std::string(on ? "full synchronization on" : "full synchronization off") + without);
         if (h.on && !on) Log("the server speaks version " + std::to_string(h.version) + " of it and this game version " + std::to_string(kVersion) + ": update both");
         if (!on) return;
@@ -539,12 +545,37 @@ private:
         const abi::Vec3 at = abi::GetEntityCoords(f.base, p.ped, true);
         const scarlett::body::Guide::Move m = look.guide.Step((fine - look.guidedMs) / 1000.0, s, at.x, at.y, at.z);
         look.guidedMs = fine;
-        if (m.any) abi::SetEntityCoordsNoOffset(f.base, p.ped, static_cast<float>(m.x), static_cast<float>(m.y), static_cast<float>(m.z));
+        Place(f.base, p.ped, s, m);
+        out.posed.push_back(PosedCopy{p.id, s.x, s.y, s.vx, s.vy});
+    }
+    static void Place(uintptr_t base, NativeHandle ped, const scarlett::body::Shown& s, const scarlett::body::Guide::Move& m) {
+        if (m.any) abi::SetEntityCoordsNoOffset(base, ped, static_cast<float>(m.x), static_cast<float>(m.y), static_cast<float>(m.z));
         // In the air its own game would make it fall at its own pace.
         if ((s.flags & (scarlett::body::kPoseAir | scarlett::body::kPoseClimbs | scarlett::body::kPoseWater)) != 0)
-            abi::SetEntityVelocity(f.base, p.ped, static_cast<float>(s.vx), static_cast<float>(s.vy), static_cast<float>(s.vz));
-        abi::SetEntityHeading(f.base, p.ped, static_cast<float>(s.heading));
-        out.posed.push_back(PosedCopy{p.id, s.x, s.y, s.vx, s.vy});
+            abi::SetEntityVelocity(base, ped, static_cast<float>(s.vx), static_cast<float>(s.vy), static_cast<float>(s.vz));
+        abi::SetEntityHeading(base, ped, static_cast<float>(s.heading));
+    }
+
+    /// The characters of the street: how the ones of this game have the body, and the same on the copies of the others.
+    void People(const Frame& f, const std::vector<NpcView>& npcs, const std::vector<PeerView>& peers, double fine) {
+        posed_.clear();
+        if (!bodies_.On() || !f.people || !Has(kPartPeople)) { if (street_.Any()) street_.Clear(); streetPoses_.clear(); return; }
+        for (const Heard& h : streetPoses_) street_.Hear(h.payload, h.at);
+        streetPoses_.clear();
+        std::vector<Bytes> told;
+        street_.Tell(f.base, fine, bodies_.Where(), npcs, peers, told);
+        if (!told.empty()) {
+            std::lock_guard<std::mutex> lock(netMu_);
+            for (Bytes& b : told) if (outbox_.size() < 4000) outbox_.push_back(Out{static_cast<uint8_t>(Tag::NpcPosture), std::move(b), false});
+        }
+        street_.Begin(fine);
+        for (const NpcView& n : npcs) {
+            const scarlett::body::Shown* s = n.mine ? nullptr : street_.Show(f.base, fine, bodies_.Where(), n);
+            if (s == nullptr) continue;
+            Place(f.base, n.ped, *s, street_.Lead(n.netId, fine, abi::GetEntityCoords(f.base, n.ped, true)));
+            posed_.push_back(n.netId);
+        }
+        if (!posed_.empty()) entities_.Posed(posed_, 300);
     }
 
     /// The posture of this player, for whoever is near enough to see it.
@@ -598,7 +629,7 @@ private:
         fights_.Wounds(f.base, f.now, npcs, people, f.ped, hits);
         for (const NpcHit& h : hits) { Send(Tag::NpcHit, h, true); ++stats_.hits; Trace("npc-hit", h.victim, h.netId, f.pos, std::to_string(h.amount)); }
         std::vector<uint32_t> busy;
-        fights_.Play(f.base, f.now, npcs, people, busy);
+        fights_.Play(f.base, f.now, npcs, people, posed_, busy);
         entities_.KeepOff(busy, 600);
     }
 
@@ -706,6 +737,7 @@ private:
             cars, stats_.cars, stats_.carsIn, stats_.blasts, stats_.blastsIn, stats_.thrown, stats_.thrownIn, stats_.broken, stats_.brokenIn, guard_.undone, shelter_.undone, stats_.removed);
         Log(t);
         if (const std::string said = bodies_.Summary(Fine()); !said.empty()) Log(said);
+        if (const std::string said = street_.Summary(); !said.empty()) Log(said);
         if (const std::string said = share::TheShare().Told(); !said.empty()) Log("waited for a frame with time / went without it: " + said);
         if (const std::string said = guards::Now().Told(); !said.empty()) Log(said);
         if (const Radios::Stats& r = radios_.Told(); r.tuned + r.songs + r.refused + r.moved != 0) {
@@ -735,11 +767,14 @@ private:
     TalkFace faces_;
     DoorWatch door_;
     std::vector<NativeHandle> usedDoors_;  // vehicles whose doors are being used here, by this player or by a copy
+    PeoplePoses street_;
+    std::vector<Heard> streetPoses_;
+    std::vector<uint32_t> posed_;          // characters whose copy has their posture in this frame
     std::vector<Heard> postures_;          // those that arrived since the last frame
     Rider standing_;                       // this player
     Dents dents_;
     PushedThings pushed_;
-    uint32_t off_ = 0;                     // parts that the server switched off
+    uint64_t off_ = 0;                     // parts that the server switched off
     ActTracker tracker_;
     CrouchWatch crouch_;
     Guard guard_;

@@ -745,7 +745,7 @@ static void Characters() {
             a.Wounds(ob, now, {mine}, {victim}, H(own.player), wounds);
             for (const NpcHit& h : wounds) { ++hits; taken += h.amount; }
             std::vector<uint32_t> busy;
-            b.Play(cb, now, {theirs}, {self}, busy);
+            b.Play(cb, now, {theirs}, {self}, {}, busy);
             for (const auto& w : b.Wanted()) { abi::GiveWeaponToPedAsync(cb, w.ped, w.weapon, 100, 1); b.Given(w.ped, now); break; }
         }
     };
@@ -1141,6 +1141,12 @@ static void Switches() {
     p.a.Me().blow = 0xABCD;
     p.Run(1);
     Check(p.b.Orders("SetPedWetness") == 0 && p.b.Orders("ForceRoomForEntity") == 0 && p.b.Orders("TaskPutPedIntoMelee") == 0, "a part that the server switched off does nothing");
+    Hello more;
+    more.on = true;
+    more.generation = 7;
+    more.off = kPartDents | kPartPeople;
+    Hello back;
+    Check(Hex(Encode(more)) == "0301070000000100000001000000" && Decode(Encode(more), back) && back.off == more.off, "the parts past the first 32 go behind, as in LiveWireTests.cs");
     Hello old;
     old.version = 1;
     old.on = true;

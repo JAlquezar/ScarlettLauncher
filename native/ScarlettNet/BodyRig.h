@@ -155,6 +155,7 @@ public:
         rig_.store(rig, std::memory_order_relaxed);
         bones_.store(bones, std::memory_order_release);
     }
+    bool Is(uint32_t rig, int bones) const { return rig == rig_.load(std::memory_order_relaxed) && bones == bones_.load(std::memory_order_relaxed); }
     /// @param before it had been said when the game began to work out the rest
     void Saw(int bone, bool before) {
         auto& s = score_[bone];
@@ -179,7 +180,7 @@ private:
 /// each frame. Nobody waits for anybody.
 class Stage {
 public:
-    static constexpr int kBodies = 48;
+    static constexpr int kBodies = 80, kSchools = 12, kLessonFrames = 60;
 
     struct Posture {
         float weight = 0;
@@ -222,11 +223,42 @@ public:
         }
         marks_.store(marks, std::memory_order_release);
         taken_.store(n, std::memory_order_release);
+        ++frame_;
+        int watched = 0;
+        for (School& s : schools_) {
+            if (s.skeleton.load(std::memory_order_relaxed) == 0) continue;
+            if (frame_ - s.frame > kLessonFrames) s.skeleton.store(0, std::memory_order_release); else ++watched;
+        }
+        watched_.store(watched, std::memory_order_release);
     }
-    void Clear() { Begin(); End(); own_.store(0, std::memory_order_release); }
+    void Clear() {
+        Begin();
+        for (School& s : schools_) s.skeleton.store(0, std::memory_order_release);
+        End();
+        own_.store(0, std::memory_order_release);
+    }
     /// Our own body: nothing is put on it, and from it is learnt who says how each bone is.
     void Learn(uintptr_t skeleton, uint32_t print, int common) { hands_.Start(print, common); own_.store(skeleton, std::memory_order_release); }
     const Hands& Who() const { return hands_; }
+    /// The same from a character that this game moves. All the ones with the same skeleton teach the same.
+    /// @returns nothing when there are already too many different ones
+    const Hands* Watch(uintptr_t skeleton, uint32_t print, int common) {
+        if (hands_.Is(print, common) && hands_.Known()) return &hands_;
+        School *mine = nullptr, *oldest = &schools_[0];
+        for (School& s : schools_) {
+            if (s.hands.Is(print, common)) { mine = &s; break; }
+            if (s.frame < oldest->frame) oldest = &s;
+        }
+        if (mine == nullptr) {
+            if (oldest->frame != 0 && oldest->frame == frame_) return nullptr;
+            mine = oldest;
+            mine->skeleton.store(0, std::memory_order_release);
+            mine->hands.Start(print, common);
+        }
+        mine->frame = frame_;
+        if (mine->skeleton.exchange(skeleton, std::memory_order_acq_rel) == 0) watched_.fetch_add(1, std::memory_order_release);
+        return &mine->hands;
+    }
 
     int Taken() const { return taken_.load(std::memory_order_relaxed); }
     uint32_t Written() const { return written_.load(std::memory_order_relaxed); }
@@ -234,7 +266,7 @@ public:
 
     // ---- Threads of the game
 
-    bool Idle() const { return broken_.load(std::memory_order_relaxed) || (taken_.load(std::memory_order_acquire) == 0 && own_.load(std::memory_order_relaxed) == 0); }
+    bool Idle() const { return broken_.load(std::memory_order_relaxed) || (taken_.load(std::memory_order_acquire) == 0 && own_.load(std::memory_order_relaxed) == 0 && watched_.load(std::memory_order_relaxed) == 0); }
 
     void Write(uintptr_t skeleton, uintptr_t block, uintptr_t map) noexcept {
         if (taken_.load(std::memory_order_acquire) == 0 || (marks_.load(std::memory_order_relaxed) & Mark(skeleton)) == 0) return;
@@ -254,21 +286,29 @@ public:
             return;
         }
     }
-    bool IsOwn(uintptr_t skeleton) const { return own_.load(std::memory_order_acquire) == skeleton && skeleton != 0; }
+    /// What is learnt from this skeleton, or nothing when it is one of those that get a posture.
+    Hands* Teaches(uintptr_t skeleton) {
+        if (skeleton == 0) return nullptr;
+        if (own_.load(std::memory_order_acquire) == skeleton) return &hands_;
+        if (watched_.load(std::memory_order_acquire) == 0) return nullptr;
+        for (School& s : schools_) if (s.skeleton.load(std::memory_order_acquire) == skeleton) return &s.hands;
+        return nullptr;
+    }
     /// @param said one for each bone. Before the game works the rest out it is filled, and afterwards it is compared.
     /// @param n zero before, and afterwards what it gave before
-    int Note(uintptr_t block, uintptr_t map, uint8_t* said, int n) noexcept {
+    int Note(Hands& hands, uintptr_t skeleton, uintptr_t block, uintptr_t map, uint8_t* said, int n) noexcept {
         const bool after = n != 0;
-        if (!after) n = hands_.Bones();
+        if (!after) n = hands.Bones();
         __try {
+            if (rig::Read<int32_t>(skeleton + 0x1D0) != n) return 0;  // another body took its place
             for (int i = 0; i < n; ++i) {
                 const rig::Places p = rig::Of(block, map, i);
                 const bool is = p.turn != nullptr && rig::Said(p.turn);
                 if (!after) said[i] = is ? 1 : 0;
-                else if (is) hands_.Saw(i, said[i] != 0);
+                else if (is) hands.Saw(i, said[i] != 0);
             }
         } __except (EXCEPTION_EXECUTE_HANDLER) { broken_.store(true, std::memory_order_relaxed); return 0; }
-        if (after) hands_.Looked();
+        if (after) hands.Looked();
         return n;
     }
 
@@ -279,6 +319,7 @@ private:
         bool seen = false;
         Posture page[3];
     };
+    struct School { std::atomic<uintptr_t> skeleton{0}; uint64_t frame = 0; Hands hands; };
     static uint64_t Mark(uintptr_t skeleton) { return 1ull << ((skeleton >> 4 ^ skeleton >> 10 ^ skeleton >> 16) & 63); }
 
     static bool WriteOn(uintptr_t skeleton, uintptr_t block, uintptr_t map, const Posture& p) noexcept {
@@ -313,6 +354,9 @@ private:
 
     Seat seats_[kBodies];
     Hands hands_;
+    School schools_[kSchools];
+    uint64_t frame_ = 1;
+    std::atomic<int> watched_{0};
     std::atomic<uintptr_t> own_{0};
     std::atomic<int> taken_{0};
     std::atomic<uint64_t> marks_{0};
@@ -364,11 +408,12 @@ private:
         Stage& s = TheStage();
         uintptr_t skeleton = 0, block = 0, map = 0;
         if (s.Idle() || !Parts(job, &skeleton, &block, &map)) return muscles_(job);
-        if (!s.IsOwn(skeleton)) { s.Write(skeleton, block, map); return muscles_(job); }
+        Hands* hands = s.Teaches(skeleton);
+        if (hands == nullptr) { s.Write(skeleton, block, map); return muscles_(job); }
         uint8_t said[kMostBones];
-        const int n = s.Note(block, map, said, 0);
+        const int n = s.Note(*hands, skeleton, block, map, said, 0);
         const uint64_t r = muscles_(job);
-        if (n != 0) s.Note(block, map, said, n);
+        if (n != 0) s.Note(*hands, skeleton, block, map, said, n);
         return r;
     }
     static uint64_t __fastcall OnCompose(uintptr_t skeleton, uintptr_t block, uintptr_t map, uintptr_t rest) {

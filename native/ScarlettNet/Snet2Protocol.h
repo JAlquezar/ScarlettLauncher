@@ -72,9 +72,10 @@ enum Caps : uint32_t {
     kCapShortMotion = 1u << 11,  // the short movements, and the cards that go before them
     kCapPosture = 1u << 12,  // the real posture of the bodies
     kCapVoiceManners = 1u << 13,  // how far a voice goes, and the ones of a call
+    kCapNpcPosture = 1u << 14,  // the real posture of the characters of the street
     kCapsAllImplemented = kCapEncryptedAead | kCapReliableLanes | kCapQuantizedSync |
                           kCapRoutingBuckets | kCapAreaHostAmbient | kCapVehicleDamageV2 |
-                          kCapClockSync | kCapVoiceOpus48k | kCapShortMotion | kCapPosture | kCapVoiceManners,
+                          kCapClockSync | kCapVoiceOpus48k | kCapShortMotion | kCapPosture | kCapVoiceManners | kCapNpcPosture,
 };
 
 struct Tlv {

@@ -293,12 +293,184 @@ static void Details() {
     }
 }
 
+/// A street with people: this game moves some of them, and the other one has their copies.
+struct Street {
+    struct Person { uint64_t here = 0, there = 0; std::unique_ptr<Doll> doll = std::make_unique<Doll>(), copy = std::make_unique<Doll>(); bool looked = true, legs = true; double since = 0; };
+    abi::World one{11}, two{12};
+    Stage& first;
+    Stage& second;
+    PeoplePoses tells, shows;
+    std::vector<Person> people;
+    std::string owner = "A";
+    std::vector<PeerView> watcher;
+    double clock = 0, ms = 5000;
+    size_t told = 0, bytes = 0, most = 0, loose = 0;
+    std::map<uint32_t, int> each, shown;
+    double mean = 0, worst = 0, place = 0;
+    int frames = 0;
+    bool deaf = false;
+
+    static Stage& StageOf(int i) { static Stage s[2]; s[i].Clear(); return s[i]; }
+    Street() : first(StageOf(0)), second(StageOf(1)) { PeerView p; p.id = "B"; p.x = 10; watcher.push_back(p); }
+    static uintptr_t Base(abi::World& w) { return reinterpret_cast<uintptr_t>(&w); }
+    static NativeHandle Of(uint64_t ent) { return abi::H(ent); }
+
+    uint32_t Add(float x, float y = 0) {
+        Person p;
+        p.here = one.Add(false, abi::kFakePeds[0], x, y, 0);
+        p.there = two.Add(false, abi::kFakePeds[0], x, y, 0);
+        one.Get(p.here)->skeleton = p.doll->Skeleton();
+        two.Get(p.there)->skeleton = p.copy->Skeleton();
+        p.since = static_cast<double>(people.size());
+        people.push_back(std::move(p));
+        return static_cast<uint32_t>(people.size());
+    }
+    std::vector<NpcView> Views(bool mine) {
+        std::vector<NpcView> out;
+        for (size_t i = 0; i < people.size(); ++i) {
+            const abi::Ent& e = *one.Get(people[i].here);
+            NpcView n;
+            n.netId = static_cast<uint32_t>(i + 1);
+            n.ped = Of(mine ? people[i].here : people[i].there);
+            n.mine = mine;
+            n.owner = owner;
+            n.alive = e.health > 0;
+            n.x = e.x; n.y = e.y; n.z = e.z; n.vx = e.vx; n.vy = e.vy;
+            out.push_back(n);
+        }
+        return out;
+    }
+    void Run(double seconds) {
+        for (double t = 0; t < seconds; t += 0.016) {
+            clock += 0.016; ms += 16;
+            share::TheShare().Frame(static_cast<uint64_t>(ms));
+            for (Person& p : people) {
+                abi::Ent& e = *one.Get(p.here);
+                e.x += e.vx * 0.016f;
+                if (p.looked) p.doll->Frame(clock + p.since, 1.0f, first);
+            }
+            first.Begin();
+            std::vector<Bytes> out;
+            tells.Tell(Base(one), ms, first, Views(true), watcher, out);
+            first.End();
+            loose = (std::max)(loose, out.size());
+            for (Bytes& b : out) {
+                ++told; bytes += b.size(); most = (std::max)(most, b.size());
+                ++each[static_cast<uint32_t>(b[0])];
+                if (!deaf) shows.Hear(b, ms);
+            }
+            second.Begin();
+            shows.Begin(ms);
+            for (const NpcView& n : Views(false)) {
+                if (shows.Show(Base(two), ms, second, n) == nullptr) continue;
+                ++shown[n.netId];
+                abi::Ent& c = *two.Get(people[n.netId - 1].there);
+                const body::Guide::Move m = shows.Lead(n.netId, ms, abi::Vec3{c.x, c.y, c.z});
+                if (m.any) { c.x = static_cast<float>(m.x); c.y = static_cast<float>(m.y); c.z = static_cast<float>(m.z); }
+            }
+            second.End();
+            for (size_t i = 0; i < people.size(); ++i) {
+                Person& p = people[i];
+                p.copy->Frame(clock * 1.3 + 2, 0.5f, second);
+                if (shown.count(static_cast<uint32_t>(i + 1)) == 0) continue;
+                // Against its character a little before: the time that it waits, whatever it is.
+                double best = 9, limb = 9;
+                for (double ago = 0; ago < 0.5; ago += 0.01) {
+                    Doll then;
+                    then.Animate(clock + p.since - ago);
+                    then.Muscles();
+                    then.Compose();
+                    const auto off = p.copy->Off(then);
+                    if (off.first < best) { best = off.first; limb = off.second; }
+                }
+                mean += best; worst = (std::max)(worst, limb); ++frames;
+            }
+        }
+    }
+    void Reset() { told = bytes = most = loose = 0; each.clear(); shown.clear(); mean = worst = 0; frames = 0; }
+};
+
+static void OnTheStreet() {
+    std::printf("the people of the street\n");
+    {
+        auto s = std::make_unique<Street>();
+        s->Add(4); s->Add(6);
+        s->Run(1.5);   // first it learns who moves each bone
+        s->Reset();
+        s->Run(1.5);
+        Check(s->shown.size() == 2 && s->mean / s->frames < 0.02 && s->worst < 0.12, "a copy has the body of its character: " + F(1000 * s->mean / (std::max)(1, s->frames), 1) + " mm on average, " + F(1000 * s->worst, 0) + " the worst");
+        Check(s->each[1] >= 15 && s->each[1] <= 18, "about eleven times each second: " + std::to_string(s->each[1]) + " in a second and a half");
+        Check(s->most <= 450, "and with few bytes: " + std::to_string(s->told != 0 ? s->bytes / s->told : 0) + " on average, " + std::to_string(s->most) + " at the most");
+        s->one.Get(s->people[0].here)->vx = 2;
+        s->Run(2);
+        const float there = s->two.Get(s->people[0].there)->x, here = s->one.Get(s->people[0].here)->x;
+        Check(here - there > 0 && here - there < 0.6f, "whoever walks is where its feet are: " + F(here - there) + " m behind, which is what its posture waits");
+        s->one.Get(s->people[0].here)->health = 0;
+        s->Reset();
+        s->Run(1);
+        Check(s->each[1] == 0 && s->shown[1] < 3, "whoever dies falls in each game with its own weight");
+    }
+    {
+        auto s = std::make_unique<Street>();
+        for (int i = 0; i < 30; ++i) s->Add(static_cast<float>(2 * i));
+        s->Run(1.5);
+        s->Reset();
+        s->Run(1);
+        size_t some = 0; bool nearest = true;
+        for (const auto& kv : s->each) { some += kv.second > 0; nearest = nearest && std::fabs(s->one.Get(s->people[kv.first - 1].here)->x - 10) <= 11; }
+        Check(some == PeoplePoses::kTold && nearest, "with thirty people, the ten that are nearest to the other player");
+        Check(s->loose <= PeoplePoses::kEachFrame, "never more than two in the same frame");
+        s->watcher[0].x = 200;
+        s->Run(0.5);
+        s->Reset();
+        s->Run(1);
+        Check(s->told == 0, "and nobody when nobody is near to see it");
+    }
+    {
+        auto s = std::make_unique<Street>();
+        s->Add(4);
+        s->Run(1.5);
+        s->people[0].looked = false;   // the game stops animating who is behind the camera
+        s->Run(0.3);
+        s->Reset();
+        s->Run(2);
+        Check(s->told == 0, "a body that this game does not animate is not told: it would be a statue");
+        s->shown.clear();
+        s->Run(0.5);
+        Check(s->shown.empty() && s->second.Taken() == 0, "and its copy moves by itself meanwhile");
+        s->people[0].looked = true;
+        s->Run(0.8);
+        s->Reset();
+        s->Run(1);
+        Check(s->each[1] > 8 && s->shown[1] > 40, "until it is seen again");
+        s->owner = "C";
+        s->shown.clear();
+        s->deaf = true;
+        s->Run(0.5);
+        Check(s->shown.empty(), "what the one before told is forgotten when it changes hands");
+        s->deaf = false;
+        s->Run(0.5);
+        Check(s->shown[1] > 10, "and the new one is heard");
+    }
+    {
+        PeoplePoses p;
+        Bytes noise(200);
+        uint32_t seed = 7;
+        for (int i = 0; i < 20000; ++i) {
+            for (uint8_t& b : noise) { seed = seed * 1664525u + 1013904223u; b = static_cast<uint8_t>(seed >> 24); }
+            p.Hear(Bytes(noise.begin(), noise.begin() + static_cast<std::ptrdiff_t>(seed % noise.size())), i);
+        }
+        Check(!p.Any(), "noise is nobody");
+    }
+}
+
 int main() {
     Walks();
     Leaps();
     Fights();
     Backs();
     Details();
+    OnTheStreet();
     std::printf("selfcheck_body: %d failed\n", g_failed);
     return g_failed == 0 ? 0 : 1;
 }

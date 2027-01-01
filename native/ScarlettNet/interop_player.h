@@ -162,6 +162,8 @@ struct Player {
         const ent::EntitySync::Frame g = Frame();
         live::LiveSync::Frame f;
         f.base = g.base; f.now = g.now; f.ped = g.ped; f.vehicle = g.vehicle; f.pos = g.pos;
+        f.postures = session.Agreed(net::kCapPosture);
+        f.people = session.Agreed(net::kCapNpcPosture);
         live.Create(f.base, f.now, 1);
         lived = live.Step(f, peers);
         for (const auto& w : lived.wounds) wounds += w.amount;
