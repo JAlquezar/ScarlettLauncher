@@ -3378,8 +3378,9 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
                 }
                 lookSig ^= static_cast<uint64_t>(lookPreset);
                 lookSig *= 1099511628211ULL;
-                if (localVehNetId != g_lastSentLookNetId || lookSig != g_lastSentLookSig ||
-                    scarlett::abi::ElapsedMs(now, g_lastVehLookSentMs) >= 4000ULL) {
+                if ((localVehNetId != g_lastSentLookNetId || lookSig != g_lastSentLookSig ||
+                        scarlett::abi::ElapsedMs(now, g_lastVehLookSentMs) >= 4000ULL) &&
+                    !g_entitySync.AsGiven(localVehNetId, std::vector<uint32_t>(lookItems, lookItems + lookCount), lookPreset)) {
                     g_lastSentLookNetId = localVehNetId;
                     g_lastSentLookSig = lookSig;
                     g_lastVehLookSentMs = now;
@@ -3826,7 +3827,7 @@ void ProcessTextDatagram(
                         }
                     }
                     g_remotePeers.OnVehicleLookPacket(netId, items, preset);
-                    g_entitySync.LookOf(netId, items, preset);
+                    g_entitySync.LookOf(netId, items, preset, peerId == "scarlett");  // nobody is called like that: it is the server
                     char lookTrace[224];
                     std::snprintf(
                         lookTrace,

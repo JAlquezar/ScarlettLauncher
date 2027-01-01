@@ -1267,6 +1267,52 @@ static void TestPaintedLater() {
     Check(g->world.Get(g->Copy(kId + 1).lo)->look == blue, "paint: what was told before the car appeared is not lost");
 }
 
+/// A vehicle has no parts until the game has made them, a moment after the vehicle. What it is given before is lost, and nobody tells the server
+/// that it has the ones of the factory: that is how a car came out of the garage as it was bought, and how the server would forget the others.
+static void TestDressedLate() {
+    using Items = std::vector<uint32_t>;
+    const Items factory{1, 2, 3}, mine{1, 7, 3, 9}, later{1, 7, 3, 9, 11};
+    auto g = std::make_unique<Game>();
+    g->Rules();
+    g->world.kitTakes = 1.4;
+    g->world.factory = factory;
+    g->sync.LookOf(kId, mine, 0, true);
+    g->Car(kId, 20, 0, Kind::Vehicle, 0, Origin::Script);
+    const auto car = [&](uint32_t id = kId) { return g->world.Get(g->Copy(id).lo); };
+    const auto reads = [&](uint32_t id) { uint32_t out[200]{}; size_t n = 0; abi::ReadVehicleCustomItemsSeh(g->Base(), g->Copy(id), out, 200, n); return Items(out, out + n); };
+    for (int i = 0; i < 300 && !g->Copy(kId).IsValid(); ++i) g->Step(0.016);
+    g->Give(kId, 2, "me");
+    Check(car() != nullptr && g->sync.AsGiven(kId, reads(kId), 0), "parts: a car that is still being made is not told to anybody as it is");
+    g->Step(1.6);
+    Check(g->sync.AsGiven(kId, factory, 0) || reads(kId) == mine, "parts: and neither is the one of the factory");
+    g->Step(4);
+    Check(reads(kId) == mine, "parts: it ends up with its own, although it could not take them at first");
+    const int times = car()->painted;
+    g->Step(20);
+    Check(car()->painted == times, "parts: and then it is left alone");
+    Check(g->sync.AsGiven(kId, mine, 0), "parts: as it was given there is nothing to tell");
+    Check(!g->sync.AsGiven(kId, later, 0) && !g->sync.AsGiven(kId, mine, 0), "parts: what the player changes is told, and from then on everything");
+
+    // One that does not take a part is not asked for ever, and the server does not lose that part because of it.
+    g->world.refused = 9;
+    g->sync.LookOf(kId + 1, mine, 0, true);
+    g->Car(kId + 1, 30, 0, Kind::Vehicle, 0, Origin::Script);
+    g->Step(30);
+    const int tried = car(kId + 1)->painted;
+    g->Step(30);
+    Check(reads(kId + 1) == Items({1, 7, 3}) && tried > 1 && tried < 12 && car(kId + 1)->painted == tried, ("parts: one that does not go on is tried some times: " + std::to_string(tried)).c_str());
+    Check(g->sync.AsGiven(kId + 1, {1, 7, 3}, 0), "parts: and the server keeps what it had");
+
+    // A script paints a car that this player is driving.
+    g->world.refused = 0;
+    g->sync.LookOf(kId, factory, 0);
+    g->Step(1);
+    Check(reads(kId) == mine, "parts: the one that this player moves is as they say");
+    g->sync.LookOf(kId, later, 0, true);
+    g->Step(3);
+    Check(reads(kId) == later, "parts: unless the server says it");
+}
+
 /// What is written as the body of a vehicle is read back as 0.2 and 0.8 of it, and every write costs memory.
 static void TestHealthOfCars() {
     abi::World world{9};
@@ -1641,6 +1687,7 @@ int main() {
     TestTrainsAndAnimals();
     TestRoom();
     TestPaintedLater();
+    TestDressedLate();
     TestManyAtOnce();
     TestProgramsWithoutTasks();
     TestHealthOfCars();

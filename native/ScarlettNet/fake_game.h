@@ -52,6 +52,9 @@ struct Ent {
     float walkX = 0, walkY = 0, walkSpeed = 0;
     std::vector<uint32_t> look;
     int painted = 0;                              // times that a vehicle was given its paint and parts
+    double kitAt = 0;                             // until then it has no parts, and the ones that it is given are lost
+    std::vector<uint32_t> factory;                // and the ones that it has then
+    uint32_t refused = 0;                         // a part that it does not take
     uint32_t outfit = 0, pieces = 0;              // the one of the game that it wears, and the one that somebody tried to copy piece by piece
     bool object = false, broken = false, shooting = false, ragdoll = false;
     int hitBone = -1;
@@ -106,6 +109,9 @@ public:
     uint64_t entering = 0;  // the vehicle that the player is getting into
     uint64_t player = 0, next = 0x1000;
     double now = 0, lastSpawn = 0;
+    double kitTakes = 0;                   // what a new vehicle takes to have its parts, the ones of the factory
+    std::vector<uint32_t> factory;
+    uint32_t refused = 0;                  // and the one that it does not take
     std::map<uint32_t, double> outfits;           // the clothes that were asked for, and when they are loaded
     bool noOutfits = false;                       // the game does not take that request
     int wantedCars = 0, wantedPeds = 0;
@@ -355,6 +361,7 @@ public:
         e.vehicle = vehicle;
         e.model = model;
         e.health = vehicle ? 1000 : 200;
+        if (vehicle && kitTakes > 0) { e.kitAt = now + kitTakes; e.factory = factory; e.refused = refused; }
         e.x = static_cast<float>(x); e.y = static_cast<float>(y); e.yaw = static_cast<float>(yaw);
         if (!vehicle) e.outfit = 1 + static_cast<uint32_t>(id * 2654435761u % 1000u);  // each game dresses them as it likes
         return id;
@@ -700,12 +707,21 @@ inline void SetVehicleFixed(uintptr_t b, NativeHandle h) { if (Ent* e = E(b, h))
 inline void ApplyVehicleSirenParts(uintptr_t, NativeHandle) {}
 inline bool ReadVehicleCustomItemsSeh(uintptr_t b, NativeHandle h, uint32_t* out, size_t max, size_t& n) {
     n = 0;
-    if (const Ent* e = E(b, h)) for (uint32_t v : e->look) if (n < max) out[n++] = v;
+    if (Ent* e = E(b, h)) {
+        if (e->kitAt != 0 && W(b).now >= e->kitAt) { e->kitAt = 0; e->look = e->factory; }
+        for (uint32_t v : e->look) if (n < max) out[n++] = v;
+    }
     return true;
 }
 inline bool ReadVehiclePresetSeh(uintptr_t, NativeHandle, uint32_t& p) { p = 0; return true; }
 inline bool ApplyVehiclePreset(uintptr_t, NativeHandle, uint32_t) { return true; }
-inline void SyncVehicleCustomItems(uintptr_t b, NativeHandle h, const uint32_t* v, size_t n) { if (Ent* e = E(b, h)) { W(b).workMs += 2; ++e->painted; e->look.assign(v, v + n); } }
+inline void SyncVehicleCustomItems(uintptr_t b, NativeHandle h, const uint32_t* v, size_t n) { if (Ent* e = E(b, h)) {
+    W(b).workMs += 2;
+    ++e->painted;
+    if (e->kitAt != 0) { if (W(b).now < e->kitAt) return; e->kitAt = 0; }
+    e->look.clear();
+    for (size_t i = 0; i < n; ++i) if (v[i] != e->refused || v[i] == 0) e->look.push_back(v[i]);
+} }
 struct OutfitAsset {
     uint32_t w[3]{};
     bool Plausible() const { return w[0] != 0 && (w[2] >> 24) == 0xFFu && (w[2] & 0xFu) == 4u; }

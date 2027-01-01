@@ -230,12 +230,21 @@ public:
     }
 
     /// The paint and the parts that this vehicle has now. Its owner tells them when they change, and the server every now and then.
-    void LookOf(uint32_t netId, const std::vector<uint32_t>& items, uint32_t preset) {
-        detail::Writer w;
-        w.U32(preset);
-        for (const uint32_t v : items) w.U32(v);
+    /// @param server it is not its driver who says it, so it is also for its driver
+    void LookOf(uint32_t netId, const std::vector<uint32_t>& items, uint32_t preset, bool server = false) {
         std::lock_guard<std::mutex> lock(netMu_);
-        looks_[netId] = Look{std::move(w.b), Clock()};
+        looks_[netId] = Look{LookFrom(items, preset), Clock(), server};
+    }
+
+    /// Whether this vehicle still has what it was given when it was made, or is being given it. Then there is no news of it to tell: the server
+    /// would take the parts of the factory for the ones that its owner wants. Once its driver changes something, this is never true again.
+    bool AsGiven(uint32_t netId, const std::vector<uint32_t>& items, uint32_t preset) {
+        std::lock_guard<std::mutex> lock(netMu_);
+        const auto it = given_.find(netId);
+        if (it == given_.end()) return false;
+        if (it->second.empty() || LooksApart(it->second, LookFrom(items, preset)) == 0) return true;
+        given_.erase(it);
+        return false;
     }
 
     /// Somebody is after this player: whoever chases is registered here, also in the cells of others.
@@ -371,6 +380,7 @@ public:
                 SeatPeds(f);
                 AttachTrailers(f);
                 Paint(f);
+                Dress(f);
                 SendHits(f);  // before the news of its owner, which would wipe a hit of this same moment
                 ApplyDamage(f);
                 if (Has(kCrashes)) TakeBeforeCrash(f);
@@ -463,6 +473,7 @@ public:
         std::lock_guard<std::mutex> net(netMu_);
         outbox_.clear();
         looks_.clear();
+        given_.clear();
         // What came after the last connection already belongs to the next server.
         size_t from = inbox_.size();
         while (from > 0 && inbox_[from - 1].tag != 0) --from;
@@ -476,7 +487,13 @@ private:
 
     using Key = std::pair<uint64_t, uint64_t>;
     struct In { uint8_t tag = 0; std::vector<uint8_t> payload; ULONGLONG at = 0; };
-    struct Look { Bytes bytes; ULONGLONG at = 0; };
+    struct Look { Bytes bytes; ULONGLONG at = 0; bool server = false; };
+    static Bytes LookFrom(const std::vector<uint32_t>& items, uint32_t preset) {
+        detail::Writer w;
+        w.U32(preset);
+        for (const uint32_t v : items) w.U32(v);
+        return std::move(w.b);
+    }
     struct Task {
         uint32_t netId = 0;
         Kind kind = Kind::Vehicle;
@@ -957,8 +974,10 @@ private:
                 std::lock_guard<std::mutex> net(netMu_);
                 const auto now = looks_.find(c.netId);
                 b.look = now != looks_.end() ? now->second.bytes : c.metadata;
+                if (now != looks_.end()) now->second.server = false;
             }
             WearVehicleLook(f.base, h, b.look);
+            if (c.origin != Origin::Ambient) StartDressing(f, c.netId, b);
             Hurt(f, c, b);  // in a moment it may be ours, and then nobody tells it any more
             RemoveTwin(f, c, h);
         } else {
@@ -1543,17 +1562,56 @@ private:
                 const Registry::Copy* c = rules_.Find(it->first);
                 if (c == nullptr && abi::ElapsedMs(f.now, it->second.at) > 30000ULL) { it = looks_.erase(it); continue; }
                 const auto body = bodies_.find(it->first);
-                if (c != nullptr && c->kind == Kind::Vehicle && !rules_.Mine(*c) && body != bodies_.end() && body->second.handle.IsValid() && body->second.look != it->second.bytes)
+                if (c != nullptr && c->kind == Kind::Vehicle && (it->second.server || !rules_.Mine(*c)) && body != bodies_.end() && body->second.handle.IsValid() && body->second.look != it->second.bytes)
                     news.emplace_back(it->first, it->second.bytes);
                 ++it;
             }
+            for (auto it = given_.begin(); it != given_.end();) it = rules_.Find(it->first) == nullptr ? given_.erase(it) : std::next(it);
         }
         for (auto& n : news) {
             if (!share::TheShare().May(share::Work::Painting)) break;  // it is still news the next time
             Body& b = bodies_[n.first];
             WearVehicleLook(f.base, b.handle, n.second);
             b.look = std::move(n.second);
+            StartDressing(f, n.first, b);
+            {
+                std::lock_guard<std::mutex> lock(netMu_);
+                if (const auto told = looks_.find(n.first); told != looks_.end()) told->second.server = false;
+            }
             Log("vehicle 0x" + Hex(n.first) + " has new paint or parts: " + std::to_string(b.look.size() / 4 - 1));
+        }
+    }
+
+    static constexpr int kWears = 8;
+    static constexpr ULONGLONG kWearMs = 400;  // and each time a bit more: some fifteen seconds in all
+
+    void StartDressing(const Frame& f, uint32_t netId, Body& b) {
+        b.wears = b.look.size() > 4 ? 1 : 0;
+        b.wearMs = f.now;
+        if (b.wears == 0) return;
+        std::lock_guard<std::mutex> lock(netMu_);
+        given_[netId].clear();
+    }
+
+    /// The game takes a moment to make the parts of a vehicle, and until then what it is given is lost. So it is looked at again until it has them.
+    void Dress(const Frame& f) {
+        for (auto& kv : bodies_) {
+            Body& b = kv.second;
+            if (b.wears == 0 || !b.handle.IsValid() || abi::ElapsedMs(f.now, b.wearMs) < kWearMs * static_cast<ULONGLONG>(b.wears)) continue;
+            if (!share::TheShare().May(share::Work::Painting)) break;
+            Bytes has = VehicleLook(f.base, b.handle);
+            const size_t apart = LooksApart(has, b.look);
+            if (apart != 0 && b.wears < kWears) {
+                WearVehicleLook(f.base, b.handle, b.look);
+                ++b.wears;
+                b.wearMs = f.now;
+                continue;
+            }
+            Log("vehicle 0x" + Hex(kv.first) + (apart == 0 ? " has its " + std::to_string(b.look.size() / 4 - 1) + " parts, at the look number " + std::to_string(b.wears)
+                                                           : " does not take " + std::to_string(apart) + " of its parts"));
+            b.wears = 0;
+            std::lock_guard<std::mutex> lock(netMu_);
+            if (const auto it = given_.find(kv.first); it != given_.end()) it->second = std::move(has);
         }
     }
 
@@ -2015,6 +2073,7 @@ private:
     std::mutex netMu_;
     std::vector<In> inbox_;
     std::map<uint32_t, Look> looks_;
+    std::map<uint32_t, Bytes> given_;  // what each vehicle had when it was done being given its parts. Empty until then
     std::vector<Registry::Out> outbox_;
     std::atomic<Mode> mode_{Mode::Off};
     std::atomic<uint64_t> liveParts_{0};

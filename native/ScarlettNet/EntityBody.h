@@ -24,6 +24,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <iterator>
 #include <string>
 #include <vector>
 
@@ -108,6 +109,8 @@ struct Body {
     ULONGLONG jumpedMs = 0;       // when it was last put in its place with the engine on
     float gaitX = 0, gaitY = 0;
     Bytes look;                   // the paint and the parts that it was last given
+    int wears = 0;                // times that it was given them, until it has them. Zero: there is nothing to look at
+    ULONGLONG wearMs = 0;
 };
 
 inline Bytes VehicleLook(uintptr_t base, NativeHandle veh) {
@@ -130,6 +133,22 @@ inline void WearVehicleLook(uintptr_t base, NativeHandle veh, const Bytes& look)
     for (size_t i = 4; i < look.size(); i += 4) items.push_back(r.U32());
     if (!items.empty()) abi::SyncVehicleCustomItems(base, veh, items.data(), items.size());
     else if (preset != 0) abi::ApplyVehiclePreset(base, veh, preset);
+}
+
+/// How many parts are in one and not in the other. Their order says nothing, and the preset only counts without parts.
+inline size_t LooksApart(const Bytes& a, const Bytes& b) {
+    const auto parts = [](const Bytes& look) {
+        std::vector<uint32_t> out;
+        detail::Reader r(look.data(), look.size());
+        r.U32();
+        for (size_t i = 4; i + 4 <= look.size(); i += 4) out.push_back(r.U32());
+        std::sort(out.begin(), out.end());
+        return out;
+    };
+    const std::vector<uint32_t> one = parts(a), two = parts(b);
+    std::vector<uint32_t> apart;
+    std::set_symmetric_difference(one.begin(), one.end(), two.begin(), two.end(), std::back_inserter(apart));
+    return apart.size();
 }
 
 inline Pose ReadPose(uintptr_t base, NativeHandle h) {
