@@ -925,6 +925,19 @@ static void Base() {
 
     { Message m; m.kind = MessageKind::Convar; m.name = "voice_range"; m.text = "18"; c.Send(m); }
     Check(c.Run("voice", code(L"voice")) && c.Until([&] { return c.link.voice == 18; }), "base: the range of server.cfg");
+    Check(c.Run("shout", "ExecuteCommand('voicerange')") && c.Until([&] { return c.link.voice == 36; }) && c.Said("You shout: you are heard up to 36 m"), "base: a shout is the double");
+    Check(c.Run("whisper", "ExecuteCommand('voicerange')") && c.Until([&] { return c.link.voice == 4.5; }) && c.Said("You whisper: you are heard up to 5 m"), "base: a whisper is a quarter");
+    { Message m; m.kind = MessageKind::Convar; m.name = "voice_range"; m.text = ""; c.Send(m); }
+    Check(c.Until([&] { return c.link.voice == 7.5; }), "base: without it, the range is the one of the server");
+    Check(c.Run("back", "ExecuteCommand('voicerange') print('way', exports.voice:GetWay(), exports.voice:SetWay(9))") && c.Until([&] { return c.link.voice == 0; }) && c.Said("way\t2\tfalse"), "base: and a normal voice is the one of the server, without numbers of its own");
+    c.link.log.clear();
+    c.Event("voice:volume", mp::Writer().Array(4).Text("set").Text("You").Int(4).Int(40).Take());
+    c.Event("voice:volume", mp::Writer().Array(4).Text("set").Text("Far").Int(5).Int(300).Take());
+    c.Event("voice:volume", mp::Writer().Array(2).Text("nobody").Text("Zoe").Take());
+    c.Event("voice:volume", mp::Writer().Array(3).Text("set").Text("You").Int(4).Take());
+    Check(c.Until([&] { return c.Said("You: 40 %") && c.Said("Far: 200 %") && c.Said("There is nobody with that name: Zoe"); }) && c.link.volumes["you"] == 0.4 && c.link.volumes["far"] == 2.0 && c.link.volumes.size() == 2, "base: how loud each player is");
+    c.Event("voice:radio", mp::Writer().Array(2).Text("in").Int(25).Take());
+    Check(c.Until([&] { return c.Said("Radio: channel 25"); }), "base: the channel of the radio");
     c.link.log.clear();
     Check(c.Run("chat", FileText((std::wstring(folder) + L"\\chat\\texts.lua").c_str()) + "\n" + code(L"chat")) && c.Sent(MessageKind::ClientEvent, "chat:init"), "base: chat asks for the orders");
     c.Event("chatMessage", mp::Writer().Array(3).Text("Ana").Array(3).Int(255).Int(0).Int(0).Text("old way").Take());
