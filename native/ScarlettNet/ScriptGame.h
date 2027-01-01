@@ -14,6 +14,7 @@
 #include "MapCalls.h"
 #include "GameWeapons.h"
 #include "MapParts.h"
+#include "MapThings.h"
 #include "NametagOverlay.h"
 #include "NativeInvoker.h"
 #include "PhoneApps.h"
@@ -228,6 +229,7 @@ public:
         return taken;
     }
     int MapPart(uint64_t key) override { return !mapparts::Has(base_, key) ? -1 : game::IsIplActiveHash(base_, key) ? 1 : 0; }
+    int ModelAt(const float at[3], float reach, const std::vector<uint64_t>& models) override { return mapthings::Near(base_, at, reach, models.data(), models.size()); }
     void ShowMapPart(uint64_t key, bool on) override { if (on) game::RequestIplHash(base_, key); else game::RemoveIplHash(base_, key); }
     void HideModel(const float at[3], float radius, uint64_t model, bool scripts, bool hide) override {
         if (base_ == 0) return;

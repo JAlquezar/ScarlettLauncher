@@ -157,6 +157,8 @@ inline void World::SettleThing(Shown& s) {
     if (s.is.by.IsValid()) { HangThing(s); return; }
     const int64_t h = HandleOf(s.entity);
     const auto say = [&](const char* name, bool on) { Ask(server_side_, name, mp::Writer().Array(2).Int(h).Bool(on).Take()); };
+    // The game puts a new person on the ground that it finds: this one goes where the server said.
+    if (s.is.person) Ask(server_side_, "SetEntityCoordsNoOffset", mp::Writer().Array(2).Int(h).Vector(s.is.at).Take());
     say("FreezeEntityPosition", true);
     if (!s.is.person) {
         Ask(server_side_, "SetEntityRotation", mp::Writer().Array(3).Int(h).Vector(s.is.turn).Int(2).Take());
@@ -174,8 +176,14 @@ inline void World::ActThing(Shown& s) {
     if (s.actUntil == 0) return;
     const int64_t h = HandleOf(s.entity);
     if (s.is.clip.empty()) {
-        Ask(server_side_, "TaskStartScenarioInPlaceHash", mp::Writer().Array(4).Int(h).Text(s.is.does).Int(0).Bool(true).Take());
         s.actUntil = 0;
+        if (s.is.does == "hands") { Ask(server_side_, "TaskHandsUp", mp::Writer().Array(2).Int(h).Int(-1).Take()); return; }
+        // The scenes of this game are known by their number: '0x087CD49C'.
+        mp::Writer w;
+        w.Array(4).Int(h);
+        if (s.is.does.size() == 10 && s.is.does.compare(0, 2, "0x") == 0 && s.is.does.find_first_not_of("0123456789abcdefABCDEF", 2) == std::string::npos) w.Int(int64_t(std::stoul(s.is.does.substr(2), nullptr, 16)));
+        else w.Text(s.is.does);
+        Ask(server_side_, "TaskStartScenarioInPlaceHash", w.Int(0).Bool(true).Take());
         return;
     }
     clips::Clip c;
@@ -212,6 +220,15 @@ inline void World::StepPlaced() {
             const auto want = around.find(it->first);
             // One that changed is made again, and who carries it may be another body now.
             if (want != around.end() && want->second.said == it->second.is.said && want->second.by.IsValid() == it->second.is.by.IsValid()) { it->second.is = std::move(want->second); around.erase(want); ++it; continue; }
+            // The same person, who does something else from now on.
+            if (want != around.end() && it->second.entity.IsValid() && want->second.SamePerson(it->second.is)) {
+                it->second.is = std::move(want->second);
+                around.erase(want);
+                it->second.actUntil = it->second.is.does.empty() ? 0 : now_ + detail::kActMs;
+                Ask(server_side_, "ClearPedTasks", mp::Writer().Array(1).Int(HandleOf(it->second.entity)).Take());
+                ++it;
+                continue;
+            }
             TakeThing(it->second);
             it = shown_.erase(it);
         }

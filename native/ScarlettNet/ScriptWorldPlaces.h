@@ -25,6 +25,7 @@ inline void World::DefinePlace(const char* name, Function f) {
 
 // ---------------------------------------------------------------- the parts of the map that are not always there
 
+constexpr size_t kMostMapModels = 16;
 inline uint64_t World::MapPartAt(const detail::Given& g) { return g.type == detail::Given::Text ? abi::ModelFromText(g.s) : uint64_t(g.AsInt()); }
 
 inline void World::WantMapPart(Resource& r, const detail::Given& g, bool shown) {
@@ -117,6 +118,29 @@ inline void World::DefinePlaces() {
         const auto g = detail::Flatten(a);
         const uint64_t key = g.empty() ? 0 : MapPartAt(g[0]);
         out.Array(1).Bool(key != 0 && game_.MapPart(key) == 1);
+    });
+
+    // (models, metres): the first of them that is as near to this player as that, also if it is a piece of the map, or nil.
+    DefinePlace("ScarlettFindMapModel", [this](Resource&, mp::Reader& a, mp::Writer& out) {
+        if (a.End()) throw mp::Error("ScarlettFindMapModel: one model or several, and how many metres");
+        std::vector<detail::Given> wanted;
+        std::vector<uint64_t> keys;
+        for (size_t n = a.NextIsList() ? a.Array() : 1; n > 0; --n) {
+            detail::Given g;
+            if (a.NextIsText()) { g.type = detail::Given::Text; g.s = a.Text(); } else { g.type = detail::Given::Int; g.i = a.Int(); }
+            if (const uint64_t key = ModelMeant(g).key; key != 0 && keys.size() < kMostMapModels) { keys.push_back(key); wanted.push_back(std::move(g)); }
+        }
+        const double reach = a.End() || a.NextIsNil() ? 2 : a.Number();
+        mp::Vec me;
+        int found = -1;
+        if (!keys.empty() && reach >= 0.1 && reach <= 50 && OwnAt(me)) {
+            const float at[3] = {float(me.x), float(me.y), float(me.z)};
+            found = game_.ModelAt(at, float(reach), keys);
+        }
+        out.Array(1);
+        if (found < 0 || size_t(found) >= wanted.size()) out.Nil();
+        else if (wanted[size_t(found)].type == detail::Given::Text) out.Text(wanted[size_t(found)].s);
+        else out.Int(wanted[size_t(found)].i);
     });
 
     for (const bool scripts : {true, false}) {

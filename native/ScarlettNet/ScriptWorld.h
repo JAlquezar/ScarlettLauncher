@@ -183,6 +183,8 @@ struct GameLink {
     /// A part of the map that comes with the game and is not always there: -1 the game has none with that key, 0 hidden, 1 shown.
     virtual int MapPart(uint64_t) { return -1; }
     virtual void ShowMapPart(uint64_t, bool) {}
+    /// Which of those models touches a ball there, also if it is a piece of the map, or -1.
+    virtual int ModelAt(const float[3], float /*reach*/, const std::vector<uint64_t>&) { return -1; }
     /// What the map has with that model around a place, and with `scripts` also what the scripts made.
     virtual void HideModel(const float[3], float /*radius*/, uint64_t /*model*/, bool /*scripts*/, bool /*hide*/) {}
     /// How far the flames go, from 0 to 25. False when the game did not want to.
@@ -1206,6 +1208,9 @@ private:
         double away = 0;
         std::string does, clip, bone;
         abi::NativeHandle by{};
+        bool SamePerson(const Thing& o) const {
+            return person && o.person && model == o.model && at.x == o.at.x && at.y == o.at.y && at.z == o.at.z && turn.z == o.turn.z;
+        }
     };
     struct Shown { Thing is; abi::NativeHandle entity{}, on{}; uint64_t ticket = 0, again = 0, actUntil = 0; };
     struct Lit { mp::Vec at; int reach = 0; bool gas = false; uint64_t check = 0; };

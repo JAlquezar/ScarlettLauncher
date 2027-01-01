@@ -235,6 +235,11 @@ struct FakeLink : GameLink {
     std::vector<std::string> did;
     int Disarm(NativeHandle h, uint32_t w) override { did.push_back("disarm " + std::to_string(h.lo) + " " + std::to_string(w)); return 1; }
     int MapPart(uint64_t key) override { const auto it = map.find(key); return it == map.end() ? -1 : it->second; }
+    std::map<uint64_t, double> stands;  // model -> how far
+    int ModelAt(const float[3], float reach, const std::vector<uint64_t>& models) override {
+        for (size_t i = 0; i < models.size(); ++i) if (const auto it = stands.find(models[i]); it != stands.end() && it->second <= reach) return int(i);
+        return -1;
+    }
     void ShowMapPart(uint64_t key, bool on) override { map[key] = on; did.push_back(on ? "show" : "hide"); }
     void HideModel(const float at[3], float r, uint64_t, bool scripts, bool hide) override { did.push_back((hide ? "away " : "back ") + std::to_string(int(at[0])) + " " + std::to_string(int(r)) + (scripts ? " all" : "")); }
     bool Burn(const float at[3], int reach, bool gas) override { did.push_back("fire " + std::to_string(int(at[0])) + " " + std::to_string(reach) + (gas ? " gas" : "")); return true; }
@@ -1494,6 +1499,7 @@ static void Targets() {
     uint64_t under = 0;
     float wall[3] = {0, 2, 0};
     int type = 2;
+    bool dead = false;
     c.link.play = [&](const std::string& n, const Cells& cells, uint64_t* ret) {
         const auto put = [](uint64_t* to, float x, float y, float z) { uint32_t v[4]; const float f[4] = {x, y, z, 0}; std::memcpy(v, f, 16); to[0] = v[0] | uint64_t(v[1]) << 32; to[1] = v[2]; };
         if (n == "DoesEntityExist") ret[0] = cells.at[0] != 0;
@@ -1502,6 +1508,7 @@ static void Targets() {
         else if (n == "IsEntityAVehicle") ret[0] = type == 2;
         else if (n == "IsEntityAnObject") ret[0] = type == 3;
         else if (n == "GetEntityModel") ret[0] = 77;
+        else if (n == "IsEntityDead") ret[0] = dead;
         else if (n == "GetEntityCoords") { if (cells.at[0] == c.link.car.lo) put(ret, 0, 2.5f, 0); }
         else if (n == "GetShapeTestResult") {
             *reinterpret_cast<uint64_t*>(cells.at[1]) = 1;
@@ -1591,6 +1598,21 @@ static void Targets() {
     c.Stop("shop");
     c.Until([&] { return !c.world.IsRunning("shop"); });
     under = c.link.car.lo; wall[1] = 2;
+    // What is only for who is dead.
+    mp::Writer wrecks;
+    wrecks.Array(1).Array(1).Map(2).Text("key").Text("heists/wreck").Text("target").Map(4).Text("kind").Text("vehicle").Text("dead").Bool(true).Text("reach").Number(3).Text("options").Array(1).Map(1).Text("label").Text("Wreck");
+    c.Event("target:some", wrecks.Take());
+    c.pages.log.clear();
+    hold(true); hold(false);
+    Check(options().find("Wreck") == std::string::npos, "target: what is for the dead is not offered on who is not");
+    dead = true;
+    hold(true); hold(false);
+    Check(options().find("Wreck") != std::string::npos, "target: and it is when they are");
+    dead = false;
+    mp::Writer gone;
+    c.Event("target:some", gone.Array(1).Array(1).Map(1).Text("key").Text("heists/wreck").Take());
+    c.Step(3);
+    c.pages.log.clear();
     hold(true);
     Check(options().empty() && c.pages.Saw("\"type\":\"open\""), "target: what a resource put goes with it: " + options());
     hold(false);
@@ -1915,6 +1937,39 @@ static void Applications() {
     Check(stop("scarlett-bank") && run("scarlett-bank", kit(L"scarlett-bank", "Config.language = 'es'")), "bank: in Spanish");
     tell("scarlett-bank", "got", true, 1250, "Bea");
     Check(c.Said("chat Banco: Bea te ha enviado 1.250 $"), "bank: the money is written as in Spanish");
+
+    // The cash machines are pieces of the map. The same page, in the middle of the screen and with the phone away.
+    const uint64_t machine = abi::ModelFromText("prop_am_atm_conv_01a");
+    Check(machine == 0xB04DC47D9F146A23ull && run("where", {"RegisterCommand('atm', function() print('near', ScarlettFindMapModel({ 'prop_nothing', 'prop_am_atm_conv_01a' }, 2.0), ScarlettFindMapModel('prop_am_atm_conv_01a', 60)) end)"}), "bank: the model of a cash machine");
+    const auto sign = [&] { return std::any_of(c.link.shapes.begin(), c.link.shapes.end(), [](const Shape& s) { return s.text.find("Cajero") != std::string::npos; }); };
+    c.link.stands[machine] = 8;
+    clear();
+    c.Step(130);
+    Check(c.Sent(MessageKind::ClientEvent, "scarlett-bank:found") != nullptr, "bank: one is not far: the server turns off what the game does in it");
+    clear();
+    c.Step(130);
+    Check(c.Sent(MessageKind::ClientEvent, "scarlett-bank:found") == nullptr && !sign(), "bank: once, and there is no sign from there");
+    c.link.stands[machine] = 1;
+    c.world.OfferCommand("/atm");
+    c.Step(40);
+    Check(c.Said("near\tprop_am_atm_conv_01a\tnil") && sign(), "bank: in front of it, its sign says which key");
+    clear();
+    c.pages.down.insert('E');
+    c.Step(4);
+    c.pages.down.erase('E');
+    c.Step(3);
+    Check(c.Sent(MessageKind::ClientEvent, "scarlett-bank:machine") != nullptr, "bank: the key asks the server");
+    c.Event("scarlett-bank:machine", mp::Writer().Array(0).Take());
+    c.Step(3);
+    press("scarlett-bank", "opened");
+    Check(c.pages.hold.resource == "scarlett-bank" && c.pages.hold.pointer && !c.pages.inPhone, "bank: the page of the machine is not in the phone");
+    press("scarlett-bank", "order", R"({"order":"withdraw","about":{"amount":250},"mark":"mark-9"})");
+    Check(asked("scarlett-bank", "withdraw"), "bank: and it asks the server for the money");
+    press("scarlett-bank", "close");
+    c.Step(40);
+    Check(!c.pages.hold.Any() && c.Sent(MessageKind::ClientEvent, "scarlett-bank:left") != nullptr, "bank: it closes, and the server knows");
+    c.link.stands.clear();
+    c.Step(20);
 
     // From one to another, with whom it is about.
     tap("contacts");
@@ -3134,6 +3189,26 @@ static void PlacedThings() {
         local it = ScarlettPlacedEntity(1)
         print('linked', it ~= 0, ScarlettPlacedId(it), ScarlettPlacedEntity(4), ScarlettPlacedId(PlayerPedId()))
     )LUA") && c.Said("linked\ttrue\t1\t0\t0"), "placed: a resource of the player knows which one is which");
+    // The same person is told to do something else: a scene by its number, and the hands up.
+    const auto acts = [&](const char* does) {
+        mp::Writer w;
+        w.Array(5);
+        one(w, 1, false, 110, 200, 120, "", "", false);
+        one(w, 2, true, 105, 200, 80, does);
+        one(w, 3, true, 106, 200, 80, "guards", "idle");
+        one(w, 4, false, 120, 220, 10);
+        one(w, 5, false, 110, 230, 120);
+        c.Bag("global", "scarlett:placed:0:0:1", w.Take());
+        c.Step(80);
+    };
+    acts("0x087CD49C");
+    const auto scene = std::find_if(asked.rbegin(), asked.rend(), [](const auto& a) { return a.first == "TaskStartScenarioInPlaceHash"; });
+    Check(c.link.orders.size() == 4 && c.link.unmade.empty() && times("ClearPedTasks") == 1 && times("TaskStartScenarioInPlaceHash") == 2 && scene->second.size() > 2 && uint32_t(scene->second[2]) == 0x087CD49Cu,
+          "placed: who does something else is not made again");
+    acts("hands");
+    Check(c.link.orders.size() == 4 && times("TaskHandsUp") == 1 && times("TaskStartScenarioInPlaceHash") == 2, "placed: and puts their hands up");
+    acts("");
+    Check(c.link.orders.size() == 4 && times("ClearPedTasks") == 3 && times("TaskHandsUp") == 1 && times("SetEntityCoordsNoOffset") == 2, "placed: or nothing, where they were put");
     mp::Writer less;
     less.Array(1);
     one(less, 1, false, 111, 200, 120);
