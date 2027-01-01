@@ -4,6 +4,8 @@ Desktop launcher for Windows that installs, updates, and launches open-source co
 
 **Website:** https://scarlett.jalquezar.com · **Community and support:** [Discord](https://discord.gg/QuKAtzvj3Q)
 
+[Privacy](docs/PRIVACY.md) ([en español](docs/PRIVACIDAD.md)) · [Report a security problem](SECURITY.md) · [Contribute](CONTRIBUTING.md)
+
 - **Platform:** Windows 10 / 11 x64
 - **Stack:** .NET 8 (`net8.0-windows`), WPF, zero external NuGet packages
 - **License:** **Apache-2.0** (see [`LICENSE`](LICENSE) and [`NOTICE.md`](NOTICE.md) for required attribution on forks and derivative works)
