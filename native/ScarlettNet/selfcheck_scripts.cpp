@@ -5,6 +5,7 @@
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
+#include <sstream>
 #include <filesystem>
 #include <windows.h>
 
@@ -2166,6 +2167,175 @@ static void Applications() {
     Check(std::none_of(c.link.log.begin(), c.link.log.end(), [](const std::string& l) { return l[0] == '2'; }), "applications: no errors");
 }
 
+/// A race in the game of one of the racers: the place of the start, the ghosts, and back to the last point.
+static void Races() {
+    wchar_t folder[MAX_PATH]{};
+    if (!GetEnvironmentVariableW(L"SCARLETT_BAZAAR", folder, MAX_PATH)) { std::printf("--   races: ScarlettServer is not beside this repository, not checked\n"); return; }
+    const auto code = [&](const char* settings) {
+        std::vector<std::string> all;
+        for (const wchar_t* n : {L"config.lua", L"texts.lua", L"kit.lua", L"client.lua"}) all.push_back(FileText((std::wstring(folder) + L"\\scarlett-races\\" + n).c_str()));
+        all.insert(all.begin() + 1, settings);
+        return all;
+    };
+    Client c(L"races");
+    c.Join();
+    c.Player(4, "rival", "Ana");
+    const NativeHandle theirs{9, 1};
+    float mine[3]{}, other[3]{2, 0, 0};
+    std::vector<std::string> did;
+    c.link.play = [&](const std::string& n, const Cells& in, uint64_t* ret) {
+        const auto f = [&](int i) { float v; const uint32_t bits = uint32_t(in.at[i]); std::memcpy(&v, &bits, 4); return std::to_string(int(std::lround(v * 100))); };
+        ret[0] = 0;
+        if (n == "DoesEntityExist") ret[0] = in.at[0] != 0;
+        else if (n == "GetVehiclePedIsIn") { const NativeHandle& h = in.at[0] == c.link.me.lo ? c.link.car : theirs; ret[0] = h.lo; ret[1] = h.hi; }
+        else if (n == "GetEntityCoords") std::memcpy(ret, in.at[0] == theirs.lo || in.at[0] == c.link.other.lo ? other : mine, 12);
+        else if (n == "SetEntityNoCollisionEntity") did.push_back(std::to_string(in.at[0]) + (in.at[in.count - 1] & 1 ? " hits " : " through ") + std::to_string(in.at[in.count - 1 > 2 ? 2 : 1]));
+        else if (n == "FreezeEntityPosition") did.push_back(std::string(in.at[in.count - 1] & 1 ? "held " : "free ") + std::to_string(in.at[0]));
+        else if (n == "SetEntityHeading") did.push_back("looks " + f(in.count - 1));
+        else if (n == "SetVehicleFixed") did.push_back("fixed");
+        else return n.rfind("Set", 0) == 0 || n.rfind("Get", 0) == 0;
+        return true;
+    };
+    const auto joined = [&] { std::string all; for (const std::string& d : did) if (all.find(d + ";") == std::string::npos) all += d + "; "; did.clear(); return all; };
+    const auto start = [&](const char* settings) {
+        const size_t before = c.sent.size();
+        c.Start("scarlett-races", c.offer.Resource("scarlett-races", code(settings)));
+        return c.Until([&] { return c.sent.size() > before && c.Reported("scarlett-races") >= 0; }) && c.Reported("scarlett-races") == 0;
+    };
+    const auto stop = [&] { c.Stop("scarlett-races"); return c.Until([&] { return !c.world.IsRunning("scarlett-races"); }); };
+    const auto track = [&] {
+        mp::Writer w;
+        w.Array(3).Array(2).Array(3).Int(100).Int(0).Int(0).Array(3).Int(200).Int(0).Int(0);
+        c.Event("scarlett-races:track", w.Int(1).Int(1).Take());
+        c.Step(2);
+    };
+    const auto grid = [&](bool place) {
+        mp::Writer w;
+        w.Array(2);
+        if (place) w.Array(4).Int(9).Int(0).Int(0).Int(270); else w.Nil();
+        c.Event("scarlett-races:grid", w.Array(2).Int(3).Int(4).Take());
+        c.Step(20);
+    };
+    const auto tell = [&](const char* key) { c.Event("scarlett-races:tell", mp::Writer().Array(1).Text(key).Take()); c.Step(2); };
+    const auto passes = [&] { c.Step(20); return joined().find("3 through 9") != std::string::npos; };
+
+    Check(start("Config.phone = false"), "races: it starts");
+    track();
+    Check(c.link.points.size() == 1 && c.link.points[0].second && c.link.points[0].first.x == 100, "races: the start is seen in the street while they wait");
+    grid(true);
+    std::string said = joined();
+    Check(said.find("looks 471") != std::string::npos && said.find("held 3") != std::string::npos && said.find("3 through 9") != std::string::npos && said.find("9 through 3") != std::string::npos,
+          "races: my car is in its place, still, and the others pass through it in both ways: " + said);
+    tell("go");
+    Check(joined().find("free 3") != std::string::npos && passes(), "races: it is free at the start, and they are ghosts until the end");
+    c.Event("scarlett-races:back", mp::Writer().Array(2).Array(4).Int(100).Int(0).Int(0).Int(90).Int(77).Take());
+    c.Step(3);
+    said = joined();
+    Check(said.find("fixed") != std::string::npos && said.find("looks 157") != std::string::npos, "races: back to the last point, with the car as new: " + said);
+    c.Event("scarlett-races:back", mp::Writer().Array(2).Array(4).Int(100).Int(0).Int(0).Int(90).Int(5).Take());
+    c.Step(3);
+    Check(joined().find("fixed") == std::string::npos && c.Said("Your vehicle is gone"), "races: and if the car is not there any more, it says it");
+
+    // Two that are one inside of the other when it ends would jump if they were solid at once.
+    c.Event("scarlett-races:end", mp::Writer().Array(0).Take());
+    c.Step(20);
+    const bool waits = joined().find("hits") == std::string::npos;
+    other[0] = 30;
+    c.Step(20);
+    said = joined();
+    Check(waits && said.find("3 hits 9") != std::string::npos && said.find("9 hits 3") != std::string::npos, "races: at the end they are solid again, when they are apart: " + said);
+
+    track();
+    grid(true);
+    joined();
+    c.Step(900);
+    Check(joined().find("free 3") != std::string::npos, "races: without the word of the server, nobody is left without being able to drive");
+    Check(stop() && joined().find("3 hits 9") != std::string::npos, "races: when it stops, nothing is left as a ghost");
+
+    Check(start("Config.phone = false Config.ghosts = 2"), "races: ghosts for two seconds");
+    track();
+    grid(false);
+    said = joined();
+    Check(said.find("looks") == std::string::npos && said.find("held 3") != std::string::npos && said.find("3 through 9") != std::string::npos, "races: a track from before, each one from where they are: " + said);
+    tell("go");
+    const bool first = passes();
+    c.Step(120);
+    joined();
+    Check(first && !passes(), "races: and then they hit each other");
+    Check(stop() && start("Config.phone = false Config.ghosts = false"), "races: without ghosts");
+    track();
+    grid(true);
+    tell("go");
+    Check(!passes(), "races: nobody is one");
+    stop();
+    Check(std::none_of(c.link.log.begin(), c.link.log.end(), [](const std::string& l) { return l[0] == '2'; }), "races: no errors");
+}
+
+/// What the owner puts on the map, as a player sees it: the circles, the hands down in a safe zone, and where the event is.
+static void Zones() {
+    wchar_t base[MAX_PATH]{}, bazaar[MAX_PATH]{};
+    if (!GetEnvironmentVariableW(L"SCARLETT_BASE", base, MAX_PATH) || !GetEnvironmentVariableW(L"SCARLETT_BAZAAR", bazaar, MAX_PATH)) { std::printf("--   zones: ScarlettServer is not beside this repository, not checked\n"); return; }
+    const std::string lib = FileText((std::wstring(base) + L"\\scarlett\\lib.lua").c_str()), shared = FileText((std::wstring(base) + L"\\scarlett\\zones_client.lua").c_str());
+    const auto of = [&](const wchar_t* id, const wchar_t* file) { return FileText((std::wstring(bazaar) + L"\\" + id + L"\\" + file).c_str()); };
+    Client c(L"zones");
+    c.Join();
+    std::vector<std::string> did;
+    int disabled = 0;
+    int64_t last = 0;
+    c.link.play = [&](const std::string& n, const Cells&, uint64_t* ret) {
+        ret[0] = 0;
+        if (n == "BlipAddForRadius" || n == "BlipAddForCoords") { ret[0] = uint64_t(50 + ++last); did.push_back(n.find("Radius") != std::string::npos ? "circle" : "mark"); }
+        else if (n == "RemoveBlip") did.push_back("removed");
+        else if (n == "DisableControlAction") ++disabled;
+        return true;
+    };
+    const auto joined = [&] { std::string all; for (const std::string& d : did) all += d + " "; did.clear(); return all; };
+    const auto run = [&](const std::string& id, const std::vector<std::string>& code) {
+        const size_t before = c.sent.size();
+        c.Start(id, c.offer.Resource(id, code));
+        return c.Until([&] { return c.sent.size() > before && c.Reported(id) >= 0; }) && c.Reported(id) == 0;
+    };
+    const auto zone = [](const char* label) { return mp::Writer().Array(1).Array(1).Map(6).Text("label").Text(label).Text("colour").Int(2).Text("x").Int(10).Text("y").Int(20).Text("z").Int(3).Text("reach").Int(50).Take(); };
+
+    Check(run("scarlett-safezones", {lib, of(L"scarlett-safezones", L"config.lua"), shared, of(L"scarlett-safezones", L"client.lua")}) && c.Sent(MessageKind::ClientEvent, "scarlett-safezones:here") && c.Sent(MessageKind::ClientEvent, "scarlett-safezones:zones:safezone:here"),
+          "zones: the safe ones start, and ask where they are");
+    c.Event("scarlett-safezones:zones:safezone", zone("Safe zone: port"));
+    c.Step(2);
+    std::string said = joined();
+    Check(said == "circle mark " && std::any_of(c.link.markNames.begin(), c.link.markNames.end(), [](const auto& m) { return m.second == "Safe zone: port"; }), "zones: a circle, and its name in the middle: " + said);
+    c.Step(30);
+    const int before = disabled;
+    c.Event("scarlett-safezones:inside", mp::Writer().Array(1).Bool(true).Take());
+    c.Step(40);
+    const int inside = disabled;
+    c.Event("scarlett-safezones:inside", mp::Writer().Array(1).Bool(false).Take());
+    c.Step(5);
+    const int after = disabled;
+    c.Step(40);
+    Check(before == 0 && inside > 50 && disabled == after, "zones: the hands are down only inside: " + std::to_string(inside));
+    c.Event("scarlett-safezones:zones:safezone", mp::Writer().Array(1).Array(0).Take());
+    c.Step(2);
+    Check(joined() == "removed removed ", "zones: without any, the map is clean");
+
+    Check(run("scarlett-territories", {lib, of(L"scarlett-territories", L"config.lua"), shared, of(L"scarlett-territories", L"client.lua")}), "zones: the territories start");
+    c.Event("scarlett-territories:zones:territory", zone("port: nobody's"));
+    c.Event("scarlett-territories:progress", mp::Writer().Array(2).Number(0.5).Text("Tide").Take());
+    c.Event("scarlett-territories:progress", mp::Writer().Array(1).Nil().Take());
+    c.Step(3);
+    Check(joined() == "circle mark ", "zones: and are on the map");
+
+    Check(run("scarlett-events", {lib, of(L"scarlett-events", L"config.lua"), of(L"scarlett-events", L"client.lua")}), "zones: the events start");
+    c.Event("scarlett-events:mark", mp::Writer().Array(1).Map(5).Text("label").Text("Meeting: port").Text("x").Int(10).Text("y").Int(20).Text("z").Int(3).Text("reach").Int(40).Take());
+    c.Step(2);
+    const std::string there = joined();
+    c.Event("scarlett-events:mark", mp::Writer().Array(1).Nil().Take());
+    c.Step(2);
+    Check(there == "circle mark " && joined() == "removed removed ", "zones: where the event is, and nothing when it ends");
+    for (const char* r : {"scarlett-events", "scarlett-territories", "scarlett-safezones"}) c.Stop(r);
+    c.Until([&] { return !c.world.IsRunning("scarlett-events") && !c.world.IsRunning("scarlett-territories") && !c.world.IsRunning("scarlett-safezones"); });
+    Check(joined() == "removed removed " && std::none_of(c.link.log.begin(), c.link.log.end(), [](const std::string& l) { return l[0] == '2'; }), "zones: when they stop, the map is as it was, and no errors");
+}
+
 /// The icons of the resources in the phone of the game.
 static void GamePhone() {
     Client c(L"gamephone");
@@ -2276,7 +2446,7 @@ static void Lab() {
     wchar_t folder[MAX_PATH]{};
     if (!GetEnvironmentVariableW(L"SCARLETT_BAZAAR", folder, MAX_PATH)) { std::printf("--   lab: ScarlettServer is not beside this repository, not checked\n"); return; }
     std::vector<std::string> code;
-    for (const wchar_t* n : {L"config.lua", L"tests.lua", L"texts.lua", L"phone.lua", L"client.lua"}) code.push_back(FileText(std::wstring(folder) + L"\\scarlett-lab\\" + n));
+    for (const wchar_t* n : {L"config.lua", L"tests.lua", L"texts.lua", L"functions.lua", L"phone.lua", L"functions_client.lua", L"client.lua"}) code.push_back(FileText(std::wstring(folder) + L"\\scarlett-lab\\" + n));
 
     constexpr uint64_t kPhone = 0x27FF07A669B198F4ull;
     Client c(L"lab");
@@ -2413,6 +2583,75 @@ static void Lab() {
     c.Stop("one");
     Check(c.Until([&] { return !c.world.IsRunning("one"); }) && c.link.screen.empty(), "screen: it goes with its resource");
     Check(std::none_of(c.link.log.begin(), c.link.log.end(), [](const std::string& l) { return l[0] == '2'; }), "lab: no errors");
+}
+
+/// Each function that the Lab shows, called in this engine as in front of a player: no errors, and it is really called.
+static void LabFunctions() {
+    wchar_t folder[MAX_PATH]{};
+    if (!GetEnvironmentVariableW(L"SCARLETT_BAZAAR", folder, MAX_PATH)) { std::printf("--   lab: ScarlettServer is not beside this repository, not checked\n"); return; }
+    std::vector<std::string> code;
+    for (const wchar_t* n : {L"config.lua", L"tests.lua", L"texts.lua", L"functions.lua", L"phone.lua"}) code.push_back(FileText(std::wstring(folder) + L"\\scarlett-lab\\" + n));
+    // What is called of each look is written down before the code of the Lab takes the functions.
+    code.push_back(R"(
+        local called = {}
+        for _, look in ipairs(AllLooks) do
+            if look.side == 'client' then
+                for _, name in ipairs(look.functions) do
+                    local real = _G[name]
+                    if real then _G[name] = function(...) called[name] = true return real(...) end end
+                end
+            end
+        end
+        RegisterNetEvent('check:looks', function() for _, look in ipairs(AllLooks) do if look.side == 'client' then TriggerServerEvent('check:look', look.id) end end end)
+        RegisterNetEvent('check:missing', function(id)
+            local missing = {}
+            for _, name in ipairs(LookOf[id].functions) do if not called[name] then missing[#missing + 1] = name end end
+            called = {}
+            TriggerServerEvent('check:missing', table.concat(missing, ' '))
+        end)
+    )");
+    for (const wchar_t* n : {L"functions_client.lua", L"client.lua"}) code.push_back(FileText(std::wstring(folder) + L"\\scarlett-lab\\" + n));
+
+    Client c(L"lab functions");
+    int32_t loads = 0;
+    c.link.play = [&](const std::string& n, const Cells&, uint64_t* ret) {
+        ret[0] = 0;
+        if (n == "DoesEntityExist" || n == "IsModelInCdimage" || n == "HasModelLoaded" || n == "HasAnimDictLoaded" || n == "DoesBlipExist" || n == "DoesCamExist") ret[0] = 1;
+        else if (n == "CreateCamWithParams" || n == "AddBlipForCoord" || n == "AddBlipForEntity" || n == "AddBlipForRadius") ret[0] = uint64_t(++loads);
+        else if (n == "World3dToScreen2d" || n == "GetScreenCoordFromWorldCoord" || n == "GetGroundZFor_3dCoord") ret[0] = 1;
+        return true;
+    };
+    c.Join();
+    c.link.language = "es";
+    c.Start("scarlett-lab", c.offer.Resource("scarlett-lab", code));
+    Check(c.Until([&] { return c.Reported("scarlett-lab") >= 0; }) && c.Reported("scarlett-lab") == 0, "lab functions: it starts " + c.Why("scarlett-lab"));
+    c.sent.clear();
+    c.Event("check:looks", mp::Writer().Array(0).Take());
+    c.Step(3);
+    std::vector<std::string> looks;
+    for (const Message& m : c.sent) if (m.kind == MessageKind::ClientEvent && m.name == "check:look") { mp::Reader a(m.data); a.Array(); looks.push_back(a.Text()); }
+    Check(looks.size() > 55, "lab functions: " + std::to_string(looks.size()) + " looks");
+    const auto wrong = [&] { return std::count_if(c.link.log.begin(), c.link.log.end(), [](const std::string& l) { return l[0] == '2'; }); };
+    std::string bad;
+    for (const std::string& id : looks) {
+        c.sent.clear();
+        c.link.log.clear();
+        mp::Writer w;
+        w.Array(3).Int(1).Int(int64_t(looks.size())).Text(id);
+        c.Event("scarlett-lab:show", w.Take());
+        c.Step(850);  // more than thirteen seconds of the game: the longest one changes every ten
+        c.Event("scarlett-lab:show", mp::Writer().Array(0).Take());
+        c.Step(8);
+        c.Event("check:missing", mp::Writer().Array(1).Text(id).Take());
+        c.Step(2);
+        const Message* note = c.Sent(MessageKind::ClientEvent, "scarlett-lab:note");
+        const Message* missing = c.Sent(MessageKind::ClientEvent, "check:missing");
+        if (note || wrong() != 0 || c.Said("could not be tidied")) { bad += id + " (failed) "; for (const std::string& l : c.link.log) std::printf("     %s\n", l.c_str()); }
+        std::string names = "nothing came back";
+        if (missing) { mp::Reader a(missing->data); a.Array(); names = a.Text(); }
+        if (!names.empty()) bad += id + " (not called: " + names + ") ";
+    }
+    Check(bad.empty(), "lab functions: each one is called, without errors, and taken away. " + bad);
 }
 
 /// The client side of scarlett-demo, which lives in ScarlettServer. Without that repository there is nothing to check.
@@ -4400,6 +4639,35 @@ static void FiveM() {
 
 /// tools/compat of ScarlettServer crosses this list with what the resources of others call. After adding a function run selfcheck.ps1
 /// with SCARLETT_WRITE_LISTS=1.
+/// How a script of FiveM calls a function of the game, and what it gets: what docs/compat/REFERENCE-CLIENT.md says. The letters are in ScriptNatives.h.
+static std::string Called(const Native& n) {
+    const auto word = [](char letter, bool given) -> const char* {
+        switch (letter) {
+            case 'e': case 'E': case 'O': return "entity";
+            case 'v': case 'V': return given ? "x, y, z" : "vector3";
+            case 'r': return given ? "x, y, z in degrees" : "vector3 in degrees";
+            case 'd': return "heading";
+            case 'g': return "degrees";
+            case 'i': case 'I': case 'J': case 'n': return "whole";
+            case 'b': return "yes/no";
+            case 'h': case 'H': return "hash";
+            case 'w': return "whole or name";
+            case 'm': return "model";
+            case 'p': case 'q': return "player";
+            case '_': case 'z': return "anything";
+            default: return "number";
+        }
+    };
+    std::string in, out = n.result == '0' ? "" : word(n.result, false);
+    std::istringstream all(n.args);
+    for (std::string one; all >> one;) {
+        if (one[0] == 'x' || one.find('#') != std::string::npos) continue;  // the script does not see it
+        if (std::string_view("FVOHI").find(one[0]) != std::string_view::npos) { out += (out.empty() ? "" : ", ") + std::string(word(one[0], false)); continue; }
+        in += (in.empty() ? "" : ", ") + std::string(word(one[0], true)) + (one.size() > 1 && one[1] == '=' ? " = " + one.substr(2) : "");
+    }
+    return std::string(n.name) + "(" + in + ")" + (out.empty() ? "" : " -> " + out);
+}
+
 static void Lists() {
     wchar_t folder[MAX_PATH]{};
     if (GetEnvironmentVariableW(L"SCARLETT_LISTS", folder, MAX_PATH) == 0) { std::printf("     the list of functions was not checked: SCARLETT_LISTS says where it is\n"); return; }
@@ -4414,32 +4682,31 @@ static void Lists() {
         std::string word;
         for (const char ch : a.Text()) if (ch == '\n') { names.insert(word); word.clear(); } else word += ch;
     }
-    std::string text;
-    for (const std::string& n : names) if (n.compare(0, 8, "Scarlett") != 0) text += n + "\n";
-    const std::wstring file = std::wstring(folder) + L"\\functions-client.txt";
+    std::string text, own;  // no resource of others calls the ones of our own
+    for (const std::string& n : names) (n.compare(0, 8, "Scarlett") != 0 ? text : own) += n + "\n";
     wchar_t write[4]{};
-    if (GetEnvironmentVariableW(L"SCARLETT_WRITE_LISTS", write, 4) != 0)
-        if (HANDLE f = CreateFileW(file.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, 0, nullptr); f != INVALID_HANDLE_VALUE) { DWORD n = 0; WriteFile(f, text.data(), DWORD(text.size()), &n, nullptr); CloseHandle(f); }
-    std::string had;
-    if (HANDLE f = CreateFileW(file.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr); f != INVALID_HANDLE_VALUE) {
-        char part[8192];
-        for (DWORD n = 0; ReadFile(f, part, sizeof(part), &n, nullptr) && n > 0;) had.append(part, n);
-        CloseHandle(f);
-    }
-    had.erase(std::remove(had.begin(), had.end(), '\r'), had.end());
-    const std::string idle = World::IdleList();
-    const std::wstring second = std::wstring(folder) + L"\\functions-idle-client.txt";
-    if (GetEnvironmentVariableW(L"SCARLETT_WRITE_LISTS", write, 4) != 0)
-        if (HANDLE f = CreateFileW(second.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, 0, nullptr); f != INVALID_HANDLE_VALUE) { DWORD n = 0; WriteFile(f, idle.data(), DWORD(idle.size()), &n, nullptr); CloseHandle(f); }
-    std::string idleHad;
-    if (HANDLE f = CreateFileW(second.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr); f != INVALID_HANDLE_VALUE) {
-        char part[8192];
-        for (DWORD n = 0; ReadFile(f, part, sizeof(part), &n, nullptr) && n > 0;) idleHad.append(part, n);
-        CloseHandle(f);
-    }
-    idleHad.erase(std::remove(idleHad.begin(), idleHad.end(), '\r'), idleHad.end());
-    Check(!idle.empty() && idleHad == idle, "lists: docs/compat/functions-idle-client.txt is what answers and does nothing");
-    Check(names.size() > 2200 && had == text, "lists: docs/compat/functions-client.txt is what this client offers (" + std::to_string(names.size()) + ")");
+    const bool writes = GetEnvironmentVariableW(L"SCARLETT_WRITE_LISTS", write, 4) != 0;
+    const auto same = [&](const wchar_t* name, const std::string& want) {
+        const std::wstring file = std::wstring(folder) + L"\\" + name;
+        if (writes)
+            if (HANDLE f = CreateFileW(file.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, 0, nullptr); f != INVALID_HANDLE_VALUE) { DWORD n = 0; WriteFile(f, want.data(), DWORD(want.size()), &n, nullptr); CloseHandle(f); }
+        std::string had;
+        if (HANDLE f = CreateFileW(file.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr); f != INVALID_HANDLE_VALUE) {
+            char part[8192];
+            for (DWORD n = 0; ReadFile(f, part, sizeof(part), &n, nullptr) && n > 0;) had.append(part, n);
+            CloseHandle(f);
+        }
+        had.erase(std::remove(had.begin(), had.end(), '\r'), had.end());
+        return !want.empty() && had == want;
+    };
+    Check(same(L"functions-idle-client.txt", World::IdleList()), "lists: docs/compat/functions-idle-client.txt is what answers and does nothing");
+    Check(same(L"functions-own-client.txt", own), "lists: docs/compat/functions-own-client.txt is what only Scarlett has");
+    std::set<std::string> calls;
+    for (const Native& n : kNatives) calls.insert(Called(n));
+    std::string called;
+    for (const std::string& one : calls) called += one + "\n";
+    Check(same(L"calls-client.txt", called), "lists: docs/compat/calls-client.txt is how the functions of the game are called (" + std::to_string(calls.size()) + ")");
+    Check(names.size() > 2200 && same(L"functions-client.txt", text), "lists: docs/compat/functions-client.txt is what this client offers (" + std::to_string(names.size()) + ")");
 }
 
 /// The same pairs as CompatFunctionsTests.cs of the server.
@@ -5577,7 +5844,7 @@ int main(int count, char** given) {
     const std::set<std::string> only(given + (count > 0 ? 1 : 0), given + count);
     struct Part { const char* name; void (*check)(); bool engine; };
     const Part parts[] = {{"packages", Packages, true}, {"talk", Talk, true}, {"limits", Limits, true}, {"natives", Natives, true}, {"dialects", Dialects, true}, {"hud", Hud, true}, {"base", Base, true}, {"core", Core, true}, {"money", MoneyAndList, true}, {"target", Targets, true}, {"workshop", Workshop, true}, {"places", Places, true}, {"demo", Demo, true},
-        {"bones", Bones, true}, {"bazaar", Bazaar, true}, {"applications", Applications, true}, {"lab", Lab, true}, {"gamephone", GamePhone, true}, {"chatpage", ChatPage, true}, {"chat", ChatOfTheServer, true}, {"pages", Pages, true}, {"keys", Keys, true}, {"javascript", JavaScript, true}, {"templates", Templates, true}, {"compat", Compat, true}, {"fivem", FiveM, true}, {"weather", Weather, true}, {"cars", Cars, true}, {"police", Police, true}, {"shops", Shops, true}, {"doors", Doors, true}, {"population", Populations, true}, {"placed", PlacedThings, true}, {"sight", Sight, true}, {"sky", Sky, true}, {"carried", CarriedBodies, true}, {"map", Map, true}, {"ground", Ground, true}, {"gestures", Gestures, true}, {"lists", Lists, true}, {"city", City, true}, {"sounds", Sounds, true}, {"drawings", Drawings, true}, {"photos", Photos, true}, {"inhand", PhonesInHand, true}, {"boards", Boards, true}, {"builder", Builder, true}, {"things", Things, true},
+        {"bones", Bones, true}, {"bazaar", Bazaar, true}, {"applications", Applications, true}, {"races", Races, true}, {"zones", Zones, true}, {"lab", Lab, true}, {"labfunctions", LabFunctions, true}, {"gamephone", GamePhone, true}, {"chatpage", ChatPage, true}, {"chat", ChatOfTheServer, true}, {"pages", Pages, true}, {"keys", Keys, true}, {"javascript", JavaScript, true}, {"templates", Templates, true}, {"compat", Compat, true}, {"fivem", FiveM, true}, {"weather", Weather, true}, {"cars", Cars, true}, {"police", Police, true}, {"shops", Shops, true}, {"doors", Doors, true}, {"population", Populations, true}, {"placed", PlacedThings, true}, {"sight", Sight, true}, {"sky", Sky, true}, {"carried", CarriedBodies, true}, {"map", Map, true}, {"ground", Ground, true}, {"gestures", Gestures, true}, {"lists", Lists, true}, {"city", City, true}, {"sounds", Sounds, true}, {"drawings", Drawings, true}, {"photos", Photos, true}, {"inhand", PhonesInHand, true}, {"boards", Boards, true}, {"builder", Builder, true}, {"things", Things, true},
         {"models", ModelNames, false}, {"making", Making, false}, {"painting", Painting, false}, {"discord", DiscordCheck, false}};
     for (const std::string& name : only) Check(std::any_of(std::begin(parts), std::end(parts), [&](const Part& p) { return name == p.name; }), "there is a part called " + name);
     wchar_t exe[MAX_PATH]{}, temp[MAX_PATH]{};
