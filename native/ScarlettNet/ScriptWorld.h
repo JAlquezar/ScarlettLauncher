@@ -29,6 +29,7 @@
 #include "ScriptStorage.h"
 
 #include <atomic>
+#include <random>
 #include <set>
 #include <sstream>
 #include <unordered_map>
