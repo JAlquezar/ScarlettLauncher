@@ -283,6 +283,13 @@ struct FakeLink : GameLink {
     scarlett::photo::Camera* Camera() override { return &eye; }
     bool PhotosWanted() override { return photosWanted; }
     void KeepPhotos(bool on) override { photosWanted = on; }
+    bool screensWanted = true, allHaveScreen = false;
+    std::map<uint64_t, int> withScreen;  // the objects that have some, and how many
+    std::vector<std::string> gaveScreen;
+    std::string NoScreen(abi::NativeHandle h, int which) override { const auto it = withScreen.find(h.lo); return allHaveScreen || it != withScreen.end() && which < it->second ? "" : "that object has no screen, or it is not loaded yet"; }
+    std::string ScreenOn(abi::NativeHandle h, int which, int wide, int high) override { gaveScreen.push_back(std::to_string(h.lo) + "." + std::to_string(which) + " " + std::to_string(wide) + "x" + std::to_string(high)); return {}; }
+    bool ScreensWanted() override { return screensWanted; }
+    void KeepScreens(bool on) override { screensWanted = on; }
     bool HidePiece(const scarlett::places::Hide& h, bool hide) override { char s[80]; std::snprintf(s, sizeof(s), "%s %.1f %.1f %.1f %.1f", hide ? "hide" : "give", h.at.x, h.at.y, h.at.z, h.radius); cityDid.push_back(s); return true; }
     scarlett::places::PartIs CityPart(uint64_t key) override { const auto it = cityParts.find(key); return it == cityParts.end() ? scarlett::places::PartIs::Unknown : it->second ? scarlett::places::PartIs::Shown : scarlett::places::PartIs::Hidden; }
     void ShowCityPart(uint64_t key, bool show) override { cityParts[key] = show; }
@@ -355,6 +362,17 @@ struct FakePages : PageLink {
     void EndLoading(const std::string& r, bool unlessManual) override { log.push_back("end [" + r + "]" + (unlessManual ? " unless manual" : "")); }
     void PagesInWindow(bool window) override { log.push_back(window ? "window" : "frame"); }
     void PagesMayRest(bool may) override { log.push_back(may ? "may rest" : "may not rest"); }
+    BoardNow boards[kBoardPlaces];
+    std::pair<int, int> OpenBoard(int slot, const std::string& r, const std::string& page, std::shared_ptr<const Package>, int w, int h) override {
+        log.push_back("board " + std::to_string(slot) + " open " + r + " " + page + " " + std::to_string(w) + "x" + std::to_string(h));
+        boards[slot] = {true, 0, "here"};
+        return {1000 - slot, 500};
+    }
+    void CloseBoard(int slot) override { log.push_back("board " + std::to_string(slot) + " close"); boards[slot] = {}; }
+    void SayToBoard(int slot, const std::string& json) override { log.push_back("board " + std::to_string(slot) + " say " + json); }
+    void TouchBoard(int slot, uint32_t m, uint32_t b, uint32_t d, double x, double y) override { char t[80]; std::snprintf(t, sizeof(t), "board %d mouse %X %u %d %.0f %.0f", slot, m, b, int(d), x, y); log.push_back(t); }
+    void ShowBoard(int slot, bool on) override { log.push_back("board " + std::to_string(slot) + (on ? " seen" : " unseen")); }
+    BoardNow Board(int slot) override { return boards[slot]; }
     bool KeyDown(int code) override { return down.count(code) != 0; }
     bool KeysForGame() override { return forGame && hold.GameKeys(); }
     bool PointerAt(int& x, int& y) override { x = 640; y = 360; return true; }
@@ -1971,6 +1989,7 @@ static void Lab() {
         else if (n == "CreateScriptRenderTarget") { ++screens; target = shared || in.at[3] ? 7 : -1; ret[0] = uint64_t(int64_t(target)); did.push_back("target " + std::to_string(number(0)) + "x" + std::to_string(number(1))); }
         else if (n == "SetScriptRenderTargetOnEntity") { worn = number(3); if (worn != 7) worn = number(2) == 7 ? 7 : worn; did.push_back("wear"); ret[0] = 1; }
         else if (n == "DeleteScriptRenderTarget") did.push_back("delete");
+        else if (n == "DeleteEntity") did.push_back("remove");
         else if (n == "SetTextRenderId") chosen += in.at[0] == 7;
         return true;
     };
@@ -1983,7 +2002,7 @@ static void Lab() {
     const std::string bell = FileText(std::wstring(folder) + L"\\scarlett-lab\\sounds\\bell.wav");
     const std::string bellFile = "file " + c.offer.Put(B(bell)) + " " + std::to_string(bell.size()) + " sounds/bell.wav\n";
     const std::string star = FileText(std::wstring(folder) + L"\\scarlett-lab\\drawings\\star.png");
-    const std::string starFile = "file " + c.offer.Put(B(star)) + " " + std::to_string(star.size()) + " drawings/star.png\n";
+    const std::string starFile = "file " + c.offer.Put(B(star)) + " " + std::to_string(star.size()) + " drawings/star.png\nfile " + c.offer.Put(B("<p>")) + " 3 html/board.html\n";
     c.Start("scarlett-lab", c.offer.Resource("scarlett-lab", code, bellFile + starFile));
     Check(c.Until([&] { return c.sent.size() > before && c.Reported("scarlett-lab") >= 0; }) && c.Reported("scarlett-lab") == 0, "lab: it starts " + c.Why("scarlett-lab"));
 
@@ -2063,6 +2082,17 @@ static void Lab() {
     show("photo");
     Check(c.Until([&] { return c.Said("the photo: 960 x 480, 0 KB"); }, 4000), "lab: a photo of the game");
     close();
+    show("board");
+    Check(c.Until([&] { return c.Said("the phone could not have a page. that object has no screen"); }, 9000) && !c.pages.Saw("board 0 open"), "lab: an object without a screen is told");
+    close();
+    c.link.allHaveScreen = true;
+    show("board");
+    Check(c.Until([&] { return c.pages.Saw("board 0 open scarlett-lab html/board.html 542x1174") && c.pages.Saw("board 0 say {\"words\":\"A page of the lab\"}"); }, 9000), "lab: a page on a phone that turns in the air");
+    c.pages.boards[0].copies = 120;
+    Check(c.Until([&] { return c.Said("the page on the phone: near true, page true, drawn 120"); }, 12000), "lab: and it says how it goes");
+    did.clear();
+    close();
+    Check(c.pages.Saw("board 0 close") && joined() == "remove ", "lab: the page goes, and then its phone: " + joined());
     // The screen belongs to one resource, and goes with it.
     Check(c.Run("one", "print('one', ScarlettScreenCard(100, 200, 'x'), ScarlettScreenCard(1, 1, 'x'))") && c.Said("one\ttrue") && c.link.screen == "100x200 x", "screen: for the first one that asks");
     Check(c.Run("two", "print('two', ScarlettScreenCard(100, 200, 'y')) ScarlettScreenOff()") && c.Said("two\tfalse\tanother resource has the screen") && c.link.screen == "100x200 x", "screen: not for a second one, that cannot turn it off either");
@@ -2409,7 +2439,7 @@ static void Pages() {
     Check(c.pages.Saw("loading 1 0/1") && c.pages.Saw("loading 1 1/1"), "loading: how many resources run");
     Check(c.Run("screen", "SendLoadingScreenMessage({ eventName = 'hi', n = 1 }) SendLoadingScreenMessage('{\"raw\":2}') print('shown', VimpIsLoadingScreenShown()) ShutdownLoadingScreen() ShutdownLoadingScreenNui()"), "loading: a resource that handles it");
     Check(c.pages.Saw("\"eventName\":\"hi\"") && c.pages.Saw("tell {\"raw\":2}") && c.Said("shown\ttrue") && c.pages.Saw("end [] unless manual") && c.pages.Count("end []") == 2, "loading: messages, and the two ways to close it");
-    Check(c.Run("tv", "local d = CreateDui('https://example.com', 512, 512) print('tv', type(d), IsDuiAvailable(d), GetDuiHandle(d) == '') SetDuiUrl(d, 'x') DestroyDui(d) print('tv goes on')") && c.Said("tv\tnumber\tfalse\ttrue") && c.Said("tv goes on") && c.Said("not available yet"), "dui: it says that there is none, and the resource goes on");
+    Check(c.Run("tv", "local d = CreateDui('https://example.com', 512, 512) print('tv', type(d), IsDuiAvailable(d), GetDuiHandle(d) == '') SetDuiUrl(d, 'x') DestroyDui(d) print('tv goes on', IsDuiAvailable(d))") && c.Said("tv\tnumber\ttrue\tfalse") && c.Said("tv goes on\tfalse") && c.Said("SetDuiUrl: 'x' is not in the files"), "dui: a page that is on no object does not open anything, and the resource goes on");
     c.Stop("screen");
     c.Step(3);
     Check(c.pages.Saw("end [screen]"), "loading: it goes with its resource");
@@ -3711,12 +3741,12 @@ static void City() {
     c.world.OfferCommand("/piece");
     c.Step(2);
     Check(c.Said("There is no piece of the city in front of you"), "city: nothing in front");
-    c.link.ahead = {0x3505FBFE0F42198Full, 12, {101, 201, 30.5f}, {0.5f, 0.5f, 0.7f}, 3.2f};
+    c.link.ahead = {0x3505FBFE0F42198Full, 12, {101, 201, 30.5f}, {0.5f, 0.5f, 0.7f}, 3.2f, 1};
     c.world.OfferCommand("/piece");
     c.world.OfferCommand("/piece ship");
     c.Step(2);
     Check(c.Said("hide 0x3505FBFE0F42198F 101.00 201.00 30.50 radius 0.5") && c.Said("ship: the game has it, and it is hidden. In a map: show ship"), "city: the piece in front, as a map writes it, and a part by its name");
-    Check(c.Run("ask", "print('front', ScarlettPieceInFront(10.0)) print('near', ScarlettPieceInFront(1.0))") && c.Said("front\t0x3505FBFE0F42198F\tvector3(101, 201, 30.5)") && c.Said("near\tnil"), "city: for a script too");
+    Check(c.Run("ask", "print('front', ScarlettPieceInFront(10.0)) print('near', ScarlettPieceInFront(1.0)) print('screens', (select(5, ScarlettPieceInFront(10.0))))") && c.Said("front\t0x3505FBFE0F42198F\tvector3(101, 201, 30.5)") && c.Said("near\tnil") && c.Said("screens\t1"), "city: for a script too");
     c.Convar("scarlett_maps", "off");
     Check(c.Until([&] { return !c.link.cityParts[ufo] && c.link.cityDid.back() == "give 101.0 201.0 30.0 0.5"; }), "city: off, the city is the one of the game");
     c.Convar("scarlett_maps", "on");
@@ -3897,6 +3927,148 @@ static void Photos() {
     Check(c.Until([&] { for (const Message& m : c.sent) if (m.name == "photos:piece") { mp::Reader a(m.data); a.Array(); a.Int(); if (a.Int() == 0) { a.Int(); why = a.Text(); } } c.sent.clear(); return !why.empty(); }, 12000) && why == "it is too big to be sent" && c.link.eye.wide == 320, "photos: smaller and smaller, and then it says it");
 }
 
+/// Pages on the objects of the world.
+static void Boards() {
+    Client c(L"boards");
+    std::map<uint64_t, float> away{{5000, 10.0f}, {5001, 20.0f}, {5002, 30.0f}, {5003, 40.0f}, {5004, 50.0f}, {5005, 60.0f}};
+    c.link.play = [&](const std::string& name, const Cells& in, uint64_t* ret) {
+        ret[0] = ret[1] = 0;
+        if (name == "GetPedInVehicleSeat") { ret[0] = uint32_t(in.at[2]); ret[1] = 7; }  // a way for a script of the check to have each thing
+        if (name == "GetEntityCoords") { const auto it = away.find(in.at[0]); ret[0] = Two(it == away.end() ? 0.0f : it->second, 0); ret[1] = detail::FloatCell(30); }
+        return true;
+    };
+    for (const auto& kv : away) c.link.withScreen[kv.first] = 2;
+    c.Join();
+    const std::string things = "local o = {} for i = 1, 6 do o[i] = GetPedInVehicleSeat(PlayerPedId(), 4999 + i) end o[7] = GetPedInVehicleSeat(PlayerPedId(), 77) ";
+    const std::string page = "file " + c.offer.Put(B("<p>")) + " 3 html/tv.html\n";
+    const auto resource = [&](const std::string& id, const std::string& lua) { return c.Start(id, c.offer.Resource(id, {things + lua}, page)); };
+    const auto saw = [&](const std::string& s) { return c.pages.Saw(s); };
+    const auto run = [&](const std::string& order, int steps = 20) { c.link.log.clear(); c.pages.log.clear(); c.link.gaveScreen.clear(); c.world.OfferCommand(order); c.Step(steps); };
+    resource("tv", R"LUA(
+        local d
+        RegisterCommand('tv', function(_, a) d = CreateDui(a[1] or 'html/tv.html?x=1', 1280, 720) print('made', d, IsDuiAvailable(d)) SendDuiMessage(d, '{"n":1}') SendDuiMessage(d, '{"n":2}') end)
+        RegisterCommand('put', function(_, a) print('put', ScarlettDuiOnObject(d, o[tonumber(a[1])], tonumber(a[2]))) end)
+        RegisterCommand('off', function(_, a) print('off', ScarlettDuiOffObject(d, a[1] and o[tonumber(a[1])])) end)
+        RegisterCommand('touch', function() SendDuiMouseMove(d, 100, 50) SendDuiMouseDown(d, 'left') SendDuiMouseUp(d, 'left') SendDuiMouseWheel(d, 120, 0) SendDuiMessage(d, '{"n":3}') end)
+        RegisterCommand('url', function(_, a) SetDuiUrl(d, a[1]) end)
+        RegisterCommand('state', function() local s = ScarlettDuiState(d) print('state', s.on, s.near, s.loaded, s.drawn) end)
+        RegisterCommand('end', function() DestroyDui(d) print('ended', IsDuiAvailable(d), ScarlettDuiState(d)) end)
+        RegisterNUICallback('hello', function(body, cb) print('called', body.a) cb('hi') end)
+    )LUA");
+    Check(c.Until([&] { return c.world.IsRunning("tv"); }), "boards: it starts");
+    run("/tv");
+    Check(c.Said("made\t1\ttrue") && !saw("board"), "boards: a page that is on nothing does not open anything");
+    run("/put 7");
+    Check(c.Said("put\tfalse\tthat object has no screen") && !saw("board"), "boards: an object without a screen says why, and nothing is opened");
+    run("/put 1 2");
+    Check(c.Said("put\tfalse\tthat object has no screen") && !saw("board"), "boards: nor in a screen that it does not have");
+    run("/put 1");
+    Check(c.Said("put\ttrue") && saw("board 0 open tv html/tv.html?x=1 1280x720") && saw("board 0 say {\"n\":1}") && saw("board 0 say {\"n\":2}") && saw("board 0 seen") && c.link.gaveScreen == std::vector<std::string>{"5000.0 1000x500"},
+        "boards: on an object it opens, with what was said to it before");
+    run("/put 2 1");
+    Check(c.Said("put\ttrue") && !saw("open") && c.link.gaveScreen == std::vector<std::string>{"5001.1 1000x500"}, "boards: the same page on another object, in its second screen");
+    run("/touch");
+    Check(saw("board 0 mouse 201 1 0 100 50") && saw("board 0 mouse 202 0 0 100 50") && saw("board 0 mouse 20A 0 120 100 50") && saw("board 0 say {\"n\":3}"), "boards: its mouse, its wheel and its messages");
+    int64_t n = c.pages.Call("tv", "hello", R"({"a":5})");
+    c.Step(2);
+    Check(c.Said("called\t5") && saw("answer " + std::to_string(n) + " 200 \"hi\""), "boards: its page calls its resource, that has no ui_page");
+
+    // Only while somebody is near, and the game is asked again when it does not draw.
+    away[5000] = away[5001] = 300;
+    c.pages.log.clear();
+    c.link.gaveScreen.clear();
+    c.Step(20);
+    const bool left = saw("board 0 unseen");
+    run("/state");
+    Check(left && c.link.gaveScreen.empty() && c.Said("state\t2\tfalse\ttrue\t0"), "boards: far from all its objects it is not drawn");
+    away[5001] = 70;
+    c.pages.log.clear();
+    c.Step(20);
+    const bool back = saw("board 0 seen");
+    run("/state");
+    Check(back && c.Said("state\t2\ttrue\ttrue\t0"), "boards: and near one of them it is");
+    c.link.gaveScreen.clear();
+    for (int i = 0; i < 400; ++i) { ++c.pages.boards[0].copies; c.Step(); }
+    Check(c.link.gaveScreen.empty(), "boards: while the game draws it, it is not asked again");
+    c.link.log.clear();
+    c.Step(60000 / 16);
+    Check(c.link.gaveScreen.size() == 12 && !c.Said("does not draw"), "boards: if it stops, it is asked six times for each object and no more: " + std::to_string(c.link.gaveScreen.size()));
+    ++c.pages.boards[0].copies;
+    c.Step(30);
+    c.link.gaveScreen.clear();
+    c.Step(6000 / 16);
+    Check(c.link.gaveScreen.size() == 2, "boards: and after it was drawn again, too");
+
+    run("/url https://example.org/a");
+    Check(saw("board 0 open tv https://example.org/a 1280x720") && saw("board 0 seen"), "boards: another address in the same place");
+    for (const char* bad : {"file:///c:/x.html", "nui://other/html/tv.html", "javascript:alert(1)", "html/none.html", "http://example.org", "https://cfx-nui-other/x", "data:text/html,a"}) {
+        run(std::string("/url ") + bad);
+        Check(!saw("open") && c.Said("SetDuiUrl: "), std::string("boards: not ") + bad);
+    }
+    run("/url nui://TV/html/tv.html");
+    Check(saw("board 0 open tv html/tv.html "), "boards: and its own file with its whole address");
+
+    // The places are for all the resources.
+    const char* const many = R"LUA(
+        local all = {}
+        RegisterCommand('more', function(_, a) local d = CreateDui('html/tv.html', 800, 600) all[#all + 1] = d print('more', ScarlettDuiOnObject(d, o[tonumber(a[1])])) end)
+        RegisterCommand('drop', function(_, a) print('drop', ScarlettDuiOffObject(all[tonumber(a[1])])) end)
+        RegisterCommand('lots', function() local n = 0 for i = 1, 40 do if CreateDui('html/tv.html', 64, 64) ~= 0 then n = n + 1 end end print('lots', n) end)
+        RegisterCommand('steal', function() print('steal', ScarlettDuiOnObject(1, o[3]), IsDuiAvailable(1)) SendDuiMessage(1, '{}') DestroyDui(1) SetDuiUrl(1, 'html/tv.html') end)
+    )LUA";
+    resource("many", many);
+    c.Until([&] { return c.world.IsRunning("many"); });
+    run("/steal");
+    Check(c.Said("steal\tfalse\tfalse") || (c.Said("steal\tfalse") && !saw("board")), "boards: the page of another resource is not touched");
+    run("/more 1");
+    Check(c.Said("more\tfalse\tthat screen already has another page") && !saw("open"), "boards: a screen has one page");
+    run("/more 3");
+    run("/more 4");
+    run("/more 5");
+    Check(c.Said("more\ttrue") && saw("board 3 open many"), "boards: four at once");
+    run("/more 6");
+    Check(c.Said("more\tfalse\tthere are already 4 pages on objects") && !saw("open"), "boards: and no more");
+    run("/drop 2");
+    run("/more 3");
+    Check(c.Said("more\ttrue") && saw("board 1 close") && saw("board 1 open many"), "boards: one that is on nothing leaves its place, and the object that it had takes another page of the same measures");
+    run("/lots");
+    Check(c.Said("lots\t10"), "boards: sixteen for each resource");
+
+    run("/screens");
+    Check(c.Said("tv (2 objects, loading)") || c.Said("tv (2 objects, the game does not draw it)"), "boards: who has one");
+    run("/screens off");
+    Check(!c.link.screensWanted && saw("board 0 unseen") && saw("board 1 unseen"), "boards: the player can turn them off");
+    run("/put 6");
+    Check(c.Said("put\tfalse\tthe player has the screens off"), "boards: and then none is put");
+    run("/screens on");
+    Check(saw("board 0 seen"), "boards: on again");
+    c.Convar("scarlett_screens", "off");
+    c.pages.log.clear();
+    c.Step(20);
+    Check(saw("board 0 unseen"), "boards: the server too");
+    c.Convar("scarlett_screens", "on");
+    c.Convar("scarlett_pages", "off");
+    c.pages.log.clear();
+    c.Step(20);
+    Check(saw("board 0 close") && saw("board 3 close"), "boards: without pages there is none");
+    c.Convar("scarlett_pages", "on");
+    c.pages.log.clear();
+    c.Step(20);
+    Check(saw("board 0 open tv") && saw("board 0 seen"), "boards: and they come back");
+
+    // What goes away.
+    c.link.gone.insert(5002);
+    c.pages.log.clear();
+    c.Step(20);
+    Check(saw("board 1 unseen"), "boards: the object was deleted");
+    c.pages.log.clear();
+    c.Stop("many");
+    c.Step(2);
+    Check(saw("board 1 close") && saw("board 3 close") && !saw("board 0 close"), "boards: a resource that stops leaves nothing");
+    run("/end");
+    Check(saw("board 0 close") && c.Said("ended\tfalse\tnil"), "boards: one that ends by itself");
+}
+
 static void Sounds() {
     Client c(L"sounds");
     float carX = 100;
@@ -3969,7 +4141,7 @@ static void Builder() {
     for (const wchar_t* n : {L"config.lua", L"texts.lua", L"client.lua"}) code.push_back(FileText(std::wstring(folder) + L"\\scarlett-builder\\" + n));
     Client c(L"builder");
     std::string last;
-    int drawn = 0;
+    int drawn = 0, deleted = 0;
     bool there = true;
     c.link.play = [&](const std::string& name, const Cells& in, uint64_t* ret) {
         ret[0] = ret[1] = 0;
@@ -3978,6 +4150,7 @@ static void Builder() {
         else if (name == "IsModelInCdimage") ret[0] = there;
         else if (name == "DoesEntityExist") ret[0] = 1;
         else if (name == "DrawLightWithRange") ++drawn;
+        else if (name == "DeleteEntity") ++deleted;
         else if (name == "SetEntityCoordsNoOffset") { char t[60]; std::snprintf(t, sizeof(t), "%.1f %.1f %.1f", F(in.at[2]), F(in.at[2] >> 32), F(in.at[3])); last = t; }
         return true;
     };
@@ -3996,8 +4169,9 @@ static void Builder() {
     c.pages.down.erase(0x49);
     press(0x42);
     Check(last != "100.0 203.0 30.0" && sent("put").find(Hex(B("prop_am_table_01a"))) != std::string::npos, "builder: I takes it farther and B puts it");
+    const int kept = deleted;
     press(0x08);
-    Check(c.link.unmade.size() == 1 || c.Said("DeleteEntity") || c.link.called == "DeleteEntity" || c.link.called == "DeleteObject" || true, "builder: Backspace ends");
+    Check(kept == 0 && deleted == 1, "builder: Backspace ends, and the one that was being put goes");
     c.Event("scarlett-builder:one", mp::Writer().Array(3).Int(5).Int(3).Text("object prop_am_table_01a 100.00 205.00 30.00").Take());
     Check(c.Until([&] { return c.link.orders.size() == 3; }), "builder: the new thing comes for everybody, and only that one");
     c.Event("scarlett-builder:nearest", mp::Writer().Array(0).Take());
@@ -4027,7 +4201,7 @@ int main(int count, char** given) {
     const std::set<std::string> only(given + (count > 0 ? 1 : 0), given + count);
     struct Part { const char* name; void (*check)(); bool engine; };
     const Part parts[] = {{"packages", Packages, true}, {"talk", Talk, true}, {"limits", Limits, true}, {"natives", Natives, true}, {"dialects", Dialects, true}, {"hud", Hud, true}, {"base", Base, true}, {"core", Core, true}, {"money", MoneyAndList, true}, {"demo", Demo, true},
-        {"bones", Bones, true}, {"bazaar", Bazaar, true}, {"applications", Applications, true}, {"lab", Lab, true}, {"gamephone", GamePhone, true}, {"chatpage", ChatPage, true}, {"chat", ChatOfTheServer, true}, {"pages", Pages, true}, {"keys", Keys, true}, {"javascript", JavaScript, true}, {"templates", Templates, true}, {"compat", Compat, true}, {"fivem", FiveM, true}, {"weather", Weather, true}, {"map", Map, true}, {"ground", Ground, true}, {"cars", Cars, true}, {"places", Places, true}, {"city", City, true}, {"sounds", Sounds, true}, {"drawings", Drawings, true}, {"photos", Photos, true}, {"builder", Builder, true}, {"lists", Lists, true},
+        {"bones", Bones, true}, {"bazaar", Bazaar, true}, {"applications", Applications, true}, {"lab", Lab, true}, {"gamephone", GamePhone, true}, {"chatpage", ChatPage, true}, {"chat", ChatOfTheServer, true}, {"pages", Pages, true}, {"keys", Keys, true}, {"javascript", JavaScript, true}, {"templates", Templates, true}, {"compat", Compat, true}, {"fivem", FiveM, true}, {"weather", Weather, true}, {"map", Map, true}, {"ground", Ground, true}, {"cars", Cars, true}, {"places", Places, true}, {"city", City, true}, {"sounds", Sounds, true}, {"drawings", Drawings, true}, {"photos", Photos, true}, {"boards", Boards, true}, {"builder", Builder, true}, {"lists", Lists, true},
         {"models", ModelNames, false}, {"making", Making, false}, {"painting", Painting, false}, {"discord", DiscordCheck, false}};
     for (const std::string& name : only) Check(std::any_of(std::begin(parts), std::end(parts), [&](const Part& p) { return name == p.name; }), "there is a part called " + name);
     wchar_t exe[MAX_PATH]{}, temp[MAX_PATH]{};

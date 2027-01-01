@@ -135,6 +135,11 @@ struct GameLink {
     virtual photo::Camera* Camera() { return nullptr; }
     virtual bool PhotosWanted() { return true; }
     virtual void KeepPhotos(bool) {}
+    /// ScriptWorldBoards.h: the screens of the objects. Why an object does not have one, and why it cannot be given one with those measures.
+    virtual std::string NoScreen(abi::NativeHandle, int /*which*/) { return "this game cannot do it"; }
+    virtual std::string ScreenOn(abi::NativeHandle, int /*which*/, int /*wide*/, int /*high*/) { return "this game cannot do it"; }
+    virtual bool ScreensWanted() { return true; }
+    virtual void KeepScreens(bool) {}
     virtual void KeepSounds(int /*percent*/) {}
     /// The name of a mark of the map, already as the game takes it.
     virtual void NameMark(int64_t, const std::string&) {}
@@ -280,6 +285,7 @@ public:
         StepLanding();
         StepSounds();
         StepPhotos();
+        StepBoards();
         ApplyFocus();
         CheckCuts();
         ApplyVoice();
@@ -316,6 +322,8 @@ public:
         stood_ = {};
         ClearSounds();
         photosBy_.clear();
+        duis_.clear();
+        screens_.clear();
         holder_ = filming_ = -1;
         toldBack_.clear();
         fivem_.clear();
@@ -625,6 +633,7 @@ private:
         ForgetSounds(instance);
         ForgetPictures(instance);
         photos_.Forget(instance);
+        ForgetBoards(instance);
         const auto it = std::find_if(resources_.begin(), resources_.end(), [&](const auto& x) { return x.get() == &r; });
         const std::unique_ptr<Resource> gone = std::move(*it);
         resources_.erase(it);
@@ -1003,7 +1012,7 @@ private:
     }
     /// From the chat, or from ExecuteCommand: what is not from here is from the server.
     void Typed(const std::string& line) {
-        if (!open_ || RunCommand(line) || KeyOrders(line) || PlaceOrders(line) || SoundOrders(line) || PhotoOrders(line)) return;
+        if (!open_ || RunCommand(line) || KeyOrders(line) || PlaceOrders(line) || SoundOrders(line) || PhotoOrders(line) || BoardOrders(line)) return;
         if (Lower(line) == "disconnect") { game_.Leave(); return; }
         Message m;
         m.kind = MessageKind::ClientCommand;
@@ -1182,6 +1191,37 @@ private:
     std::string PhotosOff();
     void StepPhotos();
     bool PhotoOrders(const std::string& line);
+
+    /// ScriptWorldBoards.h. A page for the objects: it has a place, and is open, from the first object on which it is put.
+    struct Dui {
+        struct On { int64_t object = 0; int which = 0; };
+        uint32_t instance = 0, buttons = 0, copies = 0;
+        std::string address;
+        int wide = 0, high = 0, slot = -1, textureWide = 0, textureHigh = 0, asks = 0;
+        double x = 0, y = 0;
+        bool open = false, shown = false, drawn = false, told = false;
+        uint64_t askAt = 0;
+        std::vector<On> on;
+        std::vector<std::string> early;  // what was said to it before it was open
+    };
+    struct ScreenOf { int slot = 0, wide = 0, high = 0; };
+    static constexpr int kBoards = kBoardPlaces, kBoardsOfOne = 4, kMostAsks = 6;
+    static constexpr size_t kMostDuis = 16, kMostScreens = 16, kMostEarly = 200;
+    static constexpr uint64_t kAskAgainMs = 5000;
+    static constexpr double kBoardFar = 80;  // metres from which a page on an object is not drawn
+    void DefineBoards();
+    std::string BoardsOff();
+    std::string BoardPage(Resource& r, std::string page, std::string& why);
+    Dui* DuiOf(Resource& r, int64_t number);
+    void OpenDui(Resource& r, Dui& d);
+    void CloseDui(Dui& d);
+    bool SeatDui(Dui& d, int wanted);
+    std::string PutDui(Resource& r, Dui& d, int64_t object, int which);
+    double NearestOf(Dui& d, const mp::Vec& me);
+    void StepBoards();
+    void ForgetBoards(uint32_t instance);
+    bool HasBoard(uint32_t instance) const;
+    bool BoardOrders(const std::string& line);
     void DefineLanding();
     void StepLanding();
     void EndLanding();
@@ -1329,6 +1369,9 @@ private:
     bool pagesWere_ = true, pagesWindow_ = false, pagesRest_ = true;
     std::tuple<bool, int, int> loadingTold_{};
     int64_t lastDui_ = 0;
+    std::map<int64_t, Dui> duis_;  // ScriptWorldBoards.h
+    std::map<std::pair<int64_t, int>, ScreenOf> screens_;  // the objects that were given one. They keep it, with its measures, until they are deleted
+    uint64_t boardsAt_ = 0;
     std::map<int64_t, uint32_t> pageCalls_;
     KeyChoices choices_;
     std::map<std::string, Mapping> mappings_;
@@ -1369,3 +1412,4 @@ private:
 #include "ScriptWorldSound.h"
 #include "ScriptWorldPictures.h"
 #include "ScriptWorldPhoto.h"
+#include "ScriptWorldBoards.h"

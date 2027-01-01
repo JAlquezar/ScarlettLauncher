@@ -84,7 +84,7 @@ inline void World::ApplyFocus() {
 
 inline void World::OnPageCall(const nui::PageCall& c) {
     Resource* r = Find(c.resource);
-    if (!r || !r->page) { pages_->AnswerPage(c.number, 404, "", ""); return; }
+    if (!r || (!r->page && !HasBoard(r->instance))) { pages_->AnswerPage(c.number, 404, "", ""); return; }
     const std::string path = c.name.substr(0, c.name.find('?')), first = path.substr(0, path.find('/'));
     mp::Writer w;
     w.Array(6).Text(first).Text(path).Text(c.method).Map(c.headers.size());
@@ -260,16 +260,7 @@ inline void World::DefinePages() {
     Define("ShutdownLoadingScreen", [this](Resource&, mp::Reader&, mp::Writer& out) { if (pages_) pages_->EndLoading("", true); out.Array(0); });
     Define("VimpIsLoadingScreenShown", [this](Resource&, mp::Reader&, mp::Writer& out) { out.Array(1).Bool(pages_ && pages_->LoadingShown()); });
 
-    // Pages painted on the objects of the world. Which texture of the game is each screen is not known in this version of it, so nothing
-    // is painted; a resource that asks first (IsDuiAvailable) knows it, and the others go on without their screen.
-    Define("CreateDui", [this](Resource& r, mp::Reader&, mp::Writer& out) {
-        if (!r.warnedDui) { r.warnedDui = true; Say(r, 1, "CreateDui: pages on the objects of the world are not available yet; the resource goes on without them"); }
-        out.Array(1).Int(++lastDui_);
-    });
-    Define("IsDuiAvailable", [](Resource&, mp::Reader&, mp::Writer& out) { out.Array(1).Bool(false); });
-    Define("GetDuiHandle", [](Resource&, mp::Reader&, mp::Writer& out) { out.Array(1).Text(""); });
-    for (const char* name : {"DestroyDui", "SetDuiUrl", "SendDuiMessage", "SendDuiMouseMove", "SendDuiMouseDown", "SendDuiMouseUp", "SendDuiMouseWheel"})
-        Define(name, [](Resource&, mp::Reader&, mp::Writer& out) { out.Array(0); });
+    DefineBoards();
 
     Define("RegisterKeyMapping", [this](Resource& r, mp::Reader& a, mp::Writer& out) {
         std::string command = a.Text();

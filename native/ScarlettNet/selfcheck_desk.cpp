@@ -364,6 +364,19 @@ int main() {
         Sleep(200);
         Check(!desk.Any() && !Said("key Escape"), "emergency: nothing takes it back by itself, and the page never saw the key");
 
+        // The same page on an object: another process, and its calls do not get mixed with the ones of the screen.
+        calls.clear();
+        desk.TakeCalls();
+        const auto measures = desk.OpenBoard(0, "menu", "index.html", package, 1280, 720);
+        desk.ShowBoard(0, true);
+        Check(measures == std::pair<int, int>{1022, 574} && Until([&] { return desk.Board(0).loaded && screen::GameScreen::Board(0).On(); }, 40000), "objects: a page on an object, and its texture is looked for");
+        Check(Until([&] { for (auto& c : desk.TakeCalls()) calls.push_back(c); return !calls.empty(); }) && calls[0].name == "hello" && calls[0].resource == "menu" && calls[0].number >= nui::Boards::kFirstCall, "objects: it calls its resource");
+        desk.AnswerPage(calls[0].number, 200, "Content-Type: text/plain\r\n", "welcome");
+        desk.SayToBoard(0, R"({"colour":"#00ff00"})");
+        Check(Until([&] { return Said("[menu] on an object: answer welcome") && Said("on an object: message #00ff00"); }) && game.pixel == 0x0000FF, "objects: the answer and the messages are for it, and the page of the screen stays as it was");
+        desk.CloseBoard(0);
+        Check(Until([&] { return !desk.Board(0).loaded && !screen::GameScreen::Board(0).On(); }) && desk.PagesDrawn(), "objects: it is closed, and the other goes on");
+
         // The process of the pages dies with the control in its hands.
         desk.HoldInput(Hold{"menu", true, true, false});
         const bool held = desk.Any();

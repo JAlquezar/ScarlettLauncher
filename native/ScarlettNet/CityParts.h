@@ -161,6 +161,7 @@ inline bool InFront(uintptr_t base, const abi::NativeHandle& me, float metres, p
     out.kind = p->kind;
     out.middle = {(p->low[0] + p->high[0]) / 2, (p->low[1] + p->high[1]) / 2, (p->low[2] + p->high[2]) / 2};
     out.size = {p->high[0] - p->low[0], p->high[1] - p->low[1], p->high[2] - p->low[2]};
+    for (out.screens = 0; out.screens < 4 && game::RenderTargetHashOfModel(base, out.model, out.screens) != 0;) ++out.screens;
     out.metres = std::sqrt((at.x - from.x) * (at.x - from.x) + (at.y - from.y) * (at.y - from.y) + (at.z - from.z) * (at.z - from.z));
     return true;
 }

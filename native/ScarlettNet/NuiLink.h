@@ -142,7 +142,7 @@ private:
 };
 
 /// One page: its name (the resource, or its loading screen), where it begins and the files that it may read.
-struct PageFiles { std::string resource, page; int layer = 0; std::shared_ptr<const script::Package> package; std::string data; std::vector<std::string> early = {}; };
+struct PageFiles { std::string resource, page; int layer = 0; std::shared_ptr<const script::Package> package; std::string data; std::vector<std::string> early = {}; Cut place = {}; int wide = 0, high = 0; };
 
 /// The pages as the game sees them. It remembers what is open, to open it again in another process.
 /// One thread calls Step and Resize and does the slow work. The rest may be called from anywhere: they only leave messages.
@@ -194,7 +194,7 @@ public:
         open_.erase(std::remove_if(open_.begin(), open_.end(), [&](const PageFiles& p) { return p.resource == page.resource; }), open_.end());
         open_.push_back(std::move(page));
         count_ = open_.size();
-        if (process_ && !drop_) SendOpen(open_.back());
+        if (process_ && !drop_) { SendOpen(open_.back()); SendPlace(open_.back()); }
     }
     void Close(const std::string& resource) {
         std::lock_guard<std::mutex> lock(mu_);
@@ -210,6 +210,12 @@ public:
     void CloseAll() { std::lock_guard<std::mutex> lock(mu_); open_.clear(); count_ = 0; focus_ = {}; drop_ = true; }
     size_t Count() const { std::lock_guard<std::mutex> lock(mu_); return open_.size(); }
     bool Has(const std::string& name) const { std::lock_guard<std::mutex> lock(mu_); return std::any_of(open_.begin(), open_.end(), [&](const PageFiles& p) { return p.resource == name; }); }
+
+    /// Where the picture has a page, for the ones of the objects: the rest have all of it. The page is made smaller if it does not fit.
+    void PlaceAt(const std::string& name, const Cut& place, int wide, int high) {
+        std::lock_guard<std::mutex> lock(mu_);
+        for (PageFiles& p : open_) if (p.resource == name) { p.place = place; p.wide = wide; p.high = high; if (process_ && !drop_) SendPlace(p); }
+    }
 
     /// Before the page is ready its messages wait: they arrive in order and none is lost.
     void Say(const std::string& resource, const std::string& json) {
@@ -345,6 +351,7 @@ private:
         if (!rest_) SendRest();
         for (PageFiles& page : open_) {
             SendOpen(page);
+            SendPlace(page);
             for (const std::string& json : std::exchange(page.early, {})) SendSay(page.resource, json);
         }
         SendFocus();
@@ -388,6 +395,12 @@ private:
         w.Array(hosts);
         for (size_t i = 0; i < hosts; ++i) w.Text(*p.package->Meta("page_host", int64_t(i)));
         Send(ToPages::Open, w);
+    }
+    void SendPlace(const PageFiles& p) {
+        if (!p.place.Any()) return;
+        mp::Writer w;
+        w.Array(7).Text(p.resource).Int(p.place.left).Int(p.place.top).Int(p.place.Width()).Int(p.place.Height()).Int(p.wide).Int(p.high);
+        Send(ToPages::Place, w);
     }
     void SendSay(const std::string& resource, const std::string& json) { mp::Writer w; w.Array(2).Text(resource).Text(json); Send(ToPages::Say, w); }
     void SendShown() { mp::Writer w; w.Array(1).Bool(shown_); Send(ToPages::Shown, w); }

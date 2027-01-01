@@ -14,6 +14,7 @@
 #include "NativeInvoker.h"
 #include "PhoneApps.h"
 #include "PhoneGlass.h"
+#include "ObjectScreen.h"
 #include "PictureStore.h"
 #include "RemotePeers.h"
 #include "ScreenCard.h"
@@ -152,6 +153,13 @@ public:
     photo::Camera* Camera() override { return camera_; }
     bool PhotosWanted() override { return photosWanted_; }
     void KeepPhotos(bool on) override { photosWanted_ = on; if (keepPhotos_) keepPhotos_(on); }
+    std::string NoScreen(abi::NativeHandle h, int which) override {
+        if (!hooks_.framed || !hooks_.framed()) return "the plugin is not inside of the frames of the game";
+        return game::ObjectScreens::The().No(base_, h, which);
+    }
+    std::string ScreenOn(abi::NativeHandle h, int which, int wide, int high) override { return game::ObjectScreens::The().Give(base_, h, which, wide, high, GetTickCount64()); }
+    bool ScreensWanted() override { return screensWanted_; }
+    void KeepScreens(bool on) override { screensWanted_ = on; if (keepScreens_) keepScreens_(on); }
     void KeepSounds(int percent) override { if (sound_.keep) sound_.keep(percent); }
     bool PieceInFront(double metres, places::Ahead& out) override { return base_ != 0 && city::InFront(base_, ped_, float(metres), out); }
     bool HidePiece(const places::Hide& h, bool hide) override { return base_ != 0 && city::HidePiece(base_, h, hide); }
@@ -322,6 +330,8 @@ public:
     void SetVoice(Sound sound) { sound_ = std::move(sound); }
     /// Who takes the photos, whether the player lets it, and how that is kept for the next day.
     void SetPhotos(photo::Camera* camera, bool wanted, std::function<void(bool)> keep) { camera_ = camera; photosWanted_ = wanted; keepPhotos_ = std::move(keep); }
+    /// Whether the player lets the objects have pages, and how that is kept.
+    void SetScreens(bool wanted, std::function<void(bool)> keep) { screensWanted_ = wanted; keepScreens_ = std::move(keep); }
     /// From the network thread, which is the one that leaves.
     bool TakeLeave() { return leave_.exchange(false, std::memory_order_acq_rel); }
     void Log(int level, const std::string& who, const std::string& text) override {
@@ -351,8 +361,8 @@ private:
     Sound sound_;
     picture::Shelf drawings_;
     photo::Camera* camera_ = nullptr;
-    bool photosWanted_ = true;
-    std::function<void(bool)> keepPhotos_;
+    bool photosWanted_ = true, screensWanted_ = true;
+    std::function<void(bool)> keepPhotos_, keepScreens_;
     std::atomic<bool> leave_{false};
     std::atomic<const char*> inside_{nullptr};
     std::atomic<uint64_t> since_{0};

@@ -23,7 +23,7 @@ const orders = {
   open(m) {
     drop(m.id);
     const frame = document.createElement('iframe');
-    const page = { frame, origin: m.origin, waiting: [], ready: false, seen: true };
+    const page = { frame, origin: m.origin, waiting: [], ready: false, seen: true, placed: false };
     frame.name = 'scarlett:' + m.id + (m.data ? '\n' + m.data : '');
     frame.sandbox = 'allow-scripts allow-same-origin allow-forms allow-pointer-lock';
     frame.allow = 'autoplay *; clipboard-write *; fullscreen *; encrypted-media *';
@@ -53,10 +53,18 @@ const orders = {
     typing = m.keyboard ? m.id : '';
     held = m.keyboard || m.pointer ? m.id : '';
     for (const [id, p] of pages) rest(id, p);
-    for (const [id, p] of pages) p.frame.classList.toggle('pointer', m.pointer && id === m.id);
+    for (const [id, p] of pages) p.frame.classList.toggle('pointer', p.placed || (m.pointer && id === m.id));
     const p = pages.get(m.id);
     if (p && (m.keyboard || m.pointer)) p.frame.focus(); else if (document.activeElement) document.activeElement.blur();
     tell('focus', m.id, true);
+  },
+  // A page for an object: it has the measures that its resource asked for, and is made smaller until it fits in its place.
+  place(m) {
+    const p = pages.get(m.id);
+    if (!p) return;
+    Object.assign(p.frame.style, { left: m.x + 'px', top: m.y + 'px', width: m.wide + 'px', height: m.high + 'px', transformOrigin: '0 0', transform: `scale(${m.scale})` });
+    p.placed = true;
+    p.frame.classList.add('pointer');
   },
   rest(m) { mayRest = m.on; for (const [id, p] of pages) rest(id, p); },
 };
@@ -81,7 +89,7 @@ tell('root', '', true);
 inline constexpr const char* kPageScript = R"js((() => {
   'use strict';
   if (window === window.top) return;
-  const prefix = 'cfx-nui-', host = location.hostname, tag = /^scarlett:([^\n#]+)(#loading)?(?:\n([^]+))?$/.exec(window.name || '');
+  const prefix = 'cfx-nui-', host = location.hostname, tag = /^scarlett:([^\n#]+)(#loading|#board\d)?(?:\n([^]+))?$/.exec(window.name || '');
   let id = tag ? tag[1] : '';
   if (host.startsWith(prefix)) { if (id.toLowerCase() !== host.slice(prefix.length)) id = host.slice(prefix.length); }
   else if (!tag || window.parent !== window.top) return;

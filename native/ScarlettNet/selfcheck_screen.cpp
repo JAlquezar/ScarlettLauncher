@@ -215,6 +215,61 @@ static void Phone(Game& game, const std::string& where) {
     Check(game.At(glass) == kGame, where + "phone: it is put away");
 }
 
+/// The screens of the objects: each one has a texture of its own, and the same page can be on two objects.
+static void Boards(Game& game, const std::string& where) {
+    screen::GameScreen &phone = screen::GameScreen::The(), &one = screen::GameScreen::Board(0), &two = screen::GameScreen::Board(1);
+    ID3D12Resource *glass = game.Texture(kWide, kHigh), *first = game.Texture(1022, 574), *again = game.Texture(1022, 574), *second = game.Texture(1018, 574), *none = game.Texture(1014, 574);
+    const auto plain = [](uint32_t c, uint32_t w, uint32_t h) { return std::vector<uint32_t>(size_t(w) * h, c); };
+    Check(phone.Show(kWide, kHigh) && one.Show(1022, 574, true, false, true) && two.Show(1018, 574, true, false, true), where + "boards: two objects and the phone at once");
+    phone.Paint(screen::TestCard(kWide, kHigh, L"1"));
+    one.Paint(plain(0xFF0000FFu, 1022, 574));
+    two.Paint(plain(0xFF00FF00u, 1018, 574));
+    const auto round = [&](bool draws) { for (ID3D12Resource* t : {glass, first, again, second, none}) game.Frame(t, draws); };
+    for (int i = 0; i < 4; ++i) round(true);
+    Check(game.At(first) == "255,0,0 255,0,0" && game.At(again) == "255,0,0 255,0,0" && game.At(second) == "0,255,0 0,255,0", where + "boards: each one has its page, and one page is on two objects: " + game.At(first) + " | " + game.At(again) + " | " + game.At(second));
+    Check(game.At(glass) == kCard && game.At(none) == kGame, where + "boards: the phone has its own, and a fifth texture is left alone");
+    bool steady = true;
+    for (int i = 0; i < 30; ++i) {
+        const uint32_t c = i % 2 != 0 ? 0xFF0000FFu : 0xFFFF0000u;
+        one.Paint(plain(c, 1022, 574));
+        round(true);
+        round(true);
+        steady = steady && game.At(first) == (i % 2 != 0 ? "255,0,0 255,0,0" : "0,0,255 0,0,255") && game.At(second) == "0,255,0 0,255,0";
+    }
+    Check(steady, where + "boards: thirty new pictures in one, and the other stays as it was");
+    // What a new picture costs to who shows the frames.
+    double most = 0, all = 0;
+    for (int i = 0; i < 20; ++i) {
+        one.Paint(plain(0xFF000000u | uint32_t(i * 12), 1022, 574));
+        LARGE_INTEGER a, b, f;
+        QueryPerformanceFrequency(&f);
+        for (int k = 0; k < 6; ++k) {
+            QueryPerformanceCounter(&a);
+            one.Frame(game.device, game.queue, [](ID3D12CommandQueue* q, UINT n, ID3D12CommandList* const* l) { q->ExecuteCommandLists(n, l); });
+            QueryPerformanceCounter(&b);
+            const double ms = double(b.QuadPart - a.QuadPart) * 1000.0 / double(f.QuadPart);
+            most = (std::max)(most, ms);
+            all += ms;
+        }
+    }
+    std::printf("  a new picture of 1022x574: %.2f ms, and the slowest %.2f ms\n", all / 20, most);
+    one.Paint(plain(0xFF0000FFu, 1022, 574));
+    round(true);
+    round(true);
+    // The game gave it back, or the object is far: it does not draw on it, and nothing is written there.
+    const uint32_t copies = one.Copies();
+    one.Paint(plain(0xFFFFFFFFu, 1022, 574));
+    for (int i = 0; i < 20; ++i) round(false);
+    Check(one.Copies() == copies && game.At(first) == "255,0,0 255,0,0", where + "boards: nothing is written in one on which the game does not draw");
+    one.Hide();
+    two.Hide();
+    for (int i = 0; i < 80; ++i) round(true);
+    Check(game.At(first) == kGame && game.At(second) == kGame && game.At(glass) == kCard, where + "boards: they end and the phone goes on");
+    first->AddRef();
+    Check(first->Release() == 1, where + "boards: nothing of the game is kept");
+    phone.Hide();
+}
+
 int main(int count, char** given) {
     setvbuf(stdout, nullptr, _IONBF, 0);
     const std::string way = count > 1 ? given[1] : "card";
@@ -269,6 +324,7 @@ int main(int count, char** given) {
     Check(game.At(blue) == kCard, where + "one that has blue first: " + game.At(blue));
     s.Hide();
     Phone(game, where);
+    Boards(game, where);
     const std::string said = game.Said();
     if (way == "judge") Check(said.empty(), where + "Direct3D has no objection" + said);
     Check(game.device->GetDeviceRemovedReason() == S_OK, where + "the card is still there");

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Written by tools/natives/natives.py. Do not edit: change plugin.txt and run it again.
-// Table 8add3a7a989778f0f99786383906053988b49c6de0c0416b7c63e411cf236130
+// Table 1c06e9beaf3bf76958b70295342d2247a67f1a46a2de890a06f21c92c7236c56
 #pragma once
 
 namespace scarlett::game {
@@ -156,6 +156,9 @@ enum class Fn : uint16_t {
     RemoveModelHide,
     RequestIplHash,
     RemoveIplHash,
+    SetEntityRenderTargets,
+    RenderTargetHashOf,
+    RenderTargetHashOfModel,
     SetPedMaxMoveBlendRatio,
     ForcePedUpdate,
     HidePedWeapons,
@@ -167,7 +170,7 @@ enum class Fn : uint16_t {
     TaskGoWhileAimingAt,
 };
 
-/// 159 functions. Build 1.0.2.1.
+/// 162 functions. Build 1.0.2.1.
 inline constexpr Row kRows[] = {
     {"IsPedHuman", 0x566D8862467FF9E2ull, 0x04BD0A10u, 80},  // e -> b
     {"IsPedJumping", 0xFF5F4068312543A6ull, 0x04BD0EA0u, 105},  // e -> b
@@ -319,6 +322,9 @@ inline constexpr Row kRows[] = {
     {"RemoveModelHide", 0x8909DEC5C0C7567Aull, 0x03C11140u, 87},  // v f m b#0 -> 0
     {"RequestIplHash", 0x85651925A68983A5ull, 0x04469F30u, 60},  // m -> 0
     {"RemoveIplHash", 0x4BFEB469A5C1A308ull, 0x04469D40u, 60},  // m -> 0
+    {"SetEntityRenderTargets", 0x1490BD4CB4A1F498ull, 0x03C14BC0u, 165},  // e P x P P i b#0 b#0 -> 0
+    {"RenderTargetHashOf", 0x0966BC4A9F574FC6ull, 0x03C0C270u, 132},  // e i -> h
+    {"RenderTargetHashOfModel", 0x667EB624B4425D48ull, 0x03C0C380u, 93},  // m i -> h
     {"SetPedMaxMoveBlendRatio", 0xBD882D146BFE0D2Dull, 0x04BD9930u, 116},  // e f -> 0
     {"ForcePedUpdate", 0xEDB7D5E5DDF7BC7Full, 0x04BC9FF0u, 114},  // e b b -> 0
     {"HidePedWeapons", 0x21C39C1303337791ull, 0x04A885A0u, 77},  // e x b -> 0
@@ -480,6 +486,9 @@ inline void CreateModelHideExcludingScriptObjects(uintptr_t base, const abi::Vec
 inline void RemoveModelHide(uintptr_t base, const abi::Vec3& p1, float p2, uint64_t p3) { Args a; a.V(p1); a.F(p2); a.M(p3); a.B(0); Ask(base, Fn::RemoveModelHide, a); }
 inline void RequestIplHash(uintptr_t base, uint64_t p1) { Args a; a.M(p1); Ask(base, Fn::RequestIplHash, a); }
 inline void RemoveIplHash(uintptr_t base, uint64_t p1) { Args a; a.M(p1); Ask(base, Fn::RemoveIplHash, a); }
+inline void SetEntityRenderTargets(uintptr_t base, abi::NativeHandle p1, const void* p2, const void* p3, const void* p4, int32_t p5) { Args a; a.E(p1); a.P(p2); a.Skip(); a.P(p3); a.P(p4); a.I(p5); a.B(0); a.B(0); Ask(base, Fn::SetEntityRenderTargets, a); }
+inline uint32_t RenderTargetHashOf(uintptr_t base, abi::NativeHandle p1, int32_t p2) { Args a; a.E(p1); a.I(p2); return Ask(base, Fn::RenderTargetHashOf, a).H(); }
+inline uint32_t RenderTargetHashOfModel(uintptr_t base, uint64_t p1, int32_t p2) { Args a; a.M(p1); a.I(p2); return Ask(base, Fn::RenderTargetHashOfModel, a).H(); }
 inline void SetPedMaxMoveBlendRatio(uintptr_t base, abi::NativeHandle p1, float p2) { Args a; a.E(p1); a.F(p2); Ask(base, Fn::SetPedMaxMoveBlendRatio, a); }
 inline void ForcePedUpdate(uintptr_t base, abi::NativeHandle p1, bool p2, bool p3) { Args a; a.E(p1); a.B(p2); a.B(p3); Ask(base, Fn::ForcePedUpdate, a); }
 inline void HidePedWeapons(uintptr_t base, abi::NativeHandle p1, bool p2) { Args a; a.E(p1); a.Skip(); a.B(p2); Ask(base, Fn::HidePedWeapons, a); }

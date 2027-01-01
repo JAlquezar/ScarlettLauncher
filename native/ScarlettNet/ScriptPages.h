@@ -24,6 +24,9 @@ namespace scarlett::script {
 /// Besides the keys of Windows, from 1 to 255.
 constexpr int kPadCode = 0x100, kPadLeftTrigger = 0x110, kPadRightTrigger = 0x111, kWheelUp = 0x120, kWheelDown = 0x121, kCodes = 0x122;
 
+/// How many pages can be on the objects of the world at once.
+constexpr int kBoardPlaces = 4;
+
 struct PageLink {
     virtual ~PageLink() = default;
     virtual void OpenPage(const std::string& resource, const std::string& page, std::shared_ptr<const Package> package) = 0;
@@ -49,6 +52,16 @@ struct PageLink {
     virtual void OutOfPhone() {}
     /// The keys that the player has for going back and for choosing in the phone, as they are written.
     virtual std::pair<std::string, std::string> PhoneKeyNames() { return {"R", "ENTER"}; }
+
+    /// ScriptWorldBoards.h: the pages of the objects of the world, each one in a place from 0. Open gives the measures of the texture that its
+    /// object needs; a page that was there before goes. Only the ones that somebody can see are drawn.
+    struct BoardNow { bool loaded = false; uint32_t copies = 0; std::string state; };
+    virtual std::pair<int, int> OpenBoard(int, const std::string& /*resource*/, const std::string& /*page*/, std::shared_ptr<const Package>, int /*wide*/, int /*high*/) { return {}; }
+    virtual void CloseBoard(int) {}
+    virtual void SayToBoard(int, const std::string& /*json*/) {}
+    virtual void TouchBoard(int, uint32_t /*message of the mouse*/, uint32_t /*buttons*/, uint32_t /*data*/, double /*x*/, double /*y*/) {}
+    virtual void ShowBoard(int, bool) {}
+    virtual BoardNow Board(int) { return {}; }
 
     /// The loading screen of the server. How many of its resources already run here, in each change.
     virtual void LoadingState(bool, int, int) {}

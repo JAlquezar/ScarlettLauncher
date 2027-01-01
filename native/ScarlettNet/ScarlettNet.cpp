@@ -1782,6 +1782,7 @@ void StepGamePhone() {
     scarlett::phone::PhoneApps::Step();
     scarlett::phone::PhoneGlass::Step(g_d3d12Overlay.IsInstalled() && scarlett::phone::PhoneApps::Inside());
     scarlett::picture::PictureStore::The().Step(g_gameBase.load(), GetTickCount64());
+    scarlett::game::ObjectScreens::The().Step(GetTickCount64());
 }
 
 void OnGameTick(uintptr_t base, void* scrVmContext) {
@@ -4703,11 +4704,15 @@ DWORD WINAPI WorkerThread(LPVOID) {
             &g_sounds,
             [modDir](int percent) { scarlett::voice::detail::WriteSmallFile(modDir + L"\\scarlett_sounds.txt", std::to_string(percent)); }});
         // Kept in a file, as the others: on until the player says no.
-        const std::wstring noPhotos = modDir + L"\\scarlett_photos_off.txt";
-        g_scriptGame.SetPhotos(&scarlett::photo::FramePhoto::The(), GetFileAttributesW(noPhotos.c_str()) == INVALID_FILE_ATTRIBUTES, [noPhotos](bool on) {
-            if (on) DeleteFileW(noPhotos.c_str());
-            else if (HANDLE f = CreateFileW(noPhotos.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, 0, nullptr); f != INVALID_HANDLE_VALUE) CloseHandle(f);
-        });
+        const auto isOn = [modDir](const wchar_t* off) { return GetFileAttributesW((modDir + off).c_str()) == INVALID_FILE_ATTRIBUTES; };
+        const auto keep = [modDir](const wchar_t* off) {
+            return [file = modDir + off](bool on) {
+                if (on) DeleteFileW(file.c_str());
+                else if (HANDLE f = CreateFileW(file.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, 0, nullptr); f != INVALID_HANDLE_VALUE) CloseHandle(f);
+            };
+        };
+        g_scriptGame.SetPhotos(&scarlett::photo::FramePhoto::The(), isOn(L"\\scarlett_photos_off.txt"), keep(L"\\scarlett_photos_off.txt"));
+        g_scriptGame.SetScreens(isOn(L"\\scarlett_screens_off.txt"), keep(L"\\scarlett_screens_off.txt"));
         g_scriptGame.SetHooks(ScriptHooks());
         g_nametagOverlay.SetSuggester([](const std::string& text) {
             std::vector<scarlett::ui::NametagOverlay::ChatSuggestion> out;
@@ -4916,6 +4921,7 @@ DWORD WINAPI WorkerThread(LPVOID) {
                 const std::string why = scarlett::phone::PhoneApps::Install(g_gameBase.load());
                 scarlett::phone::PhoneGlass::Open(modDir, scarlett::net::Snet2ClientSession::kClientTag);
                 scarlett::picture::PictureStore::The().Open(modDir, scarlett::net::Snet2ClientSession::kClientTag);
+                scarlett::game::ObjectScreens::The().Open(modDir, scarlett::net::Snet2ClientSession::kClientTag);
                 g_live.OpenBodies(modDir, scarlett::net::Snet2ClientSession::kClientTag);
                 LogLine(modDir, "[guards] " + scarlett::guards::Guards::Open(modDir, scarlett::net::Snet2ClientSession::kClientTag, g_gameBase.load(), GetTickCount64()));
                 LogLine(modDir, why.empty() ? "[phone] ready for the icons of the resources" : "[phone] WARNING the phone of the game stays as it is: " + why);
@@ -5372,6 +5378,7 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD reason, LPVOID) {
         g_pages.OnExit();
         scarlett::phone::PhoneGlass::OnExit();
         scarlett::picture::PictureStore::The().OnExit();
+        scarlett::game::ObjectScreens::The().OnExit();
         g_live.OnExit();
         scarlett::guards::Guards::OnExit();
         if (g_worker != nullptr) {

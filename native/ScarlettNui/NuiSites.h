@@ -94,6 +94,12 @@ inline bool Declares(const Site& s, const std::string& host) {
     });
 }
 
+/// <resource>#board1
+inline bool IsBoard(const std::string& page) {
+    const size_t mark = page.find('#'), size = std::strlen(kBoardMark);
+    return mark != std::string::npos && page.size() == mark + size + 1 && page.compare(mark, size, kBoardMark) == 0 && page.back() >= '1' && page.back() <= '9';
+}
+
 /// The code of the resource is not for pages: neither what it declares about itself nor what runs in the game.
 inline bool IsServable(const script::PackageFile& f) {
     const std::string p = LowerOf(f.path);
@@ -105,7 +111,7 @@ public:
     bool Open(Site s, std::string& why) {
         s.name = s.resource;
         s.resource = ResourceOf(s.name);
-        if (s.name != s.resource && s.name != s.resource + kLoadingMark) { why = "a page with an unknown name"; return false; }
+        if (s.name != s.resource && s.name != s.resource + kLoadingMark && !IsBoard(s.name)) { why = "a page with an unknown name"; return false; }
         if (!IsResourceName(s.resource)) { why = "this name cannot have a page: letters, numbers, '-', '_', '.' and '+' only"; return false; }
         s.outside.clear();
         if (const auto u = ParseUrl(s.page)) {
@@ -141,8 +147,13 @@ public:
         const size_t n = std::strlen(kSitePrefix);
         return host.compare(0, n, kSitePrefix) == 0 ? OfResource(host.substr(n)) : nullptr;
     }
-    /// Its page, or its loading screen while there is nothing else.
-    const Site* OfResource(const std::string& resource) const { const Site* s = Of(resource); return s ? s : Of(resource + kLoadingMark); }
+    /// Its page, or its loading screen while there is nothing else. In the process of the objects, any of its pages: they have the same files.
+    const Site* OfResource(const std::string& resource) const {
+        if (const Site* s = Of(resource)) return s;
+        if (const Site* s = Of(resource + kLoadingMark)) return s;
+        const auto it = sites_.lower_bound(LowerOf(resource) + kBoardMark);
+        return it != sites_.end() && IsBoard(it->first) && LowerOf(it->second.resource) == LowerOf(resource) ? &it->second : nullptr;
+    }
     static bool SameResource(const Site* a, const Site* b) { return a == b || (a && b && LowerOf(a->resource) == LowerOf(b->resource)); }
     /// Whose page an origin is. Nothing when it belongs to nobody.
     const Site* OfOrigin(const std::string& origin) const {

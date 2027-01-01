@@ -33,8 +33,10 @@ inline bool World::PieceOrders(const std::string& line) {
     std::snprintf(said, sizeof(said), "hide %s %.2f %.2f %.2f radius 0.5", detail::ModelHex(p.model).c_str(), p.middle.x, p.middle.y, p.middle.z);
     char size[80];
     std::snprintf(size, sizeof(size), "%.1f x %.1f x %.1f m, %.1f m", p.size.x, p.size.y, p.size.z, p.metres);
-    SayInChat("", std::string(i18n::Tr("In front of you: ", "Delante de ti: ")) + size + i18n::Tr(". To hide it, in a map: ", ". Para ocultarla, en un mapa: ") + said);
-    game_.Log(0, "piece", std::string(said) + "  # " + size + ", kind " + std::to_string(p.kind));  // from there it can be copied
+    SayInChat("", std::string(i18n::Tr("In front of you: ", "Delante de ti: ")) + size + i18n::Tr(". To hide it, in a map: ", ". Para ocultarla, en un mapa: ") + said
+        + (p.screens == 0 ? "" : p.screens == 1 ? i18n::Tr(". Its model has a screen: an object with that model can have a page", ". Su modelo tiene pantalla: un objeto con ese modelo puede llevar una p\xC3\xA1gina")
+            : i18n::Tr(". Its model has several screens: an object with that model can have pages", ". Su modelo tiene varias pantallas: un objeto con ese modelo puede llevar p\xC3\xA1ginas")));
+    game_.Log(0, "piece", std::string(said) + "  # " + size + ", kind " + std::to_string(p.kind) + ", screens " + std::to_string(p.screens));  // from there it can be copied
     return true;
 }
 
@@ -78,7 +80,7 @@ inline void World::DefineCity() {
         const double metres = !a.NextIsNil() ? a.Number() : kPieceMetres;
         places::Ahead p;
         if (!(metres > 0) || !game_.PieceInFront((std::min)(metres, kMostPieceMetres), p)) { out.Array(1).Nil(); return; }
-        out.Array(4).Text(detail::ModelHex(p.model)).Vector(mp::Vec{p.middle.x, p.middle.y, p.middle.z}).Vector(mp::Vec{p.size.x, p.size.y, p.size.z}).Number(p.metres);
+        out.Array(5).Text(detail::ModelHex(p.model)).Vector(mp::Vec{p.middle.x, p.middle.y, p.middle.z}).Vector(mp::Vec{p.size.x, p.size.y, p.size.z}).Number(p.metres).Int(p.screens);
     });
 }
 

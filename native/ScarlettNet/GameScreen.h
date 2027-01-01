@@ -14,6 +14,9 @@
 // Direct3D 12 gives a list of orders a table of methods of its own while it is open, so changing the common one is not enough: Reset
 // is changed in the common table, and there the barriers of each list that opens. Nothing is changed until somebody asks for a screen.
 //
+// There is one for the phone and one for each page that a resource puts on objects (NuiBoards.h). The textures of those belong to the
+// object and the game draws on them in every frame, so they are only painted then: nothing is written in one that the game gave back.
+//
 // Threads: Show, Paint and Hide, that of the scripts. Frame, the one that shows the frames. The barriers, any. No method of the game's
 // lists is called with the lock taken.
 #pragma once
@@ -62,14 +65,19 @@ public:
     using Execute = void(STDMETHODCALLTYPE*)(ID3D12CommandQueue*, UINT, ID3D12CommandList* const*);
     using Pixels = std::vector<uint32_t>;  // one row after another, 0xAABBGGRR
 
-    /// One for the process and for ever: the tables of Direct3D point here.
-    static GameScreen& The() { static GameScreen& one = *new GameScreen(); return one; }
+    static constexpr int kBoards = 4;
+
+    /// That of the phone. They are for the process and for ever: the tables of Direct3D point here.
+    static GameScreen& The() { return All()[0]; }
+    /// Those of the objects, from 0.
+    static GameScreen& Board(int i) { return All()[size_t(1 + i)]; }
 
     // ---- the thread of the scripts
 
     /// From now on, the texture of the game with these measures is ours to paint. False if they cannot be.
     /// @param raw its colours go as they are, although its format does not say it   @param ofGame the game draws on it by itself, and it is looked at once
-    bool Show(uint32_t width, uint32_t height, bool raw = false, bool ofGame = false) {
+    /// @param ofObject it goes away with its object, and there may be several: it is only painted when the game draws on it
+    bool Show(uint32_t width, uint32_t height, bool raw = false, bool ofGame = false, bool ofObject = false) {
         if (width < kLeastSide || width > kMostSide || height < kLeastSide || height > kMostSide) return false;
         Hide();
         {
@@ -78,6 +86,7 @@ public:
             height_ = height;
             raw_ = raw;
             ofGame_ = ofGame;
+            ofObject_ = ofObject;
             if (look_ != Look::Done || lookWidth_ != width || lookHeight_ != height) {
                 box_ = {0, 0, width, height};
                 if (look_ != Look::Taken) look_ = ofGame ? Look::Wanted : Look::Off;
@@ -148,16 +157,18 @@ public:
         return out;
     }
     bool Found() { std::lock_guard<std::mutex> lock(mu_); return texture_ != nullptr && count_.inList + count_.atFrame != 0; }
+    /// How many times the picture has gone into the texture.
+    uint32_t Copies() { std::lock_guard<std::mutex> lock(mu_); return count_.inList + count_.atFrame; }
 
     // ---- who has the queue of the game in its hands
 
     /// The lists that the game gives to its queue are closed, and those have the common table.
     void Learn(UINT count, ID3D12CommandList* const* lists) {
-        if (!on_.load(std::memory_order_relaxed) || learned_.load(std::memory_order_relaxed) || lists == nullptr) return;
+        if (learned_.load(std::memory_order_relaxed) || lists == nullptr || !AnyOn()) return;
         for (UINT i = 0; i < count; ++i) {
             if (lists[i] == nullptr || lists[i]->GetType() != D3D12_COMMAND_LIST_TYPE_DIRECT) continue;
             ID3D12GraphicsCommandList7* modern = nullptr;
-            if (FAILED(lists[i]->QueryInterface(IID_PPV_ARGS(&modern))) || modern == nullptr) { Why("the lists of the game have no modern barriers"); return; }
+            if (FAILED(lists[i]->QueryInterface(IID_PPV_ARGS(&modern))) || modern == nullptr) { WhyAll("the lists of the game have no modern barriers"); return; }
             std::lock_guard<std::mutex> lock(tables_);
             if (!learned_.load(std::memory_order_relaxed)) {
                 // Whoever calls this plugin from those tables must find it there for ever.
@@ -167,7 +178,7 @@ public:
                 reset_ = reinterpret_cast<ResetFn>(table[kReset]);
                 barrier_ = reinterpret_cast<BarrierFn>(table[kBarrier]);
                 learned_.store(me != nullptr && Write(&table[kReset], reinterpret_cast<void*>(&GameScreen::OnReset)), std::memory_order_release);
-                if (!learned_.load()) Why("the table of the lists cannot be changed");
+                if (!learned_.load()) WhyAll("the table of the lists cannot be changed");
             }
             modern->Release();
             return;
@@ -175,9 +186,18 @@ public:
     }
 
     /// Just before the game shows a frame, with its queue.
-    void Frame(ID3D12Device* device, ID3D12CommandQueue* queue, Execute execute) {
+    void Frame(ID3D12Device* device, ID3D12CommandQueue* queue, Execute execute) { for (GameScreen& s : All()) s.OneFrame(device, queue, execute); }
+
+private:
+    friend std::array<GameScreen, 1 + kBoards>;
+    static std::array<GameScreen, 1 + kBoards>& All() { static std::array<GameScreen, 1 + kBoards>& all = *new std::array<GameScreen, 1 + kBoards>(); return all; }
+    static bool AnyOn() { for (const GameScreen& s : All()) if (s.on_.load(std::memory_order_acquire)) return true; return false; }
+    static void WhyAll(const char* text) { for (GameScreen& s : All()) if (s.On()) s.Why(text); }
+
+    void OneFrame(ID3D12Device* device, ID3D12CommandQueue* queue, Execute execute) {
         const uint64_t now = frame_.fetch_add(1, std::memory_order_acq_rel) + 1;
         DropOld(now);
+        if (!on_.load(std::memory_order_acquire)) LetRoomsGo(now);
         if (!on_.load(std::memory_order_acquire) || !device || !queue || !execute) return;
         if (device_ && device != device_) { Why("the game draws with another card now"); return; }
         device_ = device;
@@ -204,7 +224,7 @@ public:
         Turn& t = turns_[turn_];
         {
             std::lock_guard<std::mutex> lock(mu_);
-            if (!on_.load() || !texture_ || ready_ < 0 || now < seen_ + kQuiet || rooms_[size_t(ready_)].number == copied_ || rooms_[size_t(ready_)].format != format_) return;
+            if (!on_.load() || ofObject_ || !texture_ || ready_ < 0 || now < seen_ + kQuiet || rooms_[size_t(ready_)].number == copied_ || rooms_[size_t(ready_)].format != format_) return;
             if (t.fence != 0 && fence_->GetCompletedValue() < t.fence) return;
             texture = texture_;
             layout = layout_;
@@ -232,7 +252,6 @@ public:
         texture->Release();
     }
 
-private:
     using ResetFn = HRESULT(STDMETHODCALLTYPE*)(ID3D12GraphicsCommandList7*, ID3D12CommandAllocator*, ID3D12PipelineState*);
     using BarrierFn = void(STDMETHODCALLTYPE*)(ID3D12GraphicsCommandList7*, UINT32, const D3D12_BARRIER_GROUP*);
     static constexpr size_t kReset = 10, kBarrier = 80;  // places in the table of ID3D12GraphicsCommandList7
@@ -278,36 +297,47 @@ private:
     // ---- what is in the tables of Direct3D
 
     static HRESULT STDMETHODCALLTYPE OnReset(ID3D12GraphicsCommandList7* list, ID3D12CommandAllocator* allocator, ID3D12PipelineState* state) {
-        GameScreen& me = The();
-        const HRESULT hr = me.reset_(list, allocator, state);
-        if (SUCCEEDED(hr) && me.on_.load(std::memory_order_relaxed)) {
+        const HRESULT hr = reset_(list, allocator, state);
+        if (SUCCEEDED(hr) && AnyOn()) {
             void** table = *reinterpret_cast<void***>(list);
-            if (table[kBarrier] == reinterpret_cast<void*>(me.barrier_)) {
-                if (Write(&table[kBarrier], reinterpret_cast<void*>(&GameScreen::OnBarrier))) me.count_.lists.fetch_add(1, std::memory_order_relaxed);
-            } else if (table[kBarrier] != reinterpret_cast<void*>(&GameScreen::OnBarrier)) me.Why("another list has other barriers");
+            if (table[kBarrier] == reinterpret_cast<void*>(barrier_)) {
+                if (Write(&table[kBarrier], reinterpret_cast<void*>(&GameScreen::OnBarrier)))
+                    for (GameScreen& s : All()) if (s.On()) s.count_.lists.fetch_add(1, std::memory_order_relaxed);
+            } else if (table[kBarrier] != reinterpret_cast<void*>(&GameScreen::OnBarrier)) WhyAll("another list has other barriers");
         }
         return hr;
     }
     static void STDMETHODCALLTYPE OnBarrier(ID3D12GraphicsCommandList7* list, UINT32 count, const D3D12_BARRIER_GROUP* groups) {
-        GameScreen& me = The();
-        me.barrier_(list, count, groups);
-        if (!me.on_.load(std::memory_order_acquire) || Copying()) return;
-        me.count_.barriers.fetch_add(1, std::memory_order_relaxed);
+        barrier_(list, count, groups);
+        if (Copying()) return;
+        std::array<GameScreen*, 1 + kBoards> on;
+        size_t n = 0;
+        for (GameScreen& s : All()) if (s.on_.load(std::memory_order_acquire)) { s.count_.barriers.fetch_add(1, std::memory_order_relaxed); on[n++] = &s; }
+        if (n == 0) return;
         for (UINT32 g = 0; g < count; ++g) {
             if (groups[g].Type != D3D12_BARRIER_TYPE_TEXTURE) continue;
-            for (UINT32 i = 0; i < groups[g].NumBarriers; ++i) me.Seen(list, groups[g].pTextureBarriers[i]);
+            for (UINT32 i = 0; i < groups[g].NumBarriers; ++i) {
+                Measures measures;
+                for (size_t k = 0; k < n; ++k) on[k]->Seen(list, groups[g].pTextureBarriers[i], measures);
+            }
         }
     }
+    /// What a texture says of itself, asked once for all.
+    struct Measures {
+        const D3D12_RESOURCE_DESC& Of(ID3D12Resource* it) { if (!known) { d = it->GetDesc(); known = true; } return d; }
+        D3D12_RESOURCE_DESC d{};
+        bool known = false;
+    };
     static bool& Copying() { thread_local bool now = false; return now; }
 
-    void Seen(ID3D12GraphicsCommandList7* list, const D3D12_TEXTURE_BARRIER& b) {
+    void Seen(ID3D12GraphicsCommandList7* list, const D3D12_TEXTURE_BARRIER& b, Measures& measures) {
         ID3D12Resource* const it = b.pResource;
         if (!it || b.LayoutAfter == D3D12_BARRIER_LAYOUT_UNDEFINED) return;
         const bool drawn = b.LayoutBefore == D3D12_BARRIER_LAYOUT_RENDER_TARGET && b.LayoutAfter != D3D12_BARRIER_LAYOUT_RENDER_TARGET;
         ID3D12Resource* const known = known_.load(std::memory_order_acquire);
         if (it != known) {
             // While there is none, any barrier will do. Afterwards, only another one on which the game draws: it made it again.
-            if ((known && !drawn) || !Take(it, drawn)) return;
+            if ((known && !drawn) || !Take(it, measures.Of(it), drawn)) return;
         }
         ID3D12Resource *from = nullptr, *before = nullptr;
         uint32_t width = 0, height = 0;
@@ -343,8 +373,7 @@ private:
     }
 
     /// Whether it is the texture that is looked for. If it is, it is kept.
-    bool Take(ID3D12Resource* it, bool drawn) {
-        const D3D12_RESOURCE_DESC d = it->GetDesc();
+    bool Take(ID3D12Resource* it, const D3D12_RESOURCE_DESC& d, bool drawn) {
         if (d.Dimension != D3D12_RESOURCE_DIMENSION_TEXTURE2D) return false;
         ID3D12Resource* before = nullptr;
         {
@@ -479,24 +508,34 @@ private:
         if (t.list) return SUCCEEDED(t.list->Reset(t.allocator, nullptr)) ? t.list : nullptr;
         return SUCCEEDED(device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, t.allocator, nullptr, IID_PPV_ARGS(&t.list))) ? t.list : nullptr;
     }
+    /// Those of an object are not kept for the next one: they are many megabytes.
+    void LetRoomsGo(uint64_t now) {
+        std::lock_guard<std::mutex> lock(mu_);
+        if (!ofObject_ || on_.load()) return;
+        for (Room& r : rooms_) { if (r.buffer) old_.push_back({r.buffer, now}); r = Room{}; }
+        ofObject_ = false;
+    }
     void DropOld(uint64_t now) {
         for (size_t i = old_.size(); i-- > 0;)
             if (now > old_[i].second + kLate * 4) { old_[i].first->Release(); old_.erase(old_.begin() + ptrdiff_t(i)); }
     }
 
-    std::atomic<bool> on_{false}, learned_{false};
+    // The tables of Direct3D are the same for all.
+    static inline std::atomic<bool> learned_{false};
+    static inline std::mutex tables_;
+    static inline ResetFn reset_ = nullptr;
+    static inline BarrierFn barrier_ = nullptr;
+
+    std::atomic<bool> on_{false};
     std::atomic<uint64_t> frame_{0};
     std::atomic<ID3D12Resource*> known_{nullptr};  // the same as texture_, to compare without the lock
-    std::mutex tables_;
-    ResetFn reset_ = nullptr;
-    BarrierFn barrier_ = nullptr;
 
     std::mutex mu_;  // all of this
     uint32_t width_ = 0, height_ = 0, number_ = 0, copied_ = 0;
     std::shared_ptr<const Pixels> picture_;
     ID3D12Resource* texture_ = nullptr;  // with a reference of ours
     DXGI_FORMAT format_ = DXGI_FORMAT_R8G8B8A8_UNORM;
-    bool raw_ = false, keeps_ = false, ofGame_ = false;  // keeps_: the format says that its colours go as they are
+    bool raw_ = false, keeps_ = false, ofGame_ = false, ofObject_ = false;  // keeps_: the format says that its colours go as they are
     D3D12_BARRIER_LAYOUT layout_ = D3D12_BARRIER_LAYOUT_COMMON;
     uint64_t seen_ = 0;
     std::array<Room, 8> rooms_{};  // a new picture in each frame, with the ones that the card still reads

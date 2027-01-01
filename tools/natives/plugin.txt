@@ -174,6 +174,13 @@ RemoveModelHide           | 0x8909DEC5C0C7567A | v f m b#0             | 0
 RequestIplHash            | 0x85651925A68983A5 | m                     | 0
 RemoveIplHash             | 0x4BFEB469A5C1A308 | m                     | 0
 
+[screens]
+# The names, the heights and the widths are lists as the ones of the scripts of the game: what each one measures at +0x10, and the first at
+# +0x28. The one in the middle is not read. The last two: one screen for all the objects of that model, and another thing that was not looked into.
+SetEntityRenderTargets    | 0x1490BD4CB4A1F498 | e P x P P i b#0 b#0   | 0
+RenderTargetHashOf        | 0x0966BC4A9F574FC6 | e i                   | h
+RenderTargetHashOfModel   | 0x667EB624B4425D48 | m i                   | h
+
 [later]
 SetPedMaxMoveBlendRatio    | 0xBD882D146BFE0D2D | e f                   | 0
 ForcePedUpdate             | 0xEDB7D5E5DDF7BC7F | e b b                 | 0

@@ -33,6 +33,8 @@ constexpr int kMaxSide = 7680;
 
 /// A page is named as its resource. The loading screen of a resource is another page of the same origin, with this behind.
 constexpr const char* kLoadingMark = "#loading";
+/// And each page that a resource puts on an object, with a figure after the mark. Those live in another process (NuiBoards.h).
+constexpr const char* kBoardMark = "#board";
 inline std::string ResourceOf(const std::string& page) { return page.substr(0, page.find('#')); }
 
 /// Each one is a MessagePack list, in the order that its line says.
@@ -50,6 +52,7 @@ enum class ToPages : uint8_t {
     Links,     // whether a page may open the browser
     Network,   // whether the home of the player is closed to the pages, address of the server in numbers or "", port where it answers the web
     Rest,      // whether a page that shows nothing may stop painting
+    Place,     // page, left and top of its place in the picture, width and height of that place, width and height that the page believes it has
 };
 
 enum class ToGame : uint8_t {

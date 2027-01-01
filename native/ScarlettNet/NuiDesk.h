@@ -5,6 +5,7 @@
 
 #include "D3D12Overlay.h"
 #include "GamePanel.h"
+#include "NuiBoards.h"
 #include "NuiGlass.h"
 #include "NuiInput.h"
 #include "NuiLink.h"
@@ -52,6 +53,9 @@ public:
         plugin_ = std::move(plugin);
         trial_.Open(directory + L"\\" + kTrial, plugin_.version);
         pages_.Configure(directory + L"\\" + kProgram, directory + L"\\script_cache", directory + L"\\nui_data");
+        boards_.Configure({directory + L"\\" + kProgram, directory + L"\\script_cache", directory + L"\\nui_boards",
+            [this](int level, const std::string& who, const std::string& text) { OnPageLog(level, who, (who.empty() ? "objects: " : "on an object: ") + text); },
+            [this](PageCall& call) { std::lock_guard<std::mutex> lock(callsMu_); if (calls_.size() >= 1024) return false; calls_.push_back(std::move(call)); return true; }});
         loading_.Open(directory + L"\\script_cache", plugin_.fetch, directory + L"\\" + kTimes);
         keysFile_.Open(plugin_.keys);
         wake_ = CreateEventW(nullptr, FALSE, FALSE, nullptr);
@@ -61,6 +65,7 @@ public:
         stop_ = true;
         if (wake_) SetEvent(wake_);
         if (thread_.joinable()) thread_.join();
+        boards_.Stop();
         loading_.Stop();
         frame_.SetPages(nullptr);
         if (wake_) { CloseHandle(wake_); wake_ = nullptr; }
@@ -81,9 +86,11 @@ public:
         loading_.Session(server);
         pages_.Session(server);
         pages_.Server(address, port);
+        boards_.Session(server);
+        boards_.Server(address, port);
     }
     /// The player decides whether the pages see their network. By default, no.
-    void Guard(bool closed) { pages_.Guard(closed); }
+    void Guard(bool closed) { pages_.Guard(closed); boards_.Guard(closed); }
     void OnLoadScreen(const Bytes& part) { if (loading_.Hear(part) && wake_) SetEvent(wake_); }
 
     /// The loading screen is over everything: our own menus and names are not drawn over it.
@@ -103,9 +110,20 @@ public:
     }
     void ClosePage(const std::string& resource) override { if (_stricmp(resource.c_str(), panel::kName) != 0) pages_.Close(resource); }
     void SayToPage(const std::string& resource, const std::string& json) override { if (_stricmp(resource.c_str(), panel::kName) != 0) pages_.Say(resource, json); }
-    void AnswerPage(int64_t number, int status, const std::string& headers, const std::string& body) override { pages_.Answer(number, status, headers, body); }
+    void AnswerPage(int64_t number, int status, const std::string& headers, const std::string& body) override {
+        if (number >= Boards::kFirstCall) boards_.Answer(number, status, headers, body); else pages_.Answer(number, status, headers, body);
+    }
     void PageLayer(const std::string& resource, int layer) override { if (_stricmp(resource.c_str(), panel::kName) != 0) pages_.Layer(resource, (std::min)(layer, kOwnLayer - 1)); }
-    void PageSession(const std::string& server) override { pages_.Session(server); loading_.ScriptsKnow(); }
+    void PageSession(const std::string& server) override { pages_.Session(server); boards_.Session(server); loading_.ScriptsKnow(); }
+    std::pair<int, int> OpenBoard(int slot, const std::string& resource, const std::string& page, std::shared_ptr<const script::Package> package, int wide, int high) override {
+        const BoardSize size = boards_.Open(slot, resource, page, std::move(package), wide, high);
+        return {size.wide, size.high};
+    }
+    void CloseBoard(int slot) override { boards_.Close(slot); }
+    void SayToBoard(int slot, const std::string& json) override { boards_.Say(slot, json); }
+    void TouchBoard(int slot, uint32_t message, uint32_t buttons, uint32_t data, double x, double y) override { boards_.Mouse(slot, message, buttons, data, x, y); }
+    void ShowBoard(int slot, bool shown) override { boards_.Show(slot, shown); }
+    BoardNow Board(int slot) override { screen::GameScreen& s = screen::GameScreen::Board(slot); return {boards_.Loaded(slot), s.Copies(), s.State()}; }
     void LoadingState(bool on, int started, int total) override { loading_.Scripts(on, started, total); }
     bool LoadingShown() override { return loading_.Shown(); }
     bool SayToLoading(const std::string& json) override { return loading_.Say(json); }
@@ -419,14 +437,19 @@ private:
         Apply();
     }
     void OnPageLog(int level, const std::string& resource, const std::string& text) override {
-        const uint64_t second = GetTickCount64() / 1000;
-        if (second != logSecond_) { logSecond_ = second; logLines_ = 0; }
-        if (++logLines_ > 60) return;
+        {
+            std::lock_guard<std::mutex> lock(logMu_);  // the pages of the objects have another thread
+            const uint64_t second = GetTickCount64() / 1000;
+            if (second != logSecond_) { logSecond_ = second; logLines_ = 0; }
+            if (++logLines_ > 60) return;
+        }
         Log((resource.empty() ? "" : "[" + resource + "] ") + std::string(level == 2 ? "ERROR " : level == 1 ? "WARNING " : "") + text.substr(0, 2048));
     }
 
     d3d12::D3D12OverlayHost& frame_;
     Pages pages_;
+    Boards boards_;  // the pages of the objects, in another process and with another thread
+    std::mutex logMu_;
     Input input_;
     Loading loading_;
     Plugin plugin_;

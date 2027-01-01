@@ -24,7 +24,7 @@ inline constexpr float kHideNear = 400, kHideFar = 450;
 enum class PartIs : uint8_t { Unknown, Hidden, Shown };
 
 /// The piece that is in front of the camera.
-struct Ahead { uint64_t model = 0; uint32_t kind = 0; Spot middle, size; float metres = 0; };
+struct Ahead { uint64_t model = 0; uint32_t kind = 0; Spot middle, size; float metres = 0; int screens = 0; };
 inline constexpr uint32_t kPieceOfMap = 12, kPieceThing = 5;
 
 struct CityHands {

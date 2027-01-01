@@ -479,6 +479,16 @@ private:
                 break;
             }
             case ToPages::Layer: { const std::string id = r.Text(); Order("{\"t\":\"layer\",\"id\":" + Quoted(id) + ",\"layer\":" + std::to_string(r.Int()) + "}"); break; }
+            case ToPages::Place: {
+                const std::string id = r.Text();
+                double n[6];
+                for (double& v : n) v = double((std::max)(int64_t(0), (std::min)(int64_t(kMaxSide), r.Int())));
+                const double scale = (std::min)({1.0, n[2] / (std::max)(1.0, n[4]), n[3] / (std::max)(1.0, n[5])});
+                char t[160];
+                std::snprintf(t, sizeof(t), ",\"x\":%.0f,\"y\":%.0f,\"wide\":%.0f,\"high\":%.0f,\"scale\":%.6f}", n[0], n[1], n[4], n[5], scale);
+                Order("{\"t\":\"place\",\"id\":" + Quoted(id) + t);
+                break;
+            }
             case ToPages::Shown: shown_ = r.Truth(); Visible(); break;
             case ToPages::Links: links_ = r.Truth(); break;
             case ToPages::Rest: mayRest_ = r.Truth(); Order(std::string("{\"t\":\"rest\",\"on\":") + (mayRest_ ? "true" : "false") + "}"); break;
