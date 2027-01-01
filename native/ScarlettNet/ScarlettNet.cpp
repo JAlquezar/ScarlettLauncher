@@ -4340,6 +4340,7 @@ void TakeMenuPick(SOCKET udpSock) {
     LogLine(ResolveModsDirectory(), pick == Pick::Quit ? "pause menu: close the game" : "pause menu: leave the server");
     if (pick == Pick::Leave) return LeaveServer(udpSock);
     SayGoodbye(udpSock);
+    scarlett::wheel::Wheel::The().Stop();  // its motor, and its own spring back
     NothingFell();
     TerminateProcess(GetCurrentProcess(), 0);  // the build of a console has no row to close itself, and no function for it
 }
