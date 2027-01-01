@@ -2964,9 +2964,21 @@ static void ChatOfTheServer() {
     Check(!c.pages.Saw("\"type\":\"settings\"") && c.pages.Saw("De 5 a 60"), "chat: a time that cannot be");
     type("chat time 30");
     type("chat shape round");
-    Check(!c.pages.Saw("\"type\":\"settings\"") && c.pages.Saw("style, time, size, show, reset"), "chat: something that does not exist");
+    Check(!c.pages.Saw("\"type\":\"settings\"") && c.pages.Saw("style, time, size, show, hide, unhide, reset"), "chat: something that does not exist");
     type("chat");
     Check(c.pages.Saw("style transparent, time 30, size large, show auto"), "chat: how it is now");
+    type("chat hide Patata");
+    c.world.OfferLine("Ana", "una PATATA y dos patatas");
+    c.Step(2);
+    Check(c.pages.Saw("una ****** y dos ******s"), "chat: a word that this player does not want to read");
+    c.Event("chat:private", mp::Writer().Array(3).Text("private_from").Text("Bea {1}").Text("patata 100%").Take());
+    c.Step(2);
+    Check(c.pages.Saw("Bea {1}, solo a ti") && c.pages.Saw("****** 100%"), "chat: a line for this player alone");
+    c.Event("chat:private", mp::Writer().Array(1).Text("private_nobody").Take());
+    c.Step(2);
+    Check(c.pages.Saw("se llama"), "chat: and why theirs did not go");
+    type("chat unhide patata");
+    Check(c.pages.Saw("No hay ninguna palabra oculta"), "chat: the word is seen again");
     for (int i = 0; i < 260; ++i) { c.Event("chat:addMessage", mp::Writer().Array(1).Text("number " + std::to_string(i) + ".").Take()); c.Step(3); }
     c.Stop("chat");
     c.Until([&] { return !c.world.IsRunning("chat"); });
