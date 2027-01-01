@@ -7,6 +7,7 @@
 #include <windows.h>
 
 #include "GameGuards.h"
+#include "Police.h"
 #include "StreetLights.h"
 
 #include <cstdio>
@@ -118,8 +119,38 @@ static void Lights() {
     Tried::OnExit();
 }
 
+/// The stars that the game gives, the ones that the resources leave, and the arrest.
+static void Stars() {
+    police::Police p;
+    police::Police::Do d = p.Step(0, false, 6, 1000);
+    Check(d.most == 6 && !d.clear && !d.release && d.raise == 0, "police: it begins with what the game has");
+    Check(p.Step(0, false, 6, 1016).most == -1 && p.Step(0, false, 6, 3100).most == 6, "police: and it is said again now and then, because the game also changes it");
+    d = p.Step(4, false, 2, 4000);
+    Check(d.most == 2 && d.clear && d.raise == 0, "police: with more than there may be, first they go");
+    Check(p.Step(0, false, 2, 4016).raise == 0 && p.Step(0, false, 2, 4300).raise == 2 && p.Step(2, false, 2, 4316).raise == 0, "police: and a moment later, once, the ones that stay");
+    d = p.Step(3, false, 0, 5000);
+    Check(d.clear && p.Step(0, false, 0, 5400).raise == 0, "police: where there is none nothing comes back");
+
+    p.Ask(5);
+    Check(p.Step(0, false, 6, 6000).raise == 5, "police: stars that are asked for are given");
+    p.Ask(1);
+    d = p.Step(5, false, 6, 7000);
+    Check(d.clear && d.raise == 0 && p.Step(0, false, 6, 7300).raise == 1, "police: and also fewer, that the game does not know how to do");
+    p.Ask(6);
+    Check(p.Step(1, false, 3, 7400).raise == 3, "police: never more than there may be");
+
+    Check(p.TakeArrest() == 0, "police: nobody was arrested yet");
+    p.Step(3, false, 6, 8000);
+    d = p.Step(0, true, 6, 8016);  // the game takes the stars away in the same frame
+    Check(d.release && d.clear && p.TakeArrest() == 3 && p.TakeArrest() == 0, "police: an arrest is undone and told once, with the stars that there were");
+    Check(!p.Step(0, true, 6, 8032).release && p.Step(0, true, 6, 10100).release && p.TakeArrest() == 0, "police: if the game insists it is undone again, and it is not another one");
+    p.Step(0, false, 6, 10200);
+    Check(p.Step(0, true, 6, 60000).release && p.TakeArrest() == 0, "police: without stars there is no arrest to tell");
+}
+
 int main() {
     Lights();
+    Stars();
     Image other;
     Fill(other);
     other.base[0x024F57A7 + 4] = 0x48;  // another build: its way out is not that one
@@ -142,7 +173,8 @@ int main() {
     const PartFn link = fn(0x024F5752 - 5), kind = fn(0x024F5431 - 5), near_ = fn(0x024F4FD5 - 4);
     Check(Ask(link, &linked) == 7 && Ask(kind, &linked) == 3 && Ask(near_, &linked) == 7, "before, with everything there");
     Check(Ask(link, &alone) == 1000 && Ask(kind, &alone) == 1000 && Ask(near_, nullptr) == 1000, "before, without what it was joined to, the game falls");
-    const int met = Together(m);
+    int met = 0;
+    for (int i = 0; i < 100 && met == 0; ++i) met = Together(m);  // with the computer busy they may run one after another
     Check(met > 0, "before, two threads are in the list at once");
 
     // It is put while others are running it.

@@ -109,6 +109,11 @@ struct GameLink {
     virtual void LockCar(abi::NativeHandle, bool /*shut*/) {}
     virtual double FuelOf(abi::NativeHandle) { return -1; }
     virtual void GiveFuel(abi::NativeHandle, double) {}
+    /// ScriptWorldPolice.h. The most stars that the police may give this player, and the ones that they have to have.
+    virtual void MostStars(int) {}
+    virtual void WantStars(int) {}
+    /// The stars that they had when the police arrested them, once. Zero if it did not.
+    virtual int TakeArrest() { return 0; }
     /// Down to where the notices of the resources come on the right side, in parts of the height.
     virtual void NoticesTo(float) {}
     virtual void VoiceTones(const std::map<std::string, VoiceTone>&) {}
@@ -276,6 +281,8 @@ public:
         game_.VoiceTones({});
         game_.VoiceGate(true);
         ShowDrawing();
+        game_.MostStars(6);
+        policeAt_ = 0;
         focus_.Clear();
         ApplyFocus();
         generation_ = 0;
@@ -1066,6 +1073,8 @@ private:
     void ForgetWeather(uint32_t instance);
     void DefineCars();
     void StepCars();
+    void DefinePolice();
+    void StepPolice();
     bool ShutForMe(const Bytes& state) const;
     Bytes Ask(Resource& r, const char* name, const Bytes& args);
     bool OnView(Resource& r, const mp::Vec& at, float& x, float& y);
@@ -1151,6 +1160,7 @@ private:
     const char* weatherNext_ = nullptr;  // the one that is coming, and when it has to be there
     uint64_t weatherAt_ = 0;
     uint64_t carsAt_ = 0;                // ScriptWorldCars.h
+    uint64_t policeAt_ = 0;              // ScriptWorldPolice.h
     std::set<uint32_t> shut_;            // the vehicles that do not open for this player
     Landing landing_;
     Stood stood_;                 // where it was before the resources moved it
@@ -1234,5 +1244,6 @@ private:
 #include "ScriptWorldFiveM.h"
 #include "ScriptWorldWeather.h"
 #include "ScriptWorldCars.h"
+#include "ScriptWorldPolice.h"
 #include "ScriptWorldBones.h"
 #include "ScriptWorldLanding.h"

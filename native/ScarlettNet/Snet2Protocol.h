@@ -274,7 +274,7 @@ inline std::vector<uint8_t> EncodeMovement(const MovementNode& n) {
         b.push_back(0xA1);
         b.push_back(uint8_t(nm.size()));
         b.insert(b.end(), nm.begin(), nm.end());
-        b.push_back(uint8_t((std::min)(uint8_t(5), n.wantedLevel)));
+        b.push_back(uint8_t((std::min)(uint8_t(6), n.wantedLevel)));
         uint8_t ext = (n.hasRot3 ? 1u : 0u) | (n.hasAimTarget ? 2u : 0u) | (n.stampMs != 0 ? 4u : 0u);
         b.push_back(ext);
         if (n.hasRot3) {
@@ -329,7 +329,7 @@ inline bool TryDecodeMovement(const uint8_t* b, size_t len, MovementNode& out) {
             p += 2;
             if (nl > 0) out.displayName.assign(reinterpret_cast<const char*>(b + p), nl);
             p += nl;
-            out.wantedLevel = (std::min)(uint8_t(5), b[p++]);
+            out.wantedLevel = (std::min)(uint8_t(6), b[p++]);
             uint8_t ext = b[p++];
             if ((ext & 1u) != 0 && p + 6 <= len) {
                 out.rotPitch = ReadI16LE(b + p) / 100.0f; p += 2;

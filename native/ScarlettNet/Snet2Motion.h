@@ -44,7 +44,7 @@ inline std::vector<uint8_t> Encode(const MovementNode& n, uint16_t slot, uint8_t
     std::vector<uint8_t> b;
     const bool rides = n.seat >= 0 || n.vehNetId != 0, drives = n.seat == 0;
     const bool distant = (std::max)({std::fabs(n.x), std::fabs(n.y), std::fabs(n.z)}) > kPlaceMost;
-    const uint32_t flags = (std::min)(uint32_t(n.wantedLevel), 5u) | (n.velX != 0 || n.velY != 0 || n.velZ != 0 ? kMoves : 0) | (rides ? kRides : 0) | (drives ? kDrives : 0) |
+    const uint32_t flags = (std::min)(uint32_t(n.wantedLevel), 6u) | (n.velX != 0 || n.velY != 0 || n.velZ != 0 ? kMoves : 0) | (rides ? kRides : 0) | (drives ? kDrives : 0) |
                            (rides && n.hasRot3 ? kTurns : 0) | (n.hasAimTarget ? kAims : 0) | (n.armour != 0 ? kArmoured : 0) | (n.health != kUsualHealth ? kHurt : 0) |
                            (n.weaponHash != 0 ? kArmed : 0) | (n.combatFlags != 0 ? kActs : 0) | (n.stampMs != 0 ? kStamped : 0) | (distant ? kDistant : 0);
     AppendU16LE(b, slot);

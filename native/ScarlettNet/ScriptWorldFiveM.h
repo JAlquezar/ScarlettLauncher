@@ -629,7 +629,7 @@ inline std::string World::IdleList() {
 /// where a pair is an entity (zero and a player, or one and its number of the network). One that is not here is nobody's fault.
 inline void World::Obey(const Bytes& order) {
     static const std::set<std::string> kKnown = {"SetEntityCoords", "SetEntityHeading", "FreezeEntityPosition", "SetPedArmour", "GiveWeaponToPed", "SetPedAmmo", "ClearPedTasks", "ClearPedTasksImmediately",
-        "TaskWarpPedIntoVehicle", "SetPedIntoVehicle", "SetVehicleDoorsLocked", "SetVehicleFuelLevel"};
+        "TaskWarpPedIntoVehicle", "SetPedIntoVehicle", "SetVehicleDoorsLocked", "SetVehicleFuelLevel", "SetPlayerWantedLevel", "ClearPlayerWantedLevel"};
     std::string name;
     try {
         mp::Reader a(order);
@@ -675,6 +675,7 @@ inline void World::DefineFiveMGame() {
     DefineFades();
     DefineWeather();
     DefineCars();
+    DefinePolice();
     DefineShapes();
     DefineLanding();
     DefineIdle();

@@ -11,6 +11,7 @@
 #include "NativeInvoker.h"
 #include "PhoneApps.h"
 #include "PhoneGlass.h"
+#include "Police.h"
 #include "RemotePeers.h"
 #include "ScreenCard.h"
 #include "ScriptSpawner.h"
@@ -267,6 +268,9 @@ public:
     }
     double FuelOf(abi::NativeHandle h) override { return Exists(h) ? game::Fuel(base_, h) : -1.0; }
     void GiveFuel(abi::NativeHandle h, double share) override { if (Exists(h)) game::SetFuel(base_, h, static_cast<float>(share)); }
+    void MostStars(int most) override { police::ThePolice().SetMost(most); }
+    void WantStars(int stars) override { police::ThePolice().Ask(stars); }
+    int TakeArrest() override { return police::ThePolice().TakeArrest(); }
     void Leave() override { leave_.store(true, std::memory_order_release); }
 
     /// What the scripts ask the voice for.

@@ -248,6 +248,10 @@ struct FakeLink : GameLink {
     void LockCar(NativeHandle h, bool shut) override { if (h == car) lock = shut ? 1 : 0; }
     double FuelOf(NativeHandle h) override { return h == car ? fuel : -1.0; }
     void GiveFuel(NativeHandle h, double share) override { if (h == car) fuel = share; }
+    int mostStars = -1, wantStars = -1, arrest = 0;
+    void MostStars(int most) override { mostStars = most; }
+    void WantStars(int stars) override { wantStars = stars; }
+    int TakeArrest() override { return std::exchange(arrest, 0); }
     NativeHandle LocalPed() override { return me; }
     NativeHandle PedOf(const std::string& id) override { return id == "far" ? NativeHandle{} : other; }
     uint32_t NetIdOf(NativeHandle h) override { return h == car ? 77u : 0u; }
@@ -2756,6 +2760,42 @@ static void Cars() {
           c.Until([&] { return c.Said("fuel\t25.0\tnil\t80.0\t0.0"); }), "cars: its fuel is read and given, from 0 to 100");
 }
 
+/// How many stars there may be where this player is, and that the server is told when they are arrested.
+static void Police() {
+    Client c(L"police");
+    c.Join();
+    double x = 0;
+    c.link.play = [&](const std::string& n, const Cells&, uint64_t* ret) { if (n == "GetEntityCoords") { ret[0] = Two(float(x), 0); ret[1] = detail::FloatCell(30); } return true; };
+    const auto wait = [&] { c.Step(40); return c.link.mostStars; };
+    Check(wait() == 6, "police: nobody said anything, and there are the six stars of the game");
+    c.Bag("global", "scarlett:maxStars", mp::Writer().Int(4).Take());
+    Check(wait() == 4, "police: the most that the server lets everybody have");
+    c.Bag("player:3", "scarlett:maxStars", mp::Writer().Int(2).Take());
+    c.Bag("player:4", "scarlett:maxStars", mp::Writer().Int(0).Take());
+    Check(wait() == 2, "police: and the one of this player, when it is lower");
+    c.Bag("global", "scarlett:policeAreas", mp::Writer().Array(2).Array(5).Number(500).Number(0).Number(30).Number(100).Int(0).Array(5).Number(0).Number(0).Number(0).Number(50).Int(5).Take());
+    Check(wait() == 2, "police: an area does not give more");
+    x = 450;
+    Check(wait() == 0, "police: inside of an area without police there are none");
+    x = 650;
+    Check(wait() == 2, "police: and outside of it there are again");
+    c.Bag("global", "scarlett:policeAreas", mp::Writer().Text("here").Take());
+    Check(wait() == 2, "police: areas that make no sense change nothing");
+
+    Check(!c.Sent(MessageKind::ClientEvent, "scarlett:arrested"), "police: nobody was arrested");
+    c.link.arrest = 3;
+    wait();
+    const Message* told = c.Sent(MessageKind::ClientEvent, "scarlett:arrested");
+    Check(told && told->data == mp::Writer().Array(1).Int(3).Take(), "police: the server is told of an arrest, with the stars that there were");
+
+    c.Event("scarlett:order", mp::Writer().Array(4).Text("SetPlayerWantedLevel").Int(3).Int(5).Bool(false).Take());
+    c.Step(2);
+    Check(c.link.wantStars == 5, "police: the server gives stars");
+    Check(c.Run("calm", "ClearPlayerWantedLevel(PlayerId()) SetPlayerWantedLevel(99, 4, false)") && c.link.wantStars == 0, "police: a resource takes them away, and does not give them to another player");
+    c.world.OnNewSession("server-2");
+    Check(wait() == 6, "police: what a server said does not go to the next one");
+}
+
 static void Weather() {
     // As the game keeps them: "rain" stands for "am_rain", and the one of GTA V is nowhere. What it reads back after rain was seen in the game.
     const weather::Short shorts[] = {{weather::HashOf("sunny"), weather::HashOf("am_sunny")}, {weather::HashOf("rain"), weather::HashOf("am_rain")}};
@@ -3348,7 +3388,7 @@ int main(int count, char** given) {
     const std::set<std::string> only(given + (count > 0 ? 1 : 0), given + count);
     struct Part { const char* name; void (*check)(); bool engine; };
     const Part parts[] = {{"packages", Packages, true}, {"talk", Talk, true}, {"limits", Limits, true}, {"natives", Natives, true}, {"dialects", Dialects, true}, {"hud", Hud, true}, {"base", Base, true}, {"core", Core, true}, {"money", MoneyAndList, true}, {"demo", Demo, true},
-        {"bones", Bones, true}, {"bazaar", Bazaar, true}, {"applications", Applications, true}, {"lab", Lab, true}, {"gamephone", GamePhone, true}, {"chatpage", ChatPage, true}, {"chat", ChatOfTheServer, true}, {"pages", Pages, true}, {"keys", Keys, true}, {"javascript", JavaScript, true}, {"templates", Templates, true}, {"compat", Compat, true}, {"fivem", FiveM, true}, {"weather", Weather, true}, {"cars", Cars, true}, {"lists", Lists, true},
+        {"bones", Bones, true}, {"bazaar", Bazaar, true}, {"applications", Applications, true}, {"lab", Lab, true}, {"gamephone", GamePhone, true}, {"chatpage", ChatPage, true}, {"chat", ChatOfTheServer, true}, {"pages", Pages, true}, {"keys", Keys, true}, {"javascript", JavaScript, true}, {"templates", Templates, true}, {"compat", Compat, true}, {"fivem", FiveM, true}, {"weather", Weather, true}, {"cars", Cars, true}, {"police", Police, true}, {"lists", Lists, true},
         {"models", ModelNames, false}, {"making", Making, false}, {"painting", Painting, false}, {"discord", DiscordCheck, false}};
     for (const std::string& name : only) Check(std::any_of(std::begin(parts), std::end(parts), [&](const Part& p) { return name == p.name; }), "there is a part called " + name);
     wchar_t exe[MAX_PATH]{}, temp[MAX_PATH]{};

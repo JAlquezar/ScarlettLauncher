@@ -37,6 +37,7 @@
 #include "PauseMenu.h"
 #include "PhoneApps.h"
 #include "PedCatalog.h"
+#include "Police.h"
 #include "RemotePeers.h"
 #include "HttpDownload.h"
 #include "ScriptGame.h"
@@ -1328,9 +1329,8 @@ void ExecuteAdminCommandsOnTick(
                     g_neverWanted.store(false);
                     g_clearWantedGraceUntilMs.store(0);
                     g_wasWantedSuppressed.store(false);
-                    scarlett::abi::SetMaxWantedLevel(base, 5);
                     scarlett::abi::SetPoliceIgnorePlayer(base, ped, false);
-                    scarlett::abi::SetPlayerWantedLevel(base, ped, cmd.intVal);
+                    scarlett::police::ThePolice().Ask(cmd.intVal);
                     tickLogs.push_back("Set player wanted level -> " + std::to_string(cmd.intVal));
                     g_nametagOverlay.ShowToast(
                         std::string(scarlett::i18n::Tr("Wanted level: ", "Nivel de b\xC3\xBAsqueda: ")) + std::to_string(cmd.intVal) + "\xE2\x98\x85", 3500);
@@ -1355,7 +1355,6 @@ void ExecuteAdminCommandsOnTick(
                     g_neverWanted.store(false);
                     g_clearWantedGraceUntilMs.store(0);
                     g_wasWantedSuppressed.store(false);
-                    scarlett::abi::SetMaxWantedLevel(base, 5);
                     scarlett::abi::SetPoliceIgnorePlayer(base, ped, false);
                     tickLogs.push_back("Never Wanted mode -> OFF");
                     g_nametagOverlay.ShowToast(scarlett::i18n::Tr("Never Wanted: OFF", "Sin Polic\xC3\xAD" "a: OFF"), 3500);
@@ -2972,22 +2971,31 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
     const bool suppressedWanted = g_neverWanted.load() || (now < g_clearWantedGraceUntilMs.load());
     if (suppressedWanted) {
         scarlett::abi::SetPoliceIgnorePlayer(base, ped, true);
-        if (g_neverWanted.load()) {
-            scarlett::abi::SetMaxWantedLevel(base, 0);
-        }
         if (localWanted > 0) {
             scarlett::abi::ClearPlayerWantedLevel(base, ped);
             scarlett::abi::SetPlayerWantedLevel(base, ped, 0);
             localWanted = 0;
         }
     } else if (g_wasWantedSuppressed.exchange(false)) {
-        scarlett::abi::SetMaxWantedLevel(base, 5);
         scarlett::abi::SetPoliceIgnorePlayer(base, ped, false);
+    }
+    const bool policeForResources = g_entitySync.HasPart(scarlett::live::kPartPolice);
+    const int32_t mostStars = g_neverWanted.load() ? 0 : policeForResources ? scarlett::police::ThePolice().Most() : scarlett::police::kMostStars;
+    {
+        const bool arrested = policeForResources && scarlett::game::IsPlayerBeingArrested(base, ped);
+        const scarlett::police::Police::Do act = scarlett::police::ThePolice().Step(localWanted, arrested, mostStars, now);
+        if (act.release) {
+            scarlett::game::ResetPlayerArrestState(base, ped);
+            tickLogs.push_back("[police] the game was arresting this player, with " + std::to_string(localWanted) + " stars: set free, and the server is told");
+        }
+        if (act.most >= 0) scarlett::abi::SetMaxWantedLevel(base, act.most);
+        if (act.clear) { scarlett::abi::ClearPlayerWantedLevel(base, ped); localWanted = 0; }
+        if (act.raise > 0) { scarlett::abi::SetPlayerWantedLevel(base, ped, act.raise); localWanted = (std::max)(localWanted, act.raise); }
     }
 
     std::string wantedSource;
     bool viaSharedVeh = false;
-    int32_t remoteWanted = g_remotePeers.GetAccompliceWantedLevel(pos, localVehNetId, localWanted, wantedSource, viaSharedVeh);
+    const int32_t remoteWanted = (std::min)(mostStars, g_remotePeers.GetAccompliceWantedLevel(pos, localVehNetId, localWanted, wantedSource, viaSharedVeh));
     if (suppressedWanted) g_remotePeers.SettleSharedWanted(remoteWanted);
     static int32_t s_lastNotifiedWanted = 0;
     static ULONGLONG s_lastNotifiedWantedMs = 0;
@@ -2997,7 +3005,6 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
     if (!suppressedWanted && remoteWanted > localWanted &&
         scarlett::abi::ElapsedMs(now, g_lastWantedSyncMs.load()) >= 2000ULL) {
         g_lastWantedSyncMs.store(now);
-        scarlett::abi::SetMaxWantedLevel(base, (std::max)(5, remoteWanted));
         scarlett::abi::SetPlayerWantedLevel(base, ped, remoteWanted);
         g_remotePeers.SettleSharedWanted(remoteWanted);
         localWanted = remoteWanted;
@@ -3934,7 +3941,7 @@ void DispatchPolledCommands(const std::string& body, const std::wstring& modDir)
                         ? static_cast<int32_t>(std::strtol(lvlStr.c_str(), nullptr, 10))
                         : ExtractJsonInt(cmdJson, "level", 0);
                     if (lvl < 0) lvl = 0;
-                    if (lvl > 5) lvl = 5;
+                    if (lvl > scarlett::police::kMostStars) lvl = scarlett::police::kMostStars;
                     PendingAdminCmd cmd{};
                     cmd.kind = CmdKind::Wanted;
                     cmd.intVal = lvl;
@@ -4398,7 +4405,7 @@ DWORD WINAPI UdpSyncThread(LPVOID) {
                     mv.vehFwdSpeed = snap.vehFwdSpeed;
                     mv.vehFlags = snap.vehFlags;
                     mv.bucketId = 0;
-                    mv.wantedLevel = static_cast<uint8_t>((std::max)(0, (std::min)(5, snap.wantedLevel)));
+                    mv.wantedLevel = static_cast<uint8_t>(std::clamp(snap.wantedLevel, 0, scarlett::police::kMostStars));
                     mv.hasRot3 = true;
                     mv.rotPitch = snap.rotPitch;
                     mv.rotRoll = snap.rotRoll;
