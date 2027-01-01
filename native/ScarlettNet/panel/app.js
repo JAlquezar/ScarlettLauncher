@@ -151,7 +151,7 @@ let launcher = { list: [], looking: false, entry: { phase: '' }, here: '' };
 const VIEWS = ['all', 'favorites', 'recent'];
 let view = 'all';
 const typed = () => at('search').value.trim();
-const isAddress = text => /^(https?:\/\/)?(\[[0-9a-f:]+\]|[a-z0-9-]+(\.[a-z0-9-]+)+|localhost)(:\d{1,5})?\/?$/i.test(text);
+const isAddress = text => /^(https?:\/\/)?(\[[0-9a-f:]+\]|[a-z0-9-]+(\.[a-z0-9-]+)+|localhost)(:\d{1,5})?\/?$/i.test(text) || /^[a-z0-9]{4}([- ][a-z0-9]{4}){2}$/i.test(text);
 
 function enter(row, address, name) {
   if (state.server && sure !== row.id) { sure = row.id; return mark(); }

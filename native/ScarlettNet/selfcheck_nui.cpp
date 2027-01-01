@@ -686,6 +686,9 @@ void WhereThePagesGo() {
     Check(!p.May(IpOf("127.0.0.1"), 5173, home), "what is being written in this PC is only for a server of this PC");
     p.server = IpOf("192.168.1.20");
     Check(p.May(IpOf("127.0.0.1"), 5173, home) && p.May(IpOf("::1"), 27021, home) && !p.May(IpOf("127.0.0.1"), 80, home) && !p.May(IpOf("192.168.1.50"), 5173, home), "and then it is");
+    p.away = true;
+    Check(p.May(IpOf("127.0.0.1"), 27021, home) && p.May(IpOf("::1"), 27021, home) && !p.May(IpOf("127.0.0.1"), 5173, home), "a server that the launcher brings: only its web, and nothing else of this PC");
+    p.away = false;
     Check(IsHomeName("router") && IsHomeName("nas.local") && IsHomeName("a.localhost") && IsHomeName("x.home.arpa") && !IsHomeName("example.com") && !IsHomeName("local.example.com") && !IsHomeName("::1"), "names of a house");
 
     Site s;

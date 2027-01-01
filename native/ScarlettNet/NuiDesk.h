@@ -73,11 +73,11 @@ public:
 
     /// Another session, or none with "": nothing of the previous one is seen any more, although the game runs no scripts yet.
     /// The address is the one that answered, in numbers, and the port is the one of its web: its pages may ask there wherever it is.
-    void NewSession(const std::string& server, const std::string& address = "", int port = 0) {
+    void NewSession(const std::string& server, const std::string& address = "", int port = 0, bool away = false) {
         session_ = !server.empty();
         loading_.Session(server);
         pages_.Session(server);
-        pages_.Server(address, port);
+        pages_.Server(address, port, away);
     }
     /// The player decides whether the pages see their network. By default, no.
     void Guard(bool closed) { pages_.Guard(closed); }

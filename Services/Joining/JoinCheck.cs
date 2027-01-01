@@ -17,7 +17,7 @@ public static class JoinCheck
     public static bool UsesGamePort(RemoteServerInfo info) => info.RelayPort > 0 && (string.IsNullOrWhiteSpace(info.TransportMode) || info.TransportMode.Equals("native-udp", StringComparison.OrdinalIgnoreCase));
 
     public static async Task<GamePortAnswer?> AskAsync(string address, RemoteServerInfo info, CancellationToken ct) =>
-        UsesGamePort(info) && Uri.TryCreate(ScarlettServerClient.NormalizeBaseUrl(address), UriKind.Absolute, out Uri? url) ? await GamePortPing.AskAsync(url.IdnHost, info.RelayPort, ct) : null;
+        UsesGamePort(info) && Passage.Passages.GameOf(address, info.RelayPort) is { Host.Length: > 0 } at ? await GamePortPing.AskAsync(at.Host, at.Port, ct) : null;
 
     public static string Explain(JoinObstacle why, RemoteServerInfo info)
     {

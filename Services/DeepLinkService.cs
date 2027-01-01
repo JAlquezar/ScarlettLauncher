@@ -67,7 +67,8 @@ public static class DeepLinkService
         else if (!string.IsNullOrWhiteSpace(uri.AbsolutePath) && uri.AbsolutePath != "/")
         {
             string pathHost = uri.AbsolutePath.Trim('/');
-            if (pathHost.Contains(':', StringComparison.Ordinal) || pathHost.Contains('.', StringComparison.Ordinal))
+            if (Meet.InviteCode.Clean(pathHost) is { Length: > 0 } code) serverAddress = code;
+            else if (pathHost.Contains(':', StringComparison.Ordinal) || pathHost.Contains('.', StringComparison.Ordinal))
             {
                 serverAddress = pathHost.StartsWith("http", StringComparison.OrdinalIgnoreCase)
                     ? pathHost

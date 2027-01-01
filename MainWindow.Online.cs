@@ -1,6 +1,7 @@
 using System.Windows;
 using System.Windows.Controls;
 using ScarlettLauncher.Services;
+using ScarlettLauncher.Services.Passage;
 using ScarlettLauncher.Services.Security;
 
 namespace ScarlettLauncher;
@@ -174,6 +175,7 @@ public partial class MainWindow
         bool launchGameAfter = false)
     {
         if (!MayJoinWith(ActiveRunner)) return;
+        address = AddressOf(address);
         if (!_joinGate.TryEnter(address, launchGameAfter)) { SetStatus(I18n.T("str.online.already_connecting")); return; }
         bool left = false;
         BtnDirectConnect.IsEnabled = false;
@@ -185,6 +187,9 @@ public partial class MainWindow
             if (string.IsNullOrEmpty(password) && fav is { RememberPassword: true } && !string.IsNullOrWhiteSpace(fav.EncryptedPassword))
                 password = CredentialVault.Unprotect(fav.EncryptedPassword);
 
+            if (Passages.IsMistaken(address) && StopsAtTheCode(address)) return;
+            using (var opening = new CancellationTokenSource(TimeSpan.FromSeconds(20))) await OpenWayAsync(address, opening.Token);
+            if (StopsAtTheCode(address)) return;
             using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(8));
             RemoteServerInfo? info = await ScarlettServerClient.GetServerInfoAsync(address, cts.Token);
 

@@ -125,7 +125,8 @@ public partial class MainWindow
         if (LarpInstaller.IsInstalled(ActiveRunner, _config))
         {
             if (!TryDeployPlugin(out pluginStatus)) { _activeSessionAddress = before; return; }
-            string baseUrl = ScarlettServerClient.NormalizeBaseUrl(address);
+            Services.Passage.Passages.Keep(address);
+            (string baseUrl, _, bool away) = Services.Passage.Passages.ForTheGame(address, res.RelayAddress);
             string charModel = CharacterCatalog.NormalizeModelSelection(_config.Profile.CharacterModel);
             _activeSessionFile = new ScarlettSessionFile(
                 baseUrl,
@@ -158,7 +159,8 @@ public partial class MainWindow
                 HomeGuard: _config.ProtectHomeNetwork,
                 ServerKeyHex: res.ServerKeyHex,
                 ReturnsAlone: _config.ReturnAfterRestart,
-                KeyMenu: _config.Keybinds.KeyMenu);
+                KeyMenu: _config.Keybinds.KeyMenu,
+                ServerAway: away);
 
             if (res.SessionKeySeed is { } sessionSeed)
                 ScarlettNetBridge.WriteSessionKey(ActiveRunner, _config, sessionSeed);
@@ -340,6 +342,7 @@ public partial class MainWindow
     private void EndActiveSession()
     {
         _sessionMonitor.Stop();
+        Services.Passage.Passages.Keep("");
         _activeSessionFile = null;
         _activeSessionPassword = null;
         ScarlettNetBridge.ClearSessionFile(ActiveRunner, _config);

@@ -117,7 +117,7 @@ public sealed record JoinServerResult(
 public static partial class ScarlettServerClient
 {
     public const int RecommendedServerProtocolVersion = RequiredServerProtocolVersion;
-    private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(5) };
+    private static readonly HttpClient Http = new(Passage.Passages.Handler()) { Timeout = TimeSpan.FromSeconds(5) };
 
     public static bool IsOutdatedServer(RemoteServerInfo? info) =>
         info is not null && info.ProtocolVersion < RecommendedServerProtocolVersion;

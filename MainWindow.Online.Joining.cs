@@ -1,6 +1,7 @@
 using System.Windows;
 using ScarlettLauncher.Services;
 using ScarlettLauncher.Services.Joining;
+using ScarlettLauncher.Services.Passage;
 using ScarlettLauncher.Services.Security;
 
 namespace ScarlettLauncher;
@@ -58,7 +59,17 @@ public partial class MainWindow
             }
             window.Show(wait);
         });
-        try { return await ScarlettServerClient.JoinServerAsync(address, _config.Profile, password, InstalledModTokens(), ct, rulesVersion, door: door, expected: expected); }
+        try
+        {
+            if (Passages.Of(address) is { IsOpen: true } way)
+            {
+                // The passage already proved which server it is. Nothing is sent to one that is not the one that was known.
+                if (!expected.Fits(way.ServerKeyHex)) return new(false, I18n.T("str.join.key_changed"), "", "", "", "", Code: ScarlettServerClient.OtherKey) { ServerKeyHex = way.ServerKeyHex };
+                expected = new ExpectedKey(way.ServerKeyHex, "");
+            }
+            JoinServerResult res = await ScarlettServerClient.JoinServerAsync(address, _config.Profile, password, InstalledModTokens(), ct, rulesVersion, door: door, expected: expected);
+            return res.Ok ? res with { RelayAddress = Passages.ForTheGame(address, res.RelayAddress).Relay } : res;
+        }
         finally { window?.Finish(); }
     }
 }

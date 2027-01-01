@@ -100,6 +100,7 @@ struct SessionConfig {
     bool allowPause = false;
     bool returnsAlone = false;  // the launcher goes back in by itself after a restart that was said
     bool homeGuard = true;  // the pages of the server do not see the network of the player
+    bool serverAway = false;  // it is reached by the launcher, so its address is of this PC without the server being here
     bool voiceEnabled = true;
     bool voicePushToTalk = true;
     std::string keyVoicePtt = "V";
@@ -705,6 +706,7 @@ bool LoadSessionConfig(const std::wstring& dir, SessionConfig& outCfg) {
     outCfg.transportMode = ExtractJsonString(raw, "transportMode");
     outCfg.characterModel = ExtractJsonString(raw, "characterModel");
     outCfg.allowPause = ExtractJsonBool(raw, "allowPause", false);
+    outCfg.serverAway = ExtractJsonBool(raw, "serverAway", false);
     // The rest may have been changed in the panel since this file was written.
     scarlett::panel::Values said;
     for (const char* name : scarlett::panel::kSettings)
@@ -3870,11 +3872,13 @@ void DrainUdpInbox(SOCKET sock, const std::wstring& modDir, const std::string& r
                 char address[INET_ADDRSTRLEN]{};
                 inet_ntop(AF_INET, &from.sin_addr, address, sizeof(address));
                 std::string web;
+                bool away = false;
                 {
                     std::lock_guard<std::mutex> lk(g_udpCfgMutex);
                     web = g_udpCfg.serverUrl;
+                    away = g_udpCfg.serverAway;
                 }
-                g_pages.NewSession(relayAddress, address, PortOfUrl(web));
+                g_pages.NewSession(relayAddress, address, PortOfUrl(web), away);
                 g_scripts.OnNewSession(relayAddress);
             }
             for (auto& em : res.entityMessages) {

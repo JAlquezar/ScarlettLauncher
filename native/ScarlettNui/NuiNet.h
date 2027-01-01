@@ -97,6 +97,7 @@ struct Permit {
     bool guard = true;              // false: the player wants the pages to see the home too
     Ip server{};                    // the server where the player is, when it is known
     uint16_t port = 0;              // where it answers the web
+    bool away = false;              // it is reached by the launcher: its address is of this PC, and the server is not here
     std::set<uint16_t> developing;  // pages that the resources have in this PC while somebody writes them: only if the server is here too
 
     bool May(const Ip& ip, uint16_t to, const Home& home) const {
@@ -104,7 +105,7 @@ struct Permit {
         if (!guard || (IsPublic(ip) && !home.Has(ip))) return true;
         if (IsNowhere(server)) return false;
         const bool here = home.IsOwn(server) && home.IsOwn(ip);
-        return ((here || ip == server) && port != 0 && to == port) || (here && developing.count(to) != 0);
+        return ((here || ip == server) && port != 0 && to == port) || (here && !away && developing.count(to) != 0);
     }
 };
 

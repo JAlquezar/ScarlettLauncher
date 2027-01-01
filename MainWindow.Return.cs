@@ -30,7 +30,8 @@ public partial class MainWindow
         if (!_joinGate.TryEnter(address, launchAfter: false)) return (ReturnAnswer.NotYet, "");
         try
         {
-            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(16));
+            await OpenWayAsync(address, cts.Token);
             if (await ScarlettServerClient.GetServerInfoAsync(address, cts.Token) is not { } info) return (ReturnAnswer.NotYet, "");
             JoinObstacle obstacle = JoinCheck.Of(info, await JoinCheck.AskAsync(address, info, cts.Token));
             if (obstacle != JoinObstacle.None) return (obstacle == JoinObstacle.GamePortSilent ? ReturnAnswer.NotYet : ReturnAnswer.No, obstacle.ToString());

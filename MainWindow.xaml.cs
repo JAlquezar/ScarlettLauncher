@@ -34,6 +34,7 @@ public partial class MainWindow : Window
         Loaded += (_, _) => Bootstrap();
         SizeChanged += OnLauncherSizeChanged;
         Closing += OnClosing;
+        InitializeWays();
     }
 
     // ---------------------------------------------------------------- start-up
@@ -221,6 +222,7 @@ public partial class MainWindow : Window
 
     private void OnClosing(object? sender, System.ComponentModel.CancelEventArgs e)
     {
+        if (!MayClose()) { e.Cancel = true; return; }
         I18n.LanguageChanged -= OnLanguageChanged;
         StopProTelemetry();
         _installCts?.Cancel();
@@ -246,6 +248,7 @@ public partial class MainWindow : Window
         }
 
         _sessionMonitor.Dispose();
+        Services.Passage.Passages.CloseAll();
         _relayHost.Dispose();
         _runner.Dispose();
         FlushLog();

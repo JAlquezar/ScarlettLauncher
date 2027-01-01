@@ -19,6 +19,8 @@ public sealed record JoinAttempt(string Address, string Server, RemoteServerInfo
 public interface IEntrySteps
 {
     Task<RemoteServerInfo?> InfoAsync(string address, CancellationToken ct);
+    /// <summary>Why a server that does not answer cannot be reached, when it is known. Empty when it is not.</summary>
+    string WhyNot(string address) => "";
     Task<JoinObstacle> ObstacleAsync(string address, RemoteServerInfo info, CancellationToken ct);
     ExpectedKey KnownKey(string address, RemoteServerInfo info);
     string? SavedPassword(string address);

@@ -141,6 +141,9 @@ public sealed class ScarlettServerProvider : IServerProvider
     public async Task<ServerProbeResult> ProbeAsync(ServerEndpoint server, CancellationToken ct)
     {
         RemoteServerInfo? info = await ScarlettServerClient.GetServerInfoAsync(server.Address, ct);
+        // With only the port of the game open, it is there all the same.
+        if (info is null && Meet.InviteCode.Clean(server.Address).Length == 0 && await Passage.Passages.OpenAsync(server.Address, null, ct) is not null)
+            info = await ScarlettServerClient.GetServerInfoAsync(server.Address, ct);
         if (info is null)
             return new ServerProbeResult(server.Id, false, null, "Offline");
 

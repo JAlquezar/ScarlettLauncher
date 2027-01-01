@@ -52,7 +52,7 @@ public sealed class ResourceCacheService
         WriteIndented = true,
         PropertyNameCaseInsensitive = true,
     };
-    private static readonly HttpClient DefaultHttp = new() { Timeout = TimeSpan.FromSeconds(15) };
+    private static readonly HttpClient DefaultHttp = new(Passage.Passages.Handler()) { Timeout = TimeSpan.FromSeconds(15) };
 
     private readonly HttpClient _http;
 

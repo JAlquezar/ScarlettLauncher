@@ -27,6 +27,7 @@ Welcome to **Scarlett Launcher**, an open-source (`Apache-2.0`) Windows launcher
 - Enable **Safe Mode (`LARP_NO_MODS=1`)** to test vanilla stability without uninstalling mods.
 
 ## 5. Online / Community Servers (`ScarlettServer`)
+- Write the code that a friend gives you, such as `K2YB-RHVP-ECR9`, to enter their server without its address and without anybody opening ports. The launcher has to stay open while you play.
 - Browse public directories or connect directly via `IP:Port` (with optional DPAPI encrypted password storage).
 - Inspect server rules, banner, social links, synced stats, and required mods.
 - The launcher remembers the key of each server. If one day the server at the same address has another, it asks you before sending anything: whoever runs it may have installed it again, or it may be another server.
@@ -40,7 +41,7 @@ Press **F1** in the game, also when you play alone. It needs Microsoft WebView2,
 
 | Tab | What it has |
 |---|---|
-| **Servers** | The same list as the launcher, with people and ping, your favorites and the last ones you played, a box to search or to write an address, and **Quick play**, which looks for a server with people and a good ping and tries up to three. |
+| **Servers** | The same list as the launcher, with people and ping, your favorites and the last ones you played, a box to search or to write an address or a code, and **Quick play**, which looks for a server with people and a good ping and tries up to three. |
 | **Settings** | Voice (microphone with a level bar, noise, volume, how far you hear), privacy, language and the key of this menu. What you change works at once. |
 | **Keys** | Every key of Scarlett and of the resources of the server you are in, with the whisper, speak and shout key. Enter changes one, Del removes it and Backspace brings back the usual one. |
 | **Console** | What the plugin writes in its log, and a line to run any order, such as `/bug the car disappeared`. |

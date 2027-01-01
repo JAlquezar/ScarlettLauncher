@@ -14,7 +14,7 @@ public static class ServerBannerCache
     private const int MaxBannerBytes = 6 * 1024 * 1024;
     private static readonly ConcurrentDictionary<string, ImageSource> Cache = new(StringComparer.OrdinalIgnoreCase);
     private static readonly ConcurrentDictionary<string, bool> Failed = new(StringComparer.OrdinalIgnoreCase);
-    private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(5) };
+    private static readonly HttpClient Http = new(Passage.Passages.Handler()) { Timeout = TimeSpan.FromSeconds(5) };
 
     public static Uri? ResolveBannerUri(string? rawBannerUrl, string? serverAddress)
     {

@@ -17,7 +17,7 @@ public sealed record ResolvedSaveTemplate(
 public static class OnlineAssetSyncService
 {
     private const int MinPeBytes = 4096;
-    private static readonly HttpClient SharedHttp = new() { Timeout = TimeSpan.FromSeconds(15) };
+    private static readonly HttpClient SharedHttp = new(Passage.Passages.Handler()) { Timeout = TimeSpan.FromSeconds(15) };
 
     public static string OnlineSaveCacheDir => Path.Combine(ConfigStore.Dir, "cache", "online-saves");
     public static string PluginsCacheDir => Path.Combine(ConfigStore.Dir, "cache", "plugins");

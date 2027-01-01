@@ -6,6 +6,7 @@ using System.Windows.Threading;
 using ScarlettLauncher.Services;
 using ScarlettLauncher.Services.InGame;
 using ScarlettLauncher.Services.Joining;
+using ScarlettLauncher.Services.Passage;
 using ScarlettLauncher.Services.Security;
 
 namespace ScarlettLauncher;
@@ -49,7 +50,7 @@ public partial class MainWindow
         {
             case "refresh": _ = LookForGameAsync(); break;
             case "favorite": TurnGameFavorite(order.Address); break;
-            case "enter" when order.Address.Length > 0: _ = EnterFromGameAsync(order, [(order.Address, order.Name.Length > 0 ? order.Name : order.Address)]); break;
+            case "enter" when order.Address.Length > 0: _ = EnterFromGameAsync(order, [(AddressOf(order.Address), order.Name.Length > 0 ? order.Name : AddressOf(order.Address))]); break;
             case "quick": _ = QuickFromGameAsync(order); break;
             case "answer": GameEntry.Answer(order.Number, new EntryAnswer(order.Yes, order.Always, order.Text, order.Remember)); break;
             case "cancel": if (GameEntry.Busy) GameEntry.Cancel(); else GameEntry.Forget(); break;
@@ -169,7 +170,12 @@ public partial class MainWindow
     {
         private static readonly TimeSpan Patience = TimeSpan.FromSeconds(8);
 
-        public Task<RemoteServerInfo?> InfoAsync(string address, CancellationToken ct) => ScarlettServerClient.GetServerInfoAsync(address, ct);
+        public async Task<RemoteServerInfo?> InfoAsync(string address, CancellationToken ct)
+        {
+            await w.OpenWayAsync(address, ct);
+            return await ScarlettServerClient.GetServerInfoAsync(address, ct);
+        }
+        public string WhyNot(string address) => Passages.IsMistaken(address) ? I18n.T("str.invite.mistake") : Passages.Explain(address);
         public async Task<JoinObstacle> ObstacleAsync(string address, RemoteServerInfo info, CancellationToken ct) => JoinCheck.Of(info, await JoinCheck.AskAsync(address, info, ct));
         public ExpectedKey KnownKey(string address, RemoteServerInfo info) => w.ExpectedKeyOf(address, info);
         public string? SavedPassword(string address) =>

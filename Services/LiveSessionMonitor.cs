@@ -11,7 +11,7 @@ namespace ScarlettLauncher.Services;
 /// </summary>
 public sealed class LiveSessionMonitor : IDisposable
 {
-    private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(4) };
+    private static readonly HttpClient Http = new(Passage.Passages.Handler()) { Timeout = TimeSpan.FromSeconds(4) };
 
     private CancellationTokenSource? _cts;
     private int _failureStreak;

@@ -70,7 +70,7 @@ public sealed class InGameEntry(IEntrySteps steps)
 
     private async Task<EntryEnd> EnterAsync(string address, string server, CancellationToken ct)
     {
-        if (await steps.InfoAsync(address, ct) is not { } info) return Failed(I18n.F("str.game.no_answer_fmt", server));
+        if (await steps.InfoAsync(address, ct) is not { } info) return Failed(steps.WhyNot(address) is { Length: > 0 } known ? known : I18n.F("str.game.no_answer_fmt", server));
         if (!string.IsNullOrWhiteSpace(info.Name)) State = State with { Server = info.Name };
 
         JoinObstacle why = await steps.ObstacleAsync(address, info, ct);

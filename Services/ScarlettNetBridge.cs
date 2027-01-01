@@ -37,7 +37,8 @@ public sealed record ScarlettSessionFile(
     bool HomeGuard = true,
     string ServerKeyHex = "",
     bool ReturnsAlone = false,
-    string KeyMenu = "F1");
+    string KeyMenu = "F1",
+    bool ServerAway = false);
 
 /// <summary>
 /// Clean-room bridge managing mods/scarlett_session.json, external AOB/NativeDB profiles,

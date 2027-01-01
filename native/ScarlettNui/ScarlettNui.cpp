@@ -476,6 +476,7 @@ private:
                 permit_.guard = r.Truth();
                 permit_.server = IpOf(r.Text());
                 permit_.port = uint16_t(r.Int());
+                permit_.away = !r.End() && r.Truth();
                 Permits();
                 break;
             }

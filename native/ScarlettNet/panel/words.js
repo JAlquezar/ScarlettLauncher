@@ -8,10 +8,10 @@ const WORDS = {
     // The bottom line
     enter: 'Join', change: 'Change', close: 'Close', erase: 'Del', back: 'Back', tab: 'Tab', favorite: 'Favorite', again: 'Look again', search: 'Search', run: 'Run', none: 'No key', usual: 'The usual one', pick: 'Choose',
     // Servers
-    searchHere: 'Search by name, or write an address', quick: 'Quick play', quickNote: 'The launcher looks for a server with people and a good ping, and tries up to three.',
-    view: 'Show', all: 'All', favorites: 'Favorites', recent: 'The last ones', looking: 'Looking for servers...', direct: 'Enter {0}', directNote: 'It is not in the list. You enter with its address.',
+    searchHere: 'Search by name, or write an address or a code', quick: 'Quick play', quickNote: 'The launcher looks for a server with people and a good ping, and tries up to three.',
+    view: 'Show', all: 'All', favorites: 'Favorites', recent: 'The last ones', looking: 'Looking for servers...', direct: 'Enter {0}', directNote: 'It is not in the list. You enter with what you wrote.',
     leave: 'Leave {0}', leaveNote: 'You leave the server and go on in your game.', here: 'You are here', sureLeave: 'Press again: you leave {0} to go in',
-    noneAll: 'There are no servers in the list now. You can write the address of one above.', noneFavorites: 'You have no favorites yet. Press F over a server.', noneRecent: 'You have not been in any server yet.', noneFound: 'No server with that name.',
+    noneAll: 'There are no servers in the list now. You can write the address or the code of one above.', noneFavorites: 'You have no favorites yet. Press F over a server.', noneRecent: 'You have not been in any server yet.', noneFound: 'No server with that name.',
     closed: 'The launcher is closed', closedNote: 'It is the launcher who enters the servers, because only it has your identity. Open it, and the list appears here by itself. You do not have to close the game.',
     wait: 'Asking the launcher...', players: 'Players', ping: 'Ping', region: 'Region', needs: 'Mods it needs', runs: 'Version', last: 'Last time', password: 'It has a password', guests: 'Only for the people of its list', silent: 'It does not answer', unknown: 'Not asked yet',
     // Entering
@@ -47,10 +47,10 @@ const WORDS = {
     servers: 'Servidores', settings: 'Ajustes', keys: 'Teclas', console: 'Consola',
     playing: 'En {0}', alone: 'En solitario', version: 'Scarlett {0}',
     enter: 'Entrar', change: 'Cambiar', close: 'Cerrar', erase: 'Supr', back: 'Volver', tab: 'Pestaña', favorite: 'Favorito', again: 'Buscar otra vez', search: 'Buscar', run: 'Ejecutar', none: 'Sin tecla', usual: 'La de siempre', pick: 'Elegir',
-    searchHere: 'Busca por nombre o escribe una dirección', quick: 'Partida rápida', quickNote: 'El launcher busca un servidor con gente y buen ping, y prueba hasta tres.',
-    view: 'Mostrar', all: 'Todos', favorites: 'Favoritos', recent: 'Los últimos', looking: 'Buscando servidores...', direct: 'Entrar en {0}', directNote: 'No está en la lista. Entras con su dirección.',
+    searchHere: 'Busca por nombre, o escribe una dirección o un código', quick: 'Partida rápida', quickNote: 'El launcher busca un servidor con gente y buen ping, y prueba hasta tres.',
+    view: 'Mostrar', all: 'Todos', favorites: 'Favoritos', recent: 'Los últimos', looking: 'Buscando servidores...', direct: 'Entrar en {0}', directNote: 'No está en la lista. Entras con lo que has escrito.',
     leave: 'Salir de {0}', leaveNote: 'Sales del servidor y sigues en tu partida.', here: 'Estás aquí', sureLeave: 'Pulsa otra vez: sales de {0} para entrar',
-    noneAll: 'Ahora no hay servidores en la lista. Arriba puedes escribir la dirección de uno.', noneFavorites: 'Aún no tienes favoritos. Pulsa F sobre un servidor.', noneRecent: 'Aún no has estado en ningún servidor.', noneFound: 'Ningún servidor con ese nombre.',
+    noneAll: 'Ahora no hay servidores en la lista. Arriba puedes escribir la dirección o el código de uno.', noneFavorites: 'Aún no tienes favoritos. Pulsa F sobre un servidor.', noneRecent: 'Aún no has estado en ningún servidor.', noneFound: 'Ningún servidor con ese nombre.',
     closed: 'El launcher está cerrado', closedNote: 'Es el launcher quien entra en los servidores, porque solo él tiene tu identidad. Ábrelo y la lista aparecerá aquí sola. No hace falta cerrar el juego.',
     wait: 'Preguntando al launcher...', players: 'Jugadores', ping: 'Ping', region: 'Región', needs: 'Mods que necesita', runs: 'Versión', last: 'Última vez', password: 'Tiene contraseña', guests: 'Solo para la gente de su lista', silent: 'No responde', unknown: 'Aún sin preguntar',
     lookingAt: 'Mirando {0}', joining: 'Entrando en {0}', waiting: 'Esperando a {0}', inside: 'Estás en {0}', insideText: 'El juego va hacia allí.', failed: 'No has podido entrar en {0}', failedAny: 'No has podido entrar', cancel: 'Cancelar', ok: 'Cerrar esto', moment: 'Un momento...',
