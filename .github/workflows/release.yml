@@ -81,6 +81,7 @@ jobs:
 
           Copy-Item LICENSE "$outDir/LICENSE" -Force
           Copy-Item NOTICE.md "$outDir/NOTICE.md" -Force
+          Copy-Item THIRD_PARTY_LICENSES.txt "$outDir/THIRD_PARTY_LICENSES.txt" -Force
           if (Test-Path "docs/USER_GUIDE.md") {
             Copy-Item "docs/USER_GUIDE.md" "$outDir/USER_GUIDE.md" -Force
           }
