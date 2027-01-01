@@ -6,6 +6,7 @@
 #include "DiscordLink.h"
 #include "GroundMarks.h"
 #include "MapMarks.h"
+#include "MapPlacer.h"
 #include "PhoneTypes.h"
 #include "ScriptControls.gen.h"
 #include "ScriptDraw.h"
@@ -253,6 +254,7 @@ public:
         StepPhone();
         StepChat();
         Frame();
+        StepPlaces();
         StepLanding();
         ApplyFocus();
         CheckCuts();
@@ -286,6 +288,7 @@ public:
         linesChanged_ = false;
         submixes_.clear();
         EndLanding();
+        ClearPlaces();
         stood_ = {};
         holder_ = filming_ = -1;
         toldBack_.clear();
@@ -550,6 +553,7 @@ private:
         Resource& mine = *r;
         resources_.push_back(std::move(r));
         OpenPage(mine);  // before its scripts: what they say to it while they load waits for it
+        OpenPlaces(mine);
         std::string problem;
         size_t script = 0;
         for (const PackageFile& f : mine.package->files) if (f.script) LoadInto(mine, f.path[0] == '@' ? f.path : "@" + w.id + "/" + f.path, w.result.scripts[script++], problem);
@@ -591,6 +595,7 @@ private:
         ClosePage(r);
         ForgetKeys(instance);
         ForgetCompat(instance);
+        ForgetPlaces(instance);
         const auto it = std::find_if(resources_.begin(), resources_.end(), [&](const auto& x) { return x.get() == &r; });
         const std::unique_ptr<Resource> gone = std::move(*it);
         resources_.erase(it);
@@ -969,7 +974,7 @@ private:
     }
     /// From the chat, or from ExecuteCommand: what is not from here is from the server.
     void Typed(const std::string& line) {
-        if (!open_ || RunCommand(line) || KeyOrders(line)) return;
+        if (!open_ || RunCommand(line) || KeyOrders(line) || PlaceOrders(line)) return;
         if (Lower(line) == "disconnect") { game_.Leave(); return; }
         Message m;
         m.kind = MessageKind::ClientCommand;
@@ -1115,6 +1120,15 @@ private:
     void FillAround(Resource& r, const std::vector<mp::Vec>& points, uint32_t colour, float alpha);
     void AddShape(Shape&& s);
     void DefineIdle();
+    // ScriptWorldPlaces.h: the maps of objects.
+    struct PlaceHands;
+    void DefinePlaces();
+    bool PutPlaces(Resource& r, const std::string& name, std::string_view text, std::string& why);
+    void OpenPlaces(Resource& r);
+    void StepPlaces();
+    void ForgetPlaces(uint32_t instance);
+    void ClearPlaces();
+    bool PlaceOrders(const std::string& line);
     void DefineLanding();
     void StepLanding();
     void EndLanding();
@@ -1197,6 +1211,10 @@ private:
     uint64_t routeNext_ = 0;
     uint64_t carsAt_ = 0;                // ScriptWorldCars.h
     std::set<uint32_t> shut_;            // the vehicles that do not open for this player
+    places::Placer placer_;              // ScriptWorldPlaces.h
+    places::Spot placesEye_;
+    uint64_t placesAt_ = 0;
+    bool placesSeen_ = false, placesOff_ = false;
     Landing landing_;
     Stood stood_;                 // where it was before the resources moved it
     int64_t holder_ = -1, filming_ = -1;  // the resource that keeps the character still, and the one that shows its own camera
@@ -1283,3 +1301,4 @@ private:
 #include "ScriptWorldCars.h"
 #include "ScriptWorldBones.h"
 #include "ScriptWorldLanding.h"
+#include "ScriptWorldPlaces.h"

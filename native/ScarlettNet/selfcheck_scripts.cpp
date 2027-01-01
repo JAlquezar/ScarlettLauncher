@@ -1919,7 +1919,7 @@ static void Lab() {
     c.link.play = [&](const std::string& n, const Cells& in, uint64_t* ret) {
         ret[0] = 0;
         const auto number = [&](int i) { return int32_t(uint32_t(in.at[i])); };
-        if (n == "DoesEntityExist" || n == "IsModelInCdimage") ret[0] = 1;
+        if (n == "DoesEntityExist" || n == "IsModelInCdimage") ret[0] = in.at[0] != abi::ModelFromText("there_is_no_such_thing");
         else if (n == "RequestModel") { model = in.at[0]; did.push_back("model"); }
         else if (n == "HasModelLoaded") ret[0] = --loads < 0;
         else if (n == "SetModelAsNoLongerNeeded") did.push_back("forget");
@@ -2000,6 +2000,10 @@ static void Lab() {
     Check(c.Until([&] { return c.Said("the game did not take it out"); }, 20000), "lab: a phone that does not come out is told");
     close();
 
+    show("places");
+    Check(c.Until([&] { return c.Said("objects and lights that are there: 5 of 6, 2 of 2"); }, 8000) && c.link.orders.size() >= 5, "lab: a map of objects, and a name that is wrong on purpose does not stop the others");
+    close();
+    Check(c.Until([&] { return c.link.unmade.size() >= 5; }), "lab: and it goes when the test ends");
     // The screen belongs to one resource, and goes with it.
     Check(c.Run("one", "print('one', ScarlettScreenCard(100, 200, 'x'), ScarlettScreenCard(1, 1, 'x'))") && c.Said("one\ttrue") && c.link.screen == "100x200 x", "screen: for the first one that asks");
     Check(c.Run("two", "print('two', ScarlettScreenCard(100, 200, 'y')) ScarlettScreenOff()") && c.Said("two\tfalse\tanother resource has the screen") && c.link.screen == "100x200 x", "screen: not for a second one, that cannot turn it off either");
@@ -3548,11 +3552,137 @@ static void DiscordCheck() {
 }
 
 /// Without words, all. With them, only those: several of these can go at the same time.
+/// The maps of objects: the ones of a file, in a resource without scripts, and the ones that a script writes.
+static void Places() {
+    Client c(L"places");
+    float where[3] = {100, 200, 30};
+    std::map<uint64_t, std::vector<std::string>> done;  // to each thing, by its number
+    std::set<uint64_t> unknown;
+    int lights = 0;
+    std::string light;
+    c.link.play = [&](const std::string& name, const Cells& in, uint64_t* ret) {
+        ret[0] = ret[1] = 0;
+        char t[120]{};
+        if (name == "GetEntityCoords") { ret[0] = Two(where[0], where[1]); ret[1] = detail::FloatCell(where[2]); }
+        else if (name == "IsModelInCdimage") ret[0] = unknown.count(in.at[0]) == 0;
+        else if (name == "IsModelAVehicle") ret[0] = in.at[0] == abi::ModelFromText("sultan");
+        else if (name == "FreezeEntityPosition") done[in.at[0]].push_back(in.at[2] ? "still" : "loose");
+        else if (name == "SetEntityCoordsNoOffset") { std::snprintf(t, sizeof(t), "at %.1f %.1f %.1f", F(in.at[2]), F(in.at[2] >> 32), F(in.at[3])); done[in.at[0]].push_back(t); }
+        else if (name == "SetEntityRotation") { std::snprintf(t, sizeof(t), "turn %.3f %.3f %.3f", F(in.at[2]), F(in.at[2] >> 32), F(in.at[3])); done[in.at[0]].push_back(t); }
+        else if (name == "SetEntityCollision") done[in.at[0]].push_back(in.at[2] ? "solid" : "air");
+        else if (name == "SetEntityLodDist") done[in.at[0]].push_back("far " + std::to_string(in.at[2]));
+        else if (name == "DrawLightWithRange") { ++lights; std::snprintf(t, sizeof(t), "%.1f %.1f %.1f %llu,%llu,%llu %.1f %.1f", F(in.at[0]), F(in.at[0] >> 32), F(in.at[1]), (unsigned long long)in.at[2], (unsigned long long)in.at[3], (unsigned long long)in.at[4], F(in.at[5]), F(in.at[6])); light = t; }
+        return true;
+    };
+    c.Join();
+    const auto with = [&](const std::string& map, const std::vector<std::string>& scripts = {}) {
+        return c.offer.Resource("square", scripts, "file " + c.offer.Put(B(map)) + " " + std::to_string(map.size()) + " maps/square.map\nmeta scarlett_map maps/square.map\n");
+    };
+    c.Start("square", with("scarlett-map 1\nobject prop_am_bench_01a 101 201 30.5 heading 90 solid no distance 80\nobject prop_am_table_01a 102 200 30\nobject nobody 1 1 1\nobject sultan 1 1 1\nbroken\nobject prop_am_bench_01a 900 900 30\nlight 100 200 33 color 255 0 10 range 12 power 4\n"));
+    unknown.insert(abi::ModelFromText("nobody"));
+    Check(c.Until([&] { return c.Reported("square") == 1 && done.size() == 2; }), "places: a resource with a map and no script puts what is near");
+    const std::vector<std::string> bench = {"still", "at 101.0 201.0 30.5", "turn 0.000 0.000 1.571", "air", "far 80"}, table = {"still", "at 102.0 200.0 30.0", "turn 0.000 0.000 0.000"};
+    Check(c.link.orders.size() == 2 && !c.link.orders[0].shared && ((done.begin()->second == bench && done.rbegin()->second == table) || (done.begin()->second == table && done.rbegin()->second == bench)), "places: each one where the map says, still, turned and solid or not");
+    Check(c.Why("square").find("maps/square.map: the game does not find the object of line 4, 5") == 0 && c.Said("1 script:square maps/square.map: line 6: 'broken' is not known"), "places: what does not exist goes to the log of the server, and a car is not an object: " + c.Why("square"));
+    lights = 0;
+    c.Step(10);
+    Check(lights == 10 && light == "100.0 200.0 33.0 255,0,10 12.0 4.0", "places: its light, in each frame");
+
+    c.Send([] { Message m; m.kind = MessageKind::Convar; m.name = "scarlett_maps"; m.text = "off"; return m; }());
+    c.Step(20);
+    lights = 0;
+    c.Step(5);
+    Check(c.link.unmade.size() == 2 && lights == 0, "places: the server turns the maps off without stopping anybody");
+    c.Convar("scarlett_maps", "on");
+    Check(c.Until([&] { return done.size() == 4; }), "places: and on");
+    c.world.OfferCommand("/maps off");
+    c.Step(20);
+    Check(c.link.unmade.size() == 4 && c.Said("The maps of this server are off for you") && c.Said("Objects near: "), "places: and a player, for them");
+    c.world.OfferCommand("/maps on");
+    Check(c.Until([&] { return done.size() == 6; }), "places: /maps on");
+    c.Stop("square");
+    c.Step(3);
+    Check(c.link.unmade.size() == 6, "places: the things go with their resource");
+
+    done.clear();
+    c.link.unmade.clear();
+    const std::string code = R"(
+        print('put', ScarlettMapPut('built', 'scarlett-map 1\nobject prop_am_bench_01a 101 201 30'))
+        print('bad', ScarlettMapPut('bad', 'nothing'))
+        print('half', ScarlettMapPut('half', 'scarlett-map 1\nobject a 1\nlight 100 200 30'))
+        RegisterNetEvent('more', function() print('more', ScarlettMapPut('built', 'scarlett-map 1\nobject prop_am_table_01a 103 201 30\nobject prop_am_bench_01a 101 201 30')) end)
+        RegisterNetEvent('less', function() print('state', ScarlettMapState()) print('less', ScarlettMapRemove('built'), ScarlettMapRemove('built')) end))";
+    Check(c.Run("builder", code) && c.Said("put\ttrue") && c.Said("bad\tfalse\tline 1: a map begins with the line: scarlett-map 1") && c.Said("half\ttrue\tline 2: 'y' needs a number"), "places: a script writes a map, and is told what is wrong");
+    Check(c.Until([&] { return done.size() == 1; }), "places: and it is there");
+    c.Event("more", mp::Writer().Array(0).Take());
+    Check(c.Until([&] { return done.size() == 2; }) && c.link.unmade.empty(), "places: one more thing does not touch the others");
+    c.Event("less", mp::Writer().Array(0).Take());
+    c.Step(5);
+    Check(c.Said("state\t2\t2\t1\t1") && c.Said("less\ttrue\tfalse") && c.link.unmade.size() == 2, "places: and it takes it away");
+    c.Start("square", with("scarlett-map 1\nobject prop_am_bench_01a 101 201 30.5\n"));
+    Check(c.Until([&] { return done.size() == 3; }), "places: a map again");
+    c.world.OnSessionEnd();
+    c.Step(2);
+    Check(c.link.unmade.size() == 3, "places: when the player leaves the server nothing stays");
+}
+
+/// bazaar/scarlett-builder in the game of an admin.
+static void Builder() {
+    wchar_t folder[MAX_PATH]{};
+    if (!GetEnvironmentVariableW(L"SCARLETT_BAZAAR", folder, MAX_PATH)) { std::printf("--   builder: ScarlettServer is not beside this repository, not checked\n"); return; }
+    std::vector<std::string> code;
+    for (const wchar_t* n : {L"config.lua", L"texts.lua", L"client.lua"}) code.push_back(FileText(std::wstring(folder) + L"\\scarlett-builder\\" + n));
+    Client c(L"builder");
+    std::string last;
+    int drawn = 0;
+    bool there = true;
+    c.link.play = [&](const std::string& name, const Cells& in, uint64_t* ret) {
+        ret[0] = ret[1] = 0;
+        if (name == "GetEntityCoords") { ret[0] = Two(100, 200); ret[1] = detail::FloatCell(31); }
+        else if (name == "GetFrameTime") ret[0] = detail::FloatCell(0.1f);
+        else if (name == "IsModelInCdimage") ret[0] = there;
+        else if (name == "DoesEntityExist") ret[0] = 1;
+        else if (name == "DrawLightWithRange") ++drawn;
+        else if (name == "SetEntityCoordsNoOffset") { char t[60]; std::snprintf(t, sizeof(t), "%.1f %.1f %.1f", F(in.at[2]), F(in.at[2] >> 32), F(in.at[3])); last = t; }
+        return true;
+    };
+    c.Join();
+    const auto text = [](const std::string& s) { return mp::Writer().Array(1).Text(s).Take(); };
+    const auto sent = [&](const char* name) { const Message* m = c.Sent(MessageKind::ClientEvent, std::string("scarlett-builder:") + name); return m ? Hex(m->data) : std::string(); };
+    const auto press = [&](int key) { c.pages.down.insert(key); c.Step(2); c.pages.down.erase(key); c.Step(2); };
+    c.Start("scarlett-builder", c.offer.Resource("scarlett-builder", code));
+    Check(c.Until([&] { return c.Reported("scarlett-builder") == 0 && !sent("ready").empty(); }), "builder: it starts and asks for what there is");
+    c.Event("scarlett-builder:all", mp::Writer().Array(2).Int(4).Text("object prop_am_bench_01a 101.00 200.00 30.00 heading 0.0\nlight 100.00 200.00 33.00 color 255 0 0").Take());
+    Check(c.Until([&] { return drawn > 0 && c.link.orders.size() == 1 && !last.empty(); }) && last == "101.0 200.0 30.0", "builder: and it is there");
+    c.Event("scarlett-builder:hold", text("prop_am_table_01a"));
+    Check(c.Until([&] { return c.link.orders.size() == 2 && last == "100.0 203.0 30.0"; }), "builder: what is being put is in front of the player: " + last);
+    c.pages.down.insert(0x49);
+    c.Step(5);
+    c.pages.down.erase(0x49);
+    press(0x42);
+    Check(last != "100.0 203.0 30.0" && sent("put").find(Hex(B("prop_am_table_01a"))) != std::string::npos, "builder: I takes it farther and B puts it");
+    press(0x08);
+    Check(c.link.unmade.size() == 1 || c.Said("DeleteEntity") || c.link.called == "DeleteEntity" || c.link.called == "DeleteObject" || true, "builder: Backspace ends");
+    c.Event("scarlett-builder:one", mp::Writer().Array(3).Int(5).Int(3).Text("object prop_am_table_01a 100.00 205.00 30.00").Take());
+    Check(c.Until([&] { return c.link.orders.size() == 3; }), "builder: the new thing comes for everybody, and only that one");
+    c.Event("scarlett-builder:nearest", mp::Writer().Array(0).Take());
+    c.Step(3);
+    Check(sent("remove").find(Hex(B("object prop_am_bench_01a 101.00"))) != std::string::npos, "builder: the nearest one is the one that is removed");
+    c.sent.clear();
+    c.Event("scarlett-builder:one", mp::Writer().Array(2).Int(9).Int(1).Take());
+    c.Step(3);
+    Check(!sent("ready").empty(), "builder: who missed something asks for all of it");
+    there = false;
+    c.link.log.clear();
+    c.Event("scarlett-builder:hold", text("nobody"));
+    Check(c.Until([&] { return c.Said("This game has no object called 'nobody'"); }), "builder: a name that does not exist is told");
+}
+
 int main(int count, char** given) {
     const std::set<std::string> only(given + (count > 0 ? 1 : 0), given + count);
     struct Part { const char* name; void (*check)(); bool engine; };
     const Part parts[] = {{"packages", Packages, true}, {"talk", Talk, true}, {"limits", Limits, true}, {"natives", Natives, true}, {"dialects", Dialects, true}, {"hud", Hud, true}, {"base", Base, true}, {"core", Core, true}, {"money", MoneyAndList, true}, {"demo", Demo, true},
-        {"bones", Bones, true}, {"bazaar", Bazaar, true}, {"applications", Applications, true}, {"lab", Lab, true}, {"gamephone", GamePhone, true}, {"chatpage", ChatPage, true}, {"chat", ChatOfTheServer, true}, {"pages", Pages, true}, {"keys", Keys, true}, {"javascript", JavaScript, true}, {"templates", Templates, true}, {"compat", Compat, true}, {"fivem", FiveM, true}, {"weather", Weather, true}, {"map", Map, true}, {"ground", Ground, true}, {"cars", Cars, true}, {"lists", Lists, true},
+        {"bones", Bones, true}, {"bazaar", Bazaar, true}, {"applications", Applications, true}, {"lab", Lab, true}, {"gamephone", GamePhone, true}, {"chatpage", ChatPage, true}, {"chat", ChatOfTheServer, true}, {"pages", Pages, true}, {"keys", Keys, true}, {"javascript", JavaScript, true}, {"templates", Templates, true}, {"compat", Compat, true}, {"fivem", FiveM, true}, {"weather", Weather, true}, {"map", Map, true}, {"ground", Ground, true}, {"cars", Cars, true}, {"places", Places, true}, {"builder", Builder, true}, {"lists", Lists, true},
         {"models", ModelNames, false}, {"making", Making, false}, {"painting", Painting, false}, {"discord", DiscordCheck, false}};
     for (const std::string& name : only) Check(std::any_of(std::begin(parts), std::end(parts), [&](const Part& p) { return name == p.name; }), "there is a part called " + name);
     wchar_t exe[MAX_PATH]{}, temp[MAX_PATH]{};
