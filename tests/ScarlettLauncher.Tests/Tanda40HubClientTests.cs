@@ -116,53 +116,6 @@ public sealed class Tanda40HubClientTests
     }
 
     [Fact]
-    public async Task HubTelemetryClient_RespectsOptInGuardAndParsesRecommendations()
-    {
-        var handler = new CapturingHttpHandler(req =>
-        {
-            if (req.RequestUri!.AbsolutePath.EndsWith("/report"))
-            {
-                return new HttpResponseMessage(HttpStatusCode.OK)
-                {
-                    Content = new StringContent("{\"ok\":true}", Encoding.UTF8, "application/json"),
-                };
-            }
-
-            string recJson = JsonSerializer.Serialize(new
-            {
-                ok = true,
-                recommendations = new[]
-                {
-                    new { runnerId = "larpcity-nvidia", gpuVendor = "NVIDIA", gpuModel = "RTX 4070 Ti", samplesCount = 14, avgFps = 95.5, crashRate = 0.0, stabilityScore = 93.88 },
-                },
-            });
-            return new HttpResponseMessage(HttpStatusCode.OK)
-            {
-                Content = new StringContent(recJson, Encoding.UTF8, "application/json"),
-            };
-        });
-
-        using var http = new HttpClient(handler);
-
-        // Strictly zero HTTP calls when opt-in is false
-        bool sentDisabled = await HubTelemetryClient.ReportSessionAsync(
-            "http://localhost:27050", optInEnabled: false, "larpcity-nvidia", "NVIDIA", "RTX 4070 Ti", 90.0, 300, false, http);
-        Assert.False(sentDisabled);
-        Assert.Empty(handler.Requests);
-
-        // Sends anonymous aggregate when opt-in is true
-        bool sentEnabled = await HubTelemetryClient.ReportSessionAsync(
-            "http://localhost:27050", optInEnabled: true, "larpcity-nvidia", "NVIDIA", "RTX 4070 Ti", 90.0, 300, false, http);
-        Assert.True(sentEnabled);
-        Assert.Single(handler.Requests);
-
-        PortGpuRecommendation? top = await HubTelemetryClient.FetchRecommendedPortAsync("http://localhost:27050", "4070", http);
-        Assert.NotNull(top);
-        Assert.Equal("larpcity-nvidia", top!.RunnerId);
-        Assert.Equal(95.5, top.AvgFps);
-    }
-
-    [Fact]
     public async Task ProbeAllConcurrentAsync_ReturnsOfflineWhenServerUnreachableInsteadOfCancelling()
     {
         // TEST-NET-2 non-routable IP or unused closed localhost port should return Reachable=false, never throw OperationCanceledException

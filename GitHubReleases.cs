@@ -100,27 +100,5 @@ public static class GitHubReleases
 
     public static Task DownloadAsync(ReleaseAsset asset, string destination, IProgress<double>? progress,
         CancellationToken ct, HttpClient? http = null) =>
-        DownloadCoreAsync(asset, destination, progress, http ?? Http, ct);
-
-    private static async Task DownloadCoreAsync(ReleaseAsset asset, string destination, IProgress<double>? progress,
-        HttpClient http, CancellationToken ct)
-    {
-        using var response = await http.GetAsync(asset.Url, HttpCompletionOption.ResponseHeadersRead, ct);
-        response.EnsureSuccessStatusCode();
-
-        long total = response.Content.Headers.ContentLength ?? asset.Size;
-        await using var input = await response.Content.ReadAsStreamAsync(ct);
-        await using var output = File.Create(destination);
-
-        var buffer = new byte[81920];
-        long done = 0;
-        int read;
-        while ((read = await input.ReadAsync(buffer, ct)) > 0)
-        {
-            await output.WriteAsync(buffer.AsMemory(0, read), ct);
-            done += read;
-            if (total > 0)
-                progress?.Report((double)done / total);
-        }
-    }
+        SteadyDownload.ToFileAsync(http ?? Http, asset, destination, progress, ct);
 }

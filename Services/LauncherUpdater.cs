@@ -50,8 +50,10 @@ public static partial class LauncherUpdater
             SignedFile? signed = await RequireSignatureAsync(update, http ?? PageHttp, keys ?? ReleaseSignature.TrustedKeys, ct);
             string size = update.Asset.Size > 0 ? $" ({update.Asset.Size / 1048576.0:F1} MB)" : "";
             log.Report($"[scarlett] descargando {update.Asset.Name}{size}");
-            await GitHubReleases.DownloadAsync(update.Asset, tempZip, progress, ct, http);
-            await ApplyFromZipAsync(tempZip, signed?.Sha256 ?? update.ExpectedSha256, signed?.Size ?? update.Asset.Size, installDir, log, ct);
+            string sha = signed?.Sha256 ?? update.ExpectedSha256;
+            long bytes = signed?.Size ?? update.Asset.Size;
+            await GitHubReleases.DownloadAsync(update.Asset with { Sha256 = sha, Size = bytes }, tempZip, progress, ct, http);
+            await ApplyFromZipAsync(tempZip, sha, bytes, installDir, log, ct);
             return Path.Combine(installDir, ExeFileName);
         }
         finally

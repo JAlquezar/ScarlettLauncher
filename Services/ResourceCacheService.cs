@@ -112,7 +112,7 @@ public sealed class ResourceCacheService
                 {
                     Directory.CreateDirectory(shardDir);
                     string url = $"{baseUrl}/api/resources/file/{Uri.EscapeDataString(res.Id)}/{EscapeRelativePath(asset.Path)}";
-                    await DownloadAndVerifyAsync(url, objPath, sha, ct);
+                    await SteadyDownload.ToFileAsync(_http, new ReleaseAsset(asset.Path, url, asset.SizeBytes, sha), objPath, null, ct, insist: false);
                     downloaded++;
                 }
 
@@ -140,30 +140,6 @@ public sealed class ResourceCacheService
             TotalCachedBytes = index.Values.Sum(v => v.SizeBytes),
             VfsManifestPath = vfsManifestOutPath,
         };
-    }
-
-    private async Task DownloadAndVerifyAsync(string url, string destPath, string expectedSha, CancellationToken ct)
-    {
-        string tmp = destPath + $".{Guid.NewGuid():N}.tmp";
-        try
-        {
-            using HttpResponseMessage res = await _http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, ct);
-            res.EnsureSuccessStatusCode();
-            await using (FileStream fs = File.Create(tmp))
-            await using (Stream src = await res.Content.ReadAsStreamAsync(ct))
-            {
-                await src.CopyToAsync(fs, ct);
-            }
-
-            if (!VerifyFileSha256(tmp, expectedSha))
-                throw new InvalidDataException($"SHA-256 mismatch downloading '{url}'.");
-
-            File.Move(tmp, destPath, overwrite: true);
-        }
-        finally
-        {
-            if (File.Exists(tmp)) { try { File.Delete(tmp); } catch { } }
-        }
     }
 
     private static int EnforceLruQuota(

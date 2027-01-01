@@ -1830,9 +1830,6 @@
                                     <CheckBox x:Name="ChkStreamerPrivacyMode" Margin="0,0,0,8"
                                               Content="{DynamicResource str.ux.streamer_toggle}"
                                               Checked="OnStreamerPrivacyChanged" Unchecked="OnStreamerPrivacyChanged" />
-                                    <CheckBox x:Name="ChkAnonymousTelemetry" Margin="0,0,0,10"
-                                              Content="{DynamicResource str.ux.telemetry_toggle}"
-                                              Checked="OnAnonymousTelemetryChanged" Unchecked="OnAnonymousTelemetryChanged" />
                                     <WrapPanel>
                                         <Button x:Name="BtnExportCrashBundle" Content="{DynamicResource str.ux.btn_crash_bundle}"
                                                 Style="{StaticResource Btn}" Margin="0,0,8,6" Click="OnExportCrashBundle" />

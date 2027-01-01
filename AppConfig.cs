@@ -121,7 +121,6 @@ public sealed class AppConfig
     /// <summary>The launcher asks before it starts the game when something is not as it should be.</summary>
     public bool ChecksBeforePlaying { get; set; } = true;
     public bool WebView2OfferRefused { get; set; }
-    public bool EnableAnonymousTelemetry { get; set; }
     public bool OnboardingTourCompleted { get; set; }
     public int OnboardingTourVersion { get; set; }
 }
