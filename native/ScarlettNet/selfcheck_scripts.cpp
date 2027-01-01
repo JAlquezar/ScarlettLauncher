@@ -4023,6 +4023,175 @@ static void CharacterTasks() {
           last("GetScriptTaskStatus")[2] == 0x51 && times("TaskFleePed") == 1, "tasks: a script of GTA V asks by the name, and this game by its number");
 }
 
+/// The benches of the city: which one is free, whose it is, and how the character gets there.
+static void CitySeats() {
+    Client c(L"seats");
+    constexpr uint32_t kBench = 0xD764A948u, kChair = 0x3168E410u, kGroup = 0x11112222u, kRail = 0xE947F606u, kOther = 0x99999999u;
+    struct Place { uint64_t id; uint32_t type; float x, y; bool used = false; };
+    std::vector<Place> map = {{0xA1, kBench, 3, 0}, {0xA2, kBench, 3.8f, 0}, {0xA3, kChair, 9, 0}, {0xA4, kRail, 0, 2}, {0xA5, kOther, 0, 1}, {0xA6, kOther, 40, 0}};
+    std::vector<std::pair<std::string, std::vector<uint64_t>>> asked;
+    std::pair<float, float> me{0.0f, 0.0f};
+    uint64_t sitting = 0;
+    bool any = false, dead = false, riding = false;
+    c.link.play = [&](const std::string& n, const Cells& in, uint64_t* ret) {
+        asked.emplace_back(n, std::vector<uint64_t>(in.at, in.at + in.count));
+        ret[0] = ret[1] = 0;
+        const auto which = [&](size_t cell) -> const Place* { for (const Place& p : map) if (p.id == in.at[cell]) return &p; return nullptr; };
+        if (n == "GetEntityCoords") ret[0] = Two(me.first, me.second);
+        else if (n == "DoesEntityExist") ret[0] = 1;
+        else if (n == "IsEntityDead") ret[0] = dead;
+        else if (n == "IsPedInAnyVehicle") ret[0] = riding;
+        else if (n == "IsPedUsingThisScenario") ret[0] = sitting != 0 && sitting == in.at[2];
+        else if (n == "IsPedUsingAnyScenario") ret[0] = sitting != 0 || any;
+        else if (n == "FindScenarioOfTypeHash") {
+            // As the game: the nearest of that scene or of a group that has it, and of any when it does not know it.
+            const float* at = reinterpret_cast<const float*>(in.at);
+            const uint32_t type = uint32_t(in.at[2]);
+            const bool knows = type == kBench || type == kChair || type == kRail;
+            double best = script::detail::CellFloat(in.at[3]);
+            for (const Place& p : map) {
+                if ((knows && p.type != type && !(p.type == kGroup && type == kChair)) || (uint32_t(in.at[4]) != 0 && p.used)) continue;
+                if (const double gap = std::hypot(p.x - at[0], p.y - at[1]); gap <= best) { best = gap; ret[0] = p.id; }
+            }
+        }
+        else if (n == "GetScenarioPointCoords") { if (const Place* p = which(0)) ret[0] = Two(p->x, p->y); }
+        else if (n == "GetScenarioPointHeading") ret[0] = script::detail::FloatCell(float(3.14159265 / 2));
+        else if (n == "GetScenarioPointType") { if (const Place* p = which(0)) ret[0] = p->type; }
+        else if (n == "GetPedUsingScenarioPoint") { if (const Place* p = which(0); p && p->used) { ret[0] = 70; ret[1] = 1; } }
+        return true;
+    };
+    const auto times = [&](const char* name) { return std::count_if(asked.begin(), asked.end(), [&](const auto& a) { return a.first == name; }); };
+    const auto last = [&](const char* name) { for (auto a = asked.rbegin(); a != asked.rend(); ++a) if (a->first == name) return a->second; return std::vector<uint64_t>(16); };
+    const auto said = [&](const std::string& text) { return std::count_if(c.link.log.begin(), c.link.log.end(), [&](const std::string& l) { return l.find(text) != std::string::npos; }); };
+    const auto seconds = [&](double s) { c.Step(int(s * 1000 / 16) + 1); };
+    const auto order = [&](const std::string& line) { asked.clear(); c.world.OfferCommand("/" + line); c.Step(2); };
+    int64_t number = 0;
+    mp::Vec wants;
+    const auto asks = [&](bool seat) {
+        for (auto m = c.sent.rbegin(); m != c.sent.rend(); ++m) if (m->name == "scarlett:seatAsked") {
+            mp::Reader a(m->data);
+            const size_t n = a.Array();
+            number = a.Int();
+            const bool on = a.Truth();
+            if (on && n == 3) wants = a.Vector();
+            return on == seat;
+        }
+        return false;
+    };
+    const auto answer = [&](int player, bool yes, const mp::Vec& at, const char* why = "") {
+        mp::Writer w;
+        if (yes) w.Array(4).Int(number).Bool(true).Vector(at).Int(0); else w.Array(3).Int(number).Bool(false).Text(why);
+        c.Bag("player:" + std::to_string(player), "scarlett:seat", w.Take());
+    };
+    c.Join();
+    c.Player(4, "other", "Other");
+    Check(c.Run("sits", R"lua(
+        RegisterCommand('find', function(_, a) local s = ScarlettFindSeat(nil, tonumber(a[1]), a[2]) print('found ' .. (s and ('%.1f %.1f %.0f %x %.1f'):format(s.at.x, s.at.y, s.heading, s.scene, s.distance) or 'none')) end)
+        RegisterCommand('sit', function(_, a) local s, why = ScarlettUseSeat(a[1] and ScarlettFindSeat(nil, 12, tonumber(a[1]) or a[1])) print('sits ' .. (s and ('%.1f'):format(s.at.x) or 'no ' .. why)) end)
+        RegisterCommand('up', function() print('up ' .. tostring(ScarlettLeaveSeat())) end)
+        RegisterCommand('badseat', function() print(pcall(ScarlettFindSeat, nil, 5, {})) end)
+        AddEventHandler('scarlett:seat', function(what, at, why) print(('seat %s %.1f %s'):format(what, at.x, why)) end)
+    )lua"), "seats: a resource that sits");
+    order("find");
+    Check(said("found 3.0 0.0 90 d764a948 3.0") == 1, "seats: the nearest one where somebody sits");
+    order("find 6 lean");
+    Check(said("found 0.0 2.0 90 e947f606 2.0") == 1, "seats: or where somebody leans, and never a place for another thing");
+    order("find 2");
+    Check(said("found none") == 1, "seats: none so near");
+    order("badseat");
+    Check(said("no scene to look for") == 1, "seats: an empty list is an error");
+    map[0].used = true;
+    order("find");
+    Check(said("found 3.8 0.0 90 d764a948 3.8") == 1, "seats: the one of somebody of the street is not free");
+    map[0].used = false;
+    answer(4, true, {3, 0, 0});
+    order("find");
+    Check(said("found 3.8 0.0 90 d764a948 3.8") == 2, "seats: nor the one of another player, and behind it there is another");
+    c.Bag("player:4", "scarlett:seat", mp::Writer().Nil().Take());
+    map[1].type = kGroup;
+    map[0].x = 30;
+    order("find");
+    Check(said("found 3.8 0.0 90 11112222 3.8") == 1, "seats: also one of a group of scenes");
+    map[1].type = kBench;
+    map[0].x = 3;
+
+    order("sit");
+    Check(said("sits 3.0") == 1 && asks(true) && wants.x == 3 && times("TaskUseScenarioPoint") == 0, "seats: the server is asked before going");
+    answer(3, true, wants);
+    seconds(0.3);
+    const auto task = last("TaskUseScenarioPoint");
+    Check(times("TaskUseScenarioPoint") == 1 && task.size() == 13 && task[0] == 1 && task[2] == 0xA1 && task[3] == 0 && int32_t(task[5]) == -1 && task[6] == 1 && task[8] == 0 && script::detail::CellFloat(task[10]) == -1.0f, "seats: and then it goes to that one");
+    me = {2.6f, 0.0f};
+    sitting = 0xA1;
+    seconds(0.3);
+    Check(said("seat using 3.0") == 1 && times("TaskUseNearestScenarioToCoord") == 0, "seats: it is told when the character sits");
+    seconds(3);
+    Check(said("seat ") == 1 && times("ClearPedTasks") == 0, "seats: and there it stays");
+    order("up");
+    Check(said("up true") == 1 && said("seat left 3.0 asked") == 1 && asks(false) && times("ClearPedTasks") == 1, "seats: until it gets up, and the seat is free again");
+    sitting = 0;
+    order("up");
+    Check(said("up false") == 1 && times("ClearPedTasks") == 0, "seats: once");
+
+    me = {0.0f, 0.0f};
+    order("sit");
+    asks(true);
+    answer(3, false, {}, "taken");
+    seconds(0.3);
+    Check(said("seat failed 3.0 taken") == 1 && times("TaskUseScenarioPoint") == 0, "seats: the server says no");
+    order("sit");
+    seconds(4.5);
+    Check(said("seat failed 3.0 no answer") == 1, "seats: or nothing");
+    order("sit");
+    asks(true);
+    answer(3, true, wants);
+    seconds(5);
+    Check(times("TaskUseNearestScenarioToCoord") == 1, "seats: if it does not move, it is asked in another way");
+    seconds(25);
+    Check(times("TaskUseNearestScenarioToCoord") == 1 && said("seat failed 3.0 time") == 1 && times("ClearPedTasks") == 1, "seats: and it is not left trying for ever");
+
+    order("sit");
+    asks(true);
+    answer(3, true, wants);
+    seconds(0.3);
+    me = {3.0f, 0.0f};
+    any = true;
+    seconds(1.5);
+    Check(said("seat using 3.0") == 2, "seats: there, and in a scene, is enough");
+    any = false;
+    seconds(1.5);
+    Check(said("seat left 3.0") == 2 && asks(false), "seats: a hit gets it up");
+    any = true;
+    order("sit");
+    asks(true);
+    answer(3, true, wants);
+    seconds(1.5);
+    c.Bag("player:3", "scarlett:seat", mp::Writer().Nil().Take());
+    seconds(0.3);
+    Check(said("seat left 3.0 server") == 1 && times("ClearPedTasks") == 1, "seats: the server can get them up");
+    any = false;
+    riding = true;
+    order("sit");
+    Check(said("sits no vehicle") == 1, "seats: not from a vehicle");
+    riding = false;
+    dead = true;
+    order("sit");
+    Check(said("sits no dead") == 1, "seats: nor dead");
+    dead = false;
+    me = {100.0f, 0.0f};
+    order("sit");
+    Check(said("sits no none") == 1, "seats: nor where there are none");
+    me = {0.0f, 0.0f};
+    order("sit");
+    asks(true);
+    answer(3, true, wants);
+    seconds(0.3);
+    asked.clear();
+    c.Stop("sits");
+    c.Step(3);
+    Check(asks(false) && times("ClearPedTasks") == 1, "seats: with its resource stopped, nobody stays there");
+}
+
 /// A car of the traffic that a resource stops: to the side, waiting there, and on its way again. Its driver is the 500, and the car the 77.
 static void StoppedCars() {
     Client c(L"traffic");
@@ -6349,7 +6518,7 @@ int main(int count, char** given) {
     const std::set<std::string> only(given + (count > 0 ? 1 : 0), given + count);
     struct Part { const char* name; void (*check)(); bool engine; };
     const Part parts[] = {{"packages", Packages, true}, {"talk", Talk, true}, {"limits", Limits, true}, {"natives", Natives, true}, {"dialects", Dialects, true}, {"hud", Hud, true}, {"base", Base, true}, {"core", Core, true}, {"money", MoneyAndList, true}, {"target", Targets, true}, {"workshop", Workshop, true}, {"places", Places, true}, {"demo", Demo, true},
-        {"bones", Bones, true}, {"tasks", CharacterTasks, true}, {"traffic", StoppedCars, true}, {"bazaar", Bazaar, true}, {"applications", Applications, true}, {"races", Races, true}, {"zones", Zones, true}, {"lab", Lab, true}, {"labfunctions", LabFunctions, true}, {"gamephone", GamePhone, true}, {"chatpage", ChatPage, true}, {"chat", ChatOfTheServer, true}, {"pages", Pages, true}, {"keys", Keys, true}, {"javascript", JavaScript, true}, {"templates", Templates, true}, {"compat", Compat, true}, {"fivem", FiveM, true}, {"weather", Weather, true}, {"cars", Cars, true}, {"police", Police, true}, {"shops", Shops, true}, {"doors", Doors, true}, {"population", Populations, true}, {"streets", StreetsForScripts, true}, {"placed", PlacedThings, true}, {"sight", Sight, true}, {"sky", Sky, true}, {"carried", CarriedBodies, true}, {"map", Map, true}, {"ground", Ground, true}, {"gestures", Gestures, true}, {"lists", Lists, true}, {"city", City, true}, {"sounds", Sounds, true}, {"drawings", Drawings, true}, {"ownmodels", OwnModels, true}, {"photos", Photos, true}, {"inhand", PhonesInHand, true}, {"boards", Boards, true}, {"builder", Builder, true}, {"things", Things, true},
+        {"bones", Bones, true}, {"tasks", CharacterTasks, true}, {"traffic", StoppedCars, true}, {"seats", CitySeats, true}, {"bazaar", Bazaar, true}, {"applications", Applications, true}, {"races", Races, true}, {"zones", Zones, true}, {"lab", Lab, true}, {"labfunctions", LabFunctions, true}, {"gamephone", GamePhone, true}, {"chatpage", ChatPage, true}, {"chat", ChatOfTheServer, true}, {"pages", Pages, true}, {"keys", Keys, true}, {"javascript", JavaScript, true}, {"templates", Templates, true}, {"compat", Compat, true}, {"fivem", FiveM, true}, {"weather", Weather, true}, {"cars", Cars, true}, {"police", Police, true}, {"shops", Shops, true}, {"doors", Doors, true}, {"population", Populations, true}, {"streets", StreetsForScripts, true}, {"placed", PlacedThings, true}, {"sight", Sight, true}, {"sky", Sky, true}, {"carried", CarriedBodies, true}, {"map", Map, true}, {"ground", Ground, true}, {"gestures", Gestures, true}, {"lists", Lists, true}, {"city", City, true}, {"sounds", Sounds, true}, {"drawings", Drawings, true}, {"ownmodels", OwnModels, true}, {"photos", Photos, true}, {"inhand", PhonesInHand, true}, {"boards", Boards, true}, {"builder", Builder, true}, {"things", Things, true},
         {"models", ModelNames, false}, {"making", Making, false}, {"painting", Painting, false}, {"discord", DiscordCheck, false}};
     for (const std::string& name : only) Check(std::any_of(std::begin(parts), std::end(parts), [&](const Part& p) { return name == p.name; }), "there is a part called " + name);
     wchar_t exe[MAX_PATH]{}, temp[MAX_PATH]{};

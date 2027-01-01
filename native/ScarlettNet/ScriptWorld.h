@@ -422,6 +422,8 @@ public:
         ClearPlaced();
         ClearBodies();
         ClearTasks();
+        sits_ = {};
+        seatAt_ = 0;
         modelNames_.clear();
         modelShorts_.clear();
         tuned_.clear();
@@ -1365,6 +1367,28 @@ private:
     void StepTasks();
     void ClearTasks();
     void DefineTasks();
+
+    // ScriptWorldSeats.h: the seats that the map has.
+    struct Seat { int64_t point = 0; uint32_t scene = 0; mp::Vec at; double heading = 0; };
+    struct Sits {
+        enum Is { No, Asked, Going, There } is = No;
+        uint32_t owner = 0;  // the resource
+        int64_t number = 0;
+        Seat seat;
+        abi::NativeHandle body{};
+        mp::Vec was;
+        uint64_t since = 0, movedAt = 0, lostAt = 0;
+        bool again = false;
+    };
+    bool SeatTaken(const mp::Vec& at);
+    bool SeatAt(uint32_t scene, const mp::Vec& from, double metres, bool free, Seat& out);
+    bool KnowsSeat(uint32_t scene, const Seat& found);
+    bool FindSeat(const mp::Vec& from, double metres, const std::vector<uint32_t>& scenes, Seat& best);
+    void SayToServer(const char* name, Bytes data);
+    void EndSeat(const char* what, const std::string& why, bool stand, bool quick);
+    void StepSeat();
+    void ForgetSeat(uint32_t instance);
+    void DefineSeats();
     void ForgetDoors(uint32_t instance);
     bool ShutForMe(const Bytes& state) const;
     Bytes Ask(Resource& r, const char* name, const Bytes& args);
@@ -1616,6 +1640,10 @@ private:
     uint64_t tiesAt_ = 0, armsAt_ = 0;
     uint64_t placedAt_ = 0, placedReadAt_ = 0;
     std::set<uint32_t> shut_;            // the vehicles that do not open for this player
+    Sits sits_;                          // ScriptWorldSeats.h
+    int64_t lastSeat_ = 0;
+    uint64_t seatAt_ = 0;
+    std::map<uint32_t, bool> seatScenes_;  // whether the game knows each one
     places::Placer placer_;              // ScriptWorldPlaces.h
     places::CityKeeper city_;            // ScriptWorldCity.h
     sound::Shelf shelf_;                 // ScriptWorldSound.h
@@ -1742,6 +1770,7 @@ private:
 #include "ScriptWorldBodies.h"
 #include "ScriptWorldTasks.h"
 #include "ScriptWorldTraffic.h"
+#include "ScriptWorldSeats.h"
 #include "ScriptWorldBones.h"
 #include "ScriptWorldLanding.h"
 #include "ScriptWorldWorkshop.h"

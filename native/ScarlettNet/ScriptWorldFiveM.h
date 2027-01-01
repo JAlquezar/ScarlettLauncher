@@ -680,6 +680,7 @@ inline void World::ForgetFiveM(uint32_t instance) {
     if (fade_.owner == instance && fade_.to > 0) FadeTo(0, 500, 0);
     ForgetWeather(instance);
     ForgetDoors(instance);
+    ForgetSeat(instance);
 }
 
 inline void World::DefineFiveMGame() {
@@ -698,6 +699,7 @@ inline void World::DefineFiveMGame() {
     DefinePlaced();
     DefineBodies();
     DefineTasks();
+    DefineSeats();
     DefineSight();
     DefineShapes();
     DefineLanding();

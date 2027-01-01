@@ -9,6 +9,7 @@
 #   e entity                 v place (x, y, z)          r turn (pitch, roll, yaw) in degrees     f number
 #   d heading in degrees     i whole number             b yes or no       h hash of 32 bits, or its name
 #   m model, 64 bits         p this player              q the character of this player
+#   t place of the map where somebody can sit, lean or work. For the scripts its number is like the one of an entity, and the game reads its first half
 #   s health of a part of a vehicle, 0 to 1000 for the scripts and 0 to 1 for the game
 #   k health of the body of a vehicle, which the game reads back as 0.2 and 0.8 of what was written (0x01A9C9C0)
 #   u dirt of a vehicle, 0 to 15 for the scripts and 0 to 1 for the game, which does nothing with more (0x05E8B700)
@@ -452,3 +453,12 @@ CreateScriptRenderTarget             | 0x1C97BB4B57671734 | i i i=28 b=0        
 SetScriptRenderTargetOnEntity        | 0x8322B5196D98C143 | e i i                           | i
 DeleteScriptRenderTarget             | 0xB349B42239365CDF | i                               | 0
 GetRenderTargetHashOfEntity          | 0x0966BC4A9F574FC6 | e i=0                           | h
+
+[places]
+DoesScenarioPointExist               | 0x69186B2E7BEB8A53 | t                               | b
+GetScenarioPointCoords               | 0xDE9F8FD657BAD22C | t b=1                           | v
+GetScenarioPointHeading              | 0xB4557A3C46C158E7 | t b=1                           | d
+GetScenarioPointType                 | 0x5197855056DBAF4A | t                               | h
+GetPedUsingScenarioPoint             | 0xAC964F1DA459A66A | t                               | e
+IsPedUsingThisScenario               | 0x4994306163ABFBE4 | e t                             | b
+TaskUseScenarioPoint                 | 0xB4957DE3332519CD | e t h=0 i=-1 b=1 b=0 h=0 b=0 f=-1 b=0 b=0 | 0

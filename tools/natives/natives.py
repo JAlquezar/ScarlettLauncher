@@ -24,7 +24,7 @@ PLUGIN_HEADER = os.path.join(NATIVE, "PluginNatives.gen.h")
 BUILD = "1.0.2.1"
 STAMP = 1794606036  # PE timestamp of that build
 
-KINDS = "evrdskufibhwmpqEJFVOHIP_xz"
+KINDS = "evrdskufibhwmpqtEJFVOHIP_xz"
 RESULTS = "0evrdgsufibhmn"
 Row = collections.namedtuple("Row", "group name hash args result line sure", defaults=(True,))
 
@@ -231,6 +231,11 @@ def check(game, row):
             two = [reads.pop(cell, set()), reads.pop(cell + 1, set())]
             if two != [{("pair", 16)}, set()] and two != [{("int", 8)}, {("int", 8)}]:
                 return f"cells {cell} and {cell + 1} are not read as {a}: {two}"
+            cell += 2
+            continue
+        if k == "t":
+            if reads.pop(cell, set()) != {("int", 8)} or reads.pop(cell + 1, None):
+                return f"cells {cell} and {cell + 1} are not read as {a}"
             cell += 2
             continue
         got = reads.pop(cell, set())
