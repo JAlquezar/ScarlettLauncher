@@ -6,6 +6,7 @@
 #include "DiscordLink.h"
 #include "ClipBlock.h"
 #include "Doors.h"
+#include "GameHud.h"
 #include "GroundMarks.h"
 #include "LiveWire.h"
 #include "MapMarks.h"
@@ -191,6 +192,14 @@ struct GameLink {
     virtual bool Burn(const float[3], int /*reach*/, bool /*gas*/) { return false; }
     /// Zero turns it off.
     virtual void TuneRadio(abi::NativeHandle, uint32_t /*station*/) {}
+
+    // ---- ScriptWorldSight.h.
+
+    /// Whether the panels of the game can be hidden, and the ones that are out from now on: a bit for each one of GameHud.h.
+    virtual bool HidesPanels() { return false; }
+    virtual void HidePanels(uint32_t) {}
+    /// The player is making their character, with a camera of the plugin.
+    virtual bool MakesCharacter() { return false; }
 };
 
 /// The parts of the screen that the plugin draws and a resource can take over.
@@ -1300,6 +1309,18 @@ private:
         bool Same(const Hide& o) const { return model == o.model && radius == o.radius && at[0] == o.at[0] && at[1] == o.at[1] && at[2] == o.at[2]; }
     };
     struct Fire { uint32_t instance = 0; int64_t number = 0; mp::Vec at; };
+    // ScriptWorldSight.h
+    struct Effect { std::set<uint32_t> who; uint64_t at = 0; };
+    struct Filter { uint32_t instance = 0, hash = 0; float strength = 0, seconds = 0; uint64_t until = 0; };
+    uint32_t PanelsOut() const;
+    void HidePanelsNow(uint32_t panels);
+    bool PlayEffect(uint32_t instance, uint32_t effect);
+    void EndEffects(uint32_t instance);
+    void PutFilter(const Filter& f);
+    void EndFilter(uint32_t instance);
+    void StepSight();
+    void ForgetSight(uint32_t instance);
+    void DefineSight();
     bool TurnedOff(const char* name) const { return !off_.empty() && off_.count(Lower(name)) != 0; }
     void DefinePlace(const char* name, Function f);
     static uint64_t MapPartAt(const detail::Given& g);
@@ -1486,6 +1507,12 @@ private:
     std::map<uint64_t, MapHold> mapHolds_;
     std::vector<Hide> hides_;
     std::vector<Fire> fires_;
+    std::map<uint32_t, uint32_t> panelsOf_;  // resource -> the panels of the game that it has out
+    std::array<uint64_t, hud::kPanelCount> panelUntil_{};
+    uint32_t radarOf_ = 0, hudOf_ = 0, panelsTold_ = 0;
+    std::map<uint32_t, Effect> effects_;
+    std::vector<Filter> filters_;  // the last one is the one that is seen
+    Filter filterTold_;
     uint64_t hidesAt_ = 0;
     size_t hideTurn_ = 0;
     int64_t fireNumber_ = 0;
@@ -1519,3 +1546,4 @@ private:
 #include "ScriptWorldLanding.h"
 #include "ScriptWorldWorkshop.h"
 #include "ScriptWorldPlaces.h"
+#include "ScriptWorldSight.h"

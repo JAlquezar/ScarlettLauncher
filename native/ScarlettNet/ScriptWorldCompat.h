@@ -275,6 +275,7 @@ inline void World::ShowDrawing() {
     StepPlaced();
     StepTies();
     StepArms();
+    StepSight();
     if (drawing_.empty() && !drew_) return;
     drew_ = !drawing_.empty();
     game_.Draw(std::exchange(drawing_, {}));
@@ -337,6 +338,7 @@ inline void World::ForgetCompat(uint32_t instance) {
     convarWatchers_.erase(instance);
     ForgetMade(instance);
     ForgetPlaces(instance);
+    ForgetSight(instance);
     ForgetFiveM(instance);
     if (screenOf_ == instance) { screenOf_ = 0; game_.ScreenOff(); }
     ForgetPhone(instance);

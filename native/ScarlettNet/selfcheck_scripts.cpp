@@ -29,6 +29,7 @@ static void Check(bool ok, const std::string& what) {
 
 static Bytes B(const std::string& s) { return Bytes(s.begin(), s.end()); }
 static std::string Hex(const Bytes& b) { return net::crypto::ToHex(b.data(), b.size()); }
+static std::string Hex32(uint64_t v) { char t[16]; std::snprintf(t, sizeof(t), "%08X", uint32_t(v)); return t; }
 static Bytes Raw(const std::string& hex) {
     Bytes b;
     for (size_t i = 0; i + 1 < hex.size(); i += 2) b.push_back(uint8_t(std::stoul(hex.substr(i, 2), nullptr, 16)));
@@ -242,6 +243,11 @@ struct FakeLink : GameLink {
     }
     void ShowMapPart(uint64_t key, bool on) override { map[key] = on; did.push_back(on ? "show" : "hide"); }
     void HideModel(const float at[3], float r, uint64_t, bool scripts, bool hide) override { did.push_back((hide ? "away " : "back ") + std::to_string(int(at[0])) + " " + std::to_string(int(r)) + (scripts ? " all" : "")); }
+    uint32_t panels = 0;
+    bool hidesPanels = true, studio = false;
+    bool HidesPanels() override { return hidesPanels; }
+    void HidePanels(uint32_t p) override { panels = p; did.push_back("panels"); }
+    bool MakesCharacter() override { return studio; }
     bool Burn(const float at[3], int reach, bool gas) override { did.push_back("fire " + std::to_string(int(at[0])) + " " + std::to_string(reach) + (gas ? " gas" : "")); return true; }
     void TuneRadio(NativeHandle h, uint32_t station) override { did.push_back("radio " + std::to_string(h.lo) + " " + std::to_string(station)); }
 
@@ -4598,11 +4604,207 @@ static void Gestures() {
     Check(scene == 0, "gestures: nothing stays when the resource stops");
 }
 
+/// What the scripts do to the screen of the game: its panels, its effects, its filters, and whose camera is on.
+static void Sight() {
+    Client c(L"sight");
+    std::vector<std::string> fx;
+    c.link.play = [&](const std::string& n, const Cells& in, uint64_t* ret) {
+        ret[0] = 0;
+        if (n == "AnimpostfxPlayTag") fx.push_back("play " + Hex32(in.at[0]));
+        else if (n == "AnimpostfxStopStackhashPostfx") fx.push_back("stop " + Hex32(in.at[0]));
+        else if (n == "SetTransitionTimecycleModifier") fx.push_back("filter " + Hex32(in.at[0]));
+        else if (n == "SetTimecycleModifierStrength") fx.push_back("strength " + std::to_string(int(std::lround(F(in.at[0]) * 100))));
+        else if (n == "ClearTimecycleModifier") fx.push_back("clear");
+        return true;
+    };
+    const auto did = [&] { std::string all; for (const std::string& f : fx) all += f + "; "; fx.clear(); return all; };
+    const auto bit = [](const char* name) { return hud::PanelBit(hud::PanelNamed(name)); };
+    const char* const shell = "RegisterCommand('NAME', function(_, args) load(table.concat(args, ' '))() end)";
+    const auto named = [&](const char* name) { std::string s = shell; return s.replace(s.find("NAME"), 4, name); };
+    c.Join();
+    Check(c.Run("one", named("a")) && c.Run("two", named("b")), "sight: they start");
+    const auto say = [&](const char* to, std::string code) {  // an order takes the quotes away
+        for (bool open = true; code.find('\'') != std::string::npos; open = !open) code.replace(code.find('\''), 1, open ? "[[" : "]]");
+        c.link.log.clear();
+        c.world.OfferCommand(std::string("/") + to + " " + code);
+        c.Step(2);
+    };
+    const auto a = [&](const std::string& code) { say("a", code); };
+    const auto b = [&](const std::string& code) { say("b", code); };
+
+    a("print('can', ScarlettHideHud('minimap', 'money'), #ScarlettGetHudParts())");
+    Check(c.link.panels == (bit("minimap") | bit("money")) && c.Said("can\ttrue\t" + std::to_string(hud::kPanelCount)), "sight: panels are hidden by their name");
+    b("ScarlettHideHud('money') ScarlettHideHud('weapon')");
+    a("ScarlettHideHud('money', false)");
+    Check(c.link.panels == (bit("minimap") | bit("money") | bit("weapon")), "sight: one that another resource wants out stays out");
+    b("ScarlettHideHud('all', false)");
+    Check(c.link.panels == bit("minimap"), "sight: and each one lets go of its own");
+    a("ScarlettHideHud('radar')");
+    Check(c.Said("there is no panel called 'radar'") && c.Said("parachute"), "sight: a name that is not there says which ones are");
+    a("ScarlettHideHud('minimap', false) print('radar', IsRadarHidden()) DisplayRadar(false) print('radar', IsRadarHidden())");
+    Check(c.link.panels == bit("minimap") && c.Said("radar\tfalse") && c.Said("radar\ttrue"), "sight: the radar of FiveM");
+    b("DisplayRadar(true) HideHudComponentThisFrame(3) HideHudComponentThisFrame(1)");
+    Check(c.link.panels == (bit("money") | bit("stars")), "sight: whoever speaks last of the radar is right, and the components of GTA V have theirs here");
+    c.Step(12);
+    Check(c.link.panels == 0, "sight: what is hidden for a frame comes back by itself");
+    a("HideHudComponentThisFrame(14) HideHudComponentThisFrame(14)");
+    Check(c.link.panels == 0 && c.Said("no panel like the 14"), "sight: one that is not in this game is told");
+    a("CreateThread(function() while true do HideHudAndRadarThisFrame() Wait(0) end end)");
+    c.Step(30);
+    const auto before = c.link.did.size();
+    c.Step(30);
+    Check(c.link.panels == hud::kEveryPanel && c.link.did.size() == before, "sight: in each frame, all of them, and the game is told once");
+    c.link.hidesPanels = false;
+    b("print('can', ScarlettHideHud('compass'), #ScarlettGetHudParts())");
+    Check(c.Said("can\tfalse\t0"), "sight: another build of the game says that it cannot");
+    c.link.hidesPanels = true;
+    c.Stop("one");
+    c.Step(10);
+    Check(c.link.panels == bit("compass"), "sight: what a resource had out comes back when it stops");
+    b("ScarlettHideHud('compass', false)");
+
+    did();
+    b("print('fx', ScarlettScreenEffect('hurt'), ScarlettScreenEffect(0x1234))");
+    const std::string first = did();
+    b("ScarlettScreenEffect('hurt')");
+    Check(first == "play 9FCA3277; " && c.link.log.empty() && did().empty(), "sight: an effect of the game, only one that is known, and not twice at once: " + first);
+    c.Step(260);
+    b("ScarlettScreenEffect('hurt') print('on', AnimpostfxIsRunning('DeathFailOut'))");
+    Check(did() == "stop 9FCA3277; play 9FCA3277; " && c.Said("on\ttrue"), "sight: later, again");
+    b("ScarlettScreenEffect()");
+    Check(did() == "stop 9FCA3277; ", "sight: and it ends when it is said");
+    const std::string drug = "filter " + Hex32(detail::Joaat("MKU_drugtrip_intro")), clouds = "filter " + Hex32(detail::Joaat("timelapse_sleep"));
+    b("print('filter', ScarlettScreenFilter('timelapse_sleep', 1, 2), ScarlettScreenFilter('nonsense'))");
+    Check(did() == clouds + "; strength 100; " && c.Said("filter\ttrue\tfalse"), "sight: a filter, only one that is known");
+    Check(c.Run("three", named("t")), "sight: another resource");
+    say("t", "StartScreenEffect('DrugsMichaelAliensFight', 1000, false) AnimpostfxPlay('ChopVision', 0, true)");
+    const std::string over = did();
+    c.Step(80);
+    Check(over == drug + "; strength 50; " && did() == clouds + "; strength 100; " && c.Said("no effect like 'ChopVision'"), "sight: the last one is seen, for as long as it was said, and then the one below: " + over);
+    c.Stop("two");
+    c.Step(10);
+    Check(did() == "clear; ", "sight: nothing stays when the resource stops");
+
+    say("t", "print('camera', ScarlettGetCameraOwner()) RenderScriptCams(true, false, 0, true, true) print('camera', ScarlettGetCameraOwner())");
+    const bool mine = c.Said("camera\tnil") && c.Said("camera\tthree");
+    c.link.studio = true;
+    say("t", "print('camera', ScarlettGetCameraOwner())");
+    Check(mine && c.Said("camera\tcharacter"), "sight: whose camera is on");
+    c.Stop("three");
+    c.Step(4);
+    Check(c.link.panels == 0, "sight: and the game is as it was");
+}
+
+/// The camera that comes down from the sky when the player enters, and the panels that each one hides.
+static void Sky() {
+    wchar_t base[MAX_PATH]{};
+    if (!GetEnvironmentVariableW(L"SCARLETT_BASE", base, MAX_PATH)) { std::printf("--   sky: ScarlettServer is not beside this repository, not checked\n"); return; }
+    const std::wstring at = base;
+    const auto core = [&](Client& c) {
+        c.sent.clear();
+        c.Start("scarlett", c.offer.Resource("scarlett", {FileText(at + L"\\scarlett\\lib.lua"), FileText(at + L"\\scarlett\\client.lua"), FileText(at + L"\\scarlett\\screen_client.lua")}, "file " + c.offer.Put(B("<p>")) + " 3 html/index.html\nmeta ui_page html/index.html\n"));
+        return c.Until([&] { return c.Reported("scarlett") == 0; });
+    };
+    struct Game {
+        bool visible = false, dead = false, shows = false;
+        int made = 0, ended = 0, ease = 0;
+        float height = 0;
+        void Put(Client& c) {
+            c.link.language = "en";
+            c.link.play = [this](const std::string& n, const Cells& in, uint64_t* ret) {
+                ret[0] = 0;
+                if (n == "DoesEntityExist") ret[0] = 1;
+                else if (n == "IsEntityDead") ret[0] = dead;
+                else if (n == "IsScreenFadedIn") ret[0] = visible;
+                else if (n == "IsScreenFadedOut") ret[0] = !visible;
+                else if (n == "GetEntityCoords") { ret[0] = Two(100, 50); ret[1] = detail::FloatCell(30); }
+                else if (n == "CreateCam") ret[0] = uint64_t(6 + ++made);
+                else if (n == "DestroyCam") ++ended;
+                else if (n == "SetCamCoord") height = F(in.at[2]);
+                else if (n == "RenderScriptCams") { shows = in.at[0] != 0; ease = in.at[1] != 0 ? int(in.at[2]) : 0; }
+                return true;
+            };
+        }
+    };
+    {
+        Client c(L"sky");
+        Game g;
+        g.Put(c);
+        c.pages.loading = true;
+        c.Join();
+        Check(core(c), "sky: the core starts behind the loading screen");
+        c.Step(20);
+        const bool waits = g.made == 0;
+        g.visible = true;
+        c.Step(400);
+        Check(waits && g.made == 1 && g.shows && g.height == 1030 && c.link.panels == hud::kEveryPanel, "sky: when there is a world, the camera waits at the top: " + std::to_string(g.height));
+        c.pages.loading = false;
+        c.Step(30);
+        const float first = g.height;
+        c.Step(70);
+        const float second = g.height;
+        c.Step(140);
+        Check(first < 1030 && first > 900 && second < 600 && second > 500 && g.height < 80 && g.shows, "sky: it comes down in steps: " + std::to_string(int(first)) + " " + std::to_string(int(second)) + " " + std::to_string(int(g.height)));
+        c.Step(60);
+        Check(!g.shows && g.ease == 1500 && g.ended == 0, "sky: and the one of the game takes over little by little");
+        c.Step(120);
+        Check(g.ended == 1 && c.link.panels == 0, "sky: nothing is left of it");
+        c.world.OfferCommand("/sky");
+        c.Step(20);
+        const bool again = g.shows && g.made == 2;
+        c.pages.down.insert('W');
+        c.Step(4);
+        Check(again && !g.shows, "sky: whoever wants to walk does not wait");
+        c.pages.down.clear();
+        c.Step(120);
+        c.world.OfferCommand("/sky");
+        c.Step(10);
+        g.ended = 0;
+        Check(c.Run("other", "RenderScriptCams(true, false, 0, true, true)"), "sky: another resource shows its camera");
+        c.Step(10);
+        Check(g.shows && g.ended == 1 && c.link.panels == 0, "sky: and then ours leaves it");
+
+        c.pages.Call("scarlett", "ready");
+        c.pages.log.clear();
+        c.world.OfferCommand("/hidehud");
+        c.Step(6);
+        Check(c.pages.Saw("Panels of the screen") && c.pages.Saw("Compass") && c.pages.hold.keyboard, "sky: the panels, in a menu");
+        c.pages.Call("scarlett", "seen", "{\"token\":1}");
+        c.pages.log.clear();
+        c.pages.Call("scarlett", "pick", "{\"token\":1,\"index\":2}");
+        c.Step(6);
+        Check(c.link.panels == hud::PanelBit(hud::PanelNamed("compass")) && c.pages.Saw("Hidden"), "sky: one of them is hidden");
+        c.Stop("scarlett");
+        c.Step(6);
+        const bool back = c.link.panels == 0;
+        Check(back && core(c), "sky: the core starts again");
+        c.Step(60);
+        Check(c.link.panels == hud::PanelBit(hud::PanelNamed("compass")) && g.made == 3, "sky: with what the player had chosen, and without another entrance: " + std::to_string(c.link.panels) + " " + std::to_string(g.made));
+        Check(std::none_of(c.link.log.begin(), c.link.log.end(), [](const std::string& l) { return l[0] == '2'; }), "sky: no errors");
+    }
+    for (const int why : {0, 1, 2}) {
+        Client c(L"sky" + std::to_wstring(why));
+        Game g;
+        g.Put(c);
+        g.visible = true;
+        g.dead = why == 0;
+        c.link.studio = why == 1;
+        c.pages.loading = true;
+        c.Join();
+        if (why == 2) c.Convar("scarlett_sky", "off");
+        Check(core(c), "sky: starts");
+        c.Step(60);
+        c.pages.loading = false;
+        c.Step(60);
+        Check(g.made == 0 && !g.shows, why == 0 ? "sky: not for who is dead" : why == 1 ? "sky: not while they make their character" : "sky: not if the server does not want it");
+    }
+}
+
 int main(int count, char** given) {
     const std::set<std::string> only(given + (count > 0 ? 1 : 0), given + count);
     struct Part { const char* name; void (*check)(); bool engine; };
     const Part parts[] = {{"packages", Packages, true}, {"talk", Talk, true}, {"limits", Limits, true}, {"natives", Natives, true}, {"dialects", Dialects, true}, {"hud", Hud, true}, {"base", Base, true}, {"core", Core, true}, {"money", MoneyAndList, true}, {"target", Targets, true}, {"workshop", Workshop, true}, {"places", Places, true}, {"demo", Demo, true},
-        {"bones", Bones, true}, {"bazaar", Bazaar, true}, {"applications", Applications, true}, {"lab", Lab, true}, {"gamephone", GamePhone, true}, {"chatpage", ChatPage, true}, {"chat", ChatOfTheServer, true}, {"pages", Pages, true}, {"keys", Keys, true}, {"javascript", JavaScript, true}, {"templates", Templates, true}, {"compat", Compat, true}, {"fivem", FiveM, true}, {"weather", Weather, true}, {"cars", Cars, true}, {"police", Police, true}, {"shops", Shops, true}, {"doors", Doors, true}, {"population", Populations, true}, {"placed", PlacedThings, true}, {"carried", CarriedBodies, true}, {"map", Map, true}, {"ground", Ground, true}, {"gestures", Gestures, true}, {"lists", Lists, true},
+        {"bones", Bones, true}, {"bazaar", Bazaar, true}, {"applications", Applications, true}, {"lab", Lab, true}, {"gamephone", GamePhone, true}, {"chatpage", ChatPage, true}, {"chat", ChatOfTheServer, true}, {"pages", Pages, true}, {"keys", Keys, true}, {"javascript", JavaScript, true}, {"templates", Templates, true}, {"compat", Compat, true}, {"fivem", FiveM, true}, {"weather", Weather, true}, {"cars", Cars, true}, {"police", Police, true}, {"shops", Shops, true}, {"doors", Doors, true}, {"population", Populations, true}, {"placed", PlacedThings, true}, {"sight", Sight, true}, {"sky", Sky, true}, {"carried", CarriedBodies, true}, {"map", Map, true}, {"ground", Ground, true}, {"gestures", Gestures, true}, {"lists", Lists, true},
         {"models", ModelNames, false}, {"making", Making, false}, {"painting", Painting, false}, {"discord", DiscordCheck, false}};
     for (const std::string& name : only) Check(std::any_of(std::begin(parts), std::end(parts), [&](const Part& p) { return name == p.name; }), "there is a part called " + name);
     wchar_t exe[MAX_PATH]{}, temp[MAX_PATH]{};

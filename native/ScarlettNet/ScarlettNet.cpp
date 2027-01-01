@@ -28,6 +28,7 @@
 #include "FrameShare.h"
 #include "GameGuards.h"
 #include "StreetLights.h"
+#include "GameHud.h"
 #include "FrameWatch.h"
 #include "GamePanel.h"
 #include "GameRoom.h"
@@ -1641,6 +1642,7 @@ scarlett::script::ScriptGame::Hooks ScriptHooks() {
     h.changing = [] { return g_pendingMorph.phase != PlayerMorphPhase::None; };
     h.menu = [] { return g_scriptMenuOpen; };
     h.framed = [] { return g_d3d12Overlay.IsInstalled(); };
+    h.studio = [] { return g_charStudio.IsActive() || g_pendingOpenStudio.load(); };
     h.dark = [](bool on) { g_d3d12Overlay.SetPagesLast(on); };
     h.sticks = [](double* axes) {
         ScarlettXInputState st{};
@@ -4972,6 +4974,7 @@ DWORD WINAPI WorkerThread(LPVOID) {
                 g_live.OpenBodies(modDir, scarlett::net::Snet2ClientSession::kClientTag);
                 LogLine(modDir, "[guards] " + scarlett::guards::Guards::Open(modDir, scarlett::net::Snet2ClientSession::kClientTag, g_gameBase.load(), GetTickCount64()));
                 LogLine(modDir, "[lights] " + scarlett::lights::StreetLights::Open(modDir, scarlett::net::Snet2ClientSession::kClientTag, g_gameBase.load(), GetTickCount64()));
+                LogLine(modDir, "[hud] " + scarlett::hud::GameHud::Open(modDir, scarlett::net::Snet2ClientSession::kClientTag, g_gameBase.load(), GetTickCount64()));
                 LogLine(modDir, "[story] " + scarlett::story::StoryScripts::Open(modDir, scarlett::net::Snet2ClientSession::kClientTag, g_gameBase.load(), GetTickCount64()));
                 LogLine(modDir, "[shops] " + scarlett::shops::Meals::Open(modDir, scarlett::net::Snet2ClientSession::kClientTag, g_gameBase.load(), GetTickCount64()));
                 LogLine(modDir, why.empty() ? "[phone] ready for the icons of the resources" : "[phone] WARNING the phone of the game stays as it is: " + why);

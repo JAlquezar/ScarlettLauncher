@@ -63,7 +63,7 @@ public:
 
     struct Hooks {
         std::function<bool(uint64_t)> changeModel;
-        std::function<bool()> changing, menu, framed;  // framed: the plugin sees the frames of the game
+        std::function<bool()> changing, menu, framed, studio;  // framed: the plugin sees the frames of the game. studio: the player is making their character
         std::function<void(bool)> dark;                // a script has the screen dark: the pages go over that
         std::function<bool(double*)> sticks;
         std::function<bool(abi::NativeHandle)> taken;
@@ -228,6 +228,9 @@ public:
         }
         return taken;
     }
+    bool HidesPanels() override { return hud::GameHud::On(); }
+    void HidePanels(uint32_t panels) override { hud::Out().store(panels); }
+    bool MakesCharacter() override { return hooks_.studio && hooks_.studio(); }
     int MapPart(uint64_t key) override { return !mapparts::Has(base_, key) ? -1 : game::IsIplActiveHash(base_, key) ? 1 : 0; }
     int ModelAt(const float at[3], float reach, const std::vector<uint64_t>& models) override { return mapthings::Near(base_, at, reach, models.data(), models.size()); }
     void ShowMapPart(uint64_t key, bool on) override { if (on) game::RequestIplHash(base_, key); else game::RemoveIplHash(base_, key); }

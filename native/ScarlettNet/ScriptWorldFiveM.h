@@ -687,6 +687,7 @@ inline void World::DefineFiveMGame() {
     DefineDoors();
     DefinePlaced();
     DefineBodies();
+    DefineSight();
     DefineShapes();
     DefineLanding();
     DefineWorkshop();
