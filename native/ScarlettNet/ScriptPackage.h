@@ -161,6 +161,15 @@ public:
         stop_ = false;
     }
 
+    /// Something of the plugin itself. Its digest, or nothing when it could not be written.
+    std::string Add(const Bytes& data) const {
+        const std::string sha = HexOf(data);
+        Bytes there;
+        if (ReadCached(sha, data.size(), there)) return sha;
+        Keep(sha, data);
+        return ReadCached(sha, data.size(), there) ? sha : std::string();
+    }
+
     /// From what is already on this disk, checked again. Any thread.
     bool ReadCached(const std::string& sha, uint64_t maxBytes, Bytes& out) const {
         if (!IsSha(sha) || !ReadWhole(PathOf(sha), maxBytes, out)) return false;

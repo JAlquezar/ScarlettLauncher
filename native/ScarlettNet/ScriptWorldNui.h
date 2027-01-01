@@ -149,6 +149,31 @@ inline void World::ForgetKeys(uint32_t instance) {
     for (auto it = mappings_.begin(); it != mappings_.end();) it = it->second.instance == instance ? mappings_.erase(it) : std::next(it);
     for (auto it = rawKeys_.begin(); it != rawKeys_.end();) it = it->first.first == instance ? rawKeys_.erase(it) : std::next(it);
     if (mappings_.empty() && rawKeys_.empty()) keys_.clear();
+    TellKeys();
+}
+
+inline void World::TellKeys() {
+    std::vector<KeyOffer> now;
+    for (const auto& kv : mappings_) now.push_back({kv.first, kv.second.description.empty() ? kv.second.command : kv.second.description, NameOfKey(kv.second.code)});
+    std::lock_guard<std::mutex> lock(netMu_);
+    keyOffers_ = std::move(now);
+}
+
+/// @returns false when that key is not known
+inline bool World::Bind(const std::string& id, Mapping& m, const std::string& key) {
+    const std::string name = Lower(key);
+    const int code = name == "none" || name == "-" ? -1 : name == "default" ? 0 : KeyCode(key);
+    if (code == 0 && name != "default") return false;
+    choices_.Set(id, code);
+    m.code = code == 0 ? m.fallback : code;
+    m.down = false;
+    TellKeys();
+    return true;
+}
+inline void World::OnKeyChoice(const std::string& both) {
+    const size_t cut = both.find('\0');
+    const auto it = mappings_.find(both.substr(0, cut));
+    if (cut != std::string::npos && cut + 1 < both.size() && it != mappings_.end()) Bind(it->first, it->second, both.substr(cut + 1));
 }
 
 /// "/keys" and "/bind", when no resource has a command with that name. The player decides which key does what.
@@ -169,12 +194,7 @@ inline bool World::KeyOrders(const std::string& line) {
     const auto it = std::find_if(mappings_.begin(), mappings_.end(), [&](const auto& kv) { return Lower(kv.second.command) == wanted || Lower(kv.second.command) == "+" + wanted; });
     if (it == mappings_.end()) { SayInChat("", i18n::Tr("There is no key for that command: /keys shows them all.", "Esa orden no tiene tecla: /keys las muestra todas.")); return true; }
     if (words.size() > 2) {
-        const std::string name = Lower(words[2]);
-        const int code = name == "none" || name == "-" ? -1 : name == "default" ? 0 : KeyCode(words[2]);
-        if (code == 0 && name != "default") { SayInChat("", i18n::Tr("That key is not known. Examples: F6, K, NUMPAD1, LSHIFT, MOUSE_MIDDLE", "Esa tecla no se conoce. Ejemplos: F6, K, NUMPAD1, LSHIFT, MOUSE_MIDDLE")); return true; }
-        choices_.Set(it->first, code);
-        it->second.code = code == 0 ? it->second.fallback : code;
-        it->second.down = false;
+        if (!Bind(it->first, it->second, words[2])) { SayInChat("", i18n::Tr("That key is not known. Examples: F6, K, NUMPAD1, LSHIFT, MOUSE_MIDDLE", "Esa tecla no se conoce. Ejemplos: F6, K, NUMPAD1, LSHIFT, MOUSE_MIDDLE")); return true; }
     }
     show(it->second);
     return true;
@@ -266,6 +286,7 @@ inline void World::DefinePages() {
         const int chosen = choices_.Get(id);
         m.code = chosen != 0 ? chosen : m.fallback;
         mappings_[id] = m;
+        TellKeys();
     });
     Define("ScarlettWatchKey", [this](Resource& r, mp::Reader& a, mp::Writer& out) {
         const int64_t id = a.Int(), code = a.Int();

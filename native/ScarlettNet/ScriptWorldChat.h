@@ -39,6 +39,7 @@ inline void World::SayInChat(const std::string& author, const std::string& text)
         game_.Chat(author.empty() ? text : author + ": " + text);
         return;
     }
+    game_.Told(author.empty() ? text : author + ": " + text);
     mp::Writer w;
     w.Array(2).Text(author).Text(text);
     Whisper(*r, "scarlett:chatLine", w.Data());

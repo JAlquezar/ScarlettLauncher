@@ -234,8 +234,12 @@ public:
         return true;
     }
 
+    /// What the player is told, for who keeps it. Once, before anything else.
+    void SetListener(std::function<void(const std::string&)> listener) { listener_ = std::move(listener); }
+
     void ShowToast(const std::string& text, ULONGLONG durationMs = 4500) {
         if (text.empty()) return;
+        if (listener_) listener_(text);
         std::lock_guard<std::mutex> lock(mu_);
         toastText_ = text;
         toastExpiryMs_ = GetTickCount64() + durationMs;
@@ -257,6 +261,7 @@ public:
 
     void PushEvent(EventKind kind, const std::string& text, ULONGLONG durationMs = 7500) {
         if (text.empty()) return;
+        if (listener_) listener_(text);
         std::lock_guard<std::mutex> lock(mu_);
         FeedEntry entry{kind, text, GetTickCount64() + durationMs};
         feed_.push_back(std::move(entry));
@@ -2262,6 +2267,7 @@ private:
     bool friendlyFire_ = true;
     std::string revivePrompt_;
     std::vector<std::string> outgoingChats_;
+    std::function<void(const std::string&)> listener_;
     std::vector<CharActionRequest> pendingCharActions_;
     std::vector<ShopActionRequest> pendingShopActions_;
     InputBinds binds_;

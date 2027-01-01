@@ -571,6 +571,100 @@ int main() {
         Check(!desk.Any() && !frame.PagesInFrame(100), "desk: when it stops, the control is of the game");
     }
 
+    // The panel of the plugin, over a page of a server.
+    clear();
+    {
+        std::wstring pages(__FILEW__);
+        pages = pages.substr(0, pages.find_last_of(L"\\/") + 1) + L"panel\\";
+        std::mutex m;
+        std::vector<std::string> asked, ran;
+        const auto Asked = [&](const std::string& what) { std::lock_guard<std::mutex> l(m); return std::any_of(asked.begin(), asked.end(), [&](const std::string& s) { return s.find(what) != std::string::npos; }); };
+        nui::Desk desk(frame);
+        panel::Panel own(desk);
+        panel::Panel::Plugin p;
+        p.directory = g_folder;
+        p.version = "test";
+        p.files = [&](const panel::File& f, script::Bytes& out) {
+            FILE* file = nullptr;
+            if (_wfopen_s(&file, (pages + std::filesystem::path(f.path).wstring()).c_str(), L"rb") != 0 || !file) return false;
+            for (int c = std::fgetc(file); c != EOF; c = std::fgetc(file)) out.push_back(uint8_t(c));
+            std::fclose(file);
+            return true;
+        };
+        p.log = plugin.log;
+        p.tell = [](const std::string& s) { std::lock_guard<std::mutex> l(g_logMu); g_log.push_back("told " + s); };
+        p.may = [] { return g_front && !input::PageHasKeys(); };
+        p.down = [](int code) { return g_keyDown[code].load(); };
+        p.ask = [&](std::string s) { std::lock_guard<std::mutex> l(m); asked.push_back(std::move(s)); return true; };
+        p.heard = [&] {
+            std::lock_guard<std::mutex> l(m);
+            static size_t answered = 0;
+            std::vector<panel::Heard> out;
+            for (; answered < asked.size(); ++answered)
+                out.push_back({true, R"({"number":3,"list":[{"id":"a","name":"Casa","address":"10.0.0.9:30120","shown":"10.0.0.9:30120","region":"EU","about":"","tags":[],"players":3,"max":32,"password":false,"list":false,"mods":0,"version":"","up":true,"ping":20,"note":"","favorite":false,"last":0}],"looking":false,"entry":{"phase":""},"here":"","settings":{"keyMenu":"F1","language":"en"}})"});
+            return out;
+        };
+        p.server = [] { return std::string(); };
+        p.keys = [] { return std::vector<panel::ScriptKey>{}; };
+        p.bind = [](const std::string&, const std::string&) {};
+        p.run = [&](const std::string& s) { std::lock_guard<std::mutex> l(m); ran.push_back(s); };
+        p.microphones = [] { return std::vector<panel::Microphone>{}; };
+        p.choose = [](const std::string&) {};
+        p.clean = [] { return true; };
+        p.setClean = [](bool) { return true; };
+        p.level = [] { return 0.0f; };
+        const auto menuKey = [&] { g_keyDown[VK_F1] = true; Sleep(120); g_keyDown[VK_F1] = false; Sleep(120); };
+        // With time between them, as a person: each one changes what the page shows.
+        const auto type = [&](std::initializer_list<int> keys) { for (int k : keys) { game.Press(k); Sleep(120); } };
+        desk.Start(g_folder, plugin);
+        desk.PageSession("server-1");
+        desk.OpenPage("menu", "index.html", package);
+        Check(Until([&] { return game.pixel == 0xFF0000; }, 40000), "panel: a page of a server is there");
+        own.Open(std::move(p));
+        Check(Until([&] { return own.KeyName() == "F1" && Asked("\"seen\":-1"); }, 5000), "panel: it knows its key");
+        Sleep(200);
+        menuKey();
+        Check(Until([&] { return own.Shown() && desk.Any() && game.pixel != 0xFF0000 && Asked("\"seen\":3"); }, 20000), "panel: its key opens it over that page, and it has the list");
+        Sleep(400);
+        int heard = game.keys;
+        type({VK_DOWN, VK_DOWN, 'F'});
+        Check(Until([&] { return Asked("\"do\":\"favorite\",\"address\":\"10.0.0.9:30120\""); }, 5000) && game.keys == heard, "panel: the keyboard is of it, and the game does not hear it");
+        type({VK_RETURN});
+        Check(Until([&] { return Asked("\"do\":\"enter\",\"address\":\"10.0.0.9:30120\""); }, 5000), "panel: Enter goes in");
+        desk.HoldInput(Hold{"menu", true, true, false});
+        clear();
+        type({'E', 'Q'});
+        Check(!Said("key e"), "panel: a page that asks for the keyboard meanwhile waits");
+        type({'Q'});
+        game.Press('M');
+        Sleep(300);
+        type({VK_RETURN});
+        Check(Until([&] { std::lock_guard<std::mutex> l(m); return ran == std::vector<std::string>{"/m"}; }, 5000), "panel: the console runs an order" + (ran.empty() ? std::string() : ": " + ran[0]));
+        menuKey();
+        Check(Until([&] { return !own.Shown() && game.pixel == 0xFF0000; }, 5000) && desk.Any(), "panel: its key closes it, and the control is of the page that asked for it");
+        game.Press('Z');
+        Check(Until([&] { return Said("key z"); }, 5000), "panel: which hears the keyboard");
+        desk.HoldInput({});
+        own.Show("servers");
+        Check(Until([&] { return own.Shown() && game.pixel != 0xFF0000; }, 20000), "panel: /menu opens it too");
+        desk.HoldInput(Hold{"menu", true, true, false});
+        game.Press(VK_ESCAPE, true);
+        Check(Until([&] { return !own.Shown() && game.pixel == 0xFF0000; }, 5000) && desk.Any() && !desk.TakeReleased(), "panel: the key of emergency only closes what is above");
+        desk.HoldInput({});
+        own.Show("servers");
+        Check(Until([&] { return own.Shown() && desk.Any(); }, 20000), "panel: once more");
+        desk.NewSession("server-2");
+        Check(Until([&] { return !own.Shown() && !desk.Any(); }, 5000), "panel: entering another server closes it");
+        clear();
+        desk.OpenPage("Scarlett.Panel", "index.html", package);
+        Sleep(300);
+        Check(Said("is of the plugin") && game.pixel == 0x00FF00, "panel: a resource cannot have its name");
+        own.Show("servers");
+        Check(Until([&] { return own.Shown() && desk.Any() && game.pixel != 0x00FF00; }, 40000), "panel: it also opens where there is no page of any server");
+        own.Stop();
+        desk.Stop();
+    }
+
     // The loading screen: announced by the network, before the game runs a single script.
     clear();
     {

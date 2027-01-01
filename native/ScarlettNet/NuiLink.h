@@ -207,6 +207,7 @@ public:
     }
     void CloseAll() { std::lock_guard<std::mutex> lock(mu_); open_.clear(); count_ = 0; focus_ = {}; drop_ = true; }
     size_t Count() const { std::lock_guard<std::mutex> lock(mu_); return open_.size(); }
+    bool Has(const std::string& name) const { std::lock_guard<std::mutex> lock(mu_); return std::any_of(open_.begin(), open_.end(), [&](const PageFiles& p) { return p.resource == name; }); }
 
     /// Before the page is ready its messages wait: they arrive in order and none is lost.
     void Say(const std::string& resource, const std::string& json) {

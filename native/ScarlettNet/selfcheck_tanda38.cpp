@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Clean-room unit self-check for Tanda 38 native subsystems:
-// ViewportProjection, NuiHost (SHA-256 + CSP + Shift+Esc + fallback), InGameBrowser, Snet2 VoiceOpusFrame, VoiceBlocklist.
+// ViewportProjection, Snet2 VoiceOpusFrame, VoiceBlocklist.
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
@@ -9,7 +9,6 @@
 #include <windows.h>
 
 #include "ViewportProjection.h"
-#include "InGameBrowser.h"
 #include "Snet2Protocol.h"
 #include "VoiceEngine.h"
 
@@ -56,28 +55,7 @@ static bool TestViewportProjection() {
     return true;
 }
 
-static bool TestBrowserAndSnet2Voice() {
-    using namespace scarlett::browser;
-    InGameBrowserManager br;
-    br.SetServers({{"Scarlett EU", "127.0.0.1:27020", 12, 64, "freeroam"}});
-    br.OpenServerList();
-    if (!br.IsBlockingGameOverlay() || br.Mode() != BrowserMode::ServerList) return false;
-
-    br.ActivateSelection();
-    std::string connectUrl;
-    if (!br.ConsumeReconnectRequest(connectUrl) || connectUrl != "127.0.0.1:27020") return false;
-    if (br.Mode() != BrowserMode::LoadingResources) return false;
-
-    br.UpdateResourceProgress(2, 4, "stream/car.zdr");
-    scarlett::d3d12::OverlayCanvas canvas;
-    canvas.Resize(1280, 720);
-    br.RenderToCanvas(canvas);
-
-    br.NotifyUnexpectedDisconnect("Timed out");
-    if (br.Mode() != BrowserMode::ReconnectPrompt) return false;
-    br.TriggerDisconnectToBrowser();
-    if (!br.ConsumeDisconnectRequest() || br.Mode() != BrowserMode::ServerList) return false;
-
+static bool TestSnet2Voice() {
     // SNET2 VoiceOpusFrame roundtrip
     scarlett::net::VoiceFrame vf{};
     vf.senderId = "player-42";
@@ -112,7 +90,7 @@ static bool TestBrowserAndSnet2Voice() {
 
 int main() {
     if (!TestViewportProjection()) { std::printf("FAIL ViewportProjection\n"); return 1; }
-    if (!TestBrowserAndSnet2Voice()) { std::printf("FAIL BrowserAndSnet2Voice\n"); return 3; }
-    std::printf("TANDA38 SELF-CHECK OK (Viewport+16AOB + Browser + Snet2VoiceOpus + VoiceBlocks)\n");
+    if (!TestSnet2Voice()) { std::printf("FAIL Snet2Voice\n"); return 3; }
+    std::printf("TANDA38 SELF-CHECK OK (Viewport+16AOB + Snet2VoiceOpus + VoiceBlocks)\n");
     return 0;
 }

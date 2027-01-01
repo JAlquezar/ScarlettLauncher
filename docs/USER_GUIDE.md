@@ -35,5 +35,20 @@ Welcome to **Scarlett Launcher**, an open-source (`Apache-2.0`) Windows launcher
 
 - To try a server as two players with only one PC, see [TWO_GAMES.md](TWO_GAMES.md).
 
+### The menu inside the game (F1)
+Press **F1** in the game, also when you play alone. It needs Microsoft WebView2, like the pages of the servers.
+
+| Tab | What it has |
+|---|---|
+| **Servers** | The same list as the launcher, with people and ping, your favorites and the last ones you played, a box to search or to write an address, and **Quick play**, which looks for a server with people and a good ping and tries up to three. |
+| **Settings** | Voice (microphone with a level bar, noise, volume, how far you hear), privacy, language and the key of this menu. What you change works at once. |
+| **Keys** | Every key of Scarlett and of the resources of the server you are in, with the whisper, speak and shout key. Enter changes one, Del removes it and Backspace brings back the usual one. |
+| **Console** | What the plugin writes in its log, and a line to run any order, such as `/bug the car disappeared`. |
+
+- **The launcher has to be open to enter a server**: only it has your identity. If it is closed, the menu says so, and the list appears by itself when you open it. Settings, keys and console work without it, and the launcher takes what you changed when it opens.
+- When a server has files that are not on your PC yet, the game tells you how many they are and how big before it downloads them. You can say yes once, always for that server, or no. **Settings > Ask before downloading** turns the question off.
+- The key is changed in the menu itself or in **Settings** of the launcher. `/menu` in the chat opens it, `/menu off` leaves it without a key and `/menu on` gives it back.
+- If the menu does not answer, **Shift+Esc** closes it.
+
 ## 6. Hosting Your Own 2nd-PC Server
 Use **Scarlett Server Host** (`ScarlettServer v0.5.0+`) — it requires **no GTA 6 installation or heavy GPU**, supports `--headless --profile <name>`, native UDP real-time world sync, modular resources, roles/whitelist/backups, and Discord Webhooks.

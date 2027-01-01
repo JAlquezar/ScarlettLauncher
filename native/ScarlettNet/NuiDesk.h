@@ -4,6 +4,7 @@
 #pragma once
 
 #include "D3D12Overlay.h"
+#include "GamePanel.h"
 #include "NuiGlass.h"
 #include "NuiInput.h"
 #include "NuiLink.h"
@@ -14,7 +15,7 @@
 
 namespace scarlett::nui {
 
-class Desk final : public script::PageLink, private Pages::Listener {
+class Desk final : public script::PageLink, public panel::Screen, private Pages::Listener {
 public:
     static constexpr const wchar_t* kProgram = L"ScarlettNui.exe";
     static constexpr const wchar_t* kTrial = L"scarlett_frame.trial";
@@ -22,6 +23,7 @@ public:
     static constexpr int kTrials = 2;             // falls with the frame before staying in the window
     static constexpr uint64_t kBlindMs = 300000;  // without seeing a single frame of the game: there is no way in
     static constexpr uint64_t kLingerMs = 400;    // a page takes this long, with time to spare, to hide after it was told
+    static constexpr int kOwnLayer = Loading::kLayer - 1;
     static constexpr uint64_t kProvenMs = 15000;  // drawing for this long without a fall: the way in is good
 
     /// What it needs from the rest of the plugin.
@@ -87,6 +89,7 @@ public:
     // ---- For the scripts, in the thread of the game.
 
     void OpenPage(const std::string& resource, const std::string& page, std::shared_ptr<const script::Package> package) override {
+        if (_stricmp(resource.c_str(), panel::kName) == 0) { Log("the name '" + resource + "' is of the plugin: that resource goes on without its page"); return; }
         PageFiles f;
         f.resource = resource;
         f.page = page;
@@ -94,10 +97,10 @@ public:
         pages_.Open(std::move(f));
         if (wake_) SetEvent(wake_);
     }
-    void ClosePage(const std::string& resource) override { pages_.Close(resource); }
-    void SayToPage(const std::string& resource, const std::string& json) override { pages_.Say(resource, json); }
+    void ClosePage(const std::string& resource) override { if (_stricmp(resource.c_str(), panel::kName) != 0) pages_.Close(resource); }
+    void SayToPage(const std::string& resource, const std::string& json) override { if (_stricmp(resource.c_str(), panel::kName) != 0) pages_.Say(resource, json); }
     void AnswerPage(int64_t number, int status, const std::string& headers, const std::string& body) override { pages_.Answer(number, status, headers, body); }
-    void PageLayer(const std::string& resource, int layer) override { pages_.Layer(resource, layer); }
+    void PageLayer(const std::string& resource, int layer) override { if (_stricmp(resource.c_str(), panel::kName) != 0) pages_.Layer(resource, (std::min)(layer, kOwnLayer - 1)); }
     void PageSession(const std::string& server) override { pages_.Session(server); loading_.ScriptsKnow(); }
     void LoadingState(bool on, int started, int total) override { loading_.Scripts(on, started, total); }
     bool LoadingShown() override { return loading_.Shown(); }
@@ -138,6 +141,38 @@ public:
     }
     std::vector<PageCall> TakeCalls() override { std::lock_guard<std::mutex> lock(callsMu_); return std::exchange(calls_, {}); }
 
+    // ---- The panel of the plugin, in its thread. It has the control before any page of a server, and the loading screen before it.
+
+    void OpenOwn(std::shared_ptr<const script::Package> package, const std::string& page, const std::string& data) override {
+        PageFiles f;
+        f.resource = panel::kName;
+        f.page = page;
+        f.layer = kOwnLayer;
+        f.package = std::move(package);
+        f.data = data;
+        pages_.Open(std::move(f));
+        {
+            std::lock_guard<std::mutex> lock(mu_);
+            own_ = {};
+            own_.resource = panel::kName;
+            own_.keyboard = own_.pointer = true;
+            ownGone_ = false;
+            Apply();
+        }
+        if (wake_) SetEvent(wake_);
+    }
+    void CloseOwn() override {
+        pages_.Close(panel::kName);
+        std::lock_guard<std::mutex> lock(mu_);
+        own_ = {};
+        ownGone_ = false;
+        Apply();
+    }
+    void SayOwn(const std::string& json) override { pages_.Say(panel::kName, json); }
+    void AnswerOwn(int64_t number, const std::string& json) override { pages_.Answer(number, 200, "Content-Type: application/json\r\n", json); }
+    std::vector<PageCall> TakeOwnCalls() override { std::lock_guard<std::mutex> lock(callsMu_); return std::exchange(ownCalls_, {}); }
+    bool TakeOwnGone() override { std::lock_guard<std::mutex> lock(mu_); return std::exchange(ownGone_, false); }
+
     bool KeyDown(int code) override {
         if (code == script::kWheelUp || code == script::kWheelDown) return input_.TakeWheel(code == script::kWheelUp);
         // In the phone, the keys of the phone are of the page: a resource that uses one of them does not hear it.
@@ -152,13 +187,14 @@ public:
     bool PointerAt(int& x, int& y) override { return input_.PointerAt(x, y); }
     void MovePointer(double x, double y) override { input_.MovePointer(x, y); }
 
-private:
     bool InFront() const {
         if (plugin_.front) return plugin_.front();
         DWORD pid = 0;
         if (const HWND h = GetForegroundWindow()) GetWindowThreadProcessId(h, &pid);
         return pid == GetCurrentProcessId();
     }
+
+private:
     void Log(const std::string& s) { if (plugin_.log) plugin_.log("pages: " + s); }
 
     // ---- Who has the control. With the lock.
@@ -166,16 +202,22 @@ private:
     /// What the player took back with the emergency key is not given again by anybody here.
     void Collect() {
         if (!input_.TakeReleased()) return;
-        wanted_ = {};
         applied_ = {};
         pages_.SetFocus("", false, false);
+        if (own_.Any()) {  // the panel was over the rest, which stays as it was
+            own_ = {};
+            ownGone_ = true;
+            pages_.Close(panel::kName);
+            return;
+        }
+        wanted_ = {};
         released_ = true;
         if (loading_.Covers()) { loading_.End(); Log("the player closed the loading screen"); }
     }
     /// A page that cannot be seen does not hold anything: neither while it starts, nor if its process ends.
     void Apply() {
         Collect();
-        const Hold now = !pages_.Drawn() ? Hold{} : loading_.Covers() ? loading_.Holds() : InHand(wanted_);
+        const Hold now = !pages_.Drawn() ? Hold{} : loading_.Covers() ? loading_.Holds() : own_.Any() ? own_ : InHand(wanted_);
         if (now == applied_) return;
         const bool other = now.resource != applied_.resource || now.keyboard != applied_.keyboard || now.pointer != applied_.pointer;
         applied_ = now;
@@ -230,6 +272,11 @@ private:
                 if (was && !pages_.Drawn() && wanted_.Any()) {  // it ended with the control in its hands
                     wanted_ = {};
                     released_ = true;
+                }
+                if (own_.Any() && (!pages_.Has(panel::kName) || (was && !pages_.Drawn()))) {  // another server, or the process fell
+                    pages_.Close(panel::kName);
+                    own_ = {};
+                    ownGone_ = true;
                 }
                 Apply();
             }
@@ -340,6 +387,7 @@ private:
 
     void OnPageCall(PageCall& call) override {
         std::lock_guard<std::mutex> lock(callsMu_);
+        if (_stricmp(call.resource.c_str(), panel::kName) == 0) { if (ownCalls_.size() < 256) ownCalls_.push_back(std::move(call)); return; }
         if (calls_.size() < 1024) calls_.push_back(std::move(call)); else pages_.Answer(call.number, 503, "", "");
     }
     void OnPageLoaded(const std::string& page) override { loading_.Loaded(page); }
@@ -373,14 +421,15 @@ private:
     bool out_ = false;
 
     std::mutex mu_, callsMu_;
-    Hold wanted_, applied_;
+    Hold wanted_, applied_, own_;
+    bool ownGone_ = false;
     bool released_ = false, inPhone_ = false, busy_ = false;
     std::string writing_;  // the page where the player is writing
     PhoneKeys keys_;
     PhoneKeysFile keysFile_;
     Place place_;
     uint64_t outAt_ = 0;
-    std::vector<PageCall> calls_;
+    std::vector<PageCall> calls_, ownCalls_;
     PadState pad_;
     uint64_t padAt_ = 0, logSecond_ = 0, since_ = 0, provenFrom_ = 0;
     int logLines_ = 0;

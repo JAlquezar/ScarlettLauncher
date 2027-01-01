@@ -17,7 +17,6 @@
 #include "EntitySync.h"
 #include "LiveSync.h"
 #include "GameAbi.h"
-#include "InGameBrowser.h"
 #include "InputBlocker.h"
 #include "LauncherLink.h"
 #include "LiveMenus.h"
@@ -26,6 +25,7 @@
 #include "NativeI18n.h"
 #include "NetTransport.h"
 #include "FrameWatch.h"
+#include "GamePanel.h"
 #include "GameRoom.h"
 #include "GameWeapons.h"
 #include "LineFile.h"
@@ -207,7 +207,9 @@ scarlett::nui::Desk& g_pages = *new scarlett::nui::Desk(g_d3d12Overlay);
 scarlett::script::World g_scripts{g_scriptGame, g_scriptEngine, &g_pages};
 scarlett::script::DiscordLink g_discord;
 bool g_scriptMenuOpen = false;  // the menu of the game, for the scripts
-scarlett::browser::InGameBrowserManager g_inGameBrowser;
+// The panel of this plugin, and the line with the launcher that it asks. They are never destroyed either.
+scarlett::panel::Panel& g_panel = *new scarlett::panel::Panel(g_pages);
+scarlett::launcher::Line& g_launcherLine = *new scarlett::launcher::Line();
 scarlett::voice::VoiceEngine g_voiceEngine;
 scarlett::studio::CharacterStudio g_charStudio;
 scarlett::net::Snet2ClientSession g_snet2;
@@ -651,6 +653,7 @@ void LogLine(const std::wstring& dir, const std::string& msg) {
         std::lock_guard<std::mutex> lock(g_logMutex);
         g_logFile.Append(dir + L"\\scarlett_net.log", prefix + msg + "\n");
     }
+    g_panel.Lines().Push(msg);
     SetStatus(msg);
 }
 
@@ -678,27 +681,31 @@ bool LoadSessionConfig(const std::wstring& dir, SessionConfig& outCfg) {
     outCfg.relayAddress = ExtractJsonString(raw, "relayAddress");
     outCfg.serverKeyHex = ExtractJsonString(raw, "serverKeyHex");
     outCfg.transportMode = ExtractJsonString(raw, "transportMode");
-    outCfg.language = ExtractJsonString(raw, "language");
     outCfg.characterModel = ExtractJsonString(raw, "characterModel");
-    outCfg.keyChat = ExtractJsonString(raw, "keyChat");
-    outCfg.keyScoreboard = ExtractJsonString(raw, "keyScoreboard");
-    outCfg.keyCharacter = ExtractJsonString(raw, "keyCharacter");
-    outCfg.keyShop = ExtractJsonString(raw, "keyShop");
-    outCfg.padChat = ExtractJsonString(raw, "padChat");
-    outCfg.padScoreboard = ExtractJsonString(raw, "padScoreboard");
-    outCfg.padCharacter = ExtractJsonString(raw, "padCharacter");
-    outCfg.padShop = ExtractJsonString(raw, "padShop");
     outCfg.allowPause = ExtractJsonBool(raw, "allowPause", false);
-    outCfg.homeGuard = ExtractJsonBool(raw, "homeGuard", true);
-    outCfg.returnsAlone = ExtractJsonBool(raw, "returnsAlone", false);
-    outCfg.voiceEnabled = ExtractJsonBool(raw, "voiceEnabled", true);
-    outCfg.voicePushToTalk = ExtractJsonBool(raw, "voicePushToTalk", true);
-    outCfg.keyVoicePtt = ExtractJsonString(raw, "keyVoicePtt");
-    if (outCfg.keyVoicePtt.empty()) outCfg.keyVoicePtt = "V";
-    outCfg.keyVoiceRadio = ExtractJsonString(raw, "keyVoiceRadio");
-    if (outCfg.keyVoiceRadio.empty()) outCfg.keyVoiceRadio = "B";
-    outCfg.voiceVolume = ExtractJsonInt(raw, "voiceVolume", 100);
-    double vRange = ExtractJsonDouble(raw, "voiceRangeMeters", 35.0);
+    // The rest may have been changed in the panel since this file was written.
+    scarlett::panel::Values said;
+    for (const char* name : scarlett::panel::kSettings)
+        if (std::string value = scarlett::panel::ReadOne(raw, name); !value.empty() && value != "null") said[name] = std::move(value);
+    g_panel.Base(said);
+    const auto on = [](const char* name, bool otherwise) { return g_panel.Get(name, otherwise ? "true" : "false") == "true"; };
+    outCfg.language = g_panel.Get("language");
+    outCfg.keyChat = g_panel.Get("keyChat");
+    outCfg.keyScoreboard = g_panel.Get("keyScoreboard");
+    outCfg.keyCharacter = g_panel.Get("keyCharacter");
+    outCfg.keyShop = g_panel.Get("keyShop");
+    outCfg.padChat = g_panel.Get("padChat");
+    outCfg.padScoreboard = g_panel.Get("padScoreboard");
+    outCfg.padCharacter = g_panel.Get("padCharacter");
+    outCfg.padShop = g_panel.Get("padShop");
+    outCfg.homeGuard = on("homeGuard", true);
+    outCfg.returnsAlone = on("returnsAlone", false);
+    outCfg.voiceEnabled = on("voiceEnabled", true);
+    outCfg.voicePushToTalk = on("voicePushToTalk", true);
+    outCfg.keyVoicePtt = g_panel.Get("keyVoicePtt", "V");
+    outCfg.keyVoiceRadio = g_panel.Get("keyVoiceRadio", "B");
+    outCfg.voiceVolume = std::atoi(g_panel.Get("voiceVolume", "100").c_str());
+    const double vRange = std::strtod(g_panel.Get("voiceRangeMeters", "35").c_str(), nullptr);
     outCfg.voiceRangeMeters = (std::isfinite(vRange) && vRange > 0.0) ? vRange : 35.0;
     scarlett::i18n::SetLanguageFromCode(outCfg.language);
     g_nametagOverlay.SetInputBinds(
@@ -1646,6 +1653,7 @@ scarlett::script::ScriptGame::Hooks ScriptHooks() {
     h.gate = [](bool open) { g_voiceEngine.SetGate(open); };
     h.talk = [] { g_voiceEngine.HoldTalk(GetTickCount64()); };
     h.presence = [](const scarlett::script::Presence& p) { g_discord.Show(p); };
+    h.told = [](const std::string& line) { g_panel.Lines().Push(line, "told"); };
     return h;
 }
 
@@ -4085,15 +4093,15 @@ void LeaveServer(SOCKET udpSock) {
         std::lock_guard<std::mutex> lk(g_udpCfgMutex);
         g_leftToken = g_udpCfg.sessionToken;
     }
-    g_inGameBrowser.TriggerDisconnectToBrowser();
     g_snet2.Reset();
     g_pages.NewSession("");
     g_scripts.OnSessionEnd();
     g_sessionActive.store(false);
     g_cleanupPeersRequested.store(true);
+    const std::string key = g_panel.KeyName();
     g_nametagOverlay.ShowToast(
-        scarlett::i18n::Tr("You left the server and you are still in your game. To come back, join from the launcher.",
-                           "Has salido del servidor y sigues en tu partida. Para volver, entra desde el launcher."), 7000);
+        scarlett::i18n::Tr("You left the server and you are still in your game. To come back or to go to another: ",
+                           "Has salido del servidor y sigues en tu partida. Para volver o ir a otro: ") + (key == "NONE" ? std::string("/menu") : key), 7000);
 }
 
 void TakeMenuPick(SOCKET udpSock) {
@@ -4104,6 +4112,60 @@ void TakeMenuPick(SOCKET udpSock) {
     if (pick == Pick::Leave) return LeaveServer(udpSock);
     SayGoodbye(udpSock);
     TerminateProcess(GetCurrentProcess(), 0);  // the build of a console has no row to close itself, and no function for it
+}
+
+/// The orders that this computer does by itself, from the chat or from the console of the panel. They also serve without a server.
+bool OwnOrder(SOCKET udpSock, const std::wstring& modDir, const SessionConfig& cfg, const std::string& msg) {
+    if (g_panel.Order(msg)) return true;
+    if (msg == "/discord on" || msg == "/discord off") {
+        const bool on = msg == "/discord on";
+        AllowDiscord(modDir, on);
+        g_nametagOverlay.ShowToast(on ? scarlett::i18n::Tr("Your Discord shows what the server says about your game", "Tu Discord muestra lo que el servidor dice de tu partida")
+                                      : scarlett::i18n::Tr("Your Discord does not show anything from the servers", "Tu Discord no muestra nada de los servidores"), 4000);
+        return true;
+    }
+    if (msg == "/bug" || msg.rfind("/bug ", 0) == 0) {
+        SaveBug(modDir, cfg, TrimCopy(msg.substr(4)));
+        return true;
+    }
+    if (msg == "/taskorder on" || msg == "/taskorder off") {
+        const bool on = msg == "/taskorder on";
+        scarlett::calls::OrderTasks(on);
+        LogLine(modDir, std::string("[tasks] ") + (on ? "on, " : "off, ") + std::to_string(scarlett::calls::TasksInOrder()) + " in order so far");
+        g_nametagOverlay.ShowToast(on ? scarlett::i18n::Tr("The characters get their tasks in the order of the game", "Los personajes reciben sus tareas en el orden del juego")
+                                      : scarlett::i18n::Tr("The characters get their tasks without an order", "Los personajes reciben sus tareas sin orden"), 4000);
+        return true;
+    }
+    if (msg == "/limits" || msg == "/limits on" || msg == "/limits off") {
+        scarlett::room::Room& room = scarlett::room::TheRoom();
+        if (msg != "/limits") room.Turn(msg == "/limits on");
+        g_nametagOverlay.ShowToast(std::string(room.On() ? scarlett::i18n::Tr("The game keeps room for what matters", "El juego guarda sitio para lo importante")
+                                                         : scarlett::i18n::Tr("Nobody waits for room in the game", "Nadie espera a que haya sitio en el juego")) + ": " + room.Numbers(false), 8000);
+        LogLine(modDir, std::string("[room] ") + (room.On() ? "on, " : "off, ") + room.Numbers(true));
+        return true;
+    }
+    if (msg == "/crashlog on" || msg == "/crashlog off") {
+        const bool on = msg == "/crashlog on";
+        WriteFalls(modDir, on);
+        g_nametagOverlay.ShowToast(on ? scarlett::i18n::Tr("If the game closes by itself, the reason is written down", "Si el juego se cierra solo, se apunta el motivo")
+                                      : scarlett::i18n::Tr("Nothing is written down when the game closes by itself", "Ya no se apunta nada cuando el juego se cierra solo"), 4000);
+        return true;
+    }
+    if (msg == "/disconnect") {
+        LeaveServer(udpSock);
+        return true;
+    }
+    if (msg.rfind("/blockvoice ", 0) == 0 && msg.size() > 12) {
+        std::string targetId = TrimCopy(msg.substr(12));
+        g_voiceEngine.SetPlayerBlocked(targetId, true);
+        g_nametagOverlay.ShowToast("Voice blocked: " + targetId, 3000);
+        return true;
+    }
+    if (std::vector<std::string> said; scarlett::voice::VoiceOrder(g_voiceEngine, msg, said)) {
+        for (const std::string& line : said) g_nametagOverlay.PushEvent(scarlett::ui::EventKind::Chat, line, 9000);
+        return true;
+    }
+    return false;
 }
 
 DWORD WINAPI UdpSyncThread(LPVOID) {
@@ -4124,6 +4186,10 @@ DWORD WINAPI UdpSyncThread(LPVOID) {
         TakeMenuPick(udpSock);
         if (!g_sessionActive.load() || !g_hasUdpCfg.load()) {
             g_netWatch.Reset();
+            std::vector<std::string> orders;
+            g_nametagOverlay.DrainOutgoingChats(orders);
+            for (const std::string& order : orders)
+                if (!OwnOrder(udpSock, ResolveModsDirectory(), SessionConfig{}, order)) g_nametagOverlay.ShowToast(scarlett::i18n::Tr("You are not on a server.", "No est\xC3\xA1s en ning\xC3\xBAn servidor."), 3000);
             Sleep(50);
             continue;
         }
@@ -4248,54 +4314,7 @@ DWORD WINAPI UdpSyncThread(LPVOID) {
                 if (ch == '|' || ch == '\r' || ch == '\n') ch = '_';
             }
             for (std::string msg : outChats) {
-                if (msg == "/discord on" || msg == "/discord off") {
-                    const bool on = msg == "/discord on";
-                    AllowDiscord(modDir, on);
-                    g_nametagOverlay.ShowToast(on ? scarlett::i18n::Tr("Your Discord shows what the server says about your game", "Tu Discord muestra lo que el servidor dice de tu partida")
-                                                  : scarlett::i18n::Tr("Your Discord does not show anything from the servers", "Tu Discord no muestra nada de los servidores"), 4000);
-                    continue;
-                }
-                if (msg == "/bug" || msg.rfind("/bug ", 0) == 0) {
-                    SaveBug(modDir, cfg, TrimCopy(msg.substr(4)));
-                    continue;
-                }
-                if (msg == "/taskorder on" || msg == "/taskorder off") {
-                    const bool on = msg == "/taskorder on";
-                    scarlett::calls::OrderTasks(on);
-                    LogLine(modDir, std::string("[tasks] ") + (on ? "on, " : "off, ") + std::to_string(scarlett::calls::TasksInOrder()) + " in order so far");
-                    g_nametagOverlay.ShowToast(on ? scarlett::i18n::Tr("The characters get their tasks in the order of the game", "Los personajes reciben sus tareas en el orden del juego")
-                                                  : scarlett::i18n::Tr("The characters get their tasks without an order", "Los personajes reciben sus tareas sin orden"), 4000);
-                    continue;
-                }
-                if (msg == "/limits" || msg == "/limits on" || msg == "/limits off") {
-                    scarlett::room::Room& room = scarlett::room::TheRoom();
-                    if (msg != "/limits") room.Turn(msg == "/limits on");
-                    g_nametagOverlay.ShowToast(std::string(room.On() ? scarlett::i18n::Tr("The game keeps room for what matters", "El juego guarda sitio para lo importante")
-                                                                     : scarlett::i18n::Tr("Nobody waits for room in the game", "Nadie espera a que haya sitio en el juego")) + ": " + room.Numbers(false), 8000);
-                    LogLine(modDir, std::string("[room] ") + (room.On() ? "on, " : "off, ") + room.Numbers(true));
-                    continue;
-                }
-                if (msg == "/crashlog on" || msg == "/crashlog off") {
-                    const bool on = msg == "/crashlog on";
-                    WriteFalls(modDir, on);
-                    g_nametagOverlay.ShowToast(on ? scarlett::i18n::Tr("If the game closes by itself, the reason is written down", "Si el juego se cierra solo, se apunta el motivo")
-                                                  : scarlett::i18n::Tr("Nothing is written down when the game closes by itself", "Ya no se apunta nada cuando el juego se cierra solo"), 4000);
-                    continue;
-                }
-                if (msg == "/disconnect") {
-                    LeaveServer(udpSock);
-                    continue;
-                }
-                if (msg.rfind("/blockvoice ", 0) == 0 && msg.size() > 12) {
-                    std::string targetId = TrimCopy(msg.substr(12));
-                    g_voiceEngine.SetPlayerBlocked(targetId, true);
-                    g_nametagOverlay.ShowToast("Voice blocked: " + targetId, 3000);
-                    continue;
-                }
-                if (std::vector<std::string> said; scarlett::voice::VoiceOrder(g_voiceEngine, msg, said)) {
-                    for (const std::string& line : said) g_nametagOverlay.PushEvent(scarlett::ui::EventKind::Chat, line, 9000);
-                    continue;
-                }
+                if (OwnOrder(udpSock, modDir, cfg, msg)) continue;
                 if (g_scripts.OfferCommand(msg) || g_scripts.OfferChat(msg)) continue;
                 for (char& ch : msg) {
                     if (ch == '|' || ch == '\r' || ch == '\n') ch = ' ';
@@ -4492,6 +4511,46 @@ static bool FetchBlob(const std::string& sha, uint64_t maxBytes, std::vector<uin
     return HttpDownload(server + "/api/resources/blob/" + sha, maxBytes, out);
 }
 
+/// The panel, and where what it shows and changes really is.
+scarlett::panel::Panel::Plugin PanelNeeds(const std::wstring& modDir) {
+    scarlett::panel::Panel::Plugin p;
+    p.directory = modDir;
+    p.version = scarlett::net::Snet2ClientSession::kClientTag;
+    p.files = scarlett::panel::FromModule(g_module);
+    p.log = [modDir](const std::string& line) { LogLine(modDir, line); };
+    p.tell = [](const std::string& line) { g_nametagOverlay.ShowToast(line, 6000); };
+    p.may = [] { return g_pages.InFront() && !g_pages.Covers() && !g_nametagOverlay.IsInputCaptured() && !scarlett::input::PageHasKeys(); };
+    p.down = [](int code) { return g_pages.InFront() && (scarlett::input::RawGetAsyncKeyState(code) & 0x8000) != 0; };
+    p.ask = [](std::string order) { return g_launcherLine.Ask(std::move(order)); };
+    p.heard = [] {
+        std::vector<scarlett::panel::Heard> out;
+        for (auto& a : g_launcherLine.Take()) out.push_back({a.heard, std::move(a.text)});
+        return out;
+    };
+    p.server = [] {
+        if (!g_sessionActive.load()) return std::string();
+        std::lock_guard<std::mutex> lk(g_udpCfgMutex);
+        return g_udpCfg.serverName.empty() ? g_udpCfg.serverUrl : g_udpCfg.serverName;
+    };
+    p.keys = [] {
+        std::vector<scarlett::panel::ScriptKey> out;
+        for (auto& k : g_scripts.KeyOffers()) out.push_back({std::move(k.id), std::move(k.label), std::move(k.key)});
+        return out;
+    };
+    p.bind = [](const std::string& id, const std::string& key) { g_scripts.OfferKey(id, key); };
+    p.run = [](const std::string& line) { g_nametagOverlay.WriteChat(line); };
+    p.microphones = [] {
+        std::vector<scarlett::panel::Microphone> out;
+        for (auto& m : g_voiceEngine.Microphones()) out.push_back({std::move(m.id), std::move(m.name), m.chosen});
+        return out;
+    };
+    p.choose = [](const std::string& id) { g_voiceEngine.ChooseMicrophone(id); };
+    p.clean = [] { return g_voiceEngine.Clean(); };
+    p.setClean = [](bool on) { return g_voiceEngine.SetClean(on); };
+    p.level = [] { g_voiceEngine.WatchLevel(GetTickCount64()); return g_voiceEngine.MicLevel(); };
+    return p;
+}
+
 DWORD WINAPI WorkerThread(LPVOID) {
     std::wstring modDir = ResolveModsDirectory();
     { std::lock_guard<std::mutex> lock(g_logMutex); g_logFile.Close(); }
@@ -4523,13 +4582,11 @@ DWORD WINAPI WorkerThread(LPVOID) {
         return g_entitySync.ResolveVehicle(netId, out);
     });
     g_voiceEngine.SetModDir(modDir);
-    g_inGameBrowser.SetModDir(modDir);
+    g_nametagOverlay.SetListener([](const std::string& line) { g_panel.Lines().Push(line, "told"); });
     g_nametagOverlay.SetInFrame([] { return g_d3d12Overlay.PagesInFrame(); });
     g_d3d12Overlay.SetOwn(&g_nametagOverlay.Picture());
     g_d3d12Overlay.SetCustomRenderer([](void*, scarlett::d3d12::OverlayCanvas& c, int, int) {
-        const bool hud = g_nametagOverlay.CompositeOntoRgba(c.MutableData(), c.Width(), c.Height());
-        g_inGameBrowser.RenderToCanvas(c);
-        return hud || c.IsDirty();
+        return g_nametagOverlay.CompositeOntoRgba(c.MutableData(), c.Width(), c.Height()) || c.IsDirty();
     }, nullptr);
     wchar_t d3dHookEnv[8] = {};
     const bool enableD3dHook = (GetEnvironmentVariableW(L"SCARLETT_D3D12_HOOK", d3dHookEnv, 8) > 0 && d3dHookEnv[0] == L'1');
@@ -4559,6 +4616,8 @@ DWORD WINAPI WorkerThread(LPVOID) {
         plugin.window = GetEnvironmentVariableW(L"SCARLETT_PAGES_WINDOW", windowEnv, 8) > 0 && windowEnv[0] == L'1';
         g_pages.Start(modDir, std::move(plugin));
     }
+    g_launcherLine.Start();
+    g_panel.Open(PanelNeeds(modDir));
     g_voiceEngine.Start();
     LogLine(modDir, std::string("ScarlettNet.asi v2.50.0 loaded (Layer 1-5 D3D12=") +
         (enableD3dHook ? "ON" : "OFF") + " + grcViewport + NUI + libopus 48kHz + SNET2 + AmbientFix)");
@@ -4591,6 +4650,8 @@ DWORD WINAPI WorkerThread(LPVOID) {
                 out.push_back({"/mic", scarlett::i18n::Tr("[number] Which microphone is used for your voice", "[n\xC3\xBAmero] Qu\xC3\xA9 micr\xC3\xB3""fono usa tu voz")});
             if (word.size() > 1 && std::string("/clean").rfind(word, 0) == 0)
                 out.push_back({"/clean", scarlett::i18n::Tr("[on|off] Takes the noise of your microphone away", "[on|off] Quita el ruido de tu micr\xC3\xB3""fono")});
+            if (word.size() > 1 && std::string("/menu").rfind(word, 0) == 0)
+                out.push_back({"/menu", scarlett::i18n::Tr("[on|off] Servers, settings, keys and console. With off, its key does nothing", "[on|off] Servidores, ajustes, teclas y consola. Con off, su tecla no hace nada")});
             if (word.size() > 1 && std::string("/bug").rfind(word, 0) == 0)
                 out.push_back({"/bug", scarlett::i18n::Tr("[what happened] Saves a report with the last seconds of the log", "[qu\xC3\xA9 ha pasado] Guarda un informe con los \xC3\xBAltimos segundos del registro")});
             for (auto& hint : g_scripts.Suggest(text, 6)) {
@@ -5207,6 +5268,8 @@ DWORD WINAPI WorkerThread(LPVOID) {
     scarlett::input::Uninstall();
     g_voiceEngine.Stop();
     g_discord.Stop();
+    g_panel.Stop();
+    g_launcherLine.Stop();
     g_pages.Stop();
     g_d3d12Overlay.Shutdown();
     g_nametagOverlay.Stop();

@@ -419,6 +419,8 @@ public:
     void SetGate(bool open) { gate_.store(open); }
     void HoldTalk(ULONGLONG nowMs) { heldUntilMs_.store(nowMs + 150ULL); }
     float MicLevel() const { return micLevel_.load(); }
+    /// For a menu that shows how the microphone hears: for a moment it is measured although the keys are of that menu. Nothing is sent.
+    void WatchLevel(ULONGLONG nowMs) { watchedUntilMs_.store(nowMs + 500ULL); }
     bool OpenMic() const { std::lock_guard<std::mutex> lock(mu_); return !pushToTalk_; }
     void SetServerMuted(bool muted) { serverMuted_.store(muted); }
 
@@ -580,6 +582,7 @@ private:
     std::unordered_map<std::string, Tone> tones_;
     std::atomic<bool> inputCaptured_{false};
     std::atomic<bool> captureInvalidated_{false};
+    std::atomic<ULONGLONG> watchedUntilMs_{0};
     std::atomic<bool> renderInvalidated_{false};
     std::atomic<int> localTalkChannel_{-1}, talkStep_{0};
     std::atomic<bool> manners_{false};
@@ -775,7 +778,8 @@ private:
     }
 
     void ProcessCapturedFrame(int16_t* pcm960, ULONGLONG& openMicHoldUntilMs) {
-        if (serverMuted_.load() || inputCaptured_.load() || !gate_.load()) { localTalkChannel_.store(-1); micLevel_.store(0.0f); before_.clear(); return; }
+        const bool closed = serverMuted_.load() || inputCaptured_.load() || !gate_.load();
+        if (closed && GetTickCount64() >= watchedUntilMs_.load()) { localTalkChannel_.store(-1); micLevel_.store(0.0f); before_.clear(); return; }
         // Also while nobody speaks: that is when it learns how this room sounds.
         float sure = -1.0f;
         if (Clean()) {
@@ -786,6 +790,7 @@ private:
         for (int i = 0; i < kOpusFrameSamples; ++i) power += double(pcm960[i]) * pcm960[i];
         const double loud = std::sqrt(power / kOpusFrameSamples);
         micLevel_.store(static_cast<float>(loud / 32768.0));
+        if (closed) { localTalkChannel_.store(-1); before_.clear(); return; }
         bool enabled = false, ptt = true;
         int vkPtt = 0, vkRadio = 0;
         std::string selfId;

@@ -43,6 +43,8 @@ struct GameLink {
     virtual void Log(int level, const std::string& who, const std::string& text) = 0;
     /// A line in the chat of this player only.
     virtual void Chat(const std::string& text) = 0;
+    /// The same line, when a page is who draws it.
+    virtual void Told(const std::string&) {}
     virtual void ClearChat() {}
     /// Whether that player is heard now. Without a name, the one of this computer.
     virtual bool Talking(const std::string&) { return false; }
@@ -213,6 +215,15 @@ public:
     bool OfferLine(const std::string& author, const std::string& text);
     uint32_t Hud() const { return hud_.load(std::memory_order_acquire); }
     std::vector<ChatHint> Suggest(const std::string& line, size_t most) const;
+    /// The keys that the resources offer, for a menu where the player changes them.
+    struct KeyOffer { std::string id, label, key; };
+    std::vector<KeyOffer> KeyOffers() const { std::lock_guard<std::mutex> lock(netMu_); return keyOffers_; }
+    /// @param key  its name, "none" or "default"
+    void OfferKey(const std::string& id, const std::string& key) {
+        std::lock_guard<std::mutex> lock(netMu_);
+        const std::string both = id + '\0' + key;
+        if (inbox_.size() < 4096) inbox_.push_back(In{kTagKey, Bytes(both.begin(), both.end())});
+    }
 
     // ---- Game thread.
 
@@ -293,7 +304,7 @@ public:
     bool IsRunning(const std::string& id) { return Named(id) != nullptr; }
 
 private:
-    static constexpr uint8_t kTagCommand = 0xFF, kTagChat = 0xFE, kTagLine = 0xFD;  // never on the network
+    static constexpr uint8_t kTagCommand = 0xFF, kTagChat = 0xFE, kTagLine = 0xFD, kTagKey = 0xFC;  // never on the network
     using Key = std::pair<uint64_t, uint64_t>;
 
     struct Resource {
@@ -381,6 +392,7 @@ private:
             else if (i.tag == kTagCommand) Typed(std::string(i.payload.begin(), i.payload.end()));
             else if (i.tag == kTagChat) Said(std::string(i.payload.begin(), i.payload.end()));
             else if (i.tag == kTagLine) OnLine(std::string(i.payload.begin(), i.payload.end()));
+            else if (i.tag == kTagKey) OnKeyChoice(std::string(i.payload.begin(), i.payload.end()));
             else if (const auto whole = parts_.Add(i.payload)) {
                 Message m;
                 if (generation_ != 0 && Decode(*whole, m)) Handle(m);
@@ -974,6 +986,9 @@ private:
     void StepKeys();
     void ForgetKeys(uint32_t instance);
     bool KeyOrders(const std::string& line);
+    bool Bind(const std::string& id, Mapping& m, const std::string& key);
+    void OnKeyChoice(const std::string& both);
+    void TellKeys();
 
     // ---------------------------------------------------------------- small things
 
@@ -1114,7 +1129,7 @@ private:
     KvpStore kvp_;
     Assembler parts_;
 
-    std::mutex netMu_;
+    mutable std::mutex netMu_;
     std::vector<In> inbox_;
     std::vector<Out> outbox_;
     size_t inboxBytes_ = 0, linesComing_ = 0;
@@ -1195,6 +1210,7 @@ private:
     std::map<int64_t, uint32_t> pageCalls_;
     KeyChoices choices_;
     std::map<std::string, Mapping> mappings_;
+    std::vector<KeyOffer> keyOffers_;  // the same for the other threads, with the lock of the network
     std::map<std::pair<uint32_t, int64_t>, RawKey> rawKeys_;
     std::map<int, KeyState> keys_;
     std::set<int> disabledKeys_;

@@ -1,0 +1,15 @@
+<!doctype html>
+<!-- Only to look at the panel without the game. It does not go inside of the plugin. -->
+<html lang="en">
+<head><meta charset="utf-8"><title>Scarlett: preview</title></head>
+<body style="margin:0;background:#4b6a7d">
+<script>
+// The same page, with an invented game around it. ?tab=keys&language=es&entry=download&launcher=no
+fetch('index.html').then(r => r.text()).then(html => {
+  document.open();
+  document.write(html.replace('<script src="words.js">', '<script src="preview.js"></' + 'script><script src="words.js">'));
+  document.close();
+});
+</script>
+</body>
+</html>

@@ -2433,6 +2433,21 @@ static void Keys() {
     again.world.OfferCommand("/bind menu default");
     again.Step(2);
     Check(again.Said("chat F5: Open the menu"), "keys: and the one of the resource comes back");
+    const auto offered = [&](const std::string& id) { for (const auto& k : again.world.KeyOffers()) if (k.id == id) return k.label + " " + k.key; return std::string(); };
+    Check(again.world.KeyOffers().size() == 4 && offered("menu") == "Open the menu F5" && offered("+hands") == "Hands up X", "keys: the menu of the game has them all");
+    again.world.OfferKey("menu", "K");
+    again.world.OfferKey("+hands", "none");
+    again.world.OfferKey("strange", "nokey");
+    again.world.OfferKey("nothing", "K");
+    again.pages.down.clear();
+    again.Step(2);
+    again.link.log.clear();
+    again.pages.down = {'K', 'X', VK_F5};
+    again.Step(2);
+    Check(offered("menu") == "Open the menu K" && offered("strange") == "What -" && again.Said("menu!") && !again.Said("hands up"), "keys: and what is chosen there works at once");
+    again.world.OfferKey("menu", "default");
+    again.Step(2);
+    Check(offered("menu") == "Open the menu F5", "keys: with its usual one too");
     Check(KeyCode("f5") == VK_F5 && KeyCode("NUMPAD7") == VK_NUMPAD7 && KeyCode("F25") == 0 && KeyCode("") == 0 && KeyCode("ESCAPE") == VK_ESCAPE && NameOfKey(VK_F24) == "F24", "keys: names");
 }
 

@@ -914,7 +914,7 @@ private:
             }
         }
 
-        // 2. Status / Voice pills + Custom UI callback (InGameBrowser / NUI D3D12 fallback cards)
+        // 2. Status / Voice pills + what the plugin draws by itself
         if (!badge.empty()) {
             int w = static_cast<int>(badge.size()) * 12 + 18;
             canvas_.FillRect(16, 16, w, 24, ColorRgba{14, 16, 22, 210});

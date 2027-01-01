@@ -1,0 +1,37 @@
+<!doctype html>
+<!-- The panel of Scarlett inside of the game (Apache-2.0). To see it without the game: "python -m http.server" in this folder, and http://localhost:8000/preview.html -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Scarlett</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <nav id="tabs" role="tablist"></nav>
+  <p id="where"></p>
+</header>
+<main id="lists">
+  <input id="search" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="120">
+  <div id="rows" role="listbox"></div>
+  <aside id="about"></aside>
+</main>
+<section id="console" hidden>
+  <input id="filter" autocomplete="off" spellcheck="false" maxlength="80">
+  <div id="lines" role="log" tabindex="-1"></div>
+  <p id="hints"></p>
+  <form id="orders"><input id="order" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="500"></form>
+</section>
+<footer id="keys"></footer>
+<div id="veil" hidden>
+  <form id="ask" role="dialog">
+    <h2 id="title"></h2>
+    <p id="text"></p>
+    <input id="secret" type="password" autocomplete="off" maxlength="128">
+    <div id="choices" role="listbox"></div>
+  </form>
+</div>
+<script src="words.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

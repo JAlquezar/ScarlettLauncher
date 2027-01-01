@@ -57,6 +57,7 @@ public:
         std::function<void(bool)> gate;
         std::function<void()> talk;
         std::function<void(const Presence&)> presence;
+        std::function<void(const std::string&)> told;
     };
     void SetHooks(Hooks hooks) { hooks_ = std::move(hooks); }
 
@@ -235,6 +236,7 @@ public:
     }
 
     void Chat(const std::string& text) override { screen_.PushEvent(ui::EventKind::Chat, text); }
+    void Told(const std::string& text) override { if (hooks_.told) hooks_.told(text); }
     void ClearChat() override { screen_.ClearChat(); }
     void ChatByPage(bool on) override { screen_.ChatByPage(on); }
     bool ChatAsked() override { return screen_.TakeChatAsk(); }

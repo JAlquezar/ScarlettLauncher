@@ -1,0 +1,6 @@
+// The page of the panel, inside of the plugin. The numbers are the ones of PanelFiles.h. 10 is RT_RCDATA.
+101 10 "index.html"
+102 10 "style.css"
+103 10 "app.js"
+104 10 "words.js"
+105 10 "kit.woff2"
