@@ -1698,6 +1698,9 @@ scarlett::script::ScriptGame::Hooks ScriptHooks() {
     h.talk = [] { g_voiceEngine.HoldTalk(GetTickCount64()); };
     h.presence = [](const scarlett::script::Presence& p) { g_discord.Show(p); };
     h.tied = [](const std::set<std::string>& ids) { g_live.SetTied(ids); };
+    h.play = [](scarlett::abi::NativeHandle who, std::shared_ptr<const scarlett::motion::Motion> what, const scarlett::motion::Places& where, const scarlett::motion::How& how) { return g_live.Play(who, std::move(what), where, how); };
+    h.stopPlay = [](scarlett::abi::NativeHandle who, double fadeMs) { g_live.StopPlay(who, fadeMs); };
+    h.plays = [](scarlett::abi::NativeHandle who, scarlett::motion::Moving& out) { return g_live.Plays(who, out); };
     h.told = [](const std::string& line) { g_panel.Lines().Push(line, "told"); };
     return h;
 }

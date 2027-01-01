@@ -15,6 +15,7 @@
 #include "ScriptTurn.h"
 #include "ScriptPainter.h"
 #include "ScriptWorld.h"
+#include "fake_person.h"
 
 #include <cstdio>
 #include <random>
@@ -410,6 +411,12 @@ struct FakeLink : GameLink {
     std::map<uint64_t, std::vector<uint32_t>> weapons;
     uint32_t inHandNow = 0;
     void Tied(const std::set<std::string>& ids) override { tied = ids; }
+    struct Movement { NativeHandle who; scarlett::motion::Places where; scarlett::motion::How how; double length = 0; };
+    std::vector<Movement> moving;
+    bool postures = true, limp = false;
+    bool Play(NativeHandle h, std::shared_ptr<const scarlett::motion::Motion> m, const scarlett::motion::Places& where, const scarlett::motion::How& how) override { if (postures) moving.push_back({h, where, how, m->Length()}); return postures; }
+    void StopPlay(NativeHandle h, double) override { moving.erase(std::remove_if(moving.begin(), moving.end(), [&](const Movement& m) { return m.who == h; }), moving.end()); }
+    bool Plays(NativeHandle h, scarlett::motion::Moving& out) override { for (const Movement& m : moving) if (m.who == h) { out = {m.how.from, m.length, false}; return true; } return false; }
     bool Fall(NativeHandle, int32_t least, int32_t most) override { falls.emplace_back(least, most); return true; }
     std::vector<uint32_t> WeaponsOf(NativeHandle h) override { return weapons[h.lo]; }
     uint32_t WeaponInHand(NativeHandle) override { return inHandNow; }
@@ -5943,6 +5950,47 @@ static void Boards() {
     Check(saw("board 0 close") && c.Said("ended\tfalse\tnil"), "boards: one that ends by itself");
 }
 
+static void Motions() {
+    Client c(L"motions");
+    c.link.play = [&](const std::string& name, const Cells& in, uint64_t* ret) {
+        ret[0] = ret[1] = 0;
+        if (name == "GetPedBoneIndex") { ret[0] = uint32_t(-1); for (size_t i = 0; i < scarlett::motion::kBones; ++i) if (int32_t(in.at[2]) == scarlett::bones::TagOf(scarlett::motion::kWanted[i].name) && i != 5) ret[0] = i + 1; return true; }
+        if (name == "IsPedRagdoll") { ret[0] = c.link.limp ? 1 : 0; return true; }
+        return false;
+    };
+    c.Join();
+    scarlett::motion::Film film;
+    for (int f = 0; f < 31; ++f) film.frames[film.Add({0.5f, 0, 1.0f})][0] = scarlett::motion::Round({0, 0, 1}, 1.0);
+    const std::string wave = film.Text(), lamp = "HIERARCHY\nROOT lamp\n{ OFFSET 0 0 0 CHANNELS 3 Zrotation Xrotation Yrotation } MOTION Frames: 1 Frame Time: 0.03 0 0 0";
+    const auto file = [&](const std::string& data, const std::string& path) { return "file " + c.offer.Put(B(data)) + " " + std::to_string(data.size()) + " " + path + "\n"; };
+    c.Start("moves", c.offer.Resource("moves", {"print('moves is here')"}, file(wave, "motions/Wave.bvh") + file(lamp, "motions/lamp.bvh")));
+    c.Until([&] { return c.Said("moves is here"); });
+    Check(c.Run("dance", "CreateThread(function() local m repeat m = ScarlettMotion('@moves/motions/Wave.bvh') Wait(0) until m ~= nil print('info', ('%.2f %d %.2f %.2f %.0f'):format(m.length, m.frames, m.x, m.y, m.heading)) end)")
+        && c.Until([&] { return c.Said("info\t1.00 31 0.47 0.00 57"); }), "motions: what a file has, in metres and degrees");
+    Check(c.Run("play", "print('asked', ScarlettPlayMotion(PlayerPedId(), '@moves/motions/Wave.bvh', { again = true, speed = 9, only = 'upper', from = 0.5, fade = 100, ms = 5000 }), ScarlettMotionNow(PlayerPedId()).loading)")
+        && c.Said("asked\ttrue\ttrue") && c.Until([&] { return c.link.moving.size() == 1; }), "motions: a script asks for one on its player");
+    const auto& how = c.link.moving.front().how;
+    Check(c.link.moving.front().who == c.link.me && how.again && how.speed == 4 && how.only == scarlett::motion::Only::Upper && how.from == 0.5 && how.fadeIn == 100 && how.ms == 5000 && c.link.moving.front().where[0] == 1 && c.link.moving.front().where[5] == -1,
+          "motions: with what it said, and the bones of that body");
+    Check(c.Run("now", "local n = ScarlettMotionNow(PlayerPedId()) print('now', n.file, n.at, ('%.2f'):format(n.length), n.loading, ScarlettMotionNow(12345))") && c.Said("now\t@moves/motions/Wave.bvh\t0.5\t1.00\tfalse\tnil"), "motions: how far it is");
+    c.link.limp = true;
+    Check(c.Until([&] { return c.link.moving.empty(); }), "motions: who falls stops doing it");
+    c.link.limp = false;
+    Check(c.Run("none", "print('no', ScarlettPlayMotion(PlayerPedId(), 'motions/none.bvh'), ScarlettPlayMotion(987654, '@moves/motions/Wave.bvh'), pcall(ScarlettPlayMotion))") && c.Said("no\tfalse\tfalse\tfalse")
+        && c.Said("motions/none.bvh: it is not in the files of its fxmanifest.lua"), "motions: what is not there, or is of nobody, is not done");
+    Check(c.Run("lamp", "print('lamp', ScarlettPlayMotion(PlayerPedId(), '@moves/motions/lamp.bvh'))") && c.Until([&] { return c.Said("@moves/motions/lamp.bvh: no joint is called Hips"); }), "motions: and a file that has nobody in it is told");
+    c.Run("last", "ScarlettPlayMotion(PlayerPedId(), '@moves/motions/Wave.bvh')");
+    c.Until([&] { return c.link.moving.size() == 1; });
+    Check(c.Run("stop", "print('stops', ScarlettStopMotion(PlayerPedId(), 50), ScarlettStopMotion(4))") && c.Said("stops\ttrue\tfalse") && c.link.moving.empty(), "motions: it stops when it is told");
+    c.Run("last", "ScarlettPlayMotion(PlayerPedId(), '@moves/motions/Wave.bvh')");
+    c.Until([&] { return c.link.moving.size() == 1; });
+    c.Stop("last");
+    Check(c.Until([&] { return c.link.moving.empty(); }), "motions: and with its resource");
+    c.link.postures = false;
+    c.Run("off", "ScarlettPlayMotion(PlayerPedId(), '@moves/motions/Wave.bvh')");
+    Check(c.Until([&] { return c.Said("without them nobody would see it"); }), "motions: without the postures it is said why it is not done");
+}
+
 static void Sounds() {
     Client c(L"sounds");
     float carX = 100;
@@ -6429,7 +6477,7 @@ int main(int count, char** given) {
     const std::set<std::string> only(given + (count > 0 ? 1 : 0), given + count);
     struct Part { const char* name; void (*check)(); bool engine; };
     const Part parts[] = {{"packages", Packages, true}, {"talk", Talk, true}, {"limits", Limits, true}, {"natives", Natives, true}, {"dialects", Dialects, true}, {"hud", Hud, true}, {"base", Base, true}, {"core", Core, true}, {"money", MoneyAndList, true}, {"target", Targets, true}, {"workshop", Workshop, true}, {"places", Places, true}, {"demo", Demo, true},
-        {"bones", Bones, true}, {"tasks", CharacterTasks, true}, {"bazaar", Bazaar, true}, {"applications", Applications, true}, {"races", Races, true}, {"zones", Zones, true}, {"lab", Lab, true}, {"labfunctions", LabFunctions, true}, {"gamephone", GamePhone, true}, {"chatpage", ChatPage, true}, {"chat", ChatOfTheServer, true}, {"pages", Pages, true}, {"keys", Keys, true}, {"javascript", JavaScript, true}, {"templates", Templates, true}, {"compat", Compat, true}, {"fivem", FiveM, true}, {"weather", Weather, true}, {"cars", Cars, true}, {"police", Police, true}, {"shops", Shops, true}, {"doors", Doors, true}, {"population", Populations, true}, {"streets", StreetsForScripts, true}, {"placed", PlacedThings, true}, {"sight", Sight, true}, {"sky", Sky, true}, {"carried", CarriedBodies, true}, {"map", Map, true}, {"ground", Ground, true}, {"gestures", Gestures, true}, {"lists", Lists, true}, {"city", City, true}, {"sounds", Sounds, true}, {"drawings", Drawings, true}, {"ownmodels", OwnModels, true}, {"photos", Photos, true}, {"inhand", PhonesInHand, true}, {"boards", Boards, true}, {"builder", Builder, true}, {"things", Things, true},
+        {"bones", Bones, true}, {"tasks", CharacterTasks, true}, {"bazaar", Bazaar, true}, {"applications", Applications, true}, {"races", Races, true}, {"zones", Zones, true}, {"lab", Lab, true}, {"labfunctions", LabFunctions, true}, {"gamephone", GamePhone, true}, {"chatpage", ChatPage, true}, {"chat", ChatOfTheServer, true}, {"pages", Pages, true}, {"keys", Keys, true}, {"javascript", JavaScript, true}, {"templates", Templates, true}, {"compat", Compat, true}, {"fivem", FiveM, true}, {"weather", Weather, true}, {"cars", Cars, true}, {"police", Police, true}, {"shops", Shops, true}, {"doors", Doors, true}, {"population", Populations, true}, {"streets", StreetsForScripts, true}, {"placed", PlacedThings, true}, {"sight", Sight, true}, {"sky", Sky, true}, {"carried", CarriedBodies, true}, {"map", Map, true}, {"ground", Ground, true}, {"gestures", Gestures, true}, {"lists", Lists, true}, {"city", City, true}, {"sounds", Sounds, true}, {"motions", Motions, true}, {"drawings", Drawings, true}, {"ownmodels", OwnModels, true}, {"photos", Photos, true}, {"inhand", PhonesInHand, true}, {"boards", Boards, true}, {"builder", Builder, true}, {"things", Things, true},
         {"models", ModelNames, false}, {"making", Making, false}, {"painting", Painting, false}, {"discord", DiscordCheck, false}};
     for (const std::string& name : only) Check(std::any_of(std::begin(parts), std::end(parts), [&](const Part& p) { return name == p.name; }), "there is a part called " + name);
     wchar_t exe[MAX_PATH]{}, temp[MAX_PATH]{};

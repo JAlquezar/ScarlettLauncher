@@ -33,7 +33,7 @@ struct Side {
     LiveSync::Result last;
     std::vector<std::string> logs, talking;
 
-    Side(std::string name, uint32_t seed, Stage& s, unsigned print = 0) : id(std::move(name)), world(seed), stage(s), other(print) {
+    Side(std::string name, uint32_t seed, Stage& s, unsigned print = 0, const motion::Person* like = nullptr) : id(std::move(name)), world(seed), stage(s), me(0, like), other(print, like) {
         entities.SetSelf(id);
         live.Bodies().SetStage(s);
         copy = world.Add(false, abi::kFakePeds[0], 5, 0, 0);
@@ -61,7 +61,7 @@ struct Pair {
     int frames = 0;
 
     static Stage& StageOf(int i) { static Stage s[2]; s[i].Clear(); return s[i]; }
-    explicit Pair(unsigned print = 0) : a("A", 1, StageOf(0)), b("B", 2, StageOf(1), print) { a.Me().x = 0; b.Me().x = 6; b.Copy().x = 0; a.Copy().x = 6; }
+    explicit Pair(unsigned print = 0, const motion::Person* like = nullptr) : a("A", 1, StageOf(0), 0, like), b("B", 2, StageOf(1), print, like) { a.Me().x = 0; b.Me().x = 6; b.Copy().x = 0; a.Copy().x = 6; }
 
     void Offer(uint32_t off = 0) {
         Hello h;
@@ -464,7 +464,70 @@ static void OnTheStreet() {
     }
 }
 
+/// A resource brings a movement of its own: it is put on the body of its player, and the others see it by the usual way.
+static void Brings() {
+    std::printf("movements of the resources\n");
+    const motion::Person person;
+    const auto made = [](double lift) {
+        motion::Film film;
+        film.step = 0.05;
+        for (int i = 0; i <= 60; ++i) {
+            film.Add({0, 0, 1.0f});
+            const double t = (std::min)(1.0, i / 10.0);
+            film.frames.back()[film.Of(motion::Part::UpperArm, 1)] = motion::Round({0, 1, 0}, -lift * t);  // the arms are open: this raises or lowers it
+            film.frames.back()[film.Of(motion::Part::Forearm, 1)] = motion::Round({0, 0, 1}, 0.8 * t);
+        }
+        std::string why;
+        auto m = motion::Motion::Read(film.Text(), why);
+        Check(m != nullptr, "the movement is read " + why);
+        return m;
+    };
+    const auto up = made(1.3), down = made(-1.3);
+    auto p = std::make_unique<Pair>(0, &person);
+    Check(!p->a.live.Play(H(p->a.world.player), up, person.where, {}), "without the postures there is no movement: nobody would see it");
+    p->Offer();
+    p->Run(3);
+    std::vector<bool> taught;
+    for (int i = 0; i < Doll::kCommon; ++i) taught.push_back(p->a.stage.Who().Animated(i));
+    const auto arm = [&](const Doll& d) { return motion::Unit(d.Placed(person.Bone("SKEL_R_Forearm")) - d.Placed(person.Bone("SKEL_R_UpperArm"))); };
+    const auto me = H(p->a.world.player);
+    Check(p->a.live.Play(me, up, person.where, {}), "a movement begins");
+    p->Run(0.6);
+    p->Reset();
+    p->Run(1.2);
+    const body::Spot mine = arm(p->a.me), seen = arm(p->b.other);
+    Check(mine.z > 0.93f && std::fabs(mine.x) < 0.35f, "the arm of its player goes up: " + F(mine.x) + " " + F(mine.z));
+    Check(motion::Dot(mine, seen) > 0.999f, "and the one of the copy in the other game");
+    Check(p->bones < 0.06, "the whole body is the same in both: " + F(p->bones * 1000, 0) + " mm the worst");
+    motion::Moving now;
+    Check(p->a.live.Plays(me, now) && now.at > 1.6 && now.at < 2.0 && std::fabs(now.length - 3) < 0.01 && !now.ends, "it is known where it goes: " + F(now.at));
+    Check(p->a.live.Play(me, down, person.where, {}), "another one takes its place");
+    body::Spot last = arm(p->a.me);
+    float jump = 0;
+    p->Run(0.8, [&](double) { const body::Spot is = arm(p->a.me); jump = (std::max)(jump, body::Apart(is, last)); last = is; });
+    Check(arm(p->a.me).z < -0.9f && jump < 0.45f, "without a jump between both: " + F(jump));
+    p->Run(2.6);
+    Check(!p->a.live.Plays(me, now), "it ends by itself");
+    bool same = true;
+    for (int i = 0; i < Doll::kCommon; ++i) same = same && taught[i] == p->a.stage.Who().Animated(i);
+    Check(same, "what was learnt of the body is still known");
+    motion::How again;
+    again.again = true;
+    p->a.live.Play(me, up, person.where, again);
+    p->Run(7);
+    Check(p->a.live.Plays(me, now) && now.at < 3.01, "one that begins again goes on");
+    p->a.live.StopPlay(me, 200);
+    p->Run(0.4);
+    Check(!p->a.live.Plays(me, now) && p->a.stage.Taken() == 1, "until it is told to stop");
+    motion::Places none;
+    none.fill(-1);
+    p->a.live.Play(me, up, none, {});
+    p->Run(0.1);
+    Check(!p->a.live.Plays(me, now) && std::any_of(p->a.logs.begin(), p->a.logs.end(), [](const std::string& l) { return l.find("cannot be put on a body") != std::string::npos; }), "on a body without those bones it is not put, and the log says why");
+}
+
 int main() {
+    Brings();
     Walks();
     Leaps();
     Fights();

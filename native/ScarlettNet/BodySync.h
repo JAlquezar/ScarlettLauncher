@@ -7,6 +7,7 @@
 #include "BodyRig.h"
 #include "GameCalls.h"
 #include "LiveWire.h"
+#include "MotionFit.h"
 #include "Trial.h"
 
 #include <map>
@@ -213,9 +214,47 @@ public:
         return &o.shown;
     }
 
+    // ---- The movements that the resources bring (MotionFile.h)
+
+    /// On somebody of this game: their player or a character that it moves. The others see it because the posture of each one goes to them.
+    void Play(abi::NativeHandle ped, std::shared_ptr<const motion::Motion> what, const motion::Places& where, const motion::How& how, double nowMs) {
+        Act& a = acts_[Key(ped)];
+        // From one movement to the next one it goes without passing by how the game had the body.
+        Shown before = a.motion && a.weight > 0 ? std::move(a.shown) : Shown{};
+        const double was = a.motion ? a.weight : 0;
+        a = Act{};
+        a.before = std::move(before);
+        a.ped = ped;
+        a.motion = std::move(what);
+        a.where = where;
+        a.how = how;
+        a.sinceMs = nowMs;
+        a.began = was;
+    }
+    void Stop(abi::NativeHandle ped, double nowMs, double fadeMs) {
+        const auto it = acts_.find(Key(ped));
+        if (it == acts_.end() || it->second.endsMs >= 0) return;
+        it->second.endsMs = nowMs;
+        it->second.how.fadeOut = fadeMs;
+    }
+    bool Now(abi::NativeHandle ped, double nowMs, motion::Moving& out) const {
+        const auto it = acts_.find(Key(ped));
+        if (it == acts_.end()) return false;
+        const Act& a = it->second;
+        out.length = a.motion->Length();
+        out.at = Where(a, nowMs);
+        out.ends = a.endsMs >= 0;
+        return true;
+    }
+    /// In each frame, after Begin.
+    void Move(uintptr_t base, double nowMs) {
+        for (auto it = acts_.begin(); it != acts_.end();) it = on_ && StepAct(base, nowMs, it->second) ? std::next(it) : acts_.erase(it);
+    }
+
     /// Another session, or the copies go away.
     void Clear() {
         stage_->Clear();
+        acts_.clear();
         others_.clear();
         names_.clear();
         teller_.Reset();
@@ -245,6 +284,71 @@ public:
     }
 
 private:
+    struct Act {
+        abi::NativeHandle ped{};
+        std::shared_ptr<const motion::Motion> motion;
+        motion::Places where{};
+        motion::How how;
+        double sinceMs = 0, endsMs = -1, began = 0, weight = 0;
+        uintptr_t skeleton = 0;
+        int common = 0;
+        motion::Fit fit;
+        Shown shown, before;
+    };
+    using PedKey = std::pair<uint64_t, uint64_t>;
+    static PedKey Key(abi::NativeHandle h) { uint64_t k[2]{}; static_assert(sizeof(h) == sizeof(k)); std::memcpy(k, &h, sizeof(k)); return {k[0], k[1]}; }
+
+    /// The second of the movement that is seen now.
+    static double Where(const Act& a, double nowMs) {
+        const double length = a.motion->Length(), t = a.how.from + (nowMs - a.sinceMs) / 1000 * a.how.speed;
+        return a.how.again && length > 0 ? std::fmod(t, length) : (std::min)(t, length);
+    }
+    /// @returns whether it goes on
+    bool StepAct(uintptr_t base, double nowMs, Act& a) {
+        Seen s;
+        if (!world::Look(base, a.ped, s)) return false;
+        if (s.skeleton != a.skeleton) {
+            // Other clothes or another character: the movement goes on with the skeleton that there is now.
+            int16_t parents[kMostBones];
+            Turn turn[kMostBones];
+            Spot at[kMostBones];
+            if (!rig::ReadRest(s.skeleton, a.common, parents, turn, at)) return false;
+            motion::Frame f;
+            f.parent.assign(parents, parents + a.common);
+            f.turn.assign(turn, turn + a.common);
+            f.at.assign(at, at + a.common);
+            if (const std::string why = a.fit.Set(a.motion, f, a.where, a.how.only); !why.empty()) { Say("a movement cannot be put on a body: " + why); return false; }
+            a.skeleton = s.skeleton;
+        }
+        const double length = a.motion->Length(), gone = nowMs - a.sinceMs;
+        if (a.endsMs < 0) {
+            const double left = (length - a.how.from) * 1000 / a.how.speed;
+            // So that it is going away when its last frame comes.
+            if (!a.how.again && !a.how.stays && gone > left - a.how.fadeOut) a.endsMs = nowMs;
+            if (a.how.ms > 0 && gone > a.how.ms) a.endsMs = nowMs;
+        }
+        double w = a.how.fadeIn > 0 ? (std::min)(1.0, a.began + gone / a.how.fadeIn) : 1.0;
+        if (a.endsMs >= 0) {
+            const double out = a.how.fadeOut > 0 ? 1 - (nowMs - a.endsMs) / a.how.fadeOut : 0;
+            if (out <= 0) return false;
+            w *= out;
+        }
+        a.weight = w;
+        a.fit.At(Where(a, nowMs), a.how, a.shown);
+        if (!a.before.joints.empty()) {
+            const double t = a.how.fadeIn > 0 ? gone / a.how.fadeIn : 1;
+            if (t >= 1 || a.before.joints.size() != a.shown.joints.size()) a.before = Shown{};
+            else {
+                for (size_t i = 0; i < a.shown.joints.size(); ++i) a.shown.joints[i].turn = Between(a.before.joints[i].turn, a.shown.joints[i].turn, static_cast<float>(t));
+                for (size_t i = 0; i < (std::min)(a.shown.shifts.size(), a.before.shifts.size()); ++i) a.shown.shifts[i].at = Between(a.before.shifts[i].at, a.shown.shifts[i].at, static_cast<float>(t));
+            }
+        }
+        a.shown.weight = static_cast<float>(w);
+        moved_ = a.shown;
+        Unlean(moved_, s.tilt);
+        return stage_->Put(s.skeleton, a.common, moved_);
+    }
+
     struct Stats { uint32_t told = 0, bytes = 0, unread = 0, heard = 0, nameless = 0, shown = 0; };
     struct Other {
         PosePlayer player;
@@ -290,6 +394,8 @@ private:
 
     std::map<uint16_t, std::string> names_;
     std::map<std::string, Other> others_;
+    std::map<PedKey, Act> acts_;
+    Shown moved_;
     std::vector<std::string> notes_;
     Stats stats_;
 };

@@ -138,6 +138,21 @@ inline int ReadBody(uintptr_t skeleton, Body& out) {
     return 1;
 }
 
+/// How a skeleton is at rest, for whoever wants to put something of their own on it.
+inline bool ReadRest(uintptr_t skeleton, int& common, int16_t* parents, Turn* turn, Spot* at) noexcept {
+    __try {
+        Shape s;
+        if (!Look(skeleton, s)) return false;
+        common = s.common;
+        for (int i = 0; i < s.common; ++i) {
+            parents[i] = s.parents[i];
+            std::memcpy(&turn[i], s.rest + 80ull * i, sizeof(Turn));
+            std::memcpy(&at[i], s.rest + 80ull * i + 16, sizeof(Spot));
+        }
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
+
 }  // namespace rig
 
 /// Who says how each bone of a skeleton is: an animation, or the game working it out from the others. What the game works out is
@@ -237,7 +252,7 @@ public:
         End();
         own_.store(0, std::memory_order_release);
     }
-    /// Our own body: nothing is put on it, and from it is learnt who says how each bone is.
+    /// Our own body: from it is learnt who says how each bone is, while nothing is put on it.
     void Learn(uintptr_t skeleton, uint32_t print, int common) { hands_.Start(print, common); own_.store(skeleton, std::memory_order_release); }
     const Hands& Who() const { return hands_; }
     /// The same from a character that this game moves. All the ones with the same skeleton teach the same.
@@ -286,9 +301,11 @@ public:
             return;
         }
     }
-    /// What is learnt from this skeleton, or nothing when it is one of those that get a posture.
+    /// What is learnt from this skeleton, or nothing when it is one of those that get a posture: a movement of a resource goes on our own body too.
     Hands* Teaches(uintptr_t skeleton) {
         if (skeleton == 0) return nullptr;
+        if (taken_.load(std::memory_order_acquire) != 0 && (marks_.load(std::memory_order_relaxed) & Mark(skeleton)) != 0)
+            for (const Seat& seat : seats_) if (seat.skeleton.load(std::memory_order_acquire) == skeleton) return nullptr;
         if (own_.load(std::memory_order_acquire) == skeleton) return &hands_;
         if (watched_.load(std::memory_order_acquire) == 0) return nullptr;
         for (School& s : schools_) if (s.skeleton.load(std::memory_order_acquire) == skeleton) return &s.hands;

@@ -96,6 +96,7 @@ public:
         for (std::string& note : bodies_.TakeNotes()) Log(note);
         for (const Heard& h : postures_) bodies_.Hear(h.payload, h.at);
         postures_.clear();
+        bodies_.Move(f.base, fine);
         Local(f, peers, fine);
         usedDoors_.clear();
         for (const PeerView& p : peers) {
@@ -172,6 +173,15 @@ public:
 
     /// The copies that hang from somebody or from a vehicle, as a resource says: nobody moves them here.
     void SetTied(std::set<std::string> ids) { tied_ = std::move(ids); }
+
+    /// A movement of a resource on somebody of this game. False when the postures are not there: without them nobody would see it.
+    bool Play(NativeHandle ped, std::shared_ptr<const motion::Motion> what, const motion::Places& where, const motion::How& how) {
+        if (!bodies_.On()) return false;
+        bodies_.Play(ped, std::move(what), where, how, Fine());
+        return true;
+    }
+    void StopPlay(NativeHandle ped, double fadeMs) { bodies_.Stop(ped, Fine(), fadeMs); }
+    bool Plays(NativeHandle ped, motion::Moving& out) const { return bodies_.Now(ped, Fine(), out); }
 
     /// This player was hurt for a good reason: that health is the right one from now on.
     void Settled(uintptr_t base, NativeHandle ped) { if (On()) guard_.Settle(base, ped, true); }

@@ -4,6 +4,7 @@
 #pragma once
 
 #include "BodyRig.h"
+#include "fake_person.h"
 
 #include <cmath>
 #include <cstring>
@@ -23,8 +24,10 @@ class Doll {
 public:
     static constexpr int kCommon = 140, kTotal = 180;
 
-    explicit Doll(unsigned print = 0) {
+    /// @param like the first bones are the ones of a person, with their names and their own turns at rest
+    explicit Doll(unsigned print = 0, const motion::Person* like = nullptr) : people(like != nullptr ? static_cast<int>(like->names.size()) : 0) {
         for (int i = 0; i < kTotal; ++i) {
+            if (i < people) { parents[i] = static_cast<int16_t>(like->frame.parent[i]); restAt[i] = like->frame.at[i]; restTurn[i] = like->frame.turn[i]; continue; }
             // Pelvis, a column, and limbs of eight bones that hang from it.
             int p = i < 4 ? i - 1 : i < 12 ? i - 1 : 4 + (i - 12) / 8 % 8;
             if (i >= 12 && (i - 12) % 8 != 0) p = i - 1;
@@ -35,14 +38,14 @@ public:
         }
         slotOf.assign(kTotal, -1);
         int slot = 0;
-        for (int i = 0; i < kTotal; ++i) if (i % 23 != 22) slotOf[i] = static_cast<int16_t>(slot++);
+        for (int i = 0; i < kTotal; ++i) if (i % 23 != 22 || i < people) slotOf[i] = static_cast<int16_t>(slot++);
         slots = slot;
         const size_t bytes = 48ull * (2ull * slots + 1) + 2ull * kTotal;
         memory.assign(bytes / 16 + 2, Line{});
         auto* rows = reinterpret_cast<uint8_t*>(memory.data());
         std::memcpy(rows + 48ull * (2ull * slots + 1), slotOf.data(), 2ull * kTotal);
         rest.assign(80 * kCommon, 0);
-        for (int i = 0; i < kCommon; ++i) { const float w = 1; std::memcpy(&rest[80 * i + 12], &w, 4); std::memcpy(&rest[80 * i + 16], &restAt[i], 12); }
+        for (int i = 0; i < kCommon; ++i) { std::memcpy(&rest[80 * i], &restTurn[i], 16); std::memcpy(&rest[80 * i + 16], &restAt[i], 12); }
         const auto put = [](std::vector<uint8_t>& to, size_t at, uint64_t v, size_t n) { std::memcpy(&to[at], &v, n); };
         piece.assign(0x80, 0);
         put(piece, 0x28, reinterpret_cast<uint64_t>(rest.data()), 8);
@@ -64,6 +67,7 @@ public:
         }
         std::memset(&memory[0], 0, 48);
     }
+    bool Says(int i) const { return i < people || Animated(i); }
     static bool Animated(int i) { return i < 12 || (i < kCommon && (i - 12) % 8 < 5); }
 
     uintptr_t Skeleton() const { return reinterpret_cast<uintptr_t>(skeleton.data()); }
@@ -74,8 +78,8 @@ public:
     void Animate(double t, float size = 1.0f) {
         for (int i = 0; i < kTotal; ++i) {
             if (slotOf[i] < 0) continue;
-            if (!Animated(i)) { std::memset(&block[2 * i], 0xFF, 32); continue; }
-            const Turn q = About(1.0f + i % 3, static_cast<float>(i % 5), 1.0f, size * 0.6f * static_cast<float>(std::sin(t * (1.5 + 0.1 * (i % 7)) + i)));
+            if (!Says(i)) { std::memset(&block[2 * i], 0xFF, 32); continue; }
+            const Turn q = restTurn[i] * About(1.0f + i % 3, static_cast<float>(i % 5), 1.0f, size * 0.6f * static_cast<float>(std::sin(t * (1.5 + 0.1 * (i % 7)) + i)));
             Spot at = restAt[i];
             if (i == 1) at.z += size * 0.05f * static_cast<float>(std::sin(t * 6));
             std::memcpy(&block[2 * i], &at, 12);
@@ -85,7 +89,7 @@ public:
     /// What the job of the muscles does here: the others are half of the one that they hang from.
     void Muscles() {
         for (int i = 0; i < kTotal; ++i) {
-            if (slotOf[i] < 0 || Animated(i)) continue;
+            if (slotOf[i] < 0 || Says(i)) continue;
             Turn up;
             if (slotOf[parents[i]] >= 0) std::memcpy(&up, &block[2 * parents[i] + 1], 16);
             const Turn half = Between(Turn{}, up, 0.5f);
@@ -102,7 +106,7 @@ public:
             std::memcpy(&at, &block[2 * i], 12);
             std::memcpy(&local.q, &block[2 * i + 1], 16);
             uint32_t no; std::memcpy(&no, &local.q, 4);
-            if (no == 0xFFFFFFFFu) { local.q = Turn{}; at = restAt[i]; }
+            if (no == 0xFFFFFFFFu) { local.q = restTurn[i]; at = restAt[i]; }
             local.at[0] = at.x; local.at[1] = at.y; local.at[2] = at.z;
             for (float& k : local.size) k = 1;
             rows[slotOf[i]] = local;
@@ -133,7 +137,9 @@ public:
     }
 
     struct alignas(16) Line { float v[4]{}; };
+    const int people;
     int16_t parents[kTotal]{};
+    Turn restTurn[kTotal];
     Spot restAt[kTotal];
     std::vector<int16_t> slotOf;
     int slots = 0;

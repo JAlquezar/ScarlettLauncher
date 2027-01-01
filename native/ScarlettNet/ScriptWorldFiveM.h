@@ -710,6 +710,7 @@ inline void World::DefineFiveMGame() {
     DefineCity();
     DefineStreets();
     DefineSounds();
+    DefineMotions();
     DefinePhotos();
     DefineIdle();
     // The rounds of a weapon are kept by their kind.

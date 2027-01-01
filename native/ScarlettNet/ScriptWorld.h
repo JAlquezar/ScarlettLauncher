@@ -12,6 +12,8 @@
 #include "LiveWire.h"
 #include "MapMarks.h"
 #include "ModelShelf.h"
+#include "MotionShelf.h"
+#include "MotionFit.h"
 #include "CityKeeper.h"
 #include "PhotoDesk.h"
 #include "PictureShelf.h"
@@ -146,6 +148,10 @@ struct GameLink {
     virtual bool GameNotice(const std::string&, const std::string&, const std::string&, double) { return false; }
     /// A clip of the game on a body: ScriptWorldClips.h. False if its dictionary is not loaded.
     virtual bool PlayClip(abi::NativeHandle, const clips::Clip&) { return false; }
+    /// ScriptWorldMotions.h: a movement of a resource on a body of this game. False when it cannot be put on any.
+    virtual bool Play(abi::NativeHandle, std::shared_ptr<const motion::Motion>, const motion::Places&, const motion::How&) { return false; }
+    virtual void StopPlay(abi::NativeHandle, double /*fadeMs*/) {}
+    virtual bool Plays(abi::NativeHandle, motion::Moving&) { return false; }
     /// ScriptWorldCity.h: the pieces of the city.
     virtual bool PieceInFront(double /*metres*/, places::Ahead&) { return false; }
     virtual bool HidePiece(const places::Hide&, bool /*hide*/) { return false; }
@@ -303,6 +309,7 @@ public:
         directory_ = directory;
         store_.Open(directory + L"\\script_cache", std::move(fetch));
         shelf_.Use([this](const std::string& sha, uint64_t bytes, Bytes& out) { return store_.ReadCached(sha, bytes, out); });
+        motions_.Use([this](const std::string& sha, uint64_t bytes, Bytes& out) { return store_.ReadCached(sha, bytes, out); });
         choices_.Open(directory + L"\\script_keys.txt");
     }
 
@@ -379,6 +386,7 @@ public:
         StepPlaces();
         StepLanding();
         StepSounds();
+        StepMotions();
         StepPhotos();
         StepBoards();
         ApplyFocus();
@@ -417,6 +425,7 @@ public:
         ClearPlaces();
         stood_ = {};
         ClearSounds();
+        ClearMotions();
         photosBy_.clear();
         duis_.clear();
         screens_.clear();
@@ -746,6 +755,7 @@ private:
         ForgetCompat(instance);
         ForgetPlaces(instance);
         ForgetSounds(instance);
+        ForgetMotions(instance);
         ForgetPictures(instance);
         ForgetModels(instance);
         photos_.Forget(instance);
@@ -1460,6 +1470,14 @@ private:
     void StepSounds();
     bool PlaceNoise(Noise& n);
     void ForgetSounds(uint32_t instance);
+    // ScriptWorldMotions.h
+    struct Move { uint32_t instance = 0; std::string name, sha; uint64_t bytes = 0; motion::How how; uint64_t askedAt = 0, check = 0; bool loading = true; };
+    void DefineMotions();
+    motion::Places BonesFor(int64_t who);
+    void MotionFails(Move& m, const std::string& why);
+    void StepMotions();
+    void ForgetMotions(uint32_t instance);
+    void ClearMotions();
     // ScriptWorldPictures.h
     static bool IsDrawing(const std::string& name);
     uint64_t DrawingOf(Resource& r, const std::string& file, picture::Use use);
@@ -1628,6 +1646,9 @@ private:
     places::CityKeeper city_;            // ScriptWorldCity.h
     sound::Shelf shelf_;                 // ScriptWorldSound.h
     std::map<int64_t, Noise> noises_;
+    motion::Shelf motions_;              // ScriptWorldMotions.h
+    std::map<int64_t, Move> moves_;      // by the number of who does it
+    std::set<std::string> motionTold_;
     std::set<std::string> noiseTold_;
     int64_t lastNoise_ = 0;
     std::map<std::tuple<uint32_t, std::string, picture::Use>, uint64_t> drawings_;  // ScriptWorldPictures.h: of which resource, which file and where
@@ -1758,6 +1779,7 @@ private:
 #include "ScriptWorldCity.h"
 #include "ScriptWorldStreets.h"
 #include "ScriptWorldSound.h"
+#include "ScriptWorldMotions.h"
 #include "ScriptWorldPictures.h"
 #include "ScriptWorldOwnModels.h"
 #include "ScriptWorldPhoto.h"

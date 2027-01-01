@@ -84,6 +84,9 @@ public:
         std::function<void(const Presence&)> presence;
         std::function<void(const std::string&)> told;
         std::function<void(const std::set<std::string>&)> tied;
+        std::function<bool(abi::NativeHandle, std::shared_ptr<const motion::Motion>, const motion::Places&, const motion::How&)> play;
+        std::function<void(abi::NativeHandle, double)> stopPlay;
+        std::function<bool(abi::NativeHandle, motion::Moving&)> plays;
     };
     void SetHooks(Hooks hooks) { hooks_ = std::move(hooks); }
 
@@ -413,6 +416,9 @@ public:
     }
     int64_t ShopPrice(uint32_t item) override { return shops::Prices::Of(shops::Prices::Table(base_), item); }
     std::vector<uint32_t> ShopItems(uint32_t dollars) override { return shops::Prices::Costing(shops::Prices::Table(base_), dollars, 100); }
+    bool Play(abi::NativeHandle h, std::shared_ptr<const motion::Motion> m, const motion::Places& where, const motion::How& how) override { return hooks_.play && hooks_.play(h, std::move(m), where, how); }
+    void StopPlay(abi::NativeHandle h, double fadeMs) override { if (hooks_.stopPlay) hooks_.stopPlay(h, fadeMs); }
+    bool Plays(abi::NativeHandle h, motion::Moving& out) override { return hooks_.plays && hooks_.plays(h, out); }
     void Tied(const std::set<std::string>& ids) override { if (hooks_.tied) hooks_.tied(ids); }
     void Tasked(const std::vector<uint32_t>& ids) override { entities_.Tasked(ids); }
     bool Fall(abi::NativeHandle h, int32_t least, int32_t most) override {
