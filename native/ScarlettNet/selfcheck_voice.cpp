@@ -5,7 +5,7 @@
 #include <winsock2.h>
 #include <windows.h>
 
-#include "VoiceEngine.h"
+#include "VoiceOrders.h"
 
 #include <cstdio>
 #include <functional>
@@ -266,6 +266,79 @@ int main() {
         Check(loud[0] > 1e6 && loud[0] < 1e12, "engine: near and to the right, it is heard more in that ear");
         Check(loud[1] == 0, "engine: far away it is not heard");
         Check(loud[2] > loud[0] / 20, "engine: near again, it is heard at once");
+    }
+    {   // the byte that says how it was spoken. The same numbers are in VoiceMannersTests.cs
+        Check(MannerByte(Way::Mouth, 0) == 0x00 && MannerByte(Way::Mouth, 5) == 0x50 && MannerByte(Way::Mouth, 14) == 0xE0 && MannerByte(Way::Radio, 0) == 0x01 && MannerByte(Way::Call, 5) == 0x52, "manners: the byte of the server");
+        Check(WayOf(0x01) == Way::Radio && WayOf(0x52) == Way::Call && StepOf(0x52) == 5 && WayOf(0xE0) == Way::Mouth && WayOf(0x0F) == Way::Mouth && StepOf(0xFF) == 15, "manners: and back");
+        Check(MetresOf(0, 35) == 35 && MetresOf(5, 35) == 8 && MetresOf(14, 35) == 70 && MetresOf(15, 10) == 20, "manners: how far each one goes");
+        Check(StepFor(35 * 0.25) == 5 && StepFor(70) == 14 && StepFor(35) == 11 && StepFor(1.5) == 1 && StepFor(3) == 2 && StepFor(6) == 4 && StepFor(15) == 8 && StepFor(500) == 15 && StepFor(0) == 0 && StepFor(-4) == 0, "manners: the metres that a resource asks for");
+    }
+    {   // with the ways of a voice, in the whole engine
+        auto Loud = [&](uint8_t manner, float metres, double wanted = -1, bool manners = true, double talk = 0) {
+            VoiceEngine v; v.SetModDir(plugins); v.Configure(true, true, "V", "B", 100, 35, "me"); v.SetServerVoiceState(true, 35);
+            v.SetManners(manners); v.SetTalkRange(talk); v.SetScriptRange(wanted);
+            double sum = 0; size_t next = 0;
+            for (uint64_t now = 1000; now < 5000; now += 10) {
+                while (next < sent.size() && sent[next].at <= now) { scarlett::net::VoiceFrame f; f.senderId = "ana"; f.sequence = sent[next].seq; f.payload = sent[next].data; f.channel = manner; v.OnSnet2VoiceFrame(f, now); ++next; }
+                v.UpdateSpatialState({0, 0, 0}, 0, {SpeakerPos{"ana", 0, metres, 0}});
+                int32_t l[kOpusRenderChunk]{}, r[kOpusRenderChunk]{};
+                if (v.MixChunk(l, r, kOpusRenderChunk, now)) for (int i = 0; i < kOpusRenderChunk; ++i) sum += double(r[i]) * r[i];
+            }
+            return std::sqrt(sum / (4000 * 48));
+        };
+        const double usual = Loud(0x00, 6), whisper = Loud(0x50, 6), shout = Loud(0xE0, 6);
+        Check(usual > whisper * 2 && shout > usual && whisper > 1, "ways: at 6 metres a whisper is less than a voice, and a shout is more (" + Num(whisper, 0) + ", " + Num(usual, 0) + ", " + Num(shout, 0) + ")");
+        Check(Loud(0x50, 9) == 0 && Loud(0x00, 40) == 0 && Loud(0xE0, 60) > 1 && Loud(0xE0, 75) == 0, "ways: and each one ends where it ends");
+        const double radio = Loud(0x01, 4000), call = Loud(0x02, 4000);  // without the deep part of a voice, that is where most of its strength is
+        Check(radio > usual / 3 && radio < usual * 2 && call > usual / 3 && call < usual * 2, "ways: the radio and a call are heard from anywhere, and not as a shout in the ear (" + Num(radio, 0) + ", " + Num(call, 0) + ")");
+        Check(Loud(0x00, 20, -1, false, 12) == 0 && Loud(0x00, 20, -1, true, 12) > 1, "ways: with a server of before, what a resource says is how far this player hears");
+        Check(Loud(0x00, 20, 12) == 0, "ways: a resource may make this player hear less");
+    }
+    {   // a radio and a telephone take away the deep and the sharp, and a radio is heard when somebody takes the channel
+        auto Through = [](double hz, bool phone) {
+            Wire w; double in = 0, out = 0;
+            for (int i = 0; i < 48000; ++i) { const float s = float(8000 * std::sin(2 * 3.14159265358979 * hz * i / 48000)), t = phone ? w.Phone(s) : w.Radio(s); if (i > 4800) { in += double(s) * s; out += double(t) * t; } }
+            return std::sqrt(out / in);
+        };
+        Check(Through(1200, false) > 0.9 && Through(100, false) < 0.25 && Through(9000, false) < 0.3, "radio: only the middle goes through (" + Num(Through(100, false)) + ", " + Num(Through(1200, false)) + ", " + Num(Through(9000, false)) + ")");
+        Check(Through(1200, true) > 0.8 && Through(80, true) < 0.2 && Through(10000, true) < 0.3, "telephone: too, a bit wider (" + Num(Through(80, true)) + ", " + Num(Through(1200, true)) + ", " + Num(Through(10000, true)) + ")");
+        Wire w; int heard = 0, ticks = 0;
+        for (uint64_t now = 0; now < 2000; now += 10) { const bool talks = now < 1000; if (w.Carrier(talks, now)) ++ticks; for (int i = 0; i < 480; ++i) heard += w.Hiss() != 0.0f; }
+        Check(ticks == 11 && heard > 4800 && heard <= 5040, "radio: the carrier sounds when it starts and when it ends, and nothing else (" + std::to_string(ticks) + ", " + std::to_string(heard) + ")");
+    }
+    {   // what a player chose is there the next day
+        VoiceChoices c; c.mic = "{0.0.1.00000000}.{1b2c}"; c.clean = false; c.SetVolume("ana maria", 0.4f); c.SetVolume("bea", 5); c.SetVolume("caz", 1);
+        const VoiceChoices d = VoiceChoices::Read(c.Text());
+        Check(d.mic == c.mic && !d.clean && std::fabs(d.VolumeOf("ana maria") - 0.4f) < 0.01f && d.VolumeOf("bea") == 2 && d.volumes.size() == 2 && d.VolumeOf("nobody") == 1, "choices: written and read");
+        const VoiceChoices odd = VoiceChoices::Read("mic\r\nvolume \nvolume x\n\n# clean off\nvolume dan 30\r\nsomething else\nvolume eve nan\n");
+        Check(odd.mic.empty() && odd.clean && std::fabs(odd.VolumeOf("dan") - 0.3f) < 0.01f && odd.volumes.size() <= 2, "choices: a file with mistakes keeps what can be read");
+        for (int i = 0; i < 2000; ++i) c.SetVolume("p" + std::to_string(i), 0.5f);
+        Check(c.volumes.size() == VoiceChoices::kMost, "choices: they do not grow without end");
+    }
+    if (g_opus.clean == nullptr) Check(false, "cleaning: this scarlett_opus.dll does not have it");
+    else {   // somebody who speaks next to a fan
+        std::mt19937 rng(8); double low = 0; std::vector<int16_t> noisy = voice;
+        for (int16_t& s : noisy) { low += 0.05 * ((double(rng() % 65536) - 32768) * 0.33 - low); s = int16_t((std::max)(-32767.0, (std::min)(32767.0, s + low))); }
+        std::vector<int16_t> clean = noisy, fan(48000 * 3);
+        void* one = g_opus.cleanCreate();
+        for (size_t i = 0; i + kOpusFrameSamples <= clean.size(); i += kOpusFrameSamples) g_opus.clean(one, clean.data() + i, kOpusFrameSamples);
+        for (int16_t& s : fan) { low += 0.05 * ((double(rng() % 65536) - 32768) * 0.33 - low); s = int16_t(low); }
+        const double was = Rms(fan);
+        int thought = 0, frames = 0;
+        for (size_t i = 0; i + kOpusFrameSamples <= fan.size(); i += kOpusFrameSamples, ++frames) thought += g_opus.clean(one, fan.data() + i, kOpusFrameSamples) > 0.6f;
+        g_opus.cleanDestroy(one);
+        const double is = Rms(fan, 48000, fan.size());
+        Check(is * 8 < was, "cleaning: with nobody speaking, the fan goes away (" + Num(was, 0) + " to " + Num(is, 0) + ")");
+        Check(thought <= frames / 20, "cleaning: and it does not open the microphone (" + std::to_string(thought) + " of " + std::to_string(frames) + ")");
+        std::printf("     an invented voice beside a fan is understood %.2f, and cleaned %.2f\n", Understood(voice, noisy), Understood(voice, clean));
+    }
+    {   // /mic and /clean, without changing anything of this computer
+        VoiceEngine v; std::vector<std::string> said;
+        Check(!VoiceOrder(v, "/microphone", said) && !VoiceOrder(v, "hello", said) && !VoiceOrder(v, "/cleaner on", said) && said.empty(), "orders: what is not one of them goes on");
+        Check(VoiceOrder(v, "/mic", said) && !said.empty(), "orders: the microphones of this computer");
+        for (const std::string& s : said) std::printf("     %s\n", s.c_str());
+        said.clear();
+        Check(VoiceOrder(v, "/mic 99", said) && !said.empty() && VoiceOrder(v, "/clean  off ", said) && VoiceOrder(v, "/clean", said), "orders: one that is not there shows the list again");
     }
     std::printf(g_failed ? "FAILED: %d\n" : "ALL OK\n", g_failed);
     return g_failed ? 1 : 0;

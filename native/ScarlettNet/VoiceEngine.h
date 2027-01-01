@@ -6,7 +6,10 @@
 
 #include "GameAbi.h"
 #include "Snet2Protocol.h"
+#include "VoiceChoices.h"
+#include "VoiceFiles.h"
 #include "VoiceFlow.h"
+#include "VoiceManners.h"
 
 #include <audioclient.h>
 #include <mmdeviceapi.h>
@@ -52,22 +55,18 @@ struct SpeakerPos {
 struct RemoteSpeakerStream {
     VoiceFlow flow;
     void* opusDec = nullptr;
-    int lastChannel = 0;
+    Way way = Way::Mouth;
+    int step = 0;  // how far that voice goes, as a place in kSteps
     ULONGLONG lastRxMs = 0;
     bool hasPos = false;
     float x = 0.0f;
     float y = 0.0f;
     float z = 0.0f;
-    float low[2]{}, high[2]{};
-
-    /// Only what goes through a radio: between 400 and 2800 Hz, twice each side, and a bit louder.
-    float Radio(float s) {
-        constexpr float kUp = 0.0510f, kDown = 0.3068f;  // 1 - e^(-2 pi f / 48000)
-        for (float& h : high) { h += kUp * (s - h); s -= h; }
-        for (float& l : low) { l += kDown * (s - l); s = l; }
-        return (std::max)(-32767.0f, (std::min)(32767.0f, s * 1.8f));
-    }
+    Wire wire;
 };
+
+/// A microphone of this computer, as Windows calls it.
+struct Microphone { std::string id, name; bool chosen = false; };
 
 inline int ResolveVoiceKeyVk(const std::string& token, int fallbackVk) {
     if (token.empty()) return fallbackVk;
@@ -232,6 +231,9 @@ public:
     using FnDecCreate = void* (*)(int32_t, int32_t);
     using FnDecDestroy = void (*)(void*);
     using FnDecode = int32_t (*)(void*, const uint8_t*, int32_t, int16_t*, int32_t, int32_t);
+    using FnCleanCreate = void* (*)();
+    using FnCleanDestroy = void (*)(void*);
+    using FnClean = float (*)(void*, int16_t*, int32_t);
 
     bool Load(const std::wstring& modDir) {
         if (dll_) return true;
@@ -246,6 +248,9 @@ public:
         decCreate = reinterpret_cast<FnDecCreate>(GetProcAddress(dll_, "scarlett_opus_decoder_create"));
         decDestroy = reinterpret_cast<FnDecDestroy>(GetProcAddress(dll_, "scarlett_opus_decoder_destroy"));
         decode = reinterpret_cast<FnDecode>(GetProcAddress(dll_, "scarlett_opus_decode"));
+        cleanCreate = reinterpret_cast<FnCleanCreate>(GetProcAddress(dll_, "scarlett_clean_create"));
+        cleanDestroy = reinterpret_cast<FnCleanDestroy>(GetProcAddress(dll_, "scarlett_clean_destroy"));
+        clean = reinterpret_cast<FnClean>(GetProcAddress(dll_, "scarlett_clean_frames"));
         if (!encCreate || !encDestroy || !encode || !decCreate || !decDestroy || !decode) {
             FreeLibrary(dll_);
             dll_ = nullptr;
@@ -258,6 +263,7 @@ public:
         if (dll_) { FreeLibrary(dll_); dll_ = nullptr; }
         encCreate = nullptr; encDestroy = nullptr; encode = nullptr;
         decCreate = nullptr; decDestroy = nullptr; decode = nullptr;
+        cleanCreate = nullptr; cleanDestroy = nullptr; clean = nullptr;
     }
 
     bool IsLoaded() const noexcept { return dll_ != nullptr; }
@@ -268,6 +274,10 @@ public:
     FnDecCreate decCreate = nullptr;
     FnDecDestroy decDestroy = nullptr;
     FnDecode decode = nullptr;
+    // Not in the library of before: without them the microphone goes as it is.
+    FnCleanCreate cleanCreate = nullptr;
+    FnCleanDestroy cleanDestroy = nullptr;
+    FnClean clean = nullptr;
 private:
     HMODULE dll_ = nullptr;
 };
@@ -333,6 +343,8 @@ public:
         modDir_ = modDir;
         opus_.Load(modDir_);
         LoadBlockedPlayersLocked();
+        std::string text;
+        if (detail::ReadSmallFile(modDir_ + L"\\scarlett_voice.txt", text)) choices_ = VoiceChoices::Read(text);
     }
 
     bool IsOpusActive() const {
@@ -363,6 +375,7 @@ public:
         outgoingVoiceFrames_.clear();
         localTalkChannel_.store(-1);
         if (txOpusEnc_ && opus_.encDestroy) { opus_.encDestroy(txOpusEnc_); txOpusEnc_ = nullptr; }
+        if (cleaner_ && opus_.cleanDestroy) { opus_.cleanDestroy(cleaner_); cleaner_ = nullptr; }
     }
 
     void Configure(
@@ -392,6 +405,11 @@ public:
 
     /// A resource may shorten how far the others are heard. Zero: it says nothing.
     void SetScriptRange(double meters) { scriptRangeMeters_.store(meters > 0.0 && std::isfinite(meters) ? static_cast<float>(meters) : 1.0e6f); }
+    /// How far this player speaks: a whisper, a shout or what a resource says. Zero: the usual of the server.
+    void SetTalkRange(double meters) { talkStep_.store(StepFor(meters)); talkMetres_.store(meters > 0.0 && std::isfinite(meters) ? static_cast<float>(meters) : 1.0e6f); }
+    double UsualRange() const { std::lock_guard<std::mutex> lock(mu_); return serverRangeMeters_; }
+    /// Whether this server understands how far a voice goes. One of before would take a whisper for the radio.
+    void SetManners(bool known) { manners_.store(known); }
     /// Without a voice resource in the server nobody talks and nobody is heard.
     void SetWanted(bool wanted) { wanted_.store(wanted); }
     /// From the scripts: who sounds the same from anywhere, or as through a radio.
@@ -403,6 +421,38 @@ public:
     float MicLevel() const { return micLevel_.load(); }
     bool OpenMic() const { std::lock_guard<std::mutex> lock(mu_); return !pushToTalk_; }
     void SetServerMuted(bool muted) { serverMuted_.store(muted); }
+
+    /// The ones that are plugged in. From a thread that may wait: Windows is asked.
+    std::vector<Microphone> Microphones() const {
+        std::string chosen;
+        { std::lock_guard<std::mutex> lock(mu_); chosen = choices_.mic; }
+        std::vector<Microphone> all;
+        for (const auto& m : detail::ListMicrophones()) all.push_back({m.first, m.second, m.first == chosen});
+        return all;
+    }
+    /// With nothing, the one that Windows has for talking. It changes at once.
+    void ChooseMicrophone(const std::string& id) {
+        std::lock_guard<std::mutex> lock(mu_);
+        choices_.mic = id;
+        SaveChoicesLocked();
+        captureInvalidated_.store(true);
+    }
+    /// False when this copy of the library cannot do it.
+    bool SetClean(bool on) {
+        std::lock_guard<std::mutex> lock(mu_);
+        choices_.clean = on;
+        SaveChoicesLocked();
+        return opus_.clean != nullptr;
+    }
+    bool Clean() const { std::lock_guard<std::mutex> lock(mu_); return choices_.clean && opus_.clean != nullptr; }
+    /// How loud one of the others is, from 0 to 2. It is remembered.
+    void SetPlayerVolume(const std::string& playerId, float volume) {
+        if (playerId.empty()) return;
+        std::lock_guard<std::mutex> lock(mu_);
+        choices_.SetVolume(detail::ToLowerId(playerId), volume);
+        SaveChoicesLocked();
+    }
+    float PlayerVolume(const std::string& playerId) const { std::lock_guard<std::mutex> lock(mu_); return choices_.VolumeOf(detail::ToLowerId(playerId)); }
     void SetInputCaptured(bool captured) { inputCaptured_.store(captured); }
 
     bool SetPlayerBlocked(const std::string& playerId, bool blocked) {
@@ -456,7 +506,8 @@ public:
 
         if (vf.codec > 1 || (vf.codec == 1 && !opus_.IsLoaded())) return;
         RemoteSpeakerStream& st = speakers_[vf.senderId];
-        st.lastChannel = vf.channel;
+        st.way = WayOf(vf.channel);
+        st.step = StepOf(vf.channel);
         st.lastRxMs = nowMs;
         st.flow.Push(vf.sequence, vf.codec, vf.payload, nowMs);
     }
@@ -523,19 +574,23 @@ private:
     mutable std::mutex mu_;
     std::atomic<bool> running_{false};
     std::atomic<bool> serverMuted_{false}, wanted_{true};
-    std::atomic<float> scriptRangeMeters_{1.0e6f}, micLevel_{0.0f};
+    std::atomic<float> scriptRangeMeters_{1.0e6f}, talkMetres_{1.0e6f}, micLevel_{0.0f};
     std::atomic<bool> gate_{true};
     std::atomic<ULONGLONG> heldUntilMs_{0};
     std::unordered_map<std::string, Tone> tones_;
     std::atomic<bool> inputCaptured_{false};
     std::atomic<bool> captureInvalidated_{false};
     std::atomic<bool> renderInvalidated_{false};
-    std::atomic<int> localTalkChannel_{-1};
+    std::atomic<int> localTalkChannel_{-1}, talkStep_{0};
+    std::atomic<bool> manners_{false};
     std::atomic<ULONGLONG> localTalkExpiryMs_{0};
 
     std::wstring modDir_;
     detail::OpusRuntime opus_{};
     void* txOpusEnc_ = nullptr;
+    void* cleaner_ = nullptr;  // only of the thread of the microphone, until it stops
+    std::vector<int16_t> before_;  // with the microphone always open: the moment before somebody is heard
+    VoiceChoices choices_;
 
     bool clientEnabled_ = true;
     bool serverEnabled_ = true;
@@ -587,24 +642,16 @@ private:
     void LoadBlockedPlayersLocked() {
         blockedIds_.clear();
         if (modDir_.empty()) return;
-        std::wstring path = modDir_ + L"\\scarlett_voice_blocks.json";
-        HANDLE h = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
-        if (h == INVALID_HANDLE_VALUE) return;
-        LARGE_INTEGER sz{};
-        if (!GetFileSizeEx(h, &sz) || sz.QuadPart <= 0 || sz.QuadPart > 512 * 1024) { CloseHandle(h); return; }
-        std::string json(size_t(sz.QuadPart), '\0');
-        DWORD r = 0;
-        if (ReadFile(h, json.data(), static_cast<DWORD>(json.size()), &r, nullptr) && r > 0) {
-            size_t i = 0;
-            while ((i = json.find('"', i)) != std::string::npos) {
-                size_t j = json.find('"', i + 1);
-                if (j == std::string::npos) break;
-                std::string tok = json.substr(i + 1, j - i - 1);
-                if (!tok.empty() && tok != "blocked") blockedIds_.insert(detail::ToLowerId(tok));
-                i = j + 1;
-            }
+        std::string json;
+        if (!detail::ReadSmallFile(modDir_ + L"\\scarlett_voice_blocks.json", json)) return;
+        size_t i = 0;
+        while ((i = json.find('"', i)) != std::string::npos) {
+            size_t j = json.find('"', i + 1);
+            if (j == std::string::npos) break;
+            std::string tok = json.substr(i + 1, j - i - 1);
+            if (!tok.empty() && tok != "blocked") blockedIds_.insert(detail::ToLowerId(tok));
+            i = j + 1;
         }
-        CloseHandle(h);
     }
 
     void SaveBlockedPlayersLocked() const {
@@ -617,15 +664,10 @@ private:
             json += "\"" + id + "\"";
         }
         json += "]}";
-        std::wstring finalPath = modDir_ + L"\\scarlett_voice_blocks.json";
-        std::wstring tmpPath = finalPath + L".tmp";
-        HANDLE h = CreateFileW(tmpPath.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
-        if (h == INVALID_HANDLE_VALUE) return;
-        DWORD w = 0;
-        WriteFile(h, json.data(), static_cast<DWORD>(json.size()), &w, nullptr);
-        CloseHandle(h);
-        MoveFileExW(tmpPath.c_str(), finalPath.c_str(), MOVEFILE_REPLACE_EXISTING);
+        detail::WriteSmallFile(modDir_ + L"\\scarlett_voice_blocks.json", json);
     }
+
+    void SaveChoicesLocked() const { if (!modDir_.empty()) detail::WriteSmallFile(modDir_ + L"\\scarlett_voice.txt", choices_.Text()); }
 
     static DWORD WINAPI CaptureThreadEntry(LPVOID param) { static_cast<VoiceEngine*>(param)->CaptureLoop(); return 0; }
     static DWORD WINAPI RenderThreadEntry(LPVOID param) { static_cast<VoiceEngine*>(param)->RenderLoop(); return 0; }
@@ -645,7 +687,13 @@ private:
             HRESULT hr = E_FAIL;
 
             if (enumerator) {
-                hr = enumerator->GetDefaultAudioEndpoint(eCapture, eCommunications, &device);
+                std::wstring chosen;
+                { std::lock_guard<std::mutex> lock(mu_); chosen = detail::WideOf(choices_.mic); }
+                DWORD state = 0;
+                if (!chosen.empty()) hr = enumerator->GetDevice(chosen.c_str(), &device);
+                // The chosen one is not plugged in: the one of Windows, until it is.
+                if (SUCCEEDED(hr) && device && (FAILED(device->GetState(&state)) || state != DEVICE_STATE_ACTIVE)) { device->Release(); device = nullptr; }
+                if (FAILED(hr) || !device) hr = enumerator->GetDefaultAudioEndpoint(eCapture, eCommunications, &device);
                 if (FAILED(hr) || !device) hr = enumerator->GetDefaultAudioEndpoint(eCapture, eConsole, &device);
             }
             if (SUCCEEDED(hr) && device) hr = device->Activate(__uuidof(IAudioClient), CLSCTX_ALL, nullptr, reinterpret_cast<void**>(&client));
@@ -719,8 +767,21 @@ private:
         if (SUCCEEDED(hrCo)) CoUninitialize();
     }
 
-    void ProcessCapturedFrame(const int16_t* pcm960, ULONGLONG& openMicHoldUntilMs) {
-        if (serverMuted_.load() || inputCaptured_.load() || !gate_.load()) { localTalkChannel_.store(-1); micLevel_.store(0.0f); return; }
+    /// The keys are only of this game while it is in front: what is written in another window does not open the microphone.
+    static bool InFront() {
+        DWORD owner = 0;
+        GetWindowThreadProcessId(GetForegroundWindow(), &owner);
+        return owner == GetCurrentProcessId();
+    }
+
+    void ProcessCapturedFrame(int16_t* pcm960, ULONGLONG& openMicHoldUntilMs) {
+        if (serverMuted_.load() || inputCaptured_.load() || !gate_.load()) { localTalkChannel_.store(-1); micLevel_.store(0.0f); before_.clear(); return; }
+        // Also while nobody speaks: that is when it learns how this room sounds.
+        float sure = -1.0f;
+        if (Clean()) {
+            if (cleaner_ == nullptr) cleaner_ = opus_.cleanCreate();
+            sure = opus_.clean(cleaner_, pcm960, kOpusFrameSamples);
+        }
         double power = 0;
         for (int i = 0; i < kOpusFrameSamples; ++i) power += double(pcm960[i]) * pcm960[i];
         const double loud = std::sqrt(power / kOpusFrameSamples);
@@ -735,8 +796,9 @@ private:
         }
         if (!enabled || selfId.empty()) { localTalkChannel_.store(-1); return; }
 
-        bool radioDown = (vkRadio != 0) && ((GetAsyncKeyState(vkRadio) & 0x8000) != 0);
-        bool pttDown = (vkPtt != 0) && ((GetAsyncKeyState(vkPtt) & 0x8000) != 0);
+        const bool front = InFront();
+        bool radioDown = front && (vkRadio != 0) && ((GetAsyncKeyState(vkRadio) & 0x8000) != 0);
+        bool pttDown = front && (vkPtt != 0) && ((GetAsyncKeyState(vkPtt) & 0x8000) != 0);
         ULONGLONG now = GetTickCount64();
 
         int channel = -1;
@@ -744,15 +806,33 @@ private:
         else if (now < heldUntilMs_.load()) channel = 0;
         else if (ptt) { if (pttDown) channel = 0; }
         else {
-            if (loud >= 240.0) openMicHoldUntilMs = now + 260ULL;
+            // With the noise gone it is known whether that is somebody who speaks. Without it, only how loud it is.
+            if (sure >= 0.0f ? sure > 0.6f && loud >= 60.0 : loud >= 240.0) openMicHoldUntilMs = now + 300ULL;
             if (now <= openMicHoldUntilMs) channel = 0;
         }
-        if (channel < 0) { localTalkChannel_.store(-1); return; }
+        if (channel < 0) {
+            localTalkChannel_.store(-1);
+            // The first sound of a word comes before anybody is sure that it is one.
+            if (ptt) before_.clear();
+            else {
+                before_.insert(before_.end(), pcm960, pcm960 + kOpusFrameSamples);
+                if (before_.size() > size_t(kOpusFrameSamples) * 3) before_.erase(before_.begin(), before_.begin() + kOpusFrameSamples);
+            }
+            return;
+        }
 
         localTalkChannel_.store(channel);
         localTalkExpiryMs_.store(now + 180ULL);
 
+        const int step = manners_.load() ? talkStep_.load() : 0;
+        const uint8_t manner = MannerByte(channel == 1 ? Way::Radio : Way::Mouth, step);
         std::lock_guard<std::mutex> lock(mu_);
+        for (size_t at = 0; at + kOpusFrameSamples <= before_.size(); at += kOpusFrameSamples) SendLocked(before_.data() + at, manner, channel, selfId);
+        before_.clear();
+        SendLocked(pcm960, manner, channel, selfId);
+    }
+
+    void SendLocked(const int16_t* pcm960, uint8_t manner, int channel, const std::string& selfId) {
         uint32_t seq = txSeq_ + 1;
 
         // 1. SNET2 binary Opus 48 kHz frame when libopus loaded
@@ -767,7 +847,7 @@ private:
                     scarlett::net::VoiceFrame vf{};
                     vf.senderId = selfId;
                     vf.sequence = seq;
-                    vf.channel = static_cast<uint8_t>(channel);
+                    vf.channel = manner;
                     vf.codec = 1;
                     vf.payload.assign(opusBuf, opusBuf + encLen);
                     outgoingVoiceFrames_.push_back(std::move(vf));
@@ -876,7 +956,10 @@ public:
             return false;
         }
 
-        float effRange = (std::min)({clientRangeMeters_, serverRangeMeters_, scriptRangeMeters_.load()});
+        // A player who wants to hear less hears everybody less, also whoever shouts.
+        const float usual = serverRangeMeters_, less = (std::min)(1.0f, clientRangeMeters_ / usual);
+        // To a server of before nobody says how far they speak: then what a resource says is how far everybody is heard here.
+        const float most = manners_.load() ? scriptRangeMeters_.load() : (std::min)(scriptRangeMeters_.load(), talkMetres_.load());
         float rightX = std::cos(camYawRad_), rightY = std::sin(camYawRad_);
         bool any = false;
 
@@ -896,8 +979,10 @@ public:
             float gainL = volumeGain_ * 0.85f, gainR = volumeGain_ * 0.85f;
             const auto toneAt = tones_.find(it->first);
             const Tone tone = toneAt == tones_.end() ? Tone{} : toneAt->second;
+            const bool radio = tone.radio || st.way == Way::Radio, phone = !radio && st.way == Way::Call;
             if (tone.volume >= 0.0f) gainL = gainR = volumeGain_ * tone.volume;
-            else if (st.lastChannel == 0 && st.hasPos) {
+            else if (st.way == Way::Mouth && st.hasPos) {
+                const float effRange = (std::min)(MetresOf(st.step, usual) * less, most);
                 float dx = st.x - listenerPos_.x, dy = st.y - listenerPos_.y, dz = st.z - listenerPos_.z;
                 float dist = std::sqrt(dx * dx + dy * dy + dz * dz);
                 if (dist >= effRange) {
@@ -906,8 +991,9 @@ public:
                     continue;
                 }
                 float atten = 1.0f;
-                if (dist > 3.0f && effRange > 3.5f) {
-                    float t = (dist - 3.0f) / (effRange - 3.0f);
+                const float whole = (std::min)(3.0f, effRange * 0.3f);  // so near it is heard as it is
+                if (dist > whole) {
+                    float t = (dist - whole) / (effRange - whole);
                     float inv = 1.0f - (std::max)(0.0f, (std::min)(1.0f, t));
                     atten = inv * inv;
                 }
@@ -916,11 +1002,16 @@ public:
                 gainR = volumeGain_ * atten * (std::max)(0.25f, 1.0f - 0.70f * (std::max)(0.0f, -pan));
             }
 
-            int16_t said[kOpusRenderChunk];
+            const float own = choices_.VolumeOf(detail::ToLowerId(it->first));
+            gainL *= own;
+            gainR *= own;
+
+            int16_t said[kOpusRenderChunk]{};
             const int n = (std::min)(count, kOpusRenderChunk);
-            if (st.flow.Pull(said, n, now, [&](const std::vector<uint8_t>* packet, uint8_t codec, bool fec, int16_t* out) { return DecodeLocked(st, packet, codec, fec, out); })) {
+            const bool sounds = st.flow.Pull(said, n, now, [&](const std::vector<uint8_t>* packet, uint8_t codec, bool fec, int16_t* out) { return DecodeLocked(st, packet, codec, fec, out); });
+            if (const bool carrier = radio && st.wire.Carrier(sounds, now); sounds || carrier) {
                 for (int i = 0; i < n; ++i) {
-                    const float s = tone.radio ? st.Radio(float(said[i])) : float(said[i]);
+                    const float s = radio ? st.wire.Radio(float(said[i]) + st.wire.Hiss()) : phone ? st.wire.Phone(float(said[i])) : float(said[i]);
                     mixL[i] += int32_t(s * gainL);
                     mixR[i] += int32_t(s * gainR);
                 }

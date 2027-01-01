@@ -231,7 +231,12 @@ struct FakeLink : GameLink {
     bool ChatAsked() override { return std::exchange(asked, false); }
     void ChatWrite(const std::string& line) override { wrote.push_back(line); }
     bool Talking(const std::string& id) override { return talking.count(id) != 0; }
-    void VoiceRange(double metres) override { voice = metres; }
+    void TalkRange(double metres) override { voice = metres; }
+    void VoiceRange(double metres) override { ears = metres; }
+    double UsualVoice() override { return 30.0; }
+    double VolumeOf(const std::string& id, double set) override { if (set >= 0) volumes[id] = set; return volumes.count(id) ? volumes[id] : 1.0; }
+    double ears = 0;
+    std::map<std::string, double> volumes;
     void Leave() override { ++left; }
     int heldWeather = -1;
     void HoldWeather(bool held) override { heldWeather = held ? 1 : 0; }
@@ -843,8 +848,10 @@ static void Hud() {
     c.Player(4, "you", "You");
     c.Player(5, "far", "Far");
     setting("scarlett_hud", "voice");
-    Check(c.Run("v", "MumbleSetTalkerProximity(12.5) print('voice', MumbleGetTalkerProximity(), NetworkIsPlayerTalking(PlayerId()), MumbleIsPlayerTalking(4), MumbleIsPlayerTalking(5), MumbleIsConnected())")
-          && c.Said("voice\t12.5\ttrue\ttrue\tfalse\ttrue") && c.link.voice == 12.5, "hud: who talks, and how far");
+    Check(c.Run("v", "print('usual', NetworkGetTalkerProximity()) MumbleSetTalkerProximity(12.5) print('voice', MumbleGetTalkerProximity(), NetworkIsPlayerTalking(PlayerId()), MumbleIsPlayerTalking(4), MumbleIsPlayerTalking(5), MumbleIsConnected())")
+          && c.Said("voice\t12.5\ttrue\ttrue\tfalse\ttrue") && c.Said("usual\t30") && c.link.voice == 12.5 && c.link.ears == 0, "hud: who talks, and how far");
+    Check(c.Run("w", "MumbleSetAudioOutputDistance(9.0) print('loud', ScarlettVoiceVolume(4), ScarlettVoiceVolume(4, 0.4), ScarlettVoiceVolume(4), ScarlettVoiceVolume(4, 7.0), ScarlettVoiceVolume(99), ScarlettVoiceVolume(PlayerId(), 0))")
+          && c.Said("loud\t1.0\t0.4\t0.4\t2.0\tnil\tnil") && c.link.ears == 9 && c.link.voice == 12.5 && c.link.volumes.size() == 1, "hud: how loud each one is, and how far this player hears");
     Check(c.Run("bye", "ExecuteCommand('disconnect')") && c.link.left == 1 && !c.Sent(MessageKind::ClientCommand, ""), "hud: a script may take the player out, as in the console of FiveM");
     c.world.OnNewSession("another");
     c.Step(2);

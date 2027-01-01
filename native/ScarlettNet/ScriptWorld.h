@@ -48,6 +48,11 @@ struct GameLink {
     virtual bool Talking(const std::string&) { return false; }
     /// How far the others are heard. Zero: what the server says.
     virtual void VoiceRange(double) {}
+    /// How far this player speaks. Zero: the usual of the server, that UsualVoice says.
+    virtual void TalkRange(double) {}
+    virtual double UsualVoice() { return 35.0; }
+    /// How loud this player hears another one, from 0 to 2. Below zero it only says it. It is remembered.
+    virtual double VolumeOf(const std::string&, double) { return 1.0; }
     /// "/disconnect", from a script.
     virtual void Leave() {}
 
@@ -1119,7 +1124,7 @@ private:
     std::atomic<uint32_t> hud_{kHudAll};
     mutable std::mutex hintMu_;
     std::map<std::string, ChatHint> hints_;
-    double voiceMetres_ = 35.0;
+    double voiceMetres_ = 0.0;
     std::string server_;
     std::set<uint32_t> convarWatchers_;
     std::vector<Made> made_;
