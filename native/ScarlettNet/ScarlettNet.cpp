@@ -3286,7 +3286,8 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
         localAimY,
         localAimZ,
         localHasAimTarget,
-        now};
+        now,
+        static_cast<uint32_t>(static_cast<uint64_t>(scarlett::body::FineMs())) | 1u};  // zero means that it is not said
 }
 
 void ApplyWorldJson(const std::string& json) {
@@ -3579,6 +3580,7 @@ void DrainUdpInbox(SOCKET sock, const std::wstring& modDir, const std::string& r
     }
 
     static std::map<std::string, uint32_t> s_lastMvSeq;
+    static std::map<std::string, scarlett::net::SenderClock> s_senderClocks;
     static std::map<std::string, ULONGLONG> s_lastMvRecvMs;
     char buf[2048];
     for (int i = 0; i < 128; ++i) {
@@ -3599,6 +3601,7 @@ void DrainUdpInbox(SOCKET sock, const std::wstring& modDir, const std::string& r
             }
             if (res.handshakeCompletedNow) {
                 s_lastMvSeq.clear();
+                s_senderClocks.clear();
                 s_lastMvRecvMs.clear();
                 g_pendingSendAppearance.store(true);
                 g_prevStudioBucketActive = false;  // a new session starts in the server's bucket
@@ -3626,7 +3629,11 @@ void DrainUdpInbox(SOCKET sock, const std::wstring& modDir, const std::string& r
                 }
                 prevSeq = mv.sequence;
                 s_lastMvRecvMs[mv.playerId] = nowMv;
-                g_remotePeers.OnSyncPacket(MovementNodeToPeerSample(mv));
+                // One that waited on the way is as old as it really is.
+                auto sample = MovementNodeToPeerSample(mv);
+                const double late = s_senderClocks[mv.playerId].Late(mv.stampMs, scarlett::body::FineMs());
+                sample.nowMs -= (std::min)(static_cast<ULONGLONG>(late), static_cast<ULONGLONG>(200));
+                g_remotePeers.OnSyncPacket(sample);
             }
             for (const auto& vd : res.vehDamages) {
                 g_remotePeers.OnVehicleDamagePacket("snet2", vd.vehNetId, vd.engHp, vd.bodyHp, vd.tyreMask, vd.doorMask, vd.winMask, vd.deformZones, "snet2");
@@ -4170,6 +4177,7 @@ DWORD WINAPI UdpSyncThread(LPVOID) {
                     mv.aimX = snap.aimX;
                     mv.aimY = snap.aimY;
                     mv.aimZ = snap.aimZ;
+                    mv.stampMs = snap.stampMs;
                     auto encMv = g_snet2.SealMovementPacket(mv);
                     SendRawUdpBytes(udpSock, cfg.relayAddress, encMv.data(), encMv.size());
                 }

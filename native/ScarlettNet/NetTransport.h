@@ -51,6 +51,7 @@ struct LocalSnapshot {
     float aimZ = 0.0f;
     bool hasAimTarget = false;
     uint64_t sampleMs = 0;  // when the game produced it; 0 = never
+    uint32_t stampMs = 0;   // the same with the fine clock, for the others
 };
 
 inline std::wstring Utf8ToWide(const std::string& input) {

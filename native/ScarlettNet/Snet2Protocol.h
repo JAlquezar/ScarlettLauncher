@@ -51,6 +51,9 @@ enum class Tag : uint8_t {
     VehicleOwnership = 0x14,
     VoiceOpusFrame = 0x15,
     LegacyTextTunnel = 0x20,
+    NodeMotion = 0x2D,  // a movement in a third of the bytes; only from the server
+    PlayerCard = 0x2E,
+    LinkReport = 0x2F,  // how the line of this player is; only from here
 };
 
 enum Caps : uint32_t {
@@ -66,10 +69,11 @@ enum Caps : uint32_t {
     // Bit 9 is only announced by v2.29.0 and v2.29.1. Now the client answers the offer of the server.
     kCapAesGcm = 1u << 10,  // on its own: a Windows without it does not announce it
     // Bit 11 is kept for the short movement.
+    kCapShortMotion = 1u << 11,  // the short movements, and the cards that go before them
     kCapPosture = 1u << 12,  // the real posture of the bodies
     kCapsAllImplemented = kCapEncryptedAead | kCapReliableLanes | kCapQuantizedSync |
                           kCapRoutingBuckets | kCapAreaHostAmbient | kCapVehicleDamageV2 |
-                          kCapClockSync | kCapVoiceOpus48k | kCapPosture,
+                          kCapClockSync | kCapVoiceOpus48k | kCapShortMotion | kCapPosture,
 };
 
 struct Tlv {
@@ -106,6 +110,7 @@ struct MovementNode {
     float aimX = 0.0f;
     float aimY = 0.0f;
     float aimZ = 0.0f;
+    uint32_t stampMs = 0;  // clock of whoever sends it; zero when it does not say it
 };
 
 struct VehicleDamageNode {
@@ -262,14 +267,14 @@ inline std::vector<uint8_t> EncodeMovement(const MovementNode& n) {
     AppendI16LE(b, QuantCms(n.vehFwdSpeed));
     AppendU32LE(b, n.vehFlags);
     AppendI32LE(b, n.bucketId);
-    bool hasTail = !n.displayName.empty() || n.wantedLevel != 0 || n.hasRot3 || n.hasAimTarget;
+    bool hasTail = !n.displayName.empty() || n.wantedLevel != 0 || n.hasRot3 || n.hasAimTarget || n.stampMs != 0;
     if (hasTail) {
         std::string nm = n.displayName.size() > 32 ? n.displayName.substr(0, 32) : n.displayName;
         b.push_back(0xA1);
         b.push_back(uint8_t(nm.size()));
         b.insert(b.end(), nm.begin(), nm.end());
         b.push_back(uint8_t((std::min)(uint8_t(5), n.wantedLevel)));
-        uint8_t ext = (n.hasRot3 ? 1u : 0u) | (n.hasAimTarget ? 2u : 0u);
+        uint8_t ext = (n.hasRot3 ? 1u : 0u) | (n.hasAimTarget ? 2u : 0u) | (n.stampMs != 0 ? 4u : 0u);
         b.push_back(ext);
         if (n.hasRot3) {
             AppendI16LE(b, QuantCdeg(n.rotPitch));
@@ -281,6 +286,7 @@ inline std::vector<uint8_t> EncodeMovement(const MovementNode& n) {
             AppendI32LE(b, QuantMm(n.aimY));
             AppendI32LE(b, QuantMm(n.aimZ));
         }
+        if (n.stampMs != 0) AppendU32LE(b, n.stampMs);
     }
     return b;
 }
@@ -333,9 +339,10 @@ inline bool TryDecodeMovement(const uint8_t* b, size_t len, MovementNode& out) {
             if ((ext & 2u) != 0 && p + 12 <= len) {
                 out.aimX = ReadI32LE(b + p) / 1000.0f; p += 4;
                 out.aimY = ReadI32LE(b + p) / 1000.0f; p += 4;
-                out.aimZ = ReadI32LE(b + p) / 1000.0f;
+                out.aimZ = ReadI32LE(b + p) / 1000.0f; p += 4;
                 out.hasAimTarget = true;
             }
+            if ((ext & 4u) != 0 && p + 4 <= len) out.stampMs = crypto::Load32LE(b + p);
         }
     }
     return true;
@@ -522,6 +529,11 @@ inline std::vector<Tlv> ParseTlvs(const uint8_t* inner, size_t len) {
 }
 
 }  // namespace wire
+}  // namespace scarlett::net
+
+#include "Snet2Motion.h"
+
+namespace scarlett::net {
 
 // ---------- Reliable ordered lane + QPC adaptive timeline + Client Session ----------
 class ReliableLane {
@@ -920,7 +932,8 @@ public:
         if (state_ == SessionState::Connected) {
             std::vector<Tlv> frame = lane0_.PollOutgoing(nowMs, 10);
             const std::vector<Tlv> scripts = lane1_.PollOutgoing(nowMs, 16);
-            if (nowMs >= lastPingMs_ && (nowMs - lastPingMs_) >= 2000ULL) {
+            if (nowMs >= lastPingMs_ && (nowMs - lastPingMs_) >= 1000ULL) {
+                if ((negotiatedCaps_ & kCapShortMotion) != 0 && lastRttMs_ > 0) frame.push_back(ReportLineLocked(nowMs));
                 lastPingMs_ = nowMs;
                 LARGE_INTEGER qpc{};
                 QueryPerformanceCounter(&qpc);
@@ -1071,6 +1084,8 @@ public:
             std::vector<uint8_t> plain;
             if (!cipher_.Open(raw, len, plain)) return true;
             replay_.RecordAccepted(seq);
+            ++arrived_;
+            arrivedBytes_ += len;
             if (seq > newestReceived_) {
                 newestReceived_ = seq;
                 answerWithAes_ = kind == PacketKind::EncryptedDataAes;
@@ -1118,6 +1133,25 @@ private:
         state_ = SessionState::SentHello;
     }
 
+    /// How the line goes: what was lost, how long it takes and how much arrived. The server sends as much as it carries.
+    Tlv ReportLineLocked(ULONGLONG nowMs) {
+        const uint64_t sent = newestReceived_ - newestTold_;
+        const uint64_t lost = sent > arrived_ ? sent - arrived_ : 0;
+        const double seconds = lastReportMs_ != 0 && nowMs > lastReportMs_ ? (nowMs - lastReportMs_) / 1000.0 : 1.0;
+        const auto ms = [](double v) { return static_cast<uint16_t>((std::min)(60000.0, v)); };
+        Tlv t{uint8_t(Tag::LinkReport), {}};
+        wire::AppendU16LE(t.payload, static_cast<uint16_t>(sent != 0 ? lost * 1000 / sent : 0));
+        wire::AppendU16LE(t.payload, ms(lastRttMs_));
+        wire::AppendU16LE(t.payload, ms(leastRttMs_));
+        wire::AppendU32LE(t.payload, static_cast<uint32_t>(arrivedBytes_ / seconds));
+        newestTold_ = newestReceived_;
+        arrived_ = arrivedBytes_ = 0;
+        lastReportMs_ = nowMs;
+        // A route may change: what was the best one day is forgotten little by little.
+        leastRttMs_ += 0.05;
+        return t;
+    }
+
     void ResetLocked() {
         state_ = SessionState::Idle;
         sessionId_ = 0; negotiatedCaps_ = 0; nextSendSeq_ = 0;
@@ -1128,6 +1162,10 @@ private:
         cipher_.Clear();
         answerWithAes_ = false;
         newestReceived_ = 0;
+        cards_.Clear();
+        newestTold_ = arrived_ = arrivedBytes_ = 0;
+        lastRttMs_ = leastRttMs_ = 0;
+        lastReportMs_ = 0;
     }
 
     /// Several messages in as few datagrams as possible, without going over the size of one.
@@ -1160,6 +1198,8 @@ private:
         if (freq.QuadPart <= 0 || static_cast<uint64_t>(now.QuadPart) < sentQpc) return;
         double rttMs = double(uint64_t(now.QuadPart) - sentQpc) * 1000.0 / double(freq.QuadPart);
         rttMs = (std::max)(1.0, (std::min)(1000.0, rttMs));
+        lastRttMs_ = rttMs;
+        leastRttMs_ = leastRttMs_ > 0 ? (std::min)(leastRttMs_, rttMs) : rttMs;
         scarlett::trace::ServerClock::Global().Heard(serverMs, rttMs);
         if (!hasQpcRtt_) {
             hasQpcRtt_ = true; qpcRttMs_ = rttMs; qpcJitterMs_ = 5.0;
@@ -1170,14 +1210,24 @@ private:
         adaptiveDelayMs_ = (std::max)(45.0, (std::min)(180.0, qpcRttMs_ * 0.5 + 2.0 * qpcJitterMs_));
     }
 
-    static void DispatchInnerTlv(const Tlv& t, Snet2InboundResults& res) {
+    void DispatchInnerTlv(const Tlv& t, Snet2InboundResults& res) {
         switch (static_cast<Tag>(t.tag)) {
             case Tag::NodeMovement: {
                 MovementNode mv{};
-                if (wire::TryDecodeMovement(t.payload.data(), t.payload.size(), mv))
-                    res.movements.push_back(std::move(mv));
+                if (!wire::TryDecodeMovement(t.payload.data(), t.payload.size(), mv)) break;
+                cards_.Saw(mv);
+                res.movements.push_back(std::move(mv));
                 break;
             }
+            case Tag::NodeMotion: {
+                MovementNode mv{};
+                if (cards_.Read(t.payload.data(), t.payload.size(), mv)) res.movements.push_back(std::move(mv));
+                break;
+            }
+            case Tag::PlayerCard:
+                cards_.Learn(t.payload.data(), t.payload.size());
+                res.liveMessages.push_back(t);  // the postures use the same numbers
+                break;
             case Tag::NodeVehicleDamage: {
                 VehicleDamageNode vd{};
                 if (wire::TryDecodeVehicleDamage(t.payload.data(), t.payload.size(), vd))
@@ -1230,6 +1280,11 @@ private:
     uint64_t nextSendSeq_ = 0;
     PacketCipher cipher_;
     uint32_t requestedCaps_ = SupportedCaps();
+    CardBook cards_;
+    // Of the line, since the last time that the server was told.
+    uint64_t newestTold_ = 0, arrived_ = 0, arrivedBytes_ = 0;
+    double lastRttMs_ = 0, leastRttMs_ = 0;
+    ULONGLONG lastReportMs_ = 0;
     uint64_t newestReceived_ = 0;
     bool answerWithAes_ = false;
     crypto::AntiReplayWindow256 replay_;
@@ -1262,7 +1317,7 @@ inline bool SelfCheckSnet2Wire(std::string& outDetail) {
     uint8_t cookie[32]{}, xPub[32]{}, seed[32]{};
     for (int i = 0; i < 32; ++i) { cookie[i] = uint8_t(0x20 + i); xPub[i] = uint8_t(0x40 + i); seed[i] = 7; }
     auto edPub = crypto::Ed25519PublicKey(seed);
-    auto auth = wire::BuildClientAuth(3, nonce, cookie, xPub, edPub.data(), kCapsAllImplemented, seed, "p-gold", "golden-token");
+    auto auth = wire::BuildClientAuth(3, nonce, cookie, xPub, edPub.data(), 0xFFu, seed, "p-gold", "golden-token");
     auto authHash = crypto::Sha256(auth.data(), auth.size());
     if (auth.size() != 225 ||
         crypto::ToHex(authHash.data(), authHash.size()) != "b6d11d61b36f8ce057b5c229916ead1751f2e35d2064c3b5ad5d2de49d44c7ae") {
