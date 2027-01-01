@@ -156,6 +156,9 @@ public static class I18n
         return key;
     }
 
+    /// <summary>For what comes from a list that somebody else may have made: our text when there is one, and theirs when there is not.</summary>
+    public static string Or(string key, string theirs) => T(key) is { } text && text != key ? text : theirs;
+
     public static string F(string key, params object?[] args)
     {
         string fmt = T(key);

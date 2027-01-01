@@ -47,7 +47,7 @@ public static class RuntimeComponentsService
         new(
             "agility",
             "Direct3D 12 Agility SDK 1.620.2",
-            "Núcleo D3D12 moderno requerido por todos los ports Larp/VODKA.",
+            "str.comp.d3d12",
             @"D3D12\D3D12Core.dll",
             true,
             ["https://api.nuget.org/v3-flatcontainer/microsoft.direct3d.d3d12/1.620.2/microsoft.direct3d.d3d12.1.620.2.nupkg"],
@@ -58,7 +58,7 @@ public static class RuntimeComponentsService
         new(
             "sdl3",
             "SDL 3.4.20",
-            "Ventana, audio y soporte de mandos/DualSense en VODKA.",
+            "str.comp.sdl",
             "SDL3.dll",
             true,
             ["https://github.com/libsdl-org/SDL/releases/download/release-3.4.20/SDL3-3.4.20-win32-x64.zip"],
@@ -66,7 +66,7 @@ public static class RuntimeComponentsService
         new(
             "dlss",
             "NVIDIA DLSS 310.9.16",
-            "Reescalado y DLAA para tarjetas GeForce RTX.",
+            "str.comp.dlss",
             @"dlss\nvngx_dlss.dll",
             false,
             [$"{DlssBase}/nvngx_dlss.dll"],
@@ -74,7 +74,7 @@ public static class RuntimeComponentsService
         new(
             "dlss-rr",
             "NVIDIA DLSS Ray Reconstruction 310.9.16",
-            "Denoising por IA para iluminación Ray Tracing.",
+            "str.comp.rr",
             @"dlss\nvngx_dlssd.dll",
             false,
             [$"{DlssBase}/nvngx_dlssd.dll"],
@@ -82,7 +82,7 @@ public static class RuntimeComponentsService
         new(
             "streamline",
             "NVIDIA Streamline 2.14.16",
-            "Marco oficial para DLSS Frame Generation y Reflex.",
+            "str.comp.streamline",
             @"streamline\sl.interposer.dll",
             false,
             ["https://github.com/NVIDIA-RTX/Streamline/releases/download/v2.14.16/streamline-sdk-v2.14.16.zip"],
@@ -98,7 +98,7 @@ public static class RuntimeComponentsService
         new(
             "mfg",
             "Universal MFG-Unlocker 1.7.3",
-            "Habilita Multi-Frame Generation en RTX 20/30/40 junto con Streamline.",
+            "str.comp.mfg",
             @"mfg\MFGUnlocker.dll",
             false,
             ["https://github.com/dashdogy/MFG-Unlocker/releases/download/v1.7.3/MFGUnlocker-v1.7.3.zip"],
@@ -106,7 +106,7 @@ public static class RuntimeComponentsService
         new(
             "fsr",
             "AMD FidelityFX FSR DX12",
-            "Reescalado y Frame Generation FSR 3.1/4 firmado.",
+            "str.comp.fsr",
             @"fsr\amd_fidelityfx_loader_dx12.dll",
             false,
             [
@@ -118,7 +118,7 @@ public static class RuntimeComponentsService
         new(
             "xess",
             "Intel XeSS 3.0.2",
-            "Reescalado Intel XeSS compatible con cualquier GPU DX12.",
+            "str.comp.xess",
             @"xess\libxess.dll",
             false,
             ["https://github.com/intel/xess/releases/download/v3.0.2/XeSS_SDK_3.0.2.zip"],
@@ -155,7 +155,7 @@ public static class RuntimeComponentsService
             long size = installed ? SafeFolderOrFileSize(Path.GetDirectoryName(expected)!, expected, spec.PrimaryRelPath) : 0;
             bool required = spec.Id == "agility" || (!usesBin && spec.IsRequiredForRootLayout);
             result.Add(new RuntimeComponentStatus(
-                spec.Id, spec.Title, spec.Description, spec.PrimaryRelPath,
+                spec.Id, spec.Title, I18n.T(spec.Description), spec.PrimaryRelPath,
                 installed, required, size, expected));
         }
 
@@ -171,7 +171,7 @@ public static class RuntimeComponentsService
         CancellationToken ct)
     {
         RuntimeComponentSpec spec = Specs.FirstOrDefault(s => s.Id.Equals(componentId, StringComparison.OrdinalIgnoreCase))
-            ?? throw new ArgumentException($"Componente desconocido: {componentId}", nameof(componentId));
+            ?? throw new ArgumentException(I18n.F("str.err.component_fmt", componentId), nameof(componentId));
 
         PortFolders.EnsureOurs(profile, config);
         string baseDir = ResolveRuntimeBaseDir(profile, config);
@@ -189,7 +189,7 @@ public static class RuntimeComponentsService
                 await DownloadFileAsync(url, tempZip, progress, ct);
                 int written = ExtractMappedEntries(tempZip, baseFull, spec.ZipMappings, spec.VerifyPeHeader);
                 if (written == 0)
-                    throw new InvalidDataException($"No se encontraron los ficheros esperados dentro de {Path.GetFileName(url)}.");
+                    throw new InvalidDataException(I18n.F("str.err.not_inside_fmt", Path.GetFileName(url)));
                 log.Report("[components] " + I18n.F("str.ports.install_library_ready_fmt", spec.Title));
             }
             finally
@@ -304,14 +304,14 @@ public static class RuntimeComponentsService
         Span<byte> header = stackalloc byte[2];
         using FileStream fs = File.OpenRead(filePath);
         if (fs.Read(header) != 2 || header[0] != (byte)'M' || header[1] != (byte)'Z')
-            throw new InvalidDataException($"El archivo descargado ({label}) no tiene cabecera PE/DLL válida.");
+            throw new InvalidDataException(I18n.F("str.err.not_a_dll_fmt", label));
     }
 
     private static void EnsureWithinBase(string baseFull, string target)
     {
         string prefix = baseFull.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
         if (!target.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
-            throw new InvalidDataException($"Ruta fuera del directorio del port: {target}");
+            throw new InvalidDataException(I18n.F("str.err.outside_port_fmt", target));
     }
 
     private static long SafeFolderOrFileSize(string folder, string primaryFile, string relPath)

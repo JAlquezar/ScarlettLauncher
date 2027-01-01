@@ -280,7 +280,7 @@ public partial class MainWindow
             if (!string.IsNullOrWhiteSpace(res.RoomCode)) TrySetClipboardText(res.RoomCode);
             string shownRelay = StreamerPrivacyService.MaskServerAddress(res.RelayAddress, _config.StreamerPrivacyMode);
             string shownRoom = string.IsNullOrWhiteSpace(res.RoomCode) ? "—" : StreamerPrivacyService.MaskRoomCode(res.RoomCode, _config.StreamerPrivacyMode);
-            string statsLine = res.Stats is not null ? $"Nv.{res.Stats.Level} · ${res.Stats.Money:N0} (Banco ${res.Stats.Bank:N0})" : "—";
+            string statsLine = res.Stats is not null ? I18n.F("str.online.my_short_fmt", res.Stats.Level, res.Stats.Money, res.Stats.Bank) : "—";
             string summary = I18n.F("str.online.connected_body_fmt", res.ServerName, res.TransportMode ?? "native-udp",
                 shownRelay, shownRoom,
                 statsLine, string.IsNullOrWhiteSpace(res.Motd) ? "—" : res.Motd);

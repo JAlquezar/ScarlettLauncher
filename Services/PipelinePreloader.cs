@@ -42,11 +42,11 @@ public static class PipelinePreloader
     public static PipelineCacheInfo InspectCache(AppConfig config, RunnerProfile profile)
     {
         if (!profile.IsLarpCompatible)
-            return new PipelineCacheInfo(PipelineCacheState.Unknown, 0, false, $"Perfil activo: {profile.Name}");
+            return new PipelineCacheInfo(PipelineCacheState.Unknown, 0, false, I18n.F("str.cache.active_fmt", profile.Name));
 
         string larpDir = LarpInstaller.RunnerRootDir(profile, config);
         if (!Directory.Exists(larpDir))
-            return new PipelineCacheInfo(PipelineCacheState.Unknown, 0, false, "Caché: runner no instalado");
+            return new PipelineCacheInfo(PipelineCacheState.Unknown, 0, false, I18n.T("str.cache.no_runner"));
 
         string pipelinesDir = Path.Combine(PortFolders.Cache(profile, config), "pipelines");
         string shadersDir = Path.Combine(PortFolders.Cache(profile, config), "shaders");
@@ -57,7 +57,7 @@ public static class PipelinePreloader
                 PipelineCacheState.Cold,
                 0,
                 false,
-                "Caché fría (vacía): se recomienda precompilar pipelines/shaders antes de jugar.");
+                I18n.T("str.cache.cold"));
 
         try
         {
@@ -98,7 +98,7 @@ public static class PipelinePreloader
                     PipelineCacheState.Warm,
                     blobCount > 0 ? blobCount : shaderCount,
                     hasWarmManifest,
-                    $"Caché tibia/lista ({summaryText}).");
+                    I18n.F("str.cache.ready_fmt", summaryText));
             }
 
             bool hasCreated = hasPipelinesDir && File.Exists(Path.Combine(pipelinesDir, "created-pipelines.bin"));
@@ -109,14 +109,14 @@ public static class PipelinePreloader
                     PipelineCacheState.Partial,
                     partialTotal,
                     false,
-                    $"Caché parcial ({shaderCount:N0} shaders · {blobCount:N0} blobs): puedes precompilar para acelerar el arranque.");
+                    I18n.F("str.cache.partial_fmt", shaderCount, blobCount));
             }
 
             return new PipelineCacheInfo(
                 PipelineCacheState.Cold,
                 0,
                 false,
-                "Caché vacía: se recomienda precompilar antes de jugar.");
+                I18n.T("str.cache.empty"));
         }
         catch (Exception ex)
         {
@@ -124,7 +124,7 @@ public static class PipelinePreloader
                 PipelineCacheState.Unknown,
                 0,
                 false,
-                $"Caché: no se pudo leer ({ex.Message}).");
+                I18n.F("str.cache.unreadable_fmt", ex.Message));
         }
     }
 }
@@ -176,7 +176,7 @@ public sealed partial class PipelineProgressTracker
                 1.0,
                 true,
                 false,
-                Peak > 0 ? $"Precompilado completado ({Peak:N0} pipelines)." : "Precompilado completado.");
+                Peak > 0 ? I18n.F("str.cache.done_fmt", Peak) : I18n.T("str.cache.done"));
             return true;
         }
 
@@ -218,7 +218,7 @@ public sealed partial class PipelineProgressTracker
             && int.TryParse(scanMatch.Groups[2].Value, out int uniqueShaders))
         {
             IsHeadless = true;
-            _customStatusLabel = $"Escaneando shaders del juego: {scannedFiles:N0} archivos · {uniqueShaders:N0} shaders únicos…";
+            _customStatusLabel = I18n.F("str.cache.scanning_fmt", scannedFiles, uniqueShaders);
             snapshot = CurrentSnapshot();
             return true;
         }
@@ -257,7 +257,7 @@ public sealed partial class PipelineProgressTracker
         {
             string pendingLabel = !string.IsNullOrEmpty(_customStatusLabel)
                 ? _customStatusLabel
-                : (IsDone ? "Precompilado completado." : "Iniciando compilación de pipelines…");
+                : (IsDone ? I18n.T("str.cache.done") : I18n.T("str.cache.starting"));
             return new PipelineProgressSnapshot(
                 0,
                 0,
@@ -271,10 +271,10 @@ public sealed partial class PipelineProgressTracker
         int done = Math.Clamp(Peak - Remaining, 0, Peak);
         double fraction = Math.Clamp((double)done / Peak, 0, 1);
         string label = IsDone
-            ? $"Pipelines listos ({Peak:N0}/{Peak:N0})."
+            ? I18n.F("str.cache.pipelines_ready_fmt", Peak)
             : IsHeadless
-                ? $"Precompilando shaders/pipelines (sin ventana): {done:N0} / {Peak:N0} ({fraction:P0})"
-                : $"Compilando pipelines: {done:N0} / {Peak:N0} ({Remaining:N0} restantes · {fraction:P0})";
+                ? I18n.F("str.cache.compiling_fmt", done, Peak, fraction)
+                : I18n.F("str.cache.pipelines_fmt", done, Peak, Remaining, fraction);
 
         return new PipelineProgressSnapshot(done, Peak, Remaining, fraction, IsDone, false, label);
     }

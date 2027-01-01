@@ -159,7 +159,7 @@ public partial class MainWindow
         if (!silent)
         {
             BtnCheckUpdate.IsEnabled = false;
-            SetStatus($"Comprobando actualizaciones de {active.Name}…");
+            SetStatus(I18n.F("str.runner.checking_fmt", active.Name));
         }
 
         try
@@ -173,14 +173,14 @@ public partial class MainWindow
                 RenderCatalogCards();
                 AppendLog($"[scarlett] latest release ({active.Name}): {release.Tag}");
                 if (!silent)
-                    SetStatus($"Última release de {active.Name}: {release.Tag}");
+                    SetStatus(I18n.F("str.runner.latest_fmt", active.Name, release.Tag));
             }
             else if (!silent)
             {
-                TxtRunnerUpdate.Text = "Sin releases publicadas todavía";
+                TxtRunnerUpdate.Text = I18n.T("str.runner.no_releases");
                 TxtRunnerUpdate.Foreground = FindBrush("Muted");
                 TxtRunnerUpdate.Visibility = Visibility.Visible;
-                SetStatus($"{active.Name} aún no tiene releases");
+                SetStatus(I18n.F("str.runner.no_releases_fmt", active.Name));
             }
         }
         catch (OperationCanceledException)
@@ -192,10 +192,10 @@ public partial class MainWindow
             AppendLog($"[scarlett] update check failed: {ex.Message}");
             if (!silent)
             {
-                TxtRunnerUpdate.Text = "Sin conexión al comprobar actualizaciones";
+                TxtRunnerUpdate.Text = I18n.T("str.runner.offline");
                 TxtRunnerUpdate.Foreground = FindBrush("Muted");
                 TxtRunnerUpdate.Visibility = Visibility.Visible;
-                SetStatus("No se pudo comprobar actualizaciones");
+                SetStatus(I18n.T("str.runner.check_failed"));
             }
         }
         finally
@@ -223,7 +223,7 @@ public partial class MainWindow
         if (!preflight.IsReadyToLaunch)
         {
             RefreshStatus();
-            MessageBox.Show(this, preflight.SummaryText, "Comprobación previa fallida",
+            MessageBox.Show(this, preflight.SummaryText, I18n.T("str.runner.preflight_title"),
                 MessageBoxButton.OK, MessageBoxImage.Warning);
             return;
         }
@@ -242,9 +242,9 @@ public partial class MainWindow
         string cpuLabel = ConfigStore.NormalizeCpuProfile(_config.PrecompileCpuProfile).ToUpperInvariant();
         TxtPreloadStatus.Text = preload
             ? (headlessPrecompile
-                ? $"Precompilando shaders/pipelines en segundo plano (sin ventana · CPU: {cpuLabel})…"
-                : $"Iniciando precompilado de pipelines (LARP_PRELOAD=1 · CPU: {cpuLabel})…")
-            : "Arrancando runner…";
+                ? I18n.F("str.runner.preload_silent_fmt", cpuLabel)
+                : I18n.F("str.runner.preload_fmt", cpuLabel))
+            : I18n.T("str.runner.starting");
         PanelPreload.Visibility = preload ? Visibility.Visible : Visibility.Collapsed;
 
         NavPlay.IsChecked = true;
@@ -254,13 +254,13 @@ public partial class MainWindow
         {
             PrepareRunnerFolder(active, preload);
             _runner.Start(_config, active, Path.Combine(_config.GameDir, GameLocator.ExeName), preload, dataDirOverride);
-            SetStatus(preload ? "Precompilando pipelines…" : $"Jugando ({active.Name})");
+            SetStatus(preload ? I18n.T("str.runner.compiling") : I18n.F("str.runner.playing_fmt", active.Name));
         }
         catch (Exception ex)
         {
             PanelPreload.Visibility = Visibility.Collapsed;
             AppendLog($"[scarlett] {ex.Message}");
-            SetStatus("No se pudo arrancar");
+            SetStatus(I18n.T("str.runner.start_failed"));
             MessageBox.Show(this, ex.Message, "Scarlett Launcher", MessageBoxButton.OK, MessageBoxImage.Error);
         }
 
@@ -329,6 +329,6 @@ public partial class MainWindow
     private void OnStop(object sender, RoutedEventArgs e)
     {
         _runner.Stop();
-        SetStatus("Deteniendo…");
+        SetStatus(I18n.T("str.runner.stopping"));
     }
 }

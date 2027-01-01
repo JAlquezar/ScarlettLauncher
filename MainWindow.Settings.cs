@@ -94,8 +94,8 @@ public partial class MainWindow
 
         IReadOnlyList<DisplayInfo> displays = DisplayDetector.EnumerateDisplays();
         TxtDetectedMonitors.Text = displays.Count > 0
-            ? $"Monitores: {string.Join(" | ", displays.Select(d => d.Label))}"
-            : "Monitores: sin información";
+            ? I18n.F("str.settings.monitors_fmt", string.Join(" | ", displays.Select(d => d.Label)))
+            : I18n.T("str.settings.no_monitors");
     }
 
     private void OnSettingsSubTab(object sender, RoutedEventArgs e)
@@ -137,7 +137,7 @@ public partial class MainWindow
         string path = SettingsIniPath();
         TxtGraphicsIniPath.Text = File.Exists(path)
             ? path
-            : $"{path} (se creará al guardar o iniciar LarpCity)";
+            : I18n.F("str.settings.will_create_fmt", path);
 
         var ini = SectionedIni.Load(path);
         SelectCombo(CmbIniRes, ini.Get("picture", "resolution", "default"));
@@ -176,7 +176,7 @@ public partial class MainWindow
             ini.Set("picture", "language", ComboTag(CmbIniLang, "default"));
             ini.Save(path);
             AppendLog("[scarlett] settings.ini saved");
-            SetStatus("settings.ini guardado");
+            SetStatus(I18n.T("str.settings.saved_settings_ini"));
         }
         catch (Exception ex)
         {
@@ -249,7 +249,7 @@ public partial class MainWindow
             ini.Set("", "keyboard_driving", ChkControlsKbDriving.IsChecked == true ? "1" : "0");
             ini.Save(path);
             AppendLog("[scarlett] controls.ini saved");
-            SetStatus("controls.ini guardado");
+            SetStatus(I18n.T("str.settings.saved_controls_ini"));
         }
         catch (Exception ex)
         {
@@ -279,7 +279,7 @@ public partial class MainWindow
     private async void OnZipLogs(object sender, RoutedEventArgs e)
     {
         BtnZipLogs.IsEnabled = false;
-        SetStatus("Generando zip de logs…");
+        SetStatus(I18n.T("str.settings.logs_zipping"));
         try
         {
             string? zip = await DiagnosticsTools.GenerateLarpLogsZipAsync(
@@ -287,20 +287,20 @@ public partial class MainWindow
             TxtDiagResult.Visibility = Visibility.Visible;
             if (zip is not null)
             {
-                TxtDiagResult.Text = $"Logs empaquetados en: {zip}";
+                TxtDiagResult.Text = I18n.F("str.settings.logs_zipped_fmt", zip);
                 Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{zip}\"") { UseShellExecute = true });
-                SetStatus("Zip de logs generado");
+                SetStatus(I18n.T("str.settings.logs_ready"));
             }
             else
             {
-                TxtDiagResult.Text = "Comando ejecutado; revisa la carpeta Larp\\logs.";
+                TxtDiagResult.Text = I18n.T("str.settings.logs_look");
             }
         }
         catch (Exception ex)
         {
             TxtDiagResult.Visibility = Visibility.Visible;
             TxtDiagResult.Text = ex.Message;
-            SetStatus("Error generando logs");
+            SetStatus(I18n.T("str.settings.logs_failed"));
         }
         finally
         {
@@ -314,7 +314,7 @@ public partial class MainWindow
         string summary = DiagnosticsTools.BuildSystemSummary(_config, ActiveRunner, modCount, _runner.LastExit);
         TrySetClipboardText(summary);
         TxtDiagResult.Visibility = Visibility.Visible;
-        TxtDiagResult.Text = "Resumen del sistema copiado al portapapeles.";
-        SetStatus("Resumen copiado al portapapeles");
+        TxtDiagResult.Text = I18n.T("str.settings.summary_copied_long");
+        SetStatus(I18n.T("str.settings.summary_copied"));
     }
 }

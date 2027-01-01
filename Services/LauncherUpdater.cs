@@ -94,12 +94,12 @@ public static partial class LauncherUpdater
         {
             long actualSize = new FileInfo(zipPath).Length;
             if (actualSize != expectedSize)
-                throw new InvalidDataException($"Tamaño inesperado del paquete ({actualSize} bytes frente a {expectedSize}).");
+                throw new InvalidDataException(I18n.F("str.err.package_size_fmt", actualSize, expectedSize));
         }
 
         string actualSha = await ComputeSha256Async(zipPath, ct);
         if (!actualSha.Equals(expectedSha256.Trim(), StringComparison.OrdinalIgnoreCase))
-            throw new InvalidDataException("El archivo descargado no coincide con el SHA-256 oficial.");
+            throw new InvalidDataException(I18n.T("str.err.package_hash"));
 
         log.Report("[scarlett] SHA-256 del launcher verificado");
 
@@ -219,7 +219,7 @@ public static partial class LauncherUpdater
         {
             string target = Path.GetFullPath(Path.Combine(root, entry.FullName));
             if (!target.StartsWith(root, StringComparison.OrdinalIgnoreCase))
-                throw new InvalidDataException($"Entrada zip fuera de destino: {entry.FullName}");
+                throw new InvalidDataException(I18n.F("str.err.zip_outside_fmt", entry.FullName));
 
             if (string.IsNullOrEmpty(entry.Name))
             {
@@ -246,7 +246,7 @@ public static partial class LauncherUpdater
         if (candidates.Count == 1 && candidates[0] is string dir)
             return dir;
 
-        throw new InvalidDataException($"El paquete de actualización no contiene {ExeFileName}.");
+        throw new InvalidDataException(I18n.F("str.err.package_without_fmt", ExeFileName));
     }
 
     private static void SwapDirectoryWithRollback(string payloadRoot, string installDir, IProgress<string> log)

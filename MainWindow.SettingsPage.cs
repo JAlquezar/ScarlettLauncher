@@ -12,13 +12,13 @@ public partial class MainWindow
 {
     private void OnDetect(object sender, RoutedEventArgs e)
     {
-        SetStatus("Buscando game_scarlett_master.exe…");
+        SetStatus(I18n.T("str.settings.game_looking"));
         string? found = GameLocator.Candidates(_config).FirstOrDefault();
         if (found is null)
         {
-            SetStatus("No encontrado");
+            SetStatus(I18n.T("str.settings.game_nowhere"));
             AppendLog("[scarlett] no game folder found; pick it by hand");
-            MessageBox.Show(this, "No se encontró ninguna carpeta con game_scarlett_master.exe.\n\nElige la carpeta a mano.",
+            MessageBox.Show(this, I18n.T("str.settings.game_not_found"),
                 "Scarlett Launcher", MessageBoxButton.OK, MessageBoxImage.Information);
             return;
         }
@@ -28,18 +28,18 @@ public partial class MainWindow
         FillSettings();
         RefreshStatus();
         AppendLog($"[scarlett] game folder: {found}");
-        SetStatus("Carpeta del juego detectada");
+        SetStatus(I18n.T("str.settings.game_found"));
     }
 
     private void OnBrowseGame(object sender, RoutedEventArgs e)
     {
-        var dialog = new OpenFolderDialog { Title = "Carpeta del juego (game_scarlett_master.exe)" };
+        var dialog = new OpenFolderDialog { Title = I18n.T("str.settings.pick_game") };
         if (dialog.ShowDialog(this) != true)
             return;
 
         if (!GameLocator.IsGameDir(dialog.FolderName))
         {
-            MessageBox.Show(this, "Esa carpeta no contiene game_scarlett_master.exe.", "Scarlett Launcher",
+            MessageBox.Show(this, I18n.T("str.settings.not_the_game"), "Scarlett Launcher",
                 MessageBoxButton.OK, MessageBoxImage.Warning);
             return;
         }
@@ -52,7 +52,7 @@ public partial class MainWindow
 
     private void OnBrowseRunner(object sender, RoutedEventArgs e)
     {
-        var dialog = new OpenFolderDialog { Title = "Carpeta donde se instala el runner" };
+        var dialog = new OpenFolderDialog { Title = I18n.T("str.settings.pick_runner") };
         if (dialog.ShowDialog(this) != true)
             return;
 
@@ -110,7 +110,7 @@ public partial class MainWindow
 
         if (budget.Length > 0 && (!int.TryParse(budget, out int mb) || mb < 1 || mb > 1_048_576))
         {
-            MessageBox.Show(this, "El presupuesto de streaming es un número de MB (por ejemplo 2000) o se deja vacío.",
+            MessageBox.Show(this, I18n.T("str.settings.budget_wrong"),
                 "Scarlett Launcher", MessageBoxButton.OK, MessageBoxImage.Warning);
             return;
         }
@@ -119,7 +119,7 @@ public partial class MainWindow
         WriteOptionsIni();
         RefreshStatus();
         AppendLog("[scarlett] settings saved");
-        SetStatus("Ajustes guardados");
+        SetStatus(I18n.T("str.settings.saved_all"));
 
         if (!string.Equals(previousChannel, _config.Channel, StringComparison.OrdinalIgnoreCase))
         {

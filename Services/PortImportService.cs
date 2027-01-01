@@ -80,20 +80,20 @@ public static partial class PortImportService
         string local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
         var list = new List<DetectedExternalSource>();
 
-        TryAddCandidate(list, "VODKA Launcher (AppData\\Roaming)", Path.Combine(roaming, "app.skuza.vodka"), "vodka-nvidia", "Caché de shaders/pipelines y partidas");
-        TryAddCandidate(list, "VODKA binarios (AppData\\Local)", Path.Combine(local, "VODKA"), "vodka-nvidia", "Ejecutable y runtimes DLSS/Streamline");
+        TryAddCandidate(list, "VODKA Launcher (AppData\\Roaming)", Path.Combine(roaming, "app.skuza.vodka"), "vodka-nvidia", I18n.T("str.import.vodka"));
+        TryAddCandidate(list, I18n.T("str.import.vodka_programs"), Path.Combine(local, "VODKA"), "vodka-nvidia", I18n.T("str.import.vodka_local"));
 
         if (config is not null && !string.IsNullOrWhiteSpace(config.GameDir))
         {
             string legacyLarp = Path.Combine(config.GameDir, "_port", "larpcity", "Larp");
-            TryAddCandidate(list, "LarpCity legado (_port\\larpcity\\Larp)", legacyLarp, "larpcity-nvidia", "Runner, caché de pipelines y partidas");
+            TryAddCandidate(list, I18n.T("str.import.larp_old"), legacyLarp, "larpcity-nvidia", I18n.T("str.import.larp"));
         }
 
-        TryAddCandidate(list, "CNF-Larp (AppData\\Local)", Path.Combine(local, "CNF-Larp"), "larpcity-nvidia", "Instalación externa de Larp");
-        TryAddCandidate(list, "CNF-Larp-AMD (AppData\\Local)", Path.Combine(local, "CNF-Larp-AMD"), "larpcity-amd", "Instalación externa Larp AMD");
-        TryAddCandidate(list, "CNF-Larp-Community", Path.Combine(local, "CNF-Larp-Community"), "larpcity-nvidia", "Instalación comunitaria de Larp");
-        TryAddCandidate(list, "Victory (AppData\\Local)", Path.Combine(local, "victory"), "larpcity-nvidia", "Instalación externa Victory");
-        TryAddCandidate(list, "AmericasLauncher", Path.Combine(local, "AmericasLauncher"), "larpcity-nvidia", "Datos de AmericasLauncher");
+        TryAddCandidate(list, "CNF-Larp (AppData\\Local)", Path.Combine(local, "CNF-Larp"), "larpcity-nvidia", I18n.T("str.import.larp_other"));
+        TryAddCandidate(list, "CNF-Larp-AMD (AppData\\Local)", Path.Combine(local, "CNF-Larp-AMD"), "larpcity-amd", I18n.T("str.import.larp_amd"));
+        TryAddCandidate(list, "CNF-Larp-Community", Path.Combine(local, "CNF-Larp-Community"), "larpcity-nvidia", I18n.T("str.import.larp_community"));
+        TryAddCandidate(list, "Victory (AppData\\Local)", Path.Combine(local, "victory"), "larpcity-nvidia", I18n.T("str.import.victory"));
+        TryAddCandidate(list, "AmericasLauncher", Path.Combine(local, "AmericasLauncher"), "larpcity-nvidia", I18n.T("str.import.americas"));
 
         return list;
     }
@@ -117,7 +117,7 @@ public static partial class PortImportService
     private static PortImportInspection InspectCore(string folder, IReadOnlyList<RunnerProfile> catalog, CancellationToken ct)
     {
         if (string.IsNullOrWhiteSpace(folder) || !Directory.Exists(folder))
-            throw new DirectoryNotFoundException($"La carpeta seleccionada no existe: {folder}");
+            throw new DirectoryNotFoundException(I18n.F("str.err.folder_missing_fmt", folder));
 
         string fullSource = Path.GetFullPath(folder);
         string? companionBin = null;
@@ -246,7 +246,7 @@ public static partial class PortImportService
         if (hasVodkaExe || isSplitVodka || sourceFolder.Contains("vodka", StringComparison.OrdinalIgnoreCase))
         {
             string id = catalog.Any(r => r.Id == "vodka-nvidia") ? "vodka-nvidia" : catalog[0].Id;
-            return (id, isSplitVodka ? "VODKA (instalación dividida Roaming + Local detectada)" : "VODKA (carpeta unificada)");
+            return (id, isSplitVodka ? I18n.T("str.import.vodka_split") : I18n.T("str.import.vodka_one"));
         }
         if (sourceFolder.Contains("sixmoon", StringComparison.OrdinalIgnoreCase))
         {
@@ -260,9 +260,9 @@ public static partial class PortImportService
             return (id, "LarpCity / Fork AMD");
         }
         if (hasLarpExe)
-            return ("larpcity-nvidia", "LarpCity (estructura bin\\larp.exe)");
+            return ("larpcity-nvidia", I18n.T("str.import.larp_layout"));
 
-        return ("larpcity-nvidia", "Carpeta de port personalizada / caché externa");
+        return ("larpcity-nvidia", I18n.T("str.import.custom"));
     }
 
     /// <summary>The port of the list whose program is in the folder. The names that several ports share say nothing.</summary>

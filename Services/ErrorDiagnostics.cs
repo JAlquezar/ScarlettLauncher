@@ -30,9 +30,9 @@ public static class ErrorDiagnostics
         {
             return new DiagnosticResult(
                 DiagnosticSeverity.Info,
-                "Sesión detenida por el usuario",
-                "El runner se cerró manualmente desde el launcher.",
-                "No se detectó ningún fallo. Puedes volver a iniciar cuando quieras.");
+                I18n.T("str.fall.stopped"),
+                I18n.T("str.fall.stopped_why"),
+                I18n.T("str.fall.stopped_do"));
         }
 
         if (exit.ExitCode == 0)
@@ -40,13 +40,13 @@ public static class ErrorDiagnostics
             return exit.WasPreload
                 ? new DiagnosticResult(
                     DiagnosticSeverity.Success,
-                    "Precompilado de pipelines completado",
-                    "Los pipelines en caché se han compilado y guardado correctamente.",
-                    "Ya puedes pulsar Jugar (Series X o Series S).")
+                    I18n.T("str.fall.preload_ok"),
+                    I18n.T("str.fall.preload_ok_why"),
+                    I18n.T("str.fall.preload_ok_do"))
                 : new DiagnosticResult(
                     DiagnosticSeverity.Success,
-                    "Sesión finalizada correctamente",
-                    "El runner terminó con código 0.",
+                    I18n.T("str.fall.ok"),
+                    I18n.T("str.fall.ok_why"),
                     string.Empty);
         }
 
@@ -58,10 +58,9 @@ public static class ErrorDiagnostics
             string hex = code == -2005270523 ? "0x887A0005" : "0x887A0006";
             return new DiagnosticResult(
                 DiagnosticSeverity.Error,
-                $"GPU desconectada o colgada ({hex})",
-                "Windows reinició el controlador gráfico (DXGI_ERROR_DEVICE_REMOVED / DEVICE_HUNG).",
-                "• NVIDIA: abre PowerShell como Administrador y ejecuta: larp.exe nv-profile --mb 2048 (o 1024 en GPUs de 8 GB), y activa Resizable BAR + HAGS.\n" +
-                "• AMD / VRAM justa: inicia en modo Xbox Series S y reduce el Presupuesto de streaming (ej. 2500 MB) en Ajustes.");
+                I18n.F("str.fall.gpu_fmt", hex),
+                I18n.T("str.fall.gpu_why"),
+                I18n.T("str.fall.gpu_do"));
         }
 
         if (fall is not null && !exit.WasPreload && code != -2147483645)
@@ -73,18 +72,16 @@ public static class ErrorDiagnostics
             {
                 return new DiagnosticResult(
                     DiagnosticSeverity.Error,
-                    "Precompilado detenido por error de memoria (0xC0000005)",
-                    "Los shaders/pipelines ya compilados se conservan en disco y puedes reanudar donde se quedó.",
-                    "• Pulsa Precompilar de nuevo para continuar sin perder progreso.\n" +
-                    "• Si repite, abre Ajustes -> PC y Componentes para comprobar Pagefile administrado por Windows y perfil NVIDIA, o baja CPU de Máximo a Alto/Medio.");
+                    I18n.T("str.fall.preload_memory"),
+                    I18n.T("str.fall.preload_memory_why"),
+                    I18n.T("str.fall.preload_memory_do"));
             }
 
             return new DiagnosticResult(
                 DiagnosticSeverity.Error,
-                "Error de acceso a memoria (0xC0000005)",
-                "Se produjo una violación de acceso durante la ejecución o compilación de shaders.",
-                "• Si usas AMD Radeon (amdxc64.dll), cambia el Canal del runner a AMD en Ajustes y actualiza el runner.\n" +
-                "• Prueba también a lanzar en Xbox Series S y revisa Larp\\logs\\play.log.");
+                I18n.T("str.fall.access"),
+                I18n.T("str.fall.access_why"),
+                I18n.T("str.fall.access_do"));
         }
 
         if (code == -1073740791 || joinedLogs.Contains("WaterTarget", StringComparison.OrdinalIgnoreCase))
@@ -93,28 +90,25 @@ public static class ErrorDiagnostics
             {
                 return new DiagnosticResult(
                     DiagnosticSeverity.Error,
-                    "Falta memoria virtual o pila en precompilado (0xC0000409)",
-                    "El compilador agotó el commit de memoria virtual o una aserción interna durante el precompilado (lo compilado se conserva).",
-                    "• Revisa Ajustes -> PC y Componentes para activar Pagefile administrado por Windows.\n" +
-                    "• Baja el perfil CPU de precompilado a Alto (75%) o Medio (50%) y pulsa Precompilar para continuar.");
+                    I18n.T("str.fall.preload_commit"),
+                    I18n.T("str.fall.preload_commit_why"),
+                    I18n.T("str.fall.preload_commit_do"));
             }
 
             return new DiagnosticResult(
                 DiagnosticSeverity.Error,
-                "Error de asignación de textura (WaterTarget · 0xC0000409)",
-                "El runner no pudo reservar la copia en host para WaterTarget o se quedó sin memoria virtual/VRAM.",
-                "• Portátiles o CPUs con iGPU: fuerza Larp\\bin\\larp.exe a GPU de Alto Rendimiento en Configuración > Sistema > Pantalla > Gráficos.\n" +
-                "• GPUs de 8 GB: usa Xbox Series S y fija Presupuesto de streaming = 2000 en Ajustes.\n" +
-                "• Comprueba que la memoria virtual (archivo de paginación) de Windows esté administrada por el sistema en un SSD.");
+                I18n.T("str.fall.texture"),
+                I18n.T("str.fall.texture_why"),
+                I18n.T("str.fall.texture_do"));
         }
 
         if (code == 78 || joinedLogs.Contains("unsupported GPU", StringComparison.OrdinalIgnoreCase))
         {
             return new DiagnosticResult(
                 DiagnosticSeverity.Error,
-                "GPU sin soporte DirectX Ray Tracing (código 78)",
-                "El título y LarpCity requieren una GPU compatible con DXR y Shader Model 6.6.",
-                "Se requiere una gráfica NVIDIA RTX serie 2000 o superior, o AMD RX serie 6000 o superior.");
+                I18n.T("str.fall.no_dxr"),
+                I18n.T("str.fall.no_dxr_why"),
+                I18n.T("str.fall.no_dxr_do"));
         }
 
         if (code == -2147483645)
@@ -124,20 +118,20 @@ public static class ErrorDiagnostics
         {
             return new DiagnosticResult(
                 DiagnosticSeverity.Error,
-                "Faltan los shaders de reemplazo",
-                "No se encontró la carpeta bin\\shader-replace dentro de Larp.",
-                "Pulsa \"Reparar runner (FULL)\" para reinstalar los archivos del runner sin borrar tus partidas ni mods.");
+                I18n.T("str.fall.no_shaders"),
+                I18n.T("str.fall.no_shaders_why"),
+                I18n.T("str.fall.no_shaders_do"));
         }
 
         string codeDisplay = code is int c
             ? $"{c} (0x{unchecked((uint)c):X8})"
-            : "desconocido";
+            : I18n.T("str.fall.unknown_code");
 
         return new DiagnosticResult(
             DiagnosticSeverity.Error,
-            $"El runner finalizó inesperadamente (código {codeDisplay})",
-            "La sesión terminó con un código de salida distinto de cero.",
-            "Revisa la pestaña Jugar o abre Larp\\logs\\play.log para ver las últimas líneas del error.");
+            I18n.F("str.fall.other_fmt", codeDisplay),
+            I18n.T("str.fall.other_why"),
+            I18n.T("str.fall.other_do"));
     }
 
     private static DiagnosticResult DiagnoseBreakpoint(string dataDir, PluginFall? fall)
@@ -148,27 +142,27 @@ public static class ErrorDiagnostics
         {
             return new DiagnosticResult(
                 DiagnosticSeverity.Error,
-                "Falta ttdb_graphics.ttpf (+0x3e42541)",
-                "El juego golpeó el breakpoint esperado cuando falta data\\ttdb\\graphics\\ttdb_graphics.ttpf.",
-                "Verifica que tu carpeta del juego contiene data\\ttdb\\graphics\\ttdb_graphics.ttpf completo.");
+                I18n.T("str.fall.ttdb"),
+                I18n.T("str.fall.ttdb_why"),
+                I18n.T("str.fall.ttdb_do"));
         }
 
         if (tail.Contains("+0x247af2d", StringComparison.OrdinalIgnoreCase))
         {
             return new DiagnosticResult(
                 DiagnosticSeverity.Error,
-                "Resolución incompatible al iniciar (+0x247af2d)",
-                "Una resolución personalizada en Larp\\data\\7952987A\\settings.ini provocó un assert de arranque.",
-                "Actualiza el runner o elimina la línea resolution = ... de settings.ini para volver al valor por defecto.");
+                I18n.T("str.fall.resolution"),
+                I18n.T("str.fall.resolution_why"),
+                I18n.T("str.fall.resolution_do"));
         }
 
         if (tail.Contains("+0x2219650", StringComparison.OrdinalIgnoreCase))
         {
             return new DiagnosticResult(
                 DiagnosticSeverity.Error,
-                "DLAA nativo no soportado en Series S (+0x2219650)",
-                "El modo Series S no soporta upscaler_mode = native a 1080p.",
-                "Cambia upscaler_mode a quality o performance en settings.ini, o inicia en modo Xbox Series X.");
+                I18n.T("str.fall.dlaa"),
+                I18n.T("str.fall.dlaa_why"),
+                I18n.T("str.fall.dlaa_do"));
         }
 
         if (tail.Contains("+0x2237178", StringComparison.OrdinalIgnoreCase)
@@ -176,9 +170,9 @@ public static class ErrorDiagnostics
         {
             return new DiagnosticResult(
                 DiagnosticSeverity.Error,
-                "Fallo al montar archivos .rpf (+0x2237178)",
-                "Falta appdata0.rpf, está renombrado o game_scarlett_master.exe no está en la misma carpeta que los .rpf.",
-                "Comprueba que game_scarlett_master.exe y appdata0.rpf estén juntos en la carpeta del juego.");
+                I18n.T("str.fall.rpf_mount"),
+                I18n.T("str.fall.rpf_mount_why"),
+                I18n.T("str.fall.rpf_mount_do"));
         }
 
         if (tail.Contains("+0x1ce6e13", StringComparison.OrdinalIgnoreCase)
@@ -186,9 +180,9 @@ public static class ErrorDiagnostics
         {
             return new DiagnosticResult(
                 DiagnosticSeverity.Error,
-                "Archivo .rpf dañado o truncado",
-                "El juego falló al leer un paquete .rpf incompleto o corrupto.",
-                "Verifica la integridad de tus archivos .rpf (especialmente levels.rpf y story000_restofworld.rpf).");
+                I18n.T("str.fall.rpf_broken"),
+                I18n.T("str.fall.rpf_broken_why"),
+                I18n.T("str.fall.rpf_broken_do"));
         }
 
         // The same place closes the game after thirty seconds of loading and after a lock that never opens.
@@ -200,16 +194,16 @@ public static class ErrorDiagnostics
         {
             return new DiagnosticResult(
                 DiagnosticSeverity.Warning,
-                "Watchdog de 30s activado durante carga pesada",
-                "El bucle principal se detuvo más de 30 segundos (normalmente compilación inicial o lectura de disco).",
-                "Vuelve a iniciar: los pipelines ya compilados en Larp\\cache se conservan y el siguiente arranque continuará donde se quedó.");
+                I18n.T("str.fall.watchdog"),
+                I18n.T("str.fall.watchdog_why"),
+                I18n.T("str.fall.watchdog_do"));
         }
 
         return new DiagnosticResult(
             DiagnosticSeverity.Error,
-            "Breakpoint del motor (0x80000003 / -2147483645)",
-            "El título alcanzó una aserción interna.",
-            "Abre Larp\\data\\7952987A\\crashes.log y busca el desplazamiento +0x... en la última entrada #0.");
+            I18n.T("str.fall.breakpoint"),
+            I18n.T("str.fall.breakpoint_why"),
+            I18n.T("str.fall.breakpoint_do"));
     }
 
     private static string ReadCrashLogTail(string path)

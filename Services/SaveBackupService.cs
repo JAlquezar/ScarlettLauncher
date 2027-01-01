@@ -54,7 +54,7 @@ public static class SaveBackupService
         bool hasStorage = Directory.Exists(storageDir) && Directory.EnumerateFiles(storageDir, "*", SearchOption.AllDirectories).Any();
 
         if (!hasSaves && !hasStorage)
-            throw new InvalidOperationException("No se encontraron archivos en saves\\ ni storage\\ para respaldar.");
+            throw new InvalidOperationException(I18n.T("str.err.nothing_to_save"));
 
         string dir = BackupsDir(runner.Id);
         Directory.CreateDirectory(dir);
@@ -125,7 +125,7 @@ public static class SaveBackupService
     public static int RestoreBackup(string zipPath, RunnerProfile runner, AppConfig config)
     {
         if (!File.Exists(zipPath))
-            throw new FileNotFoundException("No se encontró el archivo de copia de seguridad.", zipPath);
+            throw new FileNotFoundException(I18n.T("str.err.no_backup"), zipPath);
 
         string titleDir = Path.GetFullPath(TitleDataDir(runner, config));
         Directory.CreateDirectory(titleDir);
@@ -148,13 +148,13 @@ public static class SaveBackupService
 
             string target = Path.GetFullPath(Path.Combine(titleDir, mappedRel));
             if (!target.StartsWith(basePrefix, StringComparison.OrdinalIgnoreCase))
-                throw new InvalidDataException($"Entrada insegura en zip bloqueada: {entry.FullName}");
+                throw new InvalidDataException(I18n.F("str.err.zip_outside_fmt", entry.FullName));
 
             plan.Add((entry, target, FindSlotDirectory(titleDir, mappedRel)));
         }
 
         if (plan.Count == 0)
-            throw new InvalidDataException("El archivo zip no contiene carpetas saves/, storage/ ni slots SARC válidos.");
+            throw new InvalidDataException(I18n.T("str.err.zip_no_saves"));
 
         bool hasExisting = (Directory.Exists(savesDir) && Directory.EnumerateFiles(savesDir, "*", SearchOption.AllDirectories).Any())
             || (Directory.Exists(storageDir) && Directory.EnumerateFiles(storageDir, "*", SearchOption.AllDirectories).Any());
@@ -168,7 +168,7 @@ public static class SaveBackupService
     public static int ExtractArchiveToTitleDir(string zipPath, string titleDir)
     {
         if (!File.Exists(zipPath))
-            throw new FileNotFoundException("No se encontró el archivo zip de partida.", zipPath);
+            throw new FileNotFoundException(I18n.T("str.err.no_save_zip"), zipPath);
 
         string fullTitle = Path.GetFullPath(titleDir);
         Directory.CreateDirectory(fullTitle);
@@ -190,13 +190,13 @@ public static class SaveBackupService
 
             string target = Path.GetFullPath(Path.Combine(fullTitle, mappedRel));
             if (!target.StartsWith(basePrefix, StringComparison.OrdinalIgnoreCase))
-                throw new InvalidDataException($"Entrada insegura en zip bloqueada: {entry.FullName}");
+                throw new InvalidDataException(I18n.F("str.err.zip_outside_fmt", entry.FullName));
 
             plan.Add((entry, target, FindSlotDirectory(fullTitle, mappedRel)));
         }
 
         if (plan.Count == 0)
-            throw new InvalidDataException("El archivo zip no contiene carpetas saves/, storage/ ni slots SARC válidos.");
+            throw new InvalidDataException(I18n.T("str.err.zip_no_saves"));
 
         return ApplyPlanToTitleDir(plan);
     }
@@ -310,7 +310,7 @@ public static class SaveBackupService
         bool move = false)
     {
         if (string.Equals(source.Id, target.Id, StringComparison.OrdinalIgnoreCase))
-            throw new InvalidOperationException("El port de origen y el de destino no pueden ser el mismo.");
+            throw new InvalidOperationException(I18n.T("str.err.same_port"));
 
         SaveBackupEntry snapshot = CreateBackup(source, config, $"Transfer -> {target.Name}");
         int restored = RestoreBackup(snapshot.FilePath, target, config);

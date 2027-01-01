@@ -64,7 +64,7 @@ public sealed class MenyooRelayProvider : IServerProvider
     {
         (string host, _) = OnlineDirectory.ParseHostPort(server.Address, 27019);
         if (string.IsNullOrWhiteSpace(host))
-            return new ServerProbeResult(server.Id, false, null, "Dirección inválida");
+            return new ServerProbeResult(server.Id, false, null, I18n.T("str.online.bad_address"));
 
         if (host is "127.0.0.1" or "localhost")
             return new ServerProbeResult(server.Id, true, 0, "Local (127.0.0.1)");
@@ -74,7 +74,7 @@ public sealed class MenyooRelayProvider : IServerProvider
             using var ping = new Ping();
             PingReply reply = await ping.SendPingAsync(host, 2500).WaitAsync(ct);
             if (reply.Status == IPStatus.Success)
-                return new ServerProbeResult(server.Id, true, (int)reply.RoundtripTime, $"Accesible ({reply.RoundtripTime} ms)");
+                return new ServerProbeResult(server.Id, true, (int)reply.RoundtripTime, I18n.F("str.online.reachable_fmt", reply.RoundtripTime));
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -85,29 +85,29 @@ public sealed class MenyooRelayProvider : IServerProvider
         {
             IPAddress[] addrs = await Dns.GetHostAddressesAsync(host, ct);
             return addrs.Length > 0
-                ? new ServerProbeResult(server.Id, true, null, "Host resuelto (UDP sin ping)")
-                : new ServerProbeResult(server.Id, false, null, "Host no encontrado");
+                ? new ServerProbeResult(server.Id, true, null, I18n.T("str.online.host_found"))
+                : new ServerProbeResult(server.Id, false, null, I18n.T("str.online.host_missing"));
         }
         catch
         {
-            return new ServerProbeResult(server.Id, false, null, "Sin respuesta");
+            return new ServerProbeResult(server.Id, false, null, I18n.T("str.online.no_answer"));
         }
     }
 
     public string BuildConnectGuide(ServerEndpoint server) =>
-        $"Dentro del juego abre Menyoo (F7) -> Online (P2P Co-Op) -> Relay Server: {server.Address} -> Create Room o Join by Room Code.";
+        I18n.F("str.online.menyoo_steps_fmt", server.Address);
 }
 
 public sealed class FutureDedicatedServerProvider : IServerProvider
 {
     public string Kind => "dedicated";
-    public string DisplayName => "Servidor Dedicado (TCP/Future)";
+    public string DisplayName => I18n.T("str.online.kind_dedicated");
 
     public async Task<ServerProbeResult> ProbeAsync(ServerEndpoint server, CancellationToken ct)
     {
         (string host, int port) = OnlineDirectory.ParseHostPort(server.Address, 7788);
         if (string.IsNullOrWhiteSpace(host))
-            return new ServerProbeResult(server.Id, false, null, "Dirección inválida");
+            return new ServerProbeResult(server.Id, false, null, I18n.T("str.online.bad_address"));
 
         var sw = Stopwatch.StartNew();
         try
@@ -130,7 +130,7 @@ public sealed class FutureDedicatedServerProvider : IServerProvider
     }
 
     public string BuildConnectGuide(ServerEndpoint server) =>
-        $"Servidor dedicado registrado ({server.Address}). Cuando esté disponible el cliente multijugador compatible, usa esta dirección para conectar.";
+        I18n.F("str.online.dedicated_fmt", server.Address);
 }
 
 public sealed class ScarlettServerProvider : IServerProvider
@@ -160,7 +160,7 @@ public sealed class ScarlettServerProvider : IServerProvider
     }
 
     public string BuildConnectGuide(ServerEndpoint server) =>
-        $"Servidor Scarlett ({server.Address}) listo. Pulsa Conectar para validar acceso y configurar el relay de Menyoo automáticamente.";
+        I18n.F("str.online.scarlett_ready_fmt", server.Address);
 }
 
 public static class OnlineDirectory
@@ -331,10 +331,10 @@ public sealed class LocalRelayHost : IDisposable
         lock (_gate)
         {
             if (_process is { HasExited: false })
-                throw new InvalidOperationException("El relay local ya está en ejecución.");
+                throw new InvalidOperationException(I18n.T("str.err.relay_running"));
 
             if (!File.Exists(relayExe))
-                throw new FileNotFoundException("No se encontró menyoo-relay.exe.", relayExe);
+                throw new FileNotFoundException(I18n.T("str.err.no_relay"), relayExe);
 
             var info = new ProcessStartInfo(relayExe)
             {
@@ -364,7 +364,7 @@ public sealed class LocalRelayHost : IDisposable
             if (!proc.Start())
             {
                 proc.Dispose();
-                throw new InvalidOperationException("No se pudo iniciar menyoo-relay.exe.");
+                throw new InvalidOperationException(I18n.T("str.err.relay_start"));
             }
 
             proc.BeginOutputReadLine();

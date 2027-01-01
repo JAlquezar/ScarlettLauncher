@@ -96,10 +96,10 @@ public partial class MainWindow
             top.Children.Add(MakePill($"Update {latest!.Tag}", FindBrush("Panel2"), FindBrush("Warn")));
         left.Children.Add(top);
 
-        string hotkey = string.IsNullOrWhiteSpace(mod.HotkeyHint) ? "" : $"  ·  Menú: {mod.HotkeyHint}";
+        string hotkey = string.IsNullOrWhiteSpace(mod.HotkeyHint) ? "" : I18n.F("str.mods.hotkey_fmt", I18n.Or($"str.modkey.{mod.Id}", mod.HotkeyHint));
         left.Children.Add(new TextBlock
         {
-            Text = $"Versión: {mod.Version}  ·  {mod.Files.Count} archivo(s){hotkey}",
+            Text = I18n.F("str.mods.row_fmt", mod.Version, mod.Files.Count, hotkey),
             Style = (Style)FindResource("Small"),
             Margin = new Thickness(0, 4, 0, 0),
         });
@@ -138,22 +138,22 @@ public partial class MainWindow
         top.Children.Add(new TextBlock { Text = entry.Name, Style = (Style)FindResource("H2") });
         top.Children.Add(MakePill(entry.Category, FindBrush("Panel2"), FindBrush("Muted")));
         if (installed is not null)
-            top.Children.Add(MakePill($"Instalado {installed.Version}", FindBrush("Panel2"), hasUpdate ? FindBrush("Warn") : FindBrush("Ok")));
+            top.Children.Add(MakePill(I18n.F("str.mods.installed_tag_fmt", installed.Version), FindBrush("Panel2"), hasUpdate ? FindBrush("Warn") : FindBrush("Ok")));
         else if (latest is not null)
             top.Children.Add(MakePill($"Release {latest.Tag}", FindBrush("Panel2"), FindBrush("Muted")));
         left.Children.Add(top);
 
         left.Children.Add(new TextBlock
         {
-            Text = entry.Description,
+            Text = I18n.Or($"str.moddesc.{entry.Id}", entry.Description),
             Style = (Style)FindResource("Small"),
             Margin = new Thickness(0, 4, 0, 4),
         });
 
-        string hotkey = string.IsNullOrWhiteSpace(entry.HotkeyHint) ? "" : $"  ·  Tecla: {entry.HotkeyHint}";
+        string hotkey = string.IsNullOrWhiteSpace(entry.HotkeyHint) ? "" : I18n.F("str.mods.key_fmt", I18n.Or($"str.modkey.{entry.Id}", entry.HotkeyHint));
         left.Children.Add(new TextBlock
         {
-            Text = $"{entry.RepoSlug}  ·  Destino: {entry.InstallTarget}{hotkey}",
+            Text = I18n.F("str.mods.goes_to_fmt", entry.RepoSlug, entry.InstallTarget, hotkey),
             FontSize = 11,
             Foreground = FindBrush("Muted"),
         });
@@ -179,7 +179,7 @@ public partial class MainWindow
         CancellationToken ct = _modsCts.Token;
 
         BtnRefreshMods.IsEnabled = false;
-        SetStatus("Comprobando actualizaciones de mods…");
+        SetStatus(I18n.T("str.mods.checking"));
 
         try
         {
@@ -204,7 +204,7 @@ public partial class MainWindow
             }
 
             RenderModsViews();
-            SetStatus("Catálogo de mods actualizado");
+            SetStatus(I18n.T("str.mods.catalog_ready"));
         }
         catch (OperationCanceledException)
         {
@@ -213,7 +213,7 @@ public partial class MainWindow
         catch (Exception ex)
         {
             AppendLog($"[scarlett] mod refresh failed: {ex.Message}");
-            SetStatus("Error comprobando mods");
+            SetStatus(I18n.T("str.mods.check_failed"));
         }
         finally
         {
@@ -229,7 +229,7 @@ public partial class MainWindow
         RunnerProfile active = ActiveRunner;
         if (!LarpInstaller.IsInstalled(active, _config))
         {
-            MessageBox.Show(this, $"Instala primero el runner {active.Name} antes de añadir mods.",
+            MessageBox.Show(this, I18n.F("str.mods.need_runner_add_fmt", active.Name),
                 "Scarlett Launcher", MessageBoxButton.OK, MessageBoxImage.Information);
             return;
         }
@@ -238,7 +238,7 @@ public partial class MainWindow
         RefreshStatus();
         BarModInstall.Visibility = Visibility.Visible;
         BarModInstall.Value = 0;
-        SetStatus($"Instalando {entry.Name}…");
+        SetStatus(I18n.F("str.mods.installing_fmt", entry.Name));
 
         _modsCts?.Cancel();
         _modsCts?.Dispose();
@@ -252,16 +252,16 @@ public partial class MainWindow
             ReleaseInfo rel = await ModManager.InstallFromCatalogAsync(entry, active, _config, log, progress, _modsCts.Token);
             _latestByModId[entry.Id] = rel;
             TabModsInstalled.IsChecked = true;
-            SetStatus($"{entry.Name} {rel.Tag} instalado");
+            SetStatus(I18n.F("str.mods.installed_fmt", entry.Name, rel.Tag));
         }
         catch (OperationCanceledException)
         {
-            SetStatus("Instalación de mod cancelada");
+            SetStatus(I18n.T("str.mods.install_cancelled"));
         }
         catch (Exception ex)
         {
             AppendLog($"[scarlett] mod install failed: {ex.Message}");
-            SetStatus("Error instalando mod");
+            SetStatus(I18n.T("str.mods.install_failed"));
             MessageBox.Show(this, ex.Message, "Scarlett Launcher", MessageBoxButton.OK, MessageBoxImage.Error);
         }
         finally
@@ -281,15 +281,15 @@ public partial class MainWindow
         RunnerProfile active = ActiveRunner;
         if (!LarpInstaller.IsInstalled(active, _config))
         {
-            MessageBox.Show(this, $"Instala primero el runner {active.Name} antes de importar mods.",
+            MessageBox.Show(this, I18n.F("str.mods.need_runner_import_fmt", active.Name),
                 "Scarlett Launcher", MessageBoxButton.OK, MessageBoxImage.Information);
             return;
         }
 
         var dialog = new OpenFileDialog
         {
-            Title = "Importar mod (.zip, .dll, .asi, .luau)",
-            Filter = "Mods compatibles (*.zip;*.dll;*.asi;*.luau;*.lua)|*.zip;*.dll;*.asi;*.luau;*.lua|Todos (*.*)|*.*",
+            Title = I18n.T("str.mods.import_title"),
+            Filter = I18n.T("str.mods.file_filter"),
         };
         if (dialog.ShowDialog(this) != true)
             return;
@@ -300,7 +300,7 @@ public partial class MainWindow
             InstalledModRecord record = ModManager.ImportLocalMod(dialog.FileName, active, _config, log);
             TabModsInstalled.IsChecked = true;
             RenderModsViews();
-            SetStatus($"Mod importado: {record.Name}");
+            SetStatus(I18n.F("str.mods.imported_fmt", record.Name));
         }
         catch (Exception ex)
         {
@@ -330,8 +330,8 @@ public partial class MainWindow
     {
         var confirm = MessageBox.Show(
             this,
-            $"¿Desinstalar \"{mod.Name}\" y borrar sus {mod.Files.Count} archivo(s) registrados?",
-            "Desinstalar mod",
+            I18n.F("str.mods.uninstall_ask_fmt", mod.Name, mod.Files.Count),
+            I18n.T("str.mods.uninstall_title"),
             MessageBoxButton.YesNo,
             MessageBoxImage.Warning);
 
@@ -342,7 +342,7 @@ public partial class MainWindow
         {
             ModManager.UninstallMod(mod.Id, active, _config);
             AppendLog($"[scarlett] mod uninstalled: {mod.Name}");
-            SetStatus($"Mod desinstalado: {mod.Name}");
+            SetStatus(I18n.F("str.mods.uninstalled_fmt", mod.Name));
             RenderModsViews();
         }
         catch (Exception ex)
@@ -374,6 +374,6 @@ public partial class MainWindow
         _config.DisableModsOnLaunch = ChkSafeModeNoMods.IsChecked == true;
         ConfigStore.Save(_config);
         AppendLog($"[scarlett] safe mode (LARP_NO_MODS): {(_config.DisableModsOnLaunch ? "ON" : "OFF")}");
-        SetStatus(_config.DisableModsOnLaunch ? "Modo seguro sin mods activado" : "Carga de mods habilitada");
+        SetStatus(_config.DisableModsOnLaunch ? I18n.T("str.mods.safe_on") : I18n.T("str.mods.safe_off"));
     }
 }

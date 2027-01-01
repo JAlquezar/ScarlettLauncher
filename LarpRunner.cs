@@ -44,7 +44,7 @@ public sealed class LarpRunner : IDisposable
         lock (_gate)
         {
             if (_process is { HasExited: false })
-                throw new InvalidOperationException("El runner ya está en ejecución.");
+                throw new InvalidOperationException(I18n.T("str.err.runner_running"));
 
             ProcessStartInfo info = BuildStartInfo(config, profile, gameExe, preload, dataDirOverride);
             if (profile.IsLarpCompatible) PortLaunch.PrepareFolders(profile, config, dataDirOverride);
@@ -62,7 +62,7 @@ public sealed class LarpRunner : IDisposable
             if (!StartProcess(process))
             {
                 process.Dispose();
-                throw new InvalidOperationException("No se pudo iniciar el proceso del runner.");
+                throw new InvalidOperationException(I18n.T("str.err.runner_start"));
             }
 
             _process = process;
@@ -104,7 +104,7 @@ public sealed class LarpRunner : IDisposable
         if (string.IsNullOrEmpty(exe) || !File.Exists(exe))
             throw new FileNotFoundException(I18n.F("str.ports.err_not_installed_fmt", profile.Name), exe);
         if (!File.Exists(gameExe))
-            throw new FileNotFoundException("No se encontró el ejecutable del juego.", gameExe);
+            throw new FileNotFoundException(I18n.T("str.err.no_game_exe"), gameExe);
 
         var info = new ProcessStartInfo(exe)
         {

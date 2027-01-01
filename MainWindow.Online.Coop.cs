@@ -308,9 +308,9 @@ public partial class MainWindow
             _relayLog.Clear();
             RelayLogBox.Clear();
             _relayHost.Start(relayExe, port);
-            TxtRelayStatus.Text = $"Relay local escuchando en 0.0.0.0:{port} (UDP)";
+            TxtRelayStatus.Text = I18n.F("str.online.relay_listening_fmt", port);
             AppendRelayLog($"[scarlett] relay started on port {port}");
-            SetStatus($"Relay Co-Op activo en puerto {port}");
+            SetStatus(I18n.F("str.online.relay_on_fmt", port));
             RefreshOnlineView();
         }
         catch (Exception ex) { MessageBox.Show(this, ex.Message, "Scarlett Launcher", MessageBoxButton.OK, MessageBoxImage.Error); }
@@ -319,12 +319,12 @@ public partial class MainWindow
     private void OnStopRelay(object sender, RoutedEventArgs e)
     {
         _relayHost.Stop();
-        TxtRelayStatus.Text = "Deteniendo relay…";
+        TxtRelayStatus.Text = I18n.T("str.online.relay_stopping");
     }
 
     private void OnRelayExited(int? code)
     {
-        TxtRelayStatus.Text = $"Relay detenido (código {code?.ToString() ?? "—"}).";
+        TxtRelayStatus.Text = I18n.F("str.online.relay_stopped_fmt", code?.ToString() ?? "—");
         AppendRelayLog($"[scarlett] relay exited ({code})");
         RefreshOnlineView();
     }
@@ -348,7 +348,7 @@ public partial class MainWindow
         if (!string.IsNullOrEmpty(addr))
         {
             TrySetClipboardText(addr);
-            SetStatus($"Copiado: {addr}");
+            SetStatus(I18n.F("str.online.copied_fmt", addr));
         }
     }
 }

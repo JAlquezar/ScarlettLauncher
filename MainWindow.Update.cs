@@ -26,8 +26,8 @@ public partial class MainWindow
             BtnCheckLauncherUpdate.IsEnabled = false;
             TxtLauncherUpdateStatus.Visibility = Visibility.Visible;
             TxtLauncherUpdateStatus.Foreground = FindBrush("Muted");
-            TxtLauncherUpdateStatus.Text = "Comprobando releases en GitHub…";
-            SetStatus("Comprobando actualizaciones del launcher…");
+            TxtLauncherUpdateStatus.Text = I18n.T("str.update.asking");
+            SetStatus(I18n.T("str.update.checking"));
         }
 
         try
@@ -49,8 +49,8 @@ public partial class MainWindow
                     BorderLauncherUpdate.Visibility = Visibility.Collapsed;
                     BtnSidebarUpdate.Visibility = Visibility.Collapsed;
                     BtnHeaderUpdate.Visibility = Visibility.Collapsed;
-                    ShowLauncherUpdateStatus($"Estás en la última versión ({LauncherUpdater.CurrentTag}).", "Ok");
-                    if (!silent) SetStatus("Scarlett Launcher está actualizado");
+                    ShowLauncherUpdateStatus(I18n.F("str.update.is_last_fmt", LauncherUpdater.CurrentTag), "Ok");
+                    if (!silent) SetStatus(I18n.T("str.update.up_to_date"));
                     break;
             }
         }
@@ -78,7 +78,7 @@ public partial class MainWindow
 
         AppendLog($"[scarlett] launcher update available: {update.LatestTag}");
         if (!silent)
-            SetStatus($"Nueva versión disponible: {update.LatestTag}");
+            SetStatus(I18n.F("str.update.found_fmt", update.LatestTag));
     }
 
     private void ShowLauncherUpdateStatus(string text, string brush)
@@ -95,7 +95,7 @@ public partial class MainWindow
 
         if (_runner.IsRunning)
         {
-            MessageBox.Show(this, "Detén el juego/runner antes de actualizar Scarlett Launcher.",
+            MessageBox.Show(this, I18n.T("str.update.close_game"),
                 "Scarlett Launcher", MessageBoxButton.OK, MessageBoxImage.Information);
             return;
         }
@@ -103,8 +103,8 @@ public partial class MainWindow
         LauncherUpdateInfo update = _pendingLauncherUpdate;
         var confirm = MessageBox.Show(
             this,
-            $"Se descargará y aplicará Scarlett Launcher {update.LatestTag} (SHA-256 verificado) y la aplicación se reiniciará.\n\n¿Continuar?",
-            "Actualizar Scarlett Launcher",
+            I18n.F("str.update.ask_fmt", update.LatestTag),
+            I18n.T("str.update.ask_title"),
             MessageBoxButton.YesNo,
             MessageBoxImage.Question);
 
@@ -124,7 +124,7 @@ public partial class MainWindow
         _launcherUpdateCts?.Dispose();
         _launcherUpdateCts = new CancellationTokenSource();
 
-        SetStatus($"Descargando actualización {update.LatestTag}…");
+        SetStatus(I18n.F("str.update.downloading_fmt", update.LatestTag));
         var logProgress = new Progress<string>(AppendLog);
         var barProgress = new Progress<double>(v => BarLauncherUpdate.Value = Math.Clamp(v, 0, 1));
 
@@ -133,20 +133,20 @@ public partial class MainWindow
             string updatedExe = await LauncherUpdater.DownloadAndApplyAsync(
                 update, logProgress, barProgress, _launcherUpdateCts.Token);
 
-            SetStatus($"Reiniciando a {update.LatestTag}…");
+            SetStatus(I18n.F("str.update.restarting_fmt", update.LatestTag));
             LauncherUpdater.LaunchUpdatedProcess(updatedExe, Environment.ProcessId);
             Application.Current.Shutdown();
         }
         catch (OperationCanceledException)
         {
             AppendLog("[scarlett] launcher self-update cancelled");
-            SetStatus("Actualización cancelada");
+            SetStatus(I18n.T("str.update.cancelled"));
         }
         catch (Exception ex)
         {
             AppendLog($"[scarlett] launcher self-update failed: {ex.Message}");
-            SetStatus("Error al actualizar el launcher");
-            MessageBox.Show(this, $"No se pudo aplicar la actualización:\n\n{ex.Message}",
+            SetStatus(I18n.T("str.update.failed"));
+            MessageBox.Show(this, I18n.F("str.update.failed_fmt", ex.Message),
                 "Scarlett Launcher", MessageBoxButton.OK, MessageBoxImage.Error);
         }
         finally
