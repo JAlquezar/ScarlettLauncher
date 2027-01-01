@@ -3125,6 +3125,8 @@ static void Doors() {
     c.world.OnNewSession("server-2");
     wait();
     Check(c.link.doorRules.empty() && c.link.doorsOpen.empty(), "doors: what a server said does not go to the next one");
+}
+
 /// Colours, parts and power of a vehicle, as the resources of FiveM ask for them. The one of this game has a kit, and is slow to change.
 static void Workshop() {
     Client c(L"workshop");
