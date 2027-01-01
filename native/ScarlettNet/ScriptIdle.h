@@ -19,10 +19,8 @@ inline constexpr Idle kIdle[] = {
         "ResetPedMovementClipset SetPedStrafeClipset ResetPedStrafeClipset ResetPedWeaponMovementClipset SetPedStealthMovement PlayPedAmbientSpeechNative"},
     {"f", "the animations of GTA V are not in this game", "RequestTaskMoveNetworkStateTransition"},
     {"z", "the animations of GTA V are not in this game", "GetAnimDuration"},
-    {"", "the colour, the name and the group of a mark of the map have no function that is verified", "SetBlipColour SetBlipDisplay SetBlipAsShortRange SetBlipCategory SetBlipAlpha SetBlipRotation SetBlipRoute SetBlipRouteColour "
-        "ShowHeadingIndicatorOnBlip PulseBlip ShowNumberOnBlip HideNumberOnBlip ClearAllBlipRoutes BeginTextCommandSetBlipName EndTextCommandSetBlipName SetNewWaypoint SetBlipFlashes SetBlipHighDetail SetBlipSecondaryColour"},
-    {"f", "the colour, the name and the group of a mark of the map have no function that is verified", "DoesBlipHaveGpsRoute"},
-    {"0", "the colour, the name and the group of a mark of the map have no function that is verified", "GetBlipSprite GetNorthRadarBlip"},
+    {"", "that detail of a mark of the map has no function that is verified", "SetBlipCategory SetBlipRotation SetBlipRouteColour ShowHeadingIndicatorOnBlip ShowNumberOnBlip HideNumberOnBlip SetBlipHighDetail SetBlipSecondaryColour"},
+    {"0", "that detail of a mark of the map has no function that is verified", "GetNorthRadarBlip"},
     {"", "the clothes and the face of GTA V are not in this game: SetPlayerOutfitPiece changes the ones of this", "SetPedComponentVariation SetPedPropIndex ClearPedProp ClearAllPedProps SetPedHeadBlendData SetPedFaceFeature "
         "SetPedHeadOverlay SetPedHeadOverlayColor SetPedHairColor SetPedEyeColor SetPedDefaultComponentVariation SetPedRandomComponentVariation SetPedHelmet SetPedAoBlobRendering SetPedDecoration"},
     {"0", "the clothes and the face of GTA V are not in this game: SetPlayerOutfitPiece changes the ones of this", "GetPedDrawableVariation GetPedTextureVariation GetPedPaletteVariation GetNumberOfPedDrawableVariations "

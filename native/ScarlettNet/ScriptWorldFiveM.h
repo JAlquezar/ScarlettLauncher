@@ -246,7 +246,7 @@ inline void World::DefineTexts() {
             out.Array(0);
         });
     };
-    begin({"BeginTextCommandDisplayText", "SetTextEntry", "BeginTextCommandDisplayHelp", "SetTextComponentFormat", "BeginTextCommandPrint", "SetTextEntry_2", "BeginTextCommandThefeedPost", "SetNotificationTextEntry",
+    begin({"BeginTextCommandDisplayText", "SetTextEntry", "BeginTextCommandDisplayHelp", "SetTextComponentFormat", "BeginTextCommandPrint", "SetTextEntry_2", "BeginTextCommandSetBlipName", "BeginTextCommandThefeedPost", "SetNotificationTextEntry",
         "BeginTextCommandGetWidth", "BeginTextCommandGetScreenWidthOfDisplayText", "BeginTextCommandLineCount", "BeginTextCommandGetNumberOfLinesForString"});
     const auto part = [this](std::initializer_list<const char*> names, std::function<std::string(const std::vector<detail::Given>&)> text) {
         for (const char* name : names) DefineFiveM(name, [this, text](Resource& r, mp::Reader& a, mp::Writer& out) {
@@ -529,6 +529,7 @@ inline void World::DefineShapes() {
         ink(g, 13, colour, alpha);
         out.Array(0);
         if (alpha <= 0 || !IsNear(r, at, kMarkMetres)) return;
+        if (AsObject(r, kind, at, size, colour, alpha)) return;
         const double rx = std::fabs(size.x) / 2, ry = std::fabs(size.y) / 2;
         std::vector<mp::Vec> p;
         if (kind == 1) {
@@ -660,6 +661,7 @@ inline void World::Obey(const Bytes& order) {
 inline void World::ForgetFiveM(uint32_t instance) {
     if (holder_ == int64_t(instance)) holder_ = -1;
     if (filming_ == int64_t(instance)) filming_ = -1;
+    ForgetMarks(instance);
     fivem_.erase(instance);
     for (auto it = labels_.begin(); it != labels_.end();) it = it->second.first == instance ? labels_.erase(it) : std::next(it);
     if (help_.owner == instance) help_ = {};
@@ -675,6 +677,8 @@ inline void World::DefineFiveMGame() {
     DefineTexts();
     DefineFades();
     DefineWeather();
+    DefineMap();
+    DefinePoints();
     DefineCars();
     DefinePolice();
     DefineShops();

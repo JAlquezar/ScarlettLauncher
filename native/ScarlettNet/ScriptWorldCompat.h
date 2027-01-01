@@ -265,6 +265,8 @@ inline void World::ShowDrawing() {
     ShowNotices();
     ShowFade();
     StepWeather();
+    StepMap();
+    game_.EndGround(now_);
     StepCars();
     StepPopulation();
     StepPolice();

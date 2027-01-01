@@ -9,6 +9,7 @@
 #include <windows.h>
 
 #include "fake_game.h"
+#include "ScriptTurn.h"
 #include "ScriptPainter.h"
 #include "ScriptWorld.h"
 
@@ -242,6 +243,21 @@ struct FakeLink : GameLink {
     void HoldWeather(bool held) override { heldWeather = held ? 1 : 0; }
     int heldClock = -1;
     void HoldClock(bool held) override { heldClock = held ? 1 : 0; }
+    std::map<int64_t, std::string> markNames;
+    void NameMark(int64_t mark, const std::string& text) override { markNames[mark] = text; }
+    std::vector<std::string> gameNotices;
+    bool GameNotice(const std::string& kind, const std::string& title, const std::string& line, double seconds) override { gameNotices.push_back(kind + '|' + title + '|' + line + '|' + std::to_string(int(seconds))); return true; }
+    scarlett::ground::Marks ground;
+    std::map<int32_t, scarlett::ground::Spec> standing;
+    std::vector<std::pair<mp::Vec, bool>> points;
+    int32_t objectId = 0;
+    bool noObjects = false;
+    bool GroundMark(const scarlett::ground::Spec& s, uint64_t now) override { return ground.Want(s, now); }
+    void EndGround(uint64_t now) override {
+        ground.Step(now, [this](const scarlett::ground::Spec& s) { if (noObjects) return 0; standing[++objectId] = s; return objectId; }, [this](int32_t h) { standing.erase(h); });
+    }
+    int64_t MakePoint(const mp::Vec& at, bool end) override { points.emplace_back(at, end); return 900 + int64_t(points.size()); }
+    void TakePoint(int64_t p) override { if (p == 900 + int64_t(points.size())) points.pop_back(); }
     std::string plate = "EN4  76T";
     int lock = -1;                 // the last thing that was asked of the doors
     double fuel = 0.25;
@@ -2980,6 +2996,179 @@ static void Weather() {
     Check(c.link.heldWeather == 0, "weather: when the resource stops, the server says again what weather there is");
 }
 
+/// The marks of the map: what a resource of FiveM says of them, with what this game has.
+static void Map() {
+    namespace mk = scarlett::marks;
+    Check(mk::InkOf(0) == mk::kWhite && mk::InkOf(1) == mk::kRed && mk::InkOf(2) == mk::kGreen && mk::InkOf(3) == mk::kBlue && mk::InkOf(5) == mk::kYellow && mk::InkOf(85) == mk::kBlack && mk::InkOf(86) == mk::kWhite && mk::InkOf(-4) == mk::kWhite,
+        "map: the colours of GTA V by their number");
+    Check(mk::HashOf("blip_modifier_pulse_forever") == mk::kPulse && mk::HashOf("blip_modifier_hidden") == mk::kHidden && mk::HashOf("blip_style_companion") == mk::kBase && mk::HashOf("blip_style_friendly") == mk::kDot &&
+        mk::HashOf("blip_style_store_priority") == mk::kOnAPin && mk::HashOf("blip_style_safehouse") == mk::kHouse && mk::HashOf("COLOR_RED") == mk::kPaints[mk::kRed].dot && mk::HashOf("color_waypoint") == 0x2799C363,
+        "map: each style is the hash of its name");
+    Check(mk::IconOf(52).hash == mk::HashOf("blip_store_convenience") && mk::IconOf(108).kind == mk::Kind::Icon && mk::IconOf(40).kind == mk::Kind::House && mk::IconOf(1).kind == mk::Kind::Dot && mk::IconOf(0x7FEC961B).hash == 0x7FEC961B,
+        "map: an icon of GTA V has the one of this game, and what is not there is a dot");
+    Check(mk::Label("~r~Shop~s~ <b>24/7") == "Shop b24/7" && mk::Label("  ~g~ ") == "" && mk::Label(std::string(63, 'a') + "\xC3\xB1") == std::string(63, 'a') && mk::Label("Caf\xC3\xA9") == "Caf\xC3\xA9",
+        "map: a name without the orders of the texts, and without cutting a letter");
+
+    {   // The object that gives the name, as the game reads it: the last word, its table, the fourth function.
+        const mk::MarkText t(std::string(200, 'x'));
+        const auto* giver = static_cast<const void* const*>(static_cast<const void* const*>(t.Object())[3]);
+        const auto ask = reinterpret_cast<const char*(__fastcall*)(const void*, int)>(const_cast<void*>(static_cast<const void* const*>(giver[0])[3]));
+        Check(std::strlen(ask(giver, 1)) == 71, "map: the game gets the text, and it always ends");
+    }
+    {   // With a script running, the destination would stop the game: it is taken away for that moment only.
+        namespace turn = scarlett::turn;
+        int script = 0, other = 0;
+        void* slot = &script;
+        turn::Begin(&script);
+        { const turn::Nobody alone(&slot); Check(alone && slot == nullptr, "map: nobody is running while the destination is put"); const turn::Nobody again(&slot); Check(!again && slot == nullptr, "map: once"); }
+        Check(slot == &script, "map: and afterwards, the same one as before");
+        { slot = &other; const turn::Nobody alone(&slot); Check(!alone && slot == &other, "map: the script of somebody else is not touched"); }
+        { const turn::Nobody alone(nullptr); Check(!alone, "map: in another build it is not done"); }
+        slot = &script;
+        turn::t_lent = {&slot, &script};
+        slot = nullptr;
+        turn::Restore();
+        Check(slot == &script && turn::t_lent.slot == nullptr, "map: after a failure it comes back too");
+    }
+
+    Client c(L"map");
+    c.Join();
+    std::vector<std::string> did;
+    int64_t next = 40;
+    bool way = false;
+    mp::Vec there{100, 200, 30};
+    const auto f = [](uint64_t cell) { float v = 0; const uint32_t bits = uint32_t(cell); std::memcpy(&v, &bits, 4); return v; };
+    c.link.play = [&](const std::string& name, const Cells& in, uint64_t* ret) {
+        char t[160];
+        if (name == "BlipAddForCoords" || name == "BlipAddForEntity" || name == "BlipAddForRadius") { ret[0] = uint64_t(++next); std::snprintf(t, sizeof(t), "%s %08X", name.c_str(), uint32_t(in.at[0])); did.push_back(t); }
+        else if (name == "BlipAddModifier" || name == "BlipRemoveModifier") { std::snprintf(t, sizeof(t), "%c%d %08X", name == "BlipAddModifier" ? '+' : '-', int(in.at[0]), uint32_t(in.at[1])); did.push_back(t); }
+        else if (name == "SetBlipSprite") { std::snprintf(t, sizeof(t), "sprite %d %08X %d", int(in.at[0]), uint32_t(in.at[1]), int(in.at[2] & 1)); did.push_back(t); }
+        else if (name == "BlipOverrideColour") { std::snprintf(t, sizeof(t), "colour %d %d %08X", int(in.at[0]), int(in.at[1] & 1), uint32_t(in.at[2])); did.push_back(t); }
+        else if (name == "SetNewWaypointAtCoord") { way = true; std::snprintf(t, sizeof(t), "go %.0f %.0f", f(in.at[0]), f(in.at[1])); did.push_back(t); }
+        else if (name == "SetWaypointOff") { way = false; did.push_back("stay"); }
+        else if (name == "IsWaypointActive") ret[0] = way;
+        else if (name == "RemoveBlip") did.push_back("gone");
+        else if (name == "GetBlipCoords") { const float v[3] = {float(there.x), float(there.y), float(there.z)}; std::memcpy(ret, v, 12); }
+        return true;
+    };
+    const auto took = [&](const std::vector<std::string>& want) { const bool same = did == want; if (!same) for (const auto& d : did) std::printf("      %s\n", d.c_str()); did.clear(); return same; };
+    const bool ran = c.Run("atlas", R"LUA(
+        shop = AddBlipForCoord(10.0, 20.0, 30.0)
+        SetBlipSprite(shop, 52) SetBlipColour(shop, 2)
+        BeginTextCommandSetBlipName('STRING') AddTextComponentSubstringPlayerName('~g~Tienda') EndTextCommandSetBlipName(shop)
+        print('sprite', GetBlipSprite(shop), GetBlipColour(shop), shop)
+        RegisterCommand('dot', function() dot = AddBlipForCoord(vector3(1.0, 2.0, 3.0)) SetBlipColour(dot, 1) SetBlipColour(dot, 1) end)
+        RegisterCommand('area', function() local a = AddBlipForRadius(1.0, 2.0, 3.0, 50.0) SetBlipColour(a, 1) SetBlipAlpha(a, 128) print('none', AddBlipForRadius(1.0, 2.0, 3.0, 0.0)) end)
+        RegisterCommand('route', function() SetBlipRoute(shop, true) print('way', DoesBlipHaveGpsRoute(shop), DoesBlipHaveGpsRoute(dot)) end)
+        RegisterCommand('noroute', function() SetBlipRoute(dot, false) SetBlipRoute(shop, false) print('way', DoesBlipHaveGpsRoute(shop)) end)
+        RegisterCommand('point', function() SetNewWaypoint(70.5, -80.0) end)
+        RegisterCommand('pulse', function() PulseBlip(dot) end)
+        RegisterCommand('chase', function() prey = AddBlipForEntity(PlayerPedId()) SetBlipRoute(prey, true) end)
+        RegisterCommand('drop', function() RemoveBlip(shop) print('left', GetBlipSprite(shop)) end)
+    )LUA");
+    Check(ran && took({"BlipAddForCoords 19365607", "+41 FAAB68A9", "colour 41 1 41DD2EAF", "-41 FAAB68A9", "+41 B10E6543", "sprite 41 " + [] { char t[16]; std::snprintf(t, sizeof(t), "%08X", mk::HashOf("blip_store_convenience")); return std::string(t); }() + " 1",
+        "colour 41 0 00000000", "+41 7CB769AB"}) && c.link.markNames[41] == "Tienda" && c.Said("sprite\t52\t2\t41"), "map: a shop of FiveM is the one of this game, green and with its name");
+    const auto order = [&](const char* what, int steps = 2) { c.world.OfferCommand(what); c.Step(steps); };
+    order("/dot");
+    Check(took({"BlipAddForCoords 19365607", "+42 FAAB68A9", "colour 42 1 41DD2EAF", "colour 42 1 333FC632"}), "map: a dot with its colour, and nothing twice");
+    order("/area");
+    Check(took({"BlipAddForRadius 3ED1133E", "+43 6D6BE4B8"}) && c.Said("none\t0"), "map: an area of a red colour");
+    order("/route");
+    Check(took({"go 10 20"}) && c.Said("way\ttrue\tfalse"), "map: the way to a mark");
+    order("/noroute");
+    Check(took({"stay"}) && c.Said("way\tfalse"), "map: only the one that has the way takes it away");
+    order("/point");
+    Check(took({"go 70 -80"}) || took({"go 71 -80"}), "map: a destination by itself");
+    order("/pulse", 1);
+    const bool pulses = took({"+42 D34253F0"});
+    c.Step(260);
+    Check(pulses && took({"-42 D34253F0"}), "map: a pulse ends by itself");
+    order("/chase");
+    const bool after = took({"BlipAddForEntity 19365607", "+44 FAAB68A9", "colour 44 1 41DD2EAF", "go 100 200"});
+    there.x = 110;
+    c.Step(150);
+    const bool quiet = did.empty();
+    there.x = 400;
+    c.Step(150);
+    Check(after && quiet && took({"go 400 200"}), "map: the way follows who moves, and not for a few metres");
+    way = false;
+    c.Step(150);
+    there.x = 900;
+    c.Step(150);
+    Check(did.empty(), "map: when the player arrives, it ends");
+    order("/drop");
+    Check(took({"gone"}) && c.Said("left\t0"), "map: one that goes away");
+    c.Stop("atlas");
+    c.Step(3);
+    Check(took({"gone", "gone", "gone"}), "map: the marks of a resource go away with it");
+}
+
+/// The marks on the ground: objects of the game when they can be, drawn when not.
+static void Ground() {
+    namespace gr = scarlett::ground;
+    namespace mk = scarlett::marks;
+    Check(gr::ColourOf(0xFF0000) == mk::kPaints[mk::kRed].dot && gr::ColourOf(0x0096FF) == mk::kPaints[mk::kBlue].dot && gr::ColourOf(0xFFFF00) == mk::kPaints[mk::kYellow].dot && gr::ColourOf(0xFF86B4) == 0 && gr::ColourOf(0x000000) == 0,
+        "ground: a colour that looks like one of the game, and one that does not");
+    {
+        gr::Spec s;
+        s.at[0] = 10, s.at[1] = 20, s.at[2] = 30, s.size[2] = 0.5f, s.colour = 7, s.alpha = 0.25f;
+        gr::Object o = gr::Object::Model(s);
+        const auto* p = static_cast<const uint8_t*>(o.Get());
+        const auto f = [&](size_t at) { float v; std::memcpy(&v, p + at, 4); return v; };
+        const auto u = [&](size_t at) { uint32_t v; std::memcpy(&v, p + at, 4); return v; };
+        const uint64_t* table = *reinterpret_cast<const uint64_t* const*>(p);
+        Check(reinterpret_cast<uintptr_t>(p) % 16 == 8 && table[2] == 0x5BEAAD65474B79D6ull && u(0x08) == 0x94FDAE17 && f(0x18) == 10 && f(0x20) == 30 && u(0x28) == 7 && f(0x48) == 1 && f(0x50) == 0.5f && f(0x58) == 0.25f, "ground: the object of a mark, as the game reads it");
+        gr::Object q = gr::Object::Point(1, 2, 3, true);
+        const auto* d = static_cast<const uint8_t*>(q.Get());
+        Check(reinterpret_cast<uintptr_t>(d) % 16 == 8 && (*reinterpret_cast<const uint64_t* const*>(d))[2] == 0xE13A804E0E7E7522ull && d[0x18] == 1 && d[0x19] == 1 && d[0x1A] == 1, "ground: and the one of a point of a race");
+    }
+    Client c(L"ground");
+    c.Join();
+    c.link.play = [&](const std::string& name, const Cells&, uint64_t* ret) {
+        if (name == "GetEntityCoords") { const float v[3] = {1, 2, 3}; std::memcpy(ret, v, 12); }
+        if (name == "GetScreenCoordFromWorldCoord") ret[0] = 1;
+        return true;
+    };
+    c.Run("floor", R"LUA(
+        red, pink, moves, n = true, false, false, 0
+        CreateThread(function() while true do Wait(0)
+            n = n + 1
+            if red then DrawMarker(1, 1.0, 2.0, 2.0, 0,0,0, 0,0,0, 1.5, 1.5, 0.5, 255, 0, 0, 128) end
+            if pink then DrawMarker(1, 1.0, 4.0, 2.0, 0,0,0, 0,0,0, 1.5, 1.5, 0.5, 255, 134, 180, 128) end
+            if moves then DrawMarker(1, 1.0, 4.0 + n / 10, 2.0, 0,0,0, 0,0,0, 1.5, 1.5, 0.5, 255, 0, 0, 128) end
+        end end)
+        RegisterCommand('set', function(_, a) red, pink, moves = a[1] == 'red', a[1] == 'pink', a[1] == 'moves' end)
+        RegisterCommand('tell', function() print('told', ScarlettGameNotice('big', 'You won', '1:23', 4.0), ScarlettGameNotice('big', 'Again'), (pcall(ScarlettGameNotice, 'huge', 'x'))) end)
+        RegisterCommand('race', function() first = CreateCheckpoint(0, 1.0, 2.0, 3.0, 9.0, 9.0, 9.0, 5.0, 255, 255, 0, 100, 0) last = CreateCheckpoint(4, vector3(5.0, 6.0, 7.0), vector3(0.0, 0.0, 0.0), 5.0, 255, 255, 0, 100, 0) print('points', first, last) DeleteCheckpoint(last) end)
+    )LUA");
+    c.Step(6);
+    Check(c.link.standing.size() == 1 && c.link.standing.begin()->second.size[0] == 1.5f && c.link.standing.begin()->second.alpha > 0.49f, "ground: a red circle that stays is an object");
+    c.Step(2000);
+    Check(c.link.standing.size() == 1 && c.link.objectId == 2, "ground: and it is made again now and then, because the game may have taken it away");
+    c.world.OfferCommand("/set moves");
+    c.Step(20);
+    Check(c.link.standing.empty(), "ground: one that moves is drawn, and one that nobody draws goes away");
+    c.world.OfferCommand("/set pink");
+    c.Step(20);
+    Check(c.link.standing.empty(), "ground: a colour that the game does not have is drawn");
+    c.link.noObjects = true;
+    c.world.OfferCommand("/set red");
+    c.Step(20);
+    Check(c.link.standing.empty() && c.link.ground.There() == 0, "ground: when the game does not want it, it is drawn");
+    c.link.noObjects = false;
+    c.Step(400);
+    const bool again = c.link.standing.size() == 1;
+    c.world.OfferCommand("/race");
+    c.Step(3);
+    Check(again && c.Said("points\t901\t902") && c.link.points.size() == 1 && !c.link.points[0].second, "ground: the points of a race");
+    c.world.OfferCommand("/tell");
+    c.Step(3);
+    Check(c.Said("told\ttrue\tfalse\tfalse") && c.link.gameNotices == std::vector<std::string>{"big|You won|1:23|4"}, "ground: a notice of the game, and not two at once");
+    c.Stop("floor");
+    c.Step(4);
+    Check(c.link.standing.empty() && c.link.points.empty(), "ground: nothing stays when the resource stops");
+}
+
 /// The bones of a person by the numbers of GTA V, as every resource that hangs something from a hand has them.
 static void Bones() {
     namespace bn = scarlett::bones;
@@ -3531,7 +3720,7 @@ int main(int count, char** given) {
     const std::set<std::string> only(given + (count > 0 ? 1 : 0), given + count);
     struct Part { const char* name; void (*check)(); bool engine; };
     const Part parts[] = {{"packages", Packages, true}, {"talk", Talk, true}, {"limits", Limits, true}, {"natives", Natives, true}, {"dialects", Dialects, true}, {"hud", Hud, true}, {"base", Base, true}, {"core", Core, true}, {"money", MoneyAndList, true}, {"demo", Demo, true},
-        {"bones", Bones, true}, {"bazaar", Bazaar, true}, {"applications", Applications, true}, {"lab", Lab, true}, {"gamephone", GamePhone, true}, {"chatpage", ChatPage, true}, {"chat", ChatOfTheServer, true}, {"pages", Pages, true}, {"keys", Keys, true}, {"javascript", JavaScript, true}, {"templates", Templates, true}, {"compat", Compat, true}, {"fivem", FiveM, true}, {"weather", Weather, true}, {"cars", Cars, true}, {"police", Police, true}, {"shops", Shops, true}, {"doors", Doors, true}, {"population", Populations, true}, {"lists", Lists, true},
+        {"bones", Bones, true}, {"bazaar", Bazaar, true}, {"applications", Applications, true}, {"lab", Lab, true}, {"gamephone", GamePhone, true}, {"chatpage", ChatPage, true}, {"chat", ChatOfTheServer, true}, {"pages", Pages, true}, {"keys", Keys, true}, {"javascript", JavaScript, true}, {"templates", Templates, true}, {"compat", Compat, true}, {"fivem", FiveM, true}, {"weather", Weather, true}, {"cars", Cars, true}, {"police", Police, true}, {"shops", Shops, true}, {"doors", Doors, true}, {"population", Populations, true}, {"map", Map, true}, {"ground", Ground, true}, {"lists", Lists, true},
         {"models", ModelNames, false}, {"making", Making, false}, {"painting", Painting, false}, {"discord", DiscordCheck, false}};
     for (const std::string& name : only) Check(std::any_of(std::begin(parts), std::end(parts), [&](const Part& p) { return name == p.name; }), "there is a part called " + name);
     wchar_t exe[MAX_PATH]{}, temp[MAX_PATH]{};

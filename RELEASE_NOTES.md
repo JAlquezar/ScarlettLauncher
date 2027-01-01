@@ -1,51 +1,52 @@
-# Scarlett Launcher v2.16.0
+# Scarlett Launcher v2.17.0
 
-Si el juego se cierra solo, ahora sabes por qué. Y el launcher mira que todo esté en su sitio antes de jugar. Trae ScarlettNet v2.50.0. Úsalo con Scarlett Server v2.21.0.
+Los demás se mueven como se mueven de verdad, suben a los coches por la puerta y se les oye mejor. Trae ScarlettNet v2.51.0. Cambia el protocolo de red: úsalo con Scarlett Server v2.22.0.
 
 ## Nuevo
 
-- **Explica los cierres.** Cuando el juego se cierra o se queda parado, el launcher te dice en una frase dónde ha sido, y lo guarda para que puedas enviarlo.
-- **`/bug <lo que pasa>`** en el chat del juego guarda un informe con lo que ocurría en ese momento.
-- **Comprueba antes de jugar:** que tu GTA VI sea la versión 1.0.2.1, que no haya copias viejas de ScarlettNet en otras carpetas y que esté WebView2. Si algo falta, ofrece arreglarlo. Nunca borra nada.
-- **Las páginas de un servidor no ven tu red de casa.** El móvil, las tiendas y demás siguen igual.
-- **Página de privacidad** con cada sitio al que se conecta Scarlett.
+- **La postura real de cada jugador.** Los saltos, las peleas y las caídas se ven como ocurren, con los huesos en su sitio, y la boca se mueve al hablar.
+- **Suben y bajan de los coches por su puerta**, a la vez que su jugador.
+- **Choques entre jugadores**, y copias que no atraviesan lo que tienen delante.
+- **Volante, ventanillas, luz interior, sirenas, combustible y matrícula** se ven iguales para todos. Un coche cerrado solo lo abre quien tiene su llave.
+- **Helicópteros, aviones y barcos:** se quedan quietos en el aire, hacen giros completos y flotan en el agua de cada juego.
+- **Voz más clara:** quita el ruido de tu micrófono, tapa los cortes de la línea e iguala el volumen. La radio y las llamadas suenan a radio y a llamada. `/mic` elige el micrófono.
+- **El mapa:** cada jugador sale con su nombre, y los sitios, tu coche y las carreras con su icono, su color y la ruta.
+- **Marcas en el suelo del propio juego:** los círculos de las tiendas tienen luz y las paredes los tapan. Las carreras enseñan el punto siguiente con su haz y los metros que faltan.
+- **Nombres sobre las cabezas:** ya no se ven a través de las paredes. `/names` lo cambia.
 
 ## Cambia
 
-- **El clima que eliges es el que se ve**, también con los nombres de GTA V.
-- **Trenes y animales son de cada juego.** Compartirlos no funcionaba bien.
-- **Con mucho tráfico aparecen menos coches** cuando el juego está a punto de llenarse. Antes se cerraba.
-- Se ha quitado la casilla de estadísticas anónimas: nunca se envió nada.
+- **Las descargas siguen donde se cortaron**, también otro día.
+- **La lista de servidores mide el retraso de verdad**, en el puerto del juego, y dice por qué no se puede entrar.
+- **Reconoce más ports** ya instalados en tu PC y los usa donde están.
+- **Menos tirones con mucha gente:** el trabajo que puede esperar, espera.
 
 ## Arreglado
 
-- La pintura y las piezas que se ponen después a un coche llegan a los demás, con sus daños correctos.
-- **Si revientas el coche de otro jugador, también explota en su partida.** Se quedaba entero, porque esperaba un nivel de daño que el juego nunca marca.
-- Una espera entre dos partes del juego que podía dejarlo parado al dar órdenes a los personajes.
+- Tres sitios en los que el juego se cerraba con más gente cerca.
+- Volver al mismo servidor decía que había entrado otra persona.
 
 ## Si algo falla
 
 | Para | Haz |
 |---|---|
-| Que no apunte los cierres | `/crashlog off` en el chat del juego |
-| Que vuelva a aparecer todo el tráfico | `/limits off` en el chat del juego |
-| Que las órdenes a los personajes vayan como antes | `/taskorder off` en el chat del juego |
-| Que no compruebe nada al jugar | Ajustes, quita "Comprobar antes de jugar que todo está en su sitio" |
-| Que una página llegue a un equipo de tu casa | Ajustes, quita "Las páginas de un servidor no ven tu red de casa" |
+| Que los nombres se vean a través de las paredes | `/names walls off` en el chat del juego |
+| Que no quite el ruido del micrófono | `/clean off` en el chat del juego |
+| Lo demás | Se apaga en la consola del servidor. La lista está en las notas de Scarlett Server v2.22.0 |
 
 ## English
 
-- When the game closes or freezes by itself, the launcher says where in one sentence and keeps a log that you can send. `/bug <text>` saves a report while you play.
-- Before playing, it checks the version of GTA VI, old copies of ScarlettNet and WebView2, and offers to fix what is wrong.
-- The weather that the server picks is the one that you see.
-- Paint, parts and damage of the cars reach everybody, and blowing up the car of another player blows it up for them too.
-- With heavy traffic fewer cars appear when the game is about to run out of room, instead of closing.
-- None of this has been played in GTA VI yet.
+- You see how each player really moves: jumps, fights and falls happen on your screen as they do on theirs.
+- People get into cars through the door, and steering, windows, sirens, fuel and plates look the same for everybody.
+- Voice is clearer: less microphone noise, fewer cuts, even volume, and `/mic` to pick the microphone.
+- Circles on the ground are now real objects of the game, and races show the next point with its light.
+- Players have their name on the map, and names over heads no longer show through walls.
+- Downloads go on from where they were cut. None of this has been played in GTA VI yet: use it with Scarlett Server v2.22.0.
 
 ## Estado
 
 | Comprobación | Resultado |
 |---|---|
 | Compilado | Sí |
-| Tests automáticos | Sí, 167 de 167, y las comprobaciones en un juego simulado |
+| Tests automáticos | Sí, 233 de 233, y las comprobaciones en un juego simulado |
 | Validado en partida | Pendiente |

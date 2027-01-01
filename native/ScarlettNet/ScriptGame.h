@@ -4,11 +4,13 @@
 
 #include "CarPapers.h"
 #include "EntitySync.h"
+#include "GameNotice.h"
 #include "GameScreen.h"
 #include "BuildingDoors.h"
 #include "GameShops.h"
 #include "GameWallet.h"
 #include "LiveWire.h"
+#include "MapCalls.h"
 #include "NametagOverlay.h"
 #include "NativeInvoker.h"
 #include "PhoneApps.h"
@@ -23,6 +25,7 @@
 #include <atomic>
 #include <functional>
 #include <map>
+#include <optional>
 #include <string_view>
 
 namespace scarlett::script {
@@ -136,6 +139,16 @@ public:
         uint32_t filled = 0;
         return whole ? abi::ApplyPedOutfitItems(base_, ped_, keys) : abi::DressPedLiveKeys(base_, ped_, keys, step, filled);
     }
+    bool GameNotice(const std::string& kind, const std::string& title, const std::string& line, double seconds) override {
+        const notice::Kind* k = notice::KindOf(kind);
+        return k && notice::Show(base_, *k, title, line, seconds);
+    }
+    bool GroundMark(const ground::Spec& s, uint64_t now) override { return ground_.Want(s, now); }
+    void EndGround(uint64_t now) override {
+        ground_.Step(now, [this](const ground::Spec& s) { return game::MakeMarker(base_, ground::Object::Model(s)); }, [this](int32_t h) { game::RemoveMarker(base_, h); });
+    }
+    int64_t MakePoint(const mp::Vec& at, bool last) override { return game::MakeMarker(base_, ground::Object::Point(float(at.x), float(at.y), float(at.z), last)); }
+    void TakePoint(int64_t point) override { game::RemoveMarker(base_, static_cast<int32_t>(point)); }
     void Draw(std::vector<Shape>&& shapes) override {
         if (hooks_.dark) hooks_.dark(!shapes.empty() && shapes.back().fade);
         screen_.SetShapes(std::move(shapes));
@@ -210,6 +223,14 @@ public:
         }
         if (state_[i] == State::Bad) return false;
         if (!Mends(n, cells)) return true;
+        // These two tell every script of the game in the act (ScriptTurn.h).
+        const bool tells = n.hash == 0x43D5F41AED047FF0ull || n.hash == 0xFDF2CBC60573BE17ull;
+        std::optional<turn::Nobody> alone;
+        if (tells && !alone.emplace(turn::Slot(base_))) {
+            if (!toldTurn_) Log(1, "scripts", std::string(n.name) + " is not asked: it is not known how to do it without stopping the game");
+            toldTurn_ = true;
+            return true;
+        }
         since_.store(GetTickCount64(), std::memory_order_relaxed);
         inside_.store(n.name, std::memory_order_release);
         const bool done = backend::detail::InvokeNativeAddressPod(base_ + n.rva, cells.at, cells.count, ret);
@@ -271,6 +292,7 @@ public:
         // Whoever broke in does not have the key either.
         game::AskForKey(base_, h, shut && abi::GetPedInVehicleSeat(base_, h, -1) == ped_);
     }
+    void NameMark(int64_t mark, const std::string& text) override { game::NameMark(base_, static_cast<int32_t>(mark), text); }
     double FuelOf(abi::NativeHandle h) override { return Exists(h) ? game::Fuel(base_, h) : -1.0; }
     void GiveFuel(abi::NativeHandle h, double share) override { if (Exists(h)) game::SetFuel(base_, h, static_cast<float>(share)); }
     void MostStars(int most) override { police::ThePolice().SetMost(most); }
@@ -360,6 +382,8 @@ private:
     std::atomic<uint64_t> since_{0};
     const char* stuck_ = nullptr;
     std::array<State, std::size(kNatives)> state_{};
+    bool toldTurn_ = false;
+    ground::Marks ground_;
     std::mutex mu_;
     std::vector<std::string> lines_;
 };

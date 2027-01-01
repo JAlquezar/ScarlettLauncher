@@ -6,6 +6,8 @@
 #include "GameAbi.h"
 #include "GameBackend.h"
 #include "GameRoom.h"
+#include "MapCalls.h"
+#include "MapMarks.h"
 #include "NameSight.h"
 #include "NametagOverlay.h"
 #include "NativeI18n.h"
@@ -4162,11 +4164,18 @@ private:
         peer.blipHandle = 0;
         peer.blipIsCoord = false;
         if (!blipsShown_) return;
-        peer.blipHandle = scarlett::abi::BlipAddForEntity(base, scarlett::abi::kBlipStyleDebugPink, ped);
-        if (peer.blipHandle != 0) return;
-        peer.blipHandle = scarlett::abi::BlipAddForCoords(
-            base, scarlett::abi::kBlipStyleDebugPink, peer.targetX, peer.targetY, peer.targetZ);
-        peer.blipIsCoord = (peer.blipHandle != 0);
+        // The blue dot of somebody that is on the same side, with the name in the legend of the map. If this game does not take it, the mark of always.
+        for (const uint32_t style : {marks::kBase, scarlett::abi::kBlipStyleDebugPink}) {
+            peer.blipHandle = scarlett::abi::BlipAddForEntity(base, style, ped);
+            if (peer.blipHandle == 0) {
+                peer.blipHandle = scarlett::abi::BlipAddForCoords(base, style, peer.targetX, peer.targetY, peer.targetZ);
+                peer.blipIsCoord = (peer.blipHandle != 0);
+            }
+            if (peer.blipHandle == 0) continue;
+            if (style == marks::kBase) game::AddBlipModifier(base, peer.blipHandle, marks::kDot);
+            game::NameMark(base, peer.blipHandle, marks::Label(peer.displayName));
+            return;
+        }
     }
     uint32_t remoteRelGroup_ = 0;
     bool studioIsolated_ = false;

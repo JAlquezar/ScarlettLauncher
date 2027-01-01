@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Written by tools/natives/natives.py. Do not edit: change plugin.txt and run it again.
-// Table 671b786a1515631ce22c92d6becfe76ced40eebf226ccdaa43e682f2e66c886b
+// Table 84a466eb1e3b4fef4a1ba5facb3d9cc6412c283326f94b100deb2ddba87f01f4
 #pragma once
 
 namespace scarlett::game {
@@ -158,6 +158,11 @@ enum class Fn : uint16_t {
     RequestDoorFlags,
     SetCurrWeatherState,
     SetDoorOpenRatio,
+    SetBlipLabel,
+    AddBlipModifier,
+    SetBlipColour,
+    CreateMarker,
+    RemoveMarker,
     SetPedMaxMoveBlendRatio,
     ForcePedUpdate,
     HidePedWeapons,
@@ -169,7 +174,7 @@ enum class Fn : uint16_t {
     TaskGoWhileAimingAt,
 };
 
-/// 161 functions. Build 1.0.2.1.
+/// 166 functions. Build 1.0.2.1.
 inline constexpr Row kRows[] = {
     {"IsPedHuman", 0x566D8862467FF9E2ull, 0x04BD0A10u, 80},  // e -> b
     {"IsPedJumping", 0xFF5F4068312543A6ull, 0x04BD0EA0u, 105},  // e -> b
@@ -323,6 +328,11 @@ inline constexpr Row kRows[] = {
     {"RequestDoorFlags", 0x395269F19E3F424Eull, 0x03CD5FF0u, 84},  // m b h h h -> 0
     {"SetCurrWeatherState", 0x5E2192A205C1C357ull, 0x03E92010u, 75},  // h h f b -> 0
     {"SetDoorOpenRatio", 0x63A4C87D28A78ABDull, 0x03CD6F80u, 77},  // m f b b -> 0
+    {"SetBlipLabel", 0x6D506409F43F5177ull, 0x044BC6E0u, 164},  // i P -> 0
+    {"AddBlipModifier", 0x40E921D099D2C9B5ull, 0x044BC2F0u, 72},  // i h -> b
+    {"SetBlipColour", 0xB8122E322D15FD34ull, 0x044BC410u, 80},  // i b h -> b
+    {"CreateMarker", 0x3EE3A8EDB00C611Aull, 0x03C06A90u, 162},  // P -> i
+    {"RemoveMarker", 0xAD5DE3C4D6CD6A2Cull, 0x03C110E0u, 70},  // i -> i
     {"SetPedMaxMoveBlendRatio", 0xBD882D146BFE0D2Dull, 0x04BD9930u, 116},  // e f -> 0
     {"ForcePedUpdate", 0xEDB7D5E5DDF7BC7Full, 0x04BC9FF0u, 114},  // e b b -> 0
     {"HidePedWeapons", 0x21C39C1303337791ull, 0x04A885A0u, 77},  // e x b -> 0
@@ -486,6 +496,11 @@ inline bool IsWorldSystemEnabled(uintptr_t base, uint32_t p1) { Args a; a.H(p1);
 inline void RequestDoorFlags(uintptr_t base, uint64_t p1, bool p2, uint32_t p3, uint32_t p4, uint32_t p5) { Args a; a.M(p1); a.B(p2); a.H(p3); a.H(p4); a.H(p5); Ask(base, Fn::RequestDoorFlags, a); }
 inline void SetCurrWeatherState(uintptr_t base, uint32_t p1, uint32_t p2, float p3, bool p4) { Args a; a.H(p1); a.H(p2); a.F(p3); a.B(p4); Ask(base, Fn::SetCurrWeatherState, a); }
 inline void SetDoorOpenRatio(uintptr_t base, uint64_t p1, float p2, bool p3, bool p4) { Args a; a.M(p1); a.F(p2); a.B(p3); a.B(p4); Ask(base, Fn::SetDoorOpenRatio, a); }
+inline void SetBlipLabel(uintptr_t base, int32_t p1, const void* p2) { Args a; a.I(p1); a.P(p2); Ask(base, Fn::SetBlipLabel, a); }
+inline bool AddBlipModifier(uintptr_t base, int32_t p1, uint32_t p2) { Args a; a.I(p1); a.H(p2); return Ask(base, Fn::AddBlipModifier, a).B(); }
+inline bool SetBlipColour(uintptr_t base, int32_t p1, bool p2, uint32_t p3) { Args a; a.I(p1); a.B(p2); a.H(p3); return Ask(base, Fn::SetBlipColour, a).B(); }
+inline int32_t CreateMarker(uintptr_t base, const void* p1) { Args a; a.P(p1); return Ask(base, Fn::CreateMarker, a).I(); }
+inline int32_t RemoveMarker(uintptr_t base, int32_t p1) { Args a; a.I(p1); return Ask(base, Fn::RemoveMarker, a).I(); }
 inline void SetPedMaxMoveBlendRatio(uintptr_t base, abi::NativeHandle p1, float p2) { Args a; a.E(p1); a.F(p2); Ask(base, Fn::SetPedMaxMoveBlendRatio, a); }
 inline void ForcePedUpdate(uintptr_t base, abi::NativeHandle p1, bool p2, bool p3) { Args a; a.E(p1); a.B(p2); a.B(p3); Ask(base, Fn::ForcePedUpdate, a); }
 inline void HidePedWeapons(uintptr_t base, abi::NativeHandle p1, bool p2) { Args a; a.E(p1); a.Skip(); a.B(p2); Ask(base, Fn::HidePedWeapons, a); }

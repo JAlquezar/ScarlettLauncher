@@ -5,6 +5,8 @@
 
 #include "DiscordLink.h"
 #include "Doors.h"
+#include "GroundMarks.h"
+#include "MapMarks.h"
 #include "PhoneTypes.h"
 #include "ScriptControls.gen.h"
 #include "ScriptDraw.h"
@@ -108,6 +110,16 @@ struct GameLink {
     virtual void HoldWeather(bool) {}
     /// The same, with the time.
     virtual void HoldClock(bool) {}
+    /// A mark on the ground as an object of the game. False: the plugin has to draw it, now at least.
+    virtual bool GroundMark(const ground::Spec&, uint64_t) { return false; }
+    virtual void EndGround(uint64_t) {}
+    /// A point of a race, with its light. Zero if there is none.
+    virtual int64_t MakePoint(const mp::Vec&, bool) { return 0; }
+    virtual void TakePoint(int64_t) {}
+    /// A notice with the look of the game: band, big, tip, line or card. False if it does not take it.
+    virtual bool GameNotice(const std::string&, const std::string&, const std::string&, double) { return false; }
+    /// The name of a mark of the map, already as the game takes it.
+    virtual void NameMark(int64_t, const std::string&) {}
     /// ScriptWorldCars.h. The plate is as the resource wrote it, and the fuel goes from 0 to 1: below zero there is no tank.
     virtual std::string PlateOf(abi::NativeHandle) { return {}; }
     virtual void GivePlate(abi::NativeHandle, const std::string&) {}
@@ -297,6 +309,7 @@ public:
         feed_.clear();
         help_ = print_ = {};
         fade_ = {};
+        game_.EndGround(0);
         modelNames_.clear();
         modelShorts_.clear();
         game_.VoiceTones({});
@@ -381,7 +394,10 @@ private:
     struct Pressed { bool now = false, before = false; };
     struct Pen { float size = 1, left = 0, right = 1, alpha = 1; uint32_t colour = 0xFFFFFF; int align = 0; uint8_t edge = 0; };
     struct Writing { std::string entry; std::vector<std::string> parts; };
-    struct FiveMPart { Pen pen; Writing writing; bool origin = false; mp::Vec at; };
+    // ScriptWorldMap.h: a mark of the map, with what was said of it and what it wears.
+    struct Mark { marks::Look look; mp::Vec at; bool area = false, follows = false; std::vector<uint32_t> worn; uint32_t picture = 0, dot = 0; uint64_t until = 0; };
+    static constexpr size_t kMostMarks = 512;  // of each resource
+    struct FiveMPart { Pen pen; Writing writing; bool origin = false; mp::Vec at; std::map<int64_t, Mark> marks; std::set<int64_t> points; uint64_t noticeAt = 0; };
     struct Line { std::string text; std::vector<std::pair<uint32_t, uint32_t>> inks; };
     struct Notice { uint32_t owner = 0; std::string title, text; uint64_t until = 0; int64_t number = 0; };
     struct Fade { double from = 0, to = 0; uint64_t at = 0; uint32_t ms = 0, owner = 0; };
@@ -1099,6 +1115,17 @@ private:
     void StepWeather();
     void ForgetWeather(uint32_t instance);
     void LeaveClock(uint32_t instance);
+    void DefineMap();
+    Mark* MarkOf(int64_t id);
+    void DressMark(Resource& r, int64_t id, Mark& m);
+    int64_t KeepMark(Resource& r, int64_t id, Mark m);
+    mp::Vec WhereMark(Resource& r, int64_t id, const Mark& m);
+    void GoTo(Resource& r, const mp::Vec& at);
+    void RouteTo(Resource& r, int64_t id, bool on);
+    void StepMap();
+    void DefinePoints();
+    bool AsObject(Resource& r, int64_t kind, const mp::Vec& at, const mp::Vec& size, uint32_t colour, float alpha);
+    void ForgetMarks(uint32_t instance);
     void DefineCars();
     void StepCars();
     void DefinePolice();
@@ -1197,6 +1224,9 @@ private:
     uint32_t clockOf_ = 0;               // and the one that says what time it is
     const char* weatherNext_ = nullptr;  // the one that is coming, and when it has to be there
     uint64_t weatherAt_ = 0;
+    int64_t route_ = 0;                  // ScriptWorldMap.h: the mark that the player is being taken to
+    mp::Vec routeAt_;
+    uint64_t routeNext_ = 0;
     uint64_t carsAt_ = 0;                // ScriptWorldCars.h
     uint64_t policeAt_ = 0;              // ScriptWorldPolice.h
     uint64_t shopsAt_ = 0;               // ScriptWorldShops.h
@@ -1285,6 +1315,7 @@ private:
 #include "ScriptWorldPhone.h"
 #include "ScriptWorldFiveM.h"
 #include "ScriptWorldWeather.h"
+#include "ScriptWorldMap.h"
 #include "ScriptWorldCars.h"
 #include "ScriptWorldPolice.h"
 #include "ScriptWorldShops.h"
