@@ -161,7 +161,8 @@ public partial class MainWindow
                 ServerKeyHex: res.ServerKeyHex,
                 ReturnsAlone: _config.ReturnAfterRestart,
                 KeyMenu: _config.Keybinds.KeyMenu,
-                ServerAway: away);
+                ServerAway: away,
+                TextSize: _config.TextSize);
 
             if (res.SessionKeySeed is { } sessionSeed)
                 ScarlettNetBridge.WriteSessionKey(ActiveRunner, _config, sessionSeed);
@@ -242,6 +243,7 @@ public partial class MainWindow
             ReturnsAlone = _config.ReturnAfterRestart,
             KeyMenu = _config.Keybinds.KeyMenu,
             StreamerPrivacy = _config.StreamerPrivacyMode,
+            TextSize = _config.TextSize,
             WrittenUtc = DateTimeOffset.UtcNow,
         };
         try { ScarlettNetBridge.WriteSessionFile(ActiveRunner, _config, _activeSessionFile); }

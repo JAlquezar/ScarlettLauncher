@@ -13,10 +13,11 @@ iframe{position:absolute;left:0;top:0;width:100%;height:100%;border:0;background
 <body><script nonce="scarlett">
 'use strict';
 const pages = new Map();
-let typing = '', held = '', mayRest = true;
+let typing = '', held = '', mayRest = true, letters = 1;
 const tell = (t, id, ok) => chrome.webview.postMessage({ t, id, ok });
 const again = frame => { if (document.activeElement) document.activeElement.blur(); frame.focus(); };
 // Out of the view, a page that shows nothing and does not have the control is not painted.
+const size = p => p.frame.contentWindow.postMessage({ scarlettText: letters }, p.origin);
 const rest = (id, p) => p.frame.classList.toggle('resting', mayRest && !p.seen && id !== held);
 const drop = id => { const p = pages.get(id); if (p) { pages.delete(id); p.frame.remove(); } };
 const orders = {
@@ -30,6 +31,7 @@ const orders = {
     frame.style.zIndex = m.layer;
     frame.addEventListener('load', () => {
       page.ready = true;
+      if (letters !== 1) size(page);
       for (const d of page.waiting.splice(0)) frame.contentWindow.postMessage(d, page.origin);
       tell('loaded', m.id, true);
       if (typing === m.id) again(frame);  // it had the keyboard before it was here, and the new document does not
@@ -66,6 +68,7 @@ const orders = {
     p.placed = true;
     p.frame.classList.add('pointer');
   },
+  letters(m) { letters = m.size; for (const p of pages.values()) if (p.ready) size(p); },
   rest(m) { mayRest = m.on; for (const [id, p] of pages) rest(id, p); },
 };
 chrome.webview.addEventListener('message', e => { const f = orders[e.data.t]; if (f) f(e.data); });
@@ -102,6 +105,12 @@ inline constexpr const char* kPageScript = R"js((() => {
     window.addEventListener('load', () => window.postMessage(Object.assign({}, facts.server, { address, type: 'vimpServer', eventName: 'vimpServer' }), location.origin));
   }
   if (window.parent === window.top) {
+    // How big the player wants the letters. The page does what it wants with it: calc(2vh * var(--scarlett-text, 1)).
+    window.addEventListener('message', e => {
+      if (e.source !== window.parent || !e.data || typeof e.data.scarlettText !== 'number') return;
+      e.stopImmediatePropagation();
+      document.documentElement.style.setProperty('--scarlett-text', e.data.scarlettText);
+    }, true);
     // Chromium paints an opaque background under a frame whose colour scheme is not the one of the page that holds it: a dark page
     // would cover the game. So its root goes without one, and its body, with everything inside, has the one that the page asked for.
     const clear = new CSSStyleSheet(), wanted = new CSSStyleSheet();

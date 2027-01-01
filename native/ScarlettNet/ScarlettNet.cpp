@@ -103,6 +103,7 @@ struct SessionConfig {
     std::string padVoice;
     bool allowPause = false;
     bool returnsAlone = false;  // the launcher goes back in by itself after a restart that was said
+    int textSize = 100;  // how big the letters of the pages are, in hundredths
     bool homeGuard = true;  // the pages of the server do not see the network of the player
     bool serverAway = false;  // it is reached by the launcher, so its address is of this PC without the server being here
     bool voiceEnabled = true;
@@ -741,6 +742,7 @@ bool LoadSessionConfig(const std::wstring& dir, SessionConfig& outCfg) {
     outCfg.padShop = g_panel.Get("padShop");
     outCfg.padVoice = g_panel.Get("padVoice");
     outCfg.homeGuard = on("homeGuard", true);
+    outCfg.textSize = (std::max)(100, (std::min)(130, std::atoi(g_panel.Get("textSize", "100").c_str())));
     outCfg.returnsAlone = on("returnsAlone", false);
     outCfg.voiceEnabled = on("voiceEnabled", true);
     outCfg.voicePushToTalk = on("voicePushToTalk", true);
@@ -5017,6 +5019,7 @@ DWORD WINAPI WorkerThread(LPVOID) {
                 cfg.playerId);
             g_allowPause.store(cfg.allowPause);
             g_pages.Guard(cfg.homeGuard);
+            g_pages.Letters(cfg.textSize);
             const bool liveMenus = g_liveMenus.load() && g_worldKeeper.Ready();
             scarlett::input::SetAntiPauseActive(g_gameplayReady.load() && !cfg.allowPause && !liveMenus);
             if (liveMenus != liveMenusLogged) {

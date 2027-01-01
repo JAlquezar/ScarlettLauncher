@@ -39,6 +39,7 @@ public static class GameSettings
         ["askDownload"] = Switch((c, on) => c.AskBeforeDownloading = on),
         ["pingServers"] = Switch((c, on) => c.PingServers = on),
         ["streamerPrivacy"] = Switch((c, on) => c.StreamerPrivacyMode = on),
+        ["textSize"] = Number(100, 130, (c, n) => c.TextSize = n),
         ["language"] = (c, v) => Put(I18n.BuiltInCodes.Contains(v), () => c.Language = v),
     };
 
@@ -50,7 +51,7 @@ public static class GameSettings
         ["padChat"] = c.Keybinds.PadChat, ["padScoreboard"] = c.Keybinds.PadScoreboard, ["padCharacter"] = c.Keybinds.PadCharacter, ["padShop"] = c.Keybinds.PadShop, ["padVoice"] = c.Keybinds.PadVoice,
         ["voiceEnabled"] = Said(c.VoiceEnabled), ["voicePushToTalk"] = Said(c.VoicePushToTalk), ["voiceVolume"] = Said(c.VoiceVolume), ["voiceRangeMeters"] = Said(c.VoiceRangeMeters),
         ["homeGuard"] = Said(c.ProtectHomeNetwork), ["returnsAlone"] = Said(c.ReturnAfterRestart), ["askDownload"] = Said(c.AskBeforeDownloading), ["pingServers"] = Said(c.PingServers),
-        ["streamerPrivacy"] = Said(c.StreamerPrivacyMode), ["language"] = language,
+        ["streamerPrivacy"] = Said(c.StreamerPrivacyMode), ["language"] = language, ["textSize"] = Said(c.TextSize),
     };
     private static string Said(bool on) => on ? "true" : "false";
     private static string Said(int n) => n.ToString(CultureInfo.InvariantCulture);

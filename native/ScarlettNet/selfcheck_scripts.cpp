@@ -784,7 +784,7 @@ static void Limits() {
     c.Step(2);
     Check(c.world.IsRunning("good") && c.Said("n\t") && !c.Said("n\t0"), "quota: the neighbour never noticed");
     c.world.limits.memory = 4 << 20;
-    Check(!c.Run("fat", "local t = {} for i = 1, 1e8 do t[i] = 'x' .. i end") && c.Said("not enough memory"), "quota: memory");
+    Check(!c.Run("fat", "local t = {} for i = 1, 1e8 do t[i] = ('x'):rep(65536) .. i end") && c.Said("not enough memory"), "quota: memory");
     c.world.limits = MachineLimits{};
     const char* const busy = "CreateThread(function() local e = os.clock() + 0.25 while os.clock() < e do end print('it finished') while true do end end)";
     c.link.log.clear();

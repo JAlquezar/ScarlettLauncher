@@ -37,7 +37,7 @@ struct Screen {
 
 /// The settings that are of the launcher, with the names of the session file. The rest of that file is not touched here.
 inline constexpr const char* kSettings[] = {"keyChat", "keyScoreboard", "keyCharacter", "keyShop", "keyVoicePtt", "keyVoiceRadio", "keyMenu", "padChat", "padScoreboard", "padCharacter", "padShop", "padVoice",
-    "voiceEnabled", "voicePushToTalk", "voiceVolume", "voiceRangeMeters", "homeGuard", "returnsAlone", "askDownload", "pingServers", "streamerPrivacy", "language"};
+    "voiceEnabled", "voicePushToTalk", "voiceVolume", "voiceRangeMeters", "homeGuard", "returnsAlone", "askDownload", "pingServers", "streamerPrivacy", "language", "textSize"};
 
 struct ScriptKey { std::string command, label, key; };
 struct Microphone { std::string id, name; bool chosen = false; };

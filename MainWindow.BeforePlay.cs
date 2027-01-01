@@ -37,16 +37,32 @@ public partial class MainWindow
         return true;
     }
 
-    /// <summary>Asked when joining a server, which is when it is needed. Whoever says no is not asked again, and finds it in PC setup.</summary>
+    private Task _webView2 = Task.CompletedTask;
+    private bool LacksWebView2 => _config.ChecksBeforePlaying && !_config.WebView2OfferRefused && SystemReadinessService.WebView2Version() is null;
+
+    /// <summary>It is a part of Scarlett as any other, so it comes by itself when the launcher opens. Almost every Windows has it already.</summary>
+    internal void BringWebView2()
+    {
+        if (LacksWebView2) _webView2 = InstallWebView2Async(alone: true);
+    }
+
+    /// <summary>If it could not come by itself, it is asked when joining a server, which is when it is needed. Whoever says no is not asked again, and finds it in PC setup.</summary>
     private async Task OfferWebView2Async()
     {
-        if (!_config.ChecksBeforePlaying || _config.WebView2OfferRefused || SystemReadinessService.WebView2Version() is not null) return;
+        if (!_webView2.IsCompleted) SetStatus(I18n.T("str.preflight.webview2_installing"));
+        await _webView2;
+        if (!LacksWebView2) return;
         if (!Ask(I18n.T("str.preflight.webview2_ask"), MessageBoxImage.Question))
         {
             _config.WebView2OfferRefused = true;
             ConfigStore.Save(_config);
             return;
         }
+        await InstallWebView2Async(alone: false);
+    }
+
+    private async Task InstallWebView2Async(bool alone)
+    {
         SetStatus(I18n.T("str.preflight.webview2_installing"));
         try
         {
@@ -58,7 +74,8 @@ public partial class MainWindow
         catch (Exception ex)
         {
             AppendLog($"[preflight] WebView2: {ex.Message}");
-            MessageBox.Show(this, $"{I18n.T("str.preflight.webview2_failed")}\n\n{ex.Message}", "Scarlett Launcher", MessageBoxButton.OK, MessageBoxImage.Warning);
+            SetStatus(I18n.T("str.preflight.webview2_failed"));
+            if (!alone) MessageBox.Show(this, $"{I18n.T("str.preflight.webview2_failed")}\n\n{ex.Message}", "Scarlett Launcher", MessageBoxButton.OK, MessageBoxImage.Warning);
         }
     }
 

@@ -235,6 +235,8 @@ public:
     void Show(bool shown) { std::lock_guard<std::mutex> lock(mu_); if (shown == shown_) return; shown_ = shown; SendShown(); }
     /// Whether a page that shows nothing may stop painting. Until the server says no.
     void Rest(bool may) { std::lock_guard<std::mutex> lock(mu_); if (may == rest_) return; rest_ = may; SendRest(); }
+    /// How big the player wants the letters, in hundredths. A page reads it as --scarlett-text.
+    void Letters(int hundredths) { std::lock_guard<std::mutex> lock(mu_); if (hundredths == letters_) return; letters_ = hundredths; SendLetters(); }
     void Links(bool allowed) { std::lock_guard<std::mutex> lock(mu_); if (allowed == links_) return; links_ = allowed; SendLinks(); }
     /// Whether the pages see the network of the player, and the server where the player is: its address, in numbers, and the port where it
     /// answers the web. They reach that one wherever it is.
@@ -349,6 +351,7 @@ private:
         SendLinks();
         SendNetwork();
         if (!rest_) SendRest();
+        if (letters_ != 100) SendLetters();
         for (PageFiles& page : open_) {
             SendOpen(page);
             SendPlace(page);
@@ -405,6 +408,7 @@ private:
     void SendSay(const std::string& resource, const std::string& json) { mp::Writer w; w.Array(2).Text(resource).Text(json); Send(ToPages::Say, w); }
     void SendShown() { mp::Writer w; w.Array(1).Bool(shown_); Send(ToPages::Shown, w); }
     void SendRest() { mp::Writer w; w.Array(1).Bool(rest_); Send(ToPages::Rest, w); }
+    void SendLetters() { mp::Writer w; w.Array(1).Int(letters_); Send(ToPages::Letters, w); }
     void SendLinks() { mp::Writer w; w.Array(1).Bool(links_); Send(ToPages::Links, w); }
     void SendNetwork() { mp::Writer w; w.Array(4).Bool(guard_).Text(address_).Int(port_).Bool(away_); Send(ToPages::Network, w); }
     void SendFocus() { mp::Writer w; w.Array(3).Text(focus_.resource).Bool(focus_.keyboard).Bool(focus_.pointer); Send(ToPages::Focus, w); }

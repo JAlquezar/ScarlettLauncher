@@ -5,7 +5,7 @@
   document.documentElement.style.background = 'linear-gradient(160deg, #6f93a8, #31505f 55%, #1f2a22)';
   const say = data => postMessage(data, '*');
   const values = { keyChat: 'Y', keyScoreboard: 'F2', keyCharacter: 'F3', keyShop: 'F11', keyVoicePtt: 'V', keyVoiceRadio: 'B', keyMenu: 'F1', padChat: 'lb_up', padScoreboard: 'lb_down', padCharacter: 'rb_right', padShop: 'rb_left', padVoice: 'rb_down',
-    voiceEnabled: 'true', voicePushToTalk: 'true', voiceVolume: '100', voiceRangeMeters: '35', homeGuard: 'true', returnsAlone: 'true', askDownload: 'true', pingServers: 'true', streamerPrivacy: 'false', language };
+    voiceEnabled: 'true', voicePushToTalk: 'true', voiceVolume: '100', voiceRangeMeters: '35', homeGuard: 'true', returnsAlone: 'true', askDownload: 'true', pingServers: 'true', streamerPrivacy: 'false', textSize: asked.get('text') || '100', language };
   const keys = [['voicerange', language === 'es' ? 'Susurrar, hablar o gritar' : 'Whisper, speak or shout', 'F9'], ['admin-menu', 'Administration', 'F4'], ['+playerlist', 'Players', 'F2'], ['use', 'Use the place where you are', 'E'], ['phone', 'Phone', '-']];
   const row = (name, address, players, max, ping, more = {}) => ({ id: address, name, address, shown: address, region: 'EU', about: '', tags: [], players, max, password: false, list: false, mods: 0, version: '2.51.0', gained: 0, up: ping != null, ping, note: '', favorite: false, last: 0, ...more });
   const list = [

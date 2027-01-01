@@ -491,6 +491,12 @@ private:
             }
             case ToPages::Shown: shown_ = r.Truth(); Visible(); break;
             case ToPages::Links: links_ = r.Truth(); break;
+            case ToPages::Letters: {
+                char t[48];
+                std::snprintf(t, sizeof(t), "{\"t\":\"letters\",\"size\":%.2f}", double((std::max)(int64_t(50), (std::min)(int64_t(200), r.Int()))) / 100);
+                Order(t);
+                break;
+            }
             case ToPages::Rest: mayRest_ = r.Truth(); Order(std::string("{\"t\":\"rest\",\"on\":") + (mayRest_ ? "true" : "false") + "}"); break;
             case ToPages::Network: {
                 permit_.guard = r.Truth();

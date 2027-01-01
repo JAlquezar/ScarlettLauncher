@@ -137,6 +137,8 @@ public sealed class AppConfig
     public bool StreamerPrivacyMode { get; set; }
     /// <summary>The pages of a server do not see the network of the player.</summary>
     public bool ProtectHomeNetwork { get; set; } = true;
+    /// <summary>How big the letters are in the game, in hundredths: the ones of Scarlett, and the ones of the pages that ask for it.</summary>
+    public int TextSize { get; set; } = 100;
     /// <summary>The launcher asks before it starts the game when something is not as it should be.</summary>
     public bool ChecksBeforePlaying { get; set; } = true;
     public bool WebView2OfferRefused { get; set; }

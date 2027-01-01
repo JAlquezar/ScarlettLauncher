@@ -52,7 +52,7 @@ private:
 };
 
 /// sliceMs is what a script may work without a pause. 0 is the usual: 100, or 500 for a resource of FiveM.
-struct MachineLimits { uint64_t memory = 24ull << 20; uint32_t sliceMs = 0, loadMs = 1000, threads = 256; };
+struct MachineLimits { uint64_t memory = 64ull << 20; uint32_t sliceMs = 0, loadMs = 1000, threads = 256; };
 
 class Machine {
 public:

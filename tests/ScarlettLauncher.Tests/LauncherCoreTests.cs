@@ -183,6 +183,7 @@ public sealed class LauncherCoreTests
             Assert.Equal("http://localhost:27020", doc.RootElement.GetProperty("serverUrl").GetString());
             Assert.True(doc.RootElement.GetProperty("homeGuard").GetBoolean());  // the plugin reads it by this name
             Assert.True(new AppConfig().ProtectHomeNetwork);
+            Assert.Equal(100, doc.RootElement.GetProperty("textSize").GetInt32());
 
             ScarlettNetBridge.ClearSessionFile(profile, cfg);
             Assert.False(File.Exists(path));

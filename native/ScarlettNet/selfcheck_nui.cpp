@@ -588,6 +588,36 @@ addEventListener('message', ({ data }) => {
     if (failures != 0) for (const std::string& l : p.logs) std::printf("  log %s\n", l.c_str());
 }
 
+/// How big the player wants the letters: a page finds it, also the one that opens later, and its own scripts do not hear how it came.
+void BigLetters(const std::wstring& exe) {
+    std::printf("the letters of the player\n");
+    Pages pages;
+    Player p(pages);
+    pages.Configure(exe, g_dir + L"\\cache", g_dir + L"\\data");
+    pages.Session("http://server.one");
+    pages.Resize(640, 360);
+    auto pack = std::make_shared<script::Package>();
+    pack->files = {Put("p.html", R"html(<!doctype html><html><body><p id="text" style="font-size:calc(20px * var(--scarlett-text, 1))">hello</p><script>
+let heard = 0;
+addEventListener('message', () => ++heard);
+setInterval(() => fetch(`https://${GetParentResourceName()}/size`, { method: 'POST', body: getComputedStyle(text).fontSize + ' ' + heard }), 200);
+</script></body></html>)html")};
+    const auto says = [&](const std::string& name, const std::string& what) {
+        p.calls.clear();
+        return p.Wait([&] { return std::any_of(p.calls.begin(), p.calls.end(), [&](const auto& c) { return c.resource == name && c.body == what; }); }, 10000);
+    };
+    pages.Open(PageFiles{"first", "p.html", 0, pack});
+    Check(says("first", "20px 0"), "letters: as the page has them");
+    pages.Letters(130);
+    Check(says("first", "26px 0"), "letters: bigger at once, and without a message for the page");
+    pages.Open(PageFiles{"second", "p.html", 0, pack});
+    Check(says("second", "26px 0"), "letters: also in a page that opens later");
+    pages.Letters(100);
+    Check(says("first", "20px 0") && says("second", "20px 0"), "letters: and back");
+    pages.CloseAll();
+    if (failures != 0) for (const std::string& l : p.logs) std::printf("  log %s\n", l.c_str());
+}
+
 /// The measures of the pages of the objects: what the game is asked for, and where each one is in the picture of all of them.
 void BoardSizes() {
     std::printf("the measures of the pages of the objects\n");
@@ -1108,6 +1138,8 @@ int main(int argc, char** argv) {
     CreateDirectoryW(g_dir.c_str(), nullptr);
     if (GetEnvironmentVariableW(L"SCARLETT_PLUGINS", plugins, MAX_PATH) == 0) wcscpy_s(plugins, L"plugins");
     const std::string only = argc > 1 ? argv[1] : "";
+    if (only != "boards") BigLetters(std::wstring(plugins) + L"\\ScarlettNui.exe");
+    if (only == "letters") { std::printf("%d checks, %d failures\n", checks, failures); return failures == 0 ? 0 : 1; }
     if (only != "boards") RestingPages(std::wstring(plugins) + L"\\ScarlettNui.exe");
     if (only == "rest") { std::printf("%d checks, %d failures\n", checks, failures); return failures == 0 ? 0 : 1; }
     BoardSizes();

@@ -74,6 +74,7 @@ public partial class App : Application
                 Dispatcher.BeginInvoke(() => win.HandleIncomingDeepLink(uri)), LauncherProfile.Own(DeepLinkService.PipeName));
 
             win.StartGameLine();
+            win.BringWebView2();
 
             if (!string.IsNullOrWhiteSpace(initialDeepLink))
                 Dispatcher.BeginInvoke(() => win.HandleIncomingDeepLink(initialDeepLink));

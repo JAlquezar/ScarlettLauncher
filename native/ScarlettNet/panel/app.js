@@ -350,6 +350,7 @@ function settingRows() {
     line('distance', words.distance, { note: words.distanceNote, does: words.keys, enter: far && (() => { chosen.keys = 'voicerange'; go('keys'); }), parts: [far ? far[2] === '-' ? make('span', words.none) : make('kbd', far[2]) : make('span', words.distanceNone)] }),
     head(words.privacy), ...['homeGuard', 'askDownload', 'returnsAlone', 'pingServers', 'streamerPrivacy'].map(yesNo),
     head(words.menu), choice('language', words.language, words.languageNote, [['en', 'English'], ['es', 'Español'], ['pt', 'Português']], state.language, v => { state.language = v; words = WORDS[v]; put('language', v); }),
+    choice('textSize', words.textSize, words.textSizeNote, [['100', words.textNormal], ['115', words.textBig], ['130', words.textBigger]], value('textSize') || '100', v => put('textSize', v)),
   ];
 }
 
@@ -545,6 +546,7 @@ addEventListener('message', e => {
     state = m;
     words = WORDS[m.language] ?? WORDS.en;
     document.documentElement.lang = m.language;
+    document.documentElement.style.setProperty('--scarlett-text', (Number(m.values.textSize) || 100) / 100);  // here also without a server
     const first = told === null;
     if (m.tab !== told) { told = m.tab; if (m.tab !== tab || first) { tab = m.tab; if (catching) stopCatching(); if (tab === 'console') setTimeout(() => at('order').focus()); } }
     draw();

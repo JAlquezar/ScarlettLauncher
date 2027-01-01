@@ -53,6 +53,7 @@ enum class ToPages : uint8_t {
     Network,   // whether the home of the player is closed to the pages, address of the server in numbers or "", port where it answers the web
     Rest,      // whether a page that shows nothing may stop painting
     Place,     // page, left and top of its place in the picture, width and height of that place, width and height that the page believes it has
+    Letters,   // how big the player wants the letters of the pages, in hundredths
 };
 
 enum class ToGame : uint8_t {

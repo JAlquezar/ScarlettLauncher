@@ -91,6 +91,8 @@ public:
     }
     /// The player decides whether the pages see their network. By default, no.
     void Guard(bool closed) { pages_.Guard(closed); boards_.Guard(closed); }
+    /// Not the ones of the objects: those are as big as the object.
+    void Letters(int hundredths) { pages_.Letters(hundredths); }
     void OnLoadScreen(const Bytes& part) { if (loading_.Hear(part) && wake_) SetEvent(wake_); }
 
     /// The loading screen is over everything: our own menus and names are not drawn over it.

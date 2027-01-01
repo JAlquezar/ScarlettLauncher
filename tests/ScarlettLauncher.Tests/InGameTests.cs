@@ -225,12 +225,13 @@ public sealed class InGameTests
         var config = new AppConfig();
         List<string> took = GameSettings.Apply(config, new Dictionary<string, string>
         {
-            ["keyMenu"] = "F10", ["keyChat"] = "rm -rf", ["padChat"] = "l3_r3", ["padVoice"] = "touchpad", ["voiceVolume"] = "900", ["voiceRangeMeters"] = "x", ["voicePushToTalk"] = "false", ["fromAnotherVersion"] = "1", ["language"] = "xx",
+            ["keyMenu"] = "F10", ["keyChat"] = "rm -rf", ["padChat"] = "l3_r3", ["padVoice"] = "touchpad", ["voiceVolume"] = "900", ["voiceRangeMeters"] = "x", ["voicePushToTalk"] = "false", ["fromAnotherVersion"] = "1", ["language"] = "xx", ["textSize"] = "400",
         });
-        Assert.Equal(9, took.Count);  // the plugin does not have to send any of them again
+        Assert.Equal(10, took.Count);  // the plugin does not have to send any of them again
         Assert.Equal(("F10", "Y", "l3_r3", 150, 35, false, "auto"), (config.Keybinds.KeyMenu, config.Keybinds.KeyChat, config.Keybinds.PadChat, config.VoiceVolume, config.VoiceRangeMeters, config.VoicePushToTalk, config.Language));
 
         Assert.Equal("touchpad", config.Keybinds.PadVoice);
+        Assert.Equal(130, config.TextSize);
 
         var other = new AppConfig();
         GameSettings.Apply(other, GameSettings.Of(config, "es"));
