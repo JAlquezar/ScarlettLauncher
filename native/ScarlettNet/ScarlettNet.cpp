@@ -2352,6 +2352,7 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
     bool pedalsRead = false;
     float localVehFwdSpeed = 0.0f;
     uint32_t localVehFlags = 0;
+    bool localFlies = false;
     bool resetVehTracking = true;
     if (scarlett::abi::IsPedInAnyVehicle(base, ped)) {
         scarlett::abi::NativeHandle veh = scarlett::abi::GetVehiclePedIsIn(base, ped);
@@ -2480,6 +2481,11 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
 
                 // What is above only knows the keys of this keyboard. This is what reached the wheels, whatever it was asked with.
                 pedalsRead = scarlett::game::ReadPedals(base, veh, localPedals);
+                // The server gives an aircraft the speed that an aircraft has. It is asked once for each vehicle.
+                static scarlett::abi::NativeHandle s_rode{};
+                static bool s_flies = false;
+                if (!(s_rode == veh)) { s_rode = veh; s_flies = scarlett::game::Flies(scarlett::game::RideOf(base, veh)); }
+                localFlies = s_flies;
                 if (engineOn) {
                     localVehFlags |= scarlett::peers::kVehFlagEngineOn;
                 }
@@ -3564,7 +3570,7 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
         localArmour,
         localVehSteer,
         localVehFwdSpeed * motion,
-        localVehFlags,
+        localVehFlags | (localFlies ? scarlett::peers::kVehFlagFlies : 0u),
         localAimX,
         localAimY,
         localAimZ,

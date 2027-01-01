@@ -23,6 +23,7 @@ constexpr uint32_t kVehFlagHeadlights = 1u << 3;
 constexpr uint32_t kVehFlagHighbeams  = 1u << 4;
 constexpr uint32_t kVehFlagSiren      = 1u << 5;
 constexpr uint32_t kVehFlagThrottle   = 1u << 6;
+constexpr uint32_t kVehFlagFlies      = 1u << 7;  // a plane, a helicopter or an airship: only for the server
 
 enum class SpawnStage {
     Idle,
