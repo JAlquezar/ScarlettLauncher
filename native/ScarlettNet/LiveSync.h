@@ -5,6 +5,7 @@
 
 #include "BodySync.h"
 #include "EntitySync.h"
+#include "GameGuards.h"
 #include "LiveBoard.h"
 #include "LiveDents.h"
 #include "LiveGuard.h"
@@ -247,6 +248,7 @@ private:
         entities_.SetPursuit(false);
         entities_.SetLiveParts(0);
         share::TheShare().On(true);
+        guards::Now().on.store(1);
         entities_.SetAttackers({});
         entities_.TakeHurt();
         if (base != 0) {
@@ -603,6 +605,7 @@ private:
         cars_.Papers(Has(kPartPapers));
         cars_.Craft(Has(kPartCraft));
         share::TheShare().On(Has(kPartShare));
+        guards::Now().on.store(Has(kPartGuards) ? 1 : 0);
         cars_.Sample(f.base, f.now, cars, f.night, acts);
         for (const VehicleAct& a : acts) { Send(Tag::VehicleAct, a, true); ++stats_.cars; }
         // While this player gets in or out, the doors belong to this game.
@@ -691,6 +694,7 @@ private:
         Log(t);
         if (const std::string said = bodies_.Summary(Fine()); !said.empty()) Log(said);
         if (const std::string said = share::TheShare().Told(); !said.empty()) Log("waited for a frame with time / went without it: " + said);
+        if (const std::string said = guards::Now().Told(); !said.empty()) Log(said);
         const Dents::Stats& d = dents_.Numbers();
         if (d.told + d.heard + d.failed + stats_.pushed + stats_.pushedIn == 0) return;
         std::snprintf(t, sizeof(t), "dents told=%u/%u bent=%u repaired=%u failed=%u pushed=%u/%u", d.told, d.heard, d.bent, d.repaired, d.failed, stats_.pushed, stats_.pushedIn);

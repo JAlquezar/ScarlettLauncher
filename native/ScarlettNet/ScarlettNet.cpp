@@ -25,6 +25,7 @@
 #include "NativeI18n.h"
 #include "NetTransport.h"
 #include "FrameShare.h"
+#include "GameGuards.h"
 #include "FrameWatch.h"
 #include "GameRoom.h"
 #include "GameWeapons.h"
@@ -1720,6 +1721,7 @@ void CountForFalls(uintptr_t base, ULONGLONG now) {
     static ULONGLONG s_atMs = 0;
     if (now < s_atMs + 2000) return;
     s_atMs = now;
+    scarlett::guards::Guards::Step(now);
     const scarlett::abi::NativeHandle ped = scarlett::abi::GetLocalPlayerPed(base);
     if (!ped.IsValid()) return;
     const auto c = g_entitySync.CrowdAround(base, scarlett::abi::GetEntityCoords(base, ped, true));
@@ -4786,6 +4788,7 @@ DWORD WINAPI WorkerThread(LPVOID) {
                 const std::string why = scarlett::phone::PhoneApps::Install(g_gameBase.load());
                 scarlett::phone::PhoneGlass::Open(modDir, scarlett::net::Snet2ClientSession::kClientTag);
                 g_live.OpenBodies(modDir, scarlett::net::Snet2ClientSession::kClientTag);
+                LogLine(modDir, "[guards] " + scarlett::guards::Guards::Open(modDir, scarlett::net::Snet2ClientSession::kClientTag, g_gameBase.load(), GetTickCount64()));
                 LogLine(modDir, why.empty() ? "[phone] ready for the icons of the resources" : "[phone] WARNING the phone of the game stays as it is: " + why);
             }
             if (scarlett::input::ConsumeBlockedPauseNotify()) {
@@ -5239,6 +5242,7 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD reason, LPVOID) {
         g_pages.OnExit();
         scarlett::phone::PhoneGlass::OnExit();
         g_live.OnExit();
+        scarlett::guards::Guards::OnExit();
         if (g_worker != nullptr) {
             WaitForSingleObject(g_worker, 1500);
             CloseHandle(g_worker);
