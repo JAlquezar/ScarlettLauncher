@@ -2558,6 +2558,49 @@ static void Compat() {
         AddEventHandler('onColshapeExit', function(e, s) print('exit', e == PlayerPedId(), s == ball) end)
         print('pointer', Citizen.PointerValueEntity() ~= nil)
     )LUA") && c.Said("names\tfivem\tfalse\ttrue\tes\tfalse\tserver-1\ttrue\tfalse") && c.Said("near\t1\t1\t2\t1\t1") && c.Said("find\ttrue\tfalse"), "compat: what is around, and the names");
+    // The helpers of FiveM that are made with what this game has.
+    c.link.play = [](const std::string& n, const Cells& cells, uint64_t* ret) {
+        const auto f = [&](int i, float v) { uint32_t b; std::memcpy(&b, &v, 4); ret[i / 2] |= uint64_t(b) << (i % 2 * 32); };
+        if (n == "GetEntityForwardVector") { f(0, 0.6f); f(1, 0.8f); return true; }
+        if (n == "GetVehicleBodyHealth" || n == "GetVehicleEngineHealth") { f(0, 0.5f); return true; }  // it counts to 1, and FiveM to 1000
+        if (n == "GetVehicleWheelCount" || n == "GetPlayerWantedLevel") { ret[0] = 4; return true; }
+        if (n == "DoesEntityExist") { ret[0] = cells.at[0] != 0; return true; }
+        if (n == "GetEntityCoords") { f(0, 5.0f); return true; }
+        return false;
+    };
+    Check(c.Run("helpers", R"LUA(
+        print('far', GetDistanceBetweenCoords(0, 0, 0, 3, 4, 12, true), GetDistanceBetweenCoords(vector3(0, 0, 0), vector3(3, 4, 12)), Vdist(vector3(0, 0, 0), 3, 4, 0), Vdist2(0, 0, 0, 3, 4, 0))
+        local low, high = 9, 0
+        for i = 1, 300 do local n = GetRandomIntInRange(2, 5) low, high = math.min(low, n), math.max(high, n) end
+        local f = GetRandomFloatInRange(0.5, 0.75)
+        print('dice', low, high, f >= 0.5 and f <= 0.75)
+        local at = GetOffsetFromCoordAndHeadingInWorldCoords(vector3(10.0, 0.0, 5.0), 90.0, 0.0, 2.0, 1.0)
+        print('offset', math.floor(at.x + 0.5), math.floor(at.y + 0.5), at.z, math.floor(GetAngleBetween_2dVectors(1, 0, 0, 1) + 0.5), GetEntityForwardX(PlayerPedId()) > 0.59)
+        local car = GetGamePool('CVehicle')[1]
+        DecorRegister('fuel', 1) DecorRegister('mine', 2)
+        print('note', DecorExistOn(car, 'fuel'), DecorSetFloat(car, 'fuel', 7), DecorGetFloat(car, 'fuel'), DecorExistOn(car, 'fuel'), DecorSetBool(car, 'mine', false), DecorExistOn(car, 'mine'), DecorGetBool(car, 'mine'), DecorRemove(car, 'fuel'), DecorGetInt(car, 'fuel'), DecorIsRegisteredAsType('mine', 2), DecorSetInt(0, 'fuel', 1))
+        print('around', IsAnyVehicleNearPoint(0, 0, 0, 10.0), IsAnyVehicleNearPoint(0, 0, 0, 1.0), GetRandomVehicleInSphere(vector3(0, 0, 0), 10.0, 0, 0) == car, IsAnyPedNearPoint(900, 0, 0, 5.0), GetNumberOfPlayers())
+        print('box', IsEntityInAngledArea(car, -10.0, 0.0, -1.0, 10.0, 0.0, 1.0, 2.0), IsEntityInAngledArea(car, vector3(-10.0, 3.0, -1.0), vector3(10.0, 3.0, 1.0), 2.0))
+        print('car', IsVehicleDamaged(car), GetVehicleNumberOfWheels(car), IsVehicleDamaged(0), SetVehicleDoorsLockedForAllPlayers(car, true))
+        local n = 0
+        local timer = SetInterval(function() n = n + 1 end, 0)
+        local never = SetInterval(function() print('never') end, 0) ClearInterval(never)
+        CreateThread(function()
+            while n < 3 do Wait(0) end
+            ClearInterval(timer) local before = n Wait(20)
+            print('every', n == before)
+        end)
+        RegisterNUICallbackType('old') AddEventHandler('__cfx_nui:old', function(data, cb) end)
+        print('idle', HasWeaponAssetLoaded(1), HasSoundFinished(1), GetVehicleHandlingFloat(car, 'a', 'b'), IsGameEnhancedVersion(), GetCurrentLanguage(), GetStateBagKeys('global')[1])
+        LocalPlayer.state.job = 'taxi'
+        print('keys', #GetStateBagKeys(('player:%d'):format(GetPlayerServerId(PlayerId()))), LocalPlayer.private.code, pcall(function() LocalPlayer.private.code = 1 end))
+    )LUA"), "helpers: it runs");
+    Check(c.Said("far\t13.0\t5.0\t5.0\t25") && c.Said("dice\t2\t4\ttrue") && c.Said("offset\t8\t0\t6.0\t90\ttrue"), "helpers: how far, dice and what is ahead");
+    Check(c.Said("note\tfalse\ttrue\t7.0\ttrue\ttrue\ttrue\tfalse\ttrue\t0\ttrue\tfalse"), "helpers: notes on an entity");
+    Check(c.Said("around\ttrue\tfalse\ttrue\tfalse\t") && c.Said("box\ttrue\tfalse") && c.Said("car\ttrue\t4\tfalse"), "helpers: what is around");
+    Check(c.Said("idle\ttrue\ttrue\t0.0\tfalse\t4\tnil") && c.Said("keys\t1\tnil\tfalse\t"), "helpers: what does nothing answers, and what is private is not written here");
+    Check(c.Until([&] { return c.Said("every\ttrue"); }) && !c.Said("never"), "helpers: again and again, until it is told to stop");
+    c.link.play = nullptr;
     c.Convar("speed", "7");
     c.Convar("other", "7");
     Check(c.Said("changed\tspeed\t7") && !c.Said("changed\tother") && c.Until([&] { return c.Said("enter\ttrue\ttrue"); }), "compat: a setting that changes, and a zone that somebody enters");

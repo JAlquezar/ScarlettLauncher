@@ -121,6 +121,7 @@ public:
     static constexpr int kNetSource = 65535;  // who sends an event of the server, as in FiveM
     static constexpr const char* kGlobalBag = "global";
     static constexpr const char* kPlayerBag = "player:";
+    static constexpr const char* kPrivateBag = "private:";
     static constexpr const char* kEntityBag = "entity:";
     static constexpr const char* kLocalBag = "localEntity:";
 
@@ -869,6 +870,7 @@ private:
         if (bag.empty() || bag.size() > 128 || key.empty() || key.size() > 128) throw mp::Error("the name of a state is too long, or empty");
         uint32_t number = 0;
         if (bag == kGlobalBag) throw mp::Error("GlobalState can only be written by the server");
+        if (bag.compare(0, std::strlen(kPrivateBag), kPrivateBag) == 0) throw mp::Error("what is private of a player can only be written by the server");
         if (NumberAfter(bag, kPlayerBag, number) && number != self_) throw mp::Error("the state of another player can only be written by that player and by the server");
         if (replicated && bag.compare(0, std::strlen(kLocalBag), kLocalBag) == 0) replicated = false;
         if (replicated && NumberAfter(bag, kEntityBag, number) && !game_.Simulates(number)) {
