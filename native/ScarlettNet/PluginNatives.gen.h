@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Written by tools/natives/natives.py. Do not edit: change plugin.txt and run it again.
-// Table 18eea7adc6894d0b63f54876803d0cd712c145dfe548ca75f26c3bd04f7167b0
+// Table b8b1c0aad2032830bd5f3344fd3cf20317eab2769d87b81ca9b81216f8689ab2
 #pragma once
 
 namespace scarlett::game {
@@ -174,6 +174,12 @@ enum class Fn : uint16_t {
     GetPedWeaponAt,
     RemovePedWeaponByGuid,
     SetVehicleRadioStation,
+    IsVehicleRadioOn,
+    GetVehicleRadioStation,
+    GetRadioSong,
+    GetRadioSongTime,
+    GetRadioSongLength,
+    SkipRadioToTime,
     SetPedMaxMoveBlendRatio,
     ForcePedUpdate,
     HidePedWeapons,
@@ -185,7 +191,7 @@ enum class Fn : uint16_t {
     TaskGoWhileAimingAt,
 };
 
-/// 177 functions. Build 1.0.2.1.
+/// 183 functions. Build 1.0.2.1.
 inline constexpr Row kRows[] = {
     {"IsPedHuman", 0x566D8862467FF9E2ull, 0x04BD0A10u, 80},  // e -> b
     {"IsPedJumping", 0xFF5F4068312543A6ull, 0x04BD0EA0u, 105},  // e -> b
@@ -355,6 +361,12 @@ inline constexpr Row kRows[] = {
     {"GetPedWeaponAt", 0x465FE2ABC5781BB4ull, 0x04A82950u, 96},  // e P i b -> b
     {"RemovePedWeaponByGuid", 0x6E7EEB7AAE3C48EAull, 0x04A8D3D0u, 87},  // e P i -> i
     {"SetVehicleRadioStation", 0x334FA1E99A0A0520ull, 0x04BF73E0u, 181},  // e P -> i
+    {"IsVehicleRadioOn", 0x2D6C7D8A73506B74ull, 0x04BF3FF0u, 87},  // e b#1 -> b
+    {"GetVehicleRadioStation", 0x383462BD52AD0E50ull, 0x04BF40D0u, 99},  // e -> h
+    {"GetRadioSong", 0x82C12348BE8EF532ull, 0x04BF3D20u, 88},  // h -> h
+    {"GetRadioSongTime", 0x9F04FC8DDB7DC4CAull, 0x04BF3DF0u, 78},  // h -> f
+    {"GetRadioSongLength", 0xBD161DCEA2827A85ull, 0x04BF3CC0u, 78},  // h -> f
+    {"SkipRadioToTime", 0xB5F36A8274590B89ull, 0x04BF97B0u, 74},  // h f -> b
     {"SetPedMaxMoveBlendRatio", 0xBD882D146BFE0D2Dull, 0x04BD9930u, 116},  // e f -> 0
     {"ForcePedUpdate", 0xEDB7D5E5DDF7BC7Full, 0x04BC9FF0u, 114},  // e b b -> 0
     {"HidePedWeapons", 0x21C39C1303337791ull, 0x04A885A0u, 77},  // e x b -> 0
@@ -534,6 +546,12 @@ inline int32_t StartScriptFire(uintptr_t base, const abi::Vec3& p1, float p2, co
 inline bool GetPedWeaponAt(uintptr_t base, abi::NativeHandle p1, const void* p2, int32_t p3, bool p4) { Args a; a.E(p1); a.P(p2); a.I(p3); a.B(p4); return Ask(base, Fn::GetPedWeaponAt, a).B(); }
 inline int32_t RemovePedWeaponByGuid(uintptr_t base, abi::NativeHandle p1, const void* p2, int32_t p3) { Args a; a.E(p1); a.P(p2); a.I(p3); return Ask(base, Fn::RemovePedWeaponByGuid, a).I(); }
 inline int32_t SetVehicleRadioStation(uintptr_t base, abi::NativeHandle p1, const void* p2) { Args a; a.E(p1); a.P(p2); return Ask(base, Fn::SetVehicleRadioStation, a).I(); }
+inline bool IsVehicleRadioOn(uintptr_t base, abi::NativeHandle p1) { Args a; a.E(p1); a.B(1); return Ask(base, Fn::IsVehicleRadioOn, a).B(); }
+inline uint32_t GetVehicleRadioStation(uintptr_t base, abi::NativeHandle p1) { Args a; a.E(p1); return Ask(base, Fn::GetVehicleRadioStation, a).H(); }
+inline uint32_t GetRadioSong(uintptr_t base, uint32_t p1) { Args a; a.H(p1); return Ask(base, Fn::GetRadioSong, a).H(); }
+inline float GetRadioSongTime(uintptr_t base, uint32_t p1) { Args a; a.H(p1); return Ask(base, Fn::GetRadioSongTime, a).F(); }
+inline float GetRadioSongLength(uintptr_t base, uint32_t p1) { Args a; a.H(p1); return Ask(base, Fn::GetRadioSongLength, a).F(); }
+inline bool SkipRadioToTime(uintptr_t base, uint32_t p1, float p2) { Args a; a.H(p1); a.F(p2); return Ask(base, Fn::SkipRadioToTime, a).B(); }
 inline void SetPedMaxMoveBlendRatio(uintptr_t base, abi::NativeHandle p1, float p2) { Args a; a.E(p1); a.F(p2); Ask(base, Fn::SetPedMaxMoveBlendRatio, a); }
 inline void ForcePedUpdate(uintptr_t base, abi::NativeHandle p1, bool p2, bool p3) { Args a; a.E(p1); a.B(p2); a.B(p3); Ask(base, Fn::ForcePedUpdate, a); }
 inline void HidePedWeapons(uintptr_t base, abi::NativeHandle p1, bool p2) { Args a; a.E(p1); a.Skip(); a.B(p2); Ask(base, Fn::HidePedWeapons, a); }

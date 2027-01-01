@@ -275,6 +275,7 @@ private:
         standing_ = Rider{};
         fights_.Clear();
         cars_.Clear();
+        radios_.Clear();
         wrecks_.Clear();
         blasts_.Clear(base);
         flights_.Clear(base);
@@ -610,7 +611,9 @@ private:
         share::TheShare().On(Has(kPartShare));
         guards::Now().on.store(Has(kPartGuards) ? 1 : 0);
         const auto& clock = trace::ServerClock::Global();
-        lights::Shared().store(Has(kPartLights) && clock.Known() ? clock.NowMs() : 0);
+        const int64_t serverMs = clock.Known() ? clock.NowMs() : 0;
+        lights::Shared().store(Has(kPartLights) ? serverMs : 0);
+        cars_.Radio(Has(kPartRadio), serverMs);
         cars_.Sample(f.base, f.now, cars, f.night, acts);
         for (const VehicleAct& a : acts) { Send(Tag::VehicleAct, a, true); ++stats_.cars; }
         // While this player gets in or out, the doors belong to this game.
@@ -625,6 +628,11 @@ private:
             return shown;
         }, lit);
         entities_.KeepLights(lit, 600);
+        if (!Has(kPartRadio)) return;
+        std::vector<Radios::One> heard;
+        cars_.Heard(cars, heard);
+        const bool driving = std::any_of(cars.begin(), cars.end(), [&](const CarView& c) { return c.driven && c.vehicle == f.vehicle; });
+        radios_.Play(f.base, f.now, serverMs, f.pos, f.vehicle, driving, heard);
     }
 
     void Bodies(const Frame& f, const std::vector<CarView>& cars) {
@@ -700,6 +708,10 @@ private:
         if (const std::string said = bodies_.Summary(Fine()); !said.empty()) Log(said);
         if (const std::string said = share::TheShare().Told(); !said.empty()) Log("waited for a frame with time / went without it: " + said);
         if (const std::string said = guards::Now().Told(); !said.empty()) Log(said);
+        if (const Radios::Stats& r = radios_.Told(); r.tuned + r.songs + r.refused + r.moved != 0) {
+            std::snprintf(t, sizeof(t), "radio tuned=%u songs=%u refused=%u moved=%u", r.tuned, r.songs, r.refused, r.moved);
+            Log(t);
+        }
         const Dents::Stats& d = dents_.Numbers();
         if (d.told + d.heard + d.failed + stats_.pushed + stats_.pushedIn == 0) return;
         std::snprintf(t, sizeof(t), "dents told=%u/%u bent=%u repaired=%u failed=%u pushed=%u/%u", d.told, d.heard, d.bent, d.repaired, d.failed, stats_.pushed, stats_.pushedIn);
@@ -734,6 +746,7 @@ private:
     Shelter shelter_;
     NpcFights fights_;
     CarStates cars_;
+    Radios radios_;
     NewWrecks wrecks_;
     Blasts blasts_;
     Flights flights_;
