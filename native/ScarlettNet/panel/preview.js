@@ -21,8 +21,11 @@
     rules: { phase: 'ask', ask: 'rules', number: 1, server: list[0].name, text: '1. Respect everybody.\n2. No cheats.\n3. Speak with your character.\n4. What happens in the city stays in the city.' },
     password: { phase: 'ask', ask: 'password', number: 2, server: list[1].name, text: '' }, silent: { phase: 'ask', ask: 'silent', number: 3, server: list[2].name, text: 'The port of the game (UDP 30121) does not answer.' },
     download: { phase: 'ask', ask: 'download', number: 4, server: list[0].name, text: '', files: 214, bytes: 73400320 }, otherKey: { phase: 'ask', ask: 'otherKey', number: 5, server: list[0].name, text: 'This server showed another key than the last time.' } };
+  // ?wheel=ready, new, off or a step of its guide: left, gas, push, button...
+  const which = asked.get('wheel'), wheel = which === 'off' ? { off: true } : which && { name: 'G923 Racing Wheel', ready: which !== 'new', whole: true, motor: true, stopped: false, degrees: 900, lock: 540, dead: 1, curve: 110, force: 50, push: 0, buttons: 10,
+    guide: ['ready', 'new'].includes(which) ? '' : which, which: 'LB', at: 5, of: 10, skip: ['clutch', 'hand', 'push', 'button'].includes(which), again: !!asked.get('again') };
   let tab = asked.get('tab') || 'servers', now = entry[asked.get('entry') || ''];
-  const state = () => say({ type: 'state', tab, language: values.language, version: 'preview', launcher: asked.get('launcher') !== 'no', server: asked.get('in') ? list[0].name : '', clean: true, pad: asked.get('pad') || '', values: { ...values }, keys: keys.map(k => [...k]) });
+  const state = () => say({ type: 'state', tab, language: values.language, version: 'preview', launcher: asked.get('launcher') !== 'no', server: asked.get('in') ? list[0].name : '', clean: true, wheel: tab === 'settings' && wheel ? { ...wheel } : null, pad: asked.get('pad') || '', values: { ...values }, keys: keys.map(k => [...k]) });
   const launcher = () => asked.get('launcher') === 'no' || say({ type: 'launcher', said: { number: 1, list, news, looking: false, entry: { address: '', server: '', text: '', ask: 'none', number: 0, files: 0, bytes: 0, ...now }, here: asked.get('in') ? list[0].address : '', settings: values } });
   window.GetParentResourceName = () => 'scarlett.panel';
   window.calls = [];
@@ -35,10 +38,12 @@
     if (name === 'ready') {
       say({ type: 'microphones', all: [['a', 'Microphone (USB Audio)', true], ['b', 'Headset (Wireless)', false]] });
       say({ type: 'level', now: 37 });
+      say({ type: 'wheel', now: { turn: -40, gas: 65, brake: 20, clutch: 0, hand: 0, seen: 60 } });
       say({ type: 'lines', all: [['10:20:01', 'log', 'ScarlettNet.asi loaded'], ['10:20:04', 'log', '[net] ping 24 ms, 0 % lost, server 203.0.113.10:30121'], ['10:20:05', 'log', '[pages] WARNING a page took 2 seconds'], ['10:20:09', 'told', '> /mic'], ['10:20:09', 'told', '1: Microphone (USB Audio)']] });
     }
     if (name === 'tab') tab = body;
     if (name.startsWith('set/')) values[name.slice(4)] = body;
+    if (name.startsWith('wheel/') && wheel) { const what = name.slice(6); if (what === 'on') wheel.off = body !== '1'; else if (what === 'cancel' || what === 'skip') wheel.guide = ''; else if (what === 'guide') wheel.guide = 'still'; else if (what === 'buttons') wheel.guide = 'button'; else if (what in wheel) wheel[what] = Number(body); }
     if (name.startsWith('bind/')) for (const k of keys) if (k[0] === name.slice(5)) k[2] = body === 'none' ? '-' : body;
     if (name === 'launcher') { const order = JSON.parse(body); if (order.do === 'favorite') { const s = list.find(s => s.address === order.address); if (s) s.favorite = !s.favorite; } if (order.do === 'cancel' || order.do === 'answer') now = entry['']; if (order.do === 'enter') now = entry.joining; }
     state();

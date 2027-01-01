@@ -104,12 +104,16 @@ private:
 /// The same for a single call of the game: it goes to ours, with what it was going to give to the other.
 class CallHook {
 public:
-    /// @param first the whole instruction of the call
-    bool Install(uint8_t* target, const uint8_t* first, size_t bytes, void* ours) {
-        if (page_ != nullptr || !IsReadableExec(target) || !InlineHook::Same(target, first, bytes)) return false;
+    static constexpr size_t kMostBefore = 16;
+
+    /// @param first  the whole instruction of the call
+    /// @param before what is done on the way, if ours wants something more than what the other received
+    bool Install(uint8_t* target, const uint8_t* first, size_t bytes, void* ours, const uint8_t* before = nullptr, size_t beforeBytes = 0) {
+        if (page_ != nullptr || beforeBytes > kMostBefore || !IsReadableExec(target) || !InlineHook::Same(target, first, bytes)) return false;
         page_ = InlineHook::Near(target);
         if (page_ == nullptr) return false;
-        InlineHook::Jump(page_, ours);
+        if (beforeBytes > 0) std::memcpy(page_, before, beforeBytes);
+        InlineHook::Jump(page_ + beforeBytes, ours);
         if (InlineHook::Seal(page_) && InlineHook::PutCall(target, page_, bytes)) return true;
         VirtualFree(page_, 0, MEM_RELEASE);
         page_ = nullptr;

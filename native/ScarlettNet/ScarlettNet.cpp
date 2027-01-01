@@ -53,6 +53,8 @@
 #include "ViewportProjection.h"
 #include "VoiceOrders.h"
 #include "WardrobeCatalog.h"
+#include "WheelGame.h"
+#include "WheelOrders.h"
 #include "WheelWish.h"
 
 #include <atomic>
@@ -391,6 +393,7 @@ static float WrapLocalRadians(float value) {
 }
 
 static constexpr const wchar_t* kPadsOffFile = L"\\scarlett_pads_off.txt";
+static constexpr const wchar_t* kWheelOffFile = L"\\scarlett_wheel_off.txt";
 
 /// The gamepad that the player uses, as XInput says it. It may be of another maker.
 static bool PollPad(ScarlettXInputState& outSt) {
@@ -1877,6 +1880,37 @@ private:
     uintptr_t base_ = 0;
 } g_sky;
 
+/// What the steering wheel of this player, if there is one, has to know of the car: it drives only while this goes on saying so.
+static void TellWheel(uintptr_t base, ULONGLONG now, scarlett::abi::NativeHandle vehicle, int32_t nativeSeat) {
+    using scarlett::game::Ride;
+    auto& desk = scarlett::wheel::Wheel::The().TheDesk();
+    if (!desk.Wants()) return;
+    static scarlett::abi::NativeHandle s_car{};
+    static Ride s_ride = Ride::Unknown;
+    static uint64_t s_number = 0;
+    static float s_heading = 0;
+    static double s_ms = 0;
+    scarlett::wheel::Drive d;
+    d.ms = now;
+    if (!(vehicle == s_car)) { s_car = vehicle; s_ride = vehicle.IsValid() ? scarlett::game::RideOf(base, vehicle) : Ride::Unknown; ++s_number; s_ms = 0; }
+    // A plane is not flown with a steering wheel. What is not known is a car of a mod.
+    if (!vehicle.IsValid() || nativeSeat != -1 || scarlett::game::Flies(s_ride) || s_ride == Ride::Train) { desk.Tell(d); return; }
+    d.driving = true;
+    d.car = s_number;
+    d.menu = g_scriptMenuOpen || g_controlsLocked.load();
+    const scarlett::abi::Vec3 v = scarlett::abi::GetEntityVelocity(base, vehicle);
+    const float heading = scarlett::abi::GetEntityHeading(base, vehicle), s = std::sin(heading), c = std::cos(heading);
+    d.speed = c * v.y - s * v.x;
+    d.side = c * v.x + s * v.y;
+    const double at = PreciseMs(), since = at - s_ms;
+    if (s_ms != 0 && since > 1.0 && since < 200.0) d.yaw = -std::remainder(heading - s_heading, 6.2831853f) / static_cast<float>(since / 1000.0);
+    s_heading = heading;
+    s_ms = at;
+    if (scarlett::game::Pedals p; scarlett::game::HasPedals(s_ride) && scarlett::game::ReadPedals(base, vehicle, p)) d.steer = -p.steer;
+    d.air = !scarlett::game::Floats(s_ride) && scarlett::game::IsEntityInAir(base, vehicle);
+    desk.Tell(d);
+}
+
 /// In the turn of each script, also without a session: what the resources changed in the scripts and in the shops of the game is given back then.
 void StepStory(uintptr_t base, void* scrVmContext) {
     const ULONGLONG now = GetTickCount64();
@@ -2153,6 +2187,7 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
                 fastVeh = scarlett::abi::GetVehiclePedIsIn(base, fastPed);
                 fastNativeSeat = scarlett::abi::GetSeatPedIsUsing(base, fastPed);
             }
+            { PartOfFrame part("steering wheel"); TellWheel(base, now, fastVeh, fastNativeSeat); }
             std::vector<scarlett::abi::NativeHandle> ambExcludedForPeers;
             g_ambientSync.CollectManagedEntityHandles(ambExcludedForPeers);
             g_entitySync.CollectHandles(ambExcludedForPeers);
@@ -2529,7 +2564,7 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
                 if ((inBrake && localVehFwdSpeed > -0.25f) || (localVehFwdSpeed > 1.5f && accel < -3.5f)) {
                     localVehFlags |= scarlett::peers::kVehFlagBrake;
                 }
-                if (inHandbrake) {
+                if (inHandbrake || scarlett::wheel::Wheel::The().TheDesk().Brakes(now)) {
                     localVehFlags |= scarlett::peers::kVehFlagHandbrake;
                 }
                 if (g_ownLights.Low() || g_ownLights.High()) {
@@ -4309,6 +4344,15 @@ void TakeMenuPick(SOCKET udpSock) {
     TerminateProcess(GetCurrentProcess(), 0);  // the build of a console has no row to close itself, and no function for it
 }
 
+/// The steering wheel, on until the player says no.
+void TurnWheel(const std::wstring& modDir, bool on) {
+    auto& wheel = scarlett::wheel::Wheel::The();
+    if (on == wheel.On()) return;
+    const std::wstring off = modDir + kWheelOffFile;
+    if (on) { DeleteFileW(off.c_str()); wheel.Start(); } else { scarlett::voice::detail::WriteSmallFile(off, ""); wheel.Stop(); }
+    LogLine(modDir, on ? "[wheel] on" : "[wheel] off");
+}
+
 /// The orders that this computer does by itself, from the chat or from the console of the panel. They also serve without a server.
 bool OwnOrder(SOCKET udpSock, const std::wstring& modDir, const SessionConfig& cfg, const std::string& msg) {
     if (g_panel.Order(msg)) return true;
@@ -4368,6 +4412,16 @@ bool OwnOrder(SOCKET udpSock, const std::wstring& modDir, const SessionConfig& c
             if (changed && on) { DeleteFileW(off.c_str()); scarlett::pads::PadHid::The().Start(); }
             else if (changed) { scarlett::voice::detail::WriteSmallFile(off, ""); scarlett::pads::PadHid::The().Stop(); }
             LogLine(modDir, std::string("[pad] ") + (on ? "on, " : "off, ") + std::to_string(scarlett::pads::PadGame::Kept()) + " times kept from the game");
+            g_nametagOverlay.PushEvent(scarlett::ui::EventKind::Chat, said, 9000);
+            return true;
+        }
+    }
+    {
+        std::string said;
+        auto& wheel = scarlett::wheel::Wheel::The();
+        bool on = wheel.On(), changed = false;
+        if (scarlett::wheel::WheelOrder(msg, on, changed, wheel.TheDesk(), said)) {
+            if (changed) TurnWheel(modDir, on);
             g_nametagOverlay.PushEvent(scarlett::ui::EventKind::Chat, said, 9000);
             return true;
         }
@@ -4765,7 +4819,36 @@ scarlett::panel::Panel::Plugin PanelNeeds(const std::wstring& modDir) {
     p.clean = [] { return g_voiceEngine.Clean(); };
     p.setClean = [](bool on) { return g_voiceEngine.SetClean(on); };
     p.level = [] { g_voiceEngine.WatchLevel(GetTickCount64()); return g_voiceEngine.MicLevel(); };
+    p.wheel = [] {
+        auto& wheel = scarlett::wheel::Wheel::The();
+        return wheel.On() ? wheel.TheDesk().State(GetTickCount64()) : std::string("off");
+    };
+    p.wheelMoves = [] { return scarlett::wheel::Wheel::The().TheDesk().Moves(); };
+    p.toWheel = [modDir](const std::string& what, const std::string& value) {
+        if (what == "on") TurnWheel(modDir, value == "1");
+        else scarlett::wheel::Wheel::The().TheDesk().Order(what, value);
+    };
     return p;
+}
+
+/// The steering wheel: where its numbers are kept, and what of ours it has to respect.
+void OpenWheel(const std::wstring& modDir, bool on) {
+    scarlett::wheel::Desk::Plugin p;
+    p.load = [modDir] { std::string text; scarlett::voice::detail::ReadSmallFile(modDir + L"\\scarlett_wheel.txt", text); return text; };
+    p.save = [modDir](const std::string& text) { scarlett::voice::detail::WriteSmallFile(modDir + L"\\scarlett_wheel.txt", text); };
+    p.holds = [] { return scarlett::pads::PadGame::HoldsNow(); };
+    p.tell = [](const std::string& line) { g_nametagOverlay.ShowToast(line, 7000); };
+    // The code of the maker of each motor runs inside of the game.
+    p.mayPush = [modDir] {
+        static scarlett::Tried tried;
+        return tried.Begin(modDir, L"scarlett_wheel.trial", scarlett::net::Snet2ClientSession::kClientTag, GetTickCount64());
+    };
+    auto& wheel = scarlett::wheel::Wheel::The();
+    wheel.Open(std::move(p));
+    scarlett::pads::PadGame::Also = [](uint64_t now, const scarlett::pads::Holds& h, const void* receiver, bool said, scarlett::pads::GameState& s, bool& pause) {
+        return scarlett::wheel::IntoGame(scarlett::wheel::Wheel::The().TheDesk(), now, h, receiver, said, s, pause);
+    };
+    if (on) wheel.Start();
 }
 
 DWORD WINAPI WorkerThread(LPVOID) {
@@ -4875,6 +4958,7 @@ DWORD WINAPI WorkerThread(LPVOID) {
             };
         };
         if (isOn(kPadsOffFile)) scarlett::pads::PadHid::The().Start();
+        OpenWheel(modDir, isOn(kWheelOffFile));
         g_scriptGame.SetPhotos(&scarlett::photo::FramePhoto::The(), isOn(L"\\scarlett_photos_off.txt"), keep(L"\\scarlett_photos_off.txt"));
         g_scriptGame.SetScreens(isOn(L"\\scarlett_screens_off.txt"), keep(L"\\scarlett_screens_off.txt"));
         g_scriptGame.SetHooks(ScriptHooks());
@@ -4887,6 +4971,8 @@ DWORD WINAPI WorkerThread(LPVOID) {
                 out.push_back({"/clean", scarlett::i18n::Tr("[on|off] Takes the noise of your microphone away", "[on|off] Quita el ruido de tu micr\xC3\xB3""fono")});
             if (word.size() > 1 && std::string("/pad").rfind(word, 0) == 0)
                 out.push_back({"/pad", scarlett::i18n::Tr("[on|off] PlayStation and Switch gamepads in our menus", "[on|off] Mandos de PlayStation y Switch en nuestros men\xC3\xBAs")});
+            if (word.size() > 1 && std::string("/wheel").rfind(word, 0) == 0)
+                out.push_back({"/wheel", scarlett::i18n::Tr("[on|off|force 0-100] Your steering wheel, and how strong it pushes", "[on|off|force 0-100] Tu volante, y cu\xC3\xA1nta fuerza hace")});
             if (word.size() > 1 && std::string("/menu").rfind(word, 0) == 0)
                 out.push_back({"/menu", scarlett::i18n::Tr("[on|off] Servers, settings, keys and console. With off, its key does nothing", "[on|off] Servidores, ajustes, teclas y consola. Con off, su tecla no hace nada")});
             if (word.size() > 1 && std::string("/bug").rfind(word, 0) == 0)
@@ -5030,6 +5116,7 @@ DWORD WINAPI WorkerThread(LPVOID) {
             scarlett::menu::PauseMenu::TakeLines(drained);
             scarlett::phone::PhoneApps::TakeLines(drained);
             scarlett::pads::PadHid::The().TakeLines(drained);
+            scarlett::wheel::Wheel::The().TheDesk().TakeLines(drained);
             for (std::string& line : g_scriptGame.TakeLines()) drained.push_back(std::move(line));
             if (std::string line = g_scriptGame.Stuck(GetTickCount64()); !line.empty()) drained.push_back(std::move(line));
             for (const std::string& line : drained) {
@@ -5522,6 +5609,7 @@ DWORD WINAPI WorkerThread(LPVOID) {
     }
 
     scarlett::trace::WorldLog::Global().Flush();
+    scarlett::wheel::Wheel::The().Stop();
     if (g_udpWorker != nullptr) {
         WaitForSingleObject(g_udpWorker, 1500);
         CloseHandle(g_udpWorker);

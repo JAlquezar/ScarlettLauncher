@@ -112,7 +112,9 @@ struct Around {
     std::vector<std::string> asked, told, ran, bound, chosen;
     std::vector<panel::Heard> heard;
     std::set<int> down;
-    std::string server;
+    std::string server, wheel, moves;
+    std::vector<std::string> wheeled;
+    int lookedAtWheel = 0;
     bool may = true, clean = true, full = false;
 
     panel::Panel::Plugin Make(const fs::path& folder) {
@@ -135,6 +137,9 @@ struct Around {
         p.clean = [this] { return clean; };
         p.setClean = [this](bool on) { clean = on; return true; };
         p.level = [] { return 0.1f; };
+        p.wheel = [this] { ++lookedAtWheel; return wheel; };
+        p.wheelMoves = [this] { return moves; };
+        p.toWheel = [this](const std::string& what, const std::string& value) { wheeled.push_back(what + "=" + value); };
         return p;
     }
     size_t Asked(const std::string& what) const { size_t n = 0; for (const std::string& s : asked) n += s.find(what) != std::string::npos; return n; }
@@ -230,8 +235,28 @@ static void Turns(const fs::path& folder) {
     screen.Call("bind/voicerange", "K");
     turn();
     Check(a.chosen == std::vector<std::string>{"id2"} && !a.clean && a.bound == std::vector<std::string>{"voicerange=K"}, "voice: another one, the noise, and the key of the whisper");
+
+    Check(a.lookedAtWheel > 0 && screen.Said("\"wheel\":null") && !screen.Said("\"type\":\"wheel\""), "wheel: without one, the page knows that there is none");
+    a.wheel = "{\"name\":\"G29\",\"ready\":true}";
+    a.moves = "{\"turn\":12}";
+    turn(300);
+    Check(screen.Said("\"wheel\":{\"name\":\"G29\",\"ready\":true}") && screen.Said("{\"type\":\"wheel\",\"now\":{\"turn\":12}}"), "wheel: what there is, and how it moves");
+    screen.said.clear();
+    turn(600);
+    Check(!screen.Said("\"type\":\"wheel\"") && !screen.Said("\"type\":\"state\""), "wheel: still, nothing is said again");
+    a.wheel = "off";
+    screen.Call("wheel/force", "35");
+    screen.Call("wheel/guide");
+    screen.Call("wheel/lock", std::string(100, '9'));
+    turn();
+    Check(a.wheeled == std::vector<std::string>{"force=35", "guide="} && screen.Said("\"wheel\":{\"off\":true}"), "wheel: what the page asks for arrives, and turned off it says so");
+    a.wheel = a.moves = "";
     panel.Lines().Push("[net] hello");
     screen.Call("tab", "console");
+    turn();
+    const int looked = a.lookedAtWheel;
+    turn(600);
+    Check(a.lookedAtWheel == looked, "wheel: with the page in another place nobody looks at it, and its guide ends");
     screen.Call("run", "mic");
     screen.Call("run", "/bug");
     turn();

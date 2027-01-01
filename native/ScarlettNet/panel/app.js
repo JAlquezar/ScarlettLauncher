@@ -145,6 +145,7 @@ function draw() {
   at('order').placeholder = words.order;
   if (tab === 'console') { rows = []; drawHints(); drawKeys(); if (!at('lines').childNodes.length) drawLines(); }
   else show({ servers: serverRows, settings: settingRows, keys: keyRows }[tab]());
+  if (tab === 'settings') drawMoves();
 }
 
 // ---------------------------------------------------------------- servers
@@ -274,19 +275,20 @@ function question(e) {
 }
 
 function drawEntry() {
-  const e = launcher.entry ?? { phase: '' }, now = JSON.stringify([e, state.language]);
+  const e = launcher.entry ?? { phase: '' }, guide = !e.phase && tab === 'settings' && state.wheel?.guide ? state.wheel : null, now = JSON.stringify([e, state.language, guide && [guide.guide, guide.which, guide.again]]);
   if (now === asked) return;
   asked = now;
   // How the one of before ended was already said.
   if (e.phase === 'inside' && !started) { order({ do: 'cancel' }); return; }
   if (e.phase && e.phase !== 'inside' && e.phase !== 'failed') started = true;
   const was = asking;
-  asking = question(e);
+  asking = guide ? wheelQuestion(guide) : question(e);
   if (e.phase === 'inside') { started = false; setTimeout(() => order({ do: 'cancel' }), 4000); }
   at('veil').hidden = !asking;
   if (!asking) { if (was) { at('secret').value = ''; at('secret').blur(); } return; }
   at('title').textContent = asking.title;
   at('text').textContent = asking.text;
+  at('seen').hidden = !asking.seen;
   at('text').scrollTop = 0;
   at('secret').hidden = !asking.secret;
   pick = asking.careful ? asking.choices.length - 1 : 0;
@@ -306,7 +308,8 @@ function drawChoices() {
 
 function keyInQuestion(e) {
   const all = asking.choices;
-  if (e.key === 'Escape') all[all.length - 1][1]();
+  if (e.key === 'Enter' && e.repeat) ;  // still the one that opened this
+  else if (e.key === 'Escape') all[all.length - 1][1]();
   else if (e.key === 'Enter') all[pick][1]();
   else if (e.key === 'ArrowDown' || e.key === 'ArrowUp' || e.key === 'Tab') {
     const by = e.key === 'ArrowUp' || e.shiftKey ? -1 : 1, text = at('text');
@@ -334,6 +337,44 @@ function slider(name, least, most, step, text) {
   return line(name, words[name], { note: words[name + 'Note'], left: () => turn(-1), right: () => turn(1), parts: [bar, turns(text(now), () => turn(-1), () => turn(1))] });
 }
 
+// The steering wheel: only when there is one.
+let moves = {};
+const MOVING = { wheelTurn: 'turn', wheelGas: 'gas', wheelBrake: 'brake', seen: 'seen' };
+function drawMoves() { for (const id in MOVING) at(id)?.style.setProperty('--full', (moves[MOVING[id]] ?? 0) / 100); }
+
+function wheelQuestion(w) {
+  const name = w.guide[0].toUpperCase() + w.guide.slice(1), button = { VIEW: 'View', MENU: 'Menu' }[w.which] ?? w.which;
+  const choices = [[words.cancel, () => tell('wheel/cancel')]];
+  if (w.skip) choices.unshift([words.skip, () => tell('wheel/skip')]);
+  return { title: fill(words[`wheel${name}`], button), text: (w.again ? `${words.wheelAgain}\n\n` : '') + fill(words[`wheel${name}Text`], button, w.at, w.of), choices, seen: !['still', 'button'].includes(w.guide) };
+}
+
+function wheelRows() {
+  const w = state.wheel;
+  if (!w) return [];
+  const on = choice('wheelOn', words.wheelOn, [w.name, words.wheelOnNote].filter(Boolean).join('\n\n'), [[true, words.yes], [false, words.off]], !w.off, v => tell('wheel/on', v ? 1 : 0));
+  if (w.off) return [head(words.wheel), on];
+  const set = (name, now) => { w[name] = now; tell(`wheel/${name}`, now); draw(); };
+  const number = (name, least, most, step, text, more = {}) => {
+    const bar = make('span', null, 'bar'), turn = by => set(name, Math.min(most, Math.max(least, (Math.round(w[name] / step) + by) * step)));
+    bar.style.setProperty('--full', (w[name] - least) / (most - least));
+    return line(name, words[name], { note: words[`${name}Note`], left: () => turn(-1), right: () => turn(1), parts: [bar, turns(text(w[name]), () => turn(-1), () => turn(1))], ...more });
+  };
+  const guide = line('wheelGuide', words.wheelGuide, { note: words.wheelGuideNote, does: words.begin, enter: () => tell('wheel/guide'), warning: w.ready ? '' : words.wheelNeeds, parts: [!w.ready && make('span', '!', 'warn')] });
+  if (!w.ready) return [head(words.wheel), on, guide];
+  const bar = (id, name) => { const b = make('span', null, name); b.id = id; return b; };
+  const degrees = n => fill(words.turned, n), percent = n => `${n} %`;
+  return [
+    head(words.wheel), on,
+    line('wheelNow', words.wheelNow, { note: words.wheelNowNote, warning: w.whole ? '' : words.wheelLost, parts: [bar('wheelTurn', 'bar turn'), bar('wheelBrake', 'bar short'), bar('wheelGas', 'bar short level')] }),
+    guide,
+    line('wheelButtons', words.wheelButtons, { note: words.wheelButtonsNote, does: words.begin, enter: () => tell('wheel/buttons'), parts: [make('span', w.buttons)] }),
+    number('lock', 90, w.degrees, 30, degrees), number('degrees', 180, 2520, 30, degrees), number('dead', 0, 30, 1, percent), number('curve', 50, 250, 10, n => percent(n - 100)),
+    w.motor && number('force', 0, 100, 5, percent, { note: [words.forceNote, w.push === 0 && words.forceLooks].filter(Boolean).join('\n\n'), warning: w.stopped ? words.forceStopped : '' }),
+    line('wheelForget', words.wheelForget, { note: words.wheelForgetNote, sure: words.sureForget, enter: () => { if (sure !== 'wheelForget') { sure = 'wheelForget'; return mark(); } sure = ''; tell('wheel/forget'); mark(); } }),
+  ].filter(Boolean);
+}
+
 function settingRows() {
   const mics = microphones?.length ? [['', words.windows], ...microphones.map(m => [m[0], m[1]])] : [['', microphones ? words.noMicrophone : words.moment]];
   const meter = make('span', null, 'bar level');
@@ -348,6 +389,7 @@ function settingRows() {
     choice('voicePushToTalk', words.voicePushToTalk, words.voicePushToTalkNote, [['true', fill(words.hold, value('keyVoicePtt') || 'V')], ['false', words.open]], value('voicePushToTalk'), v => put('voicePushToTalk', v)),
     slider('voiceVolume', 0, 150, 5, n => `${n} %`), slider('voiceRangeMeters', 10, 120, 5, n => fill(words.metres, n)),
     line('distance', words.distance, { note: words.distanceNote, does: words.keys, enter: far && (() => { chosen.keys = 'voicerange'; go('keys'); }), parts: [far ? far[2] === '-' ? make('span', words.none) : make('kbd', far[2]) : make('span', words.distanceNone)] }),
+    ...wheelRows(),
     head(words.privacy), ...['homeGuard', 'askDownload', 'returnsAlone', 'pingServers', 'streamerPrivacy'].map(yesNo),
     head(words.menu), choice('language', words.language, words.languageNote, [['en', 'English'], ['es', 'Español'], ['pt', 'Português']], state.language, v => { state.language = v; words = WORDS[v]; put('language', v); }),
     choice('textSize', words.textSize, words.textSizeNote, [['100', words.textNormal], ['115', words.textBig], ['130', words.textBigger]], value('textSize') || '100', v => put('textSize', v)),
@@ -557,6 +599,7 @@ addEventListener('message', e => {
     if (changed && tab === 'servers') draw();
     drawEntry();
   } else if (m.type === 'microphones') { microphones = m.all; if (tab === 'settings') draw(); }
+  else if (m.type === 'wheel') { moves = m.now; drawMoves(); }
   else if (m.type === 'level') { level = m.now; at('level')?.style.setProperty('--full', level / 100); }
   else if (m.type === 'lines') addLines(m.all);
 });

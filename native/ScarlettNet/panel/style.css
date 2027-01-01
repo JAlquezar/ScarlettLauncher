@@ -42,8 +42,10 @@ header { display: flex; align-items: baseline; gap: 4vh; width: 124vh; max-width
 #rows svg.star { color: rgb(255 255 255 / .4); }
 #rows svg.star.full { color: var(--accent); fill: currentColor; }
 #rows .on .star.full { color: #c93673; }
-#rows .bar { width: 16vh; height: .8vh; border-radius: .4vh; background: rgb(255 255 255 / .22); overflow: hidden; }
-#rows .bar::after { content: ""; display: block; height: 100%; border-radius: inherit; background: currentColor; transform-origin: left; transform: scaleX(var(--full, 0)); }
+:is(#rows, #ask) .bar { width: 16vh; height: .8vh; border-radius: .4vh; background: rgb(255 255 255 / .22); overflow: hidden; }
+:is(#rows, #ask) .bar::after { content: ""; display: block; height: 100%; border-radius: inherit; background: currentColor; transform-origin: left; transform: scaleX(var(--full, 0)); }
+#rows .bar.short { width: 9vh; }
+#rows .bar.turn::after { width: 50%; margin-left: 50%; border-radius: 0; }
 #rows .level { color: var(--good); }
 #rows .on .bar { background: rgb(32 23 42 / .2); }
 #rows .on .bar.level { color: #2f8a3a; }
@@ -74,6 +76,7 @@ footer .count { margin-left: auto; color: var(--quiet); font-variant-numeric: ta
 #text { max-height: 40vh; margin-top: 1.6vh; overflow-y: auto; scrollbar-width: thin; scrollbar-color: rgb(255 255 255 / .3) transparent; color: rgb(255 255 255 / .86); white-space: pre-line; overflow-wrap: anywhere; }
 #text:empty { display: none; }
 #secret { margin-top: 1.6vh; }
+#ask .bar { display: block; width: 100%; margin-top: 2.4vh; color: var(--good); }
 #choices { margin: 2.4vh -1.6vh 0; }
 #choices div { min-height: 4.8vh; padding: 1vh 1.6vh; font-weight: 600; cursor: pointer; }
 #choices .on { background: #fff; color: var(--dark); text-shadow: none; }

@@ -44,7 +44,7 @@ Press **F1** in the game, also when you play alone. It needs Microsoft WebView2,
 | Tab | What it has |
 |---|---|
 | **Servers** | The same list as the launcher, with people and ping, your favorites and the last ones you played, a box to search or to write an address or a code, and **Quick play**, which looks for a server with people and a good ping and tries up to three. |
-| **Settings** | Voice (microphone with a level bar, noise, volume, how far you hear), privacy, language and the key of this menu. What you change works at once. |
+| **Settings** | Voice (microphone with a level bar, noise, volume, how far you hear), your steering wheel if there is one, privacy, language and the key of this menu. What you change works at once. |
 | **Keys** | Every key of Scarlett and of the resources of the server you are in, with the whisper, speak and shout key. Enter changes one, Del removes it and Backspace brings back the usual one. |
 | **Console** | What the plugin writes in its log, and a line to run any order, such as `/bug the car disappeared`. |
 
@@ -61,6 +61,18 @@ The gamepads of Xbox, PlayStation (DualShock 4 and DualSense) and Switch Pro wor
 - `/pad` says which one is being read. `/pad off` leaves the PlayStation and Switch ones only for the game, and `/pad on` brings them back.
 - The game itself hears them through the port. If yours does not move the character, look at the gamepad settings of the port.
 - A Switch gamepad by USB only speaks when the port wakes it up. If our menus do not hear it, use Bluetooth.
+
+### Steering wheels
+Plug it in, also in the middle of a game, and get into a car in a server. It steers, and its pedals, its clutch, its handbrake and its buttons work. The wheels are read with DirectInput, which comes with Windows: no other program is needed, only the driver of its maker.
+
+- **The first time**, open **F1 > Settings > Steering wheel > Adjust it**. It asks you to turn it to the left and to press each pedal, one after the other. The G29, the G920 and the G923 of Logitech already know their pedals and can drive without it.
+- In the same place there are bars that move with the wheel and the pedals, how far you have to turn it, the dead zone, which button does what, and the **force**.
+- **The force** pulls to the middle, more the faster you go, gets lighter when the front wheels slide or are in the air, and lets you feel a crash. It begins low: raise it little by little, because some wheels can hurt a hand. At zero the motor does not move.
+- The first time, leave the car still with your hands off the wheel for a few seconds. It moves a little by itself to see which way its motor pushes. Until it knows, there is no force.
+- It only drives cars, motorbikes and boats. On foot, in a plane, in a menu, in the chat or with another window in front it does nothing, and its motor stops.
+- **Degrees of your wheel** has to be the same number as in the program of its maker.
+- `/wheel` says which one is being read, `/wheel force 30` changes its force, `/wheel off` leaves it alone and `/wheel on` brings it back.
+- A wheel that Windows shows as an Xbox gamepad is left to the game, so that it does not count twice. Many have a switch or a button to choose the PC mode, which is the one with force.
 
 ## 6. Hosting Your Own 2nd-PC Server
 Use **Scarlett Server Host** (`ScarlettServer v0.5.0+`) — it requires **no GTA 6 installation or heavy GPU**, supports `--headless --profile <name>`, native UDP real-time world sync, modular resources, roles/whitelist/backups, and Discord Webhooks.

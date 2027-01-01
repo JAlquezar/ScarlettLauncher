@@ -82,42 +82,66 @@ private:
 /// The game adds up its gamepads in 0x007A4150, and here it asks each one: IGameInputReading::GetGamepadState, number 22 of its table.
 inline constexpr uint32_t kAsksPad = 0x007A4255;
 inline constexpr uint8_t kAsksPadBytes[] = {0xFF, 0x90, 0xB0, 0x00, 0x00, 0x00};
+/// Who adds them up stays in RSI from here on, and our function receives it in R8.
+inline constexpr uint32_t kKeepsSelf = 0x007A418F;
+inline constexpr uint8_t kKeepsSelfBytes[] = {0x48, 0x89, 0xCE}, kGivesSelf[] = {0x49, 0x89, 0xF0};
 
 class PadGame {
 public:
+    /// What something else of ours adds to what the game hears: the steering wheel. Put before Open.
+    /// @param receiver who adds up the gamepads, or nothing when it is not known
+    /// @param said     whether this one had something to say
+    /// @returns the same, for the game
+    using AlsoFn = bool (*)(uint64_t now, const Holds& h, const void* receiver, bool said, GameState& s, bool& pause);
+    static inline AlsoFn Also = nullptr;
+
     /// @returns what the log says about it
     static std::string Open(const std::wstring& directory, const std::string& version, uintptr_t base, ULONGLONG nowMs) {
         if (!tried_.Begin(directory, L"scarlett_pads.trial", version, nowMs)) return "the game closed twice while it was tried: with this version a menu does not keep a PlayStation or Switch gamepad from the game";
-        return hook_.Install(reinterpret_cast<uint8_t*>(base + kAsksPad), kAsksPadBytes, sizeof(kAsksPadBytes), reinterpret_cast<void*>(&OnAsk))
+        self_ = hook::InlineHook::Same(reinterpret_cast<const uint8_t*>(base + kKeepsSelf), kKeepsSelfBytes, sizeof(kKeepsSelfBytes));
+        return hook_.Install(reinterpret_cast<uint8_t*>(base + kAsksPad), kAsksPadBytes, sizeof(kAsksPadBytes), reinterpret_cast<void*>(&OnAsk), kGivesSelf, self_ ? sizeof(kGivesSelf) : 0)
             ? "a menu keeps the PlayStation and Switch gamepads from the game" : "this build is another one: a menu does not keep a PlayStation or Switch gamepad from the game";
     }
-    /// How many times something was kept from the game.
-    static uint32_t Kept() { return kept_.load(std::memory_order_relaxed); }
-
-private:
-    static bool __fastcall OnAsk(void* reading, GameState* s) {
-        using AskFn = bool(__fastcall*)(void*, GameState*);
-        const bool said = (*reinterpret_cast<AskFn**>(reading))[22](reading, s);
-        if (!said || s == nullptr) return said;
-        State pad;
-        uint64_t usedMs = 0;
-        const bool here = PadHid::The().Newest(GetTickCount64(), pad, usedMs);
+    /// What is ours now, and not of the game.
+    static Holds HoldsNow() {
         namespace d = input::detail;
         Holds h;
         h.menu = d::IsCaptureOrGrace();
         h.page = d::g_pageKeys.load(std::memory_order_acquire);
         h.phone = d::g_phoneHeld.load(std::memory_order_acquire);
         h.noPause = d::g_antiPauseActive.load(std::memory_order_acquire);
-        const GameState was = *s;
-        if (filter_.Apply(h, here, usedMs, pad, *s)) d::MarkBlockedPause();
-        if (was.buttons != s->buttons || was.leftX != s->leftX || was.leftY != s->leftY) kept_.fetch_add(1, std::memory_order_relaxed);
-        return said;
+        return h;
+    }
+    /// How many times something was kept from the game.
+    static uint32_t Kept() { return kept_.load(std::memory_order_relaxed); }
+
+private:
+    static bool __fastcall OnAsk(void* reading, GameState* s, const void* receiver) {
+        using AskFn = bool(__fastcall*)(void*, GameState*);
+        const bool said = (*reinterpret_cast<AskFn**>(reading))[22](reading, s);
+        if (s == nullptr || (!said && Also == nullptr)) return said;
+        State pad;
+        uint64_t usedMs = 0;
+        const bool here = PadHid::The().Newest(GetTickCount64(), pad, usedMs);
+        namespace d = input::detail;
+        const Holds h = HoldsNow();
+        if (said) {
+            const GameState was = *s;
+            if (filter_.Apply(h, here, usedMs, pad, *s)) d::MarkBlockedPause();
+            if (was.buttons != s->buttons || was.leftX != s->leftX || was.leftY != s->leftY) kept_.fetch_add(1, std::memory_order_relaxed);
+        }
+        if (Also == nullptr) return said;
+        bool pause = false;
+        const bool answer = Also(GetTickCount64(), h, self_ ? receiver : nullptr, said, *s, pause);
+        if (pause) d::MarkBlockedPause();
+        return answer;
     }
 
     static inline hook::CallHook hook_;
     static inline PadFilter filter_;  // only the thread of the game that asks
     static inline Tried tried_;
     static inline std::atomic<uint32_t> kept_{0};
+    static inline bool self_ = false;  // written before the hook is there
 };
 
 #endif
