@@ -38,7 +38,7 @@ Aperte **F1** no jogo, também quando joga sozinho.
 | Aba | O que tem |
 |---|---|
 | **Servidores** | A mesma lista do launcher, com a gente que há e o ping, os seus favoritos e os últimos em que você jogou, um campo para procurar ou escrever um endereço ou um código, e **Jogo rápido**, que procura um servidor com gente e bom ping e tenta até três. |
-| **Configurações** | A voz (o microfone com uma barra de nível, o ruído, o volume, até onde você ouve), a privacidade e o idioma. O que você muda vale na hora. |
+| **Configurações** | A voz (o microfone com uma barra de nível, o ruído, o volume, até onde você ouve), o seu volante se houver um, a privacidade e o idioma. O que você muda vale na hora. |
 | **Teclas** | Todas as teclas da Scarlett e dos recursos do servidor em que você está. Enter muda uma, Delete a tira e Backspace devolve a de sempre. Com as setas para os lados se mudam os botões do controle. |
 | **Console** | O que o plugin escreve no registro, e uma linha para dar qualquer comando, como `/bug o carro sumiu`. |
 
@@ -57,6 +57,18 @@ Os controles de Xbox, PlayStation (DualShock 4 e DualSense) e Switch Pro funcion
 - `/pad` diz qual está sendo lido. `/pad off` deixa os de PlayStation e Switch só para o jogo, e `/pad on` os traz de volta.
 - Quem entrega o controle ao jogo é o port. Se o seu não mexe o personagem, olhe a configuração de controles do port.
 - Um controle de Switch por USB só fala quando o port o acorda. Se os nossos menus não o ouvirem, use o Bluetooth.
+
+### Volantes
+Conecte-o, também no meio do jogo, e entre em um carro em um servidor. Ele dirige, e os pedais, a embreagem, o freio de mão e os botões funcionam. Os volantes são lidos com o DirectInput, que já vem com o Windows: não precisa de outro programa, só do driver do fabricante.
+
+- **Na primeira vez**, abra **F1 > Configurações > Volante > Ajustá-lo**. Ele pede para você girá-lo para a esquerda e pisar em cada pedal, um depois do outro. O G29, o G920 e o G923 da Logitech já conhecem os seus pedais e podem dirigir sem isso.
+- No mesmo lugar há barras que se mexem com o volante e os pedais, quanto é preciso girá-lo, a zona morta, que botão faz o quê, e a **força**.
+- **A força** puxa para o centro, mais quanto mais rápido você vai, fica leve quando as rodas da frente derrapam ou estão no ar, e faz você sentir uma batida. Ela começa baixa: aumente pouco a pouco, porque alguns volantes podem machucar a mão. Em zero o motor não se mexe.
+- Na primeira vez, deixe o carro parado e as mãos fora do volante por alguns segundos. Ele se mexe um pouco sozinho para ver para que lado o motor empurra. Até saber, não há força.
+- Ele só dirige carros, motos e barcos. A pé, em um avião, em um menu, no chat ou com outra janela na frente ele não faz nada, e o motor para.
+- **Graus do seu volante** tem que ser o mesmo número que no programa do fabricante.
+- `/wheel` diz qual está sendo lido, `/wheel force 30` muda a força, `/wheel off` o deixa quieto e `/wheel on` o traz de volta.
+- Um volante que o Windows mostra como um controle de Xbox fica para o jogo, para não contar duas vezes. Muitos têm uma chave ou um botão para escolher o modo PC, que é o que tem força.
 
 ## 6. Ter o seu próprio servidor
 Use o **Scarlett Server**, que não precisa do jogo nem de uma placa de vídeo boa. O guia dele em português é o [SERVIDOR_PT.md](https://github.com/JAlquezar/ScarlettServer/blob/main/docs/SERVIDOR_PT.md).

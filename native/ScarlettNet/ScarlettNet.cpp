@@ -2530,7 +2530,7 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
                 if ((inBrake && localVehFwdSpeed > -0.25f) || (localVehFwdSpeed > 1.5f && accel < -3.5f)) {
                     localVehFlags |= scarlett::peers::kVehFlagBrake;
                 }
-                if (inHandbrake) {
+                if (inHandbrake || scarlett::wheel::Wheel::The().TheDesk().Brakes(now)) {
                     localVehFlags |= scarlett::peers::kVehFlagHandbrake;
                 }
                 if (g_ownLights.Low() || g_ownLights.High()) {

@@ -79,6 +79,12 @@ public:
         return true;
     }
 
+    /// Whether its handbrake is pulled while it drives. It is for the other players: the rest they see in the car.
+    bool Brakes(uint64_t now) {
+        std::lock_guard<std::mutex> lock(mu_);
+        return live_ && now <= handsMs_ + kHandsMs && now <= drive_.ms + kGameMs && (hands_.buttons & pads::kR1) != 0;
+    }
+
     // ---- Any thread.
 
     /// What the panel asks for: "degrees", "force"... with a number, "guide" and "buttons" to begin, "skip", "cancel" and "forget".

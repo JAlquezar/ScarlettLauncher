@@ -478,6 +478,12 @@ static void Together() {
         b.Wheel().firm = true;
         b.Run(20);
         Check(b.Hears(s) && s.leftX == 1 && s.rightTrigger == 1, "the steering is the left stick, and the accelerator a trigger");
+        const bool before = b.desk.Brakes(b.now);
+        b.Wheel().now.Press(4);
+        b.Run(20);
+        const bool pulled = b.desk.Brakes(b.now);
+        Check(!before && pulled && !b.desk.Brakes(b.now + 1000), "its handbrake is told to the others too, and not after the wheel goes quiet");
+        b.Wheel().now.Press(4, false);
         b.port.Unplug(kG29);
         b.Run(20);
         const bool quiet = b.Hears(s);
