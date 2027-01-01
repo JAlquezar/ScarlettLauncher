@@ -149,6 +149,7 @@ public:
         picture::PictureStore::The().Step(base_, now);
         drawings_.Step(picture::PictureStore::The(), now, off);
         for (const auto& line : drawings_.TakeLines()) Log(line.first ? 1 : 0, "pictures", line.second);
+        if (!drawnSaid_ && picture::PictureStore::Drawn() > 0) { drawnSaid_ = true; Log(0, "pictures", "the phone of the game asked for the drawing of a resource, and it has it"); }
     }
     photo::Camera* Camera() override { return camera_; }
     bool PhotosWanted() override { return photosWanted_; }
@@ -360,6 +361,7 @@ private:
     abi::NativeHandle ped_{};
     Sound sound_;
     picture::Shelf drawings_;
+    bool drawnSaid_ = false;  // once per game: it is the only sign in the log that the icon of a resource was on the screen
     photo::Camera* camera_ = nullptr;
     bool photosWanted_ = true, screensWanted_ = true;
     std::function<void(bool)> keepPhotos_, keepScreens_;

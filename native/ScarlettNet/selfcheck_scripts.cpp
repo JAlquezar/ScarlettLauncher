@@ -3838,6 +3838,70 @@ static void Drawings() {
     Check(c.link.wall.did.size() == 2 && c.link.wall.did[0].compare(0, 4, "back") == 0, "drawings: the map has its own again when the resource stops");
 }
 
+/// The resource "heldphones" of the server: the phone of each player, in the hand of that player in the games of the others.
+static void PhonesInHand() {
+    wchar_t folder[MAX_PATH]{};
+    if (!GetEnvironmentVariableW(L"SCARLETT_BASE", folder, MAX_PATH)) { std::printf("--   phones: ScarlettServer is not beside this repository, not checked\n"); return; }
+    Client c(L"phones");
+    std::vector<std::string> did;
+    int mine = -1, theirs = -1, loads = 2;
+    bool dead = false;
+    c.link.play = [&](const std::string& n, const Cells& in, uint64_t* ret) {
+        ret[0] = ret[1] = 0;
+        const bool other = NativeHandle{in.at[0], in.at[1]} == c.link.other;
+        if (n == "GetMobilePhoneStateForPed") ret[0] = uint64_t(int64_t(other ? theirs : mine));
+        else if (n == "CreateMobilePhoneForPed") { theirs = int32_t(uint32_t(in.at[3])); did.push_back(std::string(other ? "" : "own ") + "create " + std::to_string(theirs)); }
+        else if (n == "SetMobilePhoneStateForPed") { theirs = int32_t(uint32_t(in.at[2])); did.push_back(std::string(other ? "" : "own ") + "state " + std::to_string(theirs)); }
+        else if (n == "DestroyMobilePhoneForPed") { theirs = -1; did.push_back(other ? "destroy" : "own destroy"); }
+        else if (n == "DoesEntityExist" || n == "IsModelInCdimage") ret[0] = 1;
+        else if (n == "IsEntityDead") ret[0] = other && dead;
+        else if (n == "HasModelLoaded") ret[0] = --loads < 0;
+        else if (n == "SetModelAsNoLongerNeeded") did.push_back("forget");
+        return true;
+    };
+    const auto joined = [&] { std::string all; for (const std::string& d : did) all += d + " "; return all; };
+    const auto says = [&](const Bytes& v) { did.clear(); c.Bag("player:4", "scarlettPhone", v); c.Step(70); };
+    const auto number = [](int64_t v) { return mp::Writer().Int(v).Take(); };
+    const auto told = [&] { const Message* m = c.Sent(MessageKind::ClientBagSet, "player:3"); return m ? m->key + " " + Hex(m->data) : std::string(); };
+    c.Join();
+    c.Player(4, "you", "You");
+    c.Step(2);
+    Check(c.Run("heldphones", FileText(std::wstring(folder) + L"\\heldphones\\client.lua")), "phones: the resource of the server starts " + c.Why("heldphones"));
+    c.Step(40);
+    Check(told().empty() && did.empty(), "phones: without one in the hand nothing is said and nothing is done: " + told() + joined());
+    mine = 9;
+    Check(c.Until([&] { return told() == "scarlettPhone 09"; }), "phones: the one of this player is told: " + told());
+    c.sent.clear();
+    c.Step(70);
+    Check(told().empty(), "phones: and only when it changes");
+    mine = 5;
+    Check(c.Until([&] { return told() == "scarlettPhone C0"; }) || told() == "scarlettPhone c0", "phones: also that it goes: " + told());
+    says(number(9));
+    Check(joined() == "create 9 ", "phones: another player has one in the hand: " + joined());
+    says(number(13));
+    Check(joined() == "state 13 ", "phones: and it follows: " + joined());
+    for (const Bytes& bad : {number(77), number(-1), number(5), mp::Writer().Text("9").Take(), mp::Writer().Array(1).Int(9).Take(), mp::Writer().Number(9.5).Take()}) {
+        says(number(9));
+        says(bad);
+        Check(joined() == "destroy forget ", "phones: what is not one of its states is none: " + joined());
+    }
+    says(number(9));
+    dead = true;
+    c.Step(40);
+    Check(joined() == "create 9 destroy forget ", "phones: a dead player has none: " + joined());
+    dead = false;
+    c.Step(40);
+    did.clear();
+    for (int i = 0; i < 4000; ++i) { theirs = -1; c.Step(); }  // a minute in which the game ends it each time
+    const size_t again = did.size();
+    Check(again >= 3 && again <= 6, "phones: one that the game ends is put again a few times and no more: " + std::to_string(again));
+    says(number(4));
+    Check(joined() == "create 4 ", "phones: until its player does something else with it: " + joined());
+    did.clear();
+    c.Stop("heldphones");
+    Check(c.Until([&] { return !c.world.IsRunning("heldphones"); }) && joined() == "destroy forget ", "phones: stopping it takes them away: " + joined());
+}
+
 static void Photos() {
     Client c(L"photos");
     c.Join();
@@ -4201,7 +4265,7 @@ int main(int count, char** given) {
     const std::set<std::string> only(given + (count > 0 ? 1 : 0), given + count);
     struct Part { const char* name; void (*check)(); bool engine; };
     const Part parts[] = {{"packages", Packages, true}, {"talk", Talk, true}, {"limits", Limits, true}, {"natives", Natives, true}, {"dialects", Dialects, true}, {"hud", Hud, true}, {"base", Base, true}, {"core", Core, true}, {"money", MoneyAndList, true}, {"demo", Demo, true},
-        {"bones", Bones, true}, {"bazaar", Bazaar, true}, {"applications", Applications, true}, {"lab", Lab, true}, {"gamephone", GamePhone, true}, {"chatpage", ChatPage, true}, {"chat", ChatOfTheServer, true}, {"pages", Pages, true}, {"keys", Keys, true}, {"javascript", JavaScript, true}, {"templates", Templates, true}, {"compat", Compat, true}, {"fivem", FiveM, true}, {"weather", Weather, true}, {"map", Map, true}, {"ground", Ground, true}, {"cars", Cars, true}, {"places", Places, true}, {"city", City, true}, {"sounds", Sounds, true}, {"drawings", Drawings, true}, {"photos", Photos, true}, {"boards", Boards, true}, {"builder", Builder, true}, {"lists", Lists, true},
+        {"bones", Bones, true}, {"bazaar", Bazaar, true}, {"applications", Applications, true}, {"lab", Lab, true}, {"gamephone", GamePhone, true}, {"chatpage", ChatPage, true}, {"chat", ChatOfTheServer, true}, {"pages", Pages, true}, {"keys", Keys, true}, {"javascript", JavaScript, true}, {"templates", Templates, true}, {"compat", Compat, true}, {"fivem", FiveM, true}, {"weather", Weather, true}, {"map", Map, true}, {"ground", Ground, true}, {"cars", Cars, true}, {"places", Places, true}, {"city", City, true}, {"sounds", Sounds, true}, {"drawings", Drawings, true}, {"photos", Photos, true}, {"inhand", PhonesInHand, true}, {"boards", Boards, true}, {"builder", Builder, true}, {"lists", Lists, true},
         {"models", ModelNames, false}, {"making", Making, false}, {"painting", Painting, false}, {"discord", DiscordCheck, false}};
     for (const std::string& name : only) Check(std::any_of(std::begin(parts), std::end(parts), [&](const Part& p) { return name == p.name; }), "there is a part called " + name);
     wchar_t exe[MAX_PATH]{}, temp[MAX_PATH]{};
