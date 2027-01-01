@@ -2,6 +2,7 @@
 // What the scripts need from the real game. The rules are in ScriptWorld.h, which the checks run with an invented one.
 #pragma once
 
+#include "CarWorkshop.h"
 #include "EntitySync.h"
 #include "GameScreen.h"
 #include "GameWallet.h"
@@ -178,6 +179,9 @@ public:
     void VoiceGate(bool open) override { if (hooks_.gate) hooks_.gate(open); }
     void HoldTalk() override { if (hooks_.talk) hooks_.talk(); }
     VoiceNow Voice() override { return hooks_.voice ? hooks_.voice() : VoiceNow{}; }
+    std::vector<uint32_t> CarSlots(abi::NativeHandle car) override { return workshop::Places(base_, car); }
+    std::vector<uint32_t> CarParts(abi::NativeHandle car, uint32_t slot) override { return workshop::Parts(base_, car, slot); }
+    std::vector<uint32_t> PartsFor(uint32_t slot) override { return workshop::AllParts(base_, slot); }
 
     std::vector<std::string> TakeLines() { std::lock_guard<std::mutex> lock(mu_); return std::exchange(lines_, {}); }
 

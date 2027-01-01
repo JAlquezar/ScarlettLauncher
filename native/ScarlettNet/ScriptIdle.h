@@ -29,22 +29,22 @@ inline constexpr Idle kIdle[] = {
         "GetNumberOfPedTextureVariations GetNumberOfPedPropDrawableVariations GetNumberOfPedPropTextureVariations GetNumHairColors GetNumHeadOverlayValues GetPedHeadOverlayNum GetPedHeadOverlayValue"},
     {"m", "the clothes and the face of GTA V are not in this game: SetPlayerOutfitPiece changes the ones of this", "GetPedPropIndex GetPedPropTextureIndex"},
     {"f", "the clothes and the face of GTA V are not in this game: SetPlayerOutfitPiece changes the ones of this", "IsPedComponentVariationValid"},
-    {"", "the colours and the parts of the vehicles have no function that is verified", "SetVehicleMod ToggleVehicleMod SetVehicleColours SetVehicleExtraColours SetVehicleCustomPrimaryColour SetVehicleCustomSecondaryColour "
-        "ClearVehicleCustomPrimaryColour ClearVehicleCustomSecondaryColour SetVehicleDashboardColour SetVehicleInteriorColour SetVehicleInteriorColor SetVehicleNeonLightEnabled SetVehicleNeonLightsColour "
-        "SetVehicleNumberPlateTextIndex SetVehicleRoofLivery SetVehicleTyreSmokeColor SetVehicleWheelHealth SetVehicleWheelSize SetVehicleWheelWidth SetVehicleWheelType SetVehicleWindowTint SetVehicleXenonLightsColor "
+    {"", "that part of a vehicle has no function that is verified", "ToggleVehicleMod SetVehicleExtraColours "
+        "SetVehicleDashboardColour SetVehicleInteriorColour SetVehicleInteriorColor "
+        "SetVehicleNumberPlateTextIndex SetVehicleRoofLivery SetVehicleTyreSmokeColor SetVehicleWheelHealth SetVehicleWheelSize SetVehicleWheelWidth SetVehicleWheelType SetVehicleXenonLightsColor "
         "SetVehicleXenonLightsCustomColor SetVehicleFuelLevel SetVehicleOilLevel SetVehicleAutoRepairDisabled SetDefaultVehicleNumberPlateTextPattern "
         "SetVehicleDashboardColor SetVehicleModColor_1 SetVehicleModColor_2 SetDriftTyresEnabled BreakOffVehicleWheel"},
-    {"0", "the colours and the parts of the vehicles have no function that is verified", "GetNumVehicleMods GetVehicleModKit GetVehicleDashboardColour GetVehicleInteriorColour GetVehicleWheelType GetVehicleNumberPlateTextIndex GetVehicleXenonLightsColor GetVehicleInteriorColor GetVehicleDashboardColor"},
-    {"m", "the colours and the parts of the vehicles have no function that is verified", "GetVehicleMod GetVehicleLivery GetVehicleRoofLivery GetVehicleWindowTint"},
-    {"00", "the colours and the parts of the vehicles have no function that is verified", "GetVehicleColours GetVehicleExtraColours"},
-    {"000", "the colours and the parts of the vehicles have no function that is verified", "GetVehicleCustomPrimaryColour GetVehicleCustomSecondaryColour GetVehicleNeonLightsColour GetVehicleTyreSmokeColor GetVehicleModColor_1 GetVehicleModColor_2"},
-    {"f000", "the colours and the parts of the vehicles have no function that is verified", "GetVehicleXenonLightsCustomColor"},
-    {"f", "the colours and the parts of the vehicles have no function that is verified", "GetIsVehiclePrimaryColourCustom GetIsVehicleSecondaryColourCustom GetVehicleModVariation IsToggleModOn IsVehicleNeonLightEnabled DoesExtraExist GetDriftTyresEnabled IsVehicleWheelBrokenOff"},
+    {"0", "that part of a vehicle has no function that is verified", "GetVehicleModKit GetVehicleDashboardColour GetVehicleInteriorColour GetVehicleWheelType GetVehicleNumberPlateTextIndex GetVehicleXenonLightsColor GetVehicleInteriorColor GetVehicleDashboardColor"},
+    {"m", "that part of a vehicle has no function that is verified", "GetVehicleRoofLivery"},
+    {"00", "that part of a vehicle has no function that is verified", "GetVehicleExtraColours"},
+    {"000", "that part of a vehicle has no function that is verified", "GetVehicleTyreSmokeColor GetVehicleModColor_1 GetVehicleModColor_2"},
+    {"f000", "that part of a vehicle has no function that is verified", "GetVehicleXenonLightsCustomColor"},
+    {"f", "that part of a vehicle has no function that is verified", "GetVehicleModVariation IsToggleModOn DoesExtraExist GetDriftTyresEnabled IsVehicleWheelBrokenOff"},
     {"h", "how much fuel or oil a vehicle has is not known: it always says that it is full", "GetVehicleFuelLevel GetVehicleOilLevel"},
-    {"k", "the colours and the parts of the vehicles have no function that is verified", "GetVehicleWheelHealth"},
+    {"k", "that part of a vehicle has no function that is verified", "GetVehicleWheelHealth"},
     {"z", "that measure of a vehicle has no function that is verified", "GetVehicleWheelSize GetVehicleWheelWidth GetVehicleSteeringAngle GetVehicleCurrentRpm"},
     {"0", "that measure of a vehicle has no function that is verified", "GetVehicleCurrentGear GetVehicleClassFromName"},
-    {"f", "that measure of a vehicle has no function that is verified", "GetVehicleHandbrake IsPedInAnyHeli IsPedInAnyPlane IsThisModelABike IsThisModelABicycle"},
+    {"f", "that measure of a vehicle has no function that is verified", "GetVehicleHandbrake IsPedInAnyHeli IsPedInAnyPlane IsThisModelABicycle"},
     {"c", "the game has not said which name each vehicle has", "GetDisplayNameFromVehicleModel"},
     {"l", "the game has not said which name each vehicle has", "GetAllVehicleModels"},
     {"s", "the names of the streets and of the districts are not read from this game yet", "GetStreetNameFromHashKey GetNameOfZone"},
@@ -113,8 +113,9 @@ inline constexpr Idle kIdle[] = {
     {"", "the particles and the effects of the screen of GTA V are not in this game", "AnimpostfxPlay AnimpostfxStop StopAllScreenEffects RemovePtfxAsset RequestPtfxAsset"},
     {"f", "the particles and the effects of the screen of GTA V are not in this game", "AnimpostfxIsRunning GetScreenEffectIsActive"},
     {"t", "the particles and the effects of the screen of GTA V are not in this game", "HasPtfxAssetLoaded"},
-    {"", "the colours and the parts of the vehicles have no function that is verified", "ClearVehicleXenonLightsCustomColor SetVehicleEnveffScale"},
-    {"t", "the colours and the parts of the vehicles have no function that is verified", "IsVehicleModLoadDone"},
+    {"s", "the parts of the vehicles have no name that is known", "GetModTextLabel GetModSlotName GetLiveryName"},
+    {"", "that part of a vehicle has no function that is verified", "ClearVehicleXenonLightsCustomColor SetVehicleEnveffScale"},
+    {"t", "that part of a vehicle has no function that is verified", "IsVehicleModLoadDone"},
     {"", "the game loads the weapons by itself", "RequestWeaponAsset RemoveWeaponAsset"},
     {"t", "the game loads the weapons by itself", "HasWeaponAssetLoaded"},
     {"", "nobody has verified this function in this game", "SetPlayerWeaponDamageModifier SetPlayerMeleeWeaponDamageModifier SetPlayerVehicleDamageModifier SetPlayerWeaponDefenseModifier SetPlayerMeleeWeaponDefenseModifier SetVehicleHandlingFloat SetVehicleHandlingInt "

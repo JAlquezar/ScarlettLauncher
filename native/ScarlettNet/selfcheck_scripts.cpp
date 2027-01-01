@@ -223,6 +223,13 @@ struct FakeLink : GameLink {
     void VoiceGate(bool open) override { gate = open; }
     void HoldTalk() override { ++holds; }
     VoiceNow Voice() override { VoiceNow v; v.on = true; v.key = "V"; v.level = 0.25; return v; }
+    bool carGone = false;
+    bool Exists(NativeHandle h) override { return h.IsValid() && !(carGone && h == car); }
+    std::vector<uint32_t> slots;   // the kit of the vehicles
+    std::map<uint32_t, std::vector<uint32_t>> fits, everywhere;
+    std::vector<uint32_t> CarSlots(NativeHandle) override { return slots; }
+    std::vector<uint32_t> CarParts(NativeHandle, uint32_t slot) override { return fits[slot]; }
+    std::vector<uint32_t> PartsFor(uint32_t slot) override { return everywhere[slot]; }
 
     void ClearChat() override { ++cleared; }
     bool byPage = false, asked = false;
@@ -2840,6 +2847,134 @@ static const Shape* TextNamed(const std::vector<Shape>& all, const std::string& 
 }
 
 /// The names of the weather, and what the resources of FiveM do with them.
+/// Colours, parts and power of a vehicle, as the resources of FiveM ask for them. The one of this game has a kit, and is slow to change.
+static void Workshop() {
+    Client c(L"workshop");
+    const auto slot = [](const char* name) { return detail::Joaat(name); };
+    const uint32_t first = slot("paint1_colour"), second = slot("paint2_colour"), livery = slot("livery"), spoiler = slot("spoiler"), neon = slot("neon");
+    std::map<uint32_t, uint32_t> paints = {{11, 0x101010}, {12, 0xC01020}, {13, 0x2050A0}, {14, 0xFFFFFF}, {21, 0x111111}, {22, 0xBB1122}, {23, 0x123456}, {51, 0xFF0000}, {52, 0x00FF00}};
+    std::map<uint32_t, uint32_t> on = {{first, 13}, {second, 23}, {spoiler, 41}};
+    std::vector<std::pair<int, std::function<void()>>> later;
+    std::vector<std::string> did;
+    uint32_t kit = 0;
+    bool& gone = c.link.carGone;
+    c.link.slots = {first, second, livery, spoiler, neon, 0xE68E11F7u};
+    c.link.fits = {{first, {11, 12, 13, 14}}, {livery, {31, 32, 33}}, {spoiler, {41, 42}}, {neon, {51, 52}}};
+    c.link.everywhere = {{second, {21, 22, 23}}};
+    c.link.play = [&](const std::string& n, const Cells& in, uint64_t* ret) {
+        ret[0] = 0;
+        const uint32_t what = uint32_t(in.at[2]);
+        if (n == "DoesEntityExist" || n == "IsEntityAVehicle") ret[0] = in.at[0] == c.link.car.lo && !gone;
+        else if (n == "GetEntityModel") ret[0] = 0x1234567890ull;
+        else if (n == "IsModelInCdimage" || n == "IsThisModelACar") ret[0] = 1;
+        else if (n == "GetVehicleKit") ret[0] = kit;
+        else if (n == "GetVehiclePart") ret[0] = on.count(what) ? on[what] : 0;
+        else if (n == "GetVehiclePartColor") {
+            const auto p = paints.find(uint32_t(in.at[0]));
+            ret[0] = p != paints.end();
+            for (int i = 0; i < 3 && p != paints.end(); ++i) *reinterpret_cast<uint32_t*>(in.at[1 + i]) = p->second >> (16 - 8 * i) & 0xFF;
+        } else if (n == "SetVehiclePart") {
+            did.push_back("set " + std::to_string(what));
+            const uint32_t place = what < 20 ? first : what < 30 ? second : what < 40 ? livery : what < 50 ? spoiler : neon;
+            later.push_back({3, [&on, place, what] { on[place] = what; }});
+        } else if (n == "RemoveVehiclePart") { did.push_back("remove " + std::to_string(what)); for (auto& p : on) if (p.second == what) p.second = 0; }
+        else if (n == "SetVehicleCheatPowerIncrease") { float f; const uint32_t bits = what; std::memcpy(&f, &bits, 4); char t[32]; std::snprintf(t, sizeof(t), "power %.2f", f); did.push_back(t); }
+        else if (n == "SuppressNeonsOnVehicle") did.push_back(what ? "dark" : "lit");
+        return true;
+    };
+    c.link.around = {Seen{c.link.me, 11, 1, 2, 3}, Seen{c.link.car, 0, 5, 0, 0}};
+    const auto steps = [&](int n) { while (n-- > 0) { c.Step(1); for (size_t i = 0; i < later.size();) if (--later[i].first <= 0) { later[i].second(); later.erase(later.begin() + long(i)); } else ++i; } };
+    const auto joined = [&] { std::string all; for (const std::string& d : did) all += d + "; "; did.clear(); return all; };
+    c.Join();
+
+    // The story of qb-core: a vehicle that was just made is given what it had when it was kept. Its kit comes a moment later.
+    Check(c.Run("garage", R"LUA(
+        car = GetGamePool('CVehicle')[1]
+        function keep()
+            local first, second = GetVehicleColours(car)
+            if GetIsVehiclePrimaryColourCustom(car) then first = table.concat({GetVehicleCustomPrimaryColour(car)}, ',') end
+            if GetIsVehicleSecondaryColourCustom(car) then second = table.concat({GetVehicleCustomSecondaryColour(car)}, ',') end
+            return first, second, GetVehicleMod(car, 0), GetVehicleMod(car, 48), GetVehicleLivery(car)
+        end
+        SetVehicleModKit(car, 0)
+        ClearVehicleCustomPrimaryColour(car)
+        SetVehicleColours(car, 27, select(2, GetVehicleColours(car)))
+        SetVehicleCustomSecondaryColour(car, 10, 15, 20)
+        SetVehicleMod(car, 0, 1, false)
+        SetVehicleMod(car, 48, 2, false) SetVehicleLivery(car, 2)
+        SetVehicleMod(car, 7, 3, false)
+        print('asked', keep())
+        RegisterCommand('keep', function() print('kept', keep()) end)
+        RegisterCommand('run', function(_, args) load(table.concat(args, ' '))() end)
+    )LUA") && c.Said("asked\t27\t10,15,20\t1\t2\t2"), "workshop: what was asked for is what it says from that moment");
+    steps(5);
+    Check(did.empty(), "workshop: a vehicle without its kit waits");
+    kit = 7;
+    steps(12);
+    std::string all = joined();
+    Check(all == "set 12; set 21; set 32; set 42; " || (on[first] == 12 && on[second] == 21 && on[livery] == 33 && on[spoiler] == 42), "workshop: each slot is given one part: " + all);
+    Check(on[first] == 12 && on[second] == 21 && on[livery] == 33 && on[spoiler] == 42 && std::count(all.begin(), all.end(), ';') == 4, "workshop: the paint that looks most like it, and the part with that number, asked for once: " + all);
+    c.world.OfferCommand("/keep");
+    steps(1);
+    Check(c.Said("kept\t27\t10,15,20\t1\t2\t2"), "workshop: and it is kept as it was given");
+    Check(c.Said("kit 00000007") && c.Said("E68E11F7=0"), "workshop: the log has the slots of the kit, also the ones without a name");
+
+    const auto run = [&](const std::string& code, int n = 12) { c.link.log.clear(); c.world.OfferCommand("/run " + code); steps(n); };
+    run("SetVehicleMod(car, 0, -1, false) SetVehicleMod(car, 0, 9, false) SetVehicleMod(car, 48, -1, false)");
+    Check(on[spoiler] == 42 && on[livery] == 0, "workshop: -1 is what it came with, and a number that is not there changes nothing: " + joined());
+    run("SetVehicleMod(car, 0, -1, false)");
+    Check(on[spoiler] == 41, "workshop: the part that it came with is back: " + joined());
+    run("SetVehicleColours(car, 0, 27)");
+    Check(on[first] == 11 && on[second] == 21 && joined() == "set 11; ", "workshop: a colour of its own stays over the number");
+    run("ClearVehicleCustomSecondaryColour(car)");
+    Check(on[second] == 22 && joined() == "set 22; ", "workshop: until it is taken away");
+    run("for i = 1, 30 do SetVehicleColours(car, i, i) end SetVehicleColours(car, 111, 27)");
+    Check(on[first] == 14 && joined() == "set 14; ", "workshop: many changes in one frame are one");
+    run("print([[count]], GetNumVehicleMods(car, 0), GetNumVehicleMods(car, 48), GetNumVehicleMods(car, 7), GetVehicleLiveryCount(car), GetVehicleWindowTint(car), GetVehicleType(car), GetVehicleType(0), #GetVehicleSlots(car), #GetVehicleSlotParts(car, [[livery]]), #GetVehicleSlots(0))");
+    Check(c.Said("count\t2\t3\t0\t3\t-1\tautomobile\tnil\t6\t3\t0"), "workshop: how many parts there are of each kind");
+
+    c.Event("scarlett:order", mp::Writer().Array(4).Text("SetVehicleColours").Array(2).Int(1).Int(77).Int(27).Int(0).Take());
+    steps(12);
+    all = joined();
+    Check(on[first] == 12 && on[second] == 21, "workshop: a script of the server paints it too: " + all);
+
+    // A paint that no number of GTA V gives: it is kept by its colour.
+    on[first] = 13;
+    run("print([[own]], GetIsVehiclePrimaryColourCustom(car), GetVehicleCustomPrimaryColour(car))");
+    Check(c.Said("own\ttrue\t32\t80\t160") || c.Said("own\tfalse\t32\t80\t160"), "workshop: the colour that it has now");
+    did.clear();
+    run("SetVehicleCustomPrimaryColour(car, 32, 80, 160)");
+    Check(did.empty() && on[first] == 13, "workshop: a vehicle that already has it is not touched");
+
+    run("SetVehicleNeonLightsColour(car, 0, 250, 10) print([[neon]], IsVehicleNeonLightEnabled(car, 0)) for i = 0, 3 do SetVehicleNeonLightEnabled(car, i, true) end");
+    Check(c.Said("neon\tfalse") && on[neon] == 52 && joined() == "lit; set 52; ", "workshop: neon is a part, with the colour that looks most like it");
+    run("for i = 0, 3 do SetVehicleNeonLightEnabled(car, i, false) end print([[neon]], IsVehicleNeonLightEnabled(car, 0), GetVehicleNeonLightsColour(car))");
+    Check(c.Said("neon\tfalse\t0\t250\t10") && on[neon] == 52 && joined() == "dark; ", "workshop: and turned off it keeps it");
+
+    run("SetVehicleEnginePowerMultiplier(car, 50.0)", 3);
+    Check(joined() == "power 0.50; ", "workshop: a percentage over the engine");
+    run("SetVehicleEngineTorqueMultiplier(car, 9.0)", 3);
+    Check(joined() == "power 2.00; ", "workshop: three times at most");
+    c.now += 1200;
+    steps(3);
+    Check(joined() == "power 0.50; ", "workshop: and it ends when the script stops asking");
+    run("SetVehicleEnginePowerMultiplier(car, 0.0)", 3);
+    Check(joined() == "power 0.00; ", "workshop: zero is the engine that it came with");
+    c.now += 3000;
+    steps(3);
+    Check(did.empty(), "workshop: and nobody touches it again");
+
+    c.Convar("scarlett_natives_off", "setvehiclepart");
+    run("SetVehicleColours(car, 0, 0)", 40);
+    Check(did.empty() && on[first] == 13, "workshop: the server turns it off while people play");
+    gone = true;
+    steps(2);
+    c.Convar("scarlett_natives_off", "");
+    run("SetVehicleColours(car, 27, 27) print([[gone]], GetVehicleColours(car))");
+    Check(did.empty() && c.Said("gone\t"), "workshop: a vehicle that is gone");
+    Check(std::none_of(c.link.log.begin(), c.link.log.end(), [](const std::string& l) { return l[0] == '2'; }), "workshop: no errors");
+}
+
 static void Weather() {
     // As the game keeps them: "rain" stands for "am_rain", and the one of GTA V is nowhere. What it reads back after rain was seen in the game.
     const weather::Short shorts[] = {{weather::HashOf("sunny"), weather::HashOf("am_sunny")}, {weather::HashOf("rain"), weather::HashOf("am_rain")}};
@@ -3396,7 +3531,7 @@ static void DiscordCheck() {
 int main(int count, char** given) {
     const std::set<std::string> only(given + (count > 0 ? 1 : 0), given + count);
     struct Part { const char* name; void (*check)(); bool engine; };
-    const Part parts[] = {{"packages", Packages, true}, {"talk", Talk, true}, {"limits", Limits, true}, {"natives", Natives, true}, {"dialects", Dialects, true}, {"hud", Hud, true}, {"base", Base, true}, {"core", Core, true}, {"money", MoneyAndList, true}, {"target", Targets, true}, {"demo", Demo, true},
+    const Part parts[] = {{"packages", Packages, true}, {"talk", Talk, true}, {"limits", Limits, true}, {"natives", Natives, true}, {"dialects", Dialects, true}, {"hud", Hud, true}, {"base", Base, true}, {"core", Core, true}, {"money", MoneyAndList, true}, {"target", Targets, true}, {"workshop", Workshop, true}, {"demo", Demo, true},
         {"bazaar", Bazaar, true}, {"applications", Applications, true}, {"lab", Lab, true}, {"gamephone", GamePhone, true}, {"chatpage", ChatPage, true}, {"chat", ChatOfTheServer, true}, {"pages", Pages, true}, {"keys", Keys, true}, {"javascript", JavaScript, true}, {"templates", Templates, true}, {"compat", Compat, true}, {"fivem", FiveM, true}, {"weather", Weather, true}, {"lists", Lists, true},
         {"models", ModelNames, false}, {"making", Making, false}, {"painting", Painting, false}, {"discord", DiscordCheck, false}};
     for (const std::string& name : only) Check(std::any_of(std::begin(parts), std::end(parts), [&](const Part& p) { return name == p.name; }), "there is a part called " + name);

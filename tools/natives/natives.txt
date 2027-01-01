@@ -251,6 +251,17 @@ IsVehicleTyreBurst                   | 0x0522993D57192214 | e i b=0             
 SetVehicleTyreBurst                  | 0x7EBEF0D1E7E88C8D | e i b=1 f=1000                  | 0
 SetVehicleTyreFixed                  | 0xE96DF8FD94B93678 | e i                             | 0
 SetVehicleTyresCanBurst              | 0xCAEF901A142F5B16 | e b                             | 0
+# It is added to what the engine gives: 0 is the engine as it came (0x04A92630), not 1 as in GTA V.
+SetVehicleCheatPowerIncrease         | 0xAD41E5E73182066B | e f=0                           | 0
+SuppressNeonsOnVehicle               | 0x2D3301DFFC5A2B99 | e b=0                           | 0
+# Each model has a kit: the places where something can be changed (its two paints among them) and the parts that fit in each one.
+# The one that is put takes off by itself the one that was in the same place, a moment later.
+GetVehicleKit                        | 0xDE8970004F3DF5DE | e                               | h
+GetVehiclePart                       | 0x5F92584040AFFA8B | e h                             | h
+SetVehiclePart                       | 0xF8D9720AB9633C40 | e h                             | 0
+RemoveVehiclePart                    | 0xBAF45734DD937C4E | e h                             | 0
+GetVehiclePartSlot                   | 0xAC7E989CA0303B7A | h                               | h
+GetVehiclePartColor                  | 0xCC9674C536710C5C | h I I I                         | b
 SetVehicleHasBeenOwnedByPlayer       | 0x12C6863A44A5C057 | e b                             | 0
 SetVehicleExclusiveDriver            | 0xC46B9C49394640ED | e e i=0                         | 0
 GetClosestVehicle                    | 0xC9BAE7E4AD0BA2FC | v f m=0 i=71                    | e
@@ -363,6 +374,13 @@ IsModelAPed                          | 0x292E82253C0F6216 | m                   
 IsModelAVehicle                      | 0xD21824F5CAB09D98 | m                               | b
 IsThisModelABoat                     | 0xA48BC4EA86630383 | m                               | b
 IsThisModelATrain                    | 0x3E120E8B03F73707 | m                               | b
+# The same as the two above: each one reads what kind of vehicle a model is (+0x1DC) and compares it with its own.
+IsThisModelABike                     | 0xDEDA33888CCE42E0 | m                               | b
+IsThisModelACar                      | 0x53852E42645E00E9 | m                               | b
+IsThisModelAHeli                     | 0x6241EB3F464A92E9 | m                               | b
+IsThisModelAJetski                   | 0xB9874E62FB539C94 | m                               | b
+IsThisModelAPlane                    | 0x535078529427C5E3 | m                               | b
+IsThisModelATrailer                  | 0xEAFCEB0E8164EABF | m                               | b
 GetModelDimensions                   | 0x2FAB58182347222A | m V V                           | 0
 DoesAnimDictExist                    | 0xF280EAF2AC80BB34 | h                               | b
 RequestAnimDict                      | 0xCDE06B4B579D5D52 | h                               | 0

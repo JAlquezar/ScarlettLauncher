@@ -1687,7 +1687,6 @@ SetVehicleCanDeformWheels                            | 0x62DC67671EB57C32 | e b=
 SetVehicleCanEngineMissfire                          | 0xBC58A442E1F84703 | e b=0                                        | 0 | ?
 SetVehicleCanLeakOil                                 | 0x00D76C63BC94B752 | e b=0                                        | 0 | ?
 SetVehicleCanLeakPetrol                              | 0x0FF237CD046BCD0F | e b=0                                        | 0 | ?
-SetVehicleCheatPowerIncrease                         | 0xAD41E5E73182066B | e f=0                                        | 0 | ?
 SetVehicleDamageScales                               | 0x10BB3CFC3250A9D5 | e b=0 b=0 b=0 b=0                            | 0 | ?
 SetVehicleDisableHeightMapAvoidance                  | 0x4BBD850EEB898E4A | e b=0                                        | 0 | ?
 SetVehicleDisableTowing                              | 0x3D4DCE627CB666A2 | e b=0                                        | 0 | ?
@@ -1746,7 +1745,6 @@ SkipTimeInPlaybackRecordedVehicle                    | 0xAB0EAE71BC5183FC | e f=
 StartVehicleAlarm                                    | 0x8CE5AE8F25EDCFF7 | e                                            | 0 | ?
 StopBringingVehicleToHalt                            | 0x0225E7D183F9CCF4 | e                                            | 0
 StopPlaybackRecordedVehicle                          | 0x528B413D75A2E3E8 | e                                            | 0 | ?
-SuppressNeonsOnVehicle                               | 0x2D3301DFFC5A2B99 | e b=0                                        | 0 | ?
 TrackVehicleVisibility                               | 0x868063AAEC38E430 | e                                            | 0 | ?
 TriggerTrainWhistle                                  | 0x9CA33D4D301EDD13 | e w=0 b=0 b=0                                | 0 | ?
 

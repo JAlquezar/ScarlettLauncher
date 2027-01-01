@@ -104,6 +104,14 @@ struct GameLink {
     virtual void VoiceGate(bool) {}
     virtual void HoldTalk() {}
     virtual VoiceNow Voice() { return {}; }
+
+    // ---- ScriptWorldWorkshop.h.
+
+    /// The slots of the kit of that vehicle, and the parts that fit in one of them.
+    virtual std::vector<uint32_t> CarSlots(abi::NativeHandle) { return {}; }
+    virtual std::vector<uint32_t> CarParts(abi::NativeHandle, uint32_t /*slot*/) { return {}; }
+    /// The parts of any vehicle of the game for that slot.
+    virtual std::vector<uint32_t> PartsFor(uint32_t /*slot*/) { return {}; }
 };
 
 /// The parts of the screen that the plugin draws and a resource can take over.
@@ -224,6 +232,7 @@ public:
         ApplyFocus();
         CheckCuts();
         ApplyVoice();
+        StepWorkshop();
         ShowDrawing();
         TellLoading();
         kvp_.Step(now);
@@ -263,6 +272,7 @@ public:
         fade_ = {};
         modelNames_.clear();
         modelShorts_.clear();
+        tuned_.clear();
         game_.VoiceTones({});
         game_.VoiceGate(true);
         ShowDrawing();
@@ -1060,6 +1070,40 @@ private:
     void FillAround(Resource& r, const std::vector<mp::Vec>& points, uint32_t colour, float alpha);
     void AddShape(Shape&& s);
     void DefineIdle();
+
+    // ---------------------------------------------------------------- colours and parts of the vehicles: ScriptWorldWorkshop.h
+
+    /// What a model lets change: its slots, and the parts that fit in each one.
+    struct Kit { uint32_t number = 0; std::vector<uint32_t> places; std::map<uint32_t, std::vector<uint32_t>> parts; };
+    /// What the resources did to one vehicle.
+    struct Tuned {
+        struct Want { uint32_t part = 0; uint64_t at = 0; int times = 0; };
+        std::map<uint32_t, uint32_t> factory;  // by slot: what it had before the first change
+        std::map<uint32_t, Want> want;         // what was asked for and is not seen yet
+        std::map<int, int> parts;              // by kind of part of GTA V: asked for in this frame
+        bool paint[2]{}, neon = false;         // the same, for the colours
+        int64_t own[2]{-1, -1}, neonColour = -1;
+        int number[2]{-1, -1}, tubes = -1, wheels = -1;
+        double power = 0, torque = 0, powered = 0;
+        uint64_t askedAt = 0, torqueAt = 0, poweredAt = 0;
+    };
+    uint32_t AskCar(const char* name, abi::NativeHandle car, int64_t with = -1);
+    const Kit* KitOf(abi::NativeHandle car);
+    static uint32_t PlaceFor(const Kit& kit, int kind);
+    static const std::vector<uint32_t>& PartsIn(const Kit& kit, uint32_t place);
+    int64_t ColourOf(uint32_t part);
+    uint32_t PaintLike(const Kit& kit, uint32_t place, uint32_t colour);
+    uint32_t PartNow(const Tuned* t, abi::NativeHandle car, uint32_t place);
+    Tuned* TunedOf(abi::NativeHandle car, bool make);
+    void WantPart(Tuned& t, abi::NativeHandle car, uint32_t place, int64_t part);
+    void Resolve(Tuned& t, abi::NativeHandle car);
+    void StepParts(Tuned& t, abi::NativeHandle car);
+    void StepPower(Tuned& t, abi::NativeHandle car);
+    void StepWorkshop();
+    std::string KindOfCar(abi::NativeHandle car);
+    int PaintNumber(const Tuned* t, abi::NativeHandle car, int side, bool* exact = nullptr);
+    int PartNumber(const Tuned* t, abi::NativeHandle car, int kind);
+    void DefineWorkshop();
     void DefineLanding();
     void StepLanding();
     void EndLanding();
@@ -1201,6 +1245,11 @@ private:
     std::unordered_map<uint32_t, std::string> modelNames_;  // by the short number of FiveM, and the other way round
     std::unordered_map<uint64_t, uint32_t> modelShorts_;
     std::set<uint64_t> modelsHere_;
+    std::map<Key, Tuned> tuned_;
+    uint64_t tunedLook_ = 0;
+    std::map<uint32_t, Kit> kits_;                          // what the game says does not change while it runs
+    std::map<uint32_t, std::vector<uint32_t>> paints_;
+    std::unordered_map<uint32_t, int64_t> partColours_;
     std::vector<Function> functions_;
 };
 
@@ -1219,3 +1268,4 @@ private:
 #include "ScriptWorldFiveM.h"
 #include "ScriptWorldWeather.h"
 #include "ScriptWorldLanding.h"
+#include "ScriptWorldWorkshop.h"
