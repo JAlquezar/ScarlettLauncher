@@ -646,7 +646,7 @@ void BazaarPages(const std::wstring& exe) {
     pages.Layer("scarlett-garage", 10);
     pages.Say("scarlett-garage", open + ",\"place\":{\"right\":5.1,\"bottom\":5.1,\"width\":34.28,\"height\":70.2}}");
     pages.SetFocus("scarlett-garage", true, true);
-    Check(p.Wait([&] { return PixelAt(pages, 992, 400) == 0xFF17121D && PixelAt(pages, 1120, 655) == 0xFF1B1226 && PixelAt(pages, 1010, 634) == 0xFFD93A4C; }, 8000), "phone: the garage is inside of its frame");
+    Check(p.Wait([&] { return PixelAt(pages, 992, 400) == 0xFF17121D && PixelAt(pages, 1120, 655) == 0xFF150B22 && PixelAt(pages, 1015, 412) == 0xFFFF86B4; }, 8000), "phone: the garage is inside of its frame");
     p.calls.clear();
     click(1120, 670);
     Check(p.Wait([&] { return p.Got("scarlett-garage", "close") != nullptr; }, 5000), "phone: the bar at the bottom goes back");
