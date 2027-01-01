@@ -54,7 +54,7 @@ inline constexpr Idle kIdle[] = {
     {"0", "the textures of the game are not replaced: ScarlettDuiOnObject puts a page on the screen of an object", "CreateRuntimeTxd CreateRuntimeTexture CreateRuntimeTextureFromImage CreateRuntimeTextureFromDuiHandle"},
     {"t", "the drawings of GTA V (scaleform and textures) are not in this game", "HasScaleformMovieLoaded HasStreamedTextureDictLoaded IsScaleformMovieMethodReturnValueReady RegisterNamedRendertarget IsNamedRendertargetRegistered IsNamedRendertargetLinked"},
     {"1", "the drawings of GTA V (scaleform and textures) are not in this game", "RequestScaleformMovie RequestScaleformMovieInteractive"},
-    {"0", "the drawings of GTA V (scaleform and textures) are not in this game", "EndScaleformMovieMethodReturnValue GetScaleformMovieMethodReturnValueInt GetNamedRendertargetRenderId CreateRuntimeTxd CreateRuntimeTextureFromDuiHandle"},
+    {"0", "the drawings of GTA V (scaleform and textures) are not in this game", "EndScaleformMovieMethodReturnValue GetScaleformMovieMethodReturnValueInt GetNamedRendertargetRenderId"},
     {"f", "the drawings of GTA V (scaleform and textures) are not in this game", "GetScaleformMovieMethodReturnValueBool"},
     {"s", "the drawings of GTA V (scaleform and textures) are not in this game", "GetScaleformMovieMethodReturnValueString"},
     {"", "the panels of the screen of this game have no function that is verified", "ShowHudComponentThisFrame DisplayAmmoThisFrame BlockWeaponWheelThisFrame "

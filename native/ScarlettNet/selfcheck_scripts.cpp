@@ -228,7 +228,7 @@ struct FakeLink : GameLink {
     void HoldTalk() override { ++holds; }
     VoiceNow Voice() override { VoiceNow v; v.on = true; v.key = "V"; v.level = 0.25; return v; }
     bool carGone = false;
-    bool Exists(NativeHandle h) override { return h.IsValid() && !(carGone && h == car); }
+    bool Exists(NativeHandle h) override { return h.IsValid() && !(carGone && h == car) && gone.count(h.lo) == 0; }
     std::vector<uint32_t> slots;   // the kit of the vehicles
     std::map<uint32_t, std::vector<uint32_t>> fits, everywhere;
     std::vector<uint32_t> CarSlots(NativeHandle) override { return slots; }
