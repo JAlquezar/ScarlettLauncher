@@ -5,6 +5,7 @@
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
+#include <sstream>
 #include <filesystem>
 #include <windows.h>
 
@@ -4121,6 +4122,35 @@ static void FiveM() {
 
 /// tools/compat of ScarlettServer crosses this list with what the resources of others call. After adding a function run selfcheck.ps1
 /// with SCARLETT_WRITE_LISTS=1.
+/// How a script of FiveM calls a function of the game, and what it gets: what docs/compat/REFERENCE-CLIENT.md says. The letters are in ScriptNatives.h.
+static std::string Called(const Native& n) {
+    const auto word = [](char letter, bool given) -> const char* {
+        switch (letter) {
+            case 'e': case 'E': case 'O': return "entity";
+            case 'v': case 'V': return given ? "x, y, z" : "vector3";
+            case 'r': return given ? "x, y, z in degrees" : "vector3 in degrees";
+            case 'd': return "heading";
+            case 'g': return "degrees";
+            case 'i': case 'I': case 'J': case 'n': return "whole";
+            case 'b': return "yes/no";
+            case 'h': case 'H': return "hash";
+            case 'w': return "whole or name";
+            case 'm': return "model";
+            case 'p': case 'q': return "player";
+            case '_': case 'z': return "anything";
+            default: return "number";
+        }
+    };
+    std::string in, out = n.result == '0' ? "" : word(n.result, false);
+    std::istringstream all(n.args);
+    for (std::string one; all >> one;) {
+        if (one[0] == 'x' || one.find('#') != std::string::npos) continue;  // the script does not see it
+        if (std::string_view("FVOHI").find(one[0]) != std::string_view::npos) { out += (out.empty() ? "" : ", ") + std::string(word(one[0], false)); continue; }
+        in += (in.empty() ? "" : ", ") + std::string(word(one[0], true)) + (one.size() > 1 && one[1] == '=' ? " = " + one.substr(2) : "");
+    }
+    return std::string(n.name) + "(" + in + ")" + (out.empty() ? "" : " -> " + out);
+}
+
 static void Lists() {
     wchar_t folder[MAX_PATH]{};
     if (GetEnvironmentVariableW(L"SCARLETT_LISTS", folder, MAX_PATH) == 0) { std::printf("     the list of functions was not checked: SCARLETT_LISTS says where it is\n"); return; }
@@ -4154,6 +4184,11 @@ static void Lists() {
     };
     Check(same(L"functions-idle-client.txt", World::IdleList()), "lists: docs/compat/functions-idle-client.txt is what answers and does nothing");
     Check(same(L"functions-own-client.txt", own), "lists: docs/compat/functions-own-client.txt is what only Scarlett has");
+    std::set<std::string> calls;
+    for (const Native& n : kNatives) calls.insert(Called(n));
+    std::string called;
+    for (const std::string& one : calls) called += one + "\n";
+    Check(same(L"calls-client.txt", called), "lists: docs/compat/calls-client.txt is how the functions of the game are called (" + std::to_string(calls.size()) + ")");
     Check(names.size() > 2200 && same(L"functions-client.txt", text), "lists: docs/compat/functions-client.txt is what this client offers (" + std::to_string(names.size()) + ")");
 }
 
