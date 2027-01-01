@@ -6,6 +6,7 @@
 #include "DiscordLink.h"
 #include "GroundMarks.h"
 #include "MapMarks.h"
+#include "CityKeeper.h"
 #include "MapPlacer.h"
 #include "PhoneTypes.h"
 #include "ScriptControls.gen.h"
@@ -116,6 +117,11 @@ struct GameLink {
     virtual void TakePoint(int64_t) {}
     /// A notice with the look of the game: band, big, tip, line or card. False if it does not take it.
     virtual bool GameNotice(const std::string&, const std::string&, const std::string&, double) { return false; }
+    /// ScriptWorldCity.h: the pieces of the city.
+    virtual bool PieceInFront(double /*metres*/, places::Ahead&) { return false; }
+    virtual bool HidePiece(const places::Hide&, bool /*hide*/) { return false; }
+    virtual places::PartIs CityPart(uint64_t) { return places::PartIs::Unknown; }
+    virtual void ShowCityPart(uint64_t, bool) {}
     /// The name of a mark of the map, already as the game takes it.
     virtual void NameMark(int64_t, const std::string&) {}
     /// ScriptWorldCars.h. The plate is as the resource wrote it, and the fuel goes from 0 to 1: below zero there is no tank.
@@ -1129,6 +1135,8 @@ private:
     void ForgetPlaces(uint32_t instance);
     void ClearPlaces();
     bool PlaceOrders(const std::string& line);
+    void DefineCity();                   // ScriptWorldCity.h
+    bool PieceOrders(const std::string& line);
     void DefineLanding();
     void StepLanding();
     void EndLanding();
@@ -1212,6 +1220,7 @@ private:
     uint64_t carsAt_ = 0;                // ScriptWorldCars.h
     std::set<uint32_t> shut_;            // the vehicles that do not open for this player
     places::Placer placer_;              // ScriptWorldPlaces.h
+    places::CityKeeper city_;            // ScriptWorldCity.h
     places::Spot placesEye_;
     uint64_t placesAt_ = 0;
     bool placesSeen_ = false, placesOff_ = false;
@@ -1302,3 +1311,4 @@ private:
 #include "ScriptWorldBones.h"
 #include "ScriptWorldLanding.h"
 #include "ScriptWorldPlaces.h"
+#include "ScriptWorldCity.h"

@@ -5,10 +5,12 @@
 #endif
 #include <windows.h>
 
+#include "CityKeeper.h"
 #include "MapPlacer.h"
 
 #include <cmath>
 #include <cstdio>
+#include <map>
 #include <random>
 #include <set>
 
@@ -26,7 +28,7 @@ static const std::pair<const char*, const char*> kLines[] = {
     {"light 1 2 3", ""},
     {"light 1 2 3 color 255 0 10 range 12.5 power 4 distance 90", ""},
     {"   # only words", ""},
-    {"objet a 1 2 3", "'objet' is not known: a line begins with object or light"},
+    {"objet a 1 2 3", "'objet' is not known: a line begins with object, light, hide or show"},
     {"object", "the name of the model is missing"},
     {"object ../x 1 2 3", "'../x' is not the name of a model: it has letters, numbers and _, or it is 0x and 16 digits"},
     {"object 0x12 1 2 3", "'0x12' is not the name of a model: it has letters, numbers and _, or it is 0x and 16 digits"},
@@ -42,6 +44,15 @@ static const std::pair<const char*, const char*> kLines[] = {
     {"light 1 2 3 range 0", "'range' needs a number from 0.5 to 50, and it has '0'"},
     {"light 1 2 3 color 256 0 0", "'color' needs a number from 0 to 255, and it has '256'"},
     {"light 1 2 3 solid yes", "a light does not have 'solid': it has color, range, power and distance"},
+    {"hide 0x3505FBFE0F42198F 1 2 3", ""},
+    {"hide prop_am_bench_01a 1 2 3 radius 0.5", ""},
+    {"hide prop_am_bench_01a 1 2 3 radius 80", "'radius' needs a number from 0.1 to 25, and it has '80'"},
+    {"hide prop_am_bench_01a 1 2 3 solid no", "what is hidden does not have 'solid': it has radius"},
+    {"hide", "the name of the model is missing"},
+    {"show int_ufo_1", ""},
+    {"show", "the name of the part is missing"},
+    {"show a.b", "'a.b' is not the name of a part: it has letters, numbers and _, or it is 0x and 16 digits"},
+    {"show a 1", "a part only has its name, and there is '1'"},
 };
 
 static void Reading() {
@@ -237,10 +248,90 @@ static void Placing() {
     Check(us < 400, "placing: sixteen thousand things cost " + std::to_string(int(us)) + " us in each frame");
 }
 
+/// A city of a check: which pieces are hidden now, and its parts.
+struct City final : CityHands {
+    std::vector<Hide> hidden;
+    std::map<uint64_t, PartIs> parts;
+    size_t did = 0, asked = 0, told = 0;
+    bool twice = false;
+    bool HidePiece(const Hide& h, bool hide) override {
+        ++did;
+        const auto it = std::find_if(hidden.begin(), hidden.end(), [&](const Hide& o) { return o.Same(h); });
+        if (hide) { twice = twice || it != hidden.end(); hidden.push_back(h); } else if (it != hidden.end()) hidden.erase(it);
+        return true;
+    }
+    PartIs IsPart(uint64_t key) override { ++asked; const auto it = parts.find(key); return it == parts.end() ? PartIs::Unknown : it->second; }
+    void ShowPart(uint64_t key, bool show) override { if (const auto it = parts.find(key); it != parts.end()) it->second = show ? PartIs::Shown : PartIs::Hidden; }
+    void NoPart(uint32_t, const std::string&, int) override { ++told; }
+};
+
+static void Keeping() {
+    City g;
+    CityKeeper k;
+    uint64_t now = 1000;
+    Spot eye;
+    size_t most = 0;
+    const auto run = [&](int frames) { for (int i = 0; i < frames; ++i) { const size_t before = g.did; k.Step(g, now += 16, true, eye); most = (std::max)(most, g.did - before); } };
+    std::vector<Hide> row;
+    for (int i = 0; i < 256; ++i) row.push_back({7, {float(i) * 10, 0, 0}, 1});
+    Check(k.Put(1, "a", row, {}).empty(), "city: a map that hides two hundred pieces");
+    k.Step(g, now, false, eye);
+    Check(g.hidden.empty(), "city: nothing until it is known where the player is");
+    run(200);
+    Check(g.hidden.size() == 41 && !g.twice && most <= 8, "city: the ones that are near, a few in each frame (" + std::to_string(g.hidden.size()) + ", " + std::to_string(most) + ")");
+    const size_t did = g.did;
+    run(130);
+    Check(g.did > did && g.hidden.size() == 41, "city: again now and then, for the ones that came later");
+    eye.x = 2550;
+    run(200);
+    Check(g.hidden.size() == 41 && g.hidden.front().at.x >= 2100, "city: far from there they are let go");
+    row.resize(250);
+    k.Put(1, "a", row, {});
+    k.Add(2, "", row[249]);
+    run(200);
+    Check(g.hidden.size() == 35, "city: another map in its place");
+    k.Forget(1);
+    run(200);
+    Check(g.hidden.size() == 1, "city: what two resources hide stays until both let it go");
+    k.Drop(2, "", row[249]);
+    run(5);
+    Check(g.hidden.empty() && k.Now().hides == 0, "city: and then it goes back");
+    std::string why;
+    for (uint32_t n = 0; n < 8 && why.empty(); ++n) { for (Hide& h : row) h.at.y += 1; why = k.Put(10 + n, "a", row, {}); }
+    Check(!why.empty() && k.Now().hides <= kMostHidesKept, "city: with a limit: " + why);
+    for (uint32_t n = 0; n < 8; ++n) k.Forget(10 + n);
+    run(1000);
+
+    g.parts = {{1, PartIs::Hidden}, {2, PartIs::Shown}, {3, PartIs::Hidden}};
+    k.Put(1, "a", {}, {{1, 2}, {2, 3}, {9, 4}});
+    k.Want(2, "", 2, false);
+    run(3);
+    Check(g.parts[1] == PartIs::Shown && g.parts[2] == PartIs::Hidden && g.parts[3] == PartIs::Hidden && g.told == 1, "city: parts shown and hidden, the last one that asks wins, and a name that does not exist is told");
+    g.parts[1] = PartIs::Hidden;
+    run(200);
+    Check(g.parts[1] == PartIs::Shown && g.told == 1, "city: if the game hides it again, it comes back");
+    g.parts[9] = PartIs::Hidden;
+    run(200);
+    Check(g.parts[9] == PartIs::Shown, "city: one that the game did not have yet comes when it does");
+    k.Forget(2);
+    run(3);
+    Check(g.parts[2] == PartIs::Shown, "city: without the other, what the map said");
+    k.Turn(false);
+    run(3);
+    Check(g.parts[1] == PartIs::Hidden && g.parts[2] == PartIs::Shown && g.parts[9] == PartIs::Hidden, "city: off, as the game had it");
+    k.Turn(true);
+    run(3);
+    for (uint64_t n = 0; n < 1000; ++n) k.Want(3, "", 1000 + n, true);
+    Check(k.Now().parts == kMostPartsKept, "city: with a limit of names too");
+    k.Clear(g);
+    Check(g.parts[1] == PartIs::Hidden && g.parts[2] == PartIs::Shown && k.Now().parts == 0, "city: at the end, everything at once");
+}
+
 int main() {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     Reading();
     Placing();
+    Keeping();
     std::printf("%s\n", g_failed == 0 ? "ALL OK" : "FAILED");
     return g_failed == 0 ? 0 : 1;
 }

@@ -3,6 +3,7 @@
 #pragma once
 
 #include "CarPapers.h"
+#include "CityParts.h"
 #include "EntitySync.h"
 #include "GameNotice.h"
 #include "GameScreen.h"
@@ -140,6 +141,10 @@ public:
         const notice::Kind* k = notice::KindOf(kind);
         return k && notice::Show(base_, *k, title, line, seconds);
     }
+    bool PieceInFront(double metres, places::Ahead& out) override { return base_ != 0 && city::InFront(base_, ped_, float(metres), out); }
+    bool HidePiece(const places::Hide& h, bool hide) override { return base_ != 0 && city::HidePiece(base_, h, hide); }
+    places::PartIs CityPart(uint64_t key) override { return city::StateOf(base_, key); }
+    void ShowCityPart(uint64_t key, bool show) override { if (base_ != 0) city::ShowPart(base_, key, show); }
     bool GroundMark(const ground::Spec& s, uint64_t now) override { return ground_.Want(s, now); }
     void EndGround(uint64_t now) override {
         ground_.Step(now, [this](const ground::Spec& s) { return game::MakeMarker(base_, ground::Object::Model(s)); }, [this](int32_t h) { game::RemoveMarker(base_, h); });

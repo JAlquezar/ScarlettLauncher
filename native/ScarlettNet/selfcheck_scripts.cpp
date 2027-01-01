@@ -250,6 +250,14 @@ struct FakeLink : GameLink {
     std::vector<std::pair<mp::Vec, bool>> points;
     int32_t objectId = 0;
     bool noObjects = false;
+    /// A city with the parts that the check gives it.
+    std::map<uint64_t, bool> cityParts;
+    std::vector<std::string> cityDid;
+    scarlett::places::Ahead ahead;
+    bool PieceInFront(double metres, scarlett::places::Ahead& out) override { out = ahead; return ahead.model != 0 && metres >= ahead.metres; }
+    bool HidePiece(const scarlett::places::Hide& h, bool hide) override { char s[80]; std::snprintf(s, sizeof(s), "%s %.1f %.1f %.1f %.1f", hide ? "hide" : "give", h.at.x, h.at.y, h.at.z, h.radius); cityDid.push_back(s); return true; }
+    scarlett::places::PartIs CityPart(uint64_t key) override { const auto it = cityParts.find(key); return it == cityParts.end() ? scarlett::places::PartIs::Unknown : it->second ? scarlett::places::PartIs::Shown : scarlett::places::PartIs::Hidden; }
+    void ShowCityPart(uint64_t key, bool show) override { cityParts[key] = show; }
     bool GroundMark(const scarlett::ground::Spec& s, uint64_t now) override { return ground.Want(s, now); }
     void EndGround(uint64_t now) override {
         ground.Step(now, [this](const scarlett::ground::Spec& s) { if (noObjects) return 0; standing[++objectId] = s; return objectId; }, [this](int32_t h) { standing.erase(h); });
@@ -3551,7 +3559,6 @@ static void DiscordCheck() {
     CloseHandle(pipe);
 }
 
-/// Without words, all. With them, only those: several of these can go at the same time.
 /// The maps of objects: the ones of a file, in a resource without scripts, and the ones that a script writes.
 static void Places() {
     Client c(L"places");
@@ -3626,6 +3633,42 @@ static void Places() {
     Check(c.link.unmade.size() == 3, "places: when the player leaves the server nothing stays");
 }
 
+/// The pieces of the city that a map or a script hides, and its parts that come and go.
+static void City() {
+    Client c(L"city");
+    c.link.play = [&](const std::string& name, const Cells&, uint64_t* ret) { ret[0] = ret[1] = 0; if (name == "GetEntityCoords") { ret[0] = Two(100, 200); ret[1] = detail::FloatCell(30); } else if (name == "IsModelInCdimage") ret[0] = 1; return true; };
+    const uint64_t ufo = abi::ModelFromText("int_ufo_1"), ship = abi::ModelFromText("ship"), street = abi::ModelFromText("street");
+    c.link.cityParts = {{ufo, false}, {ship, false}, {street, true}};
+    c.Join();
+    const std::string map = "scarlett-map 1\nhide 0x3505FBFE0F42198F 101 201 30 radius 0.5\nhide prop_am_bench_01a 5000 200 30\nshow int_ufo_1\nshow nothing_like_this\nshow street\n";
+    c.Start("square", c.offer.Resource("square", {}, "file " + c.offer.Put(B(map)) + " " + std::to_string(map.size()) + " maps/square.map\nmeta scarlett_map maps/square.map\n"));
+    Check(c.Until([&] { return c.link.cityParts[ufo] && !c.link.cityDid.empty(); }) && c.link.cityDid.front() == "hide 101.0 201.0 30.0 0.5", "city: a map hides what is near and shows a part");
+    Check(c.Why("square").find("maps/square.map: the game has no part of the city with the name of line 5") == 0 && c.link.cityDid.size() == 1, "city: a part that does not exist is told, and what is far stays: " + c.Why("square"));
+    Check(c.Run("script", "CreateModelHide(120.0, 200.0, 30.0, 2.0, 'prop_am_bench_01a', false) RequestIpl('ship') RemoveIpl('street') RequestIpl('hei_carrier') RequestIpl('other') CreateThread(function() Wait(200) print('is', IsIplActive('ship'), IsIplActive('street'), IsIplActive('hei_carrier')) end)"), "city: with the names of FiveM");
+    Check(c.Until([&] { return c.Said("is\ttrue\tfalse\tfalse"); }), "city: and what they say");
+    const auto told = std::count_if(c.link.log.begin(), c.link.log.end(), [](const std::string& l) { return l.find("RequestIpl: this game has no part") != std::string::npos; });
+    Check(told == 1, "city: names of another game are told once");
+    c.link.cityDid.clear();
+    c.Stop("script");
+    Check(c.Until([&] { return !c.link.cityParts[ship] && c.link.cityParts[street]; }) && std::count(c.link.cityDid.begin(), c.link.cityDid.end(), "give 120.0 200.0 30.0 2.0") == 1, "city: when it stops, all of it is as it was");
+    c.world.OfferCommand("/piece");
+    c.Step(2);
+    Check(c.Said("There is no piece of the city in front of you"), "city: nothing in front");
+    c.link.ahead = {0x3505FBFE0F42198Full, 12, {101, 201, 30.5f}, {0.5f, 0.5f, 0.7f}, 3.2f};
+    c.world.OfferCommand("/piece");
+    c.world.OfferCommand("/piece ship");
+    c.Step(2);
+    Check(c.Said("hide 0x3505FBFE0F42198F 101.00 201.00 30.50 radius 0.5") && c.Said("ship: the game has it, and it is hidden. In a map: show ship"), "city: the piece in front, as a map writes it, and a part by its name");
+    Check(c.Run("ask", "print('front', ScarlettPieceInFront(10.0)) print('near', ScarlettPieceInFront(1.0))") && c.Said("front\t0x3505FBFE0F42198F\tvector3(101, 201, 30.5)") && c.Said("near\tnil"), "city: for a script too");
+    c.Convar("scarlett_maps", "off");
+    Check(c.Until([&] { return !c.link.cityParts[ufo] && c.link.cityDid.back() == "give 101.0 201.0 30.0 0.5"; }), "city: off, the city is the one of the game");
+    c.Convar("scarlett_maps", "on");
+    Check(c.Until([&] { return c.link.cityParts[ufo]; }), "city: and on");
+    c.link.cityDid.clear();
+    c.world.StopAll();
+    Check(!c.link.cityParts[ufo] && c.link.cityParts[street] && !c.link.cityDid.empty() && c.link.cityDid.back() == "give 101.0 201.0 30.0 0.5", "city: out of the server nothing of it stays");
+}
+
 /// bazaar/scarlett-builder in the game of an admin.
 static void Builder() {
     wchar_t folder[MAX_PATH]{};
@@ -3672,17 +3715,27 @@ static void Builder() {
     c.Event("scarlett-builder:one", mp::Writer().Array(2).Int(9).Int(1).Take());
     c.Step(3);
     Check(!sent("ready").empty(), "builder: who missed something asks for all of it");
+    c.link.ahead = {0x3505FBFE0F42198Full, 12, {101, 201, 30.5f}, {2, 2, 3}, 3.2f};
+    c.Event("scarlett-builder:ahead", mp::Writer().Array(1).Number(0.5).Take());
+    c.Step(3);
+    Check(sent("hide").find(Hex(B("0x3505FBFE0F42198F"))) != std::string::npos, "builder: the piece of the city in front goes to the server");
+    c.sent.clear();
+    c.link.ahead.size = {400, 300, 5};
+    c.Event("scarlett-builder:ahead", mp::Writer().Array(1).Number(0.5).Take());
+    c.Step(3);
+    Check(sent("hide").empty() && c.Said("it may be the ground"), "builder: but not a whole street");
     there = false;
     c.link.log.clear();
     c.Event("scarlett-builder:hold", text("nobody"));
     Check(c.Until([&] { return c.Said("This game has no object called 'nobody'"); }), "builder: a name that does not exist is told");
 }
 
+/// Without words, all. With them, only those: several of these can go at the same time.
 int main(int count, char** given) {
     const std::set<std::string> only(given + (count > 0 ? 1 : 0), given + count);
     struct Part { const char* name; void (*check)(); bool engine; };
     const Part parts[] = {{"packages", Packages, true}, {"talk", Talk, true}, {"limits", Limits, true}, {"natives", Natives, true}, {"dialects", Dialects, true}, {"hud", Hud, true}, {"base", Base, true}, {"core", Core, true}, {"money", MoneyAndList, true}, {"demo", Demo, true},
-        {"bones", Bones, true}, {"bazaar", Bazaar, true}, {"applications", Applications, true}, {"lab", Lab, true}, {"gamephone", GamePhone, true}, {"chatpage", ChatPage, true}, {"chat", ChatOfTheServer, true}, {"pages", Pages, true}, {"keys", Keys, true}, {"javascript", JavaScript, true}, {"templates", Templates, true}, {"compat", Compat, true}, {"fivem", FiveM, true}, {"weather", Weather, true}, {"map", Map, true}, {"ground", Ground, true}, {"cars", Cars, true}, {"places", Places, true}, {"builder", Builder, true}, {"lists", Lists, true},
+        {"bones", Bones, true}, {"bazaar", Bazaar, true}, {"applications", Applications, true}, {"lab", Lab, true}, {"gamephone", GamePhone, true}, {"chatpage", ChatPage, true}, {"chat", ChatOfTheServer, true}, {"pages", Pages, true}, {"keys", Keys, true}, {"javascript", JavaScript, true}, {"templates", Templates, true}, {"compat", Compat, true}, {"fivem", FiveM, true}, {"weather", Weather, true}, {"map", Map, true}, {"ground", Ground, true}, {"cars", Cars, true}, {"places", Places, true}, {"city", City, true}, {"builder", Builder, true}, {"lists", Lists, true},
         {"models", ModelNames, false}, {"making", Making, false}, {"painting", Painting, false}, {"discord", DiscordCheck, false}};
     for (const std::string& name : only) Check(std::any_of(std::begin(parts), std::end(parts), [&](const Part& p) { return name == p.name; }), "there is a part called " + name);
     wchar_t exe[MAX_PATH]{}, temp[MAX_PATH]{};

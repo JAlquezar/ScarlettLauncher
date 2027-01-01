@@ -13,7 +13,7 @@
 
 namespace scarlett::places {
 
-inline constexpr size_t kMostBytes = 1u << 20, kMostLine = 400, kMostWords = 24, kMostObjects = 4096, kMostLights = 1024, kMostWrong = 20;
+inline constexpr size_t kMostBytes = 1u << 20, kMostLine = 400, kMostWords = 24, kMostObjects = 4096, kMostLights = 1024, kMostHides = 256, kMostParts = 64, kMostWrong = 20;
 inline constexpr double kFarthest = 50000;  // metres from the middle of the world, in any direction
 inline constexpr const char* kFirstLine = "scarlett-map 1";
 
@@ -35,10 +35,23 @@ struct Light {
     float range = 10, power = 5, sight = 100;
 };
 
+/// Pieces of the city with that model that touch the sphere, and that are not seen nor touched.
+struct Hide {
+    uint64_t model = 0;
+    Spot at;
+    float radius = 1;
+    bool Same(const Hide& o) const { return model == o.model && at == o.at && radius == o.radius; }
+};
+
+/// A part of the city that the game has and keeps out of sight.
+struct Part { uint64_t key = 0; int line = 0; };
+
 struct Map {
     std::vector<Object> objects;
     std::vector<Light> lights;
-    bool Empty() const { return objects.empty() && lights.empty(); }
+    std::vector<Hide> hides;
+    std::vector<Part> parts;
+    bool Empty() const { return objects.empty() && lights.empty() && hides.empty() && parts.empty(); }
 };
 
 /// What is wrong in a line, in words for the person who wrote it.
@@ -157,6 +170,22 @@ inline bool ReadLight(Words& w, Light& l) {
     return true;
 }
 
+inline bool ReadHide(Words& w, Hide& h) {
+    if (!w.Model(h.model) || !w.Place(h.at)) return false;
+    while (w.More()) {
+        const std::string_view what = w.Next();
+        if (what != "radius") return w.No("what is hidden does not have '" + std::string(what) + "': it has radius");
+        if (!w.Number("radius", 0.1, 25, h.radius)) return false;
+    }
+    return true;
+}
+
+inline bool ReadPart(Words& w, Part& p) {
+    const std::string_view name = w.Next();
+    if (!Model(name, p.key)) return w.No(name.empty() ? "the name of the part is missing" : "'" + std::string(name) + "' is not the name of a part: it has letters, numbers and _, or it is 0x and 16 digits");
+    return !w.More() || w.No("a part only has its name, and there is '" + std::string(w.Next()) + "'");
+}
+
 template <class T>
 bool Keep(std::vector<T>& all, size_t most, T&& one, const char* what, Words& w) {
     if (all.size() >= most) return w.No("a map has up to " + std::to_string(most) + " " + what + ": this one and the next ones are left out");
@@ -171,7 +200,7 @@ inline bool Read(std::string_view text, Map& out, std::vector<Wrong>& wrong) {
     out = {};
     if (text.size() > kMostBytes) { wrong.push_back({0, "it is over " + std::to_string(kMostBytes >> 10) + " KB"}); return false; }
     if (text.size() >= 3 && text.substr(0, 3) == "\xEF\xBB\xBF") text.remove_prefix(3);  // some editors on Windows write this mark
-    bool begun = false, full[2]{};
+    bool begun = false, full[4]{};
     int line = 0;
     while (!text.empty()) {
         const size_t end = text.find('\n');
@@ -201,7 +230,16 @@ inline bool Read(std::string_view text, Map& out, std::vector<Wrong>& wrong) {
             Light l;
             ok = detail::ReadLight(w, l);
             if (ok && !(ok = detail::Keep(out.lights, kMostLights, std::move(l), "lights", w))) fills = &full[1];
-        } else w.No("'" + std::string(kind) + "' is not known: a line begins with object or light");
+        } else if (kind == "hide") {
+            Hide h;
+            ok = detail::ReadHide(w, h);
+            if (ok && !(ok = detail::Keep(out.hides, kMostHides, std::move(h), "pieces hidden", w))) fills = &full[2];
+        } else if (kind == "show") {
+            Part p;
+            p.line = line;
+            ok = detail::ReadPart(w, p);
+            if (ok && !(ok = detail::Keep(out.parts, kMostParts, std::move(p), "parts of the city", w))) fills = &full[3];
+        } else w.No("'" + std::string(kind) + "' is not known: a line begins with object, light, hide or show");
         if (ok || (fills != nullptr && std::exchange(*fills, true))) continue;
         tell(w.Why());
     }

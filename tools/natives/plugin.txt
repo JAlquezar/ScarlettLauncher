@@ -167,6 +167,13 @@ SetBlipColour             | 0xB8122E322D15FD34 | i b h                 | b
 CreateMarker              | 0x3EE3A8EDB00C611A | P                     | i
 RemoveMarker              | 0xAD5DE3C4D6CD6A2C | i                     | i
 
+[city]
+# The last one says, for the second, that the pieces are not given back now. What it does in the first one was not looked into: always no.
+CreateModelHideExcludingScriptObjects | 0x65554E822EC9F6F5 | v f m b#0    | 0
+RemoveModelHide           | 0x8909DEC5C0C7567A | v f m b#0             | 0
+RequestIplHash            | 0x85651925A68983A5 | m                     | 0
+RemoveIplHash             | 0x4BFEB469A5C1A308 | m                     | 0
+
 [later]
 SetPedMaxMoveBlendRatio    | 0xBD882D146BFE0D2D | e f                   | 0
 ForcePedUpdate             | 0xEDB7D5E5DDF7BC7F | e b b                 | 0
