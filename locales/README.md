@@ -7,7 +7,7 @@ Scarlett Launcher uses flat JSON language packs so anyone in the community—or 
 1. Copy [`en.json`](en.json) (or click **Settings → Export EN template** in the launcher) and rename it using a standard language code, e.g.:
    - `fr.json` (French)
    - `de.json` (German)
-   - `pt-BR.json` (Portuguese - Brazil)
+   - `pt-PT.json` (Portuguese - Portugal: the one of Brazil comes with the launcher, as `pt`)
    - `it.json` (Italian)
    - `pl.json` (Polish)
 2. Update the `_meta` header:

@@ -57,6 +57,8 @@ public sealed class OnlineKeybinds
     public string PadScoreboard { get; set; } = "lb_down";
     public string PadCharacter { get; set; } = "rb_right";
     public string PadShop { get; set; } = "rb_left";
+    /// <summary>Held, like the key to speak. It does not take the place of the key.</summary>
+    public string PadVoice { get; set; } = "rb_down";
 }
 
 /// <summary>Persisted launcher state. Saved as JSON in %LOCALAPPDATA%\ScarlettLauncher\config.json.</summary>
@@ -212,6 +214,7 @@ public static class ConfigStore
         if (string.IsNullOrWhiteSpace(config.Keybinds.PadScoreboard)) config.Keybinds.PadScoreboard = "lb_down";
         if (string.IsNullOrWhiteSpace(config.Keybinds.PadCharacter)) config.Keybinds.PadCharacter = "rb_right";
         if (string.IsNullOrWhiteSpace(config.Keybinds.PadShop)) config.Keybinds.PadShop = "rb_left";
+        if (string.IsNullOrWhiteSpace(config.Keybinds.PadVoice)) config.Keybinds.PadVoice = "rb_down";
         config.VoiceVolume = Math.Clamp(config.VoiceVolume, 0, 150);
         config.VoiceRangeMeters = config.VoiceRangeMeters <= 0 ? 35 : Math.Clamp(config.VoiceRangeMeters, 10, 120);
         if (string.IsNullOrWhiteSpace(config.Language))

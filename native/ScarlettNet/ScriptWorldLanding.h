@@ -69,9 +69,9 @@ inline void World::GoBack(const char* why) {
     Say(r ? *r : server_side_, 1, std::string(text) + (stood_.known ? " The player is back where it was. Change that place in its configuration" : ""));
     if (!stood_.known) { EndLanding(); return; }
     if (toldBack_.insert(l.owner).second)
-        SayInChat("", game_.Language().rfind("es", 0) == 0
-            ? (r ? r->id : std::string("El servidor")) + " te ha puesto en un sitio del mapa de GTA V que aqu\xC3\xAD no tiene suelo. Has vuelto a donde estabas. El sitio se cambia en su configuraci\xC3\xB3n."
-            : (r ? r->id : std::string("The server")) + " put you at a place of the map of GTA V that has no ground here. You are back where you were. The place is changed in its configuration.");
+        SayInChat("", (r ? r->id : std::string(i18n::TrIn(i18n::LangOf(game_.Language()), "The server", "El servidor")))
+            + i18n::TrIn(i18n::LangOf(game_.Language()), " put you at a place of the map of GTA V that has no ground here. You are back where you were. The place is changed in its configuration.",
+                " te ha puesto en un sitio del mapa de GTA V que aqu\xC3\xAD no tiene suelo. Has vuelto a donde estabas. El sitio se cambia en su configuraci\xC3\xB3n."));
     PutOwn(stood_.at);
     l.to = stood_.at;
     l.back = true;

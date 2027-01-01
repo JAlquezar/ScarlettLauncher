@@ -156,7 +156,7 @@ static void Turns(const fs::path& folder) {
     Check(!screen.open, "panel: until it knows which is its key, none opens it");
     hears(R"({"number":1,"looking":false,"entry":{"phase":""},"settings":{"keyMenu":"F6","language":"es","voiceVolume":"70"}})");
     press(VK_F1);
-    Check(!screen.open && panel.KeyName() == "F6" && i18n::IsEs() && panel.Get("voiceVolume") == "70", "panel: the launcher says the key and the language");
+    Check(!screen.open && panel.KeyName() == "F6" && i18n::Now() == i18n::Lang::Es && panel.Get("voiceVolume") == "70", "panel: the launcher says the key and the language");
     a.may = false;
     press(VK_F6);
     Check(!screen.open, "panel: with the chat open, or in another window, the key does nothing");
@@ -212,9 +212,13 @@ static void Turns(const fs::path& folder) {
     turn();
     Check(a.Asked("\"do\":\"set\"") == 1, "settings: and it is offered again until somebody takes it");
     hears(R"({"took":["keyChat"],"settings":{"keyChat":"K"}})");
+    screen.Call("set/language", "pt");
+    turn();
+    Check(screen.Said("\"language\":\"pt\"") && std::string(i18n::Tr("Opening the menu...", "Abriendo el men\xC3\xBA...")) == "Abrindo o menu..."
+        && std::string(i18n::Tr("A phrase that nobody translated", "Una frase")) == "A phrase that nobody translated" && i18n::LangOf("pt-BR") == i18n::Lang::Pt, "settings: in Portuguese, and in English what is missing");
     screen.Call("set/language", "en");
     turn();
-    Check(!i18n::IsEs() && screen.Said("\"language\":\"en\""), "settings: the language changes at once");
+    Check(i18n::Now() == i18n::Lang::En && screen.Said("\"language\":\"en\""), "settings: the language changes at once");
     hears(R"({"took":["language"],"settings":{"language":"en"}})");
 
     screen.said.clear();

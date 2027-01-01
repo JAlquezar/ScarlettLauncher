@@ -106,14 +106,14 @@ static void Rows() {
     std::vector<uint8_t> out;
     std::string why;
     Piece p;
-    Check(AddRows(game.data(), game.size(), RowsFor(true, true), out, why) && Read(out.data(), out.size(), p), "the rows are added");
+    Check(AddRows(game.data(), game.size(), RowsFor(true, scarlett::i18n::Lang::Es), out, why) && Read(out.data(), out.size(), p), "the rows are added");
     const std::vector<std::string> main = NamesIn(p, 0);
     const std::vector<std::string> want{"PREFAB_List_Item_Map", "PREFAB_List_Item_Settings", "PREFAB_List_Item_SCARLETT_LEAVE", "PREFAB_List_Item_SCARLETT_QUIT",
         "PREFAB_List_Item_Credits", "SS_SaveGame_Index_Open", "SS_SCARLETT_LEAVE", "SS_SCARLETT_QUIT", "SS_Last"};
     Check(main == want, "they come right after the settings, and their pages after the one that was copied");
 
     bool words = true, links = true, icons = true, pages = true, events = true, rules = true;
-    for (const Row& r : RowsFor(true, true)) {
+    for (const Row& r : RowsFor(true, scarlett::i18n::Lang::Es)) {
         const std::string event = EventOf(r.pick), page = "SS_" + event;
         const int row = Named(p, ("PREFAB_List_Item_" + event).c_str()), chosen = Named(p, "selectable", row), label = Named(p, "TXT_Label", row);
         words = words && Child(p, label, "Text") < 0 && TextOf(p, Child(p, label, "RawText")) == r.title;
@@ -142,7 +142,7 @@ static void Rows() {
         if (p[i].kind == Mark::Kind::Open && p[i].name == "Path" && TextOf(p, i).find("SCARLETT") != std::string::npos) Erase(p, Parent(p, Parent(p, i)));
     Check(Bytes(p) == game, "everything else is exactly as the game had it");
 
-    AddRows(game.data(), game.size(), RowsFor(false, false), out, why);
+    AddRows(game.data(), game.size(), RowsFor(false, scarlett::i18n::Lang::En), out, why);
     Read(out.data(), out.size(), p);
     Check(Named(p, "PREFAB_List_Item_SCARLETT_LEAVE") < 0 && Named(p, "PREFAB_List_Item_SCARLETT_QUIT") >= 0, "outside a server there is nothing to leave");
 
@@ -151,7 +151,7 @@ static void Rows() {
              kRows[0], kRows[1], kRows[2], kRows[3]}) {
         const std::vector<uint8_t> odd = Bytes(Layout(gone));
         why.clear();
-        refused = refused && !AddRows(odd.data(), odd.size(), RowsFor(true, true), out, why) && !why.empty();
+        refused = refused && !AddRows(odd.data(), odd.size(), RowsFor(true, scarlett::i18n::Lang::Es), out, why) && !why.empty();
     }
     Check(refused, "a menu with another shape is left alone, and the reason is told");
 }

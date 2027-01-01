@@ -29,6 +29,7 @@ public static class GameSettings
         ["padScoreboard"] = Pad((k, v) => k.PadScoreboard = v),
         ["padCharacter"] = Pad((k, v) => k.PadCharacter = v),
         ["padShop"] = Pad((k, v) => k.PadShop = v),
+        ["padVoice"] = Pad((k, v) => k.PadVoice = v),
         ["voiceEnabled"] = Switch((c, on) => c.VoiceEnabled = on),
         ["voicePushToTalk"] = Switch((c, on) => c.VoicePushToTalk = on),
         ["voiceVolume"] = Number(0, 150, (c, n) => c.VoiceVolume = n),
@@ -38,7 +39,7 @@ public static class GameSettings
         ["askDownload"] = Switch((c, on) => c.AskBeforeDownloading = on),
         ["pingServers"] = Switch((c, on) => c.PingServers = on),
         ["streamerPrivacy"] = Switch((c, on) => c.StreamerPrivacyMode = on),
-        ["language"] = (c, v) => Put(v is "en" or "es", () => c.Language = v),
+        ["language"] = (c, v) => Put(I18n.BuiltInCodes.Contains(v), () => c.Language = v),
     };
 
     /// <summary>As they are now, with the same names and written in the same way.</summary>
@@ -46,7 +47,7 @@ public static class GameSettings
     {
         ["keyChat"] = c.Keybinds.KeyChat, ["keyScoreboard"] = c.Keybinds.KeyScoreboard, ["keyCharacter"] = c.Keybinds.KeyCharacter, ["keyShop"] = c.Keybinds.KeyShop,
         ["keyVoicePtt"] = c.Keybinds.KeyVoicePtt, ["keyVoiceRadio"] = c.Keybinds.KeyVoiceRadio, ["keyMenu"] = c.Keybinds.KeyMenu,
-        ["padChat"] = c.Keybinds.PadChat, ["padScoreboard"] = c.Keybinds.PadScoreboard, ["padCharacter"] = c.Keybinds.PadCharacter, ["padShop"] = c.Keybinds.PadShop,
+        ["padChat"] = c.Keybinds.PadChat, ["padScoreboard"] = c.Keybinds.PadScoreboard, ["padCharacter"] = c.Keybinds.PadCharacter, ["padShop"] = c.Keybinds.PadShop, ["padVoice"] = c.Keybinds.PadVoice,
         ["voiceEnabled"] = Said(c.VoiceEnabled), ["voicePushToTalk"] = Said(c.VoicePushToTalk), ["voiceVolume"] = Said(c.VoiceVolume), ["voiceRangeMeters"] = Said(c.VoiceRangeMeters),
         ["homeGuard"] = Said(c.ProtectHomeNetwork), ["returnsAlone"] = Said(c.ReturnAfterRestart), ["askDownload"] = Said(c.AskBeforeDownloading), ["pingServers"] = Said(c.PingServers),
         ["streamerPrivacy"] = Said(c.StreamerPrivacyMode), ["language"] = language,

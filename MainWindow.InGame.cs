@@ -153,7 +153,7 @@ public partial class MainWindow
     private void ShowGameSettings()
     {
         ConfigStore.Save(_config);
-        if (_config.Language is "en" or "es" && _config.Language != I18n.CurrentCode)
+        if (I18n.BuiltInCodes.Contains(_config.Language) && _config.Language != I18n.CurrentCode)
         {
             I18n.Apply(_config.Language);
             PopulateLanguageSelector();

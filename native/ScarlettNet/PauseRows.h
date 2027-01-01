@@ -6,6 +6,7 @@
 #pragma once
 
 #include "MenuLayout.h"
+#include "NativeI18n.h"
 
 #include <string>
 #include <vector>
@@ -48,11 +49,12 @@ inline Pick PickOf(uint32_t channel, const uint32_t words[3]) {
 }
 
 /// The words that the player sees. They are UTF-8, as the ones of the game.
-inline std::vector<Row> RowsFor(bool online, bool spanish) {
+inline std::vector<Row> RowsFor(bool online, i18n::Lang lang) {
+    using i18n::TrIn;
     std::vector<Row> rows;
-    if (online) rows.push_back({Pick::Leave, spanish ? "Desconectarse" : "Disconnect", spanish ? "S\xC3\xAD, salir del servidor" : "Yes, leave the server", "index_personal"});
-    const char* lost = spanish ? "S\xC3\xAD, cerrar el juego (se pierde lo que no hayas guardado)" : "Yes, close the game (anything not saved is lost)";
-    rows.push_back({Pick::Quit, spanish ? "Salir del juego" : "Quit game", online ? (spanish ? "S\xC3\xAD, cerrar el juego" : "Yes, close the game") : lost, "index_quit"});
+    if (online) rows.push_back({Pick::Leave, TrIn(lang, "Disconnect", "Desconectarse"), TrIn(lang, "Yes, leave the server", "S\xC3\xAD, salir del servidor"), "index_personal"});
+    const char* lost = TrIn(lang, "Yes, close the game (anything not saved is lost)", "S\xC3\xAD, cerrar el juego (se pierde lo que no hayas guardado)");
+    rows.push_back({Pick::Quit, TrIn(lang, "Quit game", "Salir del juego"), online ? TrIn(lang, "Yes, close the game", "S\xC3\xAD, cerrar el juego") : lost, "index_quit"});
     return rows;
 }
 

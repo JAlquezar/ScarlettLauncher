@@ -3,6 +3,7 @@ using System.IO;
 using System.IO.Compression;
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using ScarlettLauncher;
 using ScarlettLauncher.Services;
 using Xunit;
@@ -140,21 +141,27 @@ public sealed class LauncherCoreTests
         Assert.Equal(secret, CredentialVault.Unprotect(cipher));
     }
 
-    [Fact]
-    public void Locales_EnglishAndSpanish_HaveFullKeyParityAndNoEmptyStrings()
+    [Theory]
+    [InlineData("es")]
+    [InlineData("pt")]
+    public void Locales_HaveTheKeysOfTheEnglish_AndItsPlaces(string code)
     {
-        string repoRoot = LocateRepoRoot();
-        using JsonDocument en = JsonDocument.Parse(File.ReadAllText(Path.Combine(repoRoot, "locales", "en.json")));
-        using JsonDocument es = JsonDocument.Parse(File.ReadAllText(Path.Combine(repoRoot, "locales", "es.json")));
+        string folder = Path.Combine(LocateRepoRoot(), "locales");
+        Dictionary<string, string> Strings(string of)
+        {
+            using JsonDocument doc = JsonDocument.Parse(File.ReadAllText(Path.Combine(folder, of + ".json")));
+            return doc.RootElement.GetProperty("strings").EnumerateObject().ToDictionary(p => p.Name, p => p.Value.GetString() ?? "");
+        }
+        static IEnumerable<string> Places(string text) => Regex.Matches(text, @"\{\d+").Select(m => m.Value).Distinct().Order();
 
-        var enKeys = en.RootElement.GetProperty("strings").EnumerateObject()
-            .ToDictionary(p => p.Name, p => p.Value.GetString() ?? "");
-        var esKeys = es.RootElement.GetProperty("strings").EnumerateObject()
-            .ToDictionary(p => p.Name, p => p.Value.GetString() ?? "");
-
-        Assert.Equal(enKeys.Keys.OrderBy(k => k), esKeys.Keys.OrderBy(k => k));
-        Assert.All(enKeys.Values, v => Assert.False(string.IsNullOrWhiteSpace(v)));
-        Assert.All(esKeys.Values, v => Assert.False(string.IsNullOrWhiteSpace(v)));
+        Dictionary<string, string> en = Strings("en"), other = Strings(code);
+        Assert.Equal(en.Keys.Order(), other.Keys.Order());
+        Assert.All(en, kv =>
+        {
+            Assert.False(string.IsNullOrWhiteSpace(kv.Value) || string.IsNullOrWhiteSpace(other[kv.Key]), kv.Key);
+            Assert.True(Places(kv.Value).SequenceEqual(Places(other[kv.Key])), $"{code}: {kv.Key}");
+        });
+        Assert.Contains(code, I18n.DiscoverLocales().Select(d => d.Code));
     }
 
     [Fact]
@@ -375,6 +382,7 @@ public sealed class LauncherCoreTests
             Assert.Contains("\"keyShop\": \"F11\"", json);
             Assert.Contains("\"padCharacter\": \"rb_right\"", json);
             Assert.Contains("\"padShop\": \"rb_left\"", json);
+            Assert.Contains("\"padVoice\": \"rb_down\"", json);
 
             var defaultCfg = new AppConfig();
             Assert.Equal("Y", defaultCfg.Keybinds.KeyChat);
@@ -383,6 +391,7 @@ public sealed class LauncherCoreTests
             Assert.Equal("F3", defaultCfg.Keybinds.KeyCharacter);
             Assert.Equal("F11", defaultCfg.Keybinds.KeyShop);
             Assert.Equal("rb_left", defaultCfg.Keybinds.PadShop);
+            Assert.Equal("rb_down", defaultCfg.Keybinds.PadVoice);
 
             AppConfig migrated = JsonSerializer.Deserialize<AppConfig>(
                 """{"Keybinds":{"KeyChat":"T","KeyScoreboard":"F9","KeyCharacter":"F7","KeyShop":"F4"}}""")!;

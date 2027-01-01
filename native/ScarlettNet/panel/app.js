@@ -89,17 +89,18 @@ function drawAbout(row) {
 
 function drawKeys(row) {
   const all = [];
-  const key = (name, does) => { const s = make('span'); s.append(make('kbd', name), does); all.push(s); };
-  if (catching) key('Esc', words.back);
+  const key = (name, does, button) => { const s = make('span'); s.append(make('kbd', name), ...(button && state.pad ? [make('kbd', button)] : []), does); all.push(s); };
+  const [accept, back] = written();
+  if (catching) key('Esc', words.back, back);
   else {
-    if (tab === 'console') key('Enter', words.run);
-    else if (row?.enter && (row.does || row.drop || !row.left)) key('Enter', row.does ?? words.change);
+    if (tab === 'console') key('Enter', words.run, accept);
+    else if (row?.enter && (row.does || row.drop || !row.left)) key('Enter', row.does ?? words.change, accept);
     if (row?.left) key('← →', row.drop ? words.gamepad : words.change);
     if (row?.drop) { key(words.erase, words.none); key('⌫', words.usual); }
     if (row?.server) key('F', words.favorite);
     if (tab === 'servers' && state.launcher) { key('R', words.again); key('/', words.search); }
     key(tab === 'console' ? 'Ctrl Tab' : 'Q E', words.tab);
-    key('Esc', words.close);
+    key('Esc', words.close, back);
   }
   const box = at('rows');
   if (tab !== 'console' && box.scrollHeight > box.clientHeight + 4) all.push(make('span', `${index() + 1} / ${rows.length}`, 'count'));
@@ -327,14 +328,22 @@ function settingRows() {
     slider('voiceVolume', 0, 150, 5, n => `${n} %`), slider('voiceRangeMeters', 10, 120, 5, n => fill(words.metres, n)),
     line('distance', words.distance, { note: words.distanceNote, does: words.keys, enter: far && (() => { chosen.keys = 'voicerange'; go('keys'); }), parts: [far ? far[2] === '-' ? make('span', words.none) : make('kbd', far[2]) : make('span', words.distanceNone)] }),
     head(words.privacy), ...['homeGuard', 'askDownload', 'returnsAlone', 'pingServers', 'streamerPrivacy'].map(yesNo),
-    head(words.menu), choice('language', words.language, words.languageNote, [['en', 'English'], ['es', 'Español']], state.language, v => { state.language = v; words = WORDS[v]; put('language', v); }),
+    head(words.menu), choice('language', words.language, words.languageNote, [['en', 'English'], ['es', 'Español'], ['pt', 'Português']], state.language, v => { state.language = v; words = WORDS[v]; put('language', v); }),
   ];
 }
 
 // ---------------------------------------------------------------- keys
 
-const OWN = [['keyMenu', null, 'F1'], ['keyChat', 'padChat', 'Y'], ['keyScoreboard', 'padScoreboard', 'F2'], ['keyCharacter', 'padCharacter', 'F3'], ['keyShop', 'padShop', 'F11'], ['keyVoicePtt', null, 'V'], ['keyVoiceRadio', null, 'B']];
-const PADS = { none: '', lb_up: 'L1 + ↑', lb_down: 'L1 + ↓', lb_left: 'L1 + ←', lb_right: 'L1 + →', rb_up: 'R1 + ↑', rb_down: 'R1 + ↓', rb_left: 'R1 + ←', rb_right: 'R1 + →', back: 'Share', touchpad: 'Touch', l3_r3: 'L3 + R3' };
+const OWN = [['keyMenu', null, 'F1'], ['keyChat', 'padChat', 'Y'], ['keyScoreboard', 'padScoreboard', 'F2'], ['keyCharacter', 'padCharacter', 'F3'], ['keyShop', 'padShop', 'F11'], ['keyVoicePtt', 'padVoice', 'V'], ['keyVoiceRadio', null, 'B']];
+const PADS = ['none', 'lb_up', 'lb_down', 'lb_left', 'lb_right', 'rb_up', 'rb_down', 'rb_left', 'rb_right', 'back', 'touchpad', 'l3_r3'];
+const ARROWS = { up: '↑', down: '↓', left: '←', right: '→' };
+/// As they are written on the gamepad that is in use: what accepts, what goes back, the two of the top, the one of the middle and the sticks.
+const WRITTEN = { Xbox: ['A', 'B', 'LB', 'RB', 'View', 'LS + RS'], 'DualShock 4': ['✕', '○', 'L1', 'R1', 'Share', 'L3 + R3'], DualSense: ['✕', '○', 'L1', 'R1', 'Create', 'L3 + R3'], 'Switch Pro': ['B', 'A', 'L', 'R', '−', 'LS + RS'] };
+const written = () => WRITTEN[state.pad] ?? WRITTEN.Xbox;
+function padName(id) {
+  const [, , left, right, middle, sticks] = written(), [side, way] = String(id).split('_');
+  return id === 'back' ? middle : id === 'touchpad' ? 'Touchpad' : id === 'l3_r3' ? sticks : ARROWS[way] ? `${side === 'lb' ? left : right} + ${ARROWS[way]}` : '';
+}
 /// As the browser calls the keys, and as the plugin does.
 const KEYS = { Tab: 'TAB', Insert: 'INSERT', Home: 'HOME', End: 'END', PageUp: 'PAGEUP', PageDown: 'PAGEDOWN', Backquote: 'GRAVE', Space: 'SPACE', CapsLock: 'CAPITAL', Enter: 'RETURN', NumpadEnter: 'RETURN', Pause: 'PAUSE', ScrollLock: 'SCROLL', NumLock: 'NUMLOCK',
   ArrowUp: 'UP', ArrowDown: 'DOWN', ArrowLeft: 'LEFT', ArrowRight: 'RIGHT', ShiftLeft: 'LSHIFT', ShiftRight: 'RSHIFT', ControlLeft: 'LCONTROL', ControlRight: 'RCONTROL', AltLeft: 'LMENU', AltRight: 'RMENU', ContextMenu: 'APPS',
@@ -373,11 +382,11 @@ function keyRows() {
   for (const [name, pad, usual] of OWN) {
     const more = { own: true };
     if (pad) {
-      const names = Object.keys(PADS), now = Math.max(0, names.indexOf(value(pad)));
-      const turn = by => put(pad, names[(now + by + names.length) % names.length]);
-      Object.assign(more, { left: () => turn(-1), right: () => turn(1), parts: [names[now] !== 'none' && make('span', PADS[names[now]], 'pad')] });
+      const now = Math.max(0, PADS.indexOf(value(pad)));
+      const turn = by => put(pad, PADS[(now + by + PADS.length) % PADS.length]);
+      Object.assign(more, { left: () => turn(-1), right: () => turn(1), parts: [now > 0 && make('span', padName(PADS[now]), 'pad')] });
     }
-    all.push(row(name, words[name], value(name), pad ? `${fill(words.pad, PADS[value(pad)] || words.padNone)}\n${words.padNote}` : name === 'keyMenu' ? words.menuNone : '', more, key => put(name, key === 'default' ? usual : key)));
+    all.push(row(name, words[name], value(name), pad ? `${fill(words.pad, padName(value(pad)) || words.padNone)}\n${words.padNote}` : name === 'keyMenu' ? words.menuNone : '', more, key => put(name, key === 'default' ? usual : key)));
   }
   all.push(head(words.ofServer));
   for (const [command, label, key] of state.keys) all.push(row(command, label, key, fill(words.resource, command), {}, now => { tell(`bind/${encodeURIComponent(command)}`, now === 'NONE' ? 'none' : now); }));

@@ -1,12 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
-// Clean-room zero-dependency Win32 keyboard VK + Xbox (XInput) + PlayStation (DualSense/DS4 winmm) reader.
+// The keys and the buttons that open what is ours. The gamepad may be of Xbox (XInput), PlayStation or Switch (PadHid.h), or another one (winmm).
 #pragma once
+
+#include "PadHid.h"
 
 #include <windows.h>
 
 #include <cctype>
 #include <cstdint>
 #include <cstring>
+#include <iterator>
 #include <string>
 
 namespace scarlett::input {
@@ -46,19 +49,7 @@ struct XInputStateRaw {
 };
 
 struct JoyInfoExRaw {
-    DWORD dwSize;
-    DWORD dwFlags;
-    DWORD dwXpos;
-    DWORD dwYpos;
-    DWORD dwZpos;
-    DWORD dwRpos;
-    DWORD dwUpos;
-    DWORD dwVpos;
-    DWORD dwButtons;
-    DWORD dwButtonNumber;
-    DWORD dwPOV;
-    DWORD dwReserved1;
-    DWORD dwReserved2;
+    DWORD dwSize, dwFlags, dwXpos, dwYpos, dwZpos, dwRpos, dwUpos, dwVpos, dwButtons, dwButtonNumber, dwPOV, dwReserved1, dwReserved2;
 };
 
 class GamepadReader {
@@ -75,9 +66,7 @@ public:
             xinputGetState_ = reinterpret_cast<XInputGetStateFn>(GetProcAddress(xinputMod_, "XInputGetState"));
         }
         winmmMod_ = LoadLibraryW(L"winmm.dll");
-        if (winmmMod_) {
-            joyGetPosEx_ = reinterpret_cast<JoyGetPosExFn>(GetProcAddress(winmmMod_, "joyGetPosEx"));
-        }
+        if (winmmMod_) joyGetPosEx_ = reinterpret_cast<JoyGetPosExFn>(GetProcAddress(winmmMod_, "joyGetPosEx"));
     }
 
     void Shutdown() {
@@ -88,71 +77,52 @@ public:
         inited_ = false;
     }
 
+    /// What is down in the gamepad that the player uses, of whichever maker.
     uint32_t PollMask() {
         InitOnce();
-        uint32_t mask = PadNone;
-        bool anyXInput = false;
-
-        if (xinputGetState_) {
-            for (DWORD i = 0; i < 4; ++i) {
-                XInputStateRaw st{};
-                if (xinputGetState_(i, &st) == 0) {
-                    anyXInput = true;
-                    WORD b = st.Gamepad.wButtons;
-                    if (b & 0x0001) mask |= PadDpadUp;
-                    if (b & 0x0002) mask |= PadDpadDown;
-                    if (b & 0x0004) mask |= PadDpadLeft;
-                    if (b & 0x0008) mask |= PadDpadRight;
-                    if (b & 0x0010) mask |= PadStart;
-                    if (b & 0x0020) mask |= PadBack;
-                    if (b & 0x0040) mask |= PadL3;
-                    if (b & 0x0080) mask |= PadR3;
-                    if (b & 0x0100) mask |= PadLB;
-                    if (b & 0x0200) mask |= PadRB;
-                    if (b & 0x1000) mask |= PadA;
-                    if (b & 0x2000) mask |= PadB;
-                    if (b & 0x4000) mask |= PadX;
-                    if (b & 0x8000) mask |= PadY;
-                }
-            }
+        pads::State xbox, now;
+        bool any = false;
+        for (DWORD i = 0; xinputGetState_ != nullptr && i < 4; ++i) {
+            XInputStateRaw st{};
+            if (xinputGetState_(i, &st) != 0) continue;
+            any = true;
+            xbox.buttons |= st.Gamepad.wButtons;
         }
+        if (pads::PadHub::The().Read(GetTickCount64(), any ? &xbox : nullptr, now)) return MaskOf(now.buttons);
+        return pads::PadHid::The().On() ? OtherPads() : PadNone;
+    }
 
-        // PlayStation DualSense / DualShock 4 HID fallback via winmm when XInput is not active.
-        if (!anyXInput && joyGetPosEx_) {
-            for (UINT id = 0; id < 4; ++id) {
-                JoyInfoExRaw ji{};
-                ji.dwSize = sizeof(ji);
-                ji.dwFlags = 0x000000FFU;  // JOY_RETURNALL
-                if (joyGetPosEx_(id, &ji) == 0) {
-                    DWORD b = ji.dwButtons;
-                    if (b & (1u << 0))  mask |= PadX;         // Square
-                    if (b & (1u << 1))  mask |= PadA;         // Cross
-                    if (b & (1u << 2))  mask |= PadB;         // Circle
-                    if (b & (1u << 3))  mask |= PadY;         // Triangle
-                    if (b & (1u << 4))  mask |= PadLB;        // L1
-                    if (b & (1u << 5))  mask |= PadRB;        // R1
-                    if (b & (1u << 8))  mask |= PadBack;      // Share
-                    if (b & (1u << 9))  mask |= PadStart;     // Options
-                    if (b & (1u << 10)) mask |= PadL3;        // L3
-                    if (b & (1u << 11)) mask |= PadR3;        // R3
-                    if (b & (1u << 13)) mask |= PadTouchpad;  // Touchpad
+    static uint32_t MaskOf(uint32_t buttons) {
+        constexpr uint32_t pairs[][2] = {{pads::kL1, PadLB}, {pads::kR1, PadRB}, {pads::kUp, PadDpadUp}, {pads::kDown, PadDpadDown}, {pads::kLeft, PadDpadLeft}, {pads::kRight, PadDpadRight}, {pads::kView, PadBack}, {pads::kMenu, PadStart},
+                                         {pads::kL3, PadL3}, {pads::kR3, PadR3}, {pads::kA, PadA}, {pads::kB, PadB}, {pads::kX, PadX}, {pads::kY, PadY}, {pads::kTouch, PadTouchpad}};
+        uint32_t mask = PadNone;
+        for (const auto& p : pairs) if ((buttons & p[0]) != 0) mask |= p[1];
+        return mask;
+    }
 
-                    DWORD pov = ji.dwPOV;
-                    if (pov < 36000) {
-                        if (pov <= 4500 || pov >= 31500) mask |= PadDpadUp;
-                        if (pov >= 4500 && pov <= 13500) mask |= PadDpadRight;
-                        if (pov >= 13500 && pov <= 22500) mask |= PadDpadDown;
-                        if (pov >= 22500 && pov <= 31500) mask |= PadDpadLeft;
-                    }
-                }
+private:
+    /// A gamepad that nobody above knows, with the order that most of them copy from PlayStation.
+    uint32_t OtherPads() const {
+        constexpr uint32_t order[] = {PadX, PadA, PadB, PadY, PadLB, PadRB, 0, 0, PadBack, PadStart, PadL3, PadR3, 0, PadTouchpad};
+        uint32_t mask = PadNone;
+        for (UINT id = 0; joyGetPosEx_ != nullptr && id < 4; ++id) {
+            JoyInfoExRaw ji{};
+            ji.dwSize = sizeof(ji);
+            ji.dwFlags = 0xFF;  // JOY_RETURNALL
+            if (joyGetPosEx_(id, &ji) != 0) continue;
+            for (size_t i = 0; i < std::size(order); ++i) if ((ji.dwButtons >> i & 1) != 0) mask |= order[i];
+            if (const DWORD pov = ji.dwPOV; pov < 36000) {
+                if (pov <= 4500 || pov >= 31500) mask |= PadDpadUp;
+                if (pov >= 4500 && pov <= 13500) mask |= PadDpadRight;
+                if (pov >= 13500 && pov <= 22500) mask |= PadDpadDown;
+                if (pov >= 22500 && pov <= 31500) mask |= PadDpadLeft;
             }
         }
         return mask;
     }
 
-private:
-    using XInputGetStateFn = DWORD(WINAPI*)(DWORD, XInputStateRaw*);
     using JoyGetPosExFn = UINT(WINAPI*)(UINT, JoyInfoExRaw*);
+    using XInputGetStateFn = DWORD(WINAPI*)(DWORD, XInputStateRaw*);
 
     bool inited_ = false;
     HMODULE xinputMod_ = nullptr;
@@ -217,19 +187,13 @@ inline uint32_t ParsePadBindMask(const std::string& rawPad, uint32_t fallbackMas
     return fallbackMask;
 }
 
+/// The buttons as they are written on the gamepad that is in use.
 inline std::string FormatPadHint(uint32_t mask) {
-    if (mask == (PadLB | PadDpadUp)) return "L1+\xE2\x86\x91";
-    if (mask == (PadLB | PadDpadDown)) return "L1+\xE2\x86\x93";
-    if (mask == (PadLB | PadDpadLeft)) return "L1+\xE2\x86\x90";
-    if (mask == (PadLB | PadDpadRight)) return "L1+\xE2\x86\x92";
-    if (mask == (PadRB | PadDpadUp)) return "R1+\xE2\x86\x91";
-    if (mask == (PadRB | PadDpadDown)) return "R1+\xE2\x86\x93";
-    if (mask == (PadRB | PadDpadLeft)) return "R1+\xE2\x86\x90";
-    if (mask == (PadRB | PadDpadRight)) return "R1+\xE2\x86\x92";
-    if (mask == PadBack) return "Share";
-    if (mask == PadTouchpad) return "Touch";
-    if (mask == (PadL3 | PadR3)) return "L3+R3";
-    return "";
+    constexpr uint32_t pairs[][2] = {{PadLB, pads::kL1}, {PadRB, pads::kR1}, {PadDpadUp, pads::kUp}, {PadDpadDown, pads::kDown}, {PadDpadLeft, pads::kLeft}, {PadDpadRight, pads::kRight}, {PadBack, pads::kView}, {PadStart, pads::kMenu},
+                                     {PadL3, pads::kL3}, {PadR3, pads::kR3}, {PadA, pads::kA}, {PadB, pads::kB}, {PadX, pads::kX}, {PadY, pads::kY}, {PadTouchpad, pads::kTouch}};
+    std::string out;
+    for (const auto& p : pairs) if ((mask & p[0]) != 0) out += (out.empty() ? "" : "+") + std::string(pads::NameOf(pads::InUse().load(), p[1]));
+    return out;
 }
 
 }  // namespace scarlett::input

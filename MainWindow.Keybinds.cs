@@ -9,25 +9,25 @@ public partial class MainWindow
 {
     private string? _capturingBindSlot;
 
-    private static IReadOnlyList<(string Id, string LabelEn, string LabelEs)> PadBindChoices { get; } =
+    private static IReadOnlyList<(string Id, string LabelEn, string LabelEs, string LabelPt)> PadBindChoices { get; } =
     [
-        ("none", "None (Disabled)", "Ninguno (Desactivado)"),
-        ("lb_up", "LB / L1 + D-Pad Up", "LB / L1 + Cruceta Arriba"),
-        ("lb_down", "LB / L1 + D-Pad Down", "LB / L1 + Cruceta Abajo"),
-        ("lb_left", "LB / L1 + D-Pad Left", "LB / L1 + Cruceta Izq."),
-        ("lb_right", "LB / L1 + D-Pad Right", "LB / L1 + Cruceta Der."),
-        ("rb_up", "RB / R1 + D-Pad Up", "RB / R1 + Cruceta Arriba"),
-        ("rb_down", "RB / R1 + D-Pad Down", "RB / R1 + Cruceta Abajo"),
-        ("rb_left", "RB / R1 + D-Pad Left", "RB / R1 + Cruceta Izq."),
-        ("rb_right", "RB / R1 + D-Pad Right", "RB / R1 + Cruceta Der."),
-        ("back", "View / Share", "View / Share"),
-        ("touchpad", "Touchpad (PS4 / PS5)", "Touchpad (PS4 / PS5)"),
-        ("l3_r3", "L3 + R3 (Click Sticks)", "L3 + R3 (Pulsar Sticks)"),
+        ("none", "None (Disabled)", "Ninguno (Desactivado)", "Nenhum (desativado)"),
+        ("lb_up", "LB / L1 + D-Pad Up", "LB / L1 + Cruceta Arriba", "LB / L1 + Direcional para cima"),
+        ("lb_down", "LB / L1 + D-Pad Down", "LB / L1 + Cruceta Abajo", "LB / L1 + Direcional para baixo"),
+        ("lb_left", "LB / L1 + D-Pad Left", "LB / L1 + Cruceta Izq.", "LB / L1 + Direcional para a esquerda"),
+        ("lb_right", "LB / L1 + D-Pad Right", "LB / L1 + Cruceta Der.", "LB / L1 + Direcional para a direita"),
+        ("rb_up", "RB / R1 + D-Pad Up", "RB / R1 + Cruceta Arriba", "RB / R1 + Direcional para cima"),
+        ("rb_down", "RB / R1 + D-Pad Down", "RB / R1 + Cruceta Abajo", "RB / R1 + Direcional para baixo"),
+        ("rb_left", "RB / R1 + D-Pad Left", "RB / R1 + Cruceta Izq.", "RB / R1 + Direcional para a esquerda"),
+        ("rb_right", "RB / R1 + D-Pad Right", "RB / R1 + Cruceta Der.", "RB / R1 + Direcional para a direita"),
+        ("back", "View / Share", "View / Share", "View / Share"),
+        ("touchpad", "Touchpad (PS4 / PS5)", "Touchpad (PS4 / PS5)", "Touchpad (PS4 / PS5)"),
+        ("l3_r3", "L3 + R3 (Click Sticks)", "L3 + R3 (Pulsar Sticks)", "L3 + R3 (apertar os analógicos)"),
     ];
 
     private void InitializeOnlineKeybindsUi()
     {
-        if (CmbPadChat is null || CmbPadScoreboard is null || CmbPadCharacter is null || CmbPadShop is null)
+        if (CmbPadChat is null || CmbPadScoreboard is null || CmbPadCharacter is null || CmbPadShop is null || CmbPadVoice is null)
             return;
 
         _suppressOnlineUi = true;
@@ -35,6 +35,7 @@ public partial class MainWindow
         PopulatePadCombo(CmbPadScoreboard, _config.Keybinds.PadScoreboard);
         PopulatePadCombo(CmbPadCharacter, _config.Keybinds.PadCharacter);
         PopulatePadCombo(CmbPadShop, _config.Keybinds.PadShop);
+        PopulatePadCombo(CmbPadVoice, _config.Keybinds.PadVoice);
         if (ChkVoiceEnabled is not null) ChkVoiceEnabled.IsChecked = _config.VoiceEnabled;
         if (ChkVoicePtt is not null) ChkVoicePtt.IsChecked = _config.VoicePushToTalk;
         if (SldVoiceVolume is not null) SldVoiceVolume.Value = Math.Clamp(_config.VoiceVolume, 0, 150);
@@ -46,11 +47,10 @@ public partial class MainWindow
 
     private static void PopulatePadCombo(ComboBox combo, string selectedTag)
     {
-        bool isEs = I18n.CurrentCode.StartsWith("es", StringComparison.OrdinalIgnoreCase);
         combo.Items.Clear();
-        foreach ((string id, string labelEn, string labelEs) in PadBindChoices)
+        foreach ((string id, string labelEn, string labelEs, string labelPt) in PadBindChoices)
         {
-            combo.Items.Add(new ComboBoxItem { Content = isEs ? labelEs : labelEn, Tag = id });
+            combo.Items.Add(new ComboBoxItem { Content = I18n.BuiltInCode switch { "es" => labelEs, "pt" => labelPt, _ => labelEn }, Tag = id });
         }
         SelectCombo(combo, selectedTag);
         if (combo.SelectedIndex < 0 && combo.Items.Count > 0)
@@ -135,6 +135,7 @@ public partial class MainWindow
         _config.Keybinds.PadScoreboard = ComboTag(CmbPadScoreboard, "lb_down");
         _config.Keybinds.PadCharacter = ComboTag(CmbPadCharacter, "rb_right");
         _config.Keybinds.PadShop = ComboTag(CmbPadShop, "rb_left");
+        _config.Keybinds.PadVoice = ComboTag(CmbPadVoice, "rb_down");
         ConfigStore.Save(_config);
         RefreshActiveSessionConfig();
         SetStatus(I18n.T("str.online.kb_saved"));
