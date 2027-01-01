@@ -1,43 +1,39 @@
-# Scarlett Launcher v2.19.0
+# Scarlett Launcher v2.20.0
 
-Tu mando de PlayStation o de Switch sirve en los menús, todo está también en portugués y se ven los objetos propios de cada servidor. Trae ScarlettNet v2.53.0. Úsalo con Scarlett Server v2.24.0.
+Menos cierres del juego, choques sin la cámara lenta, letras más grandes, noticias en la lista de servidores y gestos para dos. Trae ScarlettNet v2.54.0. Úsalo con Scarlett Server v2.25.0.
 
 ## Nuevo
 
-- **Mandos de PlayStation y Switch Pro** en el menú de F1, el panel y las páginas de los recursos, por cable o Bluetooth y sin otro programa. Los botones salen con el nombre de tu mando.
-- **Hablar con el mando:** R1 (o RB) y cruceta abajo, a la vez. Se cambia en F1 > Teclas.
-- **Portugués de Brasil** en el launcher y dentro del juego. Se elige solo según tu Windows, o con el botón de idioma.
-- **Objetos que el juego no tiene:** ves los que un servidor trae hechos en Blender, sólidos y con su imagen.
-- **Personajes de los recursos** que van, conducen, protegen o huyen, iguales para todos.
-- **Mensajes privados** en el chat, y palabras que no quieres leer: `/chat hide`.
+- **El juego debería cerrarse menos.** Protegemos 23 sitios más, 26 en total, donde GTA VI podía usar algo que ya no estaba y cerrarse. El registro dice cuál fue.
+- **Chocar ya no te quita la cámara.** En un servidor los demás siguen moviéndose, y esa escena te dejaba sin ver.
+- **Letras más grandes** en el menú, el chat, los avisos y los menús de los servidores: F1 > Ajustes. Las páginas propias de un servidor pueden no seguirlo.
+- **Noticias y servidores que se están llenando** en la lista de servidores, también en orden de los que suben.
+- **Entrar por IPv6**, sin elegir nada.
+- **Gestos para dos, los bancos de la ciudad y la ropa de GTA VI** en los servidores que lo tengan.
 
 ## Cambia
 
-- **Con un menú abierto, tu personaje no oye el mando.** Antes andaba o pegaba mientras elegías.
-- **Los errores y las revisiones del PC** salen en tu idioma. Antes algunos salían siempre en español.
+- **Si falta WebView2**, lo que usan las páginas dentro del juego, el launcher lo instala solo. Antes preguntaba. Comprueba que el archivo lo firma Microsoft.
 
 ## Si algo falla
 
 | Para | Haz |
 |---|---|
-| Que el mando de PlayStation o Switch sea solo para el juego | `/pad off` en el chat del juego |
-| Que no se vean los objetos propios de un servidor | `/models off` en el chat del juego |
-| Lo demás | Se apaga en la consola del servidor. La lista está en las notas de Scarlett Server v2.24.0 |
-
-Si el juego se cierra dos veces seguidas al ver un objeto propio, no lo intenta más hasta que escribas `/models on`.
+| Que vuelva la cámara de los choques | `/fullsync crashcam off` en la consola del servidor |
+| Lo demás | La lista está en las notas de Scarlett Server v2.25.0 |
 
 ## English
 
-- PlayStation and Switch Pro gamepads work in the F1 menu and in the pages of a server, by cable or Bluetooth.
-- Talk with the gamepad: R1 (or RB) and down on the D-pad. While a menu is open your character does not hear it.
-- The launcher and the game speak Brazilian Portuguese, and the errors are in your language.
-- Servers can bring objects that the game does not have, solid and with their picture. `/models off` hides them.
-- None of this has been played in GTA VI yet. Use it with Scarlett Server v2.24.0.
+- The game should close less: 26 places where GTA VI could use something that was already gone are covered, and the log says which one it was.
+- A crash no longer takes your camera away while you play with others.
+- Bigger letters in the menu, the chat and the menus of a server. News and the servers that are filling up in the server list.
+- Gestures for two, the benches of the city and clothes of GTA VI in the servers that have them, and joining by IPv6.
+- None of this has been played in GTA VI yet. Use it with Scarlett Server v2.25.0.
 
 ## Estado
 
 | Comprobación | Resultado |
 |---|---|
 | Compilado | Sí |
-| Tests automáticos | 307 de 307, y las comprobaciones en un juego simulado |
+| Tests automáticos | @L@, y las comprobaciones en un juego simulado |
 | Validado en partida | Pendiente |
