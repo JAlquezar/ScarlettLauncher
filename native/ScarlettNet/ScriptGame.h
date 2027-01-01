@@ -4,6 +4,7 @@
 
 #include "CarPapers.h"
 #include "EntitySync.h"
+#include "GameNotice.h"
 #include "GameScreen.h"
 #include "GameWallet.h"
 #include "LiveWire.h"
@@ -134,6 +135,16 @@ public:
         uint32_t filled = 0;
         return whole ? abi::ApplyPedOutfitItems(base_, ped_, keys) : abi::DressPedLiveKeys(base_, ped_, keys, step, filled);
     }
+    bool GameNotice(const std::string& kind, const std::string& title, const std::string& line, double seconds) override {
+        const notice::Kind* k = notice::KindOf(kind);
+        return k && notice::Show(base_, *k, title, line, seconds);
+    }
+    bool GroundMark(const ground::Spec& s, uint64_t now) override { return ground_.Want(s, now); }
+    void EndGround(uint64_t now) override {
+        ground_.Step(now, [this](const ground::Spec& s) { return game::MakeMarker(base_, ground::Object::Model(s)); }, [this](int32_t h) { game::RemoveMarker(base_, h); });
+    }
+    int64_t MakePoint(const mp::Vec& at, bool last) override { return game::MakeMarker(base_, ground::Object::Point(float(at.x), float(at.y), float(at.z), last)); }
+    void TakePoint(int64_t point) override { game::RemoveMarker(base_, static_cast<int32_t>(point)); }
     void Draw(std::vector<Shape>&& shapes) override {
         if (hooks_.dark) hooks_.dark(!shapes.empty() && shapes.back().fade);
         screen_.SetShapes(std::move(shapes));
@@ -321,6 +332,7 @@ private:
     const char* stuck_ = nullptr;
     std::array<State, std::size(kNatives)> state_{};
     bool toldTurn_ = false;
+    ground::Marks ground_;
     std::mutex mu_;
     std::vector<std::string> lines_;
 };

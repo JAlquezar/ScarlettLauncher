@@ -121,7 +121,7 @@ inline uint32_t DotColour(const Look& l) {
 inline uint32_t AreaStyle(const Look& l) { return kPaints[l.colour >= 0 ? InkOf(l.colour) : kBlue].area; }
 
 /// A name as the game draws it: without what it reads as orders, and not longer than what fits.
-inline std::string Label(const std::string& text) {
+inline std::string Label(const std::string& text, size_t most = 64) {
     std::string t;
     bool order = false;
     for (const char c : text) {
@@ -129,7 +129,7 @@ inline std::string Label(const std::string& text) {
         if (order || static_cast<unsigned char>(c) < 32 || c == '<' || c == '>') continue;
         t += c;
     }
-    size_t end = (std::min)(t.size(), size_t(64));
+    size_t end = (std::min)(t.size(), most);
     while (end > 0 && end < t.size() && (static_cast<unsigned char>(t[end]) & 0xC0) == 0x80) --end;
     t.resize(end);
     while (!t.empty() && t.back() == ' ') t.pop_back();

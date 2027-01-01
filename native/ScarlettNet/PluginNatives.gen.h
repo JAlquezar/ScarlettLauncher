@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Written by tools/natives/natives.py. Do not edit: change plugin.txt and run it again.
-// Table e4527d937a602362f2d4f45c23bb1e75cf4bd8efa5b88cf2feb2823dca20d452
+// Table 315c65604375cdb15b897ba812477e2ebc05e6c848c5151e4bea3c566b379ce8
 #pragma once
 
 namespace scarlett::game {
@@ -150,6 +150,8 @@ enum class Fn : uint16_t {
     SetBlipLabel,
     AddBlipModifier,
     SetBlipColour,
+    CreateMarker,
+    RemoveMarker,
     SetPedMaxMoveBlendRatio,
     ForcePedUpdate,
     HidePedWeapons,
@@ -161,7 +163,7 @@ enum class Fn : uint16_t {
     TaskGoWhileAimingAt,
 };
 
-/// 153 functions. Build 1.0.2.1.
+/// 155 functions. Build 1.0.2.1.
 inline constexpr Row kRows[] = {
     {"IsPedHuman", 0x566D8862467FF9E2ull, 0x04BD0A10u, 80},  // e -> b
     {"IsPedJumping", 0xFF5F4068312543A6ull, 0x04BD0EA0u, 105},  // e -> b
@@ -307,6 +309,8 @@ inline constexpr Row kRows[] = {
     {"SetBlipLabel", 0x6D506409F43F5177ull, 0x044BC6E0u, 164},  // i P -> 0
     {"AddBlipModifier", 0x40E921D099D2C9B5ull, 0x044BC2F0u, 72},  // i h -> b
     {"SetBlipColour", 0xB8122E322D15FD34ull, 0x044BC410u, 80},  // i b h -> b
+    {"CreateMarker", 0x3EE3A8EDB00C611Aull, 0x03C06A90u, 162},  // P -> i
+    {"RemoveMarker", 0xAD5DE3C4D6CD6A2Cull, 0x03C110E0u, 70},  // i -> i
     {"SetPedMaxMoveBlendRatio", 0xBD882D146BFE0D2Dull, 0x04BD9930u, 116},  // e f -> 0
     {"ForcePedUpdate", 0xEDB7D5E5DDF7BC7Full, 0x04BC9FF0u, 114},  // e b b -> 0
     {"HidePedWeapons", 0x21C39C1303337791ull, 0x04A885A0u, 77},  // e x b -> 0
@@ -462,6 +466,8 @@ inline bool IsInteriorReady(uintptr_t base, int32_t p1) { Args a; a.I(p1); retur
 inline void SetBlipLabel(uintptr_t base, int32_t p1, const void* p2) { Args a; a.I(p1); a.P(p2); Ask(base, Fn::SetBlipLabel, a); }
 inline bool AddBlipModifier(uintptr_t base, int32_t p1, uint32_t p2) { Args a; a.I(p1); a.H(p2); return Ask(base, Fn::AddBlipModifier, a).B(); }
 inline bool SetBlipColour(uintptr_t base, int32_t p1, bool p2, uint32_t p3) { Args a; a.I(p1); a.B(p2); a.H(p3); return Ask(base, Fn::SetBlipColour, a).B(); }
+inline int32_t CreateMarker(uintptr_t base, const void* p1) { Args a; a.P(p1); return Ask(base, Fn::CreateMarker, a).I(); }
+inline int32_t RemoveMarker(uintptr_t base, int32_t p1) { Args a; a.I(p1); return Ask(base, Fn::RemoveMarker, a).I(); }
 inline void SetPedMaxMoveBlendRatio(uintptr_t base, abi::NativeHandle p1, float p2) { Args a; a.E(p1); a.F(p2); Ask(base, Fn::SetPedMaxMoveBlendRatio, a); }
 inline void ForcePedUpdate(uintptr_t base, abi::NativeHandle p1, bool p2, bool p3) { Args a; a.E(p1); a.B(p2); a.B(p3); Ask(base, Fn::ForcePedUpdate, a); }
 inline void HidePedWeapons(uintptr_t base, abi::NativeHandle p1, bool p2) { Args a; a.E(p1); a.Skip(); a.B(p2); Ask(base, Fn::HidePedWeapons, a); }

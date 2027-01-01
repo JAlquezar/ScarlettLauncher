@@ -3,6 +3,7 @@
 #pragma once
 
 #include "GameAbi.h"
+#include "GroundMarks.h"
 #include "MapMarks.h"
 #include "ScriptTurn.h"
 
@@ -18,6 +19,9 @@ inline void NameMark(uintptr_t base, int32_t mark, const std::string& text) {
     const marks::MarkText t(text);
     SetBlipLabel(base, mark, t.Object());
 }
+
+/// @return its number, or zero if the game does not want it
+inline int32_t MakeMarker(uintptr_t base, ground::Object object) { return base == 0 ? 0 : CreateMarker(base, object.Get()); }
 
 }  // namespace scarlett::game
 

@@ -227,6 +227,52 @@ inline void World::DefineMap() {
     });
 }
 
+/// What the plugin draws goes over the picture, also through a wall. What is an object of the game does not.
+///   setr scarlett_markers drawn     all of them drawn, as before
+inline bool World::AsObject(Resource& r, int64_t kind, const mp::Vec& at, const mp::Vec& size, uint32_t colour, float alpha) {
+    ground::Spec s;
+    const double x = std::fabs(size.x), y = std::fabs(size.y);
+    if (!ground::ShapeOf(kind, s.shape) || (std::max)(x, y) < 0.1 || (std::max)(x, y) > 10 || std::fabs(x - y) > 0.2 * (std::max)(x, y)) return false;
+    const auto set = convars_.find("scarlett_markers");
+    s.colour = ground::ColourOf(colour);
+    if (s.colour == 0 || (set != convars_.end() && set->second == "drawn")) return false;
+    s.owner = r.instance;
+    s.at[0] = float(at.x), s.at[1] = float(at.y), s.at[2] = float(at.z);
+    s.size[0] = float(x), s.size[1] = float(y), s.size[2] = float(std::clamp(std::fabs(size.z), 0.1, 10.0));
+    s.alpha = alpha;
+    return game_.GroundMark(s, now_);
+}
+
+inline void World::DefinePoints() {
+    // ScarlettGameNotice('big', 'You won', 'in 1:23.4', 4.0): with the look of the game. False if it cannot be, and then it is said another way.
+    Define("ScarlettGameNotice", [this](Resource& r, mp::Reader& a, mp::Writer& out) {
+        const auto g = detail::Flatten(a);
+        const auto text = [&](size_t i) { return i < g.size() ? detail::TextOf(g[i]) : std::string(); };
+        static const std::set<std::string> kKinds = {"band", "big", "tip", "line", "card"};
+        if (kKinds.count(text(0)) == 0) throw mp::Error("ScarlettGameNotice: band, big, tip, line or card");
+        uint64_t& last = fivem_[r.instance].noticeAt;
+        const bool soon = last != 0 && now_ - last < 500;  // they wait for each other on the screen
+        if (!soon) last = now_;
+        out.Array(1).Bool(!soon && !text(1).empty() && game_.GameNotice(text(0), text(1), text(2), detail::NumberAt(g, 3)));
+    });
+    DefineFiveM("CreateCheckpoint", [this](Resource& r, mp::Reader& a, mp::Writer& out) {
+        const auto g = detail::Flatten(a);
+        mp::Vec at;
+        int64_t id = 0;
+        auto& mine = fivem_[r.instance].points;
+        const int64_t kind = int64_t(detail::NumberAt(g, 0));
+        // In GTA V, the fifth of each five is the flag of the end.
+        if (detail::PlaceAt(g, 1, at) != 0 && mine.size() < 32) id = game_.MakePoint(at, kind >= 0 && kind < 20 && kind % 5 == 4);
+        if (id != 0) mine.insert(id);
+        out.Array(1).Int(id);
+    });
+    DefineFiveM("DeleteCheckpoint", [this](Resource& r, mp::Reader& a, mp::Writer& out) {
+        const auto g = detail::Flatten(a);
+        out.Array(0);
+        if (!g.empty() && fivem_[r.instance].points.erase(g[0].AsInt()) != 0) game_.TakePoint(g[0].AsInt());
+    });
+}
+
 /// The ones that stop pulsing by themselves, and the way to somebody that moves. When the player arrives, the game takes the way away.
 inline void World::StepMap() {
     for (auto& r : fivem_) for (auto& m : r.second.marks)
@@ -251,6 +297,7 @@ inline void World::StepMap() {
 inline void World::ForgetMarks(uint32_t instance) {
     const auto it = fivem_.find(instance);
     if (it == fivem_.end()) return;
+    for (const int64_t p : std::exchange(it->second.points, {})) game_.TakePoint(p);
     for (const auto& m : std::exchange(it->second.marks, {})) {
         if (m.first == route_) RouteTo(server_side_, route_, false);
         Ask(server_side_, "RemoveBlip", mp::Writer().Array(1).Int(m.first).Take());

@@ -243,6 +243,19 @@ struct FakeLink : GameLink {
     void HoldWeather(bool held) override { heldWeather = held ? 1 : 0; }
     std::map<int64_t, std::string> markNames;
     void NameMark(int64_t mark, const std::string& text) override { markNames[mark] = text; }
+    std::vector<std::string> gameNotices;
+    bool GameNotice(const std::string& kind, const std::string& title, const std::string& line, double seconds) override { gameNotices.push_back(kind + '|' + title + '|' + line + '|' + std::to_string(int(seconds))); return true; }
+    scarlett::ground::Marks ground;
+    std::map<int32_t, scarlett::ground::Spec> standing;
+    std::vector<std::pair<mp::Vec, bool>> points;
+    int32_t objectId = 0;
+    bool noObjects = false;
+    bool GroundMark(const scarlett::ground::Spec& s, uint64_t now) override { return ground.Want(s, now); }
+    void EndGround(uint64_t now) override {
+        ground.Step(now, [this](const scarlett::ground::Spec& s) { if (noObjects) return 0; standing[++objectId] = s; return objectId; }, [this](int32_t h) { standing.erase(h); });
+    }
+    int64_t MakePoint(const mp::Vec& at, bool end) override { points.emplace_back(at, end); return 900 + int64_t(points.size()); }
+    void TakePoint(int64_t p) override { if (p == 900 + int64_t(points.size())) points.pop_back(); }
     std::string plate = "EN4  76T";
     int lock = -1;                 // the last thing that was asked of the doors
     double fuel = 0.25;
@@ -2907,6 +2920,72 @@ static void Map() {
     Check(took({"gone", "gone", "gone"}), "map: the marks of a resource go away with it");
 }
 
+/// The marks on the ground: objects of the game when they can be, drawn when not.
+static void Ground() {
+    namespace gr = scarlett::ground;
+    namespace mk = scarlett::marks;
+    Check(gr::ColourOf(0xFF0000) == mk::kPaints[mk::kRed].dot && gr::ColourOf(0x0096FF) == mk::kPaints[mk::kBlue].dot && gr::ColourOf(0xFFFF00) == mk::kPaints[mk::kYellow].dot && gr::ColourOf(0xFF86B4) == 0 && gr::ColourOf(0x000000) == 0,
+        "ground: a colour that looks like one of the game, and one that does not");
+    {
+        gr::Spec s;
+        s.at[0] = 10, s.at[1] = 20, s.at[2] = 30, s.size[2] = 0.5f, s.colour = 7, s.alpha = 0.25f;
+        gr::Object o = gr::Object::Model(s);
+        const auto* p = static_cast<const uint8_t*>(o.Get());
+        const auto f = [&](size_t at) { float v; std::memcpy(&v, p + at, 4); return v; };
+        const auto u = [&](size_t at) { uint32_t v; std::memcpy(&v, p + at, 4); return v; };
+        const uint64_t* table = *reinterpret_cast<const uint64_t* const*>(p);
+        Check(reinterpret_cast<uintptr_t>(p) % 16 == 8 && table[2] == 0x5BEAAD65474B79D6ull && u(0x08) == 0x94FDAE17 && f(0x18) == 10 && f(0x20) == 30 && u(0x28) == 7 && f(0x48) == 1 && f(0x50) == 0.5f && f(0x58) == 0.25f, "ground: the object of a mark, as the game reads it");
+        gr::Object q = gr::Object::Point(1, 2, 3, true);
+        const auto* d = static_cast<const uint8_t*>(q.Get());
+        Check(reinterpret_cast<uintptr_t>(d) % 16 == 8 && (*reinterpret_cast<const uint64_t* const*>(d))[2] == 0xE13A804E0E7E7522ull && d[0x18] == 1 && d[0x19] == 1 && d[0x1A] == 1, "ground: and the one of a point of a race");
+    }
+    Client c(L"ground");
+    c.Join();
+    c.link.play = [&](const std::string& name, const Cells&, uint64_t* ret) {
+        if (name == "GetEntityCoords") { const float v[3] = {1, 2, 3}; std::memcpy(ret, v, 12); }
+        if (name == "GetScreenCoordFromWorldCoord") ret[0] = 1;
+        return true;
+    };
+    c.Run("floor", R"LUA(
+        red, pink, moves, n = true, false, false, 0
+        CreateThread(function() while true do Wait(0)
+            n = n + 1
+            if red then DrawMarker(1, 1.0, 2.0, 2.0, 0,0,0, 0,0,0, 1.5, 1.5, 0.5, 255, 0, 0, 128) end
+            if pink then DrawMarker(1, 1.0, 4.0, 2.0, 0,0,0, 0,0,0, 1.5, 1.5, 0.5, 255, 134, 180, 128) end
+            if moves then DrawMarker(1, 1.0, 4.0 + n / 10, 2.0, 0,0,0, 0,0,0, 1.5, 1.5, 0.5, 255, 0, 0, 128) end
+        end end)
+        RegisterCommand('set', function(_, a) red, pink, moves = a[1] == 'red', a[1] == 'pink', a[1] == 'moves' end)
+        RegisterCommand('tell', function() print('told', ScarlettGameNotice('big', 'You won', '1:23', 4.0), ScarlettGameNotice('big', 'Again'), (pcall(ScarlettGameNotice, 'huge', 'x'))) end)
+        RegisterCommand('race', function() first = CreateCheckpoint(0, 1.0, 2.0, 3.0, 9.0, 9.0, 9.0, 5.0, 255, 255, 0, 100, 0) last = CreateCheckpoint(4, vector3(5.0, 6.0, 7.0), vector3(0.0, 0.0, 0.0), 5.0, 255, 255, 0, 100, 0) print('points', first, last) DeleteCheckpoint(last) end)
+    )LUA");
+    c.Step(6);
+    Check(c.link.standing.size() == 1 && c.link.standing.begin()->second.size[0] == 1.5f && c.link.standing.begin()->second.alpha > 0.49f, "ground: a red circle that stays is an object");
+    c.Step(2000);
+    Check(c.link.standing.size() == 1 && c.link.objectId == 2, "ground: and it is made again now and then, because the game may have taken it away");
+    c.world.OfferCommand("/set moves");
+    c.Step(20);
+    Check(c.link.standing.empty(), "ground: one that moves is drawn, and one that nobody draws goes away");
+    c.world.OfferCommand("/set pink");
+    c.Step(20);
+    Check(c.link.standing.empty(), "ground: a colour that the game does not have is drawn");
+    c.link.noObjects = true;
+    c.world.OfferCommand("/set red");
+    c.Step(20);
+    Check(c.link.standing.empty() && c.link.ground.There() == 0, "ground: when the game does not want it, it is drawn");
+    c.link.noObjects = false;
+    c.Step(400);
+    const bool again = c.link.standing.size() == 1;
+    c.world.OfferCommand("/race");
+    c.Step(3);
+    Check(again && c.Said("points\t901\t902") && c.link.points.size() == 1 && !c.link.points[0].second, "ground: the points of a race");
+    c.world.OfferCommand("/tell");
+    c.Step(3);
+    Check(c.Said("told\ttrue\tfalse\tfalse") && c.link.gameNotices == std::vector<std::string>{"big|You won|1:23|4"}, "ground: a notice of the game, and not two at once");
+    c.Stop("floor");
+    c.Step(4);
+    Check(c.link.standing.empty() && c.link.points.empty(), "ground: nothing stays when the resource stops");
+}
+
 /// The bones of a person by the numbers of GTA V, as every resource that hangs something from a hand has them.
 static void Bones() {
     namespace bn = scarlett::bones;
@@ -3458,7 +3537,7 @@ int main(int count, char** given) {
     const std::set<std::string> only(given + (count > 0 ? 1 : 0), given + count);
     struct Part { const char* name; void (*check)(); bool engine; };
     const Part parts[] = {{"packages", Packages, true}, {"talk", Talk, true}, {"limits", Limits, true}, {"natives", Natives, true}, {"dialects", Dialects, true}, {"hud", Hud, true}, {"base", Base, true}, {"core", Core, true}, {"money", MoneyAndList, true}, {"demo", Demo, true},
-        {"bones", Bones, true}, {"bazaar", Bazaar, true}, {"applications", Applications, true}, {"lab", Lab, true}, {"gamephone", GamePhone, true}, {"chatpage", ChatPage, true}, {"chat", ChatOfTheServer, true}, {"pages", Pages, true}, {"keys", Keys, true}, {"javascript", JavaScript, true}, {"templates", Templates, true}, {"compat", Compat, true}, {"fivem", FiveM, true}, {"weather", Weather, true}, {"map", Map, true}, {"cars", Cars, true}, {"lists", Lists, true},
+        {"bones", Bones, true}, {"bazaar", Bazaar, true}, {"applications", Applications, true}, {"lab", Lab, true}, {"gamephone", GamePhone, true}, {"chatpage", ChatPage, true}, {"chat", ChatOfTheServer, true}, {"pages", Pages, true}, {"keys", Keys, true}, {"javascript", JavaScript, true}, {"templates", Templates, true}, {"compat", Compat, true}, {"fivem", FiveM, true}, {"weather", Weather, true}, {"map", Map, true}, {"ground", Ground, true}, {"cars", Cars, true}, {"lists", Lists, true},
         {"models", ModelNames, false}, {"making", Making, false}, {"painting", Painting, false}, {"discord", DiscordCheck, false}};
     for (const std::string& name : only) Check(std::any_of(std::begin(parts), std::end(parts), [&](const Part& p) { return name == p.name; }), "there is a part called " + name);
     wchar_t exe[MAX_PATH]{}, temp[MAX_PATH]{};

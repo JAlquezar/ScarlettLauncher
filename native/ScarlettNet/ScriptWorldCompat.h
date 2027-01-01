@@ -266,6 +266,7 @@ inline void World::ShowDrawing() {
     ShowFade();
     StepWeather();
     StepMap();
+    game_.EndGround(now_);
     StepCars();
     if (drawing_.empty() && !drew_) return;
     drew_ = !drawing_.empty();
