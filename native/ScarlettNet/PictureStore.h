@@ -267,8 +267,8 @@ private:
                 {game::kFromStore, "\x41\x56\x56\x57\x55\x53\x48\x83\xEC\x60", 10},
                 {game::kWrap, "\xE8\x23\x6F\x60\x02", 5},
             };
-            for (const Code& k : all) if (!abi::MatchesPrologue(base_, k.rva, reinterpret_cast<const uint8_t*>(k.bytes), k.n)) return "this is another build of the game";
-            if (!abi::UseGameLock(base_)) return "the lock of the game is not known";
+            for (const Code& k : all) if (!abi::IsFunction(base_, k.rva, reinterpret_cast<const uint8_t*>(k.bytes), k.n)) return "this is another build of the game: " + abi::Begins(base_, k.rva);
+            if (!abi::UseGameLock(base_)) return "the lock of the game is not known: " + abi::Begins(base_, abi::kRvaScriptMutexLock);
             known_ = true;
         }
         return Made() ? std::string() : Shelf::kWait;

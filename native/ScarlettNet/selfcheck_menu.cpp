@@ -186,6 +186,15 @@ static void Hook() {
         "with other first bytes nothing is touched");
     Check(hook.Install(code, first, sizeof(first), reinterpret_cast<void*>(&Ours), reinterpret_cast<void**>(&g_before)) && call(nullptr, 4, nullptr) == 105 && g_calls == 1,
         "ours is called, and it can call the one of the game");
+    // Somebody was there before: the port. Ours is called first, and it calls the other one, which calls the one of the game.
+    static Fn g_second = nullptr;
+    static int g_order = 0;
+    struct Second { static uint8_t __fastcall Run(void* a, uint32_t b, const uint32_t* c) { g_order = g_order * 10 + 2; return static_cast<uint8_t>(g_second(a, b, c) + 1); } };
+    static scarlett::hook::InlineHook none, second;
+    Check(!none.Install(code, first, sizeof(first), reinterpret_cast<void*>(&Second::Run), reinterpret_cast<void**>(&g_second)) && call(nullptr, 4, nullptr) == 105,
+        "with another one there, it is not touched if nobody says so");
+    Check(second.Install(code, first, sizeof(first), reinterpret_cast<void*>(&Second::Run), reinterpret_cast<void**>(&g_second), true) && call(nullptr, 4, nullptr) == 106 && g_order == 2 && g_calls == 3,
+        "and if it is said, both are called, and the game");
     MEMORY_BASIC_INFORMATION m{};
     VirtualQuery(code, &m, sizeof(m));
     const bool sealed = m.Protect == PAGE_EXECUTE_READ;

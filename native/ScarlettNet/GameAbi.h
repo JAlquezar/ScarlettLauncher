@@ -2235,11 +2235,58 @@ inline bool MatchesPrologue(uintptr_t base, uintptr_t rva, const uint8_t* sig, s
     return SafeReadCodeBytes(base + rva, actual, len) && std::memcmp(actual, sig, len) == 0;
 }
 
+/// Whether that can be run.
+inline bool CanRun(uintptr_t at) noexcept {
+    MEMORY_BASIC_INFORMATION m{};
+    return at >= 0x10000 && VirtualQuery(reinterpret_cast<const void*>(at), &m, sizeof(m)) == sizeof(m) && m.State == MEM_COMMIT && (m.Protect & (PAGE_GUARD | PAGE_NOACCESS)) == 0 &&
+           (m.Protect & (PAGE_EXECUTE | PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY)) != 0;
+}
+/// Where the jump that begins there goes, or 0. They are the two that are used to put something in front of a function.
+inline uintptr_t JumpOf(uintptr_t at, const uint8_t* code, size_t len, size_t* taken) noexcept {
+    if (len >= 5 && code[0] == 0xE9) {
+        int32_t away = 0;
+        std::memcpy(&away, code + 1, 4);
+        *taken = 5;
+        return at + 5 + static_cast<intptr_t>(away);
+    }
+    static constexpr uint8_t kLong[] = {0xFF, 0x25, 0, 0, 0, 0};
+    if (len < 14 || std::memcmp(code, kLong, sizeof(kLong)) != 0) return 0;
+    uint64_t to = 0;
+    std::memcpy(&to, code + 6, 8);
+    *taken = 14;
+    return static_cast<uintptr_t>(to);
+}
+
+/// Whether the function that begins there is the one that is known, to call it. A port may have put its own in front, as Suspect does with the
+/// lock: then the first bytes are a jump, what is left of the instructions that it took may be filled, and everything after that is as it was.
+/// Who calls it arrives where the game itself does. To change a function, or to read something from its code, MatchesPrologue.
+/// @param sig enough of it: with a jump, four bytes at least have to be the same after it
+inline bool IsFunction(uintptr_t base, uintptr_t rva, const uint8_t* sig, size_t len) noexcept {
+    if (!base || !sig || len == 0 || len > 32) return false;
+    uint8_t now[32]{};
+    if (!SafeReadCodeBytes(base + rva, now, len)) return false;
+    if (std::memcmp(now, sig, len) == 0) return true;
+    size_t at = 0;
+    const uintptr_t to = JumpOf(base + rva, now, len, &at);
+    if (to == 0 || !CanRun(to)) return false;
+    while (at < len && now[at] != sig[at] && (now[at] == 0xCC || now[at] == 0x90)) ++at;
+    return at + 4 <= len && std::memcmp(now + at, sig + at, len - at) == 0;
+}
+/// For the log, when it is not: what is there.
+inline std::string Begins(uintptr_t base, uintptr_t rva) {
+    uint8_t now[12]{};
+    char text[80];
+    int n = std::snprintf(text, sizeof(text), "0x%08llX begins with", static_cast<unsigned long long>(rva));
+    if (!base || !SafeReadCodeBytes(base + rva, now, sizeof(now))) return std::string(text) + " nothing that can be read";
+    for (const uint8_t b : now) n += std::snprintf(text + n, sizeof(text) - n, " %02X", b);
+    return text;
+}
+
 /// Where a weather is in the list of the game, read as its own function does (0x01CD5210). -1: it does not know that name, and asking for
 /// it would do nothing. -2: the list cannot be read.
 inline int WeatherPlace(uintptr_t base, uint32_t hash) {
     static constexpr uint8_t kSig[] = {0x8B, 0x05, 0xBE, 0x0C, 0xE7, 0x08, 0x48, 0x85, 0xC0, 0x74, 0x1D, 0x48, 0x8B, 0x15, 0xB6, 0x0C, 0xE7, 0x08};
-    if (!MatchesPrologue(base, kWeatherPlaceFn, kSig, sizeof(kSig))) return -2;
+    if (!IsFunction(base, kWeatherPlaceFn, kSig, sizeof(kSig))) return -2;
     uint32_t shortCount = 0, typeCount = 0;
     uintptr_t shorts = 0, types = 0;
     if (!SafeReadCodeBytes(base + kWeatherShorts, &shortCount, 4) || !SafeReadCodeBytes(base + kWeatherShorts + 4, &shorts, 8) ||
@@ -3009,25 +3056,25 @@ struct SpatialHit {
 };
 static_assert(sizeof(SpatialHit) == 16, "SpatialHit must match 16-byte spatial search output");
 
-inline bool VerifySpatialEnumPrologues(uintptr_t base) noexcept {
-    static constexpr uint8_t kLockSig[]     = {0x41, 0x57, 0x41, 0x56, 0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xEC, 0x28};
-    static constexpr uint8_t kUnlockSig[]   = {0x48, 0x8B, 0x01, 0xFF, 0x49, 0x10};
-    static constexpr uint8_t kFindSig[]     = {0x48, 0x83, 0xEC, 0x58, 0xC4, 0xE2, 0x79, 0x18, 0xC2};
-    static constexpr uint8_t kVehHandleSig[] = {0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x20, 0xC5, 0xF8, 0x57, 0xC0};
-    static constexpr uint8_t kPedHandleSig[] = {0x41, 0x56, 0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x38, 0xC5, 0xF8, 0x57, 0xC0};
+/// The lock of the game, both ways. The first one stops before what the ports change of the memory of each thread.
+inline bool KnowsGameLock(uintptr_t base) noexcept {
+    static constexpr uint8_t kEnter[] = {0x41, 0x57, 0x41, 0x56, 0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xEC, 0x28, 0x8B, 0x69, 0x1C, 0x48, 0x8B, 0x19};
+    static constexpr uint8_t kLeave[] = {0x48, 0x8B, 0x01, 0xFF, 0x49, 0x10, 0x75, 0x2A, 0x49, 0xB8, 0x00, 0x00, 0x00, 0x00, 0xFF, 0xFF, 0xFF, 0xFF};
+    return IsFunction(base, kRvaScriptMutexLock, kEnter, sizeof(kEnter)) && IsFunction(base, kRvaScriptMutexUnlock, kLeave, sizeof(kLeave));
+}
 
-    return MatchesPrologue(base, kRvaScriptMutexLock, kLockSig, sizeof(kLockSig)) &&
-           MatchesPrologue(base, kRvaScriptMutexUnlock, kUnlockSig, sizeof(kUnlockSig)) &&
-           MatchesPrologue(base, kRvaSpatialFindInSphere, kFindSig, sizeof(kFindSig)) &&
-           MatchesPrologue(base, kRvaCreateVehHandle, kVehHandleSig, sizeof(kVehHandleSig)) &&
-           MatchesPrologue(base, kRvaCreatePedHandle, kPedHandleSig, sizeof(kPedHandleSig));
+inline bool VerifySpatialEnumPrologues(uintptr_t base) noexcept {
+    static constexpr uint8_t kFindSig[]     = {0x48, 0x83, 0xEC, 0x58, 0xC4, 0xE2, 0x79, 0x18, 0xC2, 0x4C, 0x8D, 0x44, 0x24, 0x40, 0x8B, 0x84, 0x24, 0x80};
+    static constexpr uint8_t kVehHandleSig[] = {0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x20, 0xC5, 0xF8, 0x57, 0xC0, 0x44, 0x89, 0xC3, 0x48, 0x89, 0xD6, 0x48};
+    static constexpr uint8_t kPedHandleSig[] = {0x41, 0x56, 0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x38, 0xC5, 0xF8, 0x57, 0xC0, 0x48, 0x89, 0xD6, 0x48, 0x89};
+
+    return KnowsGameLock(base) && IsFunction(base, kRvaSpatialFindInSphere, kFindSig, sizeof(kFindSig)) &&
+           IsFunction(base, kRvaCreateVehHandle, kVehHandleSig, sizeof(kVehHandleSig)) && IsFunction(base, kRvaCreatePedHandle, kPedHandleSig, sizeof(kPedHandleSig));
 }
 
 /// From now on, a function of the game that fails gives this lock back. See CallGuard.h.
 inline bool UseGameLock(uintptr_t base) noexcept {
-    static constexpr uint8_t kEnter[] = {0x41, 0x57, 0x41, 0x56, 0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xEC, 0x28};
-    static constexpr uint8_t kLeave[] = {0x48, 0x8B, 0x01, 0xFF, 0x49, 0x10, 0x75, 0x2A};
-    const bool known = MatchesPrologue(base, kRvaScriptMutexLock, kEnter, sizeof(kEnter)) && MatchesPrologue(base, kRvaScriptMutexUnlock, kLeave, sizeof(kLeave));
+    const bool known = KnowsGameLock(base);
     using Fn = void(__fastcall*)(void*);
     calls::UseLock(base, known ? reinterpret_cast<Fn>(base + kRvaScriptMutexLock) : nullptr, known ? reinterpret_cast<Fn>(base + kRvaScriptMutexUnlock) : nullptr,
         known ? reinterpret_cast<void*>(base + kRvaScriptEntityMutex) : nullptr);

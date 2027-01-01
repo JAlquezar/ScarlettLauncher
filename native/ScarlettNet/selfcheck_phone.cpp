@@ -430,10 +430,12 @@ static void Build() {
     g_image = static_cast<uint8_t*>(VirtualAlloc(nullptr, 0xB000000, MEM_RESERVE, PAGE_NOACCESS));
     const std::string three = B("\x48\x83\xC4\x30\x5B\x5F\x5E\xC3"), one = B("\x48\x83\xC4\x30\x5E\xC3");
     const std::string call = B("\x02\x00\x00\x00\xEB\x01\xC3");  // a call to a function that only returns, and what comes next
-    Make(0x4B40, B("\x41\x57\x41\x56\x56\x57\x55\x53\x48\x83\xEC\x28"), &Enter, B("\x48\x83\xC4\x28\x5B\x5D\x5F\x5E\x41\x5E\x41\x5F\xC3"));
+    // The lock as Suspect 3.2.1 leaves it: a jump to its own, CC over the rest of what it took, and after that the code of the game.
+    Make(0x2000, {}, &Enter, {});
+    std::memcpy(Page(0x4B40), "\xE9\xBB\xD4\xFF\xFF\xCC\xCC\xCC\xCC\xCC\xCC\xCC\x8B\x69\x1C\x48\x8B\x19", 18);
     uint8_t* const leave = Page(0x4D9DAB0);
     std::memset(leave, 0xC3, 0x40);
-    std::memcpy(leave, "\x48\x8B\x01\xFF\x49\x10\x75\x2A", 8);
+    std::memcpy(leave, "\x48\x8B\x01\xFF\x49\x10\x75\x2A\x49\xB8\x00\x00\x00\x00\xFF\xFF\xFF\xFF", 18);
     Page(scarlett::abi::kRvaScriptEntityMutex);
     Make(0x7CD470, B("\x56\x57\x53\x48\x83\xEC\x30\x48\x8D\x5C\x24\x28\x48\x89\xCE\x48\x89\xD7"), &New, three);
     Make(0x3DFDBB0, B("\x4C\x8B\x49\x20\x48\x89\xC8\x45\x8B\x51\x6C\x41\xF6\xC2\x1C"), &Put, {});
@@ -512,7 +514,7 @@ static void Run() {
     uint8_t& odd = g_image[0x7CD470];
     odd = 0x90;
     const std::string why = PhoneApps::Install(Base());
-    Check(why == "0x007CD470 is not what it should be" && g_image[0x37589B0] == 0x56 && !PhoneApps::State().ready, "game: with another build nothing is touched, and it says why");
+    Check(why.find("it is another one: 0x007CD470 begins with 90 57 53") == 0 && g_image[0x37589B0] == 0x56 && !PhoneApps::State().ready, "game: with another build nothing is touched, and it says why");
     odd = 0x56;
     g_memory = std::make_unique<Memory>(14, 16);
     g_memory->closed = true;

@@ -184,12 +184,12 @@ private:
             {game::kSetPicture, "\x41\x57\x41\x56\x41\x54\x56\x57\x55\x53\x48\x83\xEC\x30\x0F\xB7\x69\x18\x66\x85\xED\x0F\x84\xC2", 24},
             {game::kEndPicture, "\x56\x48\x83\xEC\x20\x66\xB8\xFF\xFF\x66\xF0\x0F\xC1\x41\x46\x0F\xB7\xC0\xFF\xC8", 20},
             {picture::game::kMakeTexture, "\x41\x57\x41\x56\x41\x55\x41\x54\x56\x57\x55\x53\x48\x83\xEC\x68\x49\x89\xCC\x48\x89\xD1", 22},
-            // The two that ours go in front of. The first five bytes are looked at when that is done.
+            // The two that ours go in front of, also when a port is there before: Suspect follows the shapes that the game makes.
             {game::kPlace, "\x41\x56\x56\x57\x53\x48\x81\xEC\x38\x02\x00\x00\x4C\x89\xC6\x89\xD7\x48\x89\xCB\xE8\x77\x0C\xDB", 24},
             {game::kBuffer, "\x41\x57\x41\x56\x56\x57\x55\x53\x48\x81\xEC\x98\x00\x00\x00\x0F\xB7\x41\x0C\x0F\xB7\x69\x0E\x48", 24},
         };
-        for (const Known& k : all) if (!abi::MatchesPrologue(base_, k.rva, reinterpret_cast<const uint8_t*>(k.bytes), k.n)) return Broken("this is another build of the game");
-        if (!abi::UseGameLock(base_)) return Broken("the lock of the game is not known");
+        for (const Known& k : all) if (!abi::IsFunction(base_, k.rva, reinterpret_cast<const uint8_t*>(k.bytes), k.n)) return Broken("this is another build of the game: " + abi::Begins(base_, k.rva));
+        if (!abi::UseGameLock(base_)) return Broken("the lock of the game is not known: " + abi::Begins(base_, abi::kRvaScriptMutexLock));
         known_ = true;
         return {};
     }
@@ -198,8 +198,8 @@ private:
         if (hooked_) return {};
         static constexpr uint8_t buffer[] = {0x41, 0x57, 0x41, 0x56, 0x56}, place[] = {0x41, 0x56, 0x56, 0x57, 0x53};
         // In this order: what builds a shape finds the other one already there.
-        if (!game::s_bufferHook.Install(reinterpret_cast<uint8_t*>(base_ + game::kBuffer), buffer, sizeof(buffer), reinterpret_cast<void*>(&game::OnBuffer), reinterpret_cast<void**>(&game::s_buffer))) return "what builds the shapes is taken";
-        if (!game::s_placeHook.Install(reinterpret_cast<uint8_t*>(base_ + game::kPlace), place, sizeof(place), reinterpret_cast<void*>(&game::OnPlace), reinterpret_cast<void**>(&game::s_place))) return "what reads the shapes is taken";
+        if (!game::s_bufferHook.Install(reinterpret_cast<uint8_t*>(base_ + game::kBuffer), buffer, sizeof(buffer), reinterpret_cast<void*>(&game::OnBuffer), reinterpret_cast<void**>(&game::s_buffer), true)) return "what builds the shapes is taken";
+        if (!game::s_placeHook.Install(reinterpret_cast<uint8_t*>(base_ + game::kPlace), place, sizeof(place), reinterpret_cast<void*>(&game::OnPlace), reinterpret_cast<void**>(&game::s_place), true)) return "what reads the shapes is taken";
         hooked_ = true;
         return {};
     }

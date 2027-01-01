@@ -13,13 +13,26 @@ public:
 
     /// @param first whole instructions, at least five bytes, that do not depend on where they are
     /// @param original receives what to call to do what the game did
-    bool Install(uint8_t* target, const uint8_t* first, size_t bytes, void* ours, void** original) {
+    /// @param over     also if somebody else is there already, as the port: ours goes first, and its original is the other one. Only after
+    ///                 asking IsFunction, because of a jump alone it is not known what function that was
+    bool Install(uint8_t* target, const uint8_t* first, size_t bytes, void* ours, void** original, bool over = false) {
         if (page_ != nullptr || bytes < 5 || bytes > kMostBytes || (reinterpret_cast<uintptr_t>(target) & 7) != 0) return false;
-        if (!IsReadableExec(target) || !Same(target, first, bytes)) return false;
+        if (!IsReadableExec(target)) return false;
+        uintptr_t other = 0;
+        if (!Same(target, first, bytes)) {
+            uint8_t now[16]{};
+            size_t taken = 0;
+            if (!over || !abi::SafeReadCodeBytes(reinterpret_cast<uintptr_t>(target), now, sizeof(now))) return false;
+            other = abi::JumpOf(reinterpret_cast<uintptr_t>(target), now, sizeof(now), &taken);
+            if (other == 0 || !abi::CanRun(other)) return false;
+        }
         page_ = Near(target);
         if (page_ == nullptr) return false;
-        std::memcpy(page_, first, bytes);
-        Jump(page_ + bytes, target + bytes);
+        if (other != 0) Jump(page_, reinterpret_cast<const void*>(other));
+        else {
+            std::memcpy(page_, first, bytes);
+            Jump(page_ + bytes, target + bytes);
+        }
         uint8_t* step = page_ + 64;  // the short jump does not reach our code, so it goes through here
         Jump(step, ours);
         if (!Seal(page_)) { Drop(); return false; }

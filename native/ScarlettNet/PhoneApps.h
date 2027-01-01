@@ -39,8 +39,8 @@ public:
             {kTableUse, "\x8B\x05\x6A\x97\x40\x08\x4C\x8B\x35\x6B\x97\x40\x08", 13},
         };
         for (const Known& k : kAll)
-            if (!abi::MatchesPrologue(base, k.rva, reinterpret_cast<const uint8_t*>(k.bytes), k.n)) return "0x" + Hex(k.rva, 8) + " is not what it should be";
-        if (!abi::UseGameLock(base)) return "the lock of the game is not known";
+            if (!abi::IsFunction(base, k.rva, reinterpret_cast<const uint8_t*>(k.bytes), k.n)) return "it is another one: " + abi::Begins(base, k.rva);
+        if (!abi::UseGameLock(base)) return "the lock of the game is not known: " + abi::Begins(base, abi::kRvaScriptMutexLock);
         // Where its screen is. Without this the icons work the same, and the pages open on the screen.
         static constexpr Known kGlass[] = {
             {0x6C0E90, "\x84\xD2\x74\x23\x8B\x15\x4A\xFD\xF9\x06\x48\x85\xD2\x74\x3D\x48\x8D\x05\x42\xFD\xF9\x06\x39\x08\x74\x34\x48\x05\x90\x00\x00\x00", 32},

@@ -367,6 +367,80 @@ static void HowFull() {
     Check(r.Now(4).used == 400, "room: a table that is not there is not read");
 }
 
+/// A port may have its own in the place of a function of the game. Suspect 3.2.1 does it with the lock: a jump, the rest of the instructions
+/// that it took filled with CC, and from there on everything as it was. With that the phone, the models and the plates went away.
+static void Ports() {
+    struct Real { uintptr_t at; std::string code; size_t whole; };
+    const auto b = [](const char* t, size_t n) { return std::string(t, n); };
+    const Real real[] = {
+        {abi::kRvaScriptMutexLock, b("\x41\x57\x41\x56\x56\x57\x55\x53\x48\x83\xEC\x28\x8B\x69\x1C\x48\x8B\x19\x65\x48\x8B\x04\x25\x58", 24), 12},
+        {abi::kRvaScriptMutexUnlock, b("\x48\x8B\x01\xFF\x49\x10\x75\x2A\x49\xB8\x00\x00\x00\x00\xFF\xFF\xFF\xFF\x44\x8D", 20), 6},
+        {abi::kRvaSpatialFindInSphere, b("\x48\x83\xEC\x58\xC4\xE2\x79\x18\xC2\x4C\x8D\x44\x24\x40\x8B\x84\x24\x80\x00\x00", 20), 9},
+        {abi::kRvaCreateVehHandle, b("\x56\x57\x53\x48\x83\xEC\x20\xC5\xF8\x57\xC0\x44\x89\xC3\x48\x89\xD6\x48\x89\xCF", 20), 7},
+        {abi::kRvaCreatePedHandle, b("\x41\x56\x56\x57\x53\x48\x83\xEC\x38\xC5\xF8\x57\xC0\x48\x89\xD6\x48\x89\xCF\xC5", 20), 5},
+        {abi::kWeatherPlaceFn, b("\x8B\x05\xBE\x0C\xE7\x08\x48\x85\xC0\x74\x1D\x48\x8B\x15\xB6\x0C\xE7\x08\x45\x31", 20), 6},
+    };
+    const auto asItWas = [&] { for (const Real& r : real) std::memcpy(Page(r.at), r.code.data(), r.code.size()); };
+    constexpr uintptr_t kStep = 0x2000;
+    Put(kStep, Enter);
+    const auto jump = [&](const Real& r, uintptr_t to, bool fill) {
+        uint8_t* const at = g_image + r.at;
+        const int32_t away = static_cast<int32_t>(static_cast<int64_t>(to) - static_cast<int64_t>(r.at + 5));
+        at[0] = 0xE9;
+        std::memcpy(at + 1, &away, 4);
+        if (fill) std::memset(at + 5, 0xCC, r.whole - 5);
+    };
+    // One weather, with its name.
+    const uint32_t one = 1, name = 0x1234;
+    static uint8_t types[0x100]{};
+    std::memcpy(types, &name, 4);
+    const uint8_t* const list = types;
+    Page(abi::kWeatherShorts);
+    Page(abi::kWeatherTypes);
+    std::memcpy(g_image + abi::kWeatherTypes, &one, 4);
+    std::memcpy(g_image + abi::kWeatherTypes + 0x38, &list, 8);
+    const auto works = [&] { return abi::UseGameLock(Base()) && abi::VerifySpatialEnumPrologues(Base()) && abi::WeatherPlace(Base(), name) == 0; };
+
+    asItWas();
+    Check(works(), "ports: the functions of the game are known");
+    bool each = true, kept = true, longOne = true;
+    for (const Real& r : real) {
+        asItWas();
+        jump(r, kStep, true);
+        if (!works()) { each = false; std::printf("     | 0x%08llX\n", static_cast<unsigned long long>(r.at)); }
+        asItWas();
+        jump(r, kStep, false);
+        kept = kept && works();
+        asItWas();
+        void (__fastcall* const to)(void*) = Enter;
+        if (r.code.size() >= 18 + 2) { std::memcpy(g_image + r.at, "\xFF\x25\x00\x00\x00\x00", 6); std::memcpy(g_image + r.at + 6, &to, 8); longOne = longOne && works(); }
+    }
+    Check(each, "ports: also with the one of a port in the place of any of them, which is what Suspect does");
+    Check(kept, "ports: and without the filling");
+    Check(longOne, "ports: and with a long jump");
+
+    asItWas();
+    for (const Real& r : real) jump(r, kStep, true);
+    Check(works(), "ports: and all of them at once");
+
+    bool refused = true;
+    for (const Real& r : real) {
+        asItWas();
+        jump(r, kStep, true);
+        g_image[r.at + 17] ^= 1;
+        refused = refused && !works();
+        asItWas();
+        jump(r, 0x7000000, true);  // there is nothing there
+        refused = refused && !works();
+        asItWas();
+        g_image[r.at + 2] ^= 1;
+        refused = refused && !works();
+    }
+    Check(refused, "ports: but not another function, nor a jump to nowhere");
+    asItWas();
+    Check(works(), "ports: and it can be asked again");
+}
+
 int main() {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     g_image = static_cast<uint8_t*>(VirtualAlloc(nullptr, 0xB000000, MEM_RESERVE, PAGE_NOACCESS));
@@ -382,6 +456,7 @@ int main() {
     Screens();
     TooMany();
     HowFull();
+    Ports();
     std::printf(g_failed == 0 ? "ALL OK\n" : "%d FAILED\n", g_failed);
     return g_failed;
 }
