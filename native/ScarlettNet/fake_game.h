@@ -84,6 +84,9 @@ struct Ent {
     std::array<char, 8> plate{};
     int plates = 0, lock = 0;                     // times that somebody gave it another plate, and how its doors are shut
     bool keys = false, owned = false, stolen = false;
+    float water = -1e6f;                          // the one that holds it, with small waves
+    bool anchored = false;                        // and then no speed moves it
+    int gear = 0;
     float deck = -1;                              // a floor over the ground: it holds whoever is above it
     uintptr_t skeleton = 0;                       // only the ones of selfcheck_body.cpp
 };
@@ -104,6 +107,7 @@ public:
     std::map<uint32_t, double> outfits;           // the clothes that were asked for, and when they are loaded
     bool noOutfits = false;                       // the game does not take that request
     int wantedCars = 0, wantedPeds = 0;
+    uint8_t rideOfNew = 0;  // which kind of vehicle the next ones are
     double failRate = 0.0, stubbornRate = 0.0;
     double physicsMeters = 1e9;  // beyond it, what a script made keeps its speed and does not move
     double lateRate = 0.0;      // the task is recycled before it finishes, and what it made appears later
@@ -238,6 +242,9 @@ public:
         if (n == "GetVehicleDoorLockStatus") { ret[0] = static_cast<uint64_t>(e->lock); return; }
         if (n == "IsVehicleKeyLocked") { ret[0] = e->keys ? 1 : 0; return; }
         if (n == "IsVehicleStolen") { ret[0] = e->stolen ? 1 : 0; return; }
+        if (n == "IsEntityInWater") { ret[0] = e->z < Surface(*e) + 0.6f ? 1 : 0; return; }
+        if (n == "IsBoatAnchored") { ret[0] = e->anchored ? 1 : 0; return; }
+        if (n == "GetLandingGearState") { ret[0] = static_cast<uint64_t>(e->gear); return; }
         if (n == "IsPedPerformingMelee") { ret[0] = !outOfReach && e->nextBlow != 0 && static_cast<uint32_t>(c[3]) == e->nextBlow && now >= e->blowFrom && now < e->blowFrom + 0.5 ? 1 : 0; return; }
         if (n.compare(0, 2, "Is") == 0 || n.compare(0, 3, "Get") == 0) return;
 
@@ -272,6 +279,8 @@ public:
         else if (n == "SetVehicleTank") e->fuel = e->fuel < 0 ? e->fuel : Num(c[2]);
         else if (n == "SetVehicleDoorsLocked") e->lock = static_cast<int>(c[2]);
         else if (n == "SetVehicleNeedsKeys") e->keys = c[2] != 0;
+        else if (n == "SetBoatAnchor") e->anchored = c[2] != 0;
+        else if (n == "ControlLandingGear") e->gear = (c[2] & 1) != 0 ? 3 : 0;
         else if (n == "SetVehicleHasBeenOwnedByPlayer") e->owned = c[2] != 0;
         else if (n == "SetVehicleIsStolen") e->stolen = c[2] != 0;
         else if (n == "LowerRoof") e->says["GetRoofState"] = 2;
@@ -401,9 +410,12 @@ private:
         ents[t.ent].mission = true;  // like everything that a script creates
         if (t.late) { t.late = false; t.due = 1e18; ++created; return; }
         ents[t.ent].stubborn = t.vehicle && Rand(0, 1) < stubbornRate;
+        if (t.vehicle) ents[t.ent].ride = rideOfNew;
         t.state = 5;
         ++created;
     }
+
+    float Surface(const Ent& e) const { return e.water + 0.2f * static_cast<float>(std::sin(now * 1.5)); }
 
     void Move(Ent& e, float dt) {
         const bool driven = e.vehicle && e.seats.count(0 - 1) != 0;
@@ -432,6 +444,8 @@ private:
             e.vx = e.vy = 0;
         }
         if (e.stubborn) return;
+        if (e.anchored) { e.vx = e.vy = e.vz = e.wz = 0; return; }
+        if (e.water > -1e5f) e.vz += (9.8f + (Surface(e) - e.z) * 15.0f - e.vz * 4.0f) * dt;
         const bool above = e.deck > 0 && e.z >= e.deck;
         e.vz -= 9.8f * dt;
         e.x += e.vx * dt; e.y += e.vy * dt; e.z += e.vz * dt;

@@ -5,6 +5,7 @@
 #include "EntityRules.h"
 #include "EntityTouch.h"
 #include "CarControls.h"
+#include "Craft.h"
 #ifdef SCARLETT_FAKE_GAME
 #include "fake_game.h"  // the same natives over a small invented world: interop_world.cpp
 #else
@@ -69,6 +70,10 @@ struct Body {
     game::CopyPedals pedals;
     game::Ride ride = game::Ride::Unknown;
     bool rideKnown = false;
+    bool craft = false;           // what flies and what floats goes its own way
+    bool Flies() const { return craft && game::Flies(ride); }
+    bool Floats() const { return craft && game::Floats(ride); }
+    scarlett::craft::Care care;
     scarlett::backend::VehicleVisualDamageState damage{};
     ULONGLONG holdDamageUntilMs = 0;
     float probeEngine = 1000.0f, probeBody = 1000.0f;
@@ -147,9 +152,11 @@ inline uint8_t ReadBurstTyres(uintptr_t base, NativeHandle veh) {
 /// @param real gives it the pedals of its driver, and not only the steering
 inline void ApplyVehicleState(uintptr_t base, Body& b, uint32_t flags, float steer, bool ambient, ULONGLONG now, bool real) {
     using namespace scarlett::peers;
+    if (!b.rideKnown) { b.ride = game::RideOf(base, b.handle); b.rideKnown = true; }
     // With the engine on, the physics of a car with an NPC at the wheel fights the speed that arrives.
     // But without it the car has no lights, so in the dark it is on, unless this copy does not follow with it.
-    if (ambient) {
+    // An aircraft needs it: without it its blades stop.
+    if (ambient && !b.Flies()) {
         const bool lit = (flags & (kVehFlagHeadlights | kVehFlagHighbeams)) != 0 || now < b.lightsUntilMs;
         flags = lit && now >= b.engineRestMs ? flags | kVehFlagEngineOn : flags & ~kVehFlagEngineOn;
     }
@@ -180,7 +187,6 @@ inline void ApplyVehicleState(uintptr_t base, Body& b, uint32_t flags, float ste
         abi::SetVehicleFullbeam(base, b.handle, true);
     if ((flags & kVehFlagBrake) != 0 || (changed & kVehFlagBrake) != 0)
         abi::SetVehicleBrakeLights(base, b.handle, (flags & kVehFlagBrake) != 0);
-    if (!b.rideKnown) { b.ride = game::RideOf(base, b.handle); b.rideKnown = true; }
     if (real && !ambient && game::HasPedals(b.ride) && !b.pedals.Deaf()) {
         game::Pedals p = game::UnpackPedals(flags, steer, (flags & kVehFlagHandbrake) != 0, (flags & kVehFlagThrottle) != 0, (flags & kVehFlagBrake) != 0);
         if ((flags & kVehFlagEngineOn) == 0) p.throttle = 0.0f;
@@ -240,19 +246,28 @@ template <class Ask> Moved DriveCopy(uintptr_t base, Body& b, const Pose& p, dou
         place();
         return first ? Moved::Fine : floor ? Moved::Floor : Moved::Snapped;
     }
-    if (speed <= 0.3f && error <= 0.35f) {
-        // Parked: leave it alone so that it rests on its wheels.
-        if (std::fabs(dYaw) > 0.05f) abi::SetEntityAngularVelocity(base, b.handle, 0.0f, 0.0f, Limit(dYaw * 4.0f, 2.0f));
+    const bool flies = b.Flies() && game::IsEntityInAir(base, b.handle), floats = b.Floats() && game::IsEntityInWater(base, b.handle);
+    if (b.Flies()) b.care.KeepTurning(base, b.handle, flies && (b.appliedFlags & scarlett::peers::kVehFlagEngineOn) != 0, now);
+    const bool rests = floats ? std::hypot(p.vx, p.vy) <= 0.5 && std::hypot(ex, ey) <= 0.8f : speed <= 0.3f && error <= 0.35f && !flies;
+    if ((b.Flies() || b.Floats()) && b.care.LetGo(base, b.handle, !rests, now)) b.watch.Reset();
+    if (rests) {
+        // Parked: leave it alone so that it rests on its wheels. A boat at rest does not listen to how fast it has to turn.
+        if (floats && std::fabs(dYaw) > 0.5f) abi::SetEntityRotation(base, b.handle, rot.x, rot.y, F(p.yaw), 2);
+        else if (std::fabs(dYaw) > 0.05f) abi::SetEntityAngularVelocity(base, b.handle, 0.0f, 0.0f, Limit(dYaw * 4.0f, 2.0f));
         b.watch.Reset();
         return Moved::Fine;
     }
     const float limit = F(PullLimit(speed));
     const float vx = F(p.vx) + Limit(ex * 3.0f, limit);
     const float vy = F(p.vy) + Limit(ey * 3.0f, limit);
-    const float vz = F(p.vz) + Limit(ez * 3.0f, limit * 0.5f);
-    if (std::fabs(p.forward) > 0.25f) abi::SetVehicleForwardSpeed(base, b.handle, p.forward, false);
+    const float vz = floats && std::fabs(ez) < scarlett::craft::kSwell ? abi::GetEntityVelocity(base, b.handle).z : F(p.vz) + Limit(ez * 3.0f, limit * 0.5f);
+    if (std::fabs(p.forward) > 0.25f && !flies) abi::SetVehicleForwardSpeed(base, b.handle, p.forward, false);
     abi::SetEntityVelocity(base, b.handle, vx, vy, vz);
-    if ((std::max)(std::fabs(dPitch), (std::max)(std::fabs(dRoll), std::fabs(dYaw))) < 0.65f) {
+    if (flies) {
+        const turns::Spin s = turns::Between(turns::FrameOf({rot.x, rot.y, rot.z}), turns::FrameOf({Radians(p.pitch), Radians(p.roll), p.yaw}));
+        if (s.Size() < 0.65) abi::SetEntityAngularVelocity(base, b.handle, Limit(F(s.x) * 8.0f, 6.0f), Limit(F(s.y) * 8.0f, 6.0f), Limit(F(s.z) * 8.0f, 6.0f));
+        else abi::SetEntityRotation(base, b.handle, Radians(p.pitch), Radians(p.roll), F(p.yaw), 2);
+    } else if ((std::max)(std::fabs(dPitch), (std::max)(std::fabs(dRoll), std::fabs(dYaw))) < 0.65f) {
         const float c = std::cos(yawNow), s = std::sin(yawNow);
         abi::SetEntityAngularVelocity(base, b.handle, Limit((dPitch * c - dRoll * s) * 8.0f, 6.0f),
             Limit((dPitch * s + dRoll * c) * 8.0f, 6.0f), Limit(dYaw * 8.0f, 6.0f));

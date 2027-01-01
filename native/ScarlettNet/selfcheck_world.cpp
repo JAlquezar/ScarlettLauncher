@@ -74,6 +74,18 @@ struct Game {
         }
     }
     uint32_t flags = 0;  // of what Drive() moves
+    Pose pose;           // of what Tell() says
+    int Orders(const char* name) const { return static_cast<int>(std::count_if(world.orders.begin(), world.orders.end(), [&](const auto& o) { return std::string(o.name) == name; })); }
+    /// Its owner has it where pose says.
+    void Tell(double seconds) {
+        for (double t = 0; t < seconds; t += 0.05) {
+            Snapshot s;
+            s.netId = kId; s.epoch = 1; s.sequence = ++sequence; s.pose = pose; s.health = 1000; s.stateFlags = flags;
+            s.sentMs = static_cast<uint16_t>(now);
+            sync.OnMessage(static_cast<uint8_t>(Msg::Snapshot), Encode(s));
+            Step(0.05);
+        }
+    }
     void Tell(Msg tag, detail::Writer& w) { sync.OnMessage(static_cast<uint8_t>(tag), w.b); }
     void Rules(uint8_t mode = 1, uint8_t generation = 1) {
         detail::Writer w;
@@ -585,6 +597,119 @@ static void TestPedals() {
     Check(gas(*off) == 0 && gas(*traffic) == 0 && gas(*boat) == 0, "pedals: not in the traffic, nor in a boat, nor with that part off");
     auto deaf = drive(~0u, Origin::Player, true, 0);
     Check(gas(*deaf) == 0 && deaf->Copy(kId).IsValid(), "pedals: a car that does not listen goes the older way");
+}
+
+static void TestTurns() {
+    using turns::Angles;
+    using turns::Frame;
+    const auto apart = [](const Angles& a, const Angles& b) { return turns::Between(turns::FrameOf(a), turns::FrameOf(b)).Size(); };
+    double worst = 0, off = 0;
+    for (double pitch = -1.5; pitch <= 1.5; pitch += 0.3) for (double roll = -3.1; roll < 3.1; roll += 0.7) for (double yaw = -3.1; yaw < 3.1; yaw += 0.7) {
+        const Angles a{pitch, roll, yaw}, b{-pitch * 0.5, roll + 1.9, yaw - 2.2};
+        worst = (std::max)(worst, apart(a, turns::AnglesOf(turns::FrameOf(a))));
+        const Frame f = turns::FrameOf(a);
+        off = (std::max)(off, apart(b, turns::AnglesOf(turns::Turned(f, turns::Between(f, turns::FrameOf(b))))));
+    }
+    Check(worst < 1e-6 && off < 1e-6, "turns: each one comes back from its frame, and the way between two arrives");
+    const turns::Spin half = turns::Between(turns::FrameOf({}), turns::FrameOf({0, 3.14159265358979, 0}));
+    Check(std::fabs(std::fabs(half.y) - 3.14159) < 0.001 && std::fabs(half.x) + std::fabs(half.z) < 0.001, "turns: half a turn too");
+    const turns::Spin left = turns::Between(turns::FrameOf({}), turns::FrameOf({0, 0, 0.3})), nose = turns::Between(turns::FrameOf({}), turns::FrameOf({0.2, 0, 0}));
+    Check(std::fabs(left.z - 0.3) < 1e-9 && std::fabs(nose.x - 0.2) < 1e-9, "turns: to the left around the height, and the nose up around the wings");
+
+    // At the top of a loop: 80 degrees up, and a moment later 80 degrees up on the other side.
+    ent::PosePlayback play;
+    ent::Pose p;
+    p.pitch = 80;
+    play.Add(p, 1000, 1000);
+    p.roll = 180; p.yaw = 3.14159265358979;
+    play.Add(p, 1100, 1100);
+    double highest = 0, step = 0;
+    Angles last{80 * 3.14159265358979 / 180, 0, 0};
+    for (uint64_t now = 1100; now <= 1400; now += 5) {
+        ent::Pose at;
+        if (!play.At(now, at)) continue;
+        const Angles a{at.pitch * 3.14159265358979 / 180, at.roll * 3.14159265358979 / 180, at.yaw};
+        step = (std::max)(step, apart(last, a));
+        highest = (std::max)(highest, at.pitch);
+        last = a;
+    }
+    Check(highest > 89 && step < 0.05, "a loop goes over the top, and not around it");
+}
+
+/// Aircraft and boats: no ground holds them.
+static void TestCraft() {
+    const auto make = [](uint32_t parts, uint8_t ride, double z, Origin origin = Origin::Player) {
+        auto g = std::make_unique<Game>();
+        g->Rules(2);
+        g->sync.SetLiveParts(parts);
+        g->world.rideOfNew = ride;
+        g->Car(kId, 20, 0, Kind::Vehicle, 0, origin);
+        g->pose.x = 20; g->pose.z = z;
+        g->flags = scarlett::peers::kVehFlagEngineOn;
+        return g;
+    };
+    const uint32_t old = ~0u & ~65536u;
+
+    const auto hover = [&](uint32_t parts) {
+        auto g = make(parts, 5, 30);
+        double low = 0;
+        for (int i = 0; i < 100; ++i) {
+            g->Tell(0.05);
+            const abi::Ent* c = g->world.Get(g->Copy(kId).lo);
+            if (i > 20 && c != nullptr) low = (std::max)(low, std::fabs(c->z - 30.0));
+        }
+        std::printf("     a helicopter that hovers: its copy is at most %.2f m from its height, %d times its blades\n", low, g->Orders("SetHeliBladesFullSpeed"));
+        return std::make_pair(low, g->Orders("SetHeliBladesFullSpeed"));
+    };
+    const auto now = hover(~0u), before = hover(old);
+    Check(now.first < 0.12 && before.first > 0.3, "whoever hovers is held, and not left to rest as a parked car");
+    Check(now.second >= 4 && now.second <= 7 && before.second == 0, "and its blades turn from the start, once a second");
+
+    auto landed = make(~0u, 5, 0);
+    landed->Tell(3);
+    Check(landed->Orders("SetHeliBladesFullSpeed") == 0, "on the ground its engine does it by itself");
+
+    const auto police = [&](uint32_t parts) { auto g = make(parts, 5, 30, Origin::Ambient); g->Tell(2); const abi::Ent* c = g->world.Get(g->Copy(kId).lo); return c != nullptr && c->engineOn; };
+    Check(police(~0u) && !police(old), "a helicopter of the game keeps its engine on, unlike the cars of the traffic");
+
+    const auto sail = [&](uint32_t parts) {
+        auto g = make(parts, 9, 1.2);
+        g->Tell(1);
+        const NativeHandle first = g->Copy(kId);
+        abi::Ent* c = g->world.Get(first.lo);
+        if (c == nullptr) return std::make_tuple(99.0, 99.0, 0);
+        c->water = 0.6f;
+        c->anchored = true;
+        double apart = 0;
+        g->pose.vx = 8;
+        for (int i = 0; i < 120; ++i) {
+            g->pose.x += 8 * 0.05;
+            g->Tell(0.05);
+            c = g->world.Get(g->Copy(kId).lo);
+            if (c == nullptr) continue;
+            if (c->water < -1e5f) { c->water = 0.6f; c->anchored = true; }  // another one is at anchor too
+            if (i > 60) apart = (std::max)(apart, static_cast<double>(std::fabs(c->z - 0.6f)));
+        }
+        return std::make_tuple(c != nullptr ? std::fabs(c->x - g->pose.x) : 99.0, apart, g->world.created);
+    };
+    const auto [behind, high, made] = sail(~0u);
+    const auto [oldBehind, oldHigh, oldMade] = sail(old);
+    std::printf("     a boat at anchor: %.1f m behind, %.2f m from its water, %d made. As before: %.1f m, %.2f m, %d\n", behind, high, made, oldBehind, oldHigh, oldMade);
+    Check(behind < 2.5 && made == 1 && (oldBehind > 2.5 || oldMade > 1), "a boat at anchor is let go when its owner leaves, and nobody makes another one");
+    Check(high < 0.35 && oldHigh > high, "and it goes over the water of this game");
+
+    auto quay = make(~0u, 9, 0.9);
+    quay->Tell(1);
+    abi::Ent* c = quay->world.Get(quay->Copy(kId).lo);
+    Check(c != nullptr, "a boat at the quay");
+    if (c == nullptr) return;
+    c->water = 0.6f; c->anchored = true;
+    quay->pose.vz = 0.25;  // the waves of its owner
+    quay->Tell(2);
+    Check(c->anchored, "a boat that stays is left at anchor");
+    quay->pose.yaw = 1.2;
+    quay->Tell(1);
+    Check(std::fabs(c->yaw - 1.2f) < 0.05f && c->anchored, "one that turned on the spot is put as its owner has it: at anchor it does not listen to how fast it turns");
 }
 
 /// The traffic of others stops for whoever is in front of it, a copy does not appear on top of anybody, and it comes down from another floor.
@@ -1330,6 +1455,8 @@ int main() {
     TestCrash();
     TestBumpWithAPlayer();
     TestPedals();
+    TestTurns();
+    TestCraft();
     TestCopyMindsWhatIsThere();
     TestTrafficIsNotTakenForNothing();
     TestOldDamageIsNotAHit();

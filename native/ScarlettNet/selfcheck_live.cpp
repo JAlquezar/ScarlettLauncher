@@ -59,7 +59,7 @@ static void Wire() {
     VehicleAct x;
     x.netId = 0xE0000003u; x.seq = 9; x.flags = kCarCabin | kCarSearchlight | 3u << 12 | 5u << 16;
     VehicleAct w;
-    w.netId = 0xE0000003u; w.seq = 10; w.flags = 2u << 20; w.fuel = 127; std::memcpy(w.plate, "EN4  76T", 8);
+    w.netId = 0xE0000003u; w.seq = 10; w.flags = 2u << 20 | kCarGearUp; w.fuel = 127; std::memcpy(w.plate, "EN4  76T", 8);
     const std::pair<const char*, std::string> made[] = {{"hello", Hex(Encode(h))}, {"player", Hex(Encode(a))}, {"event", Hex(Encode(e))}, {"npc", Hex(Encode(n))}, {"hit", Hex(Encode(k))}, {"car", Hex(Encode(v))}, {"shape", Hex(Encode(Split(0xE0000003u, 9, bent).at(0)))}, {"object", Hex(Encode(o))}, {"door", Hex(Encode(d))}, {"extras", Hex(Encode(x))}, {"papers", Hex(Encode(w))}};
     static const char* const kShared[] = {
 #include "live_vectors.inc"
@@ -830,6 +830,23 @@ static void VehicleState() {
     Check(c.rolled == 0 && c.marks.count(game::kMarkCabin) == 0, "not with that part switched off");
     a.Extras(true); b.Extras(true);
     o.rolled = 0; o.marks.erase(game::kMarkCabin); o.siren = c.siren = false;
+    o.gear = 1;
+    run(1);
+    const int gears = other.Count("ControlLandingGear", copy);
+    Check(c.gear == 3 && gears == 1, "the wheels of an aircraft go in, and it is told once");
+    o.gear = 0;
+    run(1);
+    Check(c.gear == 0 && other.Count("ControlLandingGear", copy) == 2, "and out");
+    c.gear = 4; o.gear = 3;
+    run(8);
+    Check(c.gear == 4 && other.Count("ControlLandingGear", copy) == 2, "broken ones are left alone");
+    a.Craft(false); b.Craft(false);
+    c.gear = 0;
+    run(4);
+    Check(c.gear == 0, "nor with that part switched off");
+    a.Craft(true); b.Craft(true);
+    o.gear = 0;
+    run(1);
     // Its papers.
     o.plate = {'E', 'N', '4', ' ', ' ', '7', '6', 'T'}; o.fuel = 0.5f; o.lock = 2;
     c.seats[-1] = other.player;

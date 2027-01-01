@@ -18,7 +18,7 @@ constexpr uint8_t kVersion = 3;
 
 /// Parts that the server can switch off one by one.
 constexpr uint32_t kPartDents = 1, kPartBlows = 2, kPartObjects = 4, kPartRiding = 8, kPartMarks = 16, kPartRooms = 32, kPartCrashes = 64, kPartGlass = 128, kPartRunning = 256, kPartPosture = 512, kPartFaces = 1024, kPartBoarding = 2048,
-                   kPartContact = 4096, kPartCabin = 8192, kPartFuel = 16384, kPartPapers = 32768;
+                   kPartContact = 4096, kPartCabin = 8192, kPartFuel = 16384, kPartPapers = 32768, kPartCraft = 65536;
 
 /// Offer of the server, and the answer of the client. Without the answer nothing else is sent.
 struct Hello { uint8_t version = kVersion; bool on = false; uint32_t generation = 0, off = 0; };
@@ -91,6 +91,7 @@ constexpr uint32_t kCarLeft = 1, kCarRight = 2, kCarLights = 4, kCarHighBeam = 8
                    kCarPattern = 7u << 12,    // how the lights of its siren turn, 0 to 5
                    kCarRolled = 15u << 16,    // one bit for each window that is down
                    kCarLock = 15u << 20,      // the number that the game has for how its doors are shut
+                   kCarGearUp = 1u << 24,     // the wheels of an aircraft, when they are inside
                    kCarExtras = kCarCabin | kCarSearchlight | kCarPattern | kCarRolled;
 constexpr int kDoors = 6, kWindows = 12;
 

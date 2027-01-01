@@ -130,6 +130,12 @@ SetVehicleNeverUnlocks    | 0xEF7185CF3B34C7C6 | e b                   | 0
 SetVehicleHasBeenOwnedByPlayer | 0x12C6863A44A5C057 | e b              | 0
 IsVehicleStolen           | 0x14E9193CDDCCA2CF | e                     | b
 SetVehicleIsStolen        | 0x200DA36593CD037E | e b                   | 0
+IsEntityInWater           | 0x53BB98DC221A3EDA | e                     | b
+IsBoatAnchored            | 0x9189233313C710AC | e                     | b
+SetBoatAnchor             | 0xFA46D9A65154FBB0 | e b                   | 0
+SetHeliBladesFullSpeed    | 0xEF04CB3267A60B06 | e                     | 0
+GetLandingGearState       | 0xE0A329F24C24000F | e                     | i
+ControlLandingGear        | 0xEA900015AEBAFFA7 | e i                   | 0
 IsVehicleAlarmActivated   | 0xBADBA0A62170658B | e                     | b
 SetVehicleAlarm           | 0xAF1B44ADE11A2AB3 | e b                   | 0
 StartVehicleAlarm         | 0x8CE5AE8F25EDCFF7 | e                     | 0

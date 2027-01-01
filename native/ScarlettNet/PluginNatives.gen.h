@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Written by tools/natives/natives.py. Do not edit: change plugin.txt and run it again.
-// Table 65c97aea2f384a6d2ec9a994dafe3e139f938c487eb1426d93661a1c3b55c2f1
+// Table f4051dcdcc8613587ba1bb6877e7c7299a092bdea28c1701b6cfcf9874bd82bf
 #pragma once
 
 namespace scarlett::game {
@@ -120,6 +120,12 @@ enum class Fn : uint16_t {
     SetVehicleHasBeenOwnedByPlayer,
     IsVehicleStolen,
     SetVehicleIsStolen,
+    IsEntityInWater,
+    IsBoatAnchored,
+    SetBoatAnchor,
+    SetHeliBladesFullSpeed,
+    GetLandingGearState,
+    ControlLandingGear,
     IsVehicleAlarmActivated,
     SetVehicleAlarm,
     StartVehicleAlarm,
@@ -152,7 +158,7 @@ enum class Fn : uint16_t {
     TaskGoWhileAimingAt,
 };
 
-/// 144 functions. Build 1.0.2.1.
+/// 150 functions. Build 1.0.2.1.
 inline constexpr Row kRows[] = {
     {"IsPedHuman", 0x566D8862467FF9E2ull, 0x04BD0A10u, 80},  // e -> b
     {"IsPedJumping", 0xFF5F4068312543A6ull, 0x04BD0EA0u, 105},  // e -> b
@@ -268,6 +274,12 @@ inline constexpr Row kRows[] = {
     {"SetVehicleHasBeenOwnedByPlayer", 0x12C6863A44A5C057ull, 0x04A935A0u, 77},  // e b -> 0
     {"IsVehicleStolen", 0x14E9193CDDCCA2CFull, 0x04A8A8A0u, 80},  // e -> b
     {"SetVehicleIsStolen", 0x200DA36593CD037Eull, 0x04A93AF0u, 77},  // e b -> 0
+    {"IsEntityInWater", 0x53BB98DC221A3EDAull, 0x03C0E0A0u, 80},  // e -> b
+    {"IsBoatAnchored", 0x9189233313C710ACull, 0x04A889A0u, 80},  // e -> b
+    {"SetBoatAnchor", 0xFA46D9A65154FBB0ull, 0x04A8E620u, 77},  // e b -> 0
+    {"SetHeliBladesFullSpeed", 0xEF04CB3267A60B06ull, 0x04A8FC00u, 70},  // e -> 0
+    {"GetLandingGearState", 0xE0A329F24C24000Full, 0x04A83D70u, 79},  // e -> i
+    {"ControlLandingGear", 0xEA900015AEBAFFA7ull, 0x04A80000u, 73},  // e i -> 0
     {"IsVehicleAlarmActivated", 0xBADBA0A62170658Bull, 0x04A89C70u, 80},  // e -> b
     {"SetVehicleAlarm", 0xAF1B44ADE11A2AB3ull, 0x04A91BA0u, 77},  // e b -> 0
     {"StartVehicleAlarm", 0x8CE5AE8F25EDCFF7ull, 0x04A95860u, 70},  // e -> 0
@@ -414,6 +426,12 @@ inline void SetVehicleNeverUnlocks(uintptr_t base, abi::NativeHandle p1, bool p2
 inline void SetVehicleHasBeenOwnedByPlayer(uintptr_t base, abi::NativeHandle p1, bool p2) { Args a; a.E(p1); a.B(p2); Ask(base, Fn::SetVehicleHasBeenOwnedByPlayer, a); }
 inline bool IsVehicleStolen(uintptr_t base, abi::NativeHandle p1) { Args a; a.E(p1); return Ask(base, Fn::IsVehicleStolen, a).B(); }
 inline void SetVehicleIsStolen(uintptr_t base, abi::NativeHandle p1, bool p2) { Args a; a.E(p1); a.B(p2); Ask(base, Fn::SetVehicleIsStolen, a); }
+inline bool IsEntityInWater(uintptr_t base, abi::NativeHandle p1) { Args a; a.E(p1); return Ask(base, Fn::IsEntityInWater, a).B(); }
+inline bool IsBoatAnchored(uintptr_t base, abi::NativeHandle p1) { Args a; a.E(p1); return Ask(base, Fn::IsBoatAnchored, a).B(); }
+inline void SetBoatAnchor(uintptr_t base, abi::NativeHandle p1, bool p2) { Args a; a.E(p1); a.B(p2); Ask(base, Fn::SetBoatAnchor, a); }
+inline void SetHeliBladesFullSpeed(uintptr_t base, abi::NativeHandle p1) { Args a; a.E(p1); Ask(base, Fn::SetHeliBladesFullSpeed, a); }
+inline int32_t GetLandingGearState(uintptr_t base, abi::NativeHandle p1) { Args a; a.E(p1); return Ask(base, Fn::GetLandingGearState, a).I(); }
+inline void ControlLandingGear(uintptr_t base, abi::NativeHandle p1, int32_t p2) { Args a; a.E(p1); a.I(p2); Ask(base, Fn::ControlLandingGear, a); }
 inline bool IsVehicleAlarmActivated(uintptr_t base, abi::NativeHandle p1) { Args a; a.E(p1); return Ask(base, Fn::IsVehicleAlarmActivated, a).B(); }
 inline void SetVehicleAlarm(uintptr_t base, abi::NativeHandle p1, bool p2) { Args a; a.E(p1); a.B(p2); Ask(base, Fn::SetVehicleAlarm, a); }
 inline void StartVehicleAlarm(uintptr_t base, abi::NativeHandle p1) { Args a; a.E(p1); Ask(base, Fn::StartVehicleAlarm, a); }

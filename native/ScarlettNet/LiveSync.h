@@ -600,6 +600,7 @@ private:
         cars_.Extras(Has(kPartCabin));
         cars_.Fuel(Has(kPartFuel));
         cars_.Papers(Has(kPartPapers));
+        cars_.Craft(Has(kPartCraft));
         cars_.Sample(f.base, f.now, cars, f.night, acts);
         for (const VehicleAct& a : acts) { Send(Tag::VehicleAct, a, true); ++stats_.cars; }
         // While this player gets in or out, the doors belong to this game.

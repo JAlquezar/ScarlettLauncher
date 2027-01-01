@@ -5,6 +5,7 @@
 #include "CarControls.h"
 #include "CarLights.h"
 #include "CarPapers.h"
+#include "Craft.h"
 #include "LiveBody.h"
 
 #include <map>
@@ -19,13 +20,15 @@ struct CarView { uint32_t netId = 0; NativeHandle vehicle{}; bool mine = false, 
 class CarStates {
 public:
     static constexpr uint64_t kLookMs = 300, kDoorsMs = 700, kSlowMs = 5000;
-    static constexpr int kPlateTries = 4;
+    static constexpr int kPlateTries = 4, kGearTries = 3;
 
     /// Its windows, the light inside, the searchlight and how the siren turns. Without it they are neither told nor shown.
     void Extras(bool on) { extras_ = on; }
     void Fuel(bool on) { fuel_ = on; }
     /// What its plate says, how its doors are locked, and that the ones of the server are nobody's.
     void Papers(bool on) { papers_ = on; }
+    /// The landing gear.
+    void Craft(bool on) { craft_ = on; }
 
     void Sample(uintptr_t base, uint64_t now, const std::vector<CarView>& cars, bool night, std::vector<VehicleAct>& out) {
         for (const CarView& v : cars) {
@@ -38,6 +41,7 @@ public:
             VehicleAct a = Read(base, v.vehicle, night, v.driven, extras_);
             a.netId = v.netId;
             ReadPapers(base, now, v, c, a);
+            if (craft_ && craft::GearUp(game::GetLandingGearState(base, v.vehicle))) a.flags |= kCarGearUp;
             // A new owner tells everything: the server only keeps what the current one says.
             const bool first = !c.told || !c.mine || c.vehicle != v.vehicle;
             c.mine = true;
@@ -75,6 +79,7 @@ public:
             if (!extras_) c.act.flags &= ~kCarExtras;
             if (!fuel_) c.act.fuel = game::kNoFuel;
             if (!papers_) { c.act.flags &= ~kCarLock; std::memset(c.act.plate, 0, sizeof(c.act.plate)); }
+            if (!craft_) c.act.flags &= ~kCarGearUp;
             const bool first = c.vehicle != v.vehicle || !c.applied;
             if (first) { c.vehicle = v.vehicle; c.shown = VehicleAct{}; c.shown.flags = 0; c.held = false; c.sinceMs = now; c.wreckMs = 0; c.wrecks = 0; }
             if (first && v.given && papers_) c.given.Look(base, now, v.vehicle);
@@ -100,7 +105,8 @@ private:
         uint64_t seenMs = 0, lookMs = 0, doorsMs = 0, sinceMs = 0, lightsMs = 0, wreckMs = 0;
         int wrecks = 0;
         uint64_t plateMs = 0, slowMs = 0, lockMs = 0;
-        int plates = 0;
+        int plates = 0, gears = 0;
+        uint64_t gearMs = 0;
         game::Plate plate{};
         game::GivenCar given;
     };
@@ -174,6 +180,7 @@ private:
         }
         ApplyExtras(base, h, want.flags, changed, first);
         ApplyPapers(base, now, h, c, first);
+        ApplyGear(base, now, h, c, first, (changed & kCarGearUp) != 0);
         if ((changed & kCarSirenAudio) != 0) game::SetSirenMuted(base, h, !on(kCarSirenAudio));
         if ((changed & kCarAlarm) != 0 && !(first && !on(kCarAlarm))) {
             game::SetVehicleAlarm(base, h, on(kCarAlarm));
@@ -251,6 +258,16 @@ private:
         if (game::LockDoors(base, h, (std::max)(lock, game::kDoorsOpen))) shown.flags = (shown.flags & ~kCarLock) | (want.flags & kCarLock);
     }
 
+    /// It takes some seconds to move, and a vehicle that has none, or has it broken, is not told for ever.
+    static void ApplyGear(uintptr_t base, uint64_t now, NativeHandle h, Car& c, bool first, bool changed) {
+        if (changed) { c.gears = 0; c.gearMs = 0; }
+        if (c.gears >= kGearTries || now < c.gearMs) return;
+        c.gearMs = now + 3000;
+        const bool up = (c.act.flags & kCarGearUp) != 0;
+        const int32_t state = game::GetLandingGearState(base, h);
+        if (state < craft::kGearBroken && craft::GearUp(state) != up) { ++c.gears; game::ControlLandingGear(base, h, craft::GearOrder(up, first)); }
+    }
+
     static void ApplyExtras(uintptr_t base, NativeHandle h, uint32_t want, uint32_t changed, bool first) {
         // What was just made has them all off and shut.
         const auto turn = [&](uint32_t f) { return (changed & f) != 0 && !(first && (want & f) == 0); };
@@ -268,7 +285,7 @@ private:
     }
 
     std::map<uint32_t, Car> cars_;
-    bool extras_ = true, fuel_ = true, papers_ = true;
+    bool extras_ = true, fuel_ = true, papers_ = true, craft_ = true;
 };
 
 /// Vehicles that have just been destroyed. The explosion of a copy that its owner still has in one piece is not told to anybody.

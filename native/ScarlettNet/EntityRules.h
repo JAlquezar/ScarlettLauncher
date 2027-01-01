@@ -4,6 +4,7 @@
 #pragma once
 
 #include "EntityWire.h"
+#include "Turns.h"
 
 #include <array>
 #include <cstddef>
@@ -107,9 +108,16 @@ private:
         p.x = a.x + (b.x - a.x) * k;
         p.y = a.y + (b.y - a.y) * k;
         p.z = a.z + (b.z - a.z) * k;
-        p.yaw = a.yaw + WrapPi(b.yaw - a.yaw) * k;
-        p.pitch = a.pitch + WrapDegrees(b.pitch - a.pitch) * k;
-        p.roll = a.roll + WrapDegrees(b.roll - a.roll) * k;
+        if ((std::max)(std::fabs(a.pitch), std::fabs(b.pitch)) < 45.0) {
+            p.yaw = a.yaw + WrapPi(b.yaw - a.yaw) * k;
+            p.pitch = a.pitch + WrapDegrees(b.pitch - a.pitch) * k;
+            p.roll = a.roll + WrapDegrees(b.roll - a.roll) * k;
+        } else {
+            // In a loop, or on its nose, each angle on its own would go a long way round.
+            constexpr double kDeg = detail::kTwoPi / 360.0;
+            const turns::Angles m = turns::Mix({a.pitch * kDeg, a.roll * kDeg, a.yaw}, {b.pitch * kDeg, b.roll * kDeg, b.yaw}, k);
+            p.yaw = m.yaw; p.pitch = m.pitch / kDeg; p.roll = m.roll / kDeg;
+        }
         p.vx = a.vx + (b.vx - a.vx) * k;
         p.vy = a.vy + (b.vy - a.vy) * k;
         p.vz = a.vz + (b.vz - a.vz) * k;
