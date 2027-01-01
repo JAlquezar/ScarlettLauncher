@@ -16,6 +16,8 @@ public partial class MainWindow
         {
             if (ChkStreamerPrivacyMode is not null)
                 ChkStreamerPrivacyMode.IsChecked = _config.StreamerPrivacyMode;
+            if (ChkProtectHomeNetwork is not null)
+                ChkProtectHomeNetwork.IsChecked = _config.ProtectHomeNetwork;
             if (ChkAnonymousTelemetry is not null)
                 ChkAnonymousTelemetry.IsChecked = _config.EnableAnonymousTelemetry;
 
@@ -46,6 +48,17 @@ public partial class MainWindow
                 ? I18n.T("str.settings.display_borderless")
                 : I18n.T("str.settings.display_windowed"));
         }
+    }
+
+    private void OnProtectHomeNetworkChanged(object sender, RoutedEventArgs e)
+    {
+        if (_suppressUxProEvents) return;
+        bool next = ChkProtectHomeNetwork?.IsChecked == true;
+        if (_config.ProtectHomeNetwork == next) return;
+        _config.ProtectHomeNetwork = next;
+        ConfigStore.Save(_config);
+        RefreshActiveSessionConfig();
+        SetStatus(I18n.T(next ? "str.ux.home_network_on" : "str.ux.home_network_off"));
     }
 
     private void OnStreamerPrivacyChanged(object sender, RoutedEventArgs e)

@@ -116,6 +116,8 @@ public sealed class AppConfig
     public int VoiceVolume { get; set; } = 100;
     public int VoiceRangeMeters { get; set; } = 35;
     public bool StreamerPrivacyMode { get; set; }
+    /// <summary>The pages of a server do not see the network of the player.</summary>
+    public bool ProtectHomeNetwork { get; set; } = true;
     public bool EnableAnonymousTelemetry { get; set; }
     public bool OnboardingTourCompleted { get; set; }
     public int OnboardingTourVersion { get; set; }

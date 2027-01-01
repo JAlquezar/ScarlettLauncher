@@ -174,6 +174,8 @@ public sealed class LauncherCoreTests
             using JsonDocument doc = JsonDocument.Parse(File.ReadAllText(path));
             Assert.Equal("tok-123", doc.RootElement.GetProperty("sessionToken").GetString());
             Assert.Equal("http://localhost:27020", doc.RootElement.GetProperty("serverUrl").GetString());
+            Assert.True(doc.RootElement.GetProperty("homeGuard").GetBoolean());  // the plugin reads it by this name
+            Assert.True(new AppConfig().ProtectHomeNetwork);
 
             ScarlettNetBridge.ClearSessionFile(profile, cfg);
             Assert.False(File.Exists(path));
