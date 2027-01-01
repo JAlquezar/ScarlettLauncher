@@ -11,6 +11,7 @@
 #include <cstdio>
 #include <fstream>
 #include <functional>
+#include <map>
 #include <thread>
 
 #pragma comment(lib, "user32.lib")
@@ -57,6 +58,8 @@ struct Player final : Pages::Listener {
     void OnPageCall(PageCall& c) override { if (!answer || !answer(c)) pages.Answer(c.number, 200, "Content-Type: application/json; charset=utf-8", "{\"heard\":\"" + c.name + "\"}"); calls.push_back(c); }
     void OnPageLog(int level, const std::string& who, const std::string& text) override { logs.push_back(std::to_string(level) + " " + who + ": " + text); }
     void OnPageLoaded(const std::string& r) override { loaded.push_back(r); }
+    std::map<std::string, bool> empty;
+    void OnPageEmpty(const std::string& r, bool e) override { empty[r] = e; }
 
     bool Wait(const std::function<bool()>& done, uint64_t ms = 30000) {
         const uint64_t end = GetTickCount64() + ms;
@@ -507,6 +510,82 @@ fetch(`https://${GetParentResourceName()}/seen`, { method: 'POST', body: s.color
     if (failures != 0) for (const std::string& l : p.logs) std::printf("  log %s\n", l.c_str());
 }
 
+/// A page with nothing to be seen stops painting, and is back as soon as it has something. What is counted are its frames in each second.
+void RestingPages(const std::wstring& exe) {
+    std::printf("pages that rest\n");
+    Pages pages;
+    Player p(pages);
+    pages.Configure(exe, g_dir + L"\\cache", g_dir + L"\\data");
+    pages.Session("http://server.one");
+    pages.Resize(640, 360);
+    auto pack = std::make_shared<script::Package>();
+    pack->files = {Put("p.html", R"html(<!doctype html><html><body style="margin:0"><div id="box" style="display:none;width:100px;height:100px;background:#ff0000"></div><p id="quiet" style="display:none"></p><script>
+let frames = 0;
+const tick = () => { ++frames; requestAnimationFrame(tick); };
+tick();
+setInterval(() => { quiet.textContent = frames; fetch(`https://${GetParentResourceName()}/beat`, { method: 'POST', body: String(frames) }); frames = 0; }, 1000);
+addEventListener('message', ({ data }) => {
+  if (data.box !== undefined) requestAnimationFrame(() => { box.style.display = data.box ? 'block' : 'none'; });
+  if (data.later) setTimeout(() => {   // as jQuery does it: clear first, and a little less in each frame
+    box.style.opacity = 0;
+    box.style.display = 'block';
+    const from = performance.now(), step = () => { box.style.opacity = Math.min(1, (performance.now() - from) / 300); if (box.style.opacity < 1) requestAnimationFrame(step); };
+    requestAnimationFrame(step);
+  }, data.later);
+});
+</script></body></html>)html")};
+    const auto beat = [&](size_t n) {  // the frames of the second number n from now, or -1
+        p.calls.clear();
+        if (!p.Wait([&] { return p.calls.size() >= n; }, 8000)) return -1;
+        return std::atoi(p.calls[n - 1].body.c_str());
+    };
+    const auto red = [&] { return PixelAt(pages, 50, 50) == 0xFFFF0000; };
+    pages.Open(PageFiles{"sleepy", "p.html", 0, pack});
+    Check(p.Wait([&] { return !p.calls.empty(); }), "rest: the page works");
+    const int before = beat(1);
+    Check(p.Wait([&] { return p.empty["sleepy"]; }, 10000), "rest: it says that nothing of it is seen");
+    const int asleep = beat(3);
+    std::printf("  frames in a second: %d, and %d while it rests\n", before, asleep);
+    Check(before >= 20 && asleep >= 0 && asleep <= 2, "rest: and its frames stop, but not its clock");
+    uint64_t at = GetTickCount64();
+    pages.Say("sleepy", "{\"box\":true}");
+    Check(p.Wait(red, 3000), "rest: a message brings it back");
+    std::printf("  back in %d ms\n", int(GetTickCount64() - at));
+    Check(!p.empty["sleepy"] && beat(2) >= 20, "rest: with its frames");
+    pages.Say("sleepy", "{\"box\":false,\"later\":7000}");
+    Check(p.Wait([&] { return p.empty["sleepy"] && !red(); }, 6500) , "rest: it goes again");
+    Check(p.Wait(red, 6000), "rest: one that shows itself by its own clock is seen whole");
+    pages.Say("sleepy", "{\"box\":false}");
+    Check(p.Wait([&] { return p.empty["sleepy"]; }, 8000) && beat(2) <= 2, "rest: and rests again");
+    pages.SetFocus("sleepy", true, true);
+    Check(beat(3) >= 20 && p.empty["sleepy"], "rest: with the control it does not, although it is empty");
+    pages.SetFocus("", false, false);
+    Check(beat(3) <= 2, "rest: without it, it does");
+    pages.Rest(false);
+    Check(beat(3) >= 20, "rest: turned off, no page rests");
+    pages.Rest(true);
+
+    // What is seen of each page, one by one. A page that is taken for empty when it is not would go from the screen.
+    struct Case { const char* name; const char* body; bool empty; };
+    const Case cases[] = {
+        {"text", "<p>hello</p>", false}, {"nothing", "", true}, {"hidden", "<div style='visibility:hidden'><b>a</b></div>", true}, {"child", "<div style='visibility:hidden'><b style='visibility:visible'>a</b></div>", false},
+        {"clear", "<div style='opacity:0'><img width=50 height=50></div>", true}, {"red", "<div style='width:9px;height:9px;background:rgb(255,0,0)'></div>", false}, {"veil", "<div style='width:100vw;height:100vh;background:rgba(0,0,0,0)'></div>", true},
+        {"shade", "<div style='width:0;height:0;box-shadow:20px 20px 0 9px #fff'></div>", false}, {"before", "<style>i::before{content:'';position:absolute;width:9px;height:9px;background:#fff}</style><i></i>", false},
+        {"flat", "<div style='height:0'>text that does not fit</div>", false}, {"away", "<div style='position:fixed;left:-500px;width:90px'>drawer</div>", true}, {"canvas", "<canvas></canvas>", false}, {"border", "<div style='width:0;border-top:9px solid #fff;border-left:9px solid transparent'></div>", false},
+        {"shadow", "<div id=s></div><script>s.attachShadow({mode:'open'}).innerHTML='<b>in</b>'</script>", false}, {"field", "<input style='background:none;border:0'>", false}, {"contents", "<div style='display:contents'>bare</div>", false},
+        {"picture", "<div style='width:9px;height:9px;background:linear-gradient(red,blue)'></div>", false}, {"body", "<style>body{background:#123}</style>", false}, {"svg", "<svg width=20 height=20><circle r=9 cx=9 cy=9 /></svg>", false}};
+    for (const Case& c : cases) {
+        auto one = std::make_shared<script::Package>();
+        one->files = {Put("p.html", std::string("<!doctype html><html><body>") + c.body + "</body></html>")};
+        pages.Open(PageFiles{c.name, "p.html", 0, one});
+    }
+    p.Wait([&] { return std::all_of(std::begin(cases), std::end(cases), [&](const Case& c) { return !c.empty || p.empty[c.name]; }); }, 15000);
+    p.Wait([] { return false; }, 2500);
+    for (const Case& c : cases) Check(p.empty[c.name] == c.empty, std::string("rest: ") + c.name + (c.empty ? " is empty" : " is seen"));
+    pages.CloseAll();
+    if (failures != 0) for (const std::string& l : p.logs) std::printf("  log %s\n", l.c_str());
+}
+
 /// Something of the home of the player: a place on this PC that writes down who comes. It answers everybody, as many routers do.
 class AtHome {
 public:
@@ -933,12 +1012,15 @@ void BazaarPages(const std::wstring& exe) {
 
 }  // namespace
 
-int main() {
+int main(int argc, char** argv) {
     SetConsoleOutputCP(CP_UTF8);
     wchar_t temp[MAX_PATH], plugins[MAX_PATH];
     GetTempPathW(MAX_PATH, temp);
     g_dir = std::wstring(temp) + L"scarlett_nui_check_" + std::to_wstring(GetCurrentProcessId());
     CreateDirectoryW(g_dir.c_str(), nullptr);
+    if (GetEnvironmentVariableW(L"SCARLETT_PLUGINS", plugins, MAX_PATH) == 0) wcscpy_s(plugins, L"plugins");
+    RestingPages(std::wstring(plugins) + L"\\ScarlettNui.exe");
+    if (argc > 1 && std::string(argv[1]) == "rest") { std::printf("%d checks, %d failures\n", checks, failures); return failures == 0 ? 0 : 1; }
     Rules();
     WhereThePagesGo();
     WhoHasTheControl();
@@ -946,7 +1028,6 @@ int main() {
     HowFarTheBarIs();
     TheTitleIsPassed();
     Pictures();
-    if (GetEnvironmentVariableW(L"SCARLETT_PLUGINS", plugins, MAX_PATH) == 0) wcscpy_s(plugins, L"plugins");
     RealPages(std::wstring(plugins) + L"\\ScarlettNui.exe");
     TheHomeOfThePlayer(std::wstring(plugins) + L"\\ScarlettNui.exe");
     ChatPage(std::wstring(plugins) + L"\\ScarlettNui.exe");

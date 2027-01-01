@@ -1326,7 +1326,7 @@ private:
     std::map<int64_t, abi::NativeHandle> handles_;
     nui::Focus focus_;
     nui::Hold held_;
-    bool pagesWere_ = true, pagesWindow_ = false;
+    bool pagesWere_ = true, pagesWindow_ = false, pagesRest_ = true;
     std::tuple<bool, int, int> loadingTold_{};
     int64_t lastDui_ = 0;
     std::map<int64_t, uint32_t> pageCalls_;

@@ -203,6 +203,7 @@ static const char kPage[] = R"(<!doctype html><html><body style="margin:0;backgr
 document.getElementById('in').focus();
 addEventListener('message', e => { const i = document.getElementById('in'); if (e.data.write === true) i.focus(); else if (e.data.write === false) i.blur(); if (e.data.hide) i.style.display = 'none'; });
 addEventListener('message', e => { if (e.data.colour) document.getElementById('box').style.background = e.data.colour; if (e.data.colour) console.log('message ' + e.data.colour); });
+addEventListener('message', e => { if (e.data.empty !== undefined) document.body.style.visibility = e.data.empty ? 'hidden' : 'visible'; });
 addEventListener('keydown', e => { console.log((e.repeat ? 'again ' : 'key ') + e.key + ' ' + e.code); if (e.key === 'ArrowDown') document.getElementById('go').focus(); });
 document.getElementById('go').addEventListener('click', () => console.log('touched'));
 addEventListener('wheel', e => console.log('wheel ' + Math.sign(e.deltaY)));
@@ -342,6 +343,24 @@ int main() {
         g_keyDown['W'] = false;
         game.Press('J');
         Check(Until([&] { return game.keys == after + 1; }) && desk.TakeReleased() && !desk.TakeReleased(), "emergency: the game hears the keyboard, and the scripts know it once");
+
+        // A page that takes the control and shows nothing.
+        desk.SayToPage("menu", R"({"empty":true})");
+        desk.HoldInput(Hold{"menu", true, true, true});
+        Sleep(9500);
+        Check(desk.Any() && !Said("nothing to be seen"), "empty: one that lets the game hear the keys keeps them");
+        desk.HoldInput(Hold{"menu", true, true, false});
+        const uint64_t from = GetTickCount64();
+        Check(desk.Any() && Until([&] { return !desk.Any(); }, 9000) && GetTickCount64() - from >= 4500 && desk.TakeReleased() && Said("[menu] WARNING its page had the control with nothing to be seen"), "empty: one that does not gives the control back after five seconds, and it is said");
+        desk.PagesMayRest(false);
+        desk.HoldInput(Hold{"menu", true, true, false});
+        Sleep(6500);
+        Check(desk.Any(), "empty: turned off, it is as before");
+        desk.PagesMayRest(true);
+        desk.SayToPage("menu", R"({"empty":false})");
+        Sleep(6500);
+        Check(desk.Any() && !desk.TakeReleased(), "empty: and one that is seen keeps it");
+        desk.HoldInput(Hold{});
         Sleep(200);
         Check(!desk.Any() && !Said("key Escape"), "emergency: nothing takes it back by itself, and the page never saw the key");
 

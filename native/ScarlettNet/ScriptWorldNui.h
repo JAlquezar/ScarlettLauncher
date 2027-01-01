@@ -42,6 +42,9 @@ inline void World::StepPages() {
     const auto mode = convars_.find(kPagesConvar);
     const bool window = mode != convars_.end() && mode->second == "window";
     if (window != pagesWindow_) { pagesWindow_ = window; pages_->PagesInWindow(window); }
+    const auto rest = convars_.find("scarlett_pages_rest");
+    const bool may = rest == convars_.end() || Lower(rest->second) != "off";
+    if (may != pagesRest_) { pagesRest_ = may; pages_->PagesMayRest(may); }
     const bool allowed = PagesAllowed();
     if (allowed != pagesWere_) {
         pagesWere_ = allowed;

@@ -158,6 +158,8 @@ public:
         virtual void OnPageLog(int level, const std::string& resource, const std::string& text) = 0;
         virtual void OnPageLoaded(const std::string&) {}
         virtual void OnPageWriting(const std::string&, bool) {}
+        /// Nothing of it is seen, or something is again.
+        virtual void OnPageEmpty(const std::string&, bool) {}
     };
 
     ~Pages() override { Drop(); if (fresh_) CloseHandle(fresh_); }
@@ -225,6 +227,8 @@ public:
     }
     void SetFocus(const std::string& resource, bool keyboard, bool pointer) { std::lock_guard<std::mutex> lock(mu_); focus_ = {resource, keyboard, pointer}; SendFocus(); }
     void Show(bool shown) { std::lock_guard<std::mutex> lock(mu_); if (shown == shown_) return; shown_ = shown; SendShown(); }
+    /// Whether a page that shows nothing may stop painting. Until the server says no.
+    void Rest(bool may) { std::lock_guard<std::mutex> lock(mu_); if (may == rest_) return; rest_ = may; SendRest(); }
     void Links(bool allowed) { std::lock_guard<std::mutex> lock(mu_); if (allowed == links_) return; links_ = allowed; SendLinks(); }
     /// Whether the pages see the network of the player, and the server where the player is: its address, in numbers, and the port where it
     /// answers the web. They reach that one wherever it is.
@@ -338,6 +342,7 @@ private:
         SendShown();
         SendLinks();
         SendNetwork();
+        if (!rest_) SendRest();
         for (PageFiles& page : open_) {
             SendOpen(page);
             for (const std::string& json : std::exchange(page.early, {})) SendSay(page.resource, json);
@@ -368,6 +373,7 @@ private:
             case ToGame::Pointer: pointer_ = UINT(r.Int()); break;
             case ToGame::Loaded: drawn_.store(true, std::memory_order_release); to.OnPageLoaded(r.Text()); break;
             case ToGame::Writing: { const std::string page = r.Text(); to.OnPageWriting(page, r.Truth()); break; }
+            case ToGame::Empty: { const std::string page = r.Text(); to.OnPageEmpty(page, r.Truth()); break; }
             case ToGame::Failed: to.OnPageLog(2, "", "no pages: " + r.Text()); break;
             default: break;
         }
@@ -385,6 +391,7 @@ private:
     }
     void SendSay(const std::string& resource, const std::string& json) { mp::Writer w; w.Array(2).Text(resource).Text(json); Send(ToPages::Say, w); }
     void SendShown() { mp::Writer w; w.Array(1).Bool(shown_); Send(ToPages::Shown, w); }
+    void SendRest() { mp::Writer w; w.Array(1).Bool(rest_); Send(ToPages::Rest, w); }
     void SendLinks() { mp::Writer w; w.Array(1).Bool(links_); Send(ToPages::Links, w); }
     void SendNetwork() { mp::Writer w; w.Array(3).Bool(guard_).Text(address_).Int(port_); Send(ToPages::Network, w); }
     void SendFocus() { mp::Writer w; w.Array(3).Text(focus_.resource).Bool(focus_.keyboard).Bool(focus_.pointer); Send(ToPages::Focus, w); }
@@ -418,7 +425,7 @@ private:
     std::shared_ptr<Process> process_;
     std::deque<uint64_t> starts_;
     uint64_t now_ = 0, nextStart_ = 0, startedAt_ = 0, idleSince_ = 0;
-    bool failed_ = false, shown_ = true, links_ = true, drop_ = false, guard_ = true;
+    bool failed_ = false, shown_ = true, links_ = true, rest_ = true, drop_ = false, guard_ = true;
     std::string address_;  // of the server, in numbers
     int port_ = 0;
     std::atomic<bool> ready_{false}, drawn_{false}, tellsWriting_{false};

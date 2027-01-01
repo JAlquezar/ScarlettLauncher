@@ -5,6 +5,7 @@
 #include "NuiKeys.h"
 #include "NuiNet.h"
 #include "NuiProtocol.h"
+#include "NuiRest.h"
 #include "NuiScripts.h"
 #include "NuiSites.h"
 
@@ -268,7 +269,7 @@ private:
         Events();
         controller_->put_IsVisible(FALSE);
         view_->CallDevToolsProtocolMethod(L"Emulation.setFocusEmulationEnabled", L"{\"enabled\":true}", nullptr);
-        view_->AddScriptToExecuteOnDocumentCreated(Wide(kPageScript).c_str(), Callback<ICoreWebView2AddScriptToExecuteOnDocumentCreatedCompletedHandler>([this](HRESULT, LPCWSTR) {
+        view_->AddScriptToExecuteOnDocumentCreated(Wide(std::string(kPageScript) + kRestScript).c_str(), Callback<ICoreWebView2AddScriptToExecuteOnDocumentCreatedCompletedHandler>([this](HRESULT, LPCWSTR) {
             view_->Navigate(Wide(kRootUrl).c_str());
             return S_OK;
         }).Get());
@@ -380,6 +381,14 @@ private:
                 Send(ToGame::Writing, w);
                 return;
             }
+            if (json.find("\"t\":\"seen\"") != std::string::npos) {
+                const bool empty = json.find("\"ok\":true") == std::string::npos;
+                if (empty && mayRest_ && id != focus_ && told_.size() < 1024 && told_.insert("rests " + id).second) Log(0, ResourceOf(id), "nothing of its page is seen: it is not painted until it has something");
+                mp::Writer w;
+                w.Array(2).Text(id).Bool(empty);
+                Send(ToGame::Empty, w);
+                return;
+            }
             if (json.find("\"t\":\"loaded\"") == std::string::npos) return;
             mp::Writer w;
             w.Array(2).Text(id).Bool(true);
@@ -472,6 +481,7 @@ private:
             case ToPages::Layer: { const std::string id = r.Text(); Order("{\"t\":\"layer\",\"id\":" + Quoted(id) + ",\"layer\":" + std::to_string(r.Int()) + "}"); break; }
             case ToPages::Shown: shown_ = r.Truth(); Visible(); break;
             case ToPages::Links: links_ = r.Truth(); break;
+            case ToPages::Rest: mayRest_ = r.Truth(); Order(std::string("{\"t\":\"rest\",\"on\":") + (mayRest_ ? "true" : "false") + "}"); break;
             case ToPages::Network: {
                 permit_.guard = r.Truth();
                 permit_.server = IpOf(r.Text());
@@ -740,7 +750,7 @@ private:
     std::vector<std::string> early_;  // the ones that wait
     int64_t lastCall_ = 0;
     uint64_t logSecond_ = 0, lastLink_ = 0;
-    bool ready_ = false, shown_ = true, links_ = true, keyboard_ = false, pointer_ = false;
+    bool ready_ = false, shown_ = true, links_ = true, mayRest_ = true, keyboard_ = false, pointer_ = false;
 };
 
 }  // namespace scarlett::nui

@@ -354,6 +354,7 @@ struct FakePages : PageLink {
     bool SayToLoading(const std::string& json) override { log.push_back("tell " + json); return loading; }
     void EndLoading(const std::string& r, bool unlessManual) override { log.push_back("end [" + r + "]" + (unlessManual ? " unless manual" : "")); }
     void PagesInWindow(bool window) override { log.push_back(window ? "window" : "frame"); }
+    void PagesMayRest(bool may) override { log.push_back(may ? "may rest" : "may not rest"); }
     bool KeyDown(int code) override { return down.count(code) != 0; }
     bool KeysForGame() override { return forGame && hold.GameKeys(); }
     bool PointerAt(int& x, int& y) override { x = 640; y = 360; return true; }
@@ -2444,6 +2445,12 @@ static void Pages() {
     Check(d.pages.Count("close menu") == 1 && !d.pages.hold.Any(), "pages: and /nui off takes it away and gives the control back");
     turn("window");
     Check(d.pages.Saw("window") && d.pages.Count("open menu") == 2 && !d.pages.Saw("frame"), "pages: /nui window opens them out of the frame");
+    d.Convar("scarlett_pages_rest", "off");
+    d.Step(2);
+    const bool stays = d.pages.Count("may not rest") == 1 && !d.pages.Saw("may rest");
+    d.Convar("scarlett_pages_rest", "on");
+    d.Step(2);
+    Check(stays && d.pages.Count("may rest") == 1, "pages: the server says whether the empty ones may rest");
     turn("on");
     d.world.OfferCommand("/open");
     d.Step(2);

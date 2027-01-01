@@ -9,19 +9,21 @@ inline constexpr const char* kRootPage = R"html(<!doctype html>
 <html><head><meta charset="utf-8"><title>Scarlett</title>
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'nonce-scarlett'; style-src 'nonce-scarlett'; frame-src https: http: nui:">
 <style nonce="scarlett">html,body{margin:0;height:100%;overflow:hidden;background:transparent}
-iframe{position:absolute;left:0;top:0;width:100%;height:100%;border:0;background:transparent;pointer-events:none}iframe.pointer{pointer-events:auto}</style></head>
+iframe{position:absolute;left:0;top:0;width:100%;height:100%;border:0;background:transparent;pointer-events:none}iframe.pointer{pointer-events:auto}iframe.resting{left:-300vw}</style></head>
 <body><script nonce="scarlett">
 'use strict';
 const pages = new Map();
-let typing = '';
+let typing = '', held = '', mayRest = true;
 const tell = (t, id, ok) => chrome.webview.postMessage({ t, id, ok });
 const again = frame => { if (document.activeElement) document.activeElement.blur(); frame.focus(); };
+// Out of the view, a page that shows nothing and does not have the control is not painted.
+const rest = (id, p) => p.frame.classList.toggle('resting', mayRest && !p.seen && id !== held);
 const drop = id => { const p = pages.get(id); if (p) { pages.delete(id); p.frame.remove(); } };
 const orders = {
   open(m) {
     drop(m.id);
     const frame = document.createElement('iframe');
-    const page = { frame, origin: m.origin, waiting: [], ready: false };
+    const page = { frame, origin: m.origin, waiting: [], ready: false, seen: true };
     frame.name = 'scarlett:' + m.id + (m.data ? '\n' + m.data : '');
     frame.sandbox = 'allow-scripts allow-same-origin allow-forms allow-pointer-lock';
     frame.allow = 'autoplay *; clipboard-write *; fullscreen *; encrypted-media *';
@@ -40,6 +42,8 @@ const orders = {
   say(m) {
     const p = pages.get(m.id);
     if (!p) return;
+    p.seen = true;
+    rest(m.id, p);
     let d;
     try { d = JSON.parse(m.d); } catch { tell('bad', m.id, false); return; }
     if (p.ready) p.frame.contentWindow.postMessage(d, p.origin); else if (p.waiting.length < 1000) p.waiting.push(d);
@@ -47,17 +51,25 @@ const orders = {
   layer(m) { const p = pages.get(m.id); if (p) p.frame.style.zIndex = m.layer; },
   focus(m) {
     typing = m.keyboard ? m.id : '';
+    held = m.keyboard || m.pointer ? m.id : '';
+    for (const [id, p] of pages) rest(id, p);
     for (const [id, p] of pages) p.frame.classList.toggle('pointer', m.pointer && id === m.id);
     const p = pages.get(m.id);
     if (p && (m.keyboard || m.pointer)) p.frame.focus(); else if (document.activeElement) document.activeElement.blur();
     tell('focus', m.id, true);
   },
+  rest(m) { mayRest = m.on; for (const [id, p] of pages) rest(id, p); },
 };
 chrome.webview.addEventListener('message', e => { const f = orders[e.data.t]; if (f) f(e.data); });
 // Whether the player writes in a page: in the phone of the game, only then has it every key.
 addEventListener('message', e => {
-  if (!e.data || typeof e.data.scarlettWriting !== 'boolean') return;
-  for (const [id, p] of pages) if (p.frame.contentWindow === e.source) tell('writing', id, e.data.scarlettWriting);
+  if (!e.data) return;
+  const { scarlettWriting: writing, scarlettSeen: seen } = e.data;
+  for (const [id, p] of pages) {
+    if (p.frame.contentWindow !== e.source) continue;
+    if (typeof writing === 'boolean') tell('writing', id, writing);
+    if (typeof seen === 'boolean') { p.seen = seen; rest(id, p); tell('seen', id, seen); }
+  }
 });
 // A key that comes here is one that a resource should have: the next ones go to it again.
 addEventListener('keydown', () => { const p = pages.get(typing); if (p) again(p.frame); });
