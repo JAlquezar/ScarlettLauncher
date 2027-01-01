@@ -18,8 +18,8 @@ enum class Lang { En = 0, Es = 1, Pt = 2 };
 
 inline std::atomic<int> g_lang{0};
 
-/// @param rawCode like "es", "pt-BR". Any other one is the language of Windows, and English if we do not speak it.
-inline Lang LangOf(const std::string& rawCode) {
+/// @param rawCode like "es", "pt-BR". Any other one is `other`: English, unless somebody knows better.
+inline Lang LangOf(const std::string& rawCode, Lang other = Lang::En) {
     std::string code;
     for (char c : rawCode) {
         if (c == ' ' || c == '\t' || c == '\r' || c == '\n') continue;
@@ -27,15 +27,14 @@ inline Lang LangOf(const std::string& rawCode) {
     }
     if (code.rfind("es", 0) == 0) return Lang::Es;
     if (code.rfind("pt", 0) == 0) return Lang::Pt;
-    if (code.rfind("en", 0) == 0) return Lang::En;
-    switch (PRIMARYLANGID(GetUserDefaultUILanguage())) {
-        case LANG_SPANISH: return Lang::Es;
-        case LANG_PORTUGUESE: return Lang::Pt;
-        default: return Lang::En;
-    }
+    return code.rfind("en", 0) == 0 ? Lang::En : other;
 }
 
-inline void SetLanguageFromCode(const std::string& rawCode) { g_lang.store(static_cast<int>(LangOf(rawCode))); }
+/// Without a language that we speak, the one of Windows.
+inline void SetLanguageFromCode(const std::string& rawCode) {
+    const WORD windows = PRIMARYLANGID(GetUserDefaultUILanguage());
+    g_lang.store(static_cast<int>(LangOf(rawCode, windows == LANG_SPANISH ? Lang::Es : windows == LANG_PORTUGUESE ? Lang::Pt : Lang::En)));
+}
 
 inline Lang Now() { return static_cast<Lang>(g_lang.load()); }
 
