@@ -198,6 +198,9 @@ TaskTurnPedToFaceCoord               | 0xF53C7A8EE2256CF5 | e v i=0             
 TaskGoToEntity                       | 0x14F2E77D95F8EDBA | e e i=-1 f=1 f=1                | 0
 TaskWanderStandard                   | 0xD8B095E444631F88 | e f=10 i=10                     | 0
 TaskHandsUp                          | 0x865806EF0D154CE6 | e i e=0 i=-1 i=0                | 0
+# The last one is a set of switches of 64 bits (0x05B4DBC0), as wide as a model. How far is always what the game uses by itself.
+TaskFleePed                          | 0x9202831602BAE8A5 | e e i=0 m#0                     | 0
+TaskFleeCoord                        | 0x40B49B1BA7BD7DB7 | e v i=0 m#0                     | 0
 TaskRappelFromHeli                   | 0xED06E9B6F696C4FC | e f                             | 0
 
 [vehicle]

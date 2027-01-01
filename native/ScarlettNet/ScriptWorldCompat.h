@@ -275,6 +275,7 @@ inline void World::ShowDrawing() {
     StepPlaced();
     StepTies();
     StepArms();
+    StepTasks();
     StepSight();
     if (drawing_.empty() && !drew_) return;
     drew_ = !drawing_.empty();

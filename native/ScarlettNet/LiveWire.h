@@ -21,7 +21,7 @@ constexpr uint32_t kPartDents = 1, kPartBlows = 2, kPartObjects = 4, kPartRiding
                    kPartContact = 4096, kPartCabin = 8192, kPartFuel = 16384, kPartPapers = 32768, kPartCraft = 65536, kPartShare = 131072, kPartGuards = 262144, kPartLights = 524288,
                    kPartPolice = 1048576, kPartShops = 2097152, kPartStory = 4194304, kPartDoors = 8388608,
                    kPartSky = 16777216, kPartPopulation = 67108864, kPartPlaced = 134217728, kPartTies = 268435456, kPartArms = 536870912,  // the one between the first two is only of the server
-                   kPartRadio = 2147483648u;
+                   kPartTasks = 1073741824u, kPartRadio = 2147483648u;
 constexpr uint64_t kPartPeople = 1ull << 32;
 
 /// Offer of the server, and the answer of the client. Without the answer nothing else is sent.

@@ -190,6 +190,12 @@ public:
         for (uint32_t id : ids) { const auto it = bodies_.find(id); if (it != bodies_.end()) it->second.posedUntilMs = until; }
     }
 
+    /// The characters that do what the server says while they are of this game: here nobody sends them walking, nor lets them run away from a shot.
+    void Tasked(const std::vector<uint32_t>& ids) {
+        std::lock_guard<std::mutex> lock(mu_);
+        taskedIds_ = {ids.begin(), ids.end()};
+    }
+
     /// How often the server wants to know about the player, on foot and moving.
     int FootMs() const { return footMs_.load(std::memory_order_relaxed); }
 
@@ -440,7 +446,7 @@ public:
 
 private:
     /// The same bits as kPart... in LiveWire.h.
-    static constexpr uint32_t kDents = 1, kCrashes = 64, kGlass = 128, kContact = 4096, kCabin = 8192, kCraft = 65536;
+    static constexpr uint32_t kDents = 1, kCrashes = 64, kGlass = 128, kContact = 4096, kCabin = 8192, kCraft = 65536, kTasks = 1073741824u;
     bool Has(uint64_t part) const { return (liveParts_.load(std::memory_order_relaxed) & part) != 0; }
 
     using Key = std::pair<uint64_t, uint64_t>;
@@ -1079,7 +1085,7 @@ private:
         if (b.created && b.inheritedMs == 0) {
             b.inheritedMs = f.now;
             // As a copy it only listened to orders. Now nobody gives them.
-            if (attackers_ && c.kind == Kind::Ped) abi::SetBlockingOfNonTemporaryEvents(f.base, b.handle, false);
+            if (attackers_ && c.kind == Kind::Ped && taskedIds_.count(c.netId) == 0) abi::SetBlockingOfNonTemporaryEvents(f.base, b.handle, false);
         }
         if (b.inheritedMs != 0 && attackers_ && c.kind == Kind::Ped) SendOnItsWay(f, c, b);
         const float steer = c.pose.steer;
@@ -1189,6 +1195,8 @@ private:
 
     /// A copy does nothing by itself. When it changes hands, its driver goes on driving and whoever walked goes on walking.
     void SendOnItsWay(const Frame& f, const Registry::Copy& c, Body& b) {
+        // The one of a resource stays where it was put until it is told something else. It is not somebody of the street.
+        if (taskedIds_.count(c.netId) != 0 || (c.origin == Origin::Script && Has(kTasks))) return;
         const NativeHandle car = abi::GetVehiclePedIsIn(f.base, b.handle);
         const abi::Vec3 v = abi::GetEntityVelocity(f.base, car.IsValid() ? car : b.handle);
         const float speed = std::hypot(v.x, v.y);
@@ -1996,6 +2004,7 @@ private:
     std::map<Key, ULONGLONG> toClear_;
     std::vector<Leaving> leaving_;
     std::vector<Sharing> sharing_;
+    std::set<uint32_t> taskedIds_;
     std::set<Key> made_;     // what we created and still exists
     std::vector<Task> orphans_;
     std::vector<Lost> lost_;

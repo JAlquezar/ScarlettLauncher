@@ -107,9 +107,9 @@ struct Game {
         return false;
     }
     /// The server says whose it is from now on.
-    void Give(uint32_t id, uint32_t epoch, const char* owner) {
+    void Give(uint32_t id, uint32_t epoch, const char* owner, Origin origin = Origin::Ambient) {
         detail::Writer w;
-        w.U32(id); w.U32(epoch); w.U8(1); w.U8(3); w.U16(0); w.Peer(owner);
+        w.U32(id); w.U32(epoch); w.U8(static_cast<uint8_t>(origin)); w.U8(3); w.U16(0); w.Peer(owner);
         Tell(Msg::Transfer, w);
     }
     int States(uint32_t id, StateKind what) {
@@ -1021,6 +1021,26 @@ static void TestInheritedOnFootAfterACar() {
     Check(ped.IsValid() && g->world.Count("TaskWanderStandard", ped.lo) == 1, "whoever got out of a car and is given to this player walks on");
 }
 
+/// The one of a resource is not somebody of the street: it stays where it was put, and what it does is told by the server.
+static void TestACharacterOfAResourceStays() {
+    const auto walks = [](Origin origin, uint64_t parts, bool tasked) {
+        auto g = std::make_unique<Game>();
+        g->Rules(3);
+        g->sync.SetLiveParts(parts);
+        g->sync.SetAttackers([](const std::string&) { return NativeHandle{}; });
+        g->Car(kId, 30, 10, Kind::Ped, 0, origin);
+        g->Step(1.0);
+        const NativeHandle ped = g->Copy(kId);
+        if (tasked) g->sync.Tasked({kId});
+        g->Give(kId, 2, "me", origin);
+        g->Step(2.0);
+        return ped.IsValid() ? int(g->world.Count("TaskWanderStandard", ped.lo)) : -1;
+    };
+    Check(walks(Origin::Script, ~0u, false) == 0, "the character of a resource stays where it was put");
+    Check(walks(Origin::Script, ~1073741824u, false) == 1, "and with that part off it goes for a walk, as before");
+    Check(walks(Origin::Ambient, ~0u, false) == 1 && walks(Origin::Ambient, ~0u, true) == 0, "somebody of the street goes on, unless the server told them something");
+}
+
 /// The message that says who sits where was lost. The poses still say in which vehicle it goes.
 static void TestDriverWhoseSeatWasLost() {
     auto g = std::make_unique<Game>();
@@ -1544,6 +1564,7 @@ int main() {
     TestTheServerDecidesHowMany();
     TestGettingIntoOneThatLeaves();
     TestInheritedOnFootAfterACar();
+    TestACharacterOfAResourceStays();
     TestDriverWhoseSeatWasLost();
     TestLongLoad();
     TestTrafficAtSpeed();
