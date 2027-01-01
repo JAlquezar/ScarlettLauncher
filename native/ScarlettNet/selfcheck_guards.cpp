@@ -7,6 +7,7 @@
 #include <windows.h>
 
 #include "BuildingDoors.h"
+#include "CrashCamera.h"
 #include "WeatherBlend.h"
 #include "GameGuards.h"
 #include "GameShops.h"
@@ -240,6 +241,45 @@ static void Starts() {
 }
 
 /// Two doors and a lamp post in the memory of the game, in the square of 32 m that is -46, -20.
+/// The camera of a crash, with a game that says in +0x35 what it wants each time.
+static void CrashCameras() {
+    Image m, other;
+    for (Image* i : {&m, &other}) {
+        i->Write(crashcam::kAsk, {0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xEC, 0x28, 0x8A, 0x41, 0x35, 0x88, 0x41, 0x34, 0x48, 0x83, 0xC4, 0x28, 0x5B, 0x5D, 0x5F, 0x5E, 0xC3});
+        i->Write(crashcam::kChooser, {0x48, 0x8B, 0x05, 0xA1, 0xB2, 0xA4, 0x04, 0xC3});
+        i->Write(0x098C1478, {0, 0, 0, 0, 0, 0, 0, 0});
+    }
+    other.base[crashcam::kChooser + 3] = 0xA2;
+    other.Seal();
+    m.Seal();
+    Check(!crashcam::CrashCamera::Install(other.base) && other.base[crashcam::kAsk] == 0x56, "crash camera: with another build nothing is touched");
+    Check(crashcam::CrashCamera::Install(m.base), "crash camera: it is put");
+
+    std::vector<uint8_t> chooser(0x400);
+    m.Address(0x098C1478, chooser.data());
+    uint32_t crash[16]{crashcam::kCrash}, another[16]{0x12345678};
+    struct Camera { const uint32_t* settings; uint8_t rest[0x40]; } camera{crash, {}};
+    auto* bytes = reinterpret_cast<uint8_t*>(&camera);
+    const auto ask = reinterpret_cast<void(__fastcall*)(void*, uint32_t, uint32_t)>(m.base + crashcam::kAsk);
+    const auto wants = [&](uint8_t what) { bytes[0x35] = what; ask(bytes, 0, 1); return bytes[crashcam::kWishes]; };
+    crashcam::State& s = crashcam::Now();
+    Check(wants(0x19) == 0x19 && s.kept == 0 && s.Told().empty(), "crash camera: without a server it comes in as in the story");
+    s.on = true;
+    Check(wants(0x19) == 0x10 && s.kept == 1, "crash camera: in a server it does not come in by itself");
+    Check(wants(0x11) == 0x11 && s.kept == 1, "crash camera: one that only comes in if somebody asks is left alone");
+    chooser[crashcam::kAsked] = crashcam::kButton;
+    Check(wants(0x19) == 0x19 && s.kept == 1, "crash camera: nor is it taken from whoever pressed the button");
+    chooser[crashcam::kAsked] = 0;
+    camera.settings = another;
+    Check(wants(0x19) == 0x19 && s.other == 0x12345678, "crash camera: the others come in, and it is known which one");
+    const std::string told = s.Told();
+    Check(told.find("in 1 frames") != std::string::npos && told.find("12345678") != std::string::npos && s.Told().empty(), "crash camera: the log says it once");
+    m.Address(0x098C1478, nullptr);
+    camera.settings = crash;
+    Check(wants(0x19) == 0x19, "crash camera: while the game has none to choose, nothing is done");
+    s.on = false;
+}
+
 static void DoorsInMemory() {
     using namespace doors;
     Image m;
@@ -597,6 +637,7 @@ int main() {
     std::setvbuf(stdout, nullptr, _IONBF, 0);  // what was said stays said if it closes
     SetPriorityClass(GetCurrentProcess(), ABOVE_NORMAL_PRIORITY_CLASS);  // a turn is waited for 100 ms: other programs do not take them away
     Lights();
+    CrashCameras();
     Panels();
     Stars();
     Starts();

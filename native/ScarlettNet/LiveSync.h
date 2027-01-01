@@ -5,6 +5,7 @@
 
 #include "BodySync.h"
 #include "EntitySync.h"
+#include "CrashCamera.h"
 #include "GameGuards.h"
 #include "LiveBoard.h"
 #include "LiveDents.h"
@@ -258,6 +259,7 @@ private:
         entities_.SetLiveParts(0);
         share::TheShare().On(true);
         guards::Now().on.store(1);
+        crashcam::Now().on.store(false);
         lights::Shared().store(0);
         entities_.SetAttackers({});
         entities_.TakeHurt();
@@ -647,6 +649,7 @@ private:
         cars_.Craft(Has(kPartCraft));
         share::TheShare().On(Has(kPartShare));
         guards::Now().on.store(Has(kPartGuards) ? 1 : 0);
+        crashcam::Now().on.store(Has(kPartCrashcam));
         const auto& clock = trace::ServerClock::Global();
         const int64_t serverMs = clock.Known() ? clock.NowMs() : 0;
         lights::Shared().store(Has(kPartLights) ? serverMs : 0);
@@ -746,6 +749,7 @@ private:
         if (const std::string said = street_.Summary(); !said.empty()) Log(said);
         if (const std::string said = share::TheShare().Told(); !said.empty()) Log("waited for a frame with time / went without it: " + said);
         if (const std::string said = guards::Now().Told(); !said.empty()) Log(said);
+        if (const std::string said = crashcam::Now().Told(); !said.empty()) Log(said);
         if (const Radios::Stats& r = radios_.Told(); r.tuned + r.songs + r.refused + r.moved != 0) {
             std::snprintf(t, sizeof(t), "radio tuned=%u songs=%u refused=%u moved=%u", r.tuned, r.songs, r.refused, r.moved);
             Log(t);

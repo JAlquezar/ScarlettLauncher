@@ -443,6 +443,7 @@ private:
     std::deque<uint64_t> starts_;
     uint64_t now_ = 0, nextStart_ = 0, startedAt_ = 0, idleSince_ = 0;
     bool failed_ = false, shown_ = true, links_ = true, rest_ = true, drop_ = false, guard_ = true;
+    int letters_ = 100;
     std::string address_;  // of the server, in numbers
     int port_ = 0;
     bool away_ = false;  // see Permit in NuiNet.h

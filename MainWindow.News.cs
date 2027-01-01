@@ -27,7 +27,8 @@ public partial class MainWindow
         List<NewsLine> lines = HubNews.In(_news, I18n.CurrentCode);
         PanelNews.Visibility = lines.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
         ListNews.Children.Clear();
-        foreach (NewsLine line in lines.Take(_newsOpen ? HubNews.Most : 1)) ListNews.Children.Add(BuildNews(line));
+        for (int i = 0; i < (_newsOpen ? lines.Count : Math.Min(1, lines.Count)); i++)  // those that lead to the same place have one button, after the last
+            ListNews.Children.Add(BuildNews(lines[i], _newsOpen && lines[i].Url.Length > 0 && (i + 1 == lines.Count || lines[i + 1].Url != lines[i].Url)));
         BtnMoreNews.Visibility = lines.Count > 1 ? Visibility.Visible : Visibility.Collapsed;
         BtnMoreNews.Content = _newsOpen ? I18n.T("str.news.less") : I18n.F("str.news.more_fmt", lines.Count - 1);
     }
@@ -38,15 +39,15 @@ public partial class MainWindow
         RenderNews();
     }
 
-    private StackPanel BuildNews(NewsLine line)
+    private StackPanel BuildNews(NewsLine line, bool leads)
     {
         var all = new StackPanel { Margin = new Thickness(0, 0, 0, 10) };
-        string when = HubNews.IsDate(line.Date) ? DateOnly.ParseExact(line.Date, "yyyy-MM-dd", CultureInfo.InvariantCulture).ToString("d MMMM", CultureInfo.GetCultureInfo(I18n.CurrentCode)) : I18n.T("str.news.notice");
+        string when = HubNews.IsDate(line.Date) ? DateOnly.ParseExact(line.Date, "yyyy-MM-dd", CultureInfo.InvariantCulture).ToString("M", CultureInfo.GetCultureInfo(I18n.CurrentCode)) : I18n.T("str.news.notice");
         all.Children.Add(new TextBlock { Text = when, Style = (Style)FindResource("Small"), Foreground = FindBrush("Muted") });
         all.Children.Add(new TextBlock { Text = line.Title, FontSize = 14, FontWeight = FontWeights.SemiBold, Foreground = FindBrush("Text"), TextWrapping = TextWrapping.Wrap });
         if (line.Text.Length > 0)
             all.Children.Add(new TextBlock { Text = line.Text, Style = (Style)FindResource("Small"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 2, 0, 0) });
-        if (_newsOpen && line.Url.Length > 0)
+        if (leads)
         {
             Button read = MakeButton(I18n.T("str.news.read"), "Btn", true, (_, _) => OpenNews(line.Url));
             read.HorizontalAlignment = HorizontalAlignment.Left;
