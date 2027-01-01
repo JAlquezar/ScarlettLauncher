@@ -8,6 +8,7 @@
 #include "CityParts.h"
 #include "EntitySync.h"
 #include "GameNotice.h"
+#include "GamePrompt.h"
 #include "GameScreen.h"
 #include "BuildingDoors.h"
 #include "GameShops.h"
@@ -53,6 +54,7 @@ public:
 
     /// The plugin enters once per script of the game, many times in each frame. True only the first time of each one.
     bool NewFrame(uintptr_t base, uint64_t now) {
+        if (base != base_ || !hands_.corner) hands_ = prompts::OfTheGame(base);
         base_ = base;
         uint64_t ret[4]{};
         const bool counted = Call(kNatives[kFrameCount], Cells{}, ret);
@@ -198,7 +200,14 @@ public:
     bool GroundMark(const ground::Spec& s, uint64_t now) override { return ground_.Want(s, now); }
     void EndGround(uint64_t now) override {
         ground_.Step(now, [this](const ground::Spec& s) { return game::MakeMarker(base_, ground::Object::Model(s)); }, [this](int32_t h) { game::RemoveMarker(base_, h); });
+        if (!prompts_.Empty()) prompts_.Step(hands_, now);
     }
+    int64_t MakePrompt(const std::string& words, uint32_t control, const mp::Vec* at, uint64_t now) override {
+        const abi::Vec3 there = at ? abi::Vec3{float(at->x), float(at->y), float(at->z)} : abi::Vec3{};
+        return base_ == 0 ? 0 : prompts_.Want(hands_, words, control, at ? &there : nullptr, now);
+    }
+    bool PromptPressed(int64_t id) override { return prompts_.Pressed(id); }
+    void TakePrompt(int64_t id) override { prompts_.Drop(hands_, id); }
     int64_t MakePoint(const mp::Vec& at, bool last) override { return game::MakeMarker(base_, ground::Object::Point(float(at.x), float(at.y), float(at.z), last)); }
     void TakePoint(int64_t point) override { game::RemoveMarker(base_, static_cast<int32_t>(point)); }
     void Draw(std::vector<Shape>&& shapes) override {
@@ -506,6 +515,8 @@ private:
     bool toldTurn_ = false, toldCam_ = false;
     State camGate_ = State::Unknown;
     ground::Marks ground_;
+    prompts::Desk prompts_;
+    prompts::Hands hands_;
     clips::Blocks clips_;
     std::mutex mu_;
     std::vector<std::string> lines_;

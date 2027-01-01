@@ -133,6 +133,10 @@ struct GameLink {
     /// A point of a race, with its light. Zero if there is none.
     virtual int64_t MakePoint(const mp::Vec&, bool) { return 0; }
     virtual void TakePoint(int64_t) {}
+    /// A button of the game with the words of a resource, in the corner or standing at a place. 0 if it cannot be.
+    virtual int64_t MakePrompt(const std::string& /*words*/, uint32_t /*control*/, const mp::Vec* /*at*/, uint64_t /*now*/) { return 0; }
+    virtual bool PromptPressed(int64_t) { return false; }
+    virtual void TakePrompt(int64_t) {}
     /// A notice with the look of the game: band, big, tip, line or card. False if it does not take it.
     virtual bool GameNotice(const std::string&, const std::string&, const std::string&, double) { return false; }
     /// A clip of the game on a body: ScriptWorldClips.h. False if its dictionary is not loaded.
@@ -512,7 +516,7 @@ private:
     // ScriptWorldMap.h: a mark of the map, with what was said of it and what it wears.
     struct Mark { marks::Look look; mp::Vec at; bool area = false, follows = false; std::vector<uint32_t> worn; uint32_t picture = 0, dot = 0; uint64_t until = 0, drawing = 0; int64_t plain = 0; };
     static constexpr size_t kMostMarks = 512;  // of each resource
-    struct FiveMPart { Pen pen; Writing writing; bool origin = false; mp::Vec at; std::map<int64_t, Mark> marks; std::set<int64_t> points; uint64_t noticeAt = 0; };
+    struct FiveMPart { Pen pen; Writing writing; bool origin = false; mp::Vec at; std::map<int64_t, Mark> marks; std::set<int64_t> points, prompts; uint64_t noticeAt = 0; };
     struct Line { std::string text; std::vector<std::pair<uint32_t, uint32_t>> inks; };
     struct Notice { uint32_t owner = 0; std::string title, text; uint64_t until = 0; int64_t number = 0; };
     struct Fade { double from = 0, to = 0; uint64_t at = 0; uint32_t ms = 0, owner = 0; };

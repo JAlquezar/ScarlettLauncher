@@ -11,6 +11,7 @@
 
 #include "fake_game.h"
 #include "CamGate.h"
+#include "GamePrompt.h"
 #include "ScriptTurn.h"
 #include "ScriptPainter.h"
 #include "ScriptWorld.h"
@@ -347,9 +348,32 @@ struct FakeLink : GameLink {
     bool GroundMark(const scarlett::ground::Spec& s, uint64_t now) override { return ground.Want(s, now); }
     void EndGround(uint64_t now) override {
         ground.Step(now, [this](const scarlett::ground::Spec& s) { if (noObjects) return 0; standing[++objectId] = s; return objectId; }, [this](int32_t h) { standing.erase(h); });
+        desk.Step(Buttons(), now);
     }
     int64_t MakePoint(const mp::Vec& at, bool end) override { points.emplace_back(at, end); return 900 + int64_t(points.size()); }
     void TakePoint(int64_t p) override { if (p == 900 + int64_t(points.size())) points.pop_back(); }
+    // The buttons of the game: what it shows, and what it says of each one.
+    struct Button { std::string said; uint32_t control; bool stands; abi::Vec3 at; };
+    std::map<int32_t, Button> buttons;
+    std::set<int32_t> buttonsDown;
+    bool noButtons = false;
+    int32_t buttonId = 0;
+    scarlett::prompts::Desk desk;
+    scarlett::prompts::Hands Buttons() {
+        scarlett::prompts::Hands h;
+        h.corner = [this](const std::string& w, uint32_t c) { if (noButtons) return 0; buttons[++buttonId] = {w, c, false, {}}; return buttonId; };
+        h.stand = [this](const std::string& w, const abi::Vec3& at) { if (noButtons) return 0; buttons[++buttonId] = {w, 0, true, at}; return buttonId; };
+        h.cornerPressed = h.standPressed = [this](int32_t i) { return buttonsDown.count(i) != 0; };
+        h.standing = [this](int32_t i) { return buttons.count(i) != 0; };
+        h.drop = [this](int32_t i, bool) { buttons.erase(i); };
+        return h;
+    }
+    int64_t MakePrompt(const std::string& text, uint32_t control, const mp::Vec* at, uint64_t now) override {
+        const abi::Vec3 there = at ? abi::Vec3{float(at->x), float(at->y), float(at->z)} : abi::Vec3{};
+        return desk.Want(Buttons(), text, control, at ? &there : nullptr, now);
+    }
+    bool PromptPressed(int64_t id) override { return desk.Pressed(id); }
+    void TakePrompt(int64_t id) override { desk.Drop(Buttons(), id); }
     std::string plate = "EN4  76T";
     int lock = -1;                 // the last thing that was asked of the doors
     double fuel = 0.25;
@@ -561,6 +585,7 @@ struct Client {
         return nullptr;
     }
     bool Said(const std::string& what) const { return link.Said(what); }
+    size_t Times(const std::string& what) const { return size_t(std::count_if(link.log.begin(), link.log.end(), [&](const std::string& l) { return l.find(what) != std::string::npos; })); }
 };
 
 // ---------------------------------------------------------------- packages
@@ -4519,6 +4544,12 @@ static void Ground() {
         end end)
         RegisterCommand('set', function(_, a) red, pink, moves = a[1] == 'red', a[1] == 'pink', a[1] == 'moves' end)
         RegisterCommand('tell', function() print('told', ScarlettGameNotice('big', 'You won', '1:23', 4.0), ScarlettGameNotice('big', 'Again'), (pcall(ScarlettGameNotice, 'huge', 'x'))) end)
+        RegisterCommand('ask', function()
+            one, two, three = ScarlettPrompt('Knock'), ScarlettPrompt('Open', vector3(5.0, 6.0, 7.0)), ScarlettPrompt('Jump', 22)
+            print('asked', one, two, three, ScarlettPrompt(''), (pcall(ScarlettPrompt, 'x', 8)), (pcall(ScarlettPrompt, 'x', 9999)))
+            CreateThread(function() while true do for _, p in ipairs({ one, two, three }) do if ScarlettPromptPressed(p) then print('down', p) end end Wait(0) end end)
+        end)
+        RegisterCommand('unask', function() ScarlettRemovePrompt(one) ScarlettRemovePrompt(77) end)
         RegisterCommand('race', function() first = CreateCheckpoint(0, 1.0, 2.0, 3.0, 9.0, 9.0, 9.0, 5.0, 255, 255, 0, 100, 0) last = CreateCheckpoint(4, vector3(5.0, 6.0, 7.0), vector3(0.0, 0.0, 0.0), 5.0, 255, 255, 0, 100, 0) print('points', first, last) DeleteCheckpoint(last) end)
     )LUA");
     c.Step(6);
@@ -4541,6 +4572,28 @@ static void Ground() {
     c.world.OfferCommand("/race");
     c.Step(3);
     Check(again && c.Said("points\t901\t902") && c.link.points.size() == 1 && !c.link.points[0].second, "ground: the points of a race");
+    c.link.buttonsDown = {2};
+    c.world.OfferCommand("/ask");
+    c.Step(2);
+    const auto& shown = c.link.buttons;
+    Check(shown.size() == 3 && shown.at(1).said == "Knock" && shown.at(1).control == scarlett::prompts::kUse && shown.at(2).stands && shown.at(2).at.y == 6.0f && shown.at(3).control != scarlett::prompts::kUse && shown.at(3).control != 0,
+          "buttons: one in the corner, one that stands and one with another control");
+    Check(c.Said("asked\t1\t2\t3\tfalse\tfalse\tfalse"), "buttons: none without words, and none with a control that is not there");
+    c.link.buttonsDown = {1, 2};
+    c.Step(5);  // what the game says at the end of a frame is heard in the next one
+    Check(c.Times("down\t1") == 4 && c.Times("down\t2") == 0, "buttons: the corner says each press, and one that was down when it was put is not one");
+    c.link.buttonsDown.clear();
+    c.Step(2);
+    c.link.buttonsDown = {2};
+    c.Step(6);
+    Check(c.Times("down\t2") == 1, "buttons: one that stands says it once while it stays down");
+    c.link.buttonsDown.clear();
+    c.link.buttons.erase(2);  // the game took it away
+    c.Step(60);
+    Check(shown.size() == 3 && shown.count(4) != 0 && shown.at(4).said == "Open", "buttons: and it is put again");
+    c.world.OfferCommand("/unask");
+    c.Step(2);
+    Check(shown.size() == 2 && shown.count(1) == 0, "buttons: one goes when it is told");
     c.world.OfferCommand("/tell");
     c.Step(3);
     Check(c.Said("told\ttrue\tfalse\tfalse") && c.link.gameNotices == std::vector<std::string>{"big|You won|1:23|4"}, "ground: a notice of the game, and not two at once");

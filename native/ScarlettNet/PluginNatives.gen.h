@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Written by tools/natives/natives.py. Do not edit: change plugin.txt and run it again.
-// Table feaf586b6e52d89fa075861ba268b960f7a32b517adec37b9318471312b2f422
+// Table 7a716123558c63ea6f6963e064e93579cc21795aa5c9b06b01139725ec776924
 #pragma once
 
 namespace scarlett::game {
@@ -191,9 +191,21 @@ enum class Fn : uint16_t {
     SetPedEndlessAmmo,
     SetVehicleLightSwitch,
     TaskGoWhileAimingAt,
+    PromptBegin,
+    PromptSetType,
+    PromptSetControl,
+    PromptSetStandardMode,
+    PromptEnd,
+    PromptIsJustPressed,
+    PromptDelete,
+    AddInteraction,
+    GrantInteraction,
+    InteractionIsDone,
+    InteractionIsThere,
+    RemoveInteraction,
 };
 
-/// 185 functions. Build 1.0.2.1.
+/// 197 functions. Build 1.0.2.1.
 inline constexpr Row kRows[] = {
     {"IsPedHuman", 0x566D8862467FF9E2ull, 0x04BD0A10u, 80},  // e -> b
     {"IsPedJumping", 0xFF5F4068312543A6ull, 0x04BD0EA0u, 105},  // e -> b
@@ -380,6 +392,18 @@ inline constexpr Row kRows[] = {
     {"SetPedEndlessAmmo", 0xB97496400434A90Cull, 0x04A90BD0u, 77},  // e b -> 0
     {"SetVehicleLightSwitch", 0x4F5D183C846CFE99ull, 0x04A8FB40u, 81},  // e i i i -> 0
     {"TaskGoWhileAimingAt", 0xC7A4753FEECEA54Cull, 0x044C5F80u, 174},  // e v v f f i i h e -> 0
+    {"PromptBegin", 0xA5AE6BE6FB06821Bull, 0x044FBAD0u, 63},  //  -> i
+    {"PromptSetType", 0x6406DC4E0B5A3BAFull, 0x0450C050u, 62},  // i i -> 0
+    {"PromptSetControl", 0x6B5F7DA74ACAD48Bull, 0x0450B7C0u, 71},  // i h -> i
+    {"PromptSetStandardMode", 0x66888BE43399A986ull, 0x0450BEC0u, 62},  // i i -> 0
+    {"PromptEnd", 0x5DD527460855D969ull, 0x0450AED0u, 59},  // i -> 0
+    {"PromptIsJustPressed", 0xE2C0533AD878339Eull, 0x0450AFE0u, 69},  // i -> b
+    {"PromptDelete", 0xB2EC30A6FF121772ull, 0x0450AE80u, 59},  // i -> 0
+    {"AddInteraction", 0x80354D9FD1E3C19Full, 0x045050E0u, 161},  // i v e v b b i b -> i
+    {"GrantInteraction", 0x1E2183CFA8476A5Bull, 0x04502530u, 59},  // i -> 0
+    {"InteractionIsDone", 0xBBCAC00C33D6CC3Cull, 0x044FF740u, 69},  // i -> b
+    {"InteractionIsThere", 0xBF3072E0CFFAE89Eull, 0x04503000u, 69},  // i -> b
+    {"RemoveInteraction", 0x00F6E2618E1D85F7ull, 0x0450A950u, 59},  // i -> 0
 };
 
 inline bool IsPedHuman(uintptr_t base, abi::NativeHandle p1) { Args a; a.E(p1); return Ask(base, Fn::IsPedHuman, a).B(); }
@@ -567,5 +591,17 @@ inline void TakeParachute(uintptr_t base, abi::NativeHandle p1, bool p2, bool p3
 inline void SetPedEndlessAmmo(uintptr_t base, abi::NativeHandle p1, bool p2) { Args a; a.E(p1); a.B(p2); Ask(base, Fn::SetPedEndlessAmmo, a); }
 inline void SetVehicleLightSwitch(uintptr_t base, abi::NativeHandle p1, int32_t p2, int32_t p3, int32_t p4) { Args a; a.E(p1); a.I(p2); a.I(p3); a.I(p4); Ask(base, Fn::SetVehicleLightSwitch, a); }
 inline void TaskGoWhileAimingAt(uintptr_t base, abi::NativeHandle p1, const abi::Vec3& p2, const abi::Vec3& p3, float p4, float p5, int32_t p6, int32_t p7, uint32_t p8, abi::NativeHandle p9) { Args a; a.E(p1); a.V(p2); a.V(p3); a.F(p4); a.F(p5); a.I(p6); a.I(p7); a.H(p8); a.E(p9); Ask(base, Fn::TaskGoWhileAimingAt, a); }
+inline int32_t PromptBegin(uintptr_t base) { Args a;  return Ask(base, Fn::PromptBegin, a).I(); }
+inline void PromptSetType(uintptr_t base, int32_t p1, int32_t p2) { Args a; a.I(p1); a.I(p2); Ask(base, Fn::PromptSetType, a); }
+inline int32_t PromptSetControl(uintptr_t base, int32_t p1, uint32_t p2) { Args a; a.I(p1); a.H(p2); return Ask(base, Fn::PromptSetControl, a).I(); }
+inline void PromptSetStandardMode(uintptr_t base, int32_t p1, int32_t p2) { Args a; a.I(p1); a.I(p2); Ask(base, Fn::PromptSetStandardMode, a); }
+inline void PromptEnd(uintptr_t base, int32_t p1) { Args a; a.I(p1); Ask(base, Fn::PromptEnd, a); }
+inline bool PromptIsJustPressed(uintptr_t base, int32_t p1) { Args a; a.I(p1); return Ask(base, Fn::PromptIsJustPressed, a).B(); }
+inline void PromptDelete(uintptr_t base, int32_t p1) { Args a; a.I(p1); Ask(base, Fn::PromptDelete, a); }
+inline int32_t AddInteraction(uintptr_t base, int32_t p1, const abi::Vec3& p2, abi::NativeHandle p3, const abi::Vec3& p4, bool p5, bool p6, int32_t p7, bool p8) { Args a; a.I(p1); a.V(p2); a.E(p3); a.V(p4); a.B(p5); a.B(p6); a.I(p7); a.B(p8); return Ask(base, Fn::AddInteraction, a).I(); }
+inline void GrantInteraction(uintptr_t base, int32_t p1) { Args a; a.I(p1); Ask(base, Fn::GrantInteraction, a); }
+inline bool InteractionIsDone(uintptr_t base, int32_t p1) { Args a; a.I(p1); return Ask(base, Fn::InteractionIsDone, a).B(); }
+inline bool InteractionIsThere(uintptr_t base, int32_t p1) { Args a; a.I(p1); return Ask(base, Fn::InteractionIsThere, a).B(); }
+inline void RemoveInteraction(uintptr_t base, int32_t p1) { Args a; a.I(p1); Ask(base, Fn::RemoveInteraction, a); }
 
 }  // namespace scarlett::game

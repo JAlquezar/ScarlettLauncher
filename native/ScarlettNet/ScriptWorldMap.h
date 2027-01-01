@@ -267,6 +267,36 @@ inline void World::DefinePoints() {
         if (!soon) last = now_;
         out.Array(1).Bool(!soon && !text(1).empty() && game_.GameNotice(text(0), text(1), text(2), detail::NumberAt(g, 3)));
     });
+    // ScarlettPrompt('Knock'), ScarlettPrompt('Open', vector3(x, y, z)) or ScarlettPrompt('Jump', 22): a button of the game itself. False if it cannot be.
+    Define("ScarlettPrompt", [this](Resource& r, mp::Reader& a, mp::Writer& out) {
+        const auto g = detail::Flatten(a);
+        const std::string words = g.empty() ? std::string() : detail::TextOf(g[0]);
+        mp::Vec at;
+        const bool place = detail::PlaceAt(g, 1, at) != 0;
+        uint32_t control = 0;  // the one of using things; the ones that stand always have it
+        if (!place && g.size() > 1 && g[1].type == detail::Given::Text) control = detail::Joaat(g[1].s);
+        else if (!place && g.size() > 1 && g[1].type != detail::Given::Nil) {
+            const int64_t n = g[1].AsInt();
+            if (n < 0 || n >= int64_t(std::size(kControls)) || (!kControls[n].here && n != 38 && n != 46 && n != 51)) throw mp::Error("ScarlettPrompt: this game does not have that control");
+            if (n != 38 && n != 46 && n != 51) control = kControls[n].name;
+        }
+        auto& mine = fivem_[r.instance].prompts;
+        if (mine.size() >= 8) throw mp::Error("ScarlettPrompt: 8 at the same time for each resource");
+        const int64_t id = words.empty() ? 0 : game_.MakePrompt(words, control, place ? &at : nullptr, now_);
+        out.Array(1);
+        if (id == 0) { out.Bool(false); return; }
+        mine.insert(id);
+        out.Int(id);
+    });
+    Define("ScarlettPromptPressed", [this](Resource& r, mp::Reader& a, mp::Writer& out) {
+        const auto g = detail::Flatten(a);
+        out.Array(1).Bool(!g.empty() && fivem_[r.instance].prompts.count(g[0].AsInt()) != 0 && game_.PromptPressed(g[0].AsInt()));
+    });
+    Define("ScarlettRemovePrompt", [this](Resource& r, mp::Reader& a, mp::Writer& out) {
+        const auto g = detail::Flatten(a);
+        out.Array(0);
+        if (!g.empty() && fivem_[r.instance].prompts.erase(g[0].AsInt()) != 0) game_.TakePrompt(g[0].AsInt());
+    });
     DefineFiveM("CreateCheckpoint", [this](Resource& r, mp::Reader& a, mp::Writer& out) {
         const auto g = detail::Flatten(a);
         mp::Vec at;
@@ -310,6 +340,7 @@ inline void World::ForgetMarks(uint32_t instance) {
     const auto it = fivem_.find(instance);
     if (it == fivem_.end()) return;
     for (const int64_t p : std::exchange(it->second.points, {})) game_.TakePoint(p);
+    for (const int64_t p : std::exchange(it->second.prompts, {})) game_.TakePrompt(p);
     for (const auto& m : std::exchange(it->second.marks, {})) {
         if (m.first == route_) RouteTo(server_side_, route_, false);
         Ask(server_side_, "RemoveBlip", mp::Writer().Array(1).Int(m.first).Take());
