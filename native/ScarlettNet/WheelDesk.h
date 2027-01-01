@@ -347,7 +347,7 @@ private:
         std::string state, moves;
         if (shown && mine_ >= 0) {
             state = "{\"name\":" + panel::Quote(Mine()->name) + ",\"ready\":" + (setup_.Ready() ? "true" : "false") + ",\"whole\":" + (whole_ ? "true" : "false") + ",\"motor\":" + (Mine()->motor && (!asked_ || may_) ? "true" : "false") +
-                ",\"off\":" + (off_ ? "true" : "false");
+                ",\"stopped\":" + (off_ ? "true" : "false");
             for (const Range& r : kRanges) state += ",\"" + std::string(r.name) + "\":" + std::to_string(setup_.*r.value);
             state += ",\"buttons\":" + std::to_string(std::count_if(setup_.buttons.begin(), setup_.buttons.end(), [](const Button& b) { return b.number < kCross; }));
             state += ",\"guide\":" + panel::Quote(NameOf(guide_.Now()));

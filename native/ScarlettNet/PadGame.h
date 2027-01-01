@@ -102,6 +102,16 @@ public:
         return hook_.Install(reinterpret_cast<uint8_t*>(base + kAsksPad), kAsksPadBytes, sizeof(kAsksPadBytes), reinterpret_cast<void*>(&OnAsk), kGivesSelf, self_ ? sizeof(kGivesSelf) : 0)
             ? "a menu keeps the PlayStation and Switch gamepads from the game" : "this build is another one: a menu does not keep a PlayStation or Switch gamepad from the game";
     }
+    /// What is ours now, and not of the game.
+    static Holds HoldsNow() {
+        namespace d = input::detail;
+        Holds h;
+        h.menu = d::IsCaptureOrGrace();
+        h.page = d::g_pageKeys.load(std::memory_order_acquire);
+        h.phone = d::g_phoneHeld.load(std::memory_order_acquire);
+        h.noPause = d::g_antiPauseActive.load(std::memory_order_acquire);
+        return h;
+    }
     /// How many times something was kept from the game.
     static uint32_t Kept() { return kept_.load(std::memory_order_relaxed); }
 
@@ -114,11 +124,7 @@ private:
         uint64_t usedMs = 0;
         const bool here = PadHid::The().Newest(GetTickCount64(), pad, usedMs);
         namespace d = input::detail;
-        Holds h;
-        h.menu = d::IsCaptureOrGrace();
-        h.page = d::g_pageKeys.load(std::memory_order_acquire);
-        h.phone = d::g_phoneHeld.load(std::memory_order_acquire);
-        h.noPause = d::g_antiPauseActive.load(std::memory_order_acquire);
+        const Holds h = HoldsNow();
         if (said) {
             const GameState was = *s;
             if (filter_.Apply(h, here, usedMs, pad, *s)) d::MarkBlockedPause();

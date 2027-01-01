@@ -70,6 +70,9 @@ public:
         std::function<bool()> clean;
         std::function<bool(bool)> setClean;
         std::function<float()> level;
+        // The steering wheel: what there is ("off", or nothing without one), how it is being moved, and what the page asks for.
+        std::function<std::string()> wheel, wheelMoves;
+        std::function<void(const std::string&, const std::string&)> toWheel;
     };
 
     explicit Panel(Screen& screen) : screen_(screen) {}
@@ -207,6 +210,7 @@ private:
         else if (what == "microphones") microphonesTold_ = false;
         else if (what == "microphone") { plugin_.choose(c.body); microphonesTold_ = false; }
         else if (what == "clean") { if (!plugin_.setClean(c.body == "1") && c.body == "1") plugin_.tell(i18n::Tr("This copy of scarlett_opus.dll cannot take the noise away. Update the launcher", "Esta copia de scarlett_opus.dll no sabe quitar el ruido. Actualiza el launcher")); said_.clear(); }
+        else if (what == "wheel") { if (plugin_.toWheel && c.body.size() <= 16) plugin_.toWheel(which, c.body); said_.clear(); }
         else if (what == "launcher") ToLauncher(c.body);
     }
 
@@ -271,8 +275,11 @@ private:
             for (const ScriptKey& k : plugin_.keys()) keys += std::string(keys.size() > 1 ? "," : "") + "[" + Quote(k.command) + "," + Quote(k.label) + "," + Quote(k.key) + "]";
             Values values;
             { std::lock_guard<std::mutex> lock(mu_); values = base_; }
+            // Only there, so that its guide does not go on with the page in another place.
+            const std::string wheel = tab == "settings" && plugin_.wheel ? plugin_.wheel() : "";
             const std::string state = "{\"type\":\"state\",\"tab\":\"" + tab + "\",\"language\":\"" + i18n::Code() + "\",\"version\":" + Quote(plugin_.version) + ",\"launcher\":" +
                 (launcher_ ? "true" : asked_ > 0 && !everHeard_ ? "null" : "false") + ",\"server\":" + Quote(plugin_.server()) + ",\"pad\":" + Quote(pads::NameOf(pads::InUse().load())) + ",\"clean\":" + (plugin_.clean() ? "true" : "false") +
+                ",\"wheel\":" + (wheel.empty() ? "null" : wheel == "off" ? "{\"off\":true}" : wheel) +
                 ",\"values\":" + Object(values) + ",\"keys\":" + keys + "]}";
             if (state != said_) { said_ = state; screen_.SayOwn(state); }
         }
@@ -289,6 +296,7 @@ private:
                 const float heard = plugin_.level();
                 const int level = heard <= 0.001f ? 0 : (std::min)(100, int(100.0f + std::log10(heard) * 100.0f / 3.0f));
                 if (level != level_) { level_ = level; screen_.SayOwn("{\"type\":\"level\",\"now\":" + std::to_string(level) + "}"); }
+                if (std::string moves = plugin_.wheelMoves ? plugin_.wheelMoves() : ""; moves != moves_) { moves_ = std::move(moves); if (!moves_.empty()) screen_.SayOwn("{\"type\":\"wheel\",\"now\":" + moves_ + "}"); }
             }
         }
         if (tab == "console")
@@ -314,7 +322,7 @@ private:
     bool alive_ = false, told_ = false, down_ = false, launcher_ = false, everHeard_ = false, entering_ = false, microphonesTold_ = false;
     int asked_ = 0, seenList_ = 0, level_ = -1;
     uint64_t now_ = 0, began_ = 0, openedAt_ = 0, askedAt_ = 0, sentAt_ = 0, drawnAt_ = 0, levelAt_ = 0, seenLine_ = 0;
-    std::string said_;
+    std::string said_, moves_;
 };
 
 }  // namespace scarlett::panel
