@@ -53,6 +53,11 @@ inline void World::DefinePlayers() {
     Define("IsPedAPlayer", [this, playerOf](Resource&, mp::Reader& a, mp::Writer& out) { out.Array(1).Bool(playerOf(EntityAt(a.Int())) >= 0); });
     // Resources call them when they start, and here the game has loaded long before.
     for (const char* name : {"ShutdownLoadingScreen", "ShutdownLoadingScreenNui"}) Define(name, [](Resource&, mp::Reader&, mp::Writer& out) { out.Array(0); });
+    Define("GetStateBagKeys", [this](Resource&, mp::Reader& a, mp::Writer& out) {
+        const auto bag = bags_.find(a.Text());
+        out.Array(1).Array(bag == bags_.end() ? 0 : bag->second.size());
+        if (bag != bags_.end()) for (const auto& value : bag->second) out.Text(value.first);
+    });
     Define("GetPlayerFromStateBagName", [this](Resource&, mp::Reader& a, mp::Writer& out) {
         uint32_t n = 0;
         out.Array(1).Int(NumberAfter(a.Text(), kPlayerBag, n) && players_.count(n) != 0 ? n : 0);

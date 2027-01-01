@@ -224,6 +224,21 @@ struct FakeLink : GameLink {
     void VoiceGate(bool open) override { gate = open; }
     void HoldTalk() override { ++holds; }
     VoiceNow Voice() override { VoiceNow v; v.on = true; v.key = "V"; v.level = 0.25; return v; }
+    bool carGone = false;
+    bool Exists(NativeHandle h) override { return h.IsValid() && !(carGone && h == car); }
+    std::vector<uint32_t> slots;   // the kit of the vehicles
+    std::map<uint32_t, std::vector<uint32_t>> fits, everywhere;
+    std::vector<uint32_t> CarSlots(NativeHandle) override { return slots; }
+    std::vector<uint32_t> CarParts(NativeHandle, uint32_t slot) override { return fits[slot]; }
+    std::vector<uint32_t> PartsFor(uint32_t slot) override { return everywhere[slot]; }
+    std::map<uint64_t, bool> map;  // the parts of the map that are not always there
+    std::vector<std::string> did;
+    int Disarm(NativeHandle h, uint32_t w) override { did.push_back("disarm " + std::to_string(h.lo) + " " + std::to_string(w)); return 1; }
+    int MapPart(uint64_t key) override { const auto it = map.find(key); return it == map.end() ? -1 : it->second; }
+    void ShowMapPart(uint64_t key, bool on) override { map[key] = on; did.push_back(on ? "show" : "hide"); }
+    void HideModel(const float at[3], float r, uint64_t, bool scripts, bool hide) override { did.push_back((hide ? "away " : "back ") + std::to_string(int(at[0])) + " " + std::to_string(int(r)) + (scripts ? " all" : "")); }
+    bool Burn(const float at[3], int reach, bool gas) override { did.push_back("fire " + std::to_string(int(at[0])) + " " + std::to_string(reach) + (gas ? " gas" : "")); return true; }
+    void TuneRadio(NativeHandle h, uint32_t station) override { did.push_back("radio " + std::to_string(h.lo) + " " + std::to_string(station)); }
 
     void ClearChat() override { ++cleared; }
     bool byPage = false, asked = false;
@@ -630,8 +645,8 @@ static void Limits() {
         for _, n in ipairs({'execute', 'remove', 'rename', 'exit', 'getenv', 'tmpname', 'setlocale'}) do if os and os[n] ~= nil then found[#found + 1] = 'os.' .. n end end
         for _, n in ipairs({'io', 'os', 'package', 'ffi', 'debug', '../x', 'C:/Windows/win.ini', '@other/x', '@/x'}) do if pcall(require, n) then found[#found + 1] = 'require ' .. n end end
         for k in pairs(debug) do if k ~= 'traceback' and k ~= 'getinfo' then found[#found + 1] = 'debug.' .. k end end
-        for level = 0, 4 do for k, v in pairs(debug.getinfo(level, 'Slnutf') or {}) do if type(v) == 'function' or type(v) == 'table' then found[#found + 1] = 'getinfo.' .. k end end end
-        for k, v in pairs(debug.getinfo(print, 'Sutf')) do if type(v) == 'function' or type(v) == 'table' then found[#found + 1] = 'getinfo.' .. k end end
+        for level = 0, 4 do for k, v in pairs(debug.getinfo(level, 'Slnut') or {}) do if type(v) == 'function' or type(v) == 'table' then found[#found + 1] = 'getinfo.' .. k end end end
+        for _, f in ipairs({print, load, CreateThread, debug.getinfo}) do if debug.getinfo(f, 'f').func == f or debug.getinfo(f, 'f').func() ~= nil then found[#found + 1] = 'getinfo.func' end end
         print('found', #found, table.concat(found, ','))
         print('bytecode', load(string.dump and string.dump(function() end) or '\27Lua', 'x', 'b'))
         print('http', PerformHttpRequest, SaveResourceFile)
@@ -775,7 +790,7 @@ static void Natives() {
     Check(run("SetEntityLodDist(ped)") && in.count == 3 && in.at[2] == 0, "bulk: what the script leaves out is 0, as in FiveM");
     Check(run("SetEntityCoordsAndHeading(ped, 1.0, 2.0, 3.0, 90.0)") && Near(F(in.at[4]), 1.5707963), "bulk: a heading is in degrees also there");
     Check(run("print('hog', IsPedBeingHogtied(ped))") && c.Said("hog\tfalse"), "bulk: a question answers yes or no, and never 0");
-    Check(run("print('crash', ViCrashNowInt, SetGamePaused, SetAmmoInClip, QueueSavegameOperation, TerminateThread)") && c.Said("crash\tnil\tnil\tnil\tnil\tnil"), "bulk: the ones that close the game or touch the saved one do not exist");
+    Check(run("print('crash', ViCrashNowInt, SetGamePaused, RequestThreadExit, QueueSavegameOperation, TerminateThread, select('#', SetAmmoInClip(0, 0, 1)))") && c.Said("crash\tnil\tnil\tnil\tnil\tnil\t0"), "bulk: the ones that close the game or touch the saved one do not exist");
     c.link.log.clear();
     Check(run("SetAnimalMood(ped, true) SetAnimalMood(ped, false)") && std::count_if(c.link.log.begin(), c.link.log.end(), [](const std::string& s) { return s.find("only one public source") != std::string::npos; }) == 1, "bulk: a name that one source gives is said, once");
 
@@ -1457,6 +1472,120 @@ static void MoneyAndList() {
     press(60);
     Check(!told("playerlist:ask").empty() && c.pages.Saw("\"type\":\"close\""), "list: held, it goes when the key is let go");
     Check(std::none_of(c.link.log.begin(), c.link.log.end(), [](const std::string& l) { return l[0] == '2'; }), "money and list: no errors");
+}
+
+/// To look at a thing and choose, with the names of Scarlett, of ox_target and of qb-target.
+static void Targets() {
+    wchar_t base[MAX_PATH]{};
+    if (!GetEnvironmentVariableW(L"SCARLETT_BASE", base, MAX_PATH)) { std::printf("--   target: ScarlettServer is not beside this repository, not checked\n"); return; }
+    const auto file = [&](const wchar_t* name) { return FileText(std::wstring(base) + L"\\target\\" + name); };
+    Client c(L"target");
+    c.link.language = "es";
+    // The player is at 0, looks along y, and there is one thing, or the wall.
+    uint64_t under = 0;
+    float wall[3] = {0, 2, 0};
+    int type = 2;
+    c.link.play = [&](const std::string& n, const Cells& cells, uint64_t* ret) {
+        const auto put = [](uint64_t* to, float x, float y, float z) { uint32_t v[4]; const float f[4] = {x, y, z, 0}; std::memcpy(v, f, 16); to[0] = v[0] | uint64_t(v[1]) << 32; to[1] = v[2]; };
+        if (n == "DoesEntityExist") ret[0] = cells.at[0] != 0;
+        else if (n == "GetEntityType") ret[0] = uint64_t(type);
+        else if (n == "IsEntityAPed") ret[0] = type == 1;
+        else if (n == "IsEntityAVehicle") ret[0] = type == 2;
+        else if (n == "IsEntityAnObject") ret[0] = type == 3;
+        else if (n == "GetEntityModel") ret[0] = 77;
+        else if (n == "GetEntityCoords") { if (cells.at[0] == c.link.car.lo) put(ret, 0, 2.5f, 0); }
+        else if (n == "GetShapeTestResult") {
+            *reinterpret_cast<uint64_t*>(cells.at[1]) = 1;
+            put(reinterpret_cast<uint64_t*>(cells.at[2]), wall[0], wall[1], wall[2]);
+            auto* entity = reinterpret_cast<uint64_t*>(cells.at[4]);
+            entity[0] = under; entity[1] = under ? 1 : 0;
+            ret[0] = 2;
+        } else ret[0] = 0;
+        return true;
+    };
+    c.Join();
+    const std::string page = "file " + c.offer.Put(B("<p>")) + " 3 html/index.html\nmeta ui_page html/index.html\nmeta game gta6\nmeta scarlett_dialect fivem\nmeta provide ox_target\nmeta provide qb-target\nmeta provide qtarget\n";
+    c.Start("target", c.offer.Resource("target", {file(L"shapes.lua"), file(L"list.lua"), file(L"who.lua"), file(L"names.lua"), file(L"client.lua")}, page));
+    Check(c.Until([&] { return c.Reported("target") == 0; }), "target: starts");
+    const auto press = [&](int key) { c.pages.down.insert(key); c.Step(2); c.pages.down.erase(key); c.Step(4); };
+    const auto hold = [&](bool on) { if (on) { c.pages.log.clear(); c.sent.clear(); c.pages.down.insert(VK_LMENU); } else c.pages.down.erase(VK_LMENU); c.Step(on ? 12 : 3); };
+    hold(true); hold(false);
+    Check(c.Said("hacen falta las p") && !c.pages.Saw("\"type\":\"open\""), "target: without its page it says so");
+    c.pages.Call("target", "ready");
+    c.Step(3);
+    Check(c.pages.Saw("\"pick\":\"Elegir\""), "target: its words, in the language of the player");
+
+    Check(c.Run("shop", R"LUA(
+        local t = exports.ox_target
+        t:addGlobalVehicle({ { name = 'boot', label = 'Boot', icon = 'fa-solid fa-car', distance = 3.0, onSelect = function(data) print('boot', data.entity == NetworkGetEntityFromNetworkId(77), data.distance, data.name, data.onSelect) end },
+            { name = 'lock', label = 'Lock', serverEvent = 'shop:lock', extra = 5 }, { name = 'far', label = 'Far', distance = 1.0 }, { name = 'no', label = 'No', canInteract = function() return false end } })
+        exports['qb-target']:AddTargetModel({ 77 }, { options = { { num = 2, type = 'client', event = 'shop:wash', label = 'Wash', canInteract = function(entity, distance, data) return data.label == 'Wash' and distance == 2.0 end },
+            { num = 1, label = 'Repair', job = { mechanic = 2 }, action = function(entity) print('repair', entity == NetworkGetEntityFromNetworkId(77)) end } }, distance = 2.5 })
+        AddEventHandler('shop:wash', function(data) print('wash', data.label, data.entity ~= 0) end)
+        zone = t:addBoxZone({ name = 'till', coords = vector3(0.0, 4.0, 0.0), size = vector3(1.0, 1.0, 1.0), rotation = 45.0, options = { { label = 'Till', event = 'shop:till' } } })
+        AddEventHandler('shop:till', function(data) print('till', data.zone == zone, data.entity) end)
+        exports.qtarget:AddCircleZone('bell', vector3(0.0, 1.0, 0.1), 0.3, { name = 'bell' }, { options = { { label = 'Bell', command = 'ring', type = 'command', event = 'ring' } }, distance = 2.0 })
+        RegisterCommand('ring', function() print('ring') end)
+        t:addSphereZone({ coords = vector3(0.0, 9.0, 0.0), radius = 1.0, options = { label = 'Too far' } })
+        t:addModel(88, { label = 'Another' })
+        print('zones', t:zoneExists('till'), t:zoneExists('nothing'), t:isActive())
+    )LUA") && c.Said("zones\ttrue\tfalse\tfalse"), "target: a resource with the names of ox_target, qtarget and qb-target");
+
+    under = c.link.car.lo;
+    hold(true);
+    const auto options = [&] { std::string all; for (const std::string& l : c.pages.log) if (l.find("\"type\":\"options\"") != std::string::npos) all = l; return all; };
+    std::string seen = options();
+    Check(c.pages.Saw("\"type\":\"open\"") && !c.pages.hold.Any(), "target: with Alt held it opens, and takes neither the keys nor the mouse");
+    const size_t repair = seen.find("Repair"), wash = seen.find("Wash"), boot = seen.find("Boot"), lock = seen.find("Lock");
+    Check(repair < wash && wash < boot && boot < lock && lock != std::string::npos && seen.find("Bell") != std::string::npos, "target: what can be done with what is in front, in the order that they gave: " + seen);
+    Check(seen.find("Far") == std::string::npos && seen.find("\"No\"") == std::string::npos && seen.find("Too") == std::string::npos && seen.find("Another") == std::string::npos && seen.find("Till") == std::string::npos, "target: and nothing of what is far, of another thing or not now");
+    press(289);
+    Check(c.pages.Saw("\"on\":2"), "target: the wheel goes to the next one");
+    press(1);
+    Check(c.Said("wash\tWash\ttrue") && c.pages.Saw("\"type\":\"close\""), "target: a click does it, and it closes");
+    hold(false);
+    hold(true); press(288); press(288); press(1);
+    const Message* asked = c.Sent(MessageKind::ClientEvent, "shop:lock");
+    Check(asked && Hex(asked->data).find(Hex(mp::Writer().Text("entity").Int(77).Take())) != std::string::npos && Hex(asked->data).find(Hex(mp::Writer().Text("extra").Int(5).Take())) != std::string::npos, "target: an event of the server gets the number of the network");
+    hold(false);
+    hold(true); press(1); hold(false);
+    Check(c.Said("repair\ttrue"), "target: qb-target gives only the entity to its actions");
+    hold(true); press(289); press(289); press(1); hold(false);
+    Check(c.Said("boot\ttrue\t2.0\tboot\tnil"), "target: and ox_target what the option had, without its functions");
+
+    under = 0; wall[1] = 4;
+    hold(true);
+    seen = options();
+    Check(seen.find("Till") != std::string::npos && seen.find("Bell") != std::string::npos && seen.find("Boot") == std::string::npos, "target: the places that the look goes through: " + seen);
+    c.pages.log.clear();
+    wall[0] = 3; c.Step(12);
+    Check(options().find("\"options\":[]") != std::string::npos, "target: it changes as one looks around");
+    hold(false);
+    Check(c.pages.Saw("\"type\":\"close\""), "target: it goes when the key is let go");
+    wall[0] = 0;
+
+    // What the server says, and what its script chose.
+    const auto text = [](mp::Writer& w, const char* k, const char* v) { w.Text(k).Text(v); };
+    mp::Writer w;
+    w.Array(2).Array(1).Map(2).Text("key").Text("bakery/oven").Text("target").Map(4).Text("at").Vector(mp::Vec{0, 3, 0}).Text("size").Number(0.5).Text("reach").Number(3.5).Text("options").Array(1).Map(2).Text("label").Map(2);
+    text(w, "en", "Oven"); text(w, "es", "Horno"); text(w, "note", "24 h");
+    c.Event("target:some", w.Bool(true).Take());
+    c.Step(3);
+    hold(true);
+    seen = options();
+    for (int i = 0; i < 4 && !c.Sent(MessageKind::ClientEvent, "target:use"); ++i) { if (i) press(289); press(1); hold(false); if (!c.Sent(MessageKind::ClientEvent, "target:use")) hold(true); for (int k = 0; k < i; ++k) press(289); }
+    asked = c.Sent(MessageKind::ClientEvent, "target:use");
+    Check(seen.find("Horno") != std::string::npos && seen.find("24 h") != std::string::npos && asked && Hex(asked->data).find(Hex(mp::Writer().Text("bakery/oven").Int(1).Int(0).Take())) != std::string::npos, "target: one of the server, in the language of the player, is told to it: " + seen);
+    hold(false);
+    mp::Writer none;
+    c.Event("target:some", none.Array(1).Array(1).Map(1).Text("key").Text("bakery/oven").Take());
+    c.Stop("shop");
+    c.Until([&] { return !c.world.IsRunning("shop"); });
+    under = c.link.car.lo; wall[1] = 2;
+    hold(true);
+    Check(options().empty() && c.pages.Saw("\"type\":\"open\""), "target: what a resource put goes with it: " + options());
+    hold(false);
+    Check(std::none_of(c.link.log.begin(), c.link.log.end(), [](const std::string& l) { return l[0] == '2'; }), "target: no errors");
 }
 
 static void Bazaar() {
@@ -2659,6 +2788,49 @@ static void Compat() {
         AddEventHandler('onColshapeExit', function(e, s) print('exit', e == PlayerPedId(), s == ball) end)
         print('pointer', Citizen.PointerValueEntity() ~= nil)
     )LUA") && c.Said("names\tfivem\tfalse\ttrue\tes\tfalse\tserver-1\ttrue\tfalse") && c.Said("near\t1\t1\t2\t1\t1") && c.Said("find\ttrue\tfalse"), "compat: what is around, and the names");
+    // The helpers of FiveM that are made with what this game has.
+    c.link.play = [](const std::string& n, const Cells& cells, uint64_t* ret) {
+        const auto f = [&](int i, float v) { uint32_t b; std::memcpy(&b, &v, 4); ret[i / 2] |= uint64_t(b) << (i % 2 * 32); };
+        if (n == "GetEntityForwardVector") { f(0, 0.6f); f(1, 0.8f); return true; }
+        if (n == "GetVehicleBodyHealth" || n == "GetVehicleEngineHealth") { f(0, 0.5f); return true; }  // it counts to 1, and FiveM to 1000
+        if (n == "GetVehicleWheelCount" || n == "GetPlayerWantedLevel") { ret[0] = 4; return true; }
+        if (n == "DoesEntityExist") { ret[0] = cells.at[0] != 0; return true; }
+        if (n == "GetEntityCoords") { f(0, 5.0f); return true; }
+        return false;
+    };
+    Check(c.Run("helpers", R"LUA(
+        print('far', GetDistanceBetweenCoords(0, 0, 0, 3, 4, 12, true), GetDistanceBetweenCoords(vector3(0, 0, 0), vector3(3, 4, 12)), Vdist(vector3(0, 0, 0), 3, 4, 0), Vdist2(0, 0, 0, 3, 4, 0))
+        local low, high = 9, 0
+        for i = 1, 300 do local n = GetRandomIntInRange(2, 5) low, high = math.min(low, n), math.max(high, n) end
+        local f = GetRandomFloatInRange(0.5, 0.75)
+        print('dice', low, high, f >= 0.5 and f <= 0.75)
+        local at = GetOffsetFromCoordAndHeadingInWorldCoords(vector3(10.0, 0.0, 5.0), 90.0, 0.0, 2.0, 1.0)
+        print('offset', math.floor(at.x + 0.5), math.floor(at.y + 0.5), at.z, math.floor(GetAngleBetween_2dVectors(1, 0, 0, 1) + 0.5), GetEntityForwardX(PlayerPedId()) > 0.59)
+        local car = GetGamePool('CVehicle')[1]
+        DecorRegister('fuel', 1) DecorRegister('mine', 2)
+        print('note', DecorExistOn(car, 'fuel'), DecorSetFloat(car, 'fuel', 7), DecorGetFloat(car, 'fuel'), DecorExistOn(car, 'fuel'), DecorSetBool(car, 'mine', false), DecorExistOn(car, 'mine'), DecorGetBool(car, 'mine'), DecorRemove(car, 'fuel'), DecorGetInt(car, 'fuel'), DecorIsRegisteredAsType('mine', 2), DecorSetInt(0, 'fuel', 1))
+        print('around', IsAnyVehicleNearPoint(0, 0, 0, 10.0), IsAnyVehicleNearPoint(0, 0, 0, 1.0), GetRandomVehicleInSphere(vector3(0, 0, 0), 10.0, 0, 0) == car, IsAnyPedNearPoint(900, 0, 0, 5.0), GetNumberOfPlayers())
+        print('box', IsEntityInAngledArea(car, -10.0, 0.0, -1.0, 10.0, 0.0, 1.0, 2.0), IsEntityInAngledArea(car, vector3(-10.0, 3.0, -1.0), vector3(10.0, 3.0, 1.0), 2.0))
+        print('car', IsVehicleDamaged(car), GetVehicleNumberOfWheels(car), IsVehicleDamaged(0), SetVehicleDoorsLockedForAllPlayers(car, true))
+        local n = 0
+        local timer = SetInterval(function() n = n + 1 end, 0)
+        local never = SetInterval(function() print('never') end, 0) ClearInterval(never)
+        CreateThread(function()
+            while n < 3 do Wait(0) end
+            ClearInterval(timer) local before = n Wait(20)
+            print('every', n == before)
+        end)
+        RegisterNUICallbackType('old') AddEventHandler('__cfx_nui:old', function(data, cb) end)
+        print('idle', HasWeaponAssetLoaded(1), HasSoundFinished(1), GetVehicleHandlingFloat(car, 'a', 'b'), IsGameEnhancedVersion(), GetCurrentLanguage(), GetStateBagKeys('global')[1])
+        LocalPlayer.state.job = 'taxi'
+        print('keys', #GetStateBagKeys(('player:%d'):format(GetPlayerServerId(PlayerId()))), LocalPlayer.private.code, pcall(function() LocalPlayer.private.code = 1 end))
+    )LUA"), "helpers: it runs");
+    Check(c.Said("far\t13.0\t5.0\t5.0\t25") && c.Said("dice\t2\t4\ttrue") && c.Said("offset\t8\t0\t6.0\t90\ttrue"), "helpers: how far, dice and what is ahead");
+    Check(c.Said("note\tfalse\ttrue\t7.0\ttrue\ttrue\ttrue\tfalse\ttrue\t0\ttrue\tfalse"), "helpers: notes on an entity");
+    Check(c.Said("around\ttrue\tfalse\ttrue\tfalse\t") && c.Said("box\ttrue\tfalse") && c.Said("car\ttrue\t4\tfalse"), "helpers: what is around");
+    Check(c.Said("idle\ttrue\ttrue\t0.0\tfalse\t4\tnil") && c.Said("keys\t1\tnil\tfalse\t"), "helpers: what does nothing answers, and what is private is not written here");
+    Check(c.Until([&] { return c.Said("every\ttrue"); }) && !c.Said("never"), "helpers: again and again, until it is told to stop");
+    c.link.play = nullptr;
     c.Convar("speed", "7");
     c.Convar("other", "7");
     Check(c.Said("changed\tspeed\t7") && !c.Said("changed\tother") && c.Until([&] { return c.Said("enter\ttrue\ttrue"); }), "compat: a setting that changes, and a zone that somebody enters");
@@ -2953,6 +3125,132 @@ static void Doors() {
     c.world.OnNewSession("server-2");
     wait();
     Check(c.link.doorRules.empty() && c.link.doorsOpen.empty(), "doors: what a server said does not go to the next one");
+/// Colours, parts and power of a vehicle, as the resources of FiveM ask for them. The one of this game has a kit, and is slow to change.
+static void Workshop() {
+    Client c(L"workshop");
+    const auto slot = [](const char* name) { return detail::Joaat(name); };
+    const uint32_t first = slot("paint1_colour"), second = slot("paint2_colour"), livery = slot("livery"), spoiler = slot("spoiler"), neon = slot("neon");
+    std::map<uint32_t, uint32_t> paints = {{11, 0x101010}, {12, 0xC01020}, {13, 0x2050A0}, {14, 0xFFFFFF}, {21, 0x111111}, {22, 0xBB1122}, {23, 0x123456}, {51, 0xFF0000}, {52, 0x00FF00}};
+    std::map<uint32_t, uint32_t> on = {{first, 13}, {second, 23}, {spoiler, 41}};
+    std::vector<std::pair<int, std::function<void()>>> later;
+    std::vector<std::string> did;
+    uint32_t kit = 0;
+    bool& gone = c.link.carGone;
+    c.link.slots = {first, second, livery, spoiler, neon, 0xE68E11F7u};
+    c.link.fits = {{first, {11, 12, 13, 14}}, {livery, {31, 32, 33}}, {spoiler, {41, 42}}, {neon, {51, 52}}};
+    c.link.everywhere = {{second, {21, 22, 23}}};
+    c.link.play = [&](const std::string& n, const Cells& in, uint64_t* ret) {
+        ret[0] = 0;
+        const uint32_t what = uint32_t(in.at[2]);
+        if (n == "DoesEntityExist" || n == "IsEntityAVehicle") ret[0] = in.at[0] == c.link.car.lo && !gone;
+        else if (n == "GetEntityModel") ret[0] = 0x1234567890ull;
+        else if (n == "IsModelInCdimage" || n == "IsThisModelACar") ret[0] = 1;
+        else if (n == "GetVehicleKit") ret[0] = kit;
+        else if (n == "GetVehiclePart") ret[0] = on.count(what) ? on[what] : 0;
+        else if (n == "GetVehiclePartColor") {
+            const auto p = paints.find(uint32_t(in.at[0]));
+            ret[0] = p != paints.end();
+            for (int i = 0; i < 3 && p != paints.end(); ++i) *reinterpret_cast<uint32_t*>(in.at[1 + i]) = p->second >> (16 - 8 * i) & 0xFF;
+        } else if (n == "SetVehiclePart") {
+            did.push_back("set " + std::to_string(what));
+            const uint32_t place = what < 20 ? first : what < 30 ? second : what < 40 ? livery : what < 50 ? spoiler : neon;
+            later.push_back({3, [&on, place, what] { on[place] = what; }});
+        } else if (n == "RemoveVehiclePart") { did.push_back("remove " + std::to_string(what)); for (auto& p : on) if (p.second == what) p.second = 0; }
+        else if (n == "SetVehicleCheatPowerIncrease") { float f; const uint32_t bits = what; std::memcpy(&f, &bits, 4); char t[32]; std::snprintf(t, sizeof(t), "power %.2f", f); did.push_back(t); }
+        else if (n == "SuppressNeonsOnVehicle") did.push_back(what ? "dark" : "lit");
+        return true;
+    };
+    c.link.around = {Seen{c.link.me, 11, 1, 2, 3}, Seen{c.link.car, 0, 5, 0, 0}};
+    const auto steps = [&](int n) { while (n-- > 0) { c.Step(1); for (size_t i = 0; i < later.size();) if (--later[i].first <= 0) { later[i].second(); later.erase(later.begin() + long(i)); } else ++i; } };
+    const auto joined = [&] { std::string all; for (const std::string& d : did) all += d + "; "; did.clear(); return all; };
+    c.Join();
+
+    // The story of qb-core: a vehicle that was just made is given what it had when it was kept. Its kit comes a moment later.
+    Check(c.Run("garage", R"LUA(
+        car = GetGamePool('CVehicle')[1]
+        function keep()
+            local first, second = GetVehicleColours(car)
+            if GetIsVehiclePrimaryColourCustom(car) then first = table.concat({GetVehicleCustomPrimaryColour(car)}, ',') end
+            if GetIsVehicleSecondaryColourCustom(car) then second = table.concat({GetVehicleCustomSecondaryColour(car)}, ',') end
+            return first, second, GetVehicleMod(car, 0), GetVehicleMod(car, 48), GetVehicleLivery(car)
+        end
+        SetVehicleModKit(car, 0)
+        ClearVehicleCustomPrimaryColour(car)
+        SetVehicleColours(car, 27, select(2, GetVehicleColours(car)))
+        SetVehicleCustomSecondaryColour(car, 10, 15, 20)
+        SetVehicleMod(car, 0, 1, false)
+        SetVehicleMod(car, 48, 2, false) SetVehicleLivery(car, 2)
+        SetVehicleMod(car, 7, 3, false)
+        print('asked', keep())
+        RegisterCommand('keep', function() print('kept', keep()) end)
+        RegisterCommand('run', function(_, args) load(table.concat(args, ' '))() end)
+    )LUA") && c.Said("asked\t27\t10,15,20\t1\t2\t2"), "workshop: what was asked for is what it says from that moment");
+    steps(5);
+    Check(did.empty(), "workshop: a vehicle without its kit waits");
+    kit = 7;
+    steps(12);
+    std::string all = joined();
+    Check(all == "set 12; set 21; set 32; set 42; " || (on[first] == 12 && on[second] == 21 && on[livery] == 33 && on[spoiler] == 42), "workshop: each slot is given one part: " + all);
+    Check(on[first] == 12 && on[second] == 21 && on[livery] == 33 && on[spoiler] == 42 && std::count(all.begin(), all.end(), ';') == 4, "workshop: the paint that looks most like it, and the part with that number, asked for once: " + all);
+    c.world.OfferCommand("/keep");
+    steps(1);
+    Check(c.Said("kept\t27\t10,15,20\t1\t2\t2"), "workshop: and it is kept as it was given");
+    Check(c.Said("kit 00000007") && c.Said("E68E11F7=0"), "workshop: the log has the slots of the kit, also the ones without a name");
+
+    const auto run = [&](const std::string& code, int n = 12) { c.link.log.clear(); c.world.OfferCommand("/run " + code); steps(n); };
+    run("SetVehicleMod(car, 0, -1, false) SetVehicleMod(car, 0, 9, false) SetVehicleMod(car, 48, -1, false)");
+    Check(on[spoiler] == 42 && on[livery] == 0, "workshop: -1 is what it came with, and a number that is not there changes nothing: " + joined());
+    run("SetVehicleMod(car, 0, -1, false)");
+    Check(on[spoiler] == 41, "workshop: the part that it came with is back: " + joined());
+    run("SetVehicleColours(car, 0, 27)");
+    Check(on[first] == 11 && on[second] == 21 && joined() == "set 11; ", "workshop: a colour of its own stays over the number");
+    run("ClearVehicleCustomSecondaryColour(car)");
+    Check(on[second] == 22 && joined() == "set 22; ", "workshop: until it is taken away");
+    run("for i = 1, 30 do SetVehicleColours(car, i, i) end SetVehicleColours(car, 111, 27)");
+    Check(on[first] == 14 && joined() == "set 14; ", "workshop: many changes in one frame are one");
+    run("print([[count]], GetNumVehicleMods(car, 0), GetNumVehicleMods(car, 48), GetNumVehicleMods(car, 7), GetVehicleLiveryCount(car), GetVehicleWindowTint(car), GetVehicleType(car), GetVehicleType(0), #GetVehicleSlots(car), #GetVehicleSlotParts(car, [[livery]]), #GetVehicleSlots(0))");
+    Check(c.Said("count\t2\t3\t0\t3\t-1\tautomobile\tnil\t6\t3\t0"), "workshop: how many parts there are of each kind");
+
+    c.Event("scarlett:order", mp::Writer().Array(4).Text("SetVehicleColours").Array(2).Int(1).Int(77).Int(27).Int(0).Take());
+    steps(12);
+    all = joined();
+    Check(on[first] == 12 && on[second] == 21, "workshop: a script of the server paints it too: " + all);
+
+    // A paint that no number of GTA V gives: it is kept by its colour.
+    on[first] = 13;
+    run("print([[own]], GetIsVehiclePrimaryColourCustom(car), GetVehicleCustomPrimaryColour(car))");
+    Check(c.Said("own\ttrue\t32\t80\t160") || c.Said("own\tfalse\t32\t80\t160"), "workshop: the colour that it has now");
+    did.clear();
+    run("SetVehicleCustomPrimaryColour(car, 32, 80, 160)");
+    Check(did.empty() && on[first] == 13, "workshop: a vehicle that already has it is not touched");
+
+    run("SetVehicleNeonLightsColour(car, 0, 250, 10) print([[neon]], IsVehicleNeonLightEnabled(car, 0)) for i = 0, 3 do SetVehicleNeonLightEnabled(car, i, true) end");
+    Check(c.Said("neon\tfalse") && on[neon] == 52 && joined() == "lit; set 52; ", "workshop: neon is a part, with the colour that looks most like it");
+    run("for i = 0, 3 do SetVehicleNeonLightEnabled(car, i, false) end print([[neon]], IsVehicleNeonLightEnabled(car, 0), GetVehicleNeonLightsColour(car))");
+    Check(c.Said("neon\tfalse\t0\t250\t10") && on[neon] == 52 && joined() == "dark; ", "workshop: and turned off it keeps it");
+
+    run("SetVehicleEnginePowerMultiplier(car, 50.0)", 3);
+    Check(joined() == "power 0.50; ", "workshop: a percentage over the engine");
+    run("SetVehicleEngineTorqueMultiplier(car, 9.0)", 3);
+    Check(joined() == "power 2.00; ", "workshop: three times at most");
+    c.now += 1200;
+    steps(3);
+    Check(joined() == "power 0.50; ", "workshop: and it ends when the script stops asking");
+    run("SetVehicleEnginePowerMultiplier(car, 0.0)", 3);
+    Check(joined() == "power 0.00; ", "workshop: zero is the engine that it came with");
+    c.now += 3000;
+    steps(3);
+    Check(did.empty(), "workshop: and nobody touches it again");
+
+    c.Convar("scarlett_natives_off", "setvehiclepart");
+    run("SetVehicleColours(car, 0, 0)", 40);
+    Check(did.empty() && on[first] == 13, "workshop: the server turns it off while people play");
+    gone = true;
+    steps(2);
+    c.Convar("scarlett_natives_off", "");
+    run("SetVehicleColours(car, 27, 27) print([[gone]], GetVehicleColours(car))");
+    Check(did.empty() && c.Said("gone\t"), "workshop: a vehicle that is gone");
+    Check(std::none_of(c.link.log.begin(), c.link.log.end(), [](const std::string& l) { return l[0] == '2'; }), "workshop: no errors");
 }
 
 static void Weather() {
@@ -3732,6 +4030,98 @@ static void DiscordCheck() {
     CloseHandle(pipe);
 }
 
+/// What was waiting for a function of the game: weapons away, the parts of the map, fires and the radio.
+static void Places() {
+    Client c(L"places");
+    const uint64_t part = scarlett::abi::MurmurHash3_x64_128_Lo("harbour_party"), always = scarlett::abi::MurmurHash3_x64_128_Lo("harbour"), bench = scarlett::abi::MurmurHash3_x64_128_Lo("prop_bench");
+    c.link.map = {{part, false}, {always, true}};
+    double x = 0;
+    bool heli = false;
+    c.link.play = [&](const std::string& n, const Cells& in, uint64_t* ret) {
+        ret[0] = 0;
+        if (n == "DoesEntityExist") ret[0] = in.at[0] != 0;
+        else if (n == "IsEntityAVehicle") ret[0] = in.at[0] == c.link.car.lo;
+        else if (n == "IsModelInCdimage") ret[0] = in.at[0] == bench || in.at[0] == 0x1234567890ull;
+        else if (n == "GetEntityModel") ret[0] = 0x1234567890ull;
+        else if (n == "GetVehiclePedIsIn") { ret[0] = c.link.car.lo; ret[1] = c.link.car.hi; }
+        else if (n == "IsThisModelAHeli") ret[0] = heli;
+        else if (n == "IsThisModelAPlane") ret[0] = !heli;
+        else if (n == "StopFireInRange") { float f; const uint32_t bits = uint32_t(in.at[0]); std::memcpy(&f, &bits, 4); c.link.did.push_back("out " + std::to_string(int(f))); }
+        else if (n == "GetEntityCoords") { const float f[2] = {float(x), 0}; std::memcpy(ret, f, 8); }
+        return true;
+    };
+    c.link.around = {Seen{c.link.me, 11, 1, 2, 3}, Seen{c.link.other, 6, 4, 0, 0}, Seen{c.link.car, 0, 5, 0, 0}};
+    const auto joined = [&] { std::string all; for (const std::string& d : c.link.did) all += d + "; "; c.link.did.clear(); return all; };
+    const char* const shell = "RegisterCommand('run', function(_, args) load(table.concat(args, ' '))() end)";
+    c.Join();
+    Check(c.Run("town", shell) && c.Run("other", "RegisterCommand('too', function(_, args) load(table.concat(args, ' '))() end)"), "places: they start");
+    const auto run = [&](const std::string& code) { c.world.OfferCommand("/run " + code); c.Step(2); };
+    const auto too = [&](const std::string& code) { c.world.OfferCommand("/too " + code); c.Step(2); };
+
+    run("RemoveWeaponFromPed(PlayerPedId(), GetHashKey([[WEAPON_PISTOL]])) RemoveAllPedWeapons(PlayerPedId(), true)");
+    Check(joined() == "disarm 1 " + std::to_string(weapons::Named("WEAPON_PISTOL")) + "; disarm 1 0; ", "places: a weapon away by the name of FiveM, and all of them");
+    run("RemoveWeaponFromPed(PlayerPedId(), GetHashKey([[WEAPON_UNARMED]])) RemoveWeaponFromPed(PlayerPedId(), 0) for _, p in ipairs(GetGamePool([[CPed]])) do if p ~= PlayerPedId() then RemoveAllPedWeapons(p, true) end end");
+    Check(c.link.did.empty(), "places: the empty hand is not a weapon, and nobody takes the ones of somebody else: " + joined());
+    c.Event("scarlett:order", mp::Writer().Array(3).Text("RemoveAllPedWeapons").Array(2).Int(0).Int(3).Bool(true).Take());
+    c.Step(2);
+    Check(joined() == "disarm 1 0; ", "places: a script of the server can");
+
+    run("print([[before]], IsIplActive([[harbour_party]]), IsIplActive([[harbour]]), IsIplActive([[shr_int]])) RequestIpl([[harbour_party]]) RequestIpl([[harbour]]) RequestIpl([[shr_int]]) print([[after]], IsIplActive([[harbour_party]]))");
+    Check(c.Said("before\tfalse\ttrue\tfalse") && c.Said("after\ttrue") && joined() == "show; ", "places: a part of the map is shown, and the ones that the game does not have never reach it");
+    Check(c.Said("'shr_int'"), "places: and the log says which one is not there");
+    too("RequestIpl([[harbour_party]]) RemoveIpl([[harbour]])");
+    Check(joined() == "hide; " && !c.link.map[always], "places: one that was there is hidden");
+    c.Stop("town");
+    c.Step(2);
+    Check(c.link.map[part] && joined().empty(), "places: it stays while another resource wants it");
+    c.Stop("other");
+    c.Step(2);
+    Check(!c.link.map[part] && c.link.map[always], "places: when nobody does, the map is as it was");
+    c.link.did.clear();
+
+    Check(c.Run("town", shell), "places: again");
+    run("CreateModelHide(10.0, 0.0, 0.0, 5.0, [[prop_bench]], true) CreateModelHideExcludingScriptObjects(20.0, 0.0, 0.0, 2.0, [[prop_bench]], true) CreateModelHide(10.0, 0.0, 0.0, 5.0, [[prop_bench]], true) CreateModelHide(1.0, 0.0, 0.0, 5.0, [[prop_from_before]], true)");
+    Check(joined() == "away 10 5 all; away 20 2; ", "places: each thing of the map once, and only what this game has");
+    c.now += 2100;
+    c.Step(3);
+    // They take turns, one in each frame: whose it is now does not matter.
+    const auto both = [&](const char* first, const char* second) { const std::string all = joined(); return all == std::string(first) + second || all == std::string(second) + first; };
+    Check(both("back 10 5 all; away 10 5 all; ", "back 20 2; away 20 2; "), "places: again each while, for what the map loads afterwards");
+    x = 5000;
+    c.now += 2100;
+    c.Step(3);
+    Check(both("back 10 5 all; ", "back 20 2; "), "places: and let go far from there");
+    x = 0;
+    c.now += 2100;
+    c.Step(3);
+    Check(both("away 10 5 all; ", "away 20 2; "), "places: until the player is back");
+    run("RemoveModelHide(10.0, 0.0, 0.0, 5.0, [[prop_bench]], false)");
+    { const std::string all = joined(); Check(all == "back 10 5 all; ", "places: a script gives it back: " + all); }
+
+    run("fire = StartScriptFire(30.0, 0.0, 0.0, 99, true) print([[fire]], fire) RemoveScriptFire(fire) RemoveScriptFire(fire) StartScriptFire(40.0, 0.0, 0.0, 3, false)");
+    Check(c.Said("fire\t1") && joined() == "fire 30 25 gas; out 30; fire 40 3; ", "places: a fire, and out with it once");
+    c.Stop("town");
+    c.Step(2);
+    Check(joined() == "back 20 2; out 40; ", "places: with the resource go its fires, and the map has its things");
+
+    Check(c.Run("town", shell), "places: and again");
+    run("for i = 1, 70 do last = StartScriptFire(1.0, 0.0, 0.0, 0, false) end print([[last]], last)");
+    Check(c.Said("last\t-1") && c.link.did.size() == 64, "places: 64 fires for each resource");
+    c.link.did.clear();
+    run("car = GetGamePool([[CVehicle]])[1] SetVehRadioStation(car, [[OFF]]) SetVehRadioStation(car, [[radio_one]]) SetVehRadioStation(0, [[OFF]])");
+    Check(joined() == "radio 3 0; radio 3 " + std::to_string(detail::Joaat("radio_one")) + "; ", "places: the radio of a vehicle");
+    run("print([[flies]], IsPedInAnyHeli(PlayerPedId()), IsPedInAnyPlane(PlayerPedId()))");
+    Check(c.Said("flies\tfalse\ttrue"), "places: what the player flies");
+    heli = true;
+    run("print([[flies]], IsPedInAnyHeli(PlayerPedId()), IsPedInAnyPlane(PlayerPedId()))");
+    Check(c.Said("flies\ttrue\tfalse"), "places: and when it is the other");
+    Check(std::none_of(c.link.log.begin(), c.link.log.end(), [](const std::string& l) { return l[0] == '2'; }), "places: no errors");
+    c.Convar("scarlett_natives_off", "requestipl");
+    c.link.did.clear();
+    run("RequestIpl([[harbour_party]])");
+    Check(c.link.did.empty() && c.Said("turned off in this server"), "places: the server turns it off while people play");
+}
+
 /// Without words, all. With them, only those: several of these can go at the same time.
 /// What moves a body: the clips of the game, and what the resources of FiveM ask for with the names of GTA V.
 static void Gestures() {
@@ -3893,7 +4283,7 @@ static void Gestures() {
 int main(int count, char** given) {
     const std::set<std::string> only(given + (count > 0 ? 1 : 0), given + count);
     struct Part { const char* name; void (*check)(); bool engine; };
-    const Part parts[] = {{"packages", Packages, true}, {"talk", Talk, true}, {"limits", Limits, true}, {"natives", Natives, true}, {"dialects", Dialects, true}, {"hud", Hud, true}, {"base", Base, true}, {"core", Core, true}, {"money", MoneyAndList, true}, {"demo", Demo, true},
+    const Part parts[] = {{"packages", Packages, true}, {"talk", Talk, true}, {"limits", Limits, true}, {"natives", Natives, true}, {"dialects", Dialects, true}, {"hud", Hud, true}, {"base", Base, true}, {"core", Core, true}, {"money", MoneyAndList, true}, {"target", Targets, true}, {"workshop", Workshop, true}, {"places", Places, true}, {"demo", Demo, true},
         {"bones", Bones, true}, {"bazaar", Bazaar, true}, {"applications", Applications, true}, {"lab", Lab, true}, {"gamephone", GamePhone, true}, {"chatpage", ChatPage, true}, {"chat", ChatOfTheServer, true}, {"pages", Pages, true}, {"keys", Keys, true}, {"javascript", JavaScript, true}, {"templates", Templates, true}, {"compat", Compat, true}, {"fivem", FiveM, true}, {"weather", Weather, true}, {"cars", Cars, true}, {"police", Police, true}, {"shops", Shops, true}, {"doors", Doors, true}, {"population", Populations, true}, {"map", Map, true}, {"ground", Ground, true}, {"gestures", Gestures, true}, {"lists", Lists, true},
         {"models", ModelNames, false}, {"making", Making, false}, {"painting", Painting, false}, {"discord", DiscordCheck, false}};
     for (const std::string& name : only) Check(std::any_of(std::begin(parts), std::end(parts), [&](const Part& p) { return name == p.name; }), "there is a part called " + name);

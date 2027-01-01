@@ -181,6 +181,18 @@ SetBlipColour             | 0xB8122E322D15FD34 | i b h                 | b
 CreateMarker              | 0x3EE3A8EDB00C611A | P                     | i
 RemoveMarker              | 0xAD5DE3C4D6CD6A2C | i                     | i
 
+# What the resources take away or bring (ScriptWorldPlaces.h). A part of the map goes by the same key as a model.
+RequestIplHash            | 0x85651925A68983A5 | m                     | 0
+RemoveIplHash             | 0x4BFEB469A5C1A308 | m                     | 0
+IsIplActiveHash           | 0xEF42C48328864646 | m                     | b
+CreateModelHide           | 0x04C3BBD9F967B74C | v f m b b             | 0
+CreateModelHideExcludingScriptObjects | 0x65554E822EC9F6F5 | v f m b   | 0
+RemoveModelHide           | 0x8909DEC5C0C7567A | v f m b               | 0
+StartScriptFire           | 0xFBAFC777947C9E81 | v f P f i             | i
+GetPedWeaponAt            | 0x465FE2ABC5781BB4 | e P i b               | b
+RemovePedWeaponByGuid     | 0x6E7EEB7AAE3C48EA | e P i                 | i
+SetVehicleRadioStation    | 0x334FA1E99A0A0520 | e P                   | i
+
 [later]
 SetPedMaxMoveBlendRatio    | 0xBD882D146BFE0D2D | e f                   | 0
 ForcePedUpdate             | 0xEDB7D5E5DDF7BC7F | e b b                 | 0

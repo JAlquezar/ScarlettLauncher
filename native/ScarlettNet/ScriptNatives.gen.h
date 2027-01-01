@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 // Written by tools/natives/natives.py. Do not edit: change natives.txt and run it again.
-// Table 66d6659b595703969d89ca9299f6785996e67d46f592bde762db7285d9ef8375
+// Table 996285e2134cf03506d75ac4a6a28d8f51bfcc6d9952dea7e793a6f4d967b999
 #pragma once
 
 namespace scarlett::script {
 
-/// 2099 functions, 2086 different in the game. Build 1.0.2.1. From row 374 on nobody has gone over them one by one.
-inline constexpr size_t kFirstOfBulk = 374;
+/// 2115 functions, 2102 different in the game. Build 1.0.2.1. From row 392 on nobody has gone over them one by one.
+inline constexpr size_t kFirstOfBulk = 392;
 inline constexpr Native kNatives[] = {
     {"DoesEntityExist", 0xD1F0E9882BD42914ull, 0x03C07510u, 80, "e", 'b'},
     {"GetEntityCoords", 0x6C660BB25792A0F9ull, 0x03C09D00u, 100, "e b=1", 'v'},
@@ -232,6 +232,15 @@ inline constexpr Native kNatives[] = {
     {"SetVehicleTyreBurst", 0x7EBEF0D1E7E88C8Dull, 0x04A94C70u, 86, "e i b=1 f=1000", '0'},
     {"SetVehicleTyreFixed", 0xE96DF8FD94B93678ull, 0x04A94CE0u, 73, "e i", '0'},
     {"SetVehicleTyresCanBurst", 0xCAEF901A142F5B16ull, 0x04A94D40u, 77, "e b", '0'},
+    {"SetVehicleCheatPowerIncrease", 0xAD41E5E73182066Bull, 0x04A92630u, 75, "e f=0", '0'},
+    {"SuppressNeonsOnVehicle", 0x2D3301DFFC5A2B99ull, 0x04A959E0u, 77, "e b=0", '0'},
+    {"GetVehicleKit", 0xDE8970004F3DF5DEull, 0x04A829C0u, 79, "e", 'h'},
+    {"GetVehiclePart", 0x5F92584040AFFA8Bull, 0x04A82780u, 82, "e h", 'h'},
+    {"SetVehiclePart", 0xF8D9720AB9633C40ull, 0x04A7E390u, 73, "e h", '0'},
+    {"RemoveVehiclePart", 0xBAF45734DD937C4Eull, 0x04A8CF40u, 73, "e h", '0'},
+    {"GetVehiclePartSlot", 0xAC7E989CA0303B7Aull, 0x04A86C40u, 68, "h", 'h'},
+    {"GetVehiclePartColor", 0xCC9674C536710C5Cull, 0x04A858D0u, 81, "h I I I", 'b'},
+    {"GetVehicleRadioStation", 0x383462BD52AD0E50ull, 0x04BF40D0u, 99, "e", 'h'},
     {"SetVehicleHasBeenOwnedByPlayer", 0x12C6863A44A5C057ull, 0x04A935A0u, 77, "e b", '0'},
     {"SetVehicleExclusiveDriver", 0xC46B9C49394640EDull, 0x04A931D0u, 88, "e e i=0", '0'},
     {"GetClosestVehicle", 0xC9BAE7E4AD0BA2FCull, 0x04A824C0u, 108, "v f m=0 i=71", 'e'},
@@ -334,6 +343,12 @@ inline constexpr Native kNatives[] = {
     {"IsModelAVehicle", 0xD21824F5CAB09D98ull, 0x04460540u, 70, "m", 'b'},
     {"IsThisModelABoat", 0xA48BC4EA86630383ull, 0x04A897E0u, 70, "m", 'b'},
     {"IsThisModelATrain", 0x3E120E8B03F73707ull, 0x04A89A20u, 70, "m", 'b'},
+    {"IsThisModelABike", 0xDEDA33888CCE42E0ull, 0x04A89780u, 70, "m", 'b'},
+    {"IsThisModelACar", 0x53852E42645E00E9ull, 0x04A89840u, 70, "m", 'b'},
+    {"IsThisModelAHeli", 0x6241EB3F464A92E9ull, 0x04A898A0u, 70, "m", 'b'},
+    {"IsThisModelAJetski", 0xB9874E62FB539C94ull, 0x04A89900u, 70, "m", 'b'},
+    {"IsThisModelAPlane", 0x535078529427C5E3ull, 0x04A89960u, 70, "m", 'b'},
+    {"IsThisModelATrailer", 0xEAFCEB0E8164EABFull, 0x04A899C0u, 70, "m", 'b'},
     {"GetModelDimensions", 0x2FAB58182347222Aull, 0x03E867B0u, 68, "m V V", '0'},
     {"DoesAnimDictExist", 0xF280EAF2AC80BB34ull, 0x04468BB0u, 69, "h", 'b'},
     {"RequestAnimDict", 0xCDE06B4B579D5D52ull, 0x04469DE0u, 59, "h", '0'},
@@ -346,6 +361,9 @@ inline constexpr Native kNatives[] = {
     {"GetGroundZFor_3dCoord", 0x9CE61954D5D63565ull, 0x03E85910u, 64, "v F V#", 'b'},
     {"GetGroundZAndNormalFor_3dCoord", 0x9CE61954D5D63565ull, 0x03E85910u, 64, "v F V", 'b'},
     {"GetGroundZAndNormalFor3dCoord", 0x9CE61954D5D63565ull, 0x03E85910u, 64, "v F V", 'b'},
+    {"GetWaterHeight", 0xD77EC09603574DC0ull, 0x04A879A0u, 84, "v F", 'b'},
+    {"GetWaterHeightNoWaves", 0x5D9D3FC0230C96F5ull, 0x04A87930u, 84, "v F", 'b'},
+    {"GetSafeCoordForPed", 0x75BE663549E37178ull, 0x04BCE580u, 95, "v b=0 V i=0", 'b'},
     {"GetScreenCoordFromWorldCoord", 0x3374F13934AF2850ull, 0x03C0C570u, 88, "v F F", 'b'},
     {"World3dToScreen2d", 0x3374F13934AF2850ull, 0x03C0C570u, 88, "v F F", 'b'},
     {"GetStreetNameAtCoord", 0x4B3E1B3FD14BEF8Dull, 0x0445D900u, 78, "v H H", '0'},
@@ -1976,7 +1994,6 @@ inline constexpr Native kNatives[] = {
     {"SetVehicleCanEngineMissfire", 0xBC58A442E1F84703ull, 0x04A92390u, 77, "e b=0", '0', false},
     {"SetVehicleCanLeakOil", 0x00D76C63BC94B752ull, 0x04A923F0u, 77, "e b=0", '0', false},
     {"SetVehicleCanLeakPetrol", 0x0FF237CD046BCD0Full, 0x04A92450u, 77, "e b=0", '0', false},
-    {"SetVehicleCheatPowerIncrease", 0xAD41E5E73182066Bull, 0x04A92630u, 75, "e f=0", '0', false},
     {"SetVehicleDamageScales", 0x10BB3CFC3250A9D5ull, 0x04A927B0u, 105, "e b=0 b=0 b=0 b=0", '0', false},
     {"SetVehicleDisableHeightMapAvoidance", 0x4BBD850EEB898E4Aull, 0x04A92B00u, 77, "e b=0", '0', false},
     {"SetVehicleDisableTowing", 0x3D4DCE627CB666A2ull, 0x04A92B60u, 77, "e b=0", '0', false},
@@ -2035,7 +2052,6 @@ inline constexpr Native kNatives[] = {
     {"StartVehicleAlarm", 0x8CE5AE8F25EDCFF7ull, 0x04A95860u, 70, "e", '0', false},
     {"StopBringingVehicleToHalt", 0x0225E7D183F9CCF4ull, 0x04A958C0u, 70, "e", '0'},
     {"StopPlaybackRecordedVehicle", 0x528B413D75A2E3E8ull, 0x04A95920u, 70, "e", '0', false},
-    {"SuppressNeonsOnVehicle", 0x2D3301DFFC5A2B99ull, 0x04A959E0u, 77, "e b=0", '0', false},
     {"TrackVehicleVisibility", 0x868063AAEC38E430ull, 0x04A96330u, 70, "e", '0', false},
     {"TriggerTrainWhistle", 0x9CA33D4D301EDD13ull, 0x04A964D0u, 89, "e w=0 b=0 b=0", '0', false},
     {"AddBoundsToAggregateVolume", 0x7D72588C91F2C3C0ull, 0x04A7E500u, 62, "w=0 w=0", '0', false},

@@ -158,6 +158,28 @@ struct GameLink {
     virtual void VoiceGate(bool) {}
     virtual void HoldTalk() {}
     virtual VoiceNow Voice() { return {}; }
+
+    // ---- ScriptWorldWorkshop.h.
+
+    /// The slots of the kit of that vehicle, and the parts that fit in one of them.
+    virtual std::vector<uint32_t> CarSlots(abi::NativeHandle) { return {}; }
+    virtual std::vector<uint32_t> CarParts(abi::NativeHandle, uint32_t /*slot*/) { return {}; }
+    /// The parts of any vehicle of the game for that slot.
+    virtual std::vector<uint32_t> PartsFor(uint32_t /*slot*/) { return {}; }
+
+    // ---- ScriptWorldPlaces.h.
+
+    /// Takes that weapon away, or all of them with zero. How many it took.
+    virtual int Disarm(abi::NativeHandle, uint32_t /*weapon*/) { return 0; }
+    /// A part of the map that comes with the game and is not always there: -1 the game has none with that key, 0 hidden, 1 shown.
+    virtual int MapPart(uint64_t) { return -1; }
+    virtual void ShowMapPart(uint64_t, bool) {}
+    /// What the map has with that model around a place, and with `scripts` also what the scripts made.
+    virtual void HideModel(const float[3], float /*radius*/, uint64_t /*model*/, bool /*scripts*/, bool /*hide*/) {}
+    /// How far the flames go, from 0 to 25. False when the game did not want to.
+    virtual bool Burn(const float[3], int /*reach*/, bool /*gas*/) { return false; }
+    /// Zero turns it off.
+    virtual void TuneRadio(abi::NativeHandle, uint32_t /*station*/) {}
 };
 
 /// The parts of the screen that the plugin draws and a resource can take over.
@@ -175,6 +197,7 @@ public:
     static constexpr int kNetSource = 65535;  // who sends an event of the server, as in FiveM
     static constexpr const char* kGlobalBag = "global";
     static constexpr const char* kPlayerBag = "player:";
+    static constexpr const char* kPrivateBag = "private:";
     static constexpr const char* kEntityBag = "entity:";
     static constexpr const char* kLocalBag = "localEntity:";
 
@@ -286,6 +309,8 @@ public:
         ApplyFocus();
         CheckCuts();
         ApplyVoice();
+        StepWorkshop();
+        StepHides();
         ShowDrawing();
         TellLoading();
         kvp_.Step(now);
@@ -326,6 +351,7 @@ public:
         game_.EndGround(0);
         modelNames_.clear();
         modelShorts_.clear();
+        tuned_.clear();
         game_.VoiceTones({});
         game_.VoiceGate(true);
         ShowDrawing();
@@ -945,6 +971,7 @@ private:
         if (bag.empty() || bag.size() > 128 || key.empty() || key.size() > 128) throw mp::Error("the name of a state is too long, or empty");
         uint32_t number = 0;
         if (bag == kGlobalBag) throw mp::Error("GlobalState can only be written by the server");
+        if (bag.compare(0, std::strlen(kPrivateBag), kPrivateBag) == 0) throw mp::Error("what is private of a player can only be written by the server");
         if (NumberAfter(bag, kPlayerBag, number) && number != self_) throw mp::Error("the state of another player can only be written by that player and by the server");
         if (replicated && bag.compare(0, std::strlen(kLocalBag), kLocalBag) == 0) replicated = false;
         if (replicated && NumberAfter(bag, kEntityBag, number) && !game_.Simulates(number)) {
@@ -1165,6 +1192,64 @@ private:
     void FillAround(Resource& r, const std::vector<mp::Vec>& points, uint32_t colour, float alpha);
     void AddShape(Shape&& s);
     void DefineIdle();
+
+    // ---------------------------------------------------------------- colours and parts of the vehicles: ScriptWorldWorkshop.h
+
+    /// What a model lets change: its slots, and the parts that fit in each one.
+    struct Kit { uint32_t number = 0; std::vector<uint32_t> places; std::map<uint32_t, std::vector<uint32_t>> parts; };
+    /// What the resources did to one vehicle.
+    struct Tuned {
+        struct Want { uint32_t part = 0; uint64_t at = 0; int times = 0; };
+        std::map<uint32_t, uint32_t> factory;  // by slot: what it had before the first change
+        std::map<uint32_t, Want> want;         // what was asked for and is not seen yet
+        std::map<int, int> parts;              // by kind of part of GTA V: asked for in this frame
+        bool paint[2]{}, neon = false;         // the same, for the colours
+        int64_t own[2]{-1, -1}, neonColour = -1;
+        int number[2]{-1, -1}, tubes = -1, wheels = -1;
+        double power = 0, torque = 0, powered = 0;
+        uint64_t askedAt = 0, torqueAt = 0, poweredAt = 0;
+    };
+    uint32_t AskCar(const char* name, abi::NativeHandle car, int64_t with = -1);
+    const Kit* KitOf(abi::NativeHandle car);
+    static uint32_t PlaceFor(const Kit& kit, int kind);
+    static const std::vector<uint32_t>& PartsIn(const Kit& kit, uint32_t place);
+    int64_t ColourOf(uint32_t part);
+    uint32_t PaintLike(const Kit& kit, uint32_t place, uint32_t colour);
+    uint32_t PartNow(const Tuned* t, abi::NativeHandle car, uint32_t place);
+    Tuned* TunedOf(abi::NativeHandle car, bool make);
+    void WantPart(Tuned& t, abi::NativeHandle car, uint32_t place, int64_t part);
+    void Resolve(Tuned& t, abi::NativeHandle car);
+    void StepParts(Tuned& t, abi::NativeHandle car);
+    void StepPower(Tuned& t, abi::NativeHandle car);
+    void StepWorkshop();
+    std::string KindOfCar(abi::NativeHandle car);
+    int PaintNumber(const Tuned* t, abi::NativeHandle car, int side, bool* exact = nullptr);
+    int PartNumber(const Tuned* t, abi::NativeHandle car, int kind);
+    void DefineWorkshop();
+
+    // ---------------------------------------------------------------- what is taken away or brought: ScriptWorldPlaces.h
+
+    /// A part of the map that the scripts showed or hid, how it was before, and who wants it so.
+    struct MapHold { bool before = false; std::set<uint32_t> who; };
+    struct Hide {
+        uint32_t instance = 0;
+        float at[3]{}, radius = 0;
+        uint64_t model = 0;
+        bool scripts = false, away = false;
+        uint64_t next = 0;
+        bool Same(const Hide& o) const { return model == o.model && radius == o.radius && at[0] == o.at[0] && at[1] == o.at[1] && at[2] == o.at[2]; }
+    };
+    struct Fire { uint32_t instance = 0; int64_t number = 0; mp::Vec at; };
+    bool TurnedOff(const char* name) const { return !off_.empty() && off_.count(Lower(name)) != 0; }
+    void DefinePlace(const char* name, Function f);
+    static uint64_t MapPartAt(const detail::Given& g);
+    void WantMapPart(Resource& r, const detail::Given& g, bool shown);
+    void PutHide(Hide& h, bool away);
+    void PutOut(const Fire& f);
+    void StepHides();
+    void ForgetPlaces(uint32_t instance);
+    void DefinePlaces();
+
     void DefineLanding();
     void StepLanding();
     void EndLanding();
@@ -1318,6 +1403,18 @@ private:
     std::unordered_map<uint32_t, std::string> modelNames_;  // by the short number of FiveM, and the other way round
     std::unordered_map<uint64_t, uint32_t> modelShorts_;
     std::set<uint64_t> modelsHere_;
+    std::map<Key, Tuned> tuned_;
+    uint64_t tunedLook_ = 0;
+    std::map<uint32_t, Kit> kits_;                          // what the game says does not change while it runs
+    std::map<uint32_t, std::vector<uint32_t>> paints_;
+    std::unordered_map<uint32_t, int64_t> partColours_;
+    std::set<std::string> off_;                             // what the server turned off, in small letters
+    std::map<uint64_t, MapHold> mapHolds_;
+    std::vector<Hide> hides_;
+    std::vector<Fire> fires_;
+    uint64_t hidesAt_ = 0;
+    size_t hideTurn_ = 0;
+    int64_t fireNumber_ = 0;
     std::vector<Function> functions_;
 };
 
@@ -1344,3 +1441,5 @@ private:
 #include "ScriptWorldDoors.h"
 #include "ScriptWorldBones.h"
 #include "ScriptWorldLanding.h"
+#include "ScriptWorldWorkshop.h"
+#include "ScriptWorldPlaces.h"
