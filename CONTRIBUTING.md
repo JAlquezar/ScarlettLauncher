@@ -2,6 +2,15 @@
 
 Thank you for helping. For a small fix, open a pull request. For something big, open an issue first, so that nobody works for nothing.
 
+## Where help is most useful
+
+Most of what is new has passed its tests without anybody seeing it in the game yet. For these you do not need to write code:
+
+- **Play and tell.** Join a server with a friend and try what the last [release notes](RELEASE_NOTES.md) say that nobody has played. Tell us in [Discord](https://discord.gg/QuKAtzvj3Q) what happened, good or bad, with the ZIP of logs that the launcher makes (Settings, "Diagnostics & logs"). There are also test sessions there.
+- **Portuguese.** Nobody who speaks it has read `locales/pt.json` yet. Correct what sounds wrong.
+- **Another language.** You do not need to build anything: [locales/README.md](locales/README.md) says how.
+- **Your PC.** Say which port, graphics card and version of Windows you have, and how it goes. Linux with Proton too.
+
 ## Build and test
 
 You need Windows 10 or 11 and the .NET 8 SDK. For the native part, also Visual Studio 2022 or its Build Tools, with "Desktop development with C++". You do not need the game.

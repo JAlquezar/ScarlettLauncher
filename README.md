@@ -78,7 +78,7 @@ Larp\bin\larp.exe run "<game_dir>\game_scarlett_master.exe" --execute
 | `Services/ModCatalog.cs` & `catalog/mods.json` | Curated mod profiles (`VISE`, `Menyoo DX12`) with rename/preserve rules. |
 | `Services/ScarlettServerClient.cs` & `Services/OnlineService.cs` | FiveM-style HTTP client (`/api/info`, `/api/join`, `/api/directory`), `ScarlettServerProvider`, Menyoo relay helper, and `LocalRelayHost`. |
 | `Services/SectionedIni.cs`, `DisplayDetector.cs`, `DiagnosticsTools.cs` | Section-aware INI editor, Win32 monitor enumeration, and `zip-logs` helper. |
-| `Services/LocalizationService.cs` & `locales/*.json` | Embedded EN/ES packs, community drop-in discovery, and live WPF resource switching. |
+| `Services/LocalizationService.cs` & `locales/*.json` | Embedded English, Spanish and Brazilian Portuguese packs, community drop-in discovery, and live WPF resource switching. |
 | `Services/ModManager.cs` & `Services/ModManifest.cs` | SHA-256 mod installs, local imports, `.scarlett-mods` manifest, and enable/disable stash. |
 | `Services/PortWatchClient.cs` | Read-only PortWatch VI `tracker.json` client with GitHub raw mirror fallback. |
 | `Services/LauncherUpdater.cs` | SHA-256 self-updater, `.update-old` rollback, and `--wait-pid` handoff. |
