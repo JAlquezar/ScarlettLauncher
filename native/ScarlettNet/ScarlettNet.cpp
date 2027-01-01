@@ -221,6 +221,7 @@ bool g_scriptMenuOpen = false;  // the menu of the game, for the scripts
 scarlett::panel::Panel& g_panel = *new scarlett::panel::Panel(g_pages);
 scarlett::launcher::Line& g_launcherLine = *new scarlett::launcher::Line();
 scarlett::voice::VoiceEngine g_voiceEngine;
+scarlett::sound::Mix g_sounds;  // of the resources, in the same speakers
 scarlett::studio::CharacterStudio g_charStudio;
 scarlett::net::Snet2ClientSession g_snet2;
 uint32_t g_snet2MoveSeq = 0;
@@ -1790,6 +1791,8 @@ void SaveBug(const std::wstring& modDir, const SessionConfig& cfg, const std::st
 void StepGamePhone() {
     scarlett::phone::PhoneApps::Step();
     scarlett::phone::PhoneGlass::Step(g_d3d12Overlay.IsInstalled() && scarlett::phone::PhoneApps::Inside());
+    scarlett::picture::PictureStore::The().Step(g_gameBase.load(), GetTickCount64());
+    scarlett::game::ObjectScreens::The().Step(GetTickCount64());
 }
 
 /// The weather of the server, and the way from one to the next. In the thread of the game.
@@ -3479,6 +3482,7 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
     g_d3d12Overlay.SetWorldTags(std::move(d3dTags));
     float camYawRad = scarlett::abi::GetGameplayCamRot(base, 2).z;
     g_voiceEngine.UpdateSpatialState(pos, camYawRad, voiceSpeakers);
+    g_sounds.Listen({pos.x, pos.y, pos.z}, camYawRad);
     g_remotePeers.SetSpeakingPeerIds(std::move(speakingIds));
     bool voiceHudEnabled = true;
     bool voiceHudMuted = false;
@@ -4708,6 +4712,9 @@ DWORD WINAPI WorkerThread(LPVOID) {
         return g_entitySync.ResolveVehicle(netId, out);
     });
     g_voiceEngine.SetModDir(modDir);
+    if (const auto& opus = g_voiceEngine.Opus(); opus.IsLoaded()) g_sounds.Use({opus.decCreate, opus.decDestroy, opus.decode});
+    if (std::string text; scarlett::voice::detail::ReadSmallFile(modDir + L"\\scarlett_sounds.txt", text)) g_sounds.Choose(static_cast<float>(std::atoi(text.c_str())) / 100.0f);
+    g_voiceEngine.SetAlso([](int32_t* l, int32_t* r, int count) { return g_sounds.Pull(l, r, count); });
     g_nametagOverlay.SetListener([](const std::string& line) { g_panel.Lines().Push(line, "told"); });
     if (std::string text; scarlett::voice::detail::ReadSmallFile(modDir + L"\\scarlett_names.txt", text)) g_remotePeers.ChooseNames(scarlett::sight::NameChoices::Read(text));
     g_nametagOverlay.SetInFrame([] { return g_d3d12Overlay.PagesInFrame(); });
@@ -4768,7 +4775,19 @@ DWORD WINAPI WorkerThread(LPVOID) {
             [](const std::string& id, double volume) {
                 if (volume >= 0.0) g_voiceEngine.SetPlayerVolume(id, static_cast<float>(volume));
                 return static_cast<double>(g_voiceEngine.PlayerVolume(id));
-            }});
+            },
+            &g_sounds,
+            [modDir](int percent) { scarlett::voice::detail::WriteSmallFile(modDir + L"\\scarlett_sounds.txt", std::to_string(percent)); }});
+        // Kept in a file, as the others: on until the player says no.
+        const auto isOn = [modDir](const wchar_t* off) { return GetFileAttributesW((modDir + off).c_str()) == INVALID_FILE_ATTRIBUTES; };
+        const auto keep = [modDir](const wchar_t* off) {
+            return [file = modDir + off](bool on) {
+                if (on) DeleteFileW(file.c_str());
+                else if (HANDLE f = CreateFileW(file.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, 0, nullptr); f != INVALID_HANDLE_VALUE) CloseHandle(f);
+            };
+        };
+        g_scriptGame.SetPhotos(&scarlett::photo::FramePhoto::The(), isOn(L"\\scarlett_photos_off.txt"), keep(L"\\scarlett_photos_off.txt"));
+        g_scriptGame.SetScreens(isOn(L"\\scarlett_screens_off.txt"), keep(L"\\scarlett_screens_off.txt"));
         g_scriptGame.SetHooks(ScriptHooks());
         g_nametagOverlay.SetSuggester([](const std::string& text) {
             std::vector<scarlett::ui::NametagOverlay::ChatSuggestion> out;
@@ -4976,6 +4995,8 @@ DWORD WINAPI WorkerThread(LPVOID) {
                 s_phoneTried = true;
                 const std::string why = scarlett::phone::PhoneApps::Install(g_gameBase.load());
                 scarlett::phone::PhoneGlass::Open(modDir, scarlett::net::Snet2ClientSession::kClientTag);
+                scarlett::picture::PictureStore::The().Open(modDir, scarlett::net::Snet2ClientSession::kClientTag);
+                scarlett::game::ObjectScreens::The().Open(modDir, scarlett::net::Snet2ClientSession::kClientTag);
                 g_live.OpenBodies(modDir, scarlett::net::Snet2ClientSession::kClientTag);
                 LogLine(modDir, "[guards] " + scarlett::guards::Guards::Open(modDir, scarlett::net::Snet2ClientSession::kClientTag, g_gameBase.load(), GetTickCount64()));
                 LogLine(modDir, "[lights] " + scarlett::lights::StreetLights::Open(modDir, scarlett::net::Snet2ClientSession::kClientTag, g_gameBase.load(), GetTickCount64()));
@@ -5451,6 +5472,8 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD reason, LPVOID) {
         scarlett::crash::Close();
         g_pages.OnExit();
         scarlett::phone::PhoneGlass::OnExit();
+        scarlett::picture::PictureStore::The().OnExit();
+        scarlett::game::ObjectScreens::The().OnExit();
         g_live.OnExit();
         scarlett::Tried::OnExit();
         if (g_worker != nullptr) {

@@ -10,6 +10,7 @@
 #include "FrameWatch.h"
 #include "GameAbi.h"
 #include "GameRoom.h"
+#include "ObjectScreen.h"
 #include "TaskOrder.h"
 #include "VehicleParts.h"
 
@@ -160,6 +161,54 @@ static void Doors() {
     Check(parts::LostDoors(Base(), car) == 7, "and it is known which ones");
 }
 
+static uint32_t g_screen = 0;
+static std::string g_asked;
+static void __fastcall ScreenName(abi::RageNativeCallCtx* c) { c->ret[0] = c->args[2] == 0 ? g_screen : 0; }
+/// It reads its lists as the game does (0x3C24720): what each thing measures at +0x10, and the first at +0x28.
+static void __fastcall GiveScreen(abi::RageNativeCallCtx* c) {
+    const auto at = [&](int arg, uint32_t i) { const uint8_t* p = reinterpret_cast<const uint8_t*>(c->args[arg]); uint32_t v = 0; std::memcpy(&v, p + 0x28 + size_t(*reinterpret_cast<const uint32_t*>(p + 0x10)) * i, 4); return v; };
+    for (uint32_t i = 0; i < uint32_t(c->args[6]); ++i) g_asked += std::to_string(c->args[0]) + ": " + std::to_string(at(2, i)) + " " + std::to_string(at(5, i)) + "x" + std::to_string(at(4, i)) + " " + std::to_string(c->args[7] | c->args[8]) + ";";
+}
+
+static void Screens() {
+    const auto put = [](game::Fn fn, auto* code) { const game::Row& row = game::kRows[size_t(fn)]; Put(row.rva, code); std::memcpy(Page(row.rva + row.mark), &row.hash, 8); };
+    put(game::Fn::IsEntityAnObject, Yes);
+    put(game::Fn::RenderTargetHashOf, ScreenName);
+    put(game::Fn::SetEntityRenderTargets, GiveScreen);
+    wchar_t temp[MAX_PATH]{};
+    GetTempPathW(MAX_PATH, temp);
+    const std::wstring dir = std::wstring(temp) + L"scarlett_screens_" + std::to_wstring(GetCurrentProcessId()), file = dir + L"\\" + game::ObjectScreens::kFile;
+    CreateDirectoryW(dir.c_str(), nullptr);
+    const auto trying = [&] { return GetFileAttributesW(file.c_str()) != INVALID_FILE_ATTRIBUTES; };
+    const abi::NativeHandle tv{5, 6};
+    {
+        game::ObjectScreens s;
+        s.Open(dir, "one");
+        Check(s.Give(Base(), tv, 0, 1022, 574, 1000).find("no screen") != std::string::npos && g_asked.empty() && !trying(), "screens: an object without one is not asked for anything");
+        g_screen = 777;
+        Check(s.Give(Base(), tv, 0, 1022, 574, 1000).empty() && g_asked == "5: 777 1022x574 0;", "screens: its name and its measures, as the game reads them");
+        Check(!s.Give(Base(), tv, 1, 1022, 574, 1000).empty() && !s.Give(Base(), tv, 4, 1022, 574, 1000).empty() && !s.Give(Base(), tv, -1, 1022, 574, 1000).empty() && !s.Give(Base(), tv, 0, 2048, 574, 1000).empty() && !s.Give(Base(), tv, 0, 0, 0, 1000).empty()
+            && !s.Give(Base(), abi::NativeHandle{}, 0, 1022, 574, 1000).empty() && g_asked == "5: 777 1022x574 0;", "screens: and nothing that the game would not take");
+        Check(trying(), "screens: while it is not known whether the game can do it, a file says so");
+        s.Step(10000);
+        const bool still = trying();
+        s.Step(20000);
+        Check(still && !trying(), "screens: after a while it is known");
+    }
+    for (int i = 0; i < 2; ++i) { game::ObjectScreens s; s.Open(dir, "one"); (void)s.Give(Base(), tv, 0, 1022, 574, 1000); }  // the game fell both times
+    {
+        game::ObjectScreens s;
+        s.Open(dir, "one");
+        g_asked.clear();
+        Check(s.Give(Base(), tv, 0, 1022, 574, 1000).find("closed twice") != std::string::npos && g_asked.empty(), "screens: after two falls there are none");
+        game::ObjectScreens other;
+        other.Open(dir, "two");
+        Check(other.No(Base(), tv, 0).empty(), "screens: until another version");
+    }
+    DeleteFileW(file.c_str());
+    RemoveDirectoryW(dir.c_str());
+}
+
 static void TooMany() {
     g_breaks = true;
     for (uint32_t i = calls::FaultCount(); i < calls::kMostFaults; ++i) Ask(kQuestion);
@@ -246,7 +295,7 @@ static void HowFull() {
     struct Header { uint64_t data = 1; uint32_t place = 0, most = 0, used = 0; uint8_t rest[0x40]{}; };
     static Header heads[room::kTableCount];
     static uint8_t maker[0x80]{};
-    const int most[] = {200, 150, 250, 300, 600};
+    const int most[] = {200, 150, 250, 300, 600, 1000, 1850};
     for (size_t i = 0; i < room::kTableCount; ++i) {
         const room::Table& t = room::kTables[i];
         heads[i].place = t.place; heads[i].most = most[i];
@@ -303,6 +352,16 @@ static void HowFull() {
     heads[0].used = 20; heads[4].used = 400;
     look();
     Check(who(true) == 111 && who(false) == 11, "room: the movements are for the people");
+    heads[4].used = 100; heads[5].used = 950;
+    look();
+    Check(who(true) == 1 && who(false) == 1 && !r.ForThing(room::For::Script) && r.ForThing(room::For::Player), "room: the things of the scripts are of cars, people and objects");
+    heads[5].used = 880; heads[4].used = 400;
+    look();
+    Check(r.ForThing(room::For::Script) && r.ForThing(room::For::Traffic) == false, "room: and with room again only the traffic waits");
+    heads[5].used = 100; heads[6].used = 1800;
+    look();
+    Check(!r.ForThing(room::For::Script) && r.ForCar(room::For::Player), "room: the same with the list of the owners");
+    heads[6].used = 100;
     *reinterpret_cast<void**>(g_image + room::kTables[4].at) = reinterpret_cast<void*>(uintptr_t(0x10));
     look();
     Check(r.Now(4).used == 400, "room: a table that is not there is not read");
@@ -320,6 +379,7 @@ int main() {
     Times();
     Doors();
     Tasks();
+    Screens();
     TooMany();
     HowFull();
     std::printf(g_failed == 0 ? "ALL OK\n" : "%d FAILED\n", g_failed);

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copies a part of the pages to the screen of the phone of the game, with a dot where the cursor is. All in the thread of the pages, and only
+// Copies a part of the pages to the screen of the phone of the game, or to that of an object, with a dot where the cursor is. All in the thread of the pages, and only
 // when something changed: the game never waits for it.
 #pragma once
 
@@ -68,9 +68,11 @@ inline void Dot(std::vector<uint32_t>& picture, int width, int height, double x,
 
 class GlassPainter {
 public:
+    explicit GlassPainter(screen::GameScreen& screen = screen::GameScreen::The()) : screen_(screen) {}
+
     /// @param x, y the cursor, in pixels of the page. Outside of the part there is none
     void Step(PictureSource& pages, const Cut& cut, int x, int y) {
-        screen::GameScreen& s = screen::GameScreen::The();
+        screen::GameScreen& s = screen_;
         if (!cut.Any()) { if (on_) { on_ = false; s.Clear(); } return; }
         const auto [width, height] = s.Size();
         const screen::Box part = s.Part();
@@ -107,6 +109,7 @@ public:
     }
 
 private:
+    screen::GameScreen& screen_;
     bool on_ = false, finger_ = false;
     Cut cut_;
     screen::Box part_;

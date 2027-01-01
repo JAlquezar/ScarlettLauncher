@@ -691,7 +691,11 @@ inline void World::DefineFiveMGame() {
     DefineShapes();
     DefineLanding();
     DefineWorkshop();
+    DefineThings();
     DefinePlaces();
+    DefineCity();
+    DefineSounds();
+    DefinePhotos();
     DefineIdle();
     // The rounds of a weapon are kept by their kind.
     DefineFiveM("SetPedAmmo", [this](Resource& r, mp::Reader& a, mp::Writer& out) {

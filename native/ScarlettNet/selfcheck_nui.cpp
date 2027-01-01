@@ -3,6 +3,7 @@
 #include "../ScarlettNui/NuiSites.h"
 #include "../ScarlettNui/NuiKeys.h"
 #include "../ScarlettNui/NuiNet.h"
+#include "NuiBoards.h"
 #include "NuiFocus.h"
 #include "NuiLink.h"
 #include "NuiLoading.h"
@@ -11,6 +12,8 @@
 #include <cstdio>
 #include <fstream>
 #include <functional>
+#include <map>
+#include <set>
 #include <thread>
 
 #pragma comment(lib, "user32.lib")
@@ -57,6 +60,8 @@ struct Player final : Pages::Listener {
     void OnPageCall(PageCall& c) override { if (!answer || !answer(c)) pages.Answer(c.number, 200, "Content-Type: application/json; charset=utf-8", "{\"heard\":\"" + c.name + "\"}"); calls.push_back(c); }
     void OnPageLog(int level, const std::string& who, const std::string& text) override { logs.push_back(std::to_string(level) + " " + who + ": " + text); }
     void OnPageLoaded(const std::string& r) override { loaded.push_back(r); }
+    std::map<std::string, bool> empty;
+    void OnPageEmpty(const std::string& r, bool e) override { empty[r] = e; }
 
     bool Wait(const std::function<bool()>& done, uint64_t ms = 30000) {
         const uint64_t end = GetTickCount64() + ms;
@@ -507,6 +512,165 @@ fetch(`https://${GetParentResourceName()}/seen`, { method: 'POST', body: s.color
     if (failures != 0) for (const std::string& l : p.logs) std::printf("  log %s\n", l.c_str());
 }
 
+/// A page with nothing to be seen stops painting, and is back as soon as it has something. What is counted are its frames in each second.
+void RestingPages(const std::wstring& exe) {
+    std::printf("pages that rest\n");
+    Pages pages;
+    Player p(pages);
+    pages.Configure(exe, g_dir + L"\\cache", g_dir + L"\\data");
+    pages.Session("http://server.one");
+    pages.Resize(640, 360);
+    auto pack = std::make_shared<script::Package>();
+    pack->files = {Put("p.html", R"html(<!doctype html><html><body style="margin:0"><div id="box" style="display:none;width:100px;height:100px;background:#ff0000"></div><p id="quiet" style="display:none"></p><script>
+let frames = 0;
+const tick = () => { ++frames; requestAnimationFrame(tick); };
+tick();
+setInterval(() => { quiet.textContent = frames; fetch(`https://${GetParentResourceName()}/beat`, { method: 'POST', body: String(frames) }); frames = 0; }, 1000);
+addEventListener('message', ({ data }) => {
+  if (data.box !== undefined) requestAnimationFrame(() => { box.style.display = data.box ? 'block' : 'none'; });
+  if (data.later) setTimeout(() => {   // as jQuery does it: clear first, and a little less in each frame
+    box.style.opacity = 0;
+    box.style.display = 'block';
+    const from = performance.now(), step = () => { box.style.opacity = Math.min(1, (performance.now() - from) / 300); if (box.style.opacity < 1) requestAnimationFrame(step); };
+    requestAnimationFrame(step);
+  }, data.later);
+});
+</script></body></html>)html")};
+    const auto beat = [&](size_t n) {  // the frames of the second number n from now, or -1
+        p.calls.clear();
+        if (!p.Wait([&] { return p.calls.size() >= n; }, 8000)) return -1;
+        return std::atoi(p.calls[n - 1].body.c_str());
+    };
+    const auto red = [&] { return PixelAt(pages, 50, 50) == 0xFFFF0000; };
+    pages.Open(PageFiles{"sleepy", "p.html", 0, pack});
+    Check(p.Wait([&] { return !p.calls.empty(); }), "rest: the page works");
+    const int before = beat(1);
+    Check(p.Wait([&] { return p.empty["sleepy"]; }, 10000), "rest: it says that nothing of it is seen");
+    const int asleep = beat(3);
+    std::printf("  frames in a second: %d, and %d while it rests\n", before, asleep);
+    Check(before >= 20 && asleep >= 0 && asleep <= 2, "rest: and its frames stop, but not its clock");
+    uint64_t at = GetTickCount64();
+    pages.Say("sleepy", "{\"box\":true}");
+    Check(p.Wait(red, 3000), "rest: a message brings it back");
+    std::printf("  back in %d ms\n", int(GetTickCount64() - at));
+    Check(!p.empty["sleepy"] && beat(2) >= 20, "rest: with its frames");
+    pages.Say("sleepy", "{\"box\":false,\"later\":7000}");
+    Check(p.Wait([&] { return p.empty["sleepy"] && !red(); }, 6500) , "rest: it goes again");
+    Check(p.Wait(red, 6000), "rest: one that shows itself by its own clock is seen whole");
+    pages.Say("sleepy", "{\"box\":false}");
+    Check(p.Wait([&] { return p.empty["sleepy"]; }, 8000) && beat(2) <= 2, "rest: and rests again");
+    pages.SetFocus("sleepy", true, true);
+    Check(beat(3) >= 20 && p.empty["sleepy"], "rest: with the control it does not, although it is empty");
+    pages.SetFocus("", false, false);
+    Check(beat(3) <= 2, "rest: without it, it does");
+    pages.Rest(false);
+    Check(beat(3) >= 20, "rest: turned off, no page rests");
+    pages.Rest(true);
+
+    // What is seen of each page, one by one. A page that is taken for empty when it is not would go from the screen.
+    struct Case { const char* name; const char* body; bool empty; };
+    const Case cases[] = {
+        {"text", "<p>hello</p>", false}, {"nothing", "", true}, {"hidden", "<div style='visibility:hidden'><b>a</b></div>", true}, {"child", "<div style='visibility:hidden'><b style='visibility:visible'>a</b></div>", false},
+        {"clear", "<div style='opacity:0'><img width=50 height=50></div>", true}, {"red", "<div style='width:9px;height:9px;background:rgb(255,0,0)'></div>", false}, {"veil", "<div style='width:100vw;height:100vh;background:rgba(0,0,0,0)'></div>", true},
+        {"shade", "<div style='width:0;height:0;box-shadow:20px 20px 0 9px #fff'></div>", false}, {"before", "<style>i::before{content:'';position:absolute;width:9px;height:9px;background:#fff}</style><i></i>", false},
+        {"flat", "<div style='height:0'>text that does not fit</div>", false}, {"away", "<div style='position:fixed;left:-500px;width:90px'>drawer</div>", true}, {"canvas", "<canvas></canvas>", false}, {"border", "<div style='width:0;border-top:9px solid #fff;border-left:9px solid transparent'></div>", false},
+        {"shadow", "<div id=s></div><script>s.attachShadow({mode:'open'}).innerHTML='<b>in</b>'</script>", false}, {"field", "<input style='background:none;border:0'>", false}, {"contents", "<div style='display:contents'>bare</div>", false},
+        {"picture", "<div style='width:9px;height:9px;background:linear-gradient(red,blue)'></div>", false}, {"body", "<style>body{background:#123}</style>", false}, {"svg", "<svg width=20 height=20><circle r=9 cx=9 cy=9 /></svg>", false}};
+    for (const Case& c : cases) {
+        auto one = std::make_shared<script::Package>();
+        one->files = {Put("p.html", std::string("<!doctype html><html><body>") + c.body + "</body></html>")};
+        pages.Open(PageFiles{c.name, "p.html", 0, one});
+    }
+    p.Wait([&] { return std::all_of(std::begin(cases), std::end(cases), [&](const Case& c) { return !c.empty || p.empty[c.name]; }); }, 15000);
+    p.Wait([] { return false; }, 2500);
+    for (const Case& c : cases) Check(p.empty[c.name] == c.empty, std::string("rest: ") + c.name + (c.empty ? " is empty" : " is seen"));
+    pages.CloseAll();
+    if (failures != 0) for (const std::string& l : p.logs) std::printf("  log %s\n", l.c_str());
+}
+
+/// The measures of the pages of the objects: what the game is asked for, and where each one is in the picture of all of them.
+void BoardSizes() {
+    std::printf("the measures of the pages of the objects\n");
+    std::set<std::pair<int, int>> all;
+    bool fit = true, shape = true, apart = true, odd = true;
+    const int pages[][2] = {{1280, 720}, {1920, 1080}, {800, 600}, {512, 512}, {16, 16}, {4096, 16}, {16, 4096}, {1024, 768}, {400, 800}, {4096, 4096}, {0, -5}, {99999, 720}};
+    for (const auto& page : pages)
+        for (int slot = 0; slot < BoardSize::kCount; ++slot) {
+            const BoardSize s = BoardSize::Of(slot, page[0], page[1]);
+            const int left = slot % 2 * 1024, top = slot / 2 * 768;
+            fit = fit && s.place.Any() && s.place.left == left && s.place.top == top && s.place.right <= left + 1024 && s.place.bottom <= top + 768;
+            apart = apart && s.wide >= int(screen::kLeastSide) && s.high >= int(screen::kLeastSide) && s.wide <= 1022 && s.high <= 766;
+            odd = odd && s.wide % 16 != 0 && s.high % 16 != 0;
+            if (page[0] >= 400 && page[0] <= 1920) shape = shape && std::fabs(double(s.wide) / s.high * page[1] / page[0] - 1) < 0.05;
+            all.insert({slot, s.wide * 10000 + s.high});
+            for (int other = 0; other < slot; ++other) { const BoardSize o = BoardSize::Of(other, page[0], page[1]); apart = apart && (o.wide != s.wide || o.high != s.high); }
+        }
+    Check(fit, "boards: each page in its place of the picture");
+    Check(apart && odd, "boards: no two textures measure the same, nor a round number");
+    Check(shape, "boards: with the shape of the page");
+    const BoardSize usual = BoardSize::Of(0, 1280, 720);
+    Check(usual.wide == 1022 && usual.high == 574 && usual.place == Cut{0, 0, 1024, 576} && BoardSize::Of(3, 1280, 720).wide == 1010, "boards: the usual one");
+}
+
+/// Several pages of objects, for real, in their own process.
+void BoardPages(const std::wstring& exe) {
+    std::printf("pages of objects\n");
+    Boards boards;
+    std::mutex mu;
+    std::vector<PageCall> calls;
+    std::vector<std::string> logs;
+    Boards::Plugin plugin;
+    plugin.exe = exe;
+    plugin.cache = g_dir + L"\\cache";
+    plugin.store = g_dir + L"\\boards";
+    plugin.log = [&](int level, const std::string& who, const std::string& text) { std::lock_guard<std::mutex> lock(mu); logs.push_back(std::to_string(level) + " " + who + ": " + text); };
+    plugin.call = [&](PageCall& c) { std::lock_guard<std::mutex> lock(mu); calls.push_back(c); return true; };
+    boards.Configure(std::move(plugin));
+    boards.Session("http://server.one");
+    const auto wait = [&](const std::function<bool()>& done, int ms = 30000) { for (const uint64_t end = GetTickCount64() + ms; GetTickCount64() < end; Sleep(10)) { std::lock_guard<std::mutex> lock(mu); if (done()) return true; } return false; };
+    const auto at = [&](int x, int y) { uint32_t v = 0; boards.Picture().Borrow([&](const PictureReader& p, uint32_t) { if (x < int(p.Head()->width) && y < int(p.Head()->height)) std::memcpy(&v, p.Pixels() + size_t(y) * p.Head()->stride + size_t(x) * 4, 4); }); return v; };
+    const auto called = [&](const std::string& name) { return std::find_if(calls.begin(), calls.end(), [&](const PageCall& c) { return c.name == name; }); };
+    auto pack = std::make_shared<script::Package>();
+    pack->files = {Put("tv.html", R"html(<!doctype html><html><body style="margin:0;background:#102030"><div id="box" style="position:absolute;right:0;bottom:0;width:100px;height:100px;background:#ff0000"></div><script>
+const say = (name, body) => fetch(`https://${GetParentResourceName()}/${name}`, { method: 'POST', body: JSON.stringify(body) }).then(r => r.text());
+addEventListener('message', ({ data }) => { box.style.background = data.colour; say('heard', [data.colour, innerWidth, innerHeight]).then(t => { document.title = t; say('answered', t); }); });
+addEventListener('mousedown', e => say('down', [e.button, e.clientX, e.clientY]));
+addEventListener('wheel', e => say('wheel', [Math.sign(e.deltaY)]));
+</script></body></html>)html")};
+    Check(boards.ProcessId() == 0, "boards: no process until one is on an object");
+    boards.Open(0, "telly", "tv.html", pack, 1280, 720);
+    boards.Open(3, "telly", "tv.html", pack, 800, 600);
+    boards.Say(0, "{\"colour\":\"#00ff00\"}");
+    boards.Show(0, true);
+    boards.Show(3, true);
+    Check(wait([&] { return boards.Loaded(0) && boards.Loaded(3); }), "boards: two pages of one resource");
+    Check(wait([&] { return called("heard") != calls.end(); }, 5000) && called("heard")->body == "[\"#00ff00\",1280,720]" && called("heard")->resource == "telly" && called("heard")->number >= Boards::kFirstCall,
+        "boards: a page has the measures that it asked for, and what was said before it was there arrives");
+    int64_t number = 0;
+    { std::lock_guard<std::mutex> lock(mu); if (called("heard") != calls.end()) number = called("heard")->number; }
+    boards.Answer(number, 200, "Content-Type: text/plain\r\n", "fine");
+    Check(wait([&] { return called("answered") != calls.end() && called("answered")->body == "\"fine\""; }, 5000), "boards: and its resource answers it");
+    Check(wait([&] { return at(1000, 560) == 0xFF00FF00 && at(10, 10) == 0xFF102030 && at(1024 + 790, 768 + 590) == 0xFFFF0000 && at(1024 + 10, 768 + 10) == 0xFF102030; }, 5000), "boards: each one in its place, smaller if it does not fit");
+    Check(at(1030, 10) == 0 && at(10, 600) == 0, "boards: and nothing where there is none");
+    boards.Mouse(0, WM_MOUSEMOVE, 0, 0, 640, 360);
+    boards.Mouse(0, WM_RBUTTONDOWN, MK_RBUTTON, 0, 640, 360);
+    Check(wait([&] { return called("down") != calls.end(); }, 5000) && called("down")->body.compare(0, 9, "[2,640,36") == 0, "boards: the mouse, in pixels of the page: " + (calls.empty() ? "" : calls.back().body));
+    boards.Mouse(0, WM_RBUTTONUP, 0, 0, 640, 360);
+    boards.Mouse(0, WM_MOUSEWHEEL, 0, uint32_t(-120), 640, 360);
+    Check(wait([&] { return called("wheel") != calls.end(); }, 5000) && called("wheel")->body == "[1]", "boards: and its wheel");
+    Check(screen::GameScreen::Board(0).Is(1022, 574) && screen::GameScreen::Board(3).Is(1010, 766) && !screen::GameScreen::Board(1).On(), "boards: the textures of the game are looked for");
+    boards.Show(3, false);
+    Check(wait([&] { return !screen::GameScreen::Board(3).On(); }, 2000) && screen::GameScreen::Board(0).On(), "boards: not that of the one that nobody can see");
+    boards.Show(3, true);
+    Check(wait([&] { return screen::GameScreen::Board(3).On(); }, 2000), "boards: until somebody does");
+    boards.Close(0);
+    Check(wait([&] { return !screen::GameScreen::Board(0).On() && at(10, 10) == 0; }, 5000) && boards.Loaded(3), "boards: one is closed and the other goes on");
+    boards.Session("http://server.two");
+    Check(wait([&] { return boards.ProcessId() == 0 && !screen::GameScreen::Board(3).On(); }, 5000), "boards: another server, and nothing stays");
+    boards.Stop();
+    if (failures != 0) for (const std::string& l : logs) std::printf("  log %s\n", l.c_str());
+}
+
 /// Something of the home of the player: a place on this PC that writes down who comes. It answers everybody, as many routers do.
 class AtHome {
 public:
@@ -936,12 +1100,19 @@ void BazaarPages(const std::wstring& exe) {
 
 }  // namespace
 
-int main() {
+int main(int argc, char** argv) {
     SetConsoleOutputCP(CP_UTF8);
     wchar_t temp[MAX_PATH], plugins[MAX_PATH];
     GetTempPathW(MAX_PATH, temp);
     g_dir = std::wstring(temp) + L"scarlett_nui_check_" + std::to_wstring(GetCurrentProcessId());
     CreateDirectoryW(g_dir.c_str(), nullptr);
+    if (GetEnvironmentVariableW(L"SCARLETT_PLUGINS", plugins, MAX_PATH) == 0) wcscpy_s(plugins, L"plugins");
+    const std::string only = argc > 1 ? argv[1] : "";
+    if (only != "boards") RestingPages(std::wstring(plugins) + L"\\ScarlettNui.exe");
+    if (only == "rest") { std::printf("%d checks, %d failures\n", checks, failures); return failures == 0 ? 0 : 1; }
+    BoardSizes();
+    BoardPages(std::wstring(plugins) + L"\\ScarlettNui.exe");
+    if (only == "boards") { std::printf("%d checks, %d failures\n", checks, failures); return failures == 0 ? 0 : 1; }
     Rules();
     WhereThePagesGo();
     WhoHasTheControl();
@@ -949,7 +1120,6 @@ int main() {
     HowFarTheBarIs();
     TheTitleIsPassed();
     Pictures();
-    if (GetEnvironmentVariableW(L"SCARLETT_PLUGINS", plugins, MAX_PATH) == 0) wcscpy_s(plugins, L"plugins");
     RealPages(std::wstring(plugins) + L"\\ScarlettNui.exe");
     TheHomeOfThePlayer(std::wstring(plugins) + L"\\ScarlettNui.exe");
     ChatPage(std::wstring(plugins) + L"\\ScarlettNui.exe");

@@ -10,6 +10,12 @@
 #include "GroundMarks.h"
 #include "LiveWire.h"
 #include "MapMarks.h"
+#include "CityKeeper.h"
+#include "PhotoDesk.h"
+#include "PictureShelf.h"
+#include "SoundMix.h"
+#include "SoundShelf.h"
+#include "MapPlacer.h"
 #include "PhoneTypes.h"
 #include "ScriptControls.gen.h"
 #include "ScriptDraw.h"
@@ -125,6 +131,26 @@ struct GameLink {
     virtual bool GameNotice(const std::string&, const std::string&, const std::string&, double) { return false; }
     /// A clip of the game on a body: ScriptWorldClips.h. False if its dictionary is not loaded.
     virtual bool PlayClip(abi::NativeHandle, const clips::Clip&) { return false; }
+    /// ScriptWorldCity.h: the pieces of the city.
+    virtual bool PieceInFront(double /*metres*/, places::Ahead&) { return false; }
+    virtual bool HidePiece(const places::Hide&, bool /*hide*/) { return false; }
+    virtual places::PartIs CityPart(uint64_t) { return places::PartIs::Unknown; }
+    virtual void ShowCityPart(uint64_t, bool) {}
+    /// ScriptWorldSound.h: the sounds of the resources. Nothing when this computer does not play them.
+    virtual sound::Mix* Sounds() { return nullptr; }
+    /// ScriptWorldPictures.h: the drawings of the resources that the game has. Nothing when it cannot have them.
+    virtual picture::Shelf* Pictures() { return nullptr; }
+    virtual void PutPictures(uint64_t, bool) {}
+    /// ScriptWorldPhoto.h: who takes the photos of the game, and whether the player lets it.
+    virtual photo::Camera* Camera() { return nullptr; }
+    virtual bool PhotosWanted() { return true; }
+    virtual void KeepPhotos(bool) {}
+    /// ScriptWorldBoards.h: the screens of the objects. Why an object does not have one, and why it cannot be given one with those measures.
+    virtual std::string NoScreen(abi::NativeHandle, int /*which*/) { return "this game cannot do it"; }
+    virtual std::string ScreenOn(abi::NativeHandle, int /*which*/, int /*wide*/, int /*high*/) { return "this game cannot do it"; }
+    virtual bool ScreensWanted() { return true; }
+    virtual void KeepScreens(bool) {}
+    virtual void KeepSounds(int /*percent*/) {}
     /// The name of a mark of the map, already as the game takes it.
     virtual void NameMark(int64_t, const std::string&) {}
     /// ScriptWorldCars.h. The plate is as the resource wrote it, and the fuel goes from 0 to 1: below zero there is no tank.
@@ -177,17 +203,12 @@ struct GameLink {
     /// The parts of any vehicle of the game for that slot.
     virtual std::vector<uint32_t> PartsFor(uint32_t /*slot*/) { return {}; }
 
-    // ---- ScriptWorldPlaces.h.
+    // ---- ScriptWorldThings.h.
 
     /// Takes that weapon away, or all of them with zero. How many it took.
     virtual int Disarm(abi::NativeHandle, uint32_t /*weapon*/) { return 0; }
-    /// A part of the map that comes with the game and is not always there: -1 the game has none with that key, 0 hidden, 1 shown.
-    virtual int MapPart(uint64_t) { return -1; }
-    virtual void ShowMapPart(uint64_t, bool) {}
     /// Which of those models touches a ball there, also if it is a piece of the map, or -1.
     virtual int ModelAt(const float[3], float /*reach*/, const std::vector<uint64_t>&) { return -1; }
-    /// What the map has with that model around a place, and with `scripts` also what the scripts made.
-    virtual void HideModel(const float[3], float /*radius*/, uint64_t /*model*/, bool /*scripts*/, bool /*hide*/) {}
     /// How far the flames go, from 0 to 25. False when the game did not want to.
     virtual bool Burn(const float[3], int /*reach*/, bool /*gas*/) { return false; }
     /// Zero turns it off.
@@ -254,6 +275,7 @@ public:
     void Open(const std::wstring& directory, PackageStore::Fetch fetch) {
         directory_ = directory;
         store_.Open(directory + L"\\script_cache", std::move(fetch));
+        shelf_.Use([this](const std::string& sha, uint64_t bytes, Bytes& out) { return store_.ReadCached(sha, bytes, out); });
         choices_.Open(directory + L"\\script_keys.txt");
     }
 
@@ -322,15 +344,19 @@ public:
         Receive();
         StartReady();
         StepPages();
+        StepPictures();
         StepPhone();
         StepChat();
         Frame();
+        StepPlaces();
         StepLanding();
+        StepSounds();
+        StepPhotos();
+        StepBoards();
         ApplyFocus();
         CheckCuts();
         ApplyVoice();
         StepWorkshop();
-        StepHides();
         ShowDrawing();
         TellLoading();
         kvp_.Step(now);
@@ -360,7 +386,12 @@ public:
         linesChanged_ = false;
         submixes_.clear();
         EndLanding();
+        ClearPlaces();
         stood_ = {};
+        ClearSounds();
+        photosBy_.clear();
+        duis_.clear();
+        screens_.clear();
         holder_ = filming_ = -1;
         toldBack_.clear();
         fivem_.clear();
@@ -430,7 +461,7 @@ private:
     struct KeyState { bool down = false, before = false, ours = true; };
     /// What a resource has in the phone of the game.
     struct PhonePart {
-        struct Mine { std::string id, event; phone::Icon icon; };
+        struct Mine { std::string id, event; phone::Icon icon; uint64_t drawing = 0; };
         std::vector<Mine> mine;
         std::set<uint32_t> hidden, locked;
     };
@@ -457,7 +488,7 @@ private:
     struct Pen { float size = 1, left = 0, right = 1, alpha = 1; uint32_t colour = 0xFFFFFF; int align = 0; uint8_t edge = 0; };
     struct Writing { std::string entry; std::vector<std::string> parts; };
     // ScriptWorldMap.h: a mark of the map, with what was said of it and what it wears.
-    struct Mark { marks::Look look; mp::Vec at; bool area = false, follows = false; std::vector<uint32_t> worn; uint32_t picture = 0, dot = 0; uint64_t until = 0; };
+    struct Mark { marks::Look look; mp::Vec at; bool area = false, follows = false; std::vector<uint32_t> worn; uint32_t picture = 0, dot = 0; uint64_t until = 0, drawing = 0; int64_t plain = 0; };
     static constexpr size_t kMostMarks = 512;  // of each resource
     struct FiveMPart { Pen pen; Writing writing; bool origin = false; mp::Vec at; std::map<int64_t, Mark> marks; std::set<int64_t> points; uint64_t noticeAt = 0; };
     struct Line { std::string text; std::vector<std::pair<uint32_t, uint32_t>> inks; };
@@ -635,6 +666,7 @@ private:
         Resource& mine = *r;
         resources_.push_back(std::move(r));
         OpenPage(mine);  // before its scripts: what they say to it while they load waits for it
+        OpenPlaces(mine);
         std::string problem;
         size_t script = 0;
         for (const PackageFile& f : mine.package->files) if (f.script) LoadInto(mine, f.path[0] == '@' ? f.path : "@" + w.id + "/" + f.path, w.result.scripts[script++], problem);
@@ -676,6 +708,11 @@ private:
         ClosePage(r);
         ForgetKeys(instance);
         ForgetCompat(instance);
+        ForgetPlaces(instance);
+        ForgetSounds(instance);
+        ForgetPictures(instance);
+        photos_.Forget(instance);
+        ForgetBoards(instance);
         const auto it = std::find_if(resources_.begin(), resources_.end(), [&](const auto& x) { return x.get() == &r; });
         const std::unique_ptr<Resource> gone = std::move(*it);
         resources_.erase(it);
@@ -1055,7 +1092,7 @@ private:
     }
     /// From the chat, or from ExecuteCommand: what is not from here is from the server.
     void Typed(const std::string& line) {
-        if (!open_ || RunCommand(line) || KeyOrders(line)) return;
+        if (!open_ || RunCommand(line) || KeyOrders(line) || PlaceOrders(line) || SoundOrders(line) || PhotoOrders(line) || BoardOrders(line)) return;
         if (Lower(line) == "disconnect") { game_.Leave(); return; }
         Message m;
         m.kind = MessageKind::ClientCommand;
@@ -1296,18 +1333,8 @@ private:
     int PartNumber(const Tuned* t, abi::NativeHandle car, int kind);
     void DefineWorkshop();
 
-    // ---------------------------------------------------------------- what is taken away or brought: ScriptWorldPlaces.h
+    // ---------------------------------------------------------------- what is taken away or brought: ScriptWorldThings.h
 
-    /// A part of the map that the scripts showed or hid, how it was before, and who wants it so.
-    struct MapHold { bool before = false; std::set<uint32_t> who; };
-    struct Hide {
-        uint32_t instance = 0;
-        float at[3]{}, radius = 0;
-        uint64_t model = 0;
-        bool scripts = false, away = false;
-        uint64_t next = 0;
-        bool Same(const Hide& o) const { return model == o.model && radius == o.radius && at[0] == o.at[0] && at[1] == o.at[1] && at[2] == o.at[2]; }
-    };
     struct Fire { uint32_t instance = 0; int64_t number = 0; mp::Vec at; };
     // ScriptWorldSight.h
     struct Effect { std::set<uint32_t> who; uint64_t at = 0; };
@@ -1323,14 +1350,74 @@ private:
     void DefineSight();
     bool TurnedOff(const char* name) const { return !off_.empty() && off_.count(Lower(name)) != 0; }
     void DefinePlace(const char* name, Function f);
-    static uint64_t MapPartAt(const detail::Given& g);
-    void WantMapPart(Resource& r, const detail::Given& g, bool shown);
-    void PutHide(Hide& h, bool away);
     void PutOut(const Fire& f);
-    void StepHides();
-    void ForgetPlaces(uint32_t instance);
-    void DefinePlaces();
+    void ForgetFires(uint32_t instance);
+    void DefineThings();
 
+    // ScriptWorldPlaces.h: the maps of objects.
+    struct PlaceHands;
+    void DefinePlaces();
+    bool PutPlaces(Resource& r, const std::string& name, std::string_view text, std::string& why);
+    void OpenPlaces(Resource& r);
+    void StepPlaces();
+    void ForgetPlaces(uint32_t instance);
+    void ClearPlaces();
+    bool PlaceOrders(const std::string& line);
+    void DefineCity();                   // ScriptWorldCity.h
+    bool PieceOrders(const std::string& line);
+    // ScriptWorldSound.h: one that a script asked for, until it is over.
+    struct Noise { uint32_t instance = 0; std::string name; sound::How how; double from = 0; int64_t entity = 0; uint64_t askedAt = 0; bool loading = true; };
+    void DefineSounds();
+    void ReadHow(mp::Reader& a, Noise& n, double& from, int& fadeMs);
+    const PackageFile* SoundNamed(Resource& r, std::string name);
+    bool SoundsOn() const;
+    void StepSounds();
+    bool PlaceNoise(Noise& n);
+    void ForgetSounds(uint32_t instance);
+    // ScriptWorldPictures.h
+    static bool IsDrawing(const std::string& name);
+    uint64_t DrawingOf(Resource& r, const std::string& file, picture::Use use);
+    uint64_t DrawingName(uint64_t id);
+    void DrawMark(Mark& m);
+    void StepPictures();
+    void ForgetPictures(uint32_t instance);
+    void ClearSounds();
+    bool SoundOrders(const std::string& line);
+    void DefinePhotos();                 // ScriptWorldPhoto.h
+    std::string PhotosOff();
+    void StepPhotos();
+    bool PhotoOrders(const std::string& line);
+
+    /// ScriptWorldBoards.h. A page for the objects: it has a place, and is open, from the first object on which it is put.
+    struct Dui {
+        struct On { int64_t object = 0; int which = 0; };
+        uint32_t instance = 0, buttons = 0, copies = 0;
+        std::string address;
+        int wide = 0, high = 0, slot = -1, textureWide = 0, textureHigh = 0, asks = 0;
+        double x = 0, y = 0;
+        bool open = false, shown = false, drawn = false, told = false;
+        uint64_t askAt = 0;
+        std::vector<On> on;
+        std::vector<std::string> early;  // what was said to it before it was open
+    };
+    struct ScreenOf { int slot = 0, wide = 0, high = 0; };
+    static constexpr int kBoards = kBoardPlaces, kBoardsOfOne = 4, kMostAsks = 6;
+    static constexpr size_t kMostDuis = 16, kMostScreens = 16, kMostEarly = 200;
+    static constexpr uint64_t kAskAgainMs = 5000;
+    static constexpr double kBoardFar = 80;  // metres from which a page on an object is not drawn
+    void DefineBoards();
+    std::string BoardsOff();
+    std::string BoardPage(Resource& r, std::string page, std::string& why);
+    Dui* DuiOf(Resource& r, int64_t number);
+    void OpenDui(Resource& r, Dui& d);
+    void CloseDui(Dui& d);
+    bool SeatDui(Dui& d, int wanted);
+    std::string PutDui(Resource& r, Dui& d, int64_t object, int which);
+    double NearestOf(Dui& d, const mp::Vec& me);
+    void StepBoards();
+    void ForgetBoards(uint32_t instance);
+    bool HasBoard(uint32_t instance) const;
+    bool BoardOrders(const std::string& line);
     void DefineLanding();
     void StepLanding();
     void EndLanding();
@@ -1433,6 +1520,20 @@ private:
     uint64_t tiesAt_ = 0, armsAt_ = 0;
     uint64_t placedAt_ = 0, placedReadAt_ = 0;
     std::set<uint32_t> shut_;            // the vehicles that do not open for this player
+    places::Placer placer_;              // ScriptWorldPlaces.h
+    places::CityKeeper city_;            // ScriptWorldCity.h
+    sound::Shelf shelf_;                 // ScriptWorldSound.h
+    std::map<int64_t, Noise> noises_;
+    std::set<std::string> noiseTold_;
+    int64_t lastNoise_ = 0;
+    std::map<std::tuple<uint32_t, std::string, picture::Use>, uint64_t> drawings_;  // ScriptWorldPictures.h: of which resource, which file and where
+    uint32_t picturesSeen_ = 0;
+    bool picturesOff_ = false;
+    photo::Desk photos_;                 // ScriptWorldPhoto.h
+    std::map<std::string, int> photosBy_;  // how many each resource took on this server
+    places::Spot placesEye_;
+    uint64_t placesAt_ = 0;
+    bool placesSeen_ = false, placesOff_ = false;
     Landing landing_;
     Stood stood_;                 // where it was before the resources moved it
     int64_t holder_ = -1, filming_ = -1;  // the resource that keeps the character still, and the one that shows its own camera
@@ -1481,9 +1582,12 @@ private:
     std::map<int64_t, abi::NativeHandle> handles_;
     nui::Focus focus_;
     nui::Hold held_;
-    bool pagesWere_ = true, pagesWindow_ = false;
+    bool pagesWere_ = true, pagesWindow_ = false, pagesRest_ = true;
     std::tuple<bool, int, int> loadingTold_{};
     int64_t lastDui_ = 0;
+    std::map<int64_t, Dui> duis_;  // ScriptWorldBoards.h
+    std::map<std::pair<int64_t, int>, ScreenOf> screens_;  // the objects that were given one. They keep it, with its measures, until they are deleted
+    uint64_t boardsAt_ = 0;
     std::map<int64_t, uint32_t> pageCalls_;
     KeyChoices choices_;
     std::map<std::string, Mapping> mappings_;
@@ -1504,8 +1608,6 @@ private:
     std::map<uint32_t, std::vector<uint32_t>> paints_;
     std::unordered_map<uint32_t, int64_t> partColours_;
     std::set<std::string> off_;                             // what the server turned off, in small letters
-    std::map<uint64_t, MapHold> mapHolds_;
-    std::vector<Hide> hides_;
     std::vector<Fire> fires_;
     std::map<uint32_t, uint32_t> panelsOf_;  // resource -> the panels of the game that it has out
     std::array<uint64_t, hud::kPanelCount> panelUntil_{};
@@ -1513,8 +1615,6 @@ private:
     std::map<uint32_t, Effect> effects_;
     std::vector<Filter> filters_;  // the last one is the one that is seen
     Filter filterTold_;
-    uint64_t hidesAt_ = 0;
-    size_t hideTurn_ = 0;
     int64_t fireNumber_ = 0;
     std::vector<Function> functions_;
 };
@@ -1545,5 +1645,11 @@ private:
 #include "ScriptWorldBones.h"
 #include "ScriptWorldLanding.h"
 #include "ScriptWorldWorkshop.h"
-#include "ScriptWorldPlaces.h"
+#include "ScriptWorldThings.h"
 #include "ScriptWorldSight.h"
+#include "ScriptWorldPlaces.h"
+#include "ScriptWorldCity.h"
+#include "ScriptWorldSound.h"
+#include "ScriptWorldPictures.h"
+#include "ScriptWorldPhoto.h"
+#include "ScriptWorldBoards.h"

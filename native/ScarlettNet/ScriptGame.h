@@ -5,6 +5,7 @@
 #include "CamGate.h"
 #include "CarPapers.h"
 #include "CarWorkshop.h"
+#include "CityParts.h"
 #include "EntitySync.h"
 #include "GameNotice.h"
 #include "GameScreen.h"
@@ -14,13 +15,14 @@
 #include "LiveWire.h"
 #include "MapCalls.h"
 #include "GameWeapons.h"
-#include "MapParts.h"
 #include "MapThings.h"
 #include "NametagOverlay.h"
 #include "NativeInvoker.h"
 #include "PhoneApps.h"
 #include "PhoneGlass.h"
 #include "Police.h"
+#include "ObjectScreen.h"
+#include "PictureStore.h"
 #include "RemotePeers.h"
 #include "ScreenCard.h"
 #include "ScriptSpawner.h"
@@ -158,6 +160,29 @@ public:
         const notice::Kind* k = notice::KindOf(kind);
         return k && notice::Show(base_, *k, title, line, seconds);
     }
+    sound::Mix* Sounds() override { return sound_.mix; }
+    picture::Shelf* Pictures() override { return &drawings_; }
+    void PutPictures(uint64_t now, bool off) override {
+        picture::PictureStore::The().Step(base_, now);
+        drawings_.Step(picture::PictureStore::The(), now, off);
+        for (const auto& line : drawings_.TakeLines()) Log(line.first ? 1 : 0, "pictures", line.second);
+        if (!drawnSaid_ && picture::PictureStore::Drawn() > 0) { drawnSaid_ = true; Log(0, "pictures", "the phone of the game asked for the drawing of a resource, and it has it"); }
+    }
+    photo::Camera* Camera() override { return camera_; }
+    bool PhotosWanted() override { return photosWanted_; }
+    void KeepPhotos(bool on) override { photosWanted_ = on; if (keepPhotos_) keepPhotos_(on); }
+    std::string NoScreen(abi::NativeHandle h, int which) override {
+        if (!hooks_.framed || !hooks_.framed()) return "the plugin is not inside of the frames of the game";
+        return game::ObjectScreens::The().No(base_, h, which);
+    }
+    std::string ScreenOn(abi::NativeHandle h, int which, int wide, int high) override { return game::ObjectScreens::The().Give(base_, h, which, wide, high, GetTickCount64()); }
+    bool ScreensWanted() override { return screensWanted_; }
+    void KeepScreens(bool on) override { screensWanted_ = on; if (keepScreens_) keepScreens_(on); }
+    void KeepSounds(int percent) override { if (sound_.keep) sound_.keep(percent); }
+    bool PieceInFront(double metres, places::Ahead& out) override { return base_ != 0 && city::InFront(base_, ped_, float(metres), out); }
+    bool HidePiece(const places::Hide& h, bool hide) override { return base_ != 0 && city::HidePiece(base_, h, hide); }
+    places::PartIs CityPart(uint64_t key) override { return city::StateOf(base_, key); }
+    void ShowCityPart(uint64_t key, bool show) override { if (base_ != 0) city::ShowPart(base_, key, show); }
     bool GroundMark(const ground::Spec& s, uint64_t now) override { return ground_.Want(s, now); }
     void EndGround(uint64_t now) override {
         ground_.Step(now, [this](const ground::Spec& s) { return game::MakeMarker(base_, ground::Object::Model(s)); }, [this](int32_t h) { game::RemoveMarker(base_, h); });
@@ -232,16 +257,7 @@ public:
     bool HidesPanels() override { return hud::GameHud::On(); }
     void HidePanels(uint32_t panels) override { hud::Out().store(panels); }
     bool MakesCharacter() override { return hooks_.studio && hooks_.studio(); }
-    int MapPart(uint64_t key) override { return !mapparts::Has(base_, key) ? -1 : game::IsIplActiveHash(base_, key) ? 1 : 0; }
     int ModelAt(const float at[3], float reach, const std::vector<uint64_t>& models) override { return mapthings::Near(base_, at, reach, models.data(), models.size()); }
-    void ShowMapPart(uint64_t key, bool on) override { if (on) game::RequestIplHash(base_, key); else game::RemoveIplHash(base_, key); }
-    void HideModel(const float at[3], float radius, uint64_t model, bool scripts, bool hide) override {
-        if (base_ == 0) return;
-        const abi::Vec3 where{at[0], at[1], at[2]};
-        if (!hide) game::RemoveModelHide(base_, where, radius, model, false);
-        else if (scripts) game::CreateModelHide(base_, where, radius, model, true, false);
-        else game::CreateModelHideExcludingScriptObjects(base_, where, radius, model, true);
-    }
     bool Burn(const float at[3], int reach, bool gas) override { return base_ != 0 && game::StartScriptFire(base_, abi::Vec3{at[0], at[1], at[2]}, float(reach), nullptr, 1.0f, gas ? 1 : 0) != 0; }
     void TuneRadio(abi::NativeHandle car, uint32_t station) override { if (Exists(car)) game::TuneRadio(base_, car, station); }
 
@@ -417,8 +433,14 @@ public:
         std::function<void(double)> hears, speaks;
         std::function<double()> usual;
         std::function<double(const std::string&, double)> volume;
+        sound::Mix* mix = nullptr;               // the sounds of the resources
+        std::function<void(int)> keep;           // how loud the player wants them, for the next day
     };
     void SetVoice(Sound sound) { sound_ = std::move(sound); }
+    /// Who takes the photos, whether the player lets it, and how that is kept for the next day.
+    void SetPhotos(photo::Camera* camera, bool wanted, std::function<void(bool)> keep) { camera_ = camera; photosWanted_ = wanted; keepPhotos_ = std::move(keep); }
+    /// Whether the player lets the objects have pages, and how that is kept.
+    void SetScreens(bool wanted, std::function<void(bool)> keep) { screensWanted_ = wanted; keepScreens_ = std::move(keep); }
     /// From the network thread, which is the one that leaves.
     bool TakeLeave() { return leave_.exchange(false, std::memory_order_acq_rel); }
     void Log(int level, const std::string& who, const std::string& text) override {
@@ -448,6 +470,11 @@ private:
     uint64_t frame_ = ~0ull;
     abi::NativeHandle ped_{};
     Sound sound_;
+    picture::Shelf drawings_;
+    bool drawnSaid_ = false;  // once per game: it is the only sign in the log that the icon of a resource was on the screen
+    photo::Camera* camera_ = nullptr;
+    bool photosWanted_ = true, screensWanted_ = true;
+    std::function<void(bool)> keepPhotos_, keepScreens_;
     std::atomic<bool> leave_{false};
     bool shopsClosed_ = false;
     std::atomic<const char*> inside_{nullptr};

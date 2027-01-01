@@ -161,7 +161,19 @@ inline void World::DefineMap() {
         });
     };
     const auto yes = [](const std::vector<detail::Given>& g, size_t i) { return i < g.size() && g[i].type != detail::Given::Nil && detail::NumberAt(g, i) != 0; };
-    says("SetBlipSprite", [](Mark& m, const auto& g) { if (g.size() > 1) m.look.sprite = g[1].type == detail::Given::Text ? int64_t(marks::HashOf(g[1].s.c_str())) : g[1].AsInt(); });
+    // A number of GTA V, the name of an icon of this game, or a PNG of the resource.
+    DefineFiveM("SetBlipSprite", [this](Resource& r, mp::Reader& a, mp::Writer& out) {
+        const auto g = detail::Flatten(a);
+        out.Array(0);
+        if (g.size() < 2 || !MarkOf(g[0].AsInt())) return;
+        const bool text = g[1].type == detail::Given::Text, file = text && IsDrawing(g[1].s);
+        const uint64_t drawing = file ? DrawingOf(r, g[1].s, picture::Use::Map) : 0;
+        if (file && drawing == 0) return;  // it is said why, and the mark stays as it was
+        Mark& m = *MarkOf(g[0].AsInt());
+        if (file) { if (m.drawing == 0) m.plain = m.look.sprite; m.drawing = drawing; if (DrawingName(drawing) != 0) DrawMark(m); }
+        else { m.drawing = 0; m.look.sprite = text ? int64_t(marks::HashOf(g[1].s.c_str())) : g[1].AsInt(); }
+        DressMark(r, g[0].AsInt(), m);
+    });
     says("SetBlipColour", [](Mark& m, const auto& g) { if (g.size() > 1) m.look.colour = (std::max)(int64_t(0), g[1].AsInt()); });
     says("SetBlipAlpha", [](Mark& m, const auto& g) { m.look.hidden = detail::NumberAt(g, 1, 255) <= 0; });
     says("SetBlipDisplay", [](Mark& m, const auto& g) { m.look.hidden = detail::NumberAt(g, 1, 2) == 0; });

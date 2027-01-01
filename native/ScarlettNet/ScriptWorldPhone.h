@@ -12,13 +12,17 @@ inline std::string World::PhoneIcon(mp::Reader& a) {
 }
 
 inline void World::DefinePhone() {
-    // (id, name, event, drawing, dot). Again with the same id changes it. When the player touches it, the event comes with the id.
+    // (id, name, event, drawing, dot). The drawing is one of the game or a PNG of the resource. Again with the same id changes it. When the player touches it, the event comes with the id.
     Define("ScarlettPhoneAdd", [this](Resource& r, mp::Reader& a, mp::Writer& out) {
         PhonePart::Mine m;
         m.id = PhoneIcon(a);
         m.icon.name = a.Text();
         m.event = a.Text();
-        m.icon.picture = Absent(a) ? 0 : ModelAt(a);
+        if (!Absent(a)) {
+            mp::Reader look = a;
+            const std::string file = look.NextIsText() ? look.Text() : std::string();
+            if (IsDrawing(file)) { m.drawing = DrawingOf(r, file, picture::Use::Phone); a.Skip(); } else m.icon.picture = ModelAt(a);
+        }
         m.icon.dot = !Absent(a) && a.Truth();
         const std::string& n = m.icon.name;
         if (n.empty() || n.size() > phone::kMostName) throw mp::Error("the name has from 1 to 40 bytes");
@@ -135,7 +139,12 @@ inline void World::StepPhone() {
         bool more = !off;
         for (size_t i = 0; more; ++i) {
             more = false;
-            for (const auto& kv : phone_) if (i < kv.second.mine.size()) { order.icons.push_back(kv.second.mine[i].icon); more = true; }
+            for (const auto& kv : phone_) if (i < kv.second.mine.size()) {
+                const PhonePart::Mine& m = kv.second.mine[i];
+                order.icons.push_back(m.icon);
+                if (m.drawing != 0 && !picturesOff_) order.icons.back().picture = DrawingName(m.drawing);
+                more = true;
+            }
         }
         if (!off) for (const auto& kv : phone_) {
             order.hidden.insert(kv.second.hidden.begin(), kv.second.hidden.end());

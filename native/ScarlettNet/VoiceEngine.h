@@ -23,6 +23,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <functional>
 #include <mutex>
 #include <string>
 #include <unordered_map>
@@ -347,6 +348,11 @@ public:
         if (detail::ReadSmallFile(modDir_ + L"\\scarlett_voice.txt", text)) choices_ = VoiceChoices::Read(text);
     }
 
+    /// What else sounds in the same speakers, also without voice: the sounds of the resources. Before Start.
+    void SetAlso(std::function<bool(int32_t*, int32_t*, int)> also) { also_ = std::move(also); }
+    /// For who else opens Opus. It stays loaded as long as this does.
+    const detail::OpusRuntime& Opus() const { return opus_; }
+
     bool IsOpusActive() const {
         std::lock_guard<std::mutex> lock(mu_);
         return opus_.IsLoaded();
@@ -590,6 +596,7 @@ private:
 
     std::wstring modDir_;
     detail::OpusRuntime opus_{};
+    std::function<bool(int32_t*, int32_t*, int)> also_;
     void* txOpusEnc_ = nullptr;
     void* cleaner_ = nullptr;  // only of the thread of the microphone, until it stops
     std::vector<int16_t> before_;  // with the microphone always open: the moment before somebody is heard
@@ -920,6 +927,7 @@ private:
                 std::fill(mixL.begin(), mixL.end(), 0);
                 std::fill(mixR.begin(), mixR.end(), 0);
                 bool anyMixed = MixChunk(mixL.data(), mixR.data(), kOpusRenderChunk);
+                if (also_ && also_(mixL.data(), mixR.data(), kOpusRenderChunk)) anyMixed = true;
 
                 BYTE* outBytes = nullptr;
                 if (FAILED(render->GetBuffer(kOpusRenderChunk, &outBytes))) { renderInvalidated_.store(true); break; }

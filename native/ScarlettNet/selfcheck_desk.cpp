@@ -203,6 +203,7 @@ static const char kPage[] = R"(<!doctype html><html><body style="margin:0;backgr
 document.getElementById('in').focus();
 addEventListener('message', e => { const i = document.getElementById('in'); if (e.data.write === true) i.focus(); else if (e.data.write === false) i.blur(); if (e.data.hide) i.style.display = 'none'; });
 addEventListener('message', e => { if (e.data.colour) document.getElementById('box').style.background = e.data.colour; if (e.data.colour) console.log('message ' + e.data.colour); });
+addEventListener('message', e => { if (e.data.empty !== undefined) document.body.style.visibility = e.data.empty ? 'hidden' : 'visible'; });
 addEventListener('keydown', e => { console.log((e.repeat ? 'again ' : 'key ') + e.key + ' ' + e.code); if (e.key === 'ArrowDown') document.getElementById('go').focus(); });
 document.getElementById('go').addEventListener('click', () => console.log('touched'));
 addEventListener('wheel', e => console.log('wheel ' + Math.sign(e.deltaY)));
@@ -342,8 +343,39 @@ int main() {
         g_keyDown['W'] = false;
         game.Press('J');
         Check(Until([&] { return game.keys == after + 1; }) && desk.TakeReleased() && !desk.TakeReleased(), "emergency: the game hears the keyboard, and the scripts know it once");
+
+        // A page that takes the control and shows nothing.
+        desk.SayToPage("menu", R"({"empty":true})");
+        desk.HoldInput(Hold{"menu", true, true, true});
+        Sleep(9500);
+        Check(desk.Any() && !Said("nothing to be seen"), "empty: one that lets the game hear the keys keeps them");
+        desk.HoldInput(Hold{"menu", true, true, false});
+        const uint64_t from = GetTickCount64();
+        Check(desk.Any() && Until([&] { return !desk.Any(); }, 9000) && GetTickCount64() - from >= 4500 && desk.TakeReleased() && Said("[menu] WARNING its page had the control with nothing to be seen"), "empty: one that does not gives the control back after five seconds, and it is said");
+        desk.PagesMayRest(false);
+        desk.HoldInput(Hold{"menu", true, true, false});
+        Sleep(6500);
+        Check(desk.Any(), "empty: turned off, it is as before");
+        desk.PagesMayRest(true);
+        desk.SayToPage("menu", R"({"empty":false})");
+        Sleep(6500);
+        Check(desk.Any() && !desk.TakeReleased(), "empty: and one that is seen keeps it");
+        desk.HoldInput(Hold{});
         Sleep(200);
         Check(!desk.Any() && !Said("key Escape"), "emergency: nothing takes it back by itself, and the page never saw the key");
+
+        // The same page on an object: another process, and its calls do not get mixed with the ones of the screen.
+        calls.clear();
+        desk.TakeCalls();
+        const auto measures = desk.OpenBoard(0, "menu", "index.html", package, 1280, 720);
+        desk.ShowBoard(0, true);
+        Check(measures == std::pair<int, int>{1022, 574} && Until([&] { return desk.Board(0).loaded && screen::GameScreen::Board(0).On(); }, 40000), "objects: a page on an object, and its texture is looked for");
+        Check(Until([&] { for (auto& c : desk.TakeCalls()) calls.push_back(c); return !calls.empty(); }) && calls[0].name == "hello" && calls[0].resource == "menu" && calls[0].number >= nui::Boards::kFirstCall, "objects: it calls its resource");
+        desk.AnswerPage(calls[0].number, 200, "Content-Type: text/plain\r\n", "welcome");
+        desk.SayToBoard(0, R"({"colour":"#00ff00"})");
+        Check(Until([&] { return Said("[menu] on an object: answer welcome") && Said("on an object: message #00ff00"); }) && game.pixel == 0x0000FF, "objects: the answer and the messages are for it, and the page of the screen stays as it was");
+        desk.CloseBoard(0);
+        Check(Until([&] { return !desk.Board(0).loaded && !screen::GameScreen::Board(0).On(); }) && desk.PagesDrawn(), "objects: it is closed, and the other goes on");
 
         // The process of the pages dies with the control in its hands.
         desk.HoldInput(Hold{"menu", true, true, false});

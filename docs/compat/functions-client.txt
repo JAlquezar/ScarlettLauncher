@@ -2337,6 +2337,7 @@ SetVehicleWheelsCanBreakOffWhenBlowUp
 SetVehicleWillForceOtherVehiclesToStop
 SetVehicleWillTellOthersToHurry
 SetVehicleWindowTint
+SetVimpDuiOnEntity
 SetVolumeCoords
 SetVolumeRotation
 SetVolumeScale

@@ -337,7 +337,7 @@ inline void World::ShowPresence() {
 inline void World::ForgetCompat(uint32_t instance) {
     convarWatchers_.erase(instance);
     ForgetMade(instance);
-    ForgetPlaces(instance);
+    ForgetFires(instance);
     ForgetSight(instance);
     ForgetFiveM(instance);
     if (screenOf_ == instance) { screenOf_ = 0; game_.ScreenOff(); }

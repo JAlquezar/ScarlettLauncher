@@ -5,6 +5,7 @@
 
 #include "D3D12Overlay.h"
 #include "GamePanel.h"
+#include "NuiBoards.h"
 #include "NuiGlass.h"
 #include "NuiInput.h"
 #include "NuiLink.h"
@@ -12,6 +13,8 @@
 #include "NuiPad.h"
 #include "NuiWindow.h"
 #include "Trial.h"
+
+#include <set>
 
 namespace scarlett::nui {
 
@@ -24,6 +27,7 @@ public:
     static constexpr uint64_t kBlindMs = 300000;  // without seeing a single frame of the game: there is no way in
     static constexpr uint64_t kLingerMs = 400;    // a page takes this long, with time to spare, to hide after it was told
     static constexpr int kOwnLayer = Loading::kLayer - 1;
+    static constexpr uint64_t kEmptyMs = 5000;    // with the control and nothing of it on the screen: the player thinks that the game is stuck
     static constexpr uint64_t kProvenMs = 15000;  // drawing for this long without a fall: the way in is good
 
     /// What it needs from the rest of the plugin.
@@ -49,6 +53,9 @@ public:
         plugin_ = std::move(plugin);
         trial_.Open(directory + L"\\" + kTrial, plugin_.version);
         pages_.Configure(directory + L"\\" + kProgram, directory + L"\\script_cache", directory + L"\\nui_data");
+        boards_.Configure({directory + L"\\" + kProgram, directory + L"\\script_cache", directory + L"\\nui_boards",
+            [this](int level, const std::string& who, const std::string& text) { OnPageLog(level, who, (who.empty() ? "objects: " : "on an object: ") + text); },
+            [this](PageCall& call) { std::lock_guard<std::mutex> lock(callsMu_); if (calls_.size() >= 1024) return false; calls_.push_back(std::move(call)); return true; }});
         loading_.Open(directory + L"\\script_cache", plugin_.fetch, directory + L"\\" + kTimes);
         keysFile_.Open(plugin_.keys);
         wake_ = CreateEventW(nullptr, FALSE, FALSE, nullptr);
@@ -58,6 +65,7 @@ public:
         stop_ = true;
         if (wake_) SetEvent(wake_);
         if (thread_.joinable()) thread_.join();
+        boards_.Stop();
         loading_.Stop();
         frame_.SetPages(nullptr);
         if (wake_) { CloseHandle(wake_); wake_ = nullptr; }
@@ -78,9 +86,11 @@ public:
         loading_.Session(server);
         pages_.Session(server);
         pages_.Server(address, port, away);
+        boards_.Session(server);
+        boards_.Server(address, port, away);
     }
     /// The player decides whether the pages see their network. By default, no.
-    void Guard(bool closed) { pages_.Guard(closed); }
+    void Guard(bool closed) { pages_.Guard(closed); boards_.Guard(closed); }
     void OnLoadScreen(const Bytes& part) { if (loading_.Hear(part) && wake_) SetEvent(wake_); }
 
     /// The loading screen is over everything: our own menus and names are not drawn over it.
@@ -94,19 +104,32 @@ public:
         f.resource = resource;
         f.page = page;
         f.package = std::move(package);
+        { std::lock_guard<std::mutex> lock(mu_); empty_.erase(resource); }
         pages_.Open(std::move(f));
         if (wake_) SetEvent(wake_);
     }
     void ClosePage(const std::string& resource) override { if (_stricmp(resource.c_str(), panel::kName) != 0) pages_.Close(resource); }
     void SayToPage(const std::string& resource, const std::string& json) override { if (_stricmp(resource.c_str(), panel::kName) != 0) pages_.Say(resource, json); }
-    void AnswerPage(int64_t number, int status, const std::string& headers, const std::string& body) override { pages_.Answer(number, status, headers, body); }
+    void AnswerPage(int64_t number, int status, const std::string& headers, const std::string& body) override {
+        if (number >= Boards::kFirstCall) boards_.Answer(number, status, headers, body); else pages_.Answer(number, status, headers, body);
+    }
     void PageLayer(const std::string& resource, int layer) override { if (_stricmp(resource.c_str(), panel::kName) != 0) pages_.Layer(resource, (std::min)(layer, kOwnLayer - 1)); }
-    void PageSession(const std::string& server) override { pages_.Session(server); loading_.ScriptsKnow(); }
+    void PageSession(const std::string& server) override { pages_.Session(server); boards_.Session(server); loading_.ScriptsKnow(); }
+    std::pair<int, int> OpenBoard(int slot, const std::string& resource, const std::string& page, std::shared_ptr<const script::Package> package, int wide, int high) override {
+        const BoardSize size = boards_.Open(slot, resource, page, std::move(package), wide, high);
+        return {size.wide, size.high};
+    }
+    void CloseBoard(int slot) override { boards_.Close(slot); }
+    void SayToBoard(int slot, const std::string& json) override { boards_.Say(slot, json); }
+    void TouchBoard(int slot, uint32_t message, uint32_t buttons, uint32_t data, double x, double y) override { boards_.Mouse(slot, message, buttons, data, x, y); }
+    void ShowBoard(int slot, bool shown) override { boards_.Show(slot, shown); }
+    BoardNow Board(int slot) override { screen::GameScreen& s = screen::GameScreen::Board(slot); return {boards_.Loaded(slot), s.Copies(), s.State()}; }
     void LoadingState(bool on, int started, int total) override { loading_.Scripts(on, started, total); }
     bool LoadingShown() override { return loading_.Shown(); }
     bool SayToLoading(const std::string& json) override { return loading_.Say(json); }
     void EndLoading(const std::string& resource, bool unlessManual) override { loading_.End(resource, unlessManual); }
     void PagesInWindow(bool window) override { onlyWindow_ = window; }
+    void PagesMayRest(bool may) override { mayRest_ = may; pages_.Rest(may); }
     bool PagesDrawn() override { return pages_.Drawn(); }
     std::string PutInPhone(const Place& place) override {
         if (!frame_.PagesInFrame()) return "the pages are not inside of the frames of the game";
@@ -224,6 +247,18 @@ private:
         input_.Set(now);
         if (other) pages_.SetFocus(now.resource, now.keyboard, now.pointer);
     }
+    /// A page that took the control and shows nothing leaves the player without keys and without knowing why. If the game hears them too, it
+    /// does no harm: some look at where the player aims that way.
+    void Empty(uint64_t now) {
+        const bool stuck = mayRest_ && applied_.Any() && !applied_.keep && !applied_.phone && applied_ == wanted_ && empty_.count(applied_.resource) != 0;
+        if (!stuck) { emptyFrom_ = 0; return; }
+        if (emptyFrom_ == 0 || emptyOf_ != applied_.resource) { emptyFrom_ = now; emptyOf_ = applied_.resource; }
+        if (now - emptyFrom_ < kEmptyMs) return;
+        emptyFrom_ = 0;
+        Log("[" + applied_.resource + "] WARNING its page had the control with nothing to be seen for 5 seconds: the player has it again");
+        wanted_ = {};
+        released_ = true;
+    }
     /// The phone of the game does not stop the player, so a page that is in it does not either: it only has the keys of the phone, until they
     /// write in it. The mouse goes on moving the camera. While the chat or a menu of ours is open, it has nothing.
     Hold InHand(Hold h) const {
@@ -268,7 +303,7 @@ private:
                 std::lock_guard<std::mutex> lock(mu_);
                 busy_ = busy;
                 if (keysFile_.Look(now, keys_)) input_.Use(keys_);
-                if (!pages_.Drawn()) writing_.clear();
+                if (!pages_.Drawn()) { writing_.clear(); empty_.clear(); }
                 if (was && !pages_.Drawn() && wanted_.Any()) {  // it ended with the control in its hands
                     wanted_ = {};
                     released_ = true;
@@ -278,6 +313,7 @@ private:
                     own_ = {};
                     ownGone_ = true;
                 }
+                Empty(now);
                 Apply();
             }
             input_.Watch(InFront());
@@ -391,20 +427,29 @@ private:
         if (calls_.size() < 1024) calls_.push_back(std::move(call)); else pages_.Answer(call.number, 503, "", "");
     }
     void OnPageLoaded(const std::string& page) override { loading_.Loaded(page); }
+    void OnPageEmpty(const std::string& page, bool empty) override {
+        std::lock_guard<std::mutex> lock(mu_);
+        if (empty && empty_.size() < 1024) empty_.insert(page); else empty_.erase(page);
+    }
     void OnPageWriting(const std::string& page, bool on) override {
         std::lock_guard<std::mutex> lock(mu_);
         if (on) writing_ = page; else if (writing_ == page) writing_.clear();
         Apply();
     }
     void OnPageLog(int level, const std::string& resource, const std::string& text) override {
-        const uint64_t second = GetTickCount64() / 1000;
-        if (second != logSecond_) { logSecond_ = second; logLines_ = 0; }
-        if (++logLines_ > 60) return;
+        {
+            std::lock_guard<std::mutex> lock(logMu_);  // the pages of the objects have another thread
+            const uint64_t second = GetTickCount64() / 1000;
+            if (second != logSecond_) { logSecond_ = second; logLines_ = 0; }
+            if (++logLines_ > 60) return;
+        }
         Log((resource.empty() ? "" : "[" + resource + "] ") + std::string(level == 2 ? "ERROR " : level == 1 ? "WARNING " : "") + text.substr(0, 2048));
     }
 
     d3d12::D3D12OverlayHost& frame_;
     Pages pages_;
+    Boards boards_;  // the pages of the objects, in another process and with another thread
+    std::mutex logMu_;
     Input input_;
     Loading loading_;
     Plugin plugin_;
@@ -417,7 +462,7 @@ private:
     bool padOn_ = false;
     std::thread thread_;
     HANDLE wake_ = nullptr;
-    std::atomic<bool> stop_{false}, onlyWindow_{false}, session_{false};
+    std::atomic<bool> stop_{false}, onlyWindow_{false}, session_{false}, mayRest_{true};
     bool out_ = false;
 
     std::mutex mu_, callsMu_;
@@ -425,6 +470,9 @@ private:
     bool ownGone_ = false;
     bool released_ = false, inPhone_ = false, busy_ = false;
     std::string writing_;  // the page where the player is writing
+    std::set<std::string> empty_;  // the ones of which nothing is seen
+    std::string emptyOf_;
+    uint64_t emptyFrom_ = 0;
     PhoneKeys keys_;
     PhoneKeysFile keysFile_;
     Place place_;

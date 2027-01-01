@@ -1,214 +1,176 @@
 // SPDX-License-Identifier: Apache-2.0
-// What the scripts take away or bring to this player's game: weapons, things and hidden parts of the map, fires and the radio of a vehicle.
-// What is not a weapon goes back to how it was when the resource stops. Part of ScriptWorld.h.
+// The maps of objects of the resources: the ones of their files, that need no script, and the ones that a script writes while it runs.
+// See PlacedMap.h and MapPlacer.h. Part of ScriptWorld.h.
 #pragma once
 
 namespace scarlett::script {
 
-namespace detail {
+/// What the maps ask of the game, with the same functions as the scripts.
+struct World::PlaceHands final : places::Hands, places::CityHands {
+    World& w;
+    explicit PlaceHands(World& world) : w(world) {}
 
-/// The game only hides what is loaded when it is asked, so it is asked again while the player is near.
-inline constexpr uint64_t kHideAgainMs = 2000;
-inline constexpr double kHideWithin = 500;
-inline constexpr size_t kMostHides = 256, kMostFires = 64;
-inline constexpr float kFireOut = 4;  // the metres that a fire of a script reaches
-
-}  // namespace detail
-
-/// Something of these that works in every resource, and that the server can turn off by its name.
-inline void World::DefinePlace(const char* name, Function f) {
-    Define(name, [this, name, f](Resource& r, mp::Reader& a, mp::Writer& out) {
-        if (TurnedOff(name)) throw mp::Error(std::string(name) + " is turned off in this server");
-        f(r, a, out);
-    });
-}
-
-// ---------------------------------------------------------------- the parts of the map that are not always there
-
-constexpr size_t kMostMapModels = 16;
-inline uint64_t World::MapPartAt(const detail::Given& g) { return g.type == detail::Given::Text ? abi::ModelFromText(g.s) : uint64_t(g.AsInt()); }
-
-inline void World::WantMapPart(Resource& r, const detail::Given& g, bool shown) {
-    const uint64_t key = MapPartAt(g);
-    const int now = key == 0 ? -1 : game_.MapPart(key);
-    if (now < 0) {
-        const std::string name = g.type == detail::Given::Text ? g.s : std::to_string(g.AsInt());
-        if (r.idle.size() < 512 && r.idle.insert("map " + name).second) game_.Log(0, "script:" + r.id, "the map of this game has no part called '" + name + "'");
-        return;
+    Bytes Do(const char* name, const mp::Writer& args) { return w.Ask(w.server_side_, name, args.Data()); }
+    bool Says(const char* name, uint64_t model) {
+        mp::Writer about;
+        about.Array(1).Int(int64_t(model));
+        const Bytes got = Do(name, about);
+        mp::Reader a(got);
+        return a.Array() != 0 && a.Truth();
     }
-    MapHold& hold = mapHolds_.try_emplace(key, MapHold{now == 1, {}}).first->second;
-    hold.who.insert(r.instance);
-    if ((now == 1) != shown) game_.ShowMapPart(key, shown);
+    static mp::Writer About(int64_t entity, size_t more) { mp::Writer a; a.Array(1 + more).Int(entity); return a; }
+
+    bool IsThing(uint64_t model) override { return w.ModelIsHere(model) && !Says("IsModelAVehicle", model) && !Says("IsModelAPed", model); }
+    bool Room() override { return room::TheRoom().ForThing(room::For::Script); }
+    uint64_t Begin(const places::Object& o) override {
+        SpawnOrder order;
+        order.kind = SpawnKind::Object;
+        order.model = o.model;
+        order.x = o.at.x; order.y = o.at.y; order.z = o.at.z;
+        return w.game_.Make(order);
+    }
+    int Made(uint64_t ticket, abi::NativeHandle& out) override {
+        const SpawnAnswer a = w.game_.MadeNow(ticket);
+        out = a.entity;
+        return a.state == SpawnAnswer::Waiting ? 0 : a.state == SpawnAnswer::Made ? 1 : -1;
+    }
+    /// It stays where the map says: the game puts a new thing by its foot, and lets it fall.
+    void Dress(abi::NativeHandle h, const places::Object& o) override {
+        const int64_t e = w.HandleOf(h);
+        Do("FreezeEntityPosition", About(e, 1).Bool(true));
+        Do("SetEntityCoordsNoOffset", About(e, 1).Vector(mp::Vec{o.at.x, o.at.y, o.at.z}));
+        Do("SetEntityRotation", About(e, 1).Vector(mp::Vec{o.turn.x, o.turn.y, o.turn.z}));
+        if (!o.solid) Do("SetEntityCollision", About(e, 2).Bool(false).Bool(false));
+        if (o.chosen) Do("SetEntityLodDist", About(e, 1).Int(int64_t(o.sight)));
+        mp::Writer model;
+        model.Array(1).Int(int64_t(o.model));
+        Do("SetModelAsNoLongerNeeded", model);
+    }
+    bool There(abi::NativeHandle h) override { return w.game_.Exists(h); }
+    void Take(abi::NativeHandle h) override { w.game_.Unmake(SpawnKind::Object, h); }
+    void Drop(uint64_t ticket) override { w.game_.DropMade(ticket); }
+    void Shine(const places::Light& l) override {
+        mp::Writer a;
+        a.Array(6).Vector(mp::Vec{l.at.x, l.at.y, l.at.z}).Int(l.red).Int(l.green).Int(l.blue).Number(l.range).Number(l.power);
+        Do("DrawLightWithRange", a);
+    }
+    bool HidePiece(const places::Hide& h, bool hide) override { return w.game_.HidePiece(h, hide); }
+    places::PartIs IsPart(uint64_t key) override { return w.game_.CityPart(key); }
+    void ShowPart(uint64_t key, bool show) override { w.game_.ShowCityPart(key, show); }
+    void NoPart(uint32_t owner, const std::string& name, int line) override {
+        Resource* const r = w.Find(owner);
+        if (!r) return;
+        if (name.empty()) return w.Say(*r, 1, "RequestIpl: this game has no part of the city with that name. It is the only time that it is told");
+        const std::string why = name + ": the game has no part of the city with the name of line " + std::to_string(line);
+        w.Say(*r, 1, why);
+        w.Report(r->id, 1, why);
+    }
+    void NotHere(uint32_t owner, const std::string& name, const std::vector<int>& lines) override {
+        Resource* const r = w.Find(owner);
+        if (!r) return;
+        std::string all;
+        for (const int line : lines) all += (all.empty() ? "" : ", ") + std::to_string(line);
+        const std::string why = name + ": the game does not find the object of line " + all + ". Is its name right?";
+        w.Say(*r, 1, why);
+        w.Report(r->id, 1, why);
+    }
+};
+
+/// Reads the text of a map and puts it. What was wrong goes in `why`, also when the rest of the map was put.
+inline bool World::PutPlaces(Resource& r, const std::string& name, std::string_view text, std::string& why) {
+    places::Map map;
+    std::vector<places::Wrong> wrong;
+    const bool is = places::Read(text, map, wrong);
+    for (const places::Wrong& w : wrong) why += (why.empty() ? "" : "\n") + (w.line > 0 ? "line " + std::to_string(w.line) + ": " : std::string()) + w.why;
+    if (!is) return false;
+    const std::vector<places::Hide> hides = std::move(map.hides);
+    const std::vector<places::Part> parts = std::move(map.parts);
+    std::string full = placer_.Put(r.instance, name, std::move(map));
+    if (full.empty()) full = city_.Put(r.instance, name, hides, parts);
+    if (full.empty()) return true;
+    why = full;
+    return false;
 }
 
-// ---------------------------------------------------------------- things of the map that are hidden
-
-inline void World::PutHide(Hide& h, bool away) {
-    if (!away && !h.away) return;
-    game_.HideModel(h.at, h.radius, h.model, h.scripts, away);
-    h.away = away;
+/// The maps that its manifest names. The server has already read them and told its owner what is wrong: here it goes to the log of this player.
+inline void World::OpenPlaces(Resource& r) {
+    for (int64_t i = 0; i < r.package->MetaCount("scarlett_map") && i < int64_t(places::kMostSheets); ++i) {
+        const std::string* const path = r.package->Meta("scarlett_map", i);
+        const PackageFile* const f = path ? r.package->Find(*path) : nullptr;
+        Bytes text;
+        if (!f || f->bytes > places::kMostBytes || !store_.ReadCached(f->sha, f->bytes, text)) { Say(r, 1, (path ? *path : "a map") + ": it did not come, or it is too big"); continue; }
+        std::string why;
+        PutPlaces(r, f->path, std::string_view(reinterpret_cast<const char*>(text.data()), text.size()), why);
+        if (!why.empty()) Say(r, 1, f->path + ": " + why);
+    }
 }
 
-inline void World::StepHides() {
-    if (hides_.empty() || now_ < hidesAt_) return;
-    hidesAt_ = now_ + 16;
-    Hide& h = hides_[hideTurn_++ % hides_.size()];  // one in each frame
-    if (now_ < h.next) return;
-    mp::Vec me;
-    if (!OwnAt(me)) return;
-    h.next = now_ + detail::kHideAgainMs;
-    const bool close = std::hypot(me.x - h.at[0], me.y - h.at[1]) < h.radius + detail::kHideWithin && !TurnedOff(h.scripts ? "CreateModelHide" : "CreateModelHideExcludingScriptObjects");
-    PutHide(h, false);
-    if (close) PutHide(h, true);
+inline void World::StepPlaces() {
+    const auto said = convars_.find("scarlett_maps");
+    const bool on = !placesOff_ && (said == convars_.end() || Lower(said->second) != "off");
+    placer_.Turn(on);
+    city_.Turn(on);
+    if (now_ >= placesAt_ && (placer_.Now().maps != 0 || city_.Now().hides != 0)) {
+        placesAt_ = now_ + places::kLookMs;
+        mp::Vec at;
+        placesSeen_ = OwnAt(at);
+        placesEye_ = {float(at.x), float(at.y), float(at.z)};
+    }
+    PlaceHands hands(*this);
+    placer_.Step(hands, now_, placesSeen_, placesEye_);
+    city_.Step(hands, now_, placesSeen_, placesEye_);
 }
 
-/// What the resource changed is left as it was, unless somebody else still wants it.
 inline void World::ForgetPlaces(uint32_t instance) {
-    for (auto it = mapHolds_.begin(); it != mapHolds_.end();) {
-        if (it->second.who.erase(instance) == 0 || !it->second.who.empty()) { ++it; continue; }
-        if (const int now = game_.MapPart(it->first); now >= 0 && (now == 1) != it->second.before) game_.ShowMapPart(it->first, it->second.before);
-        it = mapHolds_.erase(it);
-    }
-    for (auto it = hides_.begin(); it != hides_.end();) {
-        if (it->instance != instance) { ++it; continue; }
-        PutHide(*it, false);
-        it = hides_.erase(it);
-    }
-    for (auto it = fires_.begin(); it != fires_.end();) {
-        if (it->instance != instance) { ++it; continue; }
-        PutOut(*it);
-        it = fires_.erase(it);
-    }
+    placer_.Forget(instance);
+    city_.Forget(instance);
 }
 
-inline void World::PutOut(const Fire& f) { Ask(server_side_, "StopFireInRange", mp::Writer().Array(2).Vector(f.at).Number(detail::kFireOut).Take()); }
+inline void World::ClearPlaces() {
+    PlaceHands hands(*this);
+    placer_.Clear(hands);
+    city_.Clear(hands);
+    placesSeen_ = false;
+    placesAt_ = 0;
+}
 
-// ---------------------------------------------------------------- what the scripts call
+/// "/maps", and "/maps off" for who wants the city as it is or looks for what makes the game slow.
+inline bool World::PlaceOrders(const std::string& line) {
+    const std::vector<std::string> words = Words(line);
+    if (words.empty() || Lower(words[0]) != "maps") return PieceOrders(line);
+    const std::string what = words.size() > 1 ? Lower(words[1]) : "";
+    if (what == "on" || what == "off") placesOff_ = what == "off";
+    const places::Placer::Counts c = placer_.Now();
+    const places::CityKeeper::Counts city = city_.Now();
+    SayInChat("", std::string(placesOff_ ? i18n::Tr("The maps of this server are off for you. ", "Los mapas de este servidor estan apagados para ti. ") : "")
+        + i18n::Tr("Objects near: ", "Objetos cerca: ") + std::to_string(c.there) + i18n::Tr(" of ", " de ") + std::to_string(c.objects)
+        + i18n::Tr(". Lights: ", ". Luces: ") + std::to_string(c.shining) + i18n::Tr(" of ", " de ") + std::to_string(c.lights)
+        + i18n::Tr(". Pieces of the city hidden: ", ". Piezas de la ciudad ocultas: ") + std::to_string(city.hidden) + i18n::Tr(" of ", " de ") + std::to_string(city.hides)
+        + i18n::Tr(". Parts shown: ", ". Partes a la vista: ") + std::to_string(city.shown) + i18n::Tr(" of ", " de ") + std::to_string(city.parts) + ". /maps on, /maps off");
+    return true;
+}
 
 inline void World::DefinePlaces() {
-    using Given = detail::Given;
-    using List = std::vector<Given>;
-    const auto place = [](const List& g, const char* name, size_t least) {
-        if (g.size() < least) throw mp::Error(std::string(name) + ": a place, and what goes after it, is missing");
-        const mp::Vec at{g[0].AsNumber(), g[1].AsNumber(), g[2].AsNumber()};
-        if (!(std::fabs(at.x) < 100000 && std::fabs(at.y) < 100000 && std::fabs(at.z) < 100000)) throw mp::Error(std::string(name) + ": that place is not in the map");
-        return at;
-    };
-
-    // Only from the player and from who a script made, as when one is given.
-    const auto disarm = [this](mp::Reader& a, bool all) {
-        const auto g = detail::Flatten(a);
-        if (g.empty() || (!all && g.size() < 2)) throw mp::Error("RemoveWeaponFromPed: somebody and a weapon");
-        const abi::NativeHandle h = EntityAt(g[0].AsInt());
-        const uint32_t weapon = all ? 0 : g[1].type == Given::Text ? weapons::Named(g[1].s) : weapons::Real(uint32_t(g[1].AsInt()));
-        if (!all && (weapon == 0 || weapon == weapons::kEmptyHand)) return;
-        if (h.IsValid() && (h == game_.LocalPed() || std::any_of(made_.begin(), made_.end(), [&](const Made& m) { return m.entity == h && m.kind == SpawnKind::Ped; }))) game_.Disarm(h, weapon);
-    };
-    DefinePlace("RemoveWeaponFromPed", [disarm](Resource&, mp::Reader& a, mp::Writer& out) { disarm(a, false); out.Array(0); });
-    DefinePlace("RemoveAllPedWeapons", [disarm](Resource&, mp::Reader& a, mp::Writer& out) { disarm(a, true); out.Array(0); });
-
-    for (const bool shown : {true, false})
-        DefinePlace(shown ? "RequestIpl" : "RemoveIpl", [this, shown](Resource& r, mp::Reader& a, mp::Writer& out) {
-            const auto g = detail::Flatten(a);
-            if (g.empty()) throw mp::Error("the name of a part of the map is missing");
-            WantMapPart(r, g[0], shown);
-            out.Array(0);
-        });
-    DefinePlace("IsIplActive", [this](Resource&, mp::Reader& a, mp::Writer& out) {
-        const auto g = detail::Flatten(a);
-        const uint64_t key = g.empty() ? 0 : MapPartAt(g[0]);
-        out.Array(1).Bool(key != 0 && game_.MapPart(key) == 1);
+    // (name, text). The same name again is another map in its place: what is the same in both does not move. true, or false and why; with lines
+    // that are wrong, the rest is put and they come after the true.
+    Define("ScarlettMapPut", [this](Resource& r, mp::Reader& a, mp::Writer& out) {
+        const std::string name = a.Text();
+        if (name.empty() || name.size() > 120) throw mp::Error("a map needs a name of up to 120 letters");
+        std::string why;
+        const bool ok = PutPlaces(r, name, a.Text(), why);
+        out.Array(why.empty() ? 1 : 2).Bool(ok);
+        if (!why.empty()) out.Text(why);
     });
-
-    // (models, metres): the first of them that is as near to this player as that, also if it is a piece of the map, or nil.
-    DefinePlace("ScarlettFindMapModel", [this](Resource&, mp::Reader& a, mp::Writer& out) {
-        if (a.End()) throw mp::Error("ScarlettFindMapModel: one model or several, and how many metres");
-        std::vector<detail::Given> wanted;
-        std::vector<uint64_t> keys;
-        for (size_t n = a.NextIsList() ? a.Array() : 1; n > 0; --n) {
-            detail::Given g;
-            if (a.NextIsText()) { g.type = detail::Given::Text; g.s = a.Text(); } else { g.type = detail::Given::Int; g.i = a.Int(); }
-            if (const uint64_t key = ModelMeant(g).key; key != 0 && keys.size() < kMostMapModels) { keys.push_back(key); wanted.push_back(std::move(g)); }
-        }
-        const double reach = a.End() || a.NextIsNil() ? 2 : a.Number();
-        mp::Vec me;
-        int found = -1;
-        if (!keys.empty() && reach >= 0.1 && reach <= 50 && OwnAt(me)) {
-            const float at[3] = {float(me.x), float(me.y), float(me.z)};
-            found = game_.ModelAt(at, float(reach), keys);
-        }
-        out.Array(1);
-        if (found < 0 || size_t(found) >= wanted.size()) out.Nil();
-        else if (wanted[size_t(found)].type == detail::Given::Text) out.Text(wanted[size_t(found)].s);
-        else out.Int(wanted[size_t(found)].i);
+    Define("ScarlettMapRemove", [this](Resource& r, mp::Reader& a, mp::Writer& out) {
+        const std::string name = a.Text();
+        const bool things = placer_.Remove(r.instance, name), city = !name.empty() && city_.Remove(r.instance, name);
+        out.Array(1).Bool(things || city);
     });
-
-    for (const bool scripts : {true, false}) {
-        const char* const name = scripts ? "CreateModelHide" : "CreateModelHideExcludingScriptObjects";
-        DefinePlace(name, [this, scripts, name, place](Resource& r, mp::Reader& a, mp::Writer& out) {
-            const auto g = detail::Flatten(a);
-            const mp::Vec at = place(g, name, 5);
-            const float radius = float(std::clamp(g[3].AsNumber(), 0.1, 1000.0));
-            const Model m = ModelMeant(g[4]);
-            out.Array(0);
-            if (!m.here) { TellModel(r, g[4], "nothing is hidden"); return; }
-            Hide h{r.instance, {float(at.x), float(at.y), float(at.z)}, radius, m.key, scripts};
-            if (std::any_of(hides_.begin(), hides_.end(), [&](const Hide& o) { return o.instance == h.instance && o.Same(h) && o.scripts == h.scripts; })) return;
-            if (size_t(std::count_if(hides_.begin(), hides_.end(), [&](const Hide& o) { return o.instance == r.instance; })) >= detail::kMostHides) {
-                if (r.idle.insert("hides").second) game_.Log(1, "script:" + r.id, "a resource can hide " + std::to_string(detail::kMostHides) + " things of the map: the rest stay");
-                return;
-            }
-            h.next = now_ + detail::kHideAgainMs;
-            PutHide(h, true);
-            hides_.push_back(h);
-        });
-    }
-    DefinePlace("RemoveModelHide", [this, place](Resource& r, mp::Reader& a, mp::Writer& out) {
-        const auto g = detail::Flatten(a);
-        const mp::Vec at = place(g, "RemoveModelHide", 5);
-        const Model m = ModelMeant(g[4]);
-        const Hide what{r.instance, {float(at.x), float(at.y), float(at.z)}, float(std::clamp(g[3].AsNumber(), 0.1, 1000.0)), m.key};
-        for (auto it = hides_.begin(); it != hides_.end();) {
-            if (it->instance != r.instance || !it->Same(what)) { ++it; continue; }
-            PutHide(*it, false);
-            it = hides_.erase(it);
-        }
-        out.Array(0);
+    // How many objects are there now and how many there are in all the maps, and the same for the lights.
+    Define("ScarlettMapState", [this](Resource&, mp::Reader&, mp::Writer& out) {
+        const places::Placer::Counts c = placer_.Now();
+        out.Array(4).Int(int64_t(c.there)).Int(int64_t(c.objects)).Int(int64_t(c.shining)).Int(int64_t(c.lights));
     });
-
-    DefinePlace("StartScriptFire", [this, place](Resource& r, mp::Reader& a, mp::Writer& out) {
-        const auto g = detail::Flatten(a);
-        const mp::Vec at = place(g, "StartScriptFire", 3);
-        const int reach = int(std::clamp(detail::NumberAt(g, 3, 0), 0.0, 25.0));
-        const float where[3] = {float(at.x), float(at.y), float(at.z)};
-        const bool room = size_t(std::count_if(fires_.begin(), fires_.end(), [&](const Fire& f) { return f.instance == r.instance; })) < detail::kMostFires;
-        if (!room || !game_.Burn(where, reach, g.size() > 4 && g[4].type != Given::Nil && g[4].AsNumber() != 0)) { out.Array(1).Int(-1); return; }
-        fires_.push_back(Fire{r.instance, ++fireNumber_, at});
-        out.Array(1).Int(fireNumber_);
-    });
-    DefinePlace("RemoveScriptFire", [this](Resource&, mp::Reader& a, mp::Writer& out) {
-        const int64_t number = Absent(a) ? 0 : a.Int();
-        const auto it = std::find_if(fires_.begin(), fires_.end(), [number](const Fire& f) { return f.number == number; });
-        if (it != fires_.end()) { PutOut(*it); fires_.erase(it); }
-        out.Array(0);
-    });
-
-    // "OFF" is how FiveM writes that it is turned off. The stations of this game are called radio_ and something else.
-    DefinePlace("SetVehRadioStation", [this](Resource&, mp::Reader& a, mp::Writer& out) {
-        const auto g = detail::Flatten(a);
-        if (g.size() < 2) throw mp::Error("SetVehRadioStation: a vehicle and a station");
-        const abi::NativeHandle car = EntityAt(g[0].AsInt());
-        const uint32_t station = g[1].type == Given::Text ? (Lower(g[1].s) == "off" ? 0 : detail::Joaat(g[1].s)) : g[1].type == Given::Nil ? 0 : uint32_t(g[1].AsInt());
-        if (!KindOfCar(car).empty()) game_.TuneRadio(car, station);
-        out.Array(0);
-    });
-    for (const char* const kind : {"heli", "plane"})
-        DefineFiveM(*kind == 'h' ? "IsPedInAnyHeli" : "IsPedInAnyPlane", [this, kind](Resource&, mp::Reader& a, mp::Writer& out) {
-            const Bytes got = Ask(server_side_, "GetVehiclePedIsIn", mp::Writer().Array(1).Int(Absent(a) ? 0 : a.Int()).Take());
-            mp::Reader in(got);
-            const abi::NativeHandle car = in.Array() != 0 ? EntityAt(in.Int()) : abi::NativeHandle{};
-            out.Array(1).Bool(car.IsValid() && KindOfCar(car) == kind);
-        });
 }
 
 }  // namespace scarlett::script

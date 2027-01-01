@@ -233,17 +233,13 @@ struct FakeLink : GameLink {
     std::vector<uint32_t> CarSlots(NativeHandle) override { return slots; }
     std::vector<uint32_t> CarParts(NativeHandle, uint32_t slot) override { return fits[slot]; }
     std::vector<uint32_t> PartsFor(uint32_t slot) override { return everywhere[slot]; }
-    std::map<uint64_t, bool> map;  // the parts of the map that are not always there
     std::vector<std::string> did;
     int Disarm(NativeHandle h, uint32_t w) override { did.push_back("disarm " + std::to_string(h.lo) + " " + std::to_string(w)); return 1; }
-    int MapPart(uint64_t key) override { const auto it = map.find(key); return it == map.end() ? -1 : it->second; }
     std::map<uint64_t, double> stands;  // model -> how far
     int ModelAt(const float[3], float reach, const std::vector<uint64_t>& models) override {
         for (size_t i = 0; i < models.size(); ++i) if (const auto it = stands.find(models[i]); it != stands.end() && it->second <= reach) return int(i);
         return -1;
     }
-    void ShowMapPart(uint64_t key, bool on) override { map[key] = on; did.push_back(on ? "show" : "hide"); }
-    void HideModel(const float at[3], float r, uint64_t, bool scripts, bool hide) override { did.push_back((hide ? "away " : "back ") + std::to_string(int(at[0])) + " " + std::to_string(int(r)) + (scripts ? " all" : "")); }
     uint32_t panels = 0;
     bool hidesPanels = true, studio = false;
     bool HidesPanels() override { return hidesPanels; }
@@ -281,6 +277,48 @@ struct FakeLink : GameLink {
     std::vector<std::pair<mp::Vec, bool>> points;
     int32_t objectId = 0;
     bool noObjects = false;
+    /// A city with the parts that the check gives it.
+    std::map<uint64_t, bool> cityParts;
+    std::vector<std::string> cityDid;
+    scarlett::places::Ahead ahead;
+    bool PieceInFront(double metres, scarlett::places::Ahead& out) override { out = ahead; return ahead.model != 0 && metres >= ahead.metres; }
+    scarlett::sound::Mix mix;
+    int kept = -1;
+    std::set<uint64_t> gone;
+    scarlett::sound::Mix* Sounds() override { return &mix; }
+    /// A game that takes any drawing.
+    struct Wall : scarlett::picture::Store {
+        std::vector<std::string> did;
+        std::string PutInPhone(const scarlett::picture::Image& p, uint64_t& name) override { name = 0x7700000000000000ull | p.width; did.push_back("phone"); return {}; }
+        std::string PutOnMap(size_t place, const scarlett::picture::Image&, uint32_t& name) override { name = 0xABC00000u + uint32_t(place); did.push_back("map"); return {}; }
+        bool StillOnMap(size_t) override { return true; }
+        void BackOnMap(size_t place) override { did.push_back("back" + std::to_string(place)); }
+    } wall;
+    scarlett::picture::Shelf drawings;
+    scarlett::picture::Shelf* Pictures() override { return &drawings; }
+    void PutPictures(uint64_t now, bool off) override { drawings.Step(wall, now, off); }
+    void KeepSounds(int percent) override { kept = percent; }
+    /// A camera that answers when the test says so.
+    struct Eye : scarlett::photo::Camera {
+        uint64_t number = 0; uint32_t wide = 0; float quality = 0; bool busy = false, answers = true; std::string jpeg = std::string("\xFF\xD8\xFF\x00z", 5), why;
+        uint64_t Ask(uint32_t w, float q) override { if (busy) return 0; busy = true; wide = w; quality = q; return ++number; }
+        bool Take(scarlett::photo::Photo& out) override { if (!busy || !answers) return false; busy = false; out = {number, wide, wide / 2, why.empty() ? jpeg : std::string(), why}; return true; }
+        void GiveUp(const char* w) override { why = w; answers = true; }
+    } eye;
+    bool photosWanted = true;
+    scarlett::photo::Camera* Camera() override { return &eye; }
+    bool PhotosWanted() override { return photosWanted; }
+    void KeepPhotos(bool on) override { photosWanted = on; }
+    bool screensWanted = true, allHaveScreen = false;
+    std::map<uint64_t, int> withScreen;  // the objects that have some, and how many
+    std::vector<std::string> gaveScreen;
+    std::string NoScreen(abi::NativeHandle h, int which) override { const auto it = withScreen.find(h.lo); return allHaveScreen || it != withScreen.end() && which < it->second ? "" : "that object has no screen, or it is not loaded yet"; }
+    std::string ScreenOn(abi::NativeHandle h, int which, int wide, int high) override { gaveScreen.push_back(std::to_string(h.lo) + "." + std::to_string(which) + " " + std::to_string(wide) + "x" + std::to_string(high)); return {}; }
+    bool ScreensWanted() override { return screensWanted; }
+    void KeepScreens(bool on) override { screensWanted = on; }
+    bool HidePiece(const scarlett::places::Hide& h, bool hide) override { char s[80]; std::snprintf(s, sizeof(s), "%s %.1f %.1f %.1f %.1f", hide ? "hide" : "give", h.at.x, h.at.y, h.at.z, h.radius); cityDid.push_back(s); return true; }
+    scarlett::places::PartIs CityPart(uint64_t key) override { const auto it = cityParts.find(key); return it == cityParts.end() ? scarlett::places::PartIs::Unknown : it->second ? scarlett::places::PartIs::Shown : scarlett::places::PartIs::Hidden; }
+    void ShowCityPart(uint64_t key, bool show) override { cityParts[key] = show; }
     bool GroundMark(const scarlett::ground::Spec& s, uint64_t now) override { return ground.Want(s, now); }
     void EndGround(uint64_t now) override {
         ground.Step(now, [this](const scarlett::ground::Spec& s) { if (noObjects) return 0; standing[++objectId] = s; return objectId; }, [this](int32_t h) { standing.erase(h); });
@@ -383,6 +421,18 @@ struct FakePages : PageLink {
     bool SayToLoading(const std::string& json) override { log.push_back("tell " + json); return loading; }
     void EndLoading(const std::string& r, bool unlessManual) override { log.push_back("end [" + r + "]" + (unlessManual ? " unless manual" : "")); }
     void PagesInWindow(bool window) override { log.push_back(window ? "window" : "frame"); }
+    void PagesMayRest(bool may) override { log.push_back(may ? "may rest" : "may not rest"); }
+    BoardNow boards[kBoardPlaces];
+    std::pair<int, int> OpenBoard(int slot, const std::string& r, const std::string& page, std::shared_ptr<const Package>, int w, int h) override {
+        log.push_back("board " + std::to_string(slot) + " open " + r + " " + page + " " + std::to_string(w) + "x" + std::to_string(h));
+        boards[slot] = {true, 0, "here"};
+        return {1000 - slot, 500};
+    }
+    void CloseBoard(int slot) override { log.push_back("board " + std::to_string(slot) + " close"); boards[slot] = {}; }
+    void SayToBoard(int slot, const std::string& json) override { log.push_back("board " + std::to_string(slot) + " say " + json); }
+    void TouchBoard(int slot, uint32_t m, uint32_t b, uint32_t d, double x, double y) override { char t[80]; std::snprintf(t, sizeof(t), "board %d mouse %X %u %d %.0f %.0f", slot, m, b, int(d), x, y); log.push_back(t); }
+    void ShowBoard(int slot, bool on) override { log.push_back("board " + std::to_string(slot) + (on ? " seen" : " unseen")); }
+    BoardNow Board(int slot) override { return boards[slot]; }
     bool KeyDown(int code) override { return down.count(code) != 0; }
     bool KeysForGame() override { return forGame && hold.GameKeys(); }
     bool PointerAt(int& x, int& y) override { x = 640; y = 360; return true; }
@@ -2236,9 +2286,10 @@ static void Lab() {
     int target = -1, blocked = 0, chosen = 0, screens = 0, loads = 3;
     bool shared = true, open = true;
     c.link.play = [&](const std::string& n, const Cells& in, uint64_t* ret) {
+        if (n == "BlipAddForCoords") { ret[0] = 77; return true; }
         ret[0] = 0;
         const auto number = [&](int i) { return int32_t(uint32_t(in.at[i])); };
-        if (n == "DoesEntityExist" || n == "IsModelInCdimage") ret[0] = 1;
+        if (n == "DoesEntityExist" || n == "IsModelInCdimage") ret[0] = in.at[0] != abi::ModelFromText("there_is_no_such_thing");
         else if (n == "RequestModel") { model = in.at[0]; did.push_back("model"); }
         else if (n == "HasModelLoaded") ret[0] = --loads < 0;
         else if (n == "SetModelAsNoLongerNeeded") did.push_back("forget");
@@ -2252,6 +2303,7 @@ static void Lab() {
         else if (n == "CreateScriptRenderTarget") { ++screens; target = shared || in.at[3] ? 7 : -1; ret[0] = uint64_t(int64_t(target)); did.push_back("target " + std::to_string(number(0)) + "x" + std::to_string(number(1))); }
         else if (n == "SetScriptRenderTargetOnEntity") { worn = number(3); if (worn != 7) worn = number(2) == 7 ? 7 : worn; did.push_back("wear"); ret[0] = 1; }
         else if (n == "DeleteScriptRenderTarget") did.push_back("delete");
+        else if (n == "DeleteEntity") did.push_back("remove");
         else if (n == "SetTextRenderId") chosen += in.at[0] == 7;
         return true;
     };
@@ -2261,7 +2313,11 @@ static void Lab() {
     c.Join();
     c.link.language = "en";
     const size_t before = c.sent.size();
-    c.Start("scarlett-lab", c.offer.Resource("scarlett-lab", code));
+    const std::string bell = FileText(std::wstring(folder) + L"\\scarlett-lab\\sounds\\bell.wav");
+    const std::string bellFile = "file " + c.offer.Put(B(bell)) + " " + std::to_string(bell.size()) + " sounds/bell.wav\n";
+    const std::string star = FileText(std::wstring(folder) + L"\\scarlett-lab\\drawings\\star.png");
+    const std::string starFile = "file " + c.offer.Put(B(star)) + " " + std::to_string(star.size()) + " drawings/star.png\nfile " + c.offer.Put(B("<p>")) + " 3 html/board.html\n";
+    c.Start("scarlett-lab", c.offer.Resource("scarlett-lab", code, bellFile + starFile));
     Check(c.Until([&] { return c.sent.size() > before && c.Reported("scarlett-lab") >= 0; }) && c.Reported("scarlett-lab") == 0, "lab: it starts " + c.Why("scarlett-lab"));
 
     show("phone");
@@ -2288,7 +2344,7 @@ static void Lab() {
     Check(c.Until([&] { return !c.world.IsRunning("scarlett-lab"); }) && c.link.screen.empty() && joined() == "wear delete destroy forget " && c.Said("screen off"), "lab: stopping the resource gives all back, in order: " + joined());
 
     // The other way of asking for a texture, and a game that does not take the phone out.
-    c.Start("scarlett-lab", c.offer.Resource("scarlett-lab", code));
+    c.Start("scarlett-lab", c.offer.Resource("scarlett-lab", code, bellFile + starFile));
     c.Until([&] { return c.world.IsRunning("scarlett-lab"); });
 
     // The icons of the phone of the game.
@@ -2319,6 +2375,38 @@ static void Lab() {
     Check(c.Until([&] { return c.Said("the game did not take it out"); }, 20000), "lab: a phone that does not come out is told");
     close();
 
+    show("places");
+    Check(c.Until([&] { return c.Said("objects and lights that are there: 5 of 6, 2 of 2"); }, 8000) && c.link.orders.size() >= 5, "lab: a map of objects, and a name that is wrong on purpose does not stop the others");
+    close();
+    Check(c.Until([&] { return c.link.unmade.size() >= 5; }), "lab: and it goes when the test ends");
+    c.link.ahead = {0x3505FBFE0F42198Full, 12, {3, 4, 1}, {0.5f, 0.5f, 4}, 3.2f};
+    show("piece");
+    Check(c.Until([&] { return c.Said("it was hidden: 0x3505FBFE0F42198F, 0.5 x 0.5 x 4.0"); }, 12000) && c.Until([&] { return !c.link.cityDid.empty(); }) && c.link.cityDid.back() == "hide 3.0 4.0 1.0 0.5", "lab: the piece that the player looks at goes");
+    close();
+    Check(c.Until([&] { return c.link.cityDid.back() == "give 3.0 4.0 1.0 0.5"; }), "lab: and comes back");
+    show("sound");
+    const auto hear = [&] { int32_t l[480]{}, r[480]{}; c.link.mix.Pull(l, r, 480); return c.Said("the sound: playing, 1.2 s, heard"); };
+    Check(c.Until(hear, 4000), "lab: the bell sounds");
+    close();
+    Check(c.Until([&] { hear(); return c.link.mix.Count().sounds == 0; }), "lab: and ends with its test");
+    show("drawing");
+    Check(c.Until([&] { return c.Said("the drawing: mark 2881486848, icon asked"); }, 4000) && c.link.inPhone.icons.back().picture == 0x7700000000000060ull, "lab: a star in the phone and on the map");
+    close();
+    Check(c.link.inPhone.icons.empty() || c.link.inPhone.icons.back().name != "Star", "lab: and they go");
+    show("photo");
+    Check(c.Until([&] { return c.Said("the photo: 960 x 480, 0 KB"); }, 4000), "lab: a photo of the game");
+    close();
+    show("board");
+    Check(c.Until([&] { return c.Said("the phone could not have a page. that object has no screen"); }, 9000) && !c.pages.Saw("board 0 open"), "lab: an object without a screen is told");
+    close();
+    c.link.allHaveScreen = true;
+    show("board");
+    Check(c.Until([&] { return c.pages.Saw("board 0 open scarlett-lab html/board.html 542x1174") && c.pages.Saw("board 0 say {\"words\":\"A page of the lab\"}"); }, 9000), "lab: a page on a phone that turns in the air");
+    c.pages.boards[0].copies = 120;
+    Check(c.Until([&] { return c.Said("the page on the phone: near true, page true, drawn 120"); }, 12000), "lab: and it says how it goes");
+    did.clear();
+    close();
+    Check(c.pages.Saw("board 0 close") && joined() == "remove ", "lab: the page goes, and then its phone: " + joined());
     // The screen belongs to one resource, and goes with it.
     Check(c.Run("one", "print('one', ScarlettScreenCard(100, 200, 'x'), ScarlettScreenCard(1, 1, 'x'))") && c.Said("one\ttrue") && c.link.screen == "100x200 x", "screen: for the first one that asks");
     Check(c.Run("two", "print('two', ScarlettScreenCard(100, 200, 'y')) ScarlettScreenOff()") && c.Said("two\tfalse\tanother resource has the screen") && c.link.screen == "100x200 x", "screen: not for a second one, that cannot turn it off either");
@@ -2665,7 +2753,7 @@ static void Pages() {
     Check(c.pages.Saw("loading 1 0/1") && c.pages.Saw("loading 1 1/1"), "loading: how many resources run");
     Check(c.Run("screen", "SendLoadingScreenMessage({ eventName = 'hi', n = 1 }) SendLoadingScreenMessage('{\"raw\":2}') print('shown', VimpIsLoadingScreenShown()) ShutdownLoadingScreen() ShutdownLoadingScreenNui()"), "loading: a resource that handles it");
     Check(c.pages.Saw("\"eventName\":\"hi\"") && c.pages.Saw("tell {\"raw\":2}") && c.Said("shown\ttrue") && c.pages.Saw("end [] unless manual") && c.pages.Count("end []") == 2, "loading: messages, and the two ways to close it");
-    Check(c.Run("tv", "local d = CreateDui('https://example.com', 512, 512) print('tv', type(d), IsDuiAvailable(d), GetDuiHandle(d) == '') SetDuiUrl(d, 'x') DestroyDui(d) print('tv goes on')") && c.Said("tv\tnumber\tfalse\ttrue") && c.Said("tv goes on") && c.Said("not available yet"), "dui: it says that there is none, and the resource goes on");
+    Check(c.Run("tv", "local d = CreateDui('https://example.com', 512, 512) print('tv', type(d), IsDuiAvailable(d), GetDuiHandle(d) == '') SetDuiUrl(d, 'x') DestroyDui(d) print('tv goes on', IsDuiAvailable(d))") && c.Said("tv\tnumber\ttrue\tfalse") && c.Said("tv goes on\tfalse") && c.Said("SetDuiUrl: 'x' is not in the files"), "dui: a page that is on no object does not open anything, and the resource goes on");
     c.Stop("screen");
     c.Step(3);
     Check(c.pages.Saw("end [screen]"), "loading: it goes with its resource");
@@ -2701,6 +2789,12 @@ static void Pages() {
     Check(d.pages.Count("close menu") == 1 && !d.pages.hold.Any(), "pages: and /nui off takes it away and gives the control back");
     turn("window");
     Check(d.pages.Saw("window") && d.pages.Count("open menu") == 2 && !d.pages.Saw("frame"), "pages: /nui window opens them out of the frame");
+    d.Convar("scarlett_pages_rest", "off");
+    d.Step(2);
+    const bool stays = d.pages.Count("may not rest") == 1 && !d.pages.Saw("may rest");
+    d.Convar("scarlett_pages_rest", "on");
+    d.Step(2);
+    Check(stays && d.pages.Count("may rest") == 1, "pages: the server says whether the empty ones may rest");
     turn("on");
     d.world.OfferCommand("/open");
     d.Step(2);
@@ -4455,96 +4549,674 @@ static void DiscordCheck() {
     CloseHandle(pipe);
 }
 
-/// What was waiting for a function of the game: weapons away, the parts of the map, fires and the radio.
-static void Places() {
-    Client c(L"places");
-    const uint64_t part = scarlett::abi::MurmurHash3_x64_128_Lo("harbour_party"), always = scarlett::abi::MurmurHash3_x64_128_Lo("harbour"), bench = scarlett::abi::MurmurHash3_x64_128_Lo("prop_bench");
-    c.link.map = {{part, false}, {always, true}};
-    double x = 0;
+/// What was waiting for a function of the game: weapons away, fires and the radio.
+static void Things() {
+    Client c(L"things");
     bool heli = false;
     c.link.play = [&](const std::string& n, const Cells& in, uint64_t* ret) {
         ret[0] = 0;
         if (n == "DoesEntityExist") ret[0] = in.at[0] != 0;
         else if (n == "IsEntityAVehicle") ret[0] = in.at[0] == c.link.car.lo;
-        else if (n == "IsModelInCdimage") ret[0] = in.at[0] == bench || in.at[0] == 0x1234567890ull;
+        else if (n == "IsModelInCdimage") ret[0] = in.at[0] == 0x1234567890ull;
         else if (n == "GetEntityModel") ret[0] = 0x1234567890ull;
         else if (n == "GetVehiclePedIsIn") { ret[0] = c.link.car.lo; ret[1] = c.link.car.hi; }
         else if (n == "IsThisModelAHeli") ret[0] = heli;
         else if (n == "IsThisModelAPlane") ret[0] = !heli;
         else if (n == "StopFireInRange") { float f; const uint32_t bits = uint32_t(in.at[0]); std::memcpy(&f, &bits, 4); c.link.did.push_back("out " + std::to_string(int(f))); }
-        else if (n == "GetEntityCoords") { const float f[2] = {float(x), 0}; std::memcpy(ret, f, 8); }
+        else if (n == "GetEntityCoords") { const float f[2] = {0, 0}; std::memcpy(ret, f, 8); }
         return true;
     };
     c.link.around = {Seen{c.link.me, 11, 1, 2, 3}, Seen{c.link.other, 6, 4, 0, 0}, Seen{c.link.car, 0, 5, 0, 0}};
     const auto joined = [&] { std::string all; for (const std::string& d : c.link.did) all += d + "; "; c.link.did.clear(); return all; };
     const char* const shell = "RegisterCommand('run', function(_, args) load(table.concat(args, ' '))() end)";
     c.Join();
-    Check(c.Run("town", shell) && c.Run("other", "RegisterCommand('too', function(_, args) load(table.concat(args, ' '))() end)"), "places: they start");
+    Check(c.Run("town", shell), "things: it starts");
     const auto run = [&](const std::string& code) { c.world.OfferCommand("/run " + code); c.Step(2); };
-    const auto too = [&](const std::string& code) { c.world.OfferCommand("/too " + code); c.Step(2); };
 
     run("RemoveWeaponFromPed(PlayerPedId(), GetHashKey([[WEAPON_PISTOL]])) RemoveAllPedWeapons(PlayerPedId(), true)");
-    Check(joined() == "disarm 1 " + std::to_string(weapons::Named("WEAPON_PISTOL")) + "; disarm 1 0; ", "places: a weapon away by the name of FiveM, and all of them");
+    Check(joined() == "disarm 1 " + std::to_string(weapons::Named("WEAPON_PISTOL")) + "; disarm 1 0; ", "things: a weapon away by the name of FiveM, and all of them");
     run("RemoveWeaponFromPed(PlayerPedId(), GetHashKey([[WEAPON_UNARMED]])) RemoveWeaponFromPed(PlayerPedId(), 0) for _, p in ipairs(GetGamePool([[CPed]])) do if p ~= PlayerPedId() then RemoveAllPedWeapons(p, true) end end");
-    Check(c.link.did.empty(), "places: the empty hand is not a weapon, and nobody takes the ones of somebody else: " + joined());
+    Check(c.link.did.empty(), "things: the empty hand is not a weapon, and nobody takes the ones of somebody else: " + joined());
     c.Event("scarlett:order", mp::Writer().Array(3).Text("RemoveAllPedWeapons").Array(2).Int(0).Int(3).Bool(true).Take());
     c.Step(2);
-    Check(joined() == "disarm 1 0; ", "places: a script of the server can");
-
-    run("print([[before]], IsIplActive([[harbour_party]]), IsIplActive([[harbour]]), IsIplActive([[shr_int]])) RequestIpl([[harbour_party]]) RequestIpl([[harbour]]) RequestIpl([[shr_int]]) print([[after]], IsIplActive([[harbour_party]]))");
-    Check(c.Said("before\tfalse\ttrue\tfalse") && c.Said("after\ttrue") && joined() == "show; ", "places: a part of the map is shown, and the ones that the game does not have never reach it");
-    Check(c.Said("'shr_int'"), "places: and the log says which one is not there");
-    too("RequestIpl([[harbour_party]]) RemoveIpl([[harbour]])");
-    Check(joined() == "hide; " && !c.link.map[always], "places: one that was there is hidden");
-    c.Stop("town");
-    c.Step(2);
-    Check(c.link.map[part] && joined().empty(), "places: it stays while another resource wants it");
-    c.Stop("other");
-    c.Step(2);
-    Check(!c.link.map[part] && c.link.map[always], "places: when nobody does, the map is as it was");
-    c.link.did.clear();
-
-    Check(c.Run("town", shell), "places: again");
-    run("CreateModelHide(10.0, 0.0, 0.0, 5.0, [[prop_bench]], true) CreateModelHideExcludingScriptObjects(20.0, 0.0, 0.0, 2.0, [[prop_bench]], true) CreateModelHide(10.0, 0.0, 0.0, 5.0, [[prop_bench]], true) CreateModelHide(1.0, 0.0, 0.0, 5.0, [[prop_from_before]], true)");
-    Check(joined() == "away 10 5 all; away 20 2; ", "places: each thing of the map once, and only what this game has");
-    c.now += 2100;
-    c.Step(3);
-    // They take turns, one in each frame: whose it is now does not matter.
-    const auto both = [&](const char* first, const char* second) { const std::string all = joined(); return all == std::string(first) + second || all == std::string(second) + first; };
-    Check(both("back 10 5 all; away 10 5 all; ", "back 20 2; away 20 2; "), "places: again each while, for what the map loads afterwards");
-    x = 5000;
-    c.now += 2100;
-    c.Step(3);
-    Check(both("back 10 5 all; ", "back 20 2; "), "places: and let go far from there");
-    x = 0;
-    c.now += 2100;
-    c.Step(3);
-    Check(both("away 10 5 all; ", "away 20 2; "), "places: until the player is back");
-    run("RemoveModelHide(10.0, 0.0, 0.0, 5.0, [[prop_bench]], false)");
-    { const std::string all = joined(); Check(all == "back 10 5 all; ", "places: a script gives it back: " + all); }
+    Check(joined() == "disarm 1 0; ", "things: a script of the server can");
 
     run("fire = StartScriptFire(30.0, 0.0, 0.0, 99, true) print([[fire]], fire) RemoveScriptFire(fire) RemoveScriptFire(fire) StartScriptFire(40.0, 0.0, 0.0, 3, false)");
-    Check(c.Said("fire\t1") && joined() == "fire 30 25 gas; out 30; fire 40 3; ", "places: a fire, and out with it once");
+    Check(c.Said("fire\t1") && joined() == "fire 30 25 gas; out 30; fire 40 3; ", "things: a fire, and out with it once");
     c.Stop("town");
     c.Step(2);
-    Check(joined() == "back 20 2; out 40; ", "places: with the resource go its fires, and the map has its things");
+    Check(joined() == "out 40; ", "things: with the resource go its fires");
 
-    Check(c.Run("town", shell), "places: and again");
+    Check(c.Run("town", shell), "things: and again");
     run("for i = 1, 70 do last = StartScriptFire(1.0, 0.0, 0.0, 0, false) end print([[last]], last)");
-    Check(c.Said("last\t-1") && c.link.did.size() == 64, "places: 64 fires for each resource");
+    Check(c.Said("last\t-1") && c.link.did.size() == 64, "things: 64 fires for each resource");
     c.link.did.clear();
     run("car = GetGamePool([[CVehicle]])[1] SetVehRadioStation(car, [[OFF]]) SetVehRadioStation(car, [[radio_one]]) SetVehRadioStation(0, [[OFF]])");
-    Check(joined() == "radio 3 0; radio 3 " + std::to_string(detail::Joaat("radio_one")) + "; ", "places: the radio of a vehicle");
+    Check(joined() == "radio 3 0; radio 3 " + std::to_string(detail::Joaat("radio_one")) + "; ", "things: the radio of a vehicle");
     run("print([[flies]], IsPedInAnyHeli(PlayerPedId()), IsPedInAnyPlane(PlayerPedId()))");
-    Check(c.Said("flies\tfalse\ttrue"), "places: what the player flies");
+    Check(c.Said("flies\tfalse\ttrue"), "things: what the player flies");
     heli = true;
     run("print([[flies]], IsPedInAnyHeli(PlayerPedId()), IsPedInAnyPlane(PlayerPedId()))");
-    Check(c.Said("flies\ttrue\tfalse"), "places: and when it is the other");
-    Check(std::none_of(c.link.log.begin(), c.link.log.end(), [](const std::string& l) { return l[0] == '2'; }), "places: no errors");
-    c.Convar("scarlett_natives_off", "requestipl");
+    Check(c.Said("flies\ttrue\tfalse"), "things: and when it is the other");
+    Check(std::none_of(c.link.log.begin(), c.link.log.end(), [](const std::string& l) { return l[0] == '2'; }), "things: no errors");
+    c.Convar("scarlett_natives_off", "startscriptfire");
     c.link.did.clear();
-    run("RequestIpl([[harbour_party]])");
-    Check(c.link.did.empty() && c.Said("turned off in this server"), "places: the server turns it off while people play");
+    run("StartScriptFire(1.0, 0.0, 0.0, 0, false)");
+    Check(c.link.did.empty() && c.Said("turned off in this server"), "things: the server turns it off while people play");
+}
+
+/// The maps of objects: the ones of a file, in a resource without scripts, and the ones that a script writes.
+static void Places() {
+    Client c(L"places");
+    float where[3] = {100, 200, 30};
+    std::map<uint64_t, std::vector<std::string>> done;  // to each thing, by its number
+    std::set<uint64_t> unknown;
+    int lights = 0;
+    std::string light;
+    c.link.play = [&](const std::string& name, const Cells& in, uint64_t* ret) {
+        ret[0] = ret[1] = 0;
+        char t[120]{};
+        if (name == "GetEntityCoords") { ret[0] = Two(where[0], where[1]); ret[1] = detail::FloatCell(where[2]); }
+        else if (name == "IsModelInCdimage") ret[0] = unknown.count(in.at[0]) == 0;
+        else if (name == "IsModelAVehicle") ret[0] = in.at[0] == abi::ModelFromText("sultan");
+        else if (name == "FreezeEntityPosition") done[in.at[0]].push_back(in.at[2] ? "still" : "loose");
+        else if (name == "SetEntityCoordsNoOffset") { std::snprintf(t, sizeof(t), "at %.1f %.1f %.1f", F(in.at[2]), F(in.at[2] >> 32), F(in.at[3])); done[in.at[0]].push_back(t); }
+        else if (name == "SetEntityRotation") { std::snprintf(t, sizeof(t), "turn %.3f %.3f %.3f", F(in.at[2]), F(in.at[2] >> 32), F(in.at[3])); done[in.at[0]].push_back(t); }
+        else if (name == "SetEntityCollision") done[in.at[0]].push_back(in.at[2] ? "solid" : "air");
+        else if (name == "SetEntityLodDist") done[in.at[0]].push_back("far " + std::to_string(in.at[2]));
+        else if (name == "DrawLightWithRange") { ++lights; std::snprintf(t, sizeof(t), "%.1f %.1f %.1f %llu,%llu,%llu %.1f %.1f", F(in.at[0]), F(in.at[0] >> 32), F(in.at[1]), (unsigned long long)in.at[2], (unsigned long long)in.at[3], (unsigned long long)in.at[4], F(in.at[5]), F(in.at[6])); light = t; }
+        return true;
+    };
+    c.Join();
+    const auto with = [&](const std::string& map, const std::vector<std::string>& scripts = {}) {
+        return c.offer.Resource("square", scripts, "file " + c.offer.Put(B(map)) + " " + std::to_string(map.size()) + " maps/square.map\nmeta scarlett_map maps/square.map\n");
+    };
+    c.Start("square", with("scarlett-map 1\nobject prop_am_bench_01a 101 201 30.5 heading 90 solid no distance 80\nobject prop_am_table_01a 102 200 30\nobject nobody 1 1 1\nobject sultan 1 1 1\nbroken\nobject prop_am_bench_01a 900 900 30\nlight 100 200 33 color 255 0 10 range 12 power 4\n"));
+    unknown.insert(abi::ModelFromText("nobody"));
+    Check(c.Until([&] { return c.Reported("square") == 1 && done.size() == 2; }), "places: a resource with a map and no script puts what is near");
+    const std::vector<std::string> bench = {"still", "at 101.0 201.0 30.5", "turn 0.000 0.000 1.571", "air", "far 80"}, table = {"still", "at 102.0 200.0 30.0", "turn 0.000 0.000 0.000"};
+    Check(c.link.orders.size() == 2 && !c.link.orders[0].shared && ((done.begin()->second == bench && done.rbegin()->second == table) || (done.begin()->second == table && done.rbegin()->second == bench)), "places: each one where the map says, still, turned and solid or not");
+    Check(c.Why("square").find("maps/square.map: the game does not find the object of line 4, 5") == 0 && c.Said("1 script:square maps/square.map: line 6: 'broken' is not known"), "places: what does not exist goes to the log of the server, and a car is not an object: " + c.Why("square"));
+    lights = 0;
+    c.Step(10);
+    Check(lights == 10 && light == "100.0 200.0 33.0 255,0,10 12.0 4.0", "places: its light, in each frame");
+
+    c.Send([] { Message m; m.kind = MessageKind::Convar; m.name = "scarlett_maps"; m.text = "off"; return m; }());
+    c.Step(20);
+    lights = 0;
+    c.Step(5);
+    Check(c.link.unmade.size() == 2 && lights == 0, "places: the server turns the maps off without stopping anybody");
+    c.Convar("scarlett_maps", "on");
+    Check(c.Until([&] { return done.size() == 4; }), "places: and on");
+    c.world.OfferCommand("/maps off");
+    c.Step(20);
+    Check(c.link.unmade.size() == 4 && c.Said("The maps of this server are off for you") && c.Said("Objects near: "), "places: and a player, for them");
+    c.world.OfferCommand("/maps on");
+    Check(c.Until([&] { return done.size() == 6; }), "places: /maps on");
+    c.Stop("square");
+    c.Step(3);
+    Check(c.link.unmade.size() == 6, "places: the things go with their resource");
+
+    done.clear();
+    c.link.unmade.clear();
+    const std::string code = R"(
+        print('put', ScarlettMapPut('built', 'scarlett-map 1\nobject prop_am_bench_01a 101 201 30'))
+        print('bad', ScarlettMapPut('bad', 'nothing'))
+        print('half', ScarlettMapPut('half', 'scarlett-map 1\nobject a 1\nlight 100 200 30'))
+        RegisterNetEvent('more', function() print('more', ScarlettMapPut('built', 'scarlett-map 1\nobject prop_am_table_01a 103 201 30\nobject prop_am_bench_01a 101 201 30')) end)
+        RegisterNetEvent('less', function() print('state', ScarlettMapState()) print('less', ScarlettMapRemove('built'), ScarlettMapRemove('built')) end))";
+    Check(c.Run("builder", code) && c.Said("put\ttrue") && c.Said("bad\tfalse\tline 1: a map begins with the line: scarlett-map 1") && c.Said("half\ttrue\tline 2: 'y' needs a number"), "places: a script writes a map, and is told what is wrong");
+    Check(c.Until([&] { return done.size() == 1; }), "places: and it is there");
+    c.Event("more", mp::Writer().Array(0).Take());
+    Check(c.Until([&] { return done.size() == 2; }) && c.link.unmade.empty(), "places: one more thing does not touch the others");
+    c.Event("less", mp::Writer().Array(0).Take());
+    c.Step(5);
+    Check(c.Said("state\t2\t2\t1\t1") && c.Said("less\ttrue\tfalse") && c.link.unmade.size() == 2, "places: and it takes it away");
+    c.Start("square", with("scarlett-map 1\nobject prop_am_bench_01a 101 201 30.5\n"));
+    Check(c.Until([&] { return done.size() == 3; }), "places: a map again");
+    c.world.OnSessionEnd();
+    c.Step(2);
+    Check(c.link.unmade.size() == 3, "places: when the player leaves the server nothing stays");
+}
+
+/// The pieces of the city that a map or a script hides, and its parts that come and go.
+static void City() {
+    Client c(L"city");
+    c.link.play = [&](const std::string& name, const Cells&, uint64_t* ret) { ret[0] = ret[1] = 0; if (name == "GetEntityCoords") { ret[0] = Two(100, 200); ret[1] = detail::FloatCell(30); } else if (name == "IsModelInCdimage") ret[0] = 1; return true; };
+    const uint64_t ufo = abi::ModelFromText("int_ufo_1"), ship = abi::ModelFromText("ship"), street = abi::ModelFromText("street");
+    c.link.cityParts = {{ufo, false}, {ship, false}, {street, true}};
+    c.Join();
+    const std::string map = "scarlett-map 1\nhide 0x3505FBFE0F42198F 101 201 30 radius 0.5\nhide prop_am_bench_01a 5000 200 30\nshow int_ufo_1\nshow nothing_like_this\nshow street\n";
+    c.Start("square", c.offer.Resource("square", {}, "file " + c.offer.Put(B(map)) + " " + std::to_string(map.size()) + " maps/square.map\nmeta scarlett_map maps/square.map\n"));
+    Check(c.Until([&] { return c.link.cityParts[ufo] && !c.link.cityDid.empty(); }) && c.link.cityDid.front() == "hide 101.0 201.0 30.0 0.5", "city: a map hides what is near and shows a part");
+    Check(c.Why("square").find("maps/square.map: the game has no part of the city with the name of line 5") == 0 && c.link.cityDid.size() == 1, "city: a part that does not exist is told, and what is far stays: " + c.Why("square"));
+    Check(c.Run("script", "CreateModelHide(120.0, 200.0, 30.0, 2.0, 'prop_am_bench_01a', false) RequestIpl('ship') RemoveIpl('street') RequestIpl('hei_carrier') RequestIpl('other') CreateThread(function() Wait(200) print('is', IsIplActive('ship'), IsIplActive('street'), IsIplActive('hei_carrier')) end)"), "city: with the names of FiveM");
+    Check(c.Until([&] { return c.Said("is\ttrue\tfalse\tfalse"); }), "city: and what they say");
+    const auto told = std::count_if(c.link.log.begin(), c.link.log.end(), [](const std::string& l) { return l.find("RequestIpl: this game has no part") != std::string::npos; });
+    Check(told == 1, "city: names of another game are told once");
+    c.link.cityDid.clear();
+    c.Stop("script");
+    Check(c.Until([&] { return !c.link.cityParts[ship] && c.link.cityParts[street]; }) && std::count(c.link.cityDid.begin(), c.link.cityDid.end(), "give 120.0 200.0 30.0 2.0") == 1, "city: when it stops, all of it is as it was");
+    c.world.OfferCommand("/piece");
+    c.Step(2);
+    Check(c.Said("There is no piece of the city in front of you"), "city: nothing in front");
+    c.link.ahead = {0x3505FBFE0F42198Full, 12, {101, 201, 30.5f}, {0.5f, 0.5f, 0.7f}, 3.2f, 1};
+    c.world.OfferCommand("/piece");
+    c.world.OfferCommand("/piece ship");
+    c.Step(2);
+    Check(c.Said("hide 0x3505FBFE0F42198F 101.00 201.00 30.50 radius 0.5") && c.Said("ship: the game has it, and it is hidden. In a map: show ship"), "city: the piece in front, as a map writes it, and a part by its name");
+    Check(c.Run("ask", "print('front', ScarlettPieceInFront(10.0)) print('near', ScarlettPieceInFront(1.0)) print('screens', (select(5, ScarlettPieceInFront(10.0))))") && c.Said("front\t0x3505FBFE0F42198F\tvector3(101, 201, 30.5)") && c.Said("near\tnil") && c.Said("screens\t1"), "city: for a script too");
+    c.Convar("scarlett_maps", "off");
+    Check(c.Until([&] { return !c.link.cityParts[ufo] && c.link.cityDid.back() == "give 101.0 201.0 30.0 0.5"; }), "city: off, the city is the one of the game");
+    c.Convar("scarlett_maps", "on");
+    Check(c.Until([&] { return c.link.cityParts[ufo]; }), "city: and on");
+    c.link.cityDid.clear();
+    c.world.StopAll();
+    Check(!c.link.cityParts[ufo] && c.link.cityParts[street] && !c.link.cityDid.empty() && c.link.cityDid.back() == "give 101.0 201.0 30.0 0.5", "city: out of the server nothing of it stays");
+}
+
+/// Sounds of a resource, with the real scripts and an invented pair of ears.
+static std::string WaveText(double seconds, int16_t v) {
+    std::string b = "RIFF....WAVEfmt ";
+    const auto put = [&](uint32_t n, int size) { for (int i = 0; i < size; ++i) b += char(n >> (8 * i)); };
+    const uint32_t frames = uint32_t(seconds * 48000);
+    put(16, 4); put(1, 2); put(1, 2); put(48000, 4); put(96000, 4); put(2, 2); put(16, 2);
+    b += "data"; put(frames * 2, 4);
+    for (uint32_t i = 0; i < frames; ++i) put(uint16_t(v), 2);
+    return b;
+}
+/// A PNG without packing: a clear corner and the rest full.
+static std::string PngText(uint32_t w, uint32_t h, bool clear = true) {
+    std::string raw;
+    for (uint32_t y = 0; y < h; ++y) { raw += '\0'; for (uint32_t x = 0; x < w; ++x) raw += std::string("\x20\x80\xC0", 3) + char(clear && x < w / 2 && y < h / 2 ? 0 : 0xFF); }
+    const auto big = [](uint32_t v) { std::string s; for (int i = 3; i >= 0; --i) s += char(v >> (8 * i)); return s; };
+    const auto piece = [&](const std::string& name, const std::string& body) { const std::string all = name + body; return big(uint32_t(body.size())) + all + big(scarlett::picture::detail::Crc(reinterpret_cast<const uint8_t*>(all.data()), all.size())); };
+    std::string packed = "\x78\x01";
+    for (size_t at = 0; at < raw.size(); at += 60000) {
+        const size_t n = (std::min)(raw.size() - at, size_t(60000));
+        packed += char(at + n == raw.size());
+        for (const size_t v : {n, n ^ 0xFFFF}) { packed += char(v); packed += char(v >> 8); }
+        packed += raw.substr(at, n);
+    }
+    uint32_t a = 1, b = 0;
+    for (const char v : raw) { a = (a + uint8_t(v)) % 65521; b = (b + a) % 65521; }
+    return std::string("\x89PNG\r\n\x1a\n", 8) + piece("IHDR", big(w) + big(h) + std::string("\x08\x06\0\0\0", 5)) + piece("IDAT", packed + big(b << 16 | a)) + piece("IEND", "");
+}
+
+/// A PNG of the resource where a name of the game can go.
+static void Drawings() {
+    Client c(L"drawings");
+    c.Join();
+    std::vector<std::string> did;
+    int64_t next = 40;
+    c.link.play = [&](const std::string& name, const Cells& in, uint64_t* ret) {
+        char t[80];
+        if (name == "BlipAddForCoords") ret[0] = uint64_t(++next);
+        else if (name == "SetBlipSprite") { std::snprintf(t, sizeof(t), "%d %08X", int(in.at[0]), uint32_t(in.at[1])); did.push_back(t); }
+        return true;
+    };
+    const auto took = [&](const std::vector<std::string>& want) { const bool same = did == want; if (!same) for (const auto& d : did) std::printf("      %s\n", d.c_str()); did.clear(); return same; };
+    const auto file = [&](const std::string& data, const std::string& path) { return "file " + c.offer.Put(B(data)) + " " + std::to_string(data.size()) + " " + path + "\n"; };
+    const std::string good = PngText(96, 64), full = PngText(40, 40, false);
+    const std::string files = file(good, "img/taxi.png") + file(full, "img/full.png") + file(good.substr(0, 900), "img/cut.png") + file("GIF89a", "img/gif.png") + file(std::string(600 * 1024, 'x'), "img/big.png");
+    c.Start("cab", c.offer.Resource("cab", {R"LUA(
+        print('add', ScarlettPhoneAdd('cab', 'Taxi', 'cab:open', 'img/taxi.png'), ScarlettPhoneAdd('bad', 'Mal', 'cab:open', 'img/cut.png'))
+        shop = AddBlipForCoord(10.0, 20.0, 30.0)
+        SetBlipSprite(shop, 52)
+        RegisterCommand('draw', function() SetBlipSprite(shop, 'img/taxi.png') end)
+        RegisterCommand('plain', function() SetBlipSprite(shop, 361) end)
+        RegisterCommand('full', function() SetBlipSprite(shop, './img/full.png') end)
+        RegisterCommand('bad', function() SetBlipSprite(shop, 'img/gif.png') SetBlipSprite(shop, 'img/big.png') SetBlipSprite(shop, 'img/none.png') SetBlipSprite(shop, 'img/none.png') end)
+    )LUA"}, files));
+    namespace mk = scarlett::marks;
+    const auto code = [](const char* name) { char t[16]; std::snprintf(t, sizeof(t), "41 %08X", mk::HashOf(name)); return std::string(t); };
+    Check(c.Until([&] { return c.Said("add\ttrue\ttrue"); }) && c.Said("drawing img/cut.png: it is cut short"), "drawings: a PNG that is broken is said, and the icon stays with the usual one");
+    Check(c.Until([&] { return c.link.inPhone.icons.size() == 2 && c.link.inPhone.icons[0].picture == 0x7700000000000060ull; }) && c.link.inPhone.icons[1].picture == 0, "drawings: an icon of the phone has its own");
+    did.clear();
+    const auto order = [&](const char* what, int steps = 4) { c.world.OfferCommand(what); c.Step(steps); };
+    order("/draw");
+    Check(took({"41 ABC00000"}), "drawings: and a mark of the map");
+    order("/full");
+    Check(took({"41 ABC00001"}) && c.Said("it will be a full square"), "drawings: another one, and that it is a full square is said");
+    c.link.log.clear();
+    order("/bad");
+    Check(did.empty() && c.Said("img/gif.png: it is not a PNG") && c.Said("img/big.png: it is bigger than 512 KB") && std::count_if(c.link.log.begin(), c.link.log.end(), [](const std::string& l) { return l.find("img/none.png: it is not in the files") != std::string::npos; }) == 1,
+        "drawings: what is not one leaves the mark as it was, and it is said once");
+    c.Convar("scarlett_pictures", "off");
+    c.Step(4);
+    Check(took({code("blip_store_convenience")}) && c.link.inPhone.icons[0].picture == 0, "drawings: the server turns them off, and all is as before");
+    c.Convar("scarlett_pictures", "on");
+    c.Step(8);
+    Check(!did.empty() && did.back() == "41 ABC00001" && c.link.inPhone.icons[0].picture == 0x7700000000000060ull, "drawings: and on again");
+    did.clear();
+    order("/plain");
+    Check(took({code("blip_store_gas_station")}), "drawings: a mark goes back to one of the game");
+    c.link.wall.did.clear();
+    c.Stop("cab");
+    c.Step(3);
+    Check(c.link.wall.did.size() == 2 && c.link.wall.did[0].compare(0, 4, "back") == 0, "drawings: the map has its own again when the resource stops");
+}
+
+/// The resource "heldphones" of the server: the phone of each player, in the hand of that player in the games of the others.
+static void PhonesInHand() {
+    wchar_t folder[MAX_PATH]{};
+    if (!GetEnvironmentVariableW(L"SCARLETT_BASE", folder, MAX_PATH)) { std::printf("--   phones: ScarlettServer is not beside this repository, not checked\n"); return; }
+    Client c(L"phones");
+    std::vector<std::string> did;
+    int mine = -1, theirs = -1, loads = 2;
+    bool dead = false;
+    c.link.play = [&](const std::string& n, const Cells& in, uint64_t* ret) {
+        ret[0] = ret[1] = 0;
+        const bool other = NativeHandle{in.at[0], in.at[1]} == c.link.other;
+        if (n == "GetMobilePhoneStateForPed") ret[0] = uint64_t(int64_t(other ? theirs : mine));
+        else if (n == "CreateMobilePhoneForPed") { theirs = int32_t(uint32_t(in.at[3])); did.push_back(std::string(other ? "" : "own ") + "create " + std::to_string(theirs)); }
+        else if (n == "SetMobilePhoneStateForPed") { theirs = int32_t(uint32_t(in.at[2])); did.push_back(std::string(other ? "" : "own ") + "state " + std::to_string(theirs)); }
+        else if (n == "DestroyMobilePhoneForPed") { theirs = -1; did.push_back(other ? "destroy" : "own destroy"); }
+        else if (n == "DoesEntityExist" || n == "IsModelInCdimage") ret[0] = 1;
+        else if (n == "IsEntityDead") ret[0] = other && dead;
+        else if (n == "HasModelLoaded") ret[0] = --loads < 0;
+        else if (n == "SetModelAsNoLongerNeeded") did.push_back("forget");
+        return true;
+    };
+    const auto joined = [&] { std::string all; for (const std::string& d : did) all += d + " "; return all; };
+    const auto says = [&](const Bytes& v) { did.clear(); c.Bag("player:4", "scarlettPhone", v); c.Step(70); };
+    const auto number = [](int64_t v) { return mp::Writer().Int(v).Take(); };
+    const auto told = [&] { const Message* m = c.Sent(MessageKind::ClientBagSet, "player:3"); return m ? m->key + " " + Hex(m->data) : std::string(); };
+    c.Join();
+    c.Player(4, "you", "You");
+    c.Step(2);
+    Check(c.Run("heldphones", FileText(std::wstring(folder) + L"\\heldphones\\client.lua")), "phones: the resource of the server starts " + c.Why("heldphones"));
+    c.Step(40);
+    Check(told().empty() && did.empty(), "phones: without one in the hand nothing is said and nothing is done: " + told() + joined());
+    mine = 9;
+    Check(c.Until([&] { return told() == "scarlettPhone 09"; }), "phones: the one of this player is told: " + told());
+    c.sent.clear();
+    c.Step(70);
+    Check(told().empty(), "phones: and only when it changes");
+    mine = 5;
+    Check(c.Until([&] { return told() == "scarlettPhone C0"; }) || told() == "scarlettPhone c0", "phones: also that it goes: " + told());
+    says(number(9));
+    Check(joined() == "create 9 ", "phones: another player has one in the hand: " + joined());
+    says(number(13));
+    Check(joined() == "state 13 ", "phones: and it follows: " + joined());
+    for (const Bytes& bad : {number(77), number(-1), number(5), mp::Writer().Text("9").Take(), mp::Writer().Array(1).Int(9).Take(), mp::Writer().Number(9.5).Take()}) {
+        says(number(9));
+        says(bad);
+        Check(joined() == "destroy forget ", "phones: what is not one of its states is none: " + joined());
+    }
+    says(number(9));
+    dead = true;
+    c.Step(40);
+    Check(joined() == "create 9 destroy forget ", "phones: a dead player has none: " + joined());
+    dead = false;
+    c.Step(40);
+    did.clear();
+    for (int i = 0; i < 4000; ++i) { theirs = -1; c.Step(); }  // a minute in which the game ends it each time
+    const size_t again = did.size();
+    Check(again >= 3 && again <= 6, "phones: one that the game ends is put again a few times and no more: " + std::to_string(again));
+    says(number(4));
+    Check(joined() == "create 4 ", "phones: until its player does something else with it: " + joined());
+    did.clear();
+    c.Stop("heldphones");
+    Check(c.Until([&] { return !c.world.IsRunning("heldphones"); }) && joined() == "destroy forget ", "phones: stopping it takes them away: " + joined());
+}
+
+static void Photos() {
+    Client c(L"photos");
+    c.Join();
+    const char* const shot = R"LUA(
+        function shot(how, form)
+            local number, no = ScarlettTakePhoto(how)
+            if not number then print('no', no) return end
+            CreateThread(function()
+                local photo
+                repeat Wait(0) photo = ScarlettPhoto(number, form) until photo
+                print('photo', photo.width, photo.height, photo.data and #photo.data, photo.why, form and photo.data)
+                print('again', ScarlettPhoto(number).why)
+            end)
+            return number
+        end
+        RegisterCommand(GetCurrentResourceName(), function(_, args) last = shot({ width = tonumber(args[1]), quality = tonumber(args[2]) }, args[3]) end)
+        RegisterCommand('peep', function(_, args) print('peep', ScarlettPhoto(tonumber(args[1])).why) end)
+    )LUA";
+    c.Start("cam", c.offer.Resource("cam", {shot}));
+    c.Start("other", c.offer.Resource("other", {shot}));
+    const auto order = [&](const std::string& what, int steps = 6) { c.link.log.clear(); c.world.OfferCommand(what); c.Step(steps); };
+    const auto later = [&](int ms) { c.Step(ms / 16 + 1); };
+    Check(c.Until([&] { return c.world.IsRunning("cam") && c.world.IsRunning("other"); }), "photos: they start");
+    order("/cam 800 0.5");
+    Check(c.link.eye.wide == 800 && c.link.eye.quality == 0.5f && c.Said("photo\t800\t400\t5\tnil\tnil") && c.Said("again\tthere is no photo with that number"), "photos: the bytes of the file, once");
+    Check(c.Said("cam takes photos of the game"), "photos: and the log of the player says who");
+    order("/cam 800");
+    Check(c.Said("no\tone each second for each resource"), "photos: one each second");
+    later(1100);
+    order("/cam 99999 9 uri");
+    Check(c.link.eye.wide == 1920 && c.link.eye.quality == 1.0f && c.Said("data:image/jpeg;base64,/9j/AHo="), "photos: never wider than the limit, and as a page takes it");
+    later(1100);
+    c.link.eye.answers = false;
+    order("/cam 100");
+    order("/other 200");
+    Check(c.link.eye.wide == 100 && !c.Said("photo\t"), "photos: one after another");
+    order("/peep 3", 2);
+    Check(c.Said("peep\tthere is no photo with that number"), "photos: one of another resource cannot be seen");
+    c.link.eye.answers = true;
+    c.Step(8);
+    Check(c.link.eye.wide == 200 && c.Said("photo\t100\t50\t5") && c.Said("photo\t200\t100\t5"), "photos: and the other one has its turn");
+    later(1100);
+    c.link.eye.answers = false;
+    order("/cam 300");
+    Check(c.Until([&] { return c.Said("photo\tnil\tnil\tnil\tthe game is not showing frames"); }, 9000), "photos: a game without frames does not leave anybody waiting");
+    c.link.eye.why.clear();
+    order("/photos");
+    Check(c.Said("Taken here: cam (4), other (1). /photos on|off") || c.Said("cam (4), other (1). /photos on|off"), "photos: who took them");
+    order("/photos off");
+    Check(!c.link.photosWanted, "photos: the player can turn them off");
+    later(1100);
+    order("/cam 300");
+    Check(c.Said("no\tthe player has the photos off"), "photos: and then there are none");
+    order("/photos on");
+    c.Convar("scarlett_photos", "off");
+    c.Step(2);
+    order("/cam 300");
+    Check(c.link.photosWanted && c.Said("no\tthis server has the photos off"), "photos: the server too");
+    c.Convar("scarlett_photos", "on");
+    // What nobody picks up is not kept, and one that stops leaves nothing.
+    Check(c.Run("lazy", "print('first', (ScarlettTakePhoto())) for i = 1, 3 do Wait(1050) print('n', (ScarlettTakePhoto())) end Wait(1050) print('fifth', ScarlettTakePhoto())", "") && c.Until([&] { return c.Said("fifth\tnil\tthere are already 4"); }, 9000), "photos: four that nobody picks up are the limit");
+    c.Stop("lazy");
+    c.Step(3);
+    order("/cam 320");
+    Check(c.Said("photo\t320\t160\t5"), "photos: and when it stops there is room again");
+    // With the names of screenshot-basic, from BaseResources/photos.
+    wchar_t folder[MAX_PATH]{};
+    if (!GetEnvironmentVariableW(L"SCARLETT_BASE", folder, MAX_PATH)) return;
+    Check(c.Run("photos", FileText(std::wstring(folder) + L"\\photos\\client.lua"), "meta provide screenshot-basic\n"), "photos: the resource of the server starts");
+    Check(c.Run("phone", "exports['screenshot-basic']:requestScreenshot(function(data) print('basic', data) end) exports['screenshot-basic']:requestScreenshotUpload('https://example.org', 'files[]', function(data) print('upload', data) end)")
+        && c.Until([&] { return c.Said("basic\tdata:image/jpeg;base64,/9j/AHo="); }) && c.Said("upload\t{}") && c.Said("does not send files to the internet"), "photos: a script that asks screenshot-basic");
+    c.link.eye.jpeg.assign(60000, 'x');
+    c.sent.clear();
+    c.Step(70);
+    c.Event("photos:ask", mp::Writer().Array(3).Int(7).Int(240000).Number(0.7).Take());
+    std::string whole;
+    int pieces = 0;
+    Check(c.Until([&] {
+        for (const Message& m : c.sent) if (m.name == "photos:piece") { mp::Reader a(m.data); a.Array(); const bool mine = a.Int() == 7 && a.Int() == ++pieces; if (mine && a.Int() == 3) whole += a.Text(); }
+        c.sent.clear();
+        return pieces == 3;
+    }) && whole.size() == 23 + 80000 && whole.compare(0, 23, "data:image/jpeg;base64,") == 0, "photos: for the server, in pieces that fit in an event");
+    c.link.eye.jpeg.assign(200000, 'x');
+    c.Step(70);
+    c.Event("photos:ask", mp::Writer().Array(3).Int(8).Int(240000).Number(0.7).Take());
+    std::string why;
+    Check(c.Until([&] { for (const Message& m : c.sent) if (m.name == "photos:piece") { mp::Reader a(m.data); a.Array(); a.Int(); if (a.Int() == 0) { a.Int(); why = a.Text(); } } c.sent.clear(); return !why.empty(); }, 12000) && why == "it is too big to be sent" && c.link.eye.wide == 320, "photos: smaller and smaller, and then it says it");
+}
+
+/// Pages on the objects of the world.
+static void Boards() {
+    Client c(L"boards");
+    std::map<uint64_t, float> away{{5000, 10.0f}, {5001, 20.0f}, {5002, 30.0f}, {5003, 40.0f}, {5004, 50.0f}, {5005, 60.0f}};
+    c.link.play = [&](const std::string& name, const Cells& in, uint64_t* ret) {
+        ret[0] = ret[1] = 0;
+        if (name == "GetPedInVehicleSeat") { ret[0] = uint32_t(in.at[2]); ret[1] = 7; }  // a way for a script of the check to have each thing
+        if (name == "GetEntityCoords") { const auto it = away.find(in.at[0]); ret[0] = Two(it == away.end() ? 0.0f : it->second, 0); ret[1] = detail::FloatCell(30); }
+        return true;
+    };
+    for (const auto& kv : away) c.link.withScreen[kv.first] = 2;
+    c.Join();
+    const std::string things = "local o = {} for i = 1, 6 do o[i] = GetPedInVehicleSeat(PlayerPedId(), 4999 + i) end o[7] = GetPedInVehicleSeat(PlayerPedId(), 77) ";
+    const std::string page = "file " + c.offer.Put(B("<p>")) + " 3 html/tv.html\n";
+    const auto resource = [&](const std::string& id, const std::string& lua) { return c.Start(id, c.offer.Resource(id, {things + lua}, page)); };
+    const auto saw = [&](const std::string& s) { return c.pages.Saw(s); };
+    const auto run = [&](const std::string& order, int steps = 20) { c.link.log.clear(); c.pages.log.clear(); c.link.gaveScreen.clear(); c.world.OfferCommand(order); c.Step(steps); };
+    resource("tv", R"LUA(
+        local d
+        RegisterCommand('tv', function(_, a) d = CreateDui(a[1] or 'html/tv.html?x=1', 1280, 720) print('made', d, IsDuiAvailable(d)) SendDuiMessage(d, '{"n":1}') SendDuiMessage(d, '{"n":2}') end)
+        RegisterCommand('put', function(_, a) print('put', ScarlettDuiOnObject(d, o[tonumber(a[1])], tonumber(a[2]))) end)
+        RegisterCommand('off', function(_, a) print('off', ScarlettDuiOffObject(d, a[1] and o[tonumber(a[1])])) end)
+        RegisterCommand('touch', function() SendDuiMouseMove(d, 100, 50) SendDuiMouseDown(d, 'left') SendDuiMouseUp(d, 'left') SendDuiMouseWheel(d, 120, 0) SendDuiMessage(d, '{"n":3}') end)
+        RegisterCommand('url', function(_, a) SetDuiUrl(d, a[1]) end)
+        RegisterCommand('state', function() local s = ScarlettDuiState(d) print('state', s.on, s.near, s.loaded, s.drawn) end)
+        RegisterCommand('end', function() DestroyDui(d) print('ended', IsDuiAvailable(d), ScarlettDuiState(d)) end)
+        RegisterNUICallback('hello', function(body, cb) print('called', body.a) cb('hi') end)
+    )LUA");
+    Check(c.Until([&] { return c.world.IsRunning("tv"); }), "boards: it starts");
+    run("/tv");
+    Check(c.Said("made\t1\ttrue") && !saw("board"), "boards: a page that is on nothing does not open anything");
+    run("/put 7");
+    Check(c.Said("put\tfalse\tthat object has no screen") && !saw("board"), "boards: an object without a screen says why, and nothing is opened");
+    run("/put 1 2");
+    Check(c.Said("put\tfalse\tthat object has no screen") && !saw("board"), "boards: nor in a screen that it does not have");
+    run("/put 1");
+    Check(c.Said("put\ttrue") && saw("board 0 open tv html/tv.html?x=1 1280x720") && saw("board 0 say {\"n\":1}") && saw("board 0 say {\"n\":2}") && saw("board 0 seen") && c.link.gaveScreen == std::vector<std::string>{"5000.0 1000x500"},
+        "boards: on an object it opens, with what was said to it before");
+    run("/put 2 1");
+    Check(c.Said("put\ttrue") && !saw("open") && c.link.gaveScreen == std::vector<std::string>{"5001.1 1000x500"}, "boards: the same page on another object, in its second screen");
+    run("/touch");
+    Check(saw("board 0 mouse 201 1 0 100 50") && saw("board 0 mouse 202 0 0 100 50") && saw("board 0 mouse 20A 0 120 100 50") && saw("board 0 say {\"n\":3}"), "boards: its mouse, its wheel and its messages");
+    int64_t n = c.pages.Call("tv", "hello", R"({"a":5})");
+    c.Step(2);
+    Check(c.Said("called\t5") && saw("answer " + std::to_string(n) + " 200 \"hi\""), "boards: its page calls its resource, that has no ui_page");
+
+    // Only while somebody is near, and the game is asked again when it does not draw.
+    away[5000] = away[5001] = 300;
+    c.pages.log.clear();
+    c.link.gaveScreen.clear();
+    c.Step(20);
+    const bool left = saw("board 0 unseen");
+    run("/state");
+    Check(left && c.link.gaveScreen.empty() && c.Said("state\t2\tfalse\ttrue\t0"), "boards: far from all its objects it is not drawn");
+    away[5001] = 70;
+    c.pages.log.clear();
+    c.Step(20);
+    const bool back = saw("board 0 seen");
+    run("/state");
+    Check(back && c.Said("state\t2\ttrue\ttrue\t0"), "boards: and near one of them it is");
+    c.link.gaveScreen.clear();
+    for (int i = 0; i < 400; ++i) { ++c.pages.boards[0].copies; c.Step(); }
+    Check(c.link.gaveScreen.empty(), "boards: while the game draws it, it is not asked again");
+    c.link.log.clear();
+    c.Step(60000 / 16);
+    Check(c.link.gaveScreen.size() == 12 && !c.Said("does not draw"), "boards: if it stops, it is asked six times for each object and no more: " + std::to_string(c.link.gaveScreen.size()));
+    ++c.pages.boards[0].copies;
+    c.Step(30);
+    c.link.gaveScreen.clear();
+    c.Step(6000 / 16);
+    Check(c.link.gaveScreen.size() == 2, "boards: and after it was drawn again, too");
+
+    run("/url https://example.org/a");
+    Check(saw("board 0 open tv https://example.org/a 1280x720") && saw("board 0 seen"), "boards: another address in the same place");
+    for (const char* bad : {"file:///c:/x.html", "nui://other/html/tv.html", "javascript:alert(1)", "html/none.html", "http://example.org", "https://cfx-nui-other/x", "data:text/html,a"}) {
+        run(std::string("/url ") + bad);
+        Check(!saw("open") && c.Said("SetDuiUrl: "), std::string("boards: not ") + bad);
+    }
+    run("/url nui://TV/html/tv.html");
+    Check(saw("board 0 open tv html/tv.html "), "boards: and its own file with its whole address");
+
+    // The places are for all the resources.
+    const char* const many = R"LUA(
+        local all = {}
+        RegisterCommand('more', function(_, a) local d = CreateDui('html/tv.html', 800, 600) all[#all + 1] = d print('more', ScarlettDuiOnObject(d, o[tonumber(a[1])])) end)
+        RegisterCommand('drop', function(_, a) print('drop', ScarlettDuiOffObject(all[tonumber(a[1])])) end)
+        RegisterCommand('lots', function() local n = 0 for i = 1, 40 do if CreateDui('html/tv.html', 64, 64) ~= 0 then n = n + 1 end end print('lots', n) end)
+        RegisterCommand('steal', function() print('steal', ScarlettDuiOnObject(1, o[3]), IsDuiAvailable(1)) SendDuiMessage(1, '{}') DestroyDui(1) SetDuiUrl(1, 'html/tv.html') end)
+    )LUA";
+    resource("many", many);
+    c.Until([&] { return c.world.IsRunning("many"); });
+    run("/steal");
+    Check(c.Said("steal\tfalse\tfalse") || (c.Said("steal\tfalse") && !saw("board")), "boards: the page of another resource is not touched");
+    run("/more 1");
+    Check(c.Said("more\tfalse\tthat screen already has another page") && !saw("open"), "boards: a screen has one page");
+    run("/more 3");
+    run("/more 4");
+    run("/more 5");
+    Check(c.Said("more\ttrue") && saw("board 3 open many"), "boards: four at once");
+    run("/more 6");
+    Check(c.Said("more\tfalse\tthere are already 4 pages on objects") && !saw("open"), "boards: and no more");
+    run("/drop 2");
+    run("/more 3");
+    Check(c.Said("more\ttrue") && saw("board 1 close") && saw("board 1 open many"), "boards: one that is on nothing leaves its place, and the object that it had takes another page of the same measures");
+    run("/lots");
+    Check(c.Said("lots\t10"), "boards: sixteen for each resource");
+
+    run("/screens");
+    Check(c.Said("tv (2 objects, loading)") || c.Said("tv (2 objects, the game does not draw it)"), "boards: who has one");
+    run("/screens off");
+    Check(!c.link.screensWanted && saw("board 0 unseen") && saw("board 1 unseen"), "boards: the player can turn them off");
+    run("/put 6");
+    Check(c.Said("put\tfalse\tthe player has the screens off"), "boards: and then none is put");
+    run("/screens on");
+    Check(saw("board 0 seen"), "boards: on again");
+    c.Convar("scarlett_screens", "off");
+    c.pages.log.clear();
+    c.Step(20);
+    Check(saw("board 0 unseen"), "boards: the server too");
+    c.Convar("scarlett_screens", "on");
+    c.Convar("scarlett_pages", "off");
+    c.pages.log.clear();
+    c.Step(20);
+    Check(saw("board 0 close") && saw("board 3 close"), "boards: without pages there is none");
+    c.Convar("scarlett_pages", "on");
+    c.pages.log.clear();
+    c.Step(20);
+    Check(saw("board 0 open tv") && saw("board 0 seen"), "boards: and they come back");
+
+    // What goes away.
+    c.link.gone.insert(5002);
+    c.pages.log.clear();
+    c.Step(20);
+    Check(saw("board 1 unseen"), "boards: the object was deleted");
+    c.pages.log.clear();
+    c.Stop("many");
+    c.Step(2);
+    Check(saw("board 1 close") && saw("board 3 close") && !saw("board 0 close"), "boards: a resource that stops leaves nothing");
+    run("/end");
+    Check(saw("board 0 close") && c.Said("ended\tfalse\tnil"), "boards: one that ends by itself");
+}
+
+static void Sounds() {
+    Client c(L"sounds");
+    float carX = 100;
+    c.link.play = [&](const std::string& name, const Cells& in, uint64_t* ret) { ret[0] = ret[1] = 0; if (name == "GetEntityCoords") { ret[0] = Two(in.at[0] == c.link.car.lo ? carX : 100, 200); ret[1] = detail::FloatCell(30); } return true; };
+    c.Join();
+    const auto hear = [&](int pieces = 12) { double loud = 0; for (int k = 0; k < pieces; ++k) { int32_t l[480]{}, r[480]{}; c.link.mix.Pull(l, r, 480); loud = (std::max)(std::fabs(double(l[479])), std::fabs(double(r[479]))); } return loud; };
+    const std::string wave = WaveText(2, 9000), mp3 = "ID3 this is not for here";
+    const auto file = [&](const std::string& data, const std::string& path) { return "file " + c.offer.Put(B(data)) + " " + std::to_string(data.size()) + " " + path + "\n"; };
+    c.Start("bar", c.offer.Resource("bar", {"print('bar is here')"}, file(wave, "sounds/Bell.wav") + file(mp3, "sounds/song.mp3") + file(mp3, "sounds/bad.ogg")));
+    c.Until([&] { return c.Said("bar is here"); });
+    c.link.mix.Listen({100, 200, 30}, 0);
+    Check(c.Run("club", "bell = ScarlettPlaySound('@bar/sounds/Bell.wav', { at = vector3(103.0, 200.0, 30.0), range = 20.0, volume = 0.5 }) print('number', bell, ScarlettSoundState(bell).state, ScarlettPlaySound('sounds/none.ogg'), ScarlettFindSound('bell'), ScarlettFindSound('song'))")
+        && c.Said("number\t1\tloading\tnil\t@bar/sounds/Bell.wav\tnil") && c.Said("sounds/none.ogg: it is not in the files of its fxmanifest.lua"), "sounds: a script asks for one, also by its name");
+    Check(c.Until([&] { return c.link.mix.Count().sounds == 1; }) && hear() > 3000 && hear() < 4501, "sounds: it is heard in its place");
+    Check(c.Run("more", "print('mine', ScarlettStopSound(1), ScarlettChangeSound(1, { volume = 1.0 })) print('wrong', pcall(ScarlettPlaySound, '@bar/sounds/Bell.wav', { at = vector3(1e9, 0.0, 0.0) }))") && c.Said("mine\tfalse\tfalse") && c.Said("wrong\tfalse"), "sounds: each one with its own");
+    c.Run("bad", "ScarlettPlaySound('@bar/sounds/bad.ogg')");
+    Check(c.Until([&] { return c.Said("@bar/sounds/bad.ogg: it is neither a WAV nor an Opus. Make it again with ffmpeg"); }), "sounds: what is not one is told");
+    c.world.OfferCommand("/sounds 50%");
+    c.Step(2);
+    Check(c.Said("The sounds of the resources are at 50%. Now: club (1). /sounds 0-100") && c.link.kept == 50 && hear() < 2251, "sounds: the player lowers them");
+    c.world.OfferCommand("/sounds on");
+    // With the names of FiveM, from BaseResources/sounds.
+    wchar_t folder[MAX_PATH]{};
+    if (GetEnvironmentVariableW(L"SCARLETT_BASE", folder, MAX_PATH)) {
+        c.Stop("club");
+        c.Until([&] { hear(1); return c.link.mix.Count().sounds == 0; });
+        Check(c.Run("sounds", FileText(std::wstring(folder) + L"\\sounds\\client.lua"), "meta provide xsound\nmeta provide interact-sound\n"), "sounds: the resource of the server starts");
+        Check(c.Run("shop", "exports.xsound:PlayUrlPos('till', './sounds/bell.ogg', 0.5, vector3(100.0, 203.0, 30.0), true, { onPlayStart = function(s) print('begins', s.id, s.loop) end }) exports['xsound']:Distance('till', 15) exports.xsound:PlayUrl('web', 'https://example.org/song.mp3', 1.0)"
+            " CreateThread(function() Wait(300) local i = exports.xsound:getInfo('till') print('till', i.playing, i.distance, i.maxDuration, exports.xsound:soundExists('web'), exports.xsound:isPlayerCloseToAnySound()) exports.xsound:Pause('till') Wait(200) print('then', exports.xsound:isPaused('till'), exports.xsound:isPlaying('till')) exports.xsound:Destroy('till') end)"), "sounds: a script that asks xsound");
+        Check(c.Until([&] { hear(1); return c.Said("till\ttrue\t15.0\t2.0\tfalse\ttrue"); }) && c.Said("begins\ttill\ttrue") && c.Said("the sounds of the internet are not heard"), "sounds: it is heard with its names, and not the internet");
+        Check(c.Until([&] { hear(1); return c.Said("then\ttrue\tfalse") && c.link.mix.Count().sounds == 0; }), "sounds: it waits and ends");
+        c.Event("InteractSound_CL:PlayWithinDistance", mp::Writer().Array(4).Vector(mp::Vec{101, 200, 30}).Number(8).Text("bell").Number(1).Take());
+        c.Event("InteractSound_CL:PlayOnOne", mp::Writer().Array(2).Text("nothing").Number(1).Take());
+        c.Event("sounds:do", mp::Writer().Array(5).Text("PlayUrl").Text("all").Text("nui://bar/sounds/Bell.wav").Number(1).Bool(false).Take());
+        Check(c.Until([&] { hear(1); return c.link.mix.Count().sounds == 2; }) && c.Said("'nothing': no resource has a sound with that name"), "sounds: the events of interact-sound, and the server");
+        c.Stop("sounds");
+        c.Until([&] { hear(1); return c.link.mix.Count().sounds == 0; });
+    }
+    c.link.around = {Seen{c.link.car, 0, 100, 200, 30}};
+    c.Run("radio", "radio = ScarlettPlaySound('@bar/sounds/Bell.wav', { entity = GetGamePool('CVehicle')[1], range = 20.0, loop = true, fade = 0 }) CreateThread(function() while true do Wait(50) local s = ScarlettSoundState(radio) print('radio', s and s.state, s and s.length) end end)");
+    Check(c.Until([&] { return c.Said("radio\tplaying\t2.0"); }) && hear(260) > 7000, "sounds: a radio in a car, when the bell is over");
+    Check(c.Until([&] { c.Step(1); return c.link.mix.Count().sounds == 1; }), "sounds: what is over leaves");
+    carX = 130;
+    c.Step(3);
+    Check(hear() == 0, "sounds: the car goes away with it");
+    carX = 100;
+    c.Step(3);
+    c.link.gone = {c.link.car.lo};
+    Check(c.Until([&] { hear(1); return c.link.mix.Count().sounds == 0 && c.Said("radio\tnil"); }), "sounds: and without the car there is none");
+    c.Run("last", "for i = 1, 40 do ScarlettPlaySound('@bar/sounds/Bell.wav', { loop = true }) end");
+    Check(c.Until([&] { return c.link.mix.Count().sounds == 32; }) && c.Said("there are already 32 sounds of this resource"), "sounds: no resource fills it");
+    c.Stop("last");
+    Check(c.Until([&] { hear(1); return c.link.mix.Count().sounds == 0; }), "sounds: with the resource they end");
+    c.Run("again", "ScarlettPlaySound('@bar/sounds/Bell.wav', { loop = true })");
+    c.Until([&] { return c.link.mix.Count().sounds == 1; });
+    c.Convar("scarlett_sounds", "off");
+    Check(c.Until([&] { return c.link.mix.Count().sounds == 0; }), "sounds: the server turns them off");
+    c.Convar("scarlett_sounds", "on");
+    c.Run("once", "ScarlettPlaySound('@bar/sounds/Bell.wav', { loop = true })");
+    c.Until([&] { return c.link.mix.Count().sounds == 1; });
+    c.world.StopAll();
+    Check(c.link.mix.Count().sounds == 0, "sounds: out of the server there is silence");
+}
+
+/// bazaar/scarlett-builder in the game of an admin.
+static void Builder() {
+    wchar_t folder[MAX_PATH]{};
+    if (!GetEnvironmentVariableW(L"SCARLETT_BAZAAR", folder, MAX_PATH)) { std::printf("--   builder: ScarlettServer is not beside this repository, not checked\n"); return; }
+    std::vector<std::string> code;
+    for (const wchar_t* n : {L"config.lua", L"texts.lua", L"client.lua"}) code.push_back(FileText(std::wstring(folder) + L"\\scarlett-builder\\" + n));
+    Client c(L"builder");
+    std::string last;
+    int drawn = 0, deleted = 0;
+    bool there = true;
+    c.link.play = [&](const std::string& name, const Cells& in, uint64_t* ret) {
+        ret[0] = ret[1] = 0;
+        if (name == "GetEntityCoords") { ret[0] = Two(100, 200); ret[1] = detail::FloatCell(31); }
+        else if (name == "GetFrameTime") ret[0] = detail::FloatCell(0.1f);
+        else if (name == "IsModelInCdimage") ret[0] = there;
+        else if (name == "DoesEntityExist") ret[0] = 1;
+        else if (name == "DrawLightWithRange") ++drawn;
+        else if (name == "DeleteEntity") ++deleted;
+        else if (name == "SetEntityCoordsNoOffset") { char t[60]; std::snprintf(t, sizeof(t), "%.1f %.1f %.1f", F(in.at[2]), F(in.at[2] >> 32), F(in.at[3])); last = t; }
+        return true;
+    };
+    c.Join();
+    const auto text = [](const std::string& s) { return mp::Writer().Array(1).Text(s).Take(); };
+    const auto sent = [&](const char* name) { const Message* m = c.Sent(MessageKind::ClientEvent, std::string("scarlett-builder:") + name); return m ? Hex(m->data) : std::string(); };
+    const auto press = [&](int key) { c.pages.down.insert(key); c.Step(2); c.pages.down.erase(key); c.Step(2); };
+    c.Start("scarlett-builder", c.offer.Resource("scarlett-builder", code));
+    Check(c.Until([&] { return c.Reported("scarlett-builder") == 0 && !sent("ready").empty(); }), "builder: it starts and asks for what there is");
+    c.Event("scarlett-builder:all", mp::Writer().Array(2).Int(4).Text("object prop_am_bench_01a 101.00 200.00 30.00 heading 0.0\nlight 100.00 200.00 33.00 color 255 0 0").Take());
+    Check(c.Until([&] { return drawn > 0 && c.link.orders.size() == 1 && !last.empty(); }) && last == "101.0 200.0 30.0", "builder: and it is there");
+    c.Event("scarlett-builder:hold", text("prop_am_table_01a"));
+    Check(c.Until([&] { return c.link.orders.size() == 2 && last == "100.0 203.0 30.0"; }), "builder: what is being put is in front of the player: " + last);
+    c.pages.down.insert(0x49);
+    c.Step(5);
+    c.pages.down.erase(0x49);
+    press(0x42);
+    Check(last != "100.0 203.0 30.0" && sent("put").find(Hex(B("prop_am_table_01a"))) != std::string::npos, "builder: I takes it farther and B puts it");
+    const int kept = deleted;
+    press(0x08);
+    Check(kept == 0 && deleted == 1, "builder: Backspace ends, and the one that was being put goes");
+    c.Event("scarlett-builder:one", mp::Writer().Array(3).Int(5).Int(3).Text("object prop_am_table_01a 100.00 205.00 30.00").Take());
+    Check(c.Until([&] { return c.link.orders.size() == 3; }), "builder: the new thing comes for everybody, and only that one");
+    c.Event("scarlett-builder:nearest", mp::Writer().Array(0).Take());
+    c.Step(3);
+    Check(sent("remove").find(Hex(B("object prop_am_bench_01a 101.00"))) != std::string::npos, "builder: the nearest one is the one that is removed");
+    c.sent.clear();
+    c.Event("scarlett-builder:one", mp::Writer().Array(2).Int(9).Int(1).Take());
+    c.Step(3);
+    Check(!sent("ready").empty(), "builder: who missed something asks for all of it");
+    c.link.ahead = {0x3505FBFE0F42198Full, 12, {101, 201, 30.5f}, {2, 2, 3}, 3.2f};
+    c.Event("scarlett-builder:ahead", mp::Writer().Array(1).Number(0.5).Take());
+    c.Step(3);
+    Check(sent("hide").find(Hex(B("0x3505FBFE0F42198F"))) != std::string::npos, "builder: the piece of the city in front goes to the server");
+    c.sent.clear();
+    c.link.ahead.size = {400, 300, 5};
+    c.Event("scarlett-builder:ahead", mp::Writer().Array(1).Number(0.5).Take());
+    c.Step(3);
+    Check(sent("hide").empty() && c.Said("it may be the ground"), "builder: but not a whole street");
+    there = false;
+    c.link.log.clear();
+    c.Event("scarlett-builder:hold", text("nobody"));
+    Check(c.Until([&] { return c.Said("This game has no object called 'nobody'"); }), "builder: a name that does not exist is told");
 }
 
 /// Without words, all. With them, only those: several of these can go at the same time.
@@ -4905,7 +5577,7 @@ int main(int count, char** given) {
     const std::set<std::string> only(given + (count > 0 ? 1 : 0), given + count);
     struct Part { const char* name; void (*check)(); bool engine; };
     const Part parts[] = {{"packages", Packages, true}, {"talk", Talk, true}, {"limits", Limits, true}, {"natives", Natives, true}, {"dialects", Dialects, true}, {"hud", Hud, true}, {"base", Base, true}, {"core", Core, true}, {"money", MoneyAndList, true}, {"target", Targets, true}, {"workshop", Workshop, true}, {"places", Places, true}, {"demo", Demo, true},
-        {"bones", Bones, true}, {"bazaar", Bazaar, true}, {"applications", Applications, true}, {"lab", Lab, true}, {"gamephone", GamePhone, true}, {"chatpage", ChatPage, true}, {"chat", ChatOfTheServer, true}, {"pages", Pages, true}, {"keys", Keys, true}, {"javascript", JavaScript, true}, {"templates", Templates, true}, {"compat", Compat, true}, {"fivem", FiveM, true}, {"weather", Weather, true}, {"cars", Cars, true}, {"police", Police, true}, {"shops", Shops, true}, {"doors", Doors, true}, {"population", Populations, true}, {"placed", PlacedThings, true}, {"sight", Sight, true}, {"sky", Sky, true}, {"carried", CarriedBodies, true}, {"map", Map, true}, {"ground", Ground, true}, {"gestures", Gestures, true}, {"lists", Lists, true},
+        {"bones", Bones, true}, {"bazaar", Bazaar, true}, {"applications", Applications, true}, {"lab", Lab, true}, {"gamephone", GamePhone, true}, {"chatpage", ChatPage, true}, {"chat", ChatOfTheServer, true}, {"pages", Pages, true}, {"keys", Keys, true}, {"javascript", JavaScript, true}, {"templates", Templates, true}, {"compat", Compat, true}, {"fivem", FiveM, true}, {"weather", Weather, true}, {"cars", Cars, true}, {"police", Police, true}, {"shops", Shops, true}, {"doors", Doors, true}, {"population", Populations, true}, {"placed", PlacedThings, true}, {"sight", Sight, true}, {"sky", Sky, true}, {"carried", CarriedBodies, true}, {"map", Map, true}, {"ground", Ground, true}, {"gestures", Gestures, true}, {"lists", Lists, true}, {"city", City, true}, {"sounds", Sounds, true}, {"drawings", Drawings, true}, {"photos", Photos, true}, {"inhand", PhonesInHand, true}, {"boards", Boards, true}, {"builder", Builder, true}, {"things", Things, true},
         {"models", ModelNames, false}, {"making", Making, false}, {"painting", Painting, false}, {"discord", DiscordCheck, false}};
     for (const std::string& name : only) Check(std::any_of(std::begin(parts), std::end(parts), [&](const Part& p) { return name == p.name; }), "there is a part called " + name);
     wchar_t exe[MAX_PATH]{}, temp[MAX_PATH]{};
