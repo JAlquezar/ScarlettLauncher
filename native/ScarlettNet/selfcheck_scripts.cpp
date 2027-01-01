@@ -2059,6 +2059,71 @@ static void Races() {
     Check(std::none_of(c.link.log.begin(), c.link.log.end(), [](const std::string& l) { return l[0] == '2'; }), "races: no errors");
 }
 
+/// What the owner puts on the map, as a player sees it: the circles, the hands down in a safe zone, and where the event is.
+static void Zones() {
+    wchar_t base[MAX_PATH]{}, bazaar[MAX_PATH]{};
+    if (!GetEnvironmentVariableW(L"SCARLETT_BASE", base, MAX_PATH) || !GetEnvironmentVariableW(L"SCARLETT_BAZAAR", bazaar, MAX_PATH)) { std::printf("--   zones: ScarlettServer is not beside this repository, not checked\n"); return; }
+    const std::string lib = FileText((std::wstring(base) + L"\\scarlett\\lib.lua").c_str()), shared = FileText((std::wstring(base) + L"\\scarlett\\zones_client.lua").c_str());
+    const auto of = [&](const wchar_t* id, const wchar_t* file) { return FileText((std::wstring(bazaar) + L"\\" + id + L"\\" + file).c_str()); };
+    Client c(L"zones");
+    c.Join();
+    std::vector<std::string> did;
+    int disabled = 0;
+    int64_t last = 0;
+    c.link.play = [&](const std::string& n, const Cells&, uint64_t* ret) {
+        ret[0] = 0;
+        if (n == "BlipAddForRadius" || n == "BlipAddForCoords") { ret[0] = uint64_t(50 + ++last); did.push_back(n.find("Radius") != std::string::npos ? "circle" : "mark"); }
+        else if (n == "RemoveBlip") did.push_back("removed");
+        else if (n == "DisableControlAction") ++disabled;
+        return true;
+    };
+    const auto joined = [&] { std::string all; for (const std::string& d : did) all += d + " "; did.clear(); return all; };
+    const auto run = [&](const std::string& id, const std::vector<std::string>& code) {
+        const size_t before = c.sent.size();
+        c.Start(id, c.offer.Resource(id, code));
+        return c.Until([&] { return c.sent.size() > before && c.Reported(id) >= 0; }) && c.Reported(id) == 0;
+    };
+    const auto zone = [](const char* label) { return mp::Writer().Array(1).Array(1).Map(6).Text("label").Text(label).Text("colour").Int(2).Text("x").Int(10).Text("y").Int(20).Text("z").Int(3).Text("reach").Int(50).Take(); };
+
+    Check(run("scarlett-safezones", {lib, of(L"scarlett-safezones", L"config.lua"), shared, of(L"scarlett-safezones", L"client.lua")}) && c.Sent(MessageKind::ClientEvent, "scarlett-safezones:here") && c.Sent(MessageKind::ClientEvent, "scarlett-safezones:zones:safezone:here"),
+          "zones: the safe ones start, and ask where they are");
+    c.Event("scarlett-safezones:zones:safezone", zone("Safe zone: port"));
+    c.Step(2);
+    std::string said = joined();
+    Check(said == "circle mark " && std::any_of(c.link.markNames.begin(), c.link.markNames.end(), [](const auto& m) { return m.second == "Safe zone: port"; }), "zones: a circle, and its name in the middle: " + said);
+    c.Step(30);
+    const int before = disabled;
+    c.Event("scarlett-safezones:inside", mp::Writer().Array(1).Bool(true).Take());
+    c.Step(40);
+    const int inside = disabled;
+    c.Event("scarlett-safezones:inside", mp::Writer().Array(1).Bool(false).Take());
+    c.Step(5);
+    const int after = disabled;
+    c.Step(40);
+    Check(before == 0 && inside > 50 && disabled == after, "zones: the hands are down only inside: " + std::to_string(inside));
+    c.Event("scarlett-safezones:zones:safezone", mp::Writer().Array(1).Array(0).Take());
+    c.Step(2);
+    Check(joined() == "removed removed ", "zones: without any, the map is clean");
+
+    Check(run("scarlett-territories", {lib, of(L"scarlett-territories", L"config.lua"), shared, of(L"scarlett-territories", L"client.lua")}), "zones: the territories start");
+    c.Event("scarlett-territories:zones:territory", zone("port: nobody's"));
+    c.Event("scarlett-territories:progress", mp::Writer().Array(2).Number(0.5).Text("Tide").Take());
+    c.Event("scarlett-territories:progress", mp::Writer().Array(1).Nil().Take());
+    c.Step(3);
+    Check(joined() == "circle mark ", "zones: and are on the map");
+
+    Check(run("scarlett-events", {lib, of(L"scarlett-events", L"config.lua"), of(L"scarlett-events", L"client.lua")}), "zones: the events start");
+    c.Event("scarlett-events:mark", mp::Writer().Array(1).Map(5).Text("label").Text("Meeting: port").Text("x").Int(10).Text("y").Int(20).Text("z").Int(3).Text("reach").Int(40).Take());
+    c.Step(2);
+    const std::string there = joined();
+    c.Event("scarlett-events:mark", mp::Writer().Array(1).Nil().Take());
+    c.Step(2);
+    Check(there == "circle mark " && joined() == "removed removed ", "zones: where the event is, and nothing when it ends");
+    for (const char* r : {"scarlett-events", "scarlett-territories", "scarlett-safezones"}) c.Stop(r);
+    c.Until([&] { return !c.world.IsRunning("scarlett-events") && !c.world.IsRunning("scarlett-territories") && !c.world.IsRunning("scarlett-safezones"); });
+    Check(joined() == "removed removed " && std::none_of(c.link.log.begin(), c.link.log.end(), [](const std::string& l) { return l[0] == '2'; }), "zones: when they stop, the map is as it was, and no errors");
+}
+
 /// The icons of the resources in the phone of the game.
 static void GamePhone() {
     Client c(L"gamephone");
@@ -4390,7 +4455,7 @@ int main(int count, char** given) {
     const std::set<std::string> only(given + (count > 0 ? 1 : 0), given + count);
     struct Part { const char* name; void (*check)(); bool engine; };
     const Part parts[] = {{"packages", Packages, true}, {"talk", Talk, true}, {"limits", Limits, true}, {"natives", Natives, true}, {"dialects", Dialects, true}, {"hud", Hud, true}, {"base", Base, true}, {"core", Core, true}, {"money", MoneyAndList, true}, {"target", Targets, true}, {"workshop", Workshop, true}, {"places", Places, true}, {"demo", Demo, true},
-        {"bones", Bones, true}, {"bazaar", Bazaar, true}, {"applications", Applications, true}, {"races", Races, true}, {"lab", Lab, true}, {"gamephone", GamePhone, true}, {"chatpage", ChatPage, true}, {"chat", ChatOfTheServer, true}, {"pages", Pages, true}, {"keys", Keys, true}, {"javascript", JavaScript, true}, {"templates", Templates, true}, {"compat", Compat, true}, {"fivem", FiveM, true}, {"weather", Weather, true}, {"cars", Cars, true}, {"police", Police, true}, {"shops", Shops, true}, {"doors", Doors, true}, {"population", Populations, true}, {"map", Map, true}, {"ground", Ground, true}, {"gestures", Gestures, true}, {"lists", Lists, true},
+        {"bones", Bones, true}, {"bazaar", Bazaar, true}, {"applications", Applications, true}, {"races", Races, true}, {"zones", Zones, true}, {"lab", Lab, true}, {"gamephone", GamePhone, true}, {"chatpage", ChatPage, true}, {"chat", ChatOfTheServer, true}, {"pages", Pages, true}, {"keys", Keys, true}, {"javascript", JavaScript, true}, {"templates", Templates, true}, {"compat", Compat, true}, {"fivem", FiveM, true}, {"weather", Weather, true}, {"cars", Cars, true}, {"police", Police, true}, {"shops", Shops, true}, {"doors", Doors, true}, {"population", Populations, true}, {"map", Map, true}, {"ground", Ground, true}, {"gestures", Gestures, true}, {"lists", Lists, true},
         {"models", ModelNames, false}, {"making", Making, false}, {"painting", Painting, false}, {"discord", DiscordCheck, false}};
     for (const std::string& name : only) Check(std::any_of(std::begin(parts), std::end(parts), [&](const Part& p) { return name == p.name; }), "there is a part called " + name);
     wchar_t exe[MAX_PATH]{}, temp[MAX_PATH]{};
