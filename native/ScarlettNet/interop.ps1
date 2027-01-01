@@ -3,7 +3,7 @@
 #   .\interop.ps1                                    el servidor tal como viene (default), los tres modos con perdida y retardo, y cambios de modo, cifrado, reparto y scripts en caliente
 #   .\interop.ps1 -Mode all -Players 4 -Loss 10 -Delay 100
 #   $env:SCARLETT_LOGS='D:\carpeta'                 guarda ahi el registro del mundo de cada jugador y del servidor, para tools\logs\cruzar.py
-#   .\interop.ps1 -AtOnce 4 -Retry                   de cuatro en cuatro, y repite una vez lo que no llego a tiempo: asi corre en GitHub
+#   .\interop.ps1 -AtOnce 2 -Retry                   de dos en dos, y repite una vez lo que no llego a tiempo: asi corre en GitHub
 param([string]$Mode = '', [int]$Players = 4, [int]$Loss = 10, [int]$Delay = 100, [int]$Cars = 10, [int]$Peds = 6, [string[]]$Commands = @(), [int]$AtOnce = 0, [switch]$Retry)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $MyInvocation.MyCommand.Path

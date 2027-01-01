@@ -141,8 +141,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           if (-not (Test-Path (Join-Path $plugins "scarlett_script.dll"))) { throw "scarlett_script.dll not built" }
 
-      - name: Plugin and server together (four servers at once, and one more try for what came late)
+      - name: Plugin and server together (two servers at once, and one more try for what came late)
         shell: pwsh
         run: |
-          powershell -ExecutionPolicy Bypass -File ScarlettLauncher/native/ScarlettNet/interop.ps1 -AtOnce 4 -Retry
+          powershell -ExecutionPolicy Bypass -File ScarlettLauncher/native/ScarlettNet/interop.ps1 -AtOnce 2 -Retry
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

@@ -1644,7 +1644,7 @@ private:
                 case DamageKind::Body: scarlett::carhealth::SetBody(f.base, h, scarlett::carhealth::Body(f.base, h) - d.amount); break;
                 case DamageKind::Engine: scarlett::carhealth::SetEngine(f.base, h, scarlett::carhealth::Engine(f.base, h) - d.amount); break;
                 case DamageKind::Tyre: if (d.component < 8) abi::SetVehicleTyreBurst(f.base, h, d.component, true, 1000.0f); break;
-                case DamageKind::Wreck: scarlett::carhealth::SetEngine(f.base, h, 0.0f); scarlett::carhealth::SetBody(f.base, h, 0.0f); break;
+                case DamageKind::Wreck: scarlett::carhealth::TakeAll(f.base, h); break;
                 case DamageKind::Window: if (d.component < 8) abi::SmashVehicleWindow(f.base, h, d.component); break;
             }
             it->second.detailsMs = 0;

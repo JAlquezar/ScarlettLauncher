@@ -66,7 +66,7 @@ int main(int argc, char** argv) {
 
     uint64_t cop = 0, second = 0, car = 0, other = 0;
     uint32_t copId = 0, carId = 0, otherId = 0;
-    double nickAt = 0;
+    double nickAt = 0, lastNick = 0.0;
     int nicks = 0;
     size_t heard[2]{};
     int stage = 0, wasHurt = 0, wasShot = 0;
@@ -206,10 +206,14 @@ int main(int argc, char** argv) {
         }
         // Many small hits before the last one: none of them is worth a message by itself.
         if (g_now > nickAt && nicks < 10 && otherId != 0 && g_now > 33.0) {
-            nickAt = g_now + 0.25;
+            lastNick = g_now;
+            nickAt = 33.0 + 0.25 * (nicks + 1);  // by the clock: in a slow computer, the delays of one are not added to the next
             if (abi::Ent* e = c.world.Get(EntOf(c, otherId))) { ++nicks; e->engine -= 0.017f; e->body -= 0.017f; e->hurtBy = c.world.player; }
         }
-        if (at(36.0, 12)) {
+        // The sum is looked at once the last hit got there, and if it does not, two seconds later.
+        const auto whole = [&] { const abi::Ent* e = b.world.Get(other); return e != nullptr && std::fabs(e->engine - 0.83f) < 0.02f; };
+        const bool onItsWay = g_now < 38.0 && (nicks < 10 || g_now - lastNick < (whole() ? 0.7 : 2.0));
+        if (!onItsWay && at(36.0, 12)) {
             bool same = carId != 0;
             for (Player* p : {&b, &c}) {
                 const abi::Ent* e = p->world.Get(EntOf(*p, carId));
@@ -229,7 +233,9 @@ int main(int argc, char** argv) {
             const abi::Ent& real = *b.world.Get(other);
             Expect(a.world.burst == 1 && !real.dead && b.world.blasts.size() == heard[0] && c.world.blasts.size() == heard[1],
                 "a copy that breaks where it is only a copy breaks nothing else, and nobody hears it");
-            Expect(nicks == 10 && std::fabs(real.engine - 0.83f) < 0.04f, "many small hits of another player add up on the car of its owner");
+            char told[160];
+            std::snprintf(told, sizeof told, "many small hits of another player add up on the car of its owner (%d, the last one %.2f s ago: %.3f, and %.3f in its copy)", nicks, g_now - lastNick, real.engine, c.world.Get(EntOf(c, otherId)) ? c.world.Get(EntOf(c, otherId))->engine : -1.0f);
+            Expect(nicks == 10 && std::fabs(real.engine - 0.83f) < 0.02f, told);
             b.world.Leave(b.world.player);
             abi::Ent* copy = c.world.Get(EntOf(c, otherId));
             if (copy != nullptr) { copy->health = 0; copy->dead = true; copy->engine = copy->body = 0; copy->hurtBy = c.world.player; }

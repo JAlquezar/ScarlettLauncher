@@ -528,7 +528,7 @@ private:
 
     /// Somebody blew it up in another game: the hits left nothing of it, so it explodes here, and from here for everybody.
     void Ruin(const Frame& f, const CarView& c) {
-        if (abi::IsEntityDead(f.base, c.vehicle) || carhealth::Engine(f.base, c.vehicle) > 1.0f || carhealth::Body(f.base, c.vehicle) > 1.0f) return;
+        if (abi::IsEntityDead(f.base, c.vehicle) || !carhealth::NothingLeft(f.base, c.vehicle)) return;
         abi::SetEntityInvincible(f.base, c.vehicle, false);
         game::ExplodeVehicle(f.base, c.vehicle, false, NativeHandle{});
         Trace("ruined", "", c.netId, abi::GetEntityCoords(f.base, c.vehicle, true), "");
