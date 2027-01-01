@@ -13,6 +13,7 @@
 #include "Police.h"
 #include "StoryScripts.h"
 #include "StreetLights.h"
+#include "GameHud.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -154,6 +155,36 @@ static void Lights() {
     Check(at(one)(kCycle, 0) == (kServer + 3500) % kCycle, "lights: and it goes on");
     lights::Shared() = 0;
     Check(at(one)(kCycle, 500) == 1500, "lights: switched off, its own again");
+    Tried::OnExit();
+}
+
+/// The panels of the game: what it decides for each one, and what reaches the screen.
+static void Panels() {
+    struct Seen { uint32_t is = 0, decided = 1, usual = 1, number = 0; };
+    struct Manager { uint8_t head[0x18]{}; uint32_t applied = 0, none = 0; Seen* all[hud::kNodes]{}; } manager;
+    static_assert(offsetof(Manager, all) == 0x20);
+    Seen map, cash, bank, weapon, clock;
+    manager.all[34] = &map; manager.all[3] = &cash; manager.all[4] = &bank; manager.all[1] = &weapon; manager.all[116] = &clock;
+    bank.decided = 8;
+    const auto game = [](bool same) {
+        Image m;
+        m.Write(hud::kDecide, {0x41, 0x56, 0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x28, 0x44, 0x89, 0xC3, 0x48, 0x89, 0xD6, 0x48, 0x89, 0xCF, 0x80, 0xF3, 0x01, static_cast<uint8_t>(same ? 0xE8 : 0xE9)});
+        m.Write(hud::kApply, {0x48, 0x89, 0xCA, 0x48, 0x8B, 0x49, 0x20, 0x48, 0x85, 0xC9, 0x83, 0x42, 0x18, 0x01, 0xC3});
+        m.Seal();
+        return m;
+    };
+    const Image other = game(false), m = game(true);
+    Check(hud::GameHud::Open(Folder(), "9.9.9", reinterpret_cast<uintptr_t>(other.base), 1000).find("another one") != std::string::npos && !hud::GameHud::On(), "panels: in another build they are left alone");
+    Check(hud::GameHud::Open(Folder(), "9.9.9", reinterpret_cast<uintptr_t>(m.base), 1000).find("one by one") != std::string::npos && hud::GameHud::On(), "panels: it is put");
+    const auto frame = [&](uint32_t decides) { if (decides != 0) map.decided = decides; reinterpret_cast<void(__fastcall*)(Manager*)>(m.base + hud::kApply)(&manager); return map.decided; };
+    Check(frame(4) == 4 && manager.applied == 1, "panels: with nothing out, each one is as the game decided");
+    hud::Out() = hud::PanelBit(hud::PanelNamed("minimap")) | hud::PanelBit(hud::PanelNamed("money"));
+    Check(frame(4) == 2 && cash.decided == 2 && bank.decided == 8 && clock.decided == 2 && weapon.decided == 1 && manager.applied == 2, "panels: the ones that are out are hidden, and no other");
+    Check(frame(0) == 2 && frame(1) == 2 && frame(8) == 8, "panels: whatever the game decides later, and what it hides itself stays its own");
+    hud::Out() = hud::PanelBit(hud::PanelNamed("money"));
+    Check(frame(4) == 4 && clock.decided == 1 && cash.decided == 2, "panels: one comes back without the other");
+    hud::Out() = 0;
+    Check(frame(0) == 4 && cash.decided == 1 && bank.decided == 8 && manager.applied == 7, "panels: and with nobody wanting them out, all of them");
     Tried::OnExit();
 }
 
@@ -566,6 +597,7 @@ int main() {
     std::setvbuf(stdout, nullptr, _IONBF, 0);  // what was said stays said if it closes
     SetPriorityClass(GetCurrentProcess(), ABOVE_NORMAL_PRIORITY_CLASS);  // a turn is waited for 100 ms: other programs do not take them away
     Lights();
+    Panels();
     Stars();
     Starts();
     Missions();

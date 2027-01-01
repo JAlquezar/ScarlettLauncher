@@ -30,6 +30,7 @@ static void Check(bool ok, const std::string& what) {
 
 static Bytes B(const std::string& s) { return Bytes(s.begin(), s.end()); }
 static std::string Hex(const Bytes& b) { return net::crypto::ToHex(b.data(), b.size()); }
+static std::string Hex32(uint64_t v) { char t[16]; std::snprintf(t, sizeof(t), "%08X", uint32_t(v)); return t; }
 static Bytes Raw(const std::string& hex) {
     Bytes b;
     for (size_t i = 0; i + 1 < hex.size(); i += 2) b.push_back(uint8_t(std::stoul(hex.substr(i, 2), nullptr, 16)));
@@ -236,8 +237,18 @@ struct FakeLink : GameLink {
     std::vector<std::string> did;
     int Disarm(NativeHandle h, uint32_t w) override { did.push_back("disarm " + std::to_string(h.lo) + " " + std::to_string(w)); return 1; }
     int MapPart(uint64_t key) override { const auto it = map.find(key); return it == map.end() ? -1 : it->second; }
+    std::map<uint64_t, double> stands;  // model -> how far
+    int ModelAt(const float[3], float reach, const std::vector<uint64_t>& models) override {
+        for (size_t i = 0; i < models.size(); ++i) if (const auto it = stands.find(models[i]); it != stands.end() && it->second <= reach) return int(i);
+        return -1;
+    }
     void ShowMapPart(uint64_t key, bool on) override { map[key] = on; did.push_back(on ? "show" : "hide"); }
     void HideModel(const float at[3], float r, uint64_t, bool scripts, bool hide) override { did.push_back((hide ? "away " : "back ") + std::to_string(int(at[0])) + " " + std::to_string(int(r)) + (scripts ? " all" : "")); }
+    uint32_t panels = 0;
+    bool hidesPanels = true, studio = false;
+    bool HidesPanels() override { return hidesPanels; }
+    void HidePanels(uint32_t p) override { panels = p; did.push_back("panels"); }
+    bool MakesCharacter() override { return studio; }
     bool Burn(const float at[3], int reach, bool gas) override { did.push_back("fire " + std::to_string(int(at[0])) + " " + std::to_string(reach) + (gas ? " gas" : "")); return true; }
     void TuneRadio(NativeHandle h, uint32_t station) override { did.push_back("radio " + std::to_string(h.lo) + " " + std::to_string(station)); }
 
@@ -287,7 +298,16 @@ struct FakeLink : GameLink {
     int mostStars = -1, wantStars = -1, arrest = 0;
     void MostStars(int most) override { mostStars = most; }
     std::vector<float> population;
-    bool populates = true;
+    bool populates = true, parts = true;
+    bool Part(uint32_t) override { return parts; }
+    std::set<std::string> tied;
+    std::vector<std::pair<int, int>> falls;
+    std::map<uint64_t, std::vector<uint32_t>> weapons;
+    uint32_t inHandNow = 0;
+    void Tied(const std::set<std::string>& ids) override { tied = ids; }
+    bool Fall(NativeHandle, int32_t least, int32_t most) override { falls.emplace_back(least, most); return true; }
+    std::vector<uint32_t> WeaponsOf(NativeHandle h) override { return weapons[h.lo]; }
+    uint32_t WeaponInHand(NativeHandle) override { return inHandNow; }
     bool Population(float traffic, float people, int police) override { population = {traffic, people, float(police)}; return populates; }
     void WantStars(int stars) override { wantStars = stars; }
     int TakeArrest() override { return std::exchange(arrest, 0); }
@@ -1576,6 +1596,7 @@ static void Targets() {
     uint64_t under = 0;
     float wall[3] = {0, 2, 0};
     int type = 2;
+    bool dead = false;
     c.link.play = [&](const std::string& n, const Cells& cells, uint64_t* ret) {
         const auto put = [](uint64_t* to, float x, float y, float z) { uint32_t v[4]; const float f[4] = {x, y, z, 0}; std::memcpy(v, f, 16); to[0] = v[0] | uint64_t(v[1]) << 32; to[1] = v[2]; };
         if (n == "DoesEntityExist") ret[0] = cells.at[0] != 0;
@@ -1584,6 +1605,7 @@ static void Targets() {
         else if (n == "IsEntityAVehicle") ret[0] = type == 2;
         else if (n == "IsEntityAnObject") ret[0] = type == 3;
         else if (n == "GetEntityModel") ret[0] = 77;
+        else if (n == "IsEntityDead") ret[0] = dead;
         else if (n == "GetEntityCoords") { if (cells.at[0] == c.link.car.lo) put(ret, 0, 2.5f, 0); }
         else if (n == "GetShapeTestResult") {
             *reinterpret_cast<uint64_t*>(cells.at[1]) = 1;
@@ -1673,6 +1695,21 @@ static void Targets() {
     c.Stop("shop");
     c.Until([&] { return !c.world.IsRunning("shop"); });
     under = c.link.car.lo; wall[1] = 2;
+    // What is only for who is dead.
+    mp::Writer wrecks;
+    wrecks.Array(1).Array(1).Map(2).Text("key").Text("heists/wreck").Text("target").Map(4).Text("kind").Text("vehicle").Text("dead").Bool(true).Text("reach").Number(3).Text("options").Array(1).Map(1).Text("label").Text("Wreck");
+    c.Event("target:some", wrecks.Take());
+    c.pages.log.clear();
+    hold(true); hold(false);
+    Check(options().find("Wreck") == std::string::npos, "target: what is for the dead is not offered on who is not");
+    dead = true;
+    hold(true); hold(false);
+    Check(options().find("Wreck") != std::string::npos, "target: and it is when they are");
+    dead = false;
+    mp::Writer gone;
+    c.Event("target:some", gone.Array(1).Array(1).Map(1).Text("key").Text("heists/wreck").Take());
+    c.Step(3);
+    c.pages.log.clear();
     hold(true);
     Check(options().empty() && c.pages.Saw("\"type\":\"open\""), "target: what a resource put goes with it: " + options());
     hold(false);
@@ -1997,6 +2034,39 @@ static void Applications() {
     Check(stop("scarlett-bank") && run("scarlett-bank", kit(L"scarlett-bank", "Config.language = 'es'")), "bank: in Spanish");
     tell("scarlett-bank", "got", true, 1250, "Bea");
     Check(c.Said("chat Banco: Bea te ha enviado 1.250 $"), "bank: the money is written as in Spanish");
+
+    // The cash machines are pieces of the map. The same page, in the middle of the screen and with the phone away.
+    const uint64_t machine = abi::ModelFromText("prop_am_atm_conv_01a");
+    Check(machine == 0xB04DC47D9F146A23ull && run("where", {"RegisterCommand('atm', function() print('near', ScarlettFindMapModel({ 'prop_nothing', 'prop_am_atm_conv_01a' }, 2.0), ScarlettFindMapModel('prop_am_atm_conv_01a', 60)) end)"}), "bank: the model of a cash machine");
+    const auto sign = [&] { return std::any_of(c.link.shapes.begin(), c.link.shapes.end(), [](const Shape& s) { return s.text.find("Cajero") != std::string::npos; }); };
+    c.link.stands[machine] = 8;
+    clear();
+    c.Step(130);
+    Check(c.Sent(MessageKind::ClientEvent, "scarlett-bank:found") != nullptr, "bank: one is not far: the server turns off what the game does in it");
+    clear();
+    c.Step(130);
+    Check(c.Sent(MessageKind::ClientEvent, "scarlett-bank:found") == nullptr && !sign(), "bank: once, and there is no sign from there");
+    c.link.stands[machine] = 1;
+    c.world.OfferCommand("/atm");
+    c.Step(40);
+    Check(c.Said("near\tprop_am_atm_conv_01a\tnil") && sign(), "bank: in front of it, its sign says which key");
+    clear();
+    c.pages.down.insert('E');
+    c.Step(4);
+    c.pages.down.erase('E');
+    c.Step(3);
+    Check(c.Sent(MessageKind::ClientEvent, "scarlett-bank:machine") != nullptr, "bank: the key asks the server");
+    c.Event("scarlett-bank:machine", mp::Writer().Array(0).Take());
+    c.Step(3);
+    press("scarlett-bank", "opened");
+    Check(c.pages.hold.resource == "scarlett-bank" && c.pages.hold.pointer && !c.pages.inPhone, "bank: the page of the machine is not in the phone");
+    press("scarlett-bank", "order", R"({"order":"withdraw","about":{"amount":250},"mark":"mark-9"})");
+    Check(asked("scarlett-bank", "withdraw"), "bank: and it asks the server for the money");
+    press("scarlett-bank", "close");
+    c.Step(40);
+    Check(!c.pages.hold.Any() && c.Sent(MessageKind::ClientEvent, "scarlett-bank:left") != nullptr, "bank: it closes, and the server knows");
+    c.link.stands.clear();
+    c.Step(20);
 
     // From one to another, with whom it is about.
     tap("contacts");
@@ -3168,6 +3238,258 @@ static void Populations() {
     c.Bag("global", "scarlett:population", mp::Writer().Array(3).Number(0.5).Number(-1).Int(1).Take());
     c.Bag("player:3", "scarlett:bucket", mp::Writer().Nil().Take());
     Check(is(0.5f, -1, 1) && c.link.mostStars == 6, "population: and back in the first one, what is said of it");
+}
+
+static void PlacedThings() {
+    Client c(L"placed");
+    c.link.wait = 1;
+    std::vector<std::pair<std::string, std::vector<uint64_t>>> asked;
+    bool held = false;
+    uint64_t burning = 0;
+    c.link.play = [&](const std::string& n, const Cells& in, uint64_t* ret) {
+        asked.emplace_back(n, std::vector<uint64_t>(in.at, in.at + in.count));
+        ret[0] = ret[1] = 0;
+        if (n == "GetEntityCoords") { const float at[4] = {100, 200, 30, 0}; std::memcpy(ret, at, 16); }
+        else if (n == "IsEntityAttachedToEntity") ret[0] = held;
+        else if (n == "GetPedBoneIndex") ret[0] = 41;
+        else if (n == "GetEntityBoneIndexByName") ret[0] = uint64_t(int64_t(-1));
+        else if (n == "AttachEntityToEntity") held = true;
+        else if (n == "GetNumberOfFiresInRange") ret[0] = burning;
+        else if (n == "DoesEntityExist" || n == "IsModelInCdimage") ret[0] = 1;
+        return true;
+    };
+    const auto times = [&](const char* name) { return std::count_if(asked.begin(), asked.end(), [&](const auto& a) { return a.first == name; }); };
+    c.Join();
+    const auto one = [](mp::Writer& w, int id, bool person, double x, double y, double sight, const char* does = "", const char* clip = "", bool solid = true) {
+        w.Array(13).Int(id).Bool(person).Int(0x1234).Number(x).Number(y).Number(30).Number(0).Number(0).Number(90).Bool(solid).Number(sight).Text(does).Text(clip);
+    };
+    mp::Writer street;
+    street.Array(5);
+    one(street, 1, false, 110, 200, 120, "", "", false);
+    one(street, 2, true, 105, 200, 80, "WORLD_COOK");
+    one(street, 3, true, 106, 200, 80, "guards", "idle");
+    one(street, 4, false, 120, 220, 10);  // that one is only seen from ten metres
+    one(street, 5, false, 110, 230, 120);
+    const mp::Bytes all = street.Take();
+    c.Bag("global", "scarlett:placed:0:0:1", all);
+    c.Bag("global", "scarlett:placed:2:0:1", all);
+    c.Step(80);
+    std::vector<float> places;
+    for (const SpawnOrder& o : c.link.orders) places.push_back(o.x);
+    Check(places == std::vector<float>{110, 105, 106, 110} && c.link.orders[1].kind == SpawnKind::Ped && c.link.orders[0].kind == SpawnKind::Object && std::abs(c.link.orders[0].heading - 1.5708f) < 0.001f,
+          "placed: what is near is made, and what is far or in another dimension is not");
+    Check(times("FreezeEntityPosition") == 4 && times("SetEntityInvincible") == 2 && times("SetEntityCollision") == 1 && times("TaskStartScenarioInPlaceHash") == 1 && c.link.clips.size() == 1 && c.link.clips[0].second.again,
+          "placed: nothing of it moves, the people do what they were told, and one thing can be walked through");
+    c.Step(200);
+    Check(c.link.orders.size() == 4 && c.link.unmade.empty() && times("TaskStartScenarioInPlaceHash") == 1, "placed: and it is left alone");
+    Check(c.Run("links", R"LUA(
+        local it = ScarlettPlacedEntity(1)
+        print('linked', it ~= 0, ScarlettPlacedId(it), ScarlettPlacedEntity(4), ScarlettPlacedId(PlayerPedId()))
+    )LUA") && c.Said("linked\ttrue\t1\t0\t0"), "placed: a resource of the player knows which one is which");
+    // The same person is told to do something else: a scene by its number, and the hands up.
+    const auto acts = [&](const char* does) {
+        mp::Writer w;
+        w.Array(5);
+        one(w, 1, false, 110, 200, 120, "", "", false);
+        one(w, 2, true, 105, 200, 80, does);
+        one(w, 3, true, 106, 200, 80, "guards", "idle");
+        one(w, 4, false, 120, 220, 10);
+        one(w, 5, false, 110, 230, 120);
+        c.Bag("global", "scarlett:placed:0:0:1", w.Take());
+        c.Step(80);
+    };
+    acts("0x087CD49C");
+    const auto scene = std::find_if(asked.rbegin(), asked.rend(), [](const auto& a) { return a.first == "TaskStartScenarioInPlaceHash"; });
+    Check(c.link.orders.size() == 4 && c.link.unmade.empty() && times("ClearPedTasks") == 1 && times("TaskStartScenarioInPlaceHash") == 2 && scene->second.size() > 2 && uint32_t(scene->second[2]) == 0x087CD49Cu,
+          "placed: who does something else is not made again");
+    acts("hands");
+    Check(c.link.orders.size() == 4 && times("TaskHandsUp") == 1 && times("TaskStartScenarioInPlaceHash") == 2, "placed: and puts their hands up");
+    acts("");
+    Check(c.link.orders.size() == 4 && times("ClearPedTasks") == 3 && times("TaskHandsUp") == 1 && times("SetEntityCoordsNoOffset") == 2, "placed: or nothing, where they were put");
+    mp::Writer less;
+    less.Array(1);
+    one(less, 1, false, 111, 200, 120);
+    c.Bag("global", "scarlett:placed:0:0:1", less.Take());
+    c.Step(80);
+    Check(c.link.unmade.size() == 4 && c.link.orders.size() == 5 && c.link.orders.back().x == 111, "placed: what the server moved is made again, and the rest goes away");
+
+    c.Bag("player:3", "scarlett:worn", mp::Writer().Array(1).Array(9).Int(8).Int(0x77).Text("57005").Number(0.1).Number(0).Number(0).Number(0).Number(90).Number(0).Take());
+    asked.clear();
+    c.Step(60);
+    const auto hung = std::find_if(asked.begin(), asked.end(), [](const auto& a) { return a.first == "AttachEntityToEntity"; });
+    Check(c.link.orders.size() == 6 && times("AttachEntityToEntity") == 1 && hung->second[2] == c.link.me.lo && hung->second[4] == 41, "placed: what a player carries is on that bone of their body");
+    held = false;
+    c.Step(80);
+    Check(times("AttachEntityToEntity") == 2 && c.link.orders.size() == 6, "placed: and back there if the game let go of it");
+    c.Bag("entity:77", "scarlett:worn", mp::Writer().Array(1).Array(9).Int(9).Int(0x77).Text("boot").Number(0).Number(-1).Number(0.5).Number(0).Number(0).Number(0).Take());
+    held = false;
+    c.Step(60);
+    Check(c.link.orders.size() == 7 && times("GetEntityBoneIndexByName") >= 1, "placed: a vehicle carries things too");
+    c.Bag("player:3", "scarlett:worn", mp::Writer().Nil().Take());
+    c.Step(80);
+    Check(c.link.unmade.size() == 5, "placed: and when it is taken from them, it goes away");
+
+    c.Bag("entity:77", "scarlett:worn", mp::Writer().Nil().Take());
+    c.Step(40);
+    // What the resources of a player hang from their own body: the others are told, and it is made in each game.
+    c.sent.clear();
+    held = false;
+    const auto shared = [&] { const Message* last = nullptr; for (const Message& m : c.sent) if (m.kind == MessageKind::ClientBagSet && m.key == "scarlett:held") last = &m; return last ? last->data : mp::Bytes{}; };
+    Check(c.Run("prop", R"LUA(
+        local box = CreateObject(0x1234567890ABCDEF, 100.0, 200.0, 30.0, true, true, false)
+        AttachEntityToEntity(box, PlayerPedId(), GetPedBoneIndex(PlayerPedId(), 57005), 0.1, 0.0, 0.0, 0.0, 90.0, 0.0, true, true, false, true, 1, true)
+        local mine = CreateObject(0x1234567890ABCDEF, 100.0, 200.0, 30.0, false, true, false)
+        AttachEntityToEntity(mine, PlayerPedId(), 3, 0.1, 0.0, 0.0, 0.0, 90.0, 0.0, true, true, false, true, 1, true)
+    )LUA"), "placed: a resource hangs things from its player");
+    c.Step(80);
+    const mp::Bytes told = mp::Writer().Array(1).Array(8).Int(0x1234567890ABCDEF).Text("22798").Number(0.1).Number(0).Number(0).Number(0).Number(90).Number(0).Take();
+    Check(shared() == told, "placed: and the others are told of the one that is for everybody, with the number of the bone");
+    held = false;
+    c.Step(80);
+    Check(shared() == mp::Bytes{mp::kNil}, "placed: and that it is over, when it does not hang any more");
+    c.Player(4, "her", "Her");
+    size_t was = c.link.orders.size();
+    c.Bag("player:4", "scarlett:held", told);
+    c.Bag("player:3", "scarlett:held", told);
+    asked.clear();
+    c.Step(80);
+    Check(c.link.orders.size() == was + 1 && times("AttachEntityToEntity") == 1, "placed: what another one hangs from theirs is seen here, and this player's own is not made twice");
+    was = c.link.unmade.size();
+    c.Bag("player:4", "scarlett:held", mp::Writer().Array(1).Array(8).Int(0x1234567890ABCDEF).Text("0").Number(50).Number(0).Number(0).Number(0).Number(0).Number(0).Take());
+    c.Step(80);
+    Check(c.link.unmade.size() == was + 1, "placed: but nothing that hangs far from the body");
+    c.Bag("player:4", "scarlett:held", mp::Writer().Nil().Take());
+    c.Bag("entity:77", "scarlett:worn", mp::Writer().Array(1).Array(9).Int(9).Int(0x77).Text("boot").Number(0).Number(-1).Number(0.5).Number(0).Number(0).Number(0).Take());
+
+    c.link.did.clear();
+    c.Bag("global", "scarlett:fires", mp::Writer().Array(2).Array(6).Int(20).Number(101).Number(200).Number(30).Int(5).Bool(true).Array(6).Int(21).Number(900).Number(200).Number(30).Int(5).Bool(false).Take());
+    c.Step(80);
+    Check(c.link.did == std::vector<std::string>{"fire 101 5 gas"}, "placed: the fire that is near burns");
+    burning = 3;
+    c.Step(600);
+    Check(c.link.did.size() == 1, "placed: and is not lit twice");
+    burning = 0;
+    c.Step(600);
+    Check(c.link.did.size() >= 2, "placed: and is lit again if the game let it go out");
+    asked.clear();
+    c.Bag("global", "scarlett:fires", mp::Writer().Nil().Take());
+    c.Step(80);
+    Check(times("StopFireInRange") == 1, "placed: until the server says that it is over");
+    c.link.parts = false;
+    const size_t before = c.link.unmade.size();
+    c.Step(80);
+    Check(c.link.unmade.size() == before + 2, "placed: with that part off there is nothing");
+    c.link.parts = true;
+    const size_t made = c.link.orders.size();
+    c.Bag("global", "scarlett:placed:0:0:1", mp::Writer().Array(2).Array(2).Int(1).Text("no").Text("no").Take());
+    c.Step(80);
+    Check(c.link.orders.size() == made + 1, "placed: what is not understood makes nothing");
+}
+
+static void CarriedBodies() {
+    Client c(L"carried");
+    std::vector<std::pair<std::string, std::vector<uint64_t>>> asked;
+    bool held = false, limp = false, seated = false, away = false;
+    c.link.play = [&](const std::string& n, const Cells& in, uint64_t* ret) {
+        asked.emplace_back(n, std::vector<uint64_t>(in.at, in.at + in.count));
+        ret[0] = ret[1] = 0;
+        if (n == "IsEntityAttachedToEntity") ret[0] = held;
+        else if (n == "AttachEntityToEntity") held = true;
+        else if (n == "DetachEntity") held = false;
+        else if (n == "GetEntityCoords") ret[0] = Two(away && in.at[0] == c.link.other.lo ? 300.0f : 1.0f, 0);
+        else if (n == "IsPedRagdoll") ret[0] = limp;
+        else if (n == "IsPedInAnyVehicle") ret[0] = seated;
+        else if (n == "GetPedBoneIndex") ret[0] = 41;
+        else if (n == "DoesEntityExist" || n == "IsModelInCdimage") ret[0] = 1;
+        return true;
+    };
+    const auto times = [&](const char* name) { return std::count_if(asked.begin(), asked.end(), [&](const auto& a) { return a.first == name; }); };
+    const auto attached = [&](NativeHandle what, NativeHandle to) { return std::any_of(asked.begin(), asked.end(), [&](const auto& a) { return a.first == "AttachEntityToEntity" && a.second[0] == what.lo && a.second[2] == to.lo; }); };
+    const auto tie = [](int thing, int number, double x = 0.3) { return mp::Writer().Array(9).Int(thing).Int(number).Text("0").Number(x).Number(0.1).Number(0.6).Number(0).Number(0).Number(180).Take(); };
+    const auto shared = [&](const char* key) { const Message* last = nullptr; for (const Message& m : c.sent) if (m.kind == MessageKind::ClientBagSet && m.key == key) last = &m; return last ? last->data : mp::Bytes{}; };
+    c.Join();
+    c.Player(4, "her", "Her");
+    c.Step(20);
+
+    c.Bag("player:4", "scarlett:tied", tie(0, 3));
+    c.Step(20);
+    Check(attached(c.link.other, c.link.me) && times("AttachEntityToEntity") == 1 && c.link.tied == std::set<std::string>{"her"}, "bodies: who is carried hangs from who carries them, and nobody else moves that copy");
+    held = false;
+    c.Step(60);
+    Check(times("AttachEntityToEntity") == 2, "bodies: again, if the game let go of them");
+    held = false;
+    away = true;
+    c.Step(60);
+    Check(times("AttachEntityToEntity") == 2 && c.link.tied.empty(), "bodies: but nobody is brought back from a hospital");
+    away = false;
+    c.Step(60);
+    Check(times("AttachEntityToEntity") == 3, "bodies: once they are together again, yes");
+    asked.clear();
+    c.Bag("player:4", "scarlett:tied", tie(1, 77));
+    c.Step(20);
+    Check(attached(c.link.other, c.link.car), "bodies: and from a vehicle");
+    seated = true;
+    c.Step(60);
+    Check(times("DetachEntity") == 1 && c.link.tied.empty(), "bodies: not while they sit in one");
+    seated = false;
+    c.Step(60);
+    c.Bag("player:4", "scarlett:tied", tie(1, 77, 50));
+    c.Step(20);
+    Check(times("DetachEntity") == 2 && c.link.tied.empty(), "bodies: nor far from it");
+    c.Bag("player:4", "scarlett:tied", mp::Writer().Nil().Take());
+    asked.clear();
+    c.Bag("player:3", "scarlett:tied", tie(0, 4));
+    c.Step(20);
+    Check(attached(c.link.me, c.link.other) && c.link.tied.empty(), "bodies: this player is carried too");
+    c.sent.clear();
+    c.Step(60);
+    Check(shared("scarlett:tiedOwn").empty(), "bodies: and what the server says is not said again");
+    c.Bag("player:3", "scarlett:tied", mp::Writer().Nil().Take());
+    c.Step(20);
+    Check(times("DetachEntity") == 1, "bodies: until the server lets them go");
+
+    // What a resource of FiveM does in the game of one player alone.
+    asked.clear();
+    Check(c.Run("drag", "AttachEntityToEntity(PlayerPedId(), GetPlayerPed(GetPlayerFromServerId(4)), 11816, 0.5, 0.0, 0.0, 0.0, 0.0, 0.0, false, false, false, false, 2, true)"), "bodies: a resource ties its player to another one");
+    c.Step(80);
+    Check(shared("scarlett:tiedOwn") == mp::Writer().Array(9).Int(0).Int(4).Text("#11816").Number(0.5).Number(0).Number(0).Number(0).Number(0).Number(0).Take() && times("AttachEntityToEntity") == 1, "bodies: and the others are told");
+    held = false;
+    c.Step(80);
+    Check(shared("scarlett:tiedOwn") == mp::Bytes{mp::kNil}, "bodies: also when it is over");
+
+    Check(c.Run("falls", R"LUA(
+        print('falls', SetPedToRagdoll(PlayerPedId(), 20, 90000, 0, true, true, false), SetPedToRagdoll(PlayerPedId(), 1000, 1000, 0), SetPedToRagdoll(GetPlayerPed(GetPlayerFromServerId(4)), 1000, 1000, 0))
+    )LUA") && c.Said("falls\ttrue\ttrue\tfalse") && c.link.falls == std::vector<std::pair<int, int>>{{100, 10000}}, "bodies: a resource makes its player fall, once, and nobody else");
+    seated = true;
+    Check(c.Run("seated", "Wait(600) print('seated', SetPedToRagdollWithFall(PlayerPedId(), 1500, 2000, 1, 0.0, 1.0, 0.0, 1.0))") && c.Until([&] { return c.Said("seated\tfalse"); }), "bodies: not in a vehicle");
+    seated = false;
+    limp = true;
+    asked.clear();
+    Check(c.Run("stiff", "SetPedCanRagdoll(PlayerPedId(), false)") && times("SetPedCanRagdoll") == 0, "bodies: a body that lies limp is not made stiff");
+    c.Step(120);
+    Check(times("SetPedCanRagdoll") == 0, "bodies: not while it lies");
+    limp = false;
+    c.Step(120);
+    Check(times("SetPedCanRagdoll") == 1, "bodies: and it is when it gets up");
+
+    // The weapons that are put away.
+    c.link.weapons[1] = {0x22, 0x11, 0x22};
+    c.sent.clear();
+    c.Step(120);
+    Check(shared("scarlett:weapons") == mp::Writer().Array(2).Int(0x11).Int(0x22).Take(), "bodies: the others are told which weapons this player has");
+    c.link.armed.clear();
+    c.link.did.clear();
+    c.link.weapons[2] = {0x55, 0x66};
+    c.link.inHandNow = 0x66;
+    c.Bag("player:4", "scarlett:weapons", mp::Writer().Array(2).Int(0x44).Int(0x66).Take());
+    c.Step(120);
+    Check(c.link.armed == "2 68 1" && c.link.did.empty(), "bodies: a copy gets what it does not have, put away");
+    c.Step(300);
+    Check(std::count(c.link.did.begin(), c.link.did.end(), "disarm 2 85") >= 1 && std::count(c.link.did.begin(), c.link.did.end(), "disarm 2 102") == 0, "bodies: and loses what its player does not have, but not what is in its hand");
+    c.link.armed.clear();
+    c.link.parts = false;
+    c.Step(300);
+    Check(c.link.armed.empty() && shared("scarlett:weapons") == mp::Bytes{mp::kNil}, "bodies: with that part off, nothing is told or given");
 }
 
 static void Doors() {
@@ -4383,11 +4705,207 @@ static void Gestures() {
     Check(scene == 0, "gestures: nothing stays when the resource stops");
 }
 
+/// What the scripts do to the screen of the game: its panels, its effects, its filters, and whose camera is on.
+static void Sight() {
+    Client c(L"sight");
+    std::vector<std::string> fx;
+    c.link.play = [&](const std::string& n, const Cells& in, uint64_t* ret) {
+        ret[0] = 0;
+        if (n == "AnimpostfxPlayTag") fx.push_back("play " + Hex32(in.at[0]));
+        else if (n == "AnimpostfxStopStackhashPostfx") fx.push_back("stop " + Hex32(in.at[0]));
+        else if (n == "SetTransitionTimecycleModifier") fx.push_back("filter " + Hex32(in.at[0]));
+        else if (n == "SetTimecycleModifierStrength") fx.push_back("strength " + std::to_string(int(std::lround(F(in.at[0]) * 100))));
+        else if (n == "ClearTimecycleModifier") fx.push_back("clear");
+        return true;
+    };
+    const auto did = [&] { std::string all; for (const std::string& f : fx) all += f + "; "; fx.clear(); return all; };
+    const auto bit = [](const char* name) { return hud::PanelBit(hud::PanelNamed(name)); };
+    const char* const shell = "RegisterCommand('NAME', function(_, args) load(table.concat(args, ' '))() end)";
+    const auto named = [&](const char* name) { std::string s = shell; return s.replace(s.find("NAME"), 4, name); };
+    c.Join();
+    Check(c.Run("one", named("a")) && c.Run("two", named("b")), "sight: they start");
+    const auto say = [&](const char* to, std::string code) {  // an order takes the quotes away
+        for (bool open = true; code.find('\'') != std::string::npos; open = !open) code.replace(code.find('\''), 1, open ? "[[" : "]]");
+        c.link.log.clear();
+        c.world.OfferCommand(std::string("/") + to + " " + code);
+        c.Step(2);
+    };
+    const auto a = [&](const std::string& code) { say("a", code); };
+    const auto b = [&](const std::string& code) { say("b", code); };
+
+    a("print('can', ScarlettHideHud('minimap', 'money'), #ScarlettGetHudParts())");
+    Check(c.link.panels == (bit("minimap") | bit("money")) && c.Said("can\ttrue\t" + std::to_string(hud::kPanelCount)), "sight: panels are hidden by their name");
+    b("ScarlettHideHud('money') ScarlettHideHud('weapon')");
+    a("ScarlettHideHud('money', false)");
+    Check(c.link.panels == (bit("minimap") | bit("money") | bit("weapon")), "sight: one that another resource wants out stays out");
+    b("ScarlettHideHud('all', false)");
+    Check(c.link.panels == bit("minimap"), "sight: and each one lets go of its own");
+    a("ScarlettHideHud('radar')");
+    Check(c.Said("there is no panel called 'radar'") && c.Said("parachute"), "sight: a name that is not there says which ones are");
+    a("ScarlettHideHud('minimap', false) print('radar', IsRadarHidden()) DisplayRadar(false) print('radar', IsRadarHidden())");
+    Check(c.link.panels == bit("minimap") && c.Said("radar\tfalse") && c.Said("radar\ttrue"), "sight: the radar of FiveM");
+    b("DisplayRadar(true) HideHudComponentThisFrame(3) HideHudComponentThisFrame(1)");
+    Check(c.link.panels == (bit("money") | bit("stars")), "sight: whoever speaks last of the radar is right, and the components of GTA V have theirs here");
+    c.Step(12);
+    Check(c.link.panels == 0, "sight: what is hidden for a frame comes back by itself");
+    a("HideHudComponentThisFrame(14) HideHudComponentThisFrame(14)");
+    Check(c.link.panels == 0 && c.Said("no panel like the 14"), "sight: one that is not in this game is told");
+    a("CreateThread(function() while true do HideHudAndRadarThisFrame() Wait(0) end end)");
+    c.Step(30);
+    const auto before = c.link.did.size();
+    c.Step(30);
+    Check(c.link.panels == hud::kEveryPanel && c.link.did.size() == before, "sight: in each frame, all of them, and the game is told once");
+    c.link.hidesPanels = false;
+    b("print('can', ScarlettHideHud('compass'), #ScarlettGetHudParts())");
+    Check(c.Said("can\tfalse\t0"), "sight: another build of the game says that it cannot");
+    c.link.hidesPanels = true;
+    c.Stop("one");
+    c.Step(10);
+    Check(c.link.panels == bit("compass"), "sight: what a resource had out comes back when it stops");
+    b("ScarlettHideHud('compass', false)");
+
+    did();
+    b("print('fx', ScarlettScreenEffect('hurt'), ScarlettScreenEffect(0x1234))");
+    const std::string first = did();
+    b("ScarlettScreenEffect('hurt')");
+    Check(first == "play 9FCA3277; " && c.link.log.empty() && did().empty(), "sight: an effect of the game, only one that is known, and not twice at once: " + first);
+    c.Step(260);
+    b("ScarlettScreenEffect('hurt') print('on', AnimpostfxIsRunning('DeathFailOut'))");
+    Check(did() == "stop 9FCA3277; play 9FCA3277; " && c.Said("on\ttrue"), "sight: later, again");
+    b("ScarlettScreenEffect()");
+    Check(did() == "stop 9FCA3277; ", "sight: and it ends when it is said");
+    const std::string drug = "filter " + Hex32(detail::Joaat("MKU_drugtrip_intro")), clouds = "filter " + Hex32(detail::Joaat("timelapse_sleep"));
+    b("print('filter', ScarlettScreenFilter('timelapse_sleep', 1, 2), ScarlettScreenFilter('nonsense'))");
+    Check(did() == clouds + "; strength 100; " && c.Said("filter\ttrue\tfalse"), "sight: a filter, only one that is known");
+    Check(c.Run("three", named("t")), "sight: another resource");
+    say("t", "StartScreenEffect('DrugsMichaelAliensFight', 1000, false) AnimpostfxPlay('ChopVision', 0, true)");
+    const std::string over = did();
+    c.Step(80);
+    Check(over == drug + "; strength 50; " && did() == clouds + "; strength 100; " && c.Said("no effect like 'ChopVision'"), "sight: the last one is seen, for as long as it was said, and then the one below: " + over);
+    c.Stop("two");
+    c.Step(10);
+    Check(did() == "clear; ", "sight: nothing stays when the resource stops");
+
+    say("t", "print('camera', ScarlettGetCameraOwner()) RenderScriptCams(true, false, 0, true, true) print('camera', ScarlettGetCameraOwner())");
+    const bool mine = c.Said("camera\tnil") && c.Said("camera\tthree");
+    c.link.studio = true;
+    say("t", "print('camera', ScarlettGetCameraOwner())");
+    Check(mine && c.Said("camera\tcharacter"), "sight: whose camera is on");
+    c.Stop("three");
+    c.Step(4);
+    Check(c.link.panels == 0, "sight: and the game is as it was");
+}
+
+/// The camera that comes down from the sky when the player enters, and the panels that each one hides.
+static void Sky() {
+    wchar_t base[MAX_PATH]{};
+    if (!GetEnvironmentVariableW(L"SCARLETT_BASE", base, MAX_PATH)) { std::printf("--   sky: ScarlettServer is not beside this repository, not checked\n"); return; }
+    const std::wstring at = base;
+    const auto core = [&](Client& c) {
+        c.sent.clear();
+        c.Start("scarlett", c.offer.Resource("scarlett", {FileText(at + L"\\scarlett\\lib.lua"), FileText(at + L"\\scarlett\\client.lua"), FileText(at + L"\\scarlett\\screen_client.lua")}, "file " + c.offer.Put(B("<p>")) + " 3 html/index.html\nmeta ui_page html/index.html\n"));
+        return c.Until([&] { return c.Reported("scarlett") == 0; });
+    };
+    struct Game {
+        bool visible = false, dead = false, shows = false;
+        int made = 0, ended = 0, ease = 0;
+        float height = 0;
+        void Put(Client& c) {
+            c.link.language = "en";
+            c.link.play = [this](const std::string& n, const Cells& in, uint64_t* ret) {
+                ret[0] = 0;
+                if (n == "DoesEntityExist") ret[0] = 1;
+                else if (n == "IsEntityDead") ret[0] = dead;
+                else if (n == "IsScreenFadedIn") ret[0] = visible;
+                else if (n == "IsScreenFadedOut") ret[0] = !visible;
+                else if (n == "GetEntityCoords") { ret[0] = Two(100, 50); ret[1] = detail::FloatCell(30); }
+                else if (n == "CreateCam") ret[0] = uint64_t(6 + ++made);
+                else if (n == "DestroyCam") ++ended;
+                else if (n == "SetCamCoord") height = F(in.at[2]);
+                else if (n == "RenderScriptCams") { shows = in.at[0] != 0; ease = in.at[1] != 0 ? int(in.at[2]) : 0; }
+                return true;
+            };
+        }
+    };
+    {
+        Client c(L"sky");
+        Game g;
+        g.Put(c);
+        c.pages.loading = true;
+        c.Join();
+        Check(core(c), "sky: the core starts behind the loading screen");
+        c.Step(20);
+        const bool waits = g.made == 0;
+        g.visible = true;
+        c.Step(400);
+        Check(waits && g.made == 1 && g.shows && g.height == 1030 && c.link.panels == hud::kEveryPanel, "sky: when there is a world, the camera waits at the top: " + std::to_string(g.height));
+        c.pages.loading = false;
+        c.Step(30);
+        const float first = g.height;
+        c.Step(70);
+        const float second = g.height;
+        c.Step(140);
+        Check(first < 1030 && first > 900 && second < 600 && second > 500 && g.height < 80 && g.shows, "sky: it comes down in steps: " + std::to_string(int(first)) + " " + std::to_string(int(second)) + " " + std::to_string(int(g.height)));
+        c.Step(60);
+        Check(!g.shows && g.ease == 1500 && g.ended == 0, "sky: and the one of the game takes over little by little");
+        c.Step(120);
+        Check(g.ended == 1 && c.link.panels == 0, "sky: nothing is left of it");
+        c.world.OfferCommand("/sky");
+        c.Step(20);
+        const bool again = g.shows && g.made == 2;
+        c.pages.down.insert('W');
+        c.Step(4);
+        Check(again && !g.shows, "sky: whoever wants to walk does not wait");
+        c.pages.down.clear();
+        c.Step(120);
+        c.world.OfferCommand("/sky");
+        c.Step(10);
+        g.ended = 0;
+        Check(c.Run("other", "RenderScriptCams(true, false, 0, true, true)"), "sky: another resource shows its camera");
+        c.Step(10);
+        Check(g.shows && g.ended == 1 && c.link.panels == 0, "sky: and then ours leaves it");
+
+        c.pages.Call("scarlett", "ready");
+        c.pages.log.clear();
+        c.world.OfferCommand("/hidehud");
+        c.Step(6);
+        Check(c.pages.Saw("Panels of the screen") && c.pages.Saw("Compass") && c.pages.hold.keyboard, "sky: the panels, in a menu");
+        c.pages.Call("scarlett", "seen", "{\"token\":1}");
+        c.pages.log.clear();
+        c.pages.Call("scarlett", "pick", "{\"token\":1,\"index\":2}");
+        c.Step(6);
+        Check(c.link.panels == hud::PanelBit(hud::PanelNamed("compass")) && c.pages.Saw("Hidden"), "sky: one of them is hidden");
+        c.Stop("scarlett");
+        c.Step(6);
+        const bool back = c.link.panels == 0;
+        Check(back && core(c), "sky: the core starts again");
+        c.Step(60);
+        Check(c.link.panels == hud::PanelBit(hud::PanelNamed("compass")) && g.made == 3, "sky: with what the player had chosen, and without another entrance: " + std::to_string(c.link.panels) + " " + std::to_string(g.made));
+        Check(std::none_of(c.link.log.begin(), c.link.log.end(), [](const std::string& l) { return l[0] == '2'; }), "sky: no errors");
+    }
+    for (const int why : {0, 1, 2}) {
+        Client c(L"sky" + std::to_wstring(why));
+        Game g;
+        g.Put(c);
+        g.visible = true;
+        g.dead = why == 0;
+        c.link.studio = why == 1;
+        c.pages.loading = true;
+        c.Join();
+        if (why == 2) c.Convar("scarlett_sky", "off");
+        Check(core(c), "sky: starts");
+        c.Step(60);
+        c.pages.loading = false;
+        c.Step(60);
+        Check(g.made == 0 && !g.shows, why == 0 ? "sky: not for who is dead" : why == 1 ? "sky: not while they make their character" : "sky: not if the server does not want it");
+    }
+}
+
 int main(int count, char** given) {
     const std::set<std::string> only(given + (count > 0 ? 1 : 0), given + count);
     struct Part { const char* name; void (*check)(); bool engine; };
     const Part parts[] = {{"packages", Packages, true}, {"talk", Talk, true}, {"limits", Limits, true}, {"natives", Natives, true}, {"dialects", Dialects, true}, {"hud", Hud, true}, {"base", Base, true}, {"core", Core, true}, {"money", MoneyAndList, true}, {"target", Targets, true}, {"workshop", Workshop, true}, {"places", Places, true}, {"demo", Demo, true},
-        {"bones", Bones, true}, {"bazaar", Bazaar, true}, {"applications", Applications, true}, {"lab", Lab, true}, {"gamephone", GamePhone, true}, {"chatpage", ChatPage, true}, {"chat", ChatOfTheServer, true}, {"pages", Pages, true}, {"keys", Keys, true}, {"javascript", JavaScript, true}, {"templates", Templates, true}, {"compat", Compat, true}, {"fivem", FiveM, true}, {"weather", Weather, true}, {"cars", Cars, true}, {"police", Police, true}, {"shops", Shops, true}, {"doors", Doors, true}, {"population", Populations, true}, {"map", Map, true}, {"ground", Ground, true}, {"gestures", Gestures, true}, {"lists", Lists, true},
+        {"bones", Bones, true}, {"bazaar", Bazaar, true}, {"applications", Applications, true}, {"lab", Lab, true}, {"gamephone", GamePhone, true}, {"chatpage", ChatPage, true}, {"chat", ChatOfTheServer, true}, {"pages", Pages, true}, {"keys", Keys, true}, {"javascript", JavaScript, true}, {"templates", Templates, true}, {"compat", Compat, true}, {"fivem", FiveM, true}, {"weather", Weather, true}, {"cars", Cars, true}, {"police", Police, true}, {"shops", Shops, true}, {"doors", Doors, true}, {"population", Populations, true}, {"placed", PlacedThings, true}, {"sight", Sight, true}, {"sky", Sky, true}, {"carried", CarriedBodies, true}, {"map", Map, true}, {"ground", Ground, true}, {"gestures", Gestures, true}, {"lists", Lists, true},
         {"models", ModelNames, false}, {"making", Making, false}, {"painting", Painting, false}, {"discord", DiscordCheck, false}};
     for (const std::string& name : only) Check(std::any_of(std::begin(parts), std::end(parts), [&](const Part& p) { return name == p.name; }), "there is a part called " + name);
     wchar_t exe[MAX_PATH]{}, temp[MAX_PATH]{};

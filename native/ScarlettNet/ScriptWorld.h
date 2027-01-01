@@ -6,7 +6,9 @@
 #include "DiscordLink.h"
 #include "ClipBlock.h"
 #include "Doors.h"
+#include "GameHud.h"
 #include "GroundMarks.h"
+#include "LiveWire.h"
 #include "MapMarks.h"
 #include "PhoneTypes.h"
 #include "ScriptControls.gen.h"
@@ -147,6 +149,14 @@ struct GameLink {
     virtual std::vector<uint32_t> ShopItems(uint32_t /*dollars*/) { return {}; }
     /// ScriptWorldPopulation.h. From 0 to 1.5, and the police 0 or 1; below zero, what the server says for everybody. False when that part is off.
     virtual bool Population(float /*traffic*/, float /*people*/, int /*police*/) { return false; }
+    /// ScriptWorldBodies.h. The players whose copies hang from something: nobody else moves them.
+    virtual void Tied(const std::set<std::string>&) {}
+    virtual bool Fall(abi::NativeHandle, int32_t /*least*/, int32_t /*most*/) { return false; }
+    /// Everything that a body carries, in the hand or put away.
+    virtual std::vector<uint32_t> WeaponsOf(abi::NativeHandle) { return {}; }
+    virtual uint32_t WeaponInHand(abi::NativeHandle) { return 0; }
+    /// Whether the server has that part of /fullsync on: LiveWire.h.
+    virtual bool Part(uint32_t) { return true; }
     /// ScriptWorldDoors.h. Which doors of the buildings have to be shut or open, and which ones the players have open.
     virtual void Doors(std::vector<doors::Rule>, std::vector<doors::Shared>, uint32_t /*self*/) {}
     virtual bool TakeDoor(doors::Move&) { return false; }
@@ -174,12 +184,22 @@ struct GameLink {
     /// A part of the map that comes with the game and is not always there: -1 the game has none with that key, 0 hidden, 1 shown.
     virtual int MapPart(uint64_t) { return -1; }
     virtual void ShowMapPart(uint64_t, bool) {}
+    /// Which of those models touches a ball there, also if it is a piece of the map, or -1.
+    virtual int ModelAt(const float[3], float /*reach*/, const std::vector<uint64_t>&) { return -1; }
     /// What the map has with that model around a place, and with `scripts` also what the scripts made.
     virtual void HideModel(const float[3], float /*radius*/, uint64_t /*model*/, bool /*scripts*/, bool /*hide*/) {}
     /// How far the flames go, from 0 to 25. False when the game did not want to.
     virtual bool Burn(const float[3], int /*reach*/, bool /*gas*/) { return false; }
     /// Zero turns it off.
     virtual void TuneRadio(abi::NativeHandle, uint32_t /*station*/) {}
+
+    // ---- ScriptWorldSight.h.
+
+    /// Whether the panels of the game can be hidden, and the ones that are out from now on: a bit for each one of GameHud.h.
+    virtual bool HidesPanels() { return false; }
+    virtual void HidePanels(uint32_t) {}
+    /// The player is making their character, with a camera of the plugin.
+    virtual bool MakesCharacter() { return false; }
 };
 
 /// The parts of the screen that the plugin draws and a resource can take over.
@@ -349,6 +369,8 @@ public:
         help_ = print_ = {};
         fade_ = {};
         game_.EndGround(0);
+        ClearPlaced();
+        ClearBodies();
         modelNames_.clear();
         modelShorts_.clear();
         tuned_.clear();
@@ -417,7 +439,7 @@ private:
     struct Model { uint64_t key = 0; bool here = false; };
     struct Waiting { uint32_t ticket; std::string id; bool ready = false; PackageStore::Ready result; };
     struct Player { std::string id, name; };
-    struct Made { uint64_t ticket = 0; uint32_t instance = 0; SpawnKind kind = SpawnKind::Vehicle; enum State : uint8_t { Asked, There } state = Asked; abi::NativeHandle entity{}; };
+    struct Made { uint64_t ticket = 0; uint32_t instance = 0; SpawnKind kind = SpawnKind::Vehicle; enum State : uint8_t { Asked, There } state = Asked; abi::NativeHandle entity{}; bool shared = false; uint64_t model = 0; Bytes held{}; };
     /// Whom this player hears and speaks to besides those who are near.
     struct VoiceLines {
         struct Target { std::set<int64_t> channels, players; };
@@ -1184,6 +1206,53 @@ private:
     void StepDoors();
     int64_t Dimension();
     void StepPopulation();
+
+    // ---------------------------------------------------------------- what the resources place: ScriptWorldPlaced.h
+
+    struct Thing {
+        Bytes said;
+        bool person = false, solid = true;
+        uint64_t model = 0;
+        mp::Vec at, turn, from;  // from: where the one that carries it is
+        double away = 0;
+        std::string does, clip, bone;
+        abi::NativeHandle by{};
+        bool SamePerson(const Thing& o) const {
+            return person && o.person && model == o.model && at.x == o.at.x && at.y == o.at.y && at.z == o.at.z && turn.z == o.turn.z;
+        }
+    };
+    struct Shown { Thing is; abi::NativeHandle entity{}, on{}; uint64_t ticket = 0, again = 0, actUntil = 0; };
+    struct Lit { mp::Vec at; int reach = 0; bool gas = false; uint64_t check = 0; };
+    bool Yes(const char* name, const Bytes& args);
+    bool WhereIs(abi::NativeHandle h, mp::Vec& at);
+    bool Apart(abi::NativeHandle a, abi::NativeHandle b);
+    bool AnyPlaced() const;
+    std::map<int64_t, Thing> ThingsNear(const mp::Vec& me);
+    void TakeThing(const Shown& s);
+    void HangThing(Shown& s);
+    void SettleThing(Shown& s);
+    void ActThing(Shown& s);
+    void StepPlaced();
+    void StepFires(bool here, const mp::Vec& me);
+    void ClearPlaced();
+    void DefinePlaced();
+    void NoteHeld(const Native& n, Resource& r, mp::Reader args, const Cells& cells, const uint64_t ret[4]);
+    void TellHeld();
+    void Hang(abi::NativeHandle body, abi::NativeHandle by, const std::string& bone, const mp::Vec& at, const mp::Vec& turn);
+
+    // ---------------------------------------------------------------- what is done to the bodies: ScriptWorldBodies.h
+
+    struct Tie { abi::NativeHandle body{}, by{}; Bytes said; uint64_t check = 0; };
+    struct Arms { abi::NativeHandle body{}; std::map<uint32_t, int> tries, extra; };
+    bool ReadTie(const Bytes& said, abi::NativeHandle& by, std::string& bone, mp::Vec& at, mp::Vec& turn);
+    void Untie(Tie& t);
+    void StepTies();
+    bool MakeFall(int64_t who, int64_t least, int64_t most);
+    bool WaitsLimp(const Cells& cells);
+    void StepLimp();
+    void StepArms();
+    void ClearBodies();
+    void DefineBodies();
     void ForgetDoors(uint32_t instance);
     bool ShutForMe(const Bytes& state) const;
     Bytes Ask(Resource& r, const char* name, const Bytes& args);
@@ -1240,6 +1309,18 @@ private:
         bool Same(const Hide& o) const { return model == o.model && radius == o.radius && at[0] == o.at[0] && at[1] == o.at[1] && at[2] == o.at[2]; }
     };
     struct Fire { uint32_t instance = 0; int64_t number = 0; mp::Vec at; };
+    // ScriptWorldSight.h
+    struct Effect { std::set<uint32_t> who; uint64_t at = 0; };
+    struct Filter { uint32_t instance = 0, hash = 0; float strength = 0, seconds = 0; uint64_t until = 0; };
+    uint32_t PanelsOut() const;
+    void HidePanelsNow(uint32_t panels);
+    bool PlayEffect(uint32_t instance, uint32_t effect);
+    void EndEffects(uint32_t instance);
+    void PutFilter(const Filter& f);
+    void EndFilter(uint32_t instance);
+    void StepSight();
+    void ForgetSight(uint32_t instance);
+    void DefineSight();
     bool TurnedOff(const char* name) const { return !off_.empty() && off_.count(Lower(name)) != 0; }
     void DefinePlace(const char* name, Function f);
     static uint64_t MapPartAt(const detail::Given& g);
@@ -1337,6 +1418,20 @@ private:
     std::map<uint32_t, FoundDoor> doors_;  // ScriptWorldDoors.h
     uint64_t doorsAt_ = 0, populationAt_ = 0;
     bool quiet_ = false;  // there is no police in this dimension
+    std::map<int64_t, Shown> shown_;
+    std::map<int64_t, Lit> lit_;
+    std::set<uint64_t> placedRefused_;
+    std::map<int64_t, int32_t> boneTags_;  // by the place of a bone in the body of this player: its number
+    Bytes heldTold_;
+    std::map<uint32_t, Tie> ties_;
+    std::set<std::string> tiedIds_;
+    abi::NativeHandle tiedBy_{};
+    Bytes tiedOwn_, tiedOwnTold_, armsTold_;
+    std::map<int64_t, uint64_t> fell_;
+    std::set<int64_t> limp_;
+    std::map<uint32_t, Arms> arms_;
+    uint64_t tiesAt_ = 0, armsAt_ = 0;
+    uint64_t placedAt_ = 0, placedReadAt_ = 0;
     std::set<uint32_t> shut_;            // the vehicles that do not open for this player
     Landing landing_;
     Stood stood_;                 // where it was before the resources moved it
@@ -1412,6 +1507,12 @@ private:
     std::map<uint64_t, MapHold> mapHolds_;
     std::vector<Hide> hides_;
     std::vector<Fire> fires_;
+    std::map<uint32_t, uint32_t> panelsOf_;  // resource -> the panels of the game that it has out
+    std::array<uint64_t, hud::kPanelCount> panelUntil_{};
+    uint32_t radarOf_ = 0, hudOf_ = 0, panelsTold_ = 0;
+    std::map<uint32_t, Effect> effects_;
+    std::vector<Filter> filters_;  // the last one is the one that is seen
+    Filter filterTold_;
     uint64_t hidesAt_ = 0;
     size_t hideTurn_ = 0;
     int64_t fireNumber_ = 0;
@@ -1439,7 +1540,10 @@ private:
 #include "ScriptWorldShops.h"
 #include "ScriptWorldPopulation.h"
 #include "ScriptWorldDoors.h"
+#include "ScriptWorldPlaced.h"
+#include "ScriptWorldBodies.h"
 #include "ScriptWorldBones.h"
 #include "ScriptWorldLanding.h"
 #include "ScriptWorldWorkshop.h"
 #include "ScriptWorldPlaces.h"
+#include "ScriptWorldSight.h"

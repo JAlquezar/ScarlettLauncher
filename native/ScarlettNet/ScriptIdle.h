@@ -55,7 +55,7 @@ inline constexpr Idle kIdle[] = {
     {"0", "the drawings of GTA V (scaleform and textures) are not in this game", "EndScaleformMovieMethodReturnValue GetScaleformMovieMethodReturnValueInt GetNamedRendertargetRenderId CreateRuntimeTxd CreateRuntimeTextureFromDuiHandle"},
     {"f", "the drawings of GTA V (scaleform and textures) are not in this game", "GetScaleformMovieMethodReturnValueBool"},
     {"s", "the drawings of GTA V (scaleform and textures) are not in this game", "GetScaleformMovieMethodReturnValueString"},
-    {"", "the panels of the screen of this game have no function that is verified", "DisplayRadar DisplayHud HideHudAndRadarThisFrame HideHudComponentThisFrame ShowHudComponentThisFrame DisplayAmmoThisFrame BlockWeaponWheelThisFrame "
+    {"", "the panels of the screen of this game have no function that is verified", "ShowHudComponentThisFrame DisplayAmmoThisFrame BlockWeaponWheelThisFrame "
         "HudWeaponWheelIgnoreSelection SetHudComponentPosition SetHudComponentSize SetBigmapActive SetMinimapClipType SetMinimapComponentPosition SetFrontendActive SetFloatingHelpTextStyle SetFloatingHelpTextWorldPosition "
         "ThefeedSetNextPostBackgroundColor ThefeedHideThisFrame ActivateRockstarEditor StartRecording StopRecordingAndSaveClip StopRecordingAndDiscardClip SetAbilityBarVisibility BeginTextCommandBusyspinnerOn "
         "EndTextCommandBusyspinnerOn"},
@@ -70,7 +70,7 @@ inline constexpr Idle kIdle[] = {
         "ReleaseSoundId ReleaseNamedScriptAudioBank"},
     {"m", "the sounds of GTA V are not in this game: a page (NUI) can sound", "GetSoundId"},
     {"t", "the sounds of GTA V are not in this game: a page (NUI) can sound", "RequestScriptAudioBank"},
-    {"", "the particles and the effects of the screen of GTA V are not in this game", "UseParticleFxAssetNextCall SetPtfxAssetNextCall StartScreenEffect StopScreenEffect SetFlash SetSeethrough "
+    {"", "the particles and the effects of the screen of GTA V are not in this game", "UseParticleFxAssetNextCall SetPtfxAssetNextCall SetFlash SetSeethrough "
         "SetEntityDrawOutline SetEntityDrawOutlineColor SetEntityDrawOutlineShader"},
     {"0", "the particles and the effects of the screen of GTA V are not in this game", "StartNetworkedParticleFxNonLoopedAtCoord StartParticleFxLoopedAtCoord StartParticleFxLoopedOnEntity StartParticleFxLoopedOnEntityBone "
         "StartParticleFxNonLoopedAtCoord StartParticleFxNonLoopedOnEntity StartParticleFxNonLoopedOnPedBone"},
@@ -89,7 +89,7 @@ inline constexpr Idle kIdle[] = {
     {"", "the doors of this game shut by themselves as the game wants", "DoorSystemSetAutomaticDistance DoorSystemSetAutomaticRate DoorSystemSetHoldOpen"},
     {"", "the phone and the photos of GTA V are not in this game", "CreateMobilePhone DestroyMobilePhone CellCamActivate FreeMemoryForHighQualityPhoto"},
     {"f", "the phone and the photos of GTA V are not in this game", "BeginTakeHighQualityPhoto SaveHighQualityPhoto"},
-    {"", "nobody has verified this function in this game", "SetPedToRagdoll SetPedToRagdollWithFall SetPedMinGroundTimeForStungun SetPlayerSprint SetRunSprintMultiplierForPlayer SetSwimMultiplierForPlayer SetPlayerHealthRechargeLimit "
+    {"", "nobody has verified this function in this game", "SetPedMinGroundTimeForStungun SetPlayerSprint SetRunSprintMultiplierForPlayer SetSwimMultiplierForPlayer SetPlayerHealthRechargeLimit "
         "SetGameplayCamRelativeHeading SetGameplayCamRelativePitch TaskGoStraightToCoord SetNetworkIdExistsOnAllMachines SetNetworkIdCanMigrate NetworkRegisterEntityAsNetworked NetworkSetEntityInvisibleToNetwork "
         "NetworkSetLocalPlayerSyncLookAt NetworkSessionLeaveSinglePlayer NetworkSetInSpectatorMode SetLocalPlayerVisibleLocally TriggerScreenblurFadeIn TriggerScreenblurFadeOut DisableScreenblurFade NetworkUseHighPrecisionBlending "
         "SetPlayerMaxArmour SetCinematicModeActive SetPauseMenuActive"},
@@ -105,8 +105,7 @@ inline constexpr Idle kIdle[] = {
     {"", "the panels of the screen of this game have no function that is verified", "UnregisterPedheadshot"},
     {"", "the sounds of GTA V are not in this game: a page (NUI) can sound", "PlaySoundFromCoord StopSound SetVariableOnSound"},
     {"t", "the sounds of GTA V are not in this game: a page (NUI) can sound", "HasSoundFinished RequestAudioBank"},
-    {"", "the particles and the effects of the screen of GTA V are not in this game", "AnimpostfxPlay AnimpostfxStop StopAllScreenEffects RemovePtfxAsset RequestPtfxAsset"},
-    {"f", "the particles and the effects of the screen of GTA V are not in this game", "AnimpostfxIsRunning GetScreenEffectIsActive"},
+    {"", "the particles and the effects of the screen of GTA V are not in this game", "RemovePtfxAsset RequestPtfxAsset"},
     {"t", "the particles and the effects of the screen of GTA V are not in this game", "HasPtfxAssetLoaded"},
     {"s", "the parts of the vehicles have no name that is known", "GetModTextLabel GetModSlotName GetLiveryName"},
     {"", "that part of a vehicle has no function that is verified", "ClearVehicleXenonLightsCustomColor SetVehicleEnveffScale"},

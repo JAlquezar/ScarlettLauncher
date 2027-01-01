@@ -102,7 +102,7 @@ inline void World::DefineMade() {
             return;
         }
         const uint64_t ticket = game_.Make(o);
-        if (ticket != 0) made_.push_back(Made{ticket, r.instance, o.kind, Made::Asked, {}});
+        if (ticket != 0) made_.push_back(Made{ticket, r.instance, o.kind, Made::Asked, {}, o.shared, o.model, {}});
         out.Array(1).Int(int64_t(ticket));
     });
     // nil while it is on its way, then its number, or zero and why.
@@ -272,6 +272,10 @@ inline void World::ShowDrawing() {
     StepPolice();
     StepShops();
     StepDoors();
+    StepPlaced();
+    StepTies();
+    StepArms();
+    StepSight();
     if (drawing_.empty() && !drew_) return;
     drew_ = !drawing_.empty();
     game_.Draw(std::exchange(drawing_, {}));
@@ -334,6 +338,7 @@ inline void World::ForgetCompat(uint32_t instance) {
     convarWatchers_.erase(instance);
     ForgetMade(instance);
     ForgetPlaces(instance);
+    ForgetSight(instance);
     ForgetFiveM(instance);
     if (screenOf_ == instance) { screenOf_ = 0; game_.ScreenOff(); }
     ForgetPhone(instance);
