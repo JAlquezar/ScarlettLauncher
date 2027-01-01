@@ -1,39 +1,43 @@
-# Scarlett Launcher v2.20.0
+# Scarlett Launcher v2.21.0
 
-Menos cierres del juego, choques sin la cámara lenta, letras más grandes, noticias en la lista de servidores y gestos para dos. Trae ScarlettNet v2.54.0. Úsalo con Scarlett Server v2.25.0.
+Volantes con fuerza, códigos postales en el mapa y un repaso a fondo para que salir de un servidor deje tu juego como estaba. Trae ScarlettNet v2.55.0. Úsalo con Scarlett Server v2.26.0.
 
 ## Nuevo
 
-- **El juego debería cerrarse menos.** Protegemos 23 sitios más, 26 en total, donde GTA VI podía usar algo que ya no estaba y cerrarse. El registro dice cuál fue.
-- **Chocar ya no te quita la cámara.** En un servidor los demás siguen moviéndose, y esa escena te dejaba sin ver.
-- **Letras más grandes** en el menú, el chat, los avisos y los menús de los servidores: F1 > Ajustes. Las páginas propias de un servidor pueden no seguirlo.
-- **Noticias y servidores que se están llenando** en la lista de servidores, también en orden de los que suben.
-- **Entrar por IPv6**, sin elegir nada.
-- **Gestos para dos, los bancos de la ciudad y la ropa de GTA VI** en los servidores que lo tengan.
+- **Volantes con fuerza en las manos.** Conéctalo con el juego abierto y ajústalo en F1 > Ajustes > Volante. El volante se endurece con la velocidad, tira en las curvas y avisa de choques y derrapes. El Logitech G29, el G920 y el G923 ya traen puestos los ejes; los demás los aprenden contigo en un minuto. Solo en servidores, con coches y motos.
+- **Códigos postales** en el mapa grande y en una esquina, en los servidores que los tengan.
 
-## Cambia
+## Arreglos
 
-- **Si falta WebView2**, lo que usan las páginas dentro del juego, el launcher lo instala solo. Antes preguntaba. Comprueba que el archivo lo firma Microsoft.
+- **Al salir de un servidor, tu juego vuelve a ser el tuyo:** la policía, la hora, la invencibilidad y el coche en el que ibas de pasajero.
+- Salir con el creador de personaje abierto te deja donde estabas, y no atrapado en él.
+- Un clic dado nada más abrirse un menú ya no se pierde, y dos seguidos ya no dejan la pantalla con un velo gris.
+- Cerrar el juego desde el launcher ya no cuenta como si se hubiera caído, así que no se apagan funciones por error.
+- El juego se cerraba con algunos archivos de movimiento de Blender sin espalda.
+- Dos descargas del mismo archivo a la vez ya no se estorban.
 
 ## Si algo falla
 
 | Para | Haz |
 |---|---|
-| Que vuelva la cámara de los choques | `/fullsync crashcam off` en la consola del servidor |
-| Lo demás | La lista está en las notas de Scarlett Server v2.25.0 |
+| Apagar el volante | `/wheel off`, o F1 > Ajustes > Volante |
+| Que empuje menos | `/wheel force 30` |
+| Lo demás | La lista está en las notas de Scarlett Server v2.26.0 |
 
 ## English
 
-- The game should close less: 26 places where GTA VI could use something that was already gone are covered, and the log says which one it was.
-- A crash no longer takes your camera away while you play with others.
-- Bigger letters in the menu, the chat and the menus of a server. News and the servers that are filling up in the server list.
-- Gestures for two, the benches of the city and clothes of GTA VI in the servers that have them, and joining by IPv6.
-- None of this has been played in GTA VI yet. Use it with Scarlett Server v2.25.0.
+- Steering wheels with force: plug it in and set it up in F1 > Settings. It gets heavier with speed, pulls in the bends and tells you about crashes and skids. `/wheel off` turns it off.
+- Postal codes on the big map, in the servers that have them.
+- When you leave a server your game is yours again: the police, the hour and the car where you were a passenger.
+- Closing the game from the launcher no longer counts as a crash, so nothing is turned off by mistake.
+- A click made right when a menu opens is no longer lost, and two in a row no longer leave a grey veil over the screen.
+- None of this has been played in GTA VI yet, nor tried with a real wheel. Use it with Scarlett Server v2.26.0.
 
 ## Estado
 
 | Comprobación | Resultado |
 |---|---|
 | Compilado | Sí |
-| Tests automáticos | 316 de 316, y las comprobaciones en un juego simulado |
+| Tests automáticos | 320 de 320, y las comprobaciones en un juego simulado |
+| Probado con un volante de verdad | Pendiente |
 | Validado en partida | Pendiente |
