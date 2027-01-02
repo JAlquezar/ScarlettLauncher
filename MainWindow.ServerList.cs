@@ -20,6 +20,7 @@ public partial class MainWindow
     private readonly ObservableCollection<ServerCardView> _serverCards = [];
     private readonly DispatcherTimer _serverClock = new() { Interval = TimeSpan.FromMinutes(1) };
     private int _cardsAllowed = CardsAtOnce;
+    private ServerCardView? _pressedCard;
     private bool _placingCards, _serversLooked, _serversFailed, _serversTicking;
 
     private void InitializeServerList()
@@ -39,7 +40,7 @@ public partial class MainWindow
     private void RenderServerCards()
     {
         if (_config is null || ListServers is null) return;
-        IReadOnlyList<ServerEndpoint> all = AllServers;
+        IReadOnlyList<ServerEndpoint> all = ServerPicks.OfThePage(AllServers);
         string tab = RadFilterFavs.IsChecked == true ? "favs" : RadFilterRecent.IsChecked == true ? "recent" : "all";
         List<ServerEndpoint> found = ServerPicks.RelaysLast(ServerBrowserTools.FilterAndSort(all, _config, _probeResults, tab,
             ComboTag(CmbServerSort, "favs"), ComboTag(CmbServerRegion, ""), ChkHideLockedServers.IsChecked == true, TxtServerSearch.Text));
@@ -106,10 +107,36 @@ public partial class MainWindow
 
     private void OnServerPicked(object sender, SelectionChangedEventArgs e)
     {
-        if (_placingCards || ListServers.SelectedItem is not ServerCardView card) return;
-        if (_detailServer is not null && ServerPicks.Same(card.Server, _detailServer) && _stageChosen) return;
-        if (InputManager.Current.MostRecentInputDevice is not KeyboardDevice) PanelOnlineServers.ScrollToTop();  // with the keys, the page follows the card
-        _ = ShowServerDetailsAsync(card.Server, open: false);
+        if (!_placingCards && ListServers.SelectedItem is ServerCardView card) Look(card.Server);
+    }
+
+    /// <summary>A card is chosen when the button is let go on the same one where it was pressed. The list on its own chooses when it is pressed, and then any other that passes under the pointer.</summary>
+    private void OnServerPressed(object sender, MouseButtonEventArgs e)
+    {
+        _pressedCard = CardUnder(e);
+        e.Handled = _pressedCard is not null;
+    }
+
+    private void OnServerReleased(object sender, MouseButtonEventArgs e)
+    {
+        ServerCardView? pressed = _pressedCard;
+        _pressedCard = null;
+        if (pressed is null || !ReferenceEquals(CardUnder(e), pressed)) return;
+        e.Handled = true;
+        (ListServers.ItemContainerGenerator.ContainerFromItem(pressed) as ListBoxItem)?.Focus();
+        PanelOnlineServers.ScrollToTop();
+        if (ReferenceEquals(ListServers.SelectedItem, pressed)) Look(pressed.Server);
+        else ListServers.SelectedItem = pressed;
+    }
+
+    private ServerCardView? CardUnder(MouseButtonEventArgs e) =>
+        e.OriginalSource is DependencyObject at && ItemsControl.ContainerFromElement(ListServers, at) is ListBoxItem { DataContext: ServerCardView card } ? card : null;
+
+    private async void Look(ServerEndpoint server)
+    {
+        if (_stageChosen && IsOnStage(server)) return;
+        try { await ShowServerDetailsAsync(server, open: false); }
+        catch (Exception ex) { AppendLog($"[scarlett] the server could not be shown: {ex}"); }
     }
 
     private async void OnServerKey(object sender, KeyEventArgs e)

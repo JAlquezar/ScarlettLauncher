@@ -55,6 +55,9 @@ public static class ServerPicks
     /// <summary>The rest are relays and addresses of other programs: they are shown how to use, and not entered.</summary>
     public static bool CanJoin(ServerEndpoint server) => server.ProviderKind is "scarlett-server" or "scarlett-lan";
 
+    /// <summary>The relay of Menyoo that comes with the launcher has its own tab. One that the player saved stays.</summary>
+    public static List<ServerEndpoint> OfThePage(IEnumerable<ServerEndpoint> servers) => [.. servers.Where(s => CanJoin(s) || s.IsCustom)];
+
     public static List<ServerEndpoint> RelaysLast(IEnumerable<ServerEndpoint> servers) => [.. servers.OrderBy(s => CanJoin(s) ? 0 : 1)];
 
     public static bool Same(ServerEndpoint one, ServerEndpoint other) =>

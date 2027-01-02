@@ -14,7 +14,7 @@ public partial class MainWindow
 {
     private ServerEndpoint? _detailServer;
     private bool _stageChosen;
-    private CancellationTokenSource? _stageCts;
+    private readonly LastOnly _stageAsk = new();
 
     private void RefreshStage(IReadOnlyList<ServerEndpoint> all)
     {
@@ -110,9 +110,7 @@ public partial class MainWindow
     /// <param name="open">Also shows what the player has in it, its mods and its links.</param>
     private async Task ShowServerDetailsAsync(ServerEndpoint srv, bool open = true)
     {
-        _stageCts?.Cancel();
-        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(8));
-        _stageCts = cts;
+        CancellationToken ct = _stageAsk.Next(TimeSpan.FromSeconds(8));
         _stageChosen = true;
         PutOnStage(srv);
         ForgetDetails(srv);
@@ -122,9 +120,9 @@ public partial class MainWindow
         RemoteServerInfo? info = null;
         try
         {
-            Task<RemoteServerInfo?> infoTask = ScarlettServerClient.GetServerInfoAsync(srv.Address, cts.Token);
-            Task<RemotePlayerProfile?> profileTask = ScarlettServerClient.GetPlayerProfileAsync(srv.Address, _config.Profile.PlayerId, cts.Token);
-            Task<ServerProbeResult> probeTask = OnlineDirectory.ProbeAsync(srv, cts.Token);
+            Task<RemoteServerInfo?> infoTask = ScarlettServerClient.GetServerInfoAsync(srv.Address, ct);
+            Task<RemotePlayerProfile?> profileTask = ScarlettServerClient.GetPlayerProfileAsync(srv.Address, _config.Profile.PlayerId, ct);
+            Task<ServerProbeResult> probeTask = OnlineDirectory.ProbeAsync(srv, ct);
             info = await infoTask;
             if (info is not null) ShowAnswer(srv, info, await profileTask);
 
@@ -133,8 +131,8 @@ public partial class MainWindow
             RenderServerCards();
             if (info is not null || !IsOnStage(srv)) return;
             // By its web port it says nothing, but it may be there by the port of the game.
-            info = probe.Reachable ? await ScarlettServerClient.GetServerInfoAsync(srv.Address, cts.Token) : null;
-            if (info is not null) ShowAnswer(srv, info, await ScarlettServerClient.GetPlayerProfileAsync(srv.Address, _config.Profile.PlayerId, cts.Token));
+            info = probe.Reachable ? await ScarlettServerClient.GetServerInfoAsync(srv.Address, ct) : null;
+            if (info is not null) ShowAnswer(srv, info, await ScarlettServerClient.GetPlayerProfileAsync(srv.Address, _config.Profile.PlayerId, ct));
             else ShowMyNumbers(srv, null);
         }
         catch (Exception ex) when (ex is OperationCanceledException or HttpRequestException or IOException or JsonException)
@@ -144,7 +142,6 @@ public partial class MainWindow
             ShowMyNumbers(srv, null);
             RenderServerCards();
         }
-        finally { if (ReferenceEquals(_stageCts, cts)) _stageCts = null; }
     }
 
     private void ShowAnswer(ServerEndpoint srv, RemoteServerInfo info, RemotePlayerProfile? profile)

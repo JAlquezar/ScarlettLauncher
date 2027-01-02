@@ -24,7 +24,7 @@ public partial class MainWindow
     {
         get
         {
-            var merged = OnlineDirectory.Merge(_masterServers, _serverCatalog);
+            var merged = OnlineDirectory.Merge(_masterServers, _serverCatalog, ofThePlayer: false);
             return _config is null ? merged : OnlineDirectory.Merge(merged, _config.SavedServers);
         }
     }

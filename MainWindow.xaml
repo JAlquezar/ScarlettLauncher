@@ -1245,6 +1245,7 @@
 
                             <ListBox x:Name="ListServers" Style="{StaticResource ServerGrid}" Margin="0,0,-12,0" Tag="3" SizeChanged="OnServerGridSize"
                                      SelectionChanged="OnServerPicked" KeyDown="OnServerKey"
+                                     PreviewMouseLeftButtonDown="OnServerPressed" PreviewMouseLeftButtonUp="OnServerReleased"
                                      AutomationProperties.Name="{DynamicResource str.servers.tab}" />
                             <Button x:Name="BtnMoreServers" Style="{StaticResource Btn}" HorizontalAlignment="Center" Margin="0,4,0,0" Visibility="Collapsed" Click="OnMoreServers" />
 

@@ -241,17 +241,17 @@ public static class OnlineDirectory
         return LoadLocalOrBuiltIn();
     }
 
-    public static IReadOnlyList<ServerEndpoint> Merge(IReadOnlyList<ServerEndpoint> catalog, IReadOnlyList<ServerEndpoint> saved)
+    /// <param name="ofThePlayer">The second ones were written by the player, and not by the launcher.</param>
+    public static IReadOnlyList<ServerEndpoint> Merge(IReadOnlyList<ServerEndpoint> catalog, IReadOnlyList<ServerEndpoint> saved, bool ofThePlayer = true)
     {
         var result = new List<ServerEndpoint>(catalog.Count + saved.Count);
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-
         foreach (ServerEndpoint s in catalog)
             if (seen.Add(s.Id)) result.Add(s);
 
         foreach (ServerEndpoint s in saved)
         {
-            s.IsCustom = true;
+            if (ofThePlayer) s.IsCustom = true;
             if (!string.IsNullOrWhiteSpace(s.Id) && seen.Add(s.Id))
                 result.Add(s);
         }

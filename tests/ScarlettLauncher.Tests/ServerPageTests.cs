@@ -104,6 +104,28 @@ public sealed class ServerPageTests
     }
 
     [Fact]
+    public void TheRelayOfMenyoo_IsNotAServerOfThePage_UnlessThePlayerSavedIt()
+    {
+        ServerEndpoint saved = Server("mine", kind: "menyoo-relay"), a = Server("a");
+        IReadOnlyList<ServerEndpoint> all = OnlineDirectory.Merge(OnlineDirectory.Merge([a], OnlineDirectory.BuiltInServers(), ofThePlayer: false), [saved]);
+        Assert.Equal(3, all.Count);
+        Assert.Equal([a, saved], ServerPicks.OfThePage(all));
+    }
+
+    [Fact]
+    public async Task AskingAgain_LeavesTheQuestionBefore_AlsoWhenItEndedLongAgo()
+    {
+        var ask = new LastOnly();
+        CancellationToken first = ask.Next(TimeSpan.FromMinutes(1)), second = ask.Next(TimeSpan.FromMilliseconds(1));
+        Assert.True(first.IsCancellationRequested);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Task.Delay(TimeSpan.FromSeconds(30), second));
+        CancellationToken third = ask.Next(TimeSpan.FromMinutes(1));  // a card that is not asked anything, and then another one
+        Assert.False(third.IsCancellationRequested);
+        Assert.False(ask.Next(TimeSpan.FromMinutes(1)).IsCancellationRequested);
+        Assert.True(third.IsCancellationRequested);
+    }
+
+    [Fact]
     public void AServerOfTheHouse_IsAskedAsAnyOtherOfScarlett() => Assert.Equal("scarlett-server", OnlineDirectory.GetProvider("scarlett-lan").Kind);
 
     // ---- what is said of each one
