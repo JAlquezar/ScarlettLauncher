@@ -415,7 +415,8 @@ private:
     std::atomic<bool> broken_{false};
 };
 
-inline Stage& TheStage() { static Stage s; return s; }
+/// Made when it is needed: as a variable of the plugin its two megabytes would travel in every download.
+inline Stage& TheStage() { static Stage* const s = new Stage; return *s; }
 
 #ifndef SCARLETT_FAKE_GAME
 
