@@ -39,6 +39,9 @@ __declspec(noinline) static int Deep(int n) { volatile char room[64]{}; if (n ==
 #pragma warning(disable : 4717)
 __declspec(noinline) static int Endless(volatile int* p) { volatile char room[2000]{}; room[0] = static_cast<char>(*p); return Endless(p) + room[0]; }
 #pragma warning(pop)
+/// Another processor, or somebody who looks first, needs more of the little stack that is left: eight KB were enough for nothing to be written.
+__declspec(noinline) static LONG Spend(EXCEPTION_POINTERS* e) { volatile char room[20000]; for (int i = 0; i < 20000; i += 500) room[i] = 1; const LONG r = crash::detail::First(e); return r + (room[500] - 1); }
+static LONG WINAPI Spends(EXCEPTION_POINTERS* e) { return e->ExceptionRecord->ExceptionCode == crash::kStack ? Spend(e) : EXCEPTION_CONTINUE_SEARCH; }
 static void __fastcall Harmless(void*) {}
 static void __fastcall Falls(void*) { __try { Deep(3); } __finally { Harmless(nullptr); } }
 
@@ -61,7 +64,7 @@ static int Child(const std::string& how) {
     s.phase = static_cast<int>(crash::Phase::Playing);
     s.cars = 12; s.people = 34; s.carCopies = 5; s.peopleCopies = 6;
     s.room[1] = uint64_t(150) << 32 | 140;
-    s.gameThread = GetCurrentThreadId();
+    crash::ThisIsTheGame();
     s.frameMs = GetTickCount64();
     const uint64_t args[2] = {0xAB, 0xCD};
     calls::Run(0x1234, &Harmless, nullptr, args, 2, true);
@@ -72,7 +75,8 @@ static int Child(const std::string& how) {
     }
     if (how == "later") { g_ours = SetUnhandledExceptionFilter(&Later); crash::Keep(); Deep(3); }
     if (how == "heap") RaiseException(crash::kHeap, EXCEPTION_NONCONTINUABLE, 0, nullptr);
-    if (how == "stack") { volatile int v = 0; Endless(&v); }
+    if (how == "narrow") { RemoveVectoredExceptionHandler(crash::detail::TheRoom().first.load()); AddVectoredExceptionHandler(1, &Spends); }
+    if (how == "stack" || how == "narrow") { volatile int v = 0; Endless(&v); }
     if (how == "hang") { s.frameMs = GetTickCount64() - 31000; std::thread([] { DebugBreak(); }).join(); }
     if (how == "off") { crash::Close(); Deep(3); }
     if (how == "stopped") {
@@ -149,7 +153,14 @@ int main(int argc, char** argv) {
     e = Run(L"heap");
     Check(Times(e.log, "code=0xC0000374") == 1, "a broken heap: written, and once");
     e = Run(L"stack");
-    Check(e.code == 0xC00000FD && Times(e.log, "code=0xC00000FD") == 1, "no stack left: written, and once");
+    const auto once = [&](const char* name) {
+        const bool well = e.code == 0xC00000FD && Times(e.log, "code=0xC00000FD") == 1;
+        if (!well) std::printf("     ended with %08lX and wrote: %s\n", e.code, e.log.c_str());
+        Check(well, name);
+    };
+    once("no stack left: written, and once");
+    e = Run(L"narrow");
+    once("no stack left, and somebody spends what there was for it: written too");
     e = Run(L"hang");
     Check(e.code == crash::kBreak && Has(e.log, "kind=hang") && Has(e.log, "code=0x80000003") && !Has(e.log, "of=game"), "closed by its watchdog: known for what it is");
     e = Run(L"stopped");

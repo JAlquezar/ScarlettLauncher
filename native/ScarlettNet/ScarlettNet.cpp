@@ -1941,7 +1941,7 @@ void LeaveStudio(uintptr_t base) {
 void OnGameTick(uintptr_t base, void* scrVmContext) {
     static bool s_leftClean = false;
     if (!g_running.load()) return;
-    scarlett::crash::Now().gameThread.store(GetCurrentThreadId(), std::memory_order_relaxed);
+    scarlett::crash::ThisIsTheGame();
     if (static ULONGLONG s_triedMs = 0; GetTickCount64() >= s_triedMs + 2000) { s_triedMs = GetTickCount64(); scarlett::Tried::Step(s_triedMs); }
     StepStory(base, scrVmContext);
     if (!g_sessionActive.load()) {

@@ -307,6 +307,14 @@ inline void Keep() {
     if (r.first.load() == nullptr) r.first.store(AddVectoredExceptionHandler(0, &detail::First));
 }
 
+/// This thread is the one of the game. What it has left when its stack runs out is 12 KB for everybody, and to write takes 5: with these it is always written.
+inline void ThisIsTheGame() {
+    const DWORD me = GetCurrentThreadId();
+    if (Now().gameThread.exchange(me, std::memory_order_relaxed) == me) return;
+    ULONG room = 64 * 1024;
+    SetThreadStackGuarantee(&room);
+}
+
 inline std::wstring FileIn(const std::wstring& dir) { return dir + L"\\ScarlettNet_crashes.log"; }
 
 /// @param name what a function of the game is called, or null. It may not ask for memory.
