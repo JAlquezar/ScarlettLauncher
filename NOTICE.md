@@ -83,6 +83,24 @@ https://commons.wikimedia.org/wiki/File:Miami_Sunset_(45863661094).jpg
 Changes: cropped, colours graded, a blurred night version made from the same
 photo, and company signs on the buildings removed. It is not an image of the game.
 
+The photographs of `assets/places/` stand for the servers that have no picture of
+their own. All of them come from Wikimedia Commons, where their authors gave them
+to the public domain or released them under CC0 1.0. None is an image of the game.
+
+| File | Photograph and author | Terms |
+|---|---|---|
+| `places/causeway.jpg` | https://commons.wikimedia.org/wiki/File:Miami_Sunset_(45863661094).jpg, Joe deSousa, 2019 | CC0 1.0 |
+| `places/bay.jpg` | https://commons.wikimedia.org/wiki/File:Miami_Skyline_(45860413504).jpg, Joe deSousa, 2019 | CC0 1.0 |
+| `places/marina.jpg` | https://commons.wikimedia.org/wiki/File:Marina_and_city_skyline_at_night,_Miami_Beach,_Florida.jpg, Z3lvs, 2023 | CC0 1.0 |
+| `places/oceandrive.jpg` | https://commons.wikimedia.org/wiki/File:Night_architecture_-_South_Beach,_Miami.jpg, Daderot, 2009 | Public domain, given by the author |
+| `places/tower.jpg` | https://commons.wikimedia.org/wiki/File:Miamiatnightpink.jpg, Marc Averette, 2007 | Public domain, given by the author |
+| `places/cypress.jpg` | https://commons.wikimedia.org/wiki/File:Cypress_sunset,_NPSphoto,_G.Gardner_(9255152185).jpg, G. Gardner, Everglades National Park, 2009 | Public domain, work of the US National Park Service |
+| `places/keys.jpg` | https://commons.wikimedia.org/wiki/File:Sunset_on_Florida_Bay_NPS_Photo_A_Scott_(28603525988).jpg, A. Scott, Everglades National Park, 2018 | Public domain, work of the US National Park Service |
+| `places/marsh.jpg` | https://commons.wikimedia.org/wiki/File:Sunset,_NPSPhoto_(9257933042).jpg, Everglades National Park, 2006 | Public domain, work of the US National Park Service |
+
+Changes: cropped to 16:9, colours graded, and the names on signs, awnings and
+buildings removed.
+
 ================================================================================
 External Runtimes & Game Files Notice
 ================================================================================

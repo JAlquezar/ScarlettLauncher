@@ -5,22 +5,19 @@ using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
-using System.Windows.Media;
 using System.Windows.Threading;
 using ScarlettLauncher.Services;
+using ScarlettLauncher.Views;
 
 namespace ScarlettLauncher;
 
-/// <summary>The page of servers: one of them big, over its city (MainWindow.ServerStage.cs), and under it the postcards of all.</summary>
+/// <summary>The page of servers: the list of all, and beside it the one that is chosen, over its photograph (MainWindow.ServerStage.cs).</summary>
 public partial class MainWindow
 {
-    private const double NarrowestCard = 290;
-    private const int CardsAtOnce = 36;
-
     private readonly ObservableCollection<ServerCardView> _serverCards = [];
     private readonly DispatcherTimer _serverClock = new() { Interval = TimeSpan.FromMinutes(1) };
-    private int _cardsAllowed = CardsAtOnce;
     private ServerCardView? _pressedCard;
+    private bool _pressedTwice;
     private bool _placingCards, _serversLooked, _serversFailed, _serversTicking;
 
     private void InitializeServerList()
@@ -45,12 +42,13 @@ public partial class MainWindow
         List<ServerEndpoint> found = ServerPicks.RelaysLast(ServerBrowserTools.FilterAndSort(all, _config, _probeResults, tab,
             ComboTag(CmbServerSort, "favs"), ComboTag(CmbServerRegion, ""), ChkHideLockedServers.IsChecked == true, TxtServerSearch.Text));
 
-        PlaceCards(found.Count > _cardsAllowed ? found[.._cardsAllowed] : found);
-        BtnMoreServers.Visibility = found.Count > _cardsAllowed ? Visibility.Visible : Visibility.Collapsed;
-        BtnMoreServers.Content = I18n.F("str.news.more_fmt", found.Count - _cardsAllowed);
+        PanelServerList.Visibility = all.Count > 0 ? Visibility.Visible : Visibility.Hidden;
+        PlacePhotos.Settle(all.Select(s => s.Id));
+        PlaceCards(found);
 
         PanelNoMatch.Visibility = found.Count == 0 && all.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
-        bool plain = TxtServerSearch.Text.Trim().Length == 0 && ComboTag(CmbServerRegion, "").Length == 0 && ChkHideLockedServers.IsChecked != true;
+        bool filtered = ComboTag(CmbServerRegion, "").Length > 0 || ChkHideLockedServers.IsChecked == true, plain = TxtServerSearch.Text.Trim().Length == 0 && !filtered;
+        BtnServerFilters.Foreground = FindBrush(filtered ? "Warn" : "Text");
         TxtNoMatch.Text = I18n.T(plain && tab == "favs" ? "str.servers.no_favorites" : plain && tab == "recent" ? "str.servers.no_recent" : "str.servers.no_match");
 
         (int servers, int people) = ServerPicks.Crowd(all, _probeResults);
@@ -70,13 +68,12 @@ public partial class MainWindow
                 ServerFace face = FaceOf(server, fav);
                 int at = -1;
                 for (int j = i; j < _serverCards.Count && at < 0; j++) if (ServerPicks.Same(_serverCards[j].Server, server)) at = j;
-                if (at < 0) _serverCards.Insert(i, new ServerCardView(server, face, fav is not null));
+                if (at < 0) _serverCards.Insert(i, new ServerCardView(server, face, fav is not null, card => _ = HangPictureAsync(card)));
                 else
                 {
                     if (at != i) _serverCards.Move(at, i);
                     _serverCards[i].Update(server, face, fav is not null);
                 }
-                if (!_serverCards[i].HasPicture && server.BannerUrl.Length > 0) _ = HangPictureAsync(_serverCards[i], server);
             }
             while (_serverCards.Count > found.Count) _serverCards.RemoveAt(_serverCards.Count - 1);
         }
@@ -86,23 +83,17 @@ public partial class MainWindow
     private ServerFace FaceOf(ServerEndpoint server, FavoriteServerEntry? fav) => ServerFace.Of(server, _probeResults.GetValueOrDefault(server.Id),
         Services.InGame.QuickPlay.SameAddress(server.Address, _activeSessionAddress), fav is { RememberPassword: true });
 
-    /// <summary>The picture that the host of the server chose goes in the place of the city.</summary>
-    private static async Task HangPictureAsync(ServerCardView card, ServerEndpoint server)
+    /// <summary>The picture that the host of the server chose goes in the place of the photograph.</summary>
+    private static async Task HangPictureAsync(ServerCardView card)
     {
-        if (await PictureOfAsync(server) is { } picture) card.SetPicture(picture);
+        if (await PictureOfAsync(card.Server) is { } picture) card.SetPicture(picture.Small);
     }
 
-    private static async Task<ImageSource?> PictureOfAsync(ServerEndpoint server)
+    private static async Task<ServerPicture?> PictureOfAsync(ServerEndpoint server)
     {
         using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
         try { return await ServerBannerCache.LoadBannerAsync(server.BannerUrl, server.Address, cts.Token); }
-        catch (OperationCanceledException) { return null; }  // too slow: its city stays
-    }
-
-    private void OnServerGridSize(object sender, SizeChangedEventArgs e)
-    {
-        int columns = Math.Max(1, (int)(ListServers.ActualWidth / NarrowestCard));
-        if (ListServers.Tag is not int now || now != columns) ListServers.Tag = columns;
+        catch (OperationCanceledException) { return null; }  // too slow: its photograph stays
     }
 
     private void OnServerPicked(object sender, SelectionChangedEventArgs e)
@@ -113,20 +104,24 @@ public partial class MainWindow
     /// <summary>A card is chosen when the button is let go on the same one where it was pressed. The list on its own chooses when it is pressed, and then any other that passes under the pointer.</summary>
     private void OnServerPressed(object sender, MouseButtonEventArgs e)
     {
-        _pressedCard = CardUnder(e);
-        e.Handled = _pressedCard is not null;
+        ServerCardView? card = CardUnder(e);
+        _pressedTwice = card is not null && e.ClickCount == 2 && ReferenceEquals(ListServers.SelectedItem, card);
+        _pressedCard = card;
+        e.Handled = card is not null;
     }
 
-    private void OnServerReleased(object sender, MouseButtonEventArgs e)
+    private async void OnServerReleased(object sender, MouseButtonEventArgs e)
     {
         ServerCardView? pressed = _pressedCard;
         _pressedCard = null;
         if (pressed is null || !ReferenceEquals(CardUnder(e), pressed)) return;
         e.Handled = true;
         (ListServers.ItemContainerGenerator.ContainerFromItem(pressed) as ListBoxItem)?.Focus();
-        PanelOnlineServers.ScrollToTop();
-        if (ReferenceEquals(ListServers.SelectedItem, pressed)) Look(pressed.Server);
-        else ListServers.SelectedItem = pressed;
+        if (!ReferenceEquals(ListServers.SelectedItem, pressed)) { ListServers.SelectedItem = pressed; return; }
+        Look(pressed.Server);
+        if (!_pressedTwice || !IsOnStage(pressed.Server)) return;
+        _pressedTwice = false;
+        await EnterStageAsync();
     }
 
     private ServerCardView? CardUnder(MouseButtonEventArgs e) =>
@@ -146,12 +141,6 @@ public partial class MainWindow
         await EnterStageAsync();
     }
 
-    private void OnMoreServers(object sender, RoutedEventArgs e)
-    {
-        _cardsAllowed += CardsAtOnce;
-        RenderServerCards();
-    }
-
     private void OnClearServerFilters(object sender, RoutedEventArgs e)
     {
         TxtServerSearch.Clear();
@@ -165,7 +154,7 @@ public partial class MainWindow
 
     private void OnServerSortOrRegionChanged(object sender, SelectionChangedEventArgs e) => RenderServerCards();
 
-    /// <summary>While the page is looked at, the lights of the cities go on and off with the people. Only the hub is asked, and not the servers.</summary>
+    /// <summary>While the page is looked at, the people of each server are kept up to date. Only the hub is asked, and not the servers.</summary>
     private async Task TickServersAsync()
     {
         if (_serversTicking || !_serversLooked || !BtnProbeServers.IsEnabled || WindowState == WindowState.Minimized || !PanelOnlineServers.IsVisible) return;

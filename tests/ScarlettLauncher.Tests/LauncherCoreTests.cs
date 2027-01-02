@@ -12,7 +12,7 @@ namespace ScarlettLauncher.Tests;
 
 public sealed class LauncherCoreTests
 {
-    private static string LocateRepoRoot()
+    internal static string LocateRepoRoot()
     {
         DirectoryInfo? dir = new(AppContext.BaseDirectory);
         while (dir is not null)

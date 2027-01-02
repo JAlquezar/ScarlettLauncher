@@ -135,6 +135,40 @@
                 <RowDefinition Height="Auto" />
             </Grid.RowDefinitions>
 
+            <!-- The place of the server that is chosen, behind the whole page of servers -->
+            <Grid x:Name="GridPlace" Grid.RowSpan="9" ClipToBounds="True" IsHitTestVisible="False" Visibility="Collapsed">
+                <Rectangle x:Name="PlaceBefore" RenderOptions.BitmapScalingMode="HighQuality" />
+                <Rectangle x:Name="PlaceNow" RenderOptions.BitmapScalingMode="HighQuality" />
+                <Rectangle HorizontalAlignment="Left" Width="980">
+                    <Rectangle.Fill>
+                        <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
+                            <GradientStop Color="#EB0B0D12" Offset="0" />
+                            <GradientStop Color="#D10B0D12" Offset="0.38" />
+                            <GradientStop Color="#6B0B0D12" Offset="0.62" />
+                            <GradientStop Color="#000B0D12" Offset="1" />
+                        </LinearGradientBrush>
+                    </Rectangle.Fill>
+                </Rectangle>
+                <Rectangle VerticalAlignment="Bottom" Height="520">
+                    <Rectangle.Fill>
+                        <LinearGradientBrush StartPoint="0,1" EndPoint="0,0">
+                            <GradientStop Color="#F00B0D12" Offset="0" />
+                            <GradientStop Color="#A80B0D12" Offset="0.45" />
+                            <GradientStop Color="#000B0D12" Offset="1" />
+                        </LinearGradientBrush>
+                    </Rectangle.Fill>
+                </Rectangle>
+                <Rectangle VerticalAlignment="Top" Height="170">
+                    <Rectangle.Fill>
+                        <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+                            <GradientStop Color="#B30B0D12" Offset="0" />
+                            <GradientStop Color="#000B0D12" Offset="1" />
+                        </LinearGradientBrush>
+                    </Rectangle.Fill>
+                </Rectangle>
+                <Rectangle x:Name="PlaceShade" Fill="#8C0B0D12" Visibility="Collapsed" />
+            </Grid>
+
             <!-- Custom Frameless Header Bar -->
             <Border Grid.Row="0" Background="#CC0B0D13" BorderBrush="{StaticResource Stroke}" BorderThickness="0,0,0,1" Padding="24,0,8,0">
                 <DockPanel VerticalAlignment="Center">
@@ -1041,147 +1075,173 @@
                         </StackPanel>
                     </ScrollViewer>
 
-                    <ScrollViewer x:Name="PanelOnlineServers" Grid.Row="1" VerticalScrollBarVisibility="Auto" Focusable="False">
-                        <StackPanel Margin="0,0,10,20">
-                            <!-- To enter one that is not in the list -->
-                            <Border x:Name="PanelEnterByCode" Style="{StaticResource Card}" Padding="18,16" Margin="0,0,0,14" Visibility="Collapsed">
-                                <StackPanel>
-                                    <Grid>
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="1.3*" />
-                                            <ColumnDefinition Width="*" />
-                                            <ColumnDefinition Width="Auto" />
-                                        </Grid.ColumnDefinitions>
-                                        <StackPanel Margin="0,0,10,0">
-                                            <TextBlock Text="{DynamicResource str.online.direct_ip_label}" Style="{StaticResource Small}" Margin="0,0,0,4" />
-                                            <TextBox x:Name="TxtDirectIp" Style="{StaticResource FieldHint}" Tag="K2YB-RHVP-ECR9" />
-                                        </StackPanel>
-                                        <StackPanel Grid.Column="1" Margin="0,0,10,0">
-                                            <TextBlock Text="{DynamicResource str.online.direct_pass_label}" Style="{StaticResource Small}" Margin="0,0,0,4" />
-                                            <PasswordBox x:Name="PwdDirectPass" />
-                                        </StackPanel>
-                                        <Button x:Name="BtnDirectConnect" Grid.Column="2" Content="{DynamicResource str.online.direct_connect}" IsDefault="False"
-                                                Style="{StaticResource BtnAccent}" VerticalAlignment="Bottom" Height="32" Padding="18,0" Click="OnDirectConnect" />
-                                    </Grid>
-                                    <CheckBox x:Name="ChkDirectRememberPass" Content="{DynamicResource str.online.remember_pass}" Margin="0,10,0,0" />
+                    <!-- The list and the server that is chosen are always both in sight, over the place of that server (GridPlace). -->
+                    <Grid x:Name="PanelOnlineServers" Grid.Row="1" SizeChanged="OnServerPageSize" IsVisibleChanged="OnServerPageShown">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="*" />
+                            <RowDefinition Height="Auto" />
+                        </Grid.RowDefinitions>
 
-                                    <WrapPanel Margin="-4,10,0,0">
-                                        <Button x:Name="BtnToggleAddServer" Content="{DynamicResource str.servers.keep}" Style="{StaticResource QuietBtn}" Margin="0,0,20,0" Click="OnToggleAddServer" />
-                                        <Button x:Name="BtnScanHere" Content="{DynamicResource str.servers.scan}" Style="{StaticResource QuietBtn}" Margin="0,0,20,0" Click="OnScanLanServers" />
-                                        <Button Content="{DynamicResource str.servers.list_address}" Style="{StaticResource QuietBtn}" Click="OnToggleListAddress" />
-                                    </WrapPanel>
-
-                                    <Grid x:Name="BorderAddServer" Margin="0,16,0,0" Visibility="Collapsed">
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="*" />
-                                            <ColumnDefinition Width="1.2*" />
-                                            <ColumnDefinition Width="190" />
-                                            <ColumnDefinition Width="Auto" />
-                                        </Grid.ColumnDefinitions>
-                                        <StackPanel Margin="0,0,10,0">
-                                            <TextBlock Text="{DynamicResource str.ports.name}" Style="{StaticResource Small}" Margin="0,0,0,4" />
-                                            <TextBox x:Name="TxtServerName" Style="{StaticResource Field}" />
-                                        </StackPanel>
-                                        <StackPanel Grid.Column="1" Margin="0,0,10,0">
-                                            <TextBlock Text="{DynamicResource str.online.server_addr}" Style="{StaticResource Small}" Margin="0,0,0,4" />
-                                            <TextBox x:Name="TxtServerAddr" Style="{StaticResource Field}" />
-                                        </StackPanel>
-                                        <StackPanel Grid.Column="2" Margin="0,0,10,0">
-                                            <TextBlock Text="{DynamicResource str.online.server_kind}" Style="{StaticResource Small}" Margin="0,0,0,4" />
-                                            <ComboBox x:Name="CmbServerKind">
-                                                <ComboBoxItem Content="Scarlett" Tag="scarlett-server" IsSelected="True" />
-                                                <ComboBoxItem Content="Menyoo Relay (UDP)" Tag="menyoo-relay" />
-                                                <ComboBoxItem Content="Dedicated (TCP)" Tag="dedicated" />
-                                            </ComboBox>
-                                        </StackPanel>
-                                        <Button Grid.Column="3" Content="{DynamicResource str.common.save}" Style="{StaticResource BtnAccent}" VerticalAlignment="Bottom" Height="32" Padding="18,0" Click="OnSaveCustomServer" />
-                                    </Grid>
-
-                                    <DockPanel x:Name="PanelListAddress" Margin="0,16,0,0" Visibility="Collapsed">
-                                        <Button x:Name="BtnRefreshMaster" DockPanel.Dock="Right" Content="{DynamicResource str.servers.list_use}" Style="{StaticResource Btn}" VerticalAlignment="Bottom"
-                                                Height="32" Padding="18,0" Margin="10,0,0,0" Click="OnRefreshMasterDirectory" />
-                                        <StackPanel>
-                                            <TextBlock Text="{DynamicResource str.online.master_label}" Style="{StaticResource Small}" Margin="0,0,0,4" />
-                                            <TextBox x:Name="TxtMasterUrl" Style="{StaticResource Field}" />
-                                        </StackPanel>
-                                    </DockPanel>
-                                </StackPanel>
-                            </Border>
-
-                            <!-- The server that is shown big, over its city -->
-                            <Grid Height="306">
-                                <views:CityView x:Name="StageCity" IsStage="True" Radius="16" />
-                                <Border x:Name="StagePicture" CornerRadius="16" Visibility="Collapsed" />
-                                <Border CornerRadius="16" IsHitTestVisible="False" BorderThickness="1" BorderBrush="#22FFFFFF">
-                                    <Border.Background>
-                                        <LinearGradientBrush MappingMode="Absolute" StartPoint="0,0" EndPoint="700,0">
-                                            <GradientStop Color="#E6080A10" Offset="0" />
-                                            <GradientStop Color="#B8080A10" Offset="0.55" />
-                                            <GradientStop Color="#00080A10" Offset="1" />
-                                        </LinearGradientBrush>
-                                    </Border.Background>
-                                </Border>
-
-                                <Grid x:Name="PanelStageServer" Margin="30,24,22,22">
-                                    <StackPanel HorizontalAlignment="Right" VerticalAlignment="Top" Orientation="Horizontal">
-                                        <Button x:Name="BtnStageRemove" Content="&#xE74D;" Style="{StaticResource GlyphBtn}" Margin="0,0,8,0" Click="OnStageRemove"
-                                                ToolTip="{DynamicResource str.servers.remove}" AutomationProperties.Name="{DynamicResource str.servers.remove}" />
-                                        <Button x:Name="BtnStageFavorite" Style="{StaticResource GlyphBtn}" Click="OnStageFavorite" />
-                                    </StackPanel>
-
-                                    <DockPanel LastChildFill="False" HorizontalAlignment="Left" MaxWidth="540">
-                                        <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="0,0,0,8">
-                                            <TextBlock x:Name="TxtDetailStatus" FontSize="13" FontWeight="SemiBold" />
-                                            <TextBlock x:Name="TxtStagePing" FontSize="13" Foreground="#C9D0DC" Margin="14,0,0,0" />
-                                            <TextBlock x:Name="TxtStageRegion" FontSize="13" Foreground="#C9D0DC" Margin="14,0,0,0" />
-                                        </StackPanel>
-                                        <TextBlock x:Name="TxtDetailTitle" DockPanel.Dock="Top" Style="{StaticResource CitySign}" FontSize="46" />
-                                        <TextBlock x:Name="TxtDetailMotd" DockPanel.Dock="Top" FontSize="14" LineHeight="20" MaxHeight="41" Foreground="#DCE2EC" TextWrapping="Wrap"
-                                                   TextTrimming="CharacterEllipsis" Margin="0,8,0,0" MaxWidth="420" HorizontalAlignment="Left" />
-                                        <StackPanel DockPanel.Dock="Bottom" Orientation="Horizontal">
-                                            <Button x:Name="BtnConnectAndPlay" Style="{StaticResource BtnAccent}" MinWidth="150" Height="46" Padding="28,0" Click="OnConnectAndPlayDetail">
-                                                <TextBlock x:Name="TxtStagePlay" FontSize="16" FontWeight="SemiBold" Foreground="#FFFFFF" />
-                                            </Button>
-                                            <Button x:Name="BtnStageMore" Style="{StaticResource QuietBtn}" Margin="20,0,0,0" VerticalAlignment="Center" Click="OnStageMore" />
-                                        </StackPanel>
-                                        <TextBlock x:Name="TxtStagePeople" DockPanel.Dock="Bottom" FontSize="15" FontWeight="SemiBold" Foreground="#FFFFFF" TextWrapping="Wrap" Margin="0,0,0,12" />
-                                    </DockPanel>
-
-                                    <Border x:Name="TxtStageLegend" HorizontalAlignment="Right" VerticalAlignment="Bottom" CornerRadius="6" Background="#99080A10" Padding="9,4,9,5" IsHitTestVisible="False">
-                                        <TextBlock Text="{DynamicResource str.servers.legend}" FontSize="12" Foreground="#E6EAF1" />
-                                    </Border>
-                                </Grid>
-
-                                <StackPanel x:Name="PanelStageEmpty" Margin="30,0" VerticalAlignment="Center" HorizontalAlignment="Left" MaxWidth="520" Visibility="Collapsed">
-                                    <TextBlock x:Name="TxtStageEmpty" Style="{StaticResource CitySign}" FontSize="32" LineHeight="36" />
-                                    <TextBlock x:Name="TxtStageEmptyHelp" FontSize="14" LineHeight="20" Foreground="#DCE2EC" TextWrapping="Wrap" Margin="0,8,0,0" />
-                                    <StackPanel x:Name="PanelStageEmptyActions" Orientation="Horizontal" Margin="0,18,0,0">
-                                        <Button Content="{DynamicResource str.servers.retry}" Style="{StaticResource BtnAccent}" Height="40" Padding="22,0" Click="OnProbeServers" />
-                                        <Button Content="{DynamicResource str.servers.by_code}" Style="{StaticResource QuietBtn}" Margin="20,0,0,0" VerticalAlignment="Center" Click="OnToggleEnterByCode" />
-                                    </StackPanel>
-                                </StackPanel>
-                            </Grid>
-
-                            <!-- What the player has in it, its mods and its links -->
-                            <Border x:Name="PanelStageSheet" Style="{StaticResource Card}" Padding="30,18,22,18" Margin="0,8,0,0" Visibility="Collapsed">
+                        <!-- To enter one that is not in the list -->
+                        <Border x:Name="PanelEnterByCode" Background="#E60F131B" BorderBrush="#26FFFFFF" BorderThickness="1" CornerRadius="10" Padding="18,16" Margin="0,0,0,18" Visibility="Collapsed">
+                            <StackPanel>
                                 <Grid>
                                     <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="1.3*" />
                                         <ColumnDefinition Width="*" />
-                                        <ColumnDefinition Width="1.15*" />
-                                        <ColumnDefinition Width="1.15*" />
+                                        <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
-                                    <StackPanel Margin="0,0,24,0">
+                                    <StackPanel Margin="0,0,10,0">
+                                        <TextBlock Text="{DynamicResource str.online.direct_ip_label}" Style="{StaticResource Small}" Margin="0,0,0,4" />
+                                        <TextBox x:Name="TxtDirectIp" Style="{StaticResource FieldHint}" Tag="K2YB-RHVP-ECR9" />
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="1" Margin="0,0,10,0">
+                                        <TextBlock Text="{DynamicResource str.online.direct_pass_label}" Style="{StaticResource Small}" Margin="0,0,0,4" />
+                                        <PasswordBox x:Name="PwdDirectPass" />
+                                    </StackPanel>
+                                    <Button x:Name="BtnDirectConnect" Grid.Column="2" Content="{DynamicResource str.online.direct_connect}" IsDefault="False"
+                                            Style="{StaticResource BtnAccent}" VerticalAlignment="Bottom" Height="32" Padding="18,0" Click="OnDirectConnect" />
+                                </Grid>
+                                <CheckBox x:Name="ChkDirectRememberPass" Content="{DynamicResource str.online.remember_pass}" Margin="0,10,0,0" />
+
+                                <WrapPanel Margin="-4,10,0,0">
+                                    <Button x:Name="BtnToggleAddServer" Content="{DynamicResource str.servers.keep}" Style="{StaticResource QuietBtn}" Margin="0,0,20,0" Click="OnToggleAddServer" />
+                                    <Button x:Name="BtnScanHere" Content="{DynamicResource str.servers.scan}" Style="{StaticResource QuietBtn}" Margin="0,0,20,0" Click="OnScanLanServers" />
+                                    <Button Content="{DynamicResource str.servers.list_address}" Style="{StaticResource QuietBtn}" Click="OnToggleListAddress" />
+                                </WrapPanel>
+
+                                <Grid x:Name="BorderAddServer" Margin="0,16,0,0" Visibility="Collapsed">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="1.2*" />
+                                        <ColumnDefinition Width="190" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel Margin="0,0,10,0">
+                                        <TextBlock Text="{DynamicResource str.ports.name}" Style="{StaticResource Small}" Margin="0,0,0,4" />
+                                        <TextBox x:Name="TxtServerName" Style="{StaticResource Field}" />
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="1" Margin="0,0,10,0">
+                                        <TextBlock Text="{DynamicResource str.online.server_addr}" Style="{StaticResource Small}" Margin="0,0,0,4" />
+                                        <TextBox x:Name="TxtServerAddr" Style="{StaticResource Field}" />
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="2" Margin="0,0,10,0">
+                                        <TextBlock Text="{DynamicResource str.online.server_kind}" Style="{StaticResource Small}" Margin="0,0,0,4" />
+                                        <ComboBox x:Name="CmbServerKind">
+                                            <ComboBoxItem Content="Scarlett" Tag="scarlett-server" IsSelected="True" />
+                                            <ComboBoxItem Content="Menyoo Relay (UDP)" Tag="menyoo-relay" />
+                                            <ComboBoxItem Content="Dedicated (TCP)" Tag="dedicated" />
+                                        </ComboBox>
+                                    </StackPanel>
+                                    <Button Grid.Column="3" Content="{DynamicResource str.common.save}" Style="{StaticResource BtnAccent}" VerticalAlignment="Bottom" Height="32" Padding="18,0" Click="OnSaveCustomServer" />
+                                </Grid>
+
+                                <DockPanel x:Name="PanelListAddress" Margin="0,16,0,0" Visibility="Collapsed">
+                                    <Button x:Name="BtnRefreshMaster" DockPanel.Dock="Right" Content="{DynamicResource str.servers.list_use}" Style="{StaticResource Btn}" VerticalAlignment="Bottom"
+                                            Height="32" Padding="18,0" Margin="10,0,0,0" Click="OnRefreshMasterDirectory" />
+                                    <StackPanel>
+                                        <TextBlock Text="{DynamicResource str.online.master_label}" Style="{StaticResource Small}" Margin="0,0,0,4" />
+                                        <TextBox x:Name="TxtMasterUrl" Style="{StaticResource Field}" />
+                                    </StackPanel>
+                                </DockPanel>
+                            </StackPanel>
+                        </Border>
+
+                        <Grid Grid.Row="1">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition x:Name="ColServerList" Width="390" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+
+                            <DockPanel x:Name="PanelServerList">
+                                <DockPanel DockPanel.Dock="Top">
+                                    <ToggleButton x:Name="BtnServerFilters" DockPanel.Dock="Right" Style="{StaticResource GlyphToggle}" Content="&#xE71C;" Margin="8,0,0,0" Height="38" Width="38"
+                                                  ToolTip="{DynamicResource str.servers.filters}" AutomationProperties.Name="{DynamicResource str.servers.filters}" />
+                                    <TextBox x:Name="TxtServerSearch" Style="{StaticResource FieldHint}" Height="38" Tag="{DynamicResource str.servers.search}" TextChanged="OnServerFilterChanged"
+                                             AutomationProperties.Name="{DynamicResource str.servers.search}" />
+                                </DockPanel>
+                                <StackPanel DockPanel.Dock="Top" Margin="0,10,0,0" Visibility="{Binding IsChecked, ElementName=BtnServerFilters, Converter={StaticResource ShownIf}}">
+                                <ComboBox x:Name="CmbServerSort" SelectedIndex="0" SelectionChanged="OnServerSortOrRegionChanged"
+                                          AutomationProperties.Name="{DynamicResource str.servers.sort_name}">
+                                    <ComboBoxItem Content="{DynamicResource str.online.sort_favs}" Tag="favs" />
+                                    <ComboBoxItem Content="{DynamicResource str.online.sort_ping}" Tag="ping" />
+                                    <ComboBoxItem Content="{DynamicResource str.online.sort_players}" Tag="players" />
+                                    <ComboBoxItem Content="{DynamicResource str.online.sort_rising}" Tag="rising" />
+                                    <ComboBoxItem Content="{DynamicResource str.online.sort_recent}" Tag="recent" />
+                                </ComboBox>
+                                <ComboBox x:Name="CmbServerRegion" Margin="0,8,0,0" SelectedIndex="0" SelectionChanged="OnServerSortOrRegionChanged"
+                                          AutomationProperties.Name="{DynamicResource str.servers.region_name}">
+                                    <ComboBoxItem Content="{DynamicResource str.servers.region_all}" Tag="" />
+                                    <ComboBoxItem Content="{DynamicResource str.servers.region_eu}" Tag="EU" />
+                                    <ComboBoxItem Content="{DynamicResource str.servers.region_na}" Tag="NA" />
+                                    <ComboBoxItem Content="{DynamicResource str.servers.region_latam}" Tag="LATAM" />
+                                    <ComboBoxItem Content="{DynamicResource str.servers.region_local}" Tag="Local" />
+                                </ComboBox>
+                                    <CheckBox x:Name="ChkHideLockedServers" Content="{DynamicResource str.servers.only_open}" Margin="0,10,0,2" Checked="OnServerFilterChanged" Unchecked="OnServerFilterChanged" />
+                                </StackPanel>
+                                <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="0,8,0,8">
+                                    <RadioButton x:Name="RadFilterAll" Style="{StaticResource ListTab}" GroupName="srvFilter"
+                                                 IsChecked="True" Content="{DynamicResource str.online.filter_all}" Checked="OnServerFilterChanged" />
+                                    <RadioButton x:Name="RadFilterFavs" Style="{StaticResource ListTab}" GroupName="srvFilter"
+                                                 Content="{DynamicResource str.online.filter_favs}" Checked="OnServerFilterChanged" />
+                                    <RadioButton x:Name="RadFilterRecent" Style="{StaticResource ListTab}" GroupName="srvFilter"
+                                                 Content="{DynamicResource str.online.filter_recent}" Checked="OnServerFilterChanged" />
+                                </StackPanel>
+                                <TextBlock x:Name="TxtServerCrowd" DockPanel.Dock="Bottom" FontSize="12.5" Foreground="#B4BDCC" Margin="2,10,0,4" />
+                                <Grid>
+                                    <ListBox x:Name="ListServers" Style="{StaticResource ServerRows}"
+                                             SelectionChanged="OnServerPicked" KeyDown="OnServerKey"
+                                             PreviewMouseLeftButtonDown="OnServerPressed" PreviewMouseLeftButtonUp="OnServerReleased"
+                                             AutomationProperties.Name="{DynamicResource str.servers.tab}" />
+                                    <StackPanel x:Name="PanelNoMatch" Margin="2,12,0,0" VerticalAlignment="Top" HorizontalAlignment="Left" Visibility="Collapsed">
+                                        <TextBlock x:Name="TxtNoMatch" FontSize="14" Foreground="#DCE2EC" TextWrapping="Wrap" HorizontalAlignment="Left" />
+                                        <Button Content="{DynamicResource str.servers.show_all}" Style="{StaticResource Btn}" HorizontalAlignment="Left" Margin="0,12,0,0" Click="OnClearServerFilters" />
+                                    </StackPanel>
+                                </Grid>
+                            </DockPanel>
+
+                            <ScrollViewer x:Name="ScrollStage" Grid.Column="1" Margin="44,0,0,0" VerticalScrollBarVisibility="Auto" Focusable="False">
+                                <Grid MinHeight="{Binding ViewportHeight, ElementName=ScrollStage}">
+                                    <StackPanel x:Name="PanelStageServer" VerticalAlignment="Bottom" Margin="0,0,10,14">
+                                        <WrapPanel Margin="0,0,0,10">
+                                            <TextBlock x:Name="TxtDetailStatus" FontSize="14" FontWeight="SemiBold" Margin="0,0,16,0" />
+                                            <TextBlock x:Name="TxtStageRegion" FontSize="14" Foreground="#E6EAF1" Margin="0,0,16,0" />
+                                            <TextBlock x:Name="TxtStagePing" FontSize="14" Foreground="#E6EAF1" />
+                                        </WrapPanel>
+                                        <TextBlock x:Name="TxtDetailTitle" Style="{StaticResource CitySign}" FontSize="64" HorizontalAlignment="Left" MaxWidth="820" />
+                                        <TextBlock x:Name="TxtDetailMotd" FontSize="15" LineHeight="22" MaxHeight="67" Foreground="#E6EAF1" TextWrapping="Wrap"
+                                                   TextTrimming="CharacterEllipsis" Margin="0,10,0,0" MaxWidth="560" HorizontalAlignment="Left" />
+                                        <StackPanel x:Name="PanelStagePeople" Margin="0,20,0,0" HorizontalAlignment="Left">
+                                            <TextBlock x:Name="TxtStagePeople" FontSize="15" FontWeight="SemiBold" Foreground="#FFFFFF" />
+                                            <Border Width="240" Height="4" CornerRadius="2" Background="#47FFFFFF" Margin="0,8,0,0" HorizontalAlignment="Left">
+                                                <Border x:Name="BarStagePeople" CornerRadius="2" Background="#FFFFFF" HorizontalAlignment="Left" Width="0" />
+                                            </Border>
+                                        </StackPanel>
+                                        <WrapPanel Margin="0,22,0,0">
+                                            <Button x:Name="BtnConnectAndPlay" Style="{StaticResource BtnAccent}" MinWidth="176" Height="50" Padding="30,0" Margin="0,0,10,8" Click="OnConnectAndPlayDetail">
+                                                <TextBlock x:Name="TxtStagePlay" FontSize="17" FontWeight="SemiBold" Foreground="#FFFFFF" />
+                                            </Button>
+                                            <Button x:Name="BtnStageFavorite" Style="{StaticResource GlyphBtn}" Width="50" Height="50" FontSize="18" Margin="0,0,10,8" Click="OnStageFavorite" />
+                                            <Button x:Name="BtnStageRemove" Content="&#xE74D;" Style="{StaticResource GlyphBtn}" Width="50" Height="50" FontSize="18" Margin="0,0,10,8" Click="OnStageRemove"
+                                                    ToolTip="{DynamicResource str.servers.remove}" AutomationProperties.Name="{DynamicResource str.servers.remove}" />
+                                            <Button x:Name="BtnStageMore" Style="{StaticResource QuietBtn}" FontSize="14" Margin="10,0,0,8" VerticalAlignment="Center" Click="OnStageMore" />
+                                        </WrapPanel>
+                                        <!-- What the player has in it, its mods and its links -->
+                                        <Border x:Name="PanelStageSheet" Background="#D90F131B" BorderBrush="#26FFFFFF" BorderThickness="1" CornerRadius="10" Padding="22,18,10,10" Margin="0,14,0,0" Visibility="Collapsed">
+                                            <WrapPanel x:Name="GridStageSheet">
+                                    <StackPanel Margin="0,0,24,10">
                                         <TextBlock Text="{DynamicResource str.servers.mine_hdr}" Style="{StaticResource H2}" FontSize="14" Margin="0,0,0,8" />
                                         <TextBlock x:Name="TxtDetailStats" FontSize="13" LineHeight="20" Foreground="#C9D0DC" TextWrapping="Wrap" />
                                     </StackPanel>
-                                    <StackPanel Grid.Column="1" Margin="0,0,24,0">
+                                    <StackPanel Margin="0,0,24,10">
                                         <TextBlock Text="{DynamicResource str.servers.mods_hdr}" Style="{StaticResource H2}" FontSize="14" Margin="0,0,0,8" />
                                         <StackPanel x:Name="ListDetailMods" />
                                         <ProgressBar x:Name="BarDetailModProgress" Height="4" Minimum="0" Maximum="1" Margin="0,8,0,0" Visibility="Collapsed" />
                                         <Button x:Name="BtnInstallDetailMods" Content="{DynamicResource str.servers.mods_install}" HorizontalAlignment="Left"
                                                 Style="{StaticResource Btn}" Margin="0,8,0,0" Visibility="Collapsed" Click="OnInstallDetailMods" />
                                     </StackPanel>
-                                    <StackPanel Grid.Column="2">
+                                    <StackPanel Margin="0,0,0,6">
                                         <TextBlock Text="{DynamicResource str.servers.server_hdr}" Style="{StaticResource H2}" FontSize="14" Margin="0,0,0,8" />
                                         <TextBlock x:Name="TxtDetailMeta" FontSize="13" LineHeight="20" Foreground="#C9D0DC" TextWrapping="Wrap" />
                                         <WrapPanel x:Name="WrapDetailTags" Margin="-8,8,0,0" />
@@ -1192,69 +1252,31 @@
                                             <Button x:Name="BtnConnectDetail" Content="{DynamicResource str.servers.only_connect}" Style="{StaticResource QuietBtn}" Margin="0,0,0,6" Click="OnConnectDetailServer" />
                                         </WrapPanel>
                                     </StackPanel>
+                                            </WrapPanel>
+                                        </Border>
+                                    </StackPanel>
+
+                                    <StackPanel x:Name="PanelStageEmpty" VerticalAlignment="Bottom" HorizontalAlignment="Left" MaxWidth="560" Margin="0,0,10,22" Visibility="Collapsed">
+                                        <TextBlock x:Name="TxtStageEmpty" Style="{StaticResource CitySign}" FontSize="40" LineHeight="44" />
+                                        <TextBlock x:Name="TxtStageEmptyHelp" FontSize="15" LineHeight="22" Foreground="#E6EAF1" TextWrapping="Wrap" Margin="0,10,0,0" />
+                                        <WrapPanel x:Name="PanelStageEmptyActions" Margin="0,20,0,0">
+                                            <Button Content="{DynamicResource str.servers.retry}" Style="{StaticResource BtnAccent}" Height="44" Padding="26,0" Click="OnProbeServers" />
+                                            <Button Content="{DynamicResource str.servers.by_code}" Style="{StaticResource QuietBtn}" FontSize="14" Margin="20,0,0,0" VerticalAlignment="Center" Click="OnToggleEnterByCode" />
+                                        </WrapPanel>
+                                    </StackPanel>
                                 </Grid>
-                            </Border>
+                            </ScrollViewer>
+                        </Grid>
 
-                            <Border x:Name="PanelNews" Style="{StaticResource Card}" Padding="18,10,10,10" Margin="0,8,0,0" Visibility="Collapsed">
-                                <DockPanel>
-                                    <Button x:Name="BtnMoreNews" DockPanel.Dock="Right" Style="{StaticResource QuietBtn}" VerticalAlignment="Top" Margin="16,0,0,0" Click="OnMoreNews" />
+                        <Border x:Name="PanelNews" Grid.Row="2" Background="#B30F131B" CornerRadius="8" Padding="14,4,8,4" Margin="0,12,0,0" Visibility="Collapsed">
+                            <DockPanel>
+                                <Button x:Name="BtnMoreNews" DockPanel.Dock="Right" Style="{StaticResource QuietBtn}" VerticalAlignment="Top" Margin="16,0,0,0" Click="OnMoreNews" />
+                                <ScrollViewer MaxHeight="230" VerticalScrollBarVisibility="Auto" Focusable="False">
                                     <StackPanel x:Name="ListNews" />
-                                </DockPanel>
-                            </Border>
-
-                            <DockPanel Margin="0,18,0,12">
-                                <TextBlock x:Name="TxtServerCrowd" DockPanel.Dock="Right" FontSize="13" Foreground="#C9D0DC" VerticalAlignment="Center" Margin="16,0,2,0" />
-                                <StackPanel Orientation="Horizontal">
-                                    <RadioButton x:Name="RadFilterAll" Style="{StaticResource ListTab}" GroupName="srvFilter"
-                                                 IsChecked="True" Content="{DynamicResource str.online.filter_all}" Checked="OnServerFilterChanged" />
-                                    <RadioButton x:Name="RadFilterFavs" Style="{StaticResource ListTab}" GroupName="srvFilter"
-                                                 Content="{DynamicResource str.online.filter_favs}" Checked="OnServerFilterChanged" />
-                                    <RadioButton x:Name="RadFilterRecent" Style="{StaticResource ListTab}" GroupName="srvFilter"
-                                                 Content="{DynamicResource str.online.filter_recent}" Checked="OnServerFilterChanged" />
-                                </StackPanel>
+                                </ScrollViewer>
                             </DockPanel>
-
-                            <Grid Margin="0,0,0,14">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="*" />
-                                    <ColumnDefinition Width="160" />
-                                    <ColumnDefinition Width="170" />
-                                    <ColumnDefinition Width="Auto" />
-                                </Grid.ColumnDefinitions>
-                                <TextBox x:Name="TxtServerSearch" Style="{StaticResource FieldHint}" Tag="{DynamicResource str.servers.search}" TextChanged="OnServerFilterChanged"
-                                         AutomationProperties.Name="{DynamicResource str.servers.search}" />
-                                <ComboBox x:Name="CmbServerSort" Grid.Column="1" Margin="8,0,0,0" SelectedIndex="0" SelectionChanged="OnServerSortOrRegionChanged"
-                                          AutomationProperties.Name="{DynamicResource str.servers.sort_name}">
-                                    <ComboBoxItem Content="{DynamicResource str.online.sort_favs}" Tag="favs" />
-                                    <ComboBoxItem Content="{DynamicResource str.online.sort_ping}" Tag="ping" />
-                                    <ComboBoxItem Content="{DynamicResource str.online.sort_players}" Tag="players" />
-                                    <ComboBoxItem Content="{DynamicResource str.online.sort_rising}" Tag="rising" />
-                                    <ComboBoxItem Content="{DynamicResource str.online.sort_recent}" Tag="recent" />
-                                </ComboBox>
-                                <ComboBox x:Name="CmbServerRegion" Grid.Column="2" Margin="8,0,0,0" SelectedIndex="0" SelectionChanged="OnServerSortOrRegionChanged"
-                                          AutomationProperties.Name="{DynamicResource str.servers.region_name}">
-                                    <ComboBoxItem Content="{DynamicResource str.servers.region_all}" Tag="" />
-                                    <ComboBoxItem Content="{DynamicResource str.servers.region_eu}" Tag="EU" />
-                                    <ComboBoxItem Content="{DynamicResource str.servers.region_na}" Tag="NA" />
-                                    <ComboBoxItem Content="{DynamicResource str.servers.region_latam}" Tag="LATAM" />
-                                    <ComboBoxItem Content="{DynamicResource str.servers.region_local}" Tag="Local" />
-                                </ComboBox>
-                                <CheckBox x:Name="ChkHideLockedServers" Grid.Column="3" Content="{DynamicResource str.servers.only_open}"
-                                          VerticalAlignment="Center" Margin="14,0,2,0" Checked="OnServerFilterChanged" Unchecked="OnServerFilterChanged" />
-                            </Grid>
-
-                            <ListBox x:Name="ListServers" Style="{StaticResource ServerGrid}" Margin="0,0,-12,0" Tag="3" SizeChanged="OnServerGridSize"
-                                     SelectionChanged="OnServerPicked" KeyDown="OnServerKey"
-                                     PreviewMouseLeftButtonDown="OnServerPressed" PreviewMouseLeftButtonUp="OnServerReleased"
-                                     AutomationProperties.Name="{DynamicResource str.servers.tab}" />
-                            <Button x:Name="BtnMoreServers" Style="{StaticResource Btn}" HorizontalAlignment="Center" Margin="0,4,0,0" Visibility="Collapsed" Click="OnMoreServers" />
-
-                            <StackPanel x:Name="PanelNoMatch" Margin="2,10,0,0" HorizontalAlignment="Left" Visibility="Collapsed">
-                                <TextBlock x:Name="TxtNoMatch" FontSize="14" Foreground="#C9D0DC" TextWrapping="Wrap" MaxWidth="560" HorizontalAlignment="Left" />
-                                <Button Content="{DynamicResource str.servers.show_all}" Style="{StaticResource Btn}" HorizontalAlignment="Left" Margin="0,12,0,0" Click="OnClearServerFilters" />
-                            </StackPanel>
-                        </StackPanel>
-                    </ScrollViewer>
+                        </Border>
+                    </Grid>
                 </Grid>
 
                 <!-- PLAY -->

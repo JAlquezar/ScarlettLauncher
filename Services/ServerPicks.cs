@@ -22,6 +22,24 @@ public sealed record ServerFace(string Name, string About, string People, string
             PlaceOf(server), note, tone, dark);
     }
 
+    /// <summary>The biggest letters with which the name fits in two lines without cutting a word.</summary>
+    public static double TitleSize(string name, double width)
+    {
+        string[] words = name.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+        foreach (double size in new double[] { 72, 64, 56, 48, 42, 36, 32, 28 })
+        {
+            (double room, int lines, double used) = (width / (size * 0.56), 1, 0);
+            foreach (string word in words)
+            {
+                if (used > 0 && used + 1 + word.Length > room) (lines, used) = (lines + 1, 0);
+                used += (used > 0 ? 1 : 0) + word.Length;
+                if (word.Length > room) lines = int.MaxValue / 2;
+            }
+            if (lines <= 2) return size;
+        }
+        return 24;
+    }
+
     private static string PlaceOf(ServerEndpoint server) => server.Region.Trim().ToUpperInvariant() switch
     {
         "EU" => I18n.T("str.servers.region_eu"),

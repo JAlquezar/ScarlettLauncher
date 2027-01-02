@@ -1,10 +1,13 @@
+using System.IO;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
 using ScarlettLauncher.Services;
 using ScarlettLauncher.Services.Joining;
 using Xunit;
 
 namespace ScarlettLauncher.Tests;
 
-/// <summary>The page of servers: which one is shown big, what is said of each one, and the city that stands for it.</summary>
+/// <summary>The page of servers: which one is shown big, what is said of each one, and the photograph that stands for it.</summary>
 public sealed class ServerPageTests
 {
     private static ServerEndpoint Server(string id, int people = 0, int room = 32, string kind = "scarlett-server", bool password = false, bool list = false) => new()
@@ -17,51 +20,56 @@ public sealed class ServerPageTests
 
     private static ServerFace Face(ServerEndpoint server, ServerProbeResult? probe = null, bool here = false, bool knows = false) => ServerFace.Of(server, probe, here, knows);
 
-    // ---- the city
+    // ---- the photograph behind it
 
     [Fact]
-    public void TheCityOfAServer_IsAlwaysTheSame()
+    public void ServersThatAreSeenTogether_HaveDifferentPhotographs_WhileThereAreEnough()
     {
-        CityPlan one = CityPlan.Of("883a9f5ee032", 1010, 306, 64, stage: true), again = CityPlan.Of("883a9f5ee032", 1010, 306, 64, stage: true);
-        Assert.Equal(one.Near, again.Near);
-        Assert.Equal(one.Windows, again.Windows);
-        Assert.NotEqual(one.Near, CityPlan.Of("9e5f42b140ef", 1010, 306, 64, stage: true).Near);
-    }
+        string[] ids = ["883a9f5ee032", "9e5f42b140ef", "a1", "b2", "c3", "d4", "e5", "f6"];
+        var places = new ServerPlaces(8);
+        places.Settle(ids);
+        Assert.Equal(8, ids.Select(places.Of).Distinct().Count());
+        Assert.All(ids, id => Assert.InRange(places.Of(id), 0, 7));
+        Assert.InRange(places.Of("one more"), 0, 7);
 
-    [Theory, InlineData(8), InlineData(64), InlineData(128), InlineData(200), InlineData(256)]
-    public void InTheBigCity_EachPersonIsOneLight(int room)
-    {
-        foreach (string id in new[] { "a1", "b2", "c3", "883a9f5ee032", "9e5f42b140ef", "scarlett" })
-        foreach (double width in new[] { 764.0, 1010, 1500 })
-        {
-            CityPlan plan = CityPlan.Of(id, width, 306, room, stage: true);
-            Assert.True(plan.OneEach, $"{id} at {width}: {plan.Windows.Count} windows for {room}");
-            Assert.Equal([0, 1, room / 2, room, room], new[] { 0, 1, room / 2, room, room + 5 }.Select(plan.Lit).Select(l => Math.Min(l, room)));
-        }
+        var otherDay = new ServerPlaces(8);
+        otherDay.Settle(ids.Reverse());  // the hub gives them in another order
+        Assert.Equal(ids.Select(places.Of), ids.Select(otherDay.Of));
+        Assert.Equal(places.Of("A1"), places.Of("a1"));
     }
 
     [Fact]
-    public void ASmallCity_OfABigServer_SaysHowFullItIs()
+    public void EveryPhotograph_IsInTheProgram_AndIsNamedInTheNotices()
     {
-        CityPlan plan = CityPlan.Of("a1", 310, 104, 5000, stage: false);
-        Assert.False(plan.OneEach);
-        Assert.Equal(0, plan.Lit(0));
-        Assert.Equal(1, plan.Lit(1));
-        Assert.InRange(plan.Lit(2500), plan.Windows.Count * 0.45, plan.Windows.Count * 0.55);
-        Assert.Equal(plan.Windows.Count, plan.Lit(9000));
+        string root = LauncherCoreTests.LocateRepoRoot(), notices = File.ReadAllText(Path.Combine(root, "NOTICE.md"));
+        string[] files = [.. Directory.GetFiles(Path.Combine(root, "assets", "places")).Select(f => Path.GetFileNameWithoutExtension(f)).Order()];
+        Assert.Equal(files, ScarlettLauncher.Views.PlacePhotos.Names.Order());
+        Assert.All(files, f => Assert.Contains($"places/{f}.jpg", notices));
     }
 
-    [Theory, InlineData(310, 104, false), InlineData(1010, 306, true), InlineData(1, 1, true), InlineData(4000, 306, true)]
-    public void EveryLight_IsInsideTheDrawing_AndOverTheWater(double width, double height, bool stage)
+    [Theory, InlineData(1200, 600, true), InlineData(4000, 1000, true), InlineData(468, 60, false), InlineData(1920, 200, false)]
+    public void ThePictureOfAServer_FillsThePage_OnlyIfItIsBigEnough(int width, int height, bool fills)
     {
-        foreach (int room in new[] { 0, 1, 32, 2000 })
-        {
-            CityPlan plan = CityPlan.Of("x", width, height, room, stage);
-            Assert.InRange(plan.Sky, 0, CityPlan.Skies - 1);
-            Assert.All(plan.Windows, w => Assert.True(w.X >= 0 && w.Y >= 0 && w.Y + w.Height < plan.Horizon));
-            Assert.InRange(plan.Lit(3), 0, plan.Windows.Count);
-        }
+        var encoder = new PngBitmapEncoder();
+        encoder.Frames.Add(BitmapFrame.Create(BitmapSource.Create(width, height, 96, 96, PixelFormats.Gray8, null, new byte[width * height], width)));
+        using var file = new MemoryStream();
+        encoder.Save(file);
+
+        ServerPicture picture = ServerPicture.Of(file.ToArray());
+        Assert.Equal(fills, picture.FillsThePage);
+        Assert.Equal(240, ((BitmapSource)picture.Small).PixelWidth);
+        Assert.Equal(Math.Min(width, 1920), ((BitmapSource)picture.Whole()).PixelWidth);
+        Assert.True(picture.Small.IsFrozen && picture.Whole().IsFrozen);
     }
+
+    [Theory]
+    [InlineData("Costa Rol", 560, 72)]
+    [InlineData("Costa Rol", 330, 72)]
+    [InlineData("Scarlett Server Official", 400, 42)]
+    [InlineData("Free Host https://scarlett-panel.jalquezar.com/", 820, 36)]
+    [InlineData("Free Host https://scarlett-panel.jalquezar.com/", 330, 24)]
+    [InlineData("", 330, 72)]
+    public void TheName_IsAsBigAsFitsInTwoLines(string name, double width, double size) => Assert.Equal(size, ServerFace.TitleSize(name, width));
 
     // ---- which one is big
 

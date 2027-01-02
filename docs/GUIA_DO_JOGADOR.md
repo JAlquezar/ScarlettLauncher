@@ -26,7 +26,7 @@ Um programa para Windows que instala os ports do jogo, cuida dos mods e dos seus
 
 ## 5. Servidores
 - Escreva o código que um amigo lhe der, como `K2YB-RHVP-ECR9`, para entrar no servidor dele sem o endereço e sem que ninguém abra portas. O launcher precisa ficar aberto enquanto você joga.
-- Em **Online / Co-Op > Servidores**, o servidor que você escolhe aparece grande sobre uma cidade só dele, e os outros ficam embaixo. Cada janela acesa é alguém jogando. Uma cidade às escuras é um servidor que não responde.
+- Em **Online / Co-Op > Servidores**, a lista fica à esquerda e o servidor que você escolhe aparece grande ao lado, com a foto dele atrás da página. Um clique escolhe e dois cliques entram. Uma foto em preto e branco é um servidor que não responde.
 - **Entrar com um código** também aceita um endereço (`IP:porta`), salva um servidor na sua lista e procura servidores na sua rede.
 - O seu nome, o seu personagem, as teclas e a voz ficam em **Seu perfil e teclas**, na mesma página.
 - Antes de entrar você vê as regras, os links e os mods que o servidor pede. O launcher baixa os que faltam e confere cada um.

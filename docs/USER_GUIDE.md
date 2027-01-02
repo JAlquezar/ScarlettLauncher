@@ -30,7 +30,7 @@ Welcome to **Scarlett Launcher**, an open-source (`Apache-2.0`) Windows launcher
 
 ## 5. Online / Community Servers (`ScarlettServer`)
 - Write the code that a friend gives you, such as `K2YB-RHVP-ECR9`, to enter their server without its address and without anybody opening ports. The launcher has to stay open while you play.
-- In **Online / Co-Op > Servers**, the server that you choose is shown big over a city of its own, and the others are under it. Every lit window is someone playing. A dark city is a server that does not answer. The host can use a picture in its place.
+- In **Online / Co-Op > Servers**, the list is on the left, and the server that you choose is shown big beside it, with its photograph behind the whole page. One click chooses a server and a double click enters it. A black and white photograph is a server that does not answer. The host can use a picture in its place: from 900 x 420 pixels it fills the page, and a smaller one is shown only in the list.
 - **Enter with a code** also takes an address (`IP:port`), keeps a server in your list and looks for servers in your network. Passwords that you ask it to remember are encrypted with your Windows user.
 - **More about this server** shows what you have in it, the mods that it asks for, its rules and its links.
 - Your name, your character, your keys and your voice are in **Your profile and keys**, on the same page.

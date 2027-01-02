@@ -11,7 +11,6 @@ public partial class MainWindow
         bool show = PanelEnterByCode.Visibility != Visibility.Visible;
         PanelEnterByCode.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
         if (!show) { PwdDirectPass.Clear(); return; }
-        PanelOnlineServers.ScrollToTop();
         TxtDirectIp.Focus();
         TxtDirectIp.SelectAll();
     }

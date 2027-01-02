@@ -9,11 +9,12 @@ using ScarlettLauncher.Views;
 
 namespace ScarlettLauncher;
 
-/// <summary>The server that is shown big. Its city has a light for each person in it.</summary>
+/// <summary>The server that is chosen: big beside the list, with its photograph behind the whole page.</summary>
 public partial class MainWindow
 {
     private ServerEndpoint? _detailServer;
     private bool _stageChosen;
+    private ImageSource? _place;
     private readonly LastOnly _stageAsk = new();
 
     private void RefreshStage(IReadOnlyList<ServerEndpoint> all)
@@ -36,9 +37,7 @@ public partial class MainWindow
         ServerProbeResult? probe = _probeResults.GetValueOrDefault(server.Id);
 
         TxtDetailTitle.Text = face.Name;
-        TxtDetailTitle.FontSize = face.Name.Length switch { <= 18 => 46, <= 30 => 36, _ => 27 };
-        TxtDetailTitle.LineHeight = TxtDetailTitle.FontSize * 1.1;
-        TxtDetailTitle.MaxHeight = TxtDetailTitle.LineHeight * 2 + 1;
+        FitStageTitle();
         TxtDetailMotd.Text = face.About;
         TxtDetailMotd.Visibility = face.About.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
 
@@ -48,6 +47,8 @@ public partial class MainWindow
         TxtStagePing.Visibility = face.Ping.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         TxtStageRegion.Text = face.Place;
         TxtStagePeople.Text = face.Dark || server.MaxPlayers <= 0 ? "" : server.PlayersOnline > 0 ? I18n.F("str.servers.people_fmt", server.PlayersOnline, server.MaxPlayers) : I18n.T("str.servers.nobody");
+        PanelStagePeople.Visibility = TxtStagePeople.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+        BarStagePeople.Width = server.MaxPlayers > 0 ? 240.0 * Math.Clamp(server.PlayersOnline, 0, server.MaxPlayers) / server.MaxPlayers : 0;
 
         bool joins = ServerPicks.CanJoin(server);
         TxtStagePlay.Text = I18n.T(joins ? "str.servers.play" : "str.servers.how_to");
@@ -60,47 +61,72 @@ public partial class MainWindow
         System.Windows.Automation.AutomationProperties.SetName(BtnStageFavorite, turn);
         BtnStageRemove.Visibility = _config.SavedServers.Any(s => s.Id == server.Id) ? Visibility.Visible : Visibility.Collapsed;
 
-        (StageCity.Seed, StageCity.Capacity, StageCity.Players, StageCity.IsDark) = (server.Id, server.MaxPlayers, server.PlayersOnline, face.Dark);
-        HangStagePicture(server);
-        if (another)
-        {
-            if (!_stageChosen) { ForgetDetails(server); OpenSheet(false); }
-            LightUp();
-        }
+        ShowPlace(server, face.Dark);
+        if (another) ScrollStage.ScrollToTop();
+        if (another && !_stageChosen) { ForgetDetails(server); OpenSheet(false); }
         ShowStageAddress(server);
 
         _placingCards = true;
         ListServers.SelectedItem = _serverCards.FirstOrDefault(c => ServerPicks.Same(c.Server, server));
         _placingCards = false;
+        if (another && !_stageChosen && ListServers.SelectedItem is { } mine) ListServers.ScrollIntoView(mine);
     }
 
-    private void LightUp()
+    /// <summary>The picture of the server fills the page if it is big enough for that. If not, it is only in its row, and the page has a photograph.</summary>
+    private void ShowPlace(ServerEndpoint server, bool dark)
     {
-        StageCity.BeginAnimation(CityView.GlowProperty, SystemParameters.ClientAreaAnimation
-            ? new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(900)) { EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut } }
-            : null);
+        ServerPicture? picture = ServerBannerCache.TryGetCached(server.BannerUrl, server.Address);
+        if (picture is null && server.BannerUrl.Length > 0) _ = ShowPlaceWhenLoadedAsync(server);
+        ImageSource place = picture is { FillsThePage: true } ? picture.Whole() : PlacePhotos.WholeOf(server.Id);
+        ChangePlace(dark ? PlacePhotos.GreyOf(place) : place);
     }
 
-    private void HangStagePicture(ServerEndpoint server)
+    private async Task ShowPlaceWhenLoadedAsync(ServerEndpoint server)
     {
-        ImageSource? picture = ServerBannerCache.TryGetCached(server.BannerUrl, server.Address);
-        StagePicture.Background = picture is null ? null : new ImageBrush(picture) { Stretch = Stretch.UniformToFill };
-        StagePicture.Visibility = picture is null ? Visibility.Collapsed : Visibility.Visible;
-        TxtStageLegend.Visibility = picture is null && ServerPicks.CanJoin(server) && server.MaxPlayers > 0 && !StageCity.IsDark ? Visibility.Visible : Visibility.Collapsed;
-        if (picture is null && server.BannerUrl.Length > 0) _ = HangWhenLoadedAsync(server);
+        if (await PictureOfAsync(server) is { FillsThePage: true } && IsOnStage(server)) ShowPlace(server, _probeResults.GetValueOrDefault(server.Id) is { Reachable: false });
     }
 
-    private async Task HangWhenLoadedAsync(ServerEndpoint server)
+    private void ChangePlace(ImageSource? place)
     {
-        if (await PictureOfAsync(server) is not null && ReferenceEquals(_detailServer, server)) HangStagePicture(server);
+        if (ReferenceEquals(place, _place)) return;
+        _place = place;
+        ShowPlaceOrNot();
+        PlaceBefore.Fill = PlaceNow.Fill;
+        PlaceNow.Fill = place is null ? null : new ImageBrush(place) { Stretch = Stretch.UniformToFill };
+        var slowly = new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(420)) { EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut } };
+        slowly.Completed += (_, _) => { if (ReferenceEquals(_place, place)) PlaceBefore.Fill = null; };
+        bool moves = SystemParameters.ClientAreaAnimation && place is not null;
+        if (!moves) PlaceBefore.Fill = null;
+        PlaceNow.BeginAnimation(OpacityProperty, moves ? slowly : null);
+    }
+
+    private void OnServerPageSize(object sender, SizeChangedEventArgs e)
+    {
+        if (!e.WidthChanged) return;
+        ColServerList.Width = new GridLength(Math.Clamp(e.NewSize.Width * 0.37, 330, 540));
+        double column = StageWidth >= 680 ? (StageWidth - 60) / 3 : StageWidth - 60;  // three side by side, or one under another
+        foreach (FrameworkElement part in GridStageSheet.Children) part.Width = Math.Max(160, column - part.Margin.Right);
+        FitStageTitle();
+    }
+
+    private void OnServerPageShown(object sender, DependencyPropertyChangedEventArgs e) => ShowPlaceOrNot();
+
+    private void ShowPlaceOrNot() => GridPlace.Visibility = _place is not null && PanelOnlineServers.IsVisible ? Visibility.Visible : Visibility.Collapsed;
+
+    private double StageWidth => Math.Max(200, PanelOnlineServers.ActualWidth - ColServerList.Width.Value - ScrollStage.Margin.Left - 20);
+
+    private void FitStageTitle()
+    {
+        TxtDetailTitle.FontSize = ServerFace.TitleSize(TxtDetailTitle.Text, Math.Min(StageWidth, TxtDetailTitle.MaxWidth));
+        TxtDetailTitle.LineHeight = TxtDetailTitle.FontSize * 1.06;
+        TxtDetailTitle.MaxHeight = TxtDetailTitle.LineHeight * 2 + 1;
     }
 
     /// <summary>There is no server to show: it is being looked for, the hub does not answer, or there is none.</summary>
     private void ShowEmptyStage()
     {
         OpenSheet(false);
-        StagePicture.Visibility = TxtStageLegend.Visibility = Visibility.Collapsed;
-        (StageCity.Seed, StageCity.Capacity, StageCity.Players, StageCity.IsDark) = ("scarlett", 64, 0, _serversLooked);
+        ChangePlace(null);
         TxtStageEmpty.Text = I18n.T(!_serversLooked ? "str.servers.looking" : _serversFailed ? "str.servers.hub_failed" : "str.servers.none");
         TxtStageEmptyHelp.Text = !_serversLooked ? "" : I18n.T(_serversFailed ? "str.servers.hub_failed_help" : "str.servers.none_help");
         PanelStageEmptyActions.Visibility = _serversLooked ? Visibility.Visible : Visibility.Collapsed;
@@ -193,7 +219,7 @@ public partial class MainWindow
 
     private void OpenSheet(bool open)
     {
-        PanelStageSheet.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
+        PanelStageSheet.Visibility = PlaceShade.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
         BtnStageMore.Content = I18n.T(open ? "str.servers.less" : "str.servers.more");
     }
 }
