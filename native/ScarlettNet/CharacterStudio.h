@@ -33,6 +33,8 @@ class CharacterStudio {
 public:
     bool IsActive() const { return phase_ != StudioPhase::Inactive; }
     StudioPhase Phase() const { return phase_; }
+    /// Its menu is open only while there is something to choose: on the way out there is not.
+    bool HasMenu() const { return phase_ == StudioPhase::EnteringRooftop || phase_ == StudioPhase::Active; }
     scarlett::wardrobe::StudioCamZone CamZone() const { return camZone_; }
     bool IsInitialCreation() const { return initialRequired_; }
 

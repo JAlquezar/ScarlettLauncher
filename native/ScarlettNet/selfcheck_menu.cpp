@@ -7,6 +7,7 @@
 #include <windows.h>
 
 #include "PauseMenu.h"
+#include "StudioMenu.h"
 
 #include <cstdio>
 
@@ -202,11 +203,39 @@ static void Hook() {
     Check(sealed && m.Protect == PAGE_EXECUTE_READ, "no page stays writable and executable");
 }
 
+/// The menu of the studio: whoever is on the roof has it.
+static void Studio() {
+    scarlett::ui::StudioMenu m;
+    bool open = false;
+    const auto step = [&](bool studio, bool ready) {
+        const scarlett::ui::StudioMenu::Do d = m.Step(studio, ready, open);
+        if (d.open) open = true;
+        if (d.close) open = false;
+        return d;
+    };
+    Check(!step(false, true).open && !open, "studio: no menu without a studio");
+    for (int i = 0; i < 200; ++i) step(true, false);
+    Check(!open, "studio: the layer cannot draw yet");
+    Check(step(true, true).first && open, "studio: and when it can, the menu is there, however late");
+    open = false;  // the window of the game was hidden
+    const auto back = step(true, true);
+    Check(back.open && !back.first && open, "studio: it comes back where it was");
+    open = false;
+    m.Left();
+    Check(!step(true, true).open, "studio: not when the player left");
+    step(false, true);
+    step(true, true);
+    Check(open && step(false, false).close && !open, "studio: and it ends with the studio, also when nothing is drawn");
+    open = true;  // the one of the key, without a studio
+    Check(!step(false, true).close && open, "studio: the one of the key is not its own");
+}
+
 int main() {
     Format();
     Rows();
     News();
     Hook();
+    Studio();
     std::printf("selfcheck_menu: %d failed\n", g_failed);
     return g_failed == 0 ? 0 : 1;
 }

@@ -21,6 +21,7 @@
 #include "InputBlocker.h"
 #include "LauncherLink.h"
 #include "LiveMenus.h"
+#include "LeadSwap.h"
 #include "LocalPlayerMorph.h"
 #include "NametagOverlay.h"
 #include "NativeI18n.h"
@@ -329,6 +330,12 @@ std::vector<std::string> g_pendingTickLogs;
 PendingModelSpawn g_activeSpawn{};
 PendingPlayerMorph g_pendingMorph{};
 scarlett::abi::NativeHandle g_originalProtagonistPed{};
+LeadSwap g_leadSwap;                          // a resource asked for Jason or Lucia
+scarlett::abi::NativeHandle g_leadSwapOld{};  // who the player was
+scarlett::abi::NativeHandle g_parkedLead{};   // the other one of the two, out of sight while the player is this one
+scarlett::abi::Vec3 g_leadSwapAt{};
+float g_leadSwapHeading = 0.0f;
+std::atomic<bool> g_otherSession{false};      // another server began: nothing of the one before goes on
 std::vector<scarlett::abi::NativeHandle> g_morphedTempPeds;
 std::vector<scarlett::abi::NativeHandle> g_spawnedVehicles;
 std::atomic<uint32_t> g_localVehNetCounter{0};
@@ -1038,7 +1045,8 @@ void StartMorphToModel(
     const scarlett::abi::Vec3& pos,
     float heading,
     ULONGLONG now,
-    scarlett::abi::NativeHandle copyOutfitSrc = {}) {
+    scarlett::abi::NativeHandle copyOutfitSrc = {},
+    bool quiet = false) {
     if (scarlett::abi::IsPedInAnyVehicle(base, curPed)) {
         g_nametagOverlay.ShowToast(
             scarlett::i18n::Tr("Exit vehicle first to swap character", "Baja del veh\xC3\xAD" "culo para cambiar de personaje"), 3500);
@@ -1071,8 +1079,9 @@ void StartMorphToModel(
     g_pendingMorph.targetHeading = heading;
     g_pendingMorph.isRestore = false;
     g_pendingMorph.oldPedSettled = false;
+    g_pendingMorph.quiet = quiet;
 
-    g_nametagOverlay.ShowToast(
+    if (!quiet) g_nametagOverlay.ShowToast(
         std::string(scarlett::i18n::Tr("Loading ", "Cargando ")) + label + "...", 2500);
 }
 
@@ -1298,8 +1307,10 @@ void TickPendingPlayerMorph(
         std::string toastMsg = g_pendingMorph.isRestore
             ? scarlett::i18n::Tr("Protagonist restored", "Protagonista restaurado")
             : (std::string(scarlett::i18n::Tr("Character: ", "Personaje: ")) + g_pendingMorph.label);
-        g_nametagOverlay.ShowToast(toastMsg, 3500);
-        g_nametagOverlay.PushEvent(scarlett::ui::EventKind::Info, toastMsg);
+        if (!g_pendingMorph.quiet) {
+            g_nametagOverlay.ShowToast(toastMsg, 3500);
+            g_nametagOverlay.PushEvent(scarlett::ui::EventKind::Info, toastMsg);
+        }
         char settledBuf[256];
         std::snprintf(
             settledBuf,
@@ -1317,6 +1328,61 @@ void TickPendingPlayerMorph(
         }
         g_pendingMorph = PendingPlayerMorph{};
     }
+}
+
+/// Jason or Lucia for a resource: the one that the story has, and not a copy with the same looks, that has other clothes and another name for the game.
+bool BecomeLead(uintptr_t base, scarlett::abi::NativeHandle ped, uint64_t model, ULONGLONG now) {
+    const scarlett::abi::Vec3 pos = scarlett::abi::GetEntityCoords(base, ped);
+    const float heading = scarlett::abi::GetEntityHeading(base, ped);
+    scarlett::abi::NativeHandle lead{};
+    const scarlett::abi::NativeHandle original = g_originalProtagonistPed;
+    for (const scarlett::abi::NativeHandle& one : {original, scarlett::abi::GetPartnerPed(base), g_parkedLead})
+        if (!lead.IsValid() && one.IsValid() && one != ped && scarlett::abi::DoesEntityExist(base, one) && scarlett::abi::GetEntityModel(base, one) == model) lead = one;
+    if (lead.IsValid()) {
+        UnparkStoryProtagonist(base, lead);
+        scarlett::abi::SetEntityCoordsNoOffset(base, lead, pos.x, pos.y, pos.z);
+        scarlett::abi::SetEntityHeading(base, lead, heading);
+        if (!scarlett::abi::ChangePlayerToPed(base, lead, lead == original, false, false)) { ParkStoryProtagonist(base, lead); return false; }
+    } else {
+        g_allowPartnerSwapUntilMs.store(now + 8000ULL, std::memory_order_release);
+        scarlett::abi::ChangePlayerPersCharAsync(base, model == kLuciaModel ? kLuciaCharacter : kJasonCharacter);
+    }
+    g_leadSwap.Begin(model, now);
+    g_leadSwapOld = ped;
+    g_leadSwapAt = pos;
+    g_leadSwapHeading = heading;
+    return true;
+}
+
+void TickLeadSwap(uintptr_t base, scarlett::abi::NativeHandle ped, ULONGLONG now, std::vector<std::string>& tickLogs) {
+    if (!g_leadSwap.Busy()) return;
+    const uint64_t model = scarlett::abi::GetEntityModel(base, ped);
+    const LeadSwap::Now is = g_leadSwap.Step(model, now);
+    if (is == LeadSwap::Now::Late) tickLogs.push_back("[character] the game did not change to the other lead");
+    if (is != LeadSwap::Now::Done) return;
+    // The other one of the two waits out of sight. Whoever was from the street is not needed any more.
+    scarlett::abi::NativeHandle other{};
+    for (const scarlett::abi::NativeHandle& one : {g_leadSwapOld, g_originalProtagonistPed, g_parkedLead})
+        if (!other.IsValid() && one.IsValid() && one != ped && !IsMorphedTempPed(one) && scarlett::abi::DoesEntityExist(base, one) && IsLeadModel(scarlett::abi::GetEntityModel(base, one))) other = one;
+    g_originalProtagonistPed = scarlett::abi::NativeHandle{};
+    if (other.IsValid()) ParkStoryProtagonist(base, other);
+    g_parkedLead = other;
+    CleanupOldMorphedTempPeds(base, ped);
+    scarlett::abi::SetEntityCoordsNoOffset(base, ped, g_leadSwapAt.x, g_leadSwapAt.y, g_leadSwapAt.z);
+    scarlett::abi::SetEntityHeading(base, ped, g_leadSwapHeading);
+    scarlett::abi::FreezeEntityPosition(base, ped, false);
+    scarlett::abi::SetEntityCollision(base, ped, true, true, false);
+    scarlett::abi::ResetEntityAlpha(base, ped);
+    scarlett::abi::SetEntityVisible(base, ped, true);
+    {
+        const TickLock lock(g_stateMutex);
+        g_overrideCharacterModel.clear();
+        g_localAppearance.baseType = model == kLuciaModel ? "lucia" : "jason";
+        g_localAppearance.modelHash.clear();
+        g_localAppearance.catItems.clear();  // they were of the other one
+    }
+    g_pendingSendAppearance.store(true);
+    tickLogs.push_back(model == kLuciaModel ? "[character] a resource: the player is Lucia" : "[character] a resource: the player is Jason");
 }
 
 void ExecuteAdminCommandsOnTick(
@@ -1662,6 +1728,8 @@ void CleanUpSession(uintptr_t base) {
     g_entitySync.CleanupAll(base);
     CleanupOldMorphedTempPeds(base, ped);
     g_pendingMorph = PendingPlayerMorph{};
+    g_leadSwap.Forget();
+    if (const auto other = std::exchange(g_parkedLead, {}); other.IsValid() && other != ped) UnparkStoryProtagonist(base, other);
     g_spawnedVehicles.clear();
     g_nametagOverlay.Update({});
 }
@@ -1672,12 +1740,13 @@ scarlett::script::ScriptGame::Hooks ScriptHooks() {
     h.changeModel = [](uint64_t model) {
         const uintptr_t base = g_gameBase.load();
         const auto ped = scarlett::abi::GetLocalPlayerPed(base);
-        if (!ped.IsValid() || g_charStudio.IsActive() || scarlett::abi::IsPedInAnyVehicle(base, ped) || g_pendingMorph.phase != PlayerMorphPhase::None) return false;
+        if (!ped.IsValid() || g_charStudio.IsActive() || scarlett::abi::IsPedInAnyVehicle(base, ped) || g_pendingMorph.phase != PlayerMorphPhase::None || g_leadSwap.Busy()) return false;
         if (!scarlett::abi::IsModelInCdImage64(base, model) || !scarlett::abi::IsModelAPed64(base, model)) return false;
-        StartMorphToModel(base, ped, model, "script", scarlett::abi::GetEntityCoords(base, ped), scarlett::abi::GetEntityHeading(base, ped), GetTickCount64());
+        if (IsLeadModel(model)) return BecomeLead(base, ped, model, GetTickCount64());
+        StartMorphToModel(base, ped, model, "script", scarlett::abi::GetEntityCoords(base, ped), scarlett::abi::GetEntityHeading(base, ped), GetTickCount64(), {}, true);
         return g_pendingMorph.phase != PlayerMorphPhase::None;
     };
-    h.changing = [] { return g_pendingMorph.phase != PlayerMorphPhase::None; };
+    h.changing = [] { return g_pendingMorph.phase != PlayerMorphPhase::None || g_leadSwap.Busy(); };
     h.menu = [] { return g_scriptMenuOpen; };
     h.framed = [] { return g_d3d12Overlay.IsInstalled(); };
     h.studio = [] { return g_charStudio.IsActive() || g_pendingOpenStudio.load(); };
@@ -2088,6 +2157,8 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
             g_entitySync.CollectHandles(pollExcl);
             pollExcl.insert(pollExcl.end(), g_spawnedVehicles.begin(), g_spawnedVehicles.end());
             if (g_originalProtagonistPed.IsValid()) pollExcl.push_back(g_originalProtagonistPed);
+            
+            if (g_parkedLead.IsValid()) pollExcl.push_back(g_parkedLead);
             for (const auto& tp : g_morphedTempPeds) {
                 if (tp.IsValid()) pollExcl.push_back(tp);
             }
@@ -2195,6 +2266,8 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
             g_entitySync.CollectHandles(ambExcludedForPeers);
             ambExcludedForPeers.insert(ambExcludedForPeers.end(), g_spawnedVehicles.begin(), g_spawnedVehicles.end());
             if (g_originalProtagonistPed.IsValid()) ambExcludedForPeers.push_back(g_originalProtagonistPed);
+            
+            if (g_parkedLead.IsValid()) ambExcludedForPeers.push_back(g_parkedLead);
             for (const auto& tp : g_morphedTempPeds) {
                 if (tp.IsValid()) ambExcludedForPeers.push_back(tp);
             }
@@ -2210,6 +2283,8 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
             g_entitySync.CollectHandles(fastExcluded);
             fastExcluded.insert(fastExcluded.end(), g_spawnedVehicles.begin(), g_spawnedVehicles.end());
             if (g_originalProtagonistPed.IsValid()) fastExcluded.push_back(g_originalProtagonistPed);
+            
+            if (g_parkedLead.IsValid()) fastExcluded.push_back(g_parkedLead);
             for (const auto& tp : g_morphedTempPeds) {
                 if (tp.IsValid()) fastExcluded.push_back(tp);
             }
@@ -2310,9 +2385,9 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
             const TickLock lock(g_stateMutex);
             srvName = g_cachedServerName;
         }
-        std::string connectedPrefix = std::string("ScarlettNet v2.58.0 ") + scarlett::i18n::Tr("connected", "conectado");
+        std::string connectedPrefix = std::string("ScarlettNet v2.59.0 ") + scarlett::i18n::Tr("connected", "conectado");
         g_nametagOverlay.ShowToast(
-            srvName.empty() ? connectedPrefix : ("ScarlettNet v2.58.0 -> " + srvName),
+            srvName.empty() ? connectedPrefix : ("ScarlettNet v2.59.0 -> " + srvName),
             4500);
         g_nametagOverlay.PushEvent(
             scarlett::ui::EventKind::Info,
@@ -2707,7 +2782,13 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
         }
     }
 
-    if (g_pendingOpenStudio.exchange(false)) {
+    if (g_otherSession.exchange(false) && g_charStudio.HasMenu()) {
+        g_charStudio.RequestExitToWorld(false);
+        g_nametagOverlay.CloseCharacterStudioOverlay();
+        tickLogs.push_back("Another server: the Character Studio of the one before is closed");
+    }
+    // One that is closing ends first: whoever is on the way out would stay there with the one that is asked for now.
+    if ((!g_charStudio.IsActive() || g_charStudio.HasMenu()) && g_pendingOpenStudio.exchange(false)) {
         bool isInit = g_pendingStudioIsInitial.load();
         scarlett::studio::StudioSpot cs{}, ws{};
         std::string appBase;
@@ -3115,6 +3196,7 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
     }
 
     TickPendingPlayerMorph(base, ped, pos, heading, activePedTaskTypeId, now, tickLogs);
+    TickLeadSwap(base, ped, now, tickLogs);
 
     if (g_charStudio.IsActive()) {
         g_studioActiveAtomic.store(true);
@@ -3124,7 +3206,7 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
         { const TickLock lock(g_stateMutex); curBase = g_localAppearance.baseType; }
         bool isFemNow = (curBase == "lucia") || (scarlett::abi::GetPlayerCharacterHash(base) == 0xD058819FU);
         g_nametagOverlay.SetStudioOverlayState(
-            true,
+            g_charStudio.HasMenu(),
             g_charStudio.IsInitialCreation(),
             isFemNow,
             static_cast<int>(g_charStudio.CamZone()));
@@ -3162,10 +3244,18 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
         const scarlett::police::Police::Do act = scarlett::police::ThePolice().Step(localWanted, arrested, mostStars, now);
         if (act.release) {
             scarlett::game::ResetPlayerArrestState(base, ped);
-            tickLogs.push_back("[police] the game was arresting this player, with " + std::to_string(localWanted) + " stars: set free, and the server is told");
+            tickLogs.push_back("[police] the game was arresting this player, with " + std::to_string(localWanted) + " stars: set free");
+        }
+        // Loose, and with time to walk away: the agents are still there, and would arrest them again as they stand.
+        if (act.calm) {
+            scarlett::abi::ClearPedTasksImmediately(base, ped);
+            scarlett::game::UncuffPed(base, ped);
+            g_clearWantedGraceUntilMs.store((std::max)(g_clearWantedGraceUntilMs.load(), now + scarlett::police::kCalmMs));
+            g_wasWantedSuppressed.store(true);
         }
         if (act.most >= 0) scarlett::abi::SetMaxWantedLevel(base, act.most);
         if (act.clear) { scarlett::abi::ClearPlayerWantedLevel(base, ped); localWanted = 0; }
+        if (act.raise > 0) g_clearWantedGraceUntilMs.store(0);  // a resource wants them wanted
         if (act.raise > 0) { scarlett::abi::SetPlayerWantedLevel(base, ped, act.raise); localWanted = (std::max)(localWanted, act.raise); }
     }
 
@@ -3230,6 +3320,8 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
     g_entitySync.CollectHandles(peerExcluded);
     peerExcluded.insert(peerExcluded.end(), g_spawnedVehicles.begin(), g_spawnedVehicles.end());
     if (g_originalProtagonistPed.IsValid()) peerExcluded.push_back(g_originalProtagonistPed);
+    
+    if (g_parkedLead.IsValid()) peerExcluded.push_back(g_parkedLead);
     for (const auto& tp : g_morphedTempPeds) {
         if (tp.IsValid()) peerExcluded.push_back(tp);
     }
@@ -3253,6 +3345,8 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
     g_remotePeers.CollectActiveEntityHandles(excludedAmbient);
     excludedAmbient.insert(excludedAmbient.end(), g_spawnedVehicles.begin(), g_spawnedVehicles.end());
     if (g_originalProtagonistPed.IsValid()) excludedAmbient.push_back(g_originalProtagonistPed);
+    
+    if (g_parkedLead.IsValid()) excludedAmbient.push_back(g_parkedLead);
     for (const auto& tp : g_morphedTempPeds) {
         if (tp.IsValid()) excludedAmbient.push_back(tp);
     }
@@ -4928,7 +5022,7 @@ DWORD WINAPI WorkerThread(LPVOID) {
     g_launcherLine.Start();
     g_panel.Open(PanelNeeds(modDir));
     g_voiceEngine.Start();
-    LogLine(modDir, std::string("ScarlettNet.asi v2.58.0 loaded (Layer 1-5 D3D12=") +
+    LogLine(modDir, std::string("ScarlettNet.asi v2.59.0 loaded (Layer 1-5 D3D12=") +
         (enableD3dHook ? "ON" : "OFF") + " + grcViewport + NUI + libopus 48kHz + SNET2 + AmbientFix)");
     {
         std::string why;
@@ -5247,6 +5341,7 @@ DWORD WINAPI WorkerThread(LPVOID) {
             if (!baseUrl.empty() && baseUrl.back() == '/') baseUrl.pop_back();
 
             if (cfg.sessionToken != activeSessionToken) {
+                if (!activeSessionToken.empty()) g_otherSession.store(true);
                 activeSessionToken = cfg.sessionToken;
                 fetchedProfileForToken = false;
                 g_profileRestoredToGame.store(false);
@@ -5641,7 +5736,7 @@ DWORD WINAPI WorkerThread(LPVOID) {
     g_remotePeers.SetAmbientBridge(nullptr, nullptr);
     g_remotePeers.SetGameBackend(nullptr);
     g_backend.Shutdown();
-    LogLine(modDir, "ScarlettNet.asi v2.58.0 unloaded cleanly.");
+    LogLine(modDir, "ScarlettNet.asi v2.59.0 unloaded cleanly.");
     return 0;
 }
 

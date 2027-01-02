@@ -48,6 +48,7 @@ struct PendingPlayerMorph {
     float targetHeading = 0.0f;
     bool isRestore = false;
     bool oldPedSettled = false;
+    bool quiet = false;  // a resource asked for it, and it is the one that says it
 };
 
 struct LocalAppearanceState {

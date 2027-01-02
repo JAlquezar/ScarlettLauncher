@@ -10,6 +10,7 @@
 namespace scarlett::police {
 
 constexpr int32_t kMostStars = 6;  // the ones that the game has
+constexpr uint64_t kCalmMs = 8000;  // after an arrest: time to walk away. A resource may take them somewhere, and give more
 
 class Police {
 public:
@@ -17,6 +18,7 @@ public:
     struct Do {
         bool release = false;  // it forgets that it was arresting them
         bool clear = false;
+        bool calm = false;     // for a while nobody is after them, or they would be arrested where they stand, again and again
         int32_t raise = 0;     // zero: nothing
         int32_t most = -1;     // the most stars that there may be. Below zero, as they were
     };
@@ -27,7 +29,7 @@ public:
         most = std::clamp(most, 0, kMostStars);
         if (stars > 0) { last_ = stars; lastMs_ = now; }
         if (arrested && (!arrested_ || now >= freeMs_)) {
-            out.release = out.clear = true;
+            out.release = out.clear = out.calm = true;
             freeMs_ = now + kAgainMs;
             want_ = 0;
             // Without stars it was nothing of the police, and the same one is not told twice.

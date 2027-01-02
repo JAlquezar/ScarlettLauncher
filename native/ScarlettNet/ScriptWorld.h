@@ -128,6 +128,9 @@ struct GameLink {
     virtual void ChatByPage(bool) {}
     virtual bool ChatAsked() { return false; }
     virtual void ChatWrite(const std::string&) {}
+    /// Whether a resource has the menu of how the player looks. Then its key only says that it was used: the key of Windows, or below zero for the one of the pad.
+    virtual void LooksByPage(bool) {}
+    virtual int LooksAsked() { return 0; }
     /// A resource says what weather there is: the one of the server is not put on until it stops.
     virtual void HoldWeather(bool) {}
     /// The same, with the time.
@@ -395,6 +398,7 @@ public:
         StepModels();
         StepPhone();
         StepChat();
+        StepLooks();
         Frame();
         StepPlaces();
         StepLanding();
@@ -418,6 +422,7 @@ public:
         while (!resources_.empty()) Remove(*resources_.back(), "stopped");
         LeavePhone();
         HandChat(0);
+        if (std::exchange(looksByPage_, false)) game_.LooksByPage(false);
         FreeOwn();      // also what the server itself asked for
         StopFilming();
         OpenCars();
@@ -1251,6 +1256,7 @@ private:
     std::string NoChatFor(const Resource& r) const;
     void HandChat(uint32_t instance);
     void StepChat();
+    void StepLooks();
     void ChooseHud();
     void ClearHud();
     void Said(const std::string& line);
@@ -1776,6 +1782,7 @@ private:
     bool phoneChanged_ = false, phoneOff_ = false, phoneOpen_ = false, phoneInside_ = true;
     uint32_t glassOf_ = 0;  // the resource whose page is in the screen of the phone
     bool glassWalks_ = false;  // and it only has the keys of the phone
+    bool looksByPage_ = false;  // ScriptWorldLooks.h
     uint32_t chatOf_ = 0;   // the one whose page draws the chat
     std::map<uint32_t, Presence> presence_;
     uint32_t presenceOf_ = 0;
@@ -1857,6 +1864,7 @@ private:
 #include "ScriptWorldHud.h"
 #include "ScriptWorldCompat.h"
 #include "ScriptWorldChat.h"
+#include "ScriptWorldLooks.h"
 #include "ScriptWorldVoice.h"
 #include "ScriptWorldMoney.h"
 #include "ScriptWorldPhone.h"

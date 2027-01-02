@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Written by tools/natives/natives.py. Do not edit: change plugin.txt and run it again.
-// Table 8ffe75bee05f89f187a1a1deab3eec11094857fe91780fb8ad69ea90e8912e89
+// Table 740184c72b8412abe62747a0f360ad5b5fa5714cabc18cfa23fa486c3ef7674f
 #pragma once
 
 namespace scarlett::game {
@@ -152,6 +152,7 @@ enum class Fn : uint16_t {
     IsInteriorReady,
     IsPlayerBeingArrested,
     ResetPlayerArrestState,
+    UncuffPed,
     ScriptThreadIteratorReset,
     ScriptThreadIteratorGetNextThreadId,
     GetHashOfThread,
@@ -211,7 +212,7 @@ enum class Fn : uint16_t {
     ListClose,
 };
 
-/// 203 functions. Build 1.0.2.1.
+/// 204 functions. Build 1.0.2.1.
 inline constexpr Row kRows[] = {
     {"IsPedHuman", 0x566D8862467FF9E2ull, 0x04BD0A10u, 80},  // e -> b
     {"IsPedJumping", 0xFF5F4068312543A6ull, 0x04BD0EA0u, 105},  // e -> b
@@ -359,6 +360,7 @@ inline constexpr Row kRows[] = {
     {"IsInteriorReady", 0x2BA240376BEA9F2Dull, 0x03E8BDF0u, 69},  // i -> b
     {"IsPlayerBeingArrested", 0x9C3A7C8B37E7C516ull, 0x03E8BB00u, 115},  // e b#0 -> b
     {"ResetPlayerArrestState", 0x3CE0E8AFED6E86CEull, 0x03E8F900u, 95},  // e -> 0
+    {"UncuffPed", 0x707803B098BF90D3ull, 0x044CB630u, 95},  // e -> 0
     {"ScriptThreadIteratorReset", 0x232797B2C6C7D147ull, 0x04461FA0u, 49},  //  -> 0
     {"ScriptThreadIteratorGetNextThreadId", 0x817C8283C31C04E9ull, 0x04461F50u, 63},  //  -> i
     {"GetHashOfThread", 0xCA4D7C2F8DB34762ull, 0x0445E410u, 68},  // i -> h
@@ -564,6 +566,7 @@ inline bool IsValidInterior(uintptr_t base, int32_t p1) { Args a; a.I(p1); retur
 inline bool IsInteriorReady(uintptr_t base, int32_t p1) { Args a; a.I(p1); return Ask(base, Fn::IsInteriorReady, a).B(); }
 inline bool IsPlayerBeingArrested(uintptr_t base, abi::NativeHandle p1) { Args a; a.E(p1); a.B(0); return Ask(base, Fn::IsPlayerBeingArrested, a).B(); }
 inline void ResetPlayerArrestState(uintptr_t base, abi::NativeHandle p1) { Args a; a.E(p1); Ask(base, Fn::ResetPlayerArrestState, a); }
+inline void UncuffPed(uintptr_t base, abi::NativeHandle p1) { Args a; a.E(p1); Ask(base, Fn::UncuffPed, a); }
 inline void ScriptThreadIteratorReset(uintptr_t base) { Args a;  Ask(base, Fn::ScriptThreadIteratorReset, a); }
 inline int32_t ScriptThreadIteratorGetNextThreadId(uintptr_t base) { Args a;  return Ask(base, Fn::ScriptThreadIteratorGetNextThreadId, a).I(); }
 inline uint32_t GetHashOfThread(uintptr_t base, int32_t p1) { Args a; a.I(p1); return Ask(base, Fn::GetHashOfThread, a).H(); }

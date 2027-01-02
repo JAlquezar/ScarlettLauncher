@@ -389,6 +389,8 @@ public:
     void ClearChat() override { screen_.ClearChat(); }
     void ChatByPage(bool on) override { screen_.ChatByPage(on); }
     bool ChatAsked() override { return screen_.TakeChatAsk(); }
+    void LooksByPage(bool on) override { screen_.LooksByPage(on); }
+    int LooksAsked() override { return screen_.TakeLooksAsk(); }
     void ChatWrite(const std::string& line) override { screen_.WriteChat(line); }
     void NoticesTo(float y) override { screen_.NoticesTo(y); }
     void HoldWeather(bool held) override { weatherHeld_ = held; }

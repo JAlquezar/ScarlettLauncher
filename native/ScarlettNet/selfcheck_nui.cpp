@@ -1051,6 +1051,65 @@ void ChatPage(const std::wstring& exe) {
     if (failures != 0) for (const std::string& l : p.logs) std::printf("  log %s\n", l.c_str());
 }
 
+/// The page where the character is made. What the game does is answered here: a body that puts on whatever it is told.
+void CharacterPage(const std::wstring& exe) {
+    wchar_t folder[MAX_PATH]{};
+    if (!GetEnvironmentVariableW(L"SCARLETT_BASE", folder, MAX_PATH)) { std::printf("character: ScarlettServer is not beside this repository, not checked\n"); return; }
+    std::printf("the character\n");
+    auto files = std::make_shared<script::Package>();
+    for (const std::string name : {"index.html", "style.css", "catalogue.js", "people.js", "look.js", "app.js", "kit.woff2"}) {
+        std::ifstream in(std::wstring(folder) + L"\\character\\html\\" + std::wstring(name.begin(), name.end()), std::ios::binary);
+        files->files.push_back(Put("html/" + name, std::string(std::istreambuf_iterator<char>(in), {})));
+    }
+    Pages pages;
+    pages.Configure(exe, g_dir + L"\\cache", g_dir + L"\\profile");
+    pages.Session("http://server.looks");
+    Player p(pages);
+    std::string worn, body = "jason";
+    std::vector<std::string> asked;
+    p.answer = [&](PageCall& c) {
+        if (c.name == "wear") { asked.push_back(c.body); const size_t at = c.body.find(':') + 1; worn = c.body.find("true") != std::string::npos ? "" : c.body.substr(at, c.body.find(',') - at); }
+        else if (c.name == "body") body = c.body.find("lucia") != std::string::npos ? "lucia" : "ped", worn.clear();
+        pages.Answer(c.number, 200, "Content-Type: application/json", "{\"ok\":true,\"body\":\"" + body + "\",\"worn\":[" + worn + "]}");
+        return true;
+    };
+    pages.Resize(1280, 720);
+    pages.Open(PageFiles{"character", "html/index.html", 0, files});
+    Check(p.Wait([&] { return p.Got("character", "ready") != nullptr; }, 15000) && PixelAt(pages, 40, 300) == 0, "character: the page is there, and nothing is seen");
+    const auto white = [&] { for (int y = 120; y < 560; ++y) if (PixelAt(pages, 30, y) == 0xFFFFFFFF && PixelAt(pages, 30, y + 8) == 0xFFFFFFFF) return y; return 0; };
+    const std::string words = R"({"title":"Your character","him":"Him","her":"Her","street":"Somebody from the street","body":"Body","face":"Face","clothes":"Clothes","extras":"Extras","none":"None","as_is":"As it is","random":"Surprise me","enter":"Enter the server","save":"Keep it","wait":"One moment"})";
+    pages.SetFocus("character", true, true);
+    pages.Say("character", "{\"type\":\"open\",\"first\":true,\"language\":\"en\",\"words\":" + words + "}");
+    Check(p.Wait([&] { return p.Got("character", "seen") != nullptr; }, 8000) && p.Wait([&] { return white() != 0; }, 5000), "character: open, it says that it is on the screen, and it is");
+    const auto key = [&](uint32_t vk) {
+        const uint64_t scan = uint64_t(MapVirtualKeyW(vk, MAPVK_VK_TO_VSC)) << 16;
+        pages.Key(WM_KEYDOWN, vk, scan | 1, 0);
+        pages.Key(WM_KEYUP, vk, scan | 0xC0000001u, 0);
+        p.Wait([] { return false; }, 60);
+    };
+    key(VK_RETURN);
+    Check(p.Got("character", "body") == nullptr && p.Got("character", "done") == nullptr, "character: until the character is there, nothing is chosen");
+    pages.Say("character", R"({"type":"start","body":"jason","worn":[]})");
+    Check(p.Wait([&] { return p.Got("character", "look") != nullptr; }, 5000), "character: then it says what has to be looked at");
+    key(VK_TAB); key(VK_TAB);
+    for (int i = 0; i < 3; ++i) key(VK_RIGHT);  // along the list
+    Check(p.Wait([&] { return !asked.empty(); }, 5000) && !p.Wait([&] { return asked.size() > 1; }, 900), "character: going along a list, only the last one is put on");
+    key(VK_ESCAPE);
+    Check(p.Got("character", "cancel") == nullptr, "character: the first time there is no going back");
+    for (int i = 0; i < 12 && p.Got("character", "done") == nullptr; ++i) { key(VK_UP); if (i == 0) key(VK_RETURN); }
+    Check(p.Wait([&] { return p.Got("character", "done") != nullptr; }, 5000) && p.Got("character", "done")->body == "{\"pieces\":[" + worn + "]}" && !worn.empty(), "character: the button of the end keeps what it wears");
+    pages.Say("character", R"({"type":"close"})");
+    Check(p.Wait([&] { return PixelAt(pages, 40, 300) == 0; }, 5000), "character: closed, only the game is seen");
+    p.calls.clear();
+    pages.Say("character", "{\"type\":\"open\",\"first\":false,\"language\":\"es\",\"words\":" + words + "}");
+    pages.Say("character", R"({"type":"start","body":"lucia","worn":[]})");
+    p.Wait([&] { return p.Got("character", "seen") != nullptr; }, 5000);
+    key(VK_ESCAPE);
+    Check(p.Wait([&] { return p.Got("character", "cancel") != nullptr; }, 5000), "character: later, Escape leaves it as it was");
+    pages.CloseAll();
+    if (failures != 0) for (const std::string& l : p.logs) std::printf("  log %s\n", l.c_str());
+}
+
 /// The pages of the official resources, as they are in ScarlettServer/bazaar, drawn and touched for real.
 void BazaarPages(const std::wstring& exe) {
     wchar_t folder[MAX_PATH]{};
@@ -1175,6 +1234,7 @@ int main(int argc, char** argv) {
     if (GetEnvironmentVariableW(L"SCARLETT_PLUGINS", plugins, MAX_PATH) == 0) wcscpy_s(plugins, L"plugins");
     const std::string only = argc > 1 ? argv[1] : "";
     if (only == "real") { RealPages(std::wstring(plugins) + L"\\ScarlettNui.exe"); std::printf("%d checks, %d failures\n", checks, failures); return failures == 0 ? 0 : 1; }
+    if (only == "character") { CharacterPage(std::wstring(plugins) + L"\\ScarlettNui.exe"); std::printf("%d checks, %d failures\n", checks, failures); return failures == 0 ? 0 : 1; }
     if (only != "boards") BigLetters(std::wstring(plugins) + L"\\ScarlettNui.exe");
     if (only == "letters") { std::printf("%d checks, %d failures\n", checks, failures); return failures == 0 ? 0 : 1; }
     if (only != "boards") RestingPages(std::wstring(plugins) + L"\\ScarlettNui.exe");
@@ -1192,6 +1252,7 @@ int main(int argc, char** argv) {
     RealPages(std::wstring(plugins) + L"\\ScarlettNui.exe");
     TheHomeOfThePlayer(std::wstring(plugins) + L"\\ScarlettNui.exe");
     ChatPage(std::wstring(plugins) + L"\\ScarlettNui.exe");
+    CharacterPage(std::wstring(plugins) + L"\\ScarlettNui.exe");
     BazaarPages(std::wstring(plugins) + L"\\ScarlettNui.exe");
     std::printf("%d checks, %d failures\n", checks, failures);
     return failures == 0 ? 0 : 1;

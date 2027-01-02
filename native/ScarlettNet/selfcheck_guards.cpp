@@ -11,6 +11,7 @@
 #include "WeatherBlend.h"
 #include "GameGuards.h"
 #include "GameShops.h"
+#include "LeadSwap.h"
 #include "Police.h"
 #include "StoryScripts.h"
 #include "StreetLights.h"
@@ -383,9 +384,24 @@ static void Stars() {
     p.Step(3, false, 6, 8000);
     d = p.Step(0, true, 6, 8016);  // the game takes the stars away in the same frame
     Check(d.release && d.clear && p.TakeArrest() == 3 && p.TakeArrest() == 0, "police: an arrest is undone and told once, with the stars that there were");
+    Check(d.calm && !p.Step(2, false, 6, 8020).calm, "police: and for a while nobody is after them");
+    p.Step(0, true, 6, 8024);
     Check(!p.Step(0, true, 6, 8032).release && p.Step(0, true, 6, 10100).release && p.TakeArrest() == 0, "police: if the game insists it is undone again, and it is not another one");
     p.Step(0, false, 6, 10200);
     Check(p.Step(0, true, 6, 60000).release && p.TakeArrest() == 0, "police: without stars there is no arrest to tell");
+}
+
+/// Jason or Lucia for a resource: the one of the story, and one answer.
+static void Leads() {
+    using morph::LeadSwap;
+    LeadSwap s;
+    Check(!s.Busy() && s.Step(morph::kJasonModel, 1000) == LeadSwap::Now::Nothing, "leads: nobody asked");
+    s.Begin(morph::kLuciaModel, 1000);
+    Check(s.Busy() && s.Step(morph::kJasonModel, 1016) == LeadSwap::Now::Waiting, "leads: it takes the game a moment");
+    Check(s.Step(morph::kLuciaModel, 1500) == LeadSwap::Now::Done && !s.Busy() && s.Step(morph::kLuciaModel, 1516) == LeadSwap::Now::Nothing, "leads: and it is said once");
+    s.Begin(morph::kJasonModel, 2000);
+    Check(s.Step(morph::kLuciaModel, 9999) == LeadSwap::Now::Waiting && s.Step(morph::kLuciaModel, 10000) == LeadSwap::Now::Late && !s.Busy(), "leads: if the game does not do it, nobody waits for ever");
+    Check(morph::IsLeadModel(morph::kJasonModel) && morph::IsLeadModel(morph::kLuciaModel) && !morph::IsLeadModel(0xE35F4C932B2E9C3Full), "leads: who they are");
 }
 
 /// The game begins a script: as its function does, with the name in the first value and the number of the script in the answer.
@@ -957,6 +973,7 @@ int main() {
     CrashCameras();
     Panels();
     Stars();
+    Leads();
     Starts();
     Missions();
     ScriptTurns();

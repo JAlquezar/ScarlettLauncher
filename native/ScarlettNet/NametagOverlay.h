@@ -10,6 +10,7 @@
 #include "OwnPicture.h"
 #include "PedCatalog.h"
 #include "ScriptPainter.h"
+#include "StudioMenu.h"
 #include "WardrobeCatalog.h"
 
 #include <algorithm>
@@ -279,6 +280,9 @@ public:
     /// A page draws the chat: here the key only says that it was used.
     void ChatByPage(bool on) { chatByPage_.store(on); chatAsked_.store(false); if (on) ClearChat(); }
     bool TakeChatAsk() { return chatAsked_.exchange(false); }
+    /// The page of a resource has the menu of how the player looks: the key only says that it was used.
+    void LooksByPage(bool on) { looksByPage_.store(on); looksAsked_.store(0); }
+    int TakeLooksAsk() { return looksAsked_.exchange(0); }
     void WriteChat(const std::string& line) {
         std::lock_guard<std::mutex> lock(mu_);
         if (outgoingChats_.size() < 32) outgoingChats_.push_back(line);
@@ -329,14 +333,12 @@ public:
         studioInitialReq_ = initialRequired;
         studioOpenReq_ = true;
         charIsFemale_ = isFemale;
-        charMenuRequested_ = 1;
     }
 
     void CloseCharacterStudioOverlay() {
         std::lock_guard<std::mutex> lock(mu_);
         studioInitialReq_ = false;
         studioOpenReq_ = false;
-        charMenuRequested_ = -1;
     }
 
     void SetStudioOverlayState(bool active, bool initialRequired, bool isFemale, int camZone) {
@@ -1638,7 +1640,6 @@ private:
         bool voiceMutSnap = false;
         int voiceChSnap = -1;
         std::string voiceKeySnap = "V";
-        int charReqSnap = 0;
         bool studioReqSnap = false;
         bool studioInitSnap = false;
         bool shouldLogNoHwnd = false;
@@ -1655,8 +1656,6 @@ private:
             voiceMutSnap = voiceMuted_;
             voiceChSnap = voiceTalkChannel_;
             voiceKeySnap = PadTalks(GetTickCount64()) ? scarlett::input::FormatPadHint(binds_.padVoice) : voicePttLabel_;
-            charReqSnap = charMenuRequested_;
-            charMenuRequested_ = 0;
             studioReqSnap = studioOpenReq_;
             studioInitSnap = studioInitialReq_;
             if (!toastText_.empty() && now < toastExpiryMs_) {
@@ -1763,6 +1762,16 @@ private:
         if (!EnsureMainDib(w, h)) return;
 
         bool ready = gameplayReady_.load() && !gameMenuOpen_.load();
+        const StudioMenu::Do studio = studioMenu_.Step(studioReqSnap, ready, charMenuOpen_);
+        if (studio.open) {
+            if (shopMenuOpen_) { shopMenuOpen_ = false; shopMenuOpenAtomic_.store(false); }
+            charMenuOpen_ = true;
+            charMenuOpenAtomic_.store(true);
+            if (studio.first) charTab_ = charMenuSel_ = 0;
+        } else if (studio.close) {
+            charMenuOpen_ = false;
+            charMenuOpenAtomic_.store(false);
+        }
         if (ready && !loggedUiReady_) {
             loggedUiReady_ = true;
             char uiBuf[256];
@@ -1792,16 +1801,6 @@ private:
             return;
         }
         studioModeOverlay_ = studioReqSnap;
-        if (ready && charReqSnap > 0) {
-            if (shopMenuOpen_) { shopMenuOpen_ = false; shopMenuOpenAtomic_.store(false); }
-            charMenuOpen_ = true;
-            charMenuOpenAtomic_.store(true);
-            charTab_ = 0;
-            charMenuSel_ = 0;
-        } else if (charReqSnap < 0) {
-            charMenuOpen_ = false;
-            charMenuOpenAtomic_.store(false);
-        }
 
         bool ctrlAltDown = ((scarlett::input::RawGetAsyncKeyState(VK_CONTROL) & 0x8000) != 0) ||
                            ((scarlett::input::RawGetAsyncKeyState(VK_MENU) & 0x8000) != 0);
@@ -1821,7 +1820,10 @@ private:
             bool keyCharDown = !ctrlAltDown && bindsSnap.vkCharacter > 0 && scarlett::input::PlayerKeyDown(bindsSnap.vkCharacter);
             bool padCharDown = bindsSnap.padCharacter != 0 && ((padMask & bindsSnap.padCharacter) == bindsSnap.padCharacter);
             bool charTrig = (keyCharDown || padCharDown);
-            if (ready && !studioInitSnap && !chatOpen_ && charTrig && !prevCharTrig_ && gameFocused) {
+            if (looksByPage_.load() && !studioReqSnap) {
+                if (charMenuOpen_) { charMenuOpen_ = false; charMenuOpenAtomic_.store(false); }
+                if (ready && !chatOpen_ && charTrig && !prevCharTrig_ && gameFocused) looksAsked_.store(keyCharDown ? bindsSnap.vkCharacter : -1);
+            } else if (ready && !studioReqSnap && !chatOpen_ && charTrig && !prevCharTrig_ && gameFocused) {
                 if (shopMenuOpen_) { shopMenuOpen_ = false; shopMenuOpenAtomic_.store(false); }
                 charMenuOpen_ = !charMenuOpen_;
                 charMenuOpenAtomic_.store(charMenuOpen_);
@@ -1917,6 +1919,7 @@ private:
                     } else if (studioReqSnap) {
                         std::lock_guard<std::mutex> lock(mu_);
                         pendingCharActions_.push_back(CharActionRequest{CharActionKind::SaveAppearance, 0, 0, 0, 0, 0.0f, "Exit"});
+                        studioMenu_.Left();
                         charMenuOpen_ = false;
                         charMenuOpenAtomic_.store(false);
                     } else {
@@ -2298,7 +2301,9 @@ private:
     std::atomic<bool> charMenuOpenAtomic_{false};
     std::atomic<bool> shopMenuOpenAtomic_{false};
     std::atomic<bool> scoreboardOpenAtomic_{false};
-    std::atomic<bool> chatWanted_{true}, listWanted_{true}, shopWanted_{true}, chatByPage_{false}, chatAsked_{false};
+    std::atomic<bool> chatWanted_{true}, listWanted_{true}, shopWanted_{true}, chatByPage_{false}, chatAsked_{false}, looksByPage_{false};
+    std::atomic<int> looksAsked_{0};  // the key of Windows, or -1 for the one of the pad
+    StudioMenu studioMenu_;  // only from its own thread
     std::atomic<float> noticesTo_{0.0f};
     std::function<std::vector<ChatSuggestion>(const std::string&)> suggester_;
     scarlett::input::GamepadReader padReader_;
@@ -2357,7 +2362,6 @@ private:
     bool studioModeOverlay_ = false;
     bool charIsFemale_ = false;
     int studioCamZoneLabel_ = 0;
-    int charMenuRequested_ = 0;
     int pedCategoryIdx_ = 0;
     int pedModelIdx_ = 0;
     int catSelections_[26]{};

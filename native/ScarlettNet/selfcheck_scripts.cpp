@@ -281,6 +281,10 @@ struct FakeLink : GameLink {
     bool byPage = false, asked = false;
     std::vector<std::string> wrote;
     void ChatByPage(bool on) override { byPage = on; }
+    bool looksByPage = false;
+    int looksKey = 0;
+    void LooksByPage(bool on) override { looksByPage = on; }
+    int LooksAsked() override { return std::exchange(looksKey, 0); }
     bool ChatAsked() override { return std::exchange(asked, false); }
     void ChatWrite(const std::string& line) override { wrote.push_back(line); }
     bool Talking(const std::string& id) override { return talking.count(id) != 0; }
@@ -7490,12 +7494,272 @@ static void ClothesByNumber() {
     }
 }
 
+/// Where the character is made (BaseResources/character). Nobody goes to the roof until the page is on the screen, and whoever is there can always leave.
+static void CharacterPage() {
+    wchar_t base[MAX_PATH]{};
+    if (!GetEnvironmentVariableW(L"SCARLETT_BASE", base, MAX_PATH)) { std::printf("--   character: ScarlettServer is not beside this repository, not checked\n"); return; }
+    const std::wstring at = std::wstring(base) + L"\\character\\";
+    constexpr uint64_t kJason = 0xFBF1DAE41545B75Dull, kLucia = 0xCBBE9E407F67D2CCull;
+    struct Game {
+        Client c;
+        float where[3] = {100, 50, 30}, heading = 90, camera[3]{};
+        uint64_t model = kJason;
+        bool frozen = false, dead = false, shows = false, safe = false, unseen = false, faded = false;
+        int cams = 0, noon = -1;
+        explicit Game(const wchar_t* name) : c(name) {
+            c.link.language = "en";
+            c.pages.loading = false;
+            c.link.play = [this](const std::string& n, const Cells& in, uint64_t* ret) {
+                ret[0] = 0;
+                if (n == "DoesEntityExist" || n == "HasCollisionLoadedAroundEntity" || n == "IsModelInCdimage") ret[0] = 1;
+                else if (n == "IsEntityDead") ret[0] = dead;
+                else if (n == "IsScreenFadedIn") ret[0] = !faded;
+                else if (n == "IsScreenFadedOut") ret[0] = faded;
+                else if (n == "GetFrameTime") ret[0] = detail::FloatCell(0.016f);
+                else if (n == "GetEntityModel") ret[0] = model;
+                else if (n == "GetEntityHeading") ret[0] = detail::FloatCell(heading / 57.29578f);
+                else if (n == "GetEntityCoords") { ret[0] = Two(where[0], where[1]); ret[1] = detail::FloatCell(where[2]); }
+                else if (n == "SetEntityCoordsNoOffset") { where[0] = F(in.at[2]); where[1] = F(in.at[2] >> 32); where[2] = F(in.at[3]); }
+                else if (n == "SetEntityHeading") heading = F(in.at[2]) * 57.29578f;
+                else if (n == "FreezeEntityPosition") frozen = in.at[2] != 0;
+                else if (n == "SetEntityInvincible") safe = in.at[2] != 0;
+                else if (n == "SetPoliceIgnorePlayer") unseen = in.at[2] != 0;
+                else if (n == "GetGroundZFor_3dCoord") { const float z = where[0] > 900 ? 69.0f : 29.0f; std::memcpy(reinterpret_cast<void*>(in.at[2]), &z, 4); ret[0] = 1; }
+                else if (n == "CreateCam") ret[0] = uint64_t(6 + ++cams);
+                else if (n == "DestroyCam") --cams;
+                else if (n == "SetCamCoord") { camera[0] = F(in.at[1]); camera[1] = F(in.at[1] >> 32); camera[2] = F(in.at[2]); }
+                else if (n == "RenderScriptCams") shows = in.at[0] != 0;
+                else if (n == "SetClockTime") noon = int(in.at[0]);
+                return true;
+            };
+            c.Join();
+        }
+        bool Start(const std::wstring& at) {
+            const size_t before = c.sent.size();
+            c.Start("character", c.offer.Resource("character", {FileText(at + L"texts.lua"), FileText(at + L"client.lua")}, "file " + c.offer.Put(B("<p>")) + " 3 html/index.html\nmeta ui_page html/index.html\n"));
+            return c.Until([&] { return c.sent.size() > before && c.Reported("character") >= 0; }) && c.Reported("character") == 0;
+        }
+        void Call(const std::string& name, const std::string& body = "{}") { c.pages.Call("character", name, body); c.Step(4); }
+        void Make() {
+            const auto place = [](mp::Writer& w, double x, double y, double z, double h) { w.Array(4).Number(x).Number(y).Number(z).Number(h); };
+            mp::Writer w; w.Array(2); place(w, 1000, 2000, 70, 180); place(w, 500, 600, 30, 45);
+            c.Event("character:make", w.Take());
+        }
+        std::string Told(const std::string& name) { const Message* m = c.Sent(MessageKind::ClientEvent, name); return m ? Hex(m->data) : std::string(); }
+        std::string Now() const { char t[200]; std::snprintf(t, sizeof(t), " [%.1f %.1f %.2f h%.2f frozen %d shows %d cams %d safe %d unseen %d clock %d hold %d]", where[0], where[1], where[2], heading, frozen, shows, cams, safe, unseen, c.link.heldClock, c.pages.hold.Any()); return t; }
+        bool Loose() const { return !frozen && !shows && cams == 0 && !safe && !unseen && c.link.heldClock != 1 && !c.pages.hold.Any(); }
+        bool Near(float x, float y) const { return std::fabs(where[0] - x) < 1 && std::fabs(where[1] - y) < 1; }
+        bool Clean() { return std::none_of(c.link.log.begin(), c.link.log.end(), [](const std::string& l) { return l[0] == '2'; }); }
+        void Seconds(int n) { c.Step(n * 63); }
+    };
+    {
+        Game g(L"character");
+        Client& c = g.c;
+        Check(g.Start(at) && g.Told("character:hello").empty(), std::string("character: it starts, and waits for its page") + g.Now());
+        g.Call("ready");
+        Check(!g.Told("character:hello").empty(), std::string("character: with the page, it asks the server") + g.Now());
+        g.faded = true;
+        g.Make();
+        g.Seconds(3);
+        Check(!c.pages.Saw("\"type\":\"open\"") && g.Near(100, 50), std::string("character: nothing while there is no world on the screen") + g.Now());
+        g.faded = false;
+        g.Seconds(3);
+        Check(c.pages.Count("\"type\":\"open\"") >= 2 && g.Near(100, 50) && !g.frozen && !c.pages.hold.Any() && g.Told("character:in").empty(), "character: until the page says that it is seen, the player goes nowhere, and it is asked again: " + std::to_string(c.pages.Count("\"type\":\"open\"")) + g.Now());
+        g.Call("seen");
+        g.Seconds(3);
+        Check(g.Near(1000, 2000) && g.frozen && g.safe && g.unseen && g.noon == 13 && g.shows && g.cams == 1 && !g.Told("character:in").empty() && c.pages.hold.keyboard && c.pages.hold.pointer && c.pages.Saw("\"type\":\"start\""), std::string("character: then yes, with the camera, the keys and the pointer") + g.Now());
+        Check(std::fabs(g.where[2] - 70.05f) < 0.02f && std::fabs(g.heading - 180) < 0.1f && g.camera[1] < 1998, "character: on the ground, and seen from the front: " + std::to_string(g.where[2]) + " " + std::to_string(g.camera[1]) + g.Now());
+        g.Call("look", R"({"turn":30,"shot":"face","zoom":9})");
+        g.Seconds(2);
+        Check(std::fabs(std::remainder(g.heading - 210, 360.0f)) < 0.1f && g.camera[1] > 1998 && g.camera[1] < 1999, "character: it turns, and the camera comes closer, up to where it can: " + std::to_string(g.camera[1]) + g.Now());
+
+        c.link.dresses = true;
+        c.link.kinds = {{0xC1676513u, 1}, {2u, 1}, {3u, 2}};
+        c.link.worn = {2, 3};
+        c.pages.log.clear();
+        g.Call("wear", R"({"piece":3244778771})");
+        g.Seconds(1);
+        Check(c.pages.Saw("\"ok\":true") && c.pages.Saw("3244778771") && c.link.worn == std::vector<uint64_t>{3, 0xC1676513u}, std::string("character: a piece is put on, and the page hears what there is now") + g.Now());
+        c.pages.log.clear();
+        g.Call("wear", R"({"piece":3,"off":true})");
+        g.Seconds(1);
+        Check(c.pages.Saw("\"ok\":true") && c.link.worn == std::vector<uint64_t>{0xC1676513u}, std::string("character: and taken off") + g.Now());
+        c.pages.log.clear();
+        g.Call("body", R"({"model":"lucia"})");
+        const bool asked = c.link.wantModel == kLucia;
+        g.Call("wear", R"({"piece":2})");  // in the middle of it
+        g.Seconds(1);
+        const bool waits = c.link.worn == std::vector<uint64_t>{0xC1676513u};
+        g.model = kLucia; c.link.model = 2;
+        g.Seconds(2);
+        Check(asked && waits && c.pages.Saw("\"body\":\"lucia\"") && c.link.worn == std::vector<uint64_t>{2}, std::string("character: another body, and one thing after another") + g.Now());
+        g.Call("cancel");
+        Check(g.frozen && g.Near(1000, 2000), std::string("character: the first time there is no going back") + g.Now());
+        g.Call("done", R"({"pieces":[2]})");
+        g.Seconds(4);
+        Check(g.Told("character:done") == "93a56c75636961c09102" && g.Near(500, 600) && g.Loose() && c.pages.Saw("\"type\":\"close\"") && g.Told("character:out").empty(), "character: it is kept, and the player is in the world: " + g.Told("character:done") + g.Now());
+        Check(g.Clean(), std::string("character: no errors") + g.Now());
+    }
+    {
+        Game g(L"character2");
+        Client& c = g.c;
+        g.Start(at);
+        g.Call("ready");
+        g.Make();
+        g.Seconds(17);
+        Check(g.Near(100, 50) && g.Loose() && !g.Told("character:out").empty() && c.Said("did not open"), std::string("character: a page that is never seen moves nobody, and it is said") + g.Now());
+        const auto inside = [&](const char* what) {
+            c.sent.clear();
+            g.Make(); g.Seconds(1); g.Call("seen"); g.Seconds(3);
+            Check(g.Near(1000, 2000) && g.frozen, std::string("character: inside, ") + what);
+        };
+        inside("and the page dies");
+        g.Seconds(20);
+        g.Call("alive");
+        g.Seconds(20);
+        const bool still = g.frozen;
+        g.Seconds(16);
+        Check(still && g.Near(100, 50) && g.Loose() && !g.Told("character:out").empty(), std::string("character: half a minute without the page, and they go back") + g.Now());
+        inside("and the player takes the control back");
+        c.pages.forGame = true;
+        for (int i = 0; i < 300; ++i) { c.pages.released = true; c.Step(); }
+        g.Seconds(3);
+        Check(g.Near(100, 50) && g.Loose(), std::string("character: and they go back") + g.Now());
+        inside("and the character dies");
+        g.dead = true;
+        g.Seconds(4);
+        g.dead = false;
+        Check(g.Loose(), std::string("character: and nothing is left") + g.Now());
+        g.where[0] = 100; g.where[1] = 50;
+        inside("and the resource stops");
+        c.Stop("character");
+        const bool stopped = c.Until([&] { return !c.world.IsRunning("character"); });
+        g.Seconds(2);
+        Check(stopped && g.Near(100, 50) && g.Loose(), std::string("character: and they go back") + g.Now());
+        Check(g.Clean(), std::string("character: no errors in the other ways out") + g.Now());
+    }
+    {
+        Game g(L"character3");
+        Client& c = g.c;
+        g.Start(at);
+        g.Call("ready");
+        c.link.dresses = true;
+        c.link.kinds = {{1u, 1}, {2u, 1}};
+        c.link.worn = {1};
+        Check(c.Run("t", "ExecuteCommand('character')"), std::string("character: /character") + g.Now());
+        g.Seconds(1); g.Call("seen"); g.Seconds(1);
+        Check(g.Near(100, 50) && g.frozen && g.shows && !g.safe && g.noon < 0 && g.Told("character:in").empty(), std::string("character: later it is done where the player is") + g.Now());
+        g.Call("wear", R"({"piece":2})");
+        g.Seconds(1);
+        const bool other = c.link.worn == std::vector<uint64_t>{2};
+        g.Call("cancel");
+        g.Seconds(2);
+        Check(other && c.link.worn == std::vector<uint64_t>{1} && g.Loose() && g.Told("character:done").empty(), std::string("character: and left as it was") + g.Now());
+        c.Convar("scarlett_character_edit", "off");
+        Check(c.Run("t2", "ExecuteCommand('character')") && c.Until([&] { return c.Said("is not changed like this"); }) && !g.frozen, std::string("character: unless the server does not want it") + g.Now());
+        Check(g.Clean(), std::string("character: no errors later") + g.Now());
+    }
+}
+
+/// The police of the game arrested this player in a server with the one of scarlett-roleplay: they come out in the street of a police station, loose, and for a while
+/// the agents do not look at them. Before, they stayed where they were, running on the spot, and were arrested again and again.
+static void Arrested() {
+    wchar_t base[MAX_PATH]{}, bazaar[MAX_PATH]{};
+    if (!GetEnvironmentVariableW(L"SCARLETT_BASE", base, MAX_PATH) || !GetEnvironmentVariableW(L"SCARLETT_BAZAAR", bazaar, MAX_PATH)) { std::printf("--   arrested: ScarlettServer is not beside this repository, not checked\n"); return; }
+    const std::wstring lib = std::wstring(base) + L"\\scarlett\\lib.lua", roleplay = std::wstring(bazaar) + L"\\scarlett-roleplay\\";
+    struct Game {
+        Client c;
+        float where[3] = {100, 50, 30};
+        bool frozen = false, bound = true, unseen = false, street = true;
+        int cleared = 0, reset = 0;
+        explicit Game(const wchar_t* name) : c(name) {
+            c.link.language = "en";
+            c.pages.loading = false;
+            c.link.play = [this](const std::string& n, const Cells& in, uint64_t* ret) {
+                ret[0] = 0;
+                if (n == "DoesEntityExist" || n == "HasCollisionLoadedAroundEntity" || n == "IsScreenFadedIn") ret[0] = 1;
+                else if (n == "GetEntityHealth" || n == "GetEntityMaxHealth") ret[0] = 200;
+                else if (n == "GetEntityCoords") { ret[0] = Two(where[0], where[1]); ret[1] = detail::FloatCell(where[2]); }
+                else if (n == "SetEntityCoordsNoOffset") { where[0] = F(in.at[2]); where[1] = F(in.at[2] >> 32); where[2] = F(in.at[3]); }
+                else if (n == "FreezeEntityPosition") frozen = in.at[2] != 0;
+                else if (n == "SetPoliceIgnorePlayer") unseen = in.at[2] != 0;
+                else if (n == "ResetPlayerArrestState") ++reset;
+                else if (n == "ClearPedTasksImmediately") ++cleared;
+                else if (n == "UncuffPed") bound = false;
+                else if (n == "GetGroundZFor_3dCoord") { const float z = 12; std::memcpy(reinterpret_cast<void*>(in.at[2]), &z, 4); ret[0] = 1; }
+                else if (n == "GetPointOnRoadSide" && street) { const float at[3] = {705, -290, 12}; std::memcpy(reinterpret_cast<void*>(in.at[3]), at, sizeof(at)); ret[0] = 1; }
+                return true;
+            };
+            c.Join();
+        }
+        bool Near(float x, float y) const { return std::fabs(where[0] - x) < 12 && std::fabs(where[1] - y) < 12; }
+        void Arrest(double seconds) { c.sent.clear(); c.Event("scarlett-roleplay:arrested", mp::Writer().Array(2).Array(2).Number(700).Number(-300).Number(seconds).Take()); }
+    };
+    for (const bool street : {true, false}) {
+        Game g(street ? L"arrested" : L"arrested2");
+        Client& c = g.c;
+        g.street = street;
+        const size_t before = c.sent.size();
+        c.Start("scarlett-roleplay", c.offer.Resource("scarlett-roleplay", {FileText(lib), FileText(roleplay + L"config.lua"), FileText(roleplay + L"client.lua")}));
+        Check(c.Until([&] { return c.sent.size() > before && c.Reported("scarlett-roleplay") >= 0; }) && c.Reported("scarlett-roleplay") == 0, "arrested: it starts");
+        g.Arrest(4);
+        const bool away = c.Until([&] { return c.Sent(MessageKind::ClientEvent, "scarlett-roleplay:out") != nullptr; });
+        g.Arrest(4);  // the game says it again
+        c.Step(63);
+        Check(away && (street ? g.Near(700, -300) : g.Near(100, 50)) && !g.frozen && !g.bound && c.link.wantStars == 0 && g.cleared > 0 && g.reset > 0 && g.unseen, "arrested: out of there, in the street, with the hands free and without anybody after them [" + std::to_string(g.where[0]) + " " + std::to_string(g.where[1]) + " frozen " + std::to_string(g.frozen) + " bound " + std::to_string(g.bound) + " unseen " + std::to_string(g.unseen) + " stars " + std::to_string(c.link.wantStars) + " cleared " + std::to_string(g.cleared) + " reset " + std::to_string(g.reset) + "]");
+        c.Step(5 * 63);
+        Check(!g.unseen, "arrested: and after a while, the police looks at them again");
+        g.Arrest(30);
+        c.Step(20);
+        c.Stop("scarlett-roleplay");
+        const bool stopped = c.Until([&] { return !c.world.IsRunning("scarlett-roleplay"); });
+        c.Step(3 * 63);
+        Check(stopped && !g.unseen && !g.frozen, "arrested: also when the resource stops in the middle");
+        Check(std::none_of(c.link.log.begin(), c.link.log.end(), [](const std::string& l) { return l[0] == '2'; }), "arrested: no errors");
+    }
+}
+
+/// The key of the menu of the plugin opens the page of the character, unless a resource has that key.
+static void KeyOfLooks() {
+    wchar_t base[MAX_PATH]{};
+    if (!GetEnvironmentVariableW(L"SCARLETT_BASE", base, MAX_PATH)) { std::printf("--   looks: ScarlettServer is not beside this repository, not checked\n"); return; }
+    Client c(L"looks");
+    c.link.language = "en";
+    c.Join();
+    c.link.looksKey = 0x72;
+    c.Step(3);
+    Check(!c.link.looksByPage && c.link.looksKey == 0, "looks: without the page, the plugin has its menu, and the key of before is forgotten");
+    c.Start("other", c.offer.Resource("other", {"RegisterCommand('character', function() print('not this one') end)"}, "file " + c.offer.Put(B("<p>")) + " 3 html/index.html\nmeta ui_page html/index.html\n"));
+    Check(c.Until([&] { return c.Reported("other") == 0; }) && !c.link.looksByPage, "looks: another resource with the same order is not it");
+    c.Stop("other");
+    c.Until([&] { return !c.world.IsRunning("other"); });
+    c.Start("character", c.offer.Resource("character", {"RegisterCommand('character', function() print('asked') end)"}, "file " + c.offer.Put(B("<p>")) + " 3 html/index.html\nmeta ui_page html/index.html\n"));
+    Check(c.Until([&] { return c.Reported("character") == 0 && c.link.looksByPage; }), "looks: with the page, the one of the plugin goes away");
+    c.link.looksKey = 0x72;
+    Check(c.Until([&] { return c.Said("asked"); }), "looks: and its key opens the page");
+    c.link.log.clear();
+    Check(c.Run("gestures", "RegisterCommand('gesture', function() end) RegisterKeyMapping('gesture', 'Gestures', 'keyboard', 'F3')"), "looks: a resource with the same key");
+    c.link.looksKey = 0x72;
+    c.Step(6);
+    const bool theirs = !c.Said("asked");
+    c.link.looksKey = -1;  // the pad has no such doubt
+    Check(theirs && c.Until([&] { return c.Said("asked"); }), "looks: has it for itself");
+    c.pages.drawn = false;
+    c.Step(3);
+    Check(!c.link.looksByPage, "looks: where the pages are not seen, the one of the plugin comes back");
+    c.pages.drawn = true;
+    c.Step(3);
+    const bool again = c.link.looksByPage;
+    c.Stop("character");
+    Check(again && c.Until([&] { return !c.link.looksByPage; }), "looks: and when the resource stops");
+}
+
 int main(int count, char** given) {
     std::setvbuf(stdout, nullptr, _IONBF, 0);  // what it had said when it was stopped is known
     const std::set<std::string> only(given + (count > 0 ? 1 : 0), given + count);
     struct Part { const char* name; void (*check)(); bool engine; };
     const Part parts[] = {{"packages", Packages, true}, {"talk", Talk, true}, {"limits", Limits, true}, {"natives", Natives, true}, {"dialects", Dialects, true}, {"hud", Hud, true}, {"base", Base, true}, {"core", Core, true}, {"money", MoneyAndList, true}, {"target", Targets, true}, {"workshop", Workshop, true}, {"places", Places, true}, {"demo", Demo, true},
-        {"bones", Bones, true}, {"tasks", CharacterTasks, true}, {"traffic", StoppedCars, true}, {"seats", CitySeats, true}, {"bazaar", Bazaar, true}, {"radio", RadioOfTheServer, true}, {"applications", Applications, true}, {"races", Races, true}, {"zones", Zones, true}, {"lab", Lab, true}, {"clothes", ClothesByNumber, true}, {"labfunctions", LabFunctions, true}, {"gamephone", GamePhone, true}, {"chatpage", ChatPage, true}, {"chat", ChatOfTheServer, true}, {"pages", Pages, true}, {"keys", Keys, true}, {"javascript", JavaScript, true}, {"templates", Templates, true}, {"compat", Compat, true}, {"fivem", FiveM, true}, {"weather", Weather, true}, {"cars", Cars, true}, {"police", Police, true}, {"shops", Shops, true}, {"doors", Doors, true}, {"population", Populations, true}, {"streets", StreetsForScripts, true}, {"placed", PlacedThings, true}, {"sight", Sight, true}, {"sky", Sky, true}, {"carried", CarriedBodies, true}, {"map", Map, true}, {"ground", Ground, true}, {"gestures", Gestures, true}, {"lists", Lists, true}, {"city", City, true}, {"sounds", Sounds, true}, {"motions", Motions, true}, {"drawings", Drawings, true}, {"plates", Plates, true}, {"postals", PostalCodes, true}, {"ownmodels", OwnModels, true}, {"photos", Photos, true}, {"inhand", PhonesInHand, true}, {"boards", Boards, true}, {"builder", Builder, true}, {"things", Things, true},
+        {"bones", Bones, true}, {"tasks", CharacterTasks, true}, {"traffic", StoppedCars, true}, {"seats", CitySeats, true}, {"bazaar", Bazaar, true}, {"radio", RadioOfTheServer, true}, {"applications", Applications, true}, {"races", Races, true}, {"zones", Zones, true}, {"lab", Lab, true}, {"clothes", ClothesByNumber, true}, {"labfunctions", LabFunctions, true}, {"gamephone", GamePhone, true}, {"chatpage", ChatPage, true}, {"chat", ChatOfTheServer, true}, {"pages", Pages, true}, {"keys", Keys, true}, {"javascript", JavaScript, true}, {"templates", Templates, true}, {"compat", Compat, true}, {"fivem", FiveM, true}, {"weather", Weather, true}, {"cars", Cars, true}, {"police", Police, true}, {"shops", Shops, true}, {"doors", Doors, true}, {"population", Populations, true}, {"streets", StreetsForScripts, true}, {"placed", PlacedThings, true}, {"sight", Sight, true}, {"sky", Sky, true}, {"character", CharacterPage, true}, {"looks", KeyOfLooks, true}, {"arrested", Arrested, true}, {"carried", CarriedBodies, true}, {"map", Map, true}, {"ground", Ground, true}, {"gestures", Gestures, true}, {"lists", Lists, true}, {"city", City, true}, {"sounds", Sounds, true}, {"motions", Motions, true}, {"drawings", Drawings, true}, {"plates", Plates, true}, {"postals", PostalCodes, true}, {"ownmodels", OwnModels, true}, {"photos", Photos, true}, {"inhand", PhonesInHand, true}, {"boards", Boards, true}, {"builder", Builder, true}, {"things", Things, true},
         {"models", ModelNames, false}, {"making", Making, false}, {"painting", Painting, false}, {"discord", DiscordCheck, false}};
     for (const std::string& name : only) Check(std::any_of(std::begin(parts), std::end(parts), [&](const Part& p) { return name == p.name; }), "there is a part called " + name);
     wchar_t exe[MAX_PATH]{}, temp[MAX_PATH]{};
