@@ -221,6 +221,69 @@ static void Trips() {
     Check(still.hz < 5 && still.mean < 0.002, "of somebody who stands still almost nothing is said");
 }
 
+/// Somebody stands with their body in one way, and their copy, whose own animation is another one, hears of it for a while.
+/// @returns how far the worst bone of the copy ends up from the one of its player
+template <class D> static double Copied(D& mine, D& copy) {
+    auto body = std::make_unique<Body>();
+    auto teller = std::make_unique<Teller>();
+    PosePlayer player;
+    bool animated[kMostBones]{};
+    for (int i = 0; i < D::kCommon; ++i) animated[i] = D::Animated(i) && mine.slotOf[i] >= 0;
+    TheStage().Clear();
+    mine.Frame(1.3);
+    rig::ReadBody(mine.Skeleton(), *body);
+    Shown shown;
+    double now = 1000;
+    for (int i = 0; i < 400; ++i, now += Teller::kStepMs) {
+        Pose p, q;
+        if (!teller->Tell(*body, animated, now, p)) continue;
+        const std::vector<uint8_t> b = wire::Encode(p);
+        if (!wire::Decode(b.data(), b.size(), q)) return 9;
+        player.Hear(std::move(q), now);
+        player.At(now, shown);
+    }
+    TheStage().Begin();
+    TheStage().Put(copy.Skeleton(), D::kCommon, shown);
+    TheStage().End();
+    copy.Frame(7.0, 0.4f);
+    TheStage().Clear();
+    return copy.Off(mine).second;
+}
+
+static void Whole() {
+    std::printf("the whole body\n");
+    {
+        // Whoever fell to the ground once has more bones moved than the ones that fit in a message.
+        using Big = DollOf<280, 320>;
+        auto mine = std::make_unique<Big>(), copy = std::make_unique<Big>();
+        int moved = 0;
+        for (int i = 0; i < Big::kCommon; ++i) moved += Big::Animated(i) && mine->slotOf[i] >= 0 ? 1 : 0;
+        const double off = Copied(*mine, *copy);
+        Check(moved > kMostJoints && off < 0.004, "with " + std::to_string(moved) + " bones, more than a message takes, none is left with the animation of this game: " + F(off * 1000, 1) + " mm the worst");
+    }
+    constexpr int kShoulder = 12;
+    {
+        Doll mine, copy;
+        copy.aside[kShoulder] = {0.01f, 0.05f, -0.06f};
+        const double off = Copied(mine, copy);
+        Check(off < 0.004, "a shoulder that is in its place is put in its place, whatever the animation of this game does with it: " + F(off * 1000, 1) + " mm");
+    }
+    {
+        Doll mine, copy;
+        mine.aside[kShoulder] = {0.01f, 0.05f, -0.06f};
+        const double off = Copied(mine, copy);
+        Check(off < 0.004, "and one that its player raises is raised: " + F(off * 1000, 1) + " mm");
+    }
+    {
+        // More small bones out of their place than the ones that are told.
+        Doll mine, copy;
+        for (int i = 20; i < 100; i += 8) mine.aside[i + 4] = {0, 0.006f, 0};
+        copy.aside[kShoulder] = {0.01f, 0.05f, -0.06f};
+        const double off = Copied(mine, copy);
+        Check(off < 0.012, "also when there are too many out of place to tell them all: " + F(off * 1000, 1) + " mm");
+    }
+}
+
 // ---------------------------------------------------------------- time
 
 static void Clocks() {
@@ -440,6 +503,7 @@ int main() {
     Bytes();
     Skeletons();
     Trips();
+    Whole();
     Clocks();
     Guides();
     Threads();

@@ -74,6 +74,7 @@ struct Ent {
     std::set<uint32_t> weapons, marks;
     std::map<std::string, uint64_t> says;         // answers of the game about this entity
     std::map<std::string, double> until;          // yes until that moment
+    std::map<int32_t, int32_t> boneOf;            // the place in its skeleton of the bones with a number
     float door[6]{};
     std::vector<std::array<float, 3>> bent;       // points of its body, when something bent it
     std::vector<uint32_t> loose;                  // parts that came off
@@ -204,6 +205,12 @@ public:
         if (n == "AddExplosion") { Note(name, 0, std::vector<uint64_t>(c, c + count)); Explode(static_cast<uint32_t>(c[2]), Num(c[0]), Num(c[0] >> 32), Num(c[1])); return; }
         if (n == "DeleteObject") { uint64_t h[2]; std::memcpy(h, reinterpret_cast<const void*>(c[0]), 16); Note(name, h[0]); Delete(h[0]); return; }
 
+        if (n == "GetPedBoneIndex") {
+            const Ent* const who = Get(c[0]);
+            const auto at = who != nullptr ? who->boneOf.find(static_cast<int32_t>(c[2])) : std::map<int32_t, int32_t>::const_iterator{};
+            ret[0] = static_cast<uint64_t>(static_cast<int64_t>(who != nullptr && at != who->boneOf.end() ? at->second : -1));
+            return;
+        }
         if (n == "GetInteriorAtCoords") { ret[0] = Num(c[0]) > roomFrom ? 9 : 0; return; }
         if (n == "RequestAnimDict") { Note(name, 0, {c[0]}); clips.insert(c[0]); return; }
         if (n == "HasAnimDictLoaded") { ret[0] = clips.count(c[0]); return; }

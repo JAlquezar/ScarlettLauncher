@@ -54,6 +54,7 @@ struct Pair {
     Side a, b;
     bool agreed = true;
     std::vector<Instant> film;
+    std::function<void()> after;  // once the game of B has the body of the copy in its place
     double clock = 0;
     size_t poses = 0;
     // The worst while it is measured: the place and the bones of the copy against the instant of its player that is nearest.
@@ -117,6 +118,7 @@ struct Pair {
             See(b, a, now);
             a.other.Frame(clock, 0.5f, a.stage);
             b.other.Frame(clock * 1.3 + 2, 0.5f, b.stage);
+            if (after) after();
             Carry(a, b, 7);
             Carry(b, a, 9);
             Measure();
@@ -291,6 +293,23 @@ static void Details() {
         p->Run(3);
         Check(p->b.Orders("PlayFacialAnim") == first, "switched off in the server, it does not move");
     }
+}
+
+/// An arm that the game moves after the posture is seen in the log with its name.
+static void Arms() {
+    std::printf("the arms, as they come out\n");
+    const motion::Person person;
+    auto p = std::make_unique<Pair>(0, &person);
+    for (size_t i = 0; i < person.names.size(); ++i) p->b.Copy().boneOf[bones::TagOf(person.names[i])] = static_cast<int32_t>(i);
+    p->Offer();
+    const auto told = [&] { std::string last; for (const std::string& l : p->b.logs) if (l.find("arms looked at") != std::string::npos) last = l; p->b.logs.clear(); return last; };
+    p->Run(13, {}, 0.1f);
+    const std::string good = told();
+    Check(good.find("as they were put") != std::string::npos, "the arms of a copy come out as they were put: " + good);
+    p->after = [&] { p->b.other.Pull(person.Bone("SKEL_L_UpperArm"), body::About(1, 0, 0, 0.6f)); };
+    p->Run(21, {}, 0.1f);
+    const std::string bad = told();
+    Check(bad.find("L_UpperArm") != std::string::npos && bad.find("R_UpperArm") == std::string::npos && bad.find(" 34 deg") != std::string::npos, "and one that somebody pulls is told: " + bad);
 }
 
 /// A street with people: this game moves some of them, and the other one has their copies.
@@ -533,6 +552,7 @@ int main() {
     Fights();
     Backs();
     Details();
+    Arms();
     OnTheStreet();
     std::printf("selfcheck_body: %d failed\n", g_failed);
     return g_failed == 0 ? 0 : 1;

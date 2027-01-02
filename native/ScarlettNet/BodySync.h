@@ -4,6 +4,7 @@
 // skeleton is another one, copies go on moving with the orders of LiveBody.h.
 #pragma once
 
+#include "BodyMirror.h"
 #include "BodyRig.h"
 #include "GameCalls.h"
 #include "LiveWire.h"
@@ -210,6 +211,7 @@ public:
         }
         Unlean(o.shown, s.tilt);
         if (!stage_->Put(s.skeleton, o.common, o.shown)) return nullptr;
+        o.mirror.Step(base, ped, s.skeleton, o.shown, nowMs);
         ++stats_.shown;
         return &o.shown;
     }
@@ -275,10 +277,12 @@ public:
             s.unread, s.heard, s.nameless, s.shown, written - written_);
         written_ = written;
         std::string all = t;
-        for (const auto& o : others_) {
-            if (nowMs - o.second.heardMs > 3000) continue;
-            std::snprintf(t, sizeof(t), "; %s %.0f ms late, %.0f left", o.first.substr(0, 8).c_str(), o.second.player.ReserveMs(), o.second.player.LeftMs());
-            if (all.size() < 400) all += t;
+        for (auto& o : others_) {
+            const std::string arms = o.second.mirror.Told();
+            if (nowMs - o.second.heardMs > 3000 || all.size() >= 600) continue;
+            std::snprintf(t, sizeof(t), "; %s %.0f ms late, %.0f left, %zu bones", o.first.substr(0, 8).c_str(), o.second.player.ReserveMs(), o.second.player.LeftMs(), o.second.shown.joints.size());
+            all += t;
+            if (!arms.empty()) all += ", " + arms;
         }
         return all;
     }
@@ -353,6 +357,7 @@ private:
     struct Other {
         PosePlayer player;
         Shown shown;
+        Mirror mirror;
         double heardMs = 0, lookedMs = 0;
         uintptr_t skeleton = 0;
         uint32_t print = 0;

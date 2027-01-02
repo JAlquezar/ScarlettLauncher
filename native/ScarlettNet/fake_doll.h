@@ -8,6 +8,7 @@
 
 #include <cmath>
 #include <cstring>
+#include <map>
 #include <utility>
 #include <vector>
 
@@ -20,12 +21,12 @@ inline Turn About(float x, float y, float z, float angle) {
 
 /// Common bones that an animation moves, others that the game works out from them, and clothes. As in the game, some bones have no
 /// room of their own in the block of numbers.
-class Doll {
+template <int Common, int Total> class DollOf {
 public:
-    static constexpr int kCommon = 140, kTotal = 180;
+    static constexpr int kCommon = Common, kTotal = Total;
 
     /// @param like the first bones are the ones of a person, with their names and their own turns at rest
-    explicit Doll(unsigned print = 0, const motion::Person* like = nullptr) : people(like != nullptr ? static_cast<int>(like->names.size()) : 0) {
+    explicit DollOf(unsigned print = 0, const motion::Person* like = nullptr) : people(like != nullptr ? static_cast<int>(like->names.size()) : 0) {
         for (int i = 0; i < kTotal; ++i) {
             if (i < people) { parents[i] = static_cast<int16_t>(like->frame.parent[i]); restAt[i] = like->frame.at[i]; restTurn[i] = like->frame.turn[i]; continue; }
             // Pelvis, a column, and limbs of eight bones that hang from it.
@@ -82,6 +83,7 @@ public:
             const Turn q = restTurn[i] * About(1.0f + i % 3, static_cast<float>(i % 5), 1.0f, size * 0.6f * static_cast<float>(std::sin(t * (1.5 + 0.1 * (i % 7)) + i)));
             Spot at = restAt[i];
             if (i == 1) at.z += size * 0.05f * static_cast<float>(std::sin(t * 6));
+            if (const auto away = aside.find(i); away != aside.end()) at = at + away->second;
             std::memcpy(&block[2 * i], &at, 12);
             std::memcpy(&block[2 * i + 1], &q, 16);
         }
@@ -128,9 +130,11 @@ public:
         s.Write(Skeleton(), Block(), Map());
         Compose();
     }
+    /// What the game does to a bone once the whole body is in its place, as a hand that goes to a weapon.
+    void Pull(int i, Turn by) { auto& r = reinterpret_cast<rig::Row*>(memory.data())[slots + 1 + slotOf[i]]; r.q = by * r.q; }
     Spot Placed(int i) const { const auto& r = reinterpret_cast<const rig::Row*>(memory.data())[slots + 1 + slotOf[i]]; return {r.at[0], r.at[1], r.at[2]}; }
     /// How far its bones are from those of another: on average, and the worst.
-    std::pair<double, double> Off(const Doll& o) const {
+    std::pair<double, double> Off(const DollOf& o) const {
         double sum = 0, most = 0; int n = 0;
         for (int i = 0; i < kTotal; ++i) if (slotOf[i] >= 0) { const double d = Apart(Placed(i), o.Placed(i)); sum += d; most = (std::max)(most, d); ++n; }
         return {sum / n, most};
@@ -146,6 +150,8 @@ public:
     std::vector<Line> memory, block;
     std::vector<uint8_t> rest, piece, skeleton;
     std::vector<uint16_t> map;
+    std::map<int, Spot> aside;  // bones that the animation takes out of their place, as a shoulder that goes up
 };
+using Doll = DollOf<140, 180>;
 
 }  // namespace scarlett::body

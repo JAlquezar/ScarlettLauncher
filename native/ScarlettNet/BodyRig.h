@@ -196,12 +196,15 @@ private:
 class Stage {
 public:
     static constexpr int kBodies = 80, kSchools = 12, kLessonFrames = 60;
+    /// What is known of a body is put together from many messages, so it has more bones than the ones that fit in one.
+    static constexpr int kMostWorn = 512;
 
     struct Posture {
         float weight = 0;
         int common = 0, joints = 0, shifts = 0;
-        uint16_t bone[kMostJoints]{};
-        Turn turn[kMostJoints]{};
+        uint16_t bone[kMostWorn]{};
+        bool inPlace[kMostWorn]{};  // its player has it where the skeleton has it at rest
+        Turn turn[kMostWorn]{};
         uint16_t shifted[kMostShifts]{};
         Spot at[kMostShifts]{};
     };
@@ -220,7 +223,16 @@ public:
         p.weight = s.weight;
         p.common = common;
         p.joints = p.shifts = 0;
-        for (const Joint& j : s.joints) if (j.bone < common && p.joints < kMostJoints) { p.bone[p.joints] = j.bone; p.turn[p.joints++] = j.turn; }
+        // A bone that is out of its place is told, so one that is not told is in its place. With more of them than can be told, that
+        // is only sure of the long ones, which go first.
+        const bool all = s.shifts.size() < static_cast<size_t>(kMostShifts);
+        for (const Joint& j : s.joints) {
+            if (j.bone >= common || p.joints >= kMostWorn) continue;
+            const bool out = std::any_of(s.shifts.begin(), s.shifts.end(), [&](const Shift& t) { return t.bone == j.bone; });
+            p.bone[p.joints] = j.bone;
+            p.inPlace[p.joints] = !out && j.bone >= 2 && (all || j.fine);
+            p.turn[p.joints++] = j.turn;
+        }
         for (const Shift& t : s.shifts) if (t.bone < common && p.shifts < kMostShifts && Finite(t.at)) { p.shifted[p.shifts] = t.bone; p.at[p.shifts++] = t.at; }
         mine->ready.store(next, std::memory_order_release);
         mine->seen = true;
@@ -287,17 +299,15 @@ public:
         if (taken_.load(std::memory_order_acquire) == 0 || (marks_.load(std::memory_order_relaxed) & Mark(skeleton)) == 0) return;
         for (const Seat& seat : seats_) {
             if (seat.skeleton.load(std::memory_order_acquire) != skeleton) continue;
-            Posture p;
-            // It is copied first. Whoever was stopped for two whole frames in the middle of it copies it again.
-            for (int tries = 0;; ++tries) {
+            // It goes straight to its place: a copy of it would be too much for the stack of a thread that is not ours. Whoever was
+            // stopped for two whole frames in the middle of it puts it again.
+            for (int tries = 0; tries < kTries; ++tries) {
                 const uint32_t was = seat.ready.load(std::memory_order_acquire);
-                p = seat.page[was % 3];
+                if (!WriteOn(skeleton, block, map, seat.page[was % 3])) { broken_.store(true, std::memory_order_relaxed); return; }
                 std::atomic_thread_fence(std::memory_order_acquire);
                 if (seat.ready.load(std::memory_order_relaxed) - was < 2) break;
-                if (tries == 3) return;
             }
-            if (!WriteOn(skeleton, block, map, p)) broken_.store(true, std::memory_order_relaxed);
-            else written_.fetch_add(1, std::memory_order_relaxed);
+            written_.fetch_add(1, std::memory_order_relaxed);
             return;
         }
     }
@@ -330,6 +340,7 @@ public:
     }
 
 private:
+    static constexpr int kTries = 32;
     struct Seat {
         std::atomic<uintptr_t> skeleton{0};
         std::atomic<uint32_t> ready{0};
@@ -339,34 +350,57 @@ private:
     struct School { std::atomic<uintptr_t> skeleton{0}; uint64_t frame = 0; Hands hands; };
     static uint64_t Mark(uintptr_t skeleton) { return 1ull << ((skeleton >> 4 ^ skeleton >> 10 ^ skeleton >> 16) & 63); }
 
+    /// @param p somebody may be writing on it: no number of it is taken for good without looking at it
     static bool WriteOn(uintptr_t skeleton, uintptr_t block, uintptr_t map, const Posture& p) noexcept {
-        if (p.weight <= 0) return true;
+        const float weight = p.weight;
+        if (!(weight > 0)) return true;
         __try {
-            if (rig::Read<int32_t>(skeleton + 0x1D0) != p.common) return true;
-            for (int i = 0; i < p.joints; ++i) {
-                float* to = rig::Of(block, map, p.bone[i]).turn;
-                if (to == nullptr) continue;
-                Turn q = p.turn[i];
-                if (p.weight < 1.0f) {
-                    Turn was;
-                    std::memcpy(&was, to, sizeof(was));
-                    if (!rig::Said(to) || !Settle(was)) continue;  // without something to come from it would appear all at once
-                    q = Between(was, q, p.weight);
+            const int common = rig::Read<int32_t>(skeleton + 0x1D0);
+            if (common != p.common || common > kMostBones) return true;
+            const auto rest = rig::Read<uintptr_t>(rig::Read<uintptr_t>(skeleton + 0x18) + 0x28);
+            const int joints = (std::min)(p.joints, kMostWorn), shifts = (std::min)(p.shifts, kMostShifts);
+            for (int i = 0; i < joints; ++i) {
+                const int bone = p.bone[i];
+                if (bone >= common) continue;
+                const rig::Places to = rig::Of(block, map, bone);
+                if (to.turn != nullptr) {
+                    Turn q = p.turn[i];
+                    if (weight < 1.0f) {
+                        Turn was;
+                        std::memcpy(&was, to.turn, sizeof(was));
+                        if (!rig::Said(to.turn) || !Settle(was)) continue;  // without something to come from it would appear all at once
+                        q = Between(was, q, weight);
+                    }
+                    std::memcpy(to.turn, &q, sizeof(q));
                 }
-                std::memcpy(to, &q, sizeof(q));
+                // The animation of this game may have taken it out of its place: a shoulder that goes up with a weapon, under an arm that hangs.
+                if (p.inPlace[i]) Place(to.at, AtRest(rest, bone), weight);
             }
-            for (int i = 0; i < p.shifts; ++i) {
-                float* to = rig::Of(block, map, p.shifted[i]).at;
+            for (int i = 0; i < shifts; ++i) {
+                const int bone = p.shifted[i];
+                if (bone >= common) continue;
+                float* const to = rig::Of(block, map, bone).at;
                 if (to == nullptr || !rig::Said(to)) continue;
-                Spot was, at = p.at[i];
-                std::memcpy(&was, to, sizeof(was));
+                Spot from, at = p.at[i];
+                if (bone < 2) std::memcpy(&from, to, sizeof(from)); else from = AtRest(rest, bone);
                 // Nobody may stretch a body: the first ones carry it, and the rest move a hand's breadth at the most.
-                if (!Finite(was) || Apart(was, at) > (p.shifted[i] < 2 ? kMostShift : 0.35f)) continue;
-                if (p.weight < 1.0f) at = Between(was, at, p.weight);
-                std::memcpy(to, &at, sizeof(at));
+                if (!Finite(from) || !(Apart(from, at) <= (bone < 2 ? kMostShift : 0.35f))) { if (bone < 2) continue; at = from; }
+                Place(to, at, weight);
             }
             return true;
         } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+    }
+    static Spot AtRest(uintptr_t rest, int bone) { Spot at; std::memcpy(&at, reinterpret_cast<const void*>(rest + 80ull * bone + 16), sizeof(at)); return at; }
+    /// A bone whose place nobody has said is at rest already.
+    static void Place(float* to, Spot at, float weight) {
+        if (to == nullptr || !rig::Said(to)) return;
+        if (weight < 1.0f) {
+            Spot was;
+            std::memcpy(&was, to, sizeof(was));
+            if (!Finite(was)) return;
+            at = Between(was, at, weight);
+        }
+        std::memcpy(to, &at, sizeof(at));
     }
 
     Seat seats_[kBodies];

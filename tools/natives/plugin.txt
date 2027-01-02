@@ -40,6 +40,7 @@ GetIsTaskActive           | 0x3855BEAA4F89FCCE | e i                   | b
 IsWeaponAGun              | 0x114246A28FA41D68 | h                     | b
 IsWeaponThrowable         | 0xED257DEECF183E94 | h                     | b
 GetProjectileOfPed        | 0x45C31B9F8782A497 | e                     | e
+GetPedBoneIndex           | 0x41A551CEC0BD72F7 | e i                   | i
 GetPedWetness             | 0x4C68AA237855126A | e                     | f
 IsPedBloody               | 0xE63EAC6E775AA9B4 | e                     | b
 IsPedOnVehicle            | 0x8671A054988DD514 | e b                   | b

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Written by tools/natives/natives.py. Do not edit: change plugin.txt and run it again.
-// Table 8950667fd1bebca4fef408130509d2893fc701066b8b1c131a919525e60959a0
+// Table 8ffe75bee05f89f187a1a1deab3eec11094857fe91780fb8ad69ea90e8912e89
 #pragma once
 
 namespace scarlett::game {
@@ -38,6 +38,7 @@ enum class Fn : uint16_t {
     IsWeaponAGun,
     IsWeaponThrowable,
     GetProjectileOfPed,
+    GetPedBoneIndex,
     GetPedWetness,
     IsPedBloody,
     IsPedOnVehicle,
@@ -210,7 +211,7 @@ enum class Fn : uint16_t {
     ListClose,
 };
 
-/// 202 functions. Build 1.0.2.1.
+/// 203 functions. Build 1.0.2.1.
 inline constexpr Row kRows[] = {
     {"IsPedHuman", 0x566D8862467FF9E2ull, 0x04BD0A10u, 80},  // e -> b
     {"IsPedJumping", 0xFF5F4068312543A6ull, 0x04BD0EA0u, 105},  // e -> b
@@ -244,6 +245,7 @@ inline constexpr Row kRows[] = {
     {"IsWeaponAGun", 0x114246A28FA41D68ull, 0x04A8AE30u, 69},  // h -> b
     {"IsWeaponThrowable", 0xED257DEECF183E94ull, 0x04A8B9D0u, 69},  // h -> b
     {"GetProjectileOfPed", 0x45C31B9F8782A497ull, 0x04A857D0u, 117},  // e -> e
+    {"GetPedBoneIndex", 0x41A551CEC0BD72F7ull, 0x04BCBFF0u, 111},  // e i -> i
     {"GetPedWetness", 0x4C68AA237855126Aull, 0x04BCDBA0u, 114},  // e -> f
     {"IsPedBloody", 0xE63EAC6E775AA9B4ull, 0x04BCF4C0u, 105},  // e -> b
     {"IsPedOnVehicle", 0x8671A054988DD514ull, 0x04BF5C80u, 115},  // e b -> b
@@ -448,6 +450,7 @@ inline bool GetIsTaskActive(uintptr_t base, abi::NativeHandle p1, int32_t p2) { 
 inline bool IsWeaponAGun(uintptr_t base, uint32_t p1) { Args a; a.H(p1); return Ask(base, Fn::IsWeaponAGun, a).B(); }
 inline bool IsWeaponThrowable(uintptr_t base, uint32_t p1) { Args a; a.H(p1); return Ask(base, Fn::IsWeaponThrowable, a).B(); }
 inline abi::NativeHandle GetProjectileOfPed(uintptr_t base, abi::NativeHandle p1) { Args a; a.E(p1); return Ask(base, Fn::GetProjectileOfPed, a).E(); }
+inline int32_t GetPedBoneIndex(uintptr_t base, abi::NativeHandle p1, int32_t p2) { Args a; a.E(p1); a.I(p2); return Ask(base, Fn::GetPedBoneIndex, a).I(); }
 inline float GetPedWetness(uintptr_t base, abi::NativeHandle p1) { Args a; a.E(p1); return Ask(base, Fn::GetPedWetness, a).F(); }
 inline bool IsPedBloody(uintptr_t base, abi::NativeHandle p1) { Args a; a.E(p1); return Ask(base, Fn::IsPedBloody, a).B(); }
 inline bool IsPedOnVehicle(uintptr_t base, abi::NativeHandle p1, bool p2) { Args a; a.E(p1); a.B(p2); return Ask(base, Fn::IsPedOnVehicle, a).B(); }
