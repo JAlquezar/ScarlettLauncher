@@ -1,26 +1,25 @@
-# Scarlett Launcher v2.26.0
+# Scarlett Launcher v2.27.0
 
-La página de servidores cambia de aspecto: la lista a la izquierda y, al lado, el servidor elegido con una foto que llena la página. Lleva el mismo ScarlettNet v2.58.0 y se usa con Scarlett Server v2.32.0.
+El menú para crear el personaje ya sale siempre, y la policía te deja marchar después de detenerte. Lleva ScarlettNet v2.59.0 y se usa con Scarlett Server v2.33.0, que trae el menú nuevo.
+
+## Arreglado
+
+- **Atrapado en la azotea sin menú.** El menú se pedía una sola vez, y se perdía si el juego aún no podía dibujarlo o si su ventana se ocultaba un momento. Ahora está abierto mientras estás en la azotea, y vuelve solo.
+- **Cambiar de servidor desde la azotea** te saca de ella antes de entrar en el siguiente.
+- **Detenido una y otra vez.** Después de una detención quedas suelto, sin esposas, y los agentes no te persiguen durante ocho segundos. Un servidor puede dar más.
 
 ## Nuevo
 
-- **Cada servidor tiene su foto**, a toda la página. Cambia al elegir otro. Si un servidor no responde, su foto sale en blanco y negro.
-- **La lista y el servidor elegido se ven siempre a la vez.** Ya no hay que subir y bajar por la página.
-- **Dos clics en un servidor entran en él.** Con un clic se elige.
-- **Ordenar y filtrar** están en un botón junto al buscador.
-- **La imagen propia de un servidor** llena la página si mide al menos 900 x 420 píxeles. Si es más pequeña, sale solo en la lista.
-
-## Cambia
-
-- Se retiran las ciudades dibujadas de la v2.25.0. La gente que hay dentro se lee en número y en una barra.
+- **F3 abre el menú nuevo del personaje** en los servidores que lo tienen. Si otro recurso del servidor usa F3, se abre con `/character`.
+- **Jason y Lucia son los del juego** cuando un recurso los pide. Antes salía una copia con otra ropa.
 
 ## English
 
-- New servers page: the list on the left, and the server you choose beside it, with a photograph that fills the page.
-- One click chooses a server. A double click enters it.
-- A server that does not answer has its photograph in black and white.
-- Sorting and filters are behind one button, next to the search box.
-- A server's own picture fills the page from 900 x 420 pixels.
+- The character menu is always there on the rooftop, also when the game is slow to draw it or its window was hidden for a moment.
+- Going to another server from the rooftop takes you out of it first.
+- After an arrest you are free, without handcuffs, and the police leave you alone for eight seconds.
+- F3 opens the new character menu on servers that have it, and Jason and Lucia are the ones of the game itself.
+- Not played in GTA VI yet. Use it with Scarlett Server v2.33.0.
 
 ## Estado
 
@@ -28,5 +27,5 @@ La página de servidores cambia de aspecto: la lista a la izquierda y, al lado, 
 |---|---|
 | Compilado | Sí |
 | Tests automáticos | 341 de 341 |
-| Clics de ratón simulados sobre la página | 82 de 82 |
-| Validado en el PC de un jugador | Pendiente |
+| Comprobaciones nativas | Todas, con el menú nuevo en el motor de páginas real |
+| Validado en partida | Pendiente |
