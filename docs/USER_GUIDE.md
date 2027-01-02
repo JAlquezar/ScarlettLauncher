@@ -30,11 +30,13 @@ Welcome to **Scarlett Launcher**, an open-source (`Apache-2.0`) Windows launcher
 
 ## 5. Online / Community Servers (`ScarlettServer`)
 - Write the code that a friend gives you, such as `K2YB-RHVP-ECR9`, to enter their server without its address and without anybody opening ports. The launcher has to stay open while you play.
-- Browse public directories or connect directly via `IP:Port` (with optional DPAPI encrypted password storage).
-- Inspect server rules, banner, social links, synced stats, and required mods.
+- In **Online / Co-Op > Servers**, the server that you choose is shown big over a city of its own, and the others are under it. Every lit window is someone playing. A dark city is a server that does not answer. The host can use a picture in its place.
+- **Enter with a code** also takes an address (`IP:port`), keeps a server in your list and looks for servers in your network. Passwords that you ask it to remember are encrypted with your Windows user.
+- **More about this server** shows what you have in it, the mods that it asks for, its rules and its links.
+- Your name, your character, your keys and your voice are in **Your profile and keys**, on the same page.
 - The launcher remembers the key of each server. If one day the server at the same address has another, it asks you before sending anything: whoever runs it may have installed it again, or it may be another server.
 - When a server says that it is going to restart, the game stays open and you go back in by yourself as soon as it is on again. The launcher has to be open. It is turned off in **Settings > Hardware, Saves & Menu**.
-- Click **Connect & Play** to automatically switch to any linked Modpack, verify/download mandatory mods (SHA-256), write `mods/scarlett_session.json`, deploy the native clean-room **`ScarlettNet.asi`** bridge, and launch the game with live announcement & reconnect monitoring.
+- Click **Play** to automatically switch to any linked Modpack, verify/download mandatory mods (SHA-256), write `mods/scarlett_session.json`, deploy the native clean-room **`ScarlettNet.asi`** bridge, and launch the game with live announcement & reconnect monitoring.
 
 - To try a server as two players with only one PC, see [TWO_GAMES.md](TWO_GAMES.md).
 

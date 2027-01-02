@@ -85,7 +85,7 @@ public static class ServerBannerCache
             var bmp = new BitmapImage();
             bmp.BeginInit();
             bmp.CacheOption = BitmapCacheOption.OnLoad;
-            bmp.DecodePixelWidth = 640;
+            bmp.DecodePixelWidth = 960;
             bmp.StreamSource = ms;
             bmp.EndInit();
             bmp.Freeze();

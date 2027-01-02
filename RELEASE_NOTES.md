@@ -1,31 +1,36 @@
-# Scarlett Launcher v2.24.0
+# Scarlett Launcher v2.25.0
 
-El juego ya no se para un instante cada cinco segundos, y los demás jugadores llevan bien el brazo con un arma en la mano. Trae ScarlettNet v2.58.0. Úsalo con Scarlett Server v2.32.0.
-
-## Arreglado
-
-- **Un parón cada cinco segundos.** Al copiar el clima del servidor, el plugin buscaba en la memoria del juego de una forma muy lenta: entre 50 y 290 milisegundos cada vez, según el PC. Ahora no se nota.
-- **El hombro y el brazo de los demás con un arma sin apuntar.** Si el jugador tenía el hombro en su sitio, su copia dejaba el que ponía su propia animación, y el brazo quedaba metido en el cuerpo.
-- **Partes del cuerpo que dejaban de copiarse** después de que ese jugador se cayera o muriera una vez.
-- **Cierres del juego que no quedaban anotados**, cuando se quedaba sin pila y otro programa usaba la poca que había.
+La lista de servidores es nueva. Cada servidor es una ciudad de noche, y cada ventana encendida es alguien jugando. El resto no cambia: lleva el mismo ScarlettNet v2.58.0 y se usa con Scarlett Server v2.32.0.
 
 ## Nuevo
 
-- El registro dice si los brazos de las copias quedan como los tiene su jugador. Si algo del juego los mueve después, pone qué hueso y cuánto.
+- **El servidor que eliges se ve en grande**, con su nombre, la gente que hay, a qué distancia está y el botón de jugar. Si no eliges, sale el último en el que jugaste o el que tiene más gente.
+- **Una ciudad para cada servidor.** Siempre es la misma, y sus luces son las personas que hay dentro. Si no responde, está a oscuras. Si quien lo lleva puso una imagen, se ve la imagen.
+- **La lista se actualiza sola cada minuto** mientras la miras. Solo se pregunta al hub, no a los servidores.
+- **Más sobre este servidor**: lo que tienes ahí, los mods que pide, sus reglas y sus enlaces.
+- **Entrar con un código** está arriba, a la vista. Ahí también se guarda un servidor en tu lista y se busca en tu red.
+- **Tu perfil y teclas** tiene su propia pestaña. Antes estaba encima de la lista, y los servidores quedaban abajo del todo.
+
+## Arreglado
+
+- La contraseña escrita junto a un código ya no se envía al entrar en otro servidor de la lista.
+- Los servidores encontrados en tu red salían como apagados aunque respondieran.
+- La dirección de un servidor también se oculta en la lista con el modo streamer.
+- Al mirar un servidor y pasar a otro deprisa, los datos del primero podían aparecer en el segundo.
 
 ## English
 
-- The game no longer stands still for a moment every five seconds. The plugin was searching the memory of the game in a very slow way to copy the weather of the server.
-- The shoulder and arm of other players look right when they carry a weapon without aiming.
-- Parts of a body no longer stop being copied after that player has fallen or died once.
-- The log now says whether the arms of other players come out as they should.
-- A kind of crash that could go unrecorded is now always in the crash log.
-- Not played in GTA VI yet. Use it with Scarlett Server v2.32.0.
+- The list of servers is new. Each server is a city at night, and every lit window is someone playing.
+- The server that you choose is shown big, with its people, its distance and the button to play. The others are under it.
+- The list refreshes by itself every minute while you look at it. A server that does not answer is a dark city.
+- Entering with a code is at the top of the page, and your profile and keys have a tab of their own.
+- A password written beside a code is no longer sent to another server of the list, and the servers of your network no longer look switched off.
 
 ## Estado
 
 | Comprobación | Resultado |
 |---|---|
 | Compilado | Sí |
-| Tests automáticos | 320 de 320, y las comprobaciones en un juego simulado |
-| Validado en partida | Pendiente |
+| Tests automáticos | 338 de 338 |
+| La página, con un servidor de prueba en el mismo PC | Sí: elegir, actualizar, favoritos, guardar, sin respuesta y modo streamer |
+| Validado en el PC de un jugador | Pendiente |

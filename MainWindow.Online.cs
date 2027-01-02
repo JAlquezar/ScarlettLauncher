@@ -21,7 +21,7 @@ public partial class MainWindow
             if (string.IsNullOrWhiteSpace(discovered))
             {
                 _masterServers = Array.Empty<ServerEndpoint>();
-                RenderServerCards();
+                ServersLooked(failed: false);
                 SetStatus(I18n.T("str.online.master_cleared"));
                 return;
             }
@@ -39,7 +39,7 @@ public partial class MainWindow
             _catalogRunners = await RunnerCatalog.FetchRemoteCatalogAsync(cts.Token, masterUrl);
             _modCatalog = await ModCatalog.FetchRemoteCatalogAsync(cts.Token, masterUrl);
             BackendStatusInfo? st = await BackendDiscoveryService.FetchBackendStatusAsync(masterUrl, cts.Token);
-            RenderServerCards();
+            ServersLooked(failed: false);
             RenderCatalogCards();
             RenderModsViews();
             SetStatus(!string.IsNullOrWhiteSpace(st?.GlobalNotice)
@@ -87,72 +87,17 @@ public partial class MainWindow
                 _masterServers = await ScarlettServerClient.FetchMasterDirectoryAsync(effectiveMaster, ct);
                 await RefreshNewsAsync(effectiveMaster, ct);
             }
+            ServersLooked(failed: false);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
-        catch (Exception ex) { AppendLog($"[scarlett] the hub did not give its list, so the one of before stays: {ex.Message}"); }
+        catch (Exception ex)
+        {
+            AppendLog($"[scarlett] the hub did not give its list, so the one of before stays: {ex.Message}");
+            ServersLooked(failed: true);
+        }
 
         foreach ((string id, ServerProbeResult answer) in await ServerBrowserTools.ProbeAllConcurrentAsync(toAsk(), 8, ct))
             _probeResults[id] = answer;
-    }
-
-    private void OnServerFilterChanged(object sender, RoutedEventArgs e)
-    {
-        if (_config is null) return;
-        RenderServerCards();
-    }
-
-    private void OnServerSortOrRegionChanged(object sender, SelectionChangedEventArgs e)
-    {
-        if (_config is null || ListServerCards is null) return;
-        RenderServerCards();
-    }
-
-    private async void OnDirectConnect(object sender, RoutedEventArgs e)
-    {
-        string addr = TxtDirectIp.Text.Trim();
-        if (string.IsNullOrWhiteSpace(addr))
-        {
-            MessageBox.Show(this, I18n.T("str.online.direct_ip_missing"), "Scarlett Launcher", MessageBoxButton.OK, MessageBoxImage.Warning);
-            return;
-        }
-
-        string? pass = string.IsNullOrEmpty(PwdDirectPass.Password) ? null : PwdDirectPass.Password;
-        await ConnectToScarlettServerAsync(addr, pass, null, ChkDirectRememberPass.IsChecked == true);
-    }
-
-    private void OnToggleAddServer(object sender, RoutedEventArgs e)
-    {
-        bool show = BorderAddServer.Visibility != Visibility.Visible;
-        BorderAddServer.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
-        if (!show) { TxtServerName.Clear(); TxtServerAddr.Clear(); }
-    }
-
-    private void OnSaveCustomServer(object sender, RoutedEventArgs e)
-    {
-        string name = TxtServerName.Text.Trim();
-        string addr = TxtServerAddr.Text.Trim();
-        string kind = ComboTag(CmbServerKind, "scarlett-server");
-        if (string.IsNullOrWhiteSpace(name) || string.IsNullOrWhiteSpace(addr))
-        {
-            MessageBox.Show(this, I18n.T("str.online.add_server_invalid"), "Scarlett Launcher", MessageBoxButton.OK, MessageBoxImage.Warning);
-            return;
-        }
-
-        _config.SavedServers.Add(new ServerEndpoint
-        {
-            Id = $"custom-{Guid.NewGuid():N}"[..16],
-            Name = name,
-            Address = addr,
-            ProviderKind = kind,
-            Region = "Private / Custom",
-            Description = $"Endpoint {kind}.",
-            IsCustom = true,
-        });
-        ConfigStore.Save(_config);
-        BorderAddServer.Visibility = Visibility.Collapsed;
-        TxtServerName.Clear();
-        TxtServerAddr.Clear();
-        RenderServerCards();
     }
 
     private void ToggleFavorite(ServerEndpoint srv)

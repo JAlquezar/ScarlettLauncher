@@ -47,6 +47,7 @@ public partial class MainWindow
         PopulateCharacterAndOnlineSaveUi();
         InitializeOnlineKeybindsUi();
 
+        InitializeServerList();
         RefreshOnlineView();
 
         _onlineCts?.Cancel();
@@ -61,6 +62,7 @@ public partial class MainWindow
             if (!string.IsNullOrWhiteSpace(effectiveMaster))
             {
                 _masterServers = await ScarlettServerClient.FetchMasterDirectoryAsync(effectiveMaster, ct);
+                ServersLooked(failed: false);
                 await RefreshNewsAsync(effectiveMaster, ct);
                 BackendStatusInfo? st = await BackendDiscoveryService.FetchBackendStatusAsync(effectiveMaster, ct);
                 if (!string.IsNullOrWhiteSpace(st?.GlobalNotice))
@@ -69,7 +71,7 @@ public partial class MainWindow
                 if (netSynced)
                     AppendLog($"[scarlett-net] {netSyncMsg}");
             }
-            RenderServerCards();
+            ServersLooked(failed: false);
 
             Dictionary<string, ServerProbeResult> probed = await ServerBrowserTools.ProbeAllConcurrentAsync(ServersToAsk, 6, ct);
             foreach (var kv in probed)
@@ -77,7 +79,11 @@ public partial class MainWindow
             RenderServerCards();
         }
         catch (OperationCanceledException) { /* cancelled on close */ }
-        catch (Exception ex) { AppendLog($"[scarlett] server directory sync skipped: {ex.Message}"); }
+        catch (Exception ex)
+        {
+            AppendLog($"[scarlett] server directory sync skipped: {ex.Message}");
+            ServersLooked(failed: _masterServers.Count == 0);
+        }
     }
 
     private void RefreshOnlineView()
@@ -102,13 +108,14 @@ public partial class MainWindow
 
     private void OnOnlineSubTab(object sender, RoutedEventArgs e)
     {
-        if (PanelOnlineCoop is null || PanelOnlineServers is null)
+        if (PanelOnlineCoop is null || PanelOnlineServers is null || PanelOnlineProfile is null)
             return;
 
-        bool coop = TabOnlineCoop.IsChecked == true;
-        PanelOnlineCoop.Visibility = coop ? Visibility.Visible : Visibility.Collapsed;
-        PanelOnlineServers.Visibility = coop ? Visibility.Collapsed : Visibility.Visible;
-        if (!coop) RenderServerCards();
+        static Visibility If(bool? shown) => shown == true ? Visibility.Visible : Visibility.Collapsed;
+        PanelOnlineCoop.Visibility = If(TabOnlineCoop.IsChecked);
+        PanelOnlineProfile.Visibility = If(TabOnlineProfile.IsChecked);
+        PanelOnlineServers.Visibility = PanelServerTools.Visibility = If(TabOnlineServers.IsChecked);
+        if (TabOnlineServers.IsChecked == true) RenderServerCards();
     }
 
     private void OnAvatarColorChanged(object sender, SelectionChangedEventArgs e) => UpdateAvatarPreview();

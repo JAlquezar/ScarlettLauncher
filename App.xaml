@@ -5,6 +5,7 @@
         <ResourceDictionary>
         <ResourceDictionary.MergedDictionaries>
             <ResourceDictionary Source="Views/PortStyles.xaml" />
+            <ResourceDictionary Source="Views/ServerStyles.xaml" />
         </ResourceDictionary.MergedDictionaries>
         <SolidColorBrush x:Key="Bg" Color="#0E1014" />
         <SolidColorBrush x:Key="Panel" Color="#161A21" />

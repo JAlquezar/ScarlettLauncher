@@ -27,10 +27,11 @@ public partial class MainWindow
         List<NewsLine> lines = HubNews.In(_news, I18n.CurrentCode);
         PanelNews.Visibility = lines.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
         ListNews.Children.Clear();
-        for (int i = 0; i < (_newsOpen ? lines.Count : Math.Min(1, lines.Count)); i++)  // those that lead to the same place have one button, after the last
-            ListNews.Children.Add(BuildNews(lines[i], _newsOpen && lines[i].Url.Length > 0 && (i + 1 == lines.Count || lines[i + 1].Url != lines[i].Url)));
-        BtnMoreNews.Visibility = lines.Count > 1 ? Visibility.Visible : Visibility.Collapsed;
-        BtnMoreNews.Content = _newsOpen ? I18n.T("str.news.less") : I18n.F("str.news.more_fmt", lines.Count - 1);
+        if (lines.Count == 0) return;
+        if (!_newsOpen) ListNews.Children.Add(BuildHeadline(lines[0]));
+        for (int i = 0; _newsOpen && i < lines.Count; i++)  // those that lead to the same place have one button, after the last
+            ListNews.Children.Add(BuildNews(lines[i], lines[i].Url.Length > 0 && (i + 1 == lines.Count || lines[i + 1].Url != lines[i].Url)));
+        BtnMoreNews.Content = I18n.T(_newsOpen ? "str.news.less" : "str.news.open");
     }
 
     private void OnMoreNews(object sender, RoutedEventArgs e)
@@ -39,11 +40,22 @@ public partial class MainWindow
         RenderNews();
     }
 
+    private static string WhenOf(NewsLine line) => HubNews.IsDate(line.Date)
+        ? DateOnly.ParseExact(line.Date, "yyyy-MM-dd", CultureInfo.InvariantCulture).ToString("M", CultureInfo.GetCultureInfo(I18n.CurrentCode)) : I18n.T("str.news.notice");
+
+    /// <summary>The last one in a single line, so that the servers stay near.</summary>
+    private DockPanel BuildHeadline(NewsLine line)
+    {
+        var all = new DockPanel { Margin = new Thickness(0, 5, 0, 5) };
+        all.Children.Add(new TextBlock { Text = WhenOf(line), Foreground = FindBrush("Muted"), Margin = new Thickness(0, 0, 14, 0) });
+        all.Children.Add(new TextBlock { Text = line.Title, FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis, ToolTip = line.Text.Length > 0 ? line.Text : null });
+        return all;
+    }
+
     private StackPanel BuildNews(NewsLine line, bool leads)
     {
-        var all = new StackPanel { Margin = new Thickness(0, 0, 0, 10) };
-        string when = HubNews.IsDate(line.Date) ? DateOnly.ParseExact(line.Date, "yyyy-MM-dd", CultureInfo.InvariantCulture).ToString("M", CultureInfo.GetCultureInfo(I18n.CurrentCode)) : I18n.T("str.news.notice");
-        all.Children.Add(new TextBlock { Text = when, Style = (Style)FindResource("Small"), Foreground = FindBrush("Muted") });
+        var all = new StackPanel { Margin = new Thickness(0, 4, 0, 12) };
+        all.Children.Add(new TextBlock { Text = WhenOf(line), Style = (Style)FindResource("Small"), Foreground = FindBrush("Muted") });
         all.Children.Add(new TextBlock { Text = line.Title, FontSize = 14, FontWeight = FontWeights.SemiBold, Foreground = FindBrush("Text"), TextWrapping = TextWrapping.Wrap });
         if (line.Text.Length > 0)
             all.Children.Add(new TextBlock { Text = line.Text, Style = (Style)FindResource("Small"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 2, 0, 0) });

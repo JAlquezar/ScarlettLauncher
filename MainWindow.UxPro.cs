@@ -105,7 +105,7 @@ public partial class MainWindow
 
     private async void OnScanLanServers(object sender, RoutedEventArgs e)
     {
-        if (BtnScanLan is not null) BtnScanLan.IsEnabled = false;
+        BtnScanLan.IsEnabled = BtnScanHere.IsEnabled = false;
         try
         {
             using var cts = new CancellationTokenSource(TimeSpan.FromMilliseconds(1500));
@@ -122,10 +122,12 @@ public partial class MainWindow
             _masterServers = merged;
             RenderServerCards();
             SetStatus(I18n.F("str.ux.lan_found_fmt", found.Count));
+            foreach ((string id, ServerProbeResult answer) in await ServerBrowserTools.ProbeAllConcurrentAsync(found, 4, CancellationToken.None)) _probeResults[id] = answer;
+            RenderServerCards();
         }
         finally
         {
-            if (BtnScanLan is not null) BtnScanLan.IsEnabled = true;
+            BtnScanLan.IsEnabled = BtnScanHere.IsEnabled = true;
         }
     }
 

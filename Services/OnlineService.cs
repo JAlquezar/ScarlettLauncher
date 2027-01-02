@@ -185,7 +185,7 @@ public static class OnlineDirectory
     ];
 
     public static IServerProvider GetProvider(string kind) =>
-        Providers.FirstOrDefault(p => p.Kind.Equals(kind, StringComparison.OrdinalIgnoreCase)) ?? Providers[0];
+        Providers.FirstOrDefault(p => p.Kind.Equals(kind == "scarlett-lan" ? "scarlett-server" : kind, StringComparison.OrdinalIgnoreCase)) ?? Providers[0];
 
     public static IReadOnlyList<ServerEndpoint> BuiltInServers() =>
     [

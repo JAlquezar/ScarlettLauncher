@@ -274,13 +274,8 @@ public partial class MainWindow
             if (info?.RequiredMods is { Length: > 0 } && LarpInstaller.IsInstalled(ActiveRunner, _config))
                 await EnsureServerModsReadyAsync(srv.Address, info.RequiredMods, cts.Token);
 
-            string? pass = string.IsNullOrEmpty(PwdDirectPass.Password) ? null : PwdDirectPass.Password;
-            await ConnectToScarlettServerAsync(
-                srv.Address,
-                pass,
-                srv,
-                ChkDirectRememberPass.IsChecked == true,
-                launchGameAfter: true);
+            // The password that is written beside a code is for that code, and not for this server.
+            await ConnectToScarlettServerAsync(srv.Address, null, srv, launchGameAfter: true);
         }
         catch (Exception ex)
         {
@@ -302,6 +297,7 @@ public partial class MainWindow
 
         string tempDir = Path.Combine(Path.GetTempPath(), "ScarlettPlayMods", Guid.NewGuid().ToString("N")[..8]);
         Directory.CreateDirectory(tempDir);
+        OpenSheet(true);
         BarDetailModProgress.Value = 0;
         BarDetailModProgress.Visibility = Visibility.Visible;
 

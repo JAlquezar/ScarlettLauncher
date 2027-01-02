@@ -232,6 +232,7 @@ public partial class MainWindow : Window
         _portsCts?.Cancel();
         _labCts?.Cancel();
         _boardClock.Stop();
+        _serverClock.Stop();
         SavePortOptionsNow();
         _modsCts?.Cancel();
         _onlineCts?.Cancel();
