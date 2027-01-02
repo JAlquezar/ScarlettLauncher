@@ -1835,16 +1835,18 @@ void StepGamePhone() {
 /// The weather of the server, and the way from one to the next. In the thread of the game.
 class SkyOfServer {
 public:
-    void Take(const PendingWorldEnv& env) {
+    void Take(uintptr_t base, const PendingWorldEnv& env) {
+        base_ = base;
         const char* to = scarlett::weather::Of(env.weather);
         const char* from = env.weatherOver != 0 && !deaf_ && g_entitySync.HasPart(scarlett::live::kPartSky) ? scarlett::weather::Of(env.weatherFrom) : nullptr;
         blend_.Take(from, to ? to : "clear", env.weatherSince, env.weatherOver);
-        if (said_ == env.weather) return;
-        said_ = env.weather;
-        checks_ = 0;
         const int place = PlaceOf(to ? to : "clear");
+        if (said_ == env.weather && (place >= -1) == read_) return;
+        if (said_ != env.weather) checks_ = 0;
+        said_ = env.weather;
+        read_ = place >= -1;
         LogFromGame("[weather] the server says " + env.weather + (from ? ", " + std::to_string(env.weatherOver / 1000) + " s from " + env.weatherFrom : "") + ": the game gets " + (to ? to : "clear") +
-                    (place >= 0 ? ", number " + std::to_string(place) + " of its list" : place == -1 ? ", which it does not know" : ", and its list cannot be read"));
+                    (place >= 0 ? ", number " + std::to_string(place) + " of its list" : place == -1 ? ", which it does not know" : ", and its list cannot be read: " + scarlett::abi::WeatherLists(base_)));
     }
 
     void Step(uintptr_t base, uint64_t now) {
@@ -1876,7 +1878,7 @@ private:
     std::string said_;
     std::pair<int, int> last_{-1, -1};
     int checks_ = 0;
-    bool deaf_ = false;
+    bool deaf_ = false, read_ = false;
     uintptr_t base_ = 0;
 } g_sky;
 
@@ -2360,7 +2362,7 @@ void OnGameTick(uintptr_t base, void* scrVmContext) {
         } else if (std::exchange(g_clockStopped, false)) {
             scarlett::abi::PauseClock(base, false);
         }
-        g_sky.Take(env);
+        g_sky.Take(base, env);
         g_nametagOverlay.SetModeStatus(env.gameMode, env.friendlyFire);
     }
     if (g_scriptGame.WeatherHeld() || g_studioActiveAtomic.load()) g_sky.Forget();

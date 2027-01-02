@@ -2,6 +2,9 @@
 // Clean-room RAGE 9 / Build 1.0.2.1 ABI helpers for ScarlettNet.asi.
 #pragma once
 
+#include <windows.h>
+#include <psapi.h>
+
 #include <atomic>
 #include <cmath>
 #include <cstdint>
@@ -2205,21 +2208,33 @@ struct LookBuiltCtx {
 #pragma pack(pop)
 static_assert(sizeof(LookBuiltCtx) == 0x14, "LookBuiltCtx must match 0x14-byte ABI");
 
+/// Whether every page of that is of one of those kinds. VirtualQuery also says where the piece of memory ends, and to know it goes through
+/// all of it: ten milliseconds for each gigabyte, and the game has pieces of several. What Windows knows of one page costs nothing.
+inline bool PagesAre(uintptr_t at, size_t len, DWORD kinds) noexcept {
+    constexpr uintptr_t kMaxUserAddr = 0x00007FFFFFFEFFFFULL, kPage = 4096;
+    if (at < 0x10000ULL || at > kMaxUserAddr || len == 0 || at > (kMaxUserAddr + 1ULL) - len) return false;
+    for (uintptr_t page = at & ~(kPage - 1); page < at + len; page += kPage) {
+        DWORD kind = 0;
+        PSAPI_WORKING_SET_EX_INFORMATION one{};
+        one.VirtualAddress = reinterpret_cast<void*>(page);
+        if (K32QueryWorkingSetEx(GetCurrentProcess(), &one, sizeof(one)) && one.VirtualAttributes.Valid) {
+            kind = static_cast<DWORD>(one.VirtualAttributes.Win32Protection);
+        } else {
+            // It is not in memory now: nobody has touched it yet, Windows put it away, or there is nothing.
+            MEMORY_BASIC_INFORMATION m{};
+            if (VirtualQuery(reinterpret_cast<const void*>(page), &m, sizeof(m)) != sizeof(m) || m.State != MEM_COMMIT) return false;
+            kind = m.Protect;
+        }
+        if ((kind & (PAGE_GUARD | PAGE_NOACCESS)) != 0 || (kind & kinds) == 0) return false;
+    }
+    return true;
+}
+
 inline bool SafeReadCodeBytes(uintptr_t addr, void* dst, size_t len) noexcept {
-    constexpr uintptr_t kMaxUserAddr = 0x00007FFFFFFEFFFFULL;
     constexpr DWORD kReadMask =
         PAGE_READONLY | PAGE_READWRITE | PAGE_WRITECOPY |
         PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY;
-    if (addr < 0x10000ULL || addr > kMaxUserAddr || len == 0 || !dst ||
-        addr > (kMaxUserAddr + 1ULL) - len) {
-        return false;
-    }
-    MEMORY_BASIC_INFORMATION mbi{};
-    if (!VirtualQuery(reinterpret_cast<const void*>(addr), &mbi, sizeof(mbi))) return false;
-    if (mbi.State != MEM_COMMIT) return false;
-    if ((mbi.Protect & (PAGE_GUARD | PAGE_NOACCESS)) != 0 || (mbi.Protect & kReadMask) == 0) return false;
-    uintptr_t regionEnd = reinterpret_cast<uintptr_t>(mbi.BaseAddress) + mbi.RegionSize;
-    if ((addr + len) > regionEnd) return false;
+    if (!dst || !PagesAre(addr, len, kReadMask)) return false;
 
     __try {
         std::memcpy(dst, reinterpret_cast<const void*>(addr), len);
@@ -2237,9 +2252,7 @@ inline bool MatchesPrologue(uintptr_t base, uintptr_t rva, const uint8_t* sig, s
 
 /// Whether that can be run.
 inline bool CanRun(uintptr_t at) noexcept {
-    MEMORY_BASIC_INFORMATION m{};
-    return at >= 0x10000 && VirtualQuery(reinterpret_cast<const void*>(at), &m, sizeof(m)) == sizeof(m) && m.State == MEM_COMMIT && (m.Protect & (PAGE_GUARD | PAGE_NOACCESS)) == 0 &&
-           (m.Protect & (PAGE_EXECUTE | PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY)) != 0;
+    return PagesAre(at, 1, PAGE_EXECUTE | PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY);
 }
 /// Where the jump that begins there goes, or 0. They are the two that are used to put something in front of a function.
 inline uintptr_t JumpOf(uintptr_t at, const uint8_t* code, size_t len, size_t* taken) noexcept {
@@ -2301,6 +2314,17 @@ inline int WeatherPlace(uintptr_t base, uint32_t hash) {
         return h;
     });
     return read ? place : -2;
+}
+
+/// For the log, when they cannot be read: what is there.
+inline std::string WeatherLists(uintptr_t base) {
+    uint32_t shortCount = 0, typeCount = 0;
+    uintptr_t shorts = 0, types = 0;
+    const bool read = SafeReadCodeBytes(base + kWeatherShorts, &shortCount, 4) && SafeReadCodeBytes(base + kWeatherShorts + 4, &shorts, 8) &&
+        SafeReadCodeBytes(base + kWeatherTypes, &typeCount, 4) && SafeReadCodeBytes(base + kWeatherTypes + 0x38, &types, 8);
+    char text[160];
+    std::snprintf(text, sizeof(text), "%u of its own at 0x%llX, %u short at 0x%llX%s; ", typeCount, static_cast<unsigned long long>(types), shortCount, static_cast<unsigned long long>(shorts), read ? "" : ", not all of it");
+    return text + Begins(base, kWeatherPlaceFn);
 }
 
 /// Whether what is in the sky is that pair.

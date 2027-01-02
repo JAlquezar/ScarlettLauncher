@@ -33,11 +33,7 @@ inline bool VerifyNativeProloguePod(uintptr_t fnAddr, uint64_t expectedPrologueH
     if (!abi::SafeReadCodeBytes(fnAddr, bytes, sizeof(bytes))) {
         return false;
     }
-    MEMORY_BASIC_INFORMATION mbi{};
-    if (!VirtualQuery(reinterpret_cast<const void*>(fnAddr), &mbi, sizeof(mbi))) return false;
-    if (mbi.State != MEM_COMMIT) return false;
-    const DWORD execMask = PAGE_EXECUTE | PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY;
-    if ((mbi.Protect & execMask) == 0) return false;
+    if (!abi::CanRun(fnAddr)) return false;
 
     if (expectedPrologueHash != 0ULL) {
         return Fnv1a64Bytes(bytes, sizeof(bytes)) == expectedPrologueHash;

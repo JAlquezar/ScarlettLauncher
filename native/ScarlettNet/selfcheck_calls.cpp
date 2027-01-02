@@ -441,6 +441,47 @@ static void Ports() {
     Check(works(), "ports: and it can be asked again");
 }
 
+/// The memory of the game is in pieces of hundreds of megabytes, and asking Windows about one of its pages went through the whole piece:
+/// ten milliseconds for each gigabyte. With the time of the server, every five seconds, the game stood still for a quarter of a second.
+static void BigMemory() {
+    constexpr size_t kBytes = size_t(256) << 20, kPage = 4096;
+    auto* const big = static_cast<uint8_t*>(VirtualAlloc(nullptr, kBytes, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE));
+    if (big == nullptr) { Check(false, "memory: there is room for the check"); return; }
+    for (size_t i = 0; i < kBytes; i += kPage) big[i] = 1;
+    constexpr uint32_t kTypes = 24;
+    for (uint32_t i = 0; i < kTypes; ++i) { const uint32_t name = 0x1000 + i; std::memcpy(big + kPage + i * weather::kTypeBytes, &name, 4); }
+    const uint8_t* const list = big + kPage;
+    std::memcpy(g_image + abi::kWeatherTypes, &kTypes, 4);
+    std::memcpy(g_image + abi::kWeatherTypes + 0x38, &list, 8);
+    LARGE_INTEGER per{}, from{}, to{};
+    QueryPerformanceFrequency(&per);
+    QueryPerformanceCounter(&from);
+    bool found = true;
+    for (int i = 0; i < 3; ++i) found = abi::WeatherPlace(Base(), 0x1000 + kTypes - 1) == int(kTypes) - 1 && found;  // as often as with each message
+    QueryPerformanceCounter(&to);
+    const double ms = double(to.QuadPart - from.QuadPart) * 1000.0 / double(per.QuadPart);
+    std::printf("     | %.2f ms\n", ms);
+    Check(found && ms < 5.0, "memory: looking for the weather takes nothing, however big the memory of the game is");
+
+    uint8_t read[16]{};
+    const auto can = [&](const uint8_t* at, size_t n) { return abi::SafeReadCodeBytes(reinterpret_cast<uintptr_t>(at), read, n); };
+    uint8_t* const page = big + 10 * kPage;
+    DWORD was = 0;
+    page[-1] = 7;
+    Check(can(page - 1, 1) && read[0] == 7 && can(page - 8, 16), "memory: what is there is read, also from one page to the next");
+    VirtualProtect(page, kPage, PAGE_NOACCESS, &was);
+    Check(!can(page, 4) && !can(page - 8, 16) && can(page - 8, 8), "memory: what cannot be read is not, nor what ends in it");
+    VirtualProtect(page, kPage, PAGE_READWRITE | PAGE_GUARD, &was);
+    Check(!can(page, 4) && !can(page, 4), "memory: and a page with a guard keeps it");
+    VirtualProtect(page, kPage, PAGE_READONLY, &was);
+    Check(can(page, 4) && !can(nullptr, 4) && !can(page, 0), "memory: one that is only for reading is read");
+    VirtualFree(big, 0, MEM_RELEASE);
+    Check(!can(page, 4), "memory: and one that was given back is not");
+    auto* const fresh = static_cast<uint8_t*>(VirtualAlloc(nullptr, kPage, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE));
+    Check(fresh != nullptr && can(fresh, 4) && read[0] == 0, "memory: one that nobody has touched yet is read too");
+    if (fresh != nullptr) VirtualFree(fresh, 0, MEM_RELEASE);
+}
+
 int main() {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     g_image = static_cast<uint8_t*>(VirtualAlloc(nullptr, 0xB000000, MEM_RESERVE, PAGE_NOACCESS));
@@ -457,6 +498,7 @@ int main() {
     TooMany();
     HowFull();
     Ports();
+    BigMemory();
     std::printf(g_failed == 0 ? "ALL OK\n" : "%d FAILED\n", g_failed);
     return g_failed;
 }

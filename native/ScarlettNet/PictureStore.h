@@ -122,8 +122,7 @@ inline void __fastcall PutForMap(void* at) {
         q.is = 0;
         if (*page == q.ours) return;
         q.is = 4;
-        MEMORY_BASIC_INFORMATION m{};
-        if (VirtualQuery(page, &m, sizeof(m)) == 0 || m.State != MEM_COMMIT || (m.Protect & (PAGE_READWRITE | PAGE_WRITECOPY | PAGE_EXECUTE_READWRITE)) == 0) return;
+        if (!abi::PagesAre(reinterpret_cast<uintptr_t>(page), sizeof(*page), PAGE_READWRITE | PAGE_WRITECOPY | PAGE_EXECUTE_READWRITE)) return;
         q.is = 3;
         if (q.ours == 0) q.ours = MakeTexture(q.base, kMapSide, kMapSide, kPacked, 5, q.packed->data(), q.packed->size());
         if (q.ours == 0) return;
